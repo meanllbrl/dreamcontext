@@ -19,6 +19,9 @@
  *
  * FAILURE POLICY — collect, don't fail fast: every check prints ✓/✗; exit 0 iff all passed.
  * Screenshots land in tmp/verify-handsfree-mac/.
+ *
+ * REAL TUNNEL: the scratch HOME opens none unless run with DREAMCONTEXT_VERIFY_REAL_TUNNEL=1.
+ * The scratch project is reachable from the internet while it runs.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -45,6 +48,9 @@ const OTHER_PROJ = join(SCRATCH, 'other');
 const SPAWN_LOG = join(SCRATCH, 'spawns.log');
 const POWER_LOG = join(SCRATCH, 'power.log');
 const SHOTS = join(REPO, 'tmp', 'verify-handsfree-mac');
+/** The result screenshot paired with the owner's ref-1.png (402 x 874 at 3x). */
+const RESULT_SHOTS = (process.env.DC_VERIFY_RESULT_SHOTS ?? '').split(':').filter(Boolean);
+if (!RESULT_SHOTS.length) RESULT_SHOTS.push(join(SHOTS, 'result-1.png'));
 const HOLDER_PROBE_MS = 3000;
 const FIRST_BACKOFF_MS = 1000;
 
@@ -518,31 +524,51 @@ try {
   await chatRow(phone, 'proj', 'Chat 1').first().click();
   const phoneText = async () => (await pvis('.chat-pane').first().innerText().catch(() => '')).replace(/\s+/g, ' ');
   report.check('the phone shows the running turn (ticks keep coming)', await until(async () => /\[TICK-\d+\]/.test(await phoneText()), 20000));
-  report.check('the desktop pane is told: "open on your phone · Take it here"', await until(async () => (await dvis('.chat-banner-taken').count()) > 0, 10000));
+  // Both screens write to one chat (owner 2026-12-20): no bar, no 4409, the Mac reads on.
+  await desk.waitForTimeout(1500);
+  report.check('no "open on your Mac/phone" bar on either screen; both show the composer', (await dvis('.chat-banner-taken').count()) === 0
+    && (await pvis('.chat-banner-taken').count()) === 0 && (await pvis('.chat-cmp-input').count()) > 0 && (await dvis('.chat-cmp-input').count()) > 0);
   const deskCloses = await desk.evaluate(() => window.__closeCodes.slice());
-  report.check('the desktop socket was closed 4409', deskCloses.includes(4409), JSON.stringify(deskCloses));
+  report.check('the desktop socket was NOT closed (no 4409)', !deskCloses.includes(4409) && (await desk.evaluate(() => window.__chatSockets[window.__chatSockets.length - 1].ws.readyState)) === 1, JSON.stringify(deskCloses));
+  {
+    const tickNow = async (t) => Number(/\[TICK-(\d+)\][^[]*$/.exec(await t())?.[1] ?? 0);
+    const d0 = await tickNow(deskText);
+    report.check('the desktop keeps reading the same turn live', await until(async () => (await tickNow(deskText)) > d0, 10000));
+  }
   report.check('zero spawns, the same pid keeps the turn', spawnLog().spawns.length === spawnsBefore && (await phoneText()).length > 0, JSON.stringify(spawnLog()));
   const rosterAfter = existsSync(desktopRoster) ? readFileSync(desktopRoster, 'utf8') : '';
   report.check('the desktop roster file is byte-identical', rosterAfter === rosterBefore);
   await phone.screenshot({ path: join(SHOTS, 'phone-390-chip.png') });
   report.check('the phone chip shows the Mac', (await phone.locator('.dc-hf-chip').count()) > 0);
 
-  // ── M5: "Buraya al" back, then the phone reloads (passive restore) ──────────────
-  console.log('\n── M5: desktop takes it back; the phone reloads → passive, no eviction');
-  await desk.locator('.chat-banner-taken').getByRole('button').first().click();
-  report.check('the phone is told: "open on your Mac"', await until(async () => (await pvis('.chat-banner-taken').count()) > 0, 10000));
-  await phone.screenshot({ path: join(SHOTS, 'phone-390-takeover-banner.png') });
-  report.check('the phone socket was closed 4409', (await phone.evaluate(() => window.__closeCodes.slice())).includes(4409));
+  // (The phone's first words title the chat: from here its row reads "PHONE MID".)
+  // ── M5: both write mid-turn, then the phone reloads (passive restore) ──────────
+  console.log('\n── M5: phone then Mac write mid-turn; each shows on the other; the phone reloads → no eviction');
+  {
+    const pc5 = pvis('.chat-cmp-input').first();
+    await pc5.click(); await pc5.fill('PHONE MID'); await submit(phone);
+    report.check('the phone\'s mid-turn message shows on the Mac', await until(async () => (await deskText()).includes('PHONE MID'), 15000), (await deskText()).slice(-200));
+    await deskSend('MAC MID');
+    report.check('the Mac\'s mid-turn message shows on the phone', await until(async () => (await phoneText()).includes('MAC MID'), 15000), (await phoneText()).slice(-200));
+    report.check('neither screen was closed 4409, zero spawns', !(await desk.evaluate(() => window.__closeCodes.slice())).includes(4409)
+      && !(await phone.evaluate(() => window.__closeCodes.slice())).includes(4409) && spawnLog().spawns.length === spawnsBefore);
+    // The pair to ref-1.png (the owner's screenshot with the bar): the same phone chat, composer there.
+    const vp = phone.viewportSize();
+    await phone.setViewportSize({ width: 402, height: 874 });
+    await phone.waitForTimeout(600);
+    for (const out of RESULT_SHOTS) { mkdirSync(dirname(out), { recursive: true }); await phone.screenshot({ path: out }); }
+    if (vp) await phone.setViewportSize(vp);
+  }
   const deskSocketsBefore = await desk.evaluate(() => window.__chatSockets.length);
   await phone.reload({ waitUntil: 'domcontentloaded' });
   await phone.waitForTimeout(2500);
   await dismiss(phone);
-  // A reload opens with the drawer: the restored chat is a row; opening it shows its banner.
+  // A reload opens with the drawer: the restored chat is a row; opening it shows its composer.
   report.check('after the reload the phone opens with the drawer, the restored chat a row there', await until(async () => (await drawerShown(phone))
-    && (await chatRow(phone, 'proj', 'Chat 1').count()) > 0, 25000));
+    && (await chatRow(phone, 'proj', /Chat 1|PHONE MID/).count()) > 0, 25000));
   await expand(phone, 'proj');
-  await chatRow(phone, 'proj', 'Chat 1').first().click();
-  report.check('after the reload the phone shows "Buraya al" again (passive restore)', await until(async () => !(await drawerShown(phone)) && (await pvis('.chat-banner-taken').count()) > 0, 25000));
+  await chatRow(phone, 'proj', /Chat 1|PHONE MID/).first().click();
+  report.check('after the reload the phone reopens the chat with its composer, no bar (passive restore)', await until(async () => !(await drawerShown(phone)) && (await pvis('.chat-cmp-input').count()) > 0 && (await pvis('.chat-banner-taken').count()) === 0, 25000));
   await desk.waitForTimeout(2000);
   report.check('the desktop socket stayed open (no eviction, no reconnect)', (await dvis('.chat-banner-taken').count()) === 0
     && (await desk.evaluate(() => window.__chatSockets.length)) === deskSocketsBefore
@@ -569,22 +595,25 @@ try {
   report.check('status reports the battery and sleepAllowed', JSON.stringify(st.json).includes('"sleepAllowed":true'), JSON.stringify(st.json).slice(0, 300));
   rmSync(`${POWER_LOG}.batt`, { force: true });
 
-  // ── M7: a desktop network drop while the phone holds → the desktop gets 4409 ─────
-  console.log('\n── M7: the phone takes it; a desktop reconnect gets 4409, the phone keeps it');
-  await pvis('.chat-banner-taken').getByRole('button').first().click();
-  report.check('the phone holds the chat again', await until(async () => (await pvis('.chat-banner-taken').count()) === 0 && (await dvis('.chat-banner-taken').count()) > 0, 15000));
-  // The desktop window was taken over (stopped); a network drop there means its NEXT automatic
-  // open: simulate it by reloading (an automatic, passive restore of its roster).
+  // ── M7: the phone writes (it holds the chat); the desktop reloads → it joins, no 4409 ─────
+  console.log('\n── M7: the phone writes; a desktop reload joins beside it, nobody is closed');
+  {
+    const pc7 = pvis('.chat-cmp-input').first();
+    await pc7.click(); await pc7.fill('PHONE LEADS'); await submit(phone);
+    report.check('the phone\'s message shows on the Mac', await until(async () => (await deskText()).includes('PHONE LEADS'), 15000));
+  }
+  // A network drop on the desktop means its NEXT automatic open: simulate it by reloading
+  // (an automatic, passive restore of its roster).
   await desk.reload({ waitUntil: 'domcontentloaded' });
   await desk.waitForTimeout(4000);
   await dismiss(desk);
   await expandDesk();
-  const m7ok = await until(async () => (await dvis('.chat-banner-taken').count()) > 0, 25000);
+  const m7ok = await until(async () => (await dvis('.chat-cmp-input').count()) > 0 && (await dvis('.chat-banner-taken').count()) === 0
+    && (await desk.evaluate(() => { const x = window.__chatSockets[window.__chatSockets.length - 1]; return !!x && x.ws.readyState === 1; })), 25000);
   if (!m7ok) await desk.screenshot({ path: join(SHOTS, 'debug-desktop-m7.png') });
-  else await desk.screenshot({ path: join(SHOTS, 'desktop-1440-taken-over.png') });
-  report.check('the desktop\'s automatic reopen is answered 4409 (shows "Take it here")', m7ok,
+  report.check('the desktop\'s automatic reopen joins the chat (composer, no bar, no 4409)', m7ok && !(await desk.evaluate(() => window.__closeCodes.slice())).includes(4409) /* the reload starts a fresh list */,
     `sockets: ${JSON.stringify(await desk.evaluate(() => window.__chatSockets.map((x) => x.url.replace(/^.*\?/, '').slice(0, 160))))} closes: ${JSON.stringify(await desk.evaluate(() => window.__closeCodes))} text: ${(await deskText()).slice(-200)}`);
-  report.check('the phone still holds the chat', (await pvis('.chat-banner-taken').count()) === 0 && (await phone.evaluate(() => window.__chatSockets[window.__chatSockets.length - 1].ws.readyState)) === 1);
+  report.check('the phone stays connected', (await pvis('.chat-banner-taken').count()) === 0 && (await phone.evaluate(() => window.__chatSockets[window.__chatSockets.length - 1].ws.readyState)) === 1);
   {
     const pc0 = phone.locator('.chat-cmp-input:visible').first();
     await pc0.click(); await pc0.fill('EARLY PHONE'); await submit(phone);
@@ -665,7 +694,7 @@ try {
     // Back to the chat the phone held before (chat 1), so the suppression check below is on it.
     await back(phone);
     await expand(phone, 'proj');
-    await chatRow(phone, 'proj', 'Chat 1').first().click().catch(() => {});
+    await chatRow(phone, 'proj', /Chat 1|PHONE MID/).first().click().catch(() => {});
     await phone.waitForTimeout(1500);
   }
   // Suppression (D2): the chat the phone shows on screen does not buzz the phone.
@@ -697,7 +726,7 @@ try {
   await phone.waitForTimeout(2500);
   await dismiss(phone);
   // Signed in again = a NEW device id, and revoke-all dropped the old subscription: the app's start
-  // hands the browser's subscription to the Mac again (PushOptIn resyncPush), and pushes come back.
+  // hands the browser's subscription to the Mac again (PushOptIn ensurePush), and pushes come back.
   const ck2 = (await phoneCtx.cookies()).filter((c) => url.includes(c.domain.replace(/^\./, ''))).map((c) => `${c.name}=${c.value}`).join('; ');
   const reput = await treq('PUT', `${url}/api/handsfree/push/subscription`, { ...ph(), cookie: ck2 }, JSON.stringify(sub));
   report.check('after signing in again the phone hands its subscription back (PUT 200)', reput.status === 200, `${reput.status} ${reput.body}`);

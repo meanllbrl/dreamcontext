@@ -14,6 +14,7 @@
  * Pure: no I/O, no fs, no http. That is what lets the CLI use it without
  * pulling the server in.
  */
+import { narrationText } from './narration.js';
 
 /** One replayed transcript item — the wire shape of `chat-history`'s `items`, mirroring the
  *  client's ChatItem vocabulary (chatSession.ts) minus live-only bookkeeping. */
@@ -39,6 +40,8 @@ export interface ChatHistoryItem {
    *  `ref` is that block's ref, the one the Super's `re:` answer names. */
   source?: 'telegram';
   ref?: string;
+  /** A dictated `user` item: the ref of its `<voice-take>` block (its audio, the phone's bubble). */
+  voiceTake?: string;
 }
 
 /** The server's Telegram owner block (`ownerMsgBlock(text, {ref, via})`), a whole text block.
@@ -59,6 +62,22 @@ export function telegramRefOfBlocks(blocks: readonly unknown[]): string | null {
   return found;
 }
 
+/** The server's dictated-take block (`voiceTakeBlock`), a whole text block. */
+const VOICE_TAKE_BLOCK_RE = /^<voice-take ref="(vt_[0-9a-f]{32})"[^<>]*\/>$/;
+
+/** The take ref of a dictated owner turn's blocks, or null: a block after his words, never the
+ *  first (the words come first). */
+export function voiceTakeRefOfBlocks(blocks: readonly unknown[]): string | null {
+  for (let i = 1; i < blocks.length; i++) {
+    const b = blocks[i];
+    const t = typeof b === 'string' ? b : b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' ? (b as { text?: unknown }).text : null;
+    if (typeof t !== 'string') continue;
+    const m = VOICE_TAKE_BLOCK_RE.exec(t.trim());
+    if (m) return m[1];
+  }
+  return null;
+}
+
 /** A transcript row's own `timestamp`, as epoch ms, or undefined. Never 0: that is no time. */
 function rowTime(v: unknown): number | undefined {
   const n = typeof v === 'string' ? Date.parse(v) : NaN;
@@ -68,6 +87,18 @@ function rowTime(v: unknown): number | undefined {
 /** Ceiling on replayed items — a months-old conversation can hold thousands of entries;
  *  the tail is what a returning user needs (and rewind targets live there too). */
 export const HISTORY_MAX_ITEMS = 500;
+
+/**
+ * The openings of the server's continue turn after a context handoff (context-watch.ts
+ * `handoffContinuePrompt`: a Super's, a Super child's, a task's). Written on the user role by the
+ * server, so the transcript holds it as if typed; a drift test pins it to the builder.
+ */
+const HANDOFF_CONTINUE_RE = /^Handoff: (?:you are the Super Agent's fresh session|you are this Super child's fresh session|continue task )/;
+
+/** Is this user text the server's handoff continue turn (never the owner's words)? */
+export function isHandoffContinueText(text: string): boolean {
+  return HANDOFF_CONTINUE_RE.test(text.trimStart());
+}
 /** Per-value ceiling for tool inputs/results (a single Read result can be hundreds of KB —
  *  pointless over the seed payload; the collapsible card shows the head + a truncation mark). */
 export const HISTORY_MAX_VALUE_CHARS = 4000;
@@ -305,7 +336,8 @@ export function stepHistory(f: HistoryFold, row: unknown): void {
       : [];
     const text = blocks.map((t) => t.trim()).filter((t) => t && !t.startsWith('<')).join('\n').trim();
     const tgRef = Array.isArray(p) ? telegramRefOfBlocks(p) : null;
-    if (text) push(f, { kind: 'user', ...(typeof obj.uuid === 'string' ? { uuid: obj.uuid } : {}), text, ...when, ...(tgRef ? { source: 'telegram' as const, ref: tgRef } : {}) });
+    const vt = Array.isArray(p) ? voiceTakeRefOfBlocks(p) : null;
+    if (text) push(f, { kind: 'user', ...(typeof obj.uuid === 'string' ? { uuid: obj.uuid } : {}), text, ...when, ...(tgRef ? { source: 'telegram' as const, ref: tgRef } : {}), ...(vt ? { voiceTake: vt } : {}) });
     return;
   }
 
@@ -333,8 +365,12 @@ export function stepHistory(f: HistoryFold, row: unknown): void {
       }
     }
     const text = userPromptOf(obj);
+    // The server's continue turn after a context handoff is the pane's internal note to the fresh
+    // session, never a message of the owner's: the chat never draws it (owner 2026-12-11).
+    if (text && isHandoffContinueText(text)) return;
     const tgRef = Array.isArray(content) ? telegramRefOfBlocks(content) : null;
-    if (text) push(f, { kind: 'user', uuid, text, ...when, ...(tgRef ? { source: 'telegram' as const, ref: tgRef } : {}) });
+    const vt = Array.isArray(content) ? voiceTakeRefOfBlocks(content) : null;
+    if (text) push(f, { kind: 'user', uuid, text, ...when, ...(tgRef ? { source: 'telegram' as const, ref: tgRef } : {}), ...(vt ? { voiceTake: vt } : {}) });
     return;
   }
 
@@ -344,8 +380,12 @@ export function stepHistory(f: HistoryFold, row: unknown): void {
     for (const block of content) {
       if (!block || typeof block !== 'object') continue;
       const b = block as { type?: unknown; text?: unknown; thinking?: unknown; id?: unknown; name?: unknown; input?: unknown };
+      // A narration is words to him kept as `thinking` on disk (narration.ts): it replays as text.
+      const narration = narrationText(b);
       if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
         push(f, { kind: 'text', text: b.text, ...when });
+      } else if (narration) {
+        push(f, { kind: 'text', text: narration, ...when });
       } else if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) {
         push(f, { kind: 'thinking', text: b.thinking, ...when });
       } else if (b.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {

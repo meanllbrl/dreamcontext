@@ -260,6 +260,88 @@ button.chat-msg-about--reply:focus-visible { outline: 2px solid var(--color-acce
   cursor: pointer;
 }
 .chat-reply-head-quote { color: var(--color-text-tertiary); }
+/* The quote box (owner 2026-12-13, pick "alıntı kutusu"): what ONE message a reply answers, the
+   way Telegram / Slack / WhatsApp quote it. An accent rule, the first attachment as a small square,
+   "To your message" over his first words. Never a path or a ref (replyQuote.ts). Two lines, clipped. */
+.chat-reply-quote {
+  position: relative;
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 0 var(--space-2);
+  padding: 5px 10px 5px 8px;
+  border: none;
+  border-left: 3px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--color-accent) 9%, var(--color-bg-secondary));
+  color: var(--color-text-secondary);
+  font: inherit;
+  text-align: left;
+}
+button.chat-reply-quote { cursor: pointer; }
+button.chat-reply-quote:hover { background: color-mix(in srgb, var(--color-accent) 15%, var(--color-bg-secondary)); }
+button.chat-reply-quote:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.chat-reply-strip .chat-reply-quote { margin-bottom: var(--space-4); }
+.chat-reply-quote-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.chat-reply-quote-label {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.3;
+  color: var(--color-accent-ink, var(--color-accent));
+}
+.chat-reply-quote-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+  line-height: 1.35;
+}
+.chat-reply-quote-words--kind { color: var(--color-text-tertiary); }
+.chat-reply-quote-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-tertiary);
+  font-size: 16px;
+}
+.chat-reply-quote-thumb img,
+.chat-reply-quote-thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.chat-reply-quote-play {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: rgb(0 0 0 / 0.55);
+}
+.chat-reply-quote-play::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 5px;
+  border-left: 6px solid #fff;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+.chat-reply-quote-thumb--voice {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--color-accent) 22%, var(--color-bg-tertiary));
+}
+.chat-reply-quote-thumb--voice i { display: block; width: 2px; border-radius: 1px; background: var(--color-accent); }
+@media (hover: none) {
+  .chat-reply-quote::after { content: ''; position: absolute; inset: calc(-1 * var(--space-1)) 0; }
+}
 .chat-msg-about.chat-reply-head:hover .chat-msg-about-text,
 .chat-msg-about.chat-reply-head:focus-visible .chat-msg-about-text { color: var(--color-text); text-decoration: underline; }
 .chat-msg-about.chat-reply-head:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-sm); }
@@ -406,22 +488,8 @@ video.chat-msg-user-media-el { cursor: default; }
   padding: var(--space-3) 0;
   color: var(--color-text);
 }
-/* ── The sentence the Assistant is SAYING ────────────────────────────────────────────────
-   Painted with the CSS Custom Highlight API (`useSpokenHighlight.ts`), so nothing is
-   inserted into a DOM React owns and re-renders on every streamed token.
-
-   A TINT, not a filled swatch: the answer is already on a card, the marker has to read as
-   "here, now" rather than as a second surface, and it moves every couple of seconds — a
-   heavy block sliding down a paragraph is harder to read past than no marker at all. Only
-   `color`, `background-color`, `text-decoration` and `text-shadow` are honoured inside
-   `::highlight()`; anything else here would be silently dropped. */
-::highlight(dc-spoken) {
-  background-color: color-mix(in srgb, var(--color-accent) 20%, transparent);
-  color: var(--color-text);
-}
-
 /* ⌘F hits (ChatFindBar.tsx) — every match tinted, the current one filled so the eye finds
-   it among the rest. Same `::highlight()` property limits as above. */
+   it among the rest. Only `color`, `background-color`, `text-decoration` and `text-shadow` are honoured inside `::highlight()`. */
 ::highlight(dc-find) {
   background-color: color-mix(in srgb, var(--color-warning) 30%, transparent);
 }
@@ -463,7 +531,7 @@ video.chat-msg-user-media-el { cursor: default; }
 /* ...but the LAST block ends at the card's padding. The rule above out-specifies
    MarkdownPreview's own `> :last-child { margin-bottom: 0 }` (0,3,1 over 0,3,0), so every answer
    card carried one block gap of empty space under its last line, its bottom twice its top (owner
-   2026-11-08, Tilki Super: "böyle kalıyor"). One class more than the block rule wins it back;
+   2026-11-08, Acme Super: "böyle kalıyor"). One class more than the block rule wins it back;
    the last list's last item drops its own item gap for the same reason. */
 .chat-msg-assistant-body .md-preview .markdown-body > :last-child,
 .chat-msg-assistant-body .md-preview .markdown-body > :is(ul, ol):last-child > li:last-child {
@@ -778,6 +846,27 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-surveycard-desc li { margin: 2px 0; }
 .chat-surveycard-desc li > p { margin: 0; }
 .chat-surveycard-desc strong, .chat-surveycard-desc b { color: var(--color-text); font-weight: 600; }
+/* A Super ask's body: the draft a yes sends (or the finding), whole, in a quiet inset with an
+   accent rule, so it reads as the thing decided on, not as more "why". Never folded. */
+.chat-surveycard-body {
+  align-self: stretch;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  border-left: 3px solid var(--color-accent);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+  font-size: 14.5px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+.chat-surveycard-body > * { margin: 0; }
+.chat-surveycard-body > * + * { margin-top: 10px; }
+.chat-surveycard-body strong, .chat-surveycard-body b { font-weight: 600; }
+.chat-surveycard-body ul, .chat-surveycard-body ol { padding-left: 20px; }
+.chat-surveycard-body ul { list-style: disc outside; }
+.chat-surveycard-body ol { list-style: decimal outside; }
+.chat-surveycard-body pre { margin: 6px 0 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--color-bg-secondary); white-space: pre-wrap; font: inherit; }
+.chat-surveycard-body code { font: inherit; }
 .chat-surveycard-desc code {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12.5px;
@@ -948,6 +1037,7 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-surveycard-receipt-said { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chat-surveycard-receipt-about { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-tertiary); }
 .chat-surveycard-receipt .chat-surveycard-sep { color: var(--color-text-tertiary); }
+.chat-surveycard-receipt-note { margin: var(--space-1) 0 0; color: var(--color-text-secondary); font-size: var(--font-size-xs); line-height: 1.4; }
 
 /* The "more" menu: Unclear / Already answered, rare, so out of the footer's way. */
 .chat-surveycard-more { position: relative; }

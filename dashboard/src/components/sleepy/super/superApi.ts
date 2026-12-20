@@ -126,7 +126,12 @@ export async function postSuperLater(api: ApiClient, key: string, until: number 
 }
 
 /** What `POST /api/super/browser` answers (super-sag-panel C6). */
-export interface PanelBrowserAnswer { ok: boolean; state?: string; reason?: string; error?: string; /** An Inspect pick (validated by `readWebPick` before use). */ pick?: unknown }
+export interface PanelBrowserAnswer {
+  ok: boolean; state?: string; reason?: string; error?: string;
+  /** An Inspect pick (validated by `readWebPick` before use). */ pick?: unknown;
+  /** A `copy`: the page's selected text, whether it sits in an editable field, and its mark for the cut. */
+  text?: unknown; editable?: unknown; mark?: unknown;
+}
 
 /** `POST /api/super/browser` — the owner drives the Super panel's browser. Null when refused or unreachable. */
 export async function postPanelBrowser(api: ApiClient, body: Record<string, unknown>): Promise<PanelBrowserAnswer | null> {

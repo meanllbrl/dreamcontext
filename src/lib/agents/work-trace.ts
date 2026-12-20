@@ -29,6 +29,7 @@ import { defaultToolId, getAdapter, listAdapters, resolveToolId } from '../agent
 import { isCodexRollout, readTranscriptText } from '../codex-rollout.js';
 import { globalAgentHome, memberScope, type MemberScope } from './scope.js';
 import { isSafeAutomationSlug } from './slot.js';
+import { narrationText } from '../narration.js';
 
 // ─── Shape (D2) ─────────────────────────────────────────────────────────────
 
@@ -307,7 +308,10 @@ function assistantBlocks(rec: Rec): { text: string; tool: boolean; any: boolean 
   for (const b of content) {
     if (!b || typeof b !== 'object') continue;
     const block = b as { type?: unknown; text?: unknown; thinking?: unknown };
+    const narration = narrationText(block);
     if (block.type === 'text' && typeof block.text === 'string') { text += `${block.text}\n`; if (block.text.trim()) any = true; }
+    // Words to him kept as `thinking` on disk (narration.ts): a reply like any text.
+    else if (narration) { text += `${narration}\n`; any = true; }
     else if (block.type === 'tool_use') { tool = true; any = true; }
     else if (block.type === 'thinking' || block.type === 'redacted_thinking') any = true;
   }

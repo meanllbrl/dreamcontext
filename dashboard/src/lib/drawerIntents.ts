@@ -102,11 +102,40 @@ export function arrivalCovers(intent: DrawerIntent, shownReady: boolean): boolea
   return intent.kind !== 'open-session' && !shownReady;
 }
 
+/**
+ * Is the tapped phone row the chat already on screen under the home (sohbet-anlik-acilis)? Then
+ * the tap only takes the home away: no opening layer stands in for a chat that is drawn.
+ * `facts` is what the project last reported (its chat area open, the Super stage or a member's
+ * conversation not over it, the tab on screen).
+ */
+export function tappedChatOnScreen(
+  intent: DrawerIntent,
+  facts: { chatOpen: boolean; superSelected: boolean; member?: string; activeChatId?: string } | undefined,
+): boolean {
+  if (intent.kind !== 'open-chat' || intent.row.kind !== 'open' || intent.row.row.kind !== 'tab') return false;
+  if (!facts || !facts.chatOpen || facts.superSelected || facts.member) return false;
+  return !!facts.activeChatId && facts.activeChatId === intent.row.row.id;
+}
+
 /** A click that opens something on the chat area: the project lands on it from its first frame
  *  (`AgentSurface`'s arrival), never on the page it would otherwise start on. */
 export function landsOnChat(intent: DrawerIntent): boolean {
   return intent.kind !== 'rename-window' && intent.kind !== 'close-window' && intent.kind !== 'move-window'
     && intent.kind !== 'close-chat' && intent.kind !== 'page';
+}
+
+/**
+ * Does this intent run on the project's KEPT facts, without waiting for the Mac's live
+ * capabilities and its tab roster (sohbet-anlik-acilis)? On the phone, a chat row opens a
+ * conversation that already exists (a tab, a running chat of the Mac adopted passively, the
+ * Super's mirror): nothing is started, so a removed claude CLI cannot refuse it, and a tab the
+ * roster restores later is deduped against the one this opened (`mergeStoredRoster`). The roster
+ * read is two sequential round trips over the tunnel (sessions, then live-chats; 0.6 s median,
+ * 5 s at p90 on a busy Mac), and the tap's skeleton stood for all of it. Anything that may START
+ * a chat still waits for the live answer.
+ */
+export function runsOnKeptFacts(intent: DrawerIntent, phone: boolean): boolean {
+  return phone && intent.kind === 'open-chat';
 }
 
 /** One chat tab a mounted project publishes for the drawer's chat rows: the phone stack's tab

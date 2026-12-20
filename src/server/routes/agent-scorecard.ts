@@ -9,6 +9,7 @@
  *   POST /api/agents/:slug/scorecard/lessons/:id/undo
  *   POST /api/agents/:slug/scorecard/lessons/:id/use
  *   POST /api/agents/:slug/scorecard/goal                {insight, baseline?, target} | {clear: true}
+ *   POST /api/agents/:slug/scorecard/watch               {insight, op: 'add'|'remove', project?}   (what it watches)
  *   POST /api/agents/:slug/scorecard/check               {run}   (Try again)
  *   POST /api/agents/:slug/scorecard/draft               {run, slot?}   (Try again; slot: a correction's)
  *   POST /api/agents/:slug/scorecard/fresh
@@ -28,14 +29,14 @@ import { runChildAlive } from '../../lib/automations/store.js';
 import { agentActivity, runIsActive, type AgentActivity } from '../automation-job.js';
 import { findLiveChat } from './agent-chat-live.js';
 import {
-  SCORECARD_LIMITS, ScorecardRefused, askState, effectiveState, projectKeyOfRun, readScorecard, runInProject, runKeyFor, sessionKeyOf, startFresh,
+  SCORECARD_LIMITS, ScorecardRefused, askState, effectiveState, isSuperSubject, projectKeyOfRun, readScorecard, runInProject, runKeyFor, sessionKeyOf, startFresh,
   withScorecard, type MemberCard, type Rating, type ScorecardScope,
 } from '../../lib/agents/scorecard.js';
 import {
-  addCriterion, assertNotRunning, clearGoal, goalCandidates, goalSeries, moveRating, openRequestCount, ownerBlockChars, rateRun, rateableRuns, removeCriterion,
-  setGoal, setVerdict, trendOf, undoLesson, useLesson,
+  addCriterion, assertNotRunning, clearGoal, goalCandidates, goalSeries, moveRating, openRequestCount, ownerBlockChars, rateRun, rateableRuns, refuseSuperExtra, removeCriterion,
+  setGoal, setVerdict, trendOf, undoLesson, unwatchInsight, useLesson, watchInsight, watchView,
 } from '../../lib/agents/scorecard-ops.js';
-import { spawnScorecardJob, type SpawnScorecardFn } from '../../lib/agents/scorecard-judge.js';
+import { ownerRuleLines, spawnScorecardJob, type SpawnScorecardFn } from '../../lib/agents/scorecard-judge.js';
 import { markRated } from '../telegram/rate.js';
 import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
 import { subjectOfKey } from '../../lib/agents/run-key.js';
@@ -80,6 +81,8 @@ export function phoneScope(req: Pick<IncomingMessage, 'socket'>, card: MemberCar
     checks: Object.fromEntries(Object.entries(card.checks).filter(([k]) => ok(k))),
     lessons: card.lessons.filter((l) => ok(l.run)),
     goal: card.goal && isMacExposed(card.goal.project?.vault) ? card.goal : null,
+    // What it watches: only bindings of a project the phone may reach (plan uye-insight-izleme D11).
+    watch: (card.watch ?? []).filter((w) => isMacExposed(w.project?.vault)),
     usedQuoteTurns: [],
   };
 }
@@ -158,6 +161,8 @@ export async function handleScorecardGet(req: IncomingMessage, res: ServerRespon
         : { insight: card.goal.insight, project: card.goal.project, here: false };
     }
     const phone = isPhoneSocket(req);
+    // The goal row and what it watches, from the Lab cache only (plan uye-insight-izleme C7).
+    const watched = watchView(projectRoot, card, nowMs);
     // The Rate window's "Which job?" list (plan serbest-puan): the member's chat replies of the
     // last two weeks, on the first page only (the runs come from the list itself).
     let replies: Array<{ key: string; runKey: string; title: string; at: string; rated: boolean }> = [];
@@ -173,8 +178,18 @@ export async function handleScorecardGet(req: IncomingMessage, res: ServerRespon
         replies = [];
       }
     }
+    // The Super's held lessons name his rule (`rule:<id>`, `dup:<id>`): the card quotes its words,
+    // read only and only for the ids its lessons name (plan super-yildiz D7).
+    let rules: Record<string, string> | undefined;
+    if (isSuperSubject(params.slug)) {
+      const named = new Set(card.lessons.flatMap((l) => (l.flags ?? []).map((f) => /^(?:rule|dup):(.+)$/.exec(f)?.[1]).filter((x): x is string => !!x)));
+      if (named.size > 0) {
+        try { rules = Object.fromEntries(ownerRuleLines(projectRoot).filter((r) => named.has(r.id)).map((r) => [r.id, r.text])); } catch { rules = undefined; }
+      }
+    }
     sendJson(res, 200, {
-      card: { ...card, goal: undefined, usedQuoteTurns: undefined, telegramAsks: undefined },
+      card: { ...card, goal: undefined, watch: undefined, usedQuoteTurns: undefined, telegramAsks: undefined },
+      ...(rules ? { rules } : {}),
       runs,
       replies,
       toRate,
@@ -184,7 +199,9 @@ export async function handleScorecardGet(req: IncomingMessage, res: ServerRespon
       ownerBlockChars: ownerBlockChars(card),
       blockWarnChars: SCORECARD_LIMITS.blockWarnChars,
       goal,
-      candidates: phone ? [] : goalCandidates(projectRoot),
+      goalRow: watched.goal,
+      watch: watched.watch,
+      candidates: phone || isSuperSubject(params.slug) ? [] : goalCandidates(projectRoot),
       phone,
       ...(read.damaged ? { damaged: read.damaged } : {}),
     });
@@ -229,6 +246,8 @@ export const handleScorecardRate = post('rates a member\'s run', (body, { params
   const r = rateRun(projectRoot, params.slug, {
     ...(run ? { run } : {}), ...(general ? { general: true } : {}), ...(chat ? { chat } : {}),
     stars, note: str(body.note), by: 'owner', via: 'mac',
+    // His Undo of a cleared agent reading: it comes back as the agent's, with the words it read.
+    ...(body.reading && typeof body.reading === 'object' ? { reading: { quote: str((body.reading as Record<string, unknown>).quote)?.slice(0, 500) } } : {}),
   });
   if (r.draft) spawnJob({ kind: 'draft', projectRoot, member: params.slug, run: r.runKey, ...(r.slot ? { slot: r.slot } : {}) });
   // The run's Telegram stars follow (W3 C12); never fails the route.
@@ -283,9 +302,23 @@ export const handleScorecardGoal = post('links a member\'s goal', (body, { param
   return setGoal(projectRoot, params.slug, { insight, target, baseline });
 });
 
+/** Watch or stop watching one insight (plan uye-insight-izleme C7): the owner's, by key (D15). */
+export const handleScorecardWatch = post('changes what a member watches', (body, { params, projectRoot }) => {
+  const insight = str(body.insight);
+  if (!insight) throw new ScorecardRefused('invalid_args', 400, 'Pick a Lab insight.');
+  if (body.op === 'add') return watchInsight(projectRoot, params.slug, insight, 'owner');
+  if (body.op === 'remove') {
+    const project = body.project === undefined || body.project === null ? null : str(body.project);
+    if (project === undefined) throw new ScorecardRefused('invalid_args', 400, 'project is a project key.');
+    return unwatchInsight(projectRoot, params.slug, insight, 'owner', project);
+  }
+  throw new ScorecardRefused('invalid_args', 400, 'op is add or remove.');
+});
+
 /** Try again: the route refuses a live `running` itself, before any spawn (C5). */
 function retry(kind: 'check' | 'draft'): Handler {
   return post(kind === 'check' ? 'checks a run again' : 'writes a lesson again', (body, { params, projectRoot }) => {
+    if (kind === 'check') refuseSuperExtra(params.slug, 'checks');
     const run = str(body.run);
     if (!run) throw new ScorecardRefused('invalid_args', 400, 'Name the run.');
     const { card, scope } = readScorecard(projectRoot, params.slug);

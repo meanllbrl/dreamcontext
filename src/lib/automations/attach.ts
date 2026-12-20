@@ -167,8 +167,11 @@ export function detachRoutine(contextRoot: string, slug: string, now: Date = new
     updated: now.toISOString(),
     // Never the member's photo: a photo file is per slug, and removing either member would delete it.
     photo: null,
-    model: member.model ?? null,
-    effort: member.effort ?? null,
+    // The routine's own model and effort win (a cheap one stays cheap), else the member's.
+    model: jobPart.model ?? member.model ?? null,
+    effort: jobPart.effort ?? member.effort ?? null,
+    // Where its result also goes stays where it went (still approved by the owner, hashed).
+    ...(jobPart.post?.length ? { post: jobPart.post } : {}),
     ...(member.tool ? { tool: member.tool, ...(member.account ? { account: member.account } : {}) } : {}),
     learning: member.learning,
     ...(member.whiteboard ? { whiteboard: member.whiteboard } : {}),

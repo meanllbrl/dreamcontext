@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
+import { useVault } from '../../context/VaultContext';
 import './FullscreenOverlay.css';
 
 interface Props {
@@ -32,8 +33,13 @@ export function FullscreenOverlay({ label, actions, onClose, children }: Props) 
   const { t } = useI18n();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
+  // A project kept alive behind another (hidden + inert) still mounts its overlays: their
+  // document-level keys must not steal Esc and Tab from the project on screen.
+  const { isActive } = useVault();
+  const activeRef = useRef(isActive);
   useEffect(() => {
     onCloseRef.current = onClose;
+    activeRef.current = isActive;
   });
 
   useEffect(() => {
@@ -56,6 +62,7 @@ export function FullscreenOverlay({ label, actions, onClose, children }: Props) 
     // Esc would stop closing and Tab would walk into the page behind the dialog.
     // Capture also lets stopPropagation shield other document-level Esc handlers.
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!activeRef.current || !overlay.isConnected || overlay.closest('[inert],[hidden]')) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         onCloseRef.current();

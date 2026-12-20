@@ -24,6 +24,7 @@ import {
   type InsightSize,
   type InsightSource,
   type InsightWidth,
+  type PullConfig,
   type RefreshConfig,
   type Render,
   type TweakDecl,
@@ -246,6 +247,25 @@ export function parseRefresh(v: unknown): RefreshConfig {
   return out;
 }
 
+/** Default and ceiling for a pull step's wall clock, in seconds. */
+export const PULL_TIMEOUT_DEFAULT_SECONDS = 300;
+export const PULL_TIMEOUT_MAX_SECONDS = 1800;
+
+/**
+ * `pull: pull/x.mjs` or `pull: { file, timeout_seconds? }`. A declared but
+ * malformed block keeps an EMPTY file (never dropped): the sync then fails
+ * loudly instead of silently skipping the pull and serving old data.
+ */
+export function parsePull(v: unknown): PullConfig {
+  const r = asRecord(v);
+  const file = typeof v === 'string' ? v.trim() : typeof r?.file === 'string' ? r.file.trim() : '';
+  const raw = r ? Number(r.timeout_seconds) : NaN;
+  const timeout_seconds = Number.isFinite(raw) && raw > 0
+    ? Math.min(Math.round(raw), PULL_TIMEOUT_MAX_SECONDS)
+    : PULL_TIMEOUT_DEFAULT_SECONDS;
+  return { file, timeout_seconds };
+}
+
 function toStringArray(v: unknown): string[] {
   if (Array.isArray(v)) return v.map((s) => String(s).trim()).filter(Boolean);
   if (typeof v === 'string') return v.split(',').map((s) => s.trim()).filter(Boolean);
@@ -274,6 +294,8 @@ export function readInsightFile(filePath: string): InsightManifest {
     height: toHeight(data.height),
     source: parseSource(data.source),
     refresh: parseRefresh(data.refresh),
+    // Present only when declared, so a manifest without one reads exactly as before.
+    ...(data.pull !== undefined && data.pull !== null ? { pull: parsePull(data.pull) } : {}),
     tweaks: parseTweaks(data.tweaks),
     tweaks_from: parseTweaksFrom(data.tweaks_from, slug),
     binding: parseBinding(data.binding),

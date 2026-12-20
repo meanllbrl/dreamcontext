@@ -6,6 +6,7 @@ import { RequestError } from '../api/client';
 import { phoneAllows } from '../lib/phoneSurface';
 import { pollMs } from '../lib/windowActivity';
 import type { ScheduleSlot } from '../../../src/lib/automations/types.js';
+import type { PendingChange } from './useAgents';
 import { bumpPhotoEpoch } from '../components/agents/photoEpoch';
 import { shrinkPhoto } from '../lib/shrinkPhoto';
 
@@ -126,6 +127,10 @@ export interface AutomationSummary {
   approvalReason: ApprovalReason | null;
   /** Approved, running on its last approved text, while a newer version waits for the owner's card. Optional: an older server sends none. */
   changeWaits?: boolean;
+  /** What waits, said by name (onay-paneli D8): only while a change waits. Optional: an older server sends none. */
+  pendingChange?: PendingChange | null;
+  /** Copies of one Super schedule's job (onay-paneli C2): the first slug of the group, else null. */
+  twinGroup?: string | null;
   cache: AutomationCacheSummary | null;
   review: 'off' | 'agent' | 'output';
   /** The question currently holding this automation, if any (either an
@@ -313,6 +318,8 @@ export interface AutomationManifestDetail {
   target?: string;
   /** Hashed when `telegram`/`auto`, LAST: where the result goes; `''` = the Mac only. */
   reply?: string;
+  /** Hashed when non-empty, LAST: the groups (`tg-group:<id>`) and channels (`slack:<id>`) the ok summary is also posted to. */
+  post?: string[];
   /** Hashed when set, LAST (kosullu-otomasyon): the script a scheduled fire runs before the agent
    *  wakes; null = none. `conditionWake` false = wake when it is NOT true. */
   condition?: string | null;
@@ -409,18 +416,15 @@ export interface AutomationRunJob {
 
 /** List every automation (for the board). Empty on an older backend / no route. */
 /** `enabled: false` reads nothing (a Chat composer not bound to an agent asks for no list). */
-export function useAutomations(opts: { enabled?: boolean; pollEveryMs?: number } = {}) {
+export function useAutomations(opts: { enabled?: boolean } = {}) {
   const api = useApi();
   return useQuery({
     queryKey: ['automations'],
     queryFn: () => api.get<{ automations: AutomationSummary[] }>('/automations').then((r) => r.automations),
     retry: 0,
+    // Refreshed by the change hub when its kinds move; a hidden project's drawer rows re-read
+    // it through `onKindsMoved` (DrawerFactsBridge), never on a timer (W2 C10).
     enabled: opts.enabled ?? true,
-    // The new shell's drawer keeps a hidden project's team rows fresh while it is on screen
-    // (D5); every other caller keeps the instance's default cadence.
-    ...(opts.pollEveryMs ? {
-      refetchInterval: () => pollMs(opts.pollEveryMs ?? 0),
-    } : {}),
   });
 }
 
@@ -635,6 +639,9 @@ export interface AutomationDraft {
   review?: 'off' | 'agent' | 'output';
   /** Edit only, his own automation: its results reach Telegram too (`telegram`) or not (`mac`). */
   reply?: 'telegram' | 'mac';
+  /** Edit only: the groups and channels the ok summary is also posted to ([] = none). A new one
+   *  goes with the owner key (slack-izin-profili C5). */
+  post?: string[];
 }
 
 /**
@@ -667,7 +674,8 @@ export function useUpdateAgent() {
   const api = useApi();
   return useMutation({
     mutationFn: ({ slug, draft }: { slug: string; draft: Partial<AutomationDraft> }) =>
-      api.post<{ automation: AutomationSummary }>(`/automations/${slug}/update`, draft).then((r) => r.automation),
+      // A save that names where the result goes carries the owner key (a new group or channel needs it).
+      (draft.post !== undefined ? api.ownerPost<{ automation: AutomationSummary }>(`/automations/${slug}/update`, draft) : api.post<{ automation: AutomationSummary }>(`/automations/${slug}/update`, draft)).then((r) => r.automation),
     onSuccess: (_data, { slug }) => {
       queryClient.invalidateQueries({ queryKey: ['automations'] });
       queryClient.invalidateQueries({ queryKey: ['automations', slug] });
@@ -854,7 +862,7 @@ export function useAutomationQuestions() {
   return useQuery({
     queryKey: ['automations-questions'],
     queryFn: () => api.get<{ questions: AutomationQuestion[] }>('/automations/questions').then((r) => r.questions),
-    refetchInterval: () => pollMs(5000),
+    // An answer from a thread or the CLI moves the automations kind: the change hub re-reads it.
     refetchOnWindowFocus: true,
     retry: 0,
   });
@@ -1083,13 +1091,28 @@ export function useAgentFeed(
     enabled: phoneAllows('GET', '/api/automations/threads'),
     // Fast while a run is in flight — one this window started, or one the feed
     // itself reports holding a slot — so its answer lands as it is written.
-    refetchInterval: (query) => pollMs(
+    // Otherwise the change hub refreshes it when the channel's files move (C4).
+    refetchInterval: (query) => (
       live
       || Object.keys(query.state.data?.runSlots ?? {}).length > 0
       || Object.keys(query.state.data?.working ?? {}).length > 0
-        ? 2_000 : 15_000
+        ? pollMs(2_000) : false
     ),
-    refetchOnWindowFocus: true,
+    retry: 0,
+  });
+}
+
+/**
+ * The rail's badge: the channel's unread count and whether an agent works, without the feed's
+ * messages (plan yeniden-indirme-kok C5). Fast while one works, else refreshed by the change hub.
+ */
+export function useAgentUnread() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['automations', 'threads-unread'],
+    queryFn: () => api.get<{ unread: number; working: boolean }>('/automations/threads/unread'),
+    enabled: phoneAllows('GET', '/api/automations/threads/unread'),
+    refetchInterval: (query) => (query.state.data?.working ? pollMs(2_000) : false),
     retry: 0,
   });
 }
@@ -1124,8 +1147,9 @@ export function useAgentThread(slug: string | null, runId: string | null) {
         `/automations/${slug}/thread?run=${encodeURIComponent(runId ?? '')}`,
       ),
     enabled: !!slug && !!runId,
-    // Fast while the agent works, so its posts and the end of the turn land as they happen.
-    refetchInterval: (query) => pollMs(query.state.data?.working ? 2_000 : 15_000),
+    // Fast while the agent works, so its posts and the end of the turn land as they happen;
+    // otherwise the change hub refreshes it when the project's automations move (C4).
+    refetchInterval: (query) => (query.state.data?.working ? pollMs(2_000) : false),
     retry: 0,
   });
 }

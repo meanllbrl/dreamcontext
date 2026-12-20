@@ -6,9 +6,10 @@
  *    sends: a bad id, a version or nonce outside the window, a bad fractional index, a duplicate.
  *  - DROP (listed in `dropped`; the answer carries the server copy) an element that loses the merge,
  *    is of a type outside D3, carries `customData`, whose disk copy is a widget, an HTML frame, an
- *    embeddable or locked, that is live over a disk tombstone (no revival), or an image the board
- *    does not already hold as that same picture (a guest adds no image, not even a copy of one on
- *    the board; he may move or delete one he sees).
+ *    embeddable or locked, that is live over a disk tombstone (no revival), or an image whose
+ *    picture the guest has no right to: a NEW image must name a picture live on the board (a copy
+ *    of one he sees) or one sent through this link's upload route (`ctx.guestFiles`, owner 2 Dec:
+ *    an Edit guest pastes, drops and inserts pictures); an existing image never changes picture.
  *
  * What it keeps is normalised: a link stays only when it is http(s) to a public host (or is the
  * disk copy's own link, or the projected `null` over a disk link the guest never saw); references
@@ -33,6 +34,8 @@ export class GuestEditRefusal extends Error {
 export interface GuestFilterContext {
   /** Hosts a guest link may never point at: the dashboard's and every share's own (lower case). */
   selfHosts?: readonly string[];
+  /** Picture ids this link's guests stored through `POST /__share/files/:id`. */
+  guestFiles?: ReadonlySet<string>;
 }
 
 export interface GuestFilterOutcome {
@@ -140,6 +143,7 @@ export function guestFilter(disk: readonly WhiteboardElement[], incoming: unknow
   }
   const pictures = guestPictureIds(guestElements(disk));
   const selfHosts = ctx.selfHosts ?? [];
+  const guestFiles = ctx.guestFiles ?? new Set<string>();
 
   // Every element is checked for shape first: one malformed element refuses the whole save.
   const seen = new Set<string>();
@@ -162,8 +166,9 @@ export function guestFilter(disk: readonly WhiteboardElement[], incoming: unknow
     if (el.customData !== undefined && el.customData !== null) { drop(); continue; }
     if (cur && guestLocked(cur)) { drop(); continue; }
     if (cur && cur.isDeleted === true && el.isDeleted !== true) { drop(); continue; }
-    if (el.type === 'image' && (!cur || cur.type !== 'image' || el.fileId !== cur.fileId)) { drop(); continue; }
-    if (el.type === 'image' && el.isDeleted !== true && !(typeof el.fileId === 'string' && pictures.has(el.fileId))) { drop(); continue; }
+    if (el.type === 'image' && cur && (cur.type !== 'image' || el.fileId !== cur.fileId)) { drop(); continue; }
+    if (el.type === 'image' && !cur && !(typeof el.fileId === 'string' && (pictures.has(el.fileId) || guestFiles.has(el.fileId)))) { drop(); continue; }
+    if (el.type === 'image' && cur && el.isDeleted !== true && !(typeof el.fileId === 'string' && (pictures.has(el.fileId) || guestFiles.has(el.fileId)))) { drop(); continue; }
 
     const out: WhiteboardElement = structuredClone(el);
     // A plain element keeps the disk copy's own customData (a group tag the projection hid).

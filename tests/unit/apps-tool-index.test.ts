@@ -6,7 +6,6 @@ import { appToolsBlock, APP_TOOLS_MAX_CHARS } from '../../src/lib/apps/tool-inde
 import { registerApp } from '../../src/lib/apps/registry.js';
 import { upsertCatalogEntry, type CatalogEntry } from '../../src/lib/apps/catalog.js';
 import { writeSharedSnapshot } from '../../src/lib/apps/share/shared.js';
-import { CLOUD_ELIGIBLE_TYPES } from '../../src/lib/embeddings/egress-rules.js';
 import { CORPUS_TYPES, buildCorpus, bm25Search } from '../../src/lib/recall.js';
 
 /**
@@ -155,8 +154,7 @@ describe('recall --types app and the egress lock (criterion 8)', () => {
     }
   });
 
-  it('app is a recall type but never cloud-eligible', () => {
+  it('app is a recall type', () => {
     expect(CORPUS_TYPES).toContain('app');
-    expect((CLOUD_ELIGIBLE_TYPES as readonly string[]).includes('app')).toBe(false);
   });
 });

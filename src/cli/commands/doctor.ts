@@ -1,6 +1,5 @@
 import { Command } from 'commander';
-import { churnSentence, indexStopSentence, recallCloudStatus } from '../../lib/recall-cloud-config.js';
-import { cloudIndexReady } from '../../lib/embeddings/vector-store.js';
+import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import chalk from 'chalk';
@@ -38,6 +37,7 @@ import { inspectJsonArray } from '../../lib/json-file.js';
 import { readSetupConfig, isLearningEnabled } from '../../lib/setup-config.js';
 import { hasInvalidSleepThresholds } from '../../lib/sleep-consolidation.js';
 import { isKnownSleepModel } from '../../lib/sleep-settings.js';
+import { invalidRules } from '../../lib/rules-store.js';
 import { hasPeopleLayout, listPeople, personFilePath } from '../../lib/people-store.js';
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { readFrontmatter } from '../../lib/frontmatter.js';
@@ -54,6 +54,15 @@ import { resolveBudget, HOOK_OUTPUT_MAX_CHARS, SNAPSHOT_DELIVERY_CHAR_LIMIT, HAR
 import { sessionStartPartsInstalled } from '../../lib/hook-delivery.js';
 import { scanContextDelivery } from '../../lib/context-delivery-audit.js';
 import type { NeverEvictSectionId } from '../../lib/snapshot-caps.js';
+import { listWhiteboards, readWhiteboard } from '../../lib/whiteboards/store.js';
+import { boardDuplicates, duplicateLines, hasDuplicates } from '../../lib/whiteboards/design-duplicates.js';
+import { buildMemoryIndex } from '../../lib/memory-index.js';
+import { memoryVersion } from '../../lib/memory-version.js';
+import { folderBytes, memoryBackupRoot, memoryV2PressedAt, readStoredReport } from '../../lib/memory-v2-activate.js';
+import { homedir as osHomedir } from 'node:os';
+import { readMemoryTags, MEMORY_TAGS_REL } from '../../lib/memory-tags.js';
+import { hasRecordsStore, loadFold } from '../../lib/records-store.js';
+import { closedGateLine, personGate } from '../../lib/person-gate.js';
 
 /**
  * Remove content that represents documented mentions of placeholder syntax
@@ -837,32 +846,107 @@ export function checkObjectives(root: string): CheckResult[] {
  * the lab entries) and points the user at the fix (`lab credentials set`
  * re-runs the gitignore-first ordering).
  */
+/** Backups older than this are listed (info only, never deleted: plan hafiza-v2-ayar Build notes). */
+const MEMORY_BACKUP_OLD_MS = 30 * 24 * 60 * 60 * 1000;
+
+function humanSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v >= 10 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
+/** The mark `core/memory.json` was ever committed in the brain's git history (one bounded git call). */
+function markEverInGit(root: string): boolean {
+  try {
+    const out = execFileSync('git', ['-C', root, 'log', '-1', '--format=%h', '--', 'core/memory.json'], {
+      encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000,
+    });
+    return out.trim().length > 0;
+  } catch { return false; }
+}
+
 /**
- * Cloud recall tier: where the vault stands (local by default), and anything an owner should look at —
- * a grant made from the dashboard, a stale consent, a missing key, an index that stopped updating, an
- * unbuilt index. Churn is reported with its evidence; it never pauses anything.
+ * The memory version (plan hafiza-v2-ayar C1, D1, D11): a mark that does not read cleanly is an
+ * error (the brain stays V2, one way); a move report with no mark is a press that stopped on this
+ * Mac (info: press again), another Mac's press that has not finished (info: its report synced, no
+ * mark was ever committed), or a mark removed by hand (warning: git once had it); move backups older than 30
+ * days are listed with their size (info, nothing is deleted). A plain V1 brain (no mark, no report)
+ * gets no line at all, so its doctor output stays as before.
  */
-export function checkRecallTier(root: string, home?: string): CheckResult[] {
-  const name = 'Recall tier';
-  const st = recallCloudStatus(root, home);
-  const fix = 'dreamcontext recall cloud status';
-  if (st.consent === 'none') return [{ name, status: 'ok', message: 'local (cloud recall is not enabled for this vault)' }];
-  const problems: string[] = [];
-  if (st.consent === 're-consent-required') problems.push('consent is stale (the disclosure changed): run `dreamcontext recall cloud enable <tier>` again');
-  if (!st.key) problems.push('consented, but no recall key is set, so recall runs on the local tier');
-  if (st.consentSurface === 'dashboard') problems.push('consent was granted from the dashboard: confirm that was you (~/.dreamcontext/recall-cloud-audit.log)');
-  if (st.indexStop) problems.push(`the meaning index is stale: ${indexStopSentence(st.indexStop)}`);
-  if (st.churn) problems.push(`churn noticed: ${churnSentence(st.churn)}`);
-  if (st.consent === 'valid' && !cloudIndexReady(root, 'voyage-4')) problems.push('the cloud index is not built yet: run `dreamcontext recall cloud index`');
-  if (problems.length === 0) return [{ name, status: 'ok', message: `${st.tier} (consent via ${st.consentSurface}, key ${st.keySource})` }];
-  return [{
-    name,
-    status: 'warn',
-    message: `${st.tier}: ${problems.join('; ')}`,
-    code: 'doctor/recall-tier',
-    evidence: { tier: st.tier, consent: st.consent, surface: st.consentSurface, key: st.key, indexStop: st.indexStop, churn: st.churn },
-    supportedFixes: [fix],
-  }];
+export function checkMemoryVersion(root: string, home: string = osHomedir(), now: number = Date.now()): CheckResult[] {
+  const name = 'Memory version';
+  const results: CheckResult[] = [];
+  const info = memoryVersion(root);
+  const report = readStoredReport(root);
+  if (info.problem === 'malformed') {
+    results.push({
+      name, status: 'error', code: 'doctor/memory-mark-malformed',
+      message: 'core/memory.json does not read cleanly. The project stays on memory V2 (the move is one way); restore the file from git so it reads {"version": 2, ...} again.',
+      subject: { file: 'core/memory.json' },
+    });
+  } else if (info.problem === 'symlink' || info.problem === 'not-a-file') {
+    results.push({
+      name, status: 'warn', code: 'doctor/memory-mark-blocked',
+      message: 'core/memory.json is a link or not a regular file, so it is ignored (memory V1) and Move to V2 is refused until it is removed.',
+      subject: { file: 'core/memory.json' },
+    });
+  } else if (info.version === 1 && report) {
+    if (report.press && memoryV2PressedAt(root)) {
+      results.push({
+        name, status: 'info', code: 'doctor/memory-move-stopped',
+        message: 'A move to memory V2 stopped before it finished; press Move to V2 again (Settings › Memory › Memory search).',
+        evidence: { press: report.press, backupDir: report.backupDir },
+      });
+    } else if (!markEverInGit(root)) {
+      // Not this Mac's press and no mark was ever committed: another Mac's press stopped before its
+      // mark and its report came here with `state/`. Nothing was removed.
+      results.push({
+        name, status: 'info', code: 'doctor/memory-move-elsewhere',
+        message: 'A move to memory V2 was started on another Mac and has not finished. This project stays on memory V1 until it does; nothing to do here.',
+        evidence: { press: report.press },
+      });
+    } else {
+      results.push({
+        name, status: 'warn', code: 'doctor/memory-mark-removed',
+        message: 'This project has a memory V2 move report but no core/memory.json mark: the mark was removed by hand. The project now runs memory V1; restore core/memory.json from git to return to V2.',
+        subject: { file: 'core/memory.json' }, evidence: { press: report.press },
+      });
+    }
+  } else if (info.version === 2) {
+    results.push({ name, status: 'ok', message: `V2${info.since ? ` since ${info.since}` : ''}` });
+  } else {
+    // A plain V1 brain: doctor prints exactly what it printed before memory V2 existed (V1 parity).
+    return results;
+  }
+
+  // Backup folders older than 30 days (any project's: they share one folder on this Mac).
+  try {
+    const base = memoryBackupRoot(home);
+    if (existsSync(base) && !lstatSync(base).isSymbolicLink()) {
+      const old: string[] = [];
+      let bytes = 0;
+      for (const n of readdirSync(base)) {
+        const p = join(base, n);
+        let st;
+        try { st = lstatSync(p); } catch { continue; }
+        if (!st.isDirectory() || st.isSymbolicLink()) continue;
+        if (now - st.mtimeMs < MEMORY_BACKUP_OLD_MS) continue;
+        old.push(n);
+        bytes += folderBytes(p);
+      }
+      if (old.length > 0) {
+        results.push({
+          name: 'Memory backups', status: 'info', code: 'doctor/memory-backups-old',
+          message: `${old.length} memory move backup${old.length === 1 ? '' : 's'} older than 30 days (${humanSize(bytes)} in all) in ${base}. Nothing is deleted; remove them yourself once you are sure.`,
+          evidence: { folders: old, bytes },
+        });
+      }
+    }
+  } catch { /* the backups folder cannot be read: nothing to list */ }
+  return results;
 }
 
 export function checkLab(root: string): CheckResult[] {
@@ -1024,6 +1108,29 @@ export function checkLab(root: string): CheckResult[] {
     results.push({ name: 'Lab', status: 'ok', message: `lab/insights/ (${insights.length} insight(s))` });
   }
   return results;
+}
+
+/**
+ * His rules that are NOT delivered: an invalid rule (a <tag> in it, empty text) or a store that
+ * cannot be read. Said out loud so no rule of his is lost quietly; silent when every rule is fine.
+ */
+export function checkRules(root: string, home?: string): CheckResult[] {
+  let found: ReturnType<typeof invalidRules>;
+  try { found = invalidRules(root, home); } catch (e) {
+    return [{ name: 'Rules', status: 'warn', message: `could not read the rules stores: ${(e as Error).message}` }];
+  }
+  const out: CheckResult[] = [];
+  for (const r of found.rules) {
+    const where = r.member ? `member ${r.member}` : r.scope === 'me' ? 'his preferences' : 'this project';
+    out.push({
+      name: 'Rules', status: 'warn', code: 'doctor/rule-not-delivered', subject: { id: r.id, scope: r.scope, ...(r.member ? { member: r.member } : {}) },
+      message: `rule ${r.id} (${where}) is NOT delivered to agents: ${r.reason}. Fix it with \`dreamcontext learn edit ${r.id}\``,
+    });
+  }
+  for (const u of found.unreadable) {
+    out.push({ name: 'Rules', status: 'warn', code: 'doctor/rules-store-unreadable', message: `rules store ${u} cannot be read: none of its rules is delivered` });
+  }
+  return out;
 }
 
 /**
@@ -1688,6 +1795,35 @@ function checkTaskFeatureLinks(root: string): CheckResult[] {
 }
 
 /**
+ * Design boards whose masters repeat one part (master-tekrar): one warning per board, naming the
+ * groups, the theme-named masters and the unused ones, with the merge preview to run. No design
+ * board: no line.
+ */
+export function checkDesignDuplicates(root: string): CheckResult[] {
+  let rows;
+  try { rows = listWhiteboards(root).filter((r) => r.kind === 'design' && !r.corrupt); } catch { return []; }
+  if (!rows.length) return [];
+  const out: CheckResult[] = [];
+  for (const row of rows) {
+    let report;
+    try { report = boardDuplicates(root, row.slug, readWhiteboard(root, row.slug).board); } catch { continue; }
+    if (!hasDuplicates(report)) continue;
+    const masters = report.groups.reduce((n, g) => n + g.masters.length, 0);
+    out.push({
+      name: `Design duplicates: ${row.slug}`,
+      status: 'warn',
+      code: 'doctor/design-duplicates',
+      message: `${row.slug}: ${report.groups.length} possible duplicate group(s) over ${masters} masters, ${report.themeNamed.length} with a theme in the name, ${report.unused.length} unused. One real part is one master.\n    ${duplicateLines(report).join('\n    ')}`,
+      subject: { board: row.slug },
+      evidence: { groups: report.groups, themeNamed: report.themeNamed, unused: report.unused },
+      supportedFixes: [`dreamcontext whiteboard design list ${row.slug}`, ...report.groups.slice(0, 3).map((g) => g.merge)],
+    });
+  }
+  if (!out.length) out.push({ name: 'Design duplicates', status: 'ok', code: 'doctor/design-duplicates', message: `${rows.length} design board(s): no repeated masters` });
+  return out;
+}
+
+/**
  * The machine report as doctor checks (machine scope only): ok stays ok, a required check
  * that is not done is an error, anything else not done is a warning. Codes are
  * `doctor/machine-<id>`; a manual fix travels as the supported fix.
@@ -1756,6 +1892,64 @@ export async function runDoctorMachine(
   else if (warnings > 0) deps.print(`  ${chalk.green('Ready')}, ${chalk.yellow(`${warnings} recommended item${warnings > 1 ? 's' : ''} to add`)}`);
   else deps.print(`  ${chalk.green('Ready')}`);
   return machine.ready ? 0 : 1;
+}
+
+/**
+ * Memory v5 index health (plan decision 3, C1, C3): malformed or unknown tag values and unknown
+ * event paths (kept, never delivered by event), orphan sidecar tags (an id no record has: a bullet
+ * edited so its id changed; sleep re-attaches it), and one line when this person's rule store
+ * exists but the person gate is closed. Orphans are listed only for files this machine indexes
+ * under the gate: another person's file entries are never read, listed or touched. Silent (no
+ * result) when there is nothing to say, so an untagged vault's report is unchanged.
+ */
+export function checkMemoryIndex(root: string, home?: string): CheckResult[] {
+  const NAME = 'Memory index';
+  const results: CheckResult[] = [];
+  let gate: string | null = null;
+  try { gate = personGate(root, home); } catch { gate = null; }
+  try {
+    const line = closedGateLine(root, home);
+    if (line) results.push({ name: NAME, status: 'warn', message: line, code: 'doctor/memory-person-gate-closed' });
+  } catch { /* no line */ }
+  let ids = new Set<string>();
+  try {
+    const { records, notes } = buildMemoryIndex(root, { gate, ...(home ? { home } : {}) });
+    ids = new Set(records.map((r) => r.id));
+    if (notes.length > 0) {
+      results.push({
+        name: NAME,
+        status: 'warn',
+        message: `${notes.length} index note${notes.length > 1 ? 's' : ''}: ${notes.slice(0, 5).join('; ')}${notes.length > 5 ? `; … ${notes.length - 5} more (dreamcontext memory index --json)` : ''}`,
+        code: 'doctor/memory-index-notes',
+        evidence: { notes },
+        supportedFixes: ['dreamcontext memory index --json', 'the next sleep re-tags the records named here'],
+      });
+    }
+  } catch (e) {
+    results.push({ name: NAME, status: 'warn', message: `the memory index could not be built: ${errorText(e)}`, code: 'doctor/memory-index-notes' });
+    return results;
+  }
+  try {
+    // A bullet a record took the place of (the move to V2, `memory write --supersedes`) is gone on
+    // purpose: its tag is carried by that record (`guide` reads it through the chain), not an orphan.
+    let carried = new Set<string>();
+    try { if (hasRecordsStore(root)) carried = new Set(loadFold(root).fold.supersededBullets.keys()); } catch { carried = new Set(); }
+    const orphans = [...readMemoryTags(root, gate).entries()]
+      .filter(([id, tag]) => !tag.removed && !ids.has(id) && !carried.has(id))
+      .map(([id, tag]) => `${id} (${tag.file})`);
+    if (orphans.length > 0) {
+      results.push({
+        name: NAME,
+        status: 'warn',
+        message: `${orphans.length} tag${orphans.length > 1 ? 's' : ''} in ${MEMORY_TAGS_REL} name${orphans.length > 1 ? '' : 's'} no bullet (its text changed): ${orphans.slice(0, 5).join(', ')}${orphans.length > 5 ? ', …' : ''}`,
+        code: 'doctor/memory-orphan-tags',
+        subject: { file: MEMORY_TAGS_REL },
+        evidence: { orphans },
+        supportedFixes: ['dreamcontext memory tag <id> --remove (retires the tag; the rewritten bullet is tagged under its own id)'],
+      });
+    }
+  } catch { /* an unreadable sidecar is one index note already */ }
+  return results;
 }
 
 export function registerDoctorCommand(program: Command): void {
@@ -1840,8 +2034,9 @@ export function registerDoctorCommand(program: Command): void {
         ...checkTaskFeatureLinks(root),
         ...checkSharedTaskContainer(root),
         ...checkLab(root),
-        ...checkRecallTier(root),
+        ...checkMemoryVersion(root),
         ...checkTheses(root),
+        ...checkRules(root),
         checkAntigravity(),
 
         // Snapshot health. Core files FIRST so the snapshot-size message's
@@ -1852,6 +2047,8 @@ export function registerDoctorCommand(program: Command): void {
         ...checkTmpSize(root),
         checkNodeVersion(),
         ...checkTaskSyncQueue(root),
+        ...checkDesignDuplicates(root),
+        ...checkMemoryIndex(root),
 
         // Taxonomy vocabulary (non-fatal: absent means DEFAULT_VOCABULARY used)
         ...(!existsSync(join(root, 'core', 'taxonomy.json'))

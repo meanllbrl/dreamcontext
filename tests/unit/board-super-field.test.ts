@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
-  DOCK_INSET_PX, DOCK_WINDOW_PX, FIELD_INSET_PX, FIELD_LEFT_RESERVE_PX, FIELD_MIN_PX,
+  DOCK_INSET_PX, DOCK_WINDOW_PX, FIELD_INSET_PX, FIELD_LEFT_RESERVE_PX, FIELD_MIN_PX, PILL_BESIDE_PX,
   composeFieldMessage, dockReserveOf, fieldKeyAction, fieldLayout, selectionChipText, selectionSendable, settleSave, type SaveKind,
 } from '../../dashboard/src/components/whiteboard/superFieldLogic.js';
 import { PAGE_CONTEXT_RE, splitPageContext } from '../../dashboard/src/lib/superTypes.js';
@@ -187,7 +187,7 @@ describe('the component wiring', () => {
   it('a refused send keeps the words: a sync refusal keeps the draft, a later one gives them back after the composer clears', () => {
     // The Chat composer clears its draft only when the host's send returns true.
     const composer = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/chat/Composer.tsx', import.meta.url)), 'utf-8');
-    expect(composer).toMatch(/else if \(session\.send\(message\) === false\) refused = true;\s*\}\);\s*if \(refused\) return;\s*sent\(\);/);
+    expect(composer).toMatch(/else if \(session\.send\(message\) === false\) refused = true;\s*\}\);\s*if \(refused\) return done\(false\);\s*sent\(\);/);
     expect(src).toMatch(/send: \(text\) => deliverRef\.current\(text\),/);
     expect(runner).toMatch(/if \(!res\.accepted\) \{ setNote\(\{ text: refusal\(res\.reason\), bad: true \}\); restore\(h\); return false; \}/);
     // The quick turn starts after the box let go: every refusal before the job gives the words back.
@@ -271,6 +271,23 @@ describe('where the field sits (review r1/r2: one rule decides the painted box)'
     expect(fieldLayout({ width: 670, right: 1024, viewport: 1024 }, false)).toEqual({ left: 20, bottom: 68, width: 630, narrow: true, covered: false });
   });
 
+  it('a comments column open (direction A): the field leaves the pill its room in the bottom row, at every width', () => {
+    for (let width = 400; width <= 1700; width++) {
+      const box = { width, right: 1440 - 344, viewport: 1440 };
+      const l = fieldLayout(box, false, PILL_BESIDE_PX);
+      expect(l.covered, `w=${width}`).toBe(false);
+      const room = width - (l.narrow ? FIELD_INSET_PX : FIELD_LEFT_RESERVE_PX) - PILL_BESIDE_PX;
+      // Room beside the pill: the field ends before it; no room: the centred field (the pill rises).
+      if (room >= FIELD_MIN_PX) expect(l.left + l.width, `w=${width}`).toBeLessThanOrEqual(width - PILL_BESIDE_PX);
+      else expect(l).toEqual(fieldLayout(box, false));
+      expect(l.left >= zoom.right || l.bottom >= zoom.top, `w=${width}`).toBe(true);
+    }
+    // 1440 with no Boards list (canvas 1063): centred between the zoom group and the pill.
+    expect(fieldLayout({ width: 1063, right: 1080, viewport: 1440 }, false, PILL_BESIDE_PX)).toEqual({ left: 272, bottom: 20, width: 523, narrow: false, covered: false });
+    // The Super window open wins: the column is closed then, so nothing is reserved for the pill.
+    expect(fieldLayout({ width: 1063, right: 1080, viewport: 1440 }, true, 0).covered).toBe(false);
+  });
+
   it('a panel between the canvas and the window keeps part of the window off the canvas', () => {
     expect(dockReserveOf({ width: 900, right: 1100, viewport: 1440 }, true)).toBe(DOCK_WINDOW_PX + 2 * DOCK_INSET_PX - 340);
     expect(dockReserveOf({ width: 900, right: 900, viewport: 1440 }, true)).toBe(0);
@@ -296,7 +313,10 @@ describe('where the field sits (review r1/r2: one rule decides the painted box)'
       const i = page.indexOf(`${sel} {`);
       expect(page.slice(i, page.indexOf('}', i))).toMatch(/z-index: var\(--wbp-overlay-z\);/);
     }
-    expect(css).toMatch(/\.bsf-wrap \{[^}]*z-index: var\(--wbp-overlay-z, 2\);/);
+    // Intent changed (owner: the composer stays over the board's own toolbar): the composer is the
+    // page's top layer, above Excalidraw's popups (1001); the other overlays keep the shared layer.
+    expect(page).toMatch(/--wbp-composer-z: 8;/);
+    expect(css).toMatch(/\.bsf-wrap \{[^}]*z-index: var\(--wbp-composer-z, 8\);/);
     expect(css).toMatch(/\.wb-work-outline \{[^}]*z-index: var\(--wbp-overlay-z, 2\);/);
   });
 

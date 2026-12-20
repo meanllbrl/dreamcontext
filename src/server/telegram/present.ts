@@ -175,7 +175,7 @@ export function wirePresenter(hub: TelegramHub, deps: PresenterDeps): () => void
     // The same rule as its text (hub.onAssistantText): a Telegram turn, streaming, or the owner on
     // Telegram, whose every owner-facing section goes there (owner 2026-11-13: a result told on
     // Telegram whose screenshots stayed on the Mac stage).
-    if (hub.telegramTurnOf(e.sessionId) || hub.deps.handsfree?.streamsTo(ab.scope, ab.target) || hub.onTelegram(ab)) p.telegram = true;
+    if (hub.telegramTurnOf(e.sessionId) || hub.streams(ab) || hub.onTelegram(ab)) p.telegram = true;
     pending.set(e.sessionId, p);
   });
   // An event turn that answers a Telegram ref counts as a Telegram turn (M1).

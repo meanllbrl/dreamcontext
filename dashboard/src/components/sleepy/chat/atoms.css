@@ -243,6 +243,14 @@
   background: var(--color-bg-secondary);
 }
 
+/* An AI Team member (atoms.tsx `RunAvatar`): its own face fills the box, no hue disc behind it,
+   and the running ring follows the face's own rounded corners. */
+.chat-a-avatar[data-member] {
+  position: relative;
+  background: none;
+  border-radius: 28%;
+}
+
 /* A quest-party CHARACTER (atoms.tsx `AgentAvatar` with a `role`, drawn by RoleCharacter.tsx).
    No disc: the character's own silhouette is the avatar, its body carries its own hue
    (tokens.css `--role-c-*`), so the box stays transparent. A peer's logo keeps a quiet ring on

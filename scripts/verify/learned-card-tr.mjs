@@ -29,12 +29,12 @@ const dc = (...args) => {
   return id;
 };
 
-const old1 = dc('learn', 'Yapılıp yayına gitmemiş iş bırakılmaz: biten her iş canlıya çıkana kadar takip edilir.', '--scope', 'project', '--quote', 'yapılıp yayına gitmemiş iş bırakma, hepsini canlıya kadar takip et');
+const old1 = dc('learn', 'Yapılıp yayına gitmemiş iş bırakılmaz: biten her iş canlıya çıkana kadar takip edilir.', '--scope', 'project', '--paths', 'presentation/report', '--quote', 'yapılıp yayına gitmemiş iş bırakma, hepsini canlıya kadar takip et');
 const repl = dc('learn', 'Biten her iş canlıya çıkana kadar takip edilir ve her sabah tek satırda bildirilir.', '--scope', 'project', '--replaces', old1, '--quote', 'artık biten işleri her sabah tek satırda bana da bildir');
-const old2 = dc('learn', 'Müşteriye giden e-postada fiyat KDV hariç yazılır.', '--scope', 'project', '--quote', 'e-postada fiyatı KDV hariç yaz');
+const old2 = dc('learn', 'Müşteriye giden e-postada fiyat KDV hariç yazılır.', '--scope', 'project', '--paths', 'writing/email', '--quote', 'e-postada fiyatı KDV hariç yaz');
 const undone = dc('learn', 'Müşteriye giden e-postada fiyat KDV dahil yazılır.', '--scope', 'project', '--replaces', old2, '--quote', 'e-postada fiyatı artık KDV dahil yaz');
 spawnSync('node', [distIndex(REPO), 'learn', 'undo', undone], { cwd: app.proj, env, encoding: 'utf-8' });
-const said = dc('learn', 'Gece 22\'den sonra hiçbir müşteriye mesaj atılmaz.', '--scope', 'project', '--quote', 'gece 22\'den sonra kimseye mesaj atma');
+const said = dc('learn', 'Gece 22\'den sonra hiçbir müşteriye mesaj atılmaz.', '--scope', 'project', '--paths', 'communication/team', '--quote', 'gece 22\'den sonra kimseye mesaj atma');
 // His second word in other words (the same text with no transcript turn reads as a retry of the first call).
 dc('learn', 'Saat 22\'den sonra müşteriye yazılmaz.', '--same', said, '--scope', 'project', '--quote', 'yine gece yazdın, 22\'den sonra yazma demiştim');
 console.log(`seeded: replaced ${repl} (old ${old1}), undone ${undone} (old ${old2}), said again ${said}`);

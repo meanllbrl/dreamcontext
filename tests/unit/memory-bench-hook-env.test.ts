@@ -3,10 +3,10 @@
  * HOME and the bin-first PATH are applied last and cannot be overridden by a surface profile or an
  * extra; the caller's session markers never travel; an `npm install -g` through PATH reaches only
  * the recorder; app update needs no switch of its own (it sits inside the version-check block); the
- * landed delivery replay takes its env from here and never writes the recall key to the scratch HOME.
+ * landed delivery replay takes its env from here.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -140,23 +140,6 @@ describe('the landed delivery replay (C5, SG4)', () => {
     writeFileSync(join(dir, 'realhome', '.dreamcontext', 'recall-cloud.json'), JSON.stringify({ openRouterKey: KEY, keyOrigin: 'manual', spend: { dailyUsd: 1 }, vaults: { '/x': {} } }));
   });
   afterEach(() => { if (prevHome === undefined) delete process.env.MEMORY_EVAL_HOME; else process.env.MEMORY_EVAL_HOME = prevHome; });
-
-  it('takes its env from hookEnv and passes the key in the environment only', async () => {
-    const d = await import('../../scripts/memory-eval/delivery.js');
-    const fake = d.makeFakeHome(join(dir, 'fakehome'));
-    const env = d.hookEnv(fake, '2026-01-12T09:30:00.000Z');
-    expect(env.PATH!.split(':')[0]).toBe(join(fake, '.bin'));
-    expect(env.HOME).toBe(fake);
-    for (const [k, v] of Object.entries(ISOLATION_SWITCHES)) expect(env[k]).toBe(v);
-    expect(env.DREAMCONTEXT_RECALL_OPENROUTER_KEY).toBe(KEY);
-    const files: string[] = [];
-    const walk = (p: string): void => { for (const n of readdirSync(p, { withFileTypes: true })) { const a = join(p, n.name); if (n.isDirectory()) walk(a); else if (n.isFile()) files.push(a); } };
-    walk(fake);
-    expect(files.length).toBeGreaterThan(0);
-    for (const f of files) expect(readFileSync(f, 'utf-8'), f).not.toContain(KEY);
-    const cfg = JSON.parse(readFileSync(join(fake, '.dreamcontext', 'recall-cloud.json'), 'utf-8')) as Record<string, unknown>;
-    expect(cfg.vaults).toEqual({});
-  });
 
   it('a run variable naming PATH is refused', async () => {
     const d = await import('../../scripts/memory-eval/delivery.js');

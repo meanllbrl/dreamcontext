@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,6 +40,7 @@ let root = '';
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'dc-sleepcfg-'));
   mkdirSync(join(root, '_dream_context', 'state'), { recursive: true });
+  markMemoryV2(join(root, '_dream_context'));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -123,12 +133,12 @@ describe('sanitizeSleep (via readSetupConfig)', () => {
   it('reads a well-formed block back verbatim', () => {
     writeConfig({
       thresholds: { drowsy: 10, sleepy: 20, mustSleep: 30 },
-      specialists: { 'sleep-tasks': { model: 'claude-opus-5', effort: 'medium' } },
+      specialists: { 'sleep-coordinator': { model: 'claude-opus-5', effort: 'medium' } },
       maxNewTasksPerCycle: 3,
     });
     expect(readSetupConfig(root)?.sleep).toEqual({
       thresholds: { drowsy: 10, sleepy: 20, mustSleep: 30 },
-      specialists: { 'sleep-tasks': { model: 'claude-opus-5', effort: 'medium' } },
+      specialists: { 'sleep-coordinator': { model: 'claude-opus-5', effort: 'medium' } },
       maxNewTasksPerCycle: 3,
     });
   });
@@ -153,29 +163,29 @@ describe('sanitizeSleep (via readSetupConfig)', () => {
   });
 
   it('drops unknown specialist names', () => {
-    writeConfig({ specialists: { 'sleep-tasks': { effort: 'low' }, 'sleep-nonsense': { effort: 'low' } } });
-    expect(readSetupConfig(root)?.sleep?.specialists).toEqual({ 'sleep-tasks': { effort: 'low' } });
+    writeConfig({ specialists: { 'sleep-coordinator': { effort: 'low' }, 'sleep-nonsense': { effort: 'low' } } });
+    expect(readSetupConfig(root)?.sleep?.specialists).toEqual({ 'sleep-coordinator': { effort: 'low' } });
   });
 
   it('an old config still carrying a sleep-federation override parses, and the retired entry is dropped', () => {
     writeConfig({
       specialists: {
-        'sleep-tasks': { effort: 'low' },
+        'sleep-coordinator': { effort: 'low' },
         'sleep-federation': { model: 'claude-sonnet-5', effort: 'low' },
       },
     });
     expect(() => readSetupConfig(root)).not.toThrow();
-    expect(readSetupConfig(root)?.sleep?.specialists).toEqual({ 'sleep-tasks': { effort: 'low' } });
+    expect(readSetupConfig(root)?.sleep?.specialists).toEqual({ 'sleep-coordinator': { effort: 'low' } });
   });
 
   it('drops a model that would not be shell-safe (the sanitizeModel gate)', () => {
-    writeConfig({ specialists: { 'sleep-tasks': { model: 'opus; rm -rf /', effort: 'low' } } });
-    expect(readSetupConfig(root)?.sleep?.specialists).toEqual({ 'sleep-tasks': { effort: 'low' } });
+    writeConfig({ specialists: { 'sleep-coordinator': { model: 'opus; rm -rf /', effort: 'low' } } });
+    expect(readSetupConfig(root)?.sleep?.specialists).toEqual({ 'sleep-coordinator': { effort: 'low' } });
   });
 
   it.each(['xhigh', 'max', 'LOW', ''])('drops effort %s (sleep is scoped to low/medium/high)', (effort) => {
-    writeConfig({ specialists: { 'sleep-tasks': { model: 'claude-opus-5', effort } } });
-    expect(readSetupConfig(root)?.sleep?.specialists?.['sleep-tasks']).toEqual({ model: 'claude-opus-5' });
+    writeConfig({ specialists: { 'sleep-coordinator': { model: 'claude-opus-5', effort } } });
+    expect(readSetupConfig(root)?.sleep?.specialists?.['sleep-coordinator']).toEqual({ model: 'claude-opus-5' });
   });
 
   it('keeps a cap of 0 (file no tasks at all) but drops a negative one', () => {
@@ -201,21 +211,21 @@ describe('updateSetupConfig persists the sleep block', () => {
   });
 
   it('round-trips through the file, not just in memory', () => {
-    updateSetupConfig(root, { sleep: { specialists: { 'sleep-state': { model: 'claude-sonnet-5' } } } });
+    updateSetupConfig(root, { sleep: { specialists: { 'sleep-coordinator': { model: 'claude-sonnet-5' } } } });
     const raw = JSON.parse(readFileSync(join(root, '_dream_context', 'state', '.config.json'), 'utf8'));
-    expect(raw.sleep.specialists['sleep-state'].model).toBe('claude-sonnet-5');
+    expect(raw.sleep.specialists['sleep-coordinator'].model).toBe('claude-sonnet-5');
   });
 });
 
 describe('the known-model list and specialist roster', () => {
-  it('covers the four specialists the sleep flow dispatches (sleep-migration retired 2026-11-22)', () => {
-    expect([...SLEEP_SPECIALISTS]).toEqual([
-      'sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn',
-    ]);
+  it('is the one sleep coordinator (hafiza-yeni-yon D10: the four specialists merged into it)', () => {
+    expect([...SLEEP_SPECIALISTS]).toEqual(['sleep-coordinator']);
   });
 
-  it('keeps the retired sleep-federation and sleep-migration off the tunable roster', () => {
-    expect(RETIRED_SLEEP_SPECIALISTS).toEqual(['sleep-federation', 'sleep-migration']);
+  it('keeps every retired sleep agent off the tunable roster', () => {
+    expect(RETIRED_SLEEP_SPECIALISTS).toEqual([
+      'sleep-federation', 'sleep-migration', 'sleep-tasks', 'sleep-state', 'sleep-product', 'sleep-learn',
+    ]);
     for (const retired of RETIRED_SLEEP_SPECIALISTS) {
       expect(SLEEP_SPECIALISTS as readonly string[]).not.toContain(retired);
     }

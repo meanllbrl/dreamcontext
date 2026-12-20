@@ -156,14 +156,36 @@ export function dockReserveOf(box: CanvasBox, dockOpen: boolean): number {
   return Math.max(0, DOCK_WINDOW_PX + 2 * DOCK_INSET_PX - Math.max(0, box.viewport - box.right));
 }
 
+/** The Super pill beside an open comments column (direction A): its widest (232 px), its 16 px
+ *  from the column and a 20 px gap to the field. The field leaves this much of the canvas's
+ *  right free, so the pill sits beside it in the bottom row instead of rising over the board. */
+export const PILL_BESIDE_PX = 268;
+
 const COVERED: FieldLayout = { left: 0, bottom: FIELD_INSET_PX, width: 0, narrow: false, covered: true };
 
 /** One rule for every width: the field never sits under the open dock window, never on the
  *  zoom/undo group, never wider than {@link FIELD_MAX_PX}. */
-export function fieldLayout(box: CanvasBox | null, dockOpen: boolean): FieldLayout {
+export function fieldLayout(box: CanvasBox | null, dockOpen: boolean, pillBeside = 0): FieldLayout {
   if (!box || box.width <= 0) return COVERED;
   const reserve = dockReserveOf(box, dockOpen);
   const narrowCanvas = box.width < NARROW_CANVAS_PX;
+  if (reserve === 0 && pillBeside > 0) {
+    // A comments column holds the right edge and the pill sits at the canvas's bottom right: the
+    // field is centred in what is left between the zoom/undo group (or the left inset) and the
+    // pill. No room for that: the centred layout below, and the pill rises clear of the field.
+    const from = narrowCanvas ? FIELD_INSET_PX : FIELD_LEFT_RESERVE_PX;
+    const room = box.width - from - pillBeside;
+    const width = Math.floor(Math.min(FIELD_MAX_PX, room));
+    if (width >= FIELD_MIN_PX) {
+      return {
+        left: from + Math.floor((room - width) / 2),
+        bottom: narrowCanvas ? FIELD_INSET_PX + ZOOM_ROW_RISE_PX : FIELD_INSET_PX,
+        width,
+        narrow: narrowCanvas,
+        covered: false,
+      };
+    }
+  }
   if (reserve === 0) {
     // Centred: beside the zoom/undo group on a wide canvas, above it on a narrow one.
     const room = narrowCanvas ? box.width - 2 * FIELD_INSET_PX : box.width - 2 * FIELD_LEFT_RESERVE_PX;

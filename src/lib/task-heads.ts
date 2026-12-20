@@ -1,5 +1,5 @@
 import { closeSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import matter from 'gray-matter';
 import { safeVaultPath } from './vault-read.js';
 
@@ -144,6 +144,19 @@ export function readTaskHeads(contextRoot: string): TaskHead[] {
     if (head) out.push(head);
   }
   return out;
+}
+
+/**
+ * The heads of the given task files (absolute paths a listing of `<contextRoot>/state` returned), in
+ * the given order: the frontmatter only, never the body. Null where the file is gone, a symlink, outside
+ * the brain or its YAML does not parse (a reader that parsed the whole file skipped those too).
+ */
+export function readTaskHeadsOf(contextRoot: string, files: readonly string[]): Array<TaskHead | null> {
+  const stateChecked = stateFolderSafe(contextRoot);
+  return files.map((file) => {
+    const head = readTaskHead(contextRoot, basename(file), stateChecked);
+    return head && !head.broken ? head : null;
+  });
 }
 
 /** Tests only: forget every memoized head. */

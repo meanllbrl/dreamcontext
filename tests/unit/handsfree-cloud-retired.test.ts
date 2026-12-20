@@ -1,7 +1,7 @@
 // Hands-free's cloud mode (a GitHub Codespace trip: go / return, the laptop lock, transfers, the
 // cloud server) was retired on 2026-10-16; hands-free is Mac mode only. This guard fails when
-// any of its entry points comes back. "Cloud" alone is not forbidden: cloud recall
-// (recall-cloud, CloudRecallCard, isCloudEligible*) and brain cloud-sync are other features.
+// any of its entry points comes back. "Cloud" alone is not forbidden: brain cloud-sync is
+// another feature.
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';

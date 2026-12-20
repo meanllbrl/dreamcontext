@@ -2,16 +2,20 @@
  * The live-link sheet and pill as pure functions (tunel-paylasim, approved drawing rapor.html
  * sections 2 and 4). No React: the root vitest runs it as it is.
  */
-import type { EdgeStatus, GuestRound, LiveShare, ShareAccess, ShareCopy, ShareKind, ShareStage } from '../../lib/sharesApi';
+import type { EdgeStatus, GuestRound, LiveShare, ShareAccess, ShareCopy, ShareDevice, ShareKind, ShareStage } from '../../lib/sharesApi';
 
-/** Which of the sheet's four faces shows (drawing section 2: a, b, c, d). */
-export type SheetPhase = 'form' | 'starting' | 'open' | 'broken';
+/**
+ * Which of the sheet's faces shows (drawing section 2: a, b, c, d; app-sabit-pwa drawing B: a
+ * fixed App link the owner closed, kept with its link and its people).
+ */
+export type SheetPhase = 'form' | 'starting' | 'open' | 'broken' | 'closed';
 
 /** The sheet's face for the target's current share (none, or one that is closing: the form again). */
 export function sheetPhase(share: LiveShare | null): SheetPhase {
   if (!share || share.state === 'closing') return 'form';
   if (share.state === 'starting') return 'starting';
   if (share.state === 'open') return 'open';
+  if (share.state === 'closed') return 'closed';
   return 'broken';
 }
 
@@ -67,9 +71,9 @@ export function minutesOpen(openedAt: string, now: number): number {
   return Number.isNaN(t) ? 0 : Math.max(0, Math.floor((now - t) / 60_000));
 }
 
-/** The pill (drawing section 4): shown while any link is starting, open or broken; red when one broke. */
+/** The pill (drawing section 4): shown while any link is starting, open or broken; red when one broke. A closed fixed link is not live. */
 export function pillState(rows: readonly LiveShare[] | undefined): { count: number; bad: boolean } | null {
-  const live = (rows ?? []).filter((s) => s.state !== 'closing');
+  const live = (rows ?? []).filter((s) => s.state !== 'closing' && s.state !== 'closed');
   if (!live.length) return null;
   return { count: live.length, bad: live.some((s) => s.state === 'broken') };
 }
@@ -107,7 +111,7 @@ export function levelOf(share: { access?: ShareAccess } | null | undefined): Sha
 
 /** Connected guests as plain text, each with the guest label; unnamed sessions as "+N". */
 export function connectedNames(share: Pick<LiveShare, 'people' | 'guests'>, label: (name: string) => string): string {
-  const names = (share.guests ?? []).filter((n) => typeof n === 'string' && n.trim() !== '');
+  const names = (share.guests ?? []).filter((n): n is string => typeof n === 'string' && n.trim() !== '');
   const extra = Math.max(0, share.people - names.length);
   return [...names.map(label), ...(extra > 0 ? [`+${extra}`] : [])].join(', ');
 }
@@ -204,4 +208,102 @@ export function dayOf(iso: string, now: number): 'today' | 'yesterday' | 'earlie
   if (t >= start.getTime()) return 'today';
   if (t >= start.getTime() - 86_400_000) return 'yesterday';
   return 'earlier';
+}
+
+// ─── A fixed App link (app-sabit-pwa, approved drawing panels A and B) ──────────
+
+/** The link is the App's permanent address (D1): the sheet shows the Kalıcı chip. */
+export function isFixed(share: Pick<LiveShare, 'fixed'> | null | undefined): boolean {
+  return share?.fixed === true;
+}
+
+/**
+ * An App link that fell back to today's quick link (D13) says so in one line under the link. Only
+ * an explicit `fixed: false` on an App row: a board link is always quick and says nothing new.
+ */
+export function quickReasonShown(share: Pick<LiveShare, 'kind' | 'fixed'> | null | undefined): boolean {
+  return share?.kind === 'app' && share.fixed === false;
+}
+
+/** A fixed link whose address is coming back after a failure (D13): one line, retried by itself. */
+export function edgeRetrying(share: Pick<LiveShare, 'fixed' | 'reason'> | null | undefined): boolean {
+  return share?.fixed === true && share.reason === 'edge_unreachable';
+}
+
+/**
+ * dreamcontext.app's App pool refused this App's host (D11). Only a FIXED link is retried by the
+ * keeper and keeps its address; a quick App link opened while the pool is full stays quick for
+ * this opening, so it gets its own line (`quickPoolFull`), never "trying again".
+ */
+export function poolFull(share: Pick<LiveShare, 'kind' | 'fixed' | 'reason'> | null | undefined): boolean {
+  return share?.kind === 'app' && share.fixed === true && share.reason === 'edge_full';
+}
+
+/**
+ * Every reason the server gives a QUICK App link (registry QuickReason) has its own line: the
+ * sheet names the real cause, and each line says the link is for this opening only. An unknown
+ * reason (an older or newer server) falls back to the general line.
+ */
+export const QUICK_REASON_NOTICE: Readonly<Record<string, string>> = Object.freeze({
+  no_fixed_address: 'liveShare.fixed.quickReason',
+  host_cap: 'liveShare.fixed.quickHostCap',
+  edge_full: 'liveShare.fixed.quickPoolFull',
+  edge_outdated: 'liveShare.fixed.quickEdgeOutdated',
+});
+
+/** The one notice line under an App link (D11, D13), as an i18n key, or null for none. */
+export function linkNoticeKey(share: Pick<LiveShare, 'kind' | 'fixed' | 'reason'> | null | undefined): string | null {
+  if (poolFull(share)) return 'liveShare.fixed.poolFull';
+  if (quickReasonShown(share)) {
+    const reason = share?.reason ?? '';
+    return Object.prototype.hasOwnProperty.call(QUICK_REASON_NOTICE, reason) ? QUICK_REASON_NOTICE[reason] : 'liveShare.fixed.quickReason';
+  }
+  if (edgeRetrying(share)) return 'liveShare.fixed.edgeRetrying';
+  if (share?.fixed === true && share.reason === 'edge_outdated') return 'liveShare.fixed.edgeOutdated';
+  return null;
+}
+
+/** The notice line's test id, taken from its key so two notices are never confused. */
+export function linkNoticeTestId(key: string): string {
+  return `live-share-notice-${key.slice(key.lastIndexOf('.') + 1)}`;
+}
+
+/**
+ * The password row of the open sheet (D7): none, the plain password (or its field while the
+ * reveal is on its way), or "Şifre ayarlı · Değiştir" once a restart dropped it from memory.
+ */
+export function passwordFace(share: Pick<LiveShare, 'password' | 'passwordShown'>, revealed: string | undefined): 'none' | 'shown' | 'set' {
+  if (!share.password) return 'none';
+  if (revealed) return 'shown';
+  return share.passwordShown === false ? 'set' : 'shown';
+}
+
+/**
+ * D12: the owner's own phone uses the App the way a Kullanabilir guest does, so a fixed link at
+ * Yalnız görüntüleme, or with the AI features off on an App that has an agent, narrows his phone
+ * too; the sheet says so under the level picker.
+ */
+export function phoneNarrowed(share: Pick<LiveShare, 'fixed' | 'ai'>, level: ShareAccess, hasAgent: boolean): boolean {
+  return share.fixed === true && (level === 'view' || (hasAgent && !share.ai));
+}
+
+function isDevice(g: unknown): g is ShareDevice {
+  const d = g as Partial<ShareDevice> | null;
+  return !!d && typeof d === 'object' && typeof d.chain === 'string' && d.chain !== '' && typeof d.label === 'string' && typeof d.lastSeen === 'string';
+}
+
+/** The devices that hold a fixed link (C7), the last seen first; a board's plain names are not devices. */
+export function shareDevices(share: Pick<LiveShare, 'guests'> | null | undefined): ShareDevice[] {
+  const seen = (d: ShareDevice) => { const t = Date.parse(d.lastSeen); return Number.isNaN(t) ? 0 : t; };
+  return (share?.guests ?? []).filter(isDevice).sort((a, b) => seen(b) - seen(a));
+}
+
+/** A device seen this recently counts as on it now (the green dot, "şu an"). */
+export const DEVICE_NOW_MS = 2 * 60_000;
+
+/** When a device was last on the link, as the list says it: now, today HH:MM, yesterday HH:MM, or a date. */
+export function deviceSeen(lastSeen: string, now: number): { when: 'now' | 'today' | 'yesterday' | 'earlier'; time: string } {
+  const t = Date.parse(lastSeen);
+  if (!Number.isNaN(t) && now - t < DEVICE_NOW_MS) return { when: 'now', time: '' };
+  return { when: dayOf(lastSeen, now), time: clock(lastSeen) };
 }

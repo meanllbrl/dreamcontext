@@ -175,12 +175,46 @@ function drawingOf(line: string): string {
   return (DRAWING_RE.exec(line)?.[1] ?? '').replace(/[,;:.)\]]+$/, '');
 }
 /**
+ * A record field may wrap onto the next lines (indented or plain continuation). Reading line by
+ * line kept only the first piece and silently dropped the rest, so a wrapped field is joined
+ * first: continuation lines run until a blank line, a heading, a list bullet or the next field.
+ */
+const ANY_FIELD_RE = /^[-*\s`]*(?:\*\*)?(?:UX\/UI change|Owner-approved outcome|Approved drawing)(?:\*\*)?\s*:/i;
+export function joinFieldContinuations(text: string | null | undefined): string {
+  const out: string[] = [];
+  let inField = false;
+  let bare = false;
+  for (const raw of (text ?? '').replace(/<!--[\s\S]*?-->/g, '').split('\n')) {
+    const t = raw.trim();
+    if (ANY_FIELD_RE.test(raw)) {
+      out.push(t);
+      // The scope is a one-word value: its next line is prose, never part of it (unless it is empty).
+      inField = !/UX\/UI change/i.test(t) || t.replace(ANY_FIELD_RE, '').replace(/[`*\s]/g, '') === '';
+      bare = inField && t.replace(ANY_FIELD_RE, '').replace(/[`*\s]/g, '') === '';
+      continue;
+    }
+    const bullet = /^[-*+]\s|^\d+[.)]\s/.test(t);
+    // A label with no value of its own takes the list right under it as its value.
+    const stops = t === '' || /^#{1,6}\s/.test(t) || (bullet && !bare);
+    if (inField && !stops) { out[out.length - 1] += ' ' + (bullet ? t.replace(/^[-*+]\s+|^\d+[.)]\s+/, '') : t); continue; }
+    inField = false;
+    out.push(raw);
+  }
+  return out.join('\n');
+}
+/** Record labels whose value is empty even after joining: unreadable, never silently dropped. */
+export function emptyApprovalFields(text: string | null | undefined): string[] {
+  return joinFieldContinuations(text).split('\n').filter((l) => ANY_FIELD_RE.test(l))
+    .map((l) => ({ name: (/(UX\/UI change|Owner-approved outcome|Approved drawing)/i.exec(l) ?? [''])[0], value: l.replace(ANY_FIELD_RE, '').replace(/[`*\s]/g, '') }))
+    .filter((f) => f.value === '').map((f) => f.name);
+}
+/**
  * The owner-approval record lines a plan text carries (each field on its own line, as the gate
  * reads them): `plan link` copies them into the task, so the record the plan holds is the one
  * `tasks ready` finds.
  */
 export function approvalRecordLines(text: string | null | undefined): string[] {
-  return fieldLines(realLines(text).map(scan)).filter((l) => SCOPE_RE.test(l) || APPROVED_RE.test(l) || DRAWING_RE.test(l));
+  return fieldLines(realLines(joinFieldContinuations(text)).map(scan)).filter((l) => SCOPE_RE.test(l) || APPROVED_RE.test(l) || DRAWING_RE.test(l));
 }
 /** A file a screen is made of: a component, a stylesheet, a page. */
 const UI_FILE_RE = /[\w.@/-]+\.(?:tsx|jsx|vue|svelte|css|scss|html)\b/;

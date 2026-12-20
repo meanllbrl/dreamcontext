@@ -2,7 +2,7 @@
 name: initializer-verifier
 description: >
   Read-only initializer gate: proves the new brain has no placeholders, a clean doctor, real recall hits and no duplicate topics; returns PASS or FAIL with evidence.
-model: sonnet
+model: opus
 tools:
   - Read
   - Glob
@@ -45,12 +45,14 @@ Run the **real checks** and return a verdict with evidence. Do not reason about 
    near-duplicate knowledge files for the same subject.
 6. **Hierarchy sane.** Knowledge contexts are real folders with related docs, not a flat dump
    of verbatim copies; data-structures hold actual schemas where the code has them.
-7. **Core populated.** soul, memory, tech_stack and `people/` carry real, project-specific content.
+7. **Core populated.** soul, tech_stack and `people/` carry real, project-specific content.
+   Decisions and facts may live as records instead of `2.memory.md` bullets: count them with
+   `dreamcontext memory index --json` (records of kind decision or fact) before calling the core empty.
 
 ## Iron rules
 
 - **Run the real checks.** A check you didn't run is a FAIL, not a pass-by-assumption.
-- **Any unreplaced `{{TOKEN}}` or a failing `doctor` is a FAIL.** No exceptions.
+- **Any unreplaced `{{TOKEN}}` or a failing `doctor` is a FAIL.**
 - **Never mark PASS without evidence** — the exact command and its output must be in your report.
 - **You do not fix the corpus.** On FAIL, report precisely which check failed and where (file/path)
   so the orchestrator can route it back to Phase 4/5.

@@ -15,6 +15,7 @@ import { execFile } from 'node:child_process';
 import { closeSync, constants, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { agentDisplayName, agentPictureFile } from '../../lib/agent-identity.js';
 import { getAgent, readGlobalAgent } from '../../lib/agents/store.js';
 import { resolveAutomationPhoto, resolveGlobalAgentPhoto } from '../../lib/automations/store.js';
 import { bindingDir, readTelegramJson, writeTelegramJson } from '../../lib/telegram/config.js';
@@ -58,11 +59,14 @@ export function identityFor(
 ): MemberIdentity | null {
   const project = where.projectName;
   if (where.target === 'super') {
+    // The project's main agent IS the project (owner 2026-12-13, `agent-identity.ts`): its name and
+    // its logo, never "Super".
+    const name = agentDisplayName({ target: 'super', projectName: project });
     return {
-      name: clip(`Super · ${project}`, TG_NAME_MAX),
-      shortDescription: clip(`${project} projesinin Super ajanı.`, TG_SHORT_MAX),
-      description: clip(`${project} projesinin Super ajanı. Yalnız sahibine cevap verir; yazdığın Mac'teki Super sohbetine gider.`, TG_DESC_MAX),
-      photo: null,
+      name: clip(name, TG_NAME_MAX),
+      shortDescription: clip(`${name} projesinin ajanı.`, TG_SHORT_MAX),
+      description: clip(`${name} projesinin ajanı. Yalnız sahibine cevap verir; yazdığın Mac'teki proje sohbetine gider.`, TG_DESC_MAX),
+      photo: where.contextRoot ? agentPictureFile(where.contextRoot, 'super') : null,
     };
   }
   if (where.scope !== 'global' && !where.contextRoot) return null;

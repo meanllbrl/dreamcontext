@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 import { execSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -54,6 +55,20 @@ function setDebt(debt: number, over: Record<string, unknown> = {}): void {
 }
 
 /**
+ * The sleep score (hafiza-yeni-yon D8) counts sessions on this Mac since its last sleep, not the old
+ * debt number: `n` finished sessions with no live write of their own score n x 3.24.
+ */
+function sessions(n: number): Array<Record<string, unknown>> {
+  return Array.from({ length: n }, (_, i) => ({
+    session_id: `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`,
+    transcript_path: null, stopped_at: new Date(Date.now() - (n - i) * 60_000).toISOString(),
+    last_assistant_message: null, change_count: 1, tool_count: 1, score: 3, task_slugs: [],
+  }));
+}
+/** A score of about 130: over the default trigger (100), under the cooldown override (200). */
+const OVER_TRIGGER = 40;
+
+/**
  * Did a background dispatcher actually start?
  *
  * The SIDECAR is the signal, not the stub binary: `executeClaudeDetached`
@@ -82,6 +97,8 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'dc-auto-e2e-'));
   ctx = join(root, '_dream_context');
   cli('init --yes --name "T" --description "d" --stack "Node" --priority "p"');
+  // V2's auto sleep (on by default, numeric trigger): a V1 brain keeps 8a99127b4's (plan hafiza-v2-ayar).
+  writeMemoryV2Mark(ctx, { by: 'test' });
   binDir = mkdtempSync(join(tmpdir(), 'dc-bin-'));
 });
 afterEach(() => {
@@ -89,49 +106,45 @@ afterEach(() => {
   rmSync(binDir, { recursive: true, force: true });
 });
 
-describe('sleep auto on/off/status', () => {
-  it('is OFF by default and says so', () => {
-    expect(cli('sleep auto status')).toContain('Off.');
-  });
-
-  it('arms with a stored approval, and reports the trigger', () => {
-    const out = cli('sleep auto on');
-    expect(out).toContain('Auto sleep ON');
-    expect(out).toContain('debt 60');
+describe('sleep auto on/off/status (D8, D20: on by default, numeric trigger, no approval)', () => {
+  it('is ON by default at trigger 100 and says so', () => {
     const status = cli('sleep auto status');
-    expect(status).toContain('Armed');
-    const local = JSON.parse(readFileSync(join(ctx, 'state', '.brain-local.json'), 'utf8'));
-    expect(local.autoSleep).toMatchObject({ enabled: true, trigger: 'must-sleep' });
-    expect(local.autoSleep.approvedFingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(status).toContain('On');
+    expect(status).toContain('starts when the score reaches 100');
+    expect(status).not.toContain('Off.');
   });
 
-  it('honours --trigger sleepy', () => {
-    expect(cli('sleep auto on --trigger sleepy')).toContain('debt 40');
+  it('turns on with a numeric trigger and stores no approval', () => {
+    const out = cli('sleep auto on --trigger 80');
+    expect(out).toContain('Auto sleep ON');
+    expect(out).toContain('the score reaches 80');
+    expect(cli('sleep auto status')).toContain('starts when the score reaches 80');
+    const local = JSON.parse(readFileSync(join(ctx, 'state', '.brain-local.json'), 'utf8'));
+    expect(local.autoSleep).toMatchObject({ enabled: true, trigger: 80 });
+    expect(local.autoSleep).not.toHaveProperty('approvedFingerprint');
+  });
+
+  it('reads an old trigger name as its number', () => {
+    expect(cli('sleep auto on --trigger sleepy')).toContain('the score reaches 67');
   });
 
   it('refuses an unknown trigger', () => {
     expect(cli('sleep auto on --trigger whenever')).toContain('must be');
   });
 
-  it('turns off again', () => {
-    cli('sleep auto on');
+  it('turns off, writing {enabled: false}', () => {
     expect(cli('sleep auto off')).toContain('Auto sleep OFF');
     expect(cli('sleep auto status')).toContain('Off.');
+    const local = JSON.parse(readFileSync(join(ctx, 'state', '.brain-local.json'), 'utf8'));
+    expect(local.autoSleep.enabled).toBe(false);
   });
 
-  it('reports PAUSED once an approved setting changes', () => {
+  it('a settings change never pauses it (no approval to go stale)', () => {
     cli('sleep auto on');
-    cli('sleep config set specialists.sleep-tasks.model claude-opus-5');
+    cli('sleep config set max-new-tasks 2');
     const status = cli('sleep auto status');
-    expect(status).toContain('PAUSED');
-    expect(status).toContain('re-run');
-  });
-
-  it('re-approving clears the pause', () => {
-    cli('sleep auto on');
-    cli('sleep config set specialists.sleep-tasks.model claude-opus-5');
-    cli('sleep auto on');
-    expect(cli('sleep auto status')).toContain('Armed');
+    expect(status).not.toContain('PAUSED');
+    expect(status).toContain('starts when the score reaches 100');
   });
 });
 
@@ -140,22 +153,29 @@ describe('the Stop hook trigger', () => {
 
   afterEach(() => stopAnyRun());
 
-  it('does NOT dispatch while auto sleep is off, however high the debt', () => {
-    setDebt(500);
+  it('does NOT dispatch while auto sleep is off, however high the score', () => {
+    cli('sleep auto off');
+    setDebt(500, { sessions: sessions(OVER_TRIGGER) });
     stopHook();
     expect(existsSync(sidecar())).toBe(false);
   });
 
   it('does NOT dispatch below the trigger', () => {
-    cli('sleep auto on');
-    setDebt(10);
+    setDebt(10, { sessions: sessions(3) });
     stopHook();
     expect(existsSync(sidecar())).toBe(false);
   });
 
-  it('DISPATCHES once armed and over the trigger', () => {
-    cli('sleep auto on');
+  it('does NOT read the old debt number: debt 500 with no sessions is a score of 0', () => {
     setDebt(500);
+    stopHook();
+    expect(existsSync(sidecar())).toBe(false);
+  });
+
+  it('DISPATCHES over the trigger on a fresh brain: on by default, no approval step', () => {
+    setDebt(0, { sessions: sessions(OVER_TRIGGER) });
+    const st = cli('sleep auto status --json');
+    expect(JSON.parse(st.slice(st.indexOf('{'))).score).toBeGreaterThanOrEqual(100);
     stopHook();
     expect(waitForDispatch()).toBe(true);
     // And it recorded a real job rather than an empty shell. `failed` is the same dispatch on a
@@ -165,60 +185,58 @@ describe('the Stop hook trigger', () => {
     expect(Number.isInteger(job.pid)).toBe(true);
   });
 
-  it('does NOT dispatch from inside a background cycle — no chaining', () => {
-    cli('sleep auto on');
-    setDebt(500);
+  it('a settings change does not stop it (no consent to go stale)', () => {
+    cli('sleep config set max-new-tasks 2');
+    setDebt(0, { sessions: sessions(OVER_TRIGGER) });
+    stopHook();
+    expect(waitForDispatch()).toBe(true);
+  });
+
+  it('does NOT dispatch from inside a background cycle: no chaining', () => {
+    setDebt(0, { sessions: sessions(OVER_TRIGGER) });
     stopHook({ DREAMCONTEXT_AUTO_SLEEP: '1' });
     expect(existsSync(sidecar())).toBe(false);
   });
 
-  it('does NOT dispatch while consent is stale', () => {
-    cli('sleep auto on');
-    cli('sleep config set max-new-tasks 2');
-    setDebt(500);
-    stopHook();
-    expect(existsSync(sidecar())).toBe(false);
-  });
-
   it('does NOT dispatch while a consolidation already holds the epoch', () => {
-    cli('sleep auto on');
-    setDebt(500, { sleep_started_at: new Date().toISOString() });
+    setDebt(0, { sessions: sessions(OVER_TRIGGER), sleep_started_at: new Date().toISOString() });
     stopHook();
     expect(existsSync(sidecar())).toBe(false);
   });
 
-  it('does NOT dispatch inside the cooldown', () => {
-    cli('sleep auto on');
-    setDebt(70, { last_consolidated_at: new Date().toISOString() });
+  it('does NOT dispatch inside the cooldown below twice the trigger', () => {
+    setDebt(0, { sessions: sessions(OVER_TRIGGER), last_consolidated_at: new Date().toISOString() });
     stopHook();
     expect(existsSync(sidecar())).toBe(false);
   });
 });
 
-describe('the nag silence, through the real hook', () => {
+describe('the nag silence, through the real hook (D8, D11)', () => {
   const promptHook = () => {
     const input = JSON.stringify({ session_id: '11111111-1111-1111-1111-111111111111', prompt: 'hi' });
     return runCliWithStdin(CLI, ['hook', 'user-prompt-submit'], input, { cwd: root, timeout: 30000 });
   };
+  const sessionStart = () => {
+    const input = JSON.stringify({ session_id: '22222222-2222-2222-2222-222222222222', source: 'startup' });
+    return runCliWithStdin(CLI, ['hook', 'session-start'], input, { cwd: root, timeout: 30000 });
+  };
 
-  it('normally demands a consolidation at high debt', () => {
-    setDebt(500);
-    expect(promptHook()).toContain('CONSOLIDATION REQUIRED');
+  it('never asks for a sleep, at any score, on or off', () => {
+    setDebt(500, { sessions: sessions(OVER_TRIGGER) });
+    for (const out of [promptHook(), sessionStart()]) {
+      expect(out).not.toContain('CONSOLIDATION');
+      expect(out).not.toContain('Auto sleep is ON');
+      expect(out).not.toContain('Auto-sleep is off');
+    }
+    cli('sleep auto off');
+    expect(promptHook()).not.toContain('CONSOLIDATION');
   });
 
-  it('goes quiet — one line — once auto sleep is armed', () => {
-    cli('sleep auto on');
-    setDebt(500);
-    const out = promptHook();
-    expect(out).not.toContain('CONSOLIDATION REQUIRED');
-    expect(out).toContain('Auto sleep is ON');
-  });
-
-  it('but SPEAKS UP when the approval goes stale', () => {
-    cli('sleep auto on');
-    cli('sleep config set max-new-tasks 3');
-    setDebt(500);
-    expect(promptHook()).toContain('PAUSED');
+  it('with auto sleep off, session start says one plain line and the prompt hook says nothing', () => {
+    cli('sleep auto off');
+    setDebt(500, { sessions: sessions(OVER_TRIGGER) });
+    expect(sessionStart()).toContain('Auto-sleep is off on this machine; no sleep has run yet.');
+    expect(promptHook()).not.toContain('Auto-sleep is off');
   });
 });
 

@@ -34,11 +34,53 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex-wrap: wrap;
   max-width: min(40%, 320px);
   pointer-events: none;
 }
 
 .wbp-float-left > * { pointer-events: auto; }
+
+/* Design libraries (L8): beside the title when they fit, under it when not. */
+.wbp-lib-pills { display: flex; flex-wrap: wrap; gap: var(--space-1); min-width: 0; }
+.wbp-lib-pill {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 2px var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-accent) 10%, var(--color-bg));
+  color: var(--color-accent-ink);
+  font: inherit;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wbp-lib-pill--link { cursor: pointer; }
+/* A theme source whose themes are not drawn (atomik zincir): why, and the way back. */
+.wbp-lib-pill--warn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-color: var(--color-warning);
+  background: var(--color-warning-subtle);
+  color: var(--color-warning-ink);
+}
+.wbp-lib-pill__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wbp-lib-pill__act {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.wbp-lib-pill__act:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+.wbp-lib-pill--link:hover:not(:disabled) { background: color-mix(in srgb, var(--color-accent) 18%, var(--color-bg)); }
+.wbp-lib-pill--link:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 
 /* Excalidraw's top row is a grid whose cells take clicks; below 1536 px its first cell stretches
    across the whole first column, an invisible box over the toggle and name above (review r3).
@@ -266,6 +308,8 @@
      sidebars 5, menus and dialogs above), so none of Excalidraw's controls is ever under a page
      overlay; over its canvases and widgets (1-2, earlier in the tree). */
   --wbp-overlay-z: 2;
+  /* The composer: over the always-on overlays (4-7), under what the owner opens (popovers, palette 10, pickers 1001). */
+  --wbp-composer-z: 8;
   position: relative;
   isolation: isolate;
   flex: 1;
@@ -385,3 +429,21 @@
   font-size: var(--font-size-2xs);
   font-weight: var(--font-weight-semibold);
 }
+
+/* The comments column (direction A, tahta-yorum-sutun): part of the board card, on the canvas's
+   right, pushing it while open. A 1 px line, no shadow, no corner: a fixed place, not a card. */
+.wbp-comments-col { display: none; }
+.wbp-comments-col--on {
+  display: flex;
+  flex: 0 0 344px;
+  width: 344px;
+  min-height: 0;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-bg-primary);
+}
+.wbp-comments-col--on > .wbc-dock { flex: 1; min-width: 0; }
+/* With the column open the board is narrower: "Library" drops to its icon so the toolbar and
+   Share fit side by side. */
+.wbp-body:has(> .wbp-comments-col--on) .excalidraw .sidebar-trigger__label { display: none; }
+/* The toolbar scaled to the board while the column is open (useToolbarFit). */
+.wbp-canvas .wb-canvas-wrap .App-toolbar { zoom: var(--wbp-tool-zoom, 1); }

@@ -25,10 +25,12 @@
 // of panicking — a Finder double-click must never silently abort.
 
 mod app_link;
+mod browser_import;
 #[cfg(target_os = "macos")]
 mod app_manifest;
 #[cfg(target_os = "macos")]
 mod move_to_apps;
+mod app_menu;
 mod applog;
 #[cfg(target_os = "macos")]
 mod assistant;
@@ -109,6 +111,7 @@ pub fn run() {
             pick_paths,
             confirm_dialog,
             set_pinned,
+            open_external,
             quit_app,
             assistant::assistant_geometry,
             assistant::assistant_haptic,
@@ -130,6 +133,7 @@ pub fn run() {
             telegram_confirm::start_telegram_creation,
             telegram_confirm::start_telegram_readopt,
             telegram_confirm::confirm_telegram_group,
+            browser_import::browser_import,
             html_snapshot::html_snapshot,
             app_link::take_app_link,
             splash::splash_done,
@@ -237,6 +241,9 @@ pub fn run() {
             // After app.json names this launch, so "am I the installed copy" reads it fresh.
             #[cfg(target_os = "macos")]
             one_app::forget_strays(app.config().identifier.clone());
+            // macOS: "Check for Updates…" under About in the app menu (src/app_menu.rs).
+            #[cfg(target_os = "macos")]
+            app_menu::install(&handle);
             updater::start(&handle);
             // The opening screen plays while the server boots. A Login Item launch that
             // only seats the notch opens no Launcher, so it gets no splash either.
@@ -658,6 +665,58 @@ async fn confirm_dialog(
     Err("Native confirmation is macOS-only; the in-app dialog is used.".into())
 }
 
+/// Is this URL one the owner may be sent to from agent-authored text: `https://…`, or
+/// `http://` on loopback only. Anything else (`file:`, `javascript:`, `mailto:`, plain
+/// `http://example.com`) is refused here, whatever the page asked for.
+fn is_openable_url(url: &str) -> bool {
+    let url = url.trim();
+    if url.len() > 4096 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    if let Some(rest) = url.strip_prefix("https://") {
+        return !rest.is_empty();
+    }
+    if let Some(rest) = url.strip_prefix("http://") {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if host.contains('@') {
+            return false;
+        }
+        let name = host.rsplit_once(':').map_or(host, |(h, _)| h);
+        return name == "localhost" || name == "127.0.0.1";
+    }
+    false
+}
+
+/// Open a URL in the default browser for a window that has no `shell:allow-open` (the
+/// pinned checklist). The scheme and host are checked here, not trusted from the page.
+#[tauri::command]
+fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_shell::ShellExt;
+    if !is_openable_url(&url) {
+        return Err("Only https and localhost links can be opened.".into());
+    }
+    #[allow(deprecated)]
+    app.shell().open(url.trim(), None).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod open_external_tests {
+    use super::is_openable_url;
+
+    #[test]
+    fn only_https_and_loopback_http_open() {
+        assert!(is_openable_url("https://dash.cloudflare.com/profile/api-tokens?a=b"));
+        assert!(is_openable_url("http://localhost:5173/x"));
+        assert!(is_openable_url("http://127.0.0.1:3000"));
+        assert!(!is_openable_url("http://example.com"));
+        assert!(!is_openable_url("http://localhost@evil.com/"));
+        assert!(!is_openable_url("file:///etc/passwd"));
+        assert!(!is_openable_url("javascript:alert(1)"));
+        assert!(!is_openable_url("mailto:a@b.c"));
+        assert!(!is_openable_url("https://a.com/ b"));
+    }
+}
+
 /// Off macOS there are no Spaces to join: pinning is plain always-on-top.
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
@@ -1001,11 +1060,11 @@ fn host_dashboard(app: AppHandle) -> Result<(), String> {
         cmd.process_group(0);
     }
     // Windows: no console window for node (the app is a GUI process, so one would be
-    // created), and the server's output goes to a log file instead of nowhere. The hidden
-    // console node gets is also what its own children (git, claude, hooks) inherit.
+    // created). The hidden console node gets is also what its own children (git, claude,
+    // hooks) inherit. Every platform: the server's output goes to a log file instead of
+    // nowhere (macOS included, 7 Dec: a Finder-started app's stdout is /dev/null).
     node_runtime::no_console(&mut cmd);
-    #[cfg(windows)]
-    if let Some(log) = node_runtime::home_dir().and_then(|h| win::server_log(&h)) {
+    if let Some(log) = node_runtime::home_dir().and_then(|h| applog::server_log(&h)) {
         if let Ok(err) = log.try_clone() {
             cmd.stdout(log).stderr(err);
         }

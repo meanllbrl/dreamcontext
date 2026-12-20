@@ -1,0 +1,14 @@
+# memory-bench: owner data lives in the private store (~/.dreamcontext/memory-bench, or MEMORY_BENCH_STORE),
+# never in the repo. If the store is ever pointed inside the repo, none of it may be committed.
+cases/
+runs/
+cache/
+results/
+labels.jsonl
+spend.jsonl
+pins.json
+brains.json
+store/
+memory-bench/
+.memory-bench/
+*.private.*

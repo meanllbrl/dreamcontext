@@ -149,8 +149,9 @@ export const STAGE = {
 export const CARD_Z_BASE = 10;
 export const CARD_Z_SPAN = 290;
 export function cardZIndex(z: number, agenda = false): number {
-  // The band's last slot is left to the Others drop corner (--sz-dock-zone): the agenda is under it.
-  const slot = agenda ? CARD_Z_SPAN - 2 : Math.min(Math.max(0, Math.round(z)), CARD_Z_SPAN - 3);
+  // The band's last slots are left to the panel's drag shield and divider (--sz-divider-shield,
+  // --sz-divider) and the Others drop corner (--sz-dock-zone): the agenda is under all of them.
+  const slot = agenda ? CARD_Z_SPAN - 4 : Math.min(Math.max(0, Math.round(z)), CARD_Z_SPAN - 5);
   return CARD_Z_BASE + slot;
 }
 
@@ -336,7 +337,10 @@ export function childIsLive(
 /**
  * The record as the stage sees it: an ungrouped card is itself; a group is one item standing at
  * its first card's place in the record, with the group's own place and drop; its cards are drawn
- * inside it. A grouped card the view shows side by side or presents is drawn there too.
+ * inside it. A grouped card the view shows side by side or presents is drawn there too, and so
+ * is one the window itself shows (`windowShows`: the page panel's selected tab, window state).
+ * Without it a job whose card sits in a group (the server's Running group) had a selected tab
+ * and no body: the panel drew Today under it (owner 12 Dec recording).
  */
 export function stageItems(
   containers: readonly SuperContainer[], groups: readonly SuperGroup[], view: SuperView,
@@ -345,8 +349,11 @@ export function stageItems(
   pageAspect: (c: SuperContainer) => number | undefined = () => undefined,
   /** A web card's page width as measured (window state, never the record); absent = none. */
   pageFit: (c: SuperContainer) => number | undefined = () => undefined,
+  /** Cards the window shows on its own (the page's selected tab): drawn even inside a group. */
+  windowShows: readonly string[] = [],
 ): StageItem[] {
   const shown = new Set(view.mode === 'half' && view.card ? [view.card] : view.mode === 'present' ? view.cards ?? [] : []);
+  for (const id of windowShows) shown.add(id);
   const index = new Map(containers.map((c, i) => [c.id, i] as const));
   const groupOf = new Map<string, SuperGroup>();
   for (const g of groups) for (const id of g.cards) if (index.has(id)) groupOf.set(id, g);

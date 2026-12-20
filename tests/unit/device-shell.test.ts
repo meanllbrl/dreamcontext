@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  buildDrawerRows, deviceChatsOf, deviceRefusesIntent, deviceWaitingCount, historyPickRefused, openChatPlan, NO_DEVICE_CHATS,
+  buildDrawerRows, deviceChatsOf, deviceRefusesIntent, deviceWaitingCount, endedSuperChild, historyPickRefused, openChatPlan, NO_DEVICE_CHATS,
   type DrawerChild, type DrawerFacts, type DrawerProjectInput,
 } from '../../dashboard/src/components/layout/newshell/drawerModel.js';
 import { morePagesNarrow, DEVICE_HIDDEN_PAGES, DEVICE_MORE_PAGES } from '../../dashboard/src/components/layout/newshell/railModel.js';
@@ -75,7 +75,7 @@ describe('a device shell\'s drawer is chats only', () => {
     const cs = chats(globex.children);
     expect(cs.map((c) => c.id)).toEqual(['super:globex', 'c-mine']);
     expect(cs[0].row.kind).toBe('super');
-    expect(cs[0].title).toBe('Super Agent');
+    expect(cs[0].title).toBe('globex');
     expect(globex.children.some((c) => c.kind === 'new-chat')).toBe(false);
   });
 
@@ -131,7 +131,7 @@ describe('a device shell\'s drawer is chats only', () => {
     expect(deviceRefusesIntent('new-window')).toBe(false);
     expect(deviceRefusesIntent('new-tab')).toBe(false);
     expect(deviceRefusesIntent('open-chat')).toBe(false);
-    expect(src).toMatch(/plan\.kind === 'super'[\s\S]{0,400}superTap\(plan\.row\.row, stackTabsRef\.current\)/);
+    expect(src).toMatch(/plan\.kind === 'super'[\s\S]{0,800}superTap\(plan\.row\.row, stackTabsRef\.current/);
   });
 
   it('off a device shell the fact is one constant (the OFF lock)', () => {
@@ -188,7 +188,8 @@ describe('History on a device shell', () => {
   it('the live read keeps its last answer across a project switch and a failed poll (review W2 M1)', () => {
     const src = read('dashboard/src/hooks/useDrawerChats.ts');
     expect(src).toMatch(/placeholderData: keepPreviousData/);
-    expect(src).toMatch(/answered: data !== undefined/);
+    expect(src).toContain('const answered = data !== undefined && (isPlaceholderData ? everAnswered.current : dataUpdatedAt > 0)');
+    expect(src).toContain('return { live: data, answered,');
   });
 
   it('a device shell draws no way into Settings (review W2 M2)', () => {
@@ -208,6 +209,15 @@ describe('History on a device shell', () => {
     // The owner's old chat of a handed-over project opens like any other.
     expect(historyPickRefused(wire, 'c-old')).toBe(false);
   });
+
+  it('no open on the phone resumes an ended Super child (a Stage job, a notification tap)', () => {
+    const wire = { supers: [{ ...sup('globex', 'c-super'), childIds: ['c-run', 'c-ended'], runningIds: ['c-run'] }] };
+    expect(endedSuperChild(wire, 'c-ended')).toBe(true);
+    expect(endedSuperChild(wire, 'c-run')).toBe(false);
+    expect(endedSuperChild(wire, 'c-own')).toBe(false);
+    expect(endedSuperChild(null, 'c-ended')).toBe(false);
+    expect(read('dashboard/src/components/sleepy/AgentSurface.tsx')).toMatch(/if \(endedSuperChild\(r, claudeId\)\) return;/);
+  });
 });
 
 describe('the device shell\'s chrome', () => {
@@ -215,8 +225,8 @@ describe('the device shell\'s chrome', () => {
     expect(morePagesNarrow(true)).not.toContain('settings');
     expect(morePagesNarrow(false)).toContain('settings');
     // A phone's More is the short list, from its one constant; the Mac's stays whole.
-    expect(DEVICE_MORE_PAGES).toEqual(['roadmap', 'whiteboards', 'knowledge']);
-    expect(morePagesNarrow(true)).toEqual(['roadmap', 'whiteboards', 'knowledge']);
+    expect(DEVICE_MORE_PAGES).toEqual(['apps', 'roadmap', 'whiteboards', 'knowledge']);
+    expect(morePagesNarrow(true)).toEqual(['apps', 'roadmap', 'whiteboards', 'knowledge']);
     expect(morePagesNarrow(false)).toEqual(expect.arrayContaining(['hypotheses', 'apps', 'brain', 'council', 'core', 'sleep', 'stats']));
     expect([...DEVICE_HIDDEN_PAGES].sort()).toEqual(['relations', 'settings']);
     expect(read('dashboard/src/components/layout/newshell/Rail.tsx')).toMatch(/!\(device && DEVICE_HIDDEN_PAGES\.has\(RAIL_FOOT\)\) && pageRow\(RAIL_FOOT\)/);
@@ -243,7 +253,7 @@ describe('the device shell\'s chrome', () => {
   it('the controls draw only what the phone may read', () => {
     const src = read('dashboard/src/components/layout/newshell/NewShellControls.tsx');
     expect(src).toMatch(/phoneAllows\('GET', '\/api\/sleep'\) && <SleepDebtTracker/);
-    expect(src).toMatch(/phoneAllows\('GET', '\/api\/launcher\/upgrade\/status'\) && <UpdateBadge/);
+    expect(src).not.toMatch(/UpdateBadge/);
   });
 });
 
@@ -261,7 +271,7 @@ describe('the tunnel\'s projects and refusals', () => {
   });
 
   it('the launcher and the window list projects through useShellProjects', () => {
-    expect(read('dashboard/src/pages/LauncherRoot.tsx')).toMatch(/useShellProjects\(newShell\)/);
+    expect(read('dashboard/src/components/layout/LauncherRoot.tsx')).toMatch(/useShellProjects\(newShell\)/);
     expect(read('dashboard/src/components/layout/WindowChrome.tsx')).toMatch(/useShellProjects\(newShell\)/);
   });
 
@@ -317,7 +327,7 @@ describe('the phone layout in the new shell (part 2)', () => {
   });
 
   it('back is ONE window-level mark: from a chat back to the drawer, never out of the app', () => {
-    expect(chrome).toMatch(/const backMarkOn = isMobile && activeOnChat && !drawerVisible && !historyOpen;/);
+    expect(chrome).toMatch(/const backMarkOn = isMobile && activeOnChat && !drawerVisible && !historyOpen && !homeDocked;/);
     // d48b3b95 (phone sheets): a pop that lands ON this mark is a sheet closing, not a step back off the chat.
     expect(chrome).toMatch(/window\.history\.pushState\(\{ phoneChat: mark \}, ''\);\s*(?:\/\/[^\n]*\n\s*)+const onPop = \(\) => \{ if \(window\.history\.state\?\.phoneChat !== mark && drawerFloatsRef\.current\) setFloatingOpen\(true\); \};/);
     expect(surface).not.toContain('pushState');
@@ -329,7 +339,8 @@ describe('the phone layout in the new shell (part 2)', () => {
     expect(chrome).toContain("data-keyboard={keyboardUp ? 'true' : undefined}");
     expect(read('dashboard/src/components/layout/newshell/ChatDrawer.css')).toMatch(/\.ns-drawer\[data-floating="true"\]\[data-home="true"\]/);
     expect(read('dashboard/src/components/layout/newshell/NewShell.css')).toMatch(/\[data-keyboard="true"\] \.ns-rail\[data-narrow="true"\] \{ display: none; \}/);
-    expect(read('dashboard/src/components/layout/ProjectTabs.css')).toMatch(/body\[data-phone\] \.window-chrome \{\s*height: 100dvh;/);
+    expect(read('dashboard/src/components/layout/ProjectTabs.css')).toMatch(/body\[data-phone\] \.window-chrome \{[^}]*height: var\(--app-h, 100dvh\);/);
+    expect(chrome).toContain('useAppViewport(isMobile)');
   });
 
   it('the keyboard counts from 120 px of lost viewport, not a URL bar', () => {
@@ -340,10 +351,15 @@ describe('the phone layout in the new shell (part 2)', () => {
   });
 
   it('a phone\'s Chat page with no chat is one line and one button, never the setup screen', () => {
-    expect(surface).toMatch(/\} else if \(isMobile\) \{\s*body = <div className="agent-term">\{phoneEmpty\}<\/div>;/);
-    expect(surface).toContain('{shownPanes.length === 0 && isMobile && phoneEmpty}');
-    // A handed-over project: New chat too, and its Super row, disabled while the Mac runs no chat for it.
-    expect(surface).toMatch(/disabled=\{!phoneSuperRow\.row\.live\}/);
+    // Only when nothing is on its way: a tapped chat still landing shows the plain wait, never
+    // "No open chats" (owner 2026-12-13, "Hala bu ara ekran geliyor loadinglerde").
+    expect(surface).toMatch(/\} else if \(isMobile\) \{\s*body = <div className="agent-term">\{phoneOnItsWay \? phoneHold : phoneEmpty\}<\/div>;/);
+    expect(surface).toContain('{shownPanes.length === 0 && isMobile && (phoneOnItsWay ? phoneHold : phoneEmpty)}');
+    expect(surface).toMatch(/const phoneOnItsWay = isMobile && \(!!arriving \|\| !!drawerIntent \|\| landPending\);/);
+    // A handed-over project: New chat too, and its Super row, never disabled: a Super the Mac runs
+    // no process for is started from the phone (owner 2026-12-05).
+    expect(surface).not.toMatch(/disabled=\{!phoneSuperRow/);
+    expect(surface).toMatch(/data-testid="chat-empty-super"/);
     expect(surface).toMatch(/\{canSpawn && \(\s*<button type="button" className="chat-btn primary" data-testid="chat-empty-new"/);
   });
 

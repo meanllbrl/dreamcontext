@@ -1,0 +1,1240 @@
+[
+  {
+    "match": "RECALL: before Glob/Grep on any \"where / why / what do we know about X\" question",
+    "disposition": "deleted",
+    "reason": "duplicate of src/lib/agent-guidance.ts RECALL_GUIDANCE carried by every SubagentStart briefing; agent-core now points at the briefing"
+  },
+  {
+    "match": "Before work on an area, `dreamcontext guide <path>` prints its rules and patterns",
+    "disposition": "deleted",
+    "reason": "duplicate of RECALL_GUIDANCE in every sub-agent briefing"
+  },
+  {
+    "match": "Learned something lasting (a fact, a decision, a changed value, a confirmed guess)?",
+    "disposition": "deleted",
+    "reason": "duplicate of src/lib/agent-guidance.ts MEMORY_WRITE_LINE carried by every V2 sub-agent briefing"
+  },
+  {
+    "match": "A changed value: add --supersedes <id> --because",
+    "disposition": "deleted",
+    "reason": "duplicate of MEMORY_WRITE_LINE in every V2 sub-agent briefing"
+  },
+  {
+    "match": "A rule he states still goes through learn",
+    "disposition": "deleted",
+    "reason": "duplicate of MEMORY_WRITE_LINE in every V2 sub-agent briefing; agent-core Memory homes still routes his rule to learn"
+  },
+  {
+    "match": "Read the matching file before searching code",
+    "disposition": "deleted",
+    "reason": "duplicate of the full briefing header (read the matching feature file first)"
+  },
+  {
+    "match": "It reports two independent booleans",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: `brain status` prints 'Merge in progress: yes|no' and 'Pending team-merge handoff: yes|no' lines (src/cli/commands/brain.ts), not booleans named mergeInProgress/pendingAgentMerge",
+    "home": "skill-sync/SKILL.md",
+    "anchor": "It prints two independent lines:"
+  },
+  {
+    "match": "`pendingAgentMerge: true`, `mergeInProgress: false`",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: field names brain status does not print (src/cli/commands/brain.ts)",
+    "home": "skill-sync/SKILL.md",
+    "anchor": "`Pending team-merge handoff: yes`, `Merge in progress: no`"
+  },
+  {
+    "match": "`pendingAgentMerge` flips back to `false`",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: the agent sees the printed status line, not the internal .brain-local.json field",
+    "home": "skill-sync/SKILL.md",
+    "anchor": "the pending handoff clears (`brain status`: `Pending team-merge handoff: no`)"
+  },
+  {
+    "match": "You never call `--resume` when a `MERGE_HEAD` is already there",
+    "disposition": "deleted",
+    "reason": "duplicate of the state table in skill-sync/SKILL.md Step 1 (Merge in progress -> Step 2; pending handoff -> --resume first); the CLI refuses the wrong call with invalid-flag (merge-rules.md)"
+  },
+  {
+    "match": "Commitment ritual (do this FIRST, non-negotiable)",
+    "disposition": "deleted",
+    "reason": "ritual: shouted commitment ritual; the steps stay under \"Before creating anything\""
+  },
+  {
+    "match": "Before creating anything, **YOU MUST**:",
+    "disposition": "deleted",
+    "reason": "ritual: shouted commitment ritual; the steps stay under \"Before creating anything\""
+  },
+  {
+    "match": "Skipping the ritual is the first step toward a sloppy debate.",
+    "disposition": "deleted",
+    "reason": "ritual: shouted commitment ritual; the steps stay under \"Before creating anything\""
+  },
+  {
+    "match": "A **model**: `opus` for strategy-heavy roles, `sonnet` for most, `haiku` for narrow advoca",
+    "disposition": "corrected-stale-fact",
+    "reason": "contradiction: owner rule \"sub-agents run on Opus\" (soul, 2026-11-22) over the sonnet/haiku persona mix",
+    "home": "skill-council/SKILL.md",
+    "anchor": "`opus` (sub-agents run on Opus)"
+  },
+  {
+    "match": "Vary them; cognitive diversity matters.",
+    "disposition": "corrected-stale-fact",
+    "reason": "contradiction: owner rule \"sub-agents run on Opus\" (soul, 2026-11-22) over the sonnet/haiku persona mix",
+    "home": "skill-council/SKILL.md",
+    "anchor": "`opus` (sub-agents run on Opus)"
+  },
+  {
+    "match": "Every persona MUST, per its contract:",
+    "disposition": "deleted",
+    "reason": "shouting: MUST dropped, the contract list stays"
+  },
+  {
+    "match": "Red Flags: STOP, you're about to break the chamber",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"I'll read one full report, just to be sure.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"I'll add my own take as a seventh voice.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Your opinions belong nowhere in the record; add a persona if a lens is missing.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"The verdicts are obvious, I'll skip the board.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "It is the product surface of the debate.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"I'll synthesize myself, dispatching is overhead.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "You have been staring at summaries for N rounds; you are anchored.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"This persona went quiet, I'll write its verdict for it.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Never fabricate a verdict.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Resume it, re-fork once, or let `round end` record it missing.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Convergence is 95%, but the plan says 3 rounds, so 3 rounds.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Grinding a settled debate wastes tokens.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Convergence is 30% but I'll force a confident verdict anyway.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Fake confidence is worse than a recorded split.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"I'll resume the synthesizer from a persona session, it has context.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Inherited framing produces a rubber stamp, not a judgment.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Interludes slow things down, I'll skip offering them.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "If the user turned interludes on, the cards are offered every non-final round.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Personas will converge anyway, why spawn sessions?\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Sessions give personas memory: round 3 reactions to round 1 claims are what make a debate",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Asking the user about options up front is friction.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "One batched Phase 0 ask, then hands-off.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"A repeating persona just has strong convictions.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Verbatim repetition is disengagement, not conviction.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-council/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"The minority view lost, it barely needs a mention.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/council-synthesizer.md (Minority view & revisit conditions)"
+  },
+  {
+    "match": "The minority view plus observable revisit conditions is half the report's long-term value.",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/council-synthesizer.md (Minority view & revisit conditions)"
+  },
+  {
+    "match": "Make sure the synthesizer states when the minority becomes right.",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/council-synthesizer.md (Minority view & revisit conditions)"
+  },
+  {
+    "match": "\"Skipping `council verdict` saves the persona a call.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/council-persona.md (verdict before report, the board hole)"
+  },
+  {
+    "match": "Without verdicts there is no board, no timeline, no convergence signal.",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/council-persona.md (verdict before report, the board hole)"
+  },
+  {
+    "match": "Commitment ritual (do this FIRST — non-negotiable)",
+    "disposition": "deleted",
+    "reason": "ritual: shouted commitment ritual; the steps stay under \"Before anything else\""
+  },
+  {
+    "match": "Skipping the ritual is the first step toward executing destructive moves the user never sa",
+    "disposition": "deleted",
+    "reason": "ritual: shouted commitment ritual; the steps stay under \"Before anything else\""
+  },
+  {
+    "match": "PO-authored roadmap objectives (`core/objectives/*.md`): dangling `depends_on`/task links,",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/curator-auditor.md (objectives domain moved to the auditor mandate)"
+  },
+  {
+    "match": "Red Flags — STOP, you're about to corrupt the brain",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"I'll just start moving and merging files.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Plan first, confirm the shape (Phase 3), THEN execute.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"I know the conventions, no need to read them.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Read them at run time (Phase 0).",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "The brain conforms to *today's* shape, which you may be misremembering.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"These two files look similar — I'll delete one.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "MERGE folds + repoints + preserves; RETIRE archives.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Silent deletion loses signal and dangles wikilinks.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"This task is probably done, bump it to completed.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Cite the changelog/release/code evidence, or leave it.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Recall is fine, skip the before/after.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "A reorg can drop a relevant doc from reach.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Snapshot before, diff after — it's an acceptance criterion.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Verifier passed, we're done.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Not until the idempotency re-run is clean.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "RE-TYPE / fold to the canonical one; the verifier fails this.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"I'll author the whole reorg myself.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "The orchestrator dispatches auditors + workers.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "You synthesize the plan and gate; you don't run every merge by hand.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Auditing every domain is overhead; I'll eyeball it.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"The user will just approve the plan, skip the gate.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "A wrong MERGE/RETIRE is expensive to unwind once files move.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Conventions don't change that often, hardcoding is fine.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "The point of the curator is to track *current* conventions.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Hardcoding makes it stale the day the skill changes.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-curator/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Verifier will rubber-stamp.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/curator-verifier.md (its checklist and evidence rule)"
+  },
+  {
+    "match": "A mis-prompted verifier rubber-stamps.",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/curator-verifier.md (its checklist and evidence rule)"
+  },
+  {
+    "match": "Give it the checklist + the recall snapshot and demand evidence.",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/curator-verifier.md (its checklist and evidence rule)"
+  },
+  {
+    "match": "Treat FAIL as binding; loop or escalate.",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/curator-verifier.md (its checklist and evidence rule)"
+  },
+  {
+    "match": "Commitment ritual (do this FIRST)",
+    "disposition": "deleted",
+    "reason": "shouting: heading only"
+  },
+  {
+    "match": "Don't fan out 10 agents at a 12-file single-project brain.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-deep-research/SKILL.md \"Scale the machinery to the corpus\""
+  },
+  {
+    "match": "Match the machinery to the data.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-deep-research/SKILL.md \"Scale the machinery to the corpus\""
+  },
+  {
+    "match": "**The interactive trigger you must not miss:** when you notice the brain is missing or spa",
+    "disposition": "deleted",
+    "reason": "shouting: the offer and ritual steps stay, the volume goes"
+  },
+  {
+    "match": "Skipping the ritual is the first step toward scaffolding an empty shell and calling it don",
+    "disposition": "deleted",
+    "reason": "shouting: the offer and ritual steps stay, the volume goes"
+  },
+  {
+    "match": "**Distills, never dumps** — summarizes durable decisions/structure; links back to the sour",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/initializer-ingestor.md (its mandate)"
+  },
+  {
+    "match": "A few high-signal knowledge files beat copying every markdown verbatim.",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/initializer-ingestor.md (its mandate)"
+  },
+  {
+    "match": "Writes into the **confirmed hierarchy** (`knowledge/<context>/…`), creates candidate featu",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/initializer-ingestor.md (its mandate)"
+  },
+  {
+    "match": "Uses the **CLI, never hand-edits JSON** (`knowledge create`, `features create`, `tasks cre",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/initializer-ingestor.md (its mandate)"
+  },
+  {
+    "match": "**Bookmarks** salient moments (`bookmark add … -s <1|2|3>`) so the first sleep has ripples",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/initializer-ingestor.md (its mandate)"
+  },
+  {
+    "match": "Red Flags — STOP, you're about to ship an empty shell",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"No `_dream_context/` — I'll just run `init` and continue.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "The offer + ingestion is the point.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"The user didn't mention docs, so there's nothing to ingest.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Phase 0's offer is mandatory — ask where their material is.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"I'll author all the knowledge files myself.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "The orchestrator dispatches ingestors.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Hand-authoring one or two is fine; the corpus is fan-out work.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"I'll pick the folder structure; it's obvious.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "The hierarchy is the user's call (Phase 3).",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Propose, then let them shape it.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"I'll dump each source doc verbatim into a knowledge file.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Some source files didn't get ingested, but most did.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Feature OR knowledge, never both (verifier fails this).",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Looks populated, I'll report done.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Done = Phase 6 verifier PASS with evidence.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Placeholders or a failing `doctor` = not done.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Asking where their material is slows things down.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Make the offer; ingest what exists.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "The user's mental model of *their* project beats your inference.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "\"Fan-out is overhead; one big pass is simpler.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "One context can't hold a large corpus; it drops or blurs material.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Batch by context/product and fan out ingestors.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-initializer/SKILL.md body and Hard rules (Red Flags / Rationalization rows restate them)"
+  },
+  {
+    "match": "Give it the checklist and demand evidence.",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/initializer-verifier.md (its checklist and evidence rule)"
+  },
+  {
+    "match": "**Phase 0's offer is non-negotiable.**",
+    "disposition": "deleted",
+    "reason": "shouting: the offer and ritual steps stay, the volume goes"
+  },
+  {
+    "match": "When the brain is missing/sparse, proactively offer to ingest the user's material — don't",
+    "disposition": "deleted",
+    "reason": "shouting: the offer and ritual steps stay, the volume goes"
+  },
+  {
+    "match": "observed 2026-07-18 calendar run",
+    "disposition": "deleted",
+    "reason": "single-incident: history parenthetical; the rule and its reason (no permission prompt in -p, stalls at first Write) stay in mechanics rule 3"
+  },
+  {
+    "match": "both failure modes are real: the 2026-07-18 permission stall",
+    "disposition": "deleted",
+    "reason": "single-incident: history narrative; rule 5 states the check and the failure it catches"
+  },
+  {
+    "match": "a resume without the permission flags stalls at its first bash call, exactly like",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md mechanics rule 3b (A resume without the write flags stalls at its first Write or Bash)"
+  },
+  {
+    "match": "before dispatching anything, you must",
+    "disposition": "deleted",
+    "reason": "shouting"
+  },
+  {
+    "match": "i'm running the goal-skill v2 orchestration",
+    "disposition": "deleted",
+    "reason": "ritual: announcement with no named failure; the one-sentence restatement of the goal stays in '## Tracking the run'"
+  },
+  {
+    "match": "create a todowrite list with the phases",
+    "disposition": "deleted",
+    "reason": "reworded in place under '## Tracking the run' (keep the phases as TodoWrite items)"
+  },
+  {
+    "match": "this is your accountability mechanism",
+    "disposition": "deleted",
+    "reason": "reworded in place under '## Tracking the run' (a phase is not done until its exit gate passes)"
+  },
+  {
+    "match": "track convergence rounds in todowrite",
+    "disposition": "deleted",
+    "reason": "reworded in place under '## Tracking the run' (each loop's todo text carries its live state)"
+  },
+  {
+    "match": "skipping the ritual is the first step toward abandoning",
+    "disposition": "deleted",
+    "reason": "shouting"
+  },
+  {
+    "match": "still stuck, or valve at 8 rounds",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: the 8-round valve was retired 2026-11-08; Phase 5 rounds are never capped and a class in its 3rd counted round stops for the owner",
+    "home": "skill-goal-skill/SKILL.md",
+    "anchor": "P5 -->|stop: a class in its 3rd counted round| ESC2"
+  },
+  {
+    "match": "do not start the standalone viewer or point the user at localhost",
+    "disposition": "deleted",
+    "reason": "shouting + duplicate of skill-goal-skill/SKILL.md 'Standalone viewer and demo' (path and port live there); rewritten as one plain line"
+  },
+  {
+    "match": "red flags - stop, you're about to break the loop",
+    "disposition": "deleted",
+    "reason": "shouting: Red Flags table removed, every row restates a rule kept in its phase"
+  },
+  {
+    "match": "the plan looks fine, i'll skip plan review",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md tier router + Phase 2"
+  },
+  {
+    "match": "plan review is mandatory for m/l tiers",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md tier router"
+  },
+  {
+    "match": "the reviewer said needs_work, but its finding looks minor",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 2 severity + plan status"
+  },
+  {
+    "match": "needs_work carries a critical or major by the reviewer's ladder",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 2 (Severity is calibrated; plan status computes the next action)"
+  },
+  {
+    "match": "minors alone come back solid",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 2 (a Minor never costs a round)"
+  },
+  {
+    "match": "the plan says lead, but parallel lanes would be faster",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 4 (the EXECUTION line decides; you never re-decide it)"
+  },
+  {
+    "match": "measured on 2-3-lane work, parallel builders were slower",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 1 (one builder matched parallel builders at about 60% of their cost)"
+  },
+  {
+    "match": "a line that does not fit is a plan fix, not your call",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 4 (a line that does not fit is a broken plan: back to Phase 1/2)"
+  },
+  {
+    "match": "i'll just implement it myself, dispatching is overhead",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md intro + Hard rules (orchestrator never writes production code)"
+  },
+  {
+    "match": "validation is flaky, i'll mark it passed",
+    "disposition": "deleted",
+    "reason": "rule moved into skill-goal-skill/SKILL.md Phase 6 command bullet (A flaky or skipped check is a FAIL)"
+  },
+  {
+    "match": "a flaky or skipped validation is a fail",
+    "disposition": "deleted",
+    "reason": "moved to skill-goal-skill/SKILL.md Phase 6 (A flaky or skipped check is a FAIL)"
+  },
+  {
+    "match": "i'll let the implementer review its own work",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md two-lane model + Phase 5 (clean judges)"
+  },
+  {
+    "match": "self-review is not review",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 5 (clean reviewer)"
+  },
+  {
+    "match": "i'll skip asking the user how to validate",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Hard rules (Never skip Phase 0's validation-method question)"
+  },
+  {
+    "match": "phase 0 is non-negotiable",
+    "disposition": "deleted",
+    "reason": "shouting; duplicate of Hard rules"
+  },
+  {
+    "match": "validation criteria are the user's call",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 0"
+  },
+  {
+    "match": "we've resumed this planner 6 times",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md mechanics rule 4 (re-fork on repeated failure)"
+  },
+  {
+    "match": "repetition is the signal to re-fork",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md mechanics rule 4"
+  },
+  {
+    "match": "we hit the ceiling - 3 rounds, let's just ship it",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 2 settle bullet"
+  },
+  {
+    "match": "the ceiling ends the reviews, not the thinking",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 2 settle bullet (a settled line per id, plan settle)"
+  },
+  {
+    "match": "one more round would settle it; let's ask the owner",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 2 (No fourth round and no owner card)"
+  },
+  {
+    "match": "past them the planner decides; the owner is not asked for a round",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 2 settle bullet"
+  },
+  {
+    "match": "the reviewer's suggested fix looks right, paste it in",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 2 revise (verify a reviewer's suggestion against the code)"
+  },
+  {
+    "match": "about a sixth of one long plan's findings came from pasted",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 2 revise; the measurement lives in src/lib/plan-review-rules.ts"
+  },
+  {
+    "match": "the stop card is just a formality, i'll answer devam",
+    "disposition": "deleted",
+    "reason": "moved into skill-goal-skill/SKILL.md Phase 2 stop bullet (The card is the owner's: neither you nor a Super Agent answers it)"
+  },
+  {
+    "match": "i'll fork a judge so it doesn't have to re-read",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md two-lane model (Never fork a judge)"
+  },
+  {
+    "match": "two implementers can both touch the task doc",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 4 + Hard rules (single writer)"
+  },
+  {
+    "match": "i'll mark it complete because i think it's done",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Hard rules (complete only after Phase 6 PASS)"
+  },
+  {
+    "match": "tests are green, so the screen works",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 6 (Green tests never tick it)"
+  },
+  {
+    "match": "the implementer's report says it built everything",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md mechanics rule 5 + Phase 4 (Report != work)"
+  },
+  {
+    "match": "reports lie when forks stall (permission gate)",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md mechanics rule 5"
+  },
+  {
+    "match": "the builder exited with success, so it's done",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md mechanics rule 6"
+  },
+  {
+    "match": "let each builder run its own tests, more coverage",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 4 builder brief rules (Write the tests, run none of them)"
+  },
+  {
+    "match": "builder check loops were 40% of builder time",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 4 (Measured 2026-10-11: checks were 40%) and load check"
+  },
+  {
+    "match": "the integration suite is red, route it to the implementer",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 4 final gate (a timeout under load is not the code)"
+  },
+  {
+    "match": "reviewers will just rubber-stamp, so why iterate",
+    "disposition": "deleted",
+    "reason": "rationalization table: generic coaching, rules kept in Phase 2"
+  },
+  {
+    "match": "reviewers that rubber-stamp are mis-prompted",
+    "disposition": "deleted",
+    "reason": "rationalization table: generic coaching"
+  },
+  {
+    "match": "give them a lens and demand a verdict",
+    "disposition": "deleted",
+    "reason": "rationalization table: duplicate of Phase 2 lenses"
+  },
+  {
+    "match": "dispatch with distinct lenses; treat needs_work as binding",
+    "disposition": "deleted",
+    "reason": "rationalization table: duplicate of Phase 2"
+  },
+  {
+    "match": "the validation method doesn't matter much",
+    "disposition": "deleted",
+    "reason": "rationalization table: duplicate of Phase 0"
+  },
+  {
+    "match": "it's the entire definition of done",
+    "disposition": "deleted",
+    "reason": "rationalization table: duplicate of intro + Phase 0"
+  },
+  {
+    "match": "get it wrong and you ship the wrong thing",
+    "disposition": "deleted",
+    "reason": "rationalization table: generic"
+  },
+  {
+    "match": "ask in phase 0; write it into the task",
+    "disposition": "deleted",
+    "reason": "rationalization table: duplicate of Phase 0/3"
+  },
+  {
+    "match": "re-implementing after a validation fail wastes the work",
+    "disposition": "deleted",
+    "reason": "rationalization table: duplicate of Phase 6 FAIL route"
+  },
+  {
+    "match": "shipping unvalidated work wastes more",
+    "disposition": "deleted",
+    "reason": "rationalization table: generic"
+  },
+  {
+    "match": "escalating after the safety valve looks like i failed",
+    "disposition": "deleted",
+    "reason": "rationalization table; stale: the 8-round valve is retired"
+  },
+  {
+    "match": "escalating at the valve is the disciplined outcome",
+    "disposition": "deleted",
+    "reason": "rationalization table; stale: valve retired"
+  },
+  {
+    "match": "silently proceeding is the failure",
+    "disposition": "deleted",
+    "reason": "rationalization table: duplicate of Phase 2/5 never proceed past a stop"
+  },
+  {
+    "match": "escalate with the specific unresolved findings",
+    "disposition": "deleted",
+    "reason": "rationalization table: duplicate of Phase 2/5 stop card"
+  },
+  {
+    "match": "resuming keeps failing, but forking fresh feels wasteful",
+    "disposition": "deleted",
+    "reason": "rationalization table: duplicate of mechanics rule 4"
+  },
+  {
+    "match": "a session that keeps producing the same failure is anchored",
+    "disposition": "deleted",
+    "reason": "rationalization table: duplicate of mechanics rule 4 (a session arguing with itself)"
+  },
+  {
+    "match": "re-fork once from the planner; that's the designed escape hatch",
+    "disposition": "deleted",
+    "reason": "rationalization table: duplicate of mechanics rule 4"
+  },
+  {
+    "match": "backstopped by an 8-round safety valve",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: the 8-round valve was retired 2026-11-08 (code review loop rounds are never capped; the class stop is the brake)",
+    "home": "skill-goal-skill/SKILL.md",
+    "anchor": "A class in its 3rd counted round stops for the owner's"
+  },
+  {
+    "match": "never fork a judge - inherited framing produces a rubber stamp",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md two-lane model (Never fork a judge. Inherited framing anchors the verdict toward rubber-stamping)"
+  },
+  {
+    "match": "done is defined by phase 6 validation passing with evidence - not by your hunch",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Hard rules (complete only after Phase 6 PASS; never complete on a hunch)"
+  },
+  {
+    "match": "git status its owned files first; empty diff = nothing happened",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md mechanics rule 5 and Phase 4 (Report != work)"
+  },
+  {
+    "match": "ask dreamcontext builder report: unfinished = it ended with a check in flight",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md mechanics rule 6"
+  },
+  {
+    "match": "builders write tests and run none; you run one builder test per wave",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-goal-skill/SKILL.md Phase 4 (Write the tests, run none of them; wave gate; heavy steps once at the final gate)"
+  },
+  {
+    "match": "Data lives in `DC_DATA_DIR`; only declared, approved hand-made data syncs",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-apps/SKILL.md (The backend: keep its data in DC_DATA_DIR; The app's data) and skill-apps/references/best-practices.md"
+  },
+  {
+    "match": "Load this file before any UI work, then the sub-skill for the surface",
+    "disposition": "deleted",
+    "reason": "ritual: the reader already has this file loaded; the Sub-Skills table above says which sub-skill to read"
+  },
+  {
+    "match": "Tokens on a 4px grid**: every spacing and size divisible by 4",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-design/SKILL.md (II Spacing System, IV Tokens not literals, X checklist)"
+  },
+  {
+    "match": "Say each thing once**: no fact, title, status or total repeated",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-design/SKILL.md (X checklist: Once)"
+  },
+  {
+    "match": "Colour is spent, not sprinkled**: one filled accent per screen",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-design/SKILL.md (IV The colour budget, X checklist)"
+  },
+  {
+    "match": "Every state is designed**: loading, error, empty, data and disabled-with-reason",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-design/SKILL.md (VII Interaction states, X checklist: States)"
+  },
+  {
+    "match": "The screen tells the truth**: labels, previews, counts and numbers match",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-design/SKILL.md (I.4 Show the real thing, X checklist: Truth)"
+  },
+  {
+    "match": "Contrast is measured, not assumed**: WCAG AA in both themes, by script",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-design/SKILL.md (VI Accessibility: Contrast)"
+  },
+  {
+    "match": "Done means looked at**: a UI change is closed only after the rendered screen",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-design/SKILL.md (IX Done Means Measured)"
+  },
+  {
+    "match": "Measure **painted geometry** (`getBoundingClientRect`, `Range.getClientRects`)",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-design/frontend-principles.md §VII item 2 (IX now points there)"
+  },
+  {
+    "match": "Validate the instrument**: a result that is unbelievably bad or suspiciously uniform",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-design/frontend-principles.md §VII item 5"
+  },
+  {
+    "match": "Then look anyway; some defects no script sees",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-design/frontend-principles.md §VII item 5 (then look at the screenshot anyway)"
+  },
+  {
+    "match": "Recipes: `frontend-principles.md` §VII",
+    "disposition": "deleted",
+    "reason": "duplicate: replaced by the one pointer line in IX (How to measure ... frontend-principles.md §VII)"
+  },
+  {
+    "match": "Fix only the broken part, narrowest first: (1) regenerate that shot",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-image-generation-craft/references/video-generation.md (Piecewise repair table); SKILL.md keeps the rule and points there"
+  },
+  {
+    "match": "Generate at 720p, edit, then upscale the **text-free** cut",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-image-generation-craft/references/video-generation.md (Ladder step 4-5)"
+  },
+  {
+    "match": "Full regeneration only when the idea or motion is wrong throughout",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-image-generation-craft/references/video-generation.md (repair table, last row)"
+  },
+  {
+    "match": "Don't hand-write long `filter_complex` graphs when a script exists",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-video-ffmpeg/SKILL.md §1 (Don't hand-write the same job as a raw ffmpeg command; start from references/recipes.md)"
+  },
+  {
+    "match": "Never regenerate an existing asset.",
+    "disposition": "corrected-stale-fact",
+    "reason": "contradiction: the change ladder's layer 3 regenerates one scene; the rule means never from scratch",
+    "home": "skill-video-remotion/SKILL.md",
+    "anchor": "Never regenerate an asset from scratch."
+  },
+  {
+    "match": "Plan card and approval before spending credits:** before every paid generation",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-image-generation-craft/SKILL.md §1 (cost card columns); the approval rule stays in place, pointing there"
+  },
+  {
+    "match": "dir is gitignored — it stays next to the video as scratch but never enters the repo",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: neither transcribe.sh nor dreamcontext adds *.media/ to any .gitignore",
+    "home": "skill-video-watching/SKILL.md",
+    "anchor": "nothing adds it to a `.gitignore`, so keep it out of commits"
+  },
+  {
+    "match": "(per the skill-triage rule)",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: no skill-triage rule exists in skill/, any skill or src/",
+    "home": "skill-video-watching/SKILL.md",
+    "anchor": "relevant dreamcontext skill:"
+  },
+  {
+    "match": "only pass a code (`tr`, `en`) to force it on a short/ambiguous clip",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-video-watching/SKILL.md step 1 comment and Flags (--lang CODE, default auto-detect)"
+  },
+  {
+    "match": "This skill is distinct from the existing single-reviewer `reviewer` agent and the pre-impl",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: the three-reviewer pattern is a knowledge entry of the dreamcontext brain only, absent in user projects; plan review is the goal-plan-reviewer agent",
+    "home": "skill-multi-review/SKILL.md",
+    "anchor": "use the `goal-plan-reviewer` agent"
+  },
+  {
+    "match": "**Use `reviewer` agent** for tiny diffs (≤10 lines, single domain).",
+    "disposition": "deleted",
+    "reason": "duplicate of \"When to invoke\" (Use it for / Do NOT use it for) in the same file"
+  },
+  {
+    "match": "**Use three-reviewer parallel-mandates** for **pre-implementation** plan review (critic / ",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: the three-reviewer pattern is a knowledge entry of the dreamcontext brain only, absent in user projects; plan review is the goal-plan-reviewer agent",
+    "home": "skill-multi-review/SKILL.md",
+    "anchor": "use the `goal-plan-reviewer` agent"
+  },
+  {
+    "match": "**Use multi-reviewer (this skill)** for **post-implementation** code review of a non-trivi",
+    "disposition": "deleted",
+    "reason": "duplicate of \"When to invoke\" (Use it for / Do NOT use it for) in the same file"
+  },
+  {
+    "match": "Trigger phrases / explicit invocations:",
+    "disposition": "deleted",
+    "reason": "duplicate of the frontmatter description (trigger phrases in the body do not drive triggering)"
+  },
+  {
+    "match": "`/multi-review` (slash command — primary entry)",
+    "disposition": "deleted",
+    "reason": "duplicate of the frontmatter description (trigger phrases in the body do not drive triggering)"
+  },
+  {
+    "match": "\"review this PR with specialists\"",
+    "disposition": "deleted",
+    "reason": "duplicate of the frontmatter description (trigger phrases in the body do not drive triggering)"
+  },
+  {
+    "match": "\"thorough review of my changes\"",
+    "disposition": "deleted",
+    "reason": "duplicate of the frontmatter description (trigger phrases in the body do not drive triggering)"
+  },
+  {
+    "match": "\"review my branch with all the reviewers\"",
+    "disposition": "deleted",
+    "reason": "duplicate of the frontmatter description (trigger phrases in the body do not drive triggering)"
+  },
+  {
+    "match": "Plan/spec review (no code written yet) — use `three-reviewer-parallel-mandates`.",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: the three-reviewer pattern is a knowledge entry of the dreamcontext brain only, absent in user projects; plan review is the goal-plan-reviewer agent",
+    "home": "skill-multi-review/SKILL.md",
+    "anchor": "use the `goal-plan-reviewer` agent"
+  },
+  {
+    "match": "**Hot-path override**: any file under `auth/`, `crypto/`, files matching `*.env*`, or migr",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/review-router.md step 3 (hot-path list); the \"hot paths always get security\" rule stays in step 1"
+  },
+  {
+    "match": "Each specialist returns a full report (bounded, greptile-style markdown ≤1000 words) with ",
+    "disposition": "deleted",
+    "reason": "stale: no greptile-style-review skill exists; the output spec is REVIEWER_SHARED.md §4"
+  },
+  {
+    "match": "You read the full reports to synthesize the final report in step 3.",
+    "disposition": "deleted",
+    "reason": "duplicate of the intro and step 3 in the same file (you read every report and write the final report yourself, no coordinator sub-agent)"
+  },
+  {
+    "match": "**You read full specialist reports and synthesize yourself.**",
+    "disposition": "deleted",
+    "reason": "duplicate of the intro and step 3 in the same file (you read every report and write the final report yourself, no coordinator sub-agent)"
+  },
+  {
+    "match": "No coordinator sub-agent — you have full context and produce the final report directly.",
+    "disposition": "deleted",
+    "reason": "duplicate of the intro and step 3 in the same file (you read every report and write the final report yourself, no coordinator sub-agent)"
+  },
+  {
+    "match": "**Specialists run in parallel** in a single message with multiple Agent calls.",
+    "disposition": "deleted",
+    "reason": "duplicate of step 2 in the same file (one Agent call per specialist in a single message)"
+  },
+  {
+    "match": "Sequential dispatch defeats the architecture.",
+    "disposition": "deleted",
+    "reason": "duplicate of step 2 in the same file (one Agent call per specialist in a single message)"
+  },
+  {
+    "match": "**The router is mandatory** for tier ≥ lite.",
+    "disposition": "deleted",
+    "reason": "duplicate of step 1 and step 2 in the same file (the router always runs; each specialist gets only its scope)"
+  },
+  {
+    "match": "Skipping it means every specialist sees every file, which is exactly the noise this design",
+    "disposition": "deleted",
+    "reason": "duplicate of step 1 and step 2 in the same file (the router always runs; each specialist gets only its scope)"
+  },
+  {
+    "match": "The `/multi-review` command (configured in `.claude/settings.json` or wherever slash comma",
+    "disposition": "deleted",
+    "reason": "stale: slash commands are not registered in settings.json; a skill is invoked by its name and triggers on its description"
+  },
+  {
+    "match": "Skill-based fallback triggers on the natural-language phrases listed in **When to invoke**",
+    "disposition": "deleted",
+    "reason": "stale: slash commands are not registered in settings.json; a skill is invoked by its name and triggers on its description"
+  },
+  {
+    "match": "Relationship to other review surfaces",
+    "disposition": "deleted",
+    "reason": "stale table: names surfaces that do not ship (greptile skill, brain-only patterns); the reviewer hand-off moved to the act-on-findings paragraph"
+  },
+  {
+    "match": "This skill's relationship",
+    "disposition": "deleted",
+    "reason": "stale table: names surfaces that do not ship (greptile skill, brain-only patterns); the reviewer hand-off moved to the act-on-findings paragraph"
+  },
+  {
+    "match": "`reviewer` agent (built-in, single)",
+    "disposition": "deleted",
+    "reason": "moved: the reviewer as final merge gate now sits in the act-on-findings paragraph of the same file; tiny diffs are in Do NOT use it for"
+  },
+  {
+    "match": "Tiny diffs, final go/no-go gate",
+    "disposition": "deleted",
+    "reason": "moved: the reviewer as final merge gate now sits in the act-on-findings paragraph of the same file; tiny diffs are in Do NOT use it for"
+  },
+  {
+    "match": "Multi-reviewer can hand off to it for the final merge gate after fixes.",
+    "disposition": "deleted",
+    "reason": "moved: the reviewer as final merge gate now sits in the act-on-findings paragraph of the same file; tiny diffs are in Do NOT use it for"
+  },
+  {
+    "match": "`greptile-style-review` skill",
+    "disposition": "deleted",
+    "reason": "stale: no greptile-style-review skill exists; the output spec is REVIEWER_SHARED.md §4"
+  },
+  {
+    "match": "Generalist single-pass review",
+    "disposition": "deleted",
+    "reason": "stale: no greptile-style-review skill exists; the output spec is REVIEWER_SHARED.md §4"
+  },
+  {
+    "match": "Becomes the **output spec** all specialists conform to (severity tags, format).",
+    "disposition": "deleted",
+    "reason": "stale: no greptile-style-review skill exists; the output spec is REVIEWER_SHARED.md §4"
+  },
+  {
+    "match": "`three-reviewer-parallel-mandates-pattern` (knowledge)",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: the three-reviewer pattern is a knowledge entry of the dreamcontext brain only, absent in user projects; plan review is the goal-plan-reviewer agent",
+    "home": "skill-multi-review/SKILL.md",
+    "anchor": "use the `goal-plan-reviewer` agent"
+  },
+  {
+    "match": "Pre-implementation plan review",
+    "disposition": "deleted",
+    "reason": "duplicate of Use it for / Do NOT use it for in the same file"
+  },
+  {
+    "match": "Multi-reviewer is post-implementation.",
+    "disposition": "deleted",
+    "reason": "duplicate of Use it for / Do NOT use it for in the same file"
+  },
+  {
+    "match": "`sub-agent-iterative-reviewer-pattern`",
+    "disposition": "deleted",
+    "reason": "stale: a brain-only pattern, absent in user projects; migration-relative (\"superseded\")"
+  },
+  {
+    "match": "Single holistic post-impl review",
+    "disposition": "deleted",
+    "reason": "stale: a brain-only pattern, absent in user projects; migration-relative (\"superseded\")"
+  },
+  {
+    "match": "Superseded by multi-reviewer for non-trivial diffs; still fine for tiny ones.",
+    "disposition": "deleted",
+    "reason": "stale: a brain-only pattern, absent in user projects; migration-relative (\"superseded\")"
+  }
+]

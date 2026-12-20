@@ -2,7 +2,7 @@ import type { SuperState } from './types.js';
 
 /**
  * Which of a vault's super children a relaunch brings back RUNNING (field 2026-10-21: every tab,
- * ended and card-closed children included, came back through `--resume`; in Tilki the sessions of
+ * ended and card-closed children included, came back through `--resume`; in Acme the sessions of
  * closed cards kept running in the background).
  *
  * The roster GET marks a child's saved tab with why it must NOT resume:
@@ -11,7 +11,7 @@ import type { SuperState } from './types.js';
  *  - `parked` — it was parked: dormant, labelled parked;
  *  - `gone`   — its process had already gone (its row says so; a child that started again since
  *               has its row cleared, inbox.ts): dormant.
- * Parked and gone hold the owner's own chats (adopted) too: in Tilki eight of his chats, gone since
+ * Parked and gone hold the owner's own chats (adopted) too: in Acme eight of his chats, gone since
  * the day before, came back `starting` (2026-10-21 11:03). Every non-child tab resumes as before.
  */
 export type SuperRestoreHold = 'ended' | 'closed' | 'parked' | 'gone';

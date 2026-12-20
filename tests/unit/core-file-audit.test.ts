@@ -72,6 +72,18 @@ describe('auditCoreFileSizes', () => {
     ]);
   });
 
+  // The memory migration writes a notice for old CLIs into the soul; the snapshot strips it before
+  // loading, so the audit must too (a soul just under the ceiling was flagged after the migration).
+  it('measures the soul without the update notice block, as the snapshot loads it', () => {
+    const body = `---\nname: x\ntype: soul\n---\n\n${'a'.repeat(CORE_FILE_CHAR_CEILING - 40)}\n`;
+    const withNotice = body.replace('---\n\n', '---\n<!-- dc:update-notice -->\nThis brain uses a newer dreamcontext memory; update the app.\n<!-- /dc:update-notice -->\n\n');
+    writeFileSync(join(tmpDir, 'core', '0.soul.md'), withNotice);
+    const [a] = auditCoreFileSizes(tmpDir);
+    expect(withNotice.length).toBeGreaterThan(CORE_FILE_CHAR_CEILING);
+    expect(a.chars).toBe(body.length);
+    expect(a.overChars).toBe(false);
+  });
+
   // The reason CORE_FILE_CHAR_CEILING exists at all: the real 0.soul.md is only
   // 69 lines but 13,573 chars, so a line-only check calls it healthy while the
   // snapshot pays 13.5KB for it every single session.

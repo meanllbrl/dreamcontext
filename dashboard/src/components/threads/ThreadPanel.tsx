@@ -1,0 +1,158 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useI18n } from '../../context/I18nContext';
+import { ThreadPostMessage } from './ThreadMessage';
+import { useThreadMentions } from './MentionPicker';
+import { ThreadSendBox } from './ThreadSendBox';
+import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
+import {
+  useMarkThreadRead, useRetryThreadTargets, useThreadDetail, useThreadTargets,
+} from '../../hooks/useThreads';
+import {
+  channelDisplay, fileCard, handedLine, hhmm, ownerAuthor, ownerWentLine, ownerWentState, postChannel, rowAuthor,
+  threadsLines, threadsReplyCount,
+  type ChannelSummary,
+} from './threadsModel';
+
+/**
+ * The thread panel (plan threads, W2; drawings 3 and 4): "Thread # channel", the post, the
+ * "N replies" rule, everything under it, and the chat's REAL Composer (never a copy). Its `@`
+ * menu offers the thread's targets (`MentionPicker`), and the Send ▾ menu beside the send disc
+ * picks the intent: Send (↵) gives the named agent a job, Send as FYI only lets it know.
+ * Opening the panel marks the post read, and so does an answer arriving while it is open.
+ *
+ * What a send carries, on every path: the text, the chosen intent (a plain reply too: the server
+ * hands it to the post's author with that intent), and the named targets. An `@word` that names
+ * no one here, or any `@word` while the targets are not loaded, stops the send with a note and
+ * keeps the draft: a name never falls through to the author.
+ */
+export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false, project = null }: {
+  threadRef: string;
+  /** The project on screen, for a post that names none. */
+  project?: string | null;
+  channels: readonly ChannelSummary[];
+  onClose(): void;
+  phone?: boolean;
+}) {
+  const { t } = useI18n();
+  const detailQ = useThreadDetail(threadRef);
+  const targetsQ = useThreadTargets(threadRef);
+  const retryTargets = useRetryThreadTargets(threadRef);
+  const markRead = useMarkThreadRead();
+  const detail = detailQ.data ?? null;
+  const post = detail?.post ?? null;
+  // Whom he named lately rises in the picker; bumped after a send so it re-reads them.
+  const [recentKey, setRecentKey] = useState(0);
+  const mentions = useThreadMentions(targetsQ.data?.targets, { project: post?.project ?? null }, recentKey);
+
+  // Read on open, and again whenever something new lands under it while it is open.
+  const lastId = post?.lastId ?? '';
+  const markReadRef = useRef(markRead.mutate);
+  markReadRef.current = markRead.mutate;
+  useEffect(() => {
+    if (!lastId) return;
+    markReadRef.current({ ref: threadRef, lastId });
+  }, [threadRef, lastId]);
+
+  const lines = useMemo(() => (detail ? threadsLines(detail) : []), [detail]);
+  const count = threadsReplyCount(lines);
+  const channel = post ? postChannel(post, channels) : null;
+
+  const who = post?.author.name ?? '';
+  const author = post ? rowAuthor(post.author, post.project, t) : null;
+  const owner = ownerAuthor(post, t);
+
+  return (
+    <aside className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')}>
+      {phone ? (
+        <PhoneNavHeader
+          back={{ count: 0, onBack: onClose }}
+          heading={{ title: t('threads.panel.title'), ...(channel ? { sub: `# ${channelDisplay(channel.name)}` } : {}) }}
+          state="idle"
+          labels={{ back: t('threads.back'), search: '', closeSearch: '', info: '' }}
+        />
+      ) : (
+        <header className="th-head th-head--thread">
+          <b>{t('threads.panel.title')}</b>
+          {channel && <span className="th-head-topic"># {channelDisplay(channel.name)}</span>}
+          <button type="button" className="th-x" onClick={onClose} aria-label={t('threads.panel.close')} data-testid="threads-thread-close">
+            <svg viewBox="0 0 16 16" width={16} height={16} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </header>
+      )}
+      <div className="th-tbody" data-testid="threads-thread-body">
+        {detailQ.isError && <p className="th-empty" role="status">{t('threads.panel.failed')}</p>}
+        {!post && !detailQ.isError && <p className="th-empty" role="status">{t('threads.loading')}</p>}
+        {post && author && (
+          <>
+            <ThreadPostMessage
+              testId="threads-thread-post"
+              author={author}
+              at={hhmm(post.at)}
+              title={post.titleInBody ? undefined : post.title}
+              body={post.body}
+              mentions={mentions.rows}
+              files={(post.files ?? []).map((path) => ({ path, ...fileCard(path) }))}
+              priority={post.priority === 'priority'}
+            />
+            {count > 0 && (
+              <div className="th-rcount" data-testid="threads-thread-count">
+                {t(count === 1 ? 'threads.replies.one' : 'threads.replies.many').replace('{n}', String(count))}
+              </div>
+            )}
+            {lines.map((l) => {
+              if (l.kind === 'hidden') return <p key={l.key} className="th-hiddenline" data-testid="threads-hidden-line">{l.line}</p>;
+              if (l.kind === 'handed') {
+                return (
+                  <p key={l.key} className={`th-handed is-${l.handed.state}`} data-testid="threads-handed-line">
+                    <span className="th-handed-dot" aria-hidden="true" />
+                    {handedLine(l.handed, t, targetsQ.data?.targets ?? [])}
+                  </p>
+                );
+              }
+              if (l.kind === 'owner') {
+                return (
+                  <ThreadPostMessage key={l.key} testId="threads-thread-owner"
+                    author={owner}
+                    at={hhmm(l.at)} body={l.text} mentions={mentions.rows}>
+                    {l.went && (
+                      <p className={`th-handed th-went is-${ownerWentState(l.went)}`} data-testid="threads-owner-went">
+                        <span className="th-handed-dot" aria-hidden="true" />
+                        {ownerWentLine(l.went, who, t)}
+                      </p>
+                    )}
+                  </ThreadPostMessage>
+                );
+              }
+              if (l.kind === 'agent') {
+                return (
+                  <ThreadPostMessage key={l.key} testId="threads-thread-reply"
+                    author={author}
+                    at={hhmm(l.at)} body={l.text} mentions={mentions.rows}
+                    files={(l.files ?? []).map((path) => ({ path, ...fileCard(path) }))} />
+                );
+              }
+              const r = l.reply;
+              return (
+                <ThreadPostMessage key={l.key} testId="threads-thread-reply"
+                  author={rowAuthor(r.author, r.project, t)}
+                  at={hhmm(r.at)} body={r.text} mentions={mentions.rows}
+                  files={(r.files ?? []).map((path) => ({ path, ...fileCard(path) }))} />
+              );
+            })}
+          </>
+        )}
+      </div>
+      <ThreadSendBox place={{ ref: threadRef }} project={post ? post.project || project : null} scratchId={`threads:${threadRef}`} title={post?.author.name ?? ''}
+        mentions={mentions} loaded={targetsQ.isSuccess} who={who} placeholder={t(phone ? 'threads.panel.placeholderShort' : 'threads.panel.placeholder')}
+        onRecent={() => setRecentKey((k) => k + 1)} testId="threads-composer">
+        {targetsQ.isError && (
+          <p className="th-note is-error" role="alert" data-testid="threads-targets-error">
+            {t('threads.panel.targetsFailed')}
+            {' · '}
+            <button type="button" className="th-link" onClick={retryTargets} data-testid="threads-targets-retry">{t('threads.retry')}</button>
+          </p>
+        )}
+      </ThreadSendBox>
+    </aside>
+  );
+}

@@ -29,7 +29,7 @@ import { _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib
 import { FINISH_DEBOUNCE_MS, _resetNotchInbox, listNotchEvents, setPresence, setSuperFinishBanner, wireNotchInbox } from '../../src/lib/assistant/notch-inbox.js';
 import { SUPER_STATE_REL, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperState } from '../../src/lib/super/types.js';
-import { _resetSuperInbox, markSuperEventTurn, noteSuperEscalation, startSuperInbox } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, markSuperEventTurn, noteNoticeDelivery, noteSuperEscalation, startSuperInbox } from '../../src/lib/super/inbox.js';
 import { handleAssistantGlance, handleAssistantRollup, handleAssistantUi } from '../../src/server/routes/assistant.js';
 import { assistantToken, _resetAssistantState } from '../../src/lib/assistant/session-state.js';
 
@@ -53,6 +53,13 @@ const handles = new Map<string, ChatHandle>();
 const reg = (sid: string, mode = 'basic'): ChatHandle => { const h = registerChat({ sessionId: sid, conversationId: null, vault: 'acme', mode }); handles.set(sid, h); return h; };
 const getHandle = (sid: string): ChatHandle => handles.get(sid)!;
 const finishTurn = (h: ChatHandle) => { h.userSent('go'); h.observe({ type: 'result' }); };
+/** A Super turn that answers his message `ref` (the delivery notes it, as the server does) and writes. */
+const answerTurn = (h: ChatHandle, ref: string, text = 'Done.') => {
+  noteNoticeDelivery(h.sessionId, 'owner', [ref]);
+  h.userSent('go');
+  h.observe({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+  h.observe({ type: 'result' });
+};
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'notch-super-'));
@@ -95,26 +102,34 @@ describe('the notch inbox', () => {
     expect(ids).toEqual(['ordinary']);
   });
 
-  it('the super agent\'s reply is a row and a banner to its stage, the turn its inbox opened too', async () => {
+  // Since okunmadi-sayisi (dd02fa3ba, owner 18 Dec: "değeri düşük bildirim sayıyı artırmaz") a Super
+  // turn rings only when it brings him something: its answer to his message (once per message) or an
+  // agenda line entering Done / Waiting. An event turn that moves nothing stays silent.
+  it('the super agent\'s answer to his message is a row and a banner to its stage; an event turn that brings him nothing is silent', async () => {
     await makeVault();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     wireNotchInbox();
     const banners: Array<[string, string, string | null]> = [];
     setSuperFinishBanner((t, b, l) => { banners.push([t, b, l]); });
     const sup = reg(SUPER, 'super');
-    markSuperEventTurn(SUPER, true);
-    sup.userSent('[super event] c1 finished');
-    sup.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'Login fix is done, tests pass.' }] } });
-    sup.observe({ type: 'result' });
+    answerTurn(sup, 'm1', 'Login fix is done, tests pass.');
     vi.advanceTimersByTime(FINISH_DEBOUNCE_MS + 10);
     expect(listNotchEvents().filter((e) => e.kind === 'finished').map((e) => (e as { sessionId: string }).sessionId)).toEqual([SUPER]);
     expect(banners).toHaveLength(1);
-    expect(banners[0][0]).toBe('Super Agent · acme');
+    expect(banners[0][0]).toBe('acme');
     expect(banners[0][1]).toBe('Login fix is done, tests pass.');
     expect(banners[0][2]).toBe(`dreamcontext://project/acme/session/${SUPER}`);
-    // The owner's own turn with it is news the same way.
+    // An event turn the inbox opened, moving no agenda line: no second banner.
+    markSuperEventTurn(SUPER, true);
+    noteNoticeDelivery(SUPER, 'event');
+    sup.userSent('[super event] c1 idle');
+    sup.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'c1 is idle.' }] } });
+    sup.observe({ type: 'result' });
+    vi.advanceTimersByTime(FINISH_DEBOUNCE_MS + 10);
+    expect(banners).toHaveLength(1);
+    // His next message's answer is news again.
     markSuperEventTurn(SUPER, false);
-    finishTurn(sup);
+    answerTurn(sup, 'm2');
     vi.advanceTimersByTime(FINISH_DEBOUNCE_MS + 10);
     expect(banners).toHaveLength(2);
   });
@@ -126,13 +141,13 @@ describe('the notch inbox', () => {
     const banners: string[] = [];
     setSuperFinishBanner((t) => { banners.push(t); });
     setPresence('vault-acme', 'acme', SUPER);
-    finishTurn(reg(SUPER, 'super'));
+    answerTurn(reg(SUPER, 'super'), 'm1');
     vi.advanceTimersByTime(FINISH_DEBOUNCE_MS + 10);
     expect(listNotchEvents().filter((e) => e.kind === 'finished')).toHaveLength(0);
     expect(banners).toEqual([]);
     // Focused on the project but on another chat: he is not looking at it.
     setPresence('vault-acme', 'acme', 'ordinary');
-    finishTurn(getHandle(SUPER));
+    answerTurn(getHandle(SUPER), 'm2');
     vi.advanceTimersByTime(FINISH_DEBOUNCE_MS + 10);
     expect(banners).toHaveLength(1);
   });
@@ -143,6 +158,7 @@ describe('the notch inbox', () => {
     const banners: string[] = [];
     setSuperFinishBanner((t, b) => { banners.push(b); });
     const sup = reg(SUPER, 'super');
+    noteNoticeDelivery(SUPER, 'owner', ['m1']);
     sup.userSent('which branch is the fix on?');
     sup.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'On super/login-fix.' }] } });
     sup.observe({ type: 'result' });
@@ -164,8 +180,8 @@ describe('the notch inbox', () => {
     sup.observe({ type: 'result' });
     expect(banners).toEqual([]);
     expect(listNotchEvents().filter((e) => e.kind === 'finished')).toHaveLength(0);
-    // Read once: the next reply is news again.
-    finishTurn(sup);
+    // Read once: the next answer to his message is news again.
+    answerTurn(sup, 'm1');
     expect(banners).toHaveLength(1);
   });
 

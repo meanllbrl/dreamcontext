@@ -57,7 +57,7 @@ export async function handlePanelVerb(req: IncomingMessage, res: ServerResponse,
 }
 
 /** The chat named by `chat`, when it runs in THIS project (the request's vault). */
-function chatOfProject(chat: unknown, contextRoot: string): string | null {
+export function chatOfProject(chat: unknown, contextRoot: string): string | null {
   if (typeof chat !== 'string' || !CHAT_RE.test(chat)) return null;
   const root = dirname(contextRoot);
   const live = findLiveChat(chat);

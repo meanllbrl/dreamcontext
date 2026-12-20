@@ -211,11 +211,14 @@ describe('the Super Agent speaks only while the switch is on', () => {
   });
 
   it('the briefing asks for a short reply only to a message carrying <owner-voice>', async () => {
-    const { SUPER_VOICE_SECTION, SUPER_BRIEF_REV } = await import('../../src/lib/super/types.js');
+    const { SUPER_VOICE_SECTION } = await import('../../src/lib/super/types.js');
+    const { SUPER_BRIEF_MARKER, SUPER_BRIEF_TEXT } = await import('../../src/server/chat-modes.js');
     expect(SUPER_VOICE_SECTION).toMatch(/Only a message carrying an `<owner-voice>` block is read aloud/);
-    expect(SUPER_VOICE_SECTION).toMatch(/Every other message, typed or dictated, is only read on screen/);
+    expect(SUPER_VOICE_SECTION).toMatch(/Every other message, typed or dictated, gets your usual reply/);
+    // Owner 2026-12-13: the in-chat voice reply is gone; the section forbids the block here.
+    expect(SUPER_VOICE_SECTION).toMatch(/Never open an answer with a `dream-voice` block here/);
     // The section changed, so the running super sessions are re-briefed once (K9).
-    expect(SUPER_BRIEF_REV).toBeGreaterThanOrEqual(2);
+    expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
   });
 });
 
@@ -242,8 +245,19 @@ describe('the voice row says two to four words, in both languages', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(tr).sort());
   });
 
+  /** Keys under `voice.` that are not a row line, each with where it is shown instead. */
+  const NOT_A_ROW_LINE: Record<string, string> = {
+    // a3b6624b6: appended to the transcript INSIDE the sent message (Composer.tsx), never the row.
+    'voice.note.failedSpans': 'a note in the message body naming the spans that were not transcribed',
+    // 5ac2c8cae: the caption under a pending voice bubble in the thread (PendingVoiceBubbles.tsx).
+    'voice.pending.failed': 'the caption of a voice bubble whose words could not be written out',
+    'voice.pending.unsent': 'the caption of a voice bubble the chat could not take yet',
+  };
+
   it('no line is longer than four words', () => {
+    for (const k of Object.keys(NOT_A_ROW_LINE)) expect(en[k], `stale exemption ${k}`).toBeTruthy();
     for (const [k, v] of [...Object.entries(en), ...Object.entries(tr)]) {
+      if (NOT_A_ROW_LINE[k]) continue;
       const words = v.replace('{key}', 'Shift+V').replace('{n}/{max}', '1/2').split(/\s+/).filter(Boolean);
       expect(words.length, `${k}: "${v}"`).toBeLessThanOrEqual(4);
     }

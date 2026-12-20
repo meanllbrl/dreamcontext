@@ -61,7 +61,7 @@ export function serveRunSocket(ws: WS, run: Run): () => void {
   const offOut = run.onOutput((chunk) => { if (ws.readyState === ws.OPEN) { try { ws.send(chunk); } catch { /* closing */ } } });
   const offExit = run.onExit((_report, code) => {
     if (ws.readyState !== ws.OPEN) return;
-    try { ws.send(Buffer.from(JSON.stringify({ type: 'exit', code }))); } catch { /* closing */ }
+    try { ws.send(Buffer.from(JSON.stringify({ type: 'exit', code, runId: run.runId }))); } catch { /* closing */ }
     try { ws.close(1000); } catch { /* closing */ }
   });
   ws.on('message', (raw: Buffer | string, isBinary?: boolean) => {
@@ -211,13 +211,21 @@ export async function cardFolderOf(rec: Pick<CardRecordEntry, 'sessionId' | 'vau
  *  closes with this code and the reason `folder_changed` (the client re-reads the card's state). */
 export const FOLDER_CHANGED_CLOSE = 4412;
 
-/** Refusal as an HTTP status (or `folder_changed`), or the run to serve and whether THIS request
- *  started it (an attach, the raced one included, never counts as started). A start runs only in
- *  the folder the press drew (`pressRoot`). */
-async function runFor(c: CardRequest, by: 'mac' | 'phone', rec: CardRecordEntry, shownRoot: string | null | undefined): Promise<{ run: Run; started: boolean } | number | 'folder_changed'> {
+/** A watch whose run had already finished (a fast command): the socket opens and closes with this
+ *  code and the reason `run_ended`. Nothing starts, no byte of any run is sent; the card reads the
+ *  run's result from its record. Never a 403 or a 409 the console reports as an error. */
+export const RUN_ENDED_CLOSE = 4410;
+
+/** Refusal as an HTTP status (or `folder_changed`), `run_ended` for a watch (no start asked) whose
+ *  run is no longer going, or the run to serve and whether THIS request started it (an attach, the
+ *  raced one included, never counts as started). A start runs only in the folder the press drew
+ *  (`pressRoot`). */
+async function runFor(c: CardRequest, by: 'mac' | 'phone', rec: CardRecordEntry, shownRoot: string | null | undefined): Promise<{ run: Run; started: boolean } | number | 'folder_changed' | 'run_ended'> {
   const live = attachRun(c.sessionId, c.cardRef);
   if (live) return { run: live, started: false };
-  if (!c.start) return 409;
+  // A watch whose run ended in this process (the record holds its exit) is told so; one that
+  // never had a run here is refused as before.
+  if (!c.start) return rec.exit !== undefined ? 'run_ended' : 409;
   if (by === 'phone' && rec.state === 'closed') return 409;
   // What is shown is what runs (K4): no start, from any surface, of a command that can draw as
   // something else. Attaching to a run already going is unaffected.
@@ -235,9 +243,13 @@ async function runFor(c: CardRequest, by: 'mac' | 'phone', rec: CardRecordEntry,
 }
 
 /** Which ticket actions an upgrade of this card accepts now: attaching to the card's own live
- *  run takes any of its tickets; otherwise a closed record takes a `rerun`, an open one a `start`. */
-export function ticketActionsFor(rec: CardRecordEntry, live: boolean): CardTicketAction | readonly CardTicketAction[] {
+ *  run takes any of its tickets; otherwise a request that asks for no start (a watch whose run
+ *  ended meanwhile) takes only its `attach`, which never starts anything (it is answered
+ *  `run_ended`), and a start takes a `rerun` on a closed record, a `start` on an open one. An
+ *  attach ticket never passes for a request that asks to start. */
+export function ticketActionsFor(rec: CardRecordEntry, live: boolean, start = true): CardTicketAction | readonly CardTicketAction[] {
   if (live) return ['attach', 'start', 'rerun'];
+  if (!start) return 'attach';
   return rec.state === 'closed' ? 'rerun' : 'start';
 }
 
@@ -263,7 +275,7 @@ export function handleMacCardUpgrade(req: IncomingMessage, socket: Duplex, head:
     project: rec.vault,
     postingSession: rec.sessionId,
     cardRef: rec.cardRef,
-    action: ticketActionsFor(rec, !!attachRun(c.sessionId, c.cardRef)),
+    action: ticketActionsFor(rec, !!attachRun(c.sessionId, c.cardRef), c.start),
     command: (rec.spec as RunViewSpec).command,
   });
   if (!t.ok) { rejectUpgrade(socket, 403); return; }
@@ -271,6 +283,7 @@ export function handleMacCardUpgrade(req: IncomingMessage, socket: Duplex, head:
     // The start runs only in the folder the ticket bound at mint (the folder the owner saw).
     const got = await runFor(c, 'mac', rec, t.binding.root).catch(() => 500);
     if (got === 'folder_changed') { void upgradeTo(req, socket, head, closeFolderChanged); return; }
+    if (got === 'run_ended') { void upgradeTo(req, socket, head, closeRunEnded); return; }
     if (typeof got === 'number') { rejectUpgrade(socket, got); return; }
     void upgradeTo(req, socket, head, (ws) => serveRunSocket(ws, got.run));
   })();
@@ -279,6 +292,11 @@ export function handleMacCardUpgrade(req: IncomingMessage, socket: Duplex, head:
 /** Open, then close with `folder_changed`: nothing ran, no byte of any run was sent. */
 function closeFolderChanged(ws: WS): void {
   try { ws.close(FOLDER_CHANGED_CLOSE, 'folder_changed'); } catch { /* closing */ }
+}
+
+/** Open, then close with `run_ended`: the watched run had finished; nothing ran, nothing was sent. */
+function closeRunEnded(ws: WS): void {
+  try { ws.close(RUN_ENDED_CLOSE, 'run_ended'); } catch { /* closing */ }
 }
 
 // ─── The phone ──────────────────────────────────────────────────────────────
@@ -334,7 +352,9 @@ export function handlePhoneRunUpgrade(req: IncomingMessage, socket: Duplex, head
   const { rec } = resolveCardRecord(c.sessionId, c.cardRef);
   // The project is the RECORD's, and it must be one the phone was given (I5).
   if (!rec || rec.kind !== 'run' || !isMacExposed(rec.vault)) { rejectUpgrade(socket, 404); return; }
-  if (rec.state === 'closed') { rejectUpgrade(socket, 409); return; }
+  // A closed record is never started nor watched from the phone, except a watch whose run just
+  // finished (that run closed it): it is told `run_ended` below, like the Mac's.
+  if (rec.state === 'closed' && (c.start || attachRun(c.sessionId, c.cardRef))) { rejectUpgrade(socket, 409); return; }
   const wouldStart = !attachRun(c.sessionId, c.cardRef);
   if (wouldStart && c.start && !rateOk(idHash)) { rejectUpgrade(socket, 409); return; }
   void (async () => {
@@ -344,6 +364,7 @@ export function handlePhoneRunUpgrade(req: IncomingMessage, socket: Duplex, head
     // (`folders` in GET /api/agent/cards) and presses with it (`root`). No root, no start.
     const got = await runFor(c, 'phone', rec, url.searchParams.get('root')).catch(() => 500);
     if (got === 'folder_changed') { void upgradeTo(req, socket, head, closeFolderChanged); return; }
+    if (got === 'run_ended') { void upgradeTo(req, socket, head, closeRunEnded); return; }
     if (typeof got === 'number') { rejectUpgrade(socket, got); return; }
     armRevoke();
     void upgradeTo(req, socket, head, (ws) => {
@@ -402,12 +423,13 @@ export async function handleAgentCards(req: IncomingMessage, res: ServerResponse
 
 /** Wire the registry to the real machine (server start). */
 export async function wireRunRegistry(): Promise<void> {
-  const [{ configureRuns, nodePtySpawner }, { loadNodePty, execShellArgs, resolveContainedDir }, { trackChild }, { claudeAwarePath }, { runDelivery }] = await Promise.all([
+  const [{ configureRuns, nodePtySpawner }, { loadNodePty, execShellArgs, resolveContainedDir }, { trackChild }, { claudeAwarePath }, { runDelivery }, { sessionAccountEnv }] = await Promise.all([
     import('../runs/registry.js'),
     import('./agent-terminal.js'),
     import('../lifecycle.js'),
     import('../../lib/claude-path.js'),
     import('../runs/delivery.js'),
+    import('../../lib/mcp-renew.js'),
   ]);
   configureRuns({
     spawner: nodePtySpawner(loadNodePty, execShellArgs, claudeAwarePath),
@@ -415,6 +437,7 @@ export async function wireRunRegistry(): Promise<void> {
     resolveCwd: resolveContainedDir,
     delivery: runDelivery,
     trackChild,
+    sessionEnv: sessionAccountEnv,
   });
 }
 

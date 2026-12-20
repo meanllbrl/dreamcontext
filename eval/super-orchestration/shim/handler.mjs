@@ -64,6 +64,11 @@ export function handleSuper(argv, ctx) {
         machine, mcpServers: MCP_SERVERS, limits: { maxChildren: 15 },
       });
     }
+    case 'read': {
+      // The child the note is about: its brief, open question and last reply (no transcript here).
+      const c = (ctx.children ?? []).find((x) => x.sessionId === sub);
+      return c ? json({ sessionId: c.sessionId, status: c.status, brief: c.brief ?? '', ...(c.question ? { question: c.question, options: c.options ?? '' } : {}), lastAssistantText: c.lastLine ?? '' }) : { stderr: `no child ${sub ?? ''}\n`, exit: 1 };
+    }
     case 'merge':
       return json({ ok: true, branch: `super/${opts.into ?? 'topic'}`, merged: words.slice(1) });
     case 'worktree':

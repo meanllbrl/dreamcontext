@@ -29,9 +29,16 @@ interface ReplayLog {
 const cls = (raw: string): { cls: string; level: 'Critical' | 'Major' } =>
   raw.startsWith('!') ? { cls: raw.slice(1).toLowerCase(), level: 'Critical' } : { cls: raw.toLowerCase(), level: 'Major' };
 
-async function replay(v: PlanVault, decide: (round: number) => Decision, addAt: number[]): Promise<ReplayLog> {
+/** `base`: replay on a ledger opened before the 3-round ceiling (it keeps its stored base). */
+async function replay(v: PlanVault, decide: (round: number) => Decision, addAt: number[], base?: number): Promise<ReplayLog> {
   const task = await v.backend.create({ name: 'Telegram replay task' });
   await planOpen(v.deps, PLAN, { task: task.slug, goal: 'Replay the audited history', lenses: 'critic,security' });
+  if (base !== undefined) {
+    const file = join(v.root, 'tmp/plans', PLAN, 'ledger.json');
+    const l = JSON.parse(readFileSync(file, 'utf-8'));
+    l.budget.base = base;
+    writeFileSync(file, JSON.stringify(l, null, 2) + '\n');
+  }
   const log: ReplayLog = { stops: new Map(), decisions: [], refusedAt: null, refusal: '', lastRound: 0 };
   for (const r of FIXTURE.rounds) {
     let st = planStatus(v.deps, PLAN).state;
@@ -83,11 +90,21 @@ let v: PlanVault;
 afterEach(() => v?.cleanup());
 
 describe('Telegram replay under the new rules', () => {
-  it('(a) no owner events: redesign at r2, stop class at r3, round 4 refused', async () => {
+  it('(a) no owner events: redesign at r2, class and ceiling at r3, round 4 refused: the planner settles (30 rounds → 3)', async () => {
     v = makePlanVault();
     const log = await replay(v, () => null, []);
     expect(has(log.stops.get(2), 'redesign', 'a')).toBe(true);
     expect(has(log.stops.get(2), 'class')).toBe(false);
+    expect(has(log.stops.get(3), 'class', 'a')).toBe(true);
+    expect(has(log.stops.get(3), 'budget')).toBe(true);
+    expect(log.refusedAt).toBe(4);
+    expect(log.refusal).toMatch(/Settle, do not ask the owner/);
+    expect(log.refusal).not.toMatch(/Plan durdu/);
+  });
+
+  it('(a8) the same history on a ledger opened before the ceiling: the class stop at r3 is the owner card', async () => {
+    v = makePlanVault();
+    const log = await replay(v, () => null, [], 8);
     expect(has(log.stops.get(3), 'class', 'a')).toBe(true);
     expect(log.refusedAt).toBe(4);
     expect(log.refusal).toMatch(/Plan durdu → telegram-replay/);
@@ -95,7 +112,7 @@ describe('Telegram replay under the new rules', () => {
 
   it('(b) Devam at every class stop, additions at r10 and r15: no budget stop, the picture class stops at r17', async () => {
     v = makePlanVault();
-    const log = await replay(v, () => 'continue', [10, 15]);
+    const log = await replay(v, () => 'continue', [10, 15], 8);
     expect(log.refusedAt).toBeNull();
     expect(log.lastRound).toBe(30);
     expect([...log.stops.values()].some((s) => has(s, 'budget'))).toBe(false);
@@ -114,7 +131,7 @@ describe('Telegram replay under the new rules', () => {
 
   it('(c) Daralt at every class stop before r8 and no decision at r8: round 9 is refused on the budget', async () => {
     v = makePlanVault();
-    const log = await replay(v, (round) => (round < 8 ? 'narrow' : null), []);
+    const log = await replay(v, (round) => (round < 8 ? 'narrow' : null), [], 8);
     expect(has(log.stops.get(8), 'budget')).toBe(true);
     expect(log.refusedAt).toBe(9);
     expect(log.decisions.every((d) => d.kind === 'narrow')).toBe(true);

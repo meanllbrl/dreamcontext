@@ -118,7 +118,7 @@ export function QueuedRow({
   }
 
   return (
-    <li className="chat-queue-row">
+    <li className="chat-queue-row" data-queued-text={text}>
       <span className="chat-queue-num" aria-hidden>{index + 1}</span>
       {/* The whole text IS the edit affordance — a pencil icon beside a click target that
           does nothing else is just a smaller version of the same button. */}
@@ -197,7 +197,7 @@ export function QueuedMessages({ session }: { session: ChatSession }) {
   const ended = !!conv.exited || !!conv.authRequired;
   // A turn held by an account switch is already the owner's SENT message: out of sight while
   // the session can still send it by itself, an ordinary row the moment it cannot.
-  const autoDrainable = queueAutoDrainable({ paused, ended, takenOver: session.takenOver, status: session.status });
+  const autoDrainable = queueAutoDrainable({ paused, ended, status: session.status });
   const queued = visibleQueued(conv.queued, { autoDrainable });
   if (queued.length === 0) return null;
   const hidden = conv.queued.length - queued.length;

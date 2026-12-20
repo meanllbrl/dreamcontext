@@ -115,18 +115,6 @@ pub(crate) fn plain_path(p: &str) -> String {
     p.strip_prefix(r"\\?\").unwrap_or(p).to_string()
 }
 
-/// `<home>\.dreamcontext\logs\desktop-server.log`, opened for append (rotated past 5 MiB).
-/// The server's stdout/stderr go here: a console-less app has nowhere else to put them.
-pub(crate) fn server_log(home: &Path) -> Option<std::fs::File> {
-    let dir = home.join(".dreamcontext").join("logs");
-    std::fs::create_dir_all(&dir).ok()?;
-    let file = dir.join("desktop-server.log");
-    if std::fs::metadata(&file).map(|m| m.len() > 5 * 1024 * 1024).unwrap_or(false) {
-        let _ = std::fs::rename(&file, dir.join("desktop-server.log.1"));
-    }
-    std::fs::OpenOptions::new().create(true).append(true).open(file).ok()
-}
-
 /// A second launch (single-instance) brings the running app forward instead.
 pub(crate) fn focus_existing(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {

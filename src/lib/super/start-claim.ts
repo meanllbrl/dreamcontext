@@ -45,17 +45,26 @@ export function releaseJob(key: string, jobKey: string): void {
 }
 
 export type ChildClaimant = 'window' | 'headless';
-interface ChildClaim { by: ChildClaimant | null; until: number }
+interface ChildClaim { by: ChildClaimant | null; until: number; sleep: boolean }
 const childClaims = new Map<string, ChildClaim>();
 
 function prune(now: number): void {
   for (const [id, c] of childClaims) if (c.until <= now) childClaims.delete(id);
 }
 
-/** A delegate named `childId` for its child: until `until`, one start may take it. */
-export function expectDelegatedChild(childId: string, until: number, now = Date.now()): void {
+/**
+ * A delegate named `childId` for its child: until `until`, one start may take it. `sleep` marks
+ * a `delegate --job sleep` child, read by its spawn before its record lands (plan
+ * baslangic-baglami D1: a sleep child opens with the full snapshot and today's tools).
+ */
+export function expectDelegatedChild(childId: string, until: number, now = Date.now(), o: { sleep?: boolean } = {}): void {
   prune(now);
-  childClaims.set(childId, { by: null, until });
+  childClaims.set(childId, { by: null, until, sleep: o.sleep === true });
+}
+
+/** Was `childId` delegated as a sleep job? Read from the pending claim only (no disk). */
+export function delegatedChildIsSleep(childId: string): boolean {
+  return !!childId && childClaims.get(childId)?.sleep === true;
 }
 
 /**

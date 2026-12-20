@@ -4,6 +4,12 @@
   flex-direction: column;
 }
 
+/* Under the new shell's title bar (52 px net: its negative top margin takes the frame's padding)
+   the page is the rest of the frame, not a whole frame more: no scroll of a bar's height that
+   slid the page's first line under the sticky bar. A picked pane, scrolled to, clears the bar. */
+.page-bar--flush + .core-page { height: calc(100% - var(--space-13)); }
+.page-bar--flush + .core-page .core-detail { scroll-margin-top: calc(var(--space-13) + var(--space-3)); }
+
 .core-layout {
   display: flex;
   gap: var(--space-4);

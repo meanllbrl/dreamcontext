@@ -71,7 +71,7 @@ describe('shipped text: the full suite once per cut, a red reruns only its files
   it('the hook sends a full suite to --detach, and to --failed while a red is open', () => {
     expect(heavySuggestion('npm test 2>&1 | tail -30')).toMatch(/^dreamcontext builder heavy --detach -- 'npm test', then dreamcontext builder heavy --wait <id>/);
     expect(heavySuggestion('npx vitest run', { redOpen: true })).toMatch(/^dreamcontext builder test --failed/);
-    const hook = read('src/cli/commands/hook.ts');
+    const hook = read('src/cli/hooks/pre-tool-use.ts');
     expect(hook).toMatch(/The full suite runs once per release cut, after its build; a fix reruns only the red files \(dreamcontext builder test --failed\)/);
     expect(hook).toMatch(/redOpen: kind === 'suite' && suiteRedOpen\(/);
   });

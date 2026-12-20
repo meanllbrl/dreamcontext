@@ -1,0 +1,46 @@
+/* The voice-message player drawn on an AGENT's side, outside the phone's glass (the desktop app
+   and any web view): the same parts as the phone bubble (`pg-voice-*`), on the app's own tokens.
+   On the phone the `body[data-phone-glass]` rules in phoneChat.css are more specific and win. */
+.chat-md-audio-host { display: block; margin: var(--space-3, 12px) 0; max-width: 100%; }
+.pg-voice-bubble--agent {
+  --pg-ink: var(--color-text);
+  --pg-ink-muted: var(--color-text-secondary);
+  --pg-ink-faint: var(--color-text-tertiary);
+  --pg-primary: var(--color-vivid-purple, #6d4aff);
+  --pg-on-primary: var(--color-text-on-brand, #fff);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 220px;
+  max-width: min(340px, 100%);
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border-radius: 20px 20px 20px 6px;
+  background: var(--color-surface-raised, color-mix(in srgb, var(--color-text) 6%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text) 10%, transparent);
+  color: var(--pg-ink);
+}
+.pg-voice-bubble--agent .pg-voice-row { flex: 1 1 100%; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pg-voice-bubble--agent .pg-voice-play {
+  flex: none; width: 36px; height: 36px; display: inline-grid; place-items: center;
+  border: 0; border-radius: 50%; background: var(--pg-primary); color: var(--pg-on-primary); cursor: pointer;
+}
+.pg-voice-bubble--agent .pg-voice-play:disabled { opacity: 0.6; cursor: default; }
+.pg-voice-bubble--agent .pg-voice-play svg { width: 18px; height: 18px; fill: currentColor; }
+.pg-voice-bubble--agent .pg-voice-wave { flex: 1; min-width: 0; height: 26px; display: flex; align-items: center; gap: 2px; }
+.pg-voice-bubble--agent .pg-voice-wave i { flex: 1; min-height: 3px; border-radius: 2px; background: var(--pg-ink-faint); }
+.pg-voice-bubble--agent .pg-voice-wave i[data-on] { background: var(--pg-primary); }
+.pg-voice-bubble--agent .pg-voice-len { flex: none; color: var(--pg-ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pg-voice-bubble--agent .pg-voice-speed {
+  flex: none; min-width: 36px; height: 24px; padding: 0 8px; border: 0; border-radius: 12px;
+  background: color-mix(in srgb, var(--pg-ink-faint) 30%, transparent); color: var(--pg-ink-muted);
+  font: inherit; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.pg-voice-bubble--agent .pg-voice-text { flex: 1 1 100%; margin: 2px 0 0; color: var(--pg-ink); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.pg-voice-bubble--agent .pg-voice-spin {
+  width: 16px; height: 16px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-top-color: currentColor; animation: var(--dc-motion-status-name, pg-voice-agent-spin) 0.8s linear infinite; animation-play-state: var(--dc-motion-play, running);
+}
+@keyframes pg-voice-agent-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pg-voice-bubble--agent .pg-voice-spin { animation-duration: 2s; } }

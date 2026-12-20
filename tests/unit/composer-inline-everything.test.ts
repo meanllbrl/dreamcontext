@@ -69,7 +69,7 @@ describe('staging — every door stages inline and pending (the composer puts th
     const src = (f: string) => readFileSync(join(import.meta.dirname, '../../dashboard/src', f), 'utf8');
     expect(src('components/sleepy/chat/elementChip.ts')).toMatch(/kind: 'element'[\s\S]{0,400}inline: true,\s*pending: true/);
     const composer = src('components/sleepy/chat/Composer.tsx');
-    expect(composer.match(/kind: 'file', name, size: file\.size[^\n]*inline: true, pending: true/g)).toHaveLength(2);
+    expect(composer.match(/kind(?:: 'file')?, name, size: file\.size[^\n]*inline: true, pending: true/g)).toHaveLength(2);
     // The row above the text is gone: no attachment strip, no quote strip.
     expect(composer).not.toMatch(/className="chat-cmp-attachments"/);
     expect(composer).not.toMatch(/className="chat-cmp-quote"/);
@@ -191,12 +191,12 @@ describe('the mirror draws each chip in the picture room', () => {
   });
 });
 
-describe('the field type (owner 2026-10-30: chips between the lines, never touching)', () => {
+describe('the field type (owner 2026-12-04: a normal line, a caret as tall as the words)', () => {
   const css = readFileSync(join(import.meta.dirname, '../../dashboard/src/components/sleepy/chat/composer.css'), 'utf8');
   const rule = (sel: string) => new RegExp(`\\n${sel.replace(/[.]/g, '\\.')} \\{([^}]*)\\}`).exec(css)?.[1] ?? '';
-  it('the textarea and its mirror read ONE line height and size, roomier than 1.45', () => {
+  it('the textarea and its mirror read ONE line height and size, a normal line', () => {
     const lh = Number(/--chat-cmp-lh: ([\d.]+);/.exec(css)?.[1]);
-    expect(lh).toBeGreaterThanOrEqual(1.6);
+    expect(lh).toBe(1.45);
     for (const sel of ['.chat-cmp-input', '.chat-cmp-hl']) {
       expect(rule(sel)).toMatch(/font-size: var\(--chat-cmp-fs\);/);
       expect(rule(sel)).toMatch(/line-height: var\(--chat-cmp-lh\);/);
@@ -216,14 +216,9 @@ describe('the room around a chip (owner 2026-10-30, round 2)', () => {
     expect(segs[i].text.startsWith(GLYPH_IMAGE)).toBe(true);
   });
 
-  it('a chip in the box opens the lines up; the measured height re-reads the line height', () => {
+  it('a chip in the box keeps the plain line height (owner 2026-12-04)', () => {
     const css = readFileSync(join(import.meta.dirname, '../../dashboard/src/components/sleepy/chat/composer.css'), 'utf8');
-    const base = Number(/--chat-cmp-lh: ([\d.]+);/.exec(css)?.[1]);
-    const withChips = Number(/\.chat-cmp\[data-chips\] \{ --chat-cmp-lh: ([\d.]+); \}/.exec(css)?.[1]);
-    expect(withChips).toBeGreaterThan(base);
-    const src = readFileSync(join(import.meta.dirname, '../../dashboard/src/components/sleepy/chat/Composer.tsx'), 'utf8');
-    expect(src).toMatch(/data-chips=\{hlSegments\.some\(\(x\) => x\.kind === 'ref'\) \? '' : undefined\}/);
-    expect(src).toMatch(/if \(chips !== prev\.chips\) \{\n\s+metricsRef\.current = null;/);
+    expect(css.match(/--chat-cmp-lh:/g)).toHaveLength(1);
   });
 });
 

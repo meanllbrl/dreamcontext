@@ -86,9 +86,9 @@ export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
     base: ['src/cli/commands/builder-sessions.ts#launchDetached'],
   },
   {
-    file: 'src/server/telegram/room-agent.ts', within: 'spawn', kinds: ['flag'],
-    builder: 'src/server/telegram/room-agent.ts#roomAgentArgs',
-    observation: { surface: 'a Telegram room agent turn' },
+    file: 'src/server/rooms/runner.ts', within: 'spawn', kinds: ['flag'],
+    builder: 'src/server/rooms/runner.ts#roomAgentArgs',
+    observation: { surface: 'a Telegram or Slack room agent turn' },
     base: ['src/server/telegram/room-agent.ts#spawn'],
   },
   {
@@ -99,6 +99,12 @@ export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
   },
 
   // ─── Background runs and probes (nothing on a screen) ────────────────────
+  {
+    file: 'src/server/access/judge-run.ts', within: 'runJudge', kinds: ['flag'],
+    builder: 'src/lib/access/judge.ts#judgeArgs',
+    observation: { noScreen: 'the access judges: only their verdict reaches a card' },
+    base: [],
+  },
   {
     // Non-Claude starts moved into the adapters (agent-runtime, plan gemini-esitlik D12): Claude only here.
     file: 'src/lib/automations/runner.ts', within: 'runAutomationInner', kinds: ['flag'],
@@ -117,6 +123,13 @@ export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
     file: 'src/lib/auto-sleep-runner.ts', within: 'runAutoSleep', kinds: ['flag'],
     builder: 'src/lib/auto-sleep-runner.ts#autoSleepClaudeArgs',
     observation: { noScreen: 'a background sleep; only its outcome banner shows' },
+    base: ['src/lib/auto-sleep-runner.ts#runAutoSleep'],
+  },
+  {
+    // The V1 copy (plan hafiza-v2-ayar: 8a99127b4's runner, dispatched on a brain with no V2 mark).
+    file: 'src/lib/memory-v1/auto-sleep-runner.ts', within: 'runAutoSleep', kinds: ['flag'],
+    builder: 'src/lib/memory-v1/auto-sleep-runner.ts#autoSleepClaudeArgs',
+    observation: { noScreen: 'a background sleep on a V1 brain; only its outcome banner shows' },
     base: ['src/lib/auto-sleep-runner.ts#runAutoSleep'],
   },
   {
@@ -147,6 +160,13 @@ export const CLAUDE_LAUNCH_SITES: readonly ClaudeLaunchSite[] = [
     file: 'src/lib/recall-judge.ts', within: 'runJudge', kinds: ['scoped'],
     builder: 'src/lib/recall-judge.ts#claudeArgv',
     observation: { noScreen: 'the recall judge, no tools' },
+    base: ['src/lib/recall-judge.ts#runJudge'],
+  },
+  {
+    // The V1 copy (plan hafiza-v2-ayar).
+    file: 'src/lib/memory-v1/recall-judge.ts', within: 'runJudge', kinds: ['scoped'],
+    builder: 'src/lib/memory-v1/recall-judge.ts#claudeArgv',
+    observation: { noScreen: 'the recall judge on a V1 brain, no tools' },
     base: ['src/lib/recall-judge.ts#runJudge'],
   },
   {

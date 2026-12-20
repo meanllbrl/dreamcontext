@@ -190,8 +190,9 @@ order, BEFORE acquiring the lock:
    leaves none):
    - **no report** → `user-merge-in-progress` ("Finish your in-progress git merge first"). Never
      claims a team merge awaits `/dream-sync` (there's nothing for the agent to resolve).
-   - **report with `codeConflicts`** → `code-conflict` (a full-repo code file for the human's
-     editor — see §16), never an agent job.
+   - **report with `codeConflicts`** → generated ones (`derived`, §16) are settled first; any left
+     → `code-conflict` (a full-repo code file for the human's editor — see §16), never an agent job;
+     none left and nothing else unmerged → the merge is committed and the sync goes on.
    - **report without `codeConflicts`** → `already-awaiting-agent` (a real prose handoff for `/dream-sync`).
 3. **`pendingAgentMerge && !MERGE_HEAD`** (a LIVE pull-only-deferred handoff) → only `--resume`
    proceeds; everything else returns `already-awaiting-agent`.
@@ -290,6 +291,15 @@ and the user's own git state. Five extra guarantees on top of the base merge con
   a clean tree (never breaks a working tree with no one watching); the next foreground sync
   re-surfaces it. The conflict report **separates `codeConflicts` (human) from `deferred` (agent)** so
   the two never blur → **`code-conflict`** outcome.
+- **Generated files are never a code conflict (`derived`).** A conflicted path outside
+  `_dream_context/` that dreamcontext GENERATES (a pattern's `.claude/commands/pattern-*.md` shim,
+  every side carrying the shim marker) takes one side
+  (theirs, or the side not deleted), and every merge commit (`scrubAndCommitMerge`, `--continue`)
+  first rewrites the pattern shims from the MERGED patterns and stages them, so the command always
+  matches its source. The pattern itself goes the prose path (auto-merged unattended, `/dream-sync`
+  attended). An open merge an older version left with only derived `codeConflicts` is settled and
+  committed by the next sync instead of stopping at the same place again. A hand-written command
+  (no marker) stays `code`.
 - **Locally-ahead HEAD pushes.** `autoSync` now proceeds (not `noop`) when HEAD is ahead of the
   remote even with a clean tree and remote-not-ahead — e.g. after the human finishes a code-conflict
   merge natively. Without this those commits would be silently stranded.

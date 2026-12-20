@@ -96,13 +96,45 @@
       "args": []
     },
     {
+      "path": "agents insights",
+      "desc": "The Lab insights a member watches: their cached values reach every wake of it",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "agents insights add",
+      "desc": "Watch one of this project's Lab insights (create it first with `dreamcontext lab create`). From an agent session: only yourself",
+      "args": [
+        "<member>",
+        "<insight>"
+      ]
+    },
+    {
+      "path": "agents insights list",
+      "desc": "Its main goal and the insights it watches, with their cached values and sync times",
+      "args": [
+        "<member>"
+      ]
+    },
+    {
+      "path": "agents insights remove",
+      "desc": "Stop watching one. From an agent session: only one you added yourself",
+      "args": [
+        "<member>",
+        "<insight>"
+      ],
+      "valueFlags": [
+        "--project"
+      ]
+    },
+    {
       "path": "agents list",
       "desc": "List every agent, with whether it may chat and whether it may run on this machine",
       "args": []
     },
     {
       "path": "agents rate",
-      "desc": "Rate a member, 1-5 stars, with an optional note that becomes a lesson. Rate one of its finished runs (--run, or --last: its newest; with --quote, the newest one that ended before the quoted words were said), one reply of its chat (--chat), or the member in general, tied to no job (--general). From an agent session it needs --quote with the owner's exact words, and one quote rates one thing. After the Super asked him about a job (its event line said rate=ask run=<key>), --run <key> takes his answer from this conversation since that ask, so a one-word answer (\"Dört.\") is his words. --judged (agent session, with --quote and --run): the stars are your reading of his correction; on a run he rated himself his stars stay (kept_owner_stars). A note from an agent on a run that already has his note is kept beside it as a correction, never in its place. --move <key> --to <general|chat:<session>#<ms>|<source>::<runId>> moves a rating he gave the wrong job (his own terminal only).",
+      "desc": "Rate a member, 1-5 stars, with an optional note that becomes a lesson. Rate one of its finished runs (--run, or --last: its newest; with --quote, the newest one that ended before the quoted words were said), one reply of its chat (--chat), or the member in general, tied to no job (--general). From an agent session it needs --quote with a piece of the owner's message as typed (the proof, never stored; --note says why, in your words), and one quote rates one thing. After the Super asked him about a job (its event line said rate=ask run=<key>), --run <key> takes his answer from this conversation since that ask, so a one-word answer (\"Dört.\") is his words. --judged (agent session, with --quote and --run): the stars are your reading of his correction; on a run he rated himself his stars stay (kept_owner_stars). A note from an agent on a run that already has his note is kept beside it as a correction, never in its place. --move <key> --to <general|chat:<session>#<ms>|<source>::<runId>> moves a rating he gave the wrong job (his own terminal only).",
       "args": [
         "<member>"
       ],
@@ -191,6 +223,11 @@
       "args": [
         "<member>"
       ]
+    },
+    {
+      "path": "agents scorecard gists",
+      "desc": "",
+      "args": []
     },
     {
       "path": "agents scorecard goal",
@@ -698,6 +735,18 @@
       ]
     },
     {
+      "path": "apps widget",
+      "desc": "The app's phone widgets: status (default; each widget's state and warnings) or off (all, or one with --id). Adding one is the owner's tap: the app's card on the Mac, or + on the phone app's Widgets tab (a long press there sizes, moves, puts it on the iPhone Home Screen or removes it)",
+      "args": [
+        "<slug>",
+        "[what]"
+      ],
+      "valueFlags": [
+        "--id",
+        "--project"
+      ]
+    },
+    {
       "path": "ask",
       "desc": "Run a prompt or an agent role on another tool (claude, codex, gemini) and print the answer. Read-only unless --write",
       "args": [
@@ -926,7 +975,7 @@
     },
     {
       "path": "automations",
-      "desc": "Scheduled headless claude runs — user-authored, ships fully disabled until installed and approved",
+      "desc": "Scheduled and on-call agent runs",
       "args": [],
       "group": true
     },
@@ -965,8 +1014,11 @@
         "--at",
         "--mode",
         "--photo",
+        "--tool",
+        "--account",
         "--model",
         "--effort",
+        "--post",
         "--timeout",
         "--catchup",
         "--prompt-file",
@@ -998,7 +1050,10 @@
         "--app-tools",
         "--condition",
         "--wake-when",
-        "--agent"
+        "--agent",
+        "--model",
+        "--effort",
+        "--post"
       ]
     },
     {
@@ -1073,7 +1128,10 @@
       "valueFlags": [
         "--file",
         "--kv",
-        "--run"
+        "--run",
+        "--title",
+        "--kind",
+        "--channel"
       ]
     },
     {
@@ -1138,7 +1196,7 @@
     },
     {
       "path": "automations session",
-      "desc": "Show the claude session a run actually had — its turns, tool calls, and errors",
+      "desc": "Show the session for a run, including turns, tool calls and errors",
       "args": [
         "<slug>"
       ],
@@ -1240,6 +1298,11 @@
       "desc": "Cloud collaboration — sync the whole project (code + brain) to your GitHub origin",
       "args": [],
       "group": true
+    },
+    {
+      "path": "brain adopt",
+      "desc": "Make THIS folder the brain's home for outward syncs (after you moved the project on purpose; a copy never syncs on its own)",
+      "args": []
     },
     {
       "path": "brain disable",
@@ -1356,17 +1419,29 @@
       ]
     },
     {
+      "path": "builder guards",
+      "desc": "The guard tests that read these files by path (related follows imports only and never selects them), one per line; builder test --related adds them on its own",
+      "args": [
+        "[files...]"
+      ],
+      "valueFlags": [
+        "--since"
+      ]
+    },
+    {
       "path": "builder heavy",
-      "desc": "Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's steps (every repo together, the fast line counted in: at most 2 at once, fewer when its cores or memory are short, 1 at serious or critical heat, critical memory pressure or a load past the cores), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, 75 = the wait ran out, nothing ran, the place is kept, 78 = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or 77 = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, 5 = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's 78 = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files",
+      "desc": "Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's heavy slots (every repo together: as many as its cores and free memory allow, at most 2 while the load is past the cores, 1 past twice the cores; short checks have their own 2 fast slots; serious or critical heat or critical memory pressure: one step for the whole machine, short checks included), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, 75 = the wait ran out, nothing ran, the place is kept, 78 = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or 77 = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, 5 = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's 78 = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files",
       "args": [
         "[command...]"
       ],
       "valueFlags": [
         "--max-wait",
         "--because",
+        "--release",
         "--tail",
         "--wait",
         "--max-run",
+        "--cancel",
         "--run-id"
       ]
     },
@@ -1388,7 +1463,7 @@
     },
     {
       "path": "builder load",
-      "desc": "Print cores, the 1-min load average and busy|quiet, plus orphaned checkers of this repo (always exits 0)",
+      "desc": "Print cores, the 1-min load average and busy|quiet, plus orphaned checkers of this repo and orphaned verify-harness servers (parent gone, 2 h+) of the machine (always exits 0)",
       "args": []
     },
     {
@@ -1559,7 +1634,8 @@
       "valueFlags": [
         "--wave",
         "--related",
-        "--also"
+        "--also",
+        "--merge"
       ]
     },
     {
@@ -1621,13 +1697,15 @@
     },
     {
       "path": "ci wait",
-      "desc": "Wait for a CI run to finish, polling gh run view (never gh run watch): exit 0 = green, 1 = red (failed jobs and the failed log, as data), 4 = still running after the slice (run the same command again), 2 = bad input or no gh. In an agent session a call stops at 540s, before the 600 s tool ceiling. Never reruns a run",
+      "desc": "Wait for a CI run to finish, polling gh run view (never gh run watch): exit 0 = green, 1 = red (failed jobs and the failed log, as data), 4 = still running after the slice (run the same command again), 2 = bad input or no gh. In an agent session a call stops at 540s, before the 600 s tool ceiling. Never reruns a run. With --url: a deploy's one bounded wait, live or failed with the URL",
       "args": [
         "[run-id]"
       ],
       "valueFlags": [
         "--branch",
         "--sha",
+        "--url",
+        "--expect",
         "--slice"
       ]
     },
@@ -1807,11 +1885,12 @@
     },
     {
       "path": "core releases list",
-      "desc": "List recent releases",
+      "desc": "List the latest releases (default 5); older ones by --grep or `core releases show <version>`",
       "args": [],
       "valueFlags": [
         "-n",
-        "--count"
+        "--count",
+        "--grep"
       ]
     },
     {
@@ -2069,6 +2148,224 @@
       ]
     },
     {
+      "path": "design",
+      "desc": "The project's design system and its flows (the Design tab): `design status` first. A verb without a board writes to the system; screens go to a flow",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design device",
+      "desc": "A screen's device layouts in one frame (blocker 11)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design device fold",
+      "desc": "Make every separate desktop or tablet master (ekran-d-x, ekran-t-x) the device layout of its phone twin (ekran-p-x) by name; only adds a device mark, keeps every card and a version; unfold undoes it",
+      "args": [
+        "<flow>"
+      ]
+    },
+    {
+      "path": "design device unfold",
+      "desc": "Make a device layout a screen of its own again (undo fold)",
+      "args": [
+        "<flow>",
+        "<master>"
+      ]
+    },
+    {
+      "path": "design flow",
+      "desc": "Flows: one board per flow, its screens drawn in the system's theme",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design flow create",
+      "desc": "A new flow board taking its theme from the system, as a section of a design (refused without a system)",
+      "args": [
+        "<name>"
+      ],
+      "valueFlags": [
+        "--design",
+        "--lang"
+      ]
+    },
+    {
+      "path": "design folder",
+      "desc": "Put a system master in a folder of the Design tab's tree (\"Actions\", \"Takvim/Sheets\"); --clear takes it out",
+      "args": [
+        "<master>",
+        "[folder]"
+      ]
+    },
+    {
+      "path": "design link",
+      "desc": "Prototype links on a screen (data-go); `design links` lists them",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design link add",
+      "desc": "Make an element lead to a screen, checked first (a target that is no screen is refused). On a flow screen: <flow> <screen> <selector> <target>; on a picture screen: <flow> <screen> <target> --area x,y,w,h; on a design system part (every screen using it follows): <system> <part> <selector> <flow>/<screen>, --variant <role> for a part whose roles lead to different pages. Selector #id, .class, tag, [attr=value] or text=<its text>; target <screen>, <screen>:<variant>, <flow>/<screen> or back",
+      "args": [
+        "<board>",
+        "<master>",
+        "<selectorOrTarget>",
+        "[target]"
+      ],
+      "valueFlags": [
+        "--area",
+        "--layout",
+        "--variant",
+        "--item",
+        "--nth"
+      ]
+    },
+    {
+      "path": "design link rm",
+      "desc": "Remove a link area of a picture screen (its number, as design links lists them)",
+      "args": [
+        "<flow>",
+        "<screen>"
+      ],
+      "valueFlags": [
+        "--area",
+        "--layout"
+      ]
+    },
+    {
+      "path": "design links",
+      "desc": "Every screen's prototype links (data-go) and where each leads, broken ones first; a picture screen's link areas by number and box (design link rm --area <n>)",
+      "args": [
+        "[flow]"
+      ]
+    },
+    {
+      "path": "design master",
+      "desc": "Upsert a master from an HTML file. One name: the design system (atoms, molecules, organisms). Board + name: that flow (screens). A reusable part is refused on a flow. A capture of the real app is a picture screen: --picture",
+      "args": [
+        "<boardOrName>",
+        "[name]"
+      ],
+      "valueFlags": [
+        "--file",
+        "--picture",
+        "--picture-dark",
+        "--level",
+        "--ux",
+        "--title",
+        "--tag",
+        "--lang",
+        "--device",
+        "--out"
+      ]
+    },
+    {
+      "path": "design nav",
+      "desc": "Mark a design system part as navigation (tab bar, side menu, in-page tabs, back header): design status reports it while it leads nowhere; --clear unmarks it",
+      "args": [
+        "<part>"
+      ]
+    },
+    {
+      "path": "design repair",
+      "desc": "Give every design board (kind: design) that lost or never had its place (system or flow) that place in writing, as the Design tab already reads it; only adds the key, never deletes",
+      "args": []
+    },
+    {
+      "path": "design role",
+      "desc": "Give an existing board its place: system (refused when the project has one) or flow (takes the system's theme; a section of a design)",
+      "args": [
+        "<board>",
+        "<role>"
+      ],
+      "valueFlags": [
+        "--design"
+      ]
+    },
+    {
+      "path": "design screen",
+      "desc": "Place a screen in its flow: its group and its step (a variant of a screen master is its own screen: --variant)",
+      "args": [
+        "<flow>",
+        "<master>"
+      ],
+      "valueFlags": [
+        "--variant",
+        "--group",
+        "--step",
+        "--title"
+      ]
+    },
+    {
+      "path": "design status",
+      "desc": "The system (theme, atoms, molecules, organisms), every flow's screens by group and step, the archive and what needs attention; the Design tab shows the same numbers",
+      "args": []
+    },
+    {
+      "path": "design system",
+      "desc": "The project's one design system board",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design system init",
+      "desc": "Make the project's design system: one board with the starter themes and atoms (a second init finds it and writes nothing)",
+      "args": [],
+      "valueFlags": [
+        "--name",
+        "--preset",
+        "--lang"
+      ]
+    },
+    {
+      "path": "design theme",
+      "desc": "Upsert a theme of the design system from a JSON file",
+      "args": [
+        "<name>"
+      ],
+      "valueFlags": [
+        "--file",
+        "--css",
+        "--out"
+      ]
+    },
+    {
+      "path": "design token",
+      "desc": "Set tokens on the design system's theme: key=value … (key= removes it); every flow redraws",
+      "args": [
+        "<pairs...>"
+      ],
+      "valueFlags": [
+        "--theme",
+        "--out"
+      ]
+    },
+    {
+      "path": "design version",
+      "desc": "A screen's numbered versions: every write keeps the screen it replaces",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "design version list",
+      "desc": "The kept versions of one screen, oldest first (the current one is the card on the board)",
+      "args": [
+        "<flow>",
+        "<screen>"
+      ]
+    },
+    {
+      "path": "design version restore",
+      "desc": "Bring a kept version back as the current screen; the current one is kept first, so a restore is undoable",
+      "args": [
+        "<flow>",
+        "<screen>",
+        "<n>"
+      ]
+    },
+    {
       "path": "disconnect",
       "desc": "Remove a federation connection to a peer",
       "args": [
@@ -2100,7 +2397,7 @@
     },
     {
       "path": "embed",
-      "desc": "EXPERIMENTAL: manage the local embedding index used by hybrid recall",
+      "desc": "Manage the local embedding index the near-duplicate checks use",
       "args": [],
       "group": true
     },
@@ -2126,7 +2423,10 @@
     {
       "path": "embed refresh",
       "desc": "Bring the embedding index up to date with the corpus (embeds only changed chunks)",
-      "args": []
+      "args": [],
+      "valueFlags": [
+        "--claim"
+      ]
     },
     {
       "path": "embed status",
@@ -2321,6 +2621,13 @@
       ]
     },
     {
+      "path": "guide",
+      "desc": "What the memory says for an event path, before the work: rules in full, longer files as one line; words after the path narrow the longer files (e.g. guide design/ui, guide engineering/release beta)",
+      "args": [
+        "[args...]"
+      ]
+    },
+    {
       "path": "handsfree",
       "desc": "Hands-free mode: drive this laptop's sessions from your phone (Mac mode)",
       "args": [],
@@ -2486,6 +2793,14 @@
     {
       "path": "hook pre-tool-use",
       "desc": "Gate default sub-agents and heavy shell steps (called by Claude Code PreToolUse hook)",
+      "args": [],
+      "valueFlags": [
+        "--format"
+      ]
+    },
+    {
+      "path": "hook read-note",
+      "desc": "Add a long brain file's heading list to a whole Read of it (called by Claude Code PreToolUse, matcher Read)",
       "args": [],
       "valueFlags": [
         "--format"
@@ -2914,6 +3229,8 @@
       "group": true,
       "valueFlags": [
         "--scope",
+        "--asked",
+        "--from",
         "--quote",
         "--headline",
         "--says",
@@ -2924,7 +3241,13 @@
         "--supersedes",
         "--doc",
         "--member",
-        "--by"
+        "--by",
+        "--rating",
+        "--paths",
+        "--key",
+        "--load-when",
+        "--contradicts",
+        "--run"
       ]
     },
     {
@@ -2951,7 +3274,19 @@
         "--when",
         "--doc",
         "--scope",
-        "--member"
+        "--member",
+        "--base",
+        "--asked",
+        "--from",
+        "--quote",
+        "--why",
+        "--by",
+        "--paths",
+        "--severity",
+        "--key",
+        "--load-when",
+        "--for",
+        "--run"
       ]
     },
     {
@@ -2985,6 +3320,24 @@
       ]
     },
     {
+      "path": "learn log",
+      "desc": "Every change of a rule, newest first: old -> new, why and his words",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
+      "path": "learn move",
+      "desc": "Move a rule to another layer, keeping its id and his words (project, person, person-global)",
+      "args": [
+        "<id>"
+      ],
+      "valueFlags": [
+        "--to",
+        "--run"
+      ]
+    },
+    {
       "path": "learn show",
       "desc": "One rule with its history",
       "args": [
@@ -2997,6 +3350,26 @@
       "args": [],
       "valueFlags": [
         "--weeks"
+      ]
+    },
+    {
+      "path": "learn tidy",
+      "desc": "Drop the waiting proposals that are no rule (an instruction for a job) or already a rule; never touches active rules",
+      "args": [],
+      "valueFlags": [
+        "--quote"
+      ]
+    },
+    {
+      "path": "learn title",
+      "desc": "Give an untitled rule a real title; his words never change (sleep: from `learn list --untitled --json`)",
+      "args": [
+        "<id>",
+        "<title>"
+      ],
+      "valueFlags": [
+        "--base",
+        "--by"
       ]
     },
     {
@@ -3554,13 +3927,15 @@
     },
     {
       "path": "media find",
-      "desc": "Pictures by meaning, the current one of each subject first",
+      "desc": "Pictures by meaning, the current one of each subject first; Studio assets print their address (studio:<slug> rN)",
       "args": [
         "<query...>"
       ],
       "valueFlags": [
         "-t",
-        "--top"
+        "--top",
+        "--kind",
+        "--since"
       ]
     },
     {
@@ -3585,9 +3960,20 @@
     },
     {
       "path": "memory",
-      "desc": "Search and explore the project corpus (knowledge, features, tasks, memory)",
+      "desc": "Search and explore the project corpus (knowledge, features, tasks, memory); write what you learn as live records",
       "args": [],
       "group": true
+    },
+    {
+      "path": "memory dedupe",
+      "desc": "Remove a bullet whose principle a rule already holds (one home per principle; undo restores it)",
+      "args": [
+        "<bullet>"
+      ],
+      "valueFlags": [
+        "--keep",
+        "--run"
+      ]
     },
     {
       "path": "memory delete",
@@ -3597,12 +3983,46 @@
       ]
     },
     {
+      "path": "memory index",
+      "desc": "List every memory as one record (bullets, rules, files) with its event paths, type and scope",
+      "args": [],
+      "valueFlags": [
+        "--path",
+        "--type"
+      ]
+    },
+    {
       "path": "memory list",
       "desc": "List all docs in the memory corpus (every channel, or a --types subset)",
       "args": [],
       "valueFlags": [
         "--types",
         "--level"
+      ]
+    },
+    {
+      "path": "memory migrate",
+      "desc": "The first tagging pass with no agent: classify, move his clearly personal rules, dedupe; one run, one undo",
+      "args": [],
+      "valueFlags": [
+        "--run"
+      ]
+    },
+    {
+      "path": "memory raise",
+      "desc": "Take an alert left for you to ask about it in this chat (held while this chat is open)",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
+      "path": "memory read",
+      "desc": "Read a brain file by its headings: no --sections lists them (line range, size); --sections \"A|B\" prints only those",
+      "args": [
+        "<file>"
+      ],
+      "valueFlags": [
+        "--sections"
       ]
     },
     {
@@ -3634,9 +4054,39 @@
       ]
     },
     {
+      "path": "memory resolve",
+      "desc": "Close an alert: answered by its person, or done by an agent",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
       "path": "memory status",
       "desc": "Show corpus size and breakdown by type and importance level",
       "args": []
+    },
+    {
+      "path": "memory tag",
+      "desc": "Tag a bullet or file with the event paths it is loaded on (sleep's tagging pass)",
+      "args": [
+        "<id>"
+      ],
+      "valueFlags": [
+        "--paths",
+        "--severity",
+        "--links",
+        "--run"
+      ]
+    },
+    {
+      "path": "memory undo",
+      "desc": "Reverse one tagging run (or one item of it); later writes stay",
+      "args": [
+        "<run>"
+      ],
+      "valueFlags": [
+        "--item"
+      ]
     },
     {
       "path": "memory update",
@@ -3652,6 +4102,34 @@
         "-c",
         "--content",
         "--append"
+      ]
+    },
+    {
+      "path": "memory v2",
+      "desc": "The new memory (V2): see whether this project moved and what the move did",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "memory v2 status",
+      "desc": "Show this project's memory version and the move's report (read-only)",
+      "args": []
+    },
+    {
+      "path": "memory write",
+      "desc": "Write what you just learned (a fact, a decision, a changed value) as a live record, now",
+      "args": [
+        "<text...>"
+      ],
+      "valueFlags": [
+        "--kind",
+        "--paths",
+        "--supersedes",
+        "--because",
+        "--every",
+        "--for",
+        "--source",
+        "--scope"
       ]
     },
     {
@@ -3868,7 +4346,7 @@
     },
     {
       "path": "plan",
-      "desc": "Plan review loop: ledger, packet, stops and the gate into Develop (open/packet/record/status/decide/merge-class/link)",
+      "desc": "Plan review loop: ledger, packet, stops and the gate into Develop (open/packet/record/status/settle/decide/merge-class/link)",
       "args": [],
       "group": true
     },
@@ -3937,6 +4415,13 @@
       ]
     },
     {
+      "path": "plan settle",
+      "desc": "At the round ceiling: end the review loop on the planner's written decisions (## Settled after review in plan.md)",
+      "args": [
+        "<plan>"
+      ]
+    },
+    {
       "path": "plan status",
       "desc": "Round, budget, verdicts, open findings by class, and the ONE next action",
       "args": [
@@ -3965,73 +4450,9 @@
     },
     {
       "path": "recall",
-      "desc": "Control memory recall mode (haiku / raw / hybrid / off)",
+      "desc": "Control memory recall mode (haiku / raw / off)",
       "args": [],
       "group": true
-    },
-    {
-      "path": "recall cloud",
-      "desc": "Opt-in cloud recall tiers (cloud-index, cloud): consent, key, index",
-      "args": [],
-      "group": true
-    },
-    {
-      "path": "recall cloud disable",
-      "desc": "Revoke consent for this vault; recall falls back to the local tier",
-      "args": []
-    },
-    {
-      "path": "recall cloud enable",
-      "desc": "Show what leaves this machine, then (at a terminal) enable the tier for this vault and set recall mode to hybrid",
-      "args": [
-        "<tier>"
-      ],
-      "valueFlags": [
-        "--rerank",
-        "--max-usd"
-      ]
-    },
-    {
-      "path": "recall cloud index",
-      "desc": "Build or refresh this vault's cloud index",
-      "args": [],
-      "valueFlags": [
-        "--max-usd"
-      ]
-    },
-    {
-      "path": "recall cloud key",
-      "desc": "Manage the recall API key (stored 0600; never printed)",
-      "args": [],
-      "group": true
-    },
-    {
-      "path": "recall cloud key clear",
-      "desc": "Remove the stored recall key",
-      "args": []
-    },
-    {
-      "path": "recall cloud key copy-voice",
-      "desc": "Copy the Voice OpenRouter key into cloud recall (at a terminal, after a confirm)",
-      "args": []
-    },
-    {
-      "path": "recall cloud key set",
-      "desc": "Store the key from a hidden prompt, or from an environment variable",
-      "args": [],
-      "valueFlags": [
-        "--from-env"
-      ]
-    },
-    {
-      "path": "recall cloud status",
-      "desc": "Show the tier, consent, key source, spend and index coverage (never the key)",
-      "args": []
-    },
-    {
-      "path": "recall hybrid",
-      "desc": "BM25 + dense embeddings on the vault tier; on Claude, Haiku then picks the files (no model call under Codex or Antigravity)",
-      "args": []
     },
     {
       "path": "recall off",
@@ -4197,7 +4618,7 @@
     },
     {
       "path": "shares",
-      "desc": "Live links (one app or one whiteboard over its own tunnel): list and close them. Opening one is the owner's click in the app",
+      "desc": "Live links (an app on its permanent address, or a whiteboard over its own tunnel): list, close and renew them. Opening one is the owner's click in the app",
       "args": [],
       "group": true
     },
@@ -4235,6 +4656,13 @@
       "args": []
     },
     {
+      "path": "shares renew",
+      "desc": "\"Linki yenile\" for a permanent App link: a new link, every guest device out (the password stays). The new link is shown only in the app",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
       "path": "shots",
       "desc": "Screenshot one URL at a phone and a desktop width and list its console errors, through the browser limit and the machine's browser slots (exit 0 = shots and no console error, 1 = the page failed or logged errors, 2 = bad input or no playwright, 77 = past the limit, NOTHING ran, 75 = no slot came free)",
       "args": [
@@ -4265,7 +4693,7 @@
     },
     {
       "path": "sleep asks",
-      "desc": "Record where the owner's asks landed this cycle (sleep-tasks)",
+      "desc": "Record where the owner's asks landed this cycle (the sleep coordinator)",
       "args": [],
       "group": true
     },
@@ -4281,7 +4709,7 @@
     },
     {
       "path": "sleep auto",
-      "desc": "Background consolidation for THIS machine (off by default)",
+      "desc": "Background consolidation for THIS machine (on by default)",
       "args": [],
       "group": true
     },
@@ -4297,7 +4725,7 @@
     },
     {
       "path": "sleep auto on",
-      "desc": "Let this machine consolidate the brain in the background when debt is high",
+      "desc": "Let this machine consolidate the brain in the background when the sleep score reaches the trigger (on by default)",
       "args": [],
       "valueFlags": [
         "--trigger"
@@ -4305,7 +4733,7 @@
     },
     {
       "path": "sleep auto status",
-      "desc": "Show whether background sleep is armed, and any running job",
+      "desc": "Show whether background sleep is on, the score against its trigger, and any running job",
       "args": []
     },
     {
@@ -4317,8 +4745,36 @@
       ]
     },
     {
+      "path": "sleep check",
+      "desc": "The sleep checklist: items a sleep checks every so often",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "sleep check add",
+      "desc": "",
+      "args": [
+        "<text...>"
+      ],
+      "valueFlags": [
+        "--every"
+      ]
+    },
+    {
+      "path": "sleep check list",
+      "desc": "",
+      "args": []
+    },
+    {
+      "path": "sleep check remove",
+      "desc": "",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
       "path": "sleep config",
-      "desc": "Show this brain's sleep settings (debt thresholds, specialist models, task cap)",
+      "desc": "Show this brain's sleep settings (debt thresholds, the coordinator's model, task cap)",
       "args": [],
       "group": true
     },
@@ -4339,7 +4795,7 @@
     },
     {
       "path": "sleep debt",
-      "desc": "Output current debt number (for programmatic use)",
+      "desc": "Output current debt number (for programmatic use); --score prints the sleep score instead",
       "args": []
     },
     {
@@ -4350,7 +4806,10 @@
       ],
       "valueFlags": [
         "--flag",
-        "--asks"
+        "--asks",
+        "--checked",
+        "--alert",
+        "--agent-alert"
       ]
     },
     {
@@ -4403,7 +4862,7 @@
     },
     {
       "path": "sleep eval run",
-      "desc": "Replay every round through the sleep-tasks specialist, one at a time, each in its own scratch vault",
+      "desc": "Replay every round through the sleep coordinator, one at a time, each in its own scratch vault",
       "args": [],
       "valueFlags": [
         "--rounds",
@@ -4428,7 +4887,7 @@
     },
     {
       "path": "sleep flag",
-      "desc": "Record a recurring problem this cycle observed (specialists run this themselves; sleep done reads it)",
+      "desc": "Record a recurring problem this cycle observed (the sleep coordinator runs this itself; sleep done reads it)",
       "args": [],
       "group": true
     },
@@ -4495,6 +4954,176 @@
       ]
     },
     {
+      "path": "studio",
+      "desc": "Studio: images and videos with numbered versions, comments by place and second, indexed in the brain (search: media find)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "studio __render",
+      "desc": "",
+      "args": [
+        "<asset>",
+        "<n>",
+        "<kind>"
+      ]
+    },
+    {
+      "path": "studio add",
+      "desc": "Register an image or a video as a Studio asset (and its first version with --import)",
+      "args": [
+        "<name>"
+      ],
+      "valueFlags": [
+        "--kind",
+        "--repo",
+        "--dir",
+        "--composition",
+        "--entry",
+        "--timeline",
+        "--import",
+        "--tags",
+        "--description",
+        "--folder"
+      ]
+    },
+    {
+      "path": "studio comments",
+      "desc": "Open comments on every Studio asset, each with its second, version and region",
+      "args": []
+    },
+    {
+      "path": "studio folder",
+      "desc": "Folders: an asset can sit in several (the left list in Studio)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "studio folder add",
+      "desc": "File an asset in a folder (made on first use)",
+      "args": [
+        "<asset>",
+        "<name>"
+      ]
+    },
+    {
+      "path": "studio folder list",
+      "desc": "",
+      "args": []
+    },
+    {
+      "path": "studio folder rm",
+      "desc": "Take an asset out of a folder (the asset stays)",
+      "args": [
+        "<asset>",
+        "<name>"
+      ]
+    },
+    {
+      "path": "studio layer",
+      "desc": "A video's layers (its timeline.json map)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "studio layer set",
+      "desc": "Set one field of a layer: hidden | muted (true/false), volume (0-1), src (a file under public/); only a map with \"drives\": true",
+      "args": [
+        "<video>",
+        "<layer>",
+        "<field>",
+        "<value>"
+      ]
+    },
+    {
+      "path": "studio list",
+      "desc": "Every Studio asset with its newest version",
+      "args": []
+    },
+    {
+      "path": "studio render",
+      "desc": "Render a new numbered version in the background (half-scale preview; --export full quality)",
+      "args": [
+        "<video>"
+      ],
+      "valueFlags": [
+        "--poster"
+      ]
+    },
+    {
+      "path": "studio set",
+      "desc": "Change where an asset lives (checked whole before it is written)",
+      "args": [
+        "<asset>"
+      ],
+      "valueFlags": [
+        "--repo",
+        "--dir",
+        "--composition",
+        "--entry",
+        "--timeline",
+        "--home",
+        "--tags",
+        "--moved-to"
+      ]
+    },
+    {
+      "path": "studio show",
+      "desc": "One asset: where it lives, its versions, its render job",
+      "args": [
+        "<asset>"
+      ]
+    },
+    {
+      "path": "studio skills",
+      "desc": "The skills Studio's agent reads, per kind",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "studio skills add",
+      "desc": "Add one of your skills to Studio's pointer for a kind of work",
+      "args": [
+        "<name>"
+      ],
+      "valueFlags": [
+        "--for"
+      ]
+    },
+    {
+      "path": "studio skills list",
+      "desc": "",
+      "args": []
+    },
+    {
+      "path": "studio version",
+      "desc": "Numbered versions (never written over, never deleted)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "studio version add",
+      "desc": "Add a file as the asset's next version and index it",
+      "args": [
+        "<asset>",
+        "<file>"
+      ],
+      "valueFlags": [
+        "--prompt",
+        "--tags",
+        "--comment",
+        "--from"
+      ]
+    },
+    {
+      "path": "studio version current",
+      "desc": "Make a version the current one (what Studio shows first); a newer version added later takes over",
+      "args": [
+        "<asset>",
+        "<n>"
+      ]
+    },
+    {
       "path": "super",
       "desc": "The project's Super Agent: delegate to child chats, arrange their cards, answer the queue (only from the Super Agent chat)",
       "args": [],
@@ -4512,7 +5141,7 @@
     },
     {
       "path": "super allow",
-      "desc": "Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> \"<why>\"` hands it to the owner. A child not in Bypass: the owner's alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner",
+      "desc": "Answer a permission request of a child the owner runs in Bypass (a [super events] permission line): allow it, or --deny it. <requestId> is the line's request=… or its item=q-…. Inside its own worktree or the project and covered by its brief: allow. Outside, push, publish, merge or unsure: `super queue ask <item> \"<why>\"` hands it to the owner. A child not in Bypass: the owner's alone. An allow is refused (unsafe_command) for an rm of a home folder, a folder directly under it, or root, a heredoc holding a forced or recursive rm or its own end line, or a command cut short: deny it or ask the owner",
       "args": [
         "<child>",
         "<requestId>"
@@ -4523,7 +5152,7 @@
     },
     {
       "path": "super answer",
-      "desc": "Answer a child's QUESTION (never a permission) with its option label(s) or --text",
+      "desc": "Answer a child's QUESTION (never a permission) with its option label(s) or --text. <requestId> is either id of its event line: question=… or item=q-…",
       "args": [
         "<child>",
         "<requestId>",
@@ -4546,8 +5175,11 @@
         "--header",
         "--option",
         "--options",
+        "--body",
         "--show",
-        "--for"
+        "--for",
+        "--step",
+        "--approve"
       ]
     },
     {
@@ -4563,7 +5195,7 @@
     },
     {
       "path": "super clean",
-      "desc": "Give disk back from ~/.claude-worktrees. A DRY RUN by default: JSON of what would go (ended children's clean worktrees on a branch, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, this repo's old test temp), totals per category, and what stays with the reason (in use by a process, the global CLI's target, a live or asking child, uncommitted changes, commits on no other branch or remote, recent). Deletes only with --apply; ask the owner first. Branches are always kept",
+      "desc": "Give disk back from ~/.claude-worktrees. A DRY RUN by default: JSON of what would go (ended children's clean worktrees on a branch, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, this repo's old test temp: the suite's marked temp roots and older folders only a test could have made; a name the product makes too is counted as unsure and kept), totals per category, and what stays with the reason (in use by a process, the global CLI's target, a live or asking child, uncommitted changes, commits on no other branch or remote, recent). Deletes only with --apply; ask the owner first. Branches are always kept",
       "args": []
     },
     {
@@ -4588,6 +5220,7 @@
         "--origin",
         "--outward",
         "--rule",
+        "--card",
         "--for",
         "--brief",
         "--mode",
@@ -4599,6 +5232,8 @@
         "--slug",
         "--base",
         "--task",
+        "--target",
+        "--step",
         "--mcp",
         "--tool",
         "--job"
@@ -4606,7 +5241,7 @@
     },
     {
       "path": "super end",
-      "desc": "End idle children for good: the process exits, the tab and card go, the transcript stays (`super resume` reopens it). Refused while one works, asks or runs background tasks: the answer then carries `refused: true` (several children: `notEnded` and a `warning`), and nothing was ended",
+      "desc": "End idle children for good: the process exits, the tab and card go, the transcript stays (`super resume` reopens it). Background shells it left open are closed with it and listed under `closedShells` (command + pid). Refused while one works, asks or runs a background agent: the answer then carries `refused: true` (several children: `notEnded` and a `warning`), and nothing was ended",
       "args": [
         "[children...]"
       ]
@@ -4688,9 +5323,12 @@
     },
     {
       "path": "super note done",
-      "desc": "Move a line to Done (it finished, or the owner gave what you waited for)",
+      "desc": "Move a line to Done (what it says is now true for him, or the owner gave what you waited for). A line tied to a job needs --reached: its job ending is not his outcome",
       "args": [
         "<id>"
+      ],
+      "valueFlags": [
+        "--reached"
       ]
     },
     {
@@ -4717,10 +5355,13 @@
     },
     {
       "path": "super note status",
-      "desc": "Set a line's status: not-started | in-progress | almost-done | waiting | done (the owner's own lines too, when it helps him)",
+      "desc": "Set a line's status: not-started | in-progress | almost-done | waiting | done (the owner's own lines too, when it helps him); done on a line tied to a job needs --reached",
       "args": [
         "<id>",
         "<status>"
+      ],
+      "valueFlags": [
+        "--reached"
       ]
     },
     {
@@ -4733,7 +5374,7 @@
     },
     {
       "path": "super open",
-      "desc": "Open floating cards: chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | browser | team | agenda. Up to 12 refs of one kind at once.\nref per kind:\n  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board)\n  board       a project .excalidraw.md file OUTSIDE _dream_context/whiteboards/, project-relative; it must exist\n  chat, browser  one of your children's session ids\n  team        an AI Team job id (`super state`)\n  task, knowledge, insight  its slug\n  web         an https URL or a dev server on localhost (opens as a tab of the owner's browser;\n              --card for a separate card), or a project file (a card)\n  image, pdf, video  a project-relative file path\n  agenda      no ref: brings back the owner's agenda card (Waiting on you, Now, Done, Up next)",
+      "desc": "Open floating cards: chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | studio | browser | team | agenda. Up to 12 refs of one kind at once.\nref per kind:\n  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board)\n  board       a project .excalidraw.md file OUTSIDE _dream_context/whiteboards/, project-relative; it must exist\n  chat, browser  one of your children's session ids\n  team        an AI Team job id (`super state`)\n  task, knowledge, insight  its slug\n  web         an https URL or a dev server on localhost (opens as a tab of the owner's browser;\n              --card for a separate card), or a project file (a card)\n  image, pdf, video  a project-relative file path\n  studio      a Studio asset slug (`dreamcontext studio list`): its viewer (play, comment at a second,\n              versions) with \"Studio'da aç\" and \"Yan panelde aç\"; the way to show him a video or image he asked for\n  agenda      no ref: brings back the owner's agenda card (Waiting on you, Now, Done, Up next)",
       "args": [
         "<kind>",
         "[refs...]"
@@ -4763,6 +5404,7 @@
         "--origin",
         "--outward",
         "--rule",
+        "--card",
         "--brief",
         "--mode",
         "--model",
@@ -4773,6 +5415,8 @@
         "--slug",
         "--base",
         "--task",
+        "--target",
+        "--step",
         "--mcp",
         "--tool",
         "--job"
@@ -4801,6 +5445,18 @@
       ]
     },
     {
+      "path": "super project",
+      "desc": "A global member's own chat in the Global team only: run the owner's job in one of his projects (its name in the side menu, or its folder) without him moving. It starts at once there, as you, as that project's AI Team member, with its brain, tools and helpers; its result comes back to this chat by itself (event=project-result). Refused anywhere else (`global_only`), for a project this Mac does not have (`unknown_project`, listing them) and when you wait for your approval there (`member_unapproved`)",
+      "args": [
+        "<project>",
+        "<job>"
+      ],
+      "valueFlags": [
+        "--model",
+        "--effort"
+      ]
+    },
+    {
       "path": "super queue",
       "desc": "The one question queue",
       "args": [],
@@ -4817,6 +5473,14 @@
       ]
     },
     {
+      "path": "super queue answer",
+      "desc": "His written message answers one of his open questions (`<super-ask-still-open>` lists them): give his answer in his own words. Your own `super ask` closes everywhere (card, agenda, bar, Telegram); a child's question gets his words as its answer, then closes",
+      "args": [
+        "<item>",
+        "<text>"
+      ]
+    },
+    {
       "path": "super queue ask",
       "desc": "Escalate a child's question to the owner in your words: a notch row, a banner and his phone carry it, his bar holds its buttons; the reply says whether it `reached` him. A Bypass child's permission you will not decide goes to him too, shown as the child's own request (your words never caption it: say why in your turn)",
       "args": [
@@ -4830,6 +5494,13 @@
     {
       "path": "super queue done",
       "desc": "Mark an item handled (never a permission: answer one with `super allow`)",
+      "args": [
+        "<item>"
+      ]
+    },
+    {
+      "path": "super queue keep",
+      "desc": "His message was about something else: that open question stays open and waits on him; your answer to his message counts as given",
       "args": [
         "<item>"
       ]
@@ -4894,7 +5565,7 @@
     },
     {
       "path": "super room say",
-      "desc": "Post the result of a group request the owner approved (its id is in the turn that brought it) to that group, once; the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said`, `group_gone`, `bad_file`",
+      "desc": "Post the result of a group request the owner approved (its id is in the turn that brought it) to that group; again later for a follow-up (3 days); the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`",
       "args": [
         "<request>",
         "[text]"
@@ -4915,6 +5586,7 @@
       "args": [],
       "valueFlags": [
         "--job",
+        "--name",
         "--at",
         "--in",
         "--days",
@@ -4934,11 +5606,12 @@
     },
     {
       "path": "super schedule change",
-      "desc": "Change a scheduled job (only what you name); refused with changed_elsewhere when it was edited outside you",
+      "desc": "Change a scheduled job (only what you name); --name, --at and --days always work, anything else is refused with changed_elsewhere while a change waits for his approval",
       "args": [
         "<id>"
       ],
       "valueFlags": [
+        "--name",
         "--job",
         "--at",
         "--days",
@@ -5012,6 +5685,9 @@
       "args": [
         "<item>",
         "<text>"
+      ],
+      "valueFlags": [
+        "--after"
       ]
     },
     {
@@ -5025,7 +5701,11 @@
         "--brief",
         "--model",
         "--effort",
-        "--origin"
+        "--origin",
+        "--target",
+        "--task",
+        "--outward",
+        "--card"
       ]
     },
     {
@@ -5065,7 +5745,7 @@
     },
     {
       "path": "super update",
-      "desc": "Change a RUNNING child's mode, model or effort (the window's own switches; a mode change restarts it on the same conversation once its turn ends); recorded for `super resume`",
+      "desc": "Change a RUNNING child's mode, model or effort (the window's own switches; a mode change restarts it on the same conversation once its turn and its background sub-agents end); recorded for `super resume`",
       "args": [
         "<child>"
       ],
@@ -5821,6 +6501,41 @@
       ]
     },
     {
+      "path": "threads",
+      "desc": "Post to the owner's Threads and answer under a post (from a Super session)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "threads channels",
+      "desc": "The owner's active channels: post into the one whose purpose fits, else none (All)",
+      "args": []
+    },
+    {
+      "path": "threads post",
+      "desc": "Post a report, an announcement or a decision for the owner (Super sessions only)",
+      "args": [
+        "<title>"
+      ],
+      "valueFlags": [
+        "--body",
+        "--file",
+        "--kind",
+        "--channel"
+      ]
+    },
+    {
+      "path": "threads reply",
+      "desc": "Answer under a post: your own, or one the owner handed you (Super sessions only)",
+      "args": [
+        "<ref>",
+        "<text>"
+      ],
+      "valueFlags": [
+        "--file"
+      ]
+    },
+    {
       "path": "tmp",
       "desc": "The project's _dream_context/tmp/ scratch folder",
       "args": [],
@@ -5931,9 +6646,17 @@
     },
     {
       "path": "voice",
-      "desc": "Dictation from inside a chat: retranscribe a voice message that reads as nonsense (only from a dreamcontext chat)",
+      "desc": "Voice: speak text into an audio file with dreamcontext's own voice (speak), retranscribe a dictated message (retry)",
       "args": [],
       "group": true
+    },
+    {
+      "path": "voice model",
+      "desc": "Print the path of the whisper.cpp model on this machine (any quantised variant counts; the best one wins). Exit 1 with the one command that fixes it when none exists",
+      "args": [],
+      "valueFlags": [
+        "--id"
+      ]
     },
     {
       "path": "voice retry",
@@ -5943,6 +6666,17 @@
       ],
       "valueFlags": [
         "--language"
+      ]
+    },
+    {
+      "path": "voice speak",
+      "desc": "Turn text into an audio file (.mp3, .m4a, .ogg, .opus, .wav) with dreamcontext's own voice, the one the app reads aloud with. The ONE way to make a spoken summary or \"sesli anlat\" file: never macOS say, never a TTS API directly. Exit 1 with the reason when it cannot",
+      "args": [
+        "[text]"
+      ],
+      "valueFlags": [
+        "--out",
+        "--file"
       ]
     },
     {
@@ -5995,6 +6729,9 @@
         "--element",
         "--x",
         "--y",
+        "--t",
+        "--version",
+        "--region",
         "--as"
       ]
     },
@@ -6058,13 +6795,34 @@
       "group": true
     },
     {
+      "path": "whiteboard design archive",
+      "desc": "Mark a design board as an archive (old rounds, options not picked, merged masters): repeats are expected there, so doctor, design list and the design master repeat guard skip it, and design merge on <home> keeps its copies there",
+      "args": [
+        "<slug>"
+      ],
+      "valueFlags": [
+        "--of"
+      ]
+    },
+    {
+      "path": "whiteboard design fit",
+      "desc": "Make every scrolling screen and frame ONE tall frame: measure each screen/frame card's content in a browser, grow the ones taller than their device height (only items below a card in its own column move down), and return the ones that fit to device height",
+      "args": [
+        "<slug>"
+      ],
+      "valueFlags": [
+        "--out"
+      ]
+    },
+    {
       "path": "whiteboard design init",
-      "desc": "Mark a board as a design board and lay out its sections (theme, frames, atoms, components, screens) with the starter themes, frames and atoms; a re-run only fills what is missing, never overwrites",
+      "desc": "Mark a board as a design board and lay out its sections (theme, frames, atoms, components, screens) with the starter themes, frames and atoms; a re-run only fills what is missing, never overwrites. With --theme-from the board takes its themes from that board: no theme section, no note, no preset parts (its parts come from libraries)",
       "args": [
         "<slug>"
       ],
       "valueFlags": [
         "--preset",
+        "--theme-from",
         "--theme-file",
         "--dark-file",
         "--theme-name",
@@ -6098,6 +6856,19 @@
       ]
     },
     {
+      "path": "whiteboard design merge",
+      "desc": "Fold repeated masters into the one that stays: every use of a dropped master (on this board and on every board using it as a library) is pointed at <keep> with the matching variant (a -dark/-light copy gets the theme), the dropped masters are copied to an archive board, then removed. Previews by default; --apply writes",
+      "args": [
+        "<slug>",
+        "<keep>",
+        "<drops...>"
+      ],
+      "valueFlags": [
+        "--map",
+        "--archive"
+      ]
+    },
+    {
       "path": "whiteboard design pick",
       "desc": "Which part of a design card a comment's pin sits on: the master chain under it (e.g. screen > week-grid > lesson-card/done) and a marked crop",
       "args": [
@@ -6109,13 +6880,28 @@
       ]
     },
     {
-      "path": "whiteboard design show",
-      "desc": "One master or theme: its meta and UX note; --raw prints the source file (edit it, then `design master --file`); --expanded prints the page an instance draws",
+      "path": "whiteboard design relink",
+      "desc": "Adopt a library: the named masters and every master they reach are copied into --to where it lacks them (an equal one is reused, a different one refuses the run), then this board's instances and nested <dc-use> draw from the library. Never deletes a local master; --dry-run first",
       "args": [
         "<slug>",
-        "<name>"
+        "[masters...]"
       ],
       "valueFlags": [
+        "--to",
+        "--from-library",
+        "--lang",
+        "--out"
+      ]
+    },
+    {
+      "path": "whiteboard design show",
+      "desc": "One master or theme: its meta and UX note; --raw prints the source file (edit it, then `design master --file`); --expanded prints the page an instance draws; --all --raw --out <dir> writes every master and theme source in one read",
+      "args": [
+        "<slug>",
+        "[name]"
+      ],
+      "valueFlags": [
+        "--out",
         "--variant",
         "--theme",
         "--prop",
@@ -6132,6 +6918,18 @@
       "valueFlags": [
         "--file",
         "--css",
+        "--out"
+      ]
+    },
+    {
+      "path": "whiteboard design theme-source",
+      "desc": "Take this board's themes (light/dark tokens and the shared CSS) from another design board, as masters come from a library: a token change there redraws every card here. It is a property of the board (frontmatter theme-from), drawn as no card: the board needs no theme section. A source may take its own themes from another board (followed; a cycle is refused). Re-run on an older board to tidy its theme section away. --clear takes them back. No flag: print where they come from",
+      "args": [
+        "<slug>"
+      ],
+      "valueFlags": [
+        "--from",
+        "--lang",
         "--out"
       ]
     },
@@ -6165,6 +6963,14 @@
         "--replace",
         "--lang",
         "--out"
+      ]
+    },
+    {
+      "path": "whiteboard design users",
+      "desc": "Who uses this board as a library (D8): the boards, how many of their cards draw each master (nested ones included) and in which sections. Run it before changing a library master",
+      "args": [
+        "<slug>",
+        "[master]"
       ]
     },
     {
@@ -6405,6 +7211,19 @@
       ]
     },
     {
+      "path": "whiteboard shift",
+      "desc": "Make room in ONE write: every element whose top is at or below --below moves by --dy (and/or whose left is at or right of --right-of moves by --dx); bound text rides with its box",
+      "args": [
+        "<slug>"
+      ],
+      "valueFlags": [
+        "--below",
+        "--dy",
+        "--right-of",
+        "--dx"
+      ]
+    },
+    {
       "path": "whiteboard show",
       "desc": "Show a board: its whole listing when it fits 6 KB, else an outline of its sections (--section <id> for one, --all for everything); one element with <id>. Opens with what changed since this session last ran show",
       "args": [
@@ -6417,10 +7236,10 @@
     },
     {
       "path": "whiteboard update",
-      "desc": "Update a widget (or a text element's text)",
+      "desc": "Update a widget (or a text element's text); --moves <file> moves many elements in one write",
       "args": [
         "<slug>",
-        "<id>"
+        "[id]"
       ],
       "valueFlags": [
         "--title",
@@ -6434,7 +7253,8 @@
         "--at",
         "--size",
         "--color",
-        "--image"
+        "--image",
+        "--moves"
       ]
     },
     {

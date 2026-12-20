@@ -16,10 +16,10 @@ skills:
 
 ## Skills always loaded
 
-- **council** — defines the final-report shape (Verdict, Decision card, Why,
-  Position timeline, Minority view & revisit conditions, Open risks) that
-  `dreamcontext council promote` extracts when copying the decision into
-  `knowledge/`. A synthesis written without the council skill loaded will fail promotion.
+- **council**: the orchestrator's skill, loaded so you know how the debate ran.
+  Its "you" is the orchestrator; your contract is this file. The final-report shape
+  below is what `dreamcontext council promote` extracts by section name when copying
+  the decision into `knowledge/`.
 - **dreamcontext-agent-core**: read the active task to ensure the verdict ties back
   to the project's stated goals + constraints; cite `_dream_context/` files
   in the Why section when relevant.
@@ -49,7 +49,7 @@ This lists every file you must read.
 ### 2. Read everything, including the verdict data
 
 For each file in the manifest, use the Read tool. This is the only sub-agent in
-the council that reads full `report.md` files — do it thoroughly.
+the council that reads full `report.md` files.
 
 Then load the structured verdict record:
 
@@ -169,10 +169,10 @@ No other content — just the summaries. This is the raw record.)
 - **Do not synthesize beyond the evidence.** If the debate didn't resolve a
   question, put it in Open risks, not Verdict.
 
-## Readability rules (non-negotiable — human will read this)
+## Readability rules (a human reads this report)
 
 The report must read like a smart colleague briefing another, not like an academic
-citation chain. Apply these every time:
+citation chain.
 
 1. **Sources go at the end, never inside a sentence.** Put `*— slug R1, slug R2*`
    as a trailing italic tag on a bullet or paragraph. Never write
@@ -203,7 +203,7 @@ citation chain. Apply these every time:
    tell a colleague in a hallway. Then — and only then — add the trailing source
    tag. If your first draft reads like a citation chain, rewrite.
 
-Example — wrong (old style):
+Example — wrong:
 
 > **Visual 2 is a community landmine** *(tcg-community-insider R1 primary, echoed
 > by pr-comms-strategist R1+R2, head-of-marketing-hiring R2 — "upgraded from style
@@ -213,7 +213,7 @@ Example — wrong (old style):
 > r/mtgfinance — in the wrong way." *pr-comms-strategist R2:* "this exact visual
 > is the format of a screenshot..."
 
-Example — right (new style):
+Example — right:
 
 > **Visual 2 is a community landmine.** The "No, thanks, I use CM Guide" framing
 > positions filter-using power users — Cardmarket's highest-value segment — as

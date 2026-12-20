@@ -646,7 +646,7 @@ Promote a board from inbox/workspace into its context folder only once it become
 ### Legacy `knowledge/diagrams/` + migration
 
 Older projects kept all boards under a single top-level `knowledge/diagrams/` tree. That still
-indexes and renders, and `sleep-product` keeps the store organized over time — but new boards
+indexes and renders, and the sleep coordinator keeps the store organized over time — but new boards
 should go in their **context folder** (above), not the segregated dump.
 
 - `dreamcontext migrations pending` — see pending migration task instructions (incl. 0.7.2 diagrams-folder-convention).

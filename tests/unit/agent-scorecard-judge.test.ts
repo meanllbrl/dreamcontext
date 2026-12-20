@@ -17,7 +17,7 @@ import { newThreadEntryId, threadSlugDir } from '../../src/lib/automations/threa
 import { THREAD_ENTRY_MARKER, type ThreadEntry } from '../../src/lib/automations/types.js';
 import { readScorecard, withScorecard } from '../../src/lib/agents/scorecard.js';
 import { addCriterion, rateRun, setVerdict } from '../../src/lib/agents/scorecard-ops.js';
-import { checkRun, draftLesson, lessonAdditions, lessonAddsNothing, readRunText, type JudgeFn } from '../../src/lib/agents/scorecard-judge.js';
+import { checkRun, draftLesson, draftPrompt, lessonAdditions, lessonAddsNothing, readRunText, type JudgeFn } from '../../src/lib/agents/scorecard-judge.js';
 import { startScorecardCheck } from '../../src/lib/automations/runner.js';
 
 let projectRoot: string;
@@ -231,5 +231,20 @@ describe('draftLesson', () => {
     // A changed note starts again from attempt 0.
     rateRun(projectRoot, 'herodot', { run: key, stars: 2, note: 'Much too much budget', by: 'owner', home, now: NOW });
     expect(readScorecard(projectRoot, 'herodot', home).card.ratings[key].draft).toMatchObject({ attempts: 0 });
+  });
+});
+
+describe('draftPrompt', () => {
+  const run = { posts: '', document: '', final: 'run output' };
+  it('his own note stays labelled as his verbatim words', () => {
+    const p = draftPrompt({ note: 'bütçeye dokunmadan önce sor', stars: 2, title: 'Plan', run }, 'n1');
+    expect(p).toContain('--- HIS NOTE (verbatim) n1 ---');
+    expect(p).not.toContain('HIS WORDS');
+  });
+  it("an agent's reading carries his words beside it, each labelled for what it is (owner 2026-12-16)", () => {
+    const p = draftPrompt({ note: 'Onaylı işi kendi sınırıyla durdurdu.', words: 'Kendine iki yıldız çak.', stars: 2, title: 'Plan', run }, 'n2');
+    expect(p).toContain('--- HIS WORDS (verbatim) n2 ---\nKendine iki yıldız çak.');
+    expect(p).toContain("--- THE NOTE (his agent's reading) n2 ---\nOnaylı işi kendi sınırıyla durdurdu.");
+    expect(p).not.toContain('HIS NOTE (verbatim)');
   });
 });

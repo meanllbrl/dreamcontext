@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** /verify: the left drawer opens over the page on hover of its title-bar button and closes after the pointer leaves both. */
+/** /verify: the left drawer opens on hover (docked in the row, the page makes room) of its title-bar button and closes after the pointer leaves both. */
 import { openApp } from './lib/app.mjs';
 const app = await openApp({ suite: 'drawer-hover' });
 const sel = '[data-testid="chat-drawer"]';
@@ -20,7 +20,7 @@ await app.look('/?vault=proj', async (page, w) => {
   await page.waitForTimeout(150);
   ok('opens on hover', await vis());
   const after = await mainBox();
-  ok('page does not shift', before && after && before.x === after.x && before.width === after.width);
+  ok('page makes room (shrinks by the drawer, never covered)', before && after && after.width < before.width && Math.abs((before.width - after.width) - (await page.locator(sel).boundingBox()).width) < 4);
   await page.screenshot({ path: `${app.shots}/hover-open.png` });
   const d = await page.locator(sel).boundingBox({ timeout: 2000 }).catch(() => ({ x: 56, y: 100, width: 300 }));
   await page.mouse.move(d.x + 60, d.y + 120);

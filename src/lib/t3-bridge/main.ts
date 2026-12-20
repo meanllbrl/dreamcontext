@@ -64,7 +64,8 @@ export async function runBridgeChat(o: T3ChatOptions, claudeKit?: ClaudeKit): Pr
       ...(o.strictMcp ? { strictMcp: true } : {}),
       ...(o.storeMcp ? { storeMcp: true } : {}),
       ...(o.unattended ? { unattended: true } : {}),
-      ...(o.surface ? { surface: o.surface } : {}),
+      // `t3-chat` reads a spec into a policy only for Gemini, and for Codex on its policy starts (D1).
+      ...(o.surface ? { surface: o.surface, ...(o.tool === 'codex' ? { policyStart: true } : {}) } : {}),
     },
     {
       ...(claudeKit ? { claudeKit } : {}),
@@ -75,6 +76,7 @@ export async function runBridgeChat(o: T3ChatOptions, claudeKit?: ClaudeKit): Pr
       tabWantsTitle: () => process.env.DREAMCONTEXT_CHAT_TAB === '1' && tabWantsAgentTitle(process.env, join(o.cwd, '_dream_context')),
       onReady: (id) => eco.onReady(id),
       onRotated: (id) => eco.onRotated(id),
+      onProgress: (id) => eco.onProgress(id),
       onResult: (session, frame) => {
         // Sleep sees the turn: the Stop hook records it, the rollout as its transcript.
         const transcript = o.tool === 'codex' ? findCodexRollout(session.nativeThreadId) : o.tool === 'antigravity' ? writeAntigravityTranscript(session.nativeThreadId, o.account || 'primary') : null;

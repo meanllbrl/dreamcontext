@@ -223,6 +223,24 @@ describe('a child\'s question is the owner\'s from birth', { timeout: 30_000 }, 
     expect(banners.map((b) => b.title)).toEqual(['Pick the database asks · acme', 'Other job asks · acme']);
   });
 
+  it('the Super may name the question by its queue item id; an id that is neither names the open one, never stale', async () => {
+    const { inbox } = fakeInbox({ on: false });
+    attachSuperInbox(inbox);
+    askQuestion(reg(C1), 'req-1');
+    await vi.waitFor(async () => expect(await itemOf('req-1')).toBeDefined(), W);
+    const item =(await itemOf('req-1'))!;
+
+    const wrong = await superAnswer(C1, 'q-nobody-00000000');
+    expect(wrong.status).toBe(404);
+    expect(wrong.json).toMatchObject({ error: 'unknown_question' });
+    expect(wrong.json.message).toContain('not a question id of this child; its open question is req-1');
+
+    const r = await superAnswer(C1, item.id);
+    expect(r.status).toBe(200);
+    expect(r.json.result).toMatchObject({ requestId: 'req-1', answered: true });
+    await vi.waitFor(async () => expect((await itemOf('req-1'))?.state).toBe('done'), W);
+  });
+
   it('a permission stays the owner\'s alone: never direct, never delivered to the Super', async () => {
     const { inbox, delivered } = fakeInbox({ on: false });
     attachSuperInbox(inbox);

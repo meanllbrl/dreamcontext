@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, rmSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,14 +15,13 @@ import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { handleSleepAutoGet, handleSleepAutoPut, handleSleepAutoCancel, handleSleepSpecialistsGet } from '../../src/server/routes/sleep.js';
 import { mkdirSync as mkdir, writeFileSync } from 'node:fs';
-import { readBrainLocal, writeSetupConfig, updateSetupConfig } from '../../src/lib/setup-config.js';
+import { readBrainLocal, writeBrainLocal, writeSetupConfig, updateSetupConfig } from '../../src/lib/setup-config.js';
 import { writeAutoSleepSidecar } from '../../src/lib/auto-sleep-runner.js';
-import { currentAutoSleepFingerprint } from '../../src/lib/auto-sleep.js';
 
 /**
- * The dashboard half of C4. What matters here is that the API cannot arm
- * background sleep in a state the Stop hook would then refuse to act on — an
- * "ON" toggle over a brain that never consolidates is the worst outcome.
+ * The dashboard half of background sleep (hafiza-yeni-yon D8, D20): on by default with a numeric
+ * trigger (100), no approval step and no consent fingerprint, and every off writer stores
+ * `{enabled: false}` so a missing block can never read as off.
  */
 
 function makeRes() {
@@ -38,6 +46,7 @@ beforeEach(() => {
   project = mkdtempSync(join(tmpdir(), 'dc-auto-rt-'));
   ctx = join(project, '_dream_context');
   mkdirSync(join(ctx, 'state'), { recursive: true });
+  markMemoryV2(ctx);
   writeSetupConfig(project, { platforms: ['claude'], packs: [], multiProduct: false, setupVersion: '1.0.0', disableNativeMemory: true });
 });
 afterEach(() => rmSync(project, { recursive: true, force: true }));
@@ -47,51 +56,50 @@ async function put(b: unknown) { const r = makeRes(); await handleSleepAutoPut(r
 async function cancel() { const r = makeRes(); await handleSleepAutoCancel(req(), r.res, {}, ctx); return r; }
 
 describe('GET /api/sleep/auto', () => {
-  it('reports off on a fresh brain', async () => {
+  it('reports ON at the default trigger on a fresh brain (no setting = on)', async () => {
     const r = await get();
     expect(r.status()).toBe(200);
-    expect(r.body()).toMatchObject({ enabled: false, consentStale: false, job: null, jobLive: false });
+    expect(r.body()).toMatchObject({ enabled: true, trigger: 100, consentStale: false, job: null, jobLive: false });
+  });
+
+  it('reads an old named trigger as its number', async () => {
+    writeBrainLocal(project, { autoSleep: { enabled: true, trigger: 'sleepy' as never } });
+    expect((await get()).body()).toMatchObject({ enabled: true, trigger: 67 });
+  });
+
+  it('reports off for `enabled: false` in any shape', async () => {
+    writeBrainLocal(project, { autoSleep: { enabled: false } as never });
+    expect((await get()).body()).toMatchObject({ enabled: false });
   });
 });
 
 describe('PUT /api/sleep/auto', () => {
-  it('arms it and stores an approval that the hook will accept', async () => {
-    const r = await put({ enabled: true, trigger: 'must-sleep' });
+  it('arms it with a numeric trigger and stores no approval', async () => {
+    const r = await put({ enabled: true, trigger: 80 });
     expect(r.status()).toBe(200);
     const stored = readBrainLocal(project).autoSleep!;
     expect(stored.enabled).toBe(true);
-    // The stored fingerprint must MATCH what the hook computes right now, or
-    // the toggle would say ON while every cycle refuses as consent-stale.
-    expect(stored.approvedFingerprint).toBe(currentAutoSleepFingerprint(project));
+    expect(stored.trigger).toBe(80);
+    expect(stored).not.toHaveProperty('approvedFingerprint');
+    expect((await get()).body()).toMatchObject({ enabled: true, trigger: 80, consentStale: false });
+  });
+
+  it('accepts an old trigger name and stores its number', async () => {
+    await put({ enabled: true, trigger: 'sleepy' });
+    expect(readBrainLocal(project).autoSleep!.trigger).toBe(67);
+  });
+
+  it('a settings change never pauses it (no consent to go stale)', async () => {
+    await put({ enabled: true });
+    updateSetupConfig(project, { sleep: { maxNewTasksPerCycle: 2 } });
     expect((await get()).body()).toMatchObject({ enabled: true, consentStale: false });
   });
 
-  it('stores the trigger BEFORE fingerprinting, so `sleepy` is not instantly stale', async () => {
-    await put({ enabled: true, trigger: 'sleepy' });
-    const stored = readBrainLocal(project).autoSleep!;
-    expect(stored.trigger).toBe('sleepy');
-    expect(stored.approvedFingerprint).toBe(currentAutoSleepFingerprint(project));
-    expect((await get()).body().consentStale).toBe(false);
-  });
-
-  it('reports consentStale once an approved setting changes underneath it', async () => {
-    await put({ enabled: true });
-    updateSetupConfig(project, { sleep: { maxNewTasksPerCycle: 2 } });
-    expect((await get()).body()).toMatchObject({ enabled: true, consentStale: true });
-  });
-
-  it('re-approving clears it', async () => {
-    await put({ enabled: true });
-    updateSetupConfig(project, { sleep: { maxNewTasksPerCycle: 2 } });
-    await put({ enabled: true });
-    expect((await get()).body().consentStale).toBe(false);
-  });
-
-  it('disables without losing the record', async () => {
-    await put({ enabled: true });
+  it('disables by writing {enabled: false}, keeping the trigger', async () => {
+    await put({ enabled: true, trigger: 120 });
     const r = await put({ enabled: false });
     expect(r.status()).toBe(200);
-    expect(readBrainLocal(project).autoSleep?.enabled).toBe(false);
+    expect(readBrainLocal(project).autoSleep).toMatchObject({ enabled: false, trigger: 120 });
     expect((await get()).body()).toMatchObject({ enabled: false, consentStale: false });
   });
 
@@ -99,6 +107,7 @@ describe('PUT /api/sleep/auto', () => {
     expect((await put({})).status()).toBe(400);
     expect((await put({ enabled: 'yes' })).status()).toBe(400);
     expect((await put({ enabled: true, trigger: 'whenever' })).status()).toBe(400);
+    expect((await put({ enabled: true, trigger: 0 })).status()).toBe(400);
   });
 });
 
@@ -145,33 +154,31 @@ describe('GET /api/sleep/specialists — what "Package default" actually means',
       `---\nname: ${name}\nmodel: ${model}\n${effort ? `effort: ${effort}\n` : ''}---\n\n# Body\n`);
   }
 
-  it('reports every specialist, with nulls when nothing is installed', async () => {
+  it('reports the one coordinator, with nulls when nothing is installed', async () => {
     const r = await specialists();
     expect(r.status()).toBe(200);
     const d = r.body().defaults;
-    expect(Object.keys(d)).toHaveLength(4);
+    expect(Object.keys(d)).toEqual(['sleep-coordinator']);
     expect(d).not.toHaveProperty('sleep-federation');
-    expect(d['sleep-tasks']).toEqual({ model: null, effort: null });
+    expect(d).not.toHaveProperty('sleep-tasks');
+    expect(d['sleep-coordinator']).toEqual({ model: null, effort: null });
   });
 
   it('reads the model and effort the installed agent actually declares', async () => {
-    installAgent('sleep-tasks', 'claude-opus-5', 'medium');
-    installAgent('sleep-state', 'claude-sonnet-5', 'low');
-    const d = (await specialists()).body().defaults;
-    expect(d['sleep-tasks']).toEqual({ model: 'claude-opus-5', effort: 'medium' });
-    expect(d['sleep-state']).toEqual({ model: 'claude-sonnet-5', effort: 'low' });
+    installAgent('sleep-coordinator', 'claude-opus-5', 'medium');
+    expect((await specialists()).body().defaults['sleep-coordinator']).toEqual({ model: 'claude-opus-5', effort: 'medium' });
   });
 
   it('an agent with no effort key reports a null effort, not a guess', async () => {
-    installAgent('sleep-learn', 'claude-sonnet-5');
-    expect((await specialists()).body().defaults['sleep-learn']).toEqual({ model: 'claude-sonnet-5', effort: null });
+    installAgent('sleep-coordinator', 'claude-sonnet-5');
+    expect((await specialists()).body().defaults['sleep-coordinator']).toEqual({ model: 'claude-sonnet-5', effort: null });
   });
 
   it('malformed frontmatter degrades to nulls rather than throwing', async () => {
     mkdir(join(project, '.claude', 'agents'), { recursive: true });
-    writeFileSync(join(project, '.claude', 'agents', 'sleep-product.md'), '---\nname: [broken\n  : : :\n---\n# B\n');
+    writeFileSync(join(project, '.claude', 'agents', 'sleep-coordinator.md'), '---\nname: [broken\n  : : :\n---\n# B\n');
     const r = await specialists();
     expect(r.status()).toBe(200);
-    expect(r.body().defaults['sleep-product'].model).toBeNull();
+    expect(r.body().defaults['sleep-coordinator'].model).toBeNull();
   });
 });

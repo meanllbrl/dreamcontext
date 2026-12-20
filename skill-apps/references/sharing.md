@@ -2,6 +2,9 @@
 
 An app can be published to GitHub with no data, and installed by someone else from Shared Apps
 (a private repo they were invited to) or from a public link ("Install from a link"). This page is what an agent does.
+A live link to a RUNNING app (the share sheet, the fixed `<slug>-<key>.dreamcontext.app` link, the phone install)
+is a different thing: its rules for App code (same-origin only, no own service worker, GET never changes data,
+reserved `/k/`, `/__share/`, `/__widget/`) are in the dreamcontext skill's `references/apps.md`.
 A publish is YOURS to do: the owner presses Share on the app's page and you get the job. You may
 also ASK for a publish, an install, an update or a logo yourself (below, "Asking the owner"): his
 Onayla on the card lets you do exactly that once. "My own copy", uninstall and keys stay his clicks.

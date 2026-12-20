@@ -176,6 +176,11 @@ export async function seedWorktreeDeps(sourcePath: string, worktreePath: string,
   if (listed.code !== 0) return [];
   const dirs = listed.stdout.split('\n').map((l) => PACKAGE_LOCK_RE.exec(l.trim())).filter((m): m is RegExpExecArray => m !== null).map((m) => m[1] ?? '');
   const out: DepDir[] = [];
+  // The clone is built in the worktree's own git folder, outside its work tree (plan delegate-hiz):
+  // the seed now runs while the child already works there, and a `git add -A` would take a
+  // half-made `node_modules.dc-new` beside the real one. Same volume, so the rename stays atomic.
+  const gd = await git(worktreePath, ['rev-parse', '--absolute-git-dir']);
+  const building = gd.code === 0 && gd.stdout.trim() ? join(gd.stdout.trim(), 'dc-deps-new') : null;
   for (const dir of dirs.sort()) {
     const rel = dir ? `${dir}/${LOCKFILE}` : LOCKFILE;
     if ((o.platform ?? process.platform) !== 'darwin') { out.push({ dir, state: 'missing', why: 'not macOS (no APFS clone)' }); continue; }
@@ -184,8 +189,9 @@ export async function seedWorktreeDeps(sourcePath: string, worktreePath: string,
     const shown = await git(sourcePath, ['show', `${sha}:${rel}`]);
     if (shown.code !== 0) { out.push({ dir, state: 'missing', why: `no ${rel} at the worktree's start` }); continue; }
     await fsp.mkdir(dirname(dest), { recursive: true });
-    // Built beside and renamed in: a kill mid-clone never leaves a partial node_modules.
-    const beside = `${dest}.dc-new`;
+    // Built aside and renamed in: a kill mid-clone never leaves a partial node_modules.
+    const beside = building ? join(building, dir || '_root') : `${dest}.dc-new`;
+    if (building) await fsp.mkdir(building, { recursive: true });
     const from = await cloneFitting(sourcePath, worktreePath, dir, shown.stdout, beside, o.timeoutMs ?? NODE_MODULES_CLONE_MS);
     if (from === null) { out.push({ dir, state: 'missing', why: 'no checkout of this repo has an install that fits this lockfile (or its clone failed)' }); continue; }
     if (await fsp.rename(beside, dest).then(() => true, () => false)) {
@@ -196,6 +202,18 @@ export async function seedWorktreeDeps(sourcePath: string, worktreePath: string,
     }
   }
   return out;
+}
+
+/**
+ * {@link seedWorktreeDeps} under the worktree's dep-repair lock (plan delegate-hiz): the seed runs in
+ * the background while the child already works, so a heavy step's `ensureWorktreeDeps` in the child
+ * waits for it instead of cloning the same folders beside it. A lock someone else holds now means a
+ * repair is running there already: the seed does nothing.
+ */
+export async function seedWorktreeDepsLocked(sourcePath: string, worktreePath: string, sha: string): Promise<DepDir[]> {
+  const gd = await git(worktreePath, ['rev-parse', '--absolute-git-dir']);
+  if (gd.code !== 0 || !gd.stdout.trim()) return seedWorktreeDeps(sourcePath, worktreePath, sha);
+  return (await withDepsLock(gd.stdout.trim(), 0, () => seedWorktreeDeps(sourcePath, worktreePath, sha))) ?? [];
 }
 
 /** The main checkout of the worktree at `top` (where its common git dir lives); null in a main checkout itself. */

@@ -1,11 +1,13 @@
 /* The board's composer (BoardSuperField.tsx): the Chat's own composer card, floating on the
    canvas (Tur 3). Its box (left, bottom, width) is set inline from `fieldLayout` and nowhere
-   else. Painted in the page-overlay layer (`--wbp-overlay-z`, WhiteboardsPage.css): under every
-   Excalidraw UI layer, over its canvases and widgets. */
+   else. The composer is the top layer of the board page (`--wbp-composer-z`, WhiteboardsPage.css):
+   over the canvas and the always-on overlays (selection toolbar, size picker, hover labels);
+   under what the owner opens (menus, pickers, palette; WidgetPalette.css). Its own menus live
+   inside this box, or in a body portal, so they travel with it. */
 
 .bsf-wrap {
   position: absolute;
-  z-index: var(--wbp-overlay-z, 2);
+  z-index: var(--wbp-composer-z, 8);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -41,6 +43,19 @@
   padding: 0;
   border-top: 0;
   background: transparent;
+}
+/* The chip line height (composer.css, [data-chips]) is the box's own at rest, so a pick never changes the height. */
+.bsf-box .chat-cmp,
+.bsf-box .chat-cmp[data-chips] { --chat-cmp-lh: 1.95; }
+/* On a touch phone every field is 16px (phoneGlass.css: no focus zoom). This box's size, its
+   mirror and its minimum height all read --chat-cmp-fs, so they move together: no 2px drift. */
+@media (hover: none) and (pointer: coarse) and (max-width: 960px) {
+  .bsf-box .chat-cmp,
+  .bsf-box .chat-cmp[data-chips] { --chat-cmp-fs: 16px; }
+}
+.bsf-box .chat-cmp-body {
+  /* One text line at rest (a chip is part of that line); grows only when the words need it. */
+  --chat-cmp-min-h: calc(var(--chat-cmp-lh) * var(--chat-cmp-fs) + 16px);
 }
 .bsf-box .chat-cmp-card {
   background: var(--color-bg-elevated);
@@ -269,14 +284,26 @@
 
 /* The AI Team section (plan tahta-uye-sohbet M4): a rule, a small caps head, one row per member
    (face, name, field); off and waiting rows carry their state; the menu scrolls when long. */
-.bsf-modemenu { max-height: min(70vh, 520px); overflow-y: auto; }
-.bsf-modemenu-team { display: flex; flex-direction: column; margin-top: var(--space-1); padding-top: var(--space-1); border-top: 1px solid var(--color-border); }
-.bsf-modemenu-teamhead { padding: var(--space-1) var(--space-2) 2px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-text-tertiary); }
+.bsf-modemenu { width: min(340px, calc(100vw - 48px)); max-height: min(70vh, 520px); overflow-y: auto; }
+.bsf-modemenu > * { flex: none; }
+.bsf-modemenu:focus { outline: none; }
+.bsf-modemenu-team { display: flex; flex-direction: column; }
+/* The AI Team row on the first step: a few faces, the count (or the picked member), a chevron. */
+.bsf-modemenu-teamrow { flex-direction: row; align-items: center; gap: var(--space-2); margin-top: var(--space-1); border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-md) var(--radius-md); }
+.bsf-modemenu-teamrow[data-picked='true'] { background: var(--color-accent-soft, color-mix(in srgb, var(--color-accent) 12%, transparent)); }
+.bsf-modemenu-faces { display: inline-flex; flex: none; }
+.bsf-modemenu-faces > * + * { margin-left: -8px; }
+.bsf-modemenu-chevron { display: inline-flex; flex: none; margin-left: auto; color: var(--color-text-secondary); }
+/* The second step's head: back to the first. */
+.bsf-modemenu-back { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1); padding: var(--space-2); border: 0; border-bottom: 1px solid var(--color-border); background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); text-align: left; cursor: pointer; }
+.bsf-modemenu-back:hover { color: var(--color-text); }
+.bsf-modemenu-item:focus-visible,
+.bsf-modemenu-back:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
 .bsf-modemenu-member { flex-direction: row; align-items: center; gap: var(--space-2); }
 .bsf-modemenu-member > :first-child { flex: none; }
 .bsf-modemenu-membertext { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bsf-modemenu-membername { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bsf-modemenu-member .bsf-modemenu-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.bsf-modemenu-member .bsf-modemenu-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
 .bsf-modemenu-global,
 .bsf-modemenu-state { flex: none; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: var(--font-weight-medium); line-height: 18px; color: var(--color-text-secondary); background: var(--color-bg-tertiary); }
 .bsf-modemenu-member[data-state='off'] .bsf-modemenu-membername,

@@ -279,13 +279,16 @@ export function registerCoreCommand(program: Command): void {
 
   releases
     .command('list')
-    .description('List recent releases')
-    .option('-n, --count <n>', 'Number of releases to show', '10')
-    .action((opts) => {
+    .description('List the latest releases (default 5); older ones by --grep or `core releases show <version>`')
+    .option('-n, --count <n>', 'Number of releases to show', '5')
+    .option('--grep <text>', 'Only releases whose version or summary contains this text (case-insensitive), any age')
+    .action((opts: { count: string; grep?: string }) => {
       const root = ensureContextRoot();
       const allReleases = getExistingReleases(root);
-      const count = parseInt(opts.count, 10) || 10;
-      const recent = allReleases.slice(0, count);
+      const count = parseInt(opts.count, 10) || 5;
+      const q = opts.grep?.trim().toLowerCase();
+      const matching = q ? allReleases.filter((r) => `${r.version} ${r.summary}`.toLowerCase().includes(q)) : allReleases;
+      const recent = matching.slice(0, count);
 
       if (recent.length === 0) {
         info('No releases recorded yet.');
@@ -304,6 +307,8 @@ export function registerCoreCommand(program: Command): void {
           r.breaking ? 'YES' : 'no',
         ]),
       ));
+      const older = matching.length - recent.length;
+      if (older > 0) info(`${older} older not shown: --grep <text>, -n <count>, or \`dreamcontext core releases show <version>\`.`);
     });
 
   releases

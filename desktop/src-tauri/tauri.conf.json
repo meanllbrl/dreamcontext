@@ -1,6 +1,6 @@
 {
   "productName": "dreamcontext-beta",
-  "version": "0.50.1",
+  "version": "0.50.6",
   "identifier": "com.dreamcontext.beta",
   "build": {
     "frontendDist": "./frontend-placeholder"
@@ -44,6 +44,10 @@
       "../../skill-multi-review": "skill-multi-review",
       "../../skill-goal-skill": "skill-goal-skill",
       "../../skill-video-watching": "skill-video-watching",
+      "../../skill-video-remotion": "skill-video-remotion",
+      "../../skill-video-ffmpeg": "skill-video-ffmpeg",
+      "../../skill-video-edit-patterns": "skill-video-edit-patterns",
+      "../../skill-image-generation-craft": "skill-image-generation-craft",
       "sleepy": "sleepy"
     },
     "macOS": {

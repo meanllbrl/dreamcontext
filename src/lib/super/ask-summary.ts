@@ -69,3 +69,43 @@ export const PLAN_REPORT_REFUSAL = `This is a plan child's question about its pl
 export function planReportRefusal(childMode: string | undefined, readShown: number): string | null {
   return childMode === 'plan' && readShown === 0 ? PLAN_REPORT_REFUSAL : null;
 }
+
+/**
+ * Said when a question to the owner comes with no text of the turn before it (owner 2026-12-02,
+ * "önce soru sorma sonra açıklama yapma sorunu devam ediyor"; his rule: the finding a decision
+ * rests on reaches him before the decision card). An event turn's card came alone, so he had to
+ * ask "what does she want" before he could answer. The finding is not the question: it is what
+ * happened and what changes, so the card can stay one short line.
+ */
+export const FINDING_FIRST_REFUSAL = 'Not sent: a question reaches the owner only after the finding it rests on. First write it in this turn\'s text, in his language, 2-4 plain sentences: what happened, who wants what, what each way changes for him (on a voice day on his phone, it is spoken as usual). Not the question, not its options, not that a card waits; a report card stays for the detail. Then ask again, unchanged. This holds in an event turn too: there the finding is the one text you write besides the card.';
+
+/**
+ * Refuse a question to the owner when the asking turn wrote no text yet. Pure. `wrote`: the
+ * registry's answer (`wroteInTurn`); null = this process does not hold the chat, never refused.
+ */
+export function findingFirstRefusal(wrote: boolean | null, thought: string | null = null, earlier: string | null = null): string | null {
+  if (wrote !== false) return null;
+  // Name WHICH way it failed (field 2026-12-04: a generic refusal, four identical retries).
+  const why = [thought ? thoughtOnlyNote(thought) : null, earlier ? earlierTurnNote(earlier) : null].filter(Boolean);
+  return why.length ? `${why.join(' ')} ${FINDING_FIRST_REFUSAL}` : FINDING_FIRST_REFUSAL;
+}
+
+const head = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 120);
+
+/**
+ * Field 2026-12-04 (Super 554b59b6, 21:28, event turn of a finished plan child): the agent's
+ * last text, a `re:` reply section, came from the turn 18 minutes before; the event message
+ * opened a new turn, but it took that text for the finding and retried four times unchanged.
+ */
+function earlierTurnNote(text: string): string {
+  return `Your last text ("${head(text)}…") was written in an earlier turn: a new message (an event batch too) starts a new turn, and this one has written no text yet.`;
+}
+
+/**
+ * Field 2026-12-03 (Super 845e04d2, 17:55): the finding went into the agent's THINKING, twice; it
+ * read as written to the agent, so it asked again unchanged and was refused three times. Naming
+ * where the words went (their head, quoted) breaks that loop: thinking never reaches the owner.
+ */
+function thoughtOnlyNote(thought: string): string {
+  return `This turn wrote thinking only, no text: "${head(thought)}…" is in your thinking, and he never sees thinking. Write the finding as your reply text, outside thinking.`;
+}

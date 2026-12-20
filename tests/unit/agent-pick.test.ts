@@ -107,12 +107,12 @@ describe('C17 computed gaps', () => {
     expect(g.codex.find((x) => x.row === 'feature:Super Agent')!.worksOn).toEqual(['claude']);
   });
 
-  it('the shipped file and the adapters: Codex has its 10 computed rows, Gemini its 7', () => {
+  it('the shipped file and the adapters: Codex has its 7 computed rows, Gemini its 7', () => {
     expect(TOOL_GAPS.claude).toEqual([]);
     expect(TOOL_GAPS.codex.map((g) => g.row).sort()).toEqual([
       'control:mcp_authenticate', 'control:rewind_conversation', 'control:stop_task',
-      'feature:AI Team as chat sub-agents', 'feature:Super Agent',
-      'headless:board-agent', 'headless:builder', 'headless:task-step', 'mode:assistant', 'mode:super',
+      'feature:AI Team as chat sub-agents',
+      'headless:board-agent', 'mode:assistant', 'mode:super',
     ]);
     // W2 (plan gemini-esitlik): the Gemini adapter declares builder, task-step and board-agent
     // `partial` (they run, with their note), so those three left Gemini's gaps; the 10 at base are 7.
@@ -151,12 +151,11 @@ describe('C17 computed gaps', () => {
   });
 
   it('a surface shows a gap only when no picked agent runs it', () => {
-    expect(gapsOnSurface('super-tab', ['codex']).map((g) => g.row).sort()).toEqual(['feature:Super Agent', 'mode:super']);
+    expect(gapsOnSurface('super-tab', ['codex']).map((g) => g.row).sort()).toEqual(['mode:super']);
     expect(gapsOnSurface('super-tab', ['codex', 'claude'])).toEqual([]);
-    // Codex runs a peer ask and Gemini runs a builder (partial, W2): an Antigravity + Codex pick
-    // has no settings-only gap left; Codex alone still shows its builder gap.
+    // Codex and Gemini both run a peer ask and a builder now (partial): no settings-only gap left.
     expect(gapsOnSurface('settings-only', ['antigravity', 'codex'])).toEqual([]);
-    expect(gapsOnSurface('settings-only', ['codex']).map((g) => g.row)).toEqual(['headless:builder']);
+    expect(gapsOnSurface('settings-only', ['codex'])).toEqual([]);
     expect(gapsOnSurface('board', ['claude'])).toEqual([]);
   });
 

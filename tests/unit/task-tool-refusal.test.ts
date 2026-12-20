@@ -4,10 +4,9 @@
  * changes: the account refusal on a plain run stays `failed` (pinned in
  * `automation-tool-choice.test.ts`), and team jobs are never task steps.
  *
- * The member reaches the runner only because the assignment's tool check is handed an envelope
- * with a mode (as a member assigned before this check would): the run itself must still refuse.
- * The tool is Codex, whose `task-step` cell is `no`; Gemini's cell runs since plan gemini-esitlik
- * criterion 13, so a Gemini task step is no longer refused here.
+ * Codex's `task-step` cell runs since plan codex-her-yerde (D8), so the refusal here is the policy
+ * Codex cannot hold (D3): a member tied to a home board carries a credential read deny, and its
+ * step on Codex ends `blocked` with that reason before any account or spawn is looked at.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -17,7 +16,7 @@ import { makeAgent, makeFixture, standInClaude, taskData, writeTask, type Fixtur
 import { commitAssignment, prepareAssignment } from '../../src/lib/agents/task-assignment.js';
 import { startDueTaskJobs, type TaskJobDeps } from '../../src/lib/agents/task-starter.js';
 import { runTaskJob } from '../../src/lib/agents/task-host.js';
-import { envelopeRefusal } from '../../src/lib/t3-bridge/headless-envelope.js';
+import { CODEX_READ_DENY_REFUSAL } from '../../src/lib/agent-runtime/adapters/codex/verbs.js';
 import { approveAutomation } from '../../src/lib/automations/registry.js';
 import { getRunTarget } from '../../src/lib/automations/store.js';
 
@@ -27,17 +26,17 @@ const T0 = new Date('2026-10-25T09:00:00.000Z');
 beforeEach(() => { f = makeFixture('dc-tasktool'); });
 afterEach(() => { f.cleanup(); });
 
-function onTool(slug: string, tool: 'codex' | 'antigravity'): void {
+function onTool(slug: string, tool: 'codex' | 'antigravity', extra: Record<string, unknown> = {}): void {
   const path = join(f.contextRoot, 'agents', `${slug}.md`);
   const doc = matter(readFileSync(path, 'utf-8'));
-  writeFileSync(path, matter.stringify(doc.content, { ...doc.data, tool }));
+  writeFileSync(path, matter.stringify(doc.content, { ...doc.data, tool, ...extra }));
   approveAutomation(f.projectRoot, getRunTarget(f.contextRoot, slug, 'agent')!, T0, f.home);
 }
 
 describe('the runner\'s tool refusal on a task step', () => {
-  it('ends blocked with the envelope\'s reason; one host, no requeue, no third drain', async () => {
+  it('a board-tied member on Codex ends blocked with the read-deny reason; one host, no requeue, no third drain', async () => {
     makeAgent(f, 'coder');
-    onTool('coder', 'codex');
+    onTool('coder', 'codex', { whiteboard: 'northwind-ops' });
     writeTask(f, 'fix', { id: 'task_fix' });
     const prep = prepareAssignment(f.contextRoot, 'fix', 'coder', { home: f.home, source: 'dashboard', toolCheck: () => null });
     if (!prep.ok) throw new Error(prep.message);
@@ -61,8 +60,7 @@ describe('the runner\'s tool refusal on a task step', () => {
     expect(spawn.calls).toHaveLength(0);
     const d = taskData(f, 'fix');
     expect(d.agent_state).toBe('blocked');
-    expect(envelopeRefusal('task-step', 'codex').length).toBeGreaterThan(0);
-    expect(String(d.agent_blocked)).toContain(envelopeRefusal('task-step', 'codex').slice(0, 40));
+    expect(String(d.agent_blocked)).toContain(CODEX_READ_DENY_REFUSAL.slice(0, 40));
     startDueTaskJobs(f.contextRoot, deps);
     expect(hosts).toHaveLength(1);
   });

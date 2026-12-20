@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { writeClipboard } from '../../../lib/clipboard';
 import { useApi } from '../../../context/VaultContext';
 import { revealPath } from './chatEntities';
 import { revealLabel } from '../../../lib/reveal';
@@ -60,10 +61,7 @@ export function FileActions({
   };
 
   const copyPath = () => {
-    void navigator.clipboard?.writeText(path).then(
-      () => setNote(null),
-      () => setNote('couldn’t copy the path'),
-    );
+    void writeClipboard(path).then((ok) => setNote(ok ? null : 'couldn’t copy the path'));
   };
 
   if (iconOnly) {

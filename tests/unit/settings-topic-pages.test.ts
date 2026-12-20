@@ -2,7 +2,7 @@
  * Settings window topic pages (task settings-konuya-gore-17-menuye…, wave 4): Voice in 8 rows
  * with an explicit Install and a two-step key removal, the Assistant's profile and how it
  * works, Task mirroring as one choice, Team sync owning the GitHub account, MCP with a
- * read-only Codex column, Memory search with its measurements.
+ * read-only Codex column, Memory search with its three modes.
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -155,9 +155,12 @@ describe('MCP', () => {
 });
 
 describe('Memory search', () => {
-  it('shows the measured ways to search (with the cloud setup) and the native memory row', () => {
+  it('shows the three ways to search (haiku default, raw, off; no cloud setup) and the native memory row', () => {
     expect(topics).toMatch(/<RecallModeCards/);
-    expect(read('components/settings/RecallModeCards.tsx')).toMatch(/<CloudRecallCard/);
+    const cards = read('components/settings/RecallModeCards.tsx');
+    expect(cards).toMatch(/const OPTIONS: readonly RecallMode\[\] = \['haiku', 'raw', 'off'\];/);
+    expect(cards).toMatch(/const DEFAULT_MODE: RecallMode = 'haiku';/);
+    expect(cards).not.toMatch(/CloudRecallCard|EmbeddingModelCard|useRecallOptions/);
     expect(topics).toMatch(/disableNativeMemory: !disabled/);
   });
 });

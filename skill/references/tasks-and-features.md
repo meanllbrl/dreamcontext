@@ -192,7 +192,7 @@ dreamcontext tasks create <name> --start 2026-06-25 --due 2026-07-01
 
 ## People & assignees (multi-person)
 
-**The roster lives in `_dream_context/people/people.json`** (since 0.23.0 — `dreamcontext config people` is a redirect that writes nothing). Every person also has a constitution at `people/<slug>.md`. Full surface → [cli-reference.md](cli-reference.md#people--who-works-in-this-vault).
+**The roster lives in `_dream_context/people/people.json`** (since 0.23.0; the old config command for people writes nothing). Every person also has a constitution at `people/<slug>.md`. Full surface → [cli-reference.md](cli-reference.md#people--who-works-in-this-vault).
 
 Single-person projects ignore most of this. For teams:
 ```bash
@@ -296,6 +296,8 @@ An **insight** is a named, curated **metric backed by an external source** — "
 
 **Where it lives:** manifest at `_dream_context/lab/insights/<slug>.md` (frontmatter config + a `## Meaning` prose section that makes it recallable), cached series at `lab/cache/<slug>.json`, custom scripts at `lab/scripts/<slug>.mjs`, secrets in gitignored `lab/credentials.json`. Manifests + caches sync in the brain repo; only credentials stay local.
 
+**Bound to a member:** an AI Team member can watch insights (`agents insights add <member> <slug>`, its main goal via `agents scorecard goal set`): their cached values reach every wake of that member. A member may create one with `lab create` and bind it to itself.
+
 **How agents READ it — the ladder, before reaching anywhere else:**
 
 1. **Snapshot.** The SessionStart hook renders a **Lab** section (title / latest value / staleness / group). "What's our MRR?" is answered from it with **zero tool calls**.
@@ -357,6 +359,8 @@ dreamcontext lab credentials list           # key NAMES only — values are neve
 | `hard` (`--force-hard`, card menu "Force full refresh") | on purpose, distrusting the probe | skipped | skipped: always a full fetch |
 
 TTL staleness defaults to 1440 min; age counts from the later of the last real fetch and this machine's last unchanged probe. **The freshness probe** is optional: an `http` manifest may declare `refresh.freshness: {url, method?, headers?, body?, extract: {marker, asOf?, note?}}` (resolved through the same `{{tweak:*}}`/`{{cred:*}}` placeholders as the source; credentials go ONLY to the source's own origin, compared after placeholder resolution, so a cross-origin probe carrying one is refused), and a script may `export async function freshness(ctx)` beside its default export or return `{data, freshness: {marker, asOf?, note?}}` from a normal run. A sync skips the fetch as **upstream unchanged** only when the probe's marker AND the request fingerprint (`queryKey`: resolved tweaks, window, source/script hash) both match the last real fetch; a changed tweak always fetches, a probe that throws, times out (5 s) or returns garbage falls back to a full fetch, and a real fetch is forced once the last one is older than max(24 h, 10 × TTL). The skip reason (`ttl` or `upstream unchanged`) is printed by the CLI and shown on the card; a source's `note` renders as plain text. **Freshness checks are per machine**: the time of the last unchanged probe lives in the gitignored `state/.lab-freshness.json`, so an unchanged probe never dirties the brain-synced cache. Automatic runs leave a slug alone for max(TTL, 15 min) after it failed (no retry pass); `user`/`hard` runs retry. **A slow or paid source** (a warehouse query, a metered API) can opt out with `refresh: {ttl_minutes: …, auto: false}`: an open board never syncs it on its own (the client skips it and the sync-jobs route drops it from any automatic job), only ↻, Sync board or `lab sync --force` do; raise `ttl_minutes` instead when the source is merely slow. The card's freshness tooltip says when the next automatic check is (or that it is off). Opening an all-fresh board starts **zero** sync jobs; a request the running job does not cover queues ONE follow-up job (the card says queued). On failure the prior series is KEPT and the error is loud (never a silent half-sync). **Sleep does NOT run lab sync** — refresh is always an explicit user/agent action, or an automation's.
+
+**A data pull before the fetch.** An insight whose source reads a LOCAL copy (`lab/data/*.json`) that a separate script refreshes declares that script as `pull: pull/<name>.mjs` (or `pull: {file: pull/<name>.sh, timeout_seconds: 300}`; default 300 s, at most 1800). Every sync that will fetch (↻ Refresh, Sync board, `lab sync`, an automatic run past its TTL) runs the pull FIRST, then probes and fetches; a run that is fresh by TTL does not pull. One run pulls each script once, however many insights share it. The path is relative to `lab/`, `.mjs`/`.js`/`.cjs` run with Node and `.sh` with bash, the working folder is the project root, and the path must stay inside the brain (an absolute path, a `..` out of the brain or a symlink anywhere on the way is refused). **A failed pull fails the sync**: the last good data stays, the card says the pull failed and from when the kept data is, and the old copy is never stamped as fresh. A pull that itself calls `dreamcontext lab sync` does not start the pull again. `lab sync --dry-run` names the pull in its plan.
 
 ### Funnel insights (`render: funnel` — the first multi-page insight)
 
@@ -750,7 +754,7 @@ Lanes are selections, so switching the funnel re-applies them to the new funnel.
 
 A metric that returns the same value for two different windows ignores the date filter: leave it out.
 
-**Refresh.** `lab sync` alone brings no new data (the script reads a file). Refresh = pull the queries again → build the snapshot → `lab data check` → `lab data write`. A scheduled refresh is an automation (`dreamcontext automations create --agent <member>`) whose prompt follows this contract:
+**Refresh.** `lab sync` alone brings no new data (the script reads a file). Refresh = pull the queries again → build the snapshot → `lab data check` → `lab data write`. A scheduled refresh is an automation (`dreamcontext automations create <slug> --title "<title>" --agent <member>`) whose prompt follows this contract:
 
 1. Record the current `pulled_at` (`dreamcontext lab data check <slug> --json`).
 2. If `kb_chart_query` is not among your tools, make the FIRST line of your final message `RUN FAILED: KB tools missing (kb_chart_query)` and write nothing.
@@ -927,7 +931,7 @@ New tasks without `--version` auto-attach to the active planning version, so wor
 
 `dreamcontext init` asks whether the project is a monorepo with multiple products and records the list in `state/.config.json` under `multiProduct: string[] | false`. When products are configured:
 
-- **Per-product data structures**: `knowledge/data-structures/<product>.md` (single-product → `default.md`). Body format is a single ` ```sql ` fenced block with `-- ...` comments (the dashboard highlights it). Recall-indexed, owned by `sleep-product`.
+- **Per-product data structures**: `knowledge/data-structures/<product>.md` (single-product → `default.md`). Body format is a single ` ```sql ` fenced block with `-- ...` comments (the dashboard highlights it). Recall-indexed, owned by the sleep coordinator (its Product section).
 - **Per-product knowledge**: `knowledge/products/<product>.md`. Cross-cutting knowledge stays at top-level `knowledge/`.
 - **Tasks** may carry `product: <name>` in frontmatter; CLI/dashboard surface a product filter.
 - **Feature PRDs** may carry `product: <name>` (still in the flat `knowledge/features/` directory).
@@ -962,7 +966,7 @@ SKILL.md keeps one line per capability and one home per rule. This is the fuller
 
    - **Know feature vs knowledge.** A **feature** (`knowledge/features/<name>.md` — typed knowledge, `type: feature`; the `dreamcontext features` CLI is a deprecated compat alias) is product documentation — what a capability *is*, its user stories + acceptance criteria — updated only at sleep. **Knowledge** (`knowledge/…`) is other durable material: research, decisions, rationale, domain/technical context. In-progress work lives in a **task**, never in a feature or knowledge file.
    - **Never create a knowledge file for something that is a feature**, and never keep a knowledge copy of content that already lives in a feature (or vice-versa). If a topic is a feature, the feature is its home — knowledge may *reference* it, not duplicate it. Don't have both a feature and a knowledge doc covering the same thing.
-   - **Never duplicate knowledge.** If two docs overlap, merge into one and point the other at it. Fragmented near-duplicate knowledge and duplicate tasks are the top failure modes — `sleep-product` dedupes, but don't create the mess.
+   - **Never duplicate knowledge.** If two docs overlap, merge into one and point the other at it. Fragmented near-duplicate knowledge and duplicate tasks are the top failure modes — the sleep coordinator dedupes, but don't create the mess.
 5. **Big work needs a task; small work needs none, and don't fork tasks.** Small = 1-3 files, one clear fix, no plan round: no task, its progress in your reply and the branch's commits, the release note lists it. Bigger work gets ONE task, its waves logged inside it; a sub-task only for a part of big work that is delivered and checked on its own, never one per step or wave. FIRST check the auto-loaded snapshot (and `dreamcontext memory recall "<keywords>" --types task`) for one that already covers it: if found, **extend it** — broaden its scope, add an acceptance criterion or a sub-step — rather than creating a near-duplicate. Create a new task only for a genuinely separate concern. In a terminal session, after a plan is approved (ExitPlanMode), offer to save it as — or fold it into — a task; that is the terminal case. In Chat, planning is dreamcontext's Plan mode, which ends by creating the task. The sleep agent flags untracked work and merges duplicates.
    **When the user drops, cancels or says no to a piece of work that has NO task yet, record it:** `dreamcontext tasks decline "<topic>" --reason "<why not>"` — otherwise the next sleep cycle only sees that it was *discussed* and may file it as a task. Work that DID become a task is cancelled or deleted instead (that already leaves a tombstone). Details → [tasks-and-features.md](references/tasks-and-features.md).
 
@@ -987,9 +991,9 @@ steps that are the same edges the composer's context rings are drawn on:**
 | **300k–650k** | firm | Hand off *unless* the task is nearly done or the state genuinely cannot be written down. "I'm mid-task" is **not** a reason — that is what the `log` is for. |
 | **650k+** | severe | Finish the turn you are in, then hand off before starting anything new. If you decide to keep going anyway, **say so to the user and say why** — do not continue silently. |
 
-Measured over 120 real sessions: `cache_read` is 97.4% of billed input and every further
-turn re-reads the whole window, so the same remaining work costs ~2–3× more from here than
-in a fresh session. Crossing into the severe band always earns its own note, even if the
+Measured over 400 recent sessions (2026-12): `cache_read` is 98% of billed input and every
+further turn re-reads the whole window, so the remaining work re-reads about 1.3× the input
+tokens it would in a fresh session. Crossing into the severe band always earns its own note, even if the
 last one was recent.
 
 If you do hand off, it is ONE command, and every part is required:

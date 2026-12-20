@@ -8,7 +8,7 @@ import { getAutomation, listAutomations, readAutomationCache } from '../automati
 import { readMachineIdentity } from '../machine-id.js';
 import { isThreadDayFile, parseDayFile, threadDateStamp, threadReadWatermark, threadSlugDir } from '../automations/threads.js';
 import {
-  feedCutoffDay, openQuestionsByRun, readRunHead, runDocumentPath, runInUnreadWindow, runWindowUnread, toBrainRelative,
+  feedCutoffDay, openQuestionsByRun, readRunHead, runDocumentFile, runDocumentPath, runInUnreadWindow, runWindowUnread, toBrainRelative,
 } from '../automations/feed.js';
 import { pendingQuestionOfRun } from '../automations/hitl.js';
 import { ownerQuietReader, superJobReader } from '../automations/super-quiet.js';
@@ -76,7 +76,7 @@ export interface HistorySession {
   durationMs: number | null;
   newestId: string | null;
   unread: boolean;
-  /** A run with a published document here (`runDocumentPath`), posted or not. */
+  /** A run with a published document here, posted or not; when the run draws its answer row, only a document that says more than that row (`runDocumentFile`). */
   hasDocument?: boolean;
   /** That document, as a tile: brain-relative path, name, and its opening sentence. */
   document?: { path: string; name: string; head?: string };
@@ -520,14 +520,18 @@ function collect(contextRoot: string, slug: string, opts: ListHistoryOptions): C
           // Only what it said before it ended counts: an answer to a later reply is not the run's own
           // result, and the run's sentence stays above that reply.
           const end = terminalOf(runEntries);
+          let answerShown = false;
           if (opts.audience === 'owner' && !posts.some((e) => e.kind === 'agent' && (!end || e.id < end.id))) {
             const body = bodyRow(contextRoot, runEntries, run, status, lastAt);
             // In its place: the owner's later words are not answered by what the run said before.
             const after = end ? posts.findIndex((e) => e.id > end.id) : -1;
             if (body) rows.splice(after < 0 ? rows.length : after, 0, body);
+            answerShown = body?.origin === 'answer';
           }
           const chat = opts.audience === 'owner' ? runChatSession(contextRoot, source, runId, home) : null;
-          const docPath = runDocumentPath(contextRoot, run);
+          // A document that says no more than the answer row drawn above is a message, not a file. A run
+          // that posted draws no answer row, so there the document is the only place its result shows.
+          const docPath = answerShown ? runDocumentFile(contextRoot, run) : runDocumentPath(contextRoot, run);
           const docHead = docPath ? readRunHead(contextRoot, run) : null;
           const first = runEntries.find((e) => e.kind === 'system' && e.event === 'started') ?? runEntries[0];
           const request = requestFactsOf(contextRoot, source, runEntries, fileOf, home, superJobOf);

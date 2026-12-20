@@ -29,4 +29,4 @@ export const LazyWhiteboardCanvas = lazyWithReload('WhiteboardCanvas', () => {
   return import('./WhiteboardCanvas');
 });
 
-export type { WhiteboardCanvasApi, WhiteboardCanvasProps, WhiteboardScene } from './WhiteboardCanvas';
+export type { LibraryPill, WhiteboardCanvasApi, WhiteboardCanvasProps, WhiteboardScene } from './WhiteboardCanvas';

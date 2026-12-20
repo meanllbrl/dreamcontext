@@ -1,19 +1,24 @@
 import { execFile } from 'node:child_process';
 import { freemem, homedir } from 'node:os';
-import { clampHeavyLimit, heavySlotDir, heavySlotsHeld, machineLoad, machineStepLimit } from './builder-tools.js';
+import { HEAVY_SLOT_FLOOR, clampHeavyLimit, heavySlotDir, heavySlotsHeld, machineLoad, machineStepLimit, type LimitReading, type MachineLoad } from './builder-tools.js';
 import { HEAT_HOT, type MacThermalState } from './handsfree/mac/contract.js';
 import { readMacState } from './handsfree/mac/session.js';
 import { readThermalState } from './handsfree/mac/thermal.js';
 
 /**
  * The machine's real signals and its heavy steps (owner, 2026-10-24, 2026-11-01: speed wins).
- * Every repo together runs at most {@link machineStepLimit} steps (`builder heavy` / `builder
- * test`, fast line included): 2 on a calm Mac, 1 at `thermalState` serious or critical, at
- * critical memory pressure, or while the 1-minute load passes the cores (owner, 2026-11-21: load
- * 124, the 2026-11-01 "busy load lowers nothing" rule let six steps run at once). High swap
- * alone lowers nothing.
- * Every mode, hands-free on or off: Bag mode alone does not lower it. Children are never limited
- * by this, only heavy steps, and a running step is never stopped.
+ * Every repo together runs at most this many heavy steps (`builder heavy` / `builder test`):
+ *   calm       the machine's own room ({@link machineStepLimit}: cores, total and free memory; 2-4 on
+ *              an 8-core 16 GB Mac, up to 16 on a big one), plus the fast line's own 2 slots;
+ *   busy       1-minute load past the cores: at most 2 (and the fast line's 2);
+ *   saturated  load past twice the cores: 1 (owner, 2026-11-21: load 124, six steps at once);
+ *   heat, memory  `thermalState` serious or critical, or critical memory pressure: the HARD STOP,
+ *              one step for the whole machine, light steps included, running ones counted
+ *              (owner, 2026-11-29).
+ * High swap alone lowers nothing. Every mode, hands-free on or off: Bag mode alone does not lower
+ * it. Children are never limited by this, only heavy steps, and a running step is never stopped.
+ * (2026-12-05, slowness audit: the fixed cap of 2 and "busy load -> 1" made the line 38 % of a
+ * simple job's time; both are gone, the hard stops are unchanged.)
  */
 
 /** `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical. */
@@ -40,10 +45,22 @@ export function parseVmStat(text: string): number | null {
   return total * Number(size[1]);
 }
 
+type LoadLevel = Pick<MachineLoad, 'busy' | 'saturated'>;
+const CALM_LOAD: LoadLevel = { busy: false, saturated: false };
+
+/** The heavy limit at this reading, with its cause. `load` defaults to calm: never a live read here. */
+export function heavyLimitReading(level: MacThermalState | null, memoryCritical = false, slots: number = machineStepLimit(), load: LoadLevel = CALM_LOAD): LimitReading {
+  if (level === 'critical' || isHot(level)) return { limit: 1, why: 'heat' };
+  if (memoryCritical) return { limit: 1, why: 'memory' };
+  if (load.saturated) return { limit: 1, why: 'saturated' };
+  const room = clampHeavyLimit(slots);
+  if (load.busy) return { limit: Math.min(room, HEAVY_SLOT_FLOOR), why: 'busy' };
+  return { limit: room, why: 'calm' };
+}
+
 /** How many heavy steps the machine runs at once at this reading. */
-export function heavyLimitFor(level: MacThermalState | null, memoryCritical = false, slots: number = machineStepLimit(), loadBusy = false): number {
-  if (level === 'critical' || memoryCritical || isHot(level) || loadBusy) return 1;
-  return clampHeavyLimit(slots);
+export function heavyLimitFor(level: MacThermalState | null, memoryCritical = false, slots: number = machineStepLimit(), load: LoadLevel = CALM_LOAD): number {
+  return heavyLimitReading(level, memoryCritical, slots, load).limit;
 }
 
 /** Free memory the way `capacity.ts` counts it, in GB; null when it cannot be read. */
@@ -72,10 +89,10 @@ export async function readMemoryCritical(deps: { platform?: NodeJS.Platform; rea
 }
 
 /**
- * May LIGHT steps (the fast line) go on beside a heavy limit of 1? Yes when the limit is only the
- * load average (owner, 2026-11-29: light steps wait the most and cost the least); the hard stops stay
- * exactly as they were: serious or critical heat, critical memory pressure. False under vitest
- * unless a reader is injected, and on any doubt.
+ * May LIGHT steps (the fast line) go on beside a heavy limit of 1? Yes unless a hard stop holds it
+ * there (serious or critical heat, critical memory pressure: owner, 2026-11-29). Only asked for a
+ * bare-number limit reader; the default reader's {@link LimitReading} says it itself. False under
+ * vitest unless a reader is injected, and on any doubt.
  */
 export async function lightStepsAllowed(deps: { level?: () => Promise<MacThermalState | null>; memoryCritical?: () => Promise<boolean> } = {}): Promise<boolean> {
   if (!deps.level && !deps.memoryCritical && process.env.VITEST) return false;
@@ -101,10 +118,15 @@ export async function readHeatLevel(deps: { platform?: NodeJS.Platform; read?: (
   try { return await (deps.read ?? (() => readThermalState()))(); } catch { return null; }
 }
 
-/** The heavy-step limit at the current reading (what `builder heavy` / `builder test` use). */
-export async function currentHeavyLimit(): Promise<number> {
+/** The heavy-step limit at the current reading, with its cause (what `builder heavy` / `builder test` use). */
+export async function readHeavyLimit(): Promise<LimitReading> {
   const [level, memoryCritical, availGb] = await Promise.all([readHeatLevel(), readMemoryCritical(), readAvailGb()]);
-  return heavyLimitFor(level, memoryCritical, machineStepLimit({ availGb, held: heavySlotsHeld(heavySlotDir()) }), machineLoad().busy);
+  return heavyLimitReading(level, memoryCritical, machineStepLimit({ availGb, held: heavySlotsHeld(heavySlotDir()) }), machineLoad());
+}
+
+/** The heavy-step limit at the current reading. */
+export async function currentHeavyLimit(): Promise<number> {
+  return (await readHeavyLimit()).limit;
 }
 
 /**

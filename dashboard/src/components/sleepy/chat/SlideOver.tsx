@@ -14,10 +14,13 @@ import { peerForAgent, type PeerMention } from '../../../lib/agentComposer';
 import { FileUnavailable } from './FileUnavailable';
 import { MediaEmbed } from './MediaEmbed';
 import { FileActions } from './FileActions';
-import { AgentAvatar, QuestBadge, VerdictChip } from './atoms';
+import { DocumentReader } from '../../appLink/DocumentReader';
+import { useInAppChat } from './appChatContext';
+import { agentFileKind } from '../../../lib/agentFileKind';
+import { isValidAppLinkPath } from '../../../lib/appLink';
+import { QuestBadge, RunAvatar, VerdictChip } from './atoms';
 import { stepStretches } from './toolAction';
-import { runCarries, runIdentity, runVerdict } from './questModel';
-import { AGENT_ROLES } from '../../../lib/agentRoles';
+import { runCarries, runIdentity, runLabel, runVerdict } from './questModel';
 import { freshExplainer } from '../../../lib/quest';
 import { foldHistory, runHistoryPath, withSince, type HistoryWire } from './teammates';
 import { pollMs } from '../../../lib/windowActivity';
@@ -181,16 +184,26 @@ function FileSlideOver({ path, reference, onClose, onNavApp, onOpenPath }: Slide
   // preview, useless as an answer to "open the reel" (owner report 07-25). Media never goes
   // through that branch: it streams from the raw endpoint, with byte ranges, so it seeks.
   const mediaKind = inlineMediaKind(path);
+  // A web page is SHOWN, by the reader the web card uses (same sandbox, same file route), with
+  // its source one click away (owner, 2026-12-11). An app chat draws no supplied HTML, so there
+  // it stays the source it always was.
+  const inAppChat = useInAppChat();
+  const absolute = path.startsWith('/') && !path.split('/').includes('..');
+  const isPage = !inAppChat && agentFileKind(path) === 'html' && (absolute || isValidAppLinkPath(path));
+  // Which path's source was asked for: the panel is reused when another file is opened in it.
+  const [sourceOf, setSourceOf] = useState<string | null>(null);
+  const showPage = isPage && sourceOf !== path;
 
   useEffect(() => {
-    if (mediaKind) return;
+    // The page reader does its own read: fetching here too would pull an 8 MB page twice.
+    if (mediaKind || showPage) return;
     let cancelled = false;
     setState({ loading: true, data: null, error: null });
     api.get<FileContent>(`/agent/file?path=${encodeURIComponent(path)}${fileSessionParam()}`)
       .then((data) => { if (!cancelled) setState({ loading: false, data, error: null }); })
       .catch((err: Error) => { if (!cancelled) setState({ loading: false, data: null, error: err.message || 'Failed to load file.' }); });
     return () => { cancelled = true; };
-  }, [api, path, mediaKind]);
+  }, [api, path, mediaKind, showPage]);
 
   return (
     <>
@@ -209,16 +222,35 @@ function FileSlideOver({ path, reference, onClose, onNavApp, onOpenPath }: Slide
       <FileActions
         path={path}
         className="chat-slideover-actions"
-        extra={reference.appNav && (!embedded || reference.appNav.page !== 'whiteboards') && (
-          <button
-            type="button"
-            className="chat-btn"
-            onClick={() => { onNavApp(reference.appNav!.page, reference.appNav!.id); onClose(); }}
-          >Open in app <span aria-hidden>↗</span></button>
+        extra={(
+          <>
+            {isPage && (
+              <button type="button" className="chat-btn" onClick={() => setSourceOf(showPage ? path : null)}>
+                <span aria-hidden>{showPage ? '</>' : '◱'}</span> {showPage ? 'View source' : 'View page'}
+              </button>
+            )}
+            {reference.appNav && (!embedded || reference.appNav.page !== 'whiteboards') && (
+              <button
+                type="button"
+                className="chat-btn"
+                onClick={() => { onNavApp(reference.appNav!.page, reference.appNav!.id); onClose(); }}
+              >Open in app <span aria-hidden>↗</span></button>
+            )}
+          </>
         )}
       />
-      <div className="chat-slideover-body" data-media={mediaKind ?? undefined}>
-        {mediaKind ? (
+      <div className="chat-slideover-body" data-media={mediaKind ?? undefined} data-page={isPage ? (showPage ? 'page' : 'source') : undefined}>
+        {showPage ? (
+          <DocumentReader
+            key={path}
+            path={path}
+            onOpen={(next) => onOpenPath?.(next)}
+            embedded
+            hostFileActions
+            allowAbsolute={absolute}
+            fill
+          />
+        ) : mediaKind ? (
           <MediaPreview path={path} kind={mediaKind} />
         ) : (
           <>
@@ -419,8 +451,8 @@ function SubAgentSlideOver({ run, conversationId, peers = [], onShowOutput, onCl
   return (
     <>
       <div className="chat-slideover-head" data-role={role}>
-        <AgentAvatar
-          name={run.subagentType ?? run.name}
+        <RunAvatar
+          run={run}
           size={32}
           role={role}
           running={run.status === 'running'}
@@ -431,7 +463,7 @@ function SubAgentSlideOver({ run, conversationId, peers = [], onShowOutput, onCl
             <span aria-hidden>←</span> Main chat <span aria-hidden>▸</span> {run.name}
           </button>
           <span className="chat-slideover-subagent-meta">
-            <span className="chat-slideover-subagent-role">{AGENT_ROLES[role].label}</span>
+            <span className="chat-slideover-subagent-role">{runLabel(run)}</span>
             {peer
               ? <span className="chat-slideover-subagent-badge" data-peer="1"><span aria-hidden>◈</span> {peer.vault}</span>
               : run.subagentType && <span className="chat-slideover-subagent-type">{run.subagentType}</span>}

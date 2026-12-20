@@ -19,7 +19,7 @@ import {
   runReportText, reportFromHistory, reportStandfirst, reportableRuns,
   isRunFinished, runGroupPhase, isGroupOpen, groupOutcomeNote, startSubAgentRun,
   nextFirstShown, splitWindow, noticeCut, anchorHoldCorrection, WINDOW_TAIL, WINDOW_STEP, clampLines,
-  rememberMediaBox, knownMediaBox, shouldAutoReveal, WINDOW_REVEAL_PX, TRIM_SLACK,
+  rememberMediaBox, knownMediaBox, shouldAutoReveal, WINDOW_REVEAL_PX, revealZonePx, chainedRevealStep, TRIM_SLACK,
   remainingSettleMs, SCROLL_SETTLE_MS,
   countCards, headForCards, WINDOW_TAIL_CARDS, WINDOW_STEP_CARDS, WINDOW_MAX_ENTRIES,
   promptHistory, canRecallHistory, stepHistory, NO_HISTORY_NAV,
@@ -1987,6 +1987,50 @@ describe('shouldAutoReveal', () => {
     expect(shouldAutoReveal(at({ scrollTop: WINDOW_REVEAL_PX }))).toBe(false);
     expect(shouldAutoReveal(at({ scrollTop: 9999 }))).toBe(false);
   });
+
+  it('mounts the next step two screens ahead on a tall scroller, so a glide does not reach the ceiling first', () => {
+    // masaustu-proje-hiz: a 1000px pane reveals from 2000px up, not only from 800px.
+    expect(revealZonePx(1000)).toBe(2000);
+    expect(shouldAutoReveal(at({ scrollTop: 1999, clientHeight: 1000 }))).toBe(true);
+    expect(shouldAutoReveal(at({ scrollTop: 2000, clientHeight: 1000 }))).toBe(false);
+    // A short or unmeasured scroller keeps the floor.
+    expect(revealZonePx(300)).toBe(WINDOW_REVEAL_PX);
+    expect(revealZonePx(0)).toBe(WINDOW_REVEAL_PX);
+    expect(revealZonePx(undefined)).toBe(WINDOW_REVEAL_PX);
+  });
+});
+
+// ─── chainedRevealStep (a reveal waiting on an older page) ──────────────────────
+//
+// masaustu-proje-hiz: a reveal asked while an older page loads waits for it. On a busy Mac that
+// load takes seconds; a reader who went back to the bottom meanwhile is following the live
+// answer, and revealing then would unpin him.
+
+describe('chainedRevealStep', () => {
+  const m = (o: Partial<Parameters<typeof chainedRevealStep>[0]> = {}) => chainedRevealStep({
+    armed: true, olderLoading: false, stuck: false, firstShown: 30, ...o,
+  });
+
+  it('does nothing when no reveal is chained', () => {
+    expect(m({ armed: false })).toBe('none');
+  });
+
+  it('waits while the page is still loading', () => {
+    expect(m({ olderLoading: true })).toBe('wait');
+  });
+
+  it('reveals once the page landed under a reader still reading up', () => {
+    expect(m()).toBe('reveal');
+  });
+
+  it('drops the reveal when the reader went back to the bottom, loading or landed', () => {
+    expect(m({ stuck: true })).toBe('drop');
+    expect(m({ stuck: true, olderLoading: true })).toBe('drop');
+  });
+
+  it('drops it when nothing landed above the window (a failed page)', () => {
+    expect(m({ firstShown: 0 })).toBe('drop');
+  });
 });
 
 // ─── remainingSettleMs (the quiet timer's arithmetic) ───────────────────────────
@@ -2675,7 +2719,7 @@ describe('contentTopOf: a row\'s start in scroll pixels', () => {
 
   it('a row passing through the agenda filter\'s settle motion is read where it will rest', () => {
     // The motion moves the row 8px down at its start (ChatPane.css chat-thread-settle-*).
-    const moving = { getBoundingClientRect: () => box(172, 10), closest: () => ({}) } as unknown as Element;
+    const moving = { getBoundingClientRect: () => box(172, 10), closest: (s: string) => (s.includes('data-thread-anim') ? {} : null) } as unknown as Element;
     const still = { getBoundingClientRect: () => box(164, 10), closest: () => null } as unknown as Element;
     vi.stubGlobal('getComputedStyle', () => ({ transform: 'matrix(1, 0, 0, 1, 0, 8)' }));
     try {
@@ -2688,3 +2732,19 @@ describe('contentTopOf: a row\'s start in scroll pixels', () => {
   });
 });
 
+
+describe('a row is read where it rests while the keyboard close slides the whole content', () => {
+  const box = (top: number, height: number) => ({ top, height }) as DOMRect;
+  const scroller = { offsetHeight: 500, scrollTop: 7000, getBoundingClientRect: () => box(100, 500) } as unknown as HTMLElement;
+  it('the content\'s own translateY (useAppViewport glideFrom) is taken out', () => {
+    // The slide draws the content 240 px higher at its start.
+    const sliding = { getBoundingClientRect: () => box(164 - 240, 10), closest: (s: string) => (s === '.chat-scroll-inner' ? {} : null) } as unknown as Element;
+    vi.stubGlobal('getComputedStyle', () => ({ transform: 'matrix(1, 0, 0, 1, 0, -240)' }));
+    try {
+      expect(settleShiftOf(sliding)).toBe(-240);
+      expect(contentTopOf(sliding, scroller)).toBe(7064);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

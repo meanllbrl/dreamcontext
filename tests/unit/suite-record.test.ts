@@ -132,7 +132,7 @@ describe('builder heavy keeps a suite record; builder test --failed reruns only 
   let err: string[];
   const deps = (cwd = repo): BuilderDeps => ({
     cwd: () => cwd, print: (l) => out.push(l), printErr: (l) => err.push(l), ps: () => '', kill: () => {},
-    heavySlotDir: () => slots, heavyLimit: async () => 2, machineBusy: () => false,
+    heavySlotDir: () => slots, heavyLimit: async () => 2,
   });
   const scenario = (s: string) => writeFileSync(join(root, 'scenario.txt'), s);
   const record = (cwd = repo, target = 'suite') => readSuiteRecord(realpathSync(cwd), branchOf(realpathSync(cwd)), target).record;
@@ -418,7 +418,7 @@ describe('the build the CLI-spawn tests run (AC5)', () => {
   let err: string[];
   const deps = (): BuilderDeps => ({
     cwd: () => repo, print: () => {}, printErr: (l) => err.push(l), ps: () => '', kill: () => {},
-    heavySlotDir: () => slots, heavyLimit: async () => 2, machineBusy: () => false,
+    heavySlotDir: () => slots, heavyLimit: async () => 2,
   });
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'dc-suite-dist-')));

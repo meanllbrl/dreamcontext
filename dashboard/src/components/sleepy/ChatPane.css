@@ -158,6 +158,13 @@
    (a long diff, a terminal block) into each other instead of scrolling them. Every
    transcript entry keeps its natural height and the column scrolls. */
 .chat-scroll-inner > * { flex: 0 0 auto; }
+/* Native scroll anchoring stays off for the ROWS too, not only for the scroller (13 Dec, measured
+   in WebKit): with `overflow-anchor: none` on `.chat-scroll` alone, Safari still pulled the offset
+   back by exactly the height of a block that was taken out and put back in one commit (a question
+   card's description re-set: 44 px; the Working line giving way to the answer: 40 px), and the
+   rows dropped and glided up again. A subtree marked `none` is never picked as an anchor, so with
+   every row excluded there is nothing for the browser to anchor to. Ours is the only anchoring. */
+.chat-scroll-inner, .chat-scroll-inner > * { overflow-anchor: none; }
 
 /* NO `content-visibility: auto` on the entries (tried 10-04 for the rail-toggle layout cost,
    reverted the same day). An entry never rendered — every row a reveal prepends above the

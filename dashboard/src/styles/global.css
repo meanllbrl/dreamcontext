@@ -12,6 +12,32 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* Phone: a double tap never zooms (pinch still does: the viewport meta stays scalable, AC17) and a
+   vertical drag never rubber-bands sideways. `manipulation` on the root, `overscroll-behavior-x`
+   on both roots; the vertical scrollers carry their own `overflow-x: hidden` (phoneGlass.css). */
+html,
+body {
+  touch-action: manipulation;
+  overscroll-behavior-x: none;
+  /* Turning the phone sideways never inflates the text (iOS does it by itself otherwise). */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* No automatic focus zoom on the phone: iOS Safari zooms the page when a field under 16px takes
+   focus. Every text field is at least 16px on a touch phone (layout and paddings stay as designed;
+   the Mac is untouched; an iPad held upright gets it too, harmlessly; Excalidraw's own text box keeps the size Excalidraw gives it, see lib/noFocusZoom.ts; the two bigger titles .detail-title and .odp-title-input keep 20px and 19px; the composer mirror takes the textarea's size). Pinch stays. A touch-device rule, not a glass one, so it
+   lives here and not in phoneGlass.css, whose every rule is under body[data-phone-glass]. */
+@media (hover: none) and (pointer: coarse) and (max-width: 960px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]):not(.odp-title-input),
+  textarea:not(.excalidraw-wysiwyg),
+  [contenteditable="true"]:not(.detail-title),
+  .chat-cmp-hl,
+  select {
+    font-size: 16px !important;
+  }
+}
+
 body {
   background-color: var(--color-bg);
   color: var(--color-text);

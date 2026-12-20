@@ -23,6 +23,36 @@ import {
 } from '../components/layout/newshell/drawerModel';
 import { moveBefore } from '../components/sleepy/chatWindows';
 import { pollMs, useWindowActivity } from '../lib/windowActivity';
+import { kindsOfEndpoints, onKindsMoved } from '../lib/changeFeedHub';
+
+/** What a far project's fan-out row reads; a move in one of these re-reads that project. */
+const FANOUT_KINDS = kindsOfEndpoints('/agent/sessions', '/agents', '/automations', '/automations/threads');
+/** What a folded row's marks and Ekip read. */
+const FOLDED_KINDS = kindsOfEndpoints('/agent/sessions', '/agents');
+
+/**
+ * Run `read(vault)` when the vault's `kinds` move (the change hub; the 15 s cadence only while
+ * the hub is absent or failing). One read per vault at a time: a move that lands mid-read runs
+ * one more read after it. Returns the cleanup.
+ */
+function readOnMoves(vaults: readonly string[], kinds: ReturnType<typeof kindsOfEndpoints>, read: (vault: string) => Promise<void>): () => void {
+  let gone = false;
+  const busy = new Set<string>();
+  const again = new Set<string>();
+  const run = (v: string) => {
+    if (gone) return;
+    if (busy.has(v)) { again.add(v); return; }
+    busy.add(v);
+    void read(v)
+      .catch((err) => console.warn('[drawer] a project read failed:', err))
+      .finally(() => {
+        busy.delete(v);
+        if (again.delete(v)) run(v);
+      });
+  };
+  const offs = vaults.map((v) => onKindsMoved(kinds, v, () => run(v), pollMs(DRAWER_POLL_MS)));
+  return () => { gone = true; for (const off of offs) off(); };
+}
 
 type SuperMarks = NonNullable<FanoutFacts['superMarks']>;
 
@@ -144,26 +174,18 @@ export function useDrawerProjects(expanded: readonly string[], mounted: readonly
     };
   }, [poll, once, visible]);
 
-  // Then every 15 s, the capped few.
+  // Then the capped few again whenever what their row reads moves (W2 C10: no timer while the
+  // change hub answers).
   useEffect(() => {
     if (!poll.length) return undefined;
     let gone = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = () => {
-      timer = setTimeout(() => {
-        const seen = new Map(poll.map((v) => [v, movesOf(v)] as const));
-        void Promise.all(poll.map((v) => readFanoutFacts(v).then((f) => [v, f] as const)))
-          .then((pairs) => {
-            const fresh = pairs.filter(([v]) => movesOf(v) === seen.get(v));
-            if (!gone) setFacts((prev) => ({ ...prev, ...Object.fromEntries(fresh) }));
-          })
-          .catch((err) => console.warn('[drawer] a project read failed:', err))
-          // A failed round never stops the polling.
-          .finally(() => { if (!gone) tick(); });
-      }, pollMs(DRAWER_POLL_MS));
-    };
-    tick();
-    return () => { gone = true; if (timer) clearTimeout(timer); };
+    const off = readOnMoves(poll, FANOUT_KINDS, (v) => {
+      const seen = movesOf(v);
+      return readFanoutFacts(v).then((f) => {
+        if (!gone && movesOf(v) === seen) setFacts((prev) => ({ ...prev, [v]: f }));
+      });
+    });
+    return () => { gone = true; off(); };
   }, [poll]);
 
   // A project collapsed or mounted: its reading may be re-done fresh next time.
@@ -173,7 +195,8 @@ export function useDrawerProjects(expanded: readonly string[], mounted: readonly
     }
   }, [expanded, mounted]);
 
-  // The folded rows' marks: read at once and every 15 s while live, and only the capped few are kept.
+  // The folded rows' marks: read at once while live, then again when their kinds move; only the
+  // capped few are kept.
   const [marks, setMarks] = useState<Record<string, SuperMarks>>({});
   const [teams, setTeams] = useState<Record<string, DrawerEkipFacts>>({});
   const targets = useMemo(
@@ -187,18 +210,25 @@ export function useDrawerProjects(expanded: readonly string[], mounted: readonly
       : Object.fromEntries(Object.entries(prev).filter(([v]) => targets.includes(v)))));
     if (!live || !targets.length) return undefined;
     let gone = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = () => {
-      void Promise.all(targets.map((v) => readFoldedMarks(v).then((m) => [v, m] as const))).then((pairs) => {
-        if (gone) return;
-        const got = pairs.filter((pair): pair is readonly [string, { marks: SuperMarks; ekip: DrawerEkipFacts; tabs: number | null }] => pair[1] !== null);
-        setMarks(Object.fromEntries(got.map(([v, r]) => [v, r.marks])));
-        setTeams(Object.fromEntries(got.map(([v, r]) => [v, r.ekip])));
-        timer = setTimeout(read, pollMs(DRAWER_POLL_MS));
+    void Promise.all(targets.map((v) => readFoldedMarks(v).then((m) => [v, m] as const))).then((pairs) => {
+      if (gone) return;
+      const got = pairs.filter((pair): pair is readonly [string, { marks: SuperMarks; ekip: DrawerEkipFacts }] => pair[1] !== null);
+      setMarks(Object.fromEntries(got.map(([v, r]) => [v, r.marks])));
+      setTeams(Object.fromEntries(got.map(([v, r]) => [v, r.ekip])));
+    });
+    const off = readOnMoves(targets, FOLDED_KINDS, (v) => readFoldedMarks(v).then((r) => {
+      if (gone) return;
+      // A failed read drops the row's marks, so no old number stays on it.
+      setMarks((prev) => {
+        const { [v]: _old, ...rest } = prev;
+        return r ? { ...rest, [v]: r.marks } : rest;
       });
-    };
-    read();
-    return () => { gone = true; if (timer) clearTimeout(timer); };
+      setTeams((prev) => {
+        const { [v]: _old, ...rest } = prev;
+        return r ? { ...rest, [v]: r.ekip } : rest;
+      });
+    }));
+    return () => { gone = true; off(); };
   }, [targets, live]);
 
   const merged = useMemo(

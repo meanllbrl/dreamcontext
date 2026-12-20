@@ -7,7 +7,6 @@ import { useChromeSlots } from '../chromeSlots';
 import { useChrome } from '../WindowChrome';
 import { phoneAllows } from '../../../lib/phoneSurface';
 import { SleepDebtTracker } from '../SleepDebtTracker';
-import { UpdateBadge } from '../UpdateBadge';
 import type { Page } from '../Sidebar';
 import { useNavBadges } from '../useNavBadges';
 import { Rail } from './Rail';
@@ -79,7 +78,6 @@ export function NewShellControls({ activePage, navPending = false, onNavigate, o
           {/* Draws nothing unless something big stops the app (lib/setupStatus.ts). */}
           {!phone && phoneAllows('GET', '/api/onboarding/readiness') && <SetupStatusChip />}
           {!phone && phoneAllows('GET', '/api/sleep') && <SleepDebtTracker onOpen={() => onNavigate('sleep')} />}
-          {phoneAllows('GET', '/api/launcher/upgrade/status') && <UpdateBadge />}
         </>,
         slots.right,
       )}

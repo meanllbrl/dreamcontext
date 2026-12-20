@@ -4,10 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App</title>
+<link rel="stylesheet" href="/__dc/kit.css">
 </head>
 <body>
+<main class="kit-page">
 <h1 id="title">App</h1>
-<pre id="out"></pre>
+<section aria-labelledby="summary-title">
+<h2 id="summary-title">Summary</h2>
+<div id="summary"></div>
+</section>
+<section aria-labelledby="items-title">
+<h2 id="items-title">Items</h2>
+<form id="add" class="kit-form">
+<label for="text">New item</label>
+<input id="text" name="text" class="kit-input" required maxlength="200" autocomplete="off">
+<button type="submit" class="kit-button">Add</button>
+</form>
+<div id="items"></div>
+</section>
+</main>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

@@ -161,6 +161,19 @@ describe('the sweep', () => {
     expect(r.parked).toEqual(['a', 'b']);
   });
 
+  it('no pressure still parks a chat idle 2 h+ (its MCP servers end with it), never a terminal, never a notice', async () => {
+    const old = parkable('old', 150); const recent = parkable('recent', 100);
+    const term = parkable('term', 300, { kind: 'terminal', pid: 4242 });
+    const busyOld = parkable('busyOld', 600, { busy: () => true });
+    const d = deps(quiet);
+    expect((await sweepOnce(d)).parked).toEqual(['old']);
+    expect(old.parked).toEqual(['long-idle']);
+    expect(recent.parked).toEqual([]);
+    expect(term.parked).toEqual([]);
+    expect(busyOld.parked).toEqual([]);
+    expect(d.notices).toEqual([]);
+  });
+
   it('no pressure parks nothing and posts nothing', async () => {
     const a = parkable('a', 45);
     const d = deps(quiet);
@@ -276,5 +289,43 @@ describe('the done-child backstop (orchestration plan r5 D13)', () => {
     await sweepOnce(deps(quiet, { activity: () => ({ readable: true, at: NOW - 2 * MIN, subagentAt: 0 }) }));
     expect(kid.parked).toEqual([]);
     resetSuperIndex();
+  });
+});
+
+describe('never park an unstarted chat (super-sonuc-kaybi, 2026-12-10)', () => {
+  beforeEach(() => _resetChatParkForTests());
+
+  it('hard pressure keeps a new chat with no transcript yet; once it has one it is parked as before', async () => {
+    // The incident: a new Super child, spawned ~3.5 min ago at load 70, turns:0, no transcript.
+    const { noteSuperState, resetSuperIndex } = await import('../../src/lib/super/store.js');
+    const { emptySuperState } = await import('../../src/lib/super/types.js');
+    resetSuperIndex();
+    noteSuperState('/vault/_dream_context', { ...emptySuperState(), session: 'sup', enabled: true, children: { kid: { sessionId: 'kid', brief: '', adopted: false, startedAt: 1 } } });
+    let started = false;
+    const kid = parkable('kid', 3.5, { unstarted: () => !started });
+    // An empty tab the owner opened (not a Super child) is still parked under pressure.
+    const blank = parkable('blank', 3.5, { unstarted: () => true });
+    expect((await sweepOnce(deps(today))).parked).toEqual(['blank']);
+    expect(kid.parked).toEqual([]);
+    expect(blank.parked).toEqual(['machine-hard']);
+    started = true;
+    expect((await sweepOnce(deps(today))).parked).toEqual(['kid']);
+    resetSuperIndex();
+  });
+
+  it('the done-child backstop never parks a delegated child that has not started', async () => {
+    const { noteSuperState, resetSuperIndex } = await import('../../src/lib/super/store.js');
+    const { emptySuperState } = await import('../../src/lib/super/types.js');
+    resetSuperIndex();
+    noteSuperState('/vault/_dream_context', { ...emptySuperState(), session: 'sup', enabled: true, children: { kid: { sessionId: 'kid', brief: '', adopted: false, startedAt: 1 } } });
+    const kid = parkable('kid', 30, { unstarted: () => true });
+    await sweepOnce(deps(quiet, { enabled: () => false }));
+    expect(kid.parked).toEqual([]);
+    resetSuperIndex();
+  });
+
+  it('super end (an explicit end) is not held by it', async () => {
+    parkable('kid', 0, { unstarted: () => true });
+    expect(await parkChat('kid', 'super-end', { end: true }, { pressure: 'none', end: true })).toBe('parked');
   });
 });

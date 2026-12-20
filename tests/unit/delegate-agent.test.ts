@@ -186,8 +186,21 @@ describe('delegateAgent — requestDelegateAgent is scoped to one project', () =
 // real data — not just synthetic strings. The assertion has changed with the transport: it is
 // no longer "every prompt fits 6KB" (they don't, and no longer need to), it is "every prompt
 // gets a transport that carries it intact".
+// 2026-12-13 (kirmizi-12aralik-g): the brain moved out of the code repo, so a checkout's
+// `_dream_context/state` is empty or missing (a running server can still leave `.context-watch`
+// there). The real files are read when present; two synthetic tasks of a fictional project, one
+// that fits inline and one past the ceiling, keep both transports exercised on any checkout.
 describe('delegateAgent — every real task in the vault is delegable intact', () => {
   const dir = join(process.cwd(), '_dream_context', 'state');
+  const SYNTHETIC: Array<{ slug: string; name: string; why: string; criteria: string }> = [
+    { slug: 'harbor-lights-small-fix', name: 'Harbor Lights: the dock label reads its tide time', why: 'Ada at Harbor Lights sees a blank tide label.', criteria: '- [ ] The label shows the next tide.' },
+    {
+      slug: 'harbor-lights-big-rework',
+      name: 'Harbor Lights: the whole booking flow is rebuilt',
+      why: 'Ada at Harbor Lights books berths by phone today. '.repeat(400),
+      criteria: Array.from({ length: 300 }, (_, i) => `- [ ] Step ${i + 1}: the berth form keeps what was typed.`).join('\n'),
+    },
+  ];
 
   function section(body: string, name: string): string {
     const re = new RegExp(`^## ${name}\\s*$`, 'i');
@@ -198,6 +211,19 @@ describe('delegateAgent — every real task in the vault is delegable intact', (
       if (cap) out.push(line);
     }
     return out.join('\n').trim();
+  }
+
+  function syntheticPrompts(): Array<{ slug: string; prompt: string }> {
+    return SYNTHETIC.map((t) => ({
+      slug: t.slug,
+      prompt: buildDelegatePrompt(task({ slug: t.slug, name: t.name, description: '', why: t.why, user_stories: '', acceptance_criteria: t.criteria }), t.name),
+    }));
+  }
+
+  /** Every task file of this checkout's vault (none on a code-only checkout), then the synthetic two. */
+  function corpus(): Array<{ slug: string; prompt: string }> {
+    const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.md')) : [];
+    return [...files.map(promptFor).filter((b): b is { slug: string; prompt: string } => !!b), ...syntheticPrompts()];
   }
 
   function promptFor(f: string): { slug: string; prompt: string } | null {
@@ -224,15 +250,11 @@ describe('delegateAgent — every real task in the vault is delegable intact', (
   }
 
   it('routes every task file to a transport that carries the prompt WHOLE', async () => {
-    if (!existsSync(dir)) return; // vault-less checkout — nothing to assert
-    const files = readdirSync(dir).filter((f) => f.endsWith('.md'));
-    expect(files.length).toBeGreaterThan(0);
+    const all = corpus();
+    expect(all.length).toBeGreaterThan(0);
 
     const overInlineCeiling: string[] = [];
-    for (const f of files) {
-      const built = promptFor(f);
-      if (!built) continue;
-      const { slug, prompt } = built;
+    for (const { slug, prompt } of all) {
 
       post.mockClear();
       const { inline, token } = await preparePrompt('test-vault', prompt);
@@ -258,12 +280,10 @@ describe('delegateAgent — every real task in the vault is delegable intact', (
   });
 
   it('actually exercises the token path — the vault really does contain oversized tasks', async () => {
-    if (!existsSync(dir)) return;
-    const files = readdirSync(dir).filter((f) => f.endsWith('.md'));
-    const oversized = files
-      .map(promptFor)
-      .filter((b): b is { slug: string; prompt: string } => !!b)
-      .filter((b) => !promptFitsInline(b.prompt));
+    const all = corpus();
+    const oversized = all.filter((b) => !promptFitsInline(b.prompt));
+    // And the inline half: at least one prompt still takes the short path.
+    expect(all.some((b) => promptFitsInline(b.prompt)), 'no task fits inline — inline path untested').toBe(true);
     // If this ever hits zero the routing above is vacuously green; make that visible rather
     // than letting the suite quietly stop testing the interesting half.
     expect(oversized.length, 'no real task exceeds the inline ceiling — token path untested by real data').toBeGreaterThan(0);

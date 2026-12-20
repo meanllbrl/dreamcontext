@@ -33,16 +33,13 @@ export type InboxKind =
   | 'task-stalled'
   | 'task-review'
   | 'task-stuck'
-  /** The automatic cloud recall index stopped updating (a spend cap, a failure): Update runs it (embeddings/index-stop.ts). */
-  | 'recall-index-stopped'
   /** The 24-hour background brain sync stopped on something only the owner settles (brain-auto-sync.ts). */
   | 'brain-sync-paused';
 
 export type InboxAction =
   | 'start' | 'ignore' | 'adopt' | 'dismiss' | 'start-all' | 'review'
   | 'start-now' | 'reschedule' | 'stop' | 'let-finish' | 'continue' | 'take-over'
-  | 'approve-plan' | 'change-plan' | 'one-more-round' | 'cancel' | 'open-task' | 'complete' | 'send-back'
-  | 'update-index';
+  | 'approve-plan' | 'change-plan' | 'one-more-round' | 'cancel' | 'open-task' | 'complete' | 'send-back';
 
 export interface InboxRow {
   id: string;
@@ -86,7 +83,11 @@ function isInfo(row: InboxRow): boolean {
   return !SUBJECT_OWNED.has(row.kind) && row.actions.every((a) => a === 'dismiss');
 }
 
+/** A kind no build raises any more: the cloud recall index row (cloud recall left on 17 Dec). Never shown. */
+const RETIRED_KINDS: ReadonlySet<string> = new Set(['recall-index-stopped']);
+
 function alive(row: InboxRow, nowMs: number): boolean {
+  if (RETIRED_KINDS.has(row.kind as string)) return false;
   if (!isInfo(row)) return true;
   const at = Date.parse(row.createdAt);
   return Number.isFinite(at) && nowMs - at < INFO_TTL_MS;

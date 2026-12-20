@@ -123,7 +123,7 @@ function fillsCard(detail: InsightDetail): boolean {
  * (`lab/blocks/InsightBlock.tsx`): it never scrolls and draws to the measured `height`. Drawn
  * once the box has a height, so the chart's first paint is already the right size.
  */
-function FilledInsight({ detail, full }: { detail: InsightDetail; full: boolean }) {
+export function FilledInsight({ detail, full }: { detail: InsightDetail; full: boolean }) {
   const [ref, box] = useBlockSize();
   const summary = toSummary(detail);
   const entry = chartEntry(summary.render);
@@ -238,7 +238,7 @@ function InsightHeadline({ detail, variant }: { detail: InsightDetail; variant: 
  * box in layout pixels (zoom-proof) and draws to it, so it is given no height: a fixed one would
  * be a pixel height, and any guess at it overflows the card or letterboxes it.
  */
-function InsightChart({ detail }: { detail: InsightDetail }) {
+export function InsightChart({ detail }: { detail: InsightDetail }) {
   const tx = useWbText();
   return (
     <div className="wb-insight-chart">

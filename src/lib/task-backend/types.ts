@@ -327,8 +327,12 @@ export interface SyncReport {
   reconciled: number;
   /** True when nothing had to be done (also the local backend's constant result). */
   noop: boolean;
-  /** Set when the sync did not run at all (another sync holds the lock). */
-  skipped?: 'locked';
+  /**
+   * Set when the sync did not run at all: another sync holds the lock, or the
+   * outward-sync gate held it (`held`, a copied brain or sync switched off; `heldReason` says why).
+   */
+  skipped?: 'locked' | 'held';
+  heldReason?: string;
 }
 
 export interface TaskBackend {

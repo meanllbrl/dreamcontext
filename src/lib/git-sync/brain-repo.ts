@@ -219,6 +219,12 @@ export const BRAIN_LOCAL_GITIGNORE_ENTRIES: readonly string[] = [
     'lab/credentials.json',
     'lab/credentials.*',
     '!lab/credentials.example.json',
+    // A rule store's last good copy (rules-store.ts): this Mac's, never the team's. New ones go to
+    // `state/.rules-bak/` (its own `.gitignore` too); an older CLI writes them beside the store.
+    'state/.rules-bak/',
+    'core/RULES.json.bak',
+    'people/*/rules.json.bak',
+    'agents/*.rules.json.bak',
 ];
 
 export function buildBrainGitignore(taskBackend?: SetupConfig['taskBackend']): string {
@@ -312,6 +318,11 @@ export const FULL_REPO_LOCAL_GITIGNORE_ENTRIES = [
   '_dream_context/lab/credentials.json',
   '_dream_context/lab/credentials.*',
   '!_dream_context/lab/credentials.example.json',
+  // Rule stores' last good copies: per machine (rules-store.ts; an older CLI writes them beside the store).
+  '_dream_context/state/.rules-bak/',
+  '_dream_context/core/RULES.json.bak',
+  '_dream_context/people/*/rules.json.bak',
+  '_dream_context/agents/*.rules.json.bak',
 ];
 
 /**

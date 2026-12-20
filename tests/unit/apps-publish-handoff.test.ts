@@ -71,7 +71,7 @@ describe('the update publish (Güncellemeyi yayınla)', () => {
     // `here` = the window's vault: the hand-off chat opens where the owner is (apps-tek-yer).
     expect(card).toMatch(/handOff\(bus, here, ts\('handoff\.publishTab'/);
     expect(card).not.toMatch(/askAgent\(bus, prompt/);
-    const ask = read('dashboard/src/components/apps/askAgent.ts');
+    const ask = read('dashboard/src/components/apps/handOff.ts');
     expect(ask).toMatch(/requestDelegateAgent\(bus, \{ title, prompt: pp\.inline, promptToken: pp\.token, bypass: false, reveal: true,/);
   });
 });

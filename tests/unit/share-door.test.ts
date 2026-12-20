@@ -2,7 +2,7 @@
 // optional second factor; an unknown token, a wrong token, no session and a closed share look the
 // same; a wrong password costs a step of a per-IP limiter keyed on Cloudflare's own header.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { closeAllShares, openShare, type Share } from '../../src/server/shares/registry.js';
+import { closeAllShares, closeShare, openShare, type Share } from '../../src/server/shares/registry.js';
 import { DOOR_CSP, LoginLimiter, SESSION_CAP, SHARE_LOGIN_PER_MINUTE, limiterKey } from '../../src/server/shares/door.js';
 import { fakeKind, fakeWorld, openAndWait, sessionCookie, viaTunnel, type FakeWorld, type KindSpy } from './share-fixture.js';
 
@@ -90,6 +90,25 @@ describe('the link without a password', () => {
     expect((await viaTunnel(s, 'GET', '/', { cookie: second })).status).toBe(401);
     expect((await viaTunnel(s, 'GET', '/', { cookie: first })).status).toBe(200);
   }, 20_000);
+});
+
+describe('one quick link, every device (2026-12-08)', () => {
+  it('a chat-safe token; a second device with its own jar gets in after the first; a close shuts both', async () => {
+    const s = await open();
+    expect(s.token).toMatch(/^[A-Za-z0-9]{43}$/);
+    const phone = sessionCookie(await viaTunnel(s, 'GET', `/k/${s.token}`, HTML));
+    expect((await viaTunnel(s, 'GET', '/', { cookie: phone })).body).toBe('guest ok');
+    const tablet = sessionCookie(await viaTunnel(s, 'GET', `/k/${s.token}`, { ...HTML, 'cf-connecting-ip': '198.51.100.9' }));
+    expect(tablet).not.toBe(phone);
+    expect((await viaTunnel(s, 'GET', '/', { cookie: tablet, 'cf-connecting-ip': '198.51.100.9' })).body).toBe('guest ok');
+    expect((await viaTunnel(s, 'GET', '/', { cookie: phone })).body).toBe('guest ok');
+    void closeShare(s.id, 'owner');
+    for (const cookie of [phone, tablet]) {
+      const r = await viaTunnel(s, 'GET', '/', { ...HTML, cookie });
+      expect(r.body).toContain('Bu paylaşım kapandı');
+    }
+    expect((await viaTunnel(s, 'GET', `/k/${s.token}`, HTML)).body).toContain('Bu paylaşım kapandı');
+  });
 });
 
 describe('session minting at /k/ (wb-paylasim-yetki G2)', () => {

@@ -1,4 +1,4 @@
-import { DESIGN_KIND, DESIGN_KIND_KEY, isDesignBoard } from './design.js';
+import { DESIGN_KIND, DESIGN_KIND_KEY, boardDesignOf, boardDesignRole, designElementsOf, isDesignBoard, libraryUsage, themeFromOf, type BoardDesignRole } from './design.js';
 import { createHash } from 'node:crypto';
 import {
   existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
@@ -51,6 +51,8 @@ const GITATTRIBUTES = '* merge=binary\n';
 const GITIGNORE = '.locks/\n*.tmp\n';
 
 const LOCK_WAIT_MS = 5_000;
+/** A write on a large board holds the lock about 0.3 s; two minutes is a queue of ~400 writes. */
+const LOCK_MAX_WAIT_MS = 120_000;
 const LOCK_STALE_MS = 30_000;
 
 /**
@@ -63,7 +65,7 @@ export const DEFAULT_WHITEBOARD = { slug: 'control-panel', name: 'Control Panel'
  * Slugs `createWhiteboard` never hands out: `GET /api/whiteboards/default`, `…/pages` and
  * `…/trash` are routes, so a board slugged any of them could never be opened by GET.
  */
-const RESERVED_SLUGS = new Set(['default', 'pages', 'trash']);
+export const RESERVED_SLUGS = new Set(['default', 'pages', 'trash']);
 
 export function whiteboardsDir(root: string): string {
   return join(root, WHITEBOARDS_DIR);
@@ -197,6 +199,14 @@ export interface WhiteboardSummary {
   group?: string;
   /** `design` on a design board (frontmatter `kind: design`, C11); absent on a plain board. */
   kind?: 'design';
+  /** Its place in the Design tab (C1): `system`, `flow` or `archive`; absent on any other board. */
+  role?: BoardDesignRole;
+  /**
+   * Set when {@link role} was read from the board's type (`kind: design`) rather than written in
+   * its frontmatter (blocker 12): a design board that lost or never had `design-role` is still a
+   * design. `design repair` writes the inferred role down; nothing else depends on the mark.
+   */
+  roleInferred?: true;
 }
 
 export interface ReadWhiteboard {
@@ -257,6 +267,10 @@ export function whiteboardSlugs(root: string): string[] {
 export function listWhiteboards(root: string): WhiteboardSummary[] {
   const out: WhiteboardSummary[] = [];
   const seen = new Set<string>();
+  // Each board's frontmatter `theme-from`, for the design-role inference below; `themeSources`
+  // also holds an older board's theme source CARD (the system's theme home, see the inference).
+  const themeRefs = new Map<string, string>();
+  const themeSources = new Map<string, string>();
   for (const { slug, file } of boardFiles(root)) {
     // Gone between the readdir and here (a delete racing the list): skipped, never a 500.
     let st;
@@ -271,24 +285,46 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
     const cached = summaryCache.get(file);
     if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
       out.push({ slug, ...cached.summary, updatedAt, ...mark });
+      if (cached.themeFromSlug) themeRefs.set(slug, cached.themeFromSlug);
+      const src = cached.themeFromSlug ?? cached.themeFrom?.slug;
+      if (src) themeSources.set(slug, src);
       continue;
     }
     let summary: BoardSummaryBody;
+    let designRefs: Record<string, string[]> = {};
+    let themeFrom: BoardThemeFrom | undefined;
+    let themeFromSlug: string | undefined;
+    let text = '';
     try {
-      const board = parseWhiteboard(readFileSync(file, 'utf-8'));
+      text = readFileSync(file, 'utf-8');
+      const board = parseWhiteboard(text);
+      // D14: the library masters this board's instances draw, read in the same parse.
+      const design = boardDesignOf(designElementsOf(board), null, slug);
+      designRefs = Object.fromEntries(libraryUsage(design));
+      // T1: the board its themes come from, and how many of its cards draw in them.
+      if (design.themeSource && design.themeSource.slug !== slug) themeFrom = { slug: design.themeSource.slug, cards: design.masters.size + design.uses.length + 1 };
+      themeFromSlug = themeFromOf(board.frontmatter) ?? undefined;
       summary = {
         name: boardName(board, slug),
         description: typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '',
         elements: board.elements.filter((e) => e.isDeleted !== true).length,
         ...(readGroup(board.frontmatter.group) ? { group: readGroup(board.frontmatter.group) as string } : {}),
         ...(isDesignBoard(board.frontmatter) ? { kind: 'design' as const } : {}),
+        ...(boardDesignRole(board.frontmatter) ? { role: boardDesignRole(board.frontmatter) as BoardDesignRole } : {}),
       };
     } catch (err) {
-      summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message };
+      // A board that does not parse keeps its design role when its frontmatter still says it, so
+      // the Design tab reports it instead of losing it.
+      const role = /^\uFEFF?---\r?\n[\s\S]*?^["']?design-role["']?[ \t]*:[ \t]*["']?(system|flow|asset)["']?[ \t]*\r?$/m.exec(text)?.[1] as BoardDesignRole | undefined;
+      summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message, ...(role ? { role } : {}) };
     }
-    summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary });
+    summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary, designRefs, ...(themeFrom ? { themeFrom } : {}), ...(themeFromSlug ? { themeFromSlug } : {}) });
     out.push({ slug, ...summary, updatedAt, ...mark });
+    if (themeFromSlug) themeRefs.set(slug, themeFromSlug);
+    const src = themeFromSlug ?? themeFrom?.slug;
+    if (src) themeSources.set(slug, src);
   }
+  inferDesignRoles(out, themeRefs, themeSources);
   // A deleted board's row leaves the cache with it: a board made again under the same slug is
   // read fresh, and the cache never outgrows the boards that exist (this root's, at least).
   const prefix = whiteboardsDir(root) + sep;
@@ -299,7 +335,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
 }
 
 /** What a list row reads out of the board's bytes; the rest comes from the folder and a stat. */
-type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elements' | 'corrupt' | 'group' | 'kind'>;
+type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elements' | 'corrupt' | 'group' | 'kind' | 'role'>;
 
 /**
  * A board's list row, cached by mtime + size like {@link whiteboardRev}: the dashboard re-pulls
@@ -307,7 +343,89 @@ type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elemen
  * biggest board the price of every refresh. A write changes the mtime, so a changed board is
  * always parsed again.
  */
-const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: BoardSummaryBody }>();
+const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: BoardSummaryBody; designRefs: Record<string, string[]>; themeFrom?: BoardThemeFrom; themeFromSlug?: string }>();
+
+/** A board whose name says it holds the theme and the parts (used only when no board is named by `theme-from`). */
+const SYSTEM_NAME = /(^|-)(system|sistem|design-system|tasarim-sistemi|components|bilesenler|bilesenleri|tema|theme)(-|$)/;
+
+/**
+ * Blocker 12: being a design board is the board's TYPE (`kind: design`), never only the removable
+ * `design-role` frontmatter key. A design board without a role (a copy, a move or a sync that
+ * dropped the key; Acme's boards never had one) is read as:
+ * - the project's system, when no board says `design-role: system`: the design board most named by
+ *   the others' `theme-from` (ties by slug), else the first whose slug names a system or theme;
+ * - a flow, otherwise.
+ * An explicit role always wins; an `archive-of` board is already `archive`. Rows are replaced, the
+ * cache's rows are never mutated. Read-only: `design repair` writes the result down.
+ *
+ * The board the system takes its themes from (`sources`: frontmatter `theme-from` or an older
+ * board's source card) is the system's theme home: a tokens board beside a parts board, as in
+ * dreamcontext's own brain (pwa-00-tokens beside pwa-01-components). It gets no role, so it is
+ * never an empty flow; the system draws its themes from it.
+ */
+/** A sidebar folder's top level (`PWA/Eski` → `PWA`), or null for a board in no folder. */
+export function topFolder(group: string | null | undefined): string | null {
+  const top = (group ?? '').split('/')[0]?.trim();
+  return top ? top : null;
+}
+
+export function inferDesignRoles(rows: WhiteboardSummary[], themeRefs: ReadonlyMap<string, string>, sources: ReadonlyMap<string, string> = themeRefs): void {
+  const bare = rows.filter((r) => r.kind === 'design' && !r.role && !r.corrupt);
+  if (bare.length === 0) return;
+  let system: string | null = rows.find((r) => r.role === 'system')?.slug ?? null;
+  if (!system) {
+    const bareSlugs = new Set(bare.map((r) => r.slug));
+    const votes = new Map<string, number>();
+    for (const [from, to] of themeRefs) {
+      if (from !== to && bareSlugs.has(to)) votes.set(to, (votes.get(to) ?? 0) + 1);
+    }
+    const ranked = [...votes].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    system = ranked[0]?.[0] ?? bare.find((r) => SYSTEM_NAME.test(r.slug))?.slug ?? null;
+  }
+  const home = system ? sources.get(system) : undefined;
+  const themeHome = home !== system ? home : undefined; // a board naming itself is no theme home
+  // A flow is a section of a design, and a design is a folder (owner, 2026-12-09: "one design").
+  // Once any board says its role, a bare design board is a flow only where the design lives: in a
+  // folder a written role or the system sits in, or in no folder when the system sits in none.
+  // Anywhere else it is a design board drawn in the system's theme (an agent's plan mockup), never
+  // a design on Studio's Home. With no written role at all every bare board reads as before.
+  const written = rows.filter((r) => (r.role === 'system' || r.role === 'flow') && !r.roleInferred);
+  const sysRow = rows.find((r) => r.slug === system);
+  const homes = new Set([...written, ...(sysRow ? [sysRow] : [])].map((r) => topFolder(r.group)).filter((g): g is string => !!g));
+  const inDesign = (r: WhiteboardSummary): boolean => {
+    if (written.length === 0 || r.slug === system) return true;
+    const top = topFolder(r.group);
+    return top ? homes.has(top) : !!sysRow && !topFolder(sysRow.group);
+  };
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (r.kind !== 'design' || r.role || r.corrupt || r.slug === themeHome) continue;
+    if (!inDesign(r)) continue;
+    rows[i] = { ...r, role: r.slug === system ? 'system' : 'flow', roleInferred: true };
+  }
+}
+
+/** One board's library references (D14): `lib/master` -> the ids of its instances drawing it. */
+export interface BoardDesignRefs { slug: string; name: string; refs: Record<string, string[]>; themeFrom?: BoardThemeFrom; /** The frontmatter `theme-from` (set even before a card draws in it). */ themeFromSlug?: string }
+
+/** T1: the board a board takes its themes from, and how many of its design cards draw in them. */
+export interface BoardThemeFrom { slug: string; cards: number }
+
+/**
+ * Every board's library references, from the list's rev-keyed summary cache (D14): a board that
+ * did not change since the last list is not read again. Never part of the list rows themselves.
+ */
+export function boardDesignRefs(root: string): BoardDesignRefs[] {
+  const out: BoardDesignRefs[] = [];
+  const rows = listWhiteboards(root);
+  const files = new Map(boardFiles(root).map((b) => [b.slug, b.file]));
+  for (const row of rows) {
+    const file = files.get(row.slug);
+    const hit = file ? summaryCache.get(file) : undefined;
+    if (hit && (Object.keys(hit.designRefs).length || hit.themeFrom || hit.themeFromSlug)) out.push({ slug: row.slug, name: row.name, refs: hit.designRefs, ...(hit.themeFrom ? { themeFrom: hit.themeFrom } : {}), ...(hit.themeFromSlug ? { themeFromSlug: hit.themeFromSlug } : {}) });
+  }
+  return out;
+}
 
 const MAX_SLUG = 64;
 
@@ -409,7 +527,10 @@ export async function ensureDefaultWhiteboard(root: string): Promise<{ slug: str
 export interface MutateOptions {
   /** Server origin, so a web widget URL pointing back at the dashboard is refused (D7). */
   selfOrigin?: string;
+  /** How long a write waits for a lock whose holder does not change. */
   lockWaitMs?: number;
+  /** The most a write waits in all while the lock keeps changing hands (a moving queue). */
+  lockMaxWaitMs?: number;
   /**
    * Runs inside the board's lock once this call is settled: after the rename when it wrote
    * (`changed`), or after deciding nothing changed. The quick-edit journal hangs off it, so a
@@ -451,9 +572,9 @@ export function identityKey(el: WhiteboardElement): string {
 
 /**
  * Tombstones do not pile up forever (a large real board was 8796 of 9650 elements): every write
- * drops the day-old ones it did not itself touch ({@link pruneTombstones}) and records each id and
+ * drops the old ones (merge.ts `TOMBSTONE_KEEP_MS`) it did not itself touch ({@link pruneTombstones}) and records each id and
  * version in the board's purge ledger, so a stale copy of one is refused by the merge instead of
- * coming back; ledger entries leave after a week. A deletion an Undo can still take back (a quick
+ * coming back; ledger entries leave after a day. A deletion an Undo can still take back (a quick
  * edit or a guest round not undone) keeps its tombstone: the undo restores over it.
  * Returns how many tombstones left.
  */
@@ -524,7 +645,13 @@ export async function mutateWhiteboard(
   const { dir, file } = resolveWhiteboardPath(root, slug);
   const base = ensureWhiteboardsDir(root);
   const lockPath = join(base, '.locks', `${slug}.lock`);
-  const held = await acquireFileLockWithin(lockPath, { waitMs: opts.lockWaitMs ?? LOCK_WAIT_MS, staleMs: LOCK_STALE_MS });
+  // Parallel writers (several sessions converting one big board) take turns: a writer waits as
+  // long as the queue moves, so a write is never refused only because others came first.
+  const held = await acquireFileLockWithin(lockPath, {
+    waitMs: opts.lockWaitMs ?? LOCK_WAIT_MS,
+    staleMs: LOCK_STALE_MS,
+    whileMoving: { maxWaitMs: opts.lockMaxWaitMs ?? LOCK_MAX_WAIT_MS },
+  });
   if (!held) throw new WhiteboardLockError(`whiteboard '${slug}' is busy (another write holds its lock); try again`);
   try {
     // Re-resolve under the lock: the board may have been deleted while we waited.
@@ -817,6 +944,28 @@ export interface TrashedWhiteboard {
 
 function trashDir(root: string): string {
   return join(whiteboardsDir(root), TRASH_DIR);
+}
+
+/**
+ * The newest trash entry of a board that is no longer live, or null (a readdir, no read: the
+ * library poll asks it for a library that went away, so its box can offer "restore").
+ */
+export function trashedEntryOf(root: string, slug: string): string | null {
+  let entries: string[];
+  try {
+    if (!lstatSync(trashDir(root)).isDirectory()) return null;
+    entries = readdirSync(trashDir(root));
+  } catch {
+    return null;
+  }
+  let best: { id: string; ms: number } | null = null;
+  for (const id of entries) {
+    const m = TRASH_ENTRY_RE.exec(id);
+    if (!m || m[1] !== slug) continue;
+    const ms = Number(m[2]);
+    if (!best || ms > best.ms) best = { id, ms };
+  }
+  return best?.id ?? null;
 }
 
 function ensureTrashDir(root: string): string {

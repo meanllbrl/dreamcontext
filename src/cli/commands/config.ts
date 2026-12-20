@@ -11,7 +11,7 @@ import {
 } from '../../lib/setup-config.js';
 import { PeopleStoreError, listPeople } from '../../lib/people-store.js';
 import { applyClaudeAutoMemory } from '../../lib/claude-settings.js';
-import { header, success, error, info } from '../../lib/format.js';
+import { header, success, error, info, warn } from '../../lib/format.js';
 import { promptInput } from '../../lib/prompt.js';
 import { slugify } from '../../lib/id.js';
 import {
@@ -407,7 +407,9 @@ export function registerConfigCommand(program: Command): void {
               : 'Run the first sync now? (pulls any tasks already in the list)';
             if (await confirm({ message: syncMsg, default: true })) {
               const report = await backend.sync('both');
-              if (report.errors.length > 0) {
+              if (report.skipped === 'held') {
+                warn(`Task sync: skipped, ${report.heldReason}.`);
+              } else if (report.errors.length > 0) {
                 for (const e of report.errors) error(e);
               } else {
                 success(`Synced: ${report.pushed + report.created} up, ${report.pulled} down${report.conflicts.length > 0 ? `, ${report.conflicts.length} conflict(s) preserved` : ''}.`);

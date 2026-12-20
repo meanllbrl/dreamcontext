@@ -377,37 +377,108 @@ function hub(o) {
 // --- flow: wired steps ----------------------------------------------------
 // A process as uniform cards in a line, each joined to the next by an arrow, so a JSON spec draws
 // "A → B → C" without one coordinate (connector() alone needs both points). `steps` are strings or
-// { text, color?, note?, label? }: `note` is a short caption under the step (beside it when the flow
-// runs down), `label` names the arrow INTO that step. `direction`: 'right' (default) | 'down'.
+// { text, color?, note?, label?, shape?, branch?, yes?, no? }: `note` is a short caption under the
+// step (beside it when the flow runs down), `label` names the arrow INTO that step. `direction`:
+// 'right' (default) | 'down'.
+//
+// `shape` says what KIND of step it is, so it reads from the outline (a flow-chart symbol):
+// start | end | decision | document | documents | database | input | manual-input | predefined |
+// preparation | delay, or the same as `flow/<name>` (default: a rounded card, a plain process step).
+// Only these: their step name sits INSIDE the outline, sized to the step box, so notes and arrows
+// under a step always find free space. Any other piece (a robot, a server) is its own `piece`.
+// `branch` makes the step a decision (a diamond unless `shape` says otherwise): the branch steps (one
+// step or a list) leave it sideways, at a right angle to the flow, under an arrow labelled `no`
+// (default "no"), and the arrow on to the next main step is labelled `yes` (default "yes") unless
+// that step names its own `label`. Pass "" to leave a branch arrow unlabelled.
+const FLOW_SHAPES = {
+  start: 'flow/start-end', end: 'flow/start-end', 'start-end': 'flow/start-end', decision: 'flow/decision',
+  document: 'flow/document', documents: 'flow/documents', database: 'flow/database', input: 'flow/input',
+  'manual-input': 'flow/manual-input', predefined: 'flow/predefined', preparation: 'flow/preparation', delay: 'flow/delay',
+};
+const FLOW_PIECES = new Set(Object.values(FLOW_SHAPES));
+function flowStep(s, x, y, w, h, color, fontSize) {
+  const shape = s.shape || (s.branch != null ? 'decision' : null);
+  if (!shape || shape === 'process' || shape === 'flow/process') return card({ x, y, w, h, text: s.text || '', color: s.color || color, fontSize });
+  const name = FLOW_SHAPES[shape] || (FLOW_PIECES.has(shape) ? shape : null);
+  if (!name) {
+    throw new Error(`flow step shape '${shape}': use one of process, ${Object.keys(FLOW_SHAPES).join(', ')}`
+      + (String(shape).includes('/') ? `; a library piece like '${shape}' is drawn on its own: { "type": "piece", "name": "${shape}", "label": "…" }` : ''));
+  }
+  // Required here, not at the top: pieces.js builds on this file.
+  const { piece } = require('./pieces.js');
+  const key = Object.keys(FLOW_SHAPES).find((k) => FLOW_SHAPES[k] === name);
+  return piece({ name, x, y, w, h, label: s.text || '', color: s.color || color, fill: true, fontSize, labelWidth: key === 'decision' ? 0.62 : 0.84, inside: true });
+}
 function flow(o) {
   const {
     x = 0, y = 0, steps = [], direction = 'right', w = 200, h = 72, gap = null,
     fontSize = 18, color = 'blue', noteSize = 14, noteColor = WIRE.strong, labelSize = 14,
   } = o;
   const down = direction === 'down';
-  const items = steps.map((s) => (typeof s === 'string' ? { text: s } : (s || {})));
-  const labelled = items.some((s, i) => i > 0 && s.label);
+  const asStep = (s) => (typeof s === 'string' ? { text: s } : (s || {}));
+  const items = steps.map(asStep);
+  // The arrow INTO step i: its own label, else "yes" after a decision that branches.
+  const into = items.map((s, i) => {
+    if (s.label != null) return s.label;
+    const prev = items[i - 1];
+    return prev && prev.branch != null ? (prev.yes != null ? prev.yes : 'yes') : null;
+  });
+  const labelled = into.some((l, i) => i > 0 && l);
   // A labelled arrow needs a run at least as long as its widest label (connector() centres a label
   // `measureText + fontSize` wide over the arrow), or the label is painted over both cards.
-  const widest = Math.max(0, ...items.slice(1).map((s) => (s.label ? measureText(String(s.label), labelSize) + labelSize : 0)));
+  const widest = Math.max(0, ...into.slice(1).map((l) => (l ? measureText(String(l), labelSize) + labelSize : 0)));
   const g = gap != null ? gap : down ? (labelled ? 64 : 44) : (labelled ? Math.max(120, Math.ceil(widest) + 24) : 64);
   const out = [];
+  const noteAt = (text, nx, ny, width) => {
+    const b = textBlock({ x: nx, y: ny, text, width, fontSize: noteSize, color: noteColor, font: 'sans', lh: LH_ROLE.compact });
+    out.push(...b.els);
+    return b;
+  };
   items.forEach((s, i) => {
     const cx = down ? x : x + i * (w + g);
     const cy = down ? y + i * (h + g) : y;
-    out.push(...card({ x: cx, y: cy, w, h, text: s.text || '', color: s.color || color, fontSize }));
+    out.push(...flowStep(s, cx, cy, w, h, color, fontSize));
+    const branch = s.branch == null ? [] : (Array.isArray(s.branch) ? s.branch : [s.branch]).map(asStep);
+    // Flow right: a branch arrow leaves a step's bottom centre with its label on the right, so a note
+    // under a step that has an arrow below it stays LEFT of that arrow, and the arrow is lengthened
+    // by the note's height so the note never reaches the next card.
+    const leftW = Math.max(40, w / 2 - 14);
+    let noteH = 0;
     if (s.note) {
-      const b = textBlock({
-        x: down ? cx + w + 16 : cx, y: down ? cy + 4 : cy + h + 10, text: s.note,
-        width: down ? NOTE_W : w, fontSize: noteSize, color: noteColor, font: 'sans', lh: LH_ROLE.compact,
-      });
-      out.push(...b.els);
+      // Flow down: a branching step's note goes under the branch arrow, beside the step.
+      if (!down) noteH = noteAt(s.note, cx, cy + h + 10, branch.length ? leftW : w).h + 10;
+      else noteAt(s.note, cx + w + 16, branch.length ? cy + h / 2 + 10 : cy + 4, NOTE_W);
     }
     if (i > 0) {
       // Down: the label goes right of the arrow, so it never reaches left of the flow's own box.
       const from = down ? [cx + w / 2, cy - g + 4] : [cx - g + 4, cy + h / 2];
       const to = down ? [cx + w / 2, cy - 4] : [cx - 4, cy + h / 2];
-      out.push(...connector({ from, to, label: s.label, fontSize: labelSize, labelSide: 'right' }));
+      out.push(...connector({ from, to, label: into[i] || undefined, fontSize: labelSize, labelSide: 'right' }));
+    }
+    if (branch.length) {
+      // The branch runs at a right angle to the flow: down from the step (flow right), right of it (flow down).
+      const lab = (j) => (j === 0 ? (s.no != null ? s.no : 'no') : branch[j].label);
+      const run = (j) => {
+        const l = lab(j);
+        if (!down) return (l ? 64 : 44) + noteH;
+        const lw = l ? measureText(String(l), labelSize) + labelSize + 24 : 0;
+        return Math.max(j === 0 && s.note ? NOTE_W + 32 : 64, lw);
+      };
+      let bx = cx, by = cy;
+      branch.forEach((b, j) => {
+        const r = run(j);
+        const from = down ? [bx + w + 4, by + h / 2] : [bx + w / 2, by + h + 4];
+        if (down) bx += w + r; else by += h + r;
+        const to = down ? [bx - 4, by + h / 2] : [bx + w / 2, by - 4];
+        out.push(...connector({ from, to, label: lab(j) || undefined, fontSize: labelSize, labelSide: 'right' }));
+        out.push(...flowStep(b, bx, by, w, h, b.color || 'red', fontSize));
+        // A branch step's note sits under it (flow right: left of the next branch arrow, if one follows).
+        noteH = 0;
+        if (b.note) {
+          const nb = noteAt(b.note, bx, by + h + 10, down || j === branch.length - 1 ? w : leftW);
+          if (!down) noteH = nb.h + 10;
+        }
+      });
     }
   });
   const b = bbox(out);

@@ -65,7 +65,12 @@ others with your own class (`.dc-slide:not(.on) { display: none; }`), step it wi
 arrow keys, and `history.replaceState(null, '', '#3')` or an `<a href="#slide-3">` both stay in
 the page; never assign `location.hash` yourself (the Mac app reads that as leaving the page).
 React to a link with a `hashchange` listener, not CSS `:target` (it does not move here). On
-paper (a PDF) every slide prints, hidden or not.
+paper (a PDF) every slide prints, hidden or not. Make ONE `dc-doc` the body's direct child:
+the app then gives the page its inset and measure and keeps it inside a narrow panel, even
+with a `<style>` of your own. That `<style>` is for a mockup's own classes only (`.mk-*`,
+background and colour together); a colour on a bare element, `body` or a `dc-` class puts
+the whole page on a light canvas in the dark theme. Two mockups side by side go in a
+`dc-grid--2` (they stack in a narrow panel); never give one a fixed width over ~360px.
 
 **Use the `dc-` kit; never your own colors, fonts or spacing** — it follows the user's
 theme and brand, a hardcoded hex is wrong on another screen. `style=` only for geometry the

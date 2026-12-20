@@ -5,7 +5,7 @@ import { RequestError } from '../api/client';
 import { deliverDownload, deliveredNote, type ExportNote } from '../lib/exportDownload';
 import type { WhiteboardCanvasApi, WhiteboardScene } from '../components/whiteboard/LazyWhiteboardCanvas';
 import { BoardPictures, isPictureOf, liveFileIds, putOriginal, type PictureFile } from '../components/whiteboard/boardPictures';
-import { readViewport, viewportShowsAny, writeViewport } from '../components/whiteboard/boardPlace';
+import { keepsSavedView, readViewport, readableTopView, viewportShowsAny, writeViewport } from '../components/whiteboard/boardPlace';
 import { adoptBoardCards } from '../components/whiteboard/boardAgentScratch';
 import { agentCardsOf } from '../components/whiteboard/agentCards';
 import { sceneSignature } from '../components/whiteboard/sceneSync';
@@ -16,6 +16,10 @@ import {
   POLL_INTERVAL_MS, WhiteboardSaveLoop, fitWhenReady, reasonOf, type SaveState, type SceneResponse,
 } from './whiteboardSaveLoop';
 import { DeltaSaver } from './whiteboardDelta';
+import { syncLibraryRevs, takeMasterFocus } from './boardLibraryRecords';
+import { onElementFocus, takeElementFocus } from '../lib/boardElementFocus';
+import { designRoleOf } from '../lib/whiteboardDesign';
+import { usePageCovered } from '../lib/pageCovered';
 
 /** One row of `GET /api/whiteboards` (mirrors `WhiteboardSummary` in src/lib/whiteboards/store.ts). */
 export interface WhiteboardSummary {
@@ -33,6 +37,13 @@ export interface WhiteboardSummary {
   comments?: number;
   /** `design` on a design board (frontmatter `kind`, C11): the "Design" badge. */
   kind?: string;
+  /** Its place in Studio (frontmatter `design-role`): such a board lives in Studio, not in this list. */
+  role?: 'system' | 'flow' | 'archive' | 'asset';
+}
+
+/** Studio (page `design`) opened from anywhere in this project's window: the agent nav bridge's event. */
+export function openStudio(bus: EventTarget, id: string | null = null): void {
+  bus.dispatchEvent(new CustomEvent('dreamcontext-agent-open-page', { detail: { page: 'design', ...(id ? { id } : {}) } }));
 }
 
 /** The "Design" badge shows only on a board marked `kind: design`. */
@@ -48,6 +59,8 @@ interface WhiteboardDoc {
   rev: string;
   /** The board file's size in bytes (boardSize.ts warns near GitHub's 100 MB file limit). */
   bytes?: number;
+  /** The board its design themes come from (frontmatter `theme-from`, atomik zincir). */
+  themeFrom?: string;
 }
 
 /** Where a board lives, for the corrupt-board card (D2). */
@@ -379,13 +392,19 @@ export type WhiteboardLoad =
  */
 /** `keepView`: false for a second view of the board (a chat's panel), whose fitted view is never
  *  kept as where the owner left the board (the page reopens where HE left it). */
-export function useWhiteboardEditor(slug: string, keepView = true) {
+/** `openAt: 'readable'` (Studio's flow canvas): a board too wide to read whole opens fitted to its width, top first. */
+export function useWhiteboardEditor(slug: string, keepView = true, openAt: 'fit' | 'readable' = 'fit') {
   const api = useApi();
   const qc = useQueryClient();
   const { isActive, vault } = useVault();
   const [load, setLoad] = useState<WhiteboardLoad>({ kind: 'loading' });
+  // Bumped by `retry`: a failed first load (a timeout on a busy Mac) is asked for again on a tap.
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const [saveState, setSaveState] = useState<SaveState>({ kind: 'saved' });
   const [bytes, setBytes] = useState<number | null>(null);
+  /** The board its design themes come from (frontmatter, atomik zincir): the canvas draws its cards in them. */
+  const [themeFrom, setThemeFrom] = useState<string | null>(null);
   const canvasRef = useRef<WhiteboardCanvasApi | null>(null);
   const loopRef = useRef<WhiteboardSaveLoop<unknown> | null>(null);
   // The board's pictures: bytes go up before the save that first carries them, and come down
@@ -393,6 +412,11 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
   const pictures = useMemo(() => boardPictures(slug, vault), [slug, vault]);
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
+  // Under the expanded Chat the page board stays mounted but stops its rev poll (C6); a write
+  // signal that lands meanwhile is kept and applied when the cover lifts.
+  const covered = usePageCovered();
+  const coveredRef = useRef(covered);
+  coveredRef.current = covered;
   // The one-time fit on open. This hook lives exactly as long as one board is open (the page
   // keys the editor on the slug), so "once per hook" is "once per board open".
   const fittedRef = useRef(false);
@@ -429,6 +453,7 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
           && doc.elements.some((el) => !(el as { isDeleted?: boolean } | null)?.isDeleted);
         if (Array.isArray(doc.elements)) pictures.markStored(liveFileIds(doc.elements));
         setBytes(typeof doc.bytes === 'number' ? doc.bytes : null);
+        setThemeFrom(typeof doc.themeFrom === 'string' ? doc.themeFrom : null);
         if (vault) {
           adoptBoardCards(vault, slug, agentCardsOf(doc.elements));
         }
@@ -450,7 +475,7 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
       },
     );
     return () => { cancelled = true; };
-  }, [api, slug, vault, pictures]);
+  }, [api, slug, vault, pictures, attempt]);
 
   const ready = load.kind === 'ready' ? load : null;
 
@@ -466,7 +491,10 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
     // The same board open elsewhere in this window (the page and a chat's panel): each write
     // here makes the others poll now, and theirs make this one poll (boardWriteSignal.ts).
     const writeKey = boardWriteKey(vault, slug);
-    const follow = followBoardWrites(writeKey, () => { if (visible()) void loop.poll(); });
+    const follow = followBoardWrites(writeKey, () => {
+      // Covered: the uncover poll below reads it.
+      if (visible()) void loop.poll();
+    });
     const loop = new WhiteboardSaveLoop<unknown>({
       snapshot: () => {
         const canvas = canvasRef.current;
@@ -489,8 +517,10 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
         return res;
       },
       getRev: async () => {
-        const res = await api.get<{ rev: string; bytes?: number; boards?: string[]; commentsRev?: string }>(`${url}/rev`);
+        const res = await api.get<{ rev: string; bytes?: number; boards?: string[]; commentsRev?: string; libs?: Record<string, string> }>(`${url}/rev`);
         if (typeof res.bytes === 'number') setBytes(res.bytes);
+        // A design library this board uses changed (edited, trashed, restored): that one refetches.
+        syncLibraryRevs(qc, vault, res.libs);
         // Comments changed elsewhere (the CLI, an agent, a teammate): the pins follow.
         noteCommentsRev(qc, slug, res.commentsRev);
         // A board deleted or made elsewhere: the list (tabs, All boards, explorer) follows now,
@@ -504,6 +534,8 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
         const token = disk.beginRead();
         const doc = await api.get<WhiteboardDoc>(url);
         const elements = Array.isArray(doc.elements) ? doc.elements : [];
+        // A theme source set or cleared elsewhere (the CLI) follows with the scene.
+        setThemeFrom(typeof doc.themeFrom === 'string' ? doc.themeFrom : null);
         disk.sawDisk(elements, doc.rev, token);
         return { rev: doc.rev, elements };
       },
@@ -514,7 +546,7 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
     }, ready.rev, sceneSignature(ready.scene.elements));
     loopRef.current = loop;
 
-    const visible = () => document.visibilityState === 'visible' && isActiveRef.current;
+    const visible = () => document.visibilityState === 'visible' && isActiveRef.current && !coveredRef.current;
     const interval = window.setInterval(() => {
       if (!visible()) return;
       void loop.poll();
@@ -538,6 +570,19 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
     };
   }, [api, qc, slug, vault, ready, saveViewport, pictures]);
 
+  // The cover starting: what is drawn is saved now (as on a hidden tab), the view kept. The cover
+  // lifting: one poll, so what moved underneath (a chat's write, the CLI) lands; scene and scroll
+  // were never torn down.
+  const wasCoveredRef = useRef(covered);
+  useEffect(() => {
+    const was = wasCoveredRef.current;
+    wasCoveredRef.current = covered;
+    const loop = loopRef.current;
+    if (!loop || was === covered) return;
+    if (covered) { saveViewport(); loop.flush(); return; }
+    if (document.visibilityState === 'visible' && isActiveRef.current) void loop.poll();
+  }, [covered, saveViewport]);
+
   // The open board itself is gone (deleted elsewhere, or never there): the list drops it too.
   const gone = boardIsGone(load, saveState);
   const goneFromDisk = load.kind === 'missing' || saveState.kind === 'deleted';
@@ -555,6 +600,19 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
   useEffect(() => {
     if (isActive && document.visibilityState === 'visible') void loopRef.current?.poll();
   }, [isActive]);
+
+  /** A board chip's click (lib/boardElementFocus): bring the elements it names into view. */
+  const showRequested = useCallback((x: WhiteboardCanvasApi['excalidraw']): boolean => {
+    const ids = takeElementFocus(vaultRef.current, slug);
+    const targets = ids ? x.getSceneElements().filter((el) => ids.includes(el.id)) : [];
+    if (!targets.length) return false;
+    x.scrollToContent(targets, { fitToViewport: true, viewportZoomFactor: 0.8, maxZoom: 1, minZoom: 0.1, animate: false, canvasOffsets: FIT_INSETS });
+    return true;
+  }, [slug]);
+  useEffect(() => onElementFocus(vault, slug, () => {
+    const canvas = canvasRef.current;
+    if (canvas && placedRef.current) showRequested(canvas.excalidraw);
+  }), [vault, slug, showRequested]);
 
   const onApi = useCallback((canvas: WhiteboardCanvasApi | null) => {
     // The canvas is going away: last chance to send what it holds, before the handle is gone.
@@ -590,10 +648,27 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
         // Back where the owner left this board; else fit a big board, and centre a small one
         // at 100% rather than blowing one card up to 30x.
         fit: () => {
+          // Opened from a library link ("UI Kit ›"): show that master, not where the board was left.
+          const focus = takeMasterFocus(vaultRef.current, slug);
+          const target = focus ? x.getSceneElements().find((el) => {
+            const dc = (el.customData as { dc?: { master?: { name?: unknown } } } | undefined)?.dc;
+            return designRoleOf(el) === 'master' && dc?.master?.name === focus;
+          }) : undefined;
+          if (target) {
+            x.scrollToContent([target], { fitToViewport: true, viewportZoomFactor: 0.8, maxZoom: 1, minZoom: 0.1, animate: false, canvasOffsets: FIT_INSETS });
+            x.updateScene({ appState: { selectedElementIds: { [target.id]: true } } as never });
+            return;
+          }
+          if (showRequested(x)) return;
           const saved = vaultRef.current ? readViewport(vaultRef.current, slug) : null;
           const st = x.getAppState();
-          if (saved && viewportShowsAny(saved, st.width, st.height, x.getSceneElements())) {
+          if (saved && keepsSavedView(saved, openAt) && viewportShowsAny(saved, st.width, st.height, x.getSceneElements())) {
             x.updateScene({ appState: { scrollX: saved.scrollX, scrollY: saved.scrollY, zoom: { value: saved.zoom as never } } });
+            return;
+          }
+          const top = openAt === 'readable' ? readableTopView(x.getSceneElements(), st.width, st.height, FIT_INSETS) : null;
+          if (top) {
+            x.updateScene({ appState: { scrollX: top.scrollX, scrollY: top.scrollY, zoom: { value: top.zoom as never } } });
             return;
           }
           x.scrollToContent(undefined, {
@@ -603,7 +678,7 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
         },
       }, expectContentRef.current);
     }
-  }, [slug, saveViewport]);
+  }, [slug, saveViewport, showRequested, openAt]);
 
   const onSceneChange = useCallback((elements: readonly unknown[]) => {
     // Hand the loop the changed scene itself: if the board closes before the debounce fires,
@@ -652,5 +727,5 @@ export function useWhiteboardEditor(slug: string, keepView = true) {
   const flushAndWait = useCallback(async () => { await loopRef.current?.flushAndWait(); }, []);
   /** Read the board from disk now (after a sync brought a teammate's drawing in). */
   const refresh = useCallback(async () => { await loopRef.current?.poll(); }, []);
-  return { load, saveState, bytes, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, placed };
+  return { load, saveState, bytes, gone, onApi, onSceneChange, exportFile, pictures, flush, flushAndWait, refresh, retry, placed, themeFrom };
 }

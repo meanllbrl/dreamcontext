@@ -74,7 +74,7 @@ const { autoSleepModelArgs } = await import('../../src/lib/auto-sleep-runner.js'
 const { builderLineageModel, builderRunModel } = await import('../../src/lib/builder-spawn.js');
 const { manifestHash } = await import('../../src/lib/automations/registry.js');
 const { currentAutoSleepFingerprint } = await import('../../src/lib/auto-sleep.js');
-const { SUPER_BRIEF_REV } = await import('../../src/lib/super/types.js');
+const { SUPER_BRIEF_REV } = await import('../../src/server/chat-modes.js');
 const { ECO_PLUS_KEEP_ENV } = await import('../../src/lib/eco-plus.js');
 const { ecoPlusInEffect } = await import('../../src/lib/context-watch.js');
 

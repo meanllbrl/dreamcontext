@@ -18,13 +18,13 @@ const pages = read('components/settings/window/pages/SimplePages.tsx') + read('c
 const i18n = read('context/I18nContext.tsx');
 
 describe('the menu', () => {
-  it('has exactly 18 pages, in the prototype order (Telegram after Hands-free, plan X2; GitHub first in Connections)', () => {
+  it('has exactly 20 pages, in the prototype order (Telegram after Hands-free, plan X2; GitHub first in Connections; People & permissions after the Super and Slack after Telegram, slack-izin-profili)', () => {
     expect(SW_PAGES).toEqual([
       'general', 'chat', 'voice',
-      'models', 'mcp', 'super', 'assistant',
+      'models', 'mcp', 'super', 'people', 'assistant',
       'memory', 'sleep',
       'tasks', 'repos',
-      'github', 'teamsync', 'mirror', 'connected', 'handsfree', 'telegram',
+      'github', 'teamsync', 'mirror', 'connected', 'handsfree', 'telegram', 'slack',
       'system',
     ]);
     expect(SW_GROUPS.map((g) => g.id)).toEqual(['top', 'agents', 'memory', 'project', 'connections', 'end']);
@@ -90,7 +90,7 @@ describe('deep links', () => {
   });
 
   it('the window renders only in the active project, portaled to body above the title bar', () => {
-    expect(shell).toMatch(/\{isActive && settingsWindow && \(\s*<SettingsWindow open focus=\{settingsWindow\} onClose=\{closeSettingsWindow\} \/>/);
+    expect(shell).toMatch(/\{isActive && settingsWindow && \(\s*<Suspense fallback=\{null\}><SettingsWindow open focus=\{settingsWindow\} onClose=\{closeSettingsWindow\} \/><\/Suspense>/);
     expect(win).toMatch(/createPortal\(/);
     expect(win).toMatch(/document\.body,\s*\);/);
     const css = read('components/settings/window/SettingsWindow.css');

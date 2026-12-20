@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useI18n } from '../../context/I18nContext';
+import { useMemoryVersionNumber } from '../../memory-v1/version';
+import { memoryKey } from '../../memory-v1/i18nKeys';
 import { useSleep, getSleepLevelKey, getSleepMood, displayDebt, sleepThresholds, sleepDebtMax } from '../../hooks/useSleep';
 import { useAutoSleep } from '../../hooks/useAutoSleep';
 import { useAgentCapabilities, isSleepAgentReady } from '../../hooks/useAgentCapabilities';
@@ -35,7 +37,10 @@ interface SleepDebtTrackerProps {
  * "Sleeping 💤 z z z" state so the active sleep is unmistakable.
  */
 export function SleepDebtTracker({ onOpen }: SleepDebtTrackerProps) {
-  const { t } = useI18n();
+  const { t: tPlain } = useI18n();
+  // Memory V1 (plan hafiza-v2-ayar): a V1 project keeps 8a99127b4's "Debt" wording.
+  const memory = useMemoryVersionNumber();
+  const t = (key: string) => tPlain(memoryKey(key, memory));
   const { data: sleep } = useSleep();
   const { data: caps } = useAgentCapabilities();
   // A background cycle counts as sleeping for every purpose this header has: the
@@ -108,7 +113,9 @@ export function SleepDebtTracker({ onOpen }: SleepDebtTrackerProps) {
   // The bridge between click and real sleep: a request is in flight but the agent hasn't
   // stamped the epoch yet. Suppressed once the real sleep begins.
   const waiting = !sleeping && pendingAt != null;
-  // The brain's own ladder (Settings › Sleep), defaults when it never set one.
+  // V2: the display bands of this machine's trigger (D20), the bar is full at the trigger.
+  // V1: the brain's own ladder (Settings › Sleep), defaults when it never set one. The server
+  // sends the right one for the project's memory, so the math is the same on both.
   const th = sleepThresholds(sleep);
   const debtMax = sleepDebtMax(th);
   const levelKey = sleeping ? 'must_sleep' : getSleepLevelKey(debt, th);

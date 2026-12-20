@@ -198,7 +198,9 @@ describe('criterion 2: one list on this Mac', () => {
     expect(one.status).toBe(200);
     expect(one.body.apps.map((a: any) => `${a.slug}|${a.vault}`).sort()).toEqual(['echo|beta', 'twin|beta']);
     for (const a of one.body.apps) {
-      expect(Object.keys(a).sort()).toEqual(['agent', 'hasIcon', 'hash', 'name', 'projectName', 'slug', 'state', 'vault']);
+      expect(Object.keys(a).sort()).toEqual(['agent', 'hasIcon', 'hash', 'name', 'phone', 'projectName', 'slug', 'state', 'vault']);
+      // app-sabit-pwa C5: whether "Telefonda aç" can open it; no App host wired here, so never.
+      expect(a.phone).toEqual({ canOpen: false });
       expect(JSON.stringify(a)).not.toContain(home);
     }
     // beta is removed and added again as beta2; a NEW project takes the name beta.

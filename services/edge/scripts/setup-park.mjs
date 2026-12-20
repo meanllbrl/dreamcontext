@@ -2,7 +2,8 @@
 /**
  * Go-live step 4 (D2, D11, G11): create the connector-less "park" tunnel and the permanent
  * proxied wildcard `*.<zone>` CNAME to it, so every address without a lease answers Cloudflare's
- * immediate 530 instead of NXDOMAIN.
+ * immediate 530 instead of NXDOMAIN. Then the zone's cache-bypass rule for `*.<zone>` (D18, G8):
+ * Cloudflare never stores an App host's answer.
  *
  * The park tunnel's secret is made from random bytes in memory, sent once to Cloudflare, and
  * never printed, logged or written anywhere (a test captures stdout, stderr and every file).
@@ -14,6 +15,19 @@ import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 export const PARK_TUNNEL_NAME = 'dc-park';
+export const CACHE_BYPASS_REF = 'dc_hosts_cache_bypass';
+
+/** The zone's cache rule for every `*.<zone>` host: never cached (the token needs Zone > Cache Rules > Edit). */
+export function cacheBypassRule(zone) {
+  return {
+    ref: CACHE_BYPASS_REF,
+    description: `dc: never cache *.${zone} (App hosts, hands-free)`,
+    expression: `(ends_with(http.host, ".${zone}"))`,
+    action: 'set_cache_settings',
+    action_parameters: { cache: false },
+    enabled: true,
+  };
+}
 
 export async function main(argv = process.argv.slice(2), { env = process.env, fetchImpl = fetch, out = (s) => process.stdout.write(s) } = {}) {
   const arg = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
@@ -30,7 +44,7 @@ export async function main(argv = process.argv.slice(2), { env = process.env, fe
     });
     let json = null;
     try { json = await res.json(); } catch { /* not JSON */ }
-    if (!res.ok || !json || json.success === false) throw new Error(`${method} ${path.split('?')[0]} failed (${res.status})`);
+    if (!res.ok || !json || json.success === false) throw Object.assign(new Error(`${method} ${path.split('?')[0]} failed (${res.status})`), { status: res.status });
     return json.result;
   };
 
@@ -57,6 +71,23 @@ export async function main(argv = process.argv.slice(2), { env = process.env, fe
         type: 'CNAME', name: wildcard, content: `${park.id}.cfargotunnel.com`, proxied: true, ttl: 1, comment: 'dc-park: every address without a lease answers 530',
       });
       out(`wildcard created: ${wildcard} -> ${park.id}.cfargotunnel.com\n`);
+    }
+    // D18/G8: Cloudflare stores nothing an App host (or the hands-free host) answers. The zone's
+    // cache-rules entrypoint is replaced as a whole, so every rule already there is sent back.
+    const entry = `/zones/${zoneId}/rulesets/phases/http_request_cache_settings/entrypoint`;
+    let rules = [];
+    try {
+      const r = await api('GET', entry);
+      rules = Array.isArray(r?.rules) ? r.rules : [];
+    } catch (e) {
+      if (e?.status !== 404) throw e; // 404 = no cache rule in the zone yet
+    }
+    if (rules.some((r) => r.ref === CACHE_BYPASS_REF)) {
+      out(`cache bypass exists: *.${zone}\n`);
+    } else {
+      const keep = rules.map(({ id, ref, description, expression, action, action_parameters, enabled }) => ({ id, ref, description, expression, action, action_parameters, enabled }));
+      await api('PUT', entry, { rules: [...keep, cacheBypassRule(zone)] });
+      out(`cache bypass created: *.${zone}\n`);
     }
     return 0;
   } catch (e) {

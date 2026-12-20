@@ -46,9 +46,44 @@ describe('builder test sizes --related before it runs (OR-1)', () => {
     expect((err as Error).message).not.toMatch(/src\/leaf\.ts \(/);
   });
 
+  it('names each file with its share of the suite, even when none is wide alone', async () => {
+    const err = await builderTest(deps(), 'demo', { wave: '1', related: ['src/hub.ts', 'src/leaf.ts'] }).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(/src\/hub\.ts \(\d+ test files, \d+% of the suite\)/);
+    expect((err as Error).message).toMatch(/drop that file from --related and name its own tests with --also/);
+  });
+
+  it('wideRelatedMessage names the biggest files when they widen the set together', () => {
+    const m = wideRelatedMessage('.', 201, [{ file: 'src/a.ts', tests: 120 }, { file: 'src/b.ts', tests: 100 }], 400);
+    expect(m).toContain('src/a.ts (120 test files, 30% of the suite)');
+    expect(m).not.toContain('one of the files you gave');
+  });
+
   it('refuses before a --failed rerun too, and with no task', async () => {
     await expect(builderTest(deps(), 'demo', { wave: '1', failed: true, related: ['src/hub.ts'] })).rejects.toThrow(/Nothing was run/);
     await expect(builderTest(deps(), undefined, { failed: true, related: ['src/hub.ts'] })).rejects.toThrow(/Nothing was run/);
+    expect(checks).toEqual([]);
+  });
+
+  it('a hub reached through another file runs its direct tests by name instead of refusing', async () => {
+    // deep.ts is imported by ONE test directly and, through hub.ts, by the whole suite.
+    writeFileSync(join(root, 'src/deep.ts'), 'export const deep = 1;\n');
+    writeFileSync(join(root, 'src/hub.ts'), "import { deep } from './deep';\nexport const hub = deep;\n");
+    writeFileSync(join(root, 'tests/deep.test.ts'), "import { deep } from '../src/deep';\nvoid deep;\n");
+    git(root, 'add', '-A');
+    await builderTest(deps(), 'demo', { wave: '1', related: ['src/deep.ts', 'src/leaf.ts'] });
+    expect(out.join('\n')).toMatch(/src\/deep\.ts reach\(es\) nearly the whole suite through imports; running the 1 test file\(s\) that import it directly/);
+    const explicit = checks.find((a) => a[0] === 'vitest' && a[1] === 'run');
+    expect(explicit).toContain('tests/deep.test.ts');
+    const related = checks.find((a) => a[0] === 'vitest' && a[1] === 'related');
+    expect(related).toContain('src/leaf.ts');
+    expect(related).not.toContain('src/deep.ts');
+  });
+
+  it('a hub with no direct test is still refused, never a quiet GREEN', async () => {
+    writeFileSync(join(root, 'src/deep.ts'), 'export const deep = 1;\n');
+    writeFileSync(join(root, 'src/hub.ts'), "import { deep } from './deep';\nexport const hub = deep;\n");
+    git(root, 'add', '-A');
+    await expect(builderTest(deps(), 'demo', { wave: '1', related: ['src/deep.ts'] })).rejects.toThrow(/Nothing was run/);
     expect(checks).toEqual([]);
   });
 

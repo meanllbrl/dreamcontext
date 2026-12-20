@@ -12,8 +12,15 @@ const ffmpeg = findFfmpeg();
 
 describe('ffmpeg wrapper', () => {
   it('is an argument array with the OGG demuxer and the file,pipe whitelist; 30 s timeout', () => {
-    expect(ffmpegArgs('/tmp/a b;rm -rf.ogg')).toEqual(['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', '-f', 'ogg', '-i', '/tmp/a b;rm -rf.ogg', '-ar', '16000', '-ac', '1', '-f', 'wav', 'pipe:1']);
+    expect(ffmpegArgs('/tmp/a b;rm -rf.ogg')).toEqual(['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', '-f', 'ogg', '-i', '/tmp/a b;rm -rf.ogg', '-vn', '-ar', '16000', '-ac', '1', '-f', 'wav', 'pipe:1']);
     expect(FFMPEG_TIMEOUT_MS).toBe(30_000);
+  });
+  it('a Slack clip (m4a, webm, mp4) is read in its own container, never forced to OGG', () => {
+    for (const p of ['/tmp/slack-1.m4a', '/tmp/slack-2.webm', '/tmp/slack-3.mp4']) {
+      const a = ffmpegArgs(p);
+      expect(a).not.toContain('ogg');
+      expect(a.slice(a.indexOf('-i'), a.indexOf('-i') + 2)).toEqual(['-i', p]);
+    }
   });
 
   it('only absolute candidates count', () => {

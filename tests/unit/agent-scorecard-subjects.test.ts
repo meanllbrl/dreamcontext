@@ -157,7 +157,7 @@ describe('rating a chat reply and the member in general', () => {
   });
 
   it('an agent rating in general still needs his words', () => {
-    expect(() => rateRun(projectRoot, 'herodot', { general: true, stars: 3, by: 'session', home, turns: [] })).toThrow(/his exact words|owner's words/);
+    expect(() => rateRun(projectRoot, 'herodot', { general: true, stars: 3, by: 'session', home, turns: [] })).toThrow(/a piece of his message|owner's words/);
   });
 });
 

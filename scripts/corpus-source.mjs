@@ -13,6 +13,7 @@ import { join } from 'node:path';
 /** Every file defining a function `corpusBuildFingerprint` or the skills cache key reads. */
 export const CORPUS_SOURCE_FILES = [
   'src/lib/recall.ts',
+  'src/lib/recall-sections.ts',
   'src/lib/fold-ascii.ts',
   'src/lib/taxonomy.ts',
   'src/lib/session-digest.ts',

@@ -3,7 +3,7 @@ import { useVault } from '../../context/VaultContext';
 import { useGitHubAccess } from '../../hooks/useBrainStatus';
 import { useGitHubReconnect } from '../../hooks/useGitHubReconnect';
 import { buildAppLink } from '../../lib/appLink';
-import { GitHubMark } from './GitHubLogin';
+import { BrandLogo } from '../brand/BrandLogo';
 import './GitHubLogin.css';
 
 /**
@@ -39,7 +39,7 @@ export function GitHubReconnect({ connect = false, className = 'btn btn--primary
   return (
     <span className="gh-reconnect">
       <button type="button" className={`${className} gh-reconnect-btn`} onClick={() => void r.start()} disabled={r.phase === 'starting'}>
-        <GitHubMark size={14} />
+        <BrandLogo name="github" size={14} />
         {r.phase === 'starting' ? t('brain.auth.device.starting') : connect ? t('github.connect') : t('brain.recovery.reconnect')}
       </button>
       {r.phase === 'error' && r.error && <span className="gh-reconnect-err" role="alert">{r.error}</span>}

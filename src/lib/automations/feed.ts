@@ -110,7 +110,9 @@ export interface FeedMessage {
   lastReplyAt: string | null;
   /** The run's published document — the thread's report — kept OUT of
    *  `files`: a dated card in the feed repeated what the thread already shows,
-   *  and the 4-file cap silently dropped it. The Files view lists it. */
+   *  and the 4-file cap silently dropped it. The Files view lists it. Null when
+   *  the document is only the run's answer line (`runDocumentFile`): a message,
+   *  not a file. */
   document: FeedFile | null;
   /** The run-cache row whose session this message's conversation lives in —
    *  what "Open session" resolves (by `firedAt`). For a run the runner recorded
@@ -317,7 +319,61 @@ export function runDocumentPath(contextRoot: string, run: RunEvent | null): stri
 const RUN_HEAD_BYTES = 8 * 1024;
 /** Documents do not change once published; the bound is what a long-open server keeps. */
 const RUN_HEAD_CACHE_MAX = 500;
-const runHeads = new Map<string, { mtimeMs: number; size: number; line: string | null }>();
+const runHeads = new Map<string, { mtimeMs: number; size: number; line: string | null; more: boolean }>();
+
+/** One document's opening line and whether it says more than that line, cached by path + mtime. */
+function runHeadOf(path: string): { line: string | null; more: boolean } | null {
+  try {
+    const st = statSync(path);
+    const hit = runHeads.get(path);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit;
+    const fd = openSync(realPath(path), 'r');
+    let head: string;
+    try {
+      const buf = Buffer.alloc(Math.min(RUN_HEAD_BYTES, st.size));
+      head = buf.toString('utf-8', 0, readSync(fd, buf, 0, buf.length, 0));
+    } finally {
+      closeSync(fd);
+    }
+    const text = head.replace(/\r\n/g, '\n');
+    const line = extractNotificationSummary(text);
+    const more = st.size > RUN_HEAD_BYTES || documentSaysMore(text, line);
+    if (runHeads.size >= RUN_HEAD_CACHE_MAX) runHeads.delete(runHeads.keys().next().value as string);
+    const entry = { mtimeMs: st.mtimeMs, size: st.size, line, more };
+    runHeads.set(path, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+/** Prose flattened the way `extractNotificationSummary` flattens its line, to compare the two.
+ *  Headings and rules are dropped: a title over one sentence is still that one sentence. */
+function flatProse(s: string): string {
+  return s
+    .split('\n')
+    .filter((l) => !/^\s{0,3}(#{1,6}\s|#{1,6}$|(?:[-*_]\s*){3,}$)/.test(l))
+    .map((l) => l.trim().replace(/^[-*+]\s+/, '').replace(/^>\s*/, ''))
+    .join(' ')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`(.+?)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Whether a run's saved final message holds more than its answer line: the one sentence the chat
+ * already shows as the run's answer. The runner saves EVERY run's final message to a `.md` (sleep
+ * consolidation, the thread panel and the scorecard read it), so that file alone does not make a
+ * run "produce a file": "Selam! Micheal burada." is a message, and showing it again as a Markdown
+ * card (and in the member's Files and media) presents a chat line as a file. Pure.
+ */
+export function documentSaysMore(markdown: string, line: string | null): boolean {
+  const body = markdown.replace(/^---\n[\s\S]*?\n---\n/, '').trim();
+  if (!body) return false;
+  if (!line) return true;
+  return flatProse(body) !== flatProse(line);
+}
 
 /**
  * The line a banner would have shown for an OLD run: one whose terminal entry has no `result`.
@@ -328,25 +384,20 @@ const runHeads = new Map<string, { mtimeMs: number; size: number; line: string |
 export function readRunHead(contextRoot: string, run: RunEvent | null): string | null {
   const path = runDocumentPath(contextRoot, run);
   if (!path) return null;
-  try {
-    const st = statSync(path);
-    const hit = runHeads.get(path);
-    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.line;
-    const fd = openSync(realPath(path), 'r');
-    let head: string;
-    try {
-      const buf = Buffer.alloc(Math.min(RUN_HEAD_BYTES, st.size));
-      head = buf.toString('utf-8', 0, readSync(fd, buf, 0, buf.length, 0));
-    } finally {
-      closeSync(fd);
-    }
-    const line = extractNotificationSummary(head.replace(/\r\n/g, '\n'));
-    if (runHeads.size >= RUN_HEAD_CACHE_MAX) runHeads.delete(runHeads.keys().next().value as string);
-    runHeads.set(path, { mtimeMs: st.mtimeMs, size: st.size, line });
-    return line;
-  } catch {
-    return null;
-  }
+  return runHeadOf(path)?.line ?? null;
+}
+
+/**
+ * The run's document AS A FILE: `runDocumentPath`, only when the document says more than the
+ * answer line the chat draws (`documentSaysMore`). What presents a run's output as a file (the
+ * document tile under a run, a member's Files and media, a team panel's files) reads this; what
+ * reads the run's answer (the thread panel, its reply count, the scorecard) keeps `runDocumentPath`.
+ * Never throws.
+ */
+export function runDocumentFile(contextRoot: string, run: RunEvent | null): string | null {
+  const path = runDocumentPath(contextRoot, run);
+  if (!path) return null;
+  return runHeadOf(path)?.more ? path : null;
 }
 
 /**
@@ -478,11 +529,14 @@ export function buildFeedMessage(
   // output file whether or not the run produced anything, so a failed run
   // leaves a zero-byte document behind, and a promise of a report is bytes,
   // not an inode. It also refuses a symlink or a path outside the brain.
+  // The reply count follows the ANSWER (the thread draws it whole); the `document` field, which
+  // presents it as a file, only a document that says more than its answer line (`runDocumentFile`).
   const documentPath = runDocumentPath(contextRoot, run);
-  const document: FeedFile | null = documentPath
-    ? { path: toBrainRelative(contextRoot, documentPath), name: basename(documentPath) }
+  const filePath = documentPath ? runDocumentFile(contextRoot, run) : null;
+  const document: FeedFile | null = filePath
+    ? { path: toBrainRelative(contextRoot, filePath), name: basename(filePath) }
     : null;
-  const replies = threadReplies(ordered, document !== null);
+  const replies = threadReplies(ordered, documentPath !== null);
   const sessionRunId = sessionRunFor(runId, ordered, run, history);
 
   // A run that failed and posted nothing still has something to say, and it is

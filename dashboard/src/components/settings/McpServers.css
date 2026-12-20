@@ -32,13 +32,14 @@
   overflow-x: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg, 12px);
+  container-type: inline-size;
 }
-.mcpm-table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: var(--font-size-sm, 13px); }
+.mcpm-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm, 13px); }
 .mcpm-table th,
 .mcpm-table td { padding: var(--space-2) var(--space-3); text-align: left; vertical-align: middle; border-bottom: 1px solid var(--color-border); }
 .mcpm-table thead th { font-weight: 500; color: var(--color-text-secondary); font-size: var(--font-size-xs); white-space: nowrap; }
 .mcpm-table tbody tr:last-child td { border-bottom: none; }
-.mcpm-acc { text-align: center !important; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.mcpm-acc { text-align: center !important; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
 
 /* The server's name stays in view when the columns scroll: scrolled, a row was a line of dots
    with no name. A group title spans every column, so its inner text is what sticks. */
@@ -99,8 +100,8 @@
 .mcpm-dot[data-status='pending'] { background: var(--color-text-secondary); opacity: 0.8; }
 .mcpm-absent { color: var(--color-text-tertiary); }
 
-.mcpm-actions { white-space: nowrap; text-align: right !important; }
-.mcpm-actions > * + * { margin-left: var(--space-1); }
+.mcpm-actions { text-align: right !important; }
+.mcpm-actions > * { margin: 2px 0 2px var(--space-1); white-space: nowrap; vertical-align: middle; }
 .mcpm-menu-wrap { position: relative; display: inline-block; }
 .mcpm-menu {
   position: absolute;
@@ -147,3 +148,24 @@
 .mcpm-form-pairs { display: flex; flex-direction: column; gap: var(--space-1); align-items: flex-start; }
 .mcpm-form-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: var(--space-1); width: 100%; }
 .mcpm-form-foot { display: flex; justify-content: flex-end; gap: var(--space-2); }
+
+/* Narrow card: a row stacks instead of scrolling sideways. Name and place on top, one
+   "dot + account" chip per account wrapping below, the buttons last. Nothing is cut and no
+   column shifts. The card is the container, so the window's width is not what decides it;
+   860 px is where four account columns plus the buttons stop fitting. */
+@container (max-width: 860px) {
+  .mcpm-table thead { display: none; }
+  .mcpm-table, .mcpm-table tbody { display: block; min-width: 0; }
+  .mcpm-table tr.mcpm-group { display: block; }
+  .mcpm-table tr.mcpm-group th { display: block; border-bottom: 1px solid var(--color-border); }
+  .mcpm-table tr.mcpm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--space-3); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); }
+  .mcpm-table tbody tr.mcpm-row:last-child { border-bottom: none; }
+  .mcpm-table tr.mcpm-row > td { display: block; padding: 0; border: none; position: static; max-width: none; overflow: visible; background: none; }
+  .mcpm-table tr.mcpm-row > td:first-child { flex: 1 1 180px; min-width: 0; }
+  .mcpm-sub { max-width: 100%; }
+  .mcpm-table tr.mcpm-row > td.mcpm-cell { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; text-align: left !important; }
+  .mcpm-table td.mcpm-cell[data-acc]::before { content: attr(data-acc); font-size: var(--font-size-xs); color: var(--color-text-secondary); max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mcpm-table tr.mcpm-row > td.mcpm-actions { flex: 1 1 100%; text-align: left !important; }
+  .mcpm-table tr.mcpm-row > td.mcpm-actions > * { margin: 2px var(--space-1) 2px 0; }
+  .mcpm-menu { right: auto; left: 0; max-width: calc(100cqw - 24px); }
+}

@@ -561,7 +561,7 @@ export function segmentValues(key: RiceKey, stored: number | null | undefined): 
   };
   const vals = base[key];
   if (stored == null || vals.includes(stored)) return vals;
-  // Replace the nearest step with the stored value (e.g. Tilki's 0.2 weeks), keeping order.
+  // Replace the nearest step with the stored value (e.g. Acme's 0.2 weeks), keeping order.
   let nearest = 0;
   for (let i = 1; i < vals.length; i++) if (Math.abs(vals[i] - stored) < Math.abs(vals[nearest] - stored)) nearest = i;
   const out = [...vals];

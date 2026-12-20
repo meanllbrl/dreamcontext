@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "aaaaaaaaaa", "scope": "project",
+      "created": { "at": "2026-01-01T00:00:00.000Z", "by": "owner", "person": "" },
+      "events": [
+        { "eid": "aaaaaaaaaaaa", "at": "2026-01-01T00:00:00.000Z", "op": "create", "by": "owner", "conversation": "", "status": "active",
+          "headline": "Run the checks before a push", "text": "Run the checks before a push", "paths": ["engineering/release"] }
+      ]
+    },
+    {
+      "id": "bbbbbbbbbb", "scope": "project",
+      "created": { "at": "2026-01-01T00:00:00.000Z", "by": "owner", "person": "" },
+      "events": [
+        { "eid": "bbbbbbbbbbbb", "at": "2026-01-01T00:00:00.000Z", "op": "create", "by": "owner", "conversation": "", "status": "active",
+          "headline": "Use the token colors", "text": "Use the token colors", "paths": ["design/ui"] }
+      ]
+    },
+    {
+      "id": "cccccccccc", "scope": "project",
+      "created": { "at": "2026-01-01T00:00:00.000Z", "by": "owner", "person": "" },
+      "events": [
+        { "eid": "cccccccccccc", "at": "2026-01-01T00:00:00.000Z", "op": "create", "by": "owner", "conversation": "", "status": "active",
+          "headline": "Keep answers short", "text": "Keep answers short" }
+      ]
+    },
+    {
+      "id": "dddddddddd", "scope": "project",
+      "created": { "at": "2026-01-01T00:00:00.000Z", "by": "owner", "person": "" },
+      "events": [
+        { "eid": "dddddddddddd", "at": "2026-01-01T00:00:00.000Z", "op": "create", "by": "owner", "conversation": "", "status": "active",
+          "headline": "Design rules apply to every screen", "text": "Design rules apply to every screen", "paths": ["design"] }
+      ]
+    }
+  ]
+}

@@ -100,7 +100,9 @@ describe('AC3f — a take in flight cannot be raced', () => {
     // the `unavailable` prop). `canCompose = connected && !unavailable`, so this guard is
     // strictly STRONGER than the one it replaced and the property under test is unchanged:
     // a mic press cannot be raced, and now also cannot fire into a surface that is down.
-    expect(composer).toMatch(/disabled=\{!canCompose \|\| voice\.state === 'transcribing'\}/);
+    // One carve-out (2026-12-13, 10bc1c189): a RUNNING take keeps the button live so its release
+    // is heard; a press still cannot start while the surface is down, and transcribing stays off.
+    expect(composer).toMatch(/disabled=\{\(!canCompose && voice\.state !== 'recording'\) \|\| voice\.state === 'transcribing'\}/);
     expect(composer).toMatch(/const canCompose = connected && !unavailable;/);
   });
 
@@ -114,11 +116,13 @@ describe('AC3f — a take in flight cannot be raced', () => {
     // on the voice path, so it is enough to prove it is unreachable when `untouched` is false.
     const onTranscript = composer.slice(composer.indexOf('const onTranscript'), composer.indexOf('const startTake'));
     const notUntouched = onTranscript.indexOf('if (!untouched)');
-    // The Super view's chip branch has its own guard (`untouchedWords`) before its tick; the plain
-    // path's tick is the last one.
-    const chipGuard = onTranscript.indexOf('if (!untouchedWords)');
-    expect(onTranscript.indexOf('setVoiceSubmitTick')).toBeGreaterThan(chipGuard);
-    expect(chipGuard).toBeGreaterThan(-1);
+    // A box that holds anything (chips, a photo, typed words) is dictation (owner 2026-12-08):
+    // that branch returns before the one tick, which only an empty box reaches.
+    const dictation = onTranscript.indexOf('boxHoldsSomething(');
+    expect(dictation).toBeGreaterThan(-1);
+    expect(onTranscript.match(/setVoiceSubmitTick/g)?.length).toBe(1);
+    expect(onTranscript.indexOf('setVoiceSubmitTick')).toBeGreaterThan(notUntouched);
+    expect(onTranscript.slice(dictation, onTranscript.indexOf('// An empty box'))).toContain('return;');
     const tick = onTranscript.lastIndexOf('setVoiceSubmitTick');
     expect(notUntouched).toBeGreaterThan(-1);
     expect(tick).toBeGreaterThan(notUntouched); // the early return for edited text comes first
@@ -143,7 +147,9 @@ describe('no second model rewrites a take (owner, 2026-09-27)', () => {
 
 describe('the composer silences audio from both of its own controls (AC9\'s composer half)', () => {
   it('the mic press barges in synchronously', () => {
-    expect(composer).toMatch(/session\.bargeInSpeech\?\.\(\);\s*\n\s*voice\.start\(\);/);
+    // Only the take's haptic, the phone's synchronous reply-player unlock (primeReplyPlayer, a
+    // void call inside the same gesture) and comments may sit between them: never an await.
+    expect(composer).toMatch(/session\.bargeInSpeech\?\.\(\);\n(?:\s*\/\/[^\n]*\n|\s*haptic\('medium'\);\n|\s*if \(phoneVoice\) primeReplyPlayer\(\);\n)*\s*voice\.start\(\);/);
   });
 
   it('Stop silences before it interrupts', () => {

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { registerUnsentSource } from '../../../lib/unsentText';
 
 /**
  * What the owner is doing in a member's panel that a refetch, a presentation, a tab or the narrow
@@ -16,6 +17,9 @@ interface Note { text: string; focused: boolean }
 
 const held = new Map<string, HeldRun[]>();
 const notes = new Map<string, Note>();
+/** A note with words in it lives only here: a reload the window starts on its own (a newer build,
+ *  `stalePageReload.ts`) waits for it. */
+registerUnsentSource(() => { for (const n of notes.values()) if (n.text.trim()) return true; return false; });
 const picking = new Set<string>();
 /** Members whose "Leave <name> a note" box is on screen. */
 const boxes = new Set<string>();

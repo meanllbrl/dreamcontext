@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
+import { assertDistFresh } from '../unit/memory-v1/_dist.js';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -12,6 +13,7 @@ import {
   RHYTHM_SESSIONS,
 } from '../../src/lib/sleep-consolidation.js';
 import { runCliWithStdin } from '../helpers/cli-stdin.js';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 
 /** What the shipped scorer gives this transcript — derived, never hardcoded, so
  *  a deliberate retune updates the expectation instead of failing the wiring. */
@@ -48,13 +50,15 @@ function makeTmpDir(): string {
   return dir;
 }
 
-function scaffold(root: string): string {
+function scaffold(root: string, opts: { memoryV1?: boolean } = {}): string {
   const ctx = join(root, '_dream_context');
   mkdirSync(join(ctx, 'core'), { recursive: true });
   mkdirSync(join(ctx, 'knowledge', 'features'), { recursive: true });
   mkdirSync(join(ctx, 'state'), { recursive: true });
   // Minimal soul file so snapshot has content
   writeFileSync(join(ctx, 'core', '0.soul.md'), '---\nname: test\n---\nTest soul.');
+  // These cases expect the new memory (plan hafiza-v2-ayar): the brain carries the V2 mark. A V1 case opts out.
+  if (!opts.memoryV1) writeMemoryV2Mark(ctx, { by: 'test' });
   return ctx;
 }
 
@@ -574,24 +578,26 @@ describe('hook session-start (integration)', () => {
     expect(state.debt).toBe(0);
   });
 
-  it('prepends CRITICAL directive at DEBT_MUST_SLEEP', () => {
-    writeSleep(ctx, { debt: DEBT_MUST_SLEEP, sessions: [] });
-
-    const input = JSON.stringify({ session_id: 'sess-1', source: 'resume', transcript_path: '/tmp/t.jsonl' });
-    const output = runWithStdin('hook session-start', input, tmpDir);
-
-    expect(output).toContain('CONSOLIDATION REQUIRED');
-    expect(output).toContain(`Sleep debt is ${DEBT_MUST_SLEEP} (Must Sleep at ${DEBT_MUST_SLEEP})`);
-    expect(output).toContain('# Agent Context');
+  // hafiza-yeni-yon D8, D11: sleep runs on its own; no debt, band or tier asks an agent for one.
+  it('prints no sleep directive at any debt while background sleep is on (the default)', () => {
+    for (const debt of [DEBT_DROWSY, DEBT_SLEEPY, DEBT_MUST_SLEEP, 200]) {
+      writeSleep(ctx, { debt, sessions: [] });
+      const input = JSON.stringify({ session_id: 'sess-1', source: 'resume', transcript_path: '/tmp/t.jsonl' });
+      const output = runWithStdin('hook session-start', input, tmpDir);
+      expect(output).not.toContain('CONSOLIDATION');
+      expect(output).not.toContain('Sleep debt is');
+      expect(output).not.toContain('offer to consolidate');
+      expect(output).toContain('# Agent Context');
+    }
   });
 
-  it('names the OVERDUE tier at twice Must Sleep', () => {
+  it('prints one plain line when background sleep is off on this machine', () => {
     writeSleep(ctx, { debt: 200, sessions: [] });
-
+    writeFileSync(join(ctx, 'state', '.brain-local.json'), JSON.stringify({ autoSleep: { enabled: false } }));
     const input = JSON.stringify({ session_id: 'sess-1', source: 'resume', transcript_path: '/tmp/t.jsonl' });
     const output = runWithStdin('hook session-start', input, tmpDir);
-
-    expect(output).toContain('>>> CONSOLIDATION REQUIRED: OVERDUE <<<');
+    expect(output).toContain('Auto-sleep is off on this machine; no sleep has run yet.');
+    expect(output).not.toContain('CONSOLIDATION');
   });
 
   it('a spawned session gets NO sleep directive, even at debt 200, but still gets its snapshot', () => {
@@ -604,28 +610,15 @@ describe('hook session-start (integration)', () => {
     expect(output).toContain('# Agent Context');
   });
 
-  it('prepends elevated note in the Sleepy band', () => {
-    writeSleep(ctx, { debt: DEBT_SLEEPY, sessions: [] });
-
-    const input = JSON.stringify({ session_id: 'sess-1', source: 'resume', transcript_path: '/tmp/t.jsonl' });
-    const output = runWithStdin('hook session-start', input, tmpDir);
-
-    expect(output).toContain('CONSOLIDATION RECOMMENDED');
-    expect(output).toContain(`${DEBT_SLEEPY}/${DEBT_MUST_SLEEP}`);
-  });
-
-  it('shows drowsy directive in the Drowsy band', () => {
-    writeSleep(ctx, { debt: DEBT_DROWSY, sessions: [] });
-
-    const input = JSON.stringify({ session_id: 'sess-1', source: 'resume', transcript_path: '/tmp/t.jsonl' });
-    const output = runWithStdin('hook session-start', input, tmpDir);
-
-    expect(output).toContain(`Sleep debt is ${DEBT_DROWSY}`);
-    expect(output).toContain('MUST offer to consolidate');
-    expect(output).not.toContain('CONSOLIDATION REQUIRED');
-    expect(output).not.toContain('CONSOLIDATION RECOMMENDED');
+  it('a spawned session gets no off line either', () => {
+    writeSleep(ctx, { debt: 200, sessions: [] });
+    writeFileSync(join(ctx, 'state', '.brain-local.json'), JSON.stringify({ autoSleep: { enabled: false } }));
+    const input = JSON.stringify({ session_id: 'sess-builder', source: 'startup', transcript_path: '/tmp/t.jsonl' });
+    const output = runWithStdin('hook session-start', input, tmpDir, { ...process.env, DREAMCONTEXT_SPAWNED: 'develop' });
+    expect(output).not.toContain('Auto-sleep is off');
     expect(output).toContain('# Agent Context');
   });
+
 
   it('no directive below DEBT_DROWSY', () => {
     writeSleep(ctx, { debt: DEBT_DROWSY - 1, sessions: [] });
@@ -655,16 +648,12 @@ describe('hook session-start (integration)', () => {
     expect(output).not.toContain('No active cohorts');
   });
 
-  it('suppresses consolidation directive when sleep is in progress and debt is high', () => {
-    writeSleep(ctx, { debt: DEBT_MUST_SLEEP, sleep_started_at: new Date().toISOString() /* live epoch: within the 30m stale TTL → genuinely suppresses */, sessions: [] });
-
+  it('says nothing about a sleep already in progress (the lock, not a line, stops a second one)', () => {
+    writeSleep(ctx, { debt: DEBT_MUST_SLEEP, sleep_started_at: new Date().toISOString(), sessions: [] });
     const input = JSON.stringify({ session_id: 'sess-1', source: 'resume', transcript_path: '/tmp/t.jsonl' });
     const output = runWithStdin('hook session-start', input, tmpDir);
-
-    expect(output).toContain('Consolidation already in progress');
-    expect(output).toContain('Do NOT dispatch another sleep agent');
-    expect(output).not.toContain('CONSOLIDATION REQUIRED');
-    expect(output).not.toContain('CONSOLIDATION RECOMMENDED');
+    expect(output).not.toContain('Consolidation already in progress');
+    expect(output).not.toContain('CONSOLIDATION');
   });
 
   it('no directive when sleep is in progress and debt is below DEBT_DROWSY', () => {
@@ -677,14 +666,12 @@ describe('hook session-start (integration)', () => {
     expect(output).not.toContain('CONSOLIDATION');
   });
 
-  it('shows rhythm advisory at RHYTHM_SESSIONS since last sleep', () => {
+  it('no rhythm advisory: many sessions since the last sleep raise the score, not a line', () => {
     writeSleep(ctx, { debt: 1, sessions_since_last_sleep: RHYTHM_SESSIONS, sessions: [] });
-
     const input = JSON.stringify({ session_id: 'sess-1', source: 'resume', transcript_path: '/tmp/t.jsonl' });
     const output = runWithStdin('hook session-start', input, tmpDir);
-
-    expect(output).toContain(`${RHYTHM_SESSIONS} sessions since last consolidation`);
-    expect(output).toContain('offer to consolidate');
+    expect(output).not.toContain(`${RHYTHM_SESSIONS} sessions since last consolidation`);
+    expect(output).not.toContain('offer to consolidate');
   });
 
   it('finalizes at the never-flushed floor when a recorded transcript file never appeared (aged out) and last_assistant_message is non-empty (AC2/AC3)', () => {
@@ -895,6 +882,32 @@ describe('hook session-start (integration)', () => {
 });
 
 // ─── hook subagent-start ──────────────────────────────────────────────────
+
+describe('hook session-start by memory version (integration, plan hafiza-v2-ayar)', () => {
+  // It runs the built CLI: a build older than the source fails here with the reason, never a silent pass.
+  beforeAll(() => assertDistFresh());
+  let tmpDir: string;
+  afterEach(() => { rmSync(tmpDir, { recursive: true, force: true }); });
+
+  it('V1 (no mark): the soul is never given a dc:requires block and no mark appears', () => {
+    tmpDir = makeTmpDir();
+    const ctx = scaffold(tmpDir, { memoryV1: true });
+    const output = runWithStdin('hook session-start', JSON.stringify({ session_id: 's-v1', source: 'startup', transcript_path: '/tmp/v1.jsonl' }), tmpDir);
+    expect(output).toContain('Test soul');
+    expect(readFileSync(join(ctx, 'core', '0.soul.md'), 'utf-8')).not.toContain('dc:requires');
+    expect(existsSync(join(ctx, 'core', 'memory.json'))).toBe(false);
+    expect(existsSync(join(ctx, 'core', 'records.jsonl'))).toBe(false);
+  });
+
+  it('V2 (mark): the soul carries the dc:requires block, and the briefing never shows it', () => {
+    tmpDir = makeTmpDir();
+    const ctx = scaffold(tmpDir);
+    const output = runWithStdin('hook session-start', JSON.stringify({ session_id: 's-v2', source: 'startup', transcript_path: '/tmp/v2.jsonl' }), tmpDir);
+    expect(output).toContain('Test soul');
+    expect(output).not.toContain('dc:requires');
+    expect(readFileSync(join(ctx, 'core', '0.soul.md'), 'utf-8')).toContain('dc:requires');
+  });
+});
 
 describe('hook subagent-start (integration)', () => {
   let tmpDir: string;
@@ -1432,31 +1445,29 @@ describe('hook user-prompt-submit (integration)', () => {
     expect(beyondStandingPreamble(output)).toBe('');
   });
 
-  it('outputs reminder at DEBT_DROWSY', () => {
-    writeSleep(ctx, { debt: DEBT_DROWSY, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
-    const input = JSON.stringify({ session_id: 'sess-1', prompt: 'fix the bug' });
-    const output = runWithStdin('hook user-prompt-submit', input, tmpDir);
-    expect(output).toContain(`Sleep debt is ${DEBT_DROWSY}`);
-    expect(output).toContain('offer to consolidate');
+  // hafiza-yeni-yon D8: the per-prompt sleep line is gone at every debt, on or off.
+  it('no per-prompt sleep line at any debt', () => {
+    for (const debt of [DEBT_DROWSY, DEBT_SLEEPY, DEBT_MUST_SLEEP + 2, 200]) {
+      writeSleep(ctx, { debt, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
+      const input = JSON.stringify({ session_id: 'sess-1', prompt: 'fix the bug' });
+      const output = runWithStdin('hook user-prompt-submit', input, tmpDir);
+      expect(output).not.toContain('Sleep debt is');
+      expect(output).not.toContain('CONSOLIDATION');
+      expect(output).not.toContain('offer to consolidate');
+    }
   });
 
-  it('outputs stronger message at DEBT_SLEEPY', () => {
-    writeSleep(ctx, { debt: DEBT_SLEEPY, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
+  it('no per-prompt sleep line with background sleep off either (the off line rides session start only)', () => {
+    writeSleep(ctx, { debt: 200, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
+    writeFileSync(join(ctx, 'state', '.brain-local.json'), JSON.stringify({ autoSleep: { enabled: false } }));
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'add feature' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir);
-    expect(output).toContain(`Sleep debt is ${DEBT_SLEEPY}`);
-    expect(output).toContain('recommended');
+    expect(output).not.toContain('Auto-sleep is off');
+    expect(output).not.toContain('Sleep debt is');
   });
 
-  it('outputs REQUIRED message at/above DEBT_MUST_SLEEP', () => {
-    writeSleep(ctx, { debt: DEBT_MUST_SLEEP + 2, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
-    const input = JSON.stringify({ session_id: 'sess-1', prompt: 'do something' });
-    const output = runWithStdin('hook user-prompt-submit', input, tmpDir);
-    expect(output).toContain(`Sleep debt is ${DEBT_MUST_SLEEP + 2}`);
-    expect(output).toContain('CONSOLIDATION REQUIRED');
-  });
 
-  it('a spawned session gets no reminder at debt 200; a human one gets the OVERDUE tier', () => {
+  it('neither a spawned nor a human session gets a reminder at debt 200', () => {
     writeSleep(ctx, { debt: 200, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'do something' });
 
@@ -1465,7 +1476,8 @@ describe('hook user-prompt-submit (integration)', () => {
     expect(spawned).not.toContain('Sleep debt');
 
     const human = runWithStdin('hook user-prompt-submit', input, tmpDir);
-    expect(human).toContain('CONSOLIDATION REQUIRED: OVERDUE');
+    expect(human).not.toContain('CONSOLIDATION');
+    expect(human).not.toContain('Sleep debt');
   });
 
   it('a session already recorded as spawned stays silent without its env (the stored record decides)', () => {
@@ -1483,7 +1495,7 @@ describe('hook user-prompt-submit (integration)', () => {
     expect(output).not.toContain('CONSOLIDATION');
   });
 
-  it('critical bookmark triggers output even at low debt', () => {
+  it('a salience-3 bookmark no longer triggers a sleep nag', () => {
     writeSleep(ctx, {
       debt: 1,
       sessions: [],
@@ -1494,8 +1506,7 @@ describe('hook user-prompt-submit (integration)', () => {
     });
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'check status' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir);
-    expect(output).toContain('critical bookmark');
-    expect(output).toContain('consolidation');
+    expect(output).not.toContain('critical bookmark');
   });
 
   it('silent when no context root exists (graceful exit)', () => {
@@ -1506,13 +1517,12 @@ describe('hook user-prompt-submit (integration)', () => {
     rmSync(emptyDir, { recursive: true, force: true });
   });
 
-  it('suppresses debt reminder when sleep is in progress and debt is high', () => {
-    writeSleep(ctx, { debt: DEBT_MUST_SLEEP, sleep_started_at: new Date().toISOString() /* live epoch: within the 30m stale TTL → genuinely suppresses */, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
+  it('says nothing per prompt while a sleep is in progress', () => {
+    writeSleep(ctx, { debt: DEBT_MUST_SLEEP, sleep_started_at: new Date().toISOString(), sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'hello' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir);
-    expect(output).toContain('Consolidation already in progress');
-    expect(output).toContain('Do NOT dispatch another sleep agent');
-    expect(output).not.toContain('CONSOLIDATION REQUIRED');
+    expect(output).not.toContain('Consolidation already in progress');
+    expect(output).not.toContain('CONSOLIDATION');
   });
 
   it('silent when sleep is in progress and debt < 8', () => {
@@ -1613,9 +1623,7 @@ describe('hook user-prompt-submit (integration)', () => {
     scaffoldSkills(tmpDir);
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'review this PR with the team' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, skillsEnv());
-    expect(output).toContain('get the full picture from project memory'); // gate fired
-    expect(output).toContain('REVIEW the skills available');              // behaviour: scan the full list
-    expect(output).toContain('do NOT limit yourself');                   // no arbitrary subset
+    expect(output).toContain('never the whole file); load the skill that fits this turn'); // gate fired, one line (C5)
     expect(output).not.toContain('Related skills');                      // old limited list is gone
     expect(output).not.toContain('• multi-review');                      // no hardcoded skill listing
   });
@@ -1634,29 +1642,29 @@ describe('hook user-prompt-submit (integration)', () => {
     ].join('\n'));
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'coding standards security testing error handling naming' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, skillsEnv());
-    expect(output).not.toContain('get the full picture from project memory');
+    expect(output).not.toContain('in a recalled file, read only that section');
   });
 
   it('unrelated prompt does not fire the gate', () => {
     scaffoldSkills(tmpDir);
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'xyzzy qqq zzz nothing here' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, skillsEnv());
-    expect(output).not.toContain('get the full picture from project memory');
+    expect(output).not.toContain('in a recalled file, read only that section');
   });
 
   it('no .claude/skills dir → skills do not fire the gate (sleep reminder intact)', () => {
     writeSleep(ctx, { debt: DEBT_DROWSY, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'review this PR with the team' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, skillsEnv());
-    expect(output).not.toContain('get the full picture from project memory');
-    expect(output).toContain(`Sleep debt is ${DEBT_DROWSY}`); // existing sleep-debt behaviour intact
+    expect(output).not.toContain('in a recalled file, read only that section');
+    expect(output).not.toContain('Sleep debt is'); // D8: no per-prompt sleep line
   });
 
   it('short greeting (< 8 chars) does not fire the gate', () => {
     scaffoldSkills(tmpDir);
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'ok' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, skillsEnv());
-    expect(output).not.toContain('get the full picture from project memory');
+    expect(output).not.toContain('in a recalled file, read only that section');
   });
 
   it('DREAMCONTEXT_SKILLS_HOOK=0 → skills do not fire the gate', () => {
@@ -1667,7 +1675,7 @@ describe('hook user-prompt-submit (integration)', () => {
       DREAMCONTEXT_MEMORY_HOOK: '0',
       DREAMCONTEXT_SKILLS_HOOK: '0',
     });
-    expect(output).not.toContain('get the full picture from project memory');
+    expect(output).not.toContain('in a recalled file, read only that section');
   });
 
   // ─── context gate: read-related-memory behaviour when recall surfaces docs ──
@@ -1691,11 +1699,9 @@ describe('hook user-prompt-submit (integration)', () => {
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, env);
     expect(output).toContain('Memory recall');                              // recall block ran
     expect(output).toContain('webhook-retry-policy.md');                    // candidate listed (recall block)
-    expect(output).toContain('get the full picture from project memory');   // gate header
-    expect(output).toContain('READ the related knowledge/feature');          // behaviour: read recalled docs
-    expect(output).toContain('CHECK whether a task');                        // behaviour: check for a task
-    expect(output).toContain('dreamcontext memory recall');                  // behaviour: recall more
-    expect(output).not.toContain('REVIEW the skills available');             // skills hook off → no skill bullet
+    expect(output).toContain('in a recalled file, read only that section');       // behaviour: read recalled docs (C5)
+    expect(output).toContain('check for an existing task');                  // behaviour: check for a task
+    expect(output).not.toContain('load the skill that fits');                // skills hook off → no skill clause
   });
 
   // ─── insight read-path directive (SKILL.md Operational Rule 13) ────────────
@@ -1746,8 +1752,8 @@ describe('hook user-prompt-submit (integration)', () => {
     const env = { ...process.env, DREAMCONTEXT_RECALL_MODE: 'raw', DREAMCONTEXT_SKILLS_HOOK: '0' };
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'xyzzy qqq zzz nothing matches here at all' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, env);
-    expect(output).toContain(`Sleep debt is ${DEBT_DROWSY}`); // existing behaviour intact
-    expect(output).not.toContain('get the full picture from project memory');
+    expect(output).not.toContain('Sleep debt is'); // D8: no per-prompt sleep line
+    expect(output).not.toContain('in a recalled file, read only that section');
   });
 });
 
@@ -1988,6 +1994,8 @@ describe('hook initializer detection (integration)', () => {
       join(ctx, 'knowledge', 'data-structures', 'default.md'),
       'Document schemas, models, and API contracts here.',
     );
+    // These cases expect the new memory (plan hafiza-v2-ayar): the brain carries the V2 mark.
+    writeMemoryV2Mark(ctx, { by: 'test' });
     return ctx;
   }
 
@@ -2003,6 +2011,7 @@ describe('hook initializer detection (integration)', () => {
     );
     writeFileSync(join(ctx, 'knowledge', 'features', 'login.md'), '---\nstatus: active\n---\n## Why\nUsers log in.');
     writeFileSync(join(ctx, 'knowledge', 'architecture.md'), '---\nname: arch\ndescription: arch\n---\n# Arch\nReal.');
+    writeMemoryV2Mark(ctx, { by: 'test' });
     return ctx;
   }
 
@@ -2035,12 +2044,13 @@ describe('hook initializer detection (integration)', () => {
     expect(output).toContain('# Agent Context'); // snapshot intact
   });
 
-  it('sparse-brain: offer and the sleep-debt directive coexist (existing behaviour intact)', () => {
+  it('sparse-brain: offer and the sleep off line coexist (existing behaviour intact)', () => {
     const ctx = scaffoldSparse(tmpDir);
     writeSleep(ctx, { debt: DEBT_SLEEPY, sessions: [], bookmarks: [] });
+    writeFileSync(join(ctx, 'state', '.brain-local.json'), JSON.stringify({ autoSleep: { enabled: false } }));
     const output = runWithStdin('hook session-start', SESSION_INPUT, tmpDir);
     expect(output).toContain(OFFER_MARKER);              // initializer offer
-    expect(output).toContain('CONSOLIDATION RECOMMENDED'); // sleep-debt directive still there
+    expect(output).toContain('Auto-sleep is off on this machine'); // the one sleep line still there
     expect(output).toContain('# Agent Context');           // snapshot still there
   });
 
@@ -2139,7 +2149,7 @@ describe('hook initializer detection (integration)', () => {
 
   // ── DoD #3: detection never breaks the hook (sleep-debt + opt-out) ────────
 
-  it('never breaks the hook: mass offer and the sleep-debt reminder coexist', () => {
+  it('never breaks the hook: the mass offer fires with no sleep reminder (D8)', () => {
     const ctx = scaffoldHealthy(tmpDir);
     writeSleep(ctx, { debt: DEBT_DROWSY, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
     const docs = join(tmpDir, 'docs');
@@ -2148,7 +2158,7 @@ describe('hook initializer detection (integration)', () => {
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'please ingest ./docs into the brain' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, upsEnv());
     expect(output).toContain(OFFER_MARKER);       // initializer offer
-    expect(output).toContain(`Sleep debt is ${DEBT_DROWSY}`);  // existing sleep-debt behaviour intact
+    expect(output).not.toContain('Sleep debt is');  // D8: no per-prompt sleep line
   });
 
   it('never breaks the hook: memory recall still fires alongside the initializer offer', () => {
@@ -2180,7 +2190,7 @@ describe('hook initializer detection (integration)', () => {
     expect(output).toContain('webhook-retry-policy.md');      // recall surfaced the doc
   });
 
-  it('DREAMCONTEXT_INITIALIZER_HOOK=0 silences the UPS offer but the sleep reminder stays', () => {
+  it('DREAMCONTEXT_INITIALIZER_HOOK=0 silences the UPS offer (and no sleep reminder rides along)', () => {
     const ctx = scaffoldHealthy(tmpDir);
     writeSleep(ctx, { debt: DEBT_DROWSY, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
     const docs = join(tmpDir, 'docs');
@@ -2192,7 +2202,7 @@ describe('hook initializer detection (integration)', () => {
       DREAMCONTEXT_INITIALIZER_HOOK: '0',
     });
     expect(output).not.toContain(OFFER_MARKER);
-    expect(output).toContain(`Sleep debt is ${DEBT_DROWSY}`);
+    expect(output).not.toContain('Sleep debt is');
   });
 });
 

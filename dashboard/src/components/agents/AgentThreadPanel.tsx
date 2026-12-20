@@ -718,3 +718,7 @@ export function AgentThreadPanel({
     </aside>
   );
 }
+
+// ─── Threads (plan threads, W2) ─────────────────────────────────────────────────────────────
+// The Threads thread panel moved to `components/threads/ThreadPanel.tsx`; the old export stays.
+export { ThreadsThreadPanel } from '../threads/ThreadPanel';

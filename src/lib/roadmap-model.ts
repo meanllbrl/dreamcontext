@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import fg from './glob.js';
-import { readFrontmatter } from './frontmatter.js';
+import { readTaskHeadsOf } from './task-heads.js';
 import { today } from './id.js';
 import { loadStatuses } from './overrides.js';
 import { DEFAULT_STATUSES, isActive, isCancelled, isDone, isReview, type StatusDef } from './task-status.js';
@@ -131,9 +131,12 @@ function loadTaskRefs(contextRoot: string): Array<RoadmapTaskRef & { objectives:
   if (!existsSync(stateDir)) return [];
   const files = fg.sync('*.md', { cwd: stateDir, absolute: true }).sort();
   const out: Array<RoadmapTaskRef & { objectives: string[] }> = [];
-  for (const file of files) {
+  // The frontmatter only: a task's body (its changelog) is often most of the file.
+  const heads = readTaskHeadsOf(contextRoot, files);
+  for (const [i, file] of files.entries()) {
     try {
-      const { data } = readFrontmatter<Record<string, unknown>>(file);
+      const data = heads[i]?.data;
+      if (!data) continue;
       const objectives = Array.isArray(data.objectives)
         ? data.objectives.map((s) => String(s).trim()).filter(Boolean)
         : [];

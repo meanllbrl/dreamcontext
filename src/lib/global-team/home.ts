@@ -111,9 +111,11 @@ export function isGlobalHomePath(path: string, home: string = homedir()): boolea
 }
 
 /**
- * The paragraph a global member's general chat adds to its briefing (Decision 10). Plain text, no
- * capability: the residual (Decision 14) is that it is words, not a fence.
+ * The paragraph a global member's general chat adds to its briefing (Decision 10). The fence stays
+ * (no project brain written from here, no helpers here); work in a project runs THERE through
+ * `super project` (owner 14 Dec: "global team'deki agent neden iş yapamıyor veya paslayamıyor").
  */
 export const GLOBAL_HOME_BRIEFING = [
-  'You are talking without a project (the Global team chat). For work in a project, say which project and give the owner its link; never write a project\'s brain from here. You cannot start helpers here.',
+  'You are talking without a project (the Global team chat). Reading a project (its files, `dreamcontext memory recall --vault <name>`) you do right here.',
+  'You never write a project\'s brain from here and you cannot start helpers here. So work in a project (a change, a fix, anything that writes its brain or needs helpers) you never send the owner off to do himself: start it there with `dreamcontext super project <project> "<the job, complete and self-contained>"` (the project\'s name in the side menu, or its folder). It runs at once in that project as you, with that project\'s brain, tools and helpers, with nothing for him to approve; tell him in one sentence that it started and where, and its result comes back to this chat by itself (event=project-result), which you then tell him. When the project is unclear, ask which one in one line.',
 ].join('\n');

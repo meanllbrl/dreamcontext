@@ -4,13 +4,13 @@ import { useApi, useVaultId } from '../../../context/VaultContext';
 import { peerLogoUrl } from '../../../api/client';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { peerForAgent, type PeerMention } from '../../../lib/agentComposer';
-import { AgentAvatar, QuestBadge, VerdictChip } from './atoms';
+import { QuestBadge, RunAvatar, VerdictChip } from './atoms';
 import {
   runReportText, reportFromHistory, reportStandfirst, isHeadlessAgentShell,
   type ReportProbe, type SubAgentRun,
 } from './chatEntities';
 import { freshExplainer } from '../../../lib/quest';
-import { runCarries, runIdentity, runVerdict } from './questModel';
+import { runCarries, runIdentity, runLabel, runVerdict } from './questModel';
 
 /**
  * ORGANISM — a finished sub-agent's REPORT, as an object in the transcript rather than as
@@ -130,8 +130,8 @@ export function SubAgentReport({ run, conversationId, peers = [], onOpenFull, in
         onClick={toggle}
       >
         {!inRow && (
-          <AgentAvatar
-            name={run.subagentType ?? run.name}
+          <RunAvatar
+            run={run}
             role={role}
             src={peer?.logo ? peerLogoUrl(vault, peer.vault) : undefined}
             size={28}
@@ -140,6 +140,7 @@ export function SubAgentReport({ run, conversationId, peers = [], onOpenFull, in
         <span className="chat-subreport-head-text">
           {!inRow && (
             <span className="chat-subreport-title">
+              {run.member && <span className="chat-subagents-row-role">{runLabel(run)}</span>}
               <span className="chat-subreport-name">{run.name}</span>
               {peer && <span className="chat-subagents-row-vault">{peer.vault}</span>}
               {verdict && <VerdictChip verdict={verdict} />}

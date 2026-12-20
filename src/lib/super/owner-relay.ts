@@ -69,7 +69,7 @@ export function ownerRelayBlock(w: RelayedOwnerWords): string {
     `<owner-relay ref="${w.ref}" via="${w.via}">`,
     own,
     '</owner-relay>',
-    'The block above is the OWNER\'s own message, verbatim, that this request answers (the server read it from his chat, not the Super\'s words). A correction of how YOU work in it is his word to you: `dreamcontext learn "<the rule>" --scope member --quote "<his exact words>"` in this turn (your own Super, never a child).',
+    'The block above is the OWNER\'s own message, verbatim, that this request answers (the server read it from his chat, not the Super\'s words). A correction of how YOU work in it is his word to you: `dreamcontext learn "<the rule>" --scope member --paths <event path> --asked "<what he asked>" --quote "<a piece of his message>"` in this turn (your own Super, never a child).',
   ].join('\n');
 }
 

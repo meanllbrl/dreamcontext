@@ -91,3 +91,40 @@ export function viewportShowsAny(vp: BoardViewport, width: number, height: numbe
   });
 }
 
+
+/**
+ * Studio's flow canvas opens readable (owner's follow-up, 2026-12-08: a wide flow opened at 10%):
+ * when the whole board fits at `floor` or more, the normal fit is kept (null); else the board is
+ * fitted to the width, never below `floor`, its top-left corner at the insets (or centred across
+ * when it is narrower than the view), so the first screens read and the rest is a pan away.
+ */
+export const READABLE_ZOOM = 0.3;
+
+/**
+ * Whether a remembered view is kept on a readable open: a view under the floor is the old
+ * too-small fit (a view is saved on every poll, touched or not), never the owner's choice of
+ * reading distance, so the readable open replaces it; at or above the floor it is kept as left.
+ */
+export function keepsSavedView(saved: BoardViewport, openAt: 'fit' | 'readable', floor = READABLE_ZOOM): boolean {
+  return openAt !== 'readable' || saved.zoom >= floor;
+}
+
+export function readableTopView(
+  boxes: readonly SceneBox[], width: number, height: number,
+  insets: { top: number; right: number; bottom: number; left: number }, floor = READABLE_ZOOM,
+): BoardViewport | null {
+  if (!boxes.length || !(width > 0 && height > 0)) return null;
+  let x1 = Infinity; let y1 = Infinity; let x2 = -Infinity; let y2 = -Infinity;
+  for (const b of boxes) {
+    x1 = Math.min(x1, b.x, b.x + b.width); y1 = Math.min(y1, b.y, b.y + b.height);
+    x2 = Math.max(x2, b.x, b.x + b.width); y2 = Math.max(y2, b.y, b.y + b.height);
+  }
+  const cw = Math.max(1, x2 - x1);
+  const ch = Math.max(1, y2 - y1);
+  const roomW = Math.max(1, width - insets.left - insets.right);
+  const roomH = Math.max(1, height - insets.top - insets.bottom);
+  if (Math.min(1, roomW / cw, roomH / ch) * 0.9 >= floor) return null;
+  const zoom = Math.max(floor, Math.min(1, roomW / cw));
+  const left = cw * zoom < roomW ? insets.left + (roomW - cw * zoom) / 2 : insets.left;
+  return { scrollX: left / zoom - x1, scrollY: insets.top / zoom - y1, zoom };
+}

@@ -127,6 +127,22 @@ describe('event turns fold into one line', () => {
     expect(groupSuperEventTurns([user('r1', recap), marked], { ownerBatches: [], expanded: new Set() }).kept.map((i) => i.id)).toEqual(['r1']);
   });
 
+  it('the same jobs saying the same thing again, nothing drawn between, is ONE line (owner 12 Dec, "aynı satır iki kez")', () => {
+    const done = (b: string) => superEventText('batch', 'c1', { batch: b, items: [{ item: `q-${b}`, child: 'c1', kind: 'done' }] });
+    const items = [user('e1', done('b-1')), tool('k1', 'git status'), user('e2', done('b-2')), tool('k2', 'git log'), text('t2')];
+    const { kept, groups } = groupSuperEventTurns(items, { ownerBatches: [], expanded: new Set() });
+    expect(kept.map((i) => i.id)).toEqual(['e1']);
+    expect(groups.get('e1')).toMatchObject({ commands: 2, folded: ['k1', 'e2', 'k2', 't2'] });
+    expect(groups.has('e2')).toBe(false);
+    // Something drawn between (a reply to him, his message), another job or another kind: two lines.
+    const long = { kind: 'text', id: 't-long', text: 'x'.repeat(OWNER_PROSE_MIN_CHARS) };
+    expect(groupSuperEventTurns([user('e1', done('b-1')), long, user('e2', done('b-2'))], { ownerBatches: [], expanded: new Set() }).kept.map((i) => i.id)).toEqual(['e1', 't-long', 'e2']);
+    expect(groupSuperEventTurns([user('e1', done('b-1')), user('u', 'hi'), user('e2', done('b-2'))], { ownerBatches: [], expanded: new Set() }).kept.map((i) => i.id)).toEqual(['e1', 'u', 'e2']);
+    expect(groupSuperEventTurns([user('e1', done('b-1')), user('e2', batch('b-2'))], { ownerBatches: [], expanded: new Set() }).kept.map((i) => i.id)).toEqual(['e1', 'e2']);
+    // One he expanded (or one he is asked in) stays whole, and its repeat is its own line.
+    expect(groupSuperEventTurns([user('e1', done('b-1')), user('e2', done('b-2'))], { ownerBatches: [], expanded: new Set(['e1']) }).kept.map((i) => i.id)).toEqual(['e1', 'e2']);
+  });
+
   it('full when its batch is in ownerBatches, or when the owner expanded it', () => {
     const items = [user('e1', batch('b-1')), text('t1')];
     expect(groupSuperEventTurns(items, { ownerBatches: ['b-1'], expanded: new Set() }).kept.map((i) => i.id)).toEqual(['e1', 't1']);

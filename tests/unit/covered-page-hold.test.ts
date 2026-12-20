@@ -9,11 +9,12 @@ import { coverAfter, landAfterCap, pageStaysHeld, startsUnderFirstChat, type Cov
 import {
   chatRestoreDone, markChatRestoreDone, onChatRestoreDone, resetChatRestoreForTests,
 } from '../../dashboard/src/lib/chatRestoreOpen';
+import { markOpenedForLink, markPageRequested, pageWinsOverChat, resetWindowLaunchForTests } from '../../dashboard/src/lib/windowLaunch';
 
 const held: CoverState = { held: true, sawOpen: false };
 const underChat: CoverState = { held: true, sawOpen: true };
 
-afterEach(() => resetChatRestoreForTests());
+afterEach(() => { resetChatRestoreForTests(); resetWindowLaunchForTests(); });
 
 describe('the hold rule', () => {
   it('a restore that did not open Chat lets the page go; one that did keeps it held', () => {
@@ -73,6 +74,16 @@ describe('the restore answer, once per window', () => {
     expect(startsUnderFirstChat(true, false, false)).toBe(false);
     expect(startsUnderFirstChat(true, true, true)).toBe(false);
     markChatRestoreDone(true);
+    expect(startsUnderFirstChat(true, true, false)).toBe(false);
+  });
+
+  it('a window opened on a named page (`?page=`) or to land a link never starts held: that page was asked for', () => {
+    expect(pageWinsOverChat()).toBe(false);
+    markPageRequested();
+    expect(pageWinsOverChat()).toBe(true);
+    expect(startsUnderFirstChat(true, true, false)).toBe(false);
+    resetWindowLaunchForTests();
+    markOpenedForLink();
     expect(startsUnderFirstChat(true, true, false)).toBe(false);
   });
 });

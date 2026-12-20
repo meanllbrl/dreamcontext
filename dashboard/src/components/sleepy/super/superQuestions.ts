@@ -313,6 +313,7 @@ export function askPendingOf(item: SuperQueueItem): PendingQuestion {
     questions: askQuestionsOf(spec),
     ...(spec.title ? { title: spec.title } : {}),
     ...(spec.source ? { source: spec.source } : {}),
+    ...(spec.body ? { body: spec.body } : {}),
   };
 }
 

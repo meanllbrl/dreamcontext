@@ -10,13 +10,13 @@ import { getTaskBackend } from '../../lib/task-backend/index.js';
 import type { TaskBackend } from '../../lib/task-backend/types.js';
 import { cliStatusAuthor, statusChangeEntry } from '../../lib/task-history.js';
 import {
-  changesLines, classResolver, computePlanState, reviewOutcome, waveMapSection, FIXED_SECOND_LENSES, nextSeq, normClass, ownerOf, parseReview, planGateGaps, planSection,
-  pragmatistAllowed, renderNextAction, renderStopCard, PLAN_BUDGET_BASE, PLAN_LEDGER_VERSION, PLAN_LENSES, CODE_LENSES, isCodeLedger, loopCommand,
+  changesLines, classResolver, isTemplatePart, computePlanState, reviewOutcome, waveMapSection, FIXED_SECOND_LENSES, nextSeq, normClass, ownerOf, parseReview, planGateGaps, planSection,
+  pragmatistAllowed, renderNextAction, renderStopCard, PLAN_BUDGET_BASE, PLAN_LIGHT_BUDGET_BASE, isLightPlan, PLAN_LEDGER_VERSION, PLAN_LENSES, CODE_LENSES, isCodeLedger, loopCommand,
   type FindingLevel, type Ledger, type LedgerEvent, type LedgerRound, type PlanState,
   ownerRisks,
 } from '../../lib/plan-ledger.js';
 import { lintWaveMap } from '../../lib/plan-lint.js';
-import { approvalRecordLines } from '../../lib/handoff-readiness.js';
+import { approvalRecordLines, emptyApprovalFields } from '../../lib/handoff-readiness.js';
 import { PLAN_REVIEW_RULES } from '../../lib/plan-review-rules.js';
 import {
   assertSafePath, ensurePlansDir, ledgerPath, packetPath, planDir, planFilePath, PlanStoreError, readExternalNoLink,
@@ -48,7 +48,7 @@ const COMPLETE = ['SOLID', 'NEEDS_WORK'];
 function loadLedger(deps: PlanDeps, plan: string): Ledger {
   const r = readLedger(deps.root, plan);
   if (!r.ok) {
-    if (r.missing) throw new PlanRefusal(`No plan "${plan}". Start one with \`dreamcontext plan open ${plan} --task <slug> --goal "…" --lenses critic,<security|edge-cases>\`.`);
+    if (r.missing) throw new PlanRefusal(`No plan "${plan}". Start one with \`dreamcontext plan open ${plan} --task <slug> --goal "…" --lenses critic\` (a risk plan: \`--lenses critic,<security|edge-cases>\`).`);
     throw new PlanRefusal(`The plan ledger cannot be read, so nothing runs on it: ${r.problem}. Repair it, or move the folder out of tmp/plans/.`);
   }
   return r.ledger;
@@ -107,9 +107,11 @@ const loopNoun = (ledger: Ledger): string => (isCodeLedger(ledger) ? `review loo
 export async function planOpen(deps: PlanDeps, plan: string, opts: { task: string; goal: string; lenses: string }): Promise<string> {
   planDir(deps.root, plan); // validates the name
   const lenses = opts.lenses.split(',').map((s) => s.trim()).filter(Boolean);
-  if (lenses.length !== 2 || lenses[0] !== 'critic' || !SECOND_LENSES.includes(lenses[1])) {
-    throw new PlanRefusal('--lenses must be the fixed pair: critic,security (auth, money, secrets, migrations, outbound messages) or critic,edge-cases.');
+  const light = isLightPlan(lenses);
+  if (!light && (lenses.length !== 2 || lenses[0] !== 'critic' || !SECOND_LENSES.includes(lenses[1]))) {
+    throw new PlanRefusal('--lenses must be critic (the default: one critic, one round) or, for a risk plan, the pair critic,security (auth, money, secrets, data migrations, outbound messages) or critic,edge-cases (a hot path).');
   }
+  const base = light ? PLAN_LIGHT_BUDGET_BASE : PLAN_BUDGET_BASE;
   if (!opts.goal?.trim()) throw new PlanRefusal('--goal "<one sentence>" is required.');
   const task = await deps.backend().get(opts.task);
   if (!task) throw new PlanRefusal(`No task "${opts.task}". Name the task your brief gives you; a Super child never files one (none named: ask the Super). Otherwise create it at intake, \`dreamcontext tasks create "<goal>"\`, then name it here.`);
@@ -124,7 +126,7 @@ export async function planOpen(deps: PlanDeps, plan: string, opts: { task: strin
     const now = deps.now().toISOString();
     const ledger: Ledger = {
       v: PLAN_LEDGER_VERSION, plan, goal: opts.goal.trim(), task: opts.task, lenses,
-      budget: { base: PLAN_BUDGET_BASE, extra: 0, unlimited: false }, createdAt: now, seq: 0, events: [], rounds: [],
+      budget: { base, extra: 0, unlimited: false }, createdAt: now, seq: 0, events: [], rounds: [],
     };
     ensurePlansDir(deps.root);
     const dir = planDir(deps.root, plan);
@@ -145,8 +147,10 @@ export async function planOpen(deps: PlanDeps, plan: string, opts: { task: strin
       }
     }
     return [
-      `Plan ${plan} opened for task ${opts.task} (lenses ${lenses.join(' + ')}, budget ${PLAN_BUDGET_BASE} rounds).`,
-      `Write the plan to ${planFilePath(deps.root, plan)}, then in ONE message: \`dreamcontext plan packet ${plan} --lens critic\`, \`--lens ${lenses[1]}\` and (round 1) \`--lens pragmatist\`.`,
+      `Plan ${plan} opened for task ${opts.task} (lenses ${lenses.join(' + ')}, budget ${base} round${base === 1 ? '' : 's'}).`,
+      light
+        ? `Write the plan to ${planFilePath(deps.root, plan)}, then \`dreamcontext plan packet ${plan} --lens critic\` for ONE critic (effort medium). After its round you settle what is open yourself; an open Critical stops for the owner.`
+        : `Write the plan to ${planFilePath(deps.root, plan)}, then in ONE message: \`dreamcontext plan packet ${plan} --lens critic\`, \`--lens ${lenses[1]}\` and (round 1) \`--lens pragmatist\`.`,
     ].join('\n');
   });
 }
@@ -179,6 +183,11 @@ export function buildPacketText(p: PacketInput): string {
     '',
     `Task: ${p.ledger.task}. Goal: ${p.ledger.goal}`,
     `Plan snapshot (review THIS file, whole): ${p.snapshotFile}`,
+    ...(p.state.budget.limit !== null
+      ? [p.round >= p.state.budget.limit
+        ? `Round ${p.round}, the last review round: after it the planner settles what is still open by itself (a Critical goes to the owner). Raise every blocking finding now.`
+        : `Round ${p.round} of at most ${p.state.budget.limit}: after the last one the planner settles what is still open by itself, with no further review. Raise every blocking finding in this round; never hold one back for a later round.`]
+      : []),
     '',
     '## Decisions', sect('Decisions'), '',
     '## Out of scope', sect('Out of scope'), '',
@@ -241,6 +250,7 @@ export async function planPacket(deps: PlanDeps, plan: string, lens: string): Pr
       if (!rec || rec.verdict !== 'PENDING') round.lenses[lens] = { verdict: 'PENDING', dispatchedAt: now, findings: [], seq: nextSeq(ledger) };
     } else {
       if (lens === 'pragmatist') throw new PlanRefusal('A pragmatist packet never opens a round: run the fixed lenses\' packets first, then the pragmatist in the same message.');
+      if (state.next.kind === 'settle') throw new PlanRefusal(`The next round is refused: the plan used its ${state.budget.limit} review rounds. Settle, do not ask the owner:\n\n${renderNextAction(ledger, state)}`);
       const blocking = state.stops.filter((s) => s.kind !== 'redesign');
       if (blocking.length > 0) throw new PlanRefusal(`The next round is refused: a stop stands. Ask the owner (an owner card; a Super Agent never answers it):\n\n${renderStopCard(ledger, state)}`);
       const planPath = planFilePath(deps.root, plan);
@@ -407,6 +417,46 @@ export function planStatus(deps: PlanDeps, plan: string): PlanStatusResult {
     ...(s.next.kind === 'stop' ? { card: renderStopCard(ledger, s) } : {}),
   };
   return { state: s, text: lines.join('\n'), json };
+}
+
+// ─── settle ─────────────────────────────────────────────────────────────────
+
+/** `settled: <id> | <decision>` lines of the plan's `## Settled after review`, id → decision. */
+export function settledLines(planText: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const sect = planSection(planText, 'Settled after review') ?? '';
+  for (const l of sect.split('\n')) {
+    const m = /^\s*(?:[-*]\s*)?settled:\s*([^|]+?)\s*\|\s*(.+?)\s*$/i.exec(l);
+    if (m && !isTemplatePart(m[2])) out.set(m[1].trim(), m[2].trim());
+  }
+  return out;
+}
+
+/**
+ * The planner ends the loop at the round ceiling (slowness audit fix #7, 2026-12-05): every
+ * open finding gets a written decision in plan.md, then the loop is done and `plan link`
+ * carries that revision. Allowed only when `plan status` says settle: never a way to skip a
+ * round the ceiling has not reached.
+ */
+export async function planSettle(deps: PlanDeps, plan: string): Promise<string> {
+  const store = planStore(deps, plan);
+  return store.lock(async () => {
+    const ledger = store.load();
+    if (isCodeLedger(ledger)) throw new PlanRefusal('A code review loop has no round ceiling: it ends on a PASS or at its stop card.');
+    const s = computePlanState(ledger);
+    if (s.next.kind !== 'settle') throw new PlanRefusal(`Nothing to settle: ${plan} is not at its round ceiling with only Majors open (next: ${s.next.kind}).\n${renderNextAction(ledger, s)}`);
+    const planPath = planFilePath(deps.root, plan);
+    if (!existsSync(planPath)) throw new PlanRefusal(`Write the plan first: ${planPath}`);
+    const lines = settledLines(readSafe(deps.root, planPath));
+    const missing = s.next.ids.filter((id) => !(lines.get(id) ?? '').trim());
+    if (missing.length > 0) {
+      throw new PlanRefusal(`Not settled: \`## Settled after review\` in plan.md needs a decision line for ${missing.length === 1 ? 'this open id' : 'these open ids'}:\n${missing.map((id) => `  settled: ${id} | <what the plan now does and why>`).join('\n')}`);
+    }
+    const ids = s.next.ids;
+    event(deps, ledger, 'settle', { settled: ids, note: ids.map((id) => `${id}: ${lines.get(id)!.slice(0, 160)}`).join(' / ') });
+    const after = saveIn(store, ledger);
+    return `Settled after round ${s.latestComplete} (${ids.length} decided by the planner: ${ids.join(', ')}).\n${renderNextAction(ledger, after)}`;
+  });
 }
 
 // ─── decide / merge-class ───────────────────────────────────────────────────
@@ -581,7 +631,8 @@ export async function planLink(deps: PlanDeps, plan: string): Promise<string> {
     // loop closed) land as a revision of plan.md that no round reads, by design: that revision is
     // the plan to build, so it is what the task gets, marked as not re-reviewed. Without such a
     // decision an edit after the last round is unreviewed and the reviewed snapshot stands.
-    const ownerAfter = ledger.events.some((e) => (e.kind === 'accept' || e.kind === 'close') && (e.seq ?? 0) > (reviewed.openSeq ?? 0));
+    const ownerAfter = ledger.events.some((e) => (e.kind === 'accept' || e.kind === 'close' || e.kind === 'settle') && (e.seq ?? 0) > (reviewed.openSeq ?? 0));
+    let settledAfter = ledger.events.some((e) => e.kind === 'settle' && (e.seq ?? 0) > (reviewed.openSeq ?? 0));
     const planPath = planFilePath(deps.root, plan);
     const current = existsSync(planPath) ? readSafe(deps.root, planPath) : null;
     const revised = current !== null && sha(current) !== sha(snap);
@@ -591,13 +642,18 @@ export async function planLink(deps: PlanDeps, plan: string): Promise<string> {
       snapFile = finalPlanPath(deps.root, plan);
       writeSafe(deps.root, snapFile, current!);
       snap = current!;
-      carried = ` The revision after it carries the owner's decisions and was not re-reviewed.`;
+      carried = settledAfter
+        ? ` The revision after it carries the planner's decisions on what the ${s.budget.limit ?? s.latestComplete} rounds left open (its Settled after review section) and was not re-reviewed.`
+        : ` The revision after it carries the owner's decisions and was not re-reviewed.`;
     } else if (revised) {
+      settledAfter = false;
       unlinked = `\nNote: plan.md changed after round ${s.latestComplete} with no owner decision since, so the reviewed snapshot was linked, not plan.md. To build the change: \`dreamcontext plan decide ${plan} add --note "<his words>"\` and review it, or record the owner's word with \`plan decide ${plan} close\`.`;
     }
     const digest = sha(snap).slice(0, 16);
     const sect = (t: string): string => planSection(snap, t) || '(none written)';
     // The owner-approval record the plan holds goes with it, so \`tasks ready\` finds it in the task.
+    const empty = emptyApprovalFields(snap);
+    if (empty.length > 0) throw new PlanRefusal(`Not linked: plan.md has an approval field with no readable value (${empty.join(', ')}). Write the value on the same line or the lines right under it; if plan.md changed after the last review round, also record the owner's word with \`dreamcontext plan decide <plan> close\` so plan.md, not the older snapshot, is linked.`);
     const approval = approvalRecordLines(snap);
     const header = `Reviewed plan ${plan}: round ${s.latestComplete}, ${reviewOutcome(ledger, s)}.${carried} Full plan: ${relative(deps.root, snapFile)} (machine-local).`;
     const block = [
@@ -606,6 +662,9 @@ export async function planLink(deps: PlanDeps, plan: string): Promise<string> {
       '', '### Contracts', sect('Contracts'),
       '', '### Wave map', waveMapSection(snap) || '(none written)',
       '', '### Build notes', sect('Build notes'),
+      // The planner's decisions at the round ceiling ride into the task: the builder and the
+      // code review read them there, never only in the machine-local plan file.
+      ...(settledAfter && planSection(snap, 'Settled after review') ? ['', '### Settled after review (not re-reviewed)', sect('Settled after review')] : []),
       ...(approval.length > 0 ? ['', '### Owner approval', ...approval] : []),
       `<!-- /dreamcontext-plan:${plan} -->`,
     ].join('\n');
@@ -651,14 +710,14 @@ export const collect = (v: string, prev: string[] = []): string[] => [...prev, v
 export function registerPlanCommand(program: Command): void {
   const plan = program
     .command('plan')
-    .description('Plan review loop: ledger, packet, stops and the gate into Develop (open/packet/record/status/decide/merge-class/link)');
+    .description('Plan review loop: ledger, packet, stops and the gate into Develop (open/packet/record/status/settle/decide/merge-class/link)');
 
   plan
     .command('open')
     .argument('<plan>', 'Plan name ([a-z0-9-], 1-80)')
     .requiredOption('--task <slug>', 'The task this plan builds (created at intake)')
     .requiredOption('--goal <sentence>', 'The goal in one sentence')
-    .requiredOption('--lenses <pair>', 'The fixed pair: critic,security or critic,edge-cases')
+    .requiredOption('--lenses <lenses>', 'critic (default: one critic, one round) or, for a risk plan, critic,security or critic,edge-cases')
     .description('Open a plan: its folder and ledger under tmp/plans/, bound to a task')
     .action((name: string, opts: { task: string; goal: string; lenses: string }) => run(() => planOpen(defaultDeps(), name, opts)));
 
@@ -707,6 +766,12 @@ export function registerPlanCommand(program: Command): void {
     .description('Record the owner\'s decision: continue | narrow | accept | add | abandon | split | close (he ended the review loop)')
     .action((name: string, decision: string, opts: { note: string; finding?: string; cancelTask?: boolean; task?: string; class?: string[] }) => run(() =>
       planDecide(defaultDeps(), name, decision, { note: opts.note, finding: opts.finding, cancelTask: opts.cancelTask, task: opts.task, classes: opts.class })));
+
+  plan
+    .command('settle')
+    .argument('<plan>')
+    .description('At the round ceiling: end the review loop on the planner\'s written decisions (## Settled after review in plan.md)')
+    .action((name: string) => run(() => planSettle(defaultDeps(), name)));
 
   plan
     .command('merge-class')

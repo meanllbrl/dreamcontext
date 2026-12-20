@@ -4,6 +4,7 @@ import { IconButton } from './SuperContainer';
 import { useStageMenu } from './useStageMenu';
 import { atName, rowOf, useTelegramStatus } from '../../../api/telegram';
 import { TelegramBindSheet } from '../../telegram/TelegramBindSheet';
+import { BrandLogo } from '../../brand/BrandLogo';
 
 /**
  * The Super chat head's ⋯ (owner 2026-11-05: "the head is too wordy"): New session and Turn off
@@ -147,10 +148,7 @@ function HeadMenu({ toggle, onClose, fresh, onTurnOff, onAdd, telegram, onProfil
       {telegram && (
         <button type="button" role="menuitem" className="super-head-menu-item" data-testid="super-head-telegram"
           data-bound={telegram.bound ? 'true' : undefined} onClick={telegram.onPress}>
-          <svg className="super-head-menu-glyph" width={16} height={16} viewBox="0 0 16 16" fill="none" aria-hidden>
-            <path d="M14 2.5 1.8 7.3c-.5.2-.5.9 0 1.1l3 1.1 1.2 3.7c.1.4.6.5.9.2l1.7-1.6 3.1 2.3c.4.3.9.1 1-.4L14.9 3.3c.1-.5-.4-.9-.9-.8Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
-            <path d="m4.8 9.5 6.4-4.2-4.4 5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          <BrandLogo name="telegram" className="super-head-menu-glyph" />
           {telegram.bound ? (
             <>
               <span className="super-head-menu-grow">{t('telegram.menu.bound')}</span>

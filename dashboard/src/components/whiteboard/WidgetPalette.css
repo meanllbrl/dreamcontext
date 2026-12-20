@@ -400,3 +400,24 @@
 .wb-palette--sheet .wb-pal-tile { font-size: var(--font-size-sm); }
 .wb-palette--sheet .wb-pal-icon { width: 44px; height: 44px; }
 .wb-palette--sheet .wb-pal-foot { display: none; }
+
+/* The composer (`--wbp-composer-z`, 8) sits between the board's always-on overlays (Excalidraw's
+   UI layer 4, size picker 5, paste 6, link box 7: under it) and the surfaces the owner opens
+   (Excalidraw's popovers and the add palette 10, its pickers 1001: over it by their own z).
+   The sidebar and the comment boxes open at 5, so they are raised just over the composer. */
+.wbp-canvas .excalidraw .sidebar,
+.wbp-canvas .wbc-pop,
+.wbp-canvas .wbc-panel {
+  z-index: calc(var(--wbp-composer-z, 8) + 1);
+}
+
+/* Excalidraw's properties panel stays in its UI layer (under the composer, so it never covers the
+   box's own text and menus) and ends above the box instead: it scrolls, so no row is lost. On
+   Excalidraw's phone layout the bottom bar holds the panel and grows upward over the box: it
+   is raised, and the bar itself does not reach the box. */
+.wbp-canvas .excalidraw .App-menu__left {
+  max-height: calc(100% - 100px - var(--bsf-clear, 30px)) !important;
+}
+.wbp-canvas .excalidraw .App-bottom-bar {
+  z-index: calc(var(--wbp-composer-z, 8) + 1);
+}

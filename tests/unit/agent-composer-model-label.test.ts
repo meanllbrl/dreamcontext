@@ -9,7 +9,7 @@
  * model was answering.
  */
 import { describe, it, expect } from 'vitest';
-import { modelLabelFor, modelNameFromId, FALLBACK_MODEL_CONFIG, type ModelConfig } from '../../dashboard/src/lib/agentComposer.js';
+import { modelLabelFor, modelNameFromId, paneModelChoice, NO_TOOL_MODEL_CONFIG, FALLBACK_MODEL_CONFIG, type ModelConfig } from '../../dashboard/src/lib/agentComposer.js';
 
 const CONFIG: ModelConfig = {
   models: [
@@ -70,5 +70,42 @@ describe('modelLabelFor', () => {
     const empty: ModelConfig = { models: [], efforts: [], defaultModel: '', defaultEffort: '' };
     expect(modelLabelFor(empty, '')).toBe('');
     expect(modelLabelFor(empty, 'opus')).toBe('opus');
+  });
+});
+
+// Owner 2026-12-18: a Codex chat's Chat info on the phone read "opus". The surface filled an
+// empty model with CLAUDE's default before the chat's tool was known; the label then printed it.
+describe("paneModelChoice: the default comes from the chat's own tool", () => {
+  const CODEX: ModelConfig = {
+    models: [{ id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' }, { id: 'gpt-6.3-mini', label: 'GPT-6.3 Mini' }],
+    efforts: ['low', 'high'],
+    defaultModel: 'gpt-6.3-astra',
+    defaultEffort: 'high',
+    isToolList: true,
+  };
+
+  it('a Codex chat shows its Codex model and list, never a Claude one', () => {
+    const c = paneModelChoice({ onOtherTool: true, toolConfig: CODEX, claudeConfig: CONFIG, model: 'gpt-6.3-mini', effort: '' });
+    expect(modelLabelFor(c.config, c.model)).toBe('GPT-6.3 Mini');
+    expect(c.config.models.map((m) => m.id)).toEqual(['gpt-6.3-astra', 'gpt-6.3-mini']);
+  });
+
+  it('a Codex chat with no model reported yet falls to the Codex default, not "opus"', () => {
+    const c = paneModelChoice({ onOtherTool: true, toolConfig: CODEX, claudeConfig: CONFIG, model: '', effort: '' });
+    expect(c.model).toBe('gpt-6.3-astra');
+    expect(c.effort).toBe('high');
+    expect(modelLabelFor(c.config, c.model)).toBe('GPT-6.3 Astra');
+  });
+
+  it('a Codex chat whose list has not arrived invents nothing and offers no Claude model', () => {
+    const c = paneModelChoice({ onOtherTool: true, toolConfig: null, claudeConfig: CONFIG, model: '', effort: '' });
+    expect(c.config).toBe(NO_TOOL_MODEL_CONFIG);
+    expect(c.model).toBe('');
+    expect(modelLabelFor(c.config, c.model)).toBe('');
+  });
+
+  it('a Claude chat still falls to the Claude default', () => {
+    const c = paneModelChoice({ onOtherTool: false, toolConfig: null, claudeConfig: CONFIG, model: '', effort: '' });
+    expect(modelLabelFor(c.config, c.model)).toBe('Opus 5.5');
   });
 });

@@ -23,7 +23,6 @@ import {
   type SearchFn,
 } from '../../eval/harness.js';
 import { parseArgs, run, selfCheck, type RecallEvalArgs } from '../../scripts/recall-eval.js';
-import { childEnv, headerLabels, parseArgs as parseHookArgs } from '../../scripts/hook-latency.js';
 
 let tmp: string;
 beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'recall-eval-v2-')); });
@@ -172,13 +171,6 @@ describe('spawn guard', () => {
     expect(() => assertNotSpawned('recall-eval', {})).not.toThrow();
   });
 
-  it('hook-latency child env carries no spawn marker', () => {
-    const env = childEnv({ DREAMCONTEXT_SPAWNED: 'develop', DREAMCONTEXT_AUTO_SLEEP: '1', PATH: '/bin' }, { X: '1' });
-    expect(env.DREAMCONTEXT_SPAWNED).toBeUndefined();
-    expect(env.DREAMCONTEXT_AUTO_SLEEP).toBeUndefined();
-    expect(env.PATH).toBe('/bin');
-    expect(env.X).toBe('1');
-  });
 });
 
 describe('recall-eval CLI', () => {
@@ -300,23 +292,5 @@ describe('recall-eval CLI', () => {
         .rejects.toThrow(/must be under/);
       expect(existsSync(join(tmp, 'leak.json'))).toBe(false);
     });
-  });
-});
-
-describe('hook-latency CLI', () => {
-  it('parseArgs requires a frozen _dream_context root and a valid mode', () => {
-    expect(() => parseHookArgs(['--prompts', 'g.jsonl'])).toThrow(/--root/);
-    expect(() => parseHookArgs(['--root', join(tmp, '_dream_context'), '--prompts', 'g.jsonl'])).toThrow(/must be under/);
-    const ok = parseHookArgs(['--root', join(FROZEN_DIR, SNAPSHOT_ID, '_dream_context'), '--prompts', 'g.jsonl', '--mode', 'floor', '--n', '50']);
-    expect(ok.mode).toBe('floor');
-    expect(ok.n).toBe(50);
-    expect(() => parseHookArgs(['--root', join(FROZEN_DIR, 'x', '_dream_context'), '--prompts', 'g', '--mode', 'bogus'])).toThrow(/--mode/);
-    expect(() => parseHookArgs(['--root', join(FROZEN_DIR, 'x', 'other'), '--prompts', 'g'])).toThrow(/_dream_context/);
-  });
-
-  it('headerLabels reads the label, including a tiered label', () => {
-    const out = '— Memory recall (BM25, top 3) —\nx\n— Memory recall (Hybrid · cloud, top 5) —';
-    expect(headerLabels(out)).toEqual(['BM25', 'Hybrid']);
-    expect(headerLabels('nothing')).toEqual([]);
   });
 });

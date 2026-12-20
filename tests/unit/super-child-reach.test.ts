@@ -27,7 +27,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Command } from 'commander';
-import { _resetChatRegistry, registerChat } from '../../src/lib/assistant/chat-registry.js';
+import { _resetChatRegistry, registerChat, registerCrewHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperQueueItem, type SuperState } from '../../src/lib/super/types.js';
 import { _resetSuperInbox, superEventText } from '../../src/lib/super/inbox.js';
@@ -235,6 +235,25 @@ describe('super send to a parked child', () => {
     const r = await verb('send', { child: B, text: 'stop' });
     expect(r.json.result).toEqual({ child: B, delivered: 'steered' });
     expect(frames.filter((f) => f.subtype === 'super_command')).toHaveLength(0);
+  });
+
+  it('a WORKING child the window draws as not running gets the words from the server: never woken, never refused (field 2026-12-16)', async () => {
+    makeVault({ [B]: child(B) });
+    transcript(B);
+    // The server runs it; the window (hidden, its tab stale) says it is not running.
+    registerChat({ sessionId: B, conversationId: null, vault: 'acme', mode: 'develop' });
+    const turns: string[] = [];
+    const off = registerCrewHandle(B, { sendServerTurn: (text) => { turns.push(text); return true; } });
+    windowAnswer = () => ({ ok: false, error: NOT_RUNNING });
+    try {
+      const r = await verb('send', { child: B, text: 'there is no spend cap', keep: true });
+      expect(r.json.ok).toBe(true);
+      expect(r.json.result).toMatchObject({ child: B, via: 'server' });
+      expect(turns).toEqual(['there is no spend cap']);
+      // One ask of the window, no resume of a running process, no 12-second spin.
+      expect(frames.filter((f) => f.subtype === 'super_command')).toHaveLength(0);
+      expect(frames.filter((f) => f.verb === 'send')).toHaveLength(1);
+    } finally { off(); }
   });
 
   it('a wake that is refused says why, and sends nothing', async () => {

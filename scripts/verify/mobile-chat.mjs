@@ -29,7 +29,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, devices } from 'playwright';
-import { drawerShown, newChat, projRow } from './lib/phone-shell.mjs';
+import { drawerShown, glassOn, newChat, openDrawer, projRow } from './lib/phone-shell.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(realpathSync(tmpdir()), 'dreamcontext-verify-mobile-chat');
@@ -193,14 +193,22 @@ try {
   const answered = await until(async () => (await page.locator('.chat-pane:visible').first().innerText().catch(() => '')).includes('ECHO from the tailnet phone'), 20000);
   check('…and it answers', answered);
   await shot('02-own-chat');
-  await page.getByTestId('ns-drawer-toggle').click();
-  check('its chat is a drawer row', await until(async () => (await projRow(page, 'proj').locator('[data-testid="drawer-chat-row"]').count()) >= 1, 10000));
+  // Back to the list (the glass home's back capsule, or the old drawer's toggle).
+  await openDrawer(page);
+  const glass = await glassOn(page);
+  check('its chat is a row of the list', await until(async () => (glass
+    ? await page.locator('[data-testid="pg-list"] [data-testid^="pg-row-proj:"]').count()
+    : await projRow(page, 'proj').locator('[data-testid="drawer-chat-row"]').count()) >= 1, 10000));
 
-  // Past chats opens History with this project's past chats.
-  await page.getByTestId('drawer-history').click();
-  check('Past chats opens History with the project\'s past chats', await until(async () => (await page.locator('.chp-row', { hasText: PAST[0] }).count()) > 0 && (await page.locator('.chp-row', { hasText: PAST[1] }).count()) > 0, 15000));
+  // Past chats: the glass home's search lists them as Earlier chats (the old drawer's History).
+  const pastShown = async (title) => (glass
+    ? await page.locator('[data-testid="pg-earlier"] .pg-chat-row', { hasText: title }).count()
+    : await page.locator('.chp-row', { hasText: title }).count()) > 0;
+  if (glass) await page.getByTestId('pg-search').fill('the');
+  else await page.getByTestId('drawer-history').click();
+  check('the past chats are listed (search\'s Earlier chats on the glass home)', await until(async () => (await pastShown(PAST[0])) && (await pastShown(PAST[1])), 15000));
   await shot('03-history');
-  await page.keyboard.press('Escape');
+  if (glass) { await page.getByTestId('pg-search').fill(''); await page.getByTestId('pg-search').blur(); } else await page.keyboard.press('Escape');
   await page.waitForTimeout(3000);
 
   check('no POST to /api/launcher/ui-settings over the whole session', uiPosts.length === 0, JSON.stringify(uiPosts));

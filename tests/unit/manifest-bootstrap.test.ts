@@ -70,6 +70,8 @@ describe('bootstrapManifestFromScan — allowlist', () => {
     expect(known.agentNames.has('reviewer')).toBe(true);
     expect(known.agentNames.has('goal-planner')).toBe(true);
     // Core agents (repo-root agents/)
+    expect(known.agentNames.has('sleep-coordinator')).toBe(true);
+    // Plan hafiza-v2-ayar D8: the four sleep specialists still ship this release (both versions).
     expect(known.agentNames.has('sleep-state')).toBe(true);
     expect(known.agentNames.has('dreamcontext-explore')).toBe(true);
     // Skills: core + pack

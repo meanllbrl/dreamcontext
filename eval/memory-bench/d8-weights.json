@@ -1,0 +1,66 @@
+{
+  "about": "D8 sleep score weights, tuned on the last 14 real days of this brain (bench control). Score = sum of weight x signal since the synced review mark; trigger 100. Fit: per interval between two real sleeps, today's debt at the next sleep x 100/60 against that interval's signals (non-negative least squares), then scaled down until a replay of the 14 days gives no day more sleeps than today (2 h cooldown as today). dueCheck is a fixed policy weight (not in the history). Every signal excludes what the synced review mark already covers (C4).",
+  "trigger": 100,
+  "weights": {
+    "sessionNoWrite": 3.24,
+    "sessionWithWrite": 0.85,
+    "ownerWordsLine": 0.24,
+    "brainDiffKLines": 48.03,
+    "dueCheck": 25
+  },
+  "units": {
+    "sessionNoWrite": "per session on this Mac with no live write or handoff since the mark",
+    "sessionWithWrite": "per session that did write (discounted)",
+    "ownerWordsLine": "per unprocessed owner-words line",
+    "brainDiffKLines": "per 1,000 brain-diff lines not in the reviewed commit tree",
+    "dueCheck": "per due checklist item"
+  },
+  "fit": {
+    "intervals": 46,
+    "fitted": {
+      "sessionNoWrite": 4.06,
+      "sessionWithWrite": 1.07,
+      "ownerWordsLine": 0.3,
+      "brainDiffKLines": 60.04
+    },
+    "scaleApplied": 0.8
+  },
+  "replay": {
+    "todaySleepsPerDay": {
+      "2026-12-01": 2,
+      "2026-12-02": 3,
+      "2026-12-03": 4,
+      "2026-12-04": 2,
+      "2026-12-05": 3,
+      "2026-12-06": 2,
+      "2026-12-07": 3,
+      "2026-12-08": 3,
+      "2026-12-09": 3,
+      "2026-12-10": 2,
+      "2026-12-11": 2,
+      "2026-12-12": 6,
+      "2026-12-13": 6,
+      "2026-12-14": 4,
+      "2026-12-15": 1
+    },
+    "newSleepsPerDay": {
+      "2026-12-01": 1,
+      "2026-12-02": 2,
+      "2026-12-03": 2,
+      "2026-12-04": 2,
+      "2026-12-05": 2,
+      "2026-12-06": 1,
+      "2026-12-07": 2,
+      "2026-12-08": 3,
+      "2026-12-09": 2,
+      "2026-12-10": 1,
+      "2026-12-11": 2,
+      "2026-12-12": 4,
+      "2026-12-13": 5,
+      "2026-12-14": 3,
+      "2026-12-15": 1
+    },
+    "todayTotal": 46,
+    "newTotal": 33
+  }
+}

@@ -14,7 +14,12 @@ import { useOverlayId } from '../../lib/useOverlayId';
 import { AutomationFlowCanvas } from './AutomationFlowCanvas';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { AskBlock } from './AutomationCard';
+import { useRoutineTargets } from '../../api/slack';
+import { postPlaceName } from '../../lib/routinePlaces';
 import './AutomationDetailPanel.css';
+
+/** The review rows are English, like the rest of this panel. */
+const POST_WORDS = { group: 'Telegram group {name}', groupId: 'Telegram group {id}', channel: 'Slack #{name}', channelId: 'Slack channel {id}' };
 
 /**
  * AutomationDetailPanel — the modal that opens when you click an automation
@@ -349,6 +354,10 @@ export function AutomationDetailPanel({ summary, autoOpenLatestRun, onClose, onT
   }, [onClose, overlayId]);
 
   const automation = detail.data?.automation ?? null;
+  // The live names of the groups and channels a `post:` names (ids until the read is in).
+  // A member routine's channels are its member's own app's (slack-uye-botlari), else the Super's.
+  const placesAgent = summary.agent && summary.agent !== summary.slug ? summary.agent : 'super';
+  const places = useRoutineTargets((automation?.post?.length ?? 0) > 0, placesAgent);
   const approved = detail.data?.approved ?? summary.approved;
   const approvalReason = detail.data?.approvalReason ?? summary.approvalReason;
   const foreignRuns = detail.data?.foreignRuns ?? null;
@@ -704,6 +713,14 @@ export function AutomationDetailPanel({ summary, autoOpenLatestRun, onClose, onT
                         <div className="adp-review-row" data-review-reply>
                           <span className="adp-review-label">result goes to</span>
                           <span>{automation.reply === 'telegram' ? 'Telegram' : automation.reply === 'auto' ? 'Telegram while away, else the Mac' : 'the Mac'}</span>
+                        </div>
+                      )}
+                      {/* Hashed when non-empty, LAST (slack-izin-profili C5): the groups and
+                          channels the ok summary is also posted to, named, never the raw key. */}
+                      {!!automation.post?.length && (
+                        <div className="adp-review-row" data-review-post>
+                          <span className="adp-review-label">also posted to</span>
+                          <span>{automation.post.map((entry) => postPlaceName(entry, places.isSuccess ? places.data : undefined, POST_WORDS)).join(', ')}</span>
                         </div>
                       )}
                       {/* Hashed when set, LAST (kosullu-otomasyon): the script a scheduled fire runs

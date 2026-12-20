@@ -104,7 +104,7 @@ describe('draw skill: core install and the edit guard', () => {
 
   it('a fresh install writes the whole folder byte for byte, recorded as core with baselines', async () => {
     const manifest = emptyManifest();
-    const { installed, draw } = await installCoreForPlatform('claude', tmp, manifest);
+    const { installed, draw } = await installCoreForPlatform('claude', tmp, manifest, { memoryVersion: 2 }); // the main tree is V2's text; a V1 brain gets the overlay (install-memory-v1.test.ts)
     expect(installed.some((l) => l.includes('.claude/skills/draw/'))).toBe(true);
     expect(draw?.skillRootRel).toBe('.claude/skills');
     for (const f of SHIPPED) {

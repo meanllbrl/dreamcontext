@@ -1,0 +1,135 @@
+/*
+ * The sheet's own look (Sheet.tsx): its backdrop, frame, head, body and foot, and the two buttons
+ * every sheet's foot uses. They lived in AppsPage.css, which loads only with the Apps page, so a
+ * sheet opened anywhere else first (the whiteboard's Share, 2026-12-14) drew as bare HTML under
+ * the page. The component carries its look; the pages only add to it.
+ */
+
+.share-sheet__backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 10, 14, 0.5);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  animation: share-fade 200ms ease-out;
+}
+/* Its project is not the one on screen (Sheet.tsx): `display: flex` above would undo `hidden`. */
+.share-sheet__backdrop[hidden] { display: none; }
+
+@keyframes share-fade { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .share-sheet__backdrop { animation: none; }
+}
+
+.share-sheet {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xl);
+  width: 560px;
+  max-width: 100%;
+  max-height: calc(100vh - var(--space-8));
+  display: flex;
+  flex-direction: column;
+}
+
+.share-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-6);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.share-sheet__head h2 {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+  margin: 0;
+}
+
+.share-sheet__x {
+  background: none;
+  border: 0;
+  font-size: var(--font-size-lg);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  width: 32px;
+  height: 32px;
+}
+
+.share-sheet__body {
+  padding: var(--space-4) var(--space-6);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.share-sheet__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--color-border);
+}
+
+/* The product page (a wide sheet): the app first, safety last. */
+.share-sheet--page { width: 760px; }
+.share-sheet--page .share-sheet__head { border-bottom: 0; padding-bottom: 0; justify-content: flex-end; }
+.share-sheet--page .share-sheet__body { padding: 0 0 var(--space-4); gap: 0; }
+
+/* The browser's own blue never shows: every tick and choice in a sheet is the accent. */
+.share-sheet input[type='radio'],
+.share-sheet input[type='checkbox'] { accent-color: var(--color-accent); }
+
+@media (max-width: 600px) {
+  .share-sheet__head, .share-sheet__body, .share-sheet__foot { padding-left: var(--space-4); padding-right: var(--space-4); }
+}
+
+/* A sheet's buttons: the filled action and the quiet one beside it. */
+.app-card__launch {
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.app-card__launch:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.app-card__stop {
+  background: transparent;
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.app-card__launch:disabled,
+.app-card__stop:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* A destructive confirm is never the filled accent (the Settings window's danger grammar). */
+.app-card__launch--danger {
+  background: transparent;
+  color: var(--color-error-ink);
+  border: 1px solid color-mix(in srgb, var(--color-error-ink) 45%, var(--color-border));
+}
+.app-card__launch--danger:hover:not(:disabled) { filter: none; border-color: var(--color-error-ink); }

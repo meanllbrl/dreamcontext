@@ -58,7 +58,13 @@ const SCENARIOS = [
   [/DIFF/, 'tool_call_restricted_granular'],
   [/INTERRUPT/, 'turn_interrupt'],
   [/PLAN/, 'todo_list'],
+  // STREAM: commentary text, a streamed shell command, then the answer (phone-codex-live.mjs).
+  [/STREAM/, 'command_output_streaming'],
 ];
+/** SLOW in the prompt: every recorded frame waits this long, so a turn runs long enough for another
+ *  screen to open it mid-turn (phone-codex-live.mjs). */
+const SLOW_MS = 250;
+let slow = false;
 const TITLE = '\n\n```dream-view\n{"type":"title","text":"Codex verify chat"}\n```';
 
 let thread = '';
@@ -159,8 +165,14 @@ async function pump(entries, pos, from, scenario) {
     if (frame.method === 'item/completed' && frame.params?.item?.type === 'agentMessage') {
       record({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: frame.params.item.text }] });
     }
+    // Like real Codex: a command's call and its output are rollout lines too.
+    if (frame.method === 'item/completed' && frame.params?.item?.type === 'commandExecution') {
+      const it = frame.params.item;
+      record({ type: 'function_call', call_id: it.id, name: 'exec_command', arguments: JSON.stringify({ cmd: it.command }) });
+      record({ type: 'function_call_output', call_id: it.id, output: String(it.aggregatedOutput ?? '') });
+    }
     out(frame);
-    await sleep(frame.method?.endsWith('/delta') ? 60 : 15);
+    await sleep(slow ? SLOW_MS : frame.method?.endsWith('/delta') ? 60 : 15);
   }
   pending = null;
 }
@@ -192,6 +204,7 @@ async function onRequest(msg) {
         return;
       }
       wantTitle = text.includes('dreamcontext_tab_title');
+      slow = /\bSLOW\b/.test(text);
       turnSeq += 1;
       const scenario = SCENARIOS.find(([re]) => re.test(text))?.[1] ?? 'simple';
       log(`turn/start "${text.slice(0, 60)}" → ${scenario}`);

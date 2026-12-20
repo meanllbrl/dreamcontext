@@ -23,7 +23,7 @@ beforeEach(() => {
   git('init', '-q');
   put('src/cli/commands/hook.ts', "import { bm25Search } from '../../lib/recall.js';\nexport const x = 1;\n");
   put('src/lib/recall.ts', 'export const bm25Search = () => [];\n');
-  put('src/lib/embeddings/hybrid.ts', "import { bm25Search } from '../recall.js';\n");
+  put('src/lib/embeddings/chunker.ts', "import { bm25Search } from '../recall.js';\n");
   put('src/lib/other.ts', 'export const y = 2;\n');
   put('src/cli/commands/memory.ts', "import { bm25Search } from '../../lib/recall.js';\n");
   put('README.md', '# acme-shop\n');
@@ -41,7 +41,7 @@ describe('memoryHash', () => {
   });
 
   it('covers the matched files only', () => {
-    expect(memoryFiles(repo)).toEqual(['src/cli/commands/hook.ts', 'src/lib/embeddings/hybrid.ts', 'src/lib/recall.ts']);
+    expect(memoryFiles(repo)).toEqual(['src/cli/commands/hook.ts', 'src/lib/embeddings/chunker.ts', 'src/lib/recall.ts']);
   });
 
   it('changes on a one-byte working-tree edit with no commit, and back when reverted', () => {
@@ -76,7 +76,7 @@ describe('memoryHash', () => {
 
   it('a deleted tracked file changes it', () => {
     const a = memoryHash(repo);
-    rmSync(join(repo, 'src/lib/embeddings/hybrid.ts'));
+    rmSync(join(repo, 'src/lib/embeddings/chunker.ts'));
     expect(memoryHash(repo)).not.toBe(a);
   });
 
@@ -163,7 +163,17 @@ describe('the import closure (class: memory-hash-coverage)', () => {
     // subsystem into the hook process: measure it, and exclude it only with a verified reason.
     const n = memoryFiles(ROOT).length;
     expect(n).toBeGreaterThan(400);
-    expect(n).toBeLessThan(600); // 574 on the 30 Kas cut (recall shortlist wire, picture captions, model catalog joined the hook's imports)
+    // 574 on the 30 Kas cut (recall shortlist wire, picture captions, model catalog joined the hook's imports);
+    // 622 with memory v5 (plan kural-yeri: the record index, event paths, person gate, tags sidecar,
+    // placement and the PreToolUse detectors are memory the hook itself serves).
+    // 663 with the V1 copies (plan hafiza-v2-ayar: src/lib/memory-v1/* is the hook's own path on a
+    // brain with no V2 mark, so it is memory the hook serves too).
+    // 705 on the 19 Dec cut: routine posts' dynamic import of the Mac's TTS (c71cc5521) pulled the voice
+    // and phone-server layer in (+45); server/voice-speak.ts is EXCLUDEd with its reason. 654 after it
+    // (ratings, the read note, section map, owner reach: memory the hook serves). The talimat-yuku cut
+    // adds about one (its event rules and telegram-turn block ride the hook's finished turn; ask-rules
+    // left the closure).
+    expect(n).toBeLessThan(700);
   });
 });
 

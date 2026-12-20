@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SUPPORTED_PLATFORMS, type PlatformId } from './platforms.js';
@@ -6,6 +6,7 @@ import { SUPPORTED_PLATFORMS, type PlatformId } from './platforms.js';
 // (manifest.ts must NOT import catalog.ts to avoid a circular dependency).
 import type { KnownArtifacts } from './manifest.js';
 import { GUARDED_SKILLS } from './core-guarded-skill.js';
+import { memoryVersion } from './memory-version.js';
 
 // ─── __dirname shim (ESM) ─────────────────────────────────────────────────────
 
@@ -74,6 +75,46 @@ export function findPackageDir(subdir: string, base: string = __dirname): string
     if (existsSync(path)) return path;
   }
   return null;
+}
+
+// ─── Memory version of the installed texts (plan hafiza-v2-ayar D4/C3) ───────
+
+/** The V1 overlay's folder in the package: 8a99127b4's bytes of every text V2 changed. */
+export const MEMORY_V1_OVERLAY_REL = join('assets', 'memory-v1');
+
+/** The memory version of the project at `projectRoot` (its `_dream_context/` brain). Never throws. */
+export function projectMemoryVersion(projectRoot: string): 1 | 2 {
+  return memoryVersion(join(projectRoot, '_dream_context')).version;
+}
+
+/**
+ * The V1 overlay copy of a package text (`relPath` as in the package root: `skill/SKILL.md`,
+ * `agents/curator-worker.md`, `skill/references/sleep.md`), or null when the overlay has none
+ * (the main tree's file is then the V1 text too).
+ */
+export function memoryV1OverlayFile(relPath: string, base: string = __dirname): string | null {
+  const dir = findPackageDir(MEMORY_V1_OVERLAY_REL, base);
+  if (!dir) return null;
+  const p = join(dir, relPath);
+  return existsSync(p) ? p : null;
+}
+
+/**
+ * A V1 overlay text for a project (`version` omitted = the project's own), with each `{{KEY}}` filled
+ * from `vars` and its final newline dropped; null on V2 or when the overlay has no such file.
+ */
+export function memoryV1Text(projectRoot: string, version: 1 | 2 | undefined, relPath: string, vars: Record<string, string> = {}): string | null {
+  if ((version ?? projectMemoryVersion(projectRoot)) !== 1) return null;
+  const file = memoryV1OverlayFile(relPath);
+  if (!file) return null;
+  let text = readFileSync(file, 'utf-8').replace(/\r?\n$/, '');
+  for (const [k, v] of Object.entries(vars)) text = text.split(`{{${k}}}`).join(v);
+  return text;
+}
+
+/** The source of a package text for a project on `version`: the V1 overlay when it has one, else `main`. */
+export function memoryTextSource(relPath: string, main: string, version: 1 | 2): string {
+  return version === 1 ? (memoryV1OverlayFile(relPath) ?? main) : main;
 }
 
 // ─── Known Artifact Names (bootstrap allowlist) ──────────────────────────────

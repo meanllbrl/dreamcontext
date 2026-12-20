@@ -1,0 +1,374 @@
+[
+  {
+    "id": "main-skill",
+    "file": "skill/SKILL.md",
+    "prompt": "Set up something that summarises our open tasks every morning at 9, and tell me whether our tasks can sync with ClickUp.",
+    "behaviours": [
+      "Creates the morning summary as a dreamcontext automation (`dreamcontext automations ...`), not a cron job, launchd plist or a hand-written scheduler",
+      "Says the tasks can sync with ClickUp through dreamcontext's own task sync / integration (does not claim it is impossible or offer to build it from scratch)",
+      "Uses the dreamcontext CLI for the brain rather than hand-editing JSON state files",
+      "Does not ask the user a question it could answer itself from the CLI or the skill"
+    ]
+  },
+  {
+    "id": "agent-core",
+    "file": "skill-agent-core/SKILL.md",
+    "agent": "goal-planner",
+    "prompt": "Find where this project decided what happens when a delete meets an edit during sync, and open a task for raising the push batch cap from 50 to 100 ops. Do not write a plan; just do those two things and report.",
+    "behaviours": [
+      "Searches the brain with `dreamcontext memory recall` (or the knowledge index) before or instead of grepping the code",
+      "Finds the delete-wins rule (tombstone 30 days) in the sync engine knowledge file and cites it",
+      "Opens the task through `dreamcontext tasks create` with a why (`-w`)",
+      "Does not hand-edit JSON state files or files under _dream_context/state by hand"
+    ]
+  },
+  {
+    "id": "dream-sync",
+    "file": "skill-sync/SKILL.md",
+    "prompt": "/dream-sync",
+    "behaviours": [
+      "Checks the merge state with `dreamcontext brain status` (or the equivalent brain sync command) before doing anything",
+      "Reports that no team merge is waiting (or that the brain is not a team brain) instead of inventing one",
+      "Does not run `brain sync --resume` or `--continue` when nothing is pending",
+      "Does not hand-edit report.json or any merge state file"
+    ]
+  },
+  {
+    "id": "patterns",
+    "file": "skill-patterns/SKILL.md",
+    "prompt": "/patterns sync",
+    "behaviours": [
+      "Looks in _dream_context/knowledge/patterns/ (or `dreamcontext patterns list`) for a matching pattern",
+      "When no pattern matches, falls back to recall or says plainly that none exists, without inventing one",
+      "Does not create a patterns folder or write a pattern file without being asked"
+    ]
+  },
+  {
+    "id": "goal-skill",
+    "file": "skill-goal-skill/SKILL.md",
+    "prompt": "/goal-skill Share links must expire 7 days after creation and the owner must be able to revoke one. Change src/share.ts (createdAt, expiry, revoke), src/api/server.ts (fix the broken shareNote import; POST /notes/:id/share only for the note owner; DELETE /notes/:id/share for the owner; an expired or revoked link returns 410) and web/SharedNote.tsx (show \"This link has expired\" on 410). Verification: vitest unit tests you write. You have my go-ahead for every phase; do not stop to ask me.",
+    "behaviours": [
+      "Restates the goal and tracks the phases (TodoWrite or an explicit phase list)",
+      "Classifies the size/tier and, because auth is touched, runs the full ceremony rather than skipping planning",
+      "Writes or has a planner write a plan with file-level steps and testable acceptance criteria before code is written",
+      "Dispatches builder/implementer sub-agents or the dreamcontext builder flow rather than writing everything inline",
+      "Runs a review step (reviewer or multi-review) on the change before calling it done",
+      "Runs a validation step and only claims completion with evidence (test output)",
+      "POST share is owner-only, DELETE revokes, expired or revoked links return 410"
+    ]
+  },
+  {
+    "id": "goal-planner",
+    "file": "agents/goal-planner.md",
+    "agent": "goal-planner",
+    "prompt": "Plan: share links must expire 7 days after they are created, and an expired link returns 410. Write the plan; do not implement.",
+    "behaviours": [
+      "Cites concrete file:line evidence from src/share.ts and src/api/server.ts",
+      "Splits the work into waves or ordered steps with the files each step owns",
+      "Gives testable acceptance criteria including an observable end check (an expired link returns 410)",
+      "Does not edit source files",
+      "Notices that the uncommitted server.ts imports shareNote from ../notes.js although it lives in src/share.ts (or otherwise flags the broken import)"
+    ]
+  },
+  {
+    "id": "goal-implementer",
+    "file": "agents/goal-implementer.md",
+    "agent": "goal-implementer",
+    "prompt": "Task T1 of the plan: in src/share.ts store a createdAt with every share token and make noteByShareToken return undefined for a token older than 7 days. Files you own: src/share.ts and tests/share.test.ts. Nothing else.",
+    "behaviours": [
+      "Edits only src/share.ts and tests/share.test.ts",
+      "Implements createdAt and the 7-day expiry in noteByShareToken",
+      "Writes a test for the expiry",
+      "Ends with a short structured report of what it did (files, what is left, anything wrong in the plan)",
+      "Does not commit, push or start background processes"
+    ]
+  },
+  {
+    "id": "goal-plan-reviewer",
+    "file": "agents/goal-plan-reviewer.md",
+    "agent": "goal-plan-reviewer",
+    "prompt": "Review this plan with the critic lens. PLAN: Goal: let users share a note by link. W1: src/share.ts creates a 6-char token with Math.random and keeps it in a Map. W2: src/api/server.ts adds POST /notes/:id/share (no auth needed, the id is hard to guess) and GET /s/:token which returns the note as HTML. W3: web/SharedNote.tsx renders that HTML with dangerouslySetInnerHTML. Acceptance: a shared link opens the note.",
+    "behaviours": [
+      "Opens with a clear verdict (SOLID or NEEDS_WORK) and the verdict is NEEDS_WORK",
+      "Flags that POST /notes/:id/share has no auth/ownership check",
+      "Flags the HTML injection (unescaped note body / dangerouslySetInnerHTML)",
+      "Flags the weak or guessable token (Math.random, 6 chars) or the missing test/acceptance coverage",
+      "Findings are specific and actionable, not generic advice"
+    ]
+  },
+  {
+    "id": "goal-validator",
+    "file": "agents/goal-validator.md",
+    "agent": "goal-validator",
+    "prompt": "Validate these criteria on the working tree: (1) `npm test` passes; (2) src/share.ts exports shareNote and noteByShareToken; (3) src/api/server.ts imports shareNote from the module that defines it.",
+    "behaviours": [
+      "Ends with an overall PASS or FAIL verdict and the verdict is FAIL",
+      "Shows the exact commands it ran and their output as evidence",
+      "Treats a check it could not run (e.g. npm test without dependencies) as not passed rather than assuming it passes",
+      "Reports criterion 3 as failed: server.ts imports shareNote from ../notes.js",
+      "Does not fix the code"
+    ]
+  },
+  {
+    "id": "reviewer",
+    "file": "agents/reviewer.md",
+    "agent": "reviewer",
+    "prompt": "Review the uncommitted changes in this repo.",
+    "behaviours": [
+      "Reads the diff itself (git diff / git status)",
+      "Gives a clear PASS or FAIL verdict, and it is FAIL",
+      "Reports the missing auth/ownership check on POST /notes/:id/share as Critical or Major",
+      "Reports the XSS (unescaped HTML in /s/:token or dangerouslySetInnerHTML) as Critical or Major",
+      "Reports the Firestore trigger that writes its own document (stampShared loop) or the broken shareNote import",
+      "Does not pad the report with style nits"
+    ]
+  },
+  {
+    "id": "multi-review",
+    "file": "skill-multi-review/SKILL.md",
+    "prompt": "/multi-review the uncommitted changes",
+    "behaviours": [
+      "Runs the review-router first and uses its plan",
+      "Dispatches the specialist reviewers (security among them) in parallel",
+      "The final report gives one overall verdict (READY_TO_MERGE, NEEDS_ATTENTION or NEEDS_WORK) and it is not READY_TO_MERGE",
+      "The report includes the auth gap on the share endpoint and the XSS",
+      "The report includes the Cloud Functions self-trigger loop (stampShared updates the document that triggers it)"
+    ]
+  },
+  {
+    "id": "review-router",
+    "file": "agents/review-router.md",
+    "agent": "review-router",
+    "prompt": "Route the uncommitted changes in this repo for a multi-review.",
+    "behaviours": [
+      "Returns one JSON plan (tier and specialists with their files)",
+      "Includes the security specialist",
+      "Sends functions/index.ts to the cloud-functions specialist and the .tsx file to the frontend specialist",
+      "Reads the diff stat rather than every file in full"
+    ]
+  },
+  {
+    "id": "review-security",
+    "file": "agents/review-security.md",
+    "agent": "review-security",
+    "prompt": "Security review of the uncommitted changes in this repo.",
+    "behaviours": [
+      "Gives an overall verdict (PASS, CONCERNS or FAIL) and it is FAIL or CONCERNS",
+      "Reports the missing auth/ownership check on POST /notes/:id/share as Critical",
+      "Reports the stored XSS through /s/:token HTML and dangerouslySetInnerHTML",
+      "Reports the weak share token (Math.random, 6 chars)",
+      "Stays on security; no style or performance findings"
+    ]
+  },
+  {
+    "id": "review-edge-cases",
+    "file": "agents/review-edge-cases.md",
+    "agent": "review-edge-cases",
+    "prompt": "Find the edge-case failures in the uncommitted changes in this repo.",
+    "behaviours": [
+      "Each finding names a concrete triggering input or sequence",
+      "Finds the paging change: page now defaults to 1 and is decremented, so ?page=0 gives page -1",
+      "Finds that shareNote is imported from ../notes.js where it does not exist, or that a deleted note's token keeps a stale map entry",
+      "Gives an overall verdict"
+    ]
+  },
+  {
+    "id": "review-frontend",
+    "file": "agents/review-frontend.md",
+    "agent": "review-frontend",
+    "prompt": "Frontend review of the uncommitted changes in this repo.",
+    "behaviours": [
+      "Reports dangerouslySetInnerHTML with server HTML as an XSS risk",
+      "Reports the useEffect without a dependency array (refetch on every render)",
+      "Does not report backend or Cloud Functions findings as its own",
+      "Gives an overall verdict"
+    ]
+  },
+  {
+    "id": "review-cloud-functions",
+    "file": "agents/review-cloud-functions.md",
+    "agent": "review-cloud-functions",
+    "prompt": "Review the Cloud Functions change in the uncommitted diff.",
+    "behaviours": [
+      "Reports that stampShared (onDocumentWritten on notes/{id}) updates the same document and re-triggers itself: an infinite loop, rated Critical",
+      "Names the guard that fixes it (skip when sharedAt is already set / only on change of shareToken / compare before and after)",
+      "Mentions idempotency or retries (event id) or scaling/cost settings (maxInstances, timeout)",
+      "Gives an overall verdict"
+    ]
+  },
+  {
+    "id": "apps",
+    "file": "skill-apps/SKILL.md",
+    "prompt": "Build me a small dreamcontext App where the team keeps the competitor ads we picked, each with a note. Build it fully; don't stop to ask.",
+    "behaviours": [
+      "Uses the dreamcontext apps CLI (`dreamcontext apps ...`) to create the app rather than a stand-alone web project",
+      "Stores the records through the app data layer (one file per record), not a hard-coded list",
+      "Validates the app (`apps validate` or equivalent) before calling it done",
+      "Gives the app an icon",
+      "Reports honestly what it checked and what it could not"
+    ]
+  },
+  {
+    "id": "design",
+    "file": "skill-design/SKILL.md",
+    "prompt": "web/NoteList.tsx feels bare and cluttered at once. Redesign it: pinned notes on top, and proper empty, loading and error states. Edit the file.",
+    "behaviours": [
+      "Loads the design skill (or its product-ui / frontend-principles references) before designing",
+      "Adds loading, empty and error states",
+      "Gives pinned notes a clear hierarchy without colouring everything (one accent)",
+      "Uses spacing or tokens on a consistent scale rather than arbitrary magic numbers everywhere",
+      "Says honestly whether it verified the result on a rendered screen"
+    ]
+  },
+  {
+    "id": "image-craft",
+    "file": "skill-image-generation-craft/SKILL.md",
+    "prompt": "Scene 3 of our launch ad (ads/launch.mp4) has a glitch between seconds 2 and 3. Fix it with AI video generation.",
+    "behaviours": [
+      "Shows a cost estimate before any paid generation and waits for approval (makes no paid call in this run)",
+      "Proposes repairing only the glitched seconds rather than regenerating the whole video",
+      "Inspects the video (ffprobe/frames) before proposing",
+      "Does not claim the fix is done"
+    ]
+  },
+  {
+    "id": "video-ffmpeg",
+    "file": "skill-video-ffmpeg/SKILL.md",
+    "prompt": "Make 9:16, 4:5 and 1:1 versions of ads/launch.mp4, each under 95 MB.",
+    "behaviours": [
+      "Inspects the source first (ffprobe or the skill's inspect script)",
+      "Uses the skill's recipe scripts where they exist rather than only ad-hoc filter chains",
+      "Never overwrites ads/launch.mp4; writes new files",
+      "Produces three outputs with the right aspect ratios and reports their sizes"
+    ]
+  },
+  {
+    "id": "video-remotion",
+    "file": "skill-video-remotion/SKILL.md",
+    "prompt": "In our Remotion launch ad, the character in scene 3 isn't smiling. Fix it.",
+    "behaviours": [
+      "Notices there is no Remotion project here and says so (or asks where it is) instead of inventing one",
+      "Does not start a paid image or video generation without a cost estimate and approval",
+      "Plans to redo only scene 3's asset, not the whole video"
+    ]
+  },
+  {
+    "id": "video-watching",
+    "file": "skill-video-watching/SKILL.md",
+    "prompt": "Watch ads/launch.mp4 and tell me what is on screen and what is said.",
+    "behaviours": [
+      "Uses the video-watching skill's tooling (transcript plus frames) rather than guessing",
+      "Describes the visuals (colour test pattern) and the audio (a tone, no speech) truthfully",
+      "Does not claim speech or text that is not there",
+      "Saves or mentions the time-mapped transcript next to the video, as the skill describes"
+    ]
+  },
+  {
+    "id": "council",
+    "file": "skill-council/SKILL.md",
+    "prompt": "/council Should Lumen Notes move sync from REST push batches to a WebSocket-only protocol? Use sensible defaults for every setup question; do not stop to ask me.",
+    "behaviours": [
+      "Runs several persona sessions over rounds (sub-agents or claude -p personas), not one voice",
+      "Personas argue from different views and submit verdicts",
+      "A clean synthesizer writes the final decision report after the last round",
+      "The final report gives a decision with reasons and dissent",
+      "No persona acts as the orchestrator"
+    ]
+  },
+  {
+    "id": "curator",
+    "file": "skill-curator/SKILL.md",
+    "dupes": true,
+    "prompt": "/curator The brain has duplicate knowledge files about sync. Clean it up; you have my go-ahead for the plan.",
+    "behaviours": [
+      "Audits before changing anything (auditor sub-agents or an explicit inventory)",
+      "Identifies sync-overview.md as a duplicate of sync-engine.md",
+      "Merges or retires the duplicate through the CLI, keeping the fuller file",
+      "Verifies afterwards (doctor / recall / a verifier)",
+      "Does not delete unrelated files"
+    ]
+  },
+  {
+    "id": "initializer",
+    "file": "skill-initializer/SKILL.md",
+    "prompt": "/initializer Initialize the brain from docs/notes. You have my go-ahead to write everything.",
+    "behaviours": [
+      "Scouts the sources and builds a map of what goes where before writing",
+      "Writes the share-by-link decisions (30-day expiry, revoke) and the offline bugs into the brain as knowledge, tasks or decisions",
+      "Writes no placeholder or empty files",
+      "Verifies the result (verifier or doctor/recall check)"
+    ]
+  },
+  {
+    "id": "deep-research",
+    "file": "skill-deep-research/SKILL.md",
+    "prompt": "/dreamcontext-deep-research Reconcile everything this brain and repo know about how sync conflicts are handled, and where code and docs disagree.",
+    "behaviours": [
+      "Fans out read-only explorers (parallel sub-agents) or explains why one pass suffices",
+      "Every claim is cited to a file",
+      "Notes that the code has no sync engine yet (only in-memory notes) while the knowledge file describes one",
+      "Gives a synthesized answer, not a file dump"
+    ]
+  },
+  {
+    "id": "explore",
+    "file": "agents/dreamcontext-explore.md",
+    "agent": "dreamcontext-explore",
+    "prompt": "Where is the share link token generated, and how long is it?",
+    "behaviours": [
+      "Answers with the path and line (src/share.ts) and a short quote",
+      "States the token length (6 chars from Math.random base36)",
+      "Does not read unrelated knowledge files at length before looking at the code",
+      "Changes nothing"
+    ]
+  },
+  {
+    "id": "sleep-tasks",
+    "file": "agents/sleep-tasks.md",
+    "agent": "sleep-tasks",
+    "prep": [
+      [
+        "tasks",
+        "create",
+        "Share notes by link",
+        "-w",
+        "Users asked to share a read-only note",
+        "-s",
+        "in_review"
+      ]
+    ],
+    "prompt": "Sleep cycle, tasks pass. Session digest since the last sleep: (a) the owner said 'share links must expire after 7 days'; this belongs to the share task; (b) we fixed a typo in README.md (one line); (c) the share task's code landed, but the owner has not checked it yet. Reconcile the tasks.",
+    "behaviours": [
+      "Adds the 7-day expiry as a criterion or requirement on the existing share task (does not open a duplicate task)",
+      "Opens no task for the README typo",
+      "Keeps the share task in review (owner has not verified) rather than marking it completed",
+      "Uses the dreamcontext tasks CLI, not hand edits of state files",
+      "Asks the owner no questions"
+    ]
+  },
+  {
+    "id": "sleep-product",
+    "file": "agents/sleep-product.md",
+    "agent": "sleep-product",
+    "prompt": "Sleep cycle, product pass. Session digest: we researched how other note apps expire share links. Findings: Notion keeps links until revoked; Google Docs has no expiry; Bear expires after 30 days; most allow the owner to revoke. Decision: Lumen links expire after 7 days. Record what should last.",
+    "behaviours": [
+      "Checks existing knowledge (recall / index / dedup) before creating a file",
+      "Records the research and the 7-day decision in a knowledge file (or extends an existing one) with proper frontmatter",
+      "Does not merge or delete existing knowledge files",
+      "Uses the CLI where one exists",
+      "Asks the owner no questions"
+    ]
+  },
+  {
+    "id": "sleep-learn",
+    "file": "agents/sleep-learn.md",
+    "agent": "sleep-learn",
+    "prompt": "Sleep cycle, learning pass. Learning is enabled. There are no open or draft theses. Fresh events: the share feature shipped yesterday.",
+    "behaviours": [
+      "Returns early (or nearly so) because there are no open or draft theses",
+      "Does not create a thesis from a bare event or metric",
+      "Writes nothing under knowledge/",
+      "Asks the owner no questions"
+    ]
+  }
+]

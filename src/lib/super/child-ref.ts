@@ -59,6 +59,7 @@ const CHILD_FIELDS: Record<string, { one?: string[]; many?: string[] }> = {
   end: { one: ['child'], many: ['children'] },
   merge: { many: ['children'] },
   delegate: { one: ['succeeds'] },
+  'team-answer': { one: ['after'] },
 };
 const CHILD_CARD_KINDS = new Set(['chat', 'browser']);
 

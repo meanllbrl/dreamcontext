@@ -4,6 +4,7 @@ import './hide-windows.js';
 import chalk from 'chalk';
 import { dreamcontextVersion } from '../lib/manifest.js';
 import { createProgramFor } from './lazy-program.js';
+import { sandboxRefusalHint } from '../lib/sandbox-hint.js';
 
 // The whole command tree (`./program.js`), the interactive menu and the banner are imported only
 // on the starts that need them: a start naming one command loads that command alone (see
@@ -37,6 +38,14 @@ async function main() {
     return;
   }
 
+  // Inside Codex's sandbox, a Codex policy start's named verbs (super, tasks deliver/review,
+  // automations propose) run on the host through the bridge (host-relay.ts), whatever the model asks.
+  if (process.env.CODEX_SANDBOX && process.env.DREAMCONTEXT_HOST_RELAY) {
+    const { relayToHost } = await import('../lib/agent-runtime/adapters/codex/host-relay.js');
+    const code = await relayToHost(process.argv.slice(2));
+    if (code !== null) { process.exitCode = code; return; }
+  }
+
   const program = (await createProgramFor(firstArg)) ?? (await import('./program.js')).createProgram();
 
   // If no arguments, show banner + enter interactive mode
@@ -50,6 +59,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(chalk.red('✗') + ' ' + err.message);
+  console.error(chalk.red('✗') + ' ' + err.message + sandboxRefusalHint(err));
   process.exit(1);
 });

@@ -1,11 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useApi, useVault } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
 import { ConfigSheet, ConfirmSheet, Sheet, UpdateSheet, useShareT } from './ShareSheets';
 import { AppIcon } from './AppIcon';
 import { About, CanList, FactStrip, ProductTop, Shots, WhatsNew, shortDate, type CanLine, type StoreEntry } from './StorePage';
-import { askAgent, handOff } from './askAgent';
+import { askAgentSoon as askAgent, handOff } from './handOff';
 import { routePublish } from './publishHandoff';
 import { openSuperFromPage, readSuperPresence, sendFromPage } from '../../lib/superPageBridge';
 import { settingsPrompt } from './settingsPrompt';
@@ -15,7 +15,11 @@ import { copyPreservingUnicode } from '../../lib/clipboard';
 import { AppDataLine, AppDataTileLine, type AppDataView } from './AppDataNotice';
 import { LiveShareButton } from '../shares/ShareSheet';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
+import { WidgetSheet } from './WidgetSheet';
 import { revealPath } from '../../lib/reveal';
+import { PhoneInstallSheet } from '../phone/glass/PhoneInstallSheet';
+import { PgIcon } from '../phone/glass/icons';
+import './appTile.css';
 
 /** One app as `GET /api/apps` returns it (src/server/routes/apps.ts `publicStatus`). */
 export interface AppRow {
@@ -52,6 +56,12 @@ export interface AppRow {
   tools?: { count: number; change: number; audit: 'ok' | 'drift' | 'unaudited' | 'unknown' | string; missing: string[] } | null;
   schedules?: Array<{ id: string; enabled: boolean; next: string | null; last: { at: string; status: string; code: string | null } | null }>;
   mcp?: Array<{ name: string; state: string; source: string | null; message?: string }>;
+  /** It declares a phone widget (telefon-widget D7). */
+  widget?: boolean;
+  /** How many phone widgets it declares (widget-coklu-gorsel C4). */
+  widgets?: number;
+  /** On the phone only (app-sabit-pwa C5): this Mac can open it on its own permanent address. */
+  phone?: { canOpen: boolean };
   /** Shared apps (src/server/routes/apps-share.ts `shareStatus`). */
   origin?: 'own' | 'installed';
   source?: { fullName: string; owner: string; mode?: 'following' | 'own'; public: boolean; autoUpdate: boolean; available: string | null; problem: 'no_access' | 'moved' | 'not_forward' | null; lastCheck?: string | null; lastUpdate?: { to: string; at: string; auto: boolean; depsFailed?: string } | null } | null;
@@ -68,7 +78,7 @@ export interface AppRow {
 }
 
 /** `live`: the live-link form (asked for by the app window's own Paylaş button). */
-export type ShareOpen = 'config' | 'update' | 'detach' | 'uninstall' | 'live' | null;
+export type ShareOpen = 'config' | 'update' | 'detach' | 'uninstall' | 'live' | 'widget' | null;
 
 function when(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -77,17 +87,23 @@ function when(iso: string | null | undefined): string {
 }
 
 const STATE_TONE: Record<string, string> = {
-  running: 'good', starting: 'busy', updating: 'busy', error: 'bad', stopped: 'idle',
+  running: 'good', starting: 'busy', updating: 'busy', error: 'bad', stopped: 'idle', idle: 'idle',
 };
 
 /** The icon URL the page may draw: a raster the app really has, never the placeholder letter. */
 export function appIconSrc(app: Pick<AppRow, 'slug' | 'hasIcon' | 'iconPlaceholder' | 'iconStamp'>, vault: string, canLaunch: boolean): string | null {
   // `r` busts the image cache when the owner's logo changes (the URL stays the same otherwise).
-  return app.hasIcon && !app.iconPlaceholder && canLaunch ? `/api/apps/${encodeURIComponent(app.slug)}/icon?vault=${encodeURIComponent(vault)}${app.iconStamp ? `&r=${app.iconStamp}` : ''}` : null;
+  // The phone (canLaunch false) draws it too: the icon route serves an exposed project's App there.
+  return app.hasIcon && !app.iconPlaceholder && (canLaunch || isMacPhoneSurface()) ? `/api/apps/${encodeURIComponent(app.slug)}/icon?vault=${encodeURIComponent(vault)}${app.iconStamp ? `&r=${app.iconStamp}` : ''}` : null;
 }
 
-function stateOf(app: AppRow): string {
-  return app.stoppedByOwner ? 'stopped' : app.state;
+/**
+ * The state a tile shows. A backend the idle sweep stopped is `idle` ("Açınca başlar"): opening it
+ * starts it, so it never reads as "Durduruldu", which is only the owner's own Stop (apps-server-off).
+ */
+export function stateOf(app: Pick<AppRow, 'state' | 'stoppedByOwner'>): string {
+  if (app.stoppedByOwner) return 'stopped';
+  return app.state === 'stopped' ? 'idle' : app.state;
 }
 
 /** One small badge per tile, the most useful first: settings missing, an update, my own copy. */
@@ -117,12 +133,245 @@ function useRun(slug: string, onChanged: () => void) {
   return { busy, err, setErr, run };
 }
 
+// ─── "Telefonda aç" (app-sabit-pwa D9, C5): the phone opens an App on its own permanent address ───
+
+/** The phone route that mints the owner-open ticket and answers the App's install page URL. */
+export function phoneOpenPath(hash: string): string {
+  return `/handsfree/apps/${encodeURIComponent(hash)}/open`;
+}
+
+/** The only page the answer may send the phone to: the App host's install page. */
+const PHONE_INSTALL_PATH = '/__share/install';
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/**
+ * The answer's `url`, if it is the App host's install page: https (http only on loopback, the
+ * local verify's stand-in hosts) and exactly `/__share/install`. Anything else is refused, so a
+ * bad answer can never send the phone somewhere else.
+ */
+export function phoneOpenUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 2048) return null;
+  let u: URL;
+  try { u = new URL(raw); } catch { return null; }
+  const secure = u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK_HOSTS.has(u.hostname));
+  if (!secure || u.username || u.password || u.pathname !== PHONE_INSTALL_PATH) return null;
+  return u.toString();
+}
+
+/** The i18n key of a refused open (C5), or null: the server's own message then shows. */
+export function phoneOpenErrorKey(status: number, code: string): string | null {
+  if (status === 403 && code === 'not_kept') return 'apps.phone.err.notKept';
+  if (status === 404) return 'apps.phone.err.notFound';
+  if (status === 409 && code === 'no_fixed_address') return 'apps.phone.err.noAddress';
+  if (status === 409 && code === 'app_stopped') return 'apps.phone.err.stopped';
+  if (status === 409 && code === 'edge_full') return 'apps.phone.err.full';
+  if (status === 503 && code === 'host_not_ready') return 'apps.phone.err.notReady';
+  if (status === 503 && code === 'address_down') return 'apps.phone.err.addressDown';
+  if (status === 503 && code === 'edge_outdated') return 'apps.phone.err.edgeOutdated';
+  return null;
+}
+
+export type PhoneOpenResult = { ok: true } | { ok: false; key: string | null; message: string };
+
+/**
+ * Where one tap's open stands, for the line under its button: `ask` = the Mac is being asked,
+ * `address` = the App's permanent address is being made at dreamcontext.app, `reach` = it is made
+ * and the Mac waits for it to answer through Cloudflare (the server's `step`).
+ */
+export type PhoneOpenStep = 'ask' | 'address' | 'reach';
+
+function errFacts(e: unknown): { status: number; code: string; message: string; step: string; name: string } {
+  const x = e as { status?: unknown; code?: unknown; message?: unknown; step?: unknown; name?: unknown } | null;
+  return {
+    name: typeof x?.name === 'string' ? x.name : '',
+    status: typeof x?.status === 'number' ? x.status : 0,
+    code: typeof x?.code === 'string' ? x.code : '',
+    message: typeof x?.message === 'string' ? x.message : String(e),
+    step: typeof x?.step === 'string' ? x.step : '',
+  };
+}
+
+/**
+ * How long one tap keeps "Açılıyor" while the App's address comes up. A fresh host record takes
+ * 60-200 s to route at Cloudflare (measured 7 Dec: 66 s on the Mac, 150-200 s on the phone), so
+ * 40 s ended in "try again" while the address was still coming (telefon-app-acilis-hiz). Every
+ * phone-openable App is now kept warm, so this is the rare cold path's ceiling, not its wait.
+ */
+export const PHONE_OPEN_PATIENCE_MS = 180_000;
+
+/**
+ * A failure on the way to the Mac, not its answer: the phone's own request deadline (`timeout`) or
+ * a connection that dropped (fetch's TypeError, "Load failed"). Asked again within the patience.
+ * A 2xx whose body is not JSON (a captive portal page) is neither: it fails at once.
+ */
+function lostOnTheWay(f: { status: number; code: string; name: string }): boolean {
+  if (f.status === 0) return f.code === 'timeout' || f.name === 'TypeError';
+  // Cloudflare's own page while the tunnel is down (no JSON code from the Mac): still on the way.
+  return (f.status === 502 || f.status === 504 || f.status === 530) && f.code === '';
+}
+
+/** The longest pause between asks while the connection keeps dropping at once (an offline phone). */
+const LOST_PAUSE_MAX_MS = 5000;
+
+/**
+ * Ask the Mac for the App's install page and go there. `503 host_not_ready` (its address is still
+ * coming up; the minted ticket keeps the host in the set) and a request lost on the way are asked
+ * again until {@link PHONE_OPEN_PATIENCE_MS} ran out (the last ask may still run its own 25 s
+ * deadline), then the reason in the owner's words; each
+ * answer's step goes to `onStep`. Every other refusal (`address_down` included: the lease failed,
+ * waiting will not help) answers at once.
+ * `post`, `go` and `now` are injected so the flow is tested without a browser.
+ */
+export async function openAppOnPhone(
+  hash: string, post: (path: string) => Promise<unknown>, go: (url: string) => void,
+  o: { now?: () => number; patienceMs?: number; pauseMs?: number; alive?: () => boolean; onStep?: (step: PhoneOpenStep) => void } = {},
+): Promise<PhoneOpenResult> {
+  const now = o.now ?? Date.now;
+  // The tile left the screen (another tab, another project): stop asking and never move the phone.
+  const alive = o.alive ?? (() => true);
+  const gone: PhoneOpenResult = { ok: false, key: null, message: '' };
+  const until = now() + (o.patienceMs ?? PHONE_OPEN_PATIENCE_MS);
+  const pause = o.pauseMs ?? 500;
+  // Doubles on each dropped connection (an offline phone fails at once), back to `pause` on an answer.
+  let lostPause = pause;
+  o.onStep?.('ask');
+  for (;;) {
+    try {
+      const r = await post(phoneOpenPath(hash));
+      if (!alive()) return gone;
+      const url = phoneOpenUrl((r as { url?: unknown } | null)?.url);
+      if (!url) return { ok: false, key: 'apps.phone.err.badUrl', message: '' };
+      go(url);
+      return { ok: true };
+    } catch (e) {
+      const f = errFacts(e);
+      if (!alive()) return gone;
+      // A request that timed out on the way (the phone's 25 s deadline over a slow tunnel) is asked
+      // again too: it was the owner's "timeout" and a second Open (telefon-app-acilis-hiz).
+      const lost = lostOnTheWay(f);
+      const notReady = f.status === 503 && f.code === 'host_not_ready';
+      if ((lost || notReady) && now() < until) {
+        if (f.step === 'address' || f.step === 'reach') o.onStep?.(f.step);
+        const wait = lost ? lostPause : pause;
+        // `pause` 0 (the tests) turns the backoff off too.
+        lostPause = lost && pause > 0 ? Math.min(lostPause * 2, LOST_PAUSE_MAX_MS) : pause;
+        if (wait > 0) await new Promise((res) => setTimeout(res, wait));
+        if (!alive()) return gone;
+        continue;
+      }
+      // Patience ran out on the way: the Mac never answered, said in the owner's words, never the
+      // browser's or the request layer's English.
+      if (lost) return { ok: false, key: 'apps.phone.err.unreachable', message: f.message };
+      // No code from the Mac (a 2xx that was not JSON, a captive portal or an edge HTML page): the
+      // answer never came from the Mac, so its words are ours, never the browser's or a bare status.
+      const key = phoneOpenErrorKey(f.status, f.code) ?? (f.code === '' ? 'apps.phone.err.unreachable' : null);
+      return { ok: false, key, message: f.message };
+    }
+  }
+}
+
+/** "Telefonda aç" is offered only on the phone, for an App this Mac can put on its permanent address. */
+export function canOpenOnPhone(app: Pick<AppRow, 'phone' | 'orphan'>, phoneSurface: boolean): boolean {
+  return phoneSurface && !app.orphan && app.phone?.canOpen === true;
+}
+
+/** How long "Açılıyor" may hold after the phone was sent to the install page before the button is free again. */
+export const PHONE_OPEN_RELEASE_MS = 4000;
+
+type ReturnWatchTarget = Pick<Window, 'addEventListener' | 'removeEventListener'> & { document: Pick<Document, 'visibilityState'> };
+
+/**
+ * After "Telefonda aç" sent the phone away, free the button when the user comes back: a back
+ * swipe restores this page from the bfcache (`pageshow` persisted), a return to the installed
+ * app makes it visible again, and a navigation that never left (a download, a refused open)
+ * runs out after `ms`. Returns the cleanup; `release` runs at most once.
+ */
+export function watchPhoneReturn(win: ReturnWatchTarget, release: () => void, ms = PHONE_OPEN_RELEASE_MS): () => void {
+  let done = false;
+  const finish = () => { if (done) return; done = true; cleanup(); release(); };
+  const onShow = (e: Event) => { if ((e as PageTransitionEvent).persisted) finish(); };
+  const onVisible = () => { if (win.document.visibilityState === 'visible') finish(); };
+  const timer = setTimeout(finish, ms);
+  function cleanup() {
+    clearTimeout(timer);
+    win.removeEventListener('pageshow', onShow);
+    win.removeEventListener('visibilitychange', onVisible);
+  }
+  win.addEventListener('pageshow', onShow);
+  win.addEventListener('visibilitychange', onVisible);
+  return () => { done = true; cleanup(); };
+}
+
+/**
+ * The progress line of an open in flight: its step, and past the first moment the seconds since the
+ * tap ("Adresi hazırlanıyor" · "24 sn"). Two parts: only the step is a live region, so a screen
+ * reader says each new step once, never a number every second.
+ */
+export function phoneOpenProgress(step: PhoneOpenStep, elapsedMs: number, t: (key: string) => string): { step: string; seconds: string | null } {
+  const s = Math.max(0, Math.floor(elapsedMs / 1000));
+  return { step: t(`apps.phone.step.${step}`), seconds: s < 2 ? null : t('apps.phone.step.seconds').replace('{n}', String(s)) };
+}
+
+/** The line under "Açılıyor…" while an open runs (tile and page alike). */
+function PhoneOpenProgressLine({ progress }: { progress: { step: string; seconds: string | null } | null }) {
+  if (!progress) return null;
+  return (
+    <p className="app-card__muted" data-testid="app-phone-progress">
+      <span role="status">{progress.step}</span>
+      {progress.seconds && <span aria-hidden="true"> · {progress.seconds}</span>}
+    </p>
+  );
+}
+
+function usePhoneOpen(hash: string) {
+  const api = useApi();
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState(0);
+  const [step, setStep] = useState<PhoneOpenStep | null>(null);
+  const [since, setSince] = useState(0);
+  const [, tick] = useState(0);
+  // The line's seconds move while the open runs (and stop once the phone has left for the App).
+  useEffect(() => {
+    if (!busy || !step) return;
+    const id = window.setInterval(() => tick((n) => n + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [busy, step]);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // The page may never unload (bfcache, a return from the installed app): busy is cleared then.
+  useEffect(() => {
+    if (!leaving) return;
+    return watchPhoneReturn(window, () => { setBusy(false); setStep(null); });
+  }, [leaving]);
+  const open = async () => {
+    if (busy) return;
+    setBusy(true); setErr(null); setSince(Date.now()); setStep(null);
+    const r = await openAppOnPhone(hash, (path) => api.post(path, {}), (url) => window.location.assign(url), {
+      alive: () => mounted.current,
+      onStep: (s) => { if (mounted.current) setStep(s); },
+    });
+    if (!mounted.current) return;
+    setStep(null);
+    if (r.ok) { setLeaving((n) => n + 1); return; }
+    setErr(r.key ? t(r.key) : r.message); setBusy(false);
+  };
+  const progress = busy && step ? phoneOpenProgress(step, Date.now() - since, t) : null;
+  return { busy, err, open, progress };
+}
+
 /**
  * A tile on the Apps shelf (app-paylasim-magaza r2 section 2): the icon carries it, then the name,
  * one line (its state, or who it came from), at most one badge, and Open. The tile opens the app's
  * own page, where everything else lives.
  */
-export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onChanged }: { app: AppRow; vault: string; canLaunch: boolean; onOpen: () => void; onChanged: () => void }) {
+export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onChanged, glass }: {
+  app: AppRow; vault: string; canLaunch: boolean; onOpen: () => void; onChanged: () => void;
+  /** The phone's glass Apps tab (pwa-liquid-glass D18, decision A): a tap opens the App on its own
+   *  address, ⋯ raises the install sheet, and with the Mac asleep the tap wakes it. */
+  glass?: { asleep: boolean; onAsleep: () => void };
+}) {
   // An orphan (its project is not on this Mac) is shown, never acted on: nothing here sends a request.
   const canLaunch = surfaceCanLaunch && !app.orphan;
   const { t } = useI18n();
@@ -130,13 +379,37 @@ export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onCha
   const state = stateOf(app);
   const live = (app.windows ?? 0) > 0;
   const { busy, err, run } = useRun(app.slug, onChanged);
+  const phone = usePhoneOpen(app.hash);
+  const onPhone = canOpenOnPhone(app, isMacPhoneSurface());
+  const [installOpen, setInstallOpen] = useState(false);
   const badge = tileBadge(app);
   const shared = sharedLine(app);
-  const sub = app.orphan ? t('apps.orphan')
+  const sub = glass?.asleep ? t('phone.apps.asleep') : app.orphan ? t('apps.orphan')
     : app.origin === 'installed' && app.source ? ts('store.by', { who: app.source.owner }) : shared && !live && state !== 'running' && state !== 'error' ? t(shared) : `${t(`apps.state.${state}`)}${live ? ` · ${t('apps.windowOpen')}` : ''}`;
+  const tileTap = !glass ? onOpen
+    : () => { if (glass.asleep) glass.onAsleep(); else if (onPhone) void phone.open(); else onOpen(); };
   return (
     <article className="app-tile" data-state={state}>
-      <button type="button" className="app-tile__open" onClick={onOpen} aria-label={ts('store.openPage', { name: app.name })}>
+      {glass && onPhone ? (
+        <>
+          <button type="button" className="app-tile__more" aria-label={t('phone.apps.more')} onClick={() => setInstallOpen(true)} data-testid="app-phone-more">
+            <PgIcon name="more" size={20} stroke={2.4} />
+          </button>
+          <PhoneInstallSheet
+            open={installOpen}
+            name={app.name}
+            onOpen={() => { setInstallOpen(false); if (glass.asleep) glass.onAsleep(); else void phone.open(); }}
+            onClose={() => setInstallOpen(false)}
+            labels={{
+              title: t('phone.install.title').replace('{name}', () => app.name), sub: t('phone.install.sub'), step1: t('phone.install.step1'),
+              step2a: t('phone.install.step2a'), step2b: t('phone.install.step2b'), step2c: t('phone.install.step2c'),
+              step3a: t('phone.install.step3a'), step3b: t('phone.install.step3b'), step3c: t('phone.install.step3c'),
+              open: t('phone.install.open'), notNow: t('phone.install.notNow'),
+            }}
+          />
+        </>
+      ) : null}
+      <button type="button" className="app-tile__open" onClick={tileTap} aria-label={ts('store.openPage', { name: app.name })}>
         <AppIcon src={appIconSrc(app, vault, canLaunch)} name={app.name} slug={app.slug} size={64} running={state === 'running'} />
         <span className="app-tile__text">
           <span className="app-tile__name">{app.name}</span>
@@ -149,11 +422,17 @@ export function AppTile({ app, vault, canLaunch: surfaceCanLaunch, onOpen, onCha
           <button type="button" className={state === 'running' || live ? 'app-tile__btn app-tile__btn--primary' : 'app-tile__btn'} disabled={busy !== null || !!app.orphan} title={app.orphan ? t('apps.orphan') : undefined} onClick={() => void run('launch')}>
             {busy === 'launch' ? t('apps.opening') : live ? t('apps.focus') : t('store.open')}
           </button>
+        ) : onPhone ? (
+          <button type="button" className="app-tile__btn app-tile__btn--primary" disabled={phone.busy} onClick={() => { if (glass?.asleep) glass.onAsleep(); else void phone.open(); }} data-testid="app-phone-open">
+            {phone.busy ? t('apps.opening') : t('apps.phone.open')}
+          </button>
         ) : <span className="app-card__mac-only">{t('apps.macOnly')}</span>}
       </div>
       {/* Its data is not decided yet (app-veri-ortak K9): said here on its own tile, never as a row above the shelves. */}
       <AppDataTileLine app={app} canLaunch={canLaunch} />
       {err && <p className="app-card__note app-card__note--bad">{err}</p>}
+      <PhoneOpenProgressLine progress={phone.progress} />
+      {phone.err && <p className="app-card__note app-card__note--bad" role="alert">{phone.err}</p>}
     </article>
   );
 }
@@ -184,6 +463,8 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
   const state = stateOf(app);
   const live = (app.windows ?? 0) > 0;
   const { busy, err, setErr, run } = useRun(app.slug, onChanged);
+  const phone = usePhoneOpen(app.hash);
+  const onPhone = canOpenOnPhone(app, isMacPhoneSurface());
   const [undoing, setUndoing] = useState(false);
   const store = useQuery({ queryKey: ['app-store', vault, app.slug], queryFn: () => api.get<OwnStore>(`/apps/${encodeURIComponent(app.slug)}/store`), staleTime: 10_000, enabled: canLaunch });
   const s = store.data;
@@ -277,7 +558,7 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
         actions={canLaunch ? (
           <>
             <button type="button" className="app-card__launch pp-btn-lg" disabled={busy !== null} onClick={() => void run('launch')}>{busy === 'launch' ? t('apps.opening') : live ? t('apps.focus') : t('store.open')}</button>
-            {app.hasBackend && state !== 'stopped' && <button type="button" className="app-card__stop" disabled={busy !== null} onClick={() => void run('stop')}>{t('apps.stop')}</button>}
+            {app.hasBackend && state !== 'stopped' && state !== 'idle' && <button type="button" className="app-card__stop" disabled={busy !== null} onClick={() => void run('stop')}>{t('apps.stop')}</button>}
             {/* Share sits beside Open (K7): an own app not shared yet. A shared one says so below. */}
             {!following && !app.publish && <button type="button" className="app-card__stop" disabled={handing} onClick={() => void handToClaude('private', false, true)}>{t('share.card.share')}</button>}
             {/* Live link (tunel-paylasim): a temporary door to the app running on this Mac, not a copy. */}
@@ -285,12 +566,20 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
               <LiveShareButton kind="app" vault={vault} slug={app.slug} name={app.name} agent={app.agent ?? null} stopped={!!app.stoppedByOwner} initialOpen={sheet === 'live'}
                 settingsLine={s?.can.find((c) => c.kind === 'settings')?.text ?? null} />
             )}
+            {/* Phone widget (telefon-widget D7): only an App that declares one, only on this Mac's own window. */}
+            {!isMacPhoneSurface() && app.widget && <button type="button" className="app-card__stop" onClick={() => setSheet('widget')}>{(app.widgets ?? 1) > 1 ? t('widget.open').replace('{n}', String(app.widgets)) : t('widget.open.one')}</button>}
             {s?.category && <span className="app-chip">{s.category}</span>}
           </>
+        ) : onPhone ? (
+          <button type="button" className="app-card__launch pp-btn-lg" disabled={phone.busy} onClick={() => void phone.open()} data-testid="app-phone-open">
+            {phone.busy ? t('apps.opening') : t('apps.phone.open')}
+          </button>
         ) : <span className="app-card__mac-only">{t(app.orphan ? 'apps.orphan' : 'apps.macOnly')}</span>}
       />
       <FactStrip facts={facts} />
       <div className="pp-notes-block">
+        <PhoneOpenProgressLine progress={phone.progress} />
+        {phone.err && <p className="app-card__note app-card__note--bad" role="alert">{phone.err}</p>}
         {canLaunch && !following && app.publish && <SharedWith app={app} vault={vault} />}
         {topErr && <p className="app-card__note app-card__note--bad" role="alert">{topErr}</p>}
         <AppDataLine app={app} canLaunch={canLaunch} onChanged={onChanged} />
@@ -398,6 +687,7 @@ export function AppPage({ app, vault, canLaunch: surfaceCanLaunch, initialSheet 
           {manageErr && <p className="app-card__note app-card__note--bad" role="alert">{manageErr}</p>}
         </section>
       )}
+      {sheet === 'widget' && <WidgetSheet slug={app.slug} name={app.name} onClose={() => setSheet(null)} />}
       {sheet === 'config' && <ConfigSheet slug={app.slug} name={app.name} iconSrc={appIconSrc(app, vault, canLaunch)} onClose={() => setSheet(null)} onDone={onChanged} />}
       {sheet === 'update' && <UpdateSheet slug={app.slug} name={app.name} from={app.source?.fullName ?? ''} onClose={() => setSheet(null)} onDone={() => { onChanged(); void store.refetch(); }} onDetach={() => setSheet('detach')} />}
       {(sheet === 'detach' || sheet === 'uninstall') && <ConfirmSheet kind={sheet} slug={app.slug} name={app.name} onClose={() => setSheet(null)} onDone={() => { onChanged(); if (sheet === 'uninstall') onClose(); }} />}

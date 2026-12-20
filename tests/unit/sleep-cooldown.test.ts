@@ -9,9 +9,12 @@ import {
   DEBT_SLEEPY,
   DEBT_MUST_SLEEP,
   RHYTHM_SESSIONS,
+  DEFAULT_SLEEP_THRESHOLDS,
   type SleepState,
   type Bookmark,
 } from '../../src/lib/sleep-consolidation.js';
+import { shouldStartAutoSleep } from '../../src/lib/auto-sleep.js';
+import { DEFAULT_SLEEP_TRIGGER } from '../../src/lib/setup-config.js';
 
 /**
  * Post-consolidation cooldown — the TIME half of the consolidation-cadence fix.
@@ -38,7 +41,7 @@ function baseState(over: Partial<SleepState> = {}): SleepState {
     knowledge_access: {},
     dashboard_changes: [],
     compaction_log: [],
-    recall_mode: 'hybrid',
+    recall_mode: 'haiku',
     consolidation_depth: null,
     pendingMigrationNotices: [],
     ...over,
@@ -117,66 +120,50 @@ describe('formatCooldownRemaining', () => {
   });
 });
 
-describe('directives respect the cooldown', () => {
+/**
+ * hafiza-yeni-yon D8: no directive asks for a sleep, so the cooldown no longer quiets a nag; it
+ * holds the BACKGROUND RUNNER instead (`shouldStartAutoSleep`): inside the window a score at the
+ * trigger waits, twice the trigger goes through, and a held lock still wins.
+ */
+describe('the cooldown holds the background runner', () => {
   const HALFWAY = SLEEP_COOLDOWN_MS / 2;
-
-  it('does NOT demand consolidation again right after one completed', () => {
-    const state = consolidatedAgo(HALFWAY, { debt: DEBT_MUST_SLEEP });
-    const d = getConsolidationDirective(state);
-    expect(d).not.toBeNull();
-    expect(d).toContain('Cooling down');
-    expect(d).not.toContain('CONSOLIDATION REQUIRED');
+  const decide = (state: SleepState, score: number) => shouldStartAutoSleep({
+    contextRoot: '/nonexistent/_dream_context', state, local: null,
+    thresholds: DEFAULT_SLEEP_THRESHOLDS, nowMs: Date.now(), score,
   });
 
-  it('silences the per-message reminder too — that is where the nagging is felt', () => {
-    const state = consolidatedAgo(HALFWAY, { debt: DEBT_MUST_SLEEP });
-    const r = userPromptReminder(state);
-    expect(r).not.toBeNull();
-    expect(r).toContain('Cooling down');
-    expect(r).not.toContain('CONSOLIDATION REQUIRED');
+  it('does NOT start another sleep right after one completed', () => {
+    expect(decide(consolidatedAgo(HALFWAY), DEFAULT_SLEEP_TRIGGER)).toMatchObject({ start: false, reason: 'cooldown' });
   });
 
-  it('goes fully silent below DEBT_DROWSY instead of emitting a cooling-down note', () => {
-    const state = consolidatedAgo(HALFWAY, { debt: DEBT_DROWSY - 1 });
-    expect(getConsolidationDirective(state)).toBeNull();
-    expect(userPromptReminder(state)).toBeNull();
+  it('starts normally once the window expires', () => {
+    expect(decide(consolidatedAgo(SLEEP_COOLDOWN_MS + 1000), DEFAULT_SLEEP_TRIGGER)).toMatchObject({ start: true });
   });
 
-  it('suppresses the rhythm advisory as well (it asks to consolidate too)', () => {
-    const state = consolidatedAgo(HALFWAY, { debt: 1, sessions_since_last_sleep: RHYTHM_SESSIONS });
-    expect(getConsolidationDirective(state)).toBeNull();
+  it('lets twice the trigger through even inside the window', () => {
+    expect(decide(consolidatedAgo(HALFWAY), 2 * DEFAULT_SLEEP_TRIGGER)).toMatchObject({ start: true });
   });
 
-  it('resumes normally once the window expires', () => {
-    const state = consolidatedAgo(SLEEP_COOLDOWN_MS + 1000, { debt: DEBT_MUST_SLEEP });
-    expect(getConsolidationDirective(state)).toContain('CONSOLIDATION REQUIRED');
-    expect(userPromptReminder(state)).toContain('CONSOLIDATION REQUIRED');
+  it('behaves as before for a brain that has never consolidated', () => {
+    expect(decide(baseState({ last_consolidated_at: null }), DEFAULT_SLEEP_TRIGGER)).toMatchObject({ start: true });
   });
 
-  it('never suppresses a hand-tagged ★★★ bookmark', () => {
-    // Salience 3 is only ever set by hand (auto-detectors top out at 2), so it
-    // is a deliberate "this matters now" and must survive the cooldown.
-    const state = consolidatedAgo(HALFWAY, { debt: 0, bookmarks: [critical('ship the migration before release')] });
-    expect(getConsolidationDirective(state)).toContain('CRITICAL BOOKMARKS');
-    expect(userPromptReminder(state)).toContain('critical bookmark');
+  it('an in-progress lock still wins over the cooldown override (no duplicate sleep)', () => {
+    const state = consolidatedAgo(HALFWAY, { sleep_started_at: new Date().toISOString() });
+    expect(decide(state, 2 * DEFAULT_SLEEP_TRIGGER)).toMatchObject({ start: false, reason: 'sleep-in-progress' });
   });
 
-  it('lets extreme debt through even inside the window', () => {
-    const state = consolidatedAgo(HALFWAY, { debt: DEBT_COOLDOWN_OVERRIDE });
-    expect(getConsolidationDirective(state)).toContain('CONSOLIDATION REQUIRED');
-  });
-
-  it('behaves exactly as before for a brain that has never consolidated', () => {
-    const state = baseState({ debt: DEBT_MUST_SLEEP, last_consolidated_at: null });
-    expect(getConsolidationDirective(state)).toContain('CONSOLIDATION REQUIRED');
-  });
-
-  it('an in-progress lock still wins over the cooldown (no duplicate sleep)', () => {
-    const state = consolidatedAgo(HALFWAY, {
-      debt: DEBT_MUST_SLEEP,
-      sleep_started_at: new Date().toISOString(),
-    });
-    expect(getConsolidationDirective(state)).toContain('already in progress');
+  it('and no directive speaks inside or outside the window, not even for a salience-3 bookmark', () => {
+    for (const state of [
+      consolidatedAgo(HALFWAY, { debt: DEBT_MUST_SLEEP }),
+      consolidatedAgo(SLEEP_COOLDOWN_MS + 1000, { debt: DEBT_MUST_SLEEP }),
+      consolidatedAgo(HALFWAY, { debt: 0, bookmarks: [critical('ship the migration before release')] }),
+      consolidatedAgo(HALFWAY, { debt: DEBT_COOLDOWN_OVERRIDE }),
+      consolidatedAgo(HALFWAY, { debt: 1, sessions_since_last_sleep: RHYTHM_SESSIONS }),
+    ]) {
+      expect(getConsolidationDirective(state)).toBeNull();
+      expect(userPromptReminder(state)).toBeNull();
+    }
   });
 });
 
@@ -193,11 +180,10 @@ describe('daily consolidation ceiling', () => {
     expect(Math.floor(DAILY_DEBT.p75 / DEBT_MUST_SLEEP)).toBe(1);
   });
 
-  it('never REQUIRES one on a median day — it only advises, and the user decides', () => {
+  it('a median day stays under Must Sleep, and no line asks for a sleep either way', () => {
     expect(DAILY_DEBT.median).toBeLessThan(DEBT_MUST_SLEEP);
     expect(DAILY_DEBT.median).toBeGreaterThanOrEqual(DEBT_SLEEPY);
-    expect(getConsolidationDirective(baseState({ debt: DAILY_DEBT.median })))
-      .toContain('CONSOLIDATION RECOMMENDED');
+    expect(getConsolidationDirective(baseState({ debt: DAILY_DEBT.median }))).toBeNull();
   });
 
   it('the cooldown alone bounds a 24h day to at most 8 windows — the threshold is the tighter limit', () => {
