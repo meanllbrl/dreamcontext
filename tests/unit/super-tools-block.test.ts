@@ -132,7 +132,7 @@ describe('the record keeps the tool a child runs on', () => {
     expect(chat).toMatch(/!isSuper && obj\.type === 'system' && obj\.subtype === 'init'[\s\S]{0,300}noteChildModel\(chatRegistryId, m(, ecoSpawn\.lowered)?\)\.then\(\(\) => \{ notedChildModel = m; \}/);
     // Only what `super resume` takes back: a `[1m]` id is never written.
     const inbox = readFileSync(join(__dirname, '../../src/lib/super/inbox.ts'), 'utf-8');
-    expect(inbox).toContain('if (!root || model.length > 60 || sanitizeModel(model) !== model) return;');
+    expect(inbox).toContain('if (!root || sanitizeModel(model) !== model) return;');
     // A turn never runs a tool: it reads the block the background refresh rendered.
     expect(chat).toContain('superOwnerToolsBlock({ text, block: toolsBlockNow(), delivered: superTools.delivered })');
     expect(chat).toContain("const superToolsSpawn = isSuper ? toolsBlockNow() : '';");

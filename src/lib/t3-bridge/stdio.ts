@@ -21,7 +21,7 @@ import { BridgeOpenTimeout, BridgeSession, toolLabel, type BridgeSessionOptions 
 import { isOpenRouterId } from '../model-id.js';
 import { openRouterModel } from '../openrouter/catalog.js';
 import { OPENROUTER_KEY_ENV, openRouterKey } from '../openrouter/key.js';
-import { NO_KEY_LINE, isModelMetadataNotice, notConnectedLine, openRouterErrorLine, openRouterLaunch, ownerShellExclude, statusInError, toolLabelFor } from '../openrouter/launch.js';
+import { NO_KEY_LINE, isModelMetadataNotice, isOpenRouterLine, notConnectedLine, openRouterErrorLine, openRouterLaunch, ownerShellExclude, statusInError, toolLabelFor } from '../openrouter/launch.js';
 import { syncAntigravitySkills } from '../antigravity-skills.js';
 import { syncAntigravityRoles } from '../agent-runtime/adapters/gemini/roles.js';
 import { findPackageDir } from '../catalog.js';
@@ -158,6 +158,7 @@ export function chatCapacityStep(i: {
 }
 
 /** The ack of a live mode switch on a tool whose policy rides its process env (D10). */
+export const OR_MODEL_REOPENS = 'An OpenRouter model change reopens this chat with the new model.';
 export const MODE_SWITCH_REOPENS = 'The permission mode changes on a fresh process: this conversation reopens with the new mode.';
 
 /** S1's one degraded start: an interactive Bypass whose gate hook could not be set up. */
@@ -442,6 +443,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   let shownText = '';
   /** The model the session runs on now (`set_model` moves it), for a capacity mark. */
   let currentModel = args.model;
+  /** A `set_model` to or from an OpenRouter model (plan openrouter-modeller D6): never a live switch. */
+  const orModelSwitch = (m: unknown): boolean => typeof m === 'string' && !!m && m !== currentModel && (!!orId || isOpenRouterId(m));
   const emit = (frame: WireFrame): void => {
     // No server capacity for the model (to-wire.ts `dc_capacity`): it is marked for 15 minutes on
     // this account (C5), keyed by the exact id the server named, else the one sent.
@@ -731,7 +734,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // D7: Codex's "Model metadata for <id> not found" item is not the owner's to read.
       if (frame.type === 'assistant' && isModelMetadataNotice(assistantText(frame))) { trace('drop', { type: 'model metadata notice' }); return; }
       // D10: a failed turn says what OpenRouter did in our words, never an upstream body.
-      if (frame.type === 'result' && frame.is_error && !frame.dc_synthetic && typeof frame.result === 'string' && frame.result) {
+      if (frame.type === 'result' && frame.is_error && !frame.dc_synthetic && typeof frame.result === 'string' && frame.result && !isOpenRouterLine(frame.result)) {
         frame = { ...frame, result: openRouterErrorLine(statusInError(frame.result), orRow.name) };
       }
     }
@@ -1027,12 +1030,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           return;
         }
         case 'set_model':
-          // An OpenRouter model's provider is fixed when Codex starts (plan openrouter-modeller D6):
-          // a change to or from one reopens the chat on a fresh process, never a live switch.
-          if (typeof req.model === 'string' && req.model && req.model !== currentModel && (orId || isOpenRouterId(req.model))) {
-            ack(frame.request_id, 'An OpenRouter model change reopens this chat with the new model.');
-            return;
-          }
+          // D6: an OpenRouter model change reopens the chat.
+          if (orModelSwitch(req.model)) { ack(frame.request_id, OR_MODEL_REOPENS); return; }
           // The owner's pick always wins over a model the ladder put in: nothing is set back.
           if (typeof req.model === 'string' && req.model) { session.setModel(req.model); currentModel = req.model; ladder.ownerSetModel(); }
           ack(frame.request_id);

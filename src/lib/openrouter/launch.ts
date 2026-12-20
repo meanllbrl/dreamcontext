@@ -126,6 +126,10 @@ export function openRouterErrorLine(status: number | null, name: string): string
   return `OpenRouter did not answer${status ? ` (${status})` : ''}.`;
 }
 
+/** One of the lines above (a frame already put in our words is never mapped again). */
+export const isOpenRouterLine = (text: string): boolean =>
+  /^OpenRouter (refused the key|credit ran out|is rate limiting|did not answer)/.test(text) || / is no longer on OpenRouter\. Pick another model\.$/.test(text);
+
 /** The HTTP status inside an error text Codex reports ("unexpected status 401 Unauthorized: ..."), or null. */
 export function statusInError(text: string): number | null {
   const m = /\b(?:status(?:\s+code)?|http)\s*[:=]?\s*(\d{3})\b/i.exec(text) ?? /\b(40[0-9]|42[0-9]|5\d\d)\s+(?:Unauthorized|Forbidden|Payment|Not Found|Too Many|Internal|Bad Gateway|Service)/i.exec(text);

@@ -4186,6 +4186,33 @@
       ]
     },
     {
+      "path": "openrouter",
+      "desc": "OpenRouter models: search, connect and disconnect the models the picker runs (on your OpenRouter key)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "openrouter connect",
+      "desc": "Connect a model so the picker and agents can run it",
+      "args": [
+        "<query...>"
+      ]
+    },
+    {
+      "path": "openrouter disconnect",
+      "desc": "Disconnect a model (a chat already running on it keeps going)",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
+      "path": "openrouter list",
+      "desc": "OpenRouter's models, newest first; a query matches every word and number in it (\"deepseek1214\")",
+      "args": [
+        "[query...]"
+      ]
+    },
+    {
       "path": "ops",
       "desc": "The project's working-facts card: staging and preview URLs, basic-auth variable NAMES, the screenshot script (data only, never a command)",
       "args": [],

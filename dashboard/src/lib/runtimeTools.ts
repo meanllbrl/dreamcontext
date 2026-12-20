@@ -19,6 +19,10 @@ export interface RuntimeCap { state: RuntimeCapState; why?: string }
 export interface RuntimeEffort { id: string; capacityUntil?: number }
 export interface RuntimeModel { id: string; label: string; family: string; efforts: RuntimeEffort[] }
 export interface RuntimeAccount { id: string; label: string; current: boolean }
+/** OpenRouter models on this Mac (plan openrouter-modeller C5): carried by the codex row, since
+ *  they run on Codex, apart from its accounts. Mirrors `OpenRouterProviderWire`. */
+export interface OpenRouterModelRow { id: string; name: string; contextLength: number | null; priceIn: number | null; priceOut: number | null; created: number | null }
+export interface OpenRouterProvider { ready: boolean; blocker: '' | 'no-key' | 'needs-codex'; models: OpenRouterModelRow[] }
 export interface RuntimeTool {
   id: string;
   label: string;
@@ -31,6 +35,8 @@ export interface RuntimeTool {
   capabilities: Record<string, RuntimeCap>;
   accounts: RuntimeAccount[];
   models: RuntimeModel[];
+  /** The codex row only: OpenRouter models (plan openrouter-modeller C5). Absent on an older server. */
+  providers?: { openrouter?: OpenRouterProvider };
 }
 export interface RuntimeToolsResponse { tools: RuntimeTool[] }
 
@@ -86,8 +92,45 @@ export function sameTool(a: string | null | undefined, b: string | null | undefi
   return !!ta && !!b && answersTo(ta, b);
 }
 
-/** The tool's own name ("Gemini"); an unknown id is shown as itself, capitalised. */
-export function toolLabel(id: string | null | undefined, tools: readonly RuntimeTool[] = latest): string {
+// ─── OpenRouter (plan openrouter-modeller D1, D6, D7) ───────────────────────────
+
+/** The picker's rail key for OpenRouter models. Never a wire tool: they run on Codex. */
+export const OPENROUTER_RAIL = 'openrouter';
+export const OPENROUTER_LABEL = 'OpenRouter';
+
+/** The server's OpenRouter id shape (`src/lib/model-id.ts`, mirrored): `vendor/model[:variant]`. */
+const OPENROUTER_ID_RE = /^[a-z0-9][a-z0-9._-]*\/[a-z0-9._-]+(?::[a-z0-9._-]+)?$/i;
+export function isOpenRouterModel(model: string | null | undefined): boolean {
+  return typeof model === 'string' && model.length <= 120 && !model.includes('..') && OPENROUTER_ID_RE.test(model);
+}
+
+/** The codex row's OpenRouter block, or null (no codex row, an older server). */
+export function openRouterProviderOf(tools: readonly RuntimeTool[] = latest): OpenRouterProvider | null {
+  for (const t of tools) if (t.providers?.openrouter) return t.providers.openrouter;
+  return null;
+}
+
+/** The rail a chat on `tool` + `model` sits in: OpenRouter for a Codex chat on an OpenRouter id. */
+export function railOf(tool: string, model: string | null | undefined): string {
+  return isOpenRouterModel(model) && (tool === 'codex' || tool === OPENROUTER_RAIL) ? OPENROUTER_RAIL : tool;
+}
+
+/** The wire tool a rail's model runs on: Codex for the OpenRouter rail, else the rail itself. */
+export function wireToolOfRail(rail: string): string {
+  return rail === OPENROUTER_RAIL ? 'codex' : rail;
+}
+
+/** An OpenRouter model's name as the connected list holds it, else the id. */
+export function openRouterModelName(model: string, tools: readonly RuntimeTool[] = latest): string {
+  return openRouterProviderOf(tools)?.models.find((m) => m.id === model)?.name ?? model;
+}
+
+/**
+ * The tool's own name ("Gemini"); an unknown id is shown as itself, capitalised. With the chat's
+ * or job's `model`: a Codex run on an OpenRouter id is "OpenRouter", never Codex (D7).
+ */
+export function toolLabel(id: string | null | undefined, tools: readonly RuntimeTool[] = latest, model?: string | null): string {
+  if (id === OPENROUTER_RAIL || (model && isOpenRouterModel(model) && (id === 'codex' || findRuntimeTool(id, tools)?.id === 'codex'))) return OPENROUTER_LABEL;
   const t = findRuntimeTool(id, tools);
   if (t) return t.label;
   const raw = id || BOOT_DEFAULT_TOOL;

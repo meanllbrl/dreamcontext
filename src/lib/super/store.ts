@@ -22,6 +22,7 @@ import { cleanMigrationIds } from './migration-ids.js';
 // threads/ref.ts would load the posts, agent and task stores with this file (see ref-shape.ts).
 import { splitRef } from '../threads/ref-shape.js';
 import { sanitizeModel } from '../claude-args.js';
+import { isOpenRouterId } from '../model-id.js';
 import { capAskShows } from './ask-show.js';
 import { OWNER_WAIT_KINDS, type OwnerWaitKind } from './owner-wait.js';
 import { parseMcpNames } from './lean-mcp.js';
@@ -326,7 +327,7 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     if (endedAt !== undefined) child.endedAt = endedAt;
     if (typeof c.succeededBy === 'string' && okSessionId(c.succeededBy) && c.succeededBy !== key) child.succeededBy = c.succeededBy;
     if (c.mode === 'basic' || c.mode === 'plan' || c.mode === 'develop') child.mode = c.mode;
-    if (typeof c.model === 'string' && /^[A-Za-z0-9._[\]-]{1,60}$/.test(c.model)) child.model = c.model;
+    if (typeof c.model === 'string' && (/^[A-Za-z0-9._[\]-]{1,60}$/.test(c.model) || isOpenRouterId(c.model))) child.model = c.model;
     if (typeof c.effort === 'string' && /^(low|medium|high|xhigh|max)$/.test(c.effort)) child.effort = c.effort;
     if (c.lowered === true) child.lowered = true;
     // The tool it runs on: kept, or every write turned a Codex or Antigravity child into Claude

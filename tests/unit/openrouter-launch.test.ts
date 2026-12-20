@@ -151,3 +151,50 @@ describe('C2: the bridge puts the key only in the app-server env', () => {
     expect(frames.find((f) => f.type === 'result')?.result).toBe(NO_KEY_LINE);
   }, 40_000);
 });
+
+describe('D10 in the bridge: a fake 401 from OpenRouter reads in our words, never its body (criterion 8)', () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'dc-or-401-'));
+    mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+    writeFileSync(join(home, '.dreamcontext', 'openrouter-models.json'), JSON.stringify({ version: 1, models: [{ id: OR_ID, name: 'DeepSeek V4.1 Flash 1214', contextLength: 1048576, priceIn: 0.034, priceOut: 0.6, created: 1797206400, addedAt: '2026-12-20T00:00:00Z' }] }));
+    writeFileSync(join(home, '.dreamcontext', 'voice.json'), JSON.stringify({ openRouterKey: KEY }));
+  });
+  afterEach(() => { rmSync(home, { recursive: true, force: true }); });
+
+  /** The recorded simple turn, ending failed with the error text Codex reports for a 401. */
+  function failedTurn(status: number, word: string) {
+    const f = loadFixture('simple');
+    const entries = (f.transcript.entries as Array<{ type: string; label?: string; frame?: Record<string, unknown> }>)
+      .filter((e) => !(e.type === 'emit_inbound' && (e.label === 'item/agentMessage/delta' || e.label === 'thread/tokenUsage/updated'
+        || ((e.label === 'item/started' || e.label === 'item/completed') && (e.frame as { params?: { item?: { type?: string } } }).params?.item?.type === 'agentMessage'))))
+      // The recorded frames name the recorded model; this run sends the OpenRouter id.
+      .map((e) => JSON.parse(JSON.stringify(e).split(f.model).join(OR_ID)) as typeof e)
+      .map((e) => {
+        if (e.type !== 'emit_inbound' || e.label !== 'turn/completed') return e;
+        const params = (e.frame as { params: { turn: Record<string, unknown> } }).params;
+        return { ...e, frame: { ...e.frame, params: { ...params, turn: { ...params.turn, items: [], status: 'failed', error: { message: `unexpected status ${status} ${word}: {"error":{"message":"No auth credentials found","key":"sk-or-v1-upstreamleak"}}`, codexErrorInfo: null } } } } };
+      });
+    return { f, transcript: { ...f.transcript, entries } as typeof f.transcript };
+  }
+
+  it.each([[401, 'Unauthorized', 'OpenRouter refused the key. Update it in Settings › Voice.'], [402, 'Payment Required', 'OpenRouter credit ran out.'], [429, 'Too Many Requests', 'OpenRouter is rate limiting this model. Try again in a minute.']])('%i → our line', async (status, word, line) => {
+    const { f, transcript } = failedTurn(status, word);
+    const frames: Array<Record<string, unknown>> = [];
+    await runT3Headless(
+      { cwd: f.workspace, prompt: f.prompt, surface: 'automation', model: OR_ID },
+      {
+        write: (l: string) => { for (const x of l.split('\n').filter(Boolean)) { try { frames.push(JSON.parse(x)); } catch { /* not a frame */ } } },
+        env: { PATH: process.env.PATH }, home, brain: null, envGate: true, listMcp: () => [],
+        clientFactory: replayFactory(transcript), runtimePolicyOverride: policyFor(f),
+      },
+    );
+    const result = frames.find((x) => x.type === 'result');
+    expect(result?.is_error).toBe(true);
+    expect(result?.result).toBe(line);
+    const all = JSON.stringify(frames);
+    expect(all).not.toContain('upstreamleak');
+    expect(all).not.toContain('No auth credentials');
+    expect(all).not.toContain(KEY);
+  }, 40_000);
+});

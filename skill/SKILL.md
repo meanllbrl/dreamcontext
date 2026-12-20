@@ -105,6 +105,7 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 | **Multi-product** | Monorepos: per-product data structures and knowledge | [tasks-and-features.md](references/tasks-and-features.md) |
 | **People (constitutions + roster)** | One constitution per person (`people/<slug>.md`), a roster (`people/people.json`), `person:<slug>` assignee tags | [tasks-and-features.md](references/tasks-and-features.md) |
 | **Feedback loop** | File gaps/bugs upstream as GitHub issues | [improving-dreamcontext.md](references/improving-dreamcontext.md) |
+| **OpenRouter models** | Open models from OpenRouter (e.g. a new DeepSeek) run in chats, AI Team members, sleep and automations by their own name: `openrouter list\|connect\|disconnect`, on the owner's OpenRouter key; the Super uses one only when he names it | [cli-reference.md](references/cli-reference.md) |
 | **Full CLI** | Every command and flag | [cli-reference.md](references/cli-reference.md) |
 
 **Reference files live next to this skill** (`references/*.md`), NOT auto-loaded: `Read` one when the task calls for it. Unsure whether dreamcontext can do something? Usually "yes, check the reference".

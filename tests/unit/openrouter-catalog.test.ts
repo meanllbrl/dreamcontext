@@ -1,0 +1,123 @@
+/**
+ * OpenRouter's list, the search and the connected list (plan openrouter-modeller D3, D4, D11, C1;
+ * criterion 1 and 9): "deepseek1214" finds the 14 December DeepSeek first, a model without tools is
+ * refused with the reason, `:batch` is hidden, a failed fetch serves the last copy, and a turn's
+ * cost is its usage times the connected price.
+ */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  CATALOG_TTL_MS, catalogCachePath, cleanApiModel, connectModel, connectedModels, connectedPath, disconnectModel, displayName,
+  openRouterCatalog, openRouterModel, openRouterTurnCost, resolveQuery, searchModels, searchRuns, wordsNameModel,
+} from '../../src/lib/openrouter/catalog.js';
+
+const D1214 = 'deepseek/deepseek-v4.1-flash-1214';
+
+/** OpenRouter's `/models` rows, in its own shape (prices per token as strings). */
+const API = [
+  { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek: DeepSeek V4.1 Flash', created: 1795000000, context_length: 1048576, pricing: { prompt: '0.00000003', completion: '0.0000005' }, supported_parameters: ['tools', 'temperature'] },
+  { id: D1214, name: 'DeepSeek: DeepSeek V4.1 Flash 1214', created: 1797206400, context_length: 1048576, pricing: { prompt: '0.000000034', completion: '0.0000006' }, supported_parameters: ['tools', 'tool_choice'] },
+  { id: `${D1214}:tee`, name: 'DeepSeek: DeepSeek V4.1 Flash 1214 (TEE)', created: 1797206401, context_length: 1048576, pricing: { prompt: '0.00000005', completion: '0.0000008' }, supported_parameters: ['tools'] },
+  { id: `${D1214}:batch`, name: 'DeepSeek: DeepSeek V4.1 Flash 1214 (batch)', created: 1797206402, context_length: 1048576, pricing: { prompt: '0.00000001', completion: '0.0000003' }, supported_parameters: ['tools'] },
+  { id: 'deepseek/deepseek-r9-distill-1214', name: 'DeepSeek: R9 Distill 1214', created: 1797100000, context_length: 65536, pricing: { prompt: '0.0000001', completion: '0.0000002' }, supported_parameters: ['temperature'] },
+  { id: 'openai/gpt-oss-120b', name: 'OpenAI: gpt-oss-120b', created: 1790000000, context_length: 131072, pricing: { prompt: '0.0000001', completion: '0.0000005' }, supported_parameters: ['tools'] },
+  { id: 'not a model id', name: 'x' },
+];
+
+let home: string;
+let calls: number;
+const okFetch = (async () => { calls++; return new Response(JSON.stringify({ data: API }), { status: 200 }); }) as unknown as typeof fetch;
+const downFetch = (async () => { calls++; return new Response('nope', { status: 503 }); }) as unknown as typeof fetch;
+const T0 = new Date('2026-12-20T21:00:00Z');
+
+beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'dc-or-cat-')); calls = 0; });
+afterEach(() => { rmSync(home, { recursive: true, force: true }); });
+
+describe('the list and the search (D4)', () => {
+  it('cleans OpenRouter rows: display name without the vendor, price per 1M, tools flag; junk dropped', async () => {
+    const cat = await openRouterCatalog({ home, fetchImpl: okFetch, now: () => T0 });
+    expect(cat.stale).toBe(false);
+    expect(cat.models.map((m) => m.id)).not.toContain('not a model id');
+    const m = cat.models.find((x) => x.id === D1214)!;
+    expect(m).toMatchObject({ name: 'DeepSeek V4.1 Flash 1214', contextLength: 1048576, priceIn: 0.034, priceOut: 0.6, tools: true });
+    expect(displayName('', 'a/b')).toBe('a/b');
+    expect(cleanApiModel({ id: 'a/b', name: 'Vendor: Name', supported_parameters: [] })).toMatchObject({ name: 'Name', tools: false, priceIn: null });
+  });
+
+  it('"deepseek1214" finds the 14 December DeepSeek first; :batch hidden; base before :tee', async () => {
+    const { models } = await openRouterCatalog({ home, fetchImpl: okFetch, now: () => T0 });
+    expect(searchRuns('deepseek1214')).toEqual(['deepseek', '1214']);
+    const hits = searchModels(models, 'deepseek1214').map((m) => m.id);
+    expect(hits[0]).toBe(D1214);
+    expect(hits).not.toContain(`${D1214}:batch`);
+    expect(hits.indexOf(`${D1214}:tee`)).toBeGreaterThan(hits.indexOf('deepseek/deepseek-r9-distill-1214'));
+    expect(resolveQuery(models, 'deepseek1214').one).toBeNull(); // two base models hold 1214: candidates, not a guess
+    expect(resolveQuery(models, 'flash 1214').one?.id).toBe(D1214);
+    expect(resolveQuery(models, D1214).one?.id).toBe(D1214);
+  });
+
+  it('caches for 6 h; a failed fetch serves the last good copy, marked stale', async () => {
+    await openRouterCatalog({ home, fetchImpl: okFetch, now: () => T0 });
+    expect(JSON.parse(readFileSync(catalogCachePath(home), 'utf-8')).models.length).toBe(6);
+    await openRouterCatalog({ home, fetchImpl: okFetch, now: () => new Date(T0.getTime() + CATALOG_TTL_MS - 1000) });
+    expect(calls).toBe(1);
+    const late = await openRouterCatalog({ home, fetchImpl: downFetch, now: () => new Date(T0.getTime() + CATALOG_TTL_MS + 1000) });
+    expect(calls).toBe(2);
+    expect(late.stale).toBe(true);
+    expect(late.models.length).toBe(6);
+    expect(late.fetchedAt).toBe(T0.toISOString());
+  });
+});
+
+describe('the connected list (D3, C1)', () => {
+  it('connects a model with tools; refuses one without tools or not on OpenRouter, with the reason', async () => {
+    const r = await connectModel(D1214, { home, fetchImpl: okFetch, now: () => T0 });
+    expect(r).toMatchObject({ ok: true, already: false, model: { id: D1214, name: 'DeepSeek V4.1 Flash 1214', priceIn: 0.034 } });
+    expect((await connectModel(D1214, { home, fetchImpl: okFetch, now: () => T0 }))).toMatchObject({ ok: true, already: true });
+    expect(await connectModel('deepseek/deepseek-r9-distill-1214', { home, fetchImpl: okFetch, now: () => T0 }))
+      .toEqual({ ok: false, code: 'no_tools', message: 'R9 Distill 1214 cannot use tools, so it cannot run an agent.' });
+    expect(await connectModel('nobody/nothing', { home, fetchImpl: okFetch, now: () => T0 })).toMatchObject({ ok: false, code: 'not_found' });
+    expect(connectedModels(home).map((m) => m.id)).toEqual([D1214]);
+    expect(openRouterModel(D1214, home)?.name).toBe('DeepSeek V4.1 Flash 1214');
+    expect(openRouterModel('opus', home)).toBeNull();
+  });
+
+  it('with no list at all, connect says the list could not be read', async () => {
+    expect(await connectModel(D1214, { home, fetchImpl: downFetch, now: () => T0 })).toMatchObject({ ok: false, code: 'catalog_unavailable' });
+  });
+
+  it('disconnects; an unreadable or symlinked list reads as none and never throws', async () => {
+    await connectModel(D1214, { home, fetchImpl: okFetch, now: () => T0 });
+    expect(disconnectModel(D1214, home)).toBe(true);
+    expect(disconnectModel(D1214, home)).toBe(false);
+    expect(openRouterModel(D1214, home)).toBeNull();
+    writeFileSync(connectedPath(home), '{not json');
+    expect(connectedModels(home)).toEqual([]);
+    rmSync(connectedPath(home));
+    const elsewhere = join(home, 'elsewhere.json');
+    writeFileSync(elsewhere, JSON.stringify({ models: [{ id: D1214, name: 'x' }] }));
+    symlinkSync(elsewhere, connectedPath(home));
+    expect(openRouterModel(D1214, home)).toBeNull();
+  });
+
+  it('D8: his words name a connected model by id, name or a search that resolves to it', async () => {
+    mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+    await connectModel(D1214, { home, fetchImpl: okFetch, now: () => T0 });
+    expect(wordsNameModel(`bunu ${D1214} ile yap`, D1214, home)).toBe(true);
+    expect(wordsNameModel('DeepSeek V4.1 Flash 1214 yapsın', D1214, home)).toBe(true);
+    expect(wordsNameModel('deepseek1214 ile dene', D1214, home)).toBe(true);
+    expect(wordsNameModel('bunu düzelt', D1214, home)).toBe(false);
+    expect(wordsNameModel('deepseek1214 ile dene', 'openai/gpt-oss-120b', home)).toBe(false); // not connected
+  });
+});
+
+describe('cost (D11, criterion 9)', () => {
+  it('a turn costs its usage times the connected price; cached input at the input price; unknown → null', async () => {
+    await connectModel(D1214, { home, fetchImpl: okFetch, now: () => T0 });
+    // 20,000 input (6,000 of them cached) and 1,000 output at $0.034 / $0.60 per 1M.
+    expect(openRouterTurnCost(D1214, { input: 20_000, cached: 6_000, output: 1_000 }, home)).toBeCloseTo((20_000 * 0.034 + 1_000 * 0.6) / 1e6, 12);
+    expect(openRouterTurnCost('openai/gpt-oss-120b', { input: 1, output: 1 }, home)).toBeNull();
+  });
+});
