@@ -393,6 +393,61 @@ try {
   await page.waitForTimeout(500);
   await onBoard('after the menu closes');
 
+  // ── The hold answers at once and the dim closes (owner 2026-12-20 "uzun basma çok geç tepki verdi;
+  // boşluğa tıkladığım zaman fokus kapanmadı"): the widget sinks under the finger during the hold,
+  // the menu is up by ~WIDGET_HOLD_MS (400), and a real tap beside the menu, between it and the
+  // widget, or on the lifted copy lands on the dim and closes it.
+  {
+    const W = '[data-testid="pg-wd-dc-waiting"]';
+    const t0 = Date.now();
+    const at = await touch(W, 'pointerdown');
+    await page.waitForTimeout(300);
+    const sink = await page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      return { pressing: el?.hasAttribute('data-pressing') ?? false, t: el ? getComputedStyle(el).transform : '' };
+    }, W);
+    const scale = /matrix\(([^,]+)/.exec(sink.t)?.[1];
+    report.check('the hold shows under the finger before the lift (the widget sinks)', sink.pressing && scale !== undefined && Number(scale) < 0.99, JSON.stringify(sink));
+    report.check('the menu is up within 600 ms of the press', await until(async () => (await page.locator('[data-testid="pg-wd-menu"]').count()) === 1, 600), `${Date.now() - t0} ms`);
+    await lift(W, at);
+    await page.waitForTimeout(450);
+    const hits = await page.evaluate(() => {
+      const menu = document.querySelector('.pg-wd-menu')?.getBoundingClientRect();
+      const copy = document.querySelector('.pg-wd-lifted')?.getBoundingClientRect();
+      if (!menu || !copy) return null;
+      const at = (x, y) => { const el = document.elementFromPoint(x, y); return el?.getAttribute('data-testid') ?? el?.className ?? null; };
+      const right = Math.min(window.innerWidth - 4, menu.right + (window.innerWidth - menu.right) / 2);
+      return {
+        beside: menu.right < window.innerWidth - 8 ? at(right, menu.top + menu.height / 2) : 'pg-wd-scrim',
+        gap: at(menu.left + 20, (copy.bottom + menu.top) / 2),
+        copy: at(copy.left + copy.width / 2, copy.top + copy.height / 2),
+        menu: at(menu.left + menu.width / 2, menu.top + 8),
+        tapAt: { x: menu.right < window.innerWidth - 8 ? right : copy.left + copy.width / 2, y: menu.right < window.innerWidth - 8 ? menu.top + menu.height / 2 : copy.top + copy.height / 2 },
+      };
+    });
+    report.check('beside the menu, in the gap and on the lifted copy a tap lands on the dim; the menu still takes its own taps',
+      !!hits && hits.beside === 'pg-wd-scrim' && hits.gap === 'pg-wd-scrim' && hits.copy === 'pg-wd-scrim' && hits.menu !== 'pg-wd-scrim', JSON.stringify(hits));
+    const sizes = await page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      const copy = document.querySelector('.pg-wd-lifted');
+      return el && copy ? { cell: [el.offsetWidth, el.offsetHeight], copy: [copy.offsetWidth, copy.offsetHeight] } : null;
+    }, W);
+    report.check('the lifted copy has the widget\'s own size (not the sunk one)', !!sizes && Math.abs(sizes.copy[0] - sizes.cell[0]) <= 1 && Math.abs(sizes.copy[1] - sizes.cell[1]) <= 1, JSON.stringify(sizes));
+    if (hits) await page.mouse.click(hits.tapAt.x, hits.tapAt.y);
+    // A second tap while it closes reaches nothing in the menu (the [data-out] lock).
+    const closing = await page.evaluate(() => {
+      const b = document.querySelector('[data-testid="pg-wd-remove"]');
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { out: document.querySelector('[data-testid="pg-wd-menu"]')?.hasAttribute('data-out') ?? false, onRemove: !!hit && b.contains(hit) };
+    });
+    report.check('while the menu closes its rows take no tap', !closing || (closing.out && !closing.onRemove), JSON.stringify(closing));
+    report.check('one tap on the dim closes the focus and the menu', await until(async () => (await page.locator('[data-testid="pg-wd-menu"]').count()) === 0, 1500));
+    await page.waitForTimeout(400);
+    await onBoard('after the tap on the dim');
+  }
+
   // ── R2-AC4: the menu keeps its own width on a small widget: Waiting at Small (three sizes) and a
   // small widget in the right column; every size button is whole and the menu stays on screen.
   const menuFits = () => page.evaluate(() => {

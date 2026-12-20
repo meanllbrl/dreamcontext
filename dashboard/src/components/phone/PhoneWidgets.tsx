@@ -123,8 +123,10 @@ export function agentsTapHash(open: string | null | undefined): string {
 
 export const BOARD_KEY = ['phone-widgets', 'board'] as const;
 const LAST_KNOWN = 'widgets:board';
-/** A press held this long, still, lifts a widget (the phone's message long press). */
-export const WIDGET_HOLD_MS = 450;
+/** A press held this long, still, lifts a widget: the iOS Home Screen's hold (owner 2026-12-20 "uzun
+ *  basma çok geç tepki verdi"). The finger sees it start at once: the widget sinks under it
+ *  (`data-pressing`, phoneWidgets.css) for the whole hold, and the lift rises from that sink. */
+export const WIDGET_HOLD_MS = 400;
 /** A finger that moves this far before the hold is a scroll. */
 const HOLD_SLOP_PX = 8;
 /** A lifted widget dragged this far closes its menu and moves. */
@@ -387,7 +389,17 @@ function AppFace({ item }: { item: BoardItemView }) {
 
 // ─── The long-press menu ────────────────────────────────────────────────────────────────
 
-interface MenuState { item: BoardItemView; rect: DOMRect }
+interface Box { left: number; top: number; width: number; height: number }
+interface MenuState { item: BoardItemView; rect: Box }
+
+/** The widget's box at rest: the hold's sink (and `:active`) scale it about its centre, and the
+ *  lifted copy is built at the widget's real size, so the scale is taken back out (review r1). */
+export function restingRect(el: HTMLElement): Box {
+  const r = el.getBoundingClientRect();
+  const w = el.offsetWidth || r.width;
+  const h = el.offsetHeight || r.height;
+  return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+}
 
 function WidgetMenu({ m, out, homeScreen, asleep, now, readAt, logos, busy, err, confirm, onSize, onHome, onRemove, onConfirm, onCancelConfirm, onClose }: {
   m: MenuState;
@@ -636,7 +648,10 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, deepLi
     el.style.transform = `translate(${drag.x - drag.gx - r.left}px, ${drag.y - drag.gy - r.top}px) scale(1.03)`;
   });
 
-  const endPress = () => { if (press.current) window.clearTimeout(press.current.timer); press.current = null; };
+  const endPress = () => {
+    if (press.current) { window.clearTimeout(press.current.timer); delete press.current.el.dataset.pressing; }
+    press.current = null;
+  };
 
   const onDown = (e: ReactPointerEvent<HTMLElement>, it: BoardItemView) => {
     if (menu || drag || outTimer.current !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -646,15 +661,20 @@ export function PhoneWidgets({ asleep, onWake, onOpenAgenda, onOpenChats, deepLi
     const x = e.clientX;
     const y = e.clientY;
     endPress();
+    // The hold shows from the first frame: the widget sinks under the finger until it lifts. On iOS
+    // 26.5+ this is the hold's only signal: a web page's haptic needs a tap's own click, and a
+    // still finger makes none (lib/haptics.ts), so `haptic('medium')` below ticks on Android only.
+    el.dataset.pressing = '';
     press.current = {
       key, x, y, id, el,
       timer: window.setTimeout(() => {
         if (!press.current || press.current.key !== key) return;
         held.current = true;
+        delete el.dataset.pressing;
         try { el.setPointerCapture(id); } catch { /* the pointer is gone */ }
         haptic('medium');
         setErr(null); setConfirm(false);
-        setMenu({ item: it, rect: el.getBoundingClientRect() });
+        setMenu({ item: it, rect: restingRect(el) });
       }, WIDGET_HOLD_MS),
     };
   };
