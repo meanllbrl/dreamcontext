@@ -168,6 +168,21 @@ export function withThreadsSection(block: string, channels: readonly ThreadChann
   return withHeader(`${body}\n${renderThreadsSection(channels)}`);
 }
 
+/**
+ * A Super child's view of the same block (owner y8aona, 2026-12-20): it starts no child, but a step
+ * that calls for another tool's model reaches it through `dreamcontext ask`. The tool lines are the
+ * Super's own, so both read one source; '' when the block has none.
+ */
+export function childToolsBlock(superBlock: string): string {
+  const lines = superBlock.split('\n').filter((l) => l.startsWith('- `'));
+  if (!lines.length) return '';
+  return [
+    '## Other tools on this Mac',
+    'A step your brief calls for on another tool\'s model (GPT = codex, Gemini = antigravity): `dreamcontext ask --tool <tool> --model <id> "<prompt>"`, read-only unless `--write`. Your own sub-agents stay on your tool.',
+    ...lines,
+  ].join('\n');
+}
+
 /** The fingerprint a block's own header carries, or null. */
 export function toolsBlockFingerprint(block: string): string | null {
   const m = HEADER_RE.exec(block);

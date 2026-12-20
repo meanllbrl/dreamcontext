@@ -73,7 +73,7 @@ import { chatSubagents } from '../../lib/automations/chat-subagents.js';
 import {
   chatSpawnRoster, collectTeam, memberCallState, promptOwnerText, renderSuperTeamBlock, superOwnerTurnBlocks, superSpawnTeamBlock, superTeamState, teamBlockFingerprint, teamFingerprint,
 } from '../../lib/agents/team-roster.js';
-import { refreshSuperTools, superOwnerToolsBlock, toolsBlockFingerprint, toolsBlockNow } from '../../lib/super/tools-block.js';
+import { childToolsBlock, refreshSuperTools, superOwnerToolsBlock, toolsBlockFingerprint, toolsBlockNow } from '../../lib/super/tools-block.js';
 import {
   FIRST_READ_LIVE_BLOCK, SUPER_BRIEF_REV, SUPER_BRIEF_REV_V1, SUPER_BRIEF_TEXT, SUPER_BRIEF_TEXT_V1, memberSlotOf, modeBriefing,
   superMemberBriefing, superMemberBriefingV1, type ChatMode,
@@ -3358,6 +3358,8 @@ export function startChatSession(
   // The Super's `## Tools on this Mac` (tools-block.ts): which tools can start a child right now
   // and their models. In this spawn's prompt; an owner message carries it again when it changed.
   const superToolsSpawn = isSuper ? toolsBlockNow() : '';
+  // A delegated child: the same tool lines, to reach another tool's model through `dreamcontext ask`.
+  const childToolsSpawn = !isSuper && opts.leanMcp ? childToolsBlock(toolsBlockNow()) : '';
   const superTools: { inPrompt: string | null; delivered: string | null } = { inPrompt: null, delivered: null };
   /** The tools block's fingerprint once this spawn's briefing file really carried it. */
   let spawnToolsFp: string | null = null;
@@ -3430,7 +3432,7 @@ export function startChatSession(
     // The main Super's lessons from his ratings (D6, D7): last, after every rule above, which win.
     // A member's own Super carries its member's block in `agentChat.briefing` already.
     const superOwned = ownerRef?.member === SUPER_SUBJECT ? ownerBriefingSection(buildOwnerBlock(ownerRef, null)) : '';
-    const modeBrief = [ownBrief, globalHomeBrief, subagents?.roster ?? '', superTeamBlock, superToolsSpawn, superModelsSpawn, superOwned].filter(Boolean).join('\n\n');
+    const modeBrief = [ownBrief, globalHomeBrief, childToolsSpawn, subagents?.roster ?? '', superTeamBlock, superToolsSpawn, superModelsSpawn, superOwned].filter(Boolean).join('\n\n');
     // A Super Agent's delegated child (lean, above) is also told how to reach its Super Agent, and
     // gets the lean surface: each card's rule and example, the full text as a file it reads when it
     // needs more (measured ~8k tokens less on every call). No reference file: the full text.

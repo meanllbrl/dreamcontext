@@ -12,8 +12,8 @@ import { CHAT_SURFACE_BRIEFING } from '../../src/server/chat-surface.js';
 import { superBriefing, superMemberBriefing, SUPER_MODE_HEADING } from '../../src/server/chat-modes.js';
 import { codexLaunchArgs, MAX_DEVELOPER_INSTRUCTIONS } from '../../src/lib/t3-bridge/launch.js';
 import { toolNote, toolText, CLAUDE_ONLY } from '../../src/lib/tool-text.js';
-import { renderToolsBlock } from '../../src/lib/super/tools-block.js';
-import { inheritedJobTool, isClaudeModelName } from '../../src/lib/session-id.js';
+import { renderToolsBlock, childToolsBlock } from '../../src/lib/super/tools-block.js';
+import { delegateJobTool, isClaudeModelName } from '../../src/lib/session-id.js';
 import type { ToolInfo } from '../../src/lib/t3-bridge/registry.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'dc-super-delivery-'));
@@ -88,13 +88,59 @@ describe('a delegated job\'s tool from a Codex lead', () => {
   it('a Claude model is a Claude child', () => {
     for (const m of ['sonnet', 'opus', 'haiku', 'fable', 'sonnet[1m]', 'claude-opus-5-5', ' Opus ']) {
       expect(isClaudeModelName(m)).toBe(true);
-      expect(inheritedJobTool(codex, m)).toBeUndefined();
+      expect(delegateJobTool(codex, m)).toBeUndefined();
     }
   });
   it('a Codex id, or no model, stays on Codex; Claude and a terminal inherit nothing', () => {
-    expect(inheritedJobTool(codex, 'gpt-6.2-sol')).toBe('codex');
-    expect(inheritedJobTool(codex)).toBe('codex');
-    expect(inheritedJobTool({} as NodeJS.ProcessEnv, 'gpt-6.2-sol')).toBeUndefined();
+    expect(delegateJobTool(codex, 'gpt-6.2-sol')).toBe('codex');
+    expect(delegateJobTool(codex)).toBe('codex');
+    expect(delegateJobTool({} as NodeJS.ProcessEnv, 'gpt-6.2-sol')).toBeUndefined();
     expect(isClaudeModelName('gemini-helium-high')).toBe(false);
+  });
+});
+
+describe('every tool\'s lead gets the tool list and the model table from the one briefing', () => {
+  const file = [CHAT_SURFACE_BRIEFING, superBriefing(), toolsBlock].join('\n\n');
+  const delivered: Record<'claude' | 'codex' | 'antigravity', string> = {
+    // Claude reads the file itself (`--append-system-prompt-file`), byte for byte.
+    claude: file,
+    codex: codexDeveloperText(file),
+    // Antigravity gets it with the first turn, in its own words (stdio.ts briefingOwed).
+    antigravity: toolText(file.slice(0, MAX_DEVELOPER_INSTRUCTIONS), 'antigravity'),
+  };
+  for (const [tool, text] of Object.entries(delivered)) {
+    it(`${tool}: tools with their models, the --tool/--model rule and the table`, () => {
+      expect(text).toContain('## Tools on this Mac');
+      expect(text).toContain('`dreamcontext super delegate --tool <tool> --model <id>');
+      expect(text).toContain('gpt-6.2-sol');
+      expect(text).toContain("Which tool when he names none: the model table's row");
+      expect(text).toMatch(/plans `opus` `high`/);
+      expect(text).toMatch(/chores `sonnet` `medium`/);
+      expect(text).toContain('These rows are Claude models on any tool you run on');
+    });
+  }
+});
+
+describe('a delegated child gets the same tool lines, to reach another tool through ask', () => {
+  it('names each ready tool with its models and the ask command', () => {
+    const child = childToolsBlock(toolsBlock);
+    expect(child).toContain('## Other tools on this Mac');
+    expect(child).toContain('`dreamcontext ask --tool <tool> --model <id>');
+    expect(child).toContain('gpt-6.2-sol');
+    expect(child).not.toContain('super delegate');
+    expect(childToolsBlock('')).toBe('');
+  });
+  it('is built at the one place every spawn composes its briefing', () => {
+    const src = readFileSync('src/server/routes/agent-chat.ts', 'utf-8');
+    expect(src).toContain("const childToolsSpawn = !isSuper && opts.leanMcp ? childToolsBlock(toolsBlockNow()) : '';");
+  });
+});
+
+describe('a Gemini lead\'s delegated job', () => {
+  const gemini = { DREAMCONTEXT_AGENT_TOOL: 'antigravity' } as NodeJS.ProcessEnv;
+  it('a Claude model is a Claude child; a Gemini id or none stays on Antigravity', () => {
+    expect(delegateJobTool(gemini, 'opus')).toBeUndefined();
+    expect(delegateJobTool(gemini, 'gemini-helium-medium')).toBe('antigravity');
+    expect(delegateJobTool(gemini)).toBe('antigravity');
   });
 });

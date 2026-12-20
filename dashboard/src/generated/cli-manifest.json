@@ -1437,6 +1437,7 @@
       "valueFlags": [
         "--max-wait",
         "--because",
+        "--release",
         "--tail",
         "--wait",
         "--max-run",
