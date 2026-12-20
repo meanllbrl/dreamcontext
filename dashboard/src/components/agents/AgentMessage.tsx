@@ -43,6 +43,7 @@ import {
 const STATUS_WORD: Record<FeedStatus, string> = {
   running: 'running',
   done: 'done',
+  unclear: 'result unclear',
   failed: 'failed',
   timeout: 'timed out',
   'needs-you': 'needs you',

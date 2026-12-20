@@ -152,6 +152,7 @@ const HISTORY_WORD: Record<string, string> = {
   timeout: 'aiteam.history.failed',
   'awaiting-review': 'aiteam.history.asked',
   'condition-false': 'aiteam.history.conditionFalse',
+  unclear: 'aiteam.history.unclear',
 };
 
 /**

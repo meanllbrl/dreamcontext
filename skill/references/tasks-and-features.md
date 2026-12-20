@@ -757,7 +757,7 @@ A metric that returns the same value for two different windows ignores the date 
 3. Pull every query with the product and `between` date filters, build the snapshot, write it only with `dreamcontext lab data write <slug> --file <path>` (never edit `lab/data/<slug>.json` by hand). A refused write: `RUN FAILED: snapshot refused: <first problem>`.
 4. End with `dreamcontext lab data check <slug>`; if `pulled_at` did not advance, `RUN FAILED: snapshot not refreshed`.
 
-The runner marks a run whose final message carries a `RUN FAILED: <why>` line among its first five lines as **failed** with that reason, publishes nothing and notifies like any failed run. "Never touch the snapshot" is guaranteed by `lab data write` validating before it writes; "fail loudly" depends on the prompt following this contract, and step 4 catches a run that silently did nothing.
+The runner marks a run whose final message carries a `RUN FAILED: <why>` line among its first five or last three non-empty lines as **failed** with that reason, publishes nothing and notifies like any failed run. "Never touch the snapshot" is guaranteed by `lab data write` validating before it writes; "fail loudly" depends on the prompt following this contract, and step 4 catches a run that silently did nothing.
 
 **Gates before you call it done:** `lab data check` shows no problem and no byte-cap notice; `lab board show <board> --select "<dim>=<value>" [--funnel <id>]` prints the numbers you expect from the snapshot (the same numbers the card draws); the Meaning names the source, window and traps.
 

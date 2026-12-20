@@ -50,7 +50,7 @@ async function run(argv: string[]): Promise<{ code: number; out: string }> {
 }
 
 function okSpawn() {
-  const json = JSON.stringify({ session_id: 's1', result: '# Done\n', is_error: false, permission_denials: [], total_cost_usd: 0, num_turns: 1, duration_ms: 10, subtype: 'success' });
+  const json = JSON.stringify({ session_id: 's1', result: '# Done\n\nRUN OK\n', is_error: false, permission_denials: [], total_cost_usd: 0, num_turns: 1, duration_ms: 10, subtype: 'success' });
   return vi.fn(() => {
     const stdout = new EventEmitter();
     const stderr = new EventEmitter();

@@ -62,9 +62,10 @@ export function ownerAskedRun(firstEntry: { kind?: string; via?: string } | null
   return firstEntry?.kind === 'user' && firstEntry.via !== 'app';
 }
 
-/** The run ended in a failure that stopped it. */
+/** The run ended in a failure that stopped it, or never said whether its job worked (`unclear`):
+ *  both are news he has to look at, never a routine that ran fine. */
 export function runFailed(status: string): boolean {
-  return status === 'failed' || status === 'timeout';
+  return status === 'failed' || status === 'timeout' || status === 'unclear';
 }
 
 /** The task-job rows that wait on him (owner-inbox.ts). Each one needs an answer or is stuck. */

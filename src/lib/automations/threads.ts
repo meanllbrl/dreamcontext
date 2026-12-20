@@ -362,7 +362,7 @@ export function readThreadRun(contextRoot: string, slug: string, runId: string):
 
 /** Terminal system events, in the order a run can reach them. `skipped` is one
  *  of them: a fire that never became a run is finished, not still working. */
-const TERMINAL_EVENTS: ReadonlySet<string> = new Set(['ok', 'failed', 'timeout', 'skipped']);
+const TERMINAL_EVENTS: ReadonlySet<string> = new Set(['ok', 'unclear', 'failed', 'timeout', 'skipped']);
 
 /** Root + counts + last entry per run, NEWEST FIRST — what a channel list
  *  renders without reading every entry twice. */

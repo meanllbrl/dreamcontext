@@ -71,7 +71,8 @@ function fakeSpawn(stdoutJson: string) {
 const DOCUMENT = 'Four commits landed today.\n\n# Digest\n\nDetails here.\n';
 const OK_JSON = JSON.stringify({
   session_id: SESSION,
-  result: DOCUMENT,
+  // A scheduled run closes with its verdict line (otomasyon-durum); the runner strips it.
+  result: `${DOCUMENT}\nRUN OK\n`,
   is_error: false,
   permission_denials: [],
 });

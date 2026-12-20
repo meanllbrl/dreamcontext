@@ -40,7 +40,7 @@ function makeFakeChild(pid: number | undefined): {
 
 const CLAUDE_JSON_OK = JSON.stringify({
   session_id: 'sess_thread1',
-  result: '# Digest\n\nWAU is down 4%.\n',
+  result: '# Digest\n\nWAU is down 4%.\n\nRUN OK\n',
   is_error: false,
   permission_denials: [],
   total_cost_usd: 0.02,

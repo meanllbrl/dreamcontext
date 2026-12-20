@@ -414,6 +414,16 @@ This is why the approval exists, and it exists regardless of whether the automat
 6. **It does not vet the output for anything other than known credential shapes.** See the next section. This is important enough to read on its own.
 7. **It does not stop a run once it's spawned.** See "Stopping a run" below.
 
+## A run's verdict: RUN OK, RUN FAILED, or unclear
+
+A session that ends cleanly says nothing about whether the job worked (a script it ran can exit 1 while the session closes fine). So every unattended scheduled fire is told to end its final message with one line of its own: `RUN OK` when the job did what it is for, `RUN FAILED: <why>` when it did not. The runner reads that line for the status:
+
+- `RUN OK` (among the last three non-empty lines, markdown dress allowed) → `ok`; the line is removed from the saved document.
+- `RUN FAILED: <why>` (among the first five or the last three) → `failed` with that reason; nothing publishes, the failed-run notification fires.
+- Neither → **`unclear`**, never `ok`: the document still publishes, but `automations list` reads `last: unclear`, the card says **result unclear**, the banner is titled "— result unclear" with the failure sound, and the Telegram forward goes like a failure's ("işin yapılıp yapılmadığını bildirmedi"). It advances the watermark like `ok`.
+
+An ask, an app turn, a task step, a board turn, a light run and a Super automation are not judged this way: they answer a person, who reads the answer. Rows recorded before this rule keep their old status.
+
 ## Conditions: a cheap check before the agent wakes
 
 A routine that should act only when something is true ("every hour, if a teacher wrote, answer"; "each morning, only if new orders came in") gets a **condition**: a small shell script its scheduled fire runs first, with no model. For "check every N, act only if X", a condition script is the better default: it runs first with no model, so a check that finds nothing costs no tokens. Waking an agent every time to look and find nothing burns a turn each fire; reach for a condition before you write "check whether..., and stop if not" into a prompt.

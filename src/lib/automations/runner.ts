@@ -780,6 +780,8 @@ export function composePrompt(
   /** The member's past work that matches this run's ask (uye-gecmis-is D8): a fenced RECORD, beside
    *  the history block. Absent or '' ⇒ the prompt is exactly what it was. */
   pastWork?: string | null,
+  /** An unattended scheduled fire: it closes with its own verdict line ({@link RESULT_LINE_CONTRACT}). */
+  resultLine?: boolean,
 ): string {
   const parts = [
     buildPreamble(m, projectRoot, fireAt, outputPath, board?.scope ?? null, board?.scope ? null : board?.home ?? null), '', m.prompt.trim(),
@@ -800,6 +802,7 @@ export function composePrompt(
   if (m.outputInstructions.trim()) {
     parts.push('', 'Output instructions:', m.outputInstructions.trim());
   }
+  if (resultLine) parts.push('', RESULT_LINE_CONTRACT);
   // The board and the referenced elements: DATA a teammate may have written, so after the
   // approved instructions and before the notes, never ahead of either.
   if (board?.board) parts.push('', board.board);
@@ -1370,13 +1373,80 @@ const DECLARED_FAILURE_MAX_CHARS = 300;
  * nothing. PURE.
  */
 export function declaredRunFailure(result: string): string | null {
-  if (typeof result !== 'string' || result === '') return null;
-  const lines = result.split('\n').map((l) => l.trim()).filter((l) => l !== '').slice(0, DECLARED_FAILURE_LINES);
-  const hit = lines.find((l) => l.startsWith(RUN_FAILED_PREFIX));
-  if (hit === undefined) return null;
-  const reason = hit.slice(RUN_FAILED_PREFIX.length).trim().slice(0, DECLARED_FAILURE_MAX_CHARS);
-  return reason || 'the run declared itself failed';
+  const o = declaredRunOutcome(result);
+  return o?.kind === 'failed' ? o.reason : null;
 }
+
+/** The last line a run writes when its job did what it is for (see `declaredRunOutcome`). */
+export const RUN_OK_LINE = 'RUN OK';
+/** How many closing non-empty lines are searched for the result line (a stray sign-off after it). */
+const RESULT_LINE_TAIL = 3;
+/** Why a scheduled run that never said how it went is `unclear`, never `ok`. */
+export const UNCLEAR_RUN_REASON = 'the run did not report whether its job worked (no RUN OK / RUN FAILED line)';
+
+/** A result line as written, markdown dressing off (`**RUN OK**`, `` `RUN OK` ``, `> RUN OK.`). */
+function bareResultLine(line: string): string {
+  return line.trim().replace(/^>\s*/, '').replace(/^[*_`]+/, '').replace(/[*_`]+$/, '').trim();
+}
+
+/**
+ * The run's own verdict on its job, read from its final message (otomasyon-durum, 2026-12-20: a
+ * Tilki job's script exited 1, the run wrote "failed" in its report, and the list still read
+ * `last: ok`, because the status only looked at whether the session ended cleanly).
+ *
+ * - `RUN FAILED: <why>` among the first five non-empty lines (the older contract) or among the last
+ *   three → failed, with that reason (<= 300 chars).
+ * - `RUN OK` among the last three non-empty lines → ok.
+ * - Neither → null: the run said nothing, and a scheduled run that says nothing is `unclear`.
+ * PURE.
+ */
+export function declaredRunOutcome(result: string | null | undefined): { kind: 'ok' } | { kind: 'failed'; reason: string } | null {
+  if (typeof result !== 'string' || result === '') return null;
+  const lines = result.split('\n').map(bareResultLine).filter((l) => l !== '');
+  const failedOf = (l: string): string | null => {
+    if (!l.toUpperCase().startsWith(RUN_FAILED_PREFIX)) return null;
+    return l.slice(RUN_FAILED_PREFIX.length).trim().slice(0, DECLARED_FAILURE_MAX_CHARS) || 'the run declared itself failed';
+  };
+  for (const l of [...lines.slice(0, DECLARED_FAILURE_LINES), ...lines.slice(-RESULT_LINE_TAIL)]) {
+    const reason = failedOf(l);
+    if (reason !== null) return { kind: 'failed', reason };
+  }
+  if (lines.slice(-RESULT_LINE_TAIL).some(isRunOkLine)) return { kind: 'ok' };
+  return null;
+}
+
+/** `RUN OK` as a line of its own, punctuation and markdown dress aside. */
+function isRunOkLine(line: string): boolean {
+  return line.replace(/[*_`.!>]/g, '').trim().toUpperCase() === RUN_OK_LINE;
+}
+
+/** The document without its closing `RUN OK` line: the line is for the scheduler, not the reader. PURE. */
+export function withoutRunOkLine(result: string): string {
+  const lines = result.split('\n');
+  for (let i = lines.length - 1, seen = 0; i >= 0 && seen < RESULT_LINE_TAIL; i--) {
+    const bare = bareResultLine(lines[i]);
+    if (bare === '') continue;
+    seen++;
+    if (!isRunOkLine(bare)) continue;
+    // A closing line: it goes with the blank lines that only set it apart, and the document
+    // keeps its own last line byte for byte (ending in a newline when the message did).
+    if (lines.slice(i + 1).every((l) => l.trim() === '')) {
+      let end = i;
+      while (end > 0 && lines[end - 1].trim() === '') end--;
+      return lines.slice(0, end).join('\n') + (end > 0 && result.endsWith('\n') ? '\n' : '');
+    }
+    lines.splice(i, 1);
+    return lines.join('\n');
+  }
+  return result;
+}
+
+/** The one preamble line that asks a scheduled run for its verdict ({@link declaredRunOutcome}). */
+export const RESULT_LINE_CONTRACT =
+  `RESULT LINE: end your final message with one line of its own: \`${RUN_OK_LINE}\` when the job did what it is for, ` +
+  `or \`${RUN_FAILED_PREFIX} <why, one line>\` when it did not (a script or command you ran exited non-zero, data could not be ` +
+  'fetched, a write was refused, what should have changed did not). The scheduler reads that line for the run\'s status ' +
+  'and removes it from the saved document; a run without it is marked unclear, never ok.';
 
 /** A headless Codex run's limit (`dc_limit`, run.ts). Claude's envelope never carries the field. */
 function codexLimitOf(p: Record<string, unknown>): LimitSignal | null {
@@ -2525,7 +2595,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       coalesceRepeat: params.coalesceRepeat === true,
     });
     // After recordRun (plan W4): the message is built now and sent once the lock is released.
-    if (params.status === 'ok' || params.status === 'failed' || params.status === 'timeout' || params.status === 'awaiting-review') buildForward(params);
+    if (params.status === 'ok' || params.status === 'unclear' || params.status === 'failed' || params.status === 'timeout' || params.status === 'awaiting-review') buildForward(params);
     else if (approvalFact && !factTold) buildForward({ ...params, approvalNeeded: approvalFact.startsWith('awaiting-approval:') ? 'awaiting-approval' : approvalNeededOf(params.error) });
     else if (waitFact && !factTold && params.accountWait) {
       buildForward({ ...params, accountWait: params.accountWait });
@@ -2552,7 +2622,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     // narrate every tick) and was a hole for a human ask, which is owed an
     // answer; `answerIfSilent` in server/automation-job.ts closes it by asking
     // the thread what is in it rather than by listing statuses here.
-    if (params.status === 'ok' || params.status === 'failed' || params.status === 'timeout') {
+    if (params.status === 'ok' || params.status === 'unclear' || params.status === 'failed' || params.status === 'timeout') {
       postSystemEntry(
         contextRoot,
         slug,
@@ -2560,10 +2630,12 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         params.status,
         params.status === 'ok'
           ? `Finished in ${formatRunDuration(params.durationMs)}.`
-          : `${params.status === 'timeout' ? 'Timed out' : 'Failed'} after ${formatRunDuration(params.durationMs)}${params.error ? `: ${params.error}` : ''}`,
+          : params.status === 'unclear'
+            ? `Finished in ${formatRunDuration(params.durationMs)}, but did not say whether its job worked.`
+            : `${params.status === 'timeout' ? 'Timed out' : 'Failed'} after ${formatRunDuration(params.durationMs)}${params.error ? `: ${params.error}` : ''}`,
         logFn,
         // Only what PUBLISHED: `document` is null past a review gate, and this file syncs.
-        params.status === 'ok' && params.document ? params.summary : null,
+        (params.status === 'ok' || params.status === 'unclear') && params.document ? params.summary : null,
       );
     }
     // Notify on COMPLETION, success included. A silent success defeats the point
@@ -2575,7 +2647,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     // A task step's banner is the host's (the delivery, with the task's link), never the run's own.
     // A clean end of a job the Super Agent gave this member reports to the Super (`team=<job>
     // event=done`), not to the owner. A failure, or a verdict he must give, still reaches him.
-    const superJob = params.status === 'ok' && !params.reviewCardId && superRunQuiet(contextRoot, slug, fireAt.toISOString());
+    const superJob = (params.status === 'ok' || params.status === 'unclear') && !params.reviewCardId && superRunQuiet(contextRoot, slug, fireAt.toISOString());
     if (params.notify && manifest.notify && !taskStep && !superJob) {
       // Success and failure sound DIFFERENT on purpose. Nobody is at the
       // keyboard when these fire; if both made the same noise, the sound would
@@ -2590,7 +2662,10 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       // only thing the user reads: telling them a file was written, when the
       // job they asked for was "update the insights", withholds the entire
       // answer one click away for no reason.
-      if (params.status === 'ok') {
+      if (params.status === 'ok' || params.status === 'unclear') {
+        // An unclear run published its document but never said the job worked: the banner says
+        // so in its title and sounds like a failure, so a silent miss is never read as done.
+        const unclear = params.status === 'unclear';
         // THE AGENT'S OWN WORDS WIN. `params.summary` is the document's opening line, which
         // is the right banner for a run that said nothing — but a run that CHOSE to post
         // picked that sentence for this human to read, and the banner is realistically the
@@ -2618,9 +2693,9 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         // Named as the AI Team page names it: the teammate first, then the routine that ran.
         const who = bannerTitle(manifest);
         notifyFn(
-          params.reviewCardId ? `${who} — needs your verdict` : who,
+          params.reviewCardId ? `${who} — needs your verdict` : unclear ? `${who} — result unclear` : who,
           summary,
-          NOTIFY_SOUND_OK,
+          unclear ? NOTIFY_SOUND_FAILED : NOTIFY_SOUND_OK,
           clickFile,
           automationLink(contextRoot, slug, clickFile, home),
           // The notch lists a run's POST (feed `textFrom: 'post'`), not a bare "document
@@ -2689,7 +2764,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         status: params.status, error: params.error,
         // The published headline from the runner's own memory (what its `ok` entry will carry),
         // never read back from the thread file, which anyone with brain write access can add to.
-        resultText: params.status === 'ok' && params.document ? params.summary ?? null : null,
+        resultText: (params.status === 'ok' || params.status === 'unclear') && params.document ? params.summary ?? null : null,
         reviewPending: !!params.reviewCardId && !forwardQuestion,
         question: params.reviewCardId ? forwardQuestion : null,
         scheduled, runId: fireIso, entries, verified: verifiedRunPosts(entries, fireIso, runPostKey),
@@ -3318,6 +3393,10 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     const pastWork = runMember && !(taskStep && taskStep.resumePrompt) && hasPastWork(runMember, projectRoot, opts.home)
       ? await runPastWork(runMember, projectRoot, runAskText, runAppSlug, opts.home)
       : '';
+    // An unattended scheduled fire: nobody reads it as it ends, so its status is its own verdict
+    // line, never only whether the session closed cleanly (otomasyon-durum).
+    const judgedRun = !opts.ask?.trim() && !opts.app && !opts.task && !opts.board && !opts.override?.light && !taskStep
+      && (manifest as AutomationManifest).target !== 'super';
     const prompt = composePrompt(
       manifest, projectRoot, fireAt, outputPath, flow, askText,
       // A home agent's turn is never null: its board block is always there, even as the one
@@ -3338,6 +3417,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         && routineReachesPhone({ contextRoot, slug, agent: manifest.agent, reply: (manifest as AutomationManifest).reply ?? null, approvalHash: manifestHash(manifest as AutomationManifest), ...(home ? { home } : {}) }),
       gate?.kind === 'wake' ? gate.data : null,
       pastWork,
+      judgedRun,
     );
 
     // Steps 7–12 — spawn (detached, own process group), wire the host, collect,
@@ -3774,17 +3854,21 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         //
         // The session backfill above is deliberately NOT skipped: the session exists and is
         // resumable, and a human asking the run what happened is exactly the right move.
+        // The run's own verdict line (RUN OK / RUN FAILED). An ok line is the scheduler's, not
+        // the reader's: it leaves the document before anything publishes or summarises it.
+        const declared = declaredRunOutcome(claudeResult.result);
+        if (declared?.kind === 'ok' && claudeResult.result) claudeResult.result = withoutRunOkLine(claudeResult.result);
         if (claudeResult.limit) {
           status = 'failed';
           error = limitReason(claudeResult.limit);
           // `finalOutputPath` stays null, so nothing publishes,
           // and the feed offers no file card for a document that was never written.
           logFn(`automation "${slug}": ${error}`);
-        } else if (status === 'ok' && declaredRunFailure(claudeResult.result ?? '') !== null) {
+        } else if (status === 'ok' && declared?.kind === 'failed') {
           // The run ended itself as failed (`RUN FAILED: <why>`, e.g. its KB tools were
           // missing). Like the limit gate: nothing publishes, the failed-run notification fires.
           status = 'failed';
-          error = declaredRunFailure(claudeResult.result ?? '');
+          error = declared.reason;
           logFn(`automation "${slug}": the run declared itself failed: ${error}`);
         } else if (status === 'ok' && flow.needsHitl && !documentSignOff && !proposedThisRun && !conversational) {
           const document = claudeResult.result ?? '';
@@ -3896,6 +3980,14 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
             logFn(`automation "${slug}": output write failed: ${(err as Error).message}`);
           }
         }
+        // A scheduled fire that ended cleanly but never said whether its job worked is UNCLEAR,
+        // never ok (otomasyon-durum): a session that closed cleanly says nothing about the job.
+        // Its document still publishes; the status, the banner and the forward say "unclear".
+        if (status === 'ok' && judgedRun && !reviewCardId && declared === null) {
+          status = 'unclear';
+          error = UNCLEAR_RUN_REASON;
+          logFn(`automation "${slug}": ${UNCLEAR_RUN_REASON}`);
+        }
         // Claude's own wall time (the last attempt's) includes that attempt's sleep, not the run's work.
         if (typeof claudeResult.durationMs === 'number') durationMs = Math.max(0, claudeResult.durationMs - (execution.sleptMs ?? 0));
       }
@@ -3923,7 +4015,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     // A BOARD-ONLY run that Claude Code denied a step ended on that denial: it is a failure with
     // a named reason (what is off, how to lift it), never a quiet success the owner and the Super
     // Agent read as done. A run that stopped to ask keeps its question.
-    if (scope && status === 'ok' && !reviewCardId && (claudeResult?.permissionDenials ?? 0) > 0) {
+    if (scope && (status === 'ok' || status === 'unclear') && !reviewCardId && (claudeResult?.permissionDenials ?? 0) > 0) {
       status = 'failed';
       const named = boardLimitReason(manifest.agentTitle || manifest.title, manifest.agent || slug);
       error = error ? `${named} | ${error}` : named;
