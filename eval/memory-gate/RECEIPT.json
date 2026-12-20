@@ -1,19 +1,19 @@
 {
-  "memoryHash": "f84d4d5649c4a6b9a07ce133bc036bfa41ca155302f8a0927f8eee653f01174d",
-  "commit": "6cd5dcc09ed197f52c76914f844ddb4b8eae843f",
+  "memoryHash": "7b8173a64a33bbef66bdb3c6de20c0092da06bde0b8337441991f5158ba73389",
+  "commit": "585d3daabbda91391d2492ab10bd49d9056a45b9",
   "verdict": "pass",
-  "at": "2026-12-19T10:57:57.587Z",
+  "at": "2026-12-20T23:37:31.297Z",
   "setSha": "e8ba27c2560a8af35006cbefc8958d59f2f1b42f1e1cfe75a0157c9a5a348cee",
   "reference": {
-    "version": "0.50.6",
-    "entrySha": "ecf4f86859c5f55713f0aecc64c2656b4afc6370073786f6a05f169e4a9d92de"
+    "version": "0.41.23",
+    "entrySha": "0b3b44960697d6259a40c4266de29c283c112a7f61bd2bf0b3c3b5aca8269153"
   },
-  "digest": "cf5fdd762353388053eb7e5bce94a5e704308e9a719078366e3f1840b0867999",
+  "digest": "71d03e086b2155270606ae85aac539216f3c11643b967459ebb78aac7575ce70",
   "kinds": {
     "all": {
       "cases": 52,
       "mustArrive": 0.25,
-      "skillNamed": 0.0732,
+      "skillNamed": 0.0541,
       "zeroRecall": 0,
       "precision": 1
     },
@@ -62,14 +62,14 @@
     "entity": {
       "cases": 6,
       "mustArrive": null,
-      "skillNamed": 0.3333,
+      "skillNamed": 0.2,
       "zeroRecall": null,
       "precision": null
     },
     "skill": {
       "cases": 41,
       "mustArrive": null,
-      "skillNamed": 0.0732,
+      "skillNamed": 0.0541,
       "zeroRecall": null,
       "precision": null
     },
@@ -97,14 +97,14 @@
     "tr": {
       "cases": 23,
       "mustArrive": 0.25,
-      "skillNamed": 0.1,
+      "skillNamed": 0.1176,
       "zeroRecall": 0,
       "precision": 1
     },
     "tr-ascii": {
       "cases": 3,
       "mustArrive": null,
-      "skillNamed": 0.3333,
+      "skillNamed": 0.5,
       "zeroRecall": null,
       "precision": null
     },
@@ -132,14 +132,14 @@
     "agent-search": {
       "cases": 6,
       "mustArrive": null,
-      "skillNamed": 0.5,
+      "skillNamed": 0.3333,
       "zeroRecall": null,
       "precision": null
     },
     "owner": {
       "cases": 18,
       "mustArrive": 0.3333,
-      "skillNamed": 0.1875,
+      "skillNamed": 0.1538,
       "zeroRecall": 0,
       "precision": 1
     },
@@ -160,10 +160,10 @@
     "claude": {
       "cases": 52,
       "mustArrive": 0.25,
-      "skillNamed": 0.0732,
+      "skillNamed": 0.0541,
       "zeroRecall": 0,
       "precision": 1
     }
   },
-  "spendUsd": 0
+  "spendUsd": 0.09
 }
