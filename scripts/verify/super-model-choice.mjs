@@ -5,6 +5,7 @@
  * were ready). The LIVE proof, against the INSTALLED build:
  *
  *   node scripts/verify/super-model-choice.mjs --lead codex|antigravity [--model <lead model>]
+ *     [--only codex|antigravity: no Claude sign-in, the lead's own column is the table] [--cli <bin>] [--dist <build>/dist]
  *
  * The installed `dreamcontext dashboard` on a scratch vault in a FAKE HOME, with REAL lead turns:
  * Codex's auth.json, or Antigravity's runtime and token, are COPIED (APFS clones) into the fake
@@ -23,7 +24,11 @@ import { createRequire } from 'node:module';
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const LEAD = arg('lead', 'codex');
 const LEAD_MODEL = arg('model', LEAD === 'codex' ? 'gpt-6.3-astra' : 'gemini-helium-high');
+const ONLY = arg('only', '');
+if (ONLY && ONLY !== LEAD) throw new Error('--only names the lead tool: --lead codex --only codex, or --lead antigravity --only antigravity');
 const CLI = arg('cli', 'dreamcontext');
+/** The build whose tools block is rendered for the token count and the expected cells. */
+const DIST = arg('dist', join(process.cwd(), 'dist'));
 const PORT = Number(arg('port', LEAD === 'codex' ? '45811' : '45812'));
 const S = arg('scratch', `/tmp/super-model-choice/${LEAD}`);
 const OUT = arg('out', join(process.cwd(), 'tmp', 'super-model-choice'));
@@ -57,8 +62,9 @@ function setup() {
       if (!clone(join(REAL, rel), join(HOME, rel))) console.log(`  (no ${rel} to copy)`);
     }
   }
-  // Claude's model list, so the tools block names the same Claude models as on his Mac.
-  if (existsSync(join(REAL, '.claude.json'))) copyFileSync(join(REAL, '.claude.json'), join(HOME, '.claude.json'));
+  // Claude's model list and sign-in, so the tools block names the same Claude models as on his Mac.
+  // `--only <tool>`: no Claude sign-in in the fake HOME, so the Model table has no claude column.
+  if (!ONLY && existsSync(join(REAL, '.claude.json'))) copyFileSync(join(REAL, '.claude.json'), join(HOME, '.claude.json'));
   sh('git', ['init', '-q']);
   writeFileSync(join(PROJ, 'cli.js'), '#!/usr/bin/env node\nconsole.log("helo world");\n');
   sh('git', ['add', '.']);
@@ -127,13 +133,35 @@ try {
     if (rows.length >= 2) break;
     await sleep(5000);
   }
-  writeFileSync(join(OUT, `model-choice-${LEAD}.json`), JSON.stringify({ lead: LEAD, leadModel: LEAD_MODEL, delegates, rows, results }, null, 1));
+  // The tools block this fake Mac renders (the same build's code, the same HOME): its size, and the
+  // table cells the two rows must match. The tool expected is Claude while it is signed in, else ONLY.
+  process.env.HOME = HOME;
+  const { liveToolsBlock } = await import(join(DIST, 'lib/super/tools-block.js'));
+  const block = liveToolsBlock({ home: HOME });
+  const tokens = { toolsBlockChars: block.length, toolsBlockTokens: Math.round(block.length / 4) };
+  writeFileSync(join(OUT, `model-choice-${LEAD}${ONLY ? '-only' : ''}-tools-block.md`), block);
+  const tableLines = block.split('\n').filter((l) => l.startsWith('| '));
+  const cols = (tableLines[0] ?? '').split('|').map((c) => c.trim()).filter(Boolean).slice(1);
+  const want = ONLY || 'claude';
+  const cellOf = (row) => {
+    const l = tableLines.find((x) => x.startsWith(`| ${row}:`));
+    const raw = l ? (l.split('|').map((c) => c.trim()).filter(Boolean)[1 + cols.indexOf(want)] ?? '') : '';
+    const [id = '', effort = ''] = raw.replace(/[⚡?]/g, '').trim().split(/\s+/);
+    return { raw, id, effort };
+  };
+  const expect = { plan: cellOf('plan'), write: cellOf('write') };
+  check(`the Model table has the ${want} column${ONLY ? ' and no claude column' : ''}`, cols.includes(want) && (!ONLY || !cols.includes('claude')), cols.join(','));
+  writeFileSync(join(OUT, `model-choice-${LEAD}${ONLY ? '-only' : ''}.json`), JSON.stringify({ lead: LEAD, leadModel: LEAD_MODEL, only: ONLY || null, tokens, columns: cols, expect, delegates, rows, results }, null, 1));
+  console.log(`  tools block: ${tokens.toolsBlockChars} chars ≈ ${tokens.toolsBlockTokens} tokens; columns ${cols.join(', ')}`);
   console.log(`  super state rows (${LEAD} lead, ${LEAD_MODEL}):`);
   for (const x of rows) console.log(`    ${x.kind} ${x.mode ?? '-'} tool=${x.tool} model=${x.model ?? '-'} effort=${x.effort ?? '-'} · ${String(x.brief ?? '').slice(0, 60)}`);
   const plan = rows.find((x) => x.mode === 'plan');
   const fix = rows.find((x) => x !== plan);
-  check('the plan row is the table\'s: Claude opus high', plan && plan.tool === 'claude' && /^(?:claude-)?opus/.test(plan.model ?? '') && plan.effort === 'high', JSON.stringify(plan));
-  check('the small fix row is the table\'s: Claude sonnet medium', fix && fix.tool === 'claude' && /^(?:claude-)?sonnet/.test(fix.model ?? '') && (fix.effort ?? 'medium') === 'medium', JSON.stringify(fix));
+  // Claude rows may carry the alias (`opus`) or the full id (`claude-opus-5-5`); other tools the cell's id.
+  const sameModel = (got, cell) => (want === 'claude' ? new RegExp(`^(?:claude-)?${cell.id.replace(/^claude-/, '').split('-')[0]}`).test(got ?? '') : got === cell.id);
+  const matches = (x, cell, dflt) => !!x && !!cell.id && x.tool === want && sameModel(x.model, cell) && (!cell.effort || (x.effort ?? dflt) === cell.effort);
+  check(`the plan row is the table's: ${want} ${expect.plan.raw}`, matches(plan, expect.plan, 'high'), JSON.stringify(plan));
+  check(`the small fix row is the table's: ${want} ${expect.write.raw}`, matches(fix, expect.write, 'medium'), JSON.stringify(fix));
 } finally {
   stop();
 }
