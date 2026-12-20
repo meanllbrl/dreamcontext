@@ -275,6 +275,9 @@ export interface StdioDeps {
   readonly onReady?: (nativeThreadId: string) => void;
   /** Does this pane's tab still want a name from its agent? Absent = never (tests, headless). */
   readonly tabWantsTitle?: () => boolean;
+  /** Called on every agent frame of a turn (an `assistant` or a tool's `user` frame): the pane's
+   *  thread is mapped as soon as the tool has written it (eco.ts `onProgress`). */
+  readonly onProgress?: (nativeThreadId: string) => void;
   /** Called on every `result` (Eco measurement). What it returns rides the next turn. */
   readonly onResult?: (session: BridgeSession, frame: WireFrame) => AppContext[] | void;
   /** Tests: a start that never answers is refused sooner. */
@@ -703,6 +706,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     if (!skipLadder && ladderTakes(frame)) return;
     emit(frame);
     noteEdit(frame);
+    if (session && !frame.dc_synthetic && (frame.type === 'assistant' || frame.type === 'user')) deps.onProgress?.(session.nativeThreadId);
     if (keepsThread && frame.type === 'assistant' && (frame.message as { model?: unknown } | undefined)?.model !== '<synthetic>') {
       const content = (frame.message as { content?: unknown } | undefined)?.content;
       const said = Array.isArray(content) ? content.map((b) => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('') : '';
