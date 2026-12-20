@@ -11,6 +11,7 @@ import {
   momentLines, preferencesBlock, promptSurface, rulesInForce,
 } from '../../src/lib/rules-delivery.js';
 import { firstActInSession } from '../../src/lib/hook-delivery.js';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 import { HOOK_OUTPUT_MAX_CHARS } from '../../src/lib/snapshot-budget.js';
 
 let tmp: string;
@@ -301,6 +302,19 @@ describe('per-record delivery (plan kural-yeri C1, decisions 9 and 12)', () => {
     const turn = deliverForTurn(ctx, { surface: 'owner', prompt: 'hello' }, { home: join(tmp, 'nobody'), now: NOW });
     expect(turn.always.join('\n')).toContain(always.id);
     expect([...turn.always, ...turn.moment, ...turn.matched].join('\n')).not.toContain(normal.id);
+  });
+
+  // talimat-sadelestirme (2026-12-20): on a V2 brain a critical rule whose headline is its text's cut
+  // start is written once, the text whole; a V1 brain keeps the two-part line.
+  it('session start, V2: a cut headline is not written before its own text', () => {
+    const crit = tagged('project', 'Never push without the…', { paths: ['engineering/release'], severity: 'critical' }, { text: 'Never push without the tests green on the shipped commit' });
+    writeStore(projectStoreRef(ctx, home), { version: 1, rules: [crit] });
+    const v1 = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
+    expect(v1).toContain(`- Never push without the… [${crit.id}, this project]: Never push without the tests green on the shipped commit`);
+    writeMemoryV2Mark(ctx, { by: 'test' });
+    const v2 = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
+    expect(v2).toContain(`- Never push without the tests green on the shipped commit [${crit.id}, this project]`);
+    expect(v2).not.toContain('without the…');
   });
 
   it('no event wrote a severity: his never/always words make a tagged rule critical in the view, so it rides in full', () => {
