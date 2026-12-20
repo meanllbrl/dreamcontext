@@ -173,7 +173,7 @@ export function policyAnswer(policy: SurfacePolicy, tool: string, input: unknown
 /**
  * A headless run's document lists what was refused (`permission_denials`, as `claude -p` does).
  * The bridge answers such a request itself, so `run.ts` never sees it: it is said on the stream as
- * a `dc_denial` frame, for a headless start only (no pane ever reads one).
+ * a `dc_denial` frame, for a headless policy only (a consumer that does not know the subtype ignores it).
  */
 function noteDenial(opts: Pick<BridgeSessionOptions, 'surface' | 'emit'>, req: { tool_name?: unknown; input?: unknown }): void {
   if (opts.surface?.run !== 'headless') return;
