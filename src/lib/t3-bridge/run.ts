@@ -26,6 +26,8 @@ import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { estimateGptCostUsd } from '../model-facts.js';
+import { isOpenRouterId } from '../model-id.js';
+import { openRouterTurnCost } from '../openrouter/catalog.js';
 import { BrainContext } from './context.js';
 import { findCodexRollout } from './codex-threads.js';
 import { NO_ENV_GATE, codexEnvGateReady } from './env-gate.js';
@@ -320,8 +322,9 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
       is_error: r.is_error === true,
       result: r.result,
       session_id: r.session_id ?? thread,
-      // An estimate at list prices: a ChatGPT login pays by its plan, not by the token.
-      total_cost_usd: usage && tool === 'codex' ? estimateGptCostUsd(model, usage) : null,
+      // An estimate at list prices: a ChatGPT login pays by its plan, not by the token. An OpenRouter
+      // model is priced from its connected row (plan openrouter-modeller D11).
+      total_cost_usd: usage && tool === 'codex' ? (isOpenRouterId(model) ? openRouterTurnCost(model, usage) : estimateGptCostUsd(model, usage)) : null,
       num_turns: Math.max(1, replies),
       duration_ms: Date.now() - started,
       permission_denials: denials,

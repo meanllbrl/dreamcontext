@@ -1373,7 +1373,7 @@ function poolRows(vault: string, pool: readonly SuperPoolItem[]): Array<Record<s
 function safeCodexStartModel(): string {
   try {
     const m = codexStartModel();
-    return m.length <= 60 && sanitizeModel(m) === m ? m : '';
+    return sanitizeModel(m) === m ? m : '';
   } catch { return ''; }
 }
 

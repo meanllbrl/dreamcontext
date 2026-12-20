@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isOpenRouterId } from '../../lib/model-id.js';
 import { appendOpenLog } from '../../lib/window-open-log.js';
 import { claimDelegatedChild, delegatedChildIsSleep } from '../../lib/super/start-claim.js';
 import { SPAWN_PROFILE_ENV, SPAWN_SESSION_ENV } from '../../lib/spawn-profile.js';
@@ -6869,7 +6870,9 @@ export function startChatSession(
   // every switch uses: the client reopens this pane on the target account, and since every Codex
   // account shares `~/.codex/sessions` (one continuation key, replace-session.ts) the reopened
   // pane resumes the SAME thread. Claude panes never reach anything in this block.
-  const accounts = isAccountTool(bridgeTool) ? toolSwitchFor(bridgeTool) : null;
+  // An OpenRouter model (plan openrouter-modeller D2) runs on no account: no reading, no limit, no
+  // signed-out move and no auto-switch reach it.
+  const accounts = isAccountTool(bridgeTool) && !(bridgeTool === 'codex' && isOpenRouterId(model)) ? toolSwitchFor(bridgeTool) : null;
 
   /** One frame from the Codex bridge: a live limit update, a refusal, or a turn that went through. */
   const onToolFrame = (obj: Record<string, unknown>): void => {

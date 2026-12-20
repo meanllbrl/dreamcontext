@@ -66,15 +66,16 @@ export const MAX_DEVELOPER_INSTRUCTIONS = 200_000;
  * The briefing as Codex's developer instructions, in Codex's words ({@link toolText}), after the
  * identity and `note` (how dreamcontext's skills and roles work there, tool-text.ts `toolNote`).
  * The note goes even without a briefing: it is the only trusted place Codex reads it from.
+ * `label` names the agent: an OpenRouter run says its model's name, never Codex (plan openrouter-modeller D7).
  */
-export function codexLaunchArgs(o: { briefingFile?: string; note?: string }): string {
+export function codexLaunchArgs(o: { briefingFile?: string; note?: string; label?: string }): string {
   let text = '';
   if (o.briefingFile) {
     try { text = readFileSync(o.briefingFile, 'utf-8'); } catch { /* an unreadable briefing degrades to none */ }
   }
   const parts = [o.note?.trim() ?? '', text.trim() ? toolText(text.slice(0, MAX_DEVELOPER_INSTRUCTIONS), 'codex') : ''].filter(Boolean);
   if (!parts.length) return '';
-  return codexConfigArg('developer_instructions', tomlString(`${toolIdentity('Codex')}\n\n${parts.join('\n\n')}`));
+  return codexConfigArg('developer_instructions', tomlString(`${toolIdentity(o.label || 'Codex')}\n\n${parts.join('\n\n')}`));
 }
 
 /**

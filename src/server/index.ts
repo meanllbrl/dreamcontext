@@ -2,6 +2,7 @@ import { handleChangesGet } from './routes/changes.js';
 import { startTranscriptIndex } from './transcript-index.js';
 import { handleAgentModelCatalog, handleAgentTools } from './routes/agent-tools.js';
 import { handleAgentRuntimeTools } from './routes/agent-runtime.js';
+import { handleOpenRouterConnect, handleOpenRouterConnected, handleOpenRouterDisconnect, handleOpenRouterModels } from './routes/openrouter.js';
 import { ensureAppCliOnShellPath } from '../lib/app-cli-path.js';
 import { handleAgentToolHandoff } from './routes/agent-tool-handoff.js';
 import {
@@ -871,6 +872,11 @@ export function buildRouter(): Router {
   router.get('/api/agent/model-catalog', handleAgentModelCatalog);
   // Every registered adapter as data (plan gemini-esitlik C5): tools, capabilities, accounts, models.
   router.get('/api/agent-runtime/tools', handleAgentRuntimeTools);
+  // OpenRouter models (plan openrouter-modeller C3): search, connect, disconnect; never the key.
+  router.get('/api/openrouter/models', handleOpenRouterModels);
+  router.get('/api/openrouter/connected', handleOpenRouterConnected);
+  router.post('/api/openrouter/connected', handleOpenRouterConnect);
+  router.delete('/api/openrouter/connected', handleOpenRouterDisconnect);
   router.post('/api/agent/tool-handoff', handleAgentToolHandoff);
   // The account's 5-hour + weekly caps, from Claude Code's own cache. Vault-agnostic for
   // the same reason model-config is: it reads the user's install, not a project.

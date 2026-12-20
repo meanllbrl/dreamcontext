@@ -64,6 +64,7 @@ import { registerLinkCommand } from './commands/link.js';
 import { registerPatternsCommand } from './commands/patterns.js';
 import { registerLearnCommand } from './commands/learn.js';
 import { registerModelsCommand } from './commands/models.js';
+import { registerOpenrouterCommand } from './commands/openrouter.js';
 import { registerWhiteboardCommand } from './commands/whiteboard.js';
 import { registerDesignCommand } from './commands/design.js';
 import { registerStudioCommand } from './commands/studio.js';
@@ -98,6 +99,7 @@ export function createProgram(): Command {
   registerPatternsCommand(program);
   registerLearnCommand(program);
   registerModelsCommand(program);
+  registerOpenrouterCommand(program);
   registerTasksCommand(program);
   registerWhiteboardCommand(program);
   registerDesignCommand(program);

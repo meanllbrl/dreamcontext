@@ -19,6 +19,8 @@ import { basename, join } from 'node:path';
 import { listClaudeAccounts } from './claude-accounts.js';
 import { EMPTY_USAGE_LIMITS, readUsageLimits, type UsageLimitsResponse } from './claude-usage.js';
 import { listCodexAccounts, readCodexUsage } from './codex-accounts.js';
+import { isOpenRouterId } from './model-id.js';
+import { openRouterModel } from './openrouter/catalog.js';
 import { resolveLinkedRepos } from './linked-repos.js';
 import { costParts, readPrices, resolvePrice, type PriceBook, type PriceSource } from './usage-pricing.js';
 import { readHandoffLog, readLimitHistory, readSleepRuns, type LimitPoint, type SleepRunRecord, type SleepTrigger } from './usage-records.js';
@@ -561,8 +563,12 @@ export function buildStats(q: StatsQuery, home: string = homedir()): StatsWire {
         g.trend[i] += cost;
         if (!price) g.priced = false;
       };
-      addTo(group(byModel, model, () => ({ label: modelLabel(model), tool: v.f.tool })));
-      addTo(group(byAccount, `${v.f.tool}:${who ?? ''}`, () => ({ label: names.label(v.f.tool, who), tool: v.f.tool, sub: v.f.tool === 'claude' ? names.claude.find((a) => a.id === who)?.plan : names.codex.find((a) => a.id === who)?.plan })));
+      // An OpenRouter model's turns ran on Codex but are the owner's OpenRouter spend: filed under
+      // "OpenRouter", named as the model, never Codex (plan openrouter-modeller D7).
+      const viaOpenRouter = isOpenRouterId(model);
+      addTo(group(byModel, model, () => ({ label: viaOpenRouter ? openRouterModel(model)?.name ?? model : modelLabel(model), tool: viaOpenRouter ? null : v.f.tool })));
+      if (viaOpenRouter) addTo(group(byAccount, 'openrouter:', () => ({ label: 'OpenRouter', tool: null })));
+      else addTo(group(byAccount, `${v.f.tool}:${who ?? ''}`, () => ({ label: names.label(v.f.tool, who), tool: v.f.tool, sub: v.f.tool === 'claude' ? names.claude.find((a) => a.id === who)?.plan : names.codex.find((a) => a.id === who)?.plan })));
       addTo(group(byProject, project, () => ({ label: project, tool: null })));
 
       if (claude) {

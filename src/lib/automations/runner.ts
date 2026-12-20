@@ -1,4 +1,5 @@
 import { ecoPlusKeepEnv, resolveSpawnModel } from '../eco-plus.js';
+import { isOpenRouterId } from '../model-id.js';
 import { appendLowered, ecoPlusDefault } from '../context-watch.js';
 import { assertNotAppChat } from '../apps/chat-store.js';
 import { cliAwarePath } from './cli-path.js';
@@ -3121,7 +3122,9 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
   const onCodex = runAdapter !== null;
   const toolName = runAdapter?.label ?? '';
   let codexPick: CodexPick | null = null;
-  if (opts.unattended && onCodex) {
+  // An OpenRouter model spends the owner's OpenRouter key, never a Codex account's window (plan
+  // openrouter-modeller D2): no account is picked and nothing waits on one.
+  if (opts.unattended && onCodex && !isOpenRouterId(manifest.model)) {
     const pick = codexPick = pickRunAccount(runTool, { pinned: manifest.account, unattended: true, home: accountsHome, now: nowFn().getTime() });
     if ('waitUntil' in pick) {
       // Queued only: `recordAccountWait` is the machine-wide pause for CLAUDE's accounts, and a
