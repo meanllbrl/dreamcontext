@@ -56,6 +56,10 @@ describe('promptSurface: the harness wrapper around a task notification', () => 
     const wrapped = '[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.\n\n<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
     expect(promptSurface(wrapped)).toBe('finished');
   });
+
+  it('only the preamble paragraph goes: his words after a blank line stay his', () => {
+    expect(promptSurface('[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated event.\n\nbunu da düzelt lütfen, raporu yeniden yaz')).toBe('owner');
+  });
 });
 
 describe('rules-delivery: session start (criterion 7 as replaced)', () => {
