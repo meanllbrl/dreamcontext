@@ -13,7 +13,7 @@ beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), 'dc-lab-pull-'));
   root = join(base, '_dream_context');
   for (const d of ['insights', 'scripts', 'pull', 'data']) mkdirSync(join(root, 'lab', d), { recursive: true });
-  // The insight script: reads the local copy, refuses a stale one (like Tilki's _paddle.mjs).
+  // The insight script: reads the local copy, refuses a stale one (like a connected project's pull script).
   writeFileSync(join(root, 'lab', 'scripts', 'reader.mjs'), [
     "import { readFileSync } from 'node:fs';",
     "export default async function () {",

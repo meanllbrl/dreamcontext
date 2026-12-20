@@ -1445,7 +1445,7 @@ function bareResultLine(line: string): string {
 
 /**
  * The run's own verdict on its job, read from its final message (otomasyon-durum, 2026-12-20: a
- * Tilki job's script exited 1, the run wrote "failed" in its report, and the list still read
+ * connected project's job script exited 1, the run wrote "failed" in its report, and the list still read
  * `last: ok`, because the status only looked at whether the session ended cleanly).
  *
  * - `RUN FAILED: <why>` among the first five non-empty lines (the older contract) or among the last

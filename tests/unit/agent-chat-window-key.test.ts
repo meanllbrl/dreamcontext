@@ -1,6 +1,6 @@
 // A chat started before the server knew its own address (an app restart: the boot wakes a Super
 // before the listen) got no window key, and every `super`/`window` verb it ran said not_a_chat for
-// good (Tilki 2026-12-20). Pinned here: such a process restarts in place once a window adopts it,
+// good (field 2026-12-20). Pinned here: such a process restarts in place once a window adopts it,
 // and the successor carries the key; a process born with the key is never restarted for it; and
 // the CLI in a keyless chat names the fix instead of a bare refusal.
 

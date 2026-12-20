@@ -48,6 +48,6 @@ describe('first-read offer (C17)', () => {
 
   it('the first-read child tab never claims bypass', () => {
     expect(surface).toContain('const firstRead = args.firstRead === true;');
-    expect(surface).toMatch(/spawn\(false, childId, false, 'chat', prepared\.inline, d\.model, true, prepared\.token, false, d\.effort, firstRead, d\.mode\)/);
+    expect(surface).toMatch(/spawn\(false, childId, false, 'chat', prepared\.inline, d\.model, true, prepared\.token, false, d\.effort, firstRead, d\.mode, d\.account \?\? ''\)/);
   });
 });

@@ -76,9 +76,9 @@ describe('declaredRunOutcome: the run\'s own verdict line (otomasyon-durum)', ()
   });
 
   it('a report with no line is no verdict (the run becomes unclear, never ok)', () => {
-    // The Tilki report of 2026-12-20: it said "failed" in prose and nothing the scheduler reads.
-    const tilki = 'Paddle yenilemesi başarısız oldu: Paddle MCP yetkisi düşmüş, veri çekilemedi.\n\n## Sonuç\n\n- Betik çıkış kodu 1 verdi.';
-    expect(declaredRunOutcome(tilki)).toBeNull();
+    // A connected project's report of 2026-12-20: it said "failed" in prose and nothing the scheduler reads.
+    const report = 'Paddle yenilemesi başarısız oldu: Paddle MCP yetkisi düşmüş, veri çekilemedi.\n\n## Sonuç\n\n- Betik çıkış kodu 1 verdi.';
+    expect(declaredRunOutcome(report)).toBeNull();
     expect(declaredRunOutcome('All funnels refreshed.')).toBeNull();
     expect(declaredRunOutcome('RUN OK early\nthen\nmore\nlines\nhere')).toBeNull();
     expect(declaredRunOutcome(null)).toBeNull();

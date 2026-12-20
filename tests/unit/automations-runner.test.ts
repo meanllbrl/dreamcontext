@@ -500,7 +500,7 @@ describe('runAutomation — completion notifications', () => {
   });
 
   it('a run that never said whether its job worked is UNCLEAR, never ok: published, but the list, banner and sound say so', async () => {
-    // Tilki, 2026-12-20: the run's script exited 1 and its report said "failed" in prose; the list read `last: ok`.
+    // Field 2026-12-20: the run's script exited 1 and its report said "failed" in prose; the list read `last: ok`.
     const notify = vi.fn();
     const manifest = createApproved('no-verdict');
     const { child, emitClose, emitStdout } = makeFakeChild(4322);
