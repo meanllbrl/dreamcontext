@@ -198,18 +198,26 @@ function tidyRulesBaks(root: string, out: TidyReport): void {
   for (const rel of baks) {
     const src = join(root, rel);
     const dest = join(dir, `${rel.split('/').join('__')}.legacy.bak`);
+    if (isLink(dest)) { out.failed.push(`${dest} is a link`); continue; }
+    // Out of the index first: when that fails the file stays where it is, so the next run tries again.
+    let untracked = false;
+    if (top) {
+      const inRepo = relative(realPath(top), join(realPath(root), rel)).split(sep).join('/');
+      const tracked = inRepo.startsWith('..') ? null : git(top, ['ls-files', '--', inRepo]);
+      if (tracked && tracked.trim()) {
+        if (git(top, ['rm', '--cached', '-q', '--ignore-unmatch', '--', inRepo]) === null) {
+          out.failed.push(`${rel}: could not be taken out of the git index (next update tries again)`);
+          continue;
+        }
+        untracked = true;
+      }
+    }
     try {
-      if (isLink(dest)) throw new Error(`${dest} is a link`);
+      // An earlier legacy copy is replaced: a .bak is only the last good copy.
       renameSync(src, dest);
       out.bakMoved.push(rel);
-    } catch (e) { out.failed.push(`${rel}: ${(e as Error).message}`); continue; }
-    if (!top) continue; // no git: nothing to untrack, and no failure
-    const inRepo = relative(realPath(top), join(realPath(root), rel)).split(sep).join('/');
-    if (inRepo.startsWith('..')) continue;
-    const tracked = git(top, ['ls-files', '--', inRepo]);
-    if (!tracked || !tracked.trim()) continue;
-    if (git(top, ['rm', '--cached', '-q', '--ignore-unmatch', '--', inRepo]) !== null) out.untracked.push(rel);
-    else out.failed.push(`${rel}: could not be taken out of the git index`);
+      if (untracked) out.untracked.push(rel);
+    } catch (e) { out.failed.push(`${rel}: ${(e as Error).message}`); }
   }
 }
 

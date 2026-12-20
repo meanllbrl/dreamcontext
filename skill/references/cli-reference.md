@@ -1065,6 +1065,8 @@ _dream_context/
 │   ├── insights/<slug>.md            ←   insight manifests (`dreamcontext lab create`)
 │   ├── cache/<slug>.json             ←   synced series snapshots (never hand-edit)
 │   ├── scripts/<slug>.mjs            ←   custom-script adapters (run locally with your credentials)
+│   ├── boards/<slug>.md              ←   Insights boards (`lab board …`)
+│   ├── blocks/<slug>.md              ←   custom HTML block library (`lab block save`)
 │   └── credentials.json              ←   gitignored — write ONLY via `lab credentials set`
 ├── overrides/
 │   ├── task.md                       ← OPTIONAL: project task template + custom_fields schema (briefed to agents)

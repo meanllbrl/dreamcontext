@@ -272,10 +272,15 @@ const TASKS_FOOTER =
   + '[-s todo|in_progress|in_review|completed | -a] [--version <sprint>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] '
   + '[--objective <slug>] [--feature <slug>]`)';
 /** The tasks footer, teaching the project's ACTUAL status keys when it declares extra ones. */
-function tasksFooter(statuses: readonly StatusDef[]): string {
+function tasksFooter(statuses: readonly StatusDef[], v2 = false): string {
+  // V2: the status keys are already in the task override (or are the shipped four) and every filter
+  // is in `tasks list --help`: one short line.
+  if (v2) return TASKS_FOOTER_V2;
   if (!hasCustomStatuses(statuses)) return TASKS_FOOTER;
   return TASKS_FOOTER.replace('-s todo|in_progress|in_review|completed', `-s ${statusKeys(statuses).join('|')}`);
 }
+const TASKS_FOOTER_V2 =
+  '(search: `dreamcontext memory recall "<q>" --types task` · browse: `dreamcontext tasks list [-s <status>]`, filters in `--help`)';
 const BOOKMARKS_FOOTER =
   '(all bookmarks: `dreamcontext bookmark list`)';
 const FEATURES_FOOTER =
@@ -1066,7 +1071,7 @@ function insightSnapshotLine(root: string, slug: string, title: string, group: s
  * with an honest count past it) and the command that reads the cache. Eight template demos 271 h stale cost ~700 chars a session
  * before this split (overnight audit MM-9, 2026-11-12).
  */
-function renderLabSection(root: string): { full: string; demotions: string[] } | null {
+function renderLabSection(root: string, v2 = false): { full: string; demotions: string[] } | null {
   try {
     const insights = listInsights(root);
     if (insights.length === 0) return null;
@@ -1076,9 +1081,12 @@ function renderLabSection(root: string): { full: string; demotions: string[] } |
     const headerLines = ['## Lab (Analytics Insights)\n'];
     const fresh: string[] = [];
     const quiet: string[] = [];
+    let demos = 0;
     for (const m of insights) {
       const { line, freshness } = insightSnapshotLine(root, m.slug, m.title, m.group, m.unit, m.refresh.ttl_minutes);
       if (freshness === 'fresh' && !isDemoInsight(m.slug, m.title)) fresh.push(line);
+      // V2: a template demo measures nothing of this project, so it is counted, never named.
+      else if (v2 && isDemoInsight(m.slug, m.title)) demos++;
       else quiet.push(`${m.title} (\`${m.slug}\`)`);
     }
     const quietLine: string[] = [];
@@ -1094,6 +1102,7 @@ function renderLabSection(root: string): { full: string; demotions: string[] } |
       quietLine.push(`- Stale, never synced or demo (${quiet.length}): ${named.join(', ')}`
         + `${omitted > 0 ? ` — +${omitted} unnamed` : ''} — last value: \`dreamcontext lab show <slug>\``);
     }
+    if (demos > 0) quietLine.push(`- ${demos} template demo insight(s), not this project's numbers: \`dreamcontext lab list\``);
 
     const fullBody = [...headerLines, ...fresh, ...quietLine, '',
       'Detail: `dreamcontext lab show <slug>` · sync: `dreamcontext lab sync <slug>` or `--all`.', ''];
@@ -1669,7 +1678,7 @@ export function measureSnapshot(
   const taskOverride = loadTaskOverride(root);
   if (taskOverride) {
     parts.push('## Task Format Override (ACTIVE — follow for every task)\n');
-    parts.push(renderOverrideBriefing(taskOverride));
+    parts.push(renderOverrideBriefing(taskOverride, { compact: memoryV2 }));
     parts.push('');
     flushPinned('task-override');
   }
@@ -1774,7 +1783,7 @@ export function measureSnapshot(
     parts.push('## Active Tasks\n');
     parts.push(activeTasks.map((t) => t.text).join('\n'));
     parts.push('');
-    parts.push(tasksFooter(taskStatuses));
+    parts.push(tasksFooter(taskStatuses, memoryV2));
     parts.push('');
 
     // Demoted design (Fable judge verdict, owner-approved 2026-07-30):
@@ -1841,7 +1850,7 @@ export function measureSnapshot(
           ? `- (+${routine.length} more active task(s), all ${[...byStatus.keys()][0]} — see commands below)`
           : `- (+${routine.length} more active task(s), not listed: ${breakdown} — see commands below)`);
       }
-      out.push('', tasksFooter(taskStatuses), '');
+      out.push('', tasksFooter(taskStatuses, memoryV2), '');
       return out.join('\n');
     };
     flushDemotable('tasks', [
@@ -2325,7 +2334,7 @@ export function measureSnapshot(
   // keeps every metric's name + latest value in context under any budget
   // pressure, because that is what tells the agent a metric question is
   // already answered here instead of at some external API (Rule 13).
-  const labSection = renderLabSection(root);
+  const labSection = renderLabSection(root, memoryV2);
   if (labSection) {
     // No rungs at all — see renderLabSection: every insight's name + latest
     // value is the section's whole purpose (Rule 13).
@@ -2360,7 +2369,8 @@ export function measureSnapshot(
         const name = featureSlug(featuresPath, file);
         const status = String(data.status ?? 'unknown');
         featureMeta.push({
-          nameLine: `- **${name}** (status: ${status}) -> _dream_context/knowledge/features/${name}.md`,
+          // V2: the path is the footer's folder + the name, so each line carries only name and status.
+          nameLine: memoryV2 ? `- **${name}** (${status})` : `- **${name}** (status: ${status}) -> _dream_context/knowledge/features/${name}.md`,
           slug: name,
           status,
           updated: String(data.updated ?? data.created ?? ''),
@@ -2664,7 +2674,11 @@ export function measureSnapshot(
   const overrides = childProfile
     ? new Map(sections.filter((s) => Object.hasOwn(CHILD_POINTER_LINES, s.id)).map((s) => [s.id, CHILD_POINTER_LINES[s.id]!] as [string, string]))
     : undefined;
-  const result = applyBudget(sections, budget, {}, { deliveryChars: snapshotFitChars(singleHook), ...(overrides ? { overrides } : {}) });
+  // V2: the note is two short lines; the doctor, not every session, carries the advice to the owner.
+  const footer = memoryV2
+    ? { recoveryNote: 'Each short section above names the command that prints it in full.', fixHint: '`dreamcontext doctor` names what to slim.' }
+    : {};
+  const result = applyBudget(sections, budget, footer, { deliveryChars: snapshotFitChars(singleHook), ...(overrides ? { overrides } : {}) });
   // The banner below is decided and drawn from the full render, so a child's matches it byte for byte.
   const fullText = (result.fullText ?? result.text).trim();
   let text = result.text.trim();
