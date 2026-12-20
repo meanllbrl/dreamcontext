@@ -579,6 +579,22 @@ function readSurface(contextRoot: string, phone = false): StoredSurface {
   return parseSurface(text);
 }
 
+/**
+ * The conversation the Mac's chat surface has in front (plan core-tek-ekran D6): the active tab of
+ * the focused pane (`activePane` is a surface-wide pane position, not an index into `sessions`),
+ * else that pane's first tab, resolved to its current Claude session. Shells and automation runs
+ * are not chats. Always the Mac's roster, never the phone's. Null when there is none.
+ */
+export function focusedChatSession(contextRoot: string): string | null {
+  const surface = readSurface(contextRoot, false);
+  const pane = surface.activePane ?? 0;
+  const chats = surface.sessions.filter((m) => !!m.sessionId && m.kind !== 'shell' && m.kind !== 'automation');
+  const inPane = chats.filter((m) => (m.pane ?? 0) === pane);
+  const pick = inPane.find((m) => m.active) ?? inPane[0];
+  if (!pick?.sessionId) return null;
+  return resolveAgentSession(contextRoot, pick.sessionId) || pick.sessionId;
+}
+
 /** The project's chat permission mode as the window saved it: what the window spawns main's Super
  *  under, so a server-started Super (headless-super.ts) runs under the same one. */
 export function rosterPermissionMode(contextRoot: string): ChatPermissionMode {

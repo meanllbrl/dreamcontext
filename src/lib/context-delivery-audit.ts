@@ -37,21 +37,30 @@ function readHead(path: string): string {
   }
 }
 
+/**
+ * One transcript row's hook delivery as the model got it, or null when the row is not one of
+ * `events` (a successful hook, or one that added context). Shared by the audit here and the chat
+ * memory trace (`chat-memory.ts`), which also reads `PreToolUse`.
+ */
+export function hookDeliveryOf(row: unknown, events: ReadonlySet<string>): { event: string; text: string } | null {
+  const attachment = (row && typeof row === 'object' ? (row as { attachment?: unknown }).attachment : null) as
+    { type?: unknown; hookEvent?: unknown; content?: unknown } | null | undefined;
+  if (!attachment || typeof attachment !== 'object') return null;
+  const { type, hookEvent, content } = attachment;
+  if (typeof hookEvent !== 'string' || !events.has(hookEvent)) return null;
+  if (type !== 'hook_success' && type !== 'hook_additional_context') return null;
+  return { event: hookEvent, text: Array.isArray(content) ? content.join('\n') : String(content ?? '') };
+}
+
 /** Each context hook's text as the model got it, with its event. */
 function hookDeliveries(transcript: string): Array<{ event: string; text: string }> {
   const out: Array<{ event: string; text: string }> = [];
   for (const line of transcript.split('\n')) {
     if (!line.includes('"attachment"') || !line.includes('"hookEvent"')) continue;
-    let attachment: { type?: unknown; hookEvent?: unknown; content?: unknown };
-    try {
-      attachment = (JSON.parse(line) as { attachment?: typeof attachment }).attachment ?? {};
-    } catch {
-      continue;
-    }
-    const { type, hookEvent, content } = attachment;
-    if (typeof hookEvent !== 'string' || !CONTEXT_EVENTS.has(hookEvent)) continue;
-    if (type !== 'hook_success' && type !== 'hook_additional_context') continue;
-    out.push({ event: hookEvent, text: Array.isArray(content) ? content.join('\n') : String(content ?? '') });
+    let row: unknown;
+    try { row = JSON.parse(line); } catch { continue; }
+    const d = hookDeliveryOf(row, CONTEXT_EVENTS);
+    if (d) out.push(d);
   }
   return out;
 }

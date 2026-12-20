@@ -55,6 +55,8 @@ export interface KnowledgeEntry {
   mtime: number;
   pinnedPreviewLines?: number;
   pinnedPreviewAll?: boolean;
+  /** Frontmatter `paths`: the event paths the file reaches the agent on (memory V2 `memory tag`). */
+  paths?: string[];
 }
 
 // ─── Index Builder ─────────────────────────────────────────────────────────
@@ -144,6 +146,10 @@ function parsePage(file: string, knowledgeDir: string, mtimeMs: number, stamp: s
   if (data.pinned_preview === 'all') {
     entry.pinnedPreviewAll = true;
   }
+  if (Array.isArray(data.paths)) {
+    const paths = data.paths.filter((p): p is string => typeof p === 'string' && p.trim() !== '').map((p) => p.trim());
+    if (paths.length > 0) entry.paths = paths;
+  }
   return { stamp, indexable, entry };
 }
 
@@ -179,7 +185,7 @@ export function buildKnowledgeIndex(
     // them here would double-count (see KnowledgeIndexOptions.includeFeatures).
     if (!options.includeFeatures && (slug === 'features' || slug.startsWith('features/'))) continue;
     // A copy: a caller may change its rows, the remembered page stays as read.
-    entries.push({ ...page.entry, tags: [...page.entry.tags] });
+    entries.push({ ...page.entry, tags: [...page.entry.tags], ...(page.entry.paths ? { paths: [...page.entry.paths] } : {}) });
   }
   if (parsedByDir.size >= PARSED_DIRS_MAX && !parsedByDir.has(knowledgeDir)) parsedByDir.clear();
   parsedByDir.set(knowledgeDir, next);

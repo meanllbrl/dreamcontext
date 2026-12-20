@@ -210,6 +210,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/memory/records/:id': allow(READ),
   'GET /api/memory/rules': allow(READ),
   'GET /api/memory/paths': allow(READ),
+  // Core as one explorer (plan core-tek-ekran): the index, and what memory did in a chat; a phone is
+  // told no run (the chat list withholds runs, a trace of one answers 404).
+  'GET /api/memory/explore': allow(READ),
+  'GET /api/memory/chats': allow(READ),
+  'GET /api/memory/chats/:id': allow(READ),
   'POST /api/memory/records': allow(PROJECT_WRITE),
   'POST /api/memory/records/:id/retire': allow(PROJECT_WRITE),
   'POST /api/memory/rules': allow(PROJECT_WRITE),

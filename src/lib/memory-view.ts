@@ -295,6 +295,8 @@ export type RuleLayer = 'person' | 'person-global' | 'project' | 'member';
 
 export interface RuleRow {
   id: string;
+  /** The store's short title of the rule (what a list names it by). */
+  headline: string;
   text: string;
   status: 'active' | 'proposed';
   reach: 'always' | 'path' | 'message';
@@ -334,6 +336,7 @@ export function rulesView(root: string, opts: { home?: string; now?: Date } = {}
       if (!g) { g = { layer, ...(layer === 'member' && v.member ? { member: v.member } : {}), rows: [] }; byKey.set(key, g); }
       g.rows.push({
         id: v.id,
+        headline: v.headline || v.text,
         text: v.text || v.headline,
         status: v.status,
         reach: v.always || v.at_tag === 'always' ? 'always' : v.paths.length > 0 ? 'path' : 'message',

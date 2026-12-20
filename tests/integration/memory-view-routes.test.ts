@@ -17,12 +17,15 @@ import { memoryViewHandlers as H, knowledgeRel } from '../../src/server/routes/m
 import { handleLearnedKeep } from '../../src/server/routes/learned.js';
 import { ROUTE_POLICY } from '../../src/lib/handsfree/mac/route-policy.js';
 import { OWNER_PAGE_HEADERS } from '../helpers/owner-page.js';
+import { markPhoneSocket } from '../../src/server/phone-origin.js';
+import { claudeProjectDirName } from '../../src/lib/transcript-sessions.js';
+import { resetChatMemoryCache } from '../../src/lib/chat-memory.js';
 
 let tmp: string;
 let home: string;
 let root: string;
 const saved: Record<string, string | undefined> = {};
-const KEYS = ['HOME', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'DREAMCONTEXT_PERSON', 'DREAMCONTEXT_LEARN_JUDGE'];
+const KEYS = ['HOME', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'DREAMCONTEXT_PERSON', 'DREAMCONTEXT_LEARN_JUDGE', 'DREAMCONTEXT_DESKTOP'];
 
 beforeEach(() => {
   resetRecordsMemo();
@@ -56,9 +59,9 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-function req(body: unknown = {}, headers: Record<string, string> = OWNER_PAGE_HEADERS, url = '/'): IncomingMessage {
+function req(body: unknown = {}, headers: Record<string, string> = OWNER_PAGE_HEADERS, url = '/', socket: object = { remoteAddress: '127.0.0.1' }): IncomingMessage {
   const r = new PassThrough() as unknown as IncomingMessage & PassThrough;
-  Object.assign(r, { headers: { host: '127.0.0.1:4173', ...headers }, socket: { remoteAddress: '127.0.0.1' }, method: 'POST', url });
+  Object.assign(r, { headers: { host: '127.0.0.1:4173', ...headers }, socket, method: 'POST', url });
   setImmediate(() => { (r as unknown as PassThrough).end(JSON.stringify(body)); });
   return r;
 }
@@ -70,9 +73,9 @@ function res(): Res {
   (out as any).end = (b?: string) => { out.json = b ? JSON.parse(b) : {}; };
   return out;
 }
-async function call(h: (typeof H)[keyof typeof H], body: unknown = {}, params: Record<string, string> = {}, opts: { headers?: Record<string, string>; url?: string } = {}): Promise<Res> {
+async function call(h: (typeof H)[keyof typeof H], body: unknown = {}, params: Record<string, string> = {}, opts: { headers?: Record<string, string>; url?: string; socket?: object } = {}): Promise<Res> {
   const out = res();
-  await h(req(body, opts.headers ?? OWNER_PAGE_HEADERS, opts.url), out, params, root);
+  await h(req(body, opts.headers ?? OWNER_PAGE_HEADERS, opts.url, opts.socket), out, params, root);
   return out;
 }
 
@@ -80,12 +83,13 @@ const v2 = () => writeMemoryV2Mark(root, { by: 'test' });
 
 describe('V1 brain (criterion 1)', () => {
   it('every GET answers { version: 1 } only, every POST refuses and writes nothing', async () => {
-    for (const h of [H.handleStart, H.handleRecords, H.handleRules, H.handlePaths]) {
+    for (const h of [H.handleStart, H.handleRecords, H.handleRules, H.handlePaths, H.handleExplore, H.handleChats]) {
       const r = await call(h);
       expect(r.status).toBe(200);
       expect(r.json).toEqual({ version: 1 });
     }
     expect((await call(H.handleRecord, {}, { id: 'r-x' })).json).toEqual({ version: 1 });
+    expect((await call(H.handleChatTrace, {}, { id: '11111111-2222-4333-8444-555555555555' })).json).toEqual({ version: 1 });
     const w = await call(H.handleWrite, { text: 'Apples ship Mondays', kind: 'fact' });
     expect(w.status).toBe(409);
     expect(w.json.message).toMatch(/memory V1/);
@@ -215,9 +219,72 @@ describe('V2 brain', () => {
   });
 });
 
+describe('Core as one explorer (plan core-tek-ekran C1, C3)', () => {
+  const ID = '11111111-2222-4333-8444-555555555555';
+  const RUN = '22222222-2222-4333-8444-555555555555';
+  let projDir: string;
+  beforeEach(() => {
+    v2();
+    resetChatMemoryCache();
+    projDir = join(home, '.claude', 'projects', claudeProjectDirName(join(tmp, 'orchard')));
+    mkdirSync(projDir, { recursive: true });
+    const lines = [
+      { type: 'user', timestamp: '2026-12-20T10:00:00.000Z', cwd: join(tmp, 'orchard'), sessionId: ID, message: { role: 'user', content: 'Count the crates' } },
+      { type: 'attachment', timestamp: '2026-12-20T10:00:01.000Z', attachment: { type: 'hook_success', hookEvent: 'UserPromptSubmit', content: '- Release from main only [ab12cd34ef, this project]\n- `r-kerem` Kerem works from Izmir' } },
+    ];
+    writeFileSync(join(projDir, `${ID}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  });
+
+  it('the index carries what this person may see, never another person\'s record (criterion 3)', async () => {
+    writeRecord(root, { text: 'Kerem works from Izmir', kind: 'fact', by: 'person:kerem-test', scope: 'person:kerem-test', id: 'r-kerem' });
+    writeRecord(root, { text: 'Apples ship on Mondays', kind: 'fact', by: 'agent', id: 'r-apple' });
+    const r = await call(H.handleExplore);
+    expect(r.status).toBe(200);
+    expect(r.json.version).toBe(2);
+    expect(r.json.items.map((i: { key: string }) => i.key)).toContain('rec:r-apple');
+    expect(JSON.stringify(r.json)).not.toMatch(/r-kerem|Izmir/);
+  });
+
+  it('a browser host lists no chats and traces none', async () => {
+    delete process.env.DREAMCONTEXT_DESKTOP;
+    expect((await call(H.handleChats)).json).toEqual({ version: 2, current: null, chats: [] });
+    expect((await call(H.handleChatTrace, {}, { id: ID })).status).toBe(404);
+  });
+
+  it('the desktop traces a chat of this project; a bad id, a missing, linked or outside transcript is refused', async () => {
+    process.env.DREAMCONTEXT_DESKTOP = '1';
+    writeRecord(root, { text: 'Kerem works from Izmir', kind: 'fact', by: 'person:kerem-test', scope: 'person:kerem-test', id: 'r-kerem' });
+    const t = await call(H.handleChatTrace, {}, { id: ID });
+    expect(t.status).toBe(200);
+    expect(t.json).toMatchObject({ version: 2, id: ID, turns: 1 });
+    expect(JSON.stringify(t.json)).not.toMatch(/Izmir/);
+    expect((await call(H.handleChatTrace, {}, { id: '../etc' })).status).toBe(400);
+    expect((await call(H.handleChatTrace, {}, { id: '33333333-2222-4333-8444-555555555555' })).status).toBe(404);
+    const outside = join(tmp, 'outside.jsonl');
+    writeFileSync(outside, '{}\n');
+    symlinkSync(outside, join(projDir, `${RUN}.jsonl`));
+    expect((await call(H.handleChatTrace, {}, { id: RUN })).status).toBe(404);
+    const chats = await call(H.handleChats);
+    expect(chats.json.version).toBe(2);
+    expect(chats.json.chats.map((c: { id: string }) => c.id)).toContain(ID);
+    expect(chats.json.current).toBe(ID);
+  });
+
+  it('a phone is never told a run: its trace answers 404', async () => {
+    process.env.DREAMCONTEXT_DESKTOP = '1';
+    writeFileSync(join(projDir, `${RUN}.jsonl`), JSON.stringify({ type: 'user', message: { role: 'user', content: 'nightly' } }) + '\n');
+    mkdirSync(join(root, 'automations', 'cache'), { recursive: true });
+    writeFileSync(join(root, 'automations', 'cache', 'nightly.json'), JSON.stringify({ history: [{ sessionId: RUN, firedAt: '2026-12-20T09:00:00.000Z' }] }));
+    const socket = { remoteAddress: '127.0.0.1' };
+    markPhoneSocket(socket);
+    expect((await call(H.handleChatTrace, {}, { id: RUN }, { socket })).status).toBe(404);
+    expect((await call(H.handleChatTrace, {}, { id: RUN })).status).toBe(200);
+  });
+});
+
 describe('the phone (D11)', () => {
   it('reads and writes the memory through the same owner-only doors', () => {
-    for (const k of ['GET /api/memory/paths', 'GET /api/memory/start', 'GET /api/memory/records', 'GET /api/memory/records/:id', 'GET /api/memory/rules',
+    for (const k of ['GET /api/memory/explore', 'GET /api/memory/chats', 'GET /api/memory/chats/:id', 'GET /api/memory/paths', 'GET /api/memory/start', 'GET /api/memory/records', 'GET /api/memory/records/:id', 'GET /api/memory/rules',
       'POST /api/memory/records', 'POST /api/memory/records/:id/retire', 'POST /api/memory/rules', 'POST /api/memory/files/tags']) {
       expect(ROUTE_POLICY[k]?.allow, k).toBe(true);
     }
