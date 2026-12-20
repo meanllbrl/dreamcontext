@@ -363,19 +363,9 @@ export async function readCleanJob(home: string = homedir()): Promise<CleanJobFi
 
 let timer: ReturnType<typeof setInterval> | null = null;
 
-/**
- * The automatic rounds are OFF by default (stable cut 2026-12-21: they delete branches and their
- * first round and before/after disk measure have not run yet); `DREAMCONTEXT_AUTO_CLEAN=on` (or `1`)
- * turns them on. `super clean` by hand is unaffected.
- */
-export function autoCleanOn(env: NodeJS.ProcessEnv = process.env): boolean {
-  const v = env.DREAMCONTEXT_AUTO_CLEAN;
-  return v === '1' || v === 'on';
-}
-
-/** The server's clock: looks every {@link AUTO_CLEAN_TICK_MS}, unref'd; nothing while {@link autoCleanOn} is false. */
-export function startAutoClean(o: Parameters<typeof maybeAutoClean>[0] | (() => Parameters<typeof maybeAutoClean>[0]), env: NodeJS.ProcessEnv = process.env): void {
-  if (timer || !autoCleanOn(env)) return;
+/** The server's clock: looks every {@link AUTO_CLEAN_TICK_MS}, unref'd. */
+export function startAutoClean(o: Parameters<typeof maybeAutoClean>[0] | (() => Parameters<typeof maybeAutoClean>[0])): void {
+  if (timer) return;
   const tick = () => { void maybeAutoClean(typeof o === 'function' ? o() : o).catch(() => undefined); };
   timer = setInterval(tick, AUTO_CLEAN_TICK_MS);
   timer.unref?.();

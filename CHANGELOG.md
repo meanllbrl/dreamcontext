@@ -14,9 +14,10 @@ Stable release: everything from the 0.50.1-0.50.6 betas except Memory V2, plus t
 - **Permissions.** A domain allowed "always" is never asked again; a card approves only the words it opened with.
 - **Phone.** PDFs pan when zoomed and free their memory; the chat returns to the right conversation, sends smoothly and the keyboard closes cleanly; Codex chats stream live.
 - **Steadier app.** A thread no longer jumps on open, the sidebar never cuts the chat, the Super chat survives a restart, a sub-job says "done" once, a routine that reports nothing shows "unclear", Lab Refresh pulls the data, long rules are never dropped silently and GitHub task sync survives long bodies.
+- **Leftovers clean themselves.** Every hour, and at once when free disk drops under 20 GB, the app removes finished worktrees, old build output and temp folders; a branch whose work is already home is deleted, and an unmerged one idle 7+ days is saved as a bundle (kept 90 days) before it goes. Its last line is in `super state` and `~/.dreamcontext/logs/auto-clean.log`.
 - **Shorter instructions.** Agents read shorter instructions every turn and skills are about 5% shorter, with no rule lost.
 - **Beta channel only:** the one-line "Waiting for you" with its Review window, and the one-tap step card for an outward step (Settings › This machine › Beta).
-- **Off for now:** Memory V2 (no move offered off Beta; a project already on V2 stays on V2), bilingual search keywords (`DREAMCONTEXT_RECALL_KEYWORDS=on`) and the automatic cleanup that deletes old branches (`DREAMCONTEXT_AUTO_CLEAN=on`).
+- **Off for now:** Memory V2 (no move offered off Beta; a project already on V2 stays on V2) and bilingual search keywords (`DREAMCONTEXT_RECALL_KEYWORDS=on`).
 
 ## [0.50.0] - 2026-12-01
 

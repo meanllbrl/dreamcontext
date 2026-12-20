@@ -12,7 +12,7 @@ import {
   applyBranchPrune, branchBackupDir, classifyBranch, planBranchPrune, pruneHomeBundles, restoreBranchFromBundle,
 } from '../../src/lib/super/branch-prune.js';
 import {
-  AUTO_CLEAN_EVERY_MS, LOW_FREE_BYTES, LOW_HELP_BYTES, LOW_RECHECK_MS, autoCleanDue, autoCleanOn, startAutoClean, _stopAutoClean, startCleanJob, readCleanJob, _cleanJobSettled, autoCleanLine, heldBranches, oldRunScratch, runScratchRoot,
+  AUTO_CLEAN_EVERY_MS, LOW_FREE_BYTES, LOW_HELP_BYTES, LOW_RECHECK_MS, autoCleanDue, startCleanJob, readCleanJob, _cleanJobSettled, autoCleanLine, heldBranches, oldRunScratch, runScratchRoot,
 } from '../../src/lib/super/auto-clean.js';
 import { toRealSpelling } from '../../src/lib/super/worktree-sweep.js';
 
@@ -240,18 +240,5 @@ describe('autoCleanLine', () => {
     };
     const line = autoCleanLine({ removed: ['/w/a', '/w/b', '/t/x', '/t/y'], failed: [], bytesFreed: 3 * 1024 ** 3 }, plan as never, { deleted: ['r:a', 'r:b'], backedUp: [{ repo: 'r', branch: 'b', file: 'f' }], failed: [], bundlesRemoved: 0 });
     expect(line).toBe('3.0 GB freed, 1 worktrees removed, 1 build outputs stripped, 2 temp folders, 2 branches deleted (1 bundled first)');
-  });
-});
-
-describe('stable cut 2026-12-21: automatic rounds are off by default', () => {
-  it('no DREAMCONTEXT_AUTO_CLEAN = off, and the server clock never starts; on/1 turn it on', () => {
-    expect(autoCleanOn({})).toBe(false);
-    expect(autoCleanOn({ DREAMCONTEXT_AUTO_CLEAN: 'off' })).toBe(false);
-    expect(autoCleanOn({ DREAMCONTEXT_AUTO_CLEAN: 'on' })).toBe(true);
-    expect(autoCleanOn({ DREAMCONTEXT_AUTO_CLEAN: '1' })).toBe(true);
-    let asked = 0;
-    startAutoClean(() => { asked++; return { contextRoot: () => null }; }, {});
-    _stopAutoClean();
-    expect(asked).toBe(0);
   });
 });
