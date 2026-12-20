@@ -54,6 +54,14 @@ const SIZE = { check: 1, look: 2, unknown: 3, build: 3, browser: 4, suite: 5 } a
 /** Shell glue that runs nothing long around a real step. */
 const GLUE = /^(?:cd\s|export\s|true$|echo\s|tail\b|head\b|grep\b|tee\b|wc\b|cat$)/;
 
+/**
+ * A dependency install into this checkout (`npm ci`, `npm install` with no package named): a new
+ * worktree's first step. It is short (539 packages in 15 s, 2026-12-20) and touches nothing
+ * shared, yet as "not a known check" it stood in the heavy line: a 4-file phone fix waited 16 min
+ * behind another job's 38-min suite to run it. It takes the fast line.
+ */
+const DEPS_INSTALL = /^npm\s+(?:ci|install|i)(?:\s+(?:--?[a-z][\w-]*(?:=\S+)?|\d?>&\d|\d?>\s*\/dev\/null))*\s*$/;
+
 /** A test run that names no plain files (`vitest run tests/unit`) can be the whole suite. */
 const unbounded = (step: HeavyStep): boolean =>
   step.kind === 'check' && step.target !== 'tsc' && step.scoped === undefined && !step.related;
@@ -191,11 +199,14 @@ export function safeLabel(command: string, scripts: Record<string, string> = {})
 export function queueOf(command: string, scripts: Record<string, string> = {}, countRelated?: RelatedCount): QueuePick {
   const steps: HeavyStep[] = [];
   let unknown = false;
+  let deps = false;
   for (const s of shellSegments(command)) {
     const step = heavyStep(s, scripts);
     if (step) steps.push(step);
+    else if (DEPS_INSTALL.test(s.trim()) && !/\s(?:-g|--global)\b/.test(s)) deps = true;
     else if (!GLUE.test(s)) unknown = true;
   }
+  if (!unknown && deps && steps.length === 0) return { line: 'fast', size: SIZE.check, why: 'dependency install', shared: false };
   const size = Math.max(steps.length === 0 || unknown ? SIZE.unknown : 0, ...steps.map(stepSize));
   if (unknown || steps.length === 0) return { line: 'heavy', size, why: 'not a known short check', shared: false };
   // What cannot touch a build's output: a type-check that writes nothing, or tests named by file.

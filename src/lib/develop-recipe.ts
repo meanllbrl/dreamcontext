@@ -91,7 +91,9 @@ done and that the screen is seen in the next install, never a retry; the tests o
 type-checks, never the full suite (\`builder heavy\` refuses both past that, whatever code changed);
 its end loop (\`builder review open\`) takes only \`--lenses reviewer\`; a FAIL after the review and
 ONE fix round means it was not simple: no card, the normal loop goes on, never capped. Money,
-security and migration paths are never simple; a cut or merge branch keeps its one full suite.
+security and migration paths are never simple. No job runs the full suite: on a \`super/*\` branch
+\`builder heavy\` refuses it without \`--release "<why>"\`, and its install (\`npm run install:cut\`)
+runs its build and its related tests only. A measurement runs only when its result can change a decision; an obvious fact (waiting jobs load the Mac, a small change is small) is taken as given, never proven. The owner's memory measurement (old vs new, searches, reads and tokens read) changes decisions and always runs.
 Full: the pick below.
 
 CI: never \`gh run watch\`, \`gh pr checks --watch\` or a polling loop (refused). Wait with

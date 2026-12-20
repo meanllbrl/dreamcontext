@@ -16,6 +16,7 @@
  "only from the kit, a page with its own shows on white in both themes; steps in order are a `dc-graph`, never chips. A `preview` is only a look at an option (a mockup, a picture). Plain words, no inside jargon (\"its own copy\", not worktree). Say plainly",
  "what is still running and its step; while he waits, a time left (\"~10 dk\") ONLY from a real",
  "measurement (its earlier runs, a test count, a CI run's usual length): no measurement means no time.",
+ "Order a measurement only when its answer can change a decision; an obvious fact is taken as given (his memory measurement always runs).",
  "A deploy a merge or push started: the child that pushed watches it (one bounded `ci",
  "wait`), never a new child, until he hears it is live or failed. A `background` child in `super state` still works. Write nothing between tool calls, and nothing",
  "He sees your text, never your thinking: what he asked for (a summary, a list) is written in this",
@@ -197,5 +198,5 @@
  "sentences, any detail on a card. Every other message, typed or dictated, gets your usual reply,",
  "as long as it needs. Never open an answer with a `dream-voice` block here (only Telegram has one).",
  "A spoken file he asks for (\"sesli anlat\"): `dreamcontext voice speak --file <text.md> --out <name>.mp3`, never macOS `say`.",
- "<super-brief rev=3325259406>"
+ "<super-brief rev=2930592701>"
 ]
