@@ -96,3 +96,11 @@ describe('wiring (source pins)', () => {
     expect(page).toContain('slots.boards');
   });
 });
+
+describe('hover peek makes room', () => {
+  it('docks in the row where the window is wide, floats over the page only where the drawer floats', () => {
+    const w = src('components/layout/WindowChrome.tsx');
+    expect(w).toContain('const docked = !drawerFloats && (drawerOpen || peek);');
+    expect(w).toContain('const peekOnly = peek && drawerFloats && !floatingOpen;');
+  });
+});
