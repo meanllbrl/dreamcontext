@@ -80,14 +80,14 @@ export function withoutResubmit(queue: QueuedMessage[]): QueuedMessage[] {
 
 /**
  * The rows the strip shows. A `resubmit` row is hidden ONLY while the session can still send
- * it by itself (`autoDrainable`: not paused, not ended, not taken over, connecting or open);
+ * it by itself (`autoDrainable`: not paused, not ended, connecting or open);
  * any other moment it is an ordinary row. No clock here: the time bound is the session's own
  * `resubmitTimer`, which clears the flag and notifies.
  */
 /** Whether the session can still send its held rows by itself (the input to
- *  {@link visibleQueued}): not paused, not ended, not taken over, and connecting or open. */
-export function queueAutoDrainable(p: { paused?: boolean; ended?: boolean; takenOver?: boolean; status: string }): boolean {
-  return !p.paused && !p.ended && !p.takenOver && (p.status === 'connecting' || p.status === 'open');
+ *  {@link visibleQueued}): not paused, not ended, and connecting or open. */
+export function queueAutoDrainable(p: { paused?: boolean; ended?: boolean; status: string }): boolean {
+  return !p.paused && !p.ended && (p.status === 'connecting' || p.status === 'open');
 }
 
 export function visibleQueued(queue: QueuedMessage[], p: { autoDrainable: boolean }): QueuedMessage[] {

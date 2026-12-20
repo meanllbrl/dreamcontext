@@ -1194,15 +1194,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   >(null);
   /** The chats the last hand-over skipped because a remote screen holds them (their titles). */
   const [superSkipped, setSuperSkipped] = useState<string[]>([]);
-  /** Every chat a remote screen holds, by title: the ones the server skipped (opening there as the
-   *  hand-over ran) and this window's tabs a remote screen took (4409), which the hand-over never
-   *  sends, so the owner sees why they stayed out. */
-  const remoteHeldTitles = (skipped: Parameters<typeof remoteSkippedTitles>[0]): string[] => {
-    const taken = sessionListRef.current
-      .filter((m) => m.kind === 'chat' && (sessions.current.get(m.id) as ChatSession | undefined)?.takenOver)
-      .map((m) => m.title);
-    return [...new Set([...remoteSkippedTitles(skipped), ...taken])];
-  };
+  /** Every chat a remote screen holds, by title: the ones the server skipped (opening there as
+   *  the hand-over ran), so the owner sees why they stayed out. */
+  const remoteHeldTitles = (skipped: Parameters<typeof remoteSkippedTitles>[0]): string[] => [...new Set(remoteSkippedTitles(skipped))];
   const [authNotice, setAuthNotice] = useState<{
     identity: string; loggedIn: boolean | null; restarted: number;
   } | null>(null);
@@ -1771,8 +1765,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
               const savedAgent = kind === 'chat' && m.agent ? m.agent : '';
               bindChatAgent(m.sessionId, savedAgent);
               // PASSIVE (hands-free Mac mode): a restore is an automatic open, so it adopts a
-              // chat left detached by the reload but never takes one another screen holds — that
-              // tab comes back showing "Buraya al" instead (4409).
+              // chat left detached by the reload and joins one another screen holds beside it.
               // On the model, effort and account it ran on: without them a restored Super child
               // reopened on the Chat default (often xhigh), whatever it was started with.
               const launch = kind === 'chat' ? launchFromSaved(m) : {};
@@ -2522,7 +2515,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // and ChatPane's own affordance) — dispose the chat session and resume the SAME
   // conversation UUID as a terminal agent, in place (same id-swap idiom as resumeSession).
   const resumeChatInTerminal = useCallback((cs: ChatSession) => {
-    try { cs.dispose(); } catch { /* best-effort */ }
+    try { cs.dispose({ respawn: true }); } catch { /* best-effort */ }
     sessions.current.delete(cs.id);
     // A Codex conversation keeps its binding, so its terminal is `codex` on the same account.
     const s = spawn(cs.bypass, cs.claudeId, true, 'agent', '', '', true, '', false, '', false, DEFAULT_CHAT_MODE, cs.tool ? cs.accountId : '');
@@ -2582,7 +2575,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       from: cs.id, claudeId: cs.claudeId,
       detail: { targetBypass, targetAccountId, fromAccountId: cs.accountId, mode: cs.mode, exited: cs.getModel().exited },
     });
-    try { cs.dispose(); } catch { /* best-effort */ }
+    try { cs.dispose({ respawn: true }); } catch { /* best-effort */ }
     // This respawn carries the queue itself (`carryQueueInto` below): the phone's stored copy
     // goes first, so the new session restores nothing and each row arrives exactly once. The
     // carry then writes it again from the new session.
@@ -2660,7 +2653,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (chat.mode === mode) return; // picking the mode you are already in is not a restart
     const carried = chat.getModel().draft;  // BEFORE dispose — see `carryDraftInto`
     traceRespawn('changeChatMode', 'begin', { from: chat.id, claudeId: chat.claudeId, detail: { fromMode: chat.mode, toMode: mode } });
-    try { chat.dispose(); } catch { /* best-effort */ }
+    try { chat.dispose({ respawn: true }); } catch { /* best-effort */ }
     sessions.current.delete(chat.id);
     // Same B3 call shape as `resumeChatSession` above — `explicitBypass` with `bp = cs.bypass`,
     // so switching Basic → Develop can never also switch `auto` → `bypass`.
@@ -3080,9 +3073,6 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       if (existing.dormant) resumeSession(existing.id);
       else if (minimizedIds.includes(existing.id)) restoreMinimized(existing.id);
       else focusSession(existing.id);
-      // Mac mode: a tab the other screen took over is taken back by the same tap.
-      const live = sessions.current.get(existing.id) as { takenOver?: boolean; takeBack?: () => void } | undefined;
-      if (reattach === '1' && live?.takenOver) live.takeBack?.();
       return;
     }
     // Resumed in the CURRENTLY chosen Agent screen, like every other resume path — the
@@ -6616,7 +6606,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const live = meta.dormant ? undefined : sessions.current.get(id);
     // The state the row shows (`deriveSessionStatus`, as the drawer reads it): a turn running, a
     // question, sub-agents still at work, or a chat starting all ask first.
-    const shown = live ? deriveSessionStatus({ dormant: false, status: live.status, busy: live.busy, asking: live.asking, agentsWorking: agentsWorkingOf(live), takenOver: (live as { takenOver?: boolean }).takenOver }).kind : null;
+    const shown = live ? deriveSessionStatus({ dormant: false, status: live.status, busy: live.busy, asking: live.asking, agentsWorking: agentsWorkingOf(live) }).kind : null;
     if (shown === 'working' || shown === 'asking' || shown === 'starting') {
       const title = meta.title || tRef.current('shell.drawer.untitled');
       const ok = await confirmAction({
@@ -6681,7 +6671,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const meta = sessionList.find((m) => m.claudeId === delivery.conversationId && !m.dormant);
     const live = meta ? sessions.current.get(meta.id) : undefined;
     const chat = live?.kind === 'chat' ? live as ChatSession : null;
-    const usable = !!chat && chat.status === 'open' && !chat.takenOver && !chat.handedOver;
+    const usable = !!chat && chat.status === 'open' && !chat.handedOver;
     const done = () => { void clearPending(delivery.pendingId); setDelivery(null); };
     if (usable && !chat.busy && chat.send(delivery.text)) { done(); return undefined; }
     if (Date.now() - delivery.since > DELIVER_WAIT_MS) {
@@ -6776,7 +6766,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         const meta = sessionListRef.current.find((m) => m.claudeId === plan.session);
         const s = meta ? sessions.current.get(meta.id) : undefined;
         if (!s) showMirror(plan.session);
-        else if (s.kind === 'chat' && s.status === 'closed' && !(s as ChatSession).takenOver) {
+        else if (s.kind === 'chat' && s.status === 'closed') {
           dropMemberMirrorTab(plan.session);
           memberMirrorsRef.current.set(plan.session, slug);
           openSuperOnPhone({ conversationId: plan.session, vault: vault ?? '', live: true } as SuperChatWire, findAgent(memberRoster.data, slug)?.title || slug);
@@ -7179,7 +7169,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       return {
         id,
         title: meta?.title ?? id,
-        info: withParkedLabel(deriveSessionStatus({ dormant: meta?.dormant, status: s?.status, busy: s?.busy, asking: s?.asking, agentsWorking: agentsWorkingOf(s), takenOver: (s as { takenOver?: boolean } | undefined)?.takenOver }), meta),
+        info: withParkedLabel(deriveSessionStatus({ dormant: meta?.dormant, status: s?.status, busy: s?.busy, asking: s?.asking, agentsWorking: agentsWorkingOf(s) }), meta),
         sessionKind: meta?.kind ?? 'agent',
         // WHICH AGENT this tab's run belongs to, so the strip can draw its FACE
         // instead of the generic automation glyph. Read straight off the roster
@@ -7356,7 +7346,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       id: meta.id,
       title: meta.title,
       kind: meta.kind,
-      info: withParkedLabel(deriveSessionStatus({ dormant: meta.dormant, status: s?.status, busy: s?.busy, asking: s?.asking, agentsWorking: agentsWorkingOf(s), takenOver: (s as { takenOver?: boolean } | undefined)?.takenOver }), meta),
+      info: withParkedLabel(deriveSessionStatus({ dormant: meta.dormant, status: s?.status, busy: s?.busy, asking: s?.asking, agentsWorking: agentsWorkingOf(s) }), meta),
       attention: !meta.dormant && !!s?.attention,
       claudeId: s?.claudeId,
       // The ROSTER's mode, not the live session's: a mode switch respawns the process and

@@ -1,6 +1,6 @@
-// Mac mode, client side of AC8: automatic reconnects are PASSIVE, a 4409 close stops the loop
-// and offers "Buraya al" (an evicting reattach=1), Return makes a taken-over pane reattach by
-// itself, and on the phone surface a restore is passive and a 4401 goes to the login page.
+// Mac mode, client side of AC8: automatic reconnects are PASSIVE, a 4409 never shuts the screen
+// out (owner 2026-12-20: both devices write to one chat; the server joins a second screen as a
+// peer), and on the phone surface a restore is passive and a 4401 goes to the login page.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 class FakeWebSocket {
@@ -65,33 +65,15 @@ describe('chat client takeover (AC8)', () => {
     s.dispose();
   });
 
-  it('4409 stops the reconnect loop and offers "Buraya al"; takeBack sends the evicting reattach=1', async () => {
+  it('a 4409 never shuts the screen out: no banner, the pane stays usable and reconnects passively', async () => {
     const s = await open(false);
     FakeWebSocket.all[0].open();
     FakeWebSocket.all[0].drop(4409);
-    expect(s.takenOver).toBe(true);
-    expect(s.status).toBe('closed');
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(FakeWebSocket.all).toHaveLength(1); // nothing reconnected: no ping-pong
-    s.takeBack();
-    expect(s.takenOver).toBe(false);
-    expect(FakeWebSocket.all).toHaveLength(2);
-    expect(FakeWebSocket.all[1].url).toMatch(/[?&]reattach=1(&|$)/);
-    s.dispose();
-  });
-
-  it('Return on this desktop: a taken-over pane reattaches by itself, passively', async () => {
-    const { MAC_MODE_ENDED_EVENT } = await import('../../dashboard/src/components/handsfree/macContract');
-    const s = await open(false);
-    FakeWebSocket.all[0].drop(4409);
-    win.dispatchEvent(new Event(MAC_MODE_ENDED_EVENT));
+    expect('takenOver' in s).toBe(false);
+    expect(s.status).toBe('connecting');
+    await vi.advanceTimersByTimeAsync(1100);
     expect(FakeWebSocket.all).toHaveLength(2);
     expect(FakeWebSocket.all[1].url).toMatch(/[?&]reattach=passive(&|$)/);
-    // A pane that was NOT taken over ignores it.
-    const before = FakeWebSocket.all.length;
-    FakeWebSocket.all[1].open();
-    win.dispatchEvent(new Event(MAC_MODE_ENDED_EVENT));
-    expect(FakeWebSocket.all.length).toBe(before);
     s.dispose();
   });
 
@@ -196,28 +178,5 @@ describe('the backoff climbs through an open-then-drop loop (2026-10-23)', () =>
     s.dispose();
   });
 
-  it('4409 still stops the loop; takeBack starts the ladder over', async () => {
-    const s = await open(false);
-    last().open(); last().drop(1005);
-    await waitForNext();
-    last().open(); last().drop(1005);
-    await waitForNext();
-    last().drop(4409);
-    await vi.advanceTimersByTimeAsync(120_000);
-    const n = FakeWebSocket.all.length;
-    expect(s.takenOver).toBe(true);
-    s.takeBack();
-    expect(FakeWebSocket.all.length).toBe(n + 1);
-    last().open(); last().drop(1005);
-    expect(await waitForNext()).toBe(1000);
-    s.dispose();
-  });
 });
 
-describe('dock status of a taken-over chat', () => {
-  it('reads "on another screen", never "ended" (the process runs on the other screen)', async () => {
-    const { deriveSessionStatus } = await import('../../dashboard/src/components/sleepy/agentStatus');
-    expect(deriveSessionStatus({ status: 'closed', takenOver: true })).toEqual({ kind: 'saved', label: 'on another screen', mood: 'sleeps' });
-    expect(deriveSessionStatus({ status: 'closed' }).label).toBe('ended');
-  });
-});

@@ -16,7 +16,7 @@ import { UserMessage } from './TranscriptItem';
 export function OutboxBubbles({ session }: { session: ChatSession }) {
   const conv = session.getModel();
   const autoDrainable = queueAutoDrainable({
-    paused: !!conv.queuePaused, ended: !!conv.exited || !!conv.authRequired, takenOver: session.takenOver, status: session.status,
+    paused: !!conv.queuePaused, ended: !!conv.exited || !!conv.authRequired, status: session.status,
   });
   const rows = outboxBubbles(conv.queued, { autoDrainable });
   if (!rows.length) return null;

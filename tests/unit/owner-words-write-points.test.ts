@@ -376,8 +376,8 @@ describe('composer and session source: the mark is set only by the Composer own 
     // sendVia (a host's own routing) is before any arm.
     expect(commit.indexOf('if (sendVia)')).toBeLessThan(commit.indexOf('deliver(() =>'));
     expect(commit.slice(commit.indexOf('if (sendVia)'), commit.indexOf('if (sendVia)') + 80)).not.toContain('deliver');
-    // Both delivery blocks (taken over and here) go through the arm.
-    expect(commit.match(/deliver\(\(\) => \{/g)).toHaveLength(2);
+    // The one delivery block goes through the arm (the taken-over one is gone, 2026-12-20).
+    expect(commit.match(/deliver\(\(\) => \{/g)).toHaveLength(1);
     expect(src).toMatch(/prefilledRef\.current = detail\.text\.trim\(\) \|\| null;/);
   });
 
