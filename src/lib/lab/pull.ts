@@ -26,6 +26,8 @@ export const PULL_ENV_FLAG = 'DREAMCONTEXT_LAB_PULL';
 
 const OUTPUT_TAIL_MAX = 1_500;
 const SIGKILL_GRACE_MS = 2_000;
+/** After the pull exits, how long its output may take to drain before the pipes are cut. */
+const DRAIN_GRACE_MS = 500;
 
 export interface PullOutcome {
   ok: boolean;
@@ -168,34 +170,52 @@ function spawnPull(
         else child.kill(sig);
       } catch { /* already gone */ }
     };
+    // The result is decided on `exit`, never only on `close`: a grandchild that
+    // left the process group (a daemon, a browser helper) can hold the pipes
+    // open forever, and `close` would then never come. After `exit` the output
+    // gets a short grace to drain, then the pipes are cut.
+    let exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(ceiling);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      const ms = Date.now() - started;
+      const code = exitInfo?.code ?? null;
+      if (!timedOut && code === 0) {
+        done({ ok: true, file, ms });
+        return;
+      }
+      const why = timedOut
+        ? `timed out after ${Math.round(timeoutMs / 1000)}s (raise pull.timeout_seconds if the source is legitimately slow)`
+        : exitInfo?.signal ? `stopped by ${exitInfo.signal}` : `exit ${code}`;
+      const lastLines = tail.trim().split('\n').slice(-3).join(' | ').trim();
+      const message = `Data pull ${file} failed (${why})${lastLines ? `: ${lastLines}` : ''}`;
+      done({ ok: false, file, ms, error: redactSecrets(message, secretValues) });
+    };
     const timer = setTimeout(() => {
       timedOut = true;
       kill('SIGTERM');
       setTimeout(() => kill('SIGKILL'), SIGKILL_GRACE_MS).unref?.();
     }, timeoutMs);
     timer.unref?.();
+    // Hard ceiling: whatever the child does, the run settles.
+    const ceiling = setTimeout(settle, timeoutMs + SIGKILL_GRACE_MS + DRAIN_GRACE_MS);
+    ceiling.unref?.();
 
-    const finish = (outcome: PullOutcome) => {
+    child.on('error', (err) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      done(outcome);
-    };
-    child.on('error', (err) => {
-      finish({ ok: false, file, ms: Date.now() - started, error: `Pull ${file} could not be started: ${err.message}` });
+      clearTimeout(ceiling);
+      done({ ok: false, file, ms: Date.now() - started, error: `Pull ${file} could not be started: ${err.message}` });
     });
-    child.on('close', (code, signal) => {
-      const ms = Date.now() - started;
-      if (!timedOut && code === 0) {
-        finish({ ok: true, file, ms });
-        return;
-      }
-      const why = timedOut
-        ? `timed out after ${Math.round(timeoutMs / 1000)}s (raise pull.timeout_seconds if the source is legitimately slow)`
-        : signal ? `stopped by ${signal}` : `exit ${code}`;
-      const lastLines = tail.trim().split('\n').slice(-3).join(' | ').trim();
-      const message = `Data pull ${file} failed (${why})${lastLines ? `: ${lastLines}` : ''}`;
-      finish({ ok: false, file, ms, error: redactSecrets(message, secretValues) });
+    child.on('exit', (code, signal) => {
+      exitInfo = { code, signal };
+      setTimeout(settle, DRAIN_GRACE_MS).unref?.();
     });
+    child.on('close', () => settle());
   });
 }

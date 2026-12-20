@@ -137,6 +137,21 @@ describe('lab pull step', () => {
     expect(r.error).toMatch(/timed out/);
   });
 
+  it('a pull whose escaped child keeps the pipes open still settles on its own exit', async () => {
+    writeFileSync(join(root, 'lab', 'pull', 'escape.mjs'), [
+      "import { spawn } from 'node:child_process';",
+      "import { writeFileSync } from 'node:fs';",
+      "spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { detached: true, stdio: 'inherit' }).unref();",
+      "writeFileSync('_dream_context/lab/data/snap.json', JSON.stringify({ stale: false, v: 7 }));",
+    ].join('\n'));
+    insight('a', 'pull/escape.mjs');
+    const t0 = Date.now();
+    const r = await syncInsight(root, 'a', { force: 'user' });
+    expect(r.status).toBe('ok');
+    expect(r.latest).toBe(7);
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+
   it('inside a pull (a pull that calls lab sync) the pull is not started again', async () => {
     insight('a', 'pull/fresh.mjs');
     process.env[PULL_ENV_FLAG] = '1';
