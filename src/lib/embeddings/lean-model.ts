@@ -198,11 +198,18 @@ class EntrySet {
   extend(texts: Iterable<string>): void {
     for (const t of texts) this.push(t);
   }
-  /** Every entry that is a prefix of `text`, shortest first: what CharTrie.common_prefix_search yields. */
-  *common_prefix_search(text: string): Generator<string> {
+  /**
+   * Every entry that is a prefix of the text from `start`, shortest first: what CharTrie.common_prefix_search
+   * yields, in both shapes the library calls it: the sliced string (transformers 4.2) and the lattice's
+   * character array plus the position (4.3, `common_prefix_search(chars, begin_pos)`). Read as the first
+   * shape, the second searched from the array's start, every token landed past the lattice's end and every
+   * e5 tokenize threw: on 4.3 the hook's dense channel and the index build were silently off.
+   */
+  *common_prefix_search(text: string | readonly string[], start = 0): Generator<string> {
     let prefix = '';
     let n = 0;
-    for (const ch of text) {
+    const chars: Iterable<string> = typeof text === 'string' ? (start > 0 ? [...text].slice(start) : text) : text.slice(start);
+    for (const ch of chars) {
       if (++n > this.maxChars) return;
       prefix += ch;
       if (this.entries.has(prefix)) yield prefix;
@@ -210,10 +217,32 @@ class EntrySet {
   }
 }
 
+/** Word starts, mixed scripts and an emoji: what the compact lookup must tokenize exactly as the trie did. */
+const TRIE_PROBE = '▁dreamcontext ▁hafıza▁çöğüş ▁Привет ▁記憶 🙂x ▁ab';
+
+/**
+ * Whether `model` tokenizes {@link TRIE_PROBE} the same with its current trie as with `plain`; false when either
+ * throws. A model without `tokenize` cannot be probed: true.
+ */
+function tokenizesAs(model: { trie?: unknown; tokenize?: unknown }, plain: unknown): boolean {
+  if (typeof model.tokenize !== 'function') return true;
+  const tokenize = model.tokenize as (text: string) => unknown;
+  const now = model.trie;
+  try {
+    const lean = JSON.stringify(tokenize.call(model, TRIE_PROBE));
+    model.trie = plain;
+    return lean === JSON.stringify(tokenize.call(model, TRIE_PROBE));
+  } catch {
+    return false;
+  } finally {
+    model.trie = now;
+  }
+}
+
 /**
  * Replace the character trie of a loaded transformers.js tokenizer's Unigram model by an {@link EntrySet} of
- * exactly the trie's entries. A tokenizer without one (BPE, WordPiece, another library version) is left as it
- * is. True when replaced. Never throws.
+ * exactly the trie's entries. A tokenizer without one (BPE, WordPiece, another library version), or one that
+ * would tokenize a probe differently with it, is left as it is. True when replaced. Never throws.
  */
 export function compactUnigramTrie(tokenizer: unknown): boolean {
   try {
@@ -229,7 +258,14 @@ export function compactUnigramTrie(tokenizer: unknown): boolean {
       if (node.is_leaf) entries.add(text);
       for (const [ch, child] of node.children) stack.push([child, text + ch]);
     }
+    const plain = model.trie;
     model.trie = new EntrySet(entries);
+    // A library version whose Unigram asks its trie something else keeps its own trie: more memory, never a
+    // tokenizer that throws or splits differently.
+    if (!tokenizesAs(model, plain)) {
+      model.trie = plain;
+      return false;
+    }
     return true;
   } catch {
     return false;

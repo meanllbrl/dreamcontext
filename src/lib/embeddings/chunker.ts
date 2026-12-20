@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { tokenize } from '../recall.js';
 
 /**
  * Heading-boundary markdown chunker for the dense embedding layer.
@@ -121,4 +122,25 @@ export function chunkDoc(title: string, body: string, description = ''): Chunk[]
     const text = `${title}\n${piece}`;
     return { seq, hash: sha256(text), text };
   });
+}
+
+/**
+ * The chunk that best matches `query` by distinct shared tokens. Ties go to the lowest `seq`;
+ * no chunks → null. The judged recall's passage: the section the judge reads.
+ */
+export function pickBestChunkLexical(chunks: readonly Chunk[], query: string): Chunk | null {
+  if (chunks.length === 0) return null;
+  const queryTokens = new Set(tokenize(query));
+  let best: Chunk | null = null;
+  let bestScore = -1;
+  for (const chunk of chunks) {
+    const chunkTokens = new Set(tokenize(chunk.text));
+    let score = 0;
+    for (const t of queryTokens) if (chunkTokens.has(t)) score++;
+    if (score > bestScore || (score === bestScore && best !== null && chunk.seq < best.seq)) {
+      best = chunk;
+      bestScore = score;
+    }
+  }
+  return best;
 }

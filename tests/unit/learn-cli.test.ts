@@ -15,7 +15,7 @@ import {
 } from '../../src/cli/commands/learn.js';
 import type { OwnerTurnLine } from '../../src/lib/owner-words.js';
 import {
-  LEARNED_RULES_VIEW_REL,
+  PROJECT_RULES_VIEW_REL,
   RULES_JSON_REL,
   deriveRule,
   personalStoreRef,
@@ -99,7 +99,7 @@ describe('learn: scopes and the receipt (criterion 1)', () => {
     expect(r.lines[0]).toMatch(/^LEARNED [a-z2-7]{10} active project$/);
     expect(r.lines[1]).toBe('Kaydedildi: "Run the linter before every push" · bu projenin kuralları · yanlışsa "geri al" de');
     expect(existsSync(join(root, RULES_JSON_REL))).toBe(true);
-    expect(readFileSync(join(root, LEARNED_RULES_VIEW_REL), 'utf-8')).toContain('Run the linter before every push');
+    expect(readFileSync(join(root, PROJECT_RULES_VIEW_REL), 'utf-8')).toContain('Run the linter before every push');
   });
 
   it('scope me writes the personal store, creating me.json from git user.email', () => {
@@ -274,7 +274,7 @@ describe('learn --replaces, undo, sleep after undo, --supersedes (criterion 1)',
     expect(u.lines[1]).not.toContain('yeniden geçerli');
     expect(projectRule(a.id!).status).toBe('proposed');
     expect(learnList(ctx({}, [])).lines.join('\n')).toMatch(new RegExp(`${a.id}  proposed`));
-    expect(readFileSync(join(root, LEARNED_RULES_VIEW_REL), 'utf-8').split('## Waiting for his word')[1]).toContain(a.id!);
+    expect(readFileSync(join(root, PROJECT_RULES_VIEW_REL), 'utf-8').split('## Waiting for his word')[1]).toContain(a.id!);
   });
 
   it('--by sleep outside a sleep run is refused', () => {
@@ -288,7 +288,9 @@ describe('learn --replaces, undo, sleep after undo, --supersedes (criterion 1)',
     const t1 = turn('Never attach screenshots larger than two megabytes to a report.', { session: 's1' });
     const a = run('No screenshots over 2 MB in reports', { scope: 'project', quote: ['Never attach screenshots larger than two megabytes'] }, ctx(SUPER_ENV, [t1]));
     learnUndo(a.id!, ctx(SUPER_ENV, [t1]));
-    const r = run('Keep report images small', { scope: 'project', by: 'sleep', new: true, quote: ['Never attach screenshots larger than two megabytes'] }, ctx({}, [t1]));
+    // Two occasions, so the sleep gate passes and the undone guard is what refuses (one occasion is refused before it).
+    const t2 = turn('Again: never attach screenshots larger than two megabytes.', { session: 's2' });
+    const r = run('Keep report images small', { scope: 'project', by: 'sleep', new: true, quote: ['Never attach screenshots larger than two megabytes', 'never attach screenshots larger than two megabytes'] }, ctx({}, [t1, t2]));
     expect(r.code).toBe(1);
     expect(r.lines[0]).toMatch(/he undid/);
   });
@@ -321,7 +323,7 @@ describe('learn --replaces, undo, sleep after undo, --supersedes (criterion 1)',
     expect(r.code).toBe(1);
     expect(r.lines.join('\n')).toContain('store unreadable');
     expect(readFileSync(file, 'utf-8')).toBe('{"rules": [ broken');
-    expect(JSON.parse(readFileSync(`${file}.bak`, 'utf-8')).rules).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(root, 'state', '.rules-bak', 'core__RULES.json.bak'), 'utf-8')).rules).toHaveLength(1);
   });
 
   it('text limits are refused at write', () => {
@@ -359,9 +361,12 @@ describe('G1 (criterion 3, the learn half)', () => {
     expect(r.status).toBe('proposed');
   });
 
-  it('--by sleep: one non-explicit quote proposed; two occasions active; one explicit turn active', () => {
+  it('--by sleep: one non-explicit quote refused (waits); two occasions active; one explicit turn active', () => {
     const one = [turn('Keep the weekly report to one page.', { session: 'o1' })];
-    expect(run('Weekly report on one page', { scope: 'project', by: 'sleep', quote: ['Keep the weekly report to one page'] }, ctx({}, one)).status).toBe('proposed');
+    const waits = run('Weekly report on one page', { scope: 'project', by: 'sleep', quote: ['Keep the weekly report to one page'] }, ctx({}, one));
+    expect(waits.code).toBe(1);
+    expect(waits.lines[0]).toMatch(/one occasion waits for the next sleep/);
+    expect(readStore(projectStoreRef(root, home)).rules).toHaveLength(0);
     const two = [turn('Name every branch after its task slug.', { session: 'o1' }), turn('Again: name every branch after its task slug.', { session: 'o2' })];
     expect(run('Branches named after task slugs', { scope: 'project', by: 'sleep', quote: ['Name every branch after its task slug', 'name every branch after its task slug'] }, ctx({}, two)).status).toBe('active');
     const explicit = [turn('bunu hatırla: deploy notlarını sade dille yaz', { session: 'o3' })];
@@ -419,7 +424,7 @@ describe('privacy (criterion 14, unit half)', () => {
     const own = 'Run the linter before you push. Also the vendor token=abcdef1234567890xyz is private, and Sam is on leave.';
     run('Run the linter before every push', { scope: 'project', quote: ['run the linter before you push'] }, ctx(SUPER_ENV, [turn(own)]));
     run('Mind the vendor token', { scope: 'project', new: true, quote: ['the vendor token=abcdef1234567890xyz is private'] }, ctx(SUPER_ENV, [turn(own)]));
-    for (const rel of [RULES_JSON_REL, LEARNED_RULES_VIEW_REL]) {
+    for (const rel of [RULES_JSON_REL, PROJECT_RULES_VIEW_REL]) {
       const text = readFileSync(join(root, rel), 'utf-8');
       expect(text).not.toContain('Sam is on leave');
       expect(text).not.toContain('abcdef1234567890xyz');

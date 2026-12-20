@@ -5,7 +5,7 @@ import { useOptionalI18n } from '../../../context/I18nContext';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { readScopedRaw, writeScopedRaw } from '../../../lib/scopedStorage';
 import type { Attachment } from './composerScratch';
-import { refLabel } from './composerRefs';
+import { boardTags, refLabel, type BoardTag } from './composerRefs';
 import { cardMentions } from '../../../lib/cardMention';
 import { modelNameFromId } from '../../../lib/agentComposer';
 
@@ -583,6 +583,15 @@ export function toolResultLineCount(result: unknown): number | null {
 // (chatProtocol's `frameParent`). Both halves are needed — the frames build the row, the
 // field suppresses the noise.
 
+/** Who an AI Team member is, as a run carries it: name, photo flag, figure and one role line. */
+export interface RunMember {
+  slug: string;
+  title: string;
+  hasPhoto: boolean;
+  roleLine?: string;
+  face?: import('../../../hooks/useAgents').AgentSummary['face'];
+}
+
 export interface SubAgentRun {
   taskId: string;
   /** The spawning tool's `tool_use_id` (the `Agent`/`Task` call) — the key used to
@@ -631,6 +640,9 @@ export interface SubAgentRun {
   session?: string;
   /** A registered teammate's role id, as the orchestrator named it. Outranks every guess. */
   role?: string;
+  /** The AI Team member (this project's or a global one) this run IS, set once by
+   *  `withMembers` from the roster: every surface names and draws the run as that member. */
+  member?: RunMember;
   /** How a registered teammate joined: `spawn` | `fork` | `resume` | `fresh`. */
   joined?: string;
   /** The final answer, read off the run's own transcript. A teammate's report. */
@@ -1422,6 +1434,20 @@ export function turnHasVisibleProgress(items: ProgressProbe[], pendingCount = 0,
 }
 
 /**
+ * Whether the text block after a landed run stands in for it (the Super view puts the run's
+ * quiet line away behind its answer). An OPEN block does from its first commit, before its
+ * first character: its row is already drawn (the ellipsis bubble; a Super answer opens with a
+ * reply mark that is held back until it is whole, so that row has no words for a moment).
+ * Waiting for the words kept the landed line one commit longer: the answer row came in under
+ * it and the line left about 70 ms later, so the tail of the list dipped 40 px and climbed
+ * back. A FINISHED block needs something to show: an answer that is only whitespace draws
+ * nothing and cannot stand in, the line stays.
+ */
+export function answerStandsInForRun(answer: { text?: string; done?: boolean }): boolean {
+  return answer.done === false || !!answer.text?.trim();
+}
+
+/**
  * Whether the plain Chat draws its "Working… 42s" pill. It holds its slot for the WHOLE turn:
  * a pill that only filled the gaps {@link turnHasVisibleProgress} finds (gone while a tool row
  * runs or the answer streams, back the moment it lands) changed the transcript's height on every
@@ -1538,16 +1564,38 @@ export function contentTopOf(node: Element, scroller: HTMLElement): number {
 }
 
 /**
- * How far the agenda filter's settle motion (ChatPane.css, `data-thread-anim`) has moved this
- * node's row down right now, in layout px; 0 outside it. Positions are read through it so a hold
- * or a jump measured mid-motion lands where the row will rest, not where it is passing.
+ * Whether a transcript child moves ONLY with the content, so its `contentTopOf` changes only when
+ * something above it changes height: the one kind of row a scroll hold may measure.
+ *
+ * A sticky, fixed or absolute child fails it. The phone's day chip (`.pg-day-chip--current`,
+ * sticky) is the case that hurt (owner, 2026-12-08 06:33, "kaydırma aksiyonu içinde flickr var"):
+ * while it is stuck under the header its place in the content moves with every scroll, so a hold
+ * taken on it read each of the reader's own scroll steps as content shifting above him and wrote
+ * `scrollTop` back to where he was a moment ago. On iOS the momentum then put the offset back on
+ * its next frame: the transcript jumped back ~30 px and forward again, several times per fling.
+ */
+export function movesWithContent(node: Element): boolean {
+  if (typeof getComputedStyle !== 'function') return true;
+  const p = getComputedStyle(node).position;
+  return p !== 'sticky' && p !== 'fixed' && p !== 'absolute';
+}
+
+/**
+ * How far a motion has moved this node down right now, in layout px; 0 outside one. Two move rows
+ * by transform: the agenda filter's settle motion (ChatPane.css, `data-thread-anim`) moves a ROW,
+ * and the keyboard's close (useAppViewport `glideFrom`, 2026-12-19) moves the whole CONTENT
+ * (`.chat-scroll-inner`) for 220 ms. Positions are read through it so a hold or a jump measured
+ * mid-motion lands where the row will rest, not where it is passing.
  */
 export function settleShiftOf(node: Element): number {
   // A measured stand-in (tests, a detached shape) has no `closest`: nothing moves it.
   if (typeof node.closest !== 'function' || typeof getComputedStyle !== 'function') return 0;
   const row = node.closest('.chat-scroll-inner[data-thread-anim] > *');
-  if (!row) return 0;
-  const t = getComputedStyle(row).transform;
+  const content = node.closest('.chat-scroll-inner');
+  return (row ? translateYOf(row) : 0) + (content ? translateYOf(content) : 0);
+}
+function translateYOf(el: Element): number {
+  const t = getComputedStyle(el).transform;
   if (!t || t === 'none') return 0;
   const m = /matrix(3d)?\(([^)]+)\)/.exec(t);
   if (!m) return 0;
@@ -1807,6 +1855,31 @@ export const WINDOW_STEP = 40;
  *  continuous rather than like hitting a wall and waiting. */
 export const WINDOW_REVEAL_PX = 800;
 
+/** How many screens above the reader the next step is already mounted (masaustu-proje-hiz,
+ *  owner 2026-12-08: "scroll yapıyorum pagination çok yavaş"). The reveal waits for quiet, so a
+ *  zone of only 800px let a fast glide reach the ceiling first and wait there for the step. */
+export const WINDOW_REVEAL_SCREENS = 2;
+
+/**
+ * What a reveal chained to an older page does on a commit: 'wait' while the page loads,
+ * 'reveal' once it landed under a reader still reading up, 'drop' when the reader went back to
+ * the bottom meanwhile (a page can take seconds on a busy Mac; revealing then would unpin a
+ * reader who is following the live answer) or nothing is above the window.
+ */
+export function chainedRevealStep(m: { armed: boolean; olderLoading: boolean; stuck: boolean; firstShown: number }): 'none' | 'wait' | 'reveal' | 'drop' {
+  if (!m.armed) return 'none';
+  if (m.stuck) return 'drop';
+  if (m.olderLoading) return 'wait';
+  return m.firstShown > 0 ? 'reveal' : 'drop';
+}
+
+/** The reveal zone for a scroller this tall: {@link WINDOW_REVEAL_PX}, or two screens when that
+ *  is more. A scroller not laid out (0 tall) keeps the floor. */
+export function revealZonePx(clientHeight: number | undefined): number {
+  const h = Number.isFinite(clientHeight) && (clientHeight ?? 0) > 0 ? (clientHeight as number) : 0;
+  return Math.max(WINDOW_REVEAL_PX, Math.round(h * WINDOW_REVEAL_SCREENS));
+}
+
 /**
  * How long the scroller must be QUIET — no scroll, wheel, touch or key activity — before
  * the pane may run an action that is paid for by writing `scrollTop` (a reveal's prepend
@@ -2050,6 +2123,8 @@ export interface AutoRevealMetrics {
   settled: boolean;
   /** An older page of the pane's feed can still be loaded. Absent: no feed. */
   feedHasMore?: boolean;
+  /** The scroller's height: the reveal zone grows with it ({@link revealZonePx}). Absent: the floor. */
+  clientHeight?: number;
 }
 
 /**
@@ -2081,7 +2156,7 @@ export function shouldAutoReveal(m: AutoRevealMetrics): boolean {
   // Older pages the pane can still load (an agent's history) count as hidden: the same gesture
   // that reveals mounted-but-hidden entries asks for the next page once none are left.
   if (m.hiddenCount <= 0 && !m.feedHasMore) return false;
-  if (m.scrollTop >= WINDOW_REVEAL_PX) return false;
+  if (m.scrollTop >= revealZonePx(m.clientHeight)) return false;
   if (m.dragging) return false;
   if (!m.settled) return false;
   return m.userDriven;
@@ -2274,6 +2349,9 @@ export function useCopyableCodeBlocks(ref: RefObject<HTMLElement | null>): void 
     });
   }); // every render — see this section's header
 }
+
+/** One audio file in the text: the element this pass left, and what the player needs. */
+export interface InlineAudioSlot { host: HTMLElement; url: string; title: string }
 
 // ─── Clickable file paths in an answer ───────────────────────────────────────────────
 
@@ -2570,7 +2648,36 @@ const COMMENTS_TAG_RE = /\[Board comments board=([^\s\]]+) ids=([^\s\]]+) · rea
 const COMMENT_TAG_ID_RE = /^c[0-9a-z]{6,24}$/;
 const COMMENT_TAG_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-export function splitCommentsTag(raw: string): { text: string; board: string; ids: string[] } | null {
+/**
+ * A Studio send (owner 14 Dec) rides `[Studio comments asset|design=<slug> ids=<id,...> · read: …]`
+ * after the line `Answer these Studio comments on "<title>", each under its own thread.`. Both go
+ * from the bubble: the line is the app's, not his words; the card (`SentStudioComments`) draws
+ * the asset, his marks and his comments instead.
+ */
+const STUDIO_TAG_RE = /\[Studio comments (asset|design)=([^\s\]]+)(?: at=([a-z0-9][a-z0-9:/-]{0,160}))? ids=([^\s\]]+) · read: [^\]\n]*\]/;
+const STUDIO_LINE_RE = /^Answer these Studio comments(?: on "([^"\n]{1,120})")?, each under its own thread\.[ \t]*\n?/m;
+
+/** The agent's pointer line (`assetPointerLine`); slugs as the server's studio routes allow. */
+const STUDIO_POINTER_RE = /^The asset is studio:[a-z0-9][a-z0-9-]{0,120}\. Read the design skill's studio\.md first \(`dreamcontext studio show [a-z0-9][a-z0-9-]{0,120}`\)\.[ \t]*$/m;
+
+/** `at`: a design send's Studio view (`screen:<flow>/<key>`, `component:<name>`, `theme`). */
+export interface StudioCommentsRef { kind: 'asset' | 'design'; title: string; at?: string }
+
+export function splitCommentsTag(raw: string): { text: string; board: string; ids: string[]; studio?: StudioCommentsRef } | null {
+  const s = STUDIO_TAG_RE.exec(raw);
+  if (s) {
+    const ids = s[4].split(',');
+    if (!COMMENT_TAG_SLUG_RE.test(s[2]) || ids.length === 0 || !ids.every((id) => COMMENT_TAG_ID_RE.test(id))) return null;
+    let rest = raw.slice(0, s.index) + raw.slice(s.index + s[0].length);
+    const line = STUDIO_LINE_RE.exec(rest);
+    const title = line?.[1]?.trim() ?? '';
+    if (line) rest = rest.slice(0, line.index) + rest.slice(line.index + line[0].length);
+    // A send with no Super goes to a new chat with the asset's pointer for the agent (StudioAsk
+    // `askAboutAsset`): the agent's line, not his words.
+    rest = rest.replace(STUDIO_POINTER_RE, '');
+    const studio: StudioCommentsRef = { kind: s[1] as 'asset' | 'design', title, ...(s[3] ? { at: s[3] } : {}) };
+    return { text: rest.replace(/\n{3,}/g, '\n\n').trim(), board: s[2], ids, studio };
+  }
   const m = COMMENTS_TAG_RE.exec(raw);
   if (!m) return null;
   const ids = m[2].split(',');
@@ -2602,23 +2709,37 @@ export function splitUserMedia(raw: string): UserMedia {
  * marker): it draws the picture where the chip stood, its words beside it. Pure; the path is
  * unquoted the way `quotePath` quoted it. Null when the text has no such line.
  */
-export interface PicturePart { n: number; path: string; words: string }
-const PICTURE_LINE_RE = /^\[Picture (\d+): ('(?:[^']|'\\'')*'|[^\n\]]+)\]$/gm;
+export interface PicturePart {
+  n: number;
+  /** A picture's or a video's path; a voice note's take ref (`words` when the Mac kept none). */
+  path: string;
+  /** What he wrote about it (a voice note: its spoken words, then his note). */
+  words: string;
+  /** `video` / `voice` (owner 2026-12-12, the row); absent for a picture. */
+  kind?: 'video' | 'voice';
+}
+/** Every attached thing's line (composerScratch `markerOf`): a picture, a video, a voice note. */
+const ATTACHED_LINE_RE = /^\[(Picture|Video|Voice) (\d+): ('(?:[^']|'\\'')*'|[^\n\]]+)\]$/gm;
+const VOICE_LINE_REF_RE = /^(?:vt_[0-9a-f]{32}|words)$/;
 
 export function splitPictureParts(text: string): { preamble: string; parts: PicturePart[] } | null {
-  const marks = [...text.matchAll(PICTURE_LINE_RE)];
+  // A voice note's line names a take ref (or `words`), never a path: anything else typed in that
+  // shape is his words.
+  const marks = [...text.matchAll(ATTACHED_LINE_RE)].filter((m) => m[1] !== 'Voice' || VOICE_LINE_REF_RE.test(m[3]));
   if (!marks.length) return null;
   const unquote = (p: string) => (p.length > 1 && p.startsWith("'") && p.endsWith("'") ? p.slice(1, -1).replace(/'\\''/g, "'") : p);
-  const parts = marks.map((m, i) => {
+  const parts = marks.map((m, i): PicturePart => {
     const end = (m.index ?? 0) + m[0].length;
     const next = i + 1 < marks.length ? (marks[i + 1].index ?? text.length) : text.length;
-    return { n: Number(m[1]), path: unquote(m[2]), words: text.slice(end, next).trim() };
+    const part: PicturePart = { n: Number(m[2]), path: unquote(m[3]), words: text.slice(end, next).trim() };
+    return m[1] === 'Picture' ? part : { ...part, kind: m[1] === 'Video' ? 'video' : 'voice' };
   });
   return { preamble: text.slice(0, marks[0].index ?? 0).trim(), parts };
 }
 
 /** One run of a sent bubble with pictures: his words, or a picture chip (its path and its name). */
-export type PictureRun = { kind: 'text'; text: string } | { kind: 'picture'; path: string; label: string };
+/** `media`: a video (path: its file) or a voice note (path: its take ref, or `words`). */
+export type PictureRun = { kind: 'text'; text: string } | { kind: 'picture'; path: string; label: string; media?: 'video' | 'voice' };
 
 /** The name a sent picture's chip wears: the file's name without the drop folder's
  *  `<ms>-` / `<ms>-<hex>-` prefix, clipped the way the composer clips a chip's name. */
@@ -2640,7 +2761,7 @@ export function pictureRuns(text: string): PictureRun[] | null {
   const runs: PictureRun[] = [];
   if (split.preamble) runs.push({ kind: 'text', text: `${split.preamble} ` });
   split.parts.forEach((p, i) => {
-    runs.push({ kind: 'picture', path: p.path, label: sentPictureLabel(p.path) });
+    runs.push(p.kind ? { kind: 'picture', path: p.path, label: p.kind === 'voice' ? '' : sentPictureLabel(p.path), media: p.kind } : { kind: 'picture', path: p.path, label: sentPictureLabel(p.path) });
     const tail = i + 1 < split.parts.length ? ' ' : '';
     runs.push({ kind: 'text', text: p.words ? ` ${p.words}${tail}` : tail });
   });
@@ -2648,7 +2769,7 @@ export function pictureRuns(text: string): PictureRun[] | null {
 }
 
 /** One run of a sent bubble drawn with chips: his words, a picture, a picked element, or a stage card he named. */
-export type InlineRun = PictureRun | { kind: 'card'; id: string; title: string } | { kind: 'element'; label: string; path: string | null };
+export type InlineRun = PictureRun | { kind: 'board'; tag: BoardTag } | { kind: 'card'; id: string; title: string } | { kind: 'element'; label: string; path: string | null };
 
 /**
  * The block a picked element rides a message as (`pickBlock` + its `picture:` line): the header
@@ -2679,7 +2800,12 @@ function elementBlockLabel(block: string): { label: string; path: string | null 
  * card mentions in the words around it. Null when there is none of them.
  */
 export function inlineRuns(text: string): InlineRun[] | null {
-  const blocks = [...text.matchAll(ELEMENT_BLOCK_RE)];
+  const blocks = [
+    ...[...text.matchAll(ELEMENT_BLOCK_RE)].map((b) => ({ start: b.index ?? 0, end: (b.index ?? 0) + b[0].length, run: { kind: 'element' as const, ...elementBlockLabel(b[0]) } })),
+    // A board reference is its chip too (owner 2026-12-05), never its raw tag. Comments keep
+    // their own chip above the bubble (`splitCommentsTag`).
+    ...boardTags(text).filter((t) => t.kind !== 'comments').map((t) => ({ start: t.start, end: t.end, run: { kind: 'board' as const, tag: t } })),
+  ].sort((a, b) => a.start - b.start);
   if (!blocks.length && !pictureRuns(text) && !cardMentions(text).length) return null;
   const out: InlineRun[] = [];
   const words = (seg: string) => {
@@ -2697,10 +2823,11 @@ export function inlineRuns(text: string): InlineRun[] | null {
   };
   let pos = 0;
   for (const b of blocks) {
-    const start = b.index ?? 0;
-    words(text.slice(pos, start).replace(/\s+$/, ''));
-    out.push({ kind: 'element', ...elementBlockLabel(b[0]) });
-    pos = start + b[0].length;
+    // The lines he left before a board chip are his; an element block's are the send's.
+    const before = text.slice(pos, b.start);
+    words(b.run.kind === 'board' ? before : before.replace(/\s+$/, ''));
+    out.push(b.run);
+    pos = b.end;
     // The blank line the send put between the block and his words is not his.
     const next = /^\s*/.exec(text.slice(pos))?.[0].length ?? 0;
     const upcoming = text.slice(pos + next, pos + next + 1);
@@ -2718,9 +2845,9 @@ export function inlineRuns(text: string): InlineRun[] | null {
  * {@link splitPictureParts} to draw.
  */
 export function splitUserMediaAndPictures(raw: string): UserMedia {
-  PICTURE_LINE_RE.lastIndex = 0;
-  const pic = PICTURE_LINE_RE.exec(raw);
-  PICTURE_LINE_RE.lastIndex = 0;
+  ATTACHED_LINE_RE.lastIndex = 0;
+  const pic = ATTACHED_LINE_RE.exec(raw);
+  ATTACHED_LINE_RE.lastIndex = 0;
   ELEMENT_BLOCK_RE.lastIndex = 0;
   const blk = ELEMENT_BLOCK_RE.exec(raw);
   ELEMENT_BLOCK_RE.lastIndex = 0;
@@ -2820,7 +2947,7 @@ export function useInlineMedia(
     /** The chat session these references were written in (its worktree resolves them). */
     session?: string | null;
   } = {},
-): void {
+): InlineAudioSlot[] {
   // Which project's files these references name. Read here, in the hook, and threaded into the
   // module-level `rawUrl` below — the effect it feeds runs on every render, so it always builds
   // its `src` against the project whose transcript is on screen.
@@ -2843,6 +2970,20 @@ export function useInlineMedia(
   // finished clip at all; this covers the ones that do — a reference in the paragraph still
   // being typed, or a block whose markdown genuinely changed.
   const cache = useRef<Map<string, HTMLElement>>(new Map());
+  // An audio file is not an `<audio controls>`: its host is drawn by the shared voice-message
+  // player (AgentAudio), mounted by the caller as a portal into the host this pass leaves.
+  const [audioSlots, setAudioSlots] = useState<InlineAudioSlot[]>([]);
+  const audioMeta = useRef<Map<HTMLElement, { url: string; title: string }>>(new Map());
+  // The audio hosts now on the page, handed to the caller. State only when the set changed (the
+  // layout effect runs every render). Also called after a card is swapped back for a player
+  // (Allow / Show / Try again), which happens outside any render.
+  const syncAudioSlots = (): void => {
+    const now: InlineAudioSlot[] = [];
+    audioMeta.current.forEach((m, host) => { if (host.isConnected) now.push({ host, ...m }); });
+    setAudioSlots((prev) => (prev.length === now.length && prev.every((x, j) => x.host === now[j].host && x.url === now[j].url && x.title === now[j].title) ? prev : now));
+  };
+  const syncRef = useRef(syncAudioSlots);
+  syncRef.current = syncAudioSlots;
   // Listeners on a REUSED element were bound on an earlier render, so they must not close over
   // that render's handlers.
   const live = useRef(handlers);
@@ -2979,43 +3120,15 @@ export function useInlineMedia(
     };
 
     /** The element a path deserves, wired to fall back to the card if it can't load. */
-    const buildMedia = (path: string): HTMLElement => {
+    const buildMedia = (path: string, title = ''): HTMLElement => {
       // Already built one for this path and it is off the page? Put THAT one back — same
       // resource, same buffer, same playhead, no request. A still-connected one means the
       // answer references the file twice, which needs a second element of its own.
       const kept = cache.current.get(path);
       if (kept && !kept.isConnected) return kept;
 
-      const kind = inlineMediaKind(path);
-      const el = kind === 'video' ? document.createElement('video')
-        : kind === 'audio' ? document.createElement('audio')
-          : document.createElement('img');
-      el.className = `chat-md-media chat-md-${kind ?? 'image'}`;
-      el.setAttribute('data-chat-media', '1');
-      if (el instanceof HTMLVideoElement || el instanceof HTMLAudioElement) {
-        el.controls = true;
-        el.preload = 'metadata';
-      } else {
-        // An answer can reference a dozen screenshots, and a transcript scrolled away from
-        // holds every one of them decoded in memory. `lazy` defers the fetch until the image
-        // is near the viewport; `async` keeps the decode off the main thread so a large PNG
-        // landing mid-stream doesn't drop the frame the token was being painted in.
-        el.loading = 'lazy';
-        el.decoding = 'async';
-        // Reserve the box BEFORE the bits arrive, so a revealed block does not grow under a
-        // reader who has scrolled up (see `mediaBoxes`). The attributes only supply an aspect
-        // ratio here — `.chat-md-image` keeps `width/height: auto` under its two caps, so the
-        // used size is still decided by the column and `max-height`, exactly as before.
-        const box = knownMediaBox(vault, path);
-        if (box) { el.width = box.w; el.height = box.h; }
-        // First sight of this image (or a file that changed shape) teaches THIS project's
-        // cache, so the next transcript that mounts it reserves the right box from the start.
-        el.addEventListener('load', () => {
-          rememberMediaBox(vault, path, el.naturalWidth, el.naturalHeight);
-        });
-        el.addEventListener('click', () => live.current.onOpen?.(path));
-      }
-      el.addEventListener('error', () => {
+      /** A media element failed: ask the endpoint WHY and swap `el` for the matching card. */
+      const onMediaFailed = (el: HTMLElement): void => {
         // Never hand a failed element back out of the cache: its error listener is `once`, so
         // a reused one would sit there broken instead of offering Allow/Open again.
         if (cache.current.get(path) === el) cache.current.delete(path);
@@ -3046,7 +3159,52 @@ export function useInlineMedia(
           .then(({ reason, grantPath }) => {
             if (el.isConnected) el.replaceWith(buildFallback(path, reason, grantPath));
           });
-      }, { once: true });
+      };
+      const kind = inlineMediaKind(path);
+      if (kind === 'audio') {
+        const host = document.createElement('div');
+        host.className = 'chat-md-audio-host';
+        host.setAttribute('data-chat-media', '1');
+        audioMeta.current.set(host, { url: rawUrl(vault, path, live.current.session), title: title.trim() || basenameOf(path) });
+        if (cache.current.size >= MEDIA_KEEP_MAX) cache.current.delete(cache.current.keys().next().value as string);
+        cache.current.set(path, host);
+        // A file the page cannot load (consent, gone, unreachable) gets the same Allow / Open
+        // card as any media: a detached probe reports it, the host is swapped for the card.
+        const probe = new Audio();
+        probe.preload = 'metadata';
+        probe.addEventListener('error', () => { audioMeta.current.delete(host); onMediaFailed(host); }, { once: true });
+        probe.src = rawUrl(vault, path, live.current.session);
+        // The host is placed by the caller right after this returns; look again then.
+        queueMicrotask(() => syncRef.current());
+        return host;
+      }
+      const el = kind === 'video' ? document.createElement('video') : document.createElement('img');
+      el.className = `chat-md-media chat-md-${kind ?? 'image'}`;
+      el.setAttribute('data-chat-media', '1');
+      if (el instanceof HTMLVideoElement || el instanceof HTMLAudioElement) {
+        el.controls = true;
+        el.preload = 'metadata';
+      } else {
+        // An answer can reference a dozen screenshots, and a transcript scrolled away from
+        // holds every one of them decoded in memory. `lazy` defers the fetch until the image
+        // is near the viewport; `async` keeps the decode off the main thread so a large PNG
+        // landing mid-stream doesn't drop the frame the token was being painted in.
+        el.loading = 'lazy';
+        el.decoding = 'async';
+        // Reserve the box BEFORE the bits arrive, so a revealed block does not grow under a
+        // reader who has scrolled up (see `mediaBoxes`). The attributes only supply an aspect
+        // ratio here — `.chat-md-image` keeps `width/height: auto` under its two caps, so the
+        // used size is still decided by the column and `max-height`, exactly as before.
+        const box = knownMediaBox(vault, path);
+        if (box) { el.width = box.w; el.height = box.h; }
+        // First sight of this image (or a file that changed shape) teaches THIS project's
+        // cache, so the next transcript that mounts it reserves the right box from the start.
+        el.addEventListener('load', () => {
+          rememberMediaBox(vault, path, el.naturalWidth, el.naturalHeight);
+        });
+        el.addEventListener('click', () => live.current.onOpen?.(path));
+      }
+      el.addEventListener('error', () => onMediaFailed(el), { once: true });
       el.src = rawUrl(vault, path, live.current.session);
       // Cap what a single message can keep alive: a detached clip still holds its buffer, and
       // an answer with two dozen screenshots should not pin all of them off-screen. Oldest out.
@@ -3105,7 +3263,7 @@ export function useInlineMedia(
     root.querySelectorAll<HTMLAnchorElement>('a:not([data-chat-media])').forEach((a) => {
       const href = normalizeDrivePath(a.getAttribute('href') ?? '');
       if (!isLocalRef(href)) return;
-      if (inlineMediaKind(href)) { a.replaceWith(buildMedia(href)); return; }
+      if (inlineMediaKind(href)) { a.replaceWith(buildMedia(href, a.textContent ?? '')); return; }
       // Kept in place (rather than swapped for `buildPathChip`) so the author's own link text
       // survives — `[the handbook](handbook.pdf)` should still read "the handbook".
       a.setAttribute('data-chat-media', '1');
@@ -3116,5 +3274,7 @@ export function useInlineMedia(
         live.current.onOpen?.(href);
       });
     });
+    syncAudioSlots();
   }); // every render — see this section's header
+  return audioSlots;
 }

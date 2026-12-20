@@ -47,12 +47,16 @@ import {
   elementBBox,
   formatBBox,
   liveElements,
+  moveElements,
+  parseMoves,
+  shiftMoves,
   prepareImport,
   readImportSource,
   removeElements,
   sourceBBox,
   unionBBox,
   type BBox,
+  type ElementMove,
   type ElementView,
 } from '../../lib/whiteboards/ops.js';
 import {
@@ -75,6 +79,7 @@ import { shootBoard } from '../../lib/whiteboards/board-shots.js';
 import { boardExportPlan } from '../../lib/whiteboards/board-export.js';
 import { registerDesignCommands } from './whiteboard-design.js';
 import { affectedBy, boardDesignOf, type BoardDesign } from '../../lib/whiteboards/design.js';
+import { reachLine, usedLibraryMasters } from '../../lib/whiteboards/design-libraries.js';
 
 /** Who loses a removed master or theme (C8): the instances still rendering it, by id. */
 function designLosses(before: BoardDesign, removed: readonly string[]): string[] {
@@ -96,7 +101,7 @@ function designLosses(before: BoardDesign, removed: readonly string[]): string[]
   return out;
 }
 import { exportShots, SPLIT_MODES, splitBoard, type Section, type SplitMode } from '../../lib/whiteboards/split.js';
-import { auditWarning, buildSpecDrawing, kitTopics, loadBuilder, noteWarning, readKitReference, readKitTopic } from '../../lib/whiteboards/spec-draw.js';
+import { auditWarning, buildSpecDrawing, formatPieceList, kitTopics, loadBuilder, noteWarning, readKitReference, readKitTopic } from '../../lib/whiteboards/spec-draw.js';
 import type { MutateResult } from '../../lib/whiteboards/store.js';
 import type { WhiteboardElement } from '../../lib/whiteboards/widgets.js';
 import {
@@ -901,10 +906,19 @@ export function registerWhiteboardCommand(program: Command): void {
   const who = (m: { author: string; by: BoardComment['by'] }) => (m.by === 'guest' ? `${chalk.bold(m.author)} ${chalk.dim('(guest)')}` : chalk.bold(m.author));
   const printComment = (c: BoardComment & { n: number }) => {
     const state = c.resolvedAt ? chalk.green('resolved') : chalk.yellow('open');
-    const on = c.elementId ? ` on ${c.elementId}` : ` at ${Math.round(c.x)},${Math.round(c.y)}`;
+    const on = (c.elementId ? ` on ${c.elementId}` : ` at ${Math.round(c.x)},${Math.round(c.y)}`) + commentPlace(c);
     console.log(`  ${chalk.bold(`#${c.n}`)} ${chalk.dim(c.id)} ${state}${chalk.dim(on)}  ${who(c)} ${chalk.dim(c.at)}`);
     console.log(quotedLines(c.text, '     '));
     for (const r of c.replies) console.log(`     ${chalk.dim('↳')} ${who(r)} ${chalk.dim(r.at)}:\n${quotedLines(r.text, '       ')}`);
+  };
+  // A Studio comment's place (blocker 8): its version, its second, its region.
+  const commentPlace = (c: BoardComment): string => {
+    const p: string[] = [];
+    if (c.version) p.push(`on ${typeof c.t === 'number' ? 'r' : 'v'}${c.version}`);
+    if (typeof c.t === 'number') p.push(`at ${(c.t / 1000).toFixed(2)}s`);
+    if (c.w && c.h) p.push(`box ${Math.round(c.w)}×${Math.round(c.h)}`);
+    if (c.size) p.push(`size ${c.size}`);
+    return p.length ? `, ${p.join(', ')}` : '';
   };
   /** A comment named by its id or its pin number (#2 or 2). */
   const commentId = (root: string, slug: string, ref: string): string => {
@@ -939,16 +953,32 @@ export function registerWhiteboardCommand(program: Command): void {
     .option('-e, --element <id>', 'The element the pin rides on (it follows the element when it moves)')
     .option('--x <n>', 'Board x of the pin')
     .option('--y <n>', 'Board y of the pin')
+    .option('--t <seconds>', 'Studio video: the second it is about')
+    .option('--version <n>', 'Studio asset: the version it is about')
+    .option('--region <x,y,w,h>', 'Studio asset: a box in the version\'s pixels (sets the place; no --x/--y needed)')
     .option('--as <name>', 'The name shown on the comment', 'Claude')
     .option('--json', 'Machine-readable output')
-    .action(run(async (slug: string, text: string, opts: { element?: string; x?: string; y?: string; as: string; json?: boolean }) => {
+    .action(run(async (slug: string, text: string, opts: { element?: string; x?: string; y?: string; t?: string; version?: string; region?: string; as: string; json?: boolean }) => {
       assertBoardInScope(slug);
-      if (!opts.element && (opts.x === undefined || opts.y === undefined)) throw new WhiteboardValidationError('give --element <id>, or --x and --y');
+      let region: number[] | null = null;
+      if (opts.region !== undefined) {
+        region = opts.region.split(',').map((v) => Number(v.trim()));
+        if (region.length !== 4 || region.some((v) => !Number.isFinite(v)) || region[2]! <= 0 || region[3]! <= 0) throw new WhiteboardValidationError('--region is x,y,w,h in the version\'s pixels');
+      }
+      const t = opts.t === undefined ? undefined : Number(opts.t);
+      if (t !== undefined && (!Number.isFinite(t) || t < 0)) throw new WhiteboardValidationError('--t is a second, e.g. 4.2');
+      const version = opts.version === undefined ? undefined : Number(String(opts.version).replace(/^[vr]/i, ''));
+      if (version !== undefined && (!Number.isInteger(version) || version < 1)) throw new WhiteboardValidationError('--version is a version number, e.g. 2');
+      const studioPin = region !== null || t !== undefined || version !== undefined;
+      if (!opts.element && !region && (opts.x === undefined || opts.y === undefined) && !studioPin) throw new WhiteboardValidationError('give --element <id>, or --x and --y');
       const c = await addComment(ensureContextRoot(), slug, {
         text,
         elementId: opts.element,
-        x: opts.x === undefined ? undefined : Number(opts.x),
-        y: opts.y === undefined ? undefined : Number(opts.y),
+        x: region ? region[0] : opts.x === undefined ? (studioPin ? 0 : undefined) : Number(opts.x),
+        y: region ? region[1] : opts.y === undefined ? (studioPin ? 0 : undefined) : Number(opts.y),
+        ...(region ? { w: region[2], h: region[3] } : {}),
+        ...(t !== undefined ? { t: Math.round(t * 1000) } : {}),
+        ...(version !== undefined ? { version } : {}),
         author: opts.as,
         by: 'agent',
       });
@@ -1365,8 +1395,8 @@ export function registerWhiteboardCommand(program: Command): void {
   }
 
   // --- update ---
-  wb.command('update <slug> <id>')
-    .description('Update a widget (or a text element\'s text)')
+  wb.command('update <slug> [id]')
+    .description('Update a widget (or a text element\'s text); --moves <file> moves many elements in one write')
     .option('--title <text>', 'New title')
     .option('--text <text>', 'New note markdown / HTML / text')
     .option('--file <path>', 'Read the new content from a file')
@@ -1380,12 +1410,22 @@ export function registerWhiteboardCommand(program: Command): void {
     .option('--color <color>', `Tint a card: ${CARD_COLORS.join(' | ')}, or none to clear it`)
     .option('--image <file>', 'Swap a picture in place (PNG, JPEG, GIF or WebP): same id, top-left, width and tag; the height follows the new picture\'s shape')
     .option('--allow-overlap', 'With --image: write it even where the taller picture covers a neighbour')
+    .option('--moves <file.json>', 'Move many elements in ONE write (no <id>): a JSON array of {"id","x","y"} (to) or {"id","dx","dy"} (by); bound text rides with its box; one unknown id moves nothing')
     .option('--json', 'Machine-readable output')
-    .action(run(async (slug: string, id: string, opts: {
+    .action(run(async (slug: string, id: string | undefined, opts: {
       title?: string; text?: string; file?: string; url?: string; ref?: string; item: string[];
-      check: string[]; uncheck: string[]; at?: string; size?: string; color?: string; image?: string; allowOverlap?: boolean; json?: boolean;
+      check: string[]; uncheck: string[]; at?: string; size?: string; color?: string; image?: string; allowOverlap?: boolean; moves?: string; json?: boolean;
     }) => {
       assertBoardInScope(slug);
+      if (opts.moves !== undefined) {
+        const others = [id, opts.title, opts.text, opts.file, opts.url, opts.ref, opts.at, opts.size, opts.color, opts.image].some((v) => v !== undefined)
+          || opts.item.length + opts.check.length + opts.uncheck.length > 0 || !!opts.allowOverlap;
+        if (others) throw new WhiteboardValidationError('--moves moves elements and takes no <id> and no other change');
+        const moves = parseMoves(readFileSync(assertFileInScope(opts.moves, '--moves'), 'utf-8'));
+        await writeMoves(slug, () => moves, { json: opts.json, what: `${moves.length} move${moves.length === 1 ? '' : 's'}` });
+        return;
+      }
+      if (id === undefined) throw new WhiteboardValidationError('update needs an element <id> (or --moves <file> for many)');
       if (opts.image !== undefined) {
         const others = [opts.title, opts.text, opts.file, opts.url, opts.ref, opts.at, opts.size, opts.color].some((v) => v !== undefined)
           || opts.item.length + opts.check.length + opts.uncheck.length > 0;
@@ -1432,6 +1472,61 @@ export function registerWhiteboardCommand(program: Command): void {
     }));
 
   /**
+   * The batch move both `update --moves` and `shift` use: the moves are computed from the board
+   * as the lock reads it, applied in one pass and written once (one lock, one write, one rev).
+   */
+  async function writeMoves(slug: string, plan: (elements: readonly WhiteboardElement[]) => ElementMove[], opts: { json?: boolean; what: string }): Promise<void> {
+    const root = ensureContextRoot();
+    let moved: string[] = [];
+    let box: BBox | null = null;
+    const t0 = Date.now();
+    const res = await mutateWhiteboard(root, slug, (board) => {
+      const moves = plan(board.elements);
+      if (moves.length === 0) return;
+      const r = moveElements(board.elements, moves);
+      board.elements = r.elements;
+      moved = r.moved;
+      const set = new Set(moved);
+      box = unionBBox(r.elements.filter((e) => set.has(e.id)).map(elementBBox));
+    });
+    noteOwnWrite(root, slug, res, moved);
+    const ms = Date.now() - t0;
+    if (opts.json) {
+      console.log(JSON.stringify({ slug, moved: moved.length, ids: moved, bbox: box, changed: res.changed, ms }, null, 2));
+      return;
+    }
+    if (moved.length === 0) { console.log(`Nothing to move on ${slug} (${opts.what}); nothing written.`); return; }
+    success(`Moved ${moved.length} element${moved.length === 1 ? '' : 's'} on ${slug} in one write (${opts.what}, ${ms} ms)${box ? ` @${formatBBox(box)}` : ''}`);
+  }
+
+  // --- shift ---
+  wb.command('shift <slug>')
+    .description('Make room in ONE write: every element whose top is at or below --below moves by --dy (and/or whose left is at or right of --right-of moves by --dx); bound text rides with its box')
+    .option('--below <y>', 'A board y: elements whose top is at or below it move')
+    .option('--dy <n>', 'How far they move down (negative = up)')
+    .option('--right-of <x>', 'A board x: elements whose left edge is at or right of it move')
+    .option('--dx <n>', 'How far they move right (negative = left)')
+    .option('--json', 'Machine-readable output')
+    .action(run(async (slug: string, opts: { below?: string; dy?: string; rightOf?: string; dx?: string; json?: boolean }) => {
+      assertBoardInScope(slug);
+      const n = (raw: string | undefined, flag: string): number | undefined => {
+        if (raw === undefined) return undefined;
+        const v = Number(raw);
+        if (raw.trim() === '' || !Number.isFinite(v)) throw new WhiteboardValidationError(`${flag} is a number (got '${raw}')`);
+        return v;
+      };
+      const below = n(opts.below, '--below');
+      const dy = n(opts.dy, '--dy');
+      const rightOf = n(opts.rightOf, '--right-of');
+      const dx = n(opts.dx, '--dx');
+      if ((below === undefined) !== (dy === undefined)) throw new WhiteboardValidationError('--below and --dy go together');
+      if ((rightOf === undefined) !== (dx === undefined)) throw new WhiteboardValidationError('--right-of and --dx go together');
+      if (below === undefined && rightOf === undefined) throw new WhiteboardValidationError('give --below <y> --dy <n>, or --right-of <x> --dx <n>');
+      const what = [below !== undefined ? `below y=${below} by dy=${dy}` : null, rightOf !== undefined ? `right of x=${rightOf} by dx=${dx}` : null].filter(Boolean).join(', ');
+      await writeMoves(slug, (els) => shiftMoves(els, { below, dy, rightOf, dx }), { json: opts.json, what });
+    }));
+
+  /**
    * `update <slug> <id> --image <file>`: the picture is checked and stored by content id first
    * (a refused write leaves at most an unreferenced file), then swapped in one board lock: same
    * id, top-left, width, tag and mockup source; the height follows the new picture's aspect.
@@ -1471,8 +1566,9 @@ export function registerWhiteboardCommand(program: Command): void {
   wb.command('remove <slug> [ids...]')
     .description('Remove elements by id or by --tag; prints the removed group\'s bbox (x,y,w,h)')
     .option('--tag <tag>', 'Remove every element carrying this tag')
+    .option('--force', 'Remove a design master even when other boards use it as a library (their cards then show a missing box)')
     .option('--json', 'Machine-readable output')
-    .action(run(async (slug: string, ids: string[], opts: { tag?: string; json?: boolean }) => {
+    .action(run(async (slug: string, ids: string[], opts: { tag?: string; force?: boolean; json?: boolean }) => {
       assertBoardInScope(slug);
       if (ids.length === 0 && opts.tag === undefined) throw new WhiteboardValidationError('name element ids or --tag <tag>');
       let result: ReturnType<typeof removeElements> | null = null;
@@ -1481,6 +1577,13 @@ export function registerWhiteboardCommand(program: Command): void {
       const res = await mutateWhiteboard(root, slug, (board) => {
         const before = boardDesignOf(board.elements);
         result = removeElements(board.elements, { ids, tag: opts.tag });
+        // D9: a library master other boards draw is refused without --force, naming its users.
+        if (!opts.force) {
+          const used = usedLibraryMasters(root, slug, board, result.removed);
+          if (used.length) {
+            throw new WhiteboardValidationError(`refused: ${used.map((u) => `master '${u.master}' is used as a library by ${reachLine(u.users)}`).join('; ')}. Those cards would show a missing box; re-run with --force to remove it anyway (nothing was removed)`);
+          }
+        }
         board.elements = result.elements;
         losers = designLosses(before, result.removed);
       });
@@ -1581,7 +1684,14 @@ export function registerWhiteboardCommand(program: Command): void {
     .description('How to draw on a whiteboard: the `draw` kit\'s spec types, what goes where, a worked example, for `draw --spec`')
     .option('--json', 'Machine-readable output: the type list and the reference')
     .option('--topic <name>', 'Only one section of the draw references (whiteboards, excalidraw, whiteboard kit), e.g. placing-without-collisions-and-looking-at-the-result; a wrong name lists them all')
-    .action(run(async (opts: { json?: boolean; topic?: string }) => {
+    .option('--pieces', 'List the ready-made pieces (flow shapes, architecture, figures, bubbles, wireframe parts, icons) a spec places with { "type": "piece", "name": … }')
+    .action(run(async (opts: { json?: boolean; topic?: string; pieces?: boolean }) => {
+      if (opts.pieces) {
+        const pieces = loadBuilder().pieceCatalog();
+        if (opts.json) console.log(JSON.stringify({ pieces }, null, 2));
+        else console.log(formatPieceList(pieces));
+        return;
+      }
       if (opts.topic !== undefined) {
         const text = readKitTopic(opts.topic);
         if (opts.json) console.log(JSON.stringify({ topic: opts.topic, text, topics: kitTopics().map((t) => t.name) }, null, 2));

@@ -16,13 +16,16 @@
  * search, its fields and its scroll. The pure half is explorerLogic.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { haptic } from '../../lib/haptics';
+import { oweScroll, revealTop, settleScroll, type ScrollDebt } from './scrollToOpen';
 import { BOARD_DRAG_TYPE } from '../../components/whiteboard/paletteLogic';
 import { createPortal } from 'react-dom';
 import { useIsMutating } from '@tanstack/react-query';
 import { useI18n } from '../../context/I18nContext';
+import { useVault } from '../../context/VaultContext';
 import { useDismissOnOutside } from '../../lib/useDismissOnOutside';
 import {
-  showsDesignBadge, useCreateWhiteboard, useDeleteWhiteboard, useEditEmptyFolder, useRenameWhiteboard, useRenameWhiteboardGroup, useSetWhiteboardGroup,
+  openStudio, showsDesignBadge, useCreateWhiteboard, useDeleteWhiteboard, useEditEmptyFolder, useRenameWhiteboard, useRenameWhiteboardGroup, useSetWhiteboardGroup,
   useSetWhiteboardGroupOrder, useWhiteboardEmptyFolders, useWhiteboardGroupOrder, useWhiteboardList, type GroupMoveNote, type WhiteboardSummary,
 } from '../../hooks/useWhiteboards';
 import { BoardGlyph, ChevronRightGlyph, ClockGlyph, DotsGlyph, FolderGlyph, PinGlyph, PlusGlyph, SearchGlyph, SidebarGlyph, TrashGlyph, GridGlyph } from './boardGlyphs';
@@ -35,6 +38,7 @@ import {
   renameGroupInPrefs, stepGroup, toggleCollapsed, togglePin, validFolderName, FOLDER_SEP,
   GROUP_MAX, type ExplorerGroup, type ExplorerPrefs,
 } from './explorerLogic';
+import { fillLibraryCounts, useDesignUsers } from '../../hooks/useBoardLibraries';
 import './BoardExplorer.css';
 
 type Change = (update: (p: ExplorerPrefs) => ExplorerPrefs) => void;
@@ -103,6 +107,18 @@ const isTextField = (el: EventTarget | null) => el instanceof HTMLElement && !!e
 /** Shift+F10 or the Menu key: the keyboard's right-click. */
 const isMenuKey = (e: KeyboardEvent<HTMLElement>) => e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
 
+/** The nearest ancestor that scrolls: the sidebar's open project body (and never past it, so the
+ *  sidebar column is never scrolled), or the explorer's own list. */
+function scrollerOf(el: HTMLElement): HTMLElement | null {
+  const body = el.closest<HTMLElement>('[data-open-body]');
+  if (body) return body.scrollHeight > body.clientHeight ? body : null;
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
+}
+
 /** Every folder of a tree, each right after its parent. */
 const flatten = (groups: readonly Folder[]): Folder[] => groups.flatMap((g) => [g, ...flatten(g.subs)]);
 
@@ -127,7 +143,10 @@ function setGhost(e: DragEvent, label: string, count: number | null): void {
 export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, focusOnMount, variant, query: outerQuery, footSlot, vault }: BoardExplorerProps) {
   const { t } = useI18n();
   const list = useWhiteboardList();
-  const boards = useMemo(() => list.data ?? [], [list.data]);
+  const { bus } = useVault();
+  // Boards with a Studio role live in Studio (the Design tab): one row here leads there.
+  const boards = useMemo(() => (list.data ?? []).filter((b) => !b.role), [list.data]);
+  const studioCount = useMemo(() => (list.data ?? []).filter((b) => !!b.role).length, [list.data]);
   const embedded = variant === 'embedded';
   const [ownQuery, setQuery] = useState('');
   const query = embedded ? (outerQuery ?? '') : ownQuery;
@@ -262,10 +281,22 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
     if (openGroup) change((p) => expandFolder(p, openGroup));
   }, [openSlug, openGroup, change]);
 
-  // The open board's row scrolls into view when it changes.
+  // The open board's row scrolls into view once when the open board CHANGES (scrollToOpen.ts),
+  // its clock starting when the list has loaded: a folder opened or folded, a pin or the owner's
+  // own scrolling re-render the list and owe nothing. Only the list's own scroller moves.
+  const scrollDebt = useRef<ScrollDebt | null>(null);
+  // Loaded once (data kept through a failed refetch): a recovery after an outage owes nothing.
+  const listReady = list.data !== undefined;
+  useEffect(() => { scrollDebt.current = listReady ? oweScroll(openSlug, Date.now()) : null; }, [openSlug, listReady]);
   useEffect(() => {
-    scrollRef.current?.querySelector('[data-current="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [openSlug, view]);
+    const row = scrollRef.current?.querySelector<HTMLElement>('[data-current="true"]') ?? null;
+    const step = settleScroll(scrollDebt.current, row !== null, Date.now());
+    if (step === 'scroll' && row) {
+      const box = scrollerOf(row);
+      if (box) box.scrollTop = revealTop(box.scrollTop, box.getBoundingClientRect(), row.getBoundingClientRect());
+    }
+    if (step !== 'wait') scrollDebt.current = null;
+  }, [openSlug, view, listReady]);
 
   const open = (slug: string) => {
     if (menu) closeMenu();
@@ -535,7 +566,7 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
         timer: window.setTimeout(() => {
           if (!press.current) return;
           press.current.fired = true;
-          navigator.vibrate?.(10);
+          haptic('medium');
           openMenu({ ...next, ...menuAtPoint({ clientX: x, clientY: y }, el, next.kind === 'board' ? next.slug : null) });
         }, LONG_PRESS_MS),
       };
@@ -823,6 +854,15 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
             </button>
           </div>
         )}
+        {!view.searching && studioCount > 0 && (
+          <div className="wbx-row" data-testid="wbx-studio">
+            <button type="button" className="wbx-row-open" title={t('studio.designBoardsHint')} onClick={() => openStudio(bus)}>
+              <BoardGlyph />
+              <span className="wbx-name">{t('nav.design')}</span>
+              <span className="wbx-count">{studioCount}</span>
+            </button>
+          </div>
+        )}
         {view.pinned.length > 0 && (
           <Section label={t('whiteboard.explorer.pinned')} icon={<PinGlyph />}>{view.pinned.map((b) => row(b, 'pinned'))}</Section>
         )}
@@ -907,6 +947,7 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
           {menuBoard && (confirm === menuBoard.slug ? (
             <div className="wbx-confirm">
               <p>{t('whiteboard.switcher.deleteAsk').replace('{name}', menuBoard.name)}</p>
+              {showsDesignBadge(menuBoard) && <LibraryDeleteLine slug={menuBoard.slug} />}
               <div className="wbx-confirm-actions">
                 <button type="button" className="wbx-menu-item" autoFocus onClick={() => setConfirm(null)}>{t('whiteboard.widget.cancel')}</button>
                 <button type="button" className="wbx-menu-item wbx-menu-item--danger" onClick={() => deleteBoard(menuBoard.slug)}>{t('whiteboard.page.delete')}</button>
@@ -975,6 +1016,20 @@ export function BoardExplorer({ openSlug, onOpen, prefs, change, onHide, phone, 
   );
 }
 
+/** D9: deleting a board other boards use as a design library says who loses their copies. */
+function LibraryDeleteLine({ slug }: { slug: string }) {
+  const { t } = useI18n();
+  const boards = useDesignUsers(slug).data?.boards ?? [];
+  if (!boards.length) return null;
+  const cards = boards.reduce((n, b) => n + b.cards, 0);
+  return (
+    <p className="wbx-confirm-warn" data-testid="wb-lib-delete-line">
+      {fillLibraryCounts(t('whiteboard.design.lib.deleteLine'), t, boards.length, cards)
+        .replace('{list}', boards.map((b) => b.name).join(', '))}
+    </p>
+  );
+}
+
 function Section({ label, icon, action, children }: { label: string; icon?: ReactNode; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="wbx-sec">
@@ -1016,7 +1071,7 @@ function MenuButton({ label, onClick, disabled, danger, icon, autoFocus, hint, i
 }
 
 /** One name field: Enter or blur commits, Escape cancels (once: unmounting blurs it too). */
-function InlineField({ initial, label, placeholder, maxLength = 200, onDone, onCancel }: {
+export function InlineField({ initial, label, placeholder, maxLength = 200, onDone, onCancel }: {
   initial: string; label: string; placeholder?: string; maxLength?: number;
   onDone: (value: string) => void; onCancel: () => void;
 }) {

@@ -45,16 +45,29 @@ export function rewriteLocation(location: string, proxyOrigin: string, upstreamP
   return proxyOrigin + (m[3] ?? '/');
 }
 
-/** A Set-Cookie with its name prefixed and without Domain, and the cookie's own name and path. */
+/** The browser-enforced host-only prefix an App's cookies carry on its fixed host (app-sabit-pwa C5). */
+export const HOST_COOKIE_PREFIX = '__Host-';
+
+/**
+ * A Set-Cookie with its name prefixed and without Domain, and the cookie's own name and path.
+ * With a `__Host-` prefix (an App on its fixed `dreamcontext.app` host) the line is also forced to
+ * `Secure; Path=/`, so the browser keeps it host-only and a page on another `dreamcontext.app` host
+ * cannot plant one with `Domain=dreamcontext.app` (browsers refuse a `__Host-` cookie with a Domain).
+ */
 export function rewriteSetCookie(line: string, requestPath: string, prefix: string): { line: string; cookie: WebSessionCookie | null } {
   const parts = line.split(';');
-  const kept = parts.filter((p, i) => i === 0 || !/^\s*domain\s*=/i.test(p));
+  const hostOnly = prefix.startsWith(HOST_COOKIE_PREFIX);
+  const kept = parts.filter((p, i) => i === 0 || (!/^\s*domain\s*=/i.test(p) && !(hostOnly && /^\s*(path\s*=|secure\s*$)/i.test(p))));
   const nameMatch = /^\s*([^=;\s]+)\s*=/.exec(parts[0] ?? '');
   const pathAttr = parts.slice(1).map((p) => /^\s*path\s*=\s*(.*)$/i.exec(p)).find(Boolean);
   let path = pathAttr ? pathAttr[1].trim() : '';
   if (!path.startsWith('/')) {
     const i = requestPath.lastIndexOf('/');
     path = i > 0 ? requestPath.slice(0, i) : '/';
+  }
+  if (hostOnly) {
+    path = '/';
+    kept.push(' Secure', ' Path=/');
   }
   kept[0] = prefix + (kept[0] ?? '').replace(/^\s+/, '');
   return { line: kept.join(';'), cookie: nameMatch ? { name: nameMatch[1], path } : null };

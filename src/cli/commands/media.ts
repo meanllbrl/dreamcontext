@@ -10,6 +10,7 @@
  *   media scan             read session transcripts: record pictures, describe, apply explicit approvals
  */
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { packetBoundary } from '../../lib/sleep-consolidation.js';
 import { isAbsolute, join, resolve } from 'node:path';
 import { safeWriteTarget } from '../../lib/vault-read.js';
 
@@ -20,7 +21,7 @@ import chalk from 'chalk';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { addAndCaption, captionAllowed, captionRecord } from '../../lib/media/caption.js';
 import { ingestSessions, type IngestSession } from '../../lib/media/ingest.js';
-import { mediaSearch, pictureLines, statusLabel } from '../../lib/media/recall.js';
+import { assetAddress, mediaSearch, pictureLines, statusLabel } from '../../lib/media/recall.js';
 import { listRecords, markCurrent, picturePathOf, readRecord, recordRelPath, resolveRecord, uncaptioned } from '../../lib/media/store.js';
 import { readSleepState, resolveRecallMode } from './sleep.js';
 
@@ -93,17 +94,54 @@ export function registerMediaCommand(program: Command): void {
     .command('find')
     .argument('<query...>', 'What the picture shows')
     .option('-t, --top <n>', 'Number of pictures', '5')
+    .option('--kind <kind>', 'Only Studio assets of this kind: image | video | screen')
+    .option('--since <date>', 'Only pictures recorded on or after this date (YYYY-MM-DD)')
     .option('--json', 'Emit JSON')
-    .description('Pictures by meaning, the current one of each subject first')
-    .action((q: string[], opts: { top?: string; json?: boolean }) => {
+    .description('Pictures by meaning, the current one of each subject first; Studio assets print their address (studio:<slug> rN)')
+    .action(async (q: string[], opts: { top?: string; kind?: string; since?: string; json?: boolean }) => {
       const root = ensureContextRoot();
-      const hits = mediaSearch(root, q.join(' '), { topK: Math.max(1, Number.parseInt(opts.top ?? '5', 10) || 5), intent: true });
-      if (opts.json) {
-        console.log(JSON.stringify(hits.map((h) => ({ id: h.record.id, path: h.display, status: h.record.status, label: statusLabel(h), current: h.current?.display, subjects: h.record.subjects, caption: h.record.caption })), null, 2));
+      const query = q.join(' ');
+      const top = Math.max(1, Number.parseInt(opts.top ?? '5', 10) || 5);
+      const kind = opts.kind;
+      if (kind !== undefined && kind !== 'image' && kind !== 'video' && kind !== 'screen') { console.error('--kind is image, video or screen'); process.exitCode = 1; return; }
+      const sinceMs = opts.since ? Date.parse(opts.since) : NaN;
+      if (opts.since && !Number.isFinite(sinceMs)) { console.error('--since is a date, e.g. 2026-12-01'); process.exitCode = 1; return; }
+      if (kind === 'screen') {
+        // Design screens are listed by name and date, never described (plan studio-video C6).
+        const { libraryState } = await import('../../lib/studio/state.js');
+        const items = libraryState(root, { q: query, kind: 'screen' }).groups.flatMap((g) => g.items)
+          .filter((i) => !opts.since || Date.parse(i.when) >= sinceMs).slice(0, top);
+        if (opts.json) { console.log(JSON.stringify(items.map((i) => ({ kind: 'screen', flow: i.screen?.flow, screen: i.screen?.key, title: i.title, when: i.when })), null, 2)); return; }
+        if (items.length === 0) { console.log(`No screen for "${query}".`); return; }
+        for (const i of items) console.log(`  screen ${i.screen?.flow}/${i.screen?.key}  ${i.title}`);
         return;
       }
-      if (hits.length === 0) { console.log(`No picture for "${q.join(' ')}".`); return; }
-      for (const h of hits) console.log(pictureLines(h).join('\n'));
+      let records = listRecords(root);
+      if (kind) records = records.filter((r) => r.asset?.kind === kind);
+      if (opts.since) records = records.filter((r) => Date.parse(r.taken) >= sinceMs);
+      const hits = records.length ? mediaSearch(root, query, { topK: top, intent: true, records }) : [];
+      if (opts.json) {
+        console.log(JSON.stringify(hits.map((h) => ({
+          id: h.record.id, path: h.display, status: h.record.status, label: statusLabel(h), current: h.current?.display, subjects: h.record.subjects, caption: h.record.caption,
+          ...(h.record.asset ? { asset: h.record.asset, address: assetAddress(h.record.asset) } : {}),
+        })), null, 2));
+        return;
+      }
+      if (hits.length === 0) { console.log(`No picture for "${query}".`); return; }
+      // C7 studio-yapi: a Studio image that moved into its design is one line naming its screen.
+      let moved = new Map<string, { flow: string; key: string }>();
+      try { const { movedAssets } = await import('../../lib/studio/moved.js'); moved = movedAssets(root); } catch { /* no design */ }
+      const said = new Set<string>();
+      for (const h of hits) {
+        const m = h.record.asset ? moved.get(h.record.asset.slug) : undefined;
+        if (m && h.record.asset) {
+          if (said.has(h.record.asset.slug)) continue;
+          said.add(h.record.asset.slug);
+          console.log(`  studio:${h.record.asset.slug} moved to ${m.flow}/${m.key} (a design screen)`);
+          continue;
+        }
+        console.log(pictureLines(h).join('\n'));
+      }
     });
 
   media
@@ -169,7 +207,9 @@ export function registerMediaCommand(program: Command): void {
         sessions = opts.transcript.map((t, i) => ({ sessionId: `cli-${i}`, transcriptPath: absFromCwd(t) }));
       } else {
         const state = readSleepState(root);
-        const since = state.last_consolidated_at ? Date.parse(state.last_consolidated_at) : 0;
+        // The packet's boundary (the last cycle's start): a session that stopped while that cycle ran is scanned.
+        const boundary = packetBoundary(state);
+        const since = boundary ? Date.parse(boundary) : 0;
         sessions = state.sessions
           .filter((s) => s.transcript_path && (!s.stopped_at || Date.parse(s.stopped_at) >= since))
           .map((s) => ({ sessionId: s.session_id, transcriptPath: s.transcript_path! }));

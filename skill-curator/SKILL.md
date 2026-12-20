@@ -28,9 +28,17 @@ to change (convergence). Not when "some files got tidied".
 
 **Conventions are read AT RUN TIME — never hardcoded.** The whole point is to conform the brain
 to *today's* architecture, not the shape that accreted. Every target shape comes from the live
-system: the installed `dreamcontext` skill + `references/`, `dreamcontext taxonomy vocab`, and the
-project's own `core/0.soul.md` / `1.user.md`. When the conventions change, the curator's behavior
-changes with them — no edits to this skill required.
+system: the installed `dreamcontext` skill + `references/` (where each kind of knowledge lives:
+§ Memory & Knowledge, "Homes"), `dreamcontext taxonomy vocab`, the project's own `core/0.soul.md`,
+the active person (`dreamcontext people show`) and the rule store (`dreamcontext learn list --project`,
+`dreamcontext guide <path>`). When the conventions change, the curator's behavior changes with them,
+no edits to this skill required.
+
+**Records and rules are sleep's, not the curator's.** The curator never moves, merges, retires or
+hand-edits `core/records.jsonl`, `core/RULES.json`, `core/memory-tags.json` or the generated rule
+views. It may turn a `2.memory.md` bullet into a record with `dreamcontext memory write "<line>"
+--kind decision|fact|value --supersedes <bullet id> --because "<why>"`. A rule found in a document goes to the report
+as an open question, never into the soul.
 
 ## When to invoke
 
@@ -45,7 +53,7 @@ fan-out. Say so and run a **light path**: one `curator-auditor` over the whole c
 `curator-worker` for the handful of fixes, then verify. Reserve the full orchestration for a brain
 with real accreted drift across domains.
 
-## Commitment ritual (do this FIRST — non-negotiable)
+## Before anything else
 
 1. **Announce**: tell the user you're running the curator orchestration and what it's allowed to do
    (MOVE/MERGE/SPLIT/RENAME/RE-TYPE/RETIRE), and that **it mutates the real corpus** — so it runs
@@ -53,8 +61,6 @@ with real accreted drift across domains.
 2. **TodoWrite** the phases (0–7) as items. A phase isn't done until its gate passes.
 3. **Track iteration counts** in the todo text for each convergence loop, e.g.
    `Phase 4: execute (batch 3/6)`, `Phase 6: verify (iteration 2/3)`.
-
-Skipping the ritual is the first step toward executing destructive moves the user never saw.
 
 ## Orchestration flow
 
@@ -69,16 +75,17 @@ flowchart TD
     P5 --> P6{Phase 6 — VERIFY: curator-verifier — PASS? + idempotency re-run}
     P6 -->|FAIL and iter < 3| P4
     P6 -->|cap reached| ESC[ESCALATE to user with the unresolved gaps]
-    P6 -->|PASS| P7[Phase 7 — REPORT: what moved/merged/retired + recall before/after + offer a sleep]
+    P6 -->|PASS| P7[Phase 7 — REPORT: what moved/merged/retired + recall before/after]
 ```
 
 ### Phase 0 — RECOGNIZE & SCOPE (interactive — ask, then wait)
 
 1. Confirm there IS a brain and it has drifted (`dreamcontext doctor`, `knowledge index`,
-   `features list`, `tasks list --all`). If the brain is missing/sparse, this is the wrong skill —
+   `tasks list --all`). If the brain is missing/sparse, this is the wrong skill —
    point the user at `initializer` instead.
 2. **Read the current conventions** so the whole run targets *today's* shape: the installed
-   `dreamcontext` skill + references, `dreamcontext taxonomy vocab`, `core/0.soul.md`, `1.user.md`.
+   `dreamcontext` skill + references, `dreamcontext taxonomy vocab`, `core/0.soul.md`,
+   `dreamcontext people show`, `dreamcontext learn list --project`.
 3. **Announce** (per the ritual) and ask **only what you can't determine** (keep it short):
    - **Scope**: the whole brain, or one domain (knowledge / features / tasks / versions / objectives)?
    - **Anything off-limits** — files/areas you should not touch this pass?
@@ -90,7 +97,7 @@ flowchart TD
 
 Dispatch **`curator-auditor`** (read-only). For a full curate, **fan out in parallel, one auditor
 per domain** (single message, multiple Agent calls), each blind to the others — you merge their
-findings:
+findings (one pass over a drifted brain misses cross-cutting duplicates and status drift):
 
 | Domain | What it audits |
 |---|---|
@@ -99,7 +106,7 @@ findings:
 | `features` | reconcile status to reality, rename to current vocabulary, dedup vs knowledge, flag stale |
 | `tasks` | finished tasks still open (STATUS-BUMP), duplicate/stale tasks (MERGE/RETIRE), orphans → attach to a planning version |
 | `versions` | reconcile release/version statuses so they're tidy and consistent |
-| `objectives` | PO-authored roadmap objectives (`core/objectives/*.md`): dangling `depends_on`/task links, stale status overrides, malformed dates/metrics, target dates long past with no progress — flag; never rewrite PO prose (STATUS-BUMP/RETAG only, PO owns the file) |
+| `objectives` | PO-authored roadmap objectives (`core/objectives/*.md`): link, status and date hygiene only; PO owns the prose |
 
 Give each auditor its domain + the conventions you read in Phase 0. Each returns a **source → action
 → target** findings table. A finding that says "clean up knowledge" without naming each file and the
@@ -166,8 +173,8 @@ no dangling wikilinks, **recall not regressed** vs the snapshot.
 ### Phase 7 — REPORT
 
 Summarize what moved / merged / split / re-typed / retired (counts + the notable ones), the recall
-before/after for the seed queries (proving no regression), anything consciously **deferred** (and why),
-and then **offer a sleep** so the freshly-reorganized corpus is consolidated and the index/staleness warm.
+before/after for the seed queries (proving no regression) and anything consciously **deferred** (and why).
+Say what changed; sleep runs on its own, so never offer one.
 
 ## Convergence rules (how the loops end)
 
@@ -176,28 +183,6 @@ and then **offer a sleep** so the freshly-reorganized corpus is consolidated and
 - Update the TodoWrite count before each loop-back. Past the cap → stop and escalate with specifics.
 - "Curated" is defined by Phase 6 PASS **plus** a clean idempotency re-run — not by the corpus
   looking tidier.
-
-## Red Flags — STOP, you're about to corrupt the brain
-
-| Thought | Reality |
-|---|---|
-| "I'll just start moving and merging files." | Plan first, confirm the shape (Phase 3), THEN execute. The curator mutates real content. |
-| "I know the conventions, no need to read them." | Read them at run time (Phase 0). The brain conforms to *today's* shape, which you may be misremembering. |
-| "These two files look similar — I'll delete one." | MERGE folds + repoints + preserves; RETIRE archives. Silent deletion loses signal and dangles wikilinks. |
-| "This task is probably done, bump it to completed." | Reality-based only. Cite the changelog/release/code evidence, or leave it. |
-| "Recall is fine, skip the before/after." | A reorg can drop a relevant doc from reach. Snapshot before, diff after — it's an acceptance criterion. |
-| "Verifier passed, we're done." | Not until the idempotency re-run is clean. Residual churn = conventions not reached. |
-| "It's a feature AND a knowledge file — leave both." | One home per topic. RE-TYPE / fold to the canonical one; the verifier fails this. |
-| "I'll author the whole reorg myself." | The orchestrator dispatches auditors + workers. You synthesize the plan and gate; you don't run every merge by hand. |
-
-## Rationalization table
-
-| If you think… | The truth is… | So… |
-|---|---|---|
-| "Auditing every domain is overhead; I'll eyeball it." | One pass over a drifted brain misses cross-cutting dupes and status drift. | Fan out an auditor per domain; merge their findings. |
-| "The user will just approve the plan, skip the gate." | A wrong MERGE/RETIRE is expensive to unwind once files move. | Confirm the shape in Phase 3 before executing. |
-| "Conventions don't change that often, hardcoding is fine." | The point of the curator is to track *current* conventions. Hardcoding makes it stale the day the skill changes. | Read taxonomy vocab + the live skill + soul at run time. |
-| "Verifier will rubber-stamp." | A mis-prompted verifier rubber-stamps. Give it the checklist + the recall snapshot and demand evidence. | Treat FAIL as binding; loop or escalate. |
 
 ## Hard rules
 
@@ -222,7 +207,7 @@ and then **offer a sleep** so the freshly-reorganized corpus is consolidated and
 | `curator` (this) | Periodic brain refactor | Re-orders an existing brain into the current shape — MOVE/MERGE/SPLIT/RENAME/RE-TYPE/RETIRE. The pass sleep won't do. |
 | `curator-auditor` / `-worker` / `-verifier` | This skill's workers | Audit (findings) → fan-out execute → PASS/FAIL gate. Dispatched at Phases 1 / 4 / 6. |
 | `initializer` | First-run / bootstrap | Builds the brain from raw material. Curator *refactors* an existing one. Use initializer to create, curator to re-shape. |
-| Sleep / consolidation | Ongoing, additive | Sleep polishes + appends conservatively. Curator is the periodic structural refactor sleep deliberately avoids. Offer a sleep *after* a curate (Phase 7). |
+| Sleep / consolidation | Ongoing, additive | Sleep polishes, appends conservatively and owns records, rules and tagging. Curator is the periodic structural refactor sleep deliberately avoids. Sleep runs on its own after a curate. |
 | `goal-skill` | End-to-end build of a goal | The orchestration pattern this skill mirrors (plan→review→implement→validate ≈ audit→confirm→execute→verify). |
 
 ## Slash command wiring

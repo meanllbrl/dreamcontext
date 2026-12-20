@@ -5,7 +5,8 @@ import { join, sep } from 'node:path';
 import { agentText } from './text-guard.js';
 import { safeChildPath } from '../../server/safe-path.js';
 import { realPath } from '../real-path.js';
-import { readWhiteboard, resolveWhiteboardPath, withBoardLock } from './store.js';
+import { listWhiteboards, readWhiteboard, resolveWhiteboardPath, withBoardLock } from './store.js';
+import { designRoleOf } from './design.js';
 import { WhiteboardNotFoundError, WhiteboardTooLargeError, WhiteboardValidationError } from './errors.js';
 
 /**
@@ -50,9 +51,56 @@ export interface BoardComment {
   elementId?: string;
   ox?: number;
   oy?: number;
+  /** The device size a prototype comment was left at (the Design tab draws only that size's pins). */
+  size?: CommentSize;
+  /**
+   * Studio assets only (C2 studio): a region box from (x, y) in the asset's own pixels, the second
+   * of a video it was left at (ms), the version it was left on, and the layer it is about (P3).
+   */
+  w?: number;
+  h?: number;
+  t?: number;
+  version?: number;
+  layer?: string;
+  /** Studio part and theme comments (C2 takvim): the specimen it was left on, the token row it is about. */
+  scheme?: CommentScheme;
+  token?: string;
   text: string;
   resolvedAt?: string;
   replies: CommentReply[];
+}
+
+/** The Studio fields of a comment (C2 studio): every one optional, each checked on read and write. */
+export type CommentPlace = Pick<BoardComment, 'w' | 'h' | 't' | 'version' | 'layer' | 'scheme' | 'token'>;
+export type CommentScheme = 'light' | 'dark';
+const LAYER_RE = /^[a-z0-9_-]{1,64}$/;
+const TOKEN_RE = /^[a-z0-9-]{1,64}$/;
+/** Write-time bound of a Studio place on a flow or system board (C2 takvim): a design is never wider or taller. */
+const PLACE_MAX = 20_000;
+/** Every field a comment's place may carry; the role gate decides which a board takes. */
+const PLACE_KEYS = ['w', 'h', 't', 'version', 'layer', 'scheme', 'token'] as const;
+/** A day: no video is longer; a `t` past it is not a second of one. */
+const T_MAX_MS = 24 * 3600 * 1000;
+
+/** The Studio fields of `raw`, each kept only when valid (a size > 0, 0 ≤ t ≤ 24 h, version ≥ 1). */
+export function readPlace(raw: Record<string, unknown>): CommentPlace {
+  const out: CommentPlace = {};
+  const pos = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= COORD_MAX ? v : null;
+  const w = pos(raw.w);
+  const h = pos(raw.h);
+  if (w !== null && h !== null) { out.w = w; out.h = h; }
+  if (typeof raw.t === 'number' && Number.isFinite(raw.t) && raw.t >= 0 && raw.t <= T_MAX_MS) out.t = Math.round(raw.t);
+  if (typeof raw.version === 'number' && Number.isInteger(raw.version) && raw.version >= 1 && raw.version <= 1e6) out.version = raw.version;
+  if (typeof raw.layer === 'string' && LAYER_RE.test(raw.layer)) out.layer = raw.layer;
+  if (raw.scheme === 'light' || raw.scheme === 'dark') out.scheme = raw.scheme;
+  if (typeof raw.token === 'string' && TOKEN_RE.test(raw.token)) out.token = raw.token;
+  return out;
+}
+
+export const COMMENT_SIZES = ['phone', 'tablet', 'desktop'] as const;
+export type CommentSize = (typeof COMMENT_SIZES)[number];
+function readSize(raw: unknown): CommentSize | null {
+  return typeof raw === 'string' && (COMMENT_SIZES as readonly string[]).includes(raw) ? raw as CommentSize : null;
 }
 
 // ─── reading ──────────────────────────────────────────────────────────────
@@ -105,6 +153,9 @@ function readComment(raw: unknown): BoardComment | null {
     out.ox = num(r.ox) ?? 0;
     out.oy = num(r.oy) ?? 0;
   }
+  const size = readSize(r.size);
+  if (size) out.size = size;
+  Object.assign(out, readPlace(r));
   const resolved = isoOr(r.resolvedAt, null);
   if (resolved) out.resolvedAt = resolved;
   const seen = new Set<string>();
@@ -255,6 +306,17 @@ export interface AddCommentInput {
   elementId?: unknown;
   ox?: unknown;
   oy?: unknown;
+  /** phone | tablet | desktop: a prototype comment's size; anything else is dropped. */
+  size?: unknown;
+  /** Studio assets only (C2 studio): region size, video second (ms), version, layer. */
+  w?: unknown;
+  h?: unknown;
+  t?: unknown;
+  version?: unknown;
+  layer?: unknown;
+  /** A design system part's specimen (light|dark) and a theme's token row (C2 takvim). */
+  scheme?: unknown;
+  token?: unknown;
   author: string;
   by: CommentBy;
   /** Where the global `.secrets.json` is looked for (tests point it away from the real one). */
@@ -274,6 +336,79 @@ function outward<T extends { text: unknown; author: string; by: CommentBy; home?
 }
 
 /**
+ * The Studio fields of a new comment (C2 studio). Accepted only on a Studio asset board, `t` only
+ * on a video; the point and the box are kept inside the asset's own size when it is known.
+ */
+function studioPlace(
+  root: string,
+  slug: string,
+  input: AddCommentInput,
+  x: number,
+  y: number,
+  anchor: { customData?: unknown } | null,
+): { x: number; y: number; fields: CommentPlace } {
+  const raw = input as unknown as Record<string, unknown>;
+  const fields = readPlace(raw);
+  const asked = PLACE_KEYS.filter((k) => raw[k] !== undefined && raw[k] !== null);
+  const sized = readSize(input.size) !== null;
+  let fm: Record<string, unknown> = {};
+  let role: string | null = null;
+  if (asked.length > 0 || sized) {
+    try { fm = readWhiteboard(root, slug).board.frontmatter; } catch { /* checked below */ }
+    role = typeof fm['design-role'] === 'string' ? fm['design-role'] as string : null;
+    // A bare design board whose role the list infers (the system named by `theme-from`) counts as that role.
+    if (!role) role = listWhiteboards(root).find((b) => b.slug === slug)?.role ?? null;
+  }
+  // The one role gate (C2 takvim): which place fields each board takes, decided from the board and
+  // its cards, never from the client.
+  if (role === 'flow' || role === 'system') {
+    const allowed: readonly string[] = role === 'flow' ? ['w', 'h'] : ['w', 'h', 'scheme', 'token'];
+    const extra = asked.find((k) => !allowed.includes(k));
+    if (extra) throw new WhiteboardValidationError(`'${extra}' is not a field of a comment on a ${role} board`);
+    if (asked.length > 0 || sized) {
+      const inBox = (v: unknown, lo: number) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= PLACE_MAX;
+      if (input.ox !== undefined && input.ox !== null && !inBox(input.ox, 0)) throw new WhiteboardValidationError(`ox is 0 to ${PLACE_MAX}`);
+      if (input.oy !== undefined && input.oy !== null && !inBox(input.oy, 0)) throw new WhiteboardValidationError(`oy is 0 to ${PLACE_MAX}`);
+    }
+    if (asked.includes('w') || asked.includes('h')) {
+      const okSide = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= PLACE_MAX;
+      if (!okSide(raw.w) || !okSide(raw.h)) throw new WhiteboardValidationError(`a region needs w and h, each above 0 and at most ${PLACE_MAX}`);
+    }
+    const cardRole = anchor ? designRoleOf(anchor) : null;
+    if (asked.includes('scheme')) {
+      if (fields.scheme === undefined) throw new WhiteboardValidationError('scheme is light or dark');
+      if (cardRole !== 'master') throw new WhiteboardValidationError('a scheme is only for a comment on a part of the design system');
+    }
+    if (asked.includes('token')) {
+      if (fields.token === undefined) throw new WhiteboardValidationError('a token is a token key (a-z, 0-9, -)');
+      if (cardRole !== 'theme') throw new WhiteboardValidationError('a token is only for a comment on a theme');
+    }
+    const kept: CommentPlace = {};
+    if (fields.w !== undefined && fields.h !== undefined) { kept.w = fields.w; kept.h = fields.h; }
+    if (fields.scheme !== undefined && allowed.includes('scheme')) kept.scheme = fields.scheme;
+    if (fields.token !== undefined && allowed.includes('token')) kept.token = fields.token;
+    return { x, y, fields: kept };
+  }
+  if (asked.length === 0) return { x, y, fields: {} };
+  const studio = role === 'asset' && fm.studio && typeof fm.studio === 'object' ? fm.studio as Record<string, unknown> : null;
+  if (!studio) throw new WhiteboardValidationError('a region, a second, a version or a layer is only for a Studio image or video, or a design flow or system');
+  if (asked.includes('scheme') || asked.includes('token')) throw new WhiteboardValidationError('a scheme or a token is only for a part or theme of the design system');
+  if (fields.t !== undefined && studio.kind !== 'video') throw new WhiteboardValidationError('a second (t) is only for a video');
+  const size = Array.isArray(studio.size) && studio.size.length === 2 && studio.size.every((n) => typeof n === 'number' && n > 0) ? studio.size as [number, number] : null;
+  let px = Math.max(0, x);
+  let py = Math.max(0, y);
+  if (size) {
+    px = Math.min(px, size[0]);
+    py = Math.min(py, size[1]);
+    if (fields.w !== undefined && fields.h !== undefined) {
+      fields.w = Math.max(1, Math.min(fields.w, size[0] - px));
+      fields.h = Math.max(1, Math.min(fields.h, size[1] - py));
+    }
+  }
+  return { x: px, y: py, fields };
+}
+
+/**
  * Leave a comment. With `elementId` the pin rides on that live element (refused if the board
  * has no such element); x, y default to the element's top-right corner. Without one, x and y
  * are required.
@@ -284,10 +419,12 @@ export async function addComment(root: string, slug: string, raw: AddCommentInpu
   let x = num(input.x);
   let y = num(input.y);
   let anchor: Pick<BoardComment, 'elementId' | 'ox' | 'oy'> = {};
+  let anchorEl: { customData?: unknown } | null = null;
   if (input.elementId !== undefined && input.elementId !== null && input.elementId !== '') {
     if (typeof input.elementId !== 'string' || !ELEMENT_ID_RE.test(input.elementId)) throw new WhiteboardValidationError('elementId is not an element id');
     const el = readWhiteboard(root, slug).board.elements.find((e) => e.id === input.elementId && e.isDeleted !== true);
     if (!el) throw new WhiteboardValidationError(`this board has no element '${input.elementId}'`);
+    anchorEl = el;
     const ex = num(el.x) ?? 0;
     const ey = num(el.y) ?? 0;
     const w = num(el.width) ?? 0;
@@ -295,6 +432,9 @@ export async function addComment(root: string, slug: string, raw: AddCommentInpu
     anchor = { elementId: input.elementId, ox: num(input.ox) ?? x - ex, oy: num(input.oy) ?? y - ey };
   }
   if (x === null || y === null) throw new WhiteboardValidationError('a comment needs a place: x and y, or an elementId');
+  const place = studioPlace(root, slug, input, x, y, anchorEl);
+  x = place.x;
+  y = place.y;
   const comment: BoardComment = {
     id: newCommentId(),
     author: cleanAuthor(input.author),
@@ -303,6 +443,8 @@ export async function addComment(root: string, slug: string, raw: AddCommentInpu
     x,
     y,
     ...anchor,
+    ...(readSize(input.size) ? { size: readSize(input.size)! } : {}),
+    ...place.fields,
     text,
     replies: [],
   };
@@ -399,6 +541,10 @@ function mergeOne(b: BoardComment | undefined, o: BoardComment, t: BoardComment)
     text: pick(b?.text, o.text, t.text),
     replies,
   };
+  // The prototype size and the Studio place (C2 studio) take the side that changed them.
+  const placeOf = (c: BoardComment | undefined) => (c ? { size: c.size, w: c.w, h: c.h, t: c.t, version: c.version, layer: c.layer, scheme: c.scheme, token: c.token } : null);
+  const place = pick(placeOf(b), placeOf(o), placeOf(t));
+  if (place) for (const [k, v] of Object.entries(place)) if (v !== undefined) (merged as unknown as Record<string, unknown>)[k] = v;
   const anchorOf = (c: BoardComment | undefined) => (c?.elementId ? { elementId: c.elementId, ox: c.ox ?? 0, oy: c.oy ?? 0 } : null);
   const anchor = pick(anchorOf(b), anchorOf(o), anchorOf(t));
   if (anchor) Object.assign(merged, anchor);

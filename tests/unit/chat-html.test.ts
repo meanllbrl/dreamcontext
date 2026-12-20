@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parseChatActions, MAX_HTML_BYTES, MAX_HTMLS_PER_MESSAGE } from '../../dashboard/src/components/sleepy/chat/chatActions.js';
 import {
-  buildChatSrcdoc, readHeightMessage, htmlOutline, HEIGHT_BRIDGE, KIT_BEHAVIOUR, KIT_GRAPH, HEIGHT_MESSAGE_KEY, HEIGHT_REQUEST_KEY,
+  buildChatSrcdoc, readHeightMessage, htmlOutline, HEIGHT_BRIDGE, KIT_BEHAVIOUR, KIT_GRAPH, KIT_HUG, HEIGHT_MESSAGE_KEY, HEIGHT_REQUEST_KEY,
   CHAT_HTML_CSP, CHAT_HTML_SANDBOX, CHAT_HTML_ALLOW, CHAT_HTML_KIT_CSS, CHAT_KIT_TOKENS, CHAT_READING_TOKENS,
   SNAPSHOT_MESSAGE_KEY, SNAPSHOT_REQUEST_KEY,
   REACH_BRIDGE, PRESS_MESSAGE_KEY, CHORD_MESSAGE_KEY, readPressMessage, readChordMessage,
@@ -312,6 +312,45 @@ describe('the kit tab script', () => {
     expect(KIT_BEHAVIOUR).toContain("getAttribute('data-panel')");
     expect(KIT_BEHAVIOUR).toContain("classList.toggle('dc-panel--on'");
     expect(KIT_BEHAVIOUR).toContain("classList.toggle('dc-tab--on'");
+  });
+});
+
+describe('a hug doc holding a size-contained box', () => {
+  /**
+   * Owner 2026-12-19 ("bu maketi dreamcontext açamadı"): a mockup's `.mk-app` carried
+   * `container-type: inline-size` inside `<main class="dc-doc dc-doc--hug">`; size containment
+   * made it report its padding as its max-content width, so the hug doc was 24 px wide. The
+   * hug gives way (the page keeps its containment, its @container rules need it).
+   */
+  type El = { attrs: Record<string, string>; style: Record<string, string>; kids: { ct: string }[] };
+  function run(docs: El[]) {
+    const listeners: Record<string, () => void> = {};
+    const doc = docs.map((d) => ({
+      style: d.style,
+      hasAttribute: (k: string) => k in d.attrs,
+      setAttribute: (k: string, v: string) => { d.attrs[k] = v; },
+      getElementsByTagName: () => d.kids,
+    }));
+    const document = { readyState: 'complete', querySelectorAll: () => doc, addEventListener() {} };
+    const window = { addEventListener: (k: string, f: () => void) => { listeners[k] = f; } };
+    const getComputedStyle = (el: { ct: string }) => ({ containerType: el.ct });
+    new Function('document', 'window', 'getComputedStyle', KIT_HUG)(document, window, getComputedStyle);
+    return listeners;
+  }
+
+  it('lifts the hug when a box inside is a container, and keeps it otherwise', () => {
+    const contained: El = { attrs: {}, style: {}, kids: [{ ct: 'normal' }, { ct: 'inline-size' }] };
+    const plain: El = { attrs: {}, style: {}, kids: [{ ct: 'normal' }] };
+    const listeners = run([contained, plain]);
+    expect(contained.style.maxInlineSize).toBe('none');
+    expect('data-dc-hug-off' in contained.attrs).toBe(true);
+    expect(plain.style.maxInlineSize).toBeUndefined();
+    // Runs again on load, for markup a page script builds late.
+    expect(typeof listeners.load).toBe('function');
+  });
+
+  it('rides in KIT_BEHAVIOUR, so every kit surface (chat block, board, file preview) carries it', () => {
+    expect(KIT_BEHAVIOUR).toContain(KIT_HUG);
   });
 });
 

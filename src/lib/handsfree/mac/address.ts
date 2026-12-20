@@ -22,7 +22,7 @@ export const FALLBACK_REASONS = [
   'clock_skew',
   /** Today's lease budget for this address is spent (60 a day). */
   'lease_budget',
-  /** The edge granted a lease but the tunnel did not reach the phone listener within 30 s. */
+  /** The edge granted a lease but the tunnel did not reach the phone listener within 90 s. */
   'lease_unreachable',
   /** The edge refused for another reason (its code is logged, never shown raw). */
   'edge_error',
@@ -62,7 +62,7 @@ export const FALLBACK_LINES: Record<FallbackReason, string> = {
   client_too_old: "Kalıcı adres için dreamcontext'i güncelle; şimdilik geçici adresle açıldı.",
   clock_skew: "Mac'in saati yanlış; geçici adresle açıldı.",
   lease_budget: 'Bugünkü kalıcı adres hakkı doldu; geçici adresle açıldı.',
-  lease_unreachable: 'Kalıcı adres 30 saniyede açılmadı; geçici adresle açıldı.',
+  lease_unreachable: 'Kalıcı adres 90 saniyede açılmadı; geçici adresle açıldı.',
   edge_error: 'Kalıcı adres şu an açılamadı; geçici adresle açıldı.',
 };
 

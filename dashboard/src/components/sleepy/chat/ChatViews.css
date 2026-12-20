@@ -487,7 +487,6 @@
 }
 .chat-learnedcard-state[data-state='active'] { color: var(--color-success-ink); }
 .chat-learnedcard-state[data-state='proposed'] { color: var(--color-warning-ink); }
-.chat-learnedcard-scope,
 .chat-learnedcard-note,
 .chat-learnedcard-error {
   margin: 0;
@@ -495,7 +494,6 @@
   font-size: var(--font-size-xs);
   line-height: 1.5;
 }
-.chat-learnedcard-scope { color: var(--color-text-secondary); }
 .chat-learnedcard-note { color: var(--color-text-tertiary); overflow-wrap: anywhere; }
 .chat-learnedcard-error { color: var(--color-error-ink); }
 .chat-learnedcard-quote {
@@ -511,16 +509,66 @@
   color: var(--color-text);
   overflow-wrap: anywhere;
 }
-.chat-learnedcard-date {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
 .chat-learnedcard-foot {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-2);
   padding: 0 var(--space-4);
 }
+.chat-learnedcard-foot .chat-learnedcard-note { padding: 0; flex: 1; min-width: 0; }
+/* Where the rule holds, in the header: quiet beside its state. */
+.chat-learnedcard-where { font-size: var(--font-size-xs); font-weight: var(--font-weight-normal, 400); color: var(--color-text-secondary); }
+/* The rule itself leads the card, whole (owner 4 Dec): never a cut headline. */
+.chat-learnedcard-rule {
+  margin: 0;
+  padding: 0 var(--space-4);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.5;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+/* A change: old over new, the changed words marked a step stronger than their row. */
+.chat-learnedcard-diff {
+  margin: 0 var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 8px);
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--color-text);
+}
+.chat-learnedcard-difflabel { padding: var(--space-1) var(--space-3); font-size: var(--font-size-xs); color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border); }
+.chat-learnedcard-diffrow {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+}
+.chat-learnedcard-diffrow[data-side='from'] { background: var(--color-error-subtle); }
+.chat-learnedcard-diffrow[data-side='to'] { background: var(--color-success-subtle); }
+.chat-learnedcard-sign { font-weight: var(--font-weight-semibold); flex: none; }
+.chat-learnedcard-diffrow[data-side='from'] .chat-learnedcard-sign { color: var(--color-error-ink); }
+.chat-learnedcard-diffrow[data-side='to'] .chat-learnedcard-sign { color: var(--color-success-ink); }
+/* Before / After for a screen reader: the − / + signs and the colours are not read. */
+.chat-learnedcard-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.chat-learnedcard-mark { color: inherit; border-radius: var(--radius-sm); }
+.chat-learnedcard-diffrow[data-side='from'] .chat-learnedcard-mark { background: color-mix(in srgb, var(--color-error) 26%, transparent); }
+.chat-learnedcard-diffrow[data-side='to'] .chat-learnedcard-mark { background: color-mix(in srgb, var(--color-success) 26%, transparent); }
+/* His words, folded under the rule. */
+.chat-learnedcard-words {
+  margin: 0 var(--space-4);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+.chat-learnedcard-words > summary { cursor: pointer; list-style: none; }
+.chat-learnedcard-words > summary::-webkit-details-marker { display: none; }
+.chat-learnedcard-words > summary::before { content: '▸ '; }
+.chat-learnedcard-words[open] > summary::before { content: '▾ '; }
+.chat-learnedcard-words > .chat-learnedcard-quote { margin: var(--space-2) 0 0; color: var(--color-text-secondary); }
+.chat-learnedcard-diffrow[data-side] + .chat-learnedcard-diffrow { border-top: 1px solid var(--color-border); }
 
 /* ── app request card (app-kurulum-claude): the automation card's kit, plus a logo picture and
    the server's warn / bad line tones. */

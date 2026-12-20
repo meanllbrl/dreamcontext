@@ -56,6 +56,20 @@ describe('chatSubagents', () => {
     expect(out.roster).toContain('- `weekly-brief` Weekly brief: Write the weekly brief.');
   });
 
+  it('ruleOnly (a Super child, plan baslangic-baglami D7): every definition, the rule, no per-agent lines', () => {
+    agent('funnel-watch', 'Funnel watch', 'Watch the signup funnel and flag any step that drops.');
+    agent('weekly-brief', 'Weekly brief', 'Write the weekly brief.');
+    const full = chatSubagents(contextRoot, { home })!;
+    const lean = chatSubagents(contextRoot, { home, ruleOnly: true })!;
+    expect(lean.agents).toEqual(full.agents);
+    expect(lean.roster.startsWith("## This project's agents\n")).toBe(true);
+    expect(lean.roster).toContain('`subagent_type`');
+    expect(lean.roster).not.toContain('- `');
+    expect(full.roster.startsWith(lean.roster + '\n- `')).toBe(true);
+    agent('third', 'Third', 'Third job.');
+    expect(chatSubagents(contextRoot, { home, ruleOnly: true })!.roster).toBe(lean.roster);
+  });
+
   it('leaves out an unapproved agent, and one whose manifest changed after approval', () => {
     agent('funnel-watch', 'Funnel watch', 'Watch the funnel.');
     agent('draft-agent', 'Draft agent', 'Do drafts.', { approve: false });

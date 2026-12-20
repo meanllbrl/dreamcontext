@@ -7,6 +7,7 @@ import { readFrontmatter, updateFrontmatterFields } from '../../lib/frontmatter.
 import {
   loadProjectVocabulary,
   auditCorpus,
+  taxonomyAuditable,
   ensureTaxonomyFile,
   addVocabularyTag,
   addVocabularyAlias,
@@ -221,7 +222,7 @@ export function registerTaxonomyCommand(program: Command): void {
       const corpus = buildCorpus(root);
 
       // Build slim doc list for audit (slug + tags only).
-      const docs = corpus.map((d) => ({ slug: d.slug, tags: d.tags }));
+      const docs = taxonomyAuditable(corpus).map((d) => ({ slug: d.slug, tags: d.tags }));
       const buckets = auditCorpus(docs, vocab);
 
       if (opts.json) {

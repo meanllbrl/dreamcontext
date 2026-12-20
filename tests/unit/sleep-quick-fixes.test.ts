@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -132,7 +141,7 @@ describe('sleep-cycle-tools', () => {
   it('the embedding refresh is launched detached with the forced, cache-only command', () => {
     const launch = vi.fn();
     expect(spawnEmbeddingRefresh('/p', launch, '/cli.js')).toBe(true);
-    expect(launch).toHaveBeenCalledWith('/cli.js', '/p', expect.any(Object));
+    expect(launch).toHaveBeenCalledWith('/cli.js', '/p', expect.any(Object), ['--force', '--if-present']);
   });
 
   it('archives are never rewritten by taxonomy --fix', () => {
@@ -154,6 +163,7 @@ describe('sleep done / sleep start in a scratch project', () => {
     mkdirSync(join(raw, '_dream_context', 'state'), { recursive: true });
     projectRoot = realpathSync(raw);
     ctx = join(projectRoot, '_dream_context');
+    markMemoryV2(ctx);
     origCwd = process.cwd();
     process.chdir(projectRoot);
     logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -279,7 +289,7 @@ describe('sleep done / sleep start in a scratch project', () => {
     writeFileSync(join(ctx, 'knowledge', 'archive', 'old.md'), archived);
     writeFileSync(join(ctx, 'knowledge', 'live.md'), `---\nname: Live\ntags: [Architecture, made-up-orphan]\n---\n\nBody.\n`);
     mkdirSync(join(projectRoot, '.claude', 'agents'), { recursive: true });
-    writeFileSync(join(projectRoot, '.claude', 'agents', 'sleep-state.md'), '---\nname: sleep-state\nmodel: claude-haiku-5\neffort: low\n---\nbody\n');
+    writeFileSync(join(projectRoot, '.claude', 'agents', 'sleep-coordinator.md'), '---\nname: sleep-coordinator\nmodel: claude-haiku-5\neffort: low\n---\nbody\n');
 
     await runSleep(['start', '--json']);
 
@@ -289,14 +299,15 @@ describe('sleep done / sleep start in a scratch project', () => {
     expect(json.taxonomy.orphans).toEqual([{ tag: 'made-up-orphan', count: 1 }]);
     expect(readFileSync(join(ctx, 'knowledge', 'archive', 'old.md'), 'utf-8')).toBe(archived);
     expect(readFileSync(join(ctx, 'knowledge', 'live.md'), 'utf-8')).toMatch(/tags:\n?\s*-?\s*\[?architecture/);
-    const state = json.dispatch.find((r: { name: string }) => r.name === 'sleep-state');
-    expect(state).toMatchObject({ model: 'claude-haiku-5', alias: 'haiku', effort: 'low' });
-    expect(json.dispatch.map((r: { name: string }) => r.name)).toContain('sleep-product');
+    // hafiza-yeni-yon D10: one row, the coordinator, read from its installed file.
+    expect(json.mode).toBe('coordinator');
+    expect(json.dispatch.map((r: { name: string }) => r.name)).toEqual(['sleep-coordinator']);
+    expect(json.dispatch[0]).toMatchObject({ model: 'claude-haiku-5', alias: 'haiku', effort: 'low' });
   });
 
   it('the dispatch table falls back to the packaged agent files', () => {
     const rows = specialistDispatchTable(projectRoot);
-    const tasks = rows.find((r) => r.name === 'sleep-tasks');
-    expect(tasks?.alias).toBe('opus');
+    const coordinator = rows.find((r) => r.name === 'sleep-coordinator');
+    expect(coordinator?.alias).toBe('opus');
   });
 });

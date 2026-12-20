@@ -214,7 +214,7 @@ describe('reconnectSoon (the owner tapped Submit while down)', () => {
     s.dispose();
   });
 
-  it('on a 1 s-old CONNECTING attempt: untouched; open: nothing; taken over: nothing', async () => {
+  it('on a 1 s-old CONNECTING attempt: untouched; open: nothing', async () => {
     const s = await open();
     last().open();
     last().drop(1006);
@@ -227,31 +227,11 @@ describe('reconnectSoon (the owner tapped Submit while down)', () => {
     const n = FakeWebSocket.all.length;
     s.reconnectSoon();
     expect(FakeWebSocket.all.length).toBe(n);
-    young.drop(4409);
-    s.reconnectSoon();
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(FakeWebSocket.all.length).toBe(n);
     s.dispose();
   });
 });
 
 describe('review r1 fixes', () => {
-  it('a hung "Buraya al" (evicting) attempt abandoned by a tap is retried EVICTING, never passive', async () => {
-    const s = await open();
-    last().open();
-    last().drop(4409);
-    expect(s.takenOver).toBe(true);
-    s.takeBack();
-    const hung = last();
-    expect(hung.url).toMatch(/[?&]reattach=1(&|$)/);
-    await vi.advanceTimersByTimeAsync(4000);
-    s.reconnectSoon();
-    expect(hung.closed).toBe(1);
-    expect(last()).not.toBe(hung);
-    expect(last().url).toMatch(/[?&]reattach=1(&|$)/);
-    s.dispose();
-  });
-
   it('PlanCard locks its buttons only after the answer was written', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../../dashboard/src/components/sleepy/chat/PlanCard.tsx', import.meta.url), 'utf-8')

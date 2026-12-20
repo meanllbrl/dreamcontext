@@ -18,7 +18,9 @@ import chalk from 'chalk';
 import { compareVersions } from '../../lib/version-check.js';
 import { acquireFileLock, releaseFileLock } from '../../lib/file-lock.js';
 import { verifyMinisign } from '../../lib/minisign-pubkey.js';
-import { isUpdateChannel, readUpdateChannel, setUpdateChannel, updateChannelPath } from '../../lib/update-channel.js';
+import { appendSelfUpdateLog } from '../../lib/self-update.js';
+import { writeAppUpdateCheck, type AppUpdateCheckState } from '../../lib/app-update-check.js';
+import { effectiveUpdateChannel, hasUpdateChannelRecord, isUpdateChannel, readUpdateChannel, setUpdateChannel, updateChannelPath, type UpdateChannel } from '../../lib/update-channel.js';
 import {
   clearAppUpdateAvailable, downloadStagingRoot, downloadWindowsSetup, isWindowsAppRunning, pendingAppUpdate, readWindowsInstall,
   recordAppUpdateAvailable, runWindowsSetup, WIN_SETUP_ASSET,
@@ -582,6 +584,9 @@ interface GithubRelease {
   assets: GithubAsset[];
 }
 
+/** A release lookup that hangs gives up after this, so "Checking for updates…" never spins for minutes. */
+const FEED_TIMEOUT_MS = 15_000;
+
 /** Strip a leading 'v' from a release tag → bare semver. */
 export function versionFromTag(tag: string): string {
   return tag.replace(/^v/, '');
@@ -598,6 +603,7 @@ export async function fetchLatestRelease(
   try {
     const res = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'dreamcontext-cli' },
+      signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as GithubRelease;
@@ -606,6 +612,58 @@ export async function fetchLatestRelease(
   } catch {
     return null;
   }
+}
+
+/** The beta feed the app's updater reads (desktop/src-tauri/src/updater.rs `BETA_FEED`). */
+export const APP_BETA_FEED = `https://github.com/${APP_RELEASE_REPO}/releases/download/channel-beta/beta.json`;
+
+/**
+ * The release the beta feed names (beta.json is rewritten on every publish to the newer of beta
+ * and stable), fetched by its tag. Null on any failure. Never throws.
+ */
+export async function fetchBetaRelease(
+  repo: string = APP_RELEASE_REPO,
+  fetchImpl: typeof fetch = fetch,
+): Promise<GithubRelease | null> {
+  try {
+    const feed = await fetchImpl(repo === APP_RELEASE_REPO ? APP_BETA_FEED : `https://github.com/${repo}/releases/download/channel-beta/beta.json`, {
+      headers: { 'User-Agent': 'dreamcontext-cli' },
+      signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+    });
+    if (!feed.ok) return null;
+    const version = ((await feed.json()) as { version?: unknown })?.version;
+    if (typeof version !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(version)) return null;
+    const res = await fetchImpl(`https://api.github.com/repos/${repo}/releases/tags/v${versionFromTag(version)}`, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'dreamcontext-cli' },
+      signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as GithubRelease;
+    if (!json || typeof json.tag_name !== 'string' || !Array.isArray(json.assets)) return null;
+    return json;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The release an update of the installed app should compare against. The channel record wins;
+ * with none, an app ahead of stable follows beta ({@link effectiveUpdateChannel}). Before this, a
+ * local build or a beta with no record read only `/releases/latest` (stable), so a published beta
+ * never reached it and the update said "up to date" (2026-12-15: 0.50.1 local build vs beta 0.50.3).
+ */
+export async function resolveUpdateRelease(
+  current: string,
+  deps: { home?: string; repo?: string; fetchImpl?: typeof fetch } = {},
+): Promise<{ channel: UpdateChannel; release: GithubRelease | null; stable: GithubRelease | null }> {
+  const repo = deps.repo ?? APP_RELEASE_REPO;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const recorded = hasUpdateChannelRecord(deps.home) ? readUpdateChannel(deps.home) : null;
+  const stable = recorded === 'beta' ? null : await fetchLatestRelease(repo, fetchImpl);
+  const channel = effectiveUpdateChannel(recorded, current, stable ? versionFromTag(stable.tag_name) : null, compareVersions);
+  if (channel === 'stable') return { channel, release: stable, stable };
+  // Beta: the feed names the newer of beta and stable; fall back to stable if it cannot be read.
+  return { channel, release: (await fetchBetaRelease(repo, fetchImpl)) ?? stable, stable };
 }
 
 /** Download a URL to a local file via fetch (no quarantine bit, unlike a browser). */
@@ -631,12 +689,13 @@ function sha256File(file: string): string {
 export async function downloadLatestArtifact(
   repo: string = APP_RELEASE_REPO,
   fetchImpl: typeof fetch = fetch,
-  /** Tests only: the key to check the `.sig` with, and the platform to resolve for. */
-  opts: { pubkey?: string; platform?: Platform } = {},
+  /** Tests only: the key to check the `.sig` with, and the platform to resolve for. `release`: an
+   * already resolved release (the channel's, from {@link resolveUpdateRelease}); else stable's latest. */
+  opts: { pubkey?: string; platform?: Platform; release?: GithubRelease | null } = {},
 ): Promise<{ archivePath: string; version: string } | null> {
   const plat = opts.platform ?? detectPlatform();
   if (plat.os !== 'darwin') return null;
-  const release = await fetchLatestRelease(repo, fetchImpl);
+  const release = opts.release !== undefined ? opts.release : await fetchLatestRelease(repo, fetchImpl);
   if (!release) return null;
   const assetName = pickAssetForArch(release.assets.map((a) => a.name), plat.arch);
   if (!assetName) return null;
@@ -731,7 +790,7 @@ export function setAppAutoUpdate(enabled: boolean, home: string = homedir()): bo
 
 export type AppUpdateSpawner = () => void;
 
-function defaultAppUpdateSpawner(): void {
+export function defaultAppUpdateSpawner(): void {
   // Re-invoke this CLI's `app update` detached so the hot path never blocks. Windows passes
   // --background: an open app is never ended by the installer, the update is offered instead.
   const args = [process.argv[1], 'app', 'update', ...(process.platform === 'win32' ? ['--background'] : [])];
@@ -861,28 +920,55 @@ async function doUpdate(from: string | undefined, dir: string | undefined, backg
     await doInstall(from, dir);
     return;
   }
+  // The bundle's own version, not the manifest's: the in-app updater replaces the bundle
+  // without touching the manifest, and a stale manifest would reinstall the same release.
+  const current = (existsSync(installed.path) && readBundleVersion(installed.path)) || installed.version;
+  // A background run prints to nowhere: its verdict goes to self-update.log, so "why did the
+  // update not come" is answered from the log, not guessed.
+  const say = (line: string) => {
+    console.log(line);
+    if (background || !process.stdout.isTTY) appendSelfUpdateLog(homedir(), `app: ${line}`);
+  };
+  const { channel, release } = await resolveUpdateRelease(current);
+  // What Settings › Software update shows: the outcome of this run, whoever started it.
+  const record = (state: AppUpdateCheckState, published: string | null, message?: string) =>
+    writeAppUpdateCheck({ checkedAt: Date.now(), running: current, published, channel, state, ...(message ? { message } : {}) });
+  if (!release) {
+    say(`no published ${channel} release could be read; ${current} (${installed.source}) stays`);
+    record('error', null, `The ${channel} update feed could not be read. Check your connection and try again.`);
+    return;
+  }
+  const published = versionFromTag(release.tag_name);
+  if (compareVersions(current, published) >= 0) {
+    say(`up to date: ${current} (${installed.source} build) is at or past ${channel} ${published}`);
+    record('current', published);
+    return;
+  }
+  record('installing', published);
   let dl: { archivePath: string; version: string } | null = null;
   try {
-    dl = await downloadLatestArtifact();
+    dl = await downloadLatestArtifact(APP_RELEASE_REPO, fetch, { release });
   } catch (e) {
-    console.log(chalk.red(`Update aborted: ${(e as Error).message}`));
+    say(`update to ${channel} ${published} aborted: ${(e as Error).message}`);
+    record('error', published, `${published} could not be downloaded and verified. Try again later.`);
     return;
   }
   if (!dl) {
-    console.log(chalk.yellow('No published desktop release available to update to.'));
+    say(`${channel} ${published} has no build for this Mac`);
+    record('error', published, `${published} has no build for this Mac.`);
     return;
   }
   // Own the downloaded temp dir for the whole update; always clean it up.
   try {
-    // The bundle's own version, not the manifest's: the in-app updater replaces the bundle
-    // without touching the manifest, and a stale manifest would reinstall the same release.
-    const current = (existsSync(installed.path) && readBundleVersion(installed.path)) || installed.version;
-    if (compareVersions(current, dl.version) >= 0) {
-      console.log(chalk.green(`Desktop app is up to date (${current}).`));
-      return;
+    let res: ReturnType<typeof installAppBundle>;
+    try {
+      res = installAppBundle(dl.archivePath, { installDir: installDirFor(dir), sourceLabel: 'github' });
+    } catch (e) {
+      record('error', published, `${published} could not be installed: ${(e as Error).message}`);
+      throw e;
     }
-    const res = installAppBundle(dl.archivePath, { installDir: installDirFor(dir), sourceLabel: 'github' });
-    console.log(chalk.green(`✓ Updated dreamcontext-beta ${current} → ${res.version ?? dl.version}`));
+    say(`updated dreamcontext-beta ${current} (${installed.source}) → ${channel} ${res.version ?? dl.version}`);
+    record('installed', res.version ?? dl.version);
     if (res.wasRunning) console.log(chalk.yellow('Restart the app to apply the update.'));
   } finally {
     rmSync(dirname(dl.archivePath), { recursive: true, force: true });
@@ -927,6 +1013,11 @@ function doSignSetup(): void {
   if (res.wasRunning) console.log(chalk.yellow('Restart the app now.'));
 }
 
+/** " (local build, not the published release)" for an app built on this Mac; "" for a release. */
+export function appSourceNote(source: string, version: string): string {
+  return source === 'local' ? ` (local build made on this Mac, not the published ${version} release)` : '';
+}
+
 function doStatus(): void {
   if (detectPlatform().os === 'win32') {
     doWindowsStatus();
@@ -938,13 +1029,20 @@ function doStatus(): void {
     return;
   }
   const onDisk = existsSync(installed.path);
-  console.log(`Desktop app: ${installed.version}`);
+  // The bundle's own version (the in-app updater does not touch the manifest), and what made it:
+  // a local build carries the same number as the release it was cut from, so the number alone
+  // never proves "the published X is installed".
+  const version = (onDisk && readBundleVersion(installed.path)) || installed.version;
+  console.log(`Desktop app: ${version}${appSourceNote(installed.source, version)}`);
   console.log(`  path:      ${installed.path}${onDisk ? '' : chalk.red('  (missing!)')}`);
   console.log(`  source:    ${installed.source}`);
+  console.log(`  channel:   ${hasUpdateChannelRecord() ? readUpdateChannel() : 'not chosen (beta while the app is ahead of stable)'}`);
   console.log(`  running:   ${isAppRunning(installed.path) ? 'yes' : 'no'}`);
   const team = onDisk ? developerIdTeam(installed.path) : null;
   const signing = team
-    ? `Developer ID (${team})${team === APP_RELEASE_TEAM_ID ? ' — notarized release, updates itself' : ''}`
+    // A local build signed with the same Developer ID is no release: it was never notarized and
+    // has no in-app updater (`app update` from the CLI keeps it current instead).
+    ? `Developer ID (${team})${team === APP_RELEASE_TEAM_ID ? (installed.source === 'local' ? ' — local build, updated by `dreamcontext app update`' : ' — notarized release, updates itself') : ''}`
     : findLocalSigningIdentity()
       ? `stable (${LOCAL_SIGNING_IDENTITY})`
       : 'ad-hoc — run `dreamcontext app sign-setup`';

@@ -11,17 +11,45 @@
  *   History       [data-testid="drawer-history"], rows .chp-row
  *   foot          [data-testid="drawer-foot"] (push opt-in, connection log; tunnel only)
  *   bottom bar    [data-testid="ns-rail-chat|tasks|automations|lab|more"]
+ *
+ * THE GLASS FACE (plan pwa-liquid-glass): a phone, and a tablet held upright, draw the glass home
+ * instead (`body[data-phone-glass]` = phone | tablet). Every helper below follows it there:
+ *   home          [data-testid="pg-home"] (the phone's first screen; docked left on a tablet)
+ *   strip         .pg-strip .pg-filter-chip[data-key="*all"|"<vault>"]
+ *   rows          [data-testid="pg-list"] [data-testid="pg-row-<key>"] .pg-chat-row, key =
+ *                 super:<vault> | <vault>:tab:<id> | <vault>:mac:<id> | member:<vault>:<slug>
+ *   New chat      [data-testid="pg-pen"] (in the project on screen; on All the last opened one)
+ *   chat head     [data-testid="pg-nav-header"], back [data-testid="pg-nav-back"] (phone only)
+ *   tab bar       [data-testid="pg-tab-chats|pg-tab-apps"]; no title bar, no bottom bar
+ * The landscape tablet and the computer keep the drawer.
  */
 
-export const drawerShown = (p) => p.locator('[data-testid="chat-drawer"]').isVisible().catch(() => false);
+/** The glass face is on (a phone, or a tablet held upright). */
+export const glassOn = (p) => p.evaluate(() => !!document.body.dataset.phoneGlass).catch(() => false);
+const glassPhone = (p) => p.evaluate(() => document.body.dataset.phoneGlass === 'phone').catch(() => false);
+const homeShown = (p) => p.locator('[data-testid="pg-home"]').isVisible().catch(() => false);
+/** A glass row of `vault` (any kind but a member's: a member row's key starts with `member:`). */
+const glassRows = (p, vault) => p.locator(`[data-testid="pg-list"] [data-testid^="pg-row-${vault}:"] .pg-chat-row, [data-testid="pg-list"] [data-testid="pg-row-super:${vault}"] .pg-chat-row`);
+
+/** The list of chats is on screen: the drawer, or the glass home. */
+export const drawerShown = async (p) => (await glassOn(p) ? homeShown(p) : p.locator('[data-testid="chat-drawer"]').isVisible().catch(() => false));
 
 export const projRow = (p, vault) => p.locator(`[data-drawer-project="${vault}"]`);
 
 /** A chat row of a project, by its visible title. */
-export const chatRow = (p, vault, title) => projRow(p, vault).locator('[data-testid="drawer-chat-row"]', { hasText: title });
+export const chatRow = (p, vault, title) => projRow(p, vault).locator('[data-testid="drawer-chat-row"]', { hasText: title })
+  .or(glassRows(p, vault).filter({ hasText: title }));
 
 export async function openDrawer(p) {
   if (await drawerShown(p)) return true;
+  if (await glassOn(p)) {
+    // The glass phone's chat goes back to the home with its back capsule (a tablet keeps it docked).
+    const b = p.locator('[data-testid="pg-nav-back"]:visible').first();
+    if (await b.count()) await b.click(); else await p.goBack().catch(() => {});
+    const until = Date.now() + 4000;
+    while (Date.now() < until) { if (await homeShown(p)) return true; await p.waitForTimeout(100); }
+    return false;
+  }
   await p.getByTestId('ns-drawer-toggle').click();
   const end = Date.now() + 4000;
   while (Date.now() < end) { if (await drawerShown(p)) return true; await p.waitForTimeout(100); }
@@ -29,6 +57,7 @@ export async function openDrawer(p) {
 }
 
 export async function closeDrawer(p) {
+  if (await glassOn(p)) return; // the glass home is no overlay: a chat replaces it (phone) or sits beside it (tablet)
   if (!(await drawerShown(p))) return;
   await p.getByTestId('ns-drawer-toggle').click();
   await p.waitForTimeout(400);
@@ -37,12 +66,22 @@ export async function closeDrawer(p) {
 /** Expand a project in the drawer (opening the drawer first). */
 export async function expand(p, vault) {
   await openDrawer(p);
+  if (await glassOn(p)) {
+    // The glass home lists every project on All; the project's own tab narrows it.
+    const chip = p.locator(`.pg-strip .pg-filter-chip[data-key="${vault}"]`);
+    if ((await chip.count()) && (await chip.getAttribute('aria-selected')) !== 'true') { await chip.click(); await p.waitForTimeout(300); }
+    return;
+  }
   const t = projRow(p, vault).locator('[data-testid="drawer-project-row"]');
   if ((await t.getAttribute('aria-expanded').catch(() => null)) !== 'true') { await t.click(); await p.waitForTimeout(500); }
 }
 
 /** A chat on screen: the mobile surface painted and the drawer closed. */
 export async function chatShown(p) {
+  if (await glassOn(p)) {
+    if ((await glassPhone(p)) && (await homeShown(p))) return false;
+    return p.locator('[data-testid="pg-nav-header"]:visible').count().then((n) => n > 0).catch(() => false);
+  }
   if (await drawerShown(p)) return false;
   return p.evaluate(() => [...document.querySelectorAll('.agent-surface[data-mobile]')].some((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; }));
 }
@@ -60,6 +99,7 @@ export async function openChat(p, vault, title, ms = 15000) {
  *  entry, `body[data-phone]`), on a tablet or a computer the toggle (no such entry: a back there
  *  would leave the app). */
 export async function back(p) {
+  if (await glassOn(p)) return openDrawer(p);
   if (await p.evaluate(() => document.body.dataset.phone === 'true')) {
     await p.goBack().catch(() => {});
     await p.waitForTimeout(500);
@@ -71,6 +111,12 @@ export async function back(p) {
 /** Start a chat from wherever the phone is: the drawer's New chat row, the empty state, or the
  *  chat head's +. In `vault` when given. */
 export async function newChat(p, vault) {
+  if (await glassOn(p)) {
+    // The glass home's pen starts a chat in the project on screen (the strip's tab).
+    if (vault) await expand(p, vault); else await openDrawer(p);
+    await p.getByTestId('pg-pen').click();
+    return;
+  }
   if (vault) await expand(p, vault);
   const row = (vault ? projRow(p, vault) : p).locator('[data-testid="drawer-project-add"]:visible').first();
   if (await row.count()) { await row.click(); return; }
@@ -91,7 +137,8 @@ export async function newChat(p, vault) {
 
 /** The project's Super Agent row on a device shell. A phone or tablet lists it as a chat row
  *  titled "Super Agent" (drawerModel deviceChildren); the desktop sidebar has `drawer-super-row`. */
-export const superRow = (p, vault = 'proj') => projRow(p, vault).locator('[data-testid="drawer-super-row"], [data-testid="drawer-chat-row"][data-chat-id^="super:"]');
+export const superRow = (p, vault = 'proj') => projRow(p, vault).locator('[data-testid="drawer-super-row"], [data-testid="drawer-chat-row"][data-chat-id^="super:"]')
+  .or(p.locator(`[data-testid="pg-list"] [data-testid="pg-row-super:${vault}"] .pg-chat-row`));
 
 /** How many Super rows the drawer lists for `vault` (opening and expanding it first). */
 export async function superRows(p, vault = 'proj') {
@@ -109,6 +156,19 @@ export async function openSuper(p, vault = 'proj') {
  *  and whether the drawer offers New chat there. Opens and expands it first. */
 export async function drawerShape(p, vault = 'proj') {
   await expand(p, vault);
+  if (await glassOn(p)) {
+    return p.evaluate((v) => {
+      const wraps = [...document.querySelectorAll('[data-testid="pg-list"] [data-testid^="pg-row-"]')]
+        .filter((w) => { const k = w.getAttribute('data-testid').slice(7); return k === `super:${v}` || k.startsWith(`${v}:`); });
+      const rows = wraps.map((w) => {
+        const k = w.getAttribute('data-testid').slice(7);
+        const b = w.querySelector('.pg-chat-row');
+        const state = (b?.className.match(/pg-chat-row--(asking|working|idle)/) ?? [])[1] ?? null;
+        return { kind: k.startsWith('super:') ? 'super' : 'chat', id: k.startsWith('super:') ? k : k.split(':').slice(2).join(':'), state, text: (w.textContent || '').replace(/\s+/g, ' ').trim(), h: Math.round(b?.getBoundingClientRect().height ?? 0) };
+      });
+      return { super: rows.some((r) => r.kind === 'super'), rows, newChat: !!document.querySelector('[data-testid="pg-pen"]'), overflowX: document.documentElement.scrollWidth > window.innerWidth + 1 };
+    }, vault);
+  }
   return p.evaluate((v) => {
     const el = document.querySelector(`[data-drawer-project="${v}"]`);
     const rows = [...(el?.querySelectorAll('[data-testid="drawer-chat-row"], [data-testid="drawer-super-row"]') ?? [])].map((r) => {

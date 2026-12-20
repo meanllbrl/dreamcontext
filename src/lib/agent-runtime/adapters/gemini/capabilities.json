@@ -90,6 +90,10 @@
     },
     "cardChat": {
       "state": "yes"
+    },
+    "resumeAcrossAccounts": {
+      "state": "no",
+      "why": "Antigravity konuşması hesabın kendi profilinde yaşar: kullanım sınırında sonraki hesap yeni bir konuşma başlatır."
     }
   },
   "surfaces": {

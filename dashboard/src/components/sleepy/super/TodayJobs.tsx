@@ -8,6 +8,8 @@ import { AgentAvatar } from '../../agents/AgentAvatar';
 import type { TerminalRowItem } from './TerminalsRow';
 import { Orb } from '../../core/Orb';
 import { RowGutter } from './AgendaRow';
+import { PhoneMessageMenu, usePhoneMessageGestures } from '../chat/PhoneMessageActions';
+import { phoneRowMenu } from './agendaGroups';
 
 /**
  * Today's running jobs (Yön 2, round 4 frames `yon2-main`, `yon2-agenda`, `yon2-dogus-*`): one
@@ -120,10 +122,15 @@ function elapsed(ms: number, t: (k: string) => string): string {
   return t('super.today.hours').replace('{n}', String(Math.floor(m / 60)));
 }
 
-function JobRow({ job, title, now, open, onToggle, onOpen, canOpen, ask }: {
+function JobRow({ job, title, now, open, onToggle, onOpen, canOpen, ask, touch = false }: {
   job: TodayJob; title?: string; now: number; open: boolean; onToggle: () => void; onOpen?: () => void; canOpen: boolean; ask?: JobAsk;
+  /** The phone's sheet (telefon-ajanda-duzen C1): no gutter; the time joins the grey line; a long
+   *  press offers Open its chat (no swipe: a job row has nothing the phone can write about). */
+  touch?: boolean;
 }) {
   const { t } = useI18n();
+  const menu = touch ? phoneRowMenu({ job: { canOpen: canOpen && !!onOpen } }) : [];
+  const gestures = usePhoneMessageGestures({ enabled: menu.length > 0, pressOk: '.today-job-btn' });
   const prog = useSessionModel(job.session);
   const born = now - job.startedAt < BORN_MS && !prog?.now && !job.member;
   const said = job.asking ? job.askLine ?? t('super.today.asking') : job.asksSuper ? t('super.today.asksSuper') : born ? t('super.today.starting') : prog?.now || job.lastLine || job.brief || t('super.steps.working');
@@ -136,20 +143,43 @@ function JobRow({ job, title, now, open, onToggle, onOpen, canOpen, ask }: {
   // A press opens the agent's live chat in the panel (owner 25 Nov); with no chat in this window
   // it opens the steps instead. The steps have their own small toggle.
   const press = canOpen && onOpen ? onOpen : steps.length ? onToggle : undefined;
+  const time = born ? t('super.today.now') : elapsed(now - job.startedAt, t);
+  const lineEl = (
+    <span className="today-line" data-live={job.asking || job.asksSuper ? undefined : 'true'} data-quiet={job.asksSuper ? 'true' : undefined}>
+      {touch ? <><span>{line}</span><span className="today-time">{time}</span></> : line}
+    </span>
+  );
   return (
-    <div className="today-job" data-testid="today-job" data-sid={job.sid} data-member={job.member?.slug} data-open={open ? 'true' : undefined} data-born={born ? 'true' : undefined} data-asking={job.asking ? 'true' : undefined}>
+    <div className="today-job" data-testid="today-job" data-sid={job.sid} data-member={job.member?.slug} data-open={open ? 'true' : undefined} data-born={born ? 'true' : undefined} data-asking={job.asking ? 'true' : undefined}
+      data-touch={touch ? 'true' : undefined} {...gestures.rowProps}>
       <button type="button" className="today-job-btn" onClick={press}>
         <span className="today-mark">{mark}</span>
         <span className="today-name">{name}</span>
-        <span className="today-line" data-live={job.asking || job.asksSuper ? undefined : 'true'} data-quiet={job.asksSuper ? 'true' : undefined}>{line}</span>
+        {lineEl}
         {prog?.step && !job.asking && <StepBar step={prog.step} progress={prog.progress} />}
       </button>
+      {touch && gestures.open && (
+        <PhoneMessageMenu
+          testId="phone-agenda-menu"
+          anchor={gestures.row.current}
+          side="start"
+          excerpt=""
+          lift={(
+            <div className="pg-agenda-lift" data-testid="phone-agenda-lift">
+              <span className="today-mark">{mark}</span>
+              <span className="pg-agenda-lift-tx"><span className="super-agenda-name">{name}</span>{lineEl}</span>
+            </div>
+          )}
+          actions={menu.map(() => ({ key: 'openChat', label: t('phone.agenda.openChat'), icon: 'chats' as const, run: () => onOpen?.() }))}
+          onClose={() => gestures.setOpen(false)}
+        />
+      )}
       {/* The time, ↩ in its place on hover, and Steps under it (D3: nothing covers the title). */}
-      <RowGutter
+      {!touch && <RowGutter
         time={born ? t('super.today.now') : elapsed(now - job.startedAt, t)}
         ask={ask ? { verb: ask.verb, onAsk: ask.onAsk, testId: 'today-job-ask' } : undefined}
         strip={steps.length > 0 ? [{ key: 'steps', icon: 'steps', label: t('super.today.stepsTitle'), testId: 'today-job-steps-toggle', onClick: onToggle, expanded: open }] : undefined}
-      />
+      />}
       {open && steps.length > 0 && (
         <ol className="today-steps" data-testid="today-job-steps">
           {steps.map((s, i) => (
@@ -185,10 +215,12 @@ function AgentSubRow({ job, now, onOpen, canOpen }: { job: TodayJob; now: number
  * its live agents are under it. One agent: its live state is the grey line under the title and a
  * press opens its chat. Two or more: "2 agents" and each agent on its own indented row.
  */
-export function WorkRow({ title, jobs, canOpen, onOpen, askOf }: {
+export function WorkRow({ title, jobs, canOpen, onOpen, askOf, touch = false }: {
   title: string; jobs: readonly TodayJob[]; canOpen: (sid: string) => boolean; onOpen: (sid: string) => void;
   /** ↩ for the single job, or (null) for the head of several: the line they work on. */
   askOf?: (job: TodayJob | null) => JobAsk | undefined;
+  /** The phone's sheet: no gutter (JobRow's `touch`). */
+  touch?: boolean;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -196,7 +228,7 @@ export function WorkRow({ title, jobs, canOpen, onOpen, askOf }: {
   if (jobs.length === 0) return null;
   if (jobs.length === 1) {
     const j = jobs[0];
-    return <JobRow job={j} title={title} now={now} open={open} onToggle={() => setOpen((o) => !o)} canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} ask={askOf?.(j)} />;
+    return <JobRow job={j} title={title} now={now} open={open} onToggle={() => setOpen((o) => !o)} canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} ask={askOf?.(j)} touch={touch} />;
   }
   const started = Math.min(...jobs.map((j) => j.startedAt));
   const asking = jobs.some((j) => j.asking);
@@ -206,9 +238,13 @@ export function WorkRow({ title, jobs, canOpen, onOpen, askOf }: {
         <div className="today-job-btn today-work-head">
           <span className="today-mark">{asking ? <span className="today-ask-dot" aria-hidden /> : <JobRing />}</span>
           <span className="today-name" title={title}>{title}</span>
-          <span className="today-line">{t('super.today.agents').replace('{n}', String(jobs.length))}</span>
+          <span className="today-line">
+            {touch
+              ? <><span>{t('super.today.agents').replace('{n}', String(jobs.length))}</span><span className="today-time">{elapsed(now - started, t)}</span></>
+              : t('super.today.agents').replace('{n}', String(jobs.length))}
+          </span>
         </div>
-        <RowGutter time={elapsed(now - started, t)} ask={(() => { const a = askOf?.(null); return a ? { verb: a.verb, onAsk: a.onAsk, testId: 'today-job-ask' } : undefined; })()} />
+        {!touch && <RowGutter time={elapsed(now - started, t)} ask={(() => { const a = askOf?.(null); return a ? { verb: a.verb, onAsk: a.onAsk, testId: 'today-job-ask' } : undefined; })()} />}
       </div>
       {[...jobs].sort((a, b) => b.startedAt - a.startedAt).map((j) => (
         <AgentSubRow key={j.sid} job={j} now={now} canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} />
@@ -230,11 +266,13 @@ function useNow(jobs: readonly TodayJob[]): number {
 }
 
 /** The Working rows of jobs no agenda line names, newest first (a new job is born at the top). */
-export function TodayJobs({ jobs, canOpen, onOpen, askOf }: {
+export function TodayJobs({ jobs, canOpen, onOpen, askOf, touch = false }: {
   jobs: readonly TodayJob[];
   canOpen: (sid: string) => boolean;
   onOpen: (sid: string) => void;
   askOf?: (job: TodayJob) => JobAsk | undefined;
+  /** The phone's sheet: no gutter (JobRow's `touch`). */
+  touch?: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const now = useNow(jobs);
@@ -244,7 +282,7 @@ export function TodayJobs({ jobs, canOpen, onOpen, askOf }: {
       {sorted.map((j) => (
         <JobRow key={j.sid} job={j} now={now} open={open === j.sid}
           onToggle={() => setOpen((o) => (o === j.sid ? null : j.sid))}
-          canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} ask={askOf?.(j)} />
+          canOpen={canOpen(j.sid)} onOpen={() => onOpen(j.sid)} ask={askOf?.(j)} touch={touch} />
       ))}
     </>
   );

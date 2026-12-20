@@ -48,13 +48,14 @@ const BYPASS = (surface: string): SurfacePolicy => pol({ surface, run: 'headless
 const ENV_ANYWHERE = { homeDirs: [], homeFiles: [], anywhere: ['**/.env*'] };
 
 const BOARD_READ_VERBS = [
-  'snapshot', 'memory recall', 'tasks list', 'knowledge index', 'lab list', 'lab show', 'whiteboard list', 'whiteboard show',
-  'whiteboard focus', 'whiteboard place', 'whiteboard kit', 'whiteboard nav list', 'whiteboard group list', 'whiteboard design list', 'whiteboard design show', 'whiteboard design pick', 'automations list', 'automations show',
+  'snapshot', 'memory recall', 'tasks list', 'knowledge index', 'lab list', 'lab show', 'agents insights list', 'whiteboard list', 'whiteboard show',
+  'whiteboard focus', 'whiteboard place', 'whiteboard kit', 'whiteboard nav list', 'whiteboard group list', 'whiteboard design list', 'whiteboard design show', 'whiteboard design pick', 'whiteboard design users', 'automations list', 'automations show',
   'automations thread', 'automations pattern', 'automations flow', 'agents list', 'agents show', 'apps list', 'apps tools', 'apps status',
 ];
 const BOARD_BOARD_VERBS = [
   'whiteboard add', 'whiteboard update', 'whiteboard remove', 'whiteboard draw', 'whiteboard render', 'whiteboard mockup', 'whiteboard nav add',
   'whiteboard nav remove', 'whiteboard nav move', 'whiteboard group set', 'whiteboard group clear', 'whiteboard design init', 'whiteboard design theme', 'whiteboard design token', 'whiteboard design master', 'whiteboard design use',
+  'whiteboard design relink', 'whiteboard design theme-source', 'whiteboard design merge', 'whiteboard design archive',  'whiteboard design fit',
 ];
 const BOARD_SELF_VERBS = ['automations post', 'automations learn', 'automations propose'];
 
@@ -189,11 +190,14 @@ const OUT_OF_SCOPE: { key: string; why: string }[] = [
   { key: 'src/server/routes/agent-terminal.ts#openTerminalLine', why: 'a Claude terminal by nature' },
   { key: 'src/server/routes/agent-terminal.ts#parseEffortsFromCli', why: '`claude --help`, read for the effort list' },
   { key: 'src/lib/apps/assistant-ask.ts#startOwnAsk', why: 'the app assistant, not in the owner\'s list' },
-  { key: 'src/server/telegram/room-agent.ts#spawn', why: 'a Telegram group\'s room agent, not in the owner\'s list' },
+  { key: 'src/server/rooms/runner.ts#spawn', why: 'a Telegram group\'s or Slack channel\'s room agent, not in the owner\'s list' },
+  { key: 'src/server/access/judge-run.ts#runJudge', why: 'tool-less judges and evals' },
   { key: 'src/cli/onboarding-tty.ts#handOffToClaude', why: 'onboarding' },
   { key: 'src/lib/sleep-eval/runner.ts#runRound', why: 'tool-less judges and evals' },
   { key: 'src/cli/commands/sleep-eval.ts#candidateRunner', why: 'tool-less judges and evals' },
   { key: 'src/lib/recall-judge.ts#runJudge', why: 'tool-less judges and evals' },
+  { key: 'src/lib/memory-v1/recall-judge.ts#runJudge', why: 'tool-less judges and evals (the V1 copy, plan hafiza-v2-ayar)' },
+  { key: 'src/lib/memory-v1/auto-sleep-runner.ts#runAutoSleep', why: 'the V1 copy of the background sleep (8a99127b4 bytes, plan hafiza-v2-ayar): kept as the base launched it' },
   { key: 'src/lib/recall-query-extractor.ts#makeClaudeExecutor', why: 'tool-less judges and evals' },
   { key: 'src/lib/claude-usage-probe.ts#spawnUsageProbe', why: 'a Claude probe' },
   { key: 'src/lib/mcp-live.ts#startLiveChild', why: 'a Claude probe' },

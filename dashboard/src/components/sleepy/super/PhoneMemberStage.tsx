@@ -11,9 +11,9 @@ import type { MemberRefusal } from './memberStageModel';
 import './TaskStrip.css';
 
 /**
- * A member's stage on the phone (plan-r10 AC9; super-members.mjs step i). The phone draws one chat
- * and no stage, and the Mac refuses a phone's socket on a member's Super session in this wave, so
- * a mirror tab would be closed again at once ("No open chats"). The phone shows the member instead:
+ * A member's stage on the phone (plan-r10 AC9; super-members.mjs step i). The phone first wakes the
+ * member and opens its live Super as a mirror (`phoneMemberOpen`); this view stands behind it, for
+ * the open in flight, a refusal, and a mirror the Mac did not take. The phone shows the member here:
  * its face and name, its one conversation read from its transcript (live while it runs, through
  * the tunnel's allowed `/agent/chat-history`), and one line saying the phone reads it here and the
  * Mac writes to it. A member with no Super running says why (`MemberRefusalLine`).

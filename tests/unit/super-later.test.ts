@@ -227,13 +227,14 @@ describe('the one gate (C5, C13, D9)', () => {
     expect(ownerQuestionOpen(st, now + HOUR)).toBe(true);
   });
 
-  it('needsOwnerItem and the phone digest leave a postponed row out', () => {
+  it('needsOwnerItem leaves a postponed row out; the phone digest carries it after the live rows, keyed in later', () => {
     const q = ask('qa');
     expect(needsOwnerItem(q, new Set(['q:qa']))).toBe(false);
     expect(needsOwnerItem(q)).toBe(true);
     const st = s({ queue: [q, ask('qb')], pad: [{ id: 'n3', section: 'waiting', text: 'Acme waits', at: now }], later: [{ key: 'q:qa', until: now + HOUR, at: now }, { key: 'n:n3', until: now + 2 * HOUR, at: now }] });
     const d = superDigest(st, { now });
-    expect(d.waiting.map((w) => w.id)).toEqual(['qb']);
+    // The phone draws qa in its Later group with Bring back (telefon-ajanda-duzen criterion 6).
+    expect(d.waiting.map((w) => w.id)).toEqual(['qb', 'qa']);
     expect(d.later).toEqual([{ key: 'q:qa', until: now + HOUR }, { key: 'n:n3', until: now + 2 * HOUR }]);
     expect(superDigest(st, { now: now + 3 * HOUR }).waiting.map((w) => w.id)).toEqual(['qa', 'qb']);
   });

@@ -27,7 +27,12 @@ const WARN_KEY: Record<string, string> = {
   'Bu davet tanımadığın bir GitHub hesabından geliyor.': 'appreq.warn.unknownInviter',
 };
 
-/** The card's title in the UI's language: "<action> · <app>" (the band's row says it too). */
+/** What an app card asks, in the app's words ("Publish an update"), without the app's name. */
+export function appRequestAction(card: Pick<AppCard, 'title'>, t: (key: string) => string): string {
+  return TITLE_KEY[card.title] ? t(TITLE_KEY[card.title]!) : card.title;
+}
+
+/** The card's title in the UI's language: "<action> · <app>". */
 export function appRequestTitle(card: Pick<AppCard, 'title' | 'appName'>, t: (key: string) => string): string {
   return `${TITLE_KEY[card.title] ? t(TITLE_KEY[card.title]!) : card.title} · ${card.appName}`;
 }

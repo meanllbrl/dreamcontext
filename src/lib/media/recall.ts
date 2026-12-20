@@ -20,7 +20,7 @@ export const CURRENT_FACTOR = 1.5;
 export const SUPERSEDED_FACTOR = 0.3;
 
 /** Words that ask for a picture (TR, ASCII-folded TR, EN). */
-const PICTURE_INTENT = /(resim|görsel|gorsel|foto|fotoğraf|fotograf|ekran görüntü|ekran goruntu|screenshot|ekran\s*resmi|picture|image|mock-?up|maket|tasarım|tasarim|göster|goster|show me|\bss\b|png|jpe?g)/iu;
+const PICTURE_INTENT = /(resim|görsel|gorsel|foto|fotoğraf|fotograf|ekran görüntü|ekran goruntu|screenshot|ekran\s*resmi|picture|image|mock-?up|maket|tasarım|tasarim|göster|goster|show me|\bss\b|png|jpe?g|video|reel|klip|clip|kapak|render)/iu;
 
 export function pictureIntent(query: string): boolean {
   return PICTURE_INTENT.test(query);
@@ -83,9 +83,11 @@ function firstSentence(s: string): string {
 export function mediaDoc(r: MediaRecord): CorpusDoc {
   const title = firstSentence(r.caption) || basename(r.picture);
   const description = r.subjects.join(', ');
-  const tags = r.subjects;
+  const tags = [...r.subjects, ...(r.tags ?? [])];
   const name = basename(r.picture).replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ');
-  const body = [r.caption, r.context, name].filter(Boolean).join('\n');
+  // A Studio asset is also found by its name, its prompt and its tags (plan studio-video C6).
+  const asset = r.asset ? `${r.asset.slug.replace(/-/g, ' ')} ${r.asset.kind}` : '';
+  const body = [r.caption, r.context, name, asset, r.prompt ?? '', (r.tags ?? []).join(' ')].filter(Boolean).join('\n');
   const slug = r.id;
   const fields = buildFields({ slug, title, description, tags, body });
   return {
@@ -162,6 +164,9 @@ export function mediaSearch(contextRoot: string, query: string, opts: MediaSearc
   const passing = raw.filter((h) => {
     const matched = h.matched ?? 0;
     if (matched < 1) return false;
+    // A Studio asset's record comes with one shared term too: the owner names past videos by what
+    // they showed ("the blue terminal one"), never with a picture word (C6).
+    if (byId.get(h.doc.slug)?.asset) return true;
     return intent || (matched >= 2 && (h.coverage ?? 0) >= 0.5);
   });
   const scored = passing
@@ -206,10 +211,19 @@ export function statusLabel(h: PictureHit): string {
   return 'taslak';
 }
 
+/** A Studio asset's address as recall prints it: `studio:<slug> r<N> (video)` / `v<N> (image)`. */
+export function assetAddress(a: { slug: string; kind: 'image' | 'video'; version: number }): string {
+  return `studio:${a.slug} ${a.kind === 'video' ? 'r' : 'v'}${a.version} (${a.kind})`;
+}
+
 /** One hit as lines (the prompt block and `memory recall` share this). */
 export function pictureLines(h: PictureHit, indent = '  '): string[] {
   const subj = h.record.subjects.length ? ` [${h.record.subjects.slice(0, 3).join(', ')}]` : '';
-  const lines = [`${indent}${h.display}  (${statusLabel(h)})${subj}`];
+  const a = h.record.asset;
+  // A Studio asset names its address first: `studio:<slug> r5 (video)`, the handle the agent opens.
+  const lines = a
+    ? [`${indent}${assetAddress(a)}  ${h.display}  (${statusLabel(h)})`]
+    : [`${indent}${h.display}  (${statusLabel(h)})${subj}`];
   const cap = firstSentence(h.record.caption);
   if (cap) lines.push(`${indent}  ${cap}`);
   return lines;

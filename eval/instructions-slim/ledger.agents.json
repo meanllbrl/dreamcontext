@@ -1,23 +1,504 @@
 [
   {
-    "match": "Verbatim copy of CODE_REVIEW_RULES (src/lib/code-review-rules.ts)",
-    "disposition": "corrected-stale-fact",
-    "reason": "Audit IN-7: the rules ride only in the packet now; the agent points at it and asks for one when a loop review arrives without it.",
-    "home": "agents/reviewer.md",
-    "anchor": "The packet carries the **code review rules** (`## Code review rules`)"
+    "match": "RECALL: before Glob/Grep on any \"where / why / what do we know about X\" question",
+    "disposition": "deleted",
+    "reason": "duplicate of src/lib/agent-guidance.ts RECALL_GUIDANCE, which the SubagentStart briefing header (lean and full, never evicted) carries verbatim to every sub-agent that preloads agent-core; agent-core now points at the briefing"
   },
   {
-    "match": "A lens dispatched without a packet still answers in the format below",
-    "disposition": "corrected-stale-fact",
-    "reason": "Audit IN-7: the plan review rules ride only in the packet now; a lens without one asks for it instead of answering from a copy.",
-    "home": "agents/goal-plan-reviewer.md",
-    "anchor": "Stop and ask the lead for one (`dreamcontext plan packet <plan> --lens <lens>`)"
+    "match": "Before work on an area, `dreamcontext guide <path>` prints its rules and patterns",
+    "disposition": "deleted",
+    "reason": "duplicate of src/lib/agent-guidance.ts RECALL_GUIDANCE (same sentence, delivered in every sub-agent briefing)"
   },
   {
-    "match": "Your SubagentStart briefing lists features and knowledge by name",
+    "match": "A changed value: add --supersedes <id> --because",
+    "disposition": "deleted",
+    "reason": "duplicate of src/lib/agent-guidance.ts MEMORY_WRITE_LINE, which every V2 sub-agent briefing carries (memory-write section, never evicted); the Memory homes bullet still names --supersedes"
+  },
+  {
+    "match": "Read the matching file before searching code",
+    "disposition": "deleted",
+    "reason": "duplicate of the full briefing header ('When a feature name or tag matches your task, read that feature file first') and the lean header's knowledge-index pointer"
+  },
+  {
+    "match": "**council** — defines the round-report contract (Executive Summary, Position, Reasoning, R",
     "disposition": "corrected-stale-fact",
-    "reason": "The lean sub-agent briefing (audit MM-11) no longer lists features by name; the rule now keys on whatever the briefing or a recall hit names.",
-    "home": "skill-agent-core/SKILL.md",
-    "anchor": "When your briefing or a recall hit names a knowledge or feature file that matches your task, read it before searching code."
+    "reason": "stale: the council SKILL.md does not define the round-report contract; this file and debate-protocol.md do",
+    "home": "agents/council-persona.md",
+    "anchor": "you are a debater, and your"
+  },
+  {
+    "match": "**dreamcontext-agent-core**: read the active task and prior context before debating; cite",
+    "disposition": "deleted",
+    "reason": "ritual: unnamed \"read the active task and prior context\"; round-context is the persona's context"
+  },
+  {
+    "match": "**council** — defines the final-report shape (Verdict, Decision card, Why, Position timeli",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: promote trims by section name; the report shape lives in this file, not the council skill",
+    "home": "agents/council-synthesizer.md",
+    "anchor": "Its \"you\" is the orchestrator; your contract is this file."
+  },
+  {
+    "match": "A synthesis written without the council skill loaded will fail promotion.",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: promote trims by section name; the report shape lives in this file, not the council skill",
+    "home": "agents/council-synthesizer.md",
+    "anchor": "Its \"you\" is the orchestrator; your contract is this file."
+  },
+  {
+    "match": "Readability rules (non-negotiable — human will read this)",
+    "disposition": "deleted",
+    "reason": "shouting / migration-relative phrasing (non-negotiable, old style / new style)"
+  },
+  {
+    "match": "Example — wrong (old style):",
+    "disposition": "deleted",
+    "reason": "shouting / migration-relative phrasing (non-negotiable, old style / new style)"
+  },
+  {
+    "match": "Example — right (new style):",
+    "disposition": "deleted",
+    "reason": "shouting / migration-relative phrasing (non-negotiable, old style / new style)"
+  },
+  {
+    "match": "Read the installed skill + references at run time so your findings reflect *current* conve",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/curator-auditor.md \"Read the conventions at run time\" section; heading shouting"
+  },
+  {
+    "match": "Read the conventions AT RUN TIME (do this first — non-negotiable)",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/curator-auditor.md \"Read the conventions at run time\" section; heading shouting"
+  },
+  {
+    "match": "That is the standard you verify against — read it at run time so you hold the corpus to to",
+    "disposition": "deleted",
+    "reason": "ritual: the dreamcontext skill is preloaded; \"read it at run time\" names no check"
+  },
+  {
+    "match": "Don't hand-edit JSON the CLI owns; don't shell out for a one-line wording fix you can make",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-agent-core/SKILL.md (preloaded: never hand-edit JSON state)"
+  },
+  {
+    "match": "As dreamcontext-explore you get the full SubagentStart briefing: feature names and the kno",
+    "disposition": "corrected-stale-fact",
+    "reason": "contradiction: \"read feature/knowledge files BEFORE touching the codebase\" vs Track B \"go straight to code\"",
+    "home": "agents/dreamcontext-explore.md",
+    "anchor": "how, per query: Route the Query below"
+  },
+  {
+    "match": "You are STRICTLY PROHIBITED from creating, modifying, deleting, or moving any files.",
+    "disposition": "deleted",
+    "reason": "shouting: read-only stays, stated once plainly"
+  },
+  {
+    "match": "**Recall before create** so you extend rather than fork.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-agent-core/SKILL.md (preloaded: recall before you create; Tags: taxonomy vocab)"
+  },
+  {
+    "match": "**Tag from the taxonomy** (`dreamcontext taxonomy vocab`) — reuse canonical faceted tags (",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-agent-core/SKILL.md (preloaded: recall before you create; Tags: taxonomy vocab)"
+  },
+  {
+    "match": "**Recall before you propose** (`dreamcontext memory recall`) so you dedup against anything",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/initializer-scout.md Mandate (\"Dedup ... (recall first)\")"
+  },
+  {
+    "match": "Be concrete or be sent back.",
+    "disposition": "deleted",
+    "reason": "shouting: REJECTED / be sent back, the rule stays"
+  },
+  {
+    "match": "this is non-negotiable: every implementer, on every lane, follows it",
+    "disposition": "deleted",
+    "reason": "shouting; the sentence before it gives the reason (code that ignores it fails Phase 5 review)"
+  },
+  {
+    "match": "on a re-implement after a fail, fix the specific failure reported by the",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/goal-implementer.md 'Running as a CLI builder session' (fix only the specific reported failure)"
+  },
+  {
+    "match": "they are the safety contract that makes parallel waves safe",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/goal-implementer.md 'Forked from the planner' (build only files owned; depends on = frozen contract)"
+  },
+  {
+    "match": "log your session id and progress via dreamcontext tasks log",
+    "disposition": "deleted",
+    "reason": "stale: the orchestrator mints each builder's session id before the spawn and registers it (skill-goal-skill/SKILL.md mechanics rule 0); progress logging stays in Mandate"
+  },
+  {
+    "match": "do not weaken a test to make it pass",
+    "disposition": "deleted",
+    "reason": "duplicate of the code standard in agents/goal-implementer.md (a test is never weakened to pass)"
+  },
+  {
+    "match": "a failing test is signal, not an obstacle",
+    "disposition": "deleted",
+    "reason": "duplicate of the code standard (Nothing ships on a red test)"
+  },
+  {
+    "match": "think hard: the dependency map must be right",
+    "disposition": "deleted",
+    "reason": "shouting/thinking-steering prose (1b); reworded in place without 'Think hard'"
+  },
+  {
+    "match": "do not write the session-registry block yourself",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/goal-planner.md 'What you do NOT do' (you do not create or edit the task document, which holds the registry)"
+  },
+  {
+    "match": "understand the project: check if _dream_context/ exists",
+    "disposition": "deleted",
+    "reason": "ritual + duplicate of agents/reviewer.md Rules (Understand the architecture) and Skills always loaded"
+  },
+  {
+    "match": "if it does, read the relevant core files to understand architecture",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/reviewer.md Rules (Understand the architecture)"
+  },
+  {
+    "match": "for tech stack, data structures, style guide, system flow",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/reviewer.md Rules (Use _dream_context/core/ files)"
+  },
+  {
+    "match": "for active tasks (to understand what the change is about)",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/reviewer.md Skills always loaded (read the task that produced the change)"
+  },
+  {
+    "match": "you are not a style guide enforcer",
+    "disposition": "deleted",
+    "reason": "shouting; duplicate of Identity (you don't review for style)"
+  },
+  {
+    "match": "do not report (waste of tokens)",
+    "disposition": "deleted",
+    "reason": "shouting: heading lowered to 'Not reported'"
+  },
+  {
+    "match": "do not manufacture problems to justify your existence",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/reviewer.md Rules (No false positives ... Confidence > coverage)"
+  },
+  {
+    "match": "then this format is the one the run's ledger parses",
+    "disposition": "deleted",
+    "reason": "duplicate of the next paragraph (Follow them over the Output Format below)"
+  },
+  {
+    "match": "a major needs its harm written out: measured over 390 develop runs",
+    "disposition": "deleted",
+    "reason": "duplicate of src/lib/code-review-rules.ts (harm is required; the 390-run measurement is in its header)"
+  },
+  {
+    "match": "read the actual code: don't review based on descriptions",
+    "disposition": "deleted",
+    "reason": "duplicate of agents/reviewer.md How to Start (read the modified/created files in full) and src/lib/code-review-rules.ts (never review from a summary)"
+  },
+  {
+    "match": "**Mandatory additional read** (at the start of every dispatch): `.claude/skills/multi-revi",
+    "disposition": "deleted",
+    "reason": "shouting; the read of REVIEWER_SHARED.md stays in a plain line at the top"
+  },
+  {
+    "match": "The Cloud Functions rules are built into this file (the hazards and the three guards below",
+    "disposition": "deleted",
+    "reason": "stale: migration-relative (\"there is no skill\"); the plain fact stays in the same line"
+  },
+  {
+    "match": "**Read mandatory references** (listed above).",
+    "disposition": "deleted",
+    "reason": "shouting; the reads stay in a plain \"Read at the start\" line"
+  },
+  {
+    "match": "**Read the active task** (if `_dream_context/state/` exists).",
+    "disposition": "deleted",
+    "reason": "duplicate of the agent-core line at the top of the same file (and stale: state/ holds every task)"
+  },
+  {
+    "match": "**For each handler**, walk this checklist:",
+    "disposition": "deleted",
+    "reason": "duplicate of the Known hazards list and the three guards in the same file (the per-handler checklist restated them)"
+  },
+  {
+    "match": "Which of the three guards does its trigger need, and are they all there?",
+    "disposition": "deleted",
+    "reason": "duplicate of the Known hazards list and the three guards in the same file (the per-handler checklist restated them)"
+  },
+  {
+    "match": "Writes back to its own trigger source guarded against re-fire?",
+    "disposition": "deleted",
+    "reason": "duplicate of the Known hazards list and the three guards in the same file (the per-handler checklist restated them)"
+  },
+  {
+    "match": "Outbound fetches have timeouts?",
+    "disposition": "deleted",
+    "reason": "duplicate of the Known hazards list and the three guards in the same file (the per-handler checklist restated them)"
+  },
+  {
+    "match": "Region pinned if it matters?",
+    "disposition": "deleted",
+    "reason": "duplicate of the Known hazards list and the three guards in the same file (the per-handler checklist restated them)"
+  },
+  {
+    "match": "Concurrency, `minInstances` and timeout set for this kind of work?",
+    "disposition": "deleted",
+    "reason": "duplicate of the Known hazards list and the three guards in the same file (the per-handler checklist restated them)"
+  },
+  {
+    "match": "Does a test fire the same event more than once?",
+    "disposition": "deleted",
+    "reason": "duplicate of the Known hazards list and the three guards in the same file (the per-handler checklist restated them)"
+  },
+  {
+    "match": "**Emit your report** in the format from `REVIEWER_SHARED.md` §4.",
+    "disposition": "deleted",
+    "reason": "duplicate of the Output line in the same file (REVIEWER_SHARED.md §4)"
+  },
+  {
+    "match": "Only if you truly cannot finish (a file you cannot open, the context running out), emit th",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §10 (the No turn limit line stays, shortened)"
+  },
+  {
+    "match": "Follow `REVIEWER_SHARED.md` §4 exactly.",
+    "disposition": "deleted",
+    "reason": "duplicate of the Output line in the same file (REVIEWER_SHARED.md §4)"
+  },
+  {
+    "match": "Bounded: Executive Summary ≤120 words, full report ≤1000 words.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §8"
+  },
+  {
+    "match": "Return both Executive Summary and full report in your final message.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §4 (the report shape already holds both)"
+  },
+  {
+    "match": "Drop non-function findings.",
+    "disposition": "deleted",
+    "reason": "duplicate of the \"You review only ...\" scope line at the top of the same file and REVIEWER_SHARED.md §9"
+  },
+  {
+    "match": "**Name the rule** when one backs the call (e.g., \"the three guards, guard 2: …\").",
+    "disposition": "deleted",
+    "reason": "duplicate of the Name-the-rule line kept in the same file and REVIEWER_SHARED.md §9"
+  },
+  {
+    "match": "If no Critical or Major hazards apply, say PASS.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §1 calibration"
+  },
+  {
+    "match": "**Mandatory read at start**: `.claude/skills/multi-review/REVIEWER_SHARED.md`.",
+    "disposition": "deleted",
+    "reason": "shouting; the read of REVIEWER_SHARED.md stays in a plain line at the top"
+  },
+  {
+    "match": "**For each finding**: name the input/state that triggers it concretely.",
+    "disposition": "deleted",
+    "reason": "duplicate of the \"Be concrete\" hard rule in the same file"
+  },
+  {
+    "match": "\"Empty `users` array\" not \"edge case with empty input.\"",
+    "disposition": "deleted",
+    "reason": "duplicate of the \"Be concrete\" hard rule in the same file"
+  },
+  {
+    "match": "**Emit your report** per `REVIEWER_SHARED.md` §4.",
+    "disposition": "deleted",
+    "reason": "duplicate of the Output line in the same file (REVIEWER_SHARED.md §4)"
+  },
+  {
+    "match": "This appears only when the scoped files include plan/spec markdown (not real code).",
+    "disposition": "deleted",
+    "reason": "duplicate of the \"if (and only if) the diff is from a draft plan\" line in the same file"
+  },
+  {
+    "match": "For code diffs, omit it entirely.",
+    "disposition": "deleted",
+    "reason": "duplicate of the \"if (and only if) the diff is from a draft plan\" line in the same file"
+  },
+  {
+    "match": "**Don't speculate without verification**.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §3 and §9 (unsure goes to Open questions)"
+  },
+  {
+    "match": "If you can't trace the input that triggers the bug from the diff + scoped files, put it in",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §3 and §9 (unsure goes to Open questions)"
+  },
+  {
+    "match": "Even paranoia has a floor.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §1 calibration"
+  },
+  {
+    "match": "**Mandatory additional reads** (at start of every dispatch):",
+    "disposition": "deleted",
+    "reason": "shouting; the reads stay in a plain \"Read at the start\" line"
+  },
+  {
+    "match": "Flag with a concrete split recommendation.",
+    "disposition": "deleted",
+    "reason": "duplicate of the \"File-size Major must include a concrete split recommendation\" hard rule in the same file"
+  },
+  {
+    "match": "**Read mandatory references**.",
+    "disposition": "deleted",
+    "reason": "shouting; the reads stay in a plain \"Read at the start\" line"
+  },
+  {
+    "match": "Drop non-frontend findings.",
+    "disposition": "deleted",
+    "reason": "duplicate of the \"You review only ...\" scope line at the top of the same file and REVIEWER_SHARED.md §9"
+  },
+  {
+    "match": "**multi-review** — defines the tier rubric, the specialist roster, and the hot-path overri",
+    "disposition": "deleted",
+    "reason": "stale: the tier rubric, roster and hot-path rules live in this file, not the multi-review skill; \"ungrounded\" is pressure"
+  },
+  {
+    "match": "Routing decisions made without this skill loaded are ungrounded.",
+    "disposition": "deleted",
+    "reason": "stale: the tier rubric, roster and hot-path rules live in this file, not the multi-review skill; \"ungrounded\" is pressure"
+  },
+  {
+    "match": "**dreamcontext-agent-core**: read the active task before routing.",
+    "disposition": "deleted",
+    "reason": "duplicate of protocol step 2 in the same file (same auth-migration example)"
+  },
+  {
+    "match": "The task often reveals which domain is actually at risk (e.g. an auth migration task means",
+    "disposition": "deleted",
+    "reason": "duplicate of protocol step 2 in the same file (same auth-migration example)"
+  },
+  {
+    "match": "ls _dream_context/state/*.md 2>/dev/null",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: state/ holds every task, not the active one",
+    "home": "agents/review-router.md",
+    "anchor": "dreamcontext tasks list --status in_progress"
+  },
+  {
+    "match": "If a task exists, read it.",
+    "disposition": "corrected-stale-fact",
+    "reason": "stale: state/ holds every task, not the active one",
+    "home": "agents/review-router.md",
+    "anchor": "Read the task your prompt names, or the one in progress"
+  },
+  {
+    "match": "No findings, no severity tags, no suggestions.",
+    "disposition": "deleted",
+    "reason": "duplicate of the opening lines of the same file (you do not review code or call out findings)"
+  },
+  {
+    "match": "The router that emits findings instead of a dispatch plan is broken.",
+    "disposition": "deleted",
+    "reason": "duplicate of the opening lines of the same file (you do not review code or call out findings)"
+  },
+  {
+    "match": "No leading \"Here's the plan:\", no trailing explanation.",
+    "disposition": "deleted",
+    "reason": "duplicate of step 5 in the same file (exactly one JSON code block, no prose)"
+  },
+  {
+    "match": "**`edge-cases` is included by default** for tier ≥ Lite.",
+    "disposition": "deleted",
+    "reason": "duplicate of the specialist table row in the same file (edge-cases always for tier >= Lite)"
+  },
+  {
+    "match": "The other three are conditional on path triggers.",
+    "disposition": "deleted",
+    "reason": "duplicate of the specialist table row in the same file (edge-cases always for tier >= Lite)"
+  },
+  {
+    "match": "**Hot-path override always wins.**",
+    "disposition": "deleted",
+    "reason": "duplicate of step 3 in the same file (hot-path files force Full + security)"
+  },
+  {
+    "match": "If any hot-path file is touched, tier becomes Full and `security` is in the specialist set",
+    "disposition": "deleted",
+    "reason": "duplicate of step 3 in the same file (hot-path files force Full + security)"
+  },
+  {
+    "match": "Don't read full diffs for files where path makes the domain obvious.",
+    "disposition": "deleted",
+    "reason": "duplicate of step 1 in the same file (read only the file list and stats first)"
+  },
+  {
+    "match": "Bias toward stat-only reads.",
+    "disposition": "deleted",
+    "reason": "duplicate of step 1 in the same file (read only the file list and stats first)"
+  },
+  {
+    "match": "The main agent takes it from there.",
+    "disposition": "deleted",
+    "reason": "duplicate of step 5 in the same file (exactly one JSON code block, no prose)"
+  },
+  {
+    "match": "Defense-in-depth suggestions when defense already exists upstream.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §3"
+  },
+  {
+    "match": "Theoretical attacks with no plausible trigger.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §3"
+  },
+  {
+    "match": "Anything a frontend, cloud-functions, or edge-cases specialist would catch better — leave ",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §9 (no re-reviewing other domains)"
+  },
+  {
+    "match": "The main agent dedupes; don't overreach.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §9 (no re-reviewing other domains)"
+  },
+  {
+    "match": "The main agent reads the full report to synthesize the final unified report.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §4 (the report shape already holds both)"
+  },
+  {
+    "match": "Drop any non-security finding even if you spot it.",
+    "disposition": "deleted",
+    "reason": "duplicate of the \"You review only ...\" scope line at the top of the same file and REVIEWER_SHARED.md §9"
+  },
+  {
+    "match": "No \"this could maybe be exploited if X\".",
+    "disposition": "deleted",
+    "reason": "duplicate of protocol step 3 in the same file (verify exploitable, else Open questions)"
+  },
+  {
+    "match": "Either it's exploitable in this code path or it goes in Open questions.",
+    "disposition": "deleted",
+    "reason": "duplicate of protocol step 3 in the same file (verify exploitable, else Open questions)"
+  },
+  {
+    "match": "**Name the rule** when one backs the call (e.g., \"OWASP A02, weak crypto: …\").",
+    "disposition": "deleted",
+    "reason": "duplicate of the Name-the-rule line kept in the same file and REVIEWER_SHARED.md §9"
+  },
+  {
+    "match": "If the scoped files have no Critical or Major security defects, say PASS and stop.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §1 calibration"
+  },
+  {
+    "match": "Do not manufacture findings.",
+    "disposition": "deleted",
+    "reason": "duplicate of skill-multi-review/REVIEWER_SHARED.md §1 calibration"
   }
 ]

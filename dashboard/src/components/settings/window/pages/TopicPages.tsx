@@ -4,6 +4,7 @@ import { useSleep, useUpdateSleep } from '../../../../hooks/useSleep';
 import { SettingGroup, SettingRow, Toggle } from '../../SettingRow';
 import { SaveMark, useInstantSave } from '../../useInstantSave';
 import { RecallModeCards } from '../../RecallModeCards';
+import { MemoryVersionCard } from '../../MemoryVersionCard';
 import { McpServers } from '../../McpServers';
 import { VoiceRows } from '../VoiceRows';
 import { TaskMirroring } from '../TaskMirroring';
@@ -52,6 +53,8 @@ export function MemoryPage() {
   return (
     <>
       <Head id="memory" />
+      {/* Plan hafiza-v2-ayar D14: the memory version, above the search engine cards. */}
+      <MemoryVersionCard />
       <RecallModeCards
         recallMode={sleep?.recall_mode ?? 'haiku'}
         saving={updateSleep.isPending}

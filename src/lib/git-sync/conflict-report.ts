@@ -85,6 +85,15 @@ export function writeConflictReport(contextRoot: string, input: WriteConflictRep
   writeFileSync(reportPath(contextRoot), `${JSON.stringify(report, null, 2)}\n`, 'utf-8');
 }
 
+/** Rewrite the open report's code conflicts in place (empty = none left); everything else kept. */
+export function setReportCodeConflicts(contextRoot: string, codeConflicts: string[]): void {
+  const report = readConflictReport(contextRoot);
+  if (!report) return;
+  const { codeConflicts: _old, ...rest } = report;
+  const next: ConflictReport = codeConflicts.length > 0 ? { ...rest, codeConflicts } : rest;
+  writeFileSync(reportPath(contextRoot), `${JSON.stringify(next, null, 2)}\n`, 'utf-8');
+}
+
 export function readConflictReport(contextRoot: string): ConflictReport | null {
   const p = reportPath(contextRoot);
   if (!existsSync(p)) return null;

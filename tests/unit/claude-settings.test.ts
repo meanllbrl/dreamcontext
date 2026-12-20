@@ -28,7 +28,16 @@ describe('applyHandsfreeDenyRules', () => {
   it('adds Read and Edit deny rules for the store, creating the file', () => {
     expect(applyHandsfreeDenyRules(projectRoot)).toBe('added');
     expect(readSettings().permissions.deny).toEqual([...HANDSFREE_DENY_RULES]);
-    expect(HANDSFREE_DENY_RULES).toEqual(['Read(~/.dreamcontext/handsfree-mac/**)', 'Edit(~/.dreamcontext/handsfree-mac/**)']);
+    expect(HANDSFREE_DENY_RULES).toEqual(['Read(~/.dreamcontext/handsfree-mac/**)', 'Edit(~/.dreamcontext/handsfree-mac/**)', 'Bash(*.dreamcontext/handsfree-mac*)', 'Read(~/.dreamcontext/widgets/**)', 'Edit(~/.dreamcontext/widgets/**)']);
+  });
+
+  it('app-sabit-pwa C3: the shell cannot name the Mac store (the App host tokens live there), but a source file of that name stays nameable', () => {
+    const rule = HANDSFREE_DENY_RULES.find((r) => r.startsWith('Bash('));
+    expect(rule).toBe('Bash(*.dreamcontext/handsfree-mac*)');
+    const glob = new RegExp(`^${rule!.slice(5, -1).split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+    expect(glob.test('cat ~/.dreamcontext/handsfree-mac/app-hosts/abcdefgh.json')).toBe(true);
+    expect(glob.test('ls $HOME/.dreamcontext/handsfree-mac')).toBe(true);
+    expect(glob.test('npx vitest run tests/unit/handsfree-mac-routes.test.ts')).toBe(false);
   });
 
   it('merges: keeps the user\'s own rules and other keys, idempotent', () => {
@@ -38,7 +47,7 @@ describe('applyHandsfreeDenyRules', () => {
     const s = readSettings();
     expect(s.hooks).toEqual({ X: [] });
     expect(s.permissions.allow).toEqual(['Bash(ls)']);
-    expect(s.permissions.deny).toEqual(['Read(./.env)', HANDSFREE_DENY_RULES[0], HANDSFREE_DENY_RULES[1]]);
+    expect(s.permissions.deny).toEqual(['Read(./.env)', ...HANDSFREE_DENY_RULES]);
     expect(applyHandsfreeDenyRules(projectRoot)).toBe('unchanged');
   });
 

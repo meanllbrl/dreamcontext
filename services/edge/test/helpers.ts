@@ -59,13 +59,15 @@ export interface FakeState {
   tunnels: Array<{ id: string; name: string; secret: string; config_src: string; connections: unknown[]; deleted: boolean }>;
   records: Array<{ id: string; type: string; name: string; content: string; proxied: boolean; comment: string }>;
   calls: Array<{ method: string; path: string; body?: Record<string, unknown> }>;
+  callCount: number;
+  cacheRules: Array<Record<string, unknown>> | null;
 }
 
 export async function cfState(): Promise<FakeState> {
   return (await fetch('https://fake-cf.test/__state')).json<FakeState>();
 }
 
-export async function cfControl(path: '__fail' | '__connect' | '__seed', body: Record<string, unknown>): Promise<void> {
+export async function cfControl(path: '__fail' | '__connect' | '__seed' | '__drop', body: Record<string, unknown>): Promise<void> {
   await fetch(`https://fake-cf.test/${path}`, { method: 'POST', body: JSON.stringify(body) });
 }
 

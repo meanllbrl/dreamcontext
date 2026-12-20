@@ -32,11 +32,18 @@ const codex = (over: Partial<ToolReadiness> = {}): ToolReadiness => ({
 });
 
 describe('r29 model picker data', () => {
-  it('splits Codex by version family: the newest is current, the rest Legacy', () => {
-    const s = codexState(codex());
-    expect(s.current.map((m) => m.id)).toEqual(['gpt-6.1-sol', 'gpt-6.1-luna']);
-    expect(s.legacy.map((m) => m.id)).toEqual(['gpt-5.5']);
+  it('splits Codex by line: each line\'s newest version is current, a replaced one Legacy', () => {
+    const s = codexState(codex({ models: [...codex().models, { id: 'gpt-5.4', label: 'GPT-5.4', efforts: [] }] }));
+    expect(s.current.map((m) => m.id)).toEqual(['gpt-6.1-sol', 'gpt-6.1-luna', 'gpt-5.5']);
+    expect(s.legacy.map((m) => m.id)).toEqual(['gpt-5.4']);
     expect(s.efforts).toEqual(['low', 'high', 'max']);
+  });
+
+  it('a line with no newer version is not legacy (a real Codex account list)', () => {
+    const ids = ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna'];
+    const s = splitByVersion(ids.map((id) => ({ id, label: id })), 'codex');
+    expect(s.current.map((m) => m.id)).toEqual(['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']);
+    expect(s.legacy.map((m) => m.id)).toEqual(['gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-5.6-luna']);
   });
 
   it('D10: each model offers its own levels: ultra only on the Codex model that lists it, no xhigh on Opus 4.6', () => {

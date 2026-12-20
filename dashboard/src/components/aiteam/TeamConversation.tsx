@@ -30,6 +30,7 @@ import '../sleepy/ChatPane.css';
 import '../sleepy/chat/composer.css';
 import '../sleepy/chat/cards.css';
 import '../agents/AgentsFeed.css';
+import { followBottom, gliding, scrollByPx, stopGlide } from '../../hooks/useChatScroller';
 
 /** How many of the newest runs have their threads read: replies, "Routine created", reports. */
 const THREADS_READ = 8;
@@ -166,13 +167,20 @@ export function TeamConversation({
   /** The scroller's size when the reader last scrolled: a scroll event caused by the content or
    *  the pane changing size (a panel opening, a card unfolding) is not the reader leaving the end. */
   const lastBox = useRef({ height: 0, client: 0 });
+  /** The list has been drawn WITH messages: only then does what arrives glide (a phone). */
+  const drawnRef = useRef(false);
+  const hasItemsRef = useRef(false);
+  hasItemsRef.current = items.length > 0;
   const toEnd = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    // A phone glides to what arrived once the list was drawn (the one scroll engine).
+    followBottom(el, { drawn: drawnRef.current });
+    drawnRef.current = drawnRef.current || hasItemsRef.current;
     lastBox.current = { height: el.scrollHeight, client: el.clientHeight };
   }, []);
-  useEffect(() => { stick.current = true; }, [slug]);
+  // Layout phase, before the fill effect below, so a new slug's first fill lands at once.
+  useLayoutEffect(() => { stick.current = true; drawnRef.current = false; }, [slug]);
   useLayoutEffect(() => {
     if (stick.current) toEnd();
   }, [items, slug, toEnd]);
@@ -191,7 +199,7 @@ export function TeamConversation({
     const resized = el.scrollHeight !== lastBox.current.height || el.clientHeight !== lastBox.current.client;
     lastBox.current = { height: el.scrollHeight, client: el.clientHeight };
     if (resized && stick.current) { toEnd(); return; }
-    stick.current = isAtBottom(el);
+    stick.current = gliding(el) || isAtBottom(el);
   };
 
   // A notification or link for this teammate: bring that routine's newest message into view
@@ -203,7 +211,8 @@ export function TeamConversation({
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-item-key="${CSS.escape(focusKey)}"]`);
     if (!el || !scrollRef.current) return;
     const box = scrollRef.current;
-    box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 24;
+    stopGlide(box);
+    scrollByPx(box, el.getBoundingClientRect().top - box.getBoundingClientRect().top - 24);
     stick.current = isAtBottom(box);
     setFlash(focusKey);
     onFocusDone?.();

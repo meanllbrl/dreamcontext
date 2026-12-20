@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CaptureUpdateAction, Excalidraw, reconcileElements, restoreElements } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import './ShareViewer.css';
@@ -15,11 +15,12 @@ import { NamePrompt } from './NamePrompt';
 import { guestTx, useGuestComments } from './GuestComments';
 import { CommentsLayer, type CommentsCanvasApi } from '../components/whiteboard/CommentsLayer';
 import type { ReconcileFns } from '../components/whiteboard/sceneSync';
+import { BoardPictures, isPictureOf } from '../components/whiteboard/boardPictures';
 
 /**
  * A live link's board, for the guest (tunel-paylasim C7; wb-paylasim-yetki D1-D6). At View it is
  * today's live read-only viewer; at Edit the same Excalidraw runs as an editor of the plain drawing
- * (cards locked, no pictures), saves 1 s after the last change and polls every 3 s. The level is
+ * (cards locked; a pasted, dropped or inserted picture goes up to `/__share/files/:id` before the save that carries it), saves 1 s after the last change and polls every 3 s. The level is
  * the server's: every `/__share/rev` answer carries it and a change replaces the whole scene. It
  * reads and writes only the share's own `/__share/*` routes; it never imports the dashboard.
  *
@@ -73,6 +74,7 @@ type Api = {
   scrollToContent: (target?: unknown, opts?: unknown) => void;
   getSceneElementsIncludingDeleted: () => readonly SceneEl[];
   getAppState: () => unknown;
+  getFiles: () => Readonly<Record<string, { id?: unknown; mimeType?: unknown; dataURL?: unknown }>>;
 };
 type Toast = { lead: string; rest: string };
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'retry';
@@ -132,6 +134,27 @@ async function write(path: string, method: 'PUT' | 'POST', payload: unknown): Pr
     return { status: 0, body: null };
   }
 }
+
+/** A picture's bytes up to this board (Edit only); rejects with `{status}` so BoardPictures can
+ *  tell a refusal for good (a type or size the board does not take) from one that may pass. */
+async function uploadPicture(id: string, bytes: Uint8Array, mimeType: string): Promise<void> {
+  let r: Response;
+  try {
+    r = await fetch(`/__share/files/${encodeURIComponent(id)}`, {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', referrerPolicy: 'same-origin',
+      headers: { 'Content-Type': mimeType }, body: bytes as BodyInit,
+    });
+  } catch {
+    throw Object.assign(new Error('network'), { status: 0 });
+  }
+  if (!r.ok) throw Object.assign(new Error(`Request failed: ${r.status}`), { status: r.status });
+}
+
+/** The page only sends pictures; it reads them through its own `loadPictures`. */
+const noDownload = (): Promise<never> => Promise.reject(Object.assign(new Error('not used'), { status: 404 }));
+
+/** What the guest is told when a picture does not go up for good. */
+const PICTURE_REFUSED_TOAST = { lead: 'Bu resim eklenemedi.', rest: 'Panoya PNG, JPEG, GIF ya da WebP resim eklenir, en çok 10 MB.' };
 
 function dataUrlOf(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -221,6 +244,8 @@ export default function ShareViewer(): ReactNode {
   const loaded = useRef(new Set<string>());
   // Pictures fetched before Excalidraw handed back its API wait here and go in when it does.
   const pending = useRef<GuestFile[]>([]);
+  // The guest's own pictures (Edit): their bytes go up before the save that first names them.
+  const pictures = useRef(new BoardPictures({ upload: uploadPicture, download: noDownload }));
   const saved = useRef(new SavedSigs());
   const serverLocked = useRef(new Set<string>());
   const saveTimer = useRef(0);
@@ -327,6 +352,8 @@ export default function ShareViewer(): ReactNode {
         const r = await fetch(`${BASE}/__share/files/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
         if (!r.ok) { loaded.current.delete(id); continue; }
         const blob = await r.blob();
+        // On the board already: never sent back up.
+        pictures.current.markStored([id]);
         const file: GuestFile = { id, mimeType: blob.type, dataURL: await dataUrlOf(blob), created: Date.now() };
         if (apiRef.current) apiRef.current.addFiles([file]);
         else pending.current.push(file);
@@ -405,11 +432,32 @@ export default function ShareViewer(): ReactNode {
   const save = useCallback(async (): Promise<void> => {
     const api = apiRef.current;
     if (inFlight.current || accessRef.current !== 'edit' || !api || stateRef.current.phase === 'closed') return;
-    const send = saved.current.changed(api.getSceneElementsIncludingDeleted());
+    let send = saved.current.changed(api.getSceneElementsIncludingDeleted());
     if (!send.length) { setSaveStatus((s) => (s === 'idle' ? s : 'saved')); return; }
     if (!meRef.current) { setAskName(true); return; }
     inFlight.current = true;
     setSaveStatus('saving');
+    // A picture's bytes are on the board before the element naming them (the server keeps a new
+    // picture only once it holds it). One refused for good leaves the scene, and the guest is told.
+    pictures.current.remember(api.getFiles());
+    let refused: string[];
+    try {
+      refused = await pictures.current.uploadPending(send);
+    } catch {
+      inFlight.current = false;
+      setSaveStatus('retry');
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(() => { void save(); }, RETRY_MS);
+      return;
+    }
+    if (refused.length) {
+      const ids = new Set(refused);
+      send = send.filter((el) => !isPictureOf(el, ids));
+      const cur = apiRef.current;
+      if (cur) putScene(cur.getSceneElementsIncludingDeleted().filter((el) => !isPictureOf(el, ids)));
+      showToast(PICTURE_REFUSED_TOAST);
+      if (!send.length) { inFlight.current = false; setSaveStatus('idle'); return; }
+    }
     const a = await write('/__share/board', 'PUT', { elements: send });
     inFlight.current = false;
     const outcome = saveOutcome(a.status, a.body);
@@ -588,12 +636,9 @@ export default function ShareViewer(): ReactNode {
     if (saved.current.changed(elements as readonly SceneEl[]).length) scheduleSave();
   }, [scheduleSave]);
 
-  // No picture reaches the board from a guest (D3): a pasted or dropped file is refused here (the
-  // server refuses it anyway; this only avoids showing what will not be kept).
-  const onPaste = useCallback((data: { files?: Record<string, unknown> }) => !(data?.files && Object.keys(data.files).length), []);
-  const onDropCapture = useCallback((e: DragEvent<HTMLDivElement>) => {
-    if (e.dataTransfer?.files?.length) { e.preventDefault(); e.stopPropagation(); }
-  }, []);
+  // An Edit guest pastes, drops and inserts pictures (owner, 2 Dec); below Edit no file is taken
+  // (the server refuses one anyway; this only avoids showing what will not be kept).
+  const onPaste = useCallback((data: { files?: Record<string, unknown> }) => accessRef.current === 'edit' || !(data?.files && Object.keys(data.files).length), []);
 
   if (state.phase === 'closed' || state.phase === 'gone') return <ClosedPage />;
 
@@ -634,7 +679,7 @@ export default function ShareViewer(): ReactNode {
           </span>
         ) : null}
       </header>
-      <div className="sv-canvas" ref={wrapRef} onDropCapture={edit ? onDropCapture : undefined}>
+      <div className="sv-canvas" ref={wrapRef}>
         {first ? (
           <Excalidraw
             excalidrawAPI={(api) => {
@@ -652,7 +697,7 @@ export default function ShareViewer(): ReactNode {
             renderEmbeddable={((el: { customData?: { dc?: GuestWidget } }) => <WidgetCard dc={el.customData?.dc ?? {}} locked={edit} />) as never}
             UIOptions={{
               canvasActions: { changeViewBackgroundColor: false, clearCanvas: false, export: false, loadScene: false, saveToActiveFile: false, saveAsImage: false, toggleTheme: false },
-              tools: { image: false },
+              tools: { image: edit },
             }}
           />
         ) : <div className="sv-loading">Pano açılıyor…</div>}

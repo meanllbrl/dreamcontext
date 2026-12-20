@@ -25,10 +25,10 @@ import { plainCommands } from '../../../t3-bridge/headless-envelope.js';
 // inside functions, so the cycle is harmless under ESM.
 // The answerer's own rules are reused, so the bridge and this hook hold ONE root rule and ONE
 // allowlist rule (S9: enforced in one way, at two places).
-import { SUPER_CREW_SURFACES, geminiWriteRoots as bridgeWriteRoots, isUnderDreamcontextHome, shellAllowMatch } from '../../../t3-bridge/policy.js';
+import { SUPER_CREW_SURFACES } from '../../../t3-bridge/policy.js';
 // The light core only: the gate hook loads this module on every tool call (never `agent-runtime/index.js`).
-import type { DeniedKind, SurfacePolicy } from '../../contract.js';
-import { agentPlaces, isCodeConfigPath, isGeminiRead, pathValuesOf, readDeniedPath, callRunFoldersInScope, treeHoldsDenied, writeAllowForms } from '../../core/surface-policy.js';
+import { NARROWER_SEARCH, callPlaces, policyVerdict, policyWriteRoots, realOf, runsHistory, type CanonicalCall, type PolicyVerdictEnv } from '../../core/policy-verdict.js';
+import { pathValuesOf, readDeniedPath, treeHoldsDenied } from '../../core/surface-policy.js';
 
 export const ANTIGRAVITY_GATE_NAME = 'dreamcontext-gate';
 /** The hook touches this file each time it runs, so a child can prove it did. */
@@ -397,7 +397,8 @@ export function antigravitySkillsCwd(input: Record<string, unknown>): string | n
 // ─── The surface policy at the gate (S9, D10) ────────────────────────────────────
 
 /**
- * What the gate decides for one call under the surface's policy, in D10's order:
+ * What the gate decides for one call under the surface's policy, in D10's order (core's
+ * {@link policyVerdict}, plan codex-her-yerde K2):
  *  1. a hard deny (`readDeny`, a `denied` kind, `history` under read denies, an unknown tool under
  *     an allowlist or a non-empty `denied`) is refused;
  *  2. a call some field admits is `admit`: it still passes every other gate of the hook (heavy
@@ -421,55 +422,12 @@ export interface GeminiGateCall {
   readonly skills?: readonly string[];
 }
 
-export interface GeminiGateEnv {
-  readonly policy: SurfacePolicy;
-  readonly env: NodeJS.ProcessEnv;
-  readonly home?: string;
-  /** Tests: the places an agent may write (`agentPlaces`), else computed for shell calls only. */
-  readonly places?: readonly string[];
-  /** Tests: the linked repos of the Super crew surfaces, else `linkedWritableRoots`. */
-  readonly linkedRoots?: readonly string[];
-}
+export type GeminiGateEnv = PolicyVerdictEnv;
 
 export { SUPER_CREW_SURFACES };
 
-export const NARROWER_SEARCH = 'Refused: this search is too wide to check against the credential denies here; search a narrower folder.';
 // The one tree check and path rule (P3), in the light core; re-exported for the gate's tests.
-export { pathValuesOf, readDeniedPath, treeHoldsDenied };
-
-/** The private temp folder the bridge gave the agent (`stdio.ts`, `mkdtemp(<tmp>/dc-codex-)`), never the OS temp itself. */
-const PRIVATE_TMP = /^dc-codex-[A-Za-z0-9]{6}$/;
-
-const insidePath = (child: string, parent: string): boolean => {
-  const r = relative(parent, child);
-  return r === '' || (!r.startsWith('..') && !isAbsolute(r));
-};
-
-/** `p` resolved through every link of its nearest existing ancestor, the rest joined on. */
-function realOf(p: string): string {
-  let cur = resolve(p);
-  const rest: string[] = [];
-  for (;;) {
-    try { return join(realpathSync.native(cur), ...rest.reverse()); } catch { /* go up */ }
-    const parent = dirname(cur);
-    if (parent === cur) return resolve(p);
-    rest.push(basename(cur));
-    cur = parent;
-  }
-}
-
-/** A Claude-style glob as a regex over a path (`**` any depth, `*` and `?` inside one segment). */
-function globRe(glob: string): RegExp {
-  let out = '';
-  for (let i = 0; i < glob.length; i += 1) {
-    const ch = glob[i]!;
-    if (ch === '*' && glob[i + 1] === '*') { out += '.*'; i += 1; if (glob[i + 1] === '/') i += 1; continue; }
-    if (ch === '*') { out += '[^/]*'; continue; }
-    if (ch === '?') { out += '[^/]'; continue; }
-    out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  }
-  return new RegExp(`^${out}$`);
-}
+export { NARROWER_SEARCH, pathValuesOf, readDeniedPath, runsHistory, treeHoldsDenied };
 
 /**
  * The keys a list or search tool names its folder by. A list or search whose folder sits under no
@@ -477,47 +435,6 @@ function globRe(glob: string): RegExp {
  * working folder); its path-like values under any key are judged too ({@link pathValuesOf}).
  */
 export const GEMINI_FOLDER_KEYS: readonly string[] = [...GEMINI_READ_PATH_KEYS, 'TargetDirectories', 'SearchDirectories', 'Directories', 'DirectoryPaths', 'Paths'];
-
-const GLOB_CHARS = /[*?[\]{}]/;
-
-const expandAt = (p: string, base: string, home: string): string => {
-  const uri = /^file:\/\//i.test(p) ? (() => { try { return decodeURIComponent(new URL(p).pathname); } catch { return p; } })() : p;
-  const raw = uri === '~' ? home : uri.startsWith('~/') ? join(home, uri.slice(2)) : uri;
-  return isAbsolute(raw) ? resolve(raw) : resolve(base, raw);
-};
-
-/** A glob's folder (`/a/b/**\/*.md` → `/a/b`); a plain path is itself. */
-function globFolder(p: string): string {
-  const cut = p.search(GLOB_CHARS);
-  if (cut < 0) return p;
-  const head = p.slice(0, cut);
-  return head.endsWith('/') || head.endsWith('\\') ? head.slice(0, -1) || '/' : dirname(head);
-}
-
-/**
- * Every place a call reads or writes (P3): each path-like value under any key, plus each string
- * under one of `keys` (a relative one is resolved from `cwd`), each made absolute, a glob cut to
- * its folder. Order kept, duplicates dropped.
- */
-function callPaths(args: Record<string, unknown>, keys: readonly string[], cwd: string, home: string): { paths: string[]; keyed: boolean; unreadable: boolean } {
-  const raw: string[] = [...pathValuesOf(args)];
-  let keyed = false;
-  let unreadable = false;
-  for (const k of keys) {
-    const v = args[k];
-    if (v === undefined) continue;
-    const list = Array.isArray(v) ? v : [v];
-    for (const x of list) {
-      if (typeof x === 'string' && x.trim()) { keyed = true; raw.push(x.trim()); } else unreadable = true;
-    }
-  }
-  const paths: string[] = [];
-  for (const r of raw) {
-    const abs = globFolder(expandAt(r, cwd, home));
-    if (!paths.includes(abs)) paths.push(abs);
-  }
-  return { paths, keyed, unreadable };
-}
 
 /** The account profile's own skills folders (`<profile>/config/skills`, `<profile>/antigravity-cli/skills`). */
 function isProfileSkillsFolder(p: string, home: string): boolean {
@@ -529,201 +446,40 @@ function isProfileSkillsFolder(p: string, home: string): boolean {
   });
 }
 
-/** Words that start another program in front of the one named after them. */
-const HISTORY_LEADERS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'nice', 'sudo', 'timeout', 'xargs']);
-
-/**
- * Does `command` run `dreamcontext history` (S3: refused on every policy with read denies)?
- * Judged on the parsed program words (`plainCommands`, quotes taken off), so `"dreamcontext"
- * history` and `/opt/bin/dreamcontext history` are caught; a line the parser cannot read is
- * judged on its raw text, any `history` word in it counting.
- */
-export function runsHistory(command: string): boolean {
-  if (typeof command !== 'string') return false;
-  const commands = plainCommands(command.trim());
-  if (!commands) return /\bdreamcontext\b/.test(command) && /\bhistory\b/.test(command);
-  return commands.some((words) => {
-    const w = [...words];
-    while (w.length && (HISTORY_LEADERS.has(basename(w[0]!)) || /^[A-Za-z_]\w*=/.test(w[0]!) || /^-/.test(w[0]!))) w.shift();
-    return w.length >= 2 && basename(w[0]!).replace(/\.(?:exe|cmd|js)$/i, '') === 'dreamcontext' && w[1] === 'history';
-  });
-}
-
-/** One plain command matching an allowed prefix (S6, the answerer's `shellAllowMatch`); never `git` (R1). */
-function allowedPrefix(command: string, allow: readonly string[], env: NodeJS.ProcessEnv, places: () => readonly string[]): boolean {
-  if (!allow.length) return false;
-  const first = plainCommands(command.trim())?.[0]?.[0] ?? '';
-  if (/^git(?:\.exe)?$/i.test(first)) return false;
-  return shellAllowMatch(command, allow, env, places());
-}
-
-/** The session's private temp folder from the agent's env (`TMPDIR`), only when it is the bridge's own. */
-const privateTmpOf = (env: NodeJS.ProcessEnv): string | null =>
-  typeof env.TMPDIR === 'string' && PRIVATE_TMP.test(basename(env.TMPDIR.replace(/[\\/]+$/, ''))) ? env.TMPDIR : null;
-
 /** D10's write roots, by the answerer's rule (`geminiWriteRoots` of `policy.ts`), realpath'd. */
 export function geminiWriteRoots(call: Pick<GeminiGateCall, 'workspace'>, g: GeminiGateEnv): string[] {
-  return bridgeWriteRoots(g.policy, {
-    cwd: call.workspace,
-    privateTmp: privateTmpOf(g.env),
-    ...(g.home ? { home: g.home } : {}),
-    ...(g.linkedRoots ? { linked: () => [...g.linkedRoots!] } : {}),
-  }).map(realOf);
+  return policyWriteRoots(call.workspace, g);
 }
 
-/** Is a write of `spelled` inside D10's roots or a `write.allow` glob, and never a code-config or `~/.dreamcontext` path? */
-function writeAdmitted(spelled: string, call: GeminiGateCall, g: GeminiGateEnv): boolean {
-  const home = g.home ?? homedir();
-  const abs = expandAt(spelled, call.cwd, home);
-  const real = realOf(abs);
-  if (isUnderDreamcontextHome(real, home) || isUnderDreamcontextHome(abs, home) || isUnderDreamcontextHome(real, realOf(home))) return false;
-  // Where the edit really lands, as the roots below: a link under an allowed folder that points
-  // outside it never admits the write (end review r1, path judged by its spelling).
-  if (g.policy.write.allow.some((glob) => writeAllowForms(glob).some((form) => globRe(form).test(real)))) {
-    // A glob names its own place; the code-config rule holds on the whole path inside it (a
-    // `.git`, `.agent` or `.antigravity` segment anywhere, as the answerer's rule in policy.ts).
-    return !isCodeConfigPath(real) && !isCodeConfigPath(abs);
-  }
-  if (g.policy.write.scope !== 'roots') return false;
-  const root = geminiWriteRoots(call, g).find((r) => insidePath(real, r));
-  return !!root && !isCodeConfigPath(relative(root, real));
+/** An Antigravity call in the policy's terms (K2): its kind, the places it names, its command. */
+function geminiCanonical(call: GeminiGateCall, home: string): CanonicalCall {
+  const kind = geminiToolKind(call.name);
+  const keys = kind === 'read' ? GEMINI_READ_PATH_KEYS : kind === 'list' || kind === 'search' ? GEMINI_FOLDER_KEYS : PATH_KEYS;
+  return {
+    kind,
+    name: call.name,
+    args: call.args,
+    places: () => callPlaces(call.args, keys, call.cwd, home),
+    tree: kind === 'search' || (kind === 'list' && call.args.Recursive === true),
+    ...(kind === 'shell' ? { command: call.name === 'run_command' ? str(call.args.CommandLine) : str(call.args.Input) } : {}),
+    commandLine: call.name === 'run_command',
+    browses: call.name === 'browser_subagent',
+    workspace: call.workspace,
+    cwd: call.cwd,
+    skills: (call.skills ?? []).filter((x) => typeof x === 'string' && isAbsolute(x) && isProfileSkillsFolder(x, home)),
+  };
 }
-
-const MODE_THAT_ALLOWS: Record<string, string> = {
-  read: 'Auto or Bypass allows it',
-  shell: 'Auto allows plain reads, Bypass every command',
-  write: 'Auto allows edits inside the project, Bypass every edit',
-};
 
 /** S9 in D10's order (see {@link GeminiVerdict}). Never throws: an error is a refusal. */
 export function geminiPolicyVerdict(call: GeminiGateCall, g: GeminiGateEnv): GeminiVerdict {
   try {
-    return verdictOf(call, g);
+    const v = policyVerdict(geminiCanonical(call, g.home ?? homedir()), g);
+    if (v.kind === 'allow') return { kind: 'admit' };
+    if (v.kind === 'deny') return v;
+    if (g.policy.unlisted === 'allow') return { kind: 'admit' };
+    if (g.policy.unlisted === 'ask' && v.toBridge) return { kind: 'defer' };
+    return { kind: 'deny', reason: v.reason };
   } catch {
     return { kind: 'deny', reason: 'Refused: the gate could not judge this call under the surface\'s policy.' };
   }
-}
-
-function verdictOf(call: GeminiGateCall, g: GeminiGateEnv): GeminiVerdict {
-  const p = g.policy;
-  const home = g.home ?? homedir();
-  const kind = geminiToolKind(call.name);
-  const label = `this surface (${p.surface})`;
-  const hard = (what: string): GeminiVerdict => ({ kind: 'deny', reason: `Refused by ${label}: ${what}.` });
-  const denied = (k: DeniedKind): boolean => p.denied.includes(k);
-  /** Step 3: what nothing admitted and nothing refused. `toBridge`: an edit or a command, which the bridge answers. */
-  const unlisted = (what: string, area: string, toBridge: boolean): GeminiVerdict => {
-    if (p.unlisted === 'allow') return { kind: 'admit' };
-    if (p.unlisted === 'ask' && toBridge) return { kind: 'defer' };
-    if (p.unlisted === 'ask') return { kind: 'deny', reason: `Refused by ${label}: ${what} is not allowed in this mode (${MODE_THAT_ALLOWS[area] ?? 'Bypass allows it'}). Ask the owner to switch the mode if it is needed.` };
-    return { kind: 'deny', reason: `Refused by ${label}: ${what} is not allowed on this run. Finish without it, and say what you could not do.` };
-  };
-
-  if (kind === 'benign') return { kind: 'admit' };
-
-  // Reads, listings, searches: judged on EVERY place the call names (P3), never on one key.
-  if (kind === 'read' || kind === 'list' || kind === 'search') {
-    const scoped = !!p.readDeny || p.read === 'cwd';
-    const { paths, keyed, unreadable } = callPaths(call.args, kind === 'read' ? GEMINI_READ_PATH_KEYS : GEMINI_FOLDER_KEYS, call.cwd, home);
-    if (unreadable) return hard('the gate could not read which path this call reads');
-    if (scoped && !paths.length) return hard(kind === 'read' ? 'the gate could not find which file this call reads' : 'this call names its folder under no key the gate knows; name the folder (SearchPath or DirectoryPath)');
-    if (scoped && kind !== 'read' && !keyed) return hard('this call names its folder under no key the gate knows; name the folder (SearchPath or DirectoryPath)');
-    if (!scoped) return { kind: 'admit' };
-    const tree = kind === 'search' || (kind === 'list' && call.args.Recursive === true);
-    const skills = (call.skills ?? []).filter((x) => typeof x === 'string' && isAbsolute(x) && isProfileSkillsFolder(x, home));
-    for (const target of paths) {
-      // Gemini's own skills (the profile's skills folders, named as extra workspaces): readable
-      // inside them, never their parents; every other deny still holds on where a file really is.
-      const skill = skills.find((k) => insidePath(resolve(target), resolve(k)));
-      const deny = p.readDeny && skill
-        ? { ...p.readDeny, homeDirs: p.readDeny.homeDirs.filter((d) => !insidePath(resolve(skill), resolve(d)) && !insidePath(realOf(skill), realOf(d))) }
-        : p.readDeny;
-      if (deny) {
-        if (tree) {
-          const t = treeHoldsDenied(target, deny, { home });
-          if (t === 'too-big') return { kind: 'deny', reason: NARROWER_SEARCH };
-          if (t === 'denied') return hard('this folder holds credential files this surface may not read; search a folder without them');
-        } else if (readDeniedPath(target, deny)) {
-          return hard('this path holds credentials this surface may not read');
-        }
-      }
-      if (p.read === 'cwd' && !skill) {
-        const real = realOf(target);
-        const within = [call.workspace, ...p.extraRoots].some((r) => insidePath(real, realOf(r)));
-        if (!within) return unlisted('reading outside the working folder', 'read', false);
-      }
-    }
-    return { kind: 'admit' };
-  }
-
-  // Network, MCP, sub-agents.
-  if (kind === 'network') {
-    if (denied('network')) return hard('web tools are denied on this run');
-    return p.network ? { kind: 'admit' } : unlisted('web access', 'network', false);
-  }
-  if (kind === 'mcp') {
-    if (denied('mcp')) return hard('MCP tools are denied on this run');
-    return p.mcp ? { kind: 'admit' } : unlisted('an MCP tool', 'mcp', false);
-  }
-  if (kind === 'subagent') {
-    if (denied('subagents')) return hard('sub-agents are denied on this run');
-    if (call.name === 'browser_subagent') {
-      if (denied('network')) return hard('web tools are denied on this run');
-      if (!p.network) return unlisted('web access', 'network', false);
-    }
-    return p.subagents ? { kind: 'admit' } : unlisted('a sub-agent', 'subagents', false);
-  }
-
-  // Writes: every place the call names must be admitted (P3), not only its first key.
-  if (kind === 'write') {
-    if (denied('write')) return hard('edits are denied on this run');
-    const { paths, keyed, unreadable } = callPaths(call.args, PATH_KEYS, call.cwd, home);
-    if (!keyed || unreadable || !paths.length) return hard('the gate could not find which file this call changes');
-    if (p.write.scope === 'any') return { kind: 'admit' };
-    return paths.every((w) => writeAdmitted(w, call, g)) ? { kind: 'admit' } : unlisted('this edit', 'write', true);
-  }
-
-  // Commands.
-  if (kind === 'shell') {
-    if (denied('shell')) return hard('commands are denied on this run');
-    const command = call.name === 'run_command' ? str(call.args.CommandLine) : str(call.args.Input);
-    if (command === undefined) return hard('the gate could not read this command');
-    if (p.readDeny && runsHistory(command)) return hard('`dreamcontext history` is not available on a surface with credential read denies');
-    let places: readonly string[] | null = g.places ?? null;
-    const placesOf = (): readonly string[] => (places ??= agentPlaces({ projectRoot: call.workspace, policy: p, env: g.env }));
-    if (call.name === 'run_command') {
-      if (p.shell.base === 'all') return operandsClean(command, call, p, home) ? { kind: 'admit' } : hard('this command names a path this surface may not read');
-      if (p.shell.base === 'reads' && isGeminiRead(command, g.env, placesOf())) {
-        return operandsClean(command, call, p, home) ? { kind: 'admit' } : hard('this command reads a path this surface may not read');
-      }
-      // S6: a prefix rule admits the command only where it runs inside the session's folders (the
-      // CLI it starts finds its vault from its `Cwd`): any other folder follows `unlisted`.
-      if (allowedPrefix(command, p.shell.allow, g.env, placesOf) && callRunFoldersInScope(call.args, call.workspace, geminiWriteRoots(call, g))) return { kind: 'admit' };
-    } else if (p.shell.base === 'all') {
-      return { kind: 'admit' };
-    }
-    return unlisted('this command', 'shell', true);
-  }
-
-  // A tool nothing here knows: refused under an allowlist or a non-empty `denied` (S6, S9).
-  if (p.denied.length || p.shell.allow.length || p.write.allow.length) return hard(`the tool ${call.name} is not known to the gate, and this run allows only what it lists`);
-  return unlisted(`the tool ${call.name}`, 'unknown', false);
-}
-
-/**
- * Under read denies, a command's path operands are judged by the same rule as a file tool's path
- * (S9). A glob or an unparsable line there cannot be judged, so it is refused.
- */
-function operandsClean(command: string, call: GeminiGateCall, p: SurfacePolicy, home: string): boolean {
-  if (!p.readDeny) return true;
-  const commands = plainCommands(command.trim());
-  if (!commands) return false;
-  for (const words of commands) {
-    for (const w of words.slice(1)) {
-      if (w.startsWith('-')) continue;
-      if (/[*?[\]{}]/.test(w)) return false;
-      if (readDeniedPath(expandAt(w, call.cwd, home), p.readDeny)) return false;
-    }
-  }
-  return true;
 }

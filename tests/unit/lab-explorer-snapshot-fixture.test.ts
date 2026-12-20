@@ -20,6 +20,9 @@ import { resolveFrame } from '../../src/lib/lab/frames.js';
 import { createInsight, writeCache } from '../../src/lib/lab/store.js';
 import type { InsightCache } from '../../src/lib/lab/types.js';
 
+// The developer's real home: the run itself has an empty one (tests/setup/run-tmp.ts).
+const REAL_HOME = process.env.DREAMCONTEXT_TEST_REAL_HOME ?? homedir();
+
 const FIXTURE = join(__dirname, '../../scripts/verify/fixtures/acme-funnel-snapshot.mjs');
 const SOURCE = readFileSync(FIXTURE, 'utf8');
 
@@ -169,7 +172,7 @@ describe('acme funnel snapshot fixture: only synthetic names', () => {
   /** Projects registered on THIS machine (outside the repo, so the test itself
    *  leaks nothing); self-skips where no registry exists. */
   function localVaultNames(): string[] {
-    const registry = join(homedir(), '.dreamcontext', 'vaults.json');
+    const registry = join(REAL_HOME, '.dreamcontext', 'vaults.json');
     if (!existsSync(registry)) return [];
     try {
       const parsed = JSON.parse(readFileSync(registry, 'utf8')) as { vaults?: { name?: unknown }[] };
@@ -186,7 +189,7 @@ describe('acme funnel snapshot fixture: only synthetic names', () => {
     const out: string[] = [];
     for (const key of ['user.name', 'user.email']) {
       try {
-        const v = execFileSync('git', ['config', '--get', key], { encoding: 'utf8' }).trim();
+        const v = execFileSync('git', ['config', '--get', key], { encoding: 'utf8', env: { ...process.env, HOME: REAL_HOME } }).trim();
         if (v.length > 4 && (v.includes(' ') || v.includes('@'))) out.push(v);
       } catch {
         /* no git identity configured */

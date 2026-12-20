@@ -26,7 +26,9 @@ describe('lease (AC2, AC10, AC11)', () => {
     const rec = s.records.find((x) => x.name === g.hostname)!;
     expect(rec).toMatchObject({ type: 'CNAME', content: `${g.tunnelId}.cfargotunnel.com`, proxied: true, comment: `dc-lease:${g.leaseId}` });
     const ops = s.calls.map((c) => `${c.method} ${c.path.replace(/\/[^/]+$/, '')}`);
-    expect(ops.indexOf('POST /client/v4/accounts/acct-test')).toBeLessThan(ops.indexOf('POST /client/v4/zones/zone-test'));
+    // The record lands through the one DNS batch call, after the tunnel exists.
+    expect(ops.indexOf('POST /client/v4/zones/zone-test/dns_records')).toBeGreaterThan(-1);
+    expect(ops.indexOf('POST /client/v4/accounts/acct-test')).toBeLessThan(ops.indexOf('POST /client/v4/zones/zone-test/dns_records'));
     // The secret is never stored in D1.
     const row = await env.DB.prepare('SELECT * FROM leases WHERE slug = ?1').bind(mac.slug).first<Record<string, unknown>>();
     expect(JSON.stringify(row)).not.toContain(g.tunnelSecret);
@@ -91,22 +93,25 @@ describe('lease (AC2, AC10, AC11)', () => {
     expect((await r.json<{ error: string }>()).error).toBe('rate_limited');
   });
 
-  it('answers edge_full at 180 live leases (and counts it)', async () => {
-    const seeded = Array.from({ length: 180 }, (_, i) => `seed${String(i).padStart(6, '0')}`);
+  it('answers edge_full at 150 live base records (and counts it)', async () => {
+    const seeded = Array.from({ length: 150 }, (_, i) => `seed${String(i).padStart(6, '0')}`);
     await env.DB.batch(seeded.flatMap((slug, i) => [
       env.DB.prepare("INSERT INTO macs (slug, pub, status, created_at) VALUES (?1, ?2, 'active', ?3)").bind(slug, `seedpub${i}`, nowS()),
       env.DB.prepare('INSERT INTO leases (slug, lease_id, tunnel_id, record_id, net, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(slug, `seedlease${String(i).padStart(7, '0')}`, `seedtunnel${i}`, `seedrec${i}`, `net${i}`, nowS()),
+      env.DB.prepare("INSERT INTO lease_hosts (label, slug, lease_id, record_id, pool, created_at) VALUES (?1, ?1, ?2, ?3, 'base', ?4)").bind(slug, `seedlease${String(i).padStart(7, '0')}`, `seedrec${i}`, nowS()),
     ]));
     try {
       const mac = await registeredMac();
       const r = await takeLease(mac);
       expect(r.status).toBe(503);
-      expect((await r.json<{ error: string }>()).error).toBe('edge_full');
+      expect(await r.json<{ error: string; pool: string }>()).toEqual({ error: 'edge_full', pool: 'base' });
       const st = await (await stats()).json<{ counters: Record<string, number>; liveLeases: number }>();
       expect(st.counters.edge_full).toBeGreaterThanOrEqual(1);
-      expect(st.liveLeases).toBeGreaterThanOrEqual(180);
+      expect(st.counters.hosts_full_base).toBeGreaterThanOrEqual(1);
+      expect(st.liveLeases).toBeGreaterThanOrEqual(150);
     } finally {
       await env.DB.batch(seeded.flatMap((slug) => [
+        env.DB.prepare('DELETE FROM lease_hosts WHERE slug = ?1').bind(slug),
         env.DB.prepare('DELETE FROM leases WHERE slug = ?1').bind(slug),
         env.DB.prepare('DELETE FROM macs WHERE slug = ?1').bind(slug),
       ]));

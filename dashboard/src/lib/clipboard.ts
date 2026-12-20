@@ -13,6 +13,8 @@
  * The browser paths remain for the plain web dashboard, which has no WKWebView bug.
  */
 
+import { haptic } from './haptics';
+
 export type ClipboardStrategy = 'tauri' | 'exec-command' | 'navigator';
 
 /** The Turkish signature string from issue #171 — a copy of this must arrive byte-identical. */
@@ -75,6 +77,7 @@ function copyViaExecCommand(text: string): boolean {
 export function copyPreservingUnicode(text: string): Promise<boolean> {
   return runClipboardStrategies(text, clipboardStrategyOrder(isDesktopShell())).then((ok) => {
     if (!ok) console.warn('[clipboard] copy failed: no clipboard strategy succeeded');
+    haptic(ok ? 'success' : 'error');
     return ok;
   });
 }
@@ -105,4 +108,19 @@ async function runClipboardStrategies(text: string, order: ClipboardStrategy[]):
     }
   }
   return false;
+}
+
+/**
+ * The plain async-clipboard copy the chat's Copy buttons use, with the phone's success / error
+ * haptic (lib/haptics.ts) on the result: one place, so every copy button feels the same.
+ */
+export function writeClipboard(text: string): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+    haptic('error');
+    return Promise.resolve(false);
+  }
+  return navigator.clipboard.writeText(text).then(
+    () => { haptic('success'); return true; },
+    () => { haptic('error'); return false; },
+  );
 }

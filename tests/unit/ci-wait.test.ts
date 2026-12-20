@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_SLICE_S, ciWait, failedLogBlock, maskLog, type CiWaitDeps } from '../../src/lib/ci-wait.js';
+import { AGENT_SLICE_S, URL_SLICE_S, ciWait, deployUrl, failedLogBlock, maskLog, realProbe, type CiWaitDeps } from '../../src/lib/ci-wait.js';
 
 /** `ci wait` against a fake gh and an injected clock (D5, C4, AC3). */
 function fakeWorld(runSeconds: number, conclusion = 'success') {
@@ -115,5 +115,73 @@ describe('ci wait', () => {
     expect(maskLog('API_KEY=sk_live_x')).toBe('API_KEY=***');
     const block = failedLogBlock('x'.repeat(300 * 1024));
     expect(Buffer.byteLength(block[1])).toBeLessThanOrEqual(200 * 1024);
+  });
+});
+
+/** `ci wait --url`: a deploy's one bounded wait (slowness audit unit 7). */
+describe('ci wait --url', () => {
+  function site(liveAt: number, body = 'v2 is here') {
+    let now = 0;
+    const urls: string[] = [];
+    const deps: CiWaitDeps = {
+      inAgent: true, gh: null, now: () => now, sleep: async (ms) => { now += ms; },
+      probe: async (url) => { urls.push(url); return now >= liveAt * 1000 ? { status: 200, body } : { status: 503, body: 'deploying' }; },
+    };
+    return { deps, urls, at: () => now };
+  }
+  it('live after the deploy comes up: exit 0, "live <url>", stops at once', async () => {
+    const w = site(95);
+    const r = await ciWait({ url: 'https://staging.example.com/yeni-yil?x=1' }, w.deps);
+    expect(r.exit).toBe(0);
+    expect(r.lines[0]).toMatch(/^ci wait: up https:\/\/staging\.example\.com\/yeni-yil\?x=1 after 100s \(HTTP 200\)\. With no --expect this cannot tell the old build/);
+    expect(w.urls.length).toBe(11);
+  });
+  it('never live: ends as failed at the 300 s bound with the last answer, no rerun hint', async () => {
+    const w = site(10_000);
+    const r = await ciWait({ url: 'https://staging.example.com' }, w.deps);
+    expect(r.exit).toBe(1);
+    expect(w.at()).toBe(URL_SLICE_S * 1000);
+    expect(r.lines[0]).toMatch(/failed: https:\/\/staging\.example\.com\/ is not live after 300s \(last: HTTP 503\)/);
+    expect(r.lines[0]).toMatch(/never loop/);
+  });
+  it('--expect: a 200 without the text is up but unconfirmed (exit 3), never "failed"; with it, live', async () => {
+    const w = site(0, 'old page');
+    const r = await ciWait({ url: 'https://s.example.com', expect: 'new-year', slice: '30' }, w.deps);
+    expect(r.exit).toBe(3);
+    expect(r.lines[0]).toMatch(/^ci wait: up https:\/\/s\.example\.com\/ after 30s \(HTTP 200\), but the expected text is not in its HTML: the new version is not confirmed/);
+    const ok = await ciWait({ url: 'https://s.example.com', expect: 'v2' }, site(0).deps);
+    expect(ok.exit).toBe(0);
+    expect(ok.lines[0]).toMatch(/^ci wait: live /);
+  });
+  it('the ops card login goes only to its own origin', async () => {
+    const seen: (string | undefined)[] = [];
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (_u: string, init: { headers: Record<string, string> }) => { seen.push(init.headers.authorization); return new Response('ok', { status: 200 }); }) as unknown as typeof fetch;
+    try {
+      const p = realProbe({ username: 'u', password: 'p', origin: 'https://staging.example.com' });
+      await p('https://staging.example.com/x');
+      await p('https://other.example.com/x');
+    } finally { globalThis.fetch = orig; }
+    expect(seen).toEqual([`Basic ${Buffer.from('u:p').toString('base64')}`, undefined]);
+  });
+  it('a network error is the last answer, never a crash', async () => {
+    let now = 0;
+    const r = await ciWait({ url: 'https://down.example.com', slice: '20' }, { inAgent: true, gh: null, now: () => now, sleep: async (ms) => { now += ms; }, probe: async () => ({ error: 'getaddrinfo ENOTFOUND down.example.com' }) });
+    expect(r.exit).toBe(1);
+    expect(r.lines[0]).toMatch(/last: getaddrinfo ENOTFOUND/);
+  });
+  it('bad input never reaches the network', async () => {
+    for (const opts of [{ url: 'file:///etc/passwd' }, { url: 'https://u:p@x.com' }, { url: 'https://x.com/a b' }, { url: 'ftp://x.com' }, { url: 'https://x.com', runId: '1' }, { url: 'https://x.com', expect: '' }, { url: 'https://x.com', slice: '-1' }, { expect: 'x', runId: '1' }]) {
+      const w = site(0);
+      const r = await ciWait(opts, w.deps);
+      expect(r.exit).toBe(2);
+      expect(w.urls).toHaveLength(0);
+    }
+    expect(deployUrl('http://localhost:5173/x')).not.toBeNull();
+  });
+  it('--slice is capped at 540 s in an agent session', async () => {
+    const w = site(10_000);
+    await ciWait({ url: 'https://x.com', slice: '9000' }, w.deps);
+    expect(w.at()).toBe(AGENT_SLICE_S * 1000);
   });
 });

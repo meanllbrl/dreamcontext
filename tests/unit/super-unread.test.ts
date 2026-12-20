@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { superRowMarks } from '../../dashboard/src/components/sleepy/super/sessionHome';
 import type { SuperQueueItem } from '../../dashboard/src/lib/superTypes';
 import {
-  DWELL_MS, GLIDE_REACH, PROSE_LANDING, SAME_MESSAGE_MS, START_SLACK, SUPER_QUESTION_EVENT, advanceDwell, landingFor, readSide, startInView, startSeen, startSide, chooseLine, firstMountedRow, glideEase, glideFrom, leadIndex, mergeMarks, mostlyVisible, newestRead, ownerCanRead, sideOf, unreadOf, unreadSinceRead, unreadUnits, wordsKey, withRead,
+  DWELL_MS, GLIDE_REACH, bottomReadDelay, ownSendMovesLine, PROSE_LANDING, SAME_MESSAGE_MS, START_SLACK, SUPER_QUESTION_EVENT, advanceDwell, landingFor, readSide, startInView, startSeen, startSide, chooseLine, firstMountedRow, glideEase, glideFrom, leadIndex, mergeMarks, mostlyVisible, newestRead, ownerCanRead, sideOf, unreadOf, unreadSinceRead, unreadUnits, wordsKey, withRead,
   type ReadMarks, type UnreadItem,
 } from '../../dashboard/src/components/sleepy/super/superUnread';
 
@@ -191,6 +191,25 @@ describe('the reading rule', () => {
     expect(advanceDwell(a.started, ['k'], DWELL_MS).seen).toEqual(['k']);
   });
 
+  it('the bottom reached by a scroll reads at once; his own send moves the line (owner 2026-12-13)', () => {
+    // "Ben mesaj attıysam ve en aşağıya bir kere kaydıysam öncekilerin hepsini okumuşumdur":
+    // arriving at the bottom is a read now, never a second later (he may leave before that).
+    expect(bottomReadDelay('arrived')).toBe(0);
+    expect(bottomReadDelay('resting')).toBe(DWELL_MS);
+    // A message sent in this pane moves the line; the one found at opening never does.
+    expect(ownSendMovesLine(0, 1000)).toBe(false);
+    expect(ownSendMovesLine(1000, 1000)).toBe(false);
+    expect(ownSendMovesLine(1000, 2000)).toBe(true);
+    const hook = readFileSync('dashboard/src/components/sleepy/super/useSuperUnread.ts', 'utf8');
+    expect(hook).toContain("scroller?.addEventListener('scroll', arrived, { passive: true });");
+    expect(hook).toContain('if (wait <= 0) { if (dwell) { clearTimeout(dwell); dwell = null; } sendSeenRef.current(lastItem); return; }');
+    expect(hook).toContain('if (ownSendMovesLine(before, ownerAt)) sendSeenRef.current(`own:${ownerAt}`);');
+    // Whatever was read up to his newest message or the seen line never leads an opening.
+    const units = [{ key: 't:a', ts: 100, itemId: 'a', question: null }, { key: 't:b', ts: 200, itemId: 'b', question: null }, { key: 't:c', ts: 400, itemId: 'c', question: null }];
+    expect(unreadOf(units, { since: 0, read: [] }, 300).map((u) => u.itemId)).toEqual(['c']);
+    expect(unreadOf(units, { since: 0, read: [], seenAt: 400 }, 0)).toEqual([]);
+  });
+
   it('leaving the view loses the time, so scrolling past never adds up', () => {
     const a = advanceDwell(new Map(), ['k'], 0);
     const gone = advanceDwell(a.started, [], 500);
@@ -349,5 +368,33 @@ describe('an open question keeps the row asking until it is answered, read or no
   it('answered or closed: the row stops asking', () => {
     expect(superRowMarks({ children: {}, queue: [question(false), childQuestion(false)] }).asking).toBe(false);
     expect(superRowMarks({ children: {}, queue: [] }).asking).toBe(false);
+  });
+});
+
+describe('the server verdict decides the pane\'s units (okunmadi-sayisi C4, D7: countBatches)', () => {
+  const ev = (id: string, batch: string, ts: number): UnreadItem => user(id, `[super events] batch=${batch} items=1\n- item=q1 child=abc event=done`, ts);
+  const units = (items: UnreadItem[], count: string[], fold = true) => unreadUnits(items, { fold, ownerBatches: [], openQuestions: [], countBatches: count });
+
+  it('an event turn is a unit only when its batch counted; nothing under a silent one is', () => {
+    const items = [ev('e1', 'b1', 10), text('r1', 'step done', 11), ev('e2', 'b2', 20), text('r2', 'login shipped', 21)];
+    // The same job saying done again folds into the first line: the unit sits on the line drawn.
+    expect(units(items, ['b2']).map((u) => u.itemId)).toEqual(['e1']);
+    expect(units(items, ['b2'], false).map((u) => u.itemId)).toEqual(['r2']);
+    expect(units(items, [])).toEqual([]);
+    // Another job's line is its own: the unit is on it.
+    const other = [ev('e1', 'b1', 10), text('r1', 'step done', 11), user('e3', '[super events] batch=b3 items=1\n- item=q2 child=xyz event=done', 30), text('r3', 'other job', 31)];
+    expect(units(other, ['b3']).map((u) => u.itemId)).toEqual(['e3']);
+  });
+
+  it('three prose blocks answering one message are one unit, its last block', () => {
+    const items = [user('u', 'ship it', 10), text('a', 'One.', 11), text('b', 'Two.', 12), text('c', 'Three.', 13)];
+    expect(units(items, []).map((u) => u.itemId)).toEqual(['c']);
+    // Without the server's ring (an older server, a phone mirror): every block, as before.
+    expect(unreadUnits(items, { fold: true, ownerBatches: [], openQuestions: [] }).map((u) => u.itemId)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('a question still counts under a silent event turn', () => {
+    const got = unreadUnits([ev('e1', 'b1', 10)], { fold: true, ownerBatches: [], openQuestions: [{ id: 'q', createdAt: 11 }], countBatches: [] });
+    expect(got.map((u) => u.question)).toEqual(['q']);
   });
 });

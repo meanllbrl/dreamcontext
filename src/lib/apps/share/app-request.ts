@@ -484,6 +484,17 @@ export function openAppRequests(): Array<{ id: string; vault: string; view: AppC
  * into a chat. Proposal ids only: a request id reads the grant (`apps grant`), a proposal id only
  * the card.
  */
+/**
+ * The App requests' state as one short string (plan yeniden-indirme-kok C2, the `apps` kind):
+ * every request's id and state after the sweep, so an expiry by time moves it too.
+ */
+export function appRequestsStamp(now = Date.now()): string {
+  sweep(now);
+  let out = '';
+  for (const [id, r] of requests) out += `${id}:${stateOf(r, now)};`;
+  return out;
+}
+
 export function waitingAppCards(vault: string, now = Date.now()): string[] {
   sweep(now);
   return [...requests.values()]

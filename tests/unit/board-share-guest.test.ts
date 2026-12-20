@@ -2,7 +2,7 @@
 // projection), which viewer files it may load (the share.html manifest closure), the closed GET
 // table through a real share listener, and the two ways a board's end closes its link.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
@@ -14,6 +14,7 @@ import type { WhiteboardElement } from '../../src/lib/whiteboards/widgets.js';
 import { VIEWER_CSP, setShareViewerDirForTests, viewerAssets } from '../../src/server/shares/board-kind.js';
 import { handleWhiteboardDelete } from '../../src/server/routes/whiteboards.js';
 import { closeAllShares, closeShare, getShare, openShare, type Share } from '../../src/server/shares/registry.js';
+import { GUEST_FILE_MAX_BYTES } from '../../src/server/shares/guest-writes.js';
 import { fakeWorld, openAndWait, sessionCookie, viaTunnel, waitFor, type FakeWorld } from './share-fixture.js';
 
 const el = (id: string, patch: Record<string, unknown>): WhiteboardElement => ({ id, type: 'rectangle', version: 1, ...patch });
@@ -589,6 +590,96 @@ describe('Edit level: the caps, the address and link limits, the board name, a s
     expect(await bytes()).toBe(before);
     const board = await readBoard();
     expect(board.elements.find((e) => e.id === 'in-lock' || e.id === 'in-body')).toBeUndefined();
+  });
+});
+
+describe('Edit level: a guest adds a picture (owner 2 Dec: paste, drop, the image tool)', () => {
+  let share: Share;
+  let bslug: string;
+  let h: Record<string, string>;
+  const PIC2 = Buffer.concat([PNG, Buffer.from('guest-2')]);
+  const id2 = fileIdFor(PIC2);
+  const up = (id: string, bytes: Buffer, extra: Record<string, string | undefined> = {}) =>
+    viaTunnel(share, 'POST', `/__share/files/${id}`, { ...h, 'content-type': 'image/png', ...extra }, bytes);
+  const img = (id: string, fileId: string): WhiteboardElement => ({ id, type: 'image', x: 0, y: 0, width: 40, height: 40, version: 1, versionNonce: 9, index: `a${id}`.replace(/[^0-9A-Za-z]/g, 'x'), fileId, status: 'pending', scale: [1, 1] });
+  const filesDir = () => join(ctx, 'whiteboards', bslug, 'files');
+  const readBoard = async () => (await (await import('../../src/lib/whiteboards/store.js')).readWhiteboard(ctx, bslug)).board;
+
+  beforeAll(async () => {
+    w.now += 120_000;
+    bslug = createWhiteboard(ctx, 'Resimli Pano').slug;
+    share = await openAndWait(() => openShare({ kind: 'board', vault: 'northwind', slug: bslug, access: 'edit' }).share);
+    const cookie = sessionCookie(await viaTunnel(share, 'GET', `/k/${share.token}`, { accept: 'text/html', 'cf-connecting-ip': '203.0.113.40' }));
+    h = { cookie, origin: share.origin ?? '', 'cf-connecting-ip': '203.0.113.40' };
+    expect((await viaTunnel(share, 'POST', '/__share/name', { ...h, 'content-type': 'application/json' }, JSON.stringify({ name: 'Zeynep' }))).status).toBe(200);
+  });
+  afterAll(async () => { await closeAllShares('owner'); });
+
+  it('the picture goes up, the save carrying it lands, the guest reads it back and the owner has it on disk', async () => {
+    const r = await up(id2, PIC2);
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body)).toEqual({ id: id2, mimeType: 'image/png' });
+    const s = await viaTunnel(share, 'PUT', '/__share/board', { ...h, 'content-type': 'application/json' }, JSON.stringify({ elements: [img('gimg', id2)] }));
+    expect(s.status).toBe(200);
+    expect(JSON.parse(s.body).dropped).toEqual([]);
+    expect((await readBoard()).elements.find((e) => e.id === 'gimg')?.fileId).toBe(id2);
+    const back = await viaTunnel(share, 'GET', `/__share/files/${id2}`, { cookie: h.cookie });
+    expect(back.status).toBe(200);
+    expect(back.headers['content-type']).toBe('image/png');
+    const { readBoardFile } = await import('../../src/lib/whiteboards/files.js');
+    expect(readBoardFile(ctx, bslug, id2).bytes.equals(PIC2)).toBe(true);
+  });
+
+  it('the gate holds: wrong Origin, no session, a non-picture type, not a picture by its bytes, a bad id', async () => {
+    const P = Buffer.concat([PNG, Buffer.from('gate')]);
+    const id = fileIdFor(P);
+    expect(JSON.parse((await up(id, P, { origin: 'https://evil.example' })).body).error).toBe('bad_origin');
+    expect((await up(id, P, { cookie: undefined })).status).toBe(401);
+    expect((await up(id, P, { 'content-type': 'image/svg+xml' })).status).toBe(415);
+    expect((await up(id, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))).status).toBe(400);
+    expect([404, 405]).toContain((await up('..%2F..%2Fescape', P)).status);
+    expect(existsSync(join(filesDir(), `${id}.png`))).toBe(false);
+  });
+
+  it('an id already stored with other bytes is refused (a guest never reaches a hidden picture by its id)', async () => {
+    const r = await up(id2, Buffer.concat([PNG, Buffer.from('forged')]));
+    expect(r.status).toBe(400);
+    expect(JSON.parse(r.body).error).toBe('bad_picture');
+  });
+
+  it('a picture over the guest cap is 413 and nothing is stored', async () => {
+    const big = Buffer.concat([PNG, Buffer.alloc(GUEST_FILE_MAX_BYTES + 10)]);
+    const r = await up(fileIdFor(big), big);
+    expect(r.status).toBe(413);
+    expect(existsSync(join(filesDir(), `${fileIdFor(big)}.png`))).toBe(false);
+  });
+
+  it('a symlinked files folder is refused, nothing written through it', async () => {
+    const other = createWhiteboard(ctx, 'Bağlı Pano').slug;
+    const outside = mkdtempSync(join(tmpdir(), 'dc-guest-outside-'));
+    symlinkSync(outside, join(ctx, 'whiteboards', other, 'files'));
+    const s2 = await openAndWait(() => openShare({ kind: 'board', vault: 'northwind', slug: other, access: 'edit' }).share);
+    const cookie = sessionCookie(await viaTunnel(s2, 'GET', `/k/${s2.token}`, { accept: 'text/html', 'cf-connecting-ip': '203.0.113.41' }));
+    const hh = { cookie, origin: s2.origin ?? '', 'cf-connecting-ip': '203.0.113.41' };
+    await viaTunnel(s2, 'POST', '/__share/name', { ...hh, 'content-type': 'application/json' }, JSON.stringify({ name: 'Can' }));
+    const P = Buffer.concat([PNG, Buffer.from('link')]);
+    const r = await viaTunnel(s2, 'POST', `/__share/files/${fileIdFor(P)}`, { ...hh, 'content-type': 'image/png' }, P);
+    expect(r.status).toBe(400);
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it('at View and Comment a guest cannot add a picture', async () => {
+    for (const access of ['view', 'comment'] as const) {
+      const b = createWhiteboard(ctx, `Salt ${access}`).slug;
+      const s = await openAndWait(() => openShare({ kind: 'board', vault: 'northwind', slug: b, access }).share);
+      const cookie = sessionCookie(await viaTunnel(s, 'GET', `/k/${s.token}`, { accept: 'text/html', 'cf-connecting-ip': '203.0.113.42' }));
+      const hh = { cookie, origin: s.origin ?? '', 'cf-connecting-ip': '203.0.113.42' };
+      if (access === 'comment') await viaTunnel(s, 'POST', '/__share/name', { ...hh, 'content-type': 'application/json' }, JSON.stringify({ name: 'Ece' }));
+      const P = Buffer.concat([PNG, Buffer.from(access)]);
+      const r = await viaTunnel(s, 'POST', `/__share/files/${fileIdFor(P)}`, { ...hh, 'content-type': 'image/png' }, P);
+      expect(r.status).toBe(403);
+      expect(existsSync(join(ctx, 'whiteboards', b, 'files', `${fileIdFor(P)}.png`))).toBe(false);
+    }
   });
 });
 

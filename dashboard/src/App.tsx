@@ -1,11 +1,14 @@
 import { embedGrant } from './lib/frameGuard';
-import { EmbedRoot } from './components/embed/EmbedRoot';
+import { lazyWithReload } from './lib/lazyWithReload';
 import { ShellModeProvider } from './lib/uxMode';
-import { markOpenedForLink } from './lib/windowLaunch';
-import { LauncherRoot } from './pages/LauncherRoot';
+import { markOpenedForLink, markPageRequested } from './lib/windowLaunch';
+import { isShellPage } from './lib/shellPage';
+import { LauncherRoot } from './components/layout/LauncherRoot';
+import { Part } from './lib/parts';
 import { Component, Suspense, lazy, type ReactNode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createInstanceQueryClient, registerInstanceClient } from './lib/instanceQueryClient';
+import { useChangeFeed } from './hooks/useChangeFeed';
 import { initWindowActivity } from './lib/windowActivity';
 import { initAgentSettingsFromServer, readAgentSettings } from './lib/agentSettings';
 import { initLightMode } from './lib/lightMode';
@@ -13,15 +16,10 @@ import { initMotionClock } from './lib/motionClock';
 import { ThemeProvider } from './context/ThemeContext';
 import { I18nProvider } from './context/I18nContext';
 import { WindowChrome } from './components/layout/WindowChrome';
-import { ChecklistWindow } from './components/checklist/ChecklistWindow';
-import { Notch, ASSISTANT_VAULT } from './components/assistant/Notch';
+import { ASSISTANT_VAULT } from './components/assistant/assistantVault';
 import { VaultProvider } from './context/VaultContext';
-import { ViewerWindow } from './components/appLink/ViewerWindow';
-import { InboxWindow } from './components/appLink/InboxWindow';
 import { isStartIntent, type StartIntent } from './lib/desktop';
 import { isMacPhoneSurface } from './lib/phoneSurface';
-import './styles/global.css';
-import './styles/tags.css';
 
 /*
  * Boot, before the first QueryClient polls: the window's focus/visibility (every poll and every
@@ -100,13 +98,21 @@ const PresentWindow = lazy(() => import('./components/appLink/PresentWindow'));
 /** `?boardprint=<slug>`: a whiteboard drawn for `dreamcontext whiteboard export` (headless). */
 const boardPrintSlug = params.get('boardprint');
 const BoardPrint = lazy(() => import('./components/whiteboard/BoardPrint'));
+/** `?embed=`: an App's window showing one dreamcontext screen. Its own chunk: it pulls the Tasks,
+ *  Roadmap and AI Team pages, which no other window needs at boot (super/telefon-hiz). */
+const EmbedRoot = lazyWithReload('EmbedRoot', () => import('./components/embed/EmbedRoot').then((m) => ({ default: m.EmbedRoot })));
 /** `?inbox=1`: the Notifications window (`openInboxWindow`). */
 const inboxMode = params.get('inbox') === '1';
+/** `?haptik=1`: the phone's haptic test on a page of its own (no Mac link needed). */
+const haptikMode = params.has('haptik');
+const HaptikPage = lazy(() => import('./components/phone/HaptikPage'));
 /**
  * `&open=<dreamcontext:// link>`: the link this project window was built to land. Read once and
  * then taken OFF the URL, so a reload of the window does not land the same link again.
  */
 const initialLink = params.get('open');
+/** `?page=<page>`: the page this window was asked to show wins over the first Chat (windowLaunch.ts). */
+if (isShellPage(params.get('page'))) markPageRequested();
 if (initialLink !== null) {
   markOpenedForLink();
   try {
@@ -141,20 +147,34 @@ const viewerBus = new EventTarget();
 const assistantBus = new EventTarget();
 
 export function App() {
+  // The window client follows the machine's kinds (C4): the launcher list, the Space chips.
+  useChangeFeed(windowQueryClient, 'global');
   // An app's window, embedding one dreamcontext screen (`?embed=`, plan r19 W4).
   const embed = embedGrant();
-  if (embed) return <ErrorBoundary><EmbedRoot grant={embed} /></ErrorBoundary>;
+  if (embed) return <ErrorBoundary><Suspense fallback={null}><EmbedRoot grant={embed} /></Suspense></ErrorBoundary>;
 
   // The pinned checklist window (`?checklist=<id>`) — a separate, narrow-capability OS
   // window (plan §1.9). `ThemeProvider` is mandatory here, not decorative: it is what writes
   // `data-theme` onto <html>, which the whole dark palette (and `MarkdownPreview`, which
   // renders item text) is keyed off. This window makes zero API calls and never pins an
   // active vault — `vault` is read straight off the URL and passed through as a plain prop.
+  if (haptikMode) {
+    return (
+      <ErrorBoundary>
+        <ThemeProvider>
+          <I18nProvider>
+            <Suspense fallback={null}><HaptikPage /></Suspense>
+          </I18nProvider>
+        </ThemeProvider>
+      </ErrorBoundary>
+    );
+  }
+
   if (checklistId) {
     return (
       <ErrorBoundary>
         <ThemeProvider>
-          <ChecklistWindow id={checklistId} vault={params.get('vault')} />
+          <Part of="windows" render={(m) => <m.ChecklistWindow id={checklistId} vault={params.get('vault')} />} />
         </ThemeProvider>
       </ErrorBoundary>
     );
@@ -176,7 +196,7 @@ export function App() {
           <QueryClientProvider client={windowQueryClient}>
             <I18nProvider>
               <VaultProvider vault={ASSISTANT_VAULT} instanceId="assistant" isActive bus={assistantBus}>
-                <Notch />
+                <Part of="windows" render={(m) => <m.Notch />} />
               </VaultProvider>
             </I18nProvider>
           </QueryClientProvider>
@@ -215,7 +235,7 @@ export function App() {
           <QueryClientProvider client={windowQueryClient}>
             <I18nProvider>
               <VaultProvider vault={vault} instanceId="viewer" isActive bus={viewerBus}>
-                <ViewerWindow path={viewerPath} />
+                <Part of="windows" render={(m) => <m.ViewerWindow path={viewerPath} />} />
               </VaultProvider>
             </I18nProvider>
           </QueryClientProvider>
@@ -249,7 +269,7 @@ export function App() {
         <ThemeProvider>
           <QueryClientProvider client={windowQueryClient}>
             <I18nProvider>
-              <InboxWindow />
+              <Part of="windows" render={(m) => <m.InboxWindow />} />
             </I18nProvider>
           </QueryClientProvider>
         </ThemeProvider>

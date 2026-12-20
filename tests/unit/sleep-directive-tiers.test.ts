@@ -14,10 +14,10 @@ import {
 } from '../../src/lib/sleep-consolidation.js';
 
 /**
- * Past Must Sleep the directive used to read the same at debt 60 and 175, and it
- * was injected into builder and automation sessions that cannot sleep at all.
- * These tests pin the three tiers (their edges are the thresholds sleep already
- * runs on) and the spawned-session silence.
+ * hafiza-yeni-yon D8, D11: sleep runs on its own, so no directive asks an agent to sleep at any
+ * debt. The tier ladder survives only as depth logic (`mustSleepTier`); the session-start line is
+ * the one off notice, and only on a machine where background sleep is off. A spawned session
+ * hears nothing at all.
  */
 
 function baseState(over: Partial<SleepState> = {}): SleepState {
@@ -34,7 +34,7 @@ function baseState(over: Partial<SleepState> = {}): SleepState {
     knowledge_access: {},
     dashboard_changes: [],
     compaction_log: [],
-    recall_mode: 'hybrid',
+    recall_mode: 'haiku',
     consolidation_depth: null,
     pendingMigrationNotices: [],
     ...over,
@@ -72,42 +72,33 @@ describe('mustSleepTier', () => {
   });
 });
 
-describe('the Must Sleep directive names its tier', () => {
-  it.each([
-    [60, MUST_SLEEP_TIER_HEADERS.required],
-    [89, MUST_SLEEP_TIER_HEADERS.required],
-    [90, MUST_SLEEP_TIER_HEADERS.deep],
-    [119, MUST_SLEEP_TIER_HEADERS.deep],
-    [120, MUST_SLEEP_TIER_HEADERS.overdue],
-  ] as const)('SessionStart directive at debt %i starts with its header', (debt, header) => {
-    const d = getConsolidationDirective(baseState({ debt }))!;
-    expect(d.split('\n')[0]).toBe(header);
-    expect(d).toContain(`Sleep debt is ${debt}`);
-    expect(d).toContain('dreamcontext sleep start');
+describe('no directive asks for a sleep (D8, D11)', () => {
+  it.each([0, 60, 89, 90, 120, 300])('debt %i with background sleep on: no directive, no reminder', (debt) => {
+    expect(getConsolidationDirective(baseState({ debt, bookmarks: [critical] }))).toBeNull();
+    expect(userPromptReminder(baseState({ debt, bookmarks: [critical] }))).toBeNull();
   });
 
-  it('every tier keeps the CONSOLIDATION REQUIRED marker, and only the right tier carries its suffix', () => {
-    for (const debt of [60, 90, 120]) {
-      expect(getConsolidationDirective(baseState({ debt }))).toContain('CONSOLIDATION REQUIRED');
-      expect(userPromptReminder(baseState({ debt }))).toContain('CONSOLIDATION REQUIRED');
+  it('with background sleep off: one off line at session start, never a tier header, never per prompt', () => {
+    for (const debt of [0, 60, 120]) {
+      const d = getConsolidationDirective(baseState({ debt }), undefined, OFF)!;
+      expect(d).toMatch(/^Auto-sleep is off on this machine; /);
+      expect(d.split('\n')).toHaveLength(1);
+      for (const header of Object.values(MUST_SLEEP_TIER_HEADERS)) expect(d).not.toContain(header);
+      expect(d).not.toContain('CONSOLIDATION');
+      expect(userPromptReminder(baseState({ debt }), undefined, OFF)).toBeNull();
     }
-    expect(userPromptReminder(baseState({ debt: 60 }))).not.toMatch(/DEEP CYCLE|OVERDUE/);
-    expect(userPromptReminder(baseState({ debt: 90 }))).toContain('CONSOLIDATION REQUIRED: DEEP CYCLE');
-    expect(userPromptReminder(baseState({ debt: 120 }))).toContain('CONSOLIDATION REQUIRED: OVERDUE');
   });
 
-  it('the overdue tier says it overrides the cooldown, and fires through one', () => {
-    const justSlept = baseState({
-      debt: 130,
-      last_consolidated_at: new Date(Date.now() - SLEEP_COOLDOWN_MS / 10).toISOString(),
-    });
-    expect(getConsolidationDirective(justSlept)).toContain(MUST_SLEEP_TIER_HEADERS.overdue);
-    expect(getConsolidationDirective(justSlept)).toContain('overrides the post-sleep cooldown');
+  it('the off line says how long ago the last sleep was', () => {
+    const twoDays = baseState({ last_consolidated_at: new Date(Date.now() - 2 * 86_400_000 - 60_000).toISOString() });
+    expect(getConsolidationDirective(twoDays, undefined, OFF)).toContain('last sleep 2 days ago');
+    expect(getConsolidationDirective(baseState(), undefined, OFF)).toContain('no sleep has run yet');
   });
 
-  it('tiers follow configured thresholds end to end', () => {
+  it('a configured ladder changes nothing: still no directive while on', () => {
     const custom = resolveSleepThresholds({ thresholds: { drowsy: 16, sleepy: 27, mustSleep: 40 } });
-    expect(getConsolidationDirective(baseState({ debt: 60 }), custom)).toContain(MUST_SLEEP_TIER_HEADERS.deep);
+    expect(getConsolidationDirective(baseState({ debt: 60 }), custom)).toBeNull();
+    expect(SLEEP_COOLDOWN_MS).toBeGreaterThan(0);
   });
 
   it('no em dash in any directive or reminder, across the whole debt range and every branch', () => {
@@ -152,7 +143,7 @@ describe('a spawned session is never told to sleep', () => {
     expect(userPromptReminder(baseState({ debt: 200 }), undefined, on, spawned)).toBeNull();
   });
 
-  it('a human session (the default origin) still gets the directive', () => {
-    expect(getConsolidationDirective(baseState({ debt: 200 }), undefined, OFF)).toContain('CONSOLIDATION REQUIRED');
+  it('a human session (the default origin) with background sleep off still gets the off line', () => {
+    expect(getConsolidationDirective(baseState({ debt: 200 }), undefined, OFF)).toContain('Auto-sleep is off on this machine');
   });
 });

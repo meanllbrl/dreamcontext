@@ -8,7 +8,8 @@ import { useApi } from '../context/VaultContext';
 import type { ApiClient } from '../api/client';
 
 export type ShareKind = 'app' | 'board';
-export type ShareState = 'starting' | 'open' | 'closing' | 'broken';
+/** `closed`: a fixed App link the owner closed; its token, password and guests are kept (app-sabit-pwa D5). */
+export type ShareState = 'starting' | 'open' | 'closing' | 'broken' | 'closed';
 export type ShareStage = 'download' | 'tunnel' | 'probe' | 'copy';
 /** What a board link's guests may do (wb-paylasim-yetki D1); an app link is always `view`. */
 export type ShareAccess = 'view' | 'comment' | 'edit';
@@ -24,15 +25,27 @@ export interface LiveShare {
   stage: ShareStage | null;
   error?: string;
   people: number;
-  /** The connected guests' names (plain text, shown with the guest label). */
-  guests: string[];
+  /**
+   * A board: the connected guests' names (plain text, shown with the guest label). A fixed App
+   * link (app-sabit-pwa C7): the devices that hold it, only chains that came back.
+   */
+  guests: Array<string | ShareDevice>;
   access: ShareAccess;
   password: boolean;
+  /** The plain password is still in memory, so the reveal carries it (D7); false after a restart. */
+  passwordShown?: boolean;
+  /** The link is the App's permanent `https://<slug>-<key>.dreamcontext.app/k/…` (D1); false = today's quick link. */
+  fixed?: boolean;
+  /** `edge_unreachable`: a fixed link whose address is coming back (D13); else a quick App link's fallback reason. */
+  reason?: string;
   ai: boolean;
   openedAt: string;
   /** The board's copy while the Mac sleeps (tahta-uyku-kopya C1-WIRE); an older server sends none. */
   copy?: ShareCopy;
 }
+
+/** One device of a fixed App link (C7): its session chain, its label ("iPhone · ilk 3 Ara · ana ekranda"), its last visit (ISO). */
+export interface ShareDevice { chain: string; label: string; lastSeen: string }
 
 /** C1-WIRE `PublicShare.copy`. */
 export type CopyState = 'off' | 'starting' | 'ok' | 'pushing' | 'budget' | 'error' | 'fallback';
@@ -88,7 +101,9 @@ export function useLiveShares() {
     refetchInterval: (q) => {
       const rows = (q.state.data ?? []) as LiveShare[];
       if (rows.some((s) => s.state === 'starting' || s.state === 'closing')) return 1_000;
-      return rows.length ? 4_000 : 15_000;
+      // No live link: a slow check only (one is started from this Mac's own windows, which
+      // refresh this key themselves; W2 C12).
+      return rows.length ? 4_000 : 60_000;
     },
     staleTime: 500,
   });
@@ -98,8 +113,38 @@ export function openLiveShare(api: ApiClient, input: OpenShareInput): Promise<Li
   return api.ownerPost('/shares', input);
 }
 
-export function revealLiveShare(api: ApiClient, id: string): Promise<{ link: string; password?: string }> {
+/** The reveal (D8, C7): the link, the password while it is still in memory, a fixed link's host. */
+export interface ShareSecret { link: string; password?: string; host?: string }
+
+export function revealLiveShare(api: ApiClient, id: string): Promise<ShareSecret> {
   return api.ownerPost(`/shares/${encodeURIComponent(id)}/reveal`, {});
+}
+
+/** "Linki yenile" (D5): a new token; every guest and their install tickets are out; the password stays. */
+export function renewLiveShare(api: ApiClient, id: string): Promise<{ link: string }> {
+  return api.ownerPost(`/shares/${encodeURIComponent(id)}/renew`, {});
+}
+
+/**
+ * "Çıkar" (D5): one device's session chain and its tickets revoked. The route answers `204` with
+ * no body; the client reads every 2xx as JSON, so the empty body's parse error (raised only after
+ * a 2xx: a refusal is a `RequestError`) is the success it is. Every other error goes up.
+ */
+export async function revokeShareDevice(api: ApiClient, id: string, chain: string): Promise<void> {
+  try {
+    await api.ownerPost(`/shares/${encodeURIComponent(id)}/guests/${encodeURIComponent(chain)}/revoke`, {});
+  } catch (e) {
+    if (e instanceof SyntaxError) return;
+    throw e;
+  }
+}
+
+/**
+ * "Değiştir" after a restart (drawing B): a new password for the open fixed link; whoever is in
+ * stays in. NOT in plan C7: the server route is asked of the wiring lane (see the L3 report).
+ */
+export function changeSharePassword(api: ApiClient, id: string, password: string): Promise<unknown> {
+  return api.ownerPost(`/shares/${encodeURIComponent(id)}/password`, { password });
 }
 
 /** The owner changes an open board link's level; it applies to every connected guest at once (D6). */

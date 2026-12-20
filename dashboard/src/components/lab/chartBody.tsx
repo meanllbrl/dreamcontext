@@ -80,10 +80,8 @@ export function unionTimeKeys(series: Series[]): string[] {
 }
 
 /** Value + unit, formatted the way every lab readout formats it. */
-export function formatValue(v: number | null, unit: string | null): string {
-  if (v === null) return '—';
-  return `${v.toLocaleString()}${unit ? ` ${unit}` : ''}`;
-}
+// Moved to lib/labValueFormat.ts (telefon-kucuk-paket C2); this old home re-exports it.
+export { formatValue } from '../../lib/labValueFormat';
 
 /**
  * A change, never told by colour alone: an arrow icon (up, down, or a flat bar),

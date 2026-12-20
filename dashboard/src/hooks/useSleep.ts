@@ -37,19 +37,27 @@ interface Bookmark {
 }
 
 /** Mirrors `recall_mode` in `_dream_context/state/.sleep.json` (default 'haiku'). */
-export type RecallMode = 'haiku' | 'raw' | 'hybrid' | 'off';
+export type RecallMode = 'haiku' | 'raw' | 'off';
 
 export interface SleepState {
   /** The exact persisted ledger — the sum of finalized session scores. */
   debt: number;
   /**
-   * persisted + provisional. Sessions whose transcript Claude Code has not
-   * flushed yet score `null` and add nothing to `debt`, so the raw ledger
-   * under-reads real work for hours. The server derives this the same way the
-   * CLI's consolidation directives do — display and level on it, not on `debt`.
+   * The sleep score (D8): unreviewed work since the synced review mark, the same number the
+   * background sleep starts on. Display and level on it, not on `debt`.
    * Optional so an older server (or a cached response) degrades to `debt`.
    */
   effective_debt?: number;
+  /** Same value as `effective_debt`, named for what it is. */
+  score?: number;
+  /** What the score is made of. */
+  score_parts?: { sessions: number; brainDiff: number; ownerWords: number; checks: number };
+  /** The score that starts a sleep on this machine: the bar's maximum. */
+  trigger?: number;
+  /** Background sleep is on for this machine. */
+  auto_enabled?: boolean;
+  /** The session ledger alone. */
+  ledger_debt?: number;
   /** The estimated slice of `effective_debt` from sessions awaiting analysis. */
   provisional_debt?: number;
   /** How many sessions that estimate covers. */
@@ -62,7 +70,7 @@ export interface SleepState {
   bookmarks?: Bookmark[];
   dashboard_changes: DashboardChange[];
   recall_mode?: RecallMode;
-  /** The brain's RESOLVED debt ladder from the server. Optional so an older
+  /** The display bands (40%, 67%, 100% of the trigger) from the server. Optional so an older
    *  server (or a cached response) degrades to the shipped defaults. */
   thresholds?: SleepThresholdsPayload;
 }
@@ -84,14 +92,13 @@ export {
   getSleepLevelKey,
   getSleepMood,
   sleepRangeLabels,
+  scoreBands,
 } from './sleepLevels';
 export type { SleepThresholds } from './sleepLevels';
 
 /**
- * The debt value every surface should SHOW and level on: the server's effective
- * debt (persisted + provisional) when present, falling back to the raw ledger.
- * Reading `sleep.debt` directly makes the UI under-read whenever a session's
- * transcript hasn't flushed yet, while the terminal already warns.
+ * The number every surface should SHOW and level on: the server's sleep score (D8) when
+ * present, falling back to the raw ledger for an older server.
  */
 export function displayDebt(sleep: Pick<SleepState, 'debt' | 'effective_debt'>): number {
   return Math.max(0, sleep.effective_debt ?? sleep.debt);
@@ -105,11 +112,7 @@ export function useSleep() {
   });
 }
 
-/**
- * The vault's effective recall mode (default 'haiku'), shared by the search
- * surfaces so they can reflect it — notably: when it's 'hybrid', search runs
- * BM25+dense locally and the Haiku "Intelligent" toggle is redundant (hidden).
- */
+/** The vault's effective recall mode (default 'haiku'). */
 export function useRecallMode(): RecallMode {
   const { data } = useSleep();
   return data?.recall_mode ?? 'haiku';

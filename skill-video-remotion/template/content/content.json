@@ -1,0 +1,11 @@
+{
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "background": {"color": "#10101c"},
+  "hook": {"text": "I wish I knew this 30 days ago…", "highlight": "30 days", "fromSec": 0, "toSec": 3},
+  "captions": {"src": "sample-captions.json", "fromSec": 3, "maxWords": 3, "style": "box"},
+  "endCard": {"startSec": 7.5, "durationSec": 2.5, "title": "Ten minutes a day is enough", "cta": "Try it now"},
+  "disclaimer": null,
+  "showSafeZone": true
+}

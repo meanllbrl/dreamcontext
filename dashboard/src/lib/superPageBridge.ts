@@ -37,7 +37,7 @@ export interface SuperPageSendDetail {
 }
 
 /** A page send's options: `show: false` leaves the dock window where it is. */
-export interface PageSendOptions { show?: boolean }
+export interface PageSendOptions { show?: boolean; onceKey?: string }
 
 /** Only a boolean `false` means "do not show"; every other value is the default. */
 export const hideOf = (opts: PageSendOptions | undefined | null): { show?: false } => (opts && opts.show === false ? { show: false } : {});
@@ -54,6 +54,29 @@ export function sendFromPage(bus: EventTarget, text: string, opts?: PageSendOpti
 
 /** sendFromPage for a caller that can wait: a relayed answer (the board's own window) is awaited. */
 export async function sendFromPageAwait(bus: EventTarget, text: string, opts?: PageSendOptions): Promise<SuperPageSendResult> {
+  // `onceKey`: one delivery per key. The same key sent again within DUP_MS (a double click, a
+  // remount, a retry) is answered as taken without writing twice. Only a caller whose hand-over has
+  // a real identity (the comments send: board + what each comment said) gives one; a typed "evet"
+  // twice is two messages, and a changed comment is a new key.
+  const key = opts?.onceKey;
+  if (!key) return sendOnce(bus, text, opts);
+  const seen = recentSends.get(bus) ?? new Map<string, number | Promise<SuperPageSendResult>>();
+  recentSends.set(bus, seen);
+  const prior = seen.get(key);
+  if (prior instanceof Promise) return prior;
+  if (typeof prior === 'number' && Date.now() - prior < DUP_MS) return { accepted: true };
+  const run = sendOnce(bus, text, opts);
+  seen.set(key, run);
+  const res = await run;
+  if (res.accepted) seen.set(key, Date.now()); else seen.delete(key);
+  return res;
+}
+
+/** How long an accepted message counts as delivered for a repeat of the same words. */
+export const DUP_MS = 20_000;
+const recentSends = new WeakMap<EventTarget, Map<string, number | Promise<SuperPageSendResult>>>();
+
+async function sendOnce(bus: EventTarget, text: string, opts?: PageSendOptions): Promise<SuperPageSendResult> {
   const detail: SuperPageSendDetail = { text, accepted: false, ...hideOf(opts) };
   bus.dispatchEvent(new CustomEvent<SuperPageSendDetail>(SUPER_PAGE_SEND_EVENT, { detail }));
   if (detail.pending) return detail.pending;

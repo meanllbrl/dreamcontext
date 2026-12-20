@@ -7,16 +7,21 @@ import { MSG_REF_RE } from './types.js';
  *    record kept it when the grant was checked. A merge his message names rides as `merge` (D13).
  *  - `rule`: one of his ACTIVE standing rules covers a staging step (D5). `rule` is its id, `words`
  *    its quoted words, cut to MAX_OUTWARD when granted. Staging only, never a merge.
+ *  - `card` (K4, Kitup 16-18 Dec): a `super ask --approve` card showed him the exact command and he
+ *    approved it: `by: 'tap'` he picked its first option (any surface), `by: 'words'` a plain yes of
+ *    his answered it (typed in the card's box, or a message written while it was the open card).
+ *    `card` is that ask item. Only a tap grants a merge with `--admin`, and only of that PR.
  * A record with no `source` is a `msg` grant (made before this build).
  *
  * A grant lives with the job that carries it, never with the ledger it was checked against: the
  * pool row keeps it, and so does the child record (a `--succeeds` hand-over passes it on). Checked
  * once, by the route; a `rule` grant is checked again when its child starts (the rule may be gone).
  */
-export interface OutwardMerge { pr: number; method: 'squash' | 'merge' | 'rebase'; deleteBranch?: boolean }
+export interface OutwardMerge { pr: number; method: 'squash' | 'merge' | 'rebase'; deleteBranch?: boolean; admin?: boolean }
 export type OutwardGrant =
   | { source?: 'msg'; step: string; ref: string; words?: string; merge?: OutwardMerge }
-  | { source: 'rule'; step: string; rule: string; words: string };
+  | { source: 'rule'; step: string; rule: string; words: string }
+  | { source: 'card'; step: string; card: string; by: 'tap' | 'words'; ref?: string; merge?: OutwardMerge };
 
 /** The longest `--outward` line, and the longest words kept beside it. */
 export const MAX_OUTWARD = 300;
@@ -30,8 +35,29 @@ const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 
 /** The one shape of a merge a message of his may grant (D13). */
 export const MERGE_STEP_RE = /^gh pr merge (\d{1,7}) --(squash|merge|rebase)( --delete-branch)?$/;
+/** The one shape of a merge a step card may grant (K4): the same, `--admin` last only here. */
+export const CARD_MERGE_RE = /^gh pr merge (\d{1,7}) --(squash|merge|rebase)( --delete-branch)?( --admin)?$/;
 
 export const isRuleGrant = (o: OutwardGrant | undefined): o is Extract<OutwardGrant, { source: 'rule' }> => o?.source === 'rule';
+export const isCardGrant = (o: OutwardGrant | undefined): o is Extract<OutwardGrant, { source: 'card' }> => o?.source === 'card';
+/** A queue item id as the store writes it (`newQueueId`). */
+const CARD_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The merge a step's exact shape names, or null (`re`: the shape that source may grant). */
+function mergeOf(step: string, re: RegExp): OutwardMerge | null {
+  const shape = re.exec(step.trim());
+  if (!shape) return null;
+  return { pr: Number(shape[1]), method: shape[2] as OutwardMerge['method'], ...(shape[3] ? { deleteBranch: true } : {}), ...(shape[4] ? { admin: true } : {}) };
+}
+
+/** A stored merge equals the one its step names (nothing a hand edit added). */
+function sameMerge(m: unknown, want: OutwardMerge | null): want is OutwardMerge {
+  if (!want || !m || typeof m !== 'object') return false;
+  const r = m as Record<string, unknown>;
+  return r.pr === want.pr && r.method === want.method
+    && (r.deleteBranch === true) === !!want.deleteBranch && (r.deleteBranch === undefined || r.deleteBranch === true)
+    && (r.admin === true) === !!want.admin && (r.admin === undefined || r.admin === true);
+}
 
 /** A grant as a record holds it, or undefined for anything else (the record is local, but a
  *  hand-edited or older file never widens what a child is told). */
@@ -45,6 +71,16 @@ export function sanitizeOutward(raw: unknown): OutwardGrant | undefined {
   if (r.source === 'rule') {
     if (typeof r.rule !== 'string' || !RULE_ID_RE.test(r.rule) || !words || r.merge !== undefined) return undefined;
     return { source: 'rule', step, rule: r.rule, words };
+  }
+  if (r.source === 'card') {
+    // Re-checked whole: a hand-edited record never widens it (an --admin only by a tap, only on its shape).
+    if (typeof r.card !== 'string' || !CARD_ID_RE.test(r.card) || (r.by !== 'tap' && r.by !== 'words')) return undefined;
+    if (r.ref !== undefined && (typeof r.ref !== 'string' || !MSG_REF_RE.test(r.ref))) return undefined;
+    if (!cardCovers(step).ok) return undefined;
+    const want = mergeOf(step, CARD_MERGE_RE);
+    if (want ? !sameMerge(r.merge, want) : r.merge !== undefined) return undefined;
+    if (want?.admin && r.by !== 'tap') return undefined;
+    return { source: 'card', step, card: r.card, by: r.by, ...(typeof r.ref === 'string' ? { ref: r.ref } : {}), ...(want ? { merge: want } : {}) };
   }
   if (r.source !== undefined && r.source !== 'msg') return undefined;
   if (typeof r.ref !== 'string' || !MSG_REF_RE.test(r.ref)) return undefined;
@@ -63,11 +99,20 @@ const unquote = (s: string): string => s.replace(/[«»]/g, '"');
 
 /** The exact merge command a `merge` grant allows. */
 export function mergeCommand(m: OutwardMerge): string {
-  return `gh pr merge ${m.pr} --${m.method}${m.deleteBranch ? ' --delete-branch' : ''}`;
+  return `gh pr merge ${m.pr} --${m.method}${m.deleteBranch ? ' --delete-branch' : ''}${m.admin ? ' --admin' : ''}`;
 }
 
 /** A rule grant checked again at the child's start found its rule no longer active (C7). */
 export const RULE_GONE_LINE = 'The standing rule this step came from is no longer active: do not run it; ask the Super.';
+
+/**
+ * The delivery in the SAME session (slowness audit unit 7, 2026-12-05): kitUP 4 Dec, the code
+ * took 3 min and a second child started cold took 69 min to push it to staging, poll it and take
+ * shots; deploy and screenshot children cost 4,699 active min across both Macs. The step runs
+ * right after the commit, the deploy is waited on once with a bound, and the report says live or
+ * failed with the URL.
+ */
+export const DELIVERY_CLAUSE = 'Run the step in this session right after your commit, never left for another job. A deploy it starts: wait once, bounded, with the Bash tool\'s timeout 600000 (`dreamcontext ci wait --url <deployed url> --expect "<text only the new version has in its served HTML>"`, or `ci wait --branch <branch>` for a GitHub Actions deploy; never an until/sleep loop), take the shots the job asks for, then report "live <url>" or "failed <url>" with the last answer and stop. ';
 
 /**
  * The child's line for an outward step: what the server checked (his message, or his active
@@ -76,20 +121,33 @@ export const RULE_GONE_LINE = 'The standing rule this step came from is no longe
  * owner's words).
  */
 export function outwardLine(o: OutwardGrant): string {
-  const cut = !!o.words && o.words.endsWith('…');
-  const words = o.words ? ` His words${cut ? ' (their first 300 characters)' : ''}: «${unquote(o.words)}».` : '';
+  const said = isCardGrant(o) ? undefined : o.words;
+  const cut = !!said && said.endsWith('…');
+  const words = said ? ` His words${cut ? ' (their first 300 characters)' : ''}: «${unquote(said)}».` : '';
   const merge = !isRuleGrant(o) && o.merge ? o.merge : undefined;
   const head = isRuleGrant(o)
     ? `The server checked that rule ${o.rule} is his active standing rule; staging only, never production, release, publish or merge. The Super passed on this outward step from it, and you may run exactly it: «${unquote(o.step)}».`
-    : `The server checked that ref ${o.ref} is the owner's own message; the Super passed on this outward step from it, and you may run exactly it: «${unquote(o.step)}».`;
+    : isCardGrant(o)
+      ? `The server checked that the owner ${o.by === 'tap' ? 'approved this exact command on his card (his own tap)' : 'said a plain yes to the card that showed him this exact command'}; the Super passed it on, and you may run exactly it: «${unquote(o.step)}».`
+      : `The server checked that ref ${o.ref} is the owner's own message; the Super passed on this outward step from it, and you may run exactly it: «${unquote(o.step)}».`;
   const mergeClause = merge
-    ? `Never force-push (--force, --force-with-lease, -f, a +refspec) and never merge locally or push onto the default branch; you may run exactly \`${mergeCommand(merge)}\`. `
+    ? `Never force-push (--force, --force-with-lease, -f, a +refspec) and never merge locally or push onto the default branch; you may run exactly \`${mergeCommand(merge)}\`${merge.admin ? ' (his approval covers --admin for this one PR only; no other PR, no --auto)' : ''}. `
     : 'Never force-push (--force, --force-with-lease, -f, a +refspec) and never merge into the default branch (locally, by `gh pr merge` or by pushing onto it). ';
   return `${head}${words} `
     + 'Nothing wider: no other remote, branch, environment or target. If his words plainly contradict the step, do not run it: ask. '
     + mergeClause
     + 'A pull request you open carries its migration decision in its body, one line: `Migration: src/migrations/<file>.ts` (one per migration file) or `Migration: none - <why an install made before it needs nothing>`; the release refuses a PR without it. '
+    + DELIVERY_CLAUSE
     + 'If a permission check refuses the command, or it cannot reach the network, never work around it: leave him a `dream-view` run card with that exact command, and say so in your report.';
+}
+
+/** A member's request that carries an approved outward step (K4, `team ask --outward`): the one
+ *  way the member's child gets it (`delegate --for <item> --outward`), never a wider one. */
+export function requestOutwardLine(item: string, o: OutwardGrant): string {
+  const from = isCardGrant(o) ? 'his approval on a card that showed it' : isRuleGrant(o) ? `his active standing rule ${o.rule}` : `his own message ${o.ref}`;
+  return `The server checked that this request carries an outward step the owner approved (${from}): «${unquote(o.step)}». `
+    + `Pass exactly it to the child that runs it: \`dreamcontext super delegate --for ${item} --outward "<that step>" …\`. `
+    + 'Never widen it, never run it around a refusal, never force-push; a refused or failed command goes to him as a run card.';
 }
 
 // ─── What a grant may cover (S2) ─────────────────────────────────────────────
@@ -262,7 +320,8 @@ export function ruleCovers(step: string, ruleWords: string, _stagingHost: string
   return { ok: true };
 }
 
-/** May his message with these words grant this step (S2 for `msg`, D13)? Pure. */
+/** May his message with these words grant this step (S2 for `msg`, D13)? Pure. A message never
+ *  grants `--admin`: only his tap on a step card does (K4). */
 export function messageCovers(step: string, words: string | null): GrantVerdict {
   const out = (why: string): GrantVerdict => ({ ok: false, error: 'outward_out_of_scope', message: `${why}; the child never merges locally, never force-pushes and never pushes onto the default branch` });
   const f = fold(step);
@@ -270,8 +329,25 @@ export function messageCovers(step: string, words: string | null): GrantVerdict 
     if (neverStep(step)) return out('the step forces, uses --admin or --auto, merges locally or pushes onto the default branch');
     return { ok: true };
   }
-  const shape = MERGE_STEP_RE.exec(step.trim());
-  if (!shape) return out('a merge is granted only as `gh pr merge <n> --squash|--merge|--rebase [--delete-branch]`');
-  if (!words || !MERGE_VERB_RE.test(withoutNegatedMerge(fold(words)))) return out('his message does not name merging');
-  return { ok: true, merge: { pr: Number(shape[1]), method: shape[2] as OutwardMerge['method'], ...(shape[3] ? { deleteBranch: true } : {}) } };
+  if (CARD_MERGE_RE.exec(step.trim())?.[4]) return out('a merge with --admin is granted only by his tap on a step card that shows that exact command (`super ask --approve "<command>"`), never by a message');
+  const merge = mergeOf(step, MERGE_STEP_RE);
+  if (!merge) return out('a merge is granted only as `gh pr merge <n> --squash|--merge|--rebase [--delete-branch]`');
+  // A yes, "canlıya al" or "onayla" names no merge: that is a step card's (`super ask --approve`), never
+  // a word the gate guesses (K4 round 2: a question or a condition read as an approval).
+  if (!words || !MERGE_VERB_RE.test(withoutNegatedMerge(fold(words)))) return out('his message does not name merging: open a step card instead, `super ask --approve "<command>"`');
+  return { ok: true, merge };
+}
+
+/** May a step card show (and his approval grant) this command (K4)? Pure. What any grant refuses
+ *  stays refused (force, --auto, a local merge, a push onto the default branch, a substitution);
+ *  the one widening: `--admin` on a `gh pr merge <n>` of the exact shape, for that PR only. */
+export function cardCovers(step: string): GrantVerdict {
+  const out = (why: string): GrantVerdict => ({ ok: false, error: 'outward_out_of_scope', message: `${why}; a step card never forces, never merges locally and never pushes onto the default branch` });
+  if (!MERGE_WORD_RE.test(withoutNegatedMerge(fold(step)))) {
+    if (neverStep(step)) return out('the step forces, uses --admin or --auto outside a PR merge, merges locally, pushes onto the default branch or runs a shell substitution');
+    return { ok: true };
+  }
+  const merge = mergeOf(step, CARD_MERGE_RE);
+  if (!merge) return out('a merge is shown only as `gh pr merge <n> --squash|--merge|--rebase [--delete-branch] [--admin]`');
+  return { ok: true, merge };
 }

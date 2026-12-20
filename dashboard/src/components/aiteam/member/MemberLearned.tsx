@@ -3,7 +3,7 @@ import { useI18n } from '../../../context/I18nContext';
 import { findAgent, useAgents, useRevertAmendment, useRuleWrite, type AgentAmendment, type MemberRule } from '../../../hooks/useAgents';
 import { lessonIncidentOf, lessonWordsOf, type ScorecardData } from '../../../lib/scorecardModel';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
-import { ctxOf, IncidentLine, LessonActions, NoteUndo, Stars, useSend, WriteError, runDay } from '../../sleepy/super/ScorecardCard';
+import { ctxOf, firstName, IncidentLine, LessonActions, NoteUndo, RateRow, Stars, useSend, WriteError, runDay } from '../../sleepy/super/ScorecardCard';
 import { memberNameParts } from '../../sleepy/super/MemberPanel';
 import { amendmentDiff, amendmentFieldKey } from '../teamModel';
 import { amendmentSource, amendmentText, filterLearned, LEARNED_FILTERS, liveLearned, useLearned, type LearnedFilter, type LearnedItem } from './learnedModel';
@@ -33,6 +33,7 @@ export function MemberLearned({ slug }: { slug: string }) {
   return (
     <div className="ml" data-testid="member-learned" data-slug={slug}>
       <p className="ml-lede">{t('superStage.member.learned.lede').replace('{name}', name)}</p>
+      {l.score && <RateRow slug={slug} name={firstName(name)} data={l.score} phone={phone} />}
       <div className="ml-seg" role="tablist" aria-label={t('superStage.member.panel.tab.learned')}>
         {LEARNED_FILTERS.map((f) => (
           <button key={f} type="button" role="tab" aria-selected={filter === f} className={`ml-segb${filter === f ? ' is-on' : ''}`}

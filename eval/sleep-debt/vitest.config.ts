@@ -10,5 +10,6 @@ export default defineConfig({
   test: {
     include: ['eval/sleep-debt/**/*.run.ts'],
     testTimeout: 600_000,
+    globalSetup: ['tests/setup/run-tmp.ts'],
   },
 });

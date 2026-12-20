@@ -1,7 +1,8 @@
 /**
  * A Codex rollout read in the Claude transcript shape (Track T W3, plan r5 §4a "sleep sees every
  * tool"). Sleep's scorer (`analyzeTranscript`), the session digest and `transcript distill` read
- * Claude JSONL; a Codex chat's record is `~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<thread>.jsonl`.
+ * Claude JSONL, as do the sleep packet and task filing evidence checks. The latter two can
+ * request tool results separately from owner text. Codex writes a rollout under its sessions folder.
  * `readTranscriptText` hands every reader the Claude shape for a rollout and the file's own bytes
  * for anything else, so a Claude transcript is read exactly as before.
  *
@@ -22,9 +23,9 @@ export function isCodexRollout(path: string | null | undefined): boolean {
 }
 
 /** The file as the transcript readers expect it: a rollout converted, anything else verbatim. */
-export function readTranscriptText(path: string): string {
+export function readTranscriptText(path: string, options?: { toolResults?: boolean }): string {
   const raw = readFileSync(path, 'utf-8');
-  return isCodexRollout(path) ? codexRolloutToClaudeJsonl(raw) : raw;
+  return isCodexRollout(path) ? codexRolloutToClaudeJsonl(raw, options) : raw;
 }
 
 type Json = Record<string, unknown>;
@@ -98,7 +99,7 @@ function toolUses(payload: Json): ToolUse[] {
  * The rollout's lines as Claude transcript JSONL. Unknown records are skipped (never guessed);
  * a malformed line is skipped like the Claude readers skip one.
  */
-export function codexRolloutToClaudeJsonl(text: string): string {
+export function codexRolloutToClaudeJsonl(text: string, options?: { toolResults?: boolean }): string {
   const out: string[] = [];
   let calls = 0;
   for (const line of text.split('\n')) {
@@ -112,6 +113,14 @@ export function codexRolloutToClaudeJsonl(text: string): string {
     const emit = (r: Json): void => { out.push(JSON.stringify(timestamp ? { ...r, timestamp } : r)); };
     if (rec.type === 'response_item') {
       const kind = str(payload.type);
+      // Only evidence readers need tool output. Keep it out of scoring and distillation.
+      if (options?.toolResults && (kind === 'function_call_output' || kind === 'custom_tool_call_output')) {
+        const content = str(payload.output) || contentText(payload.output);
+        if (content) emit({ type: 'user', message: { role: 'user', content: [
+          { type: 'tool_result', tool_use_id: str(payload.call_id), content, is_error: payload.is_error === true },
+        ] } });
+        continue;
+      }
       if (kind === 'message') {
         const role = str(payload.role);
         const body = contentText(payload.content);

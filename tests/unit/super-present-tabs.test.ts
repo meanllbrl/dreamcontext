@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  activeTab, closeTabs, keptAfter, opensSideBySide, pageTabs, pairOf, presentKey, presentName, reopenable, slideLabel, stepIndex,
+  activeTab, closeTabs, keptAfter, opensSideBySide, pageTabs, pairOf, presentKey, presentName, reopenable, slideLabel, slideLabels, stepIndex,
 } from '../../dashboard/src/components/sleepy/super/presentTabs.js';
 import { PAGE, planPage } from '../../dashboard/src/components/sleepy/super/superPage.js';
 import type { StageItem } from '../../dashboard/src/components/sleepy/super/superLayout.js';
@@ -150,6 +150,17 @@ describe('names, labels, walking (events 2, 3, 4)', () => {
     expect(presentName(['a', 'b'], 'Grup')).toBe('Grup');
     expect(slideLabel('Ödeme: önce', 'Ödeme')).toBe('Önce');
     expect(slideLabel('ilk', 'Ödeme')).toBe('İlk');
+  });
+  it('a picture is labelled by what tells it apart, even when the tab shows its group name (owner 2026-12-10)', () => {
+    const titles = ['Paketlerim · bugün', 'Paketlerim · öneri: liste', 'Paketlerim · öneri: paket detayı'];
+    expect(slideLabels(titles, 'Images 2')).toEqual(['Bugün', 'Öneri: liste', 'Öneri: paket detayı']);
+    expect(slideLabels(titles)).toEqual(['Bugün', 'Öneri: liste', 'Öneri: paket detayı']);
+    expect(slideLabels(['Ödeme önce', 'Ödeme sonra'], 'Ödeme')).toEqual(['Önce', 'Sonra']);
+    expect(slideLabels(['Kupon', 'Fatura'], 'Grup')).toEqual(['Kupon', 'Fatura']);
+    expect(slideLabels(['Tek resim'])).toEqual(['Tek resim']);
+    expect(slideLabels(titles, 'Paket')).toEqual(['Bugün', 'Öneri: liste', 'Öneri: paket detayı']);
+    expect(slideLabels(['Paket', 'Paketlerim · bugün'])).toEqual(['Paket', 'Paketlerim · bugün']);
+    expect(slideLabels(['iPhone ekranı', 'iPhone detay'], 'Grup')).toEqual(['iPhone ekranı', 'iPhone detay']);
   });
   it('a before / after pair, or a compare layout, opens side by side', () => {
     expect(opensSideBySide(['Önce', 'Sonra', 'Telefon'])).toBe(true);

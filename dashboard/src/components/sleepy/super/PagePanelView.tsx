@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { tr } from '../../../lib/assignToAgent';
 import { PAGE, panelBounds, type PagePanel } from './superPage';
@@ -7,6 +7,7 @@ import type { PageTabs } from './usePageTabs';
 import type { PageTab } from './presentTabs';
 import { CloseGlyph, DetachGlyph, DetachedLine, StackGlyph, TabMenu, type TabMenuItem } from './PresentTabParts';
 import { dragWidth, stepWidth, type PanelSlot } from './panelWidthStore';
+import { revealKey } from './panelActions';
 
 /** What the tab row reads of a tab model: the Super's PageTabs fits, and so does a normal chat's. */
 export type PanelTabsModel = Pick<PageTabs, 'tabs' | 'active' | 'pick' | 'close' | 'reopen' | 'canReopen'>;
@@ -23,6 +24,12 @@ export interface PanelHead {
 const AskGlyph = () => (
   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" />
+  </svg>
+);
+export const TerminalGlyph = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="2" y="3" width="12" height="10" rx="2" />
+    <path d="m5 6.5 2 1.5-2 1.5M8.5 10h2.5" />
   </svg>
 );
 export const GlobeGlyph = () => (
@@ -52,7 +59,74 @@ export interface PanelBrowserTab {
   body: ReactNode;
 }
 
+/** The Terminal tab (owner 3 Dec): a shell in the panel, opened by the button beside the globe. */
+export interface PanelTerminalTab {
+  open: boolean;
+  selected: boolean;
+  name: string;
+  /** The button, or a click on the tab: opens the shell the first time, shows it after. */
+  onPick: () => void;
+  onClose: () => void;
+  /** Another tab was picked: the terminal stops being shown (its shell keeps running). */
+  onLeave: () => void;
+  body: ReactNode;
+}
+
 const BROWSER_MENU = '\u0000browser';
+
+/** Today's own glyph while nothing runs (a day page). */
+const TodayGlyph = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="2.5" y="3.5" width="11" height="10" rx="1.5" /><path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5" />
+  </svg>
+);
+/** A tab whose card kind is not known here (a normal chat's presentation). */
+const PageGlyph = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M4 2.5h5.5L12.5 5.5v8H4z" /><path d="M9.5 2.5v3h3" />
+  </svg>
+);
+const LockGlyph = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+  </svg>
+);
+
+/** The least of a cut name a tab keeps (px, about 12 characters), and the widest a tab grows. */
+const NAME_FLOOR = 88;
+const TAB_MAX = 280;
+
+/**
+ * The tab row's measured widths, as a browser's tabs have them (owner 6 Dec: names cut to two
+ * letters): every tab is as wide as its name while there is room, the widest give way first, none
+ * goes under a readable name (NAME_FLOOR), and past that the row scrolls. The floor is the NAME's:
+ * the glyph, count and × are added on top of it. A name is faded at its end only when it is cut;
+ * an overflowing row draws its end's buttons closer. React never owns these styles or attributes.
+ */
+/** Tabs wait past the row's right edge: the soft fade at the end's left (and its arrow) shows. */
+function markMore(row: HTMLElement) {
+  if (row.scrollLeft + row.clientWidth < row.scrollWidth - 1) row.setAttribute('data-more', 'true');
+  else row.removeAttribute('data-more');
+}
+
+function fitTabs(row: HTMLElement) {
+  row.removeAttribute('data-tight');
+  const wraps = [...row.querySelectorAll<HTMLElement>('.super-page-tabwrap:not([data-today])')];
+  for (const w of wraps) Object.assign(w.style, { flex: 'none', minWidth: '0', maxWidth: 'none' });
+  const sizes = wraps.map((w) => ({ tab: w.offsetWidth, name: w.querySelector<HTMLElement>('.super-page-tab-name')?.scrollWidth ?? 0 }));
+  wraps.forEach((w, i) => {
+    const { tab, name } = sizes[i];
+    const max = Math.min(tab + 1, TAB_MAX);
+    // Not laid out (a hidden panel): the stylesheet's own widths stand until the row is measured.
+    Object.assign(w.style, { flex: '', minWidth: tab ? `${Math.min(max, tab - Math.max(0, name - NAME_FLOOR))}px` : '', maxWidth: tab ? `${max}px` : '' });
+  });
+  if (row.scrollWidth > row.clientWidth + 1) row.setAttribute('data-tight', 'true');
+  markMore(row);
+  for (const el of row.querySelectorAll<HTMLElement>('.super-page-tab-name')) {
+    if (el.scrollWidth > el.clientWidth + 1) el.setAttribute('data-cut', 'true');
+    else el.removeAttribute('data-cut');
+  }
+}
 
 const FullGlyph = () => (
   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -73,7 +147,7 @@ const FullGlyph = () => (
  * Super's), its own width `slot`, and the shown presentation as `cardBody` (it has no stage loop
  * drawing cards at the body rect).
  */
-export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide, today, todayLabel, todayActions, head, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
+export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, side, onSide, today, todayLabel, todayActions, terminal, head, reveal, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
   /** The Browser tab; absent where the panel has no browser (the phone, a browser dashboard). */
   browser?: PanelBrowserTab;
   /** A normal chat's panel: no Today tab, and the row's end shows the shown tab's actions. */
@@ -91,15 +165,21 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
   /** The tab row's model: the Super's usePageTabs, or a normal chat's own (only what the row reads). */
   tabs: PanelTabsModel;
   nameOf: (tab: PageTab) => string;
+  /** The tab's kind glyph (its first card's), drawn at its left; absent = a page glyph. */
+  glyphOf?: (tab: PageTab) => string | undefined;
   side: 'chat' | 'panel';
   onSide: (side: 'chat' | 'panel') => void;
   today: ReactNode;
   /** "Today", or the day shown while he looks at another one (D1). */
   todayLabel: string;
+  /** The Terminal tab and the button beside the globe. Absent: no button. */
+  terminal?: PanelTerminalTab;
   /** Search, another day and + (TodayTabActions), drawn while Today is selected. */
   todayActions?: ReactNode;
   /** The shown card's actions, or null (Today, or nothing on record). */
   head?: PanelHead | null;
+  /** The file a tab shows (its shown card), and the way to show it in the file manager. */
+  reveal?: { fileOf: (key: string) => string | null; go: (path: string) => void };
   /** A short note in the panel (a board edited here went from disk). */
   note?: string | null;
   /** The page's width (the plan's): the divider's bounds come from it. */
@@ -110,16 +190,20 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
   const { t } = useI18n();
   const r = panel.rect;
   const live = jobs.length > 0;
-  const [menu, setMenu] = useState<{ key: string; at: { x: number; y: number }; card?: boolean } | null>(null);
+  const [menu, setMenu] = useState<{ key: string; at: { x: number; y: number }; card?: boolean; row?: boolean } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
-  const browserOn = !!browser?.selected;
-  // While the Browser tab is shown no card tab is (its card waits behind its tab).
-  const activeKey = browserOn ? null : tabs.active?.key ?? null;
-  const pick = (key: string) => { browser?.onLeave(); tabs.pick(key); };
+  const termOn = !!terminal?.open && !!terminal.selected;
+  const browserOn = !!browser?.selected && !termOn;
+  // While the Browser or Terminal tab is shown no card tab is (its card waits behind its tab).
+  const activeKey = browserOn || termOn ? null : tabs.active?.key ?? null;
+  const pick = (key: string) => { browser?.onLeave(); terminal?.onLeave(); tabs.pick(key); };
+  // The two panel-own tabs take turns: showing one steps the other back.
+  const pickBrowser = () => { terminal?.onLeave(); browser?.onPick(); };
+  const pickTerminal = () => { browser?.onLeave(); terminal?.onPick(); };
   // The selected tab stays in view: the row scrolls sideways when tabs outgrow it, and a scroll
   // left over from a tab since closed (or a narrower window) must never cut the one shown.
   const tabsRef = useRef<HTMLDivElement | null>(null);
-  const selKey = browserOn ? "b:panel" : activeKey ?? "today";
+  const selKey = termOn ? "t:panel" : browserOn ? "b:panel" : activeKey ?? "today";
   useEffect(() => {
     const row = tabsRef.current;
     const el = row?.querySelector<HTMLElement>("[role=tab][aria-selected=true]");
@@ -136,6 +220,31 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
     if (left < row.scrollLeft) row.scrollLeft = Math.max(0, left);
     else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth;
   }, [selKey, r.width]);
+  // Tab widths and name fades are measured (fitTabs).
+  const fitKey = tabs.tabs.map((x) => `${x.key}\u0001${nameOf(x)}`).join('\u0002') + `|${tabs.tabs.map((x) => x.cards.length).join()}|${selKey}|${browser?.open ? browser.name : ''}|${terminal?.open ? terminal.name : ''}|${todayLabel}`;
+  useLayoutEffect(() => {
+    const row = tabsRef.current;
+    if (!row) return;
+    fitTabs(row);
+    // A web font arriving late changes how wide the names are.
+    let mounted = true;
+    void document.fonts?.ready.then(() => { if (mounted) fitTabs(row); });
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => fitTabs(row));
+    ro?.observe(row);
+    // A mouse's vertical wheel moves the row sideways (a trackpad's own sideways scroll stands).
+    // Non-passive: it is cancelled only while the row has somewhere to go that way.
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || e.ctrlKey) return;
+      const to = Math.max(0, Math.min(row.scrollWidth - row.clientWidth, row.scrollLeft + e.deltaY));
+      if (to === row.scrollLeft) return;
+      e.preventDefault();
+      row.scrollLeft = to;
+    };
+    const onScroll = () => markMore(row);
+    row.addEventListener('wheel', onWheel, { passive: false });
+    row.addEventListener('scroll', onScroll, { passive: true });
+    return () => { mounted = false; ro?.disconnect(); row.removeEventListener('wheel', onWheel); row.removeEventListener('scroll', onScroll); };
+  }, [fitKey, r.width]);
   const tabItems = (key: string): TabMenuItem[] => [
     { key: 'close', label: t('super.tabs.close'), keys: '⌘W', go: () => tabs.close(key, 'one') },
     { key: 'others', label: t('super.tabs.closeOthers'), disabled: tabs.tabs.length < 2, go: () => tabs.close(key, 'others') },
@@ -146,9 +255,13 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
       return onDetach && tab?.kind === 'present' ? [{ key: 'detach', label: t('super.tabs.detach'), sep: true, go: () => onDetach(tab) }] : [];
     })(),
   ];
-  // The card's own items first (To Others, Open in its page, End session, Open stage), then the tab's.
-  const menuItems = (key: string, card?: boolean): TabMenuItem[] => {
-    const own = card && head ? head.menu : [];
+  // Show in Finder (a tab that shows a project file), then the card's own items (To Others, Open
+  // in its page, End session, Open stage), then the tab's. The ⋯ and the right click both.
+  // `row`: the row's own ⋯ (Today or Terminal shown) is about no shown file.
+  const menuItems = (key: string, card?: boolean, row?: boolean): TabMenuItem[] => {
+    const path = row ? null : reveal?.fileOf(key) ?? null;
+    const show: TabMenuItem[] = reveal && path ? [{ key: 'reveal', label: t(revealKey()), go: () => reveal.go(path) }] : [];
+    const own = [...show, ...(card && head ? head.menu : [])];
     const rest = tabItems(key);
     return own.length ? [...own, { ...rest[0], sep: true }, ...rest.slice(1)] : rest;
   };
@@ -190,7 +303,12 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
 
   // The phone's presentation is a full page with its own ✕ (PresentBar): no panel chrome over it.
   if (panel.full) return null;
-  const todaySelected = !noToday && !browserOn && activeKey === null;
+  const todaySelected = !noToday && !browserOn && !termOn && activeKey === null;
+  // Option A (owner 3 Dec): a job's chat says it is read-only in a thin line above the body, not
+  // in its tab. On the Super page the stage draws the card below it (planPage's band rect).
+  // One rule per surface: the Super page follows planPage's band (it moved the card for it), a
+  // normal chat, whose body flows under the row, follows the card's read-only flag.
+  const showBand = !todaySelected && !browserOn && !termOn && !!activeKey && (cardBody !== undefined ? !!head?.readOnly : !!panel.band);
   return (
     <>
       {panel.switch && (
@@ -205,15 +323,19 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
       )}
       {r.width > 0 && (
         <aside className="super-page-panel" data-testid="super-page-panel" data-page-side="panel" data-phone={panel.switch ? 'true' : undefined} data-dragging={drag !== null ? 'true' : undefined}
-          style={{ left: r.x, top: r.y, width: r.width, height: panel.open === null || browserOn || (cardBody !== undefined && activeKey) ? r.height : (panel.tabs?.height ?? 0) }}>
+          style={{ left: r.x, top: r.y, width: r.width, height: panel.open === null || browserOn || termOn || (cardBody !== undefined && activeKey) ? r.height : (panel.tabs?.height ?? 0) + (showBand ? (panel.band?.height ?? 0) : 0) }}>
           {panel.tabs && (
             <div ref={tabsRef} className="super-page-tabs" role="tablist" data-testid="super-page-tabs">
               {!noToday && (
-              <button type="button" role="tab" className="super-page-tab" aria-selected={todaySelected} data-testid="super-page-tab-today" data-day={todayLabel !== t('super.today.title') ? 'other' : undefined} onClick={() => pick('today')}>
-                {live && <JobRing />}
-                <span className="super-page-tab-name" title={todayLabel}>{todayLabel}</span>
-                {waiting > 0 && <span className="super-page-tab-dot" aria-hidden />}
-              </button>
+              <span className="super-page-tabwrap" role="presentation" data-today="true" data-active={todaySelected ? 'true' : undefined}>
+                <button type="button" role="tab" className="super-page-tab" aria-selected={todaySelected} title={todayLabel} data-testid="super-page-tab-today" data-day={todayLabel !== t('super.today.title') ? 'other' : undefined} onClick={() => pick('today')}>
+                  <span className="super-page-tab-ico">
+                    {live ? <JobRing /> : <TodayGlyph />}
+                    {waiting > 0 && <span className="super-page-tab-dot" aria-hidden />}
+                  </span>
+                  <span className="super-page-tab-name">{todayLabel}</span>
+                </button>
+              </span>
               )}
               {tabs.tabs.map((tab) => {
                 const name = nameOf(tab);
@@ -221,13 +343,14 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
                   <span key={tab.key} className="super-page-tabwrap" role="presentation" data-active={activeKey === tab.key ? 'true' : undefined}
                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ key: tab.key, at: { x: e.clientX, y: e.clientY } }); }}
                     onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); tabs.close(tab.key, 'one'); } }}>
-                    <button type="button" role="tab" className="super-page-tab" aria-selected={activeKey === tab.key} data-testid="super-page-tab"
+                    <button type="button" role="tab" className="super-page-tab" aria-selected={activeKey === tab.key} title={name} data-testid="super-page-tab" aria-description={activeKey === tab.key && head?.readOnly ? t('super.focus.readOnly') : undefined}
                       data-card={tab.cards[0]} data-kind={tab.kind} data-queued={tab.queued ? 'true' : undefined} onClick={() => pick(tab.key)}>
-                      {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-glyph"><StackGlyph /></span>}
-                      <span className="super-page-tab-name" title={name}>{name}</span>
+                      <span className="super-page-tab-ico super-page-tab-glyph">
+                        {tab.kind === 'present' && tab.cards.length >= 2 ? <StackGlyph /> : glyphOf ? <span className="super-page-tab-kind" aria-hidden>{glyphOf(tab)}</span> : <PageGlyph />}
+                        {(tab.queued || tab.unseen) && <span className={`super-page-tab-dot${tab.queued ? "" : " super-page-tab-dot--new"}`} data-testid="super-page-tab-dot" aria-hidden />}
+                      </span>
+                      <span className="super-page-tab-name">{name}</span>
                       {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-count" data-testid="super-page-tab-count">{tab.cards.length}</span>}
-                      {activeKey === tab.key && head?.readOnly && <span className="super-page-tab-note" data-testid="super-panel-tab-readonly">{t('super.focus.readOnly')}</span>}
-                      {(tab.queued || tab.unseen) && <span className={`super-page-tab-dot${tab.queued ? "" : " super-page-tab-dot--new"}`} data-testid="super-page-tab-dot" aria-hidden />}
                     </button>
                     <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${name}`} title={t('super.tabs.close')} data-testid="super-page-tab-close" onClick={() => tabs.close(tab.key, 'one')}>
                       <CloseGlyph size={14} />
@@ -238,12 +361,26 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
               {browser?.open && (
                 <span className="super-page-tabwrap" role="presentation" data-active={browserOn ? 'true' : undefined}
                   onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); browser.onClose(); } }}>
-                  <button type="button" role="tab" className="super-page-tab" aria-selected={browserOn} data-testid="super-page-tab-browser" data-kind="browser" onClick={browser.onPick}>
-                    <span className="super-page-tab-glyph"><GlobeGlyph /></span>
-                    <span className="super-page-tab-name" title={browser.name}>{browser.name}</span>
-                    {browser.unseen && !browserOn && <span className="super-page-tab-dot super-page-tab-dot--new" data-testid="super-page-tab-dot" aria-hidden />}
+                  <button type="button" role="tab" className="super-page-tab" aria-selected={browserOn} title={browser.name} data-testid="super-page-tab-browser" data-kind="browser" onClick={pickBrowser}>
+                    <span className="super-page-tab-ico super-page-tab-glyph">
+                      <GlobeGlyph />
+                      {browser.unseen && !browserOn && <span className="super-page-tab-dot super-page-tab-dot--new" data-testid="super-page-tab-dot" aria-hidden />}
+                    </span>
+                    <span className="super-page-tab-name">{browser.name}</span>
                   </button>
                   <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${browser.name}`} title={t('super.tabs.close')} data-testid="super-page-tab-browser-close" onClick={browser.onClose}>
+                    <CloseGlyph size={14} />
+                  </button>
+                </span>
+              )}
+              {terminal?.open && (
+                <span className="super-page-tabwrap" role="presentation" data-active={termOn ? 'true' : undefined}
+                  onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); terminal.onClose(); } }}>
+                  <button type="button" role="tab" className="super-page-tab" aria-selected={termOn} title={terminal.name} data-testid="super-page-tab-terminal" data-kind="terminal" onClick={pickTerminal}>
+                    <span className="super-page-tab-ico super-page-tab-glyph"><TerminalGlyph /></span>
+                    <span className="super-page-tab-name">{terminal.name}</span>
+                  </button>
+                  <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${terminal.name}`} title={t('super.tabs.close')} data-testid="super-page-tab-terminal-close" onClick={terminal.onClose}>
                     <CloseGlyph size={14} />
                   </button>
                 </span>
@@ -262,7 +399,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
                     )}
                   </span>
                 )}
-                {onDetach && !browserOn && tabs.active?.kind === 'present' && (
+                {onDetach && !browserOn && !termOn && tabs.active?.kind === 'present' && (
                   <button type="button" className="super-page-tabs-btn" data-testid="super-page-tab-detach" aria-label={t('super.tabs.detach')} title={t('super.tabs.detach')}
                     onClick={() => { if (tabs.active) onDetach(tabs.active); }}>
                     <DetachGlyph />
@@ -280,15 +417,21 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
                   </button>
                 ) : tabs.tabs.length > 0 ? (
                   <button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-more" aria-label={t('super.tabs.menu')} title={t('super.tabs.menu')}
-                    onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ key: tabs.tabs[tabs.tabs.length - 1].key, at: { x: b.right - 220, y: b.bottom + 4 } }); }}>
+                    onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ key: tabs.tabs[tabs.tabs.length - 1].key, at: { x: b.right - 220, y: b.bottom + 4 }, row: true }); }}>
                     ⋯
                   </button>
                 ) : null}
+                {(browser || terminal) && <span className="super-page-tabs-sep" aria-hidden />}
+                {terminal && (
+                  <button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-terminal" data-on={termOn ? 'true' : undefined}
+                    aria-label={tr(t, 'super.terminal.open', 'Terminal')} title={tr(t, 'super.terminal.open', 'Terminal')} onClick={pickTerminal}>
+                    <TerminalGlyph />
+                  </button>
+                )}
                 {browser && (
                   <>
-                    <span className="super-page-tabs-sep" aria-hidden />
                     <button type="button" className="super-page-tabs-btn" data-testid="super-page-tabs-browser" data-on={browserOn ? 'true' : undefined}
-                      aria-label={tr(t, 'super.browser.open', 'Browser')} title={`${tr(t, 'super.browser.open', 'Browser')} (⇧⌘B)`} onClick={browser.onPick}>
+                      aria-label={tr(t, 'super.browser.open', 'Browser')} title={`${tr(t, 'super.browser.open', 'Browser')} (⇧⌘B)`} onClick={pickBrowser}>
                       <GlobeGlyph />
                     </button>
                   </>
@@ -296,9 +439,16 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
               </span>
             </div>
           )}
+          {showBand && (
+            <div className="super-page-band" role="note" data-testid="super-panel-tab-readonly">
+              <LockGlyph />
+              <span>{t('super.focus.readOnly')}</span>
+            </div>
+          )}
           {browserOn && browser && <div className="super-page-body" data-testid="super-page-browser-body">{browser.body}</div>}
+          {termOn && terminal && <div className="super-page-body super-page-body--terminal">{terminal.body}</div>}
           {!browserOn && activeKey && cardBody !== undefined && <div className="super-page-body" data-testid="chat-panel-card-body">{cardBody}</div>}
-          {panel.open === null && !browserOn && (
+          {panel.open === null && !browserOn && !termOn && (
             <div className="super-page-body">
               {detached.map((d) => <DetachedLine key={d.key} name={d.name} onBack={() => onBringBack(d.key)} />)}
               {today}
@@ -324,7 +474,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, side, onSide
       {drag !== null && <div className="super-panel-shield" aria-hidden />}
       {menu && <TabMenu at={menu.at} items={menu.key === BROWSER_MENU && browser
         ? [...browser.menu, { key: 'close', label: t('super.tabs.close'), keys: '⌘W', sep: true, go: browser.onClose }]
-        : menuItems(menu.key, menu.card)} onClose={closeMenu} testId={menu.card || menu.key === BROWSER_MENU ? 'super-panel-tab-menu' : undefined} />}
+        : menuItems(menu.key, menu.card, menu.row)} onClose={closeMenu} testId={menu.card || menu.key === BROWSER_MENU ? 'super-panel-tab-menu' : undefined} />}
     </>
   );
 }

@@ -1,12 +1,11 @@
 /**
- * The `agent` recall channel: indexed locally from `agents/<slug>.md`, never cloud-eligible.
+ * The `agent` recall channel: indexed locally from `agents/<slug>.md`.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { bm25Search, buildCorpus, CORPUS_TYPES, docKey } from '../../src/lib/recall.js';
-import { CLOUD_ELIGIBLE_TYPES } from '../../src/lib/embeddings/egress-rules.js';
 import { TYPE_LABELS, parseTypes } from '../../src/cli/commands/memory.js';
 
 let root: string;
@@ -36,9 +35,5 @@ describe('agent recall channel', () => {
     expect(corpus[0].type).toBe('agent');
     const hits = bm25Search('narwhal competitor launches', buildCorpus(root), 5);
     expect(hits[0]?.doc.type).toBe('agent');
-  });
-
-  it('is withheld from cloud egress (not in the allow-list)', () => {
-    expect((CLOUD_ELIGIBLE_TYPES as readonly string[]).includes('agent')).toBe(false);
   });
 });

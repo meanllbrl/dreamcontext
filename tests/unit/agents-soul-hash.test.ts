@@ -163,21 +163,22 @@ describe('P4 position: soul is the LAST key and everything before it is byte-equ
 });
 
 describe('P5 lockstep: the review shows the soul', () => {
-  it('APPROVAL_DIFF_FIELDS equals approvalFields keys in order and ends with soul, autonomy, readTools, tool, app, then boardOnly, then appTools, then target and reply', () => {
+  it('APPROVAL_DIFF_FIELDS equals approvalFields keys in order and ends with soul, autonomy, readTools, tool, app, then boardOnly, then appTools, then target, reply, the condition and post', () => {
     const m = legacy({ soul: 'Be terse.' });
     expect([...APPROVAL_DIFF_FIELDS]).toEqual(Object.keys(approvalFields(m)));
     // kosullu-otomasyon: the condition and its wake switch are appended after `reply`.
-    expect(APPROVAL_DIFF_FIELDS.at(-1)).toBe('conditionWake');
-    expect(APPROVAL_DIFF_FIELDS.at(-2)).toBe('condition');
-    expect(APPROVAL_DIFF_FIELDS.at(-3)).toBe('reply');
-    expect(APPROVAL_DIFF_FIELDS.at(-4)).toBe('target');
-    expect(APPROVAL_DIFF_FIELDS.at(-5)).toBe('appTools');
-    expect(APPROVAL_DIFF_FIELDS.at(-6)).toBe('boardOnly');
-    expect(APPROVAL_DIFF_FIELDS.at(-7)).toBe('app');
-    expect(APPROVAL_DIFF_FIELDS.at(-8)).toBe('tool');
-    expect(APPROVAL_DIFF_FIELDS.at(-9)).toBe('readTools');
-    expect(APPROVAL_DIFF_FIELDS.at(-10)).toBe('autonomy');
-    expect(APPROVAL_DIFF_FIELDS.at(-11)).toBe('soul');
+    expect(APPROVAL_DIFF_FIELDS.at(-1)).toBe('post');
+    expect(APPROVAL_DIFF_FIELDS.at(-2)).toBe('conditionWake');
+    expect(APPROVAL_DIFF_FIELDS.at(-3)).toBe('condition');
+    expect(APPROVAL_DIFF_FIELDS.at(-4)).toBe('reply');
+    expect(APPROVAL_DIFF_FIELDS.at(-5)).toBe('target');
+    expect(APPROVAL_DIFF_FIELDS.at(-6)).toBe('appTools');
+    expect(APPROVAL_DIFF_FIELDS.at(-7)).toBe('boardOnly');
+    expect(APPROVAL_DIFF_FIELDS.at(-8)).toBe('app');
+    expect(APPROVAL_DIFF_FIELDS.at(-9)).toBe('tool');
+    expect(APPROVAL_DIFF_FIELDS.at(-10)).toBe('readTools');
+    expect(APPROVAL_DIFF_FIELDS.at(-11)).toBe('autonomy');
+    expect(APPROVAL_DIFF_FIELDS.at(-12)).toBe('soul');
   });
 
   it('renderApprovalReview has a soul: line, and approvalFields reads an absent soul as empty', () => {

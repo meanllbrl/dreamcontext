@@ -1,3 +1,5 @@
+import { handleChangesGet } from './routes/changes.js';
+import { startTranscriptIndex } from './transcript-index.js';
 import { handleAgentModelCatalog, handleAgentTools } from './routes/agent-tools.js';
 import { handleAgentRuntimeTools } from './routes/agent-runtime.js';
 import { ensureAppCliOnShellPath } from '../lib/app-cli-path.js';
@@ -15,7 +17,9 @@ import { fileURLToPath } from 'node:url';
 import { exec } from 'node:child_process';
 import { Router, type RouteHandler } from './router.js';
 import { refreshAll, type CatalogTool } from '../lib/model-catalog.js';
-import { handleCors, isCrossSiteWrite, isOwnerCardWrite, refuseForeignFrame, sendError, macPhoneGate, macUpgradeRefusal, rejectMacUpgrade } from './middleware.js';
+import { timePhoneRequest } from '../lib/phone-request-log.js';
+import { handleCors, isCrossSiteWrite, isOwnerCardWrite, refuseForeignFrame, sendError, macPhoneGate, macUpgradeRefusal, rejectMacUpgrade, setPhoneWidgetRows } from './middleware.js';
+import { handleProjectLogo } from './routes/project-logo.js';
 import { carriesCloudflareHeaders, isPhoneSocket, macExposedVaults, markPhoneSocket } from './phone-origin.js';
 import { checkNetworkAuth, generateNetworkToken } from './network-auth.js';
 import { remoteAccessEnabled } from './remote-access.js';
@@ -25,6 +29,7 @@ import { isLoopback } from './routes/agent-spawn-shared.js';
 import { assistantContextRoot, assistantExists, isAssistantVault } from '../lib/assistant/home.js';
 import { globalTeamContextRoot, isGlobalTeamVault } from '../lib/global-team/home.js';
 import { globalHomeIsReady, globalTeamRequestRefusal, handleGlobalTeamOpen } from './routes/global-team.js';
+import { armThreadsSinks, handleThreadsChannels, handleThreadsDetail, handleThreadsFeed, handleThreadsRead, handleThreadsSay, handleThreadsTargets, handleThreadsUnread } from './routes/threads.js';
 import { declineAllProposals } from '../lib/assistant/proposals.js';
 import {
   handleAssistantStatus, handleAssistantRollup, handleAssistantGlance, handleAssistantOwnerAnswer, handleAssistantDelegationDismiss, handleAssistantCreate, handleAssistantProfileGet, handleAssistantProfileSet,
@@ -46,6 +51,7 @@ import { parkedSince } from './chat-park.js';
 import { armSuperOutbox } from '../lib/super/outbox.js';
 import { handleWindowCommand } from './routes/window-control.js';
 import { handleChatPanelBrowser, handleChatPanelState, handlePanelVerb } from './routes/panel.js';
+import { handleBrowserImportImport, handleBrowserImportRemove, handleBrowserImportSites, handleBrowserImportSources, handleBrowserImportState } from './routes/browser-import.js';
 import { setWindowControlBase } from '../lib/window-control.js';
 import { armSuperSuccession, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperLater, handleSuperBrowser, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer, handleSuperFirstReadGet, handleSuperFirstReadPost } from './routes/super.js';
 import { closeAllPanelBrowsers, startPanelEndpoint, stopPanelEndpoint } from './panel-browser.js';
@@ -58,7 +64,6 @@ import { handleTasksList, handleTasksCreate, handleTasksGet, handleTasksReadines
 import { handleTaskAssetsList, handleTaskAssetRaw, handleTaskAssetUpload } from './routes/task-assets.js';
 import { handleSleepEvalLabelsGet, handleSleepEvalLabelsPost } from './routes/sleep-eval.js';
 import { handleSleepGet, handleSleepUpdate, handleSleepAutoGet, handleSleepAutoPut, handleSleepAutoCancel, handleSleepSpecialistsGet } from './routes/sleep.js';
-import { handleEmbeddingModelStatus, handleEmbeddingModelDownload, handleEmbeddingIndexStatus, handleEmbeddingIndexBuild } from './routes/embeddings.js';
 import {
   handleCoreList,
   handleCoreGet,
@@ -72,7 +77,7 @@ import {
   handleKnowledgeTrashList, handleKnowledgeTrashRestore, handleKnowledgeBacklinks, handleKnowledgeBodyPut,
   handleKnowledgeMove, handleKnowledgeDelete,
 } from './routes/knowledge.js';
-import { handleChangelogGet, handleReleasesGet, handleUnreleasedGet, handleReleaseGet, handleReleasesCreate, handleReleasesUpdate, handleReleasesDelete, handleActiveVersionGet, handleActiveVersionSet } from './routes/changelog.js';
+import { handleChangelogGet, handleReleaseNamesGet, handleReleasesGet, handleUnreleasedGet, handleReleaseGet, handleReleasesCreate, handleReleasesUpdate, handleReleasesDelete, handleActiveVersionGet, handleActiveVersionSet } from './routes/changelog.js';
 import { handleGraphGet, handleGraphContentGet } from './routes/graph.js';
 import { handleCouncilList, handleCouncilGet, handleCouncilResearchGet } from './routes/council.js';
 import { handleConfigGet, handleConfigUpdate } from './routes/config.js';
@@ -96,6 +101,7 @@ import {
   handleLauncherSelfUpdateGet,
   handleLauncherUpdateChannelGet,
   handleLauncherUpdateChannelPost,
+  handleLauncherAppUpdateCheckPost,
   handleLauncherSelfUpdatePost,
   handleLauncherRelaunch,
   handleLauncherFederationGraph,
@@ -161,6 +167,10 @@ import {
 import { sweepBoardStaging } from '../lib/lab/boards.js';
 import { removeLegacyTelegramFiles } from '../lib/telegram/legacy.js';
 import { registerTelegramRoutes } from './routes/telegram.js';
+import { registerAccessRoutes } from './routes/access.js';
+import { registerMemoryVersionRoutes } from './routes/memory-version.js';
+import { registerMemoryViewRoutes } from './routes/memory-view.js';
+import { registerSlackRoutes } from './routes/slack.js';
 import { startTelegramHub, stopTelegramHub } from './telegram/start.js';
 import {
   handleAutomationsList,
@@ -183,6 +193,7 @@ import {
   handleAutomationsAttention,
   handleAutomationsAttentionAck,
   handleAutomationsThreads,
+  handleAutomationsThreadsUnread,
   handleAutomationsThreadGet,
   handleAutomationsThreadRead,
   handleAutomationsThreadReply,
@@ -195,10 +206,10 @@ import {
   handleAutomationsSay,
 } from './routes/automations.js';
 import {
-  handleScorecardCheck, handleScorecardCriteria, handleScorecardDraft, handleScorecardFresh, handleScorecardGet, handleScorecardGoal,
+  handleScorecardCheck, handleScorecardCriteria, handleScorecardDraft, handleScorecardFresh, handleScorecardGet, handleScorecardGoal, handleScorecardWatch,
   handleScorecardLessonUndo, handleScorecardLessonUse, handleScorecardMove, handleScorecardRate, handleScorecardVerdict,
 } from './routes/agent-scorecard.js';
-import { handleLearnedDrop, handleLearnedEdit, handleLearnedGet, handleLearnedKeep, handleLearnedUndo, handleMemberRules } from './routes/learned.js';
+import { handleLearnedDrop, handleLearnedEdit, handleLearnedGet, handleLearnedKeep, handleLearnedRevert, handleLearnedUndo, handleMemberRules } from './routes/learned.js';
 import {
   handleAgentsList,
   handleAgentsShow,
@@ -214,7 +225,7 @@ import {
   handleAgentsSetEnabled,
   handleAgentsPlace,
   handleAgentsSummary,
-  handleAgentsPhotoGet, handleAgentsStage, handleAgentsHistory,
+  handleAgentsPhotoGet, handleAgentsStage, handleAgentsHistory, handleAgentsMedia,
   handleAgentsPhotoUpload,
   handleAgentsPhotoRemove,
 } from './routes/agents.js';
@@ -228,6 +239,7 @@ import {
 } from './routes/agent-sync.js';
 import {
   handleThesesList,
+  handleThesesSummary,
   handleThesesCreate,
   handleThesesShow,
   handleThesesUpdate,
@@ -244,7 +256,7 @@ import {
 } from './routes/theses.js';
 import { handleBoardGet, handleBoardSharedPut, handleBoardLocalPut } from './routes/board.js';
 import {
-  handleWhiteboardsList, handleWhiteboardsCreate, handleWhiteboardGet, handleWhiteboardRev,
+  handleWhiteboardsList, handleWhiteboardsCreate, handleWhiteboardGet, handleWhiteboardRev, handleWhiteboardDesign, handleWhiteboardDesignUsers,
   handleWhiteboardPut, handleWhiteboardDelete, handleWhiteboardDefault, handleWhiteboardRename,
   handleWhiteboardPages, handleWhiteboardTrashList, handleWhiteboardRestore,
   handleWhiteboardFilePost, handleWhiteboardFileGet, handleWhiteboardGroupRename,
@@ -257,6 +269,8 @@ import {
   handleWhiteboardGuestUndo,
 } from './routes/whiteboards.js';
 import { handleChatHtmlKitGet } from './routes/chat-html-kit.js';
+import { handleDesignCover, handleDesignPage, handleDesignRev, handleDesignSpecimen, handleDesignState, handleDesignThemes, handleDesignSystemInit, handleDesignFlowCreate } from './routes/design.js';
+import { handleStudioAsset, handleStudioBrief, handleStudioCurrent, handleStudioFile, handleStudioFolders, handleStudioLayer, handleStudioLibrary, handleStudioRender, handleStudioThumb, handleStudioVersionFile, handleStudioVersionPath } from './routes/studio.js';
 import {
   handleAgentCapabilities,
   handleOpenTerminal,
@@ -297,7 +311,7 @@ import { handleAppMachine } from './routes/machine.js';
 import { handleSuperPhoneAnswer, handleSuperPhonePermission, handleSuperPhoneQuestions } from './routes/super-phone-questions.js';
 import { handleMacOwnerInput } from './mac-owner.js';
 import { handleSuperReadGet, handleSuperReadPost } from './routes/super-read.js';
-import { handleSuperStageGet, handleSuperStageLayout, handleSuperStageSeen } from './routes/super-remote.js';
+import { handleSuperStageGet, handleSuperStageLayout, handleSuperStageSeen, handleSuperWake, handleSuperStagePad, handleSuperStageLater } from './routes/super-remote.js';
 import { attachAgentChat, handleAgentLiveChats, handleAgentChatHistory, handleAgentSlashCommands, handleAgentFile, handleAgentBoardAssets, handleAgentReveal, handleAgentGrant, handleAgentPhoneGrant, handleLoopbackGrantsGet, handleLoopbackGrantSet, handleWebSessionOpen, handleAgentBackgroundOutput } from './routes/agent-chat.js';
 import { handleAgentChatSessions } from './routes/agent-chat-sessions.js';
 import { handleAgentDrop, handleAgentDropPath } from './routes/agent-drop.js';
@@ -313,8 +327,9 @@ import {
   handleVoiceRetranscribe,
   handleDictationStatus, handleDictationInstall,
 } from './routes/agent-voice.js';
-import { handleVoiceSummary } from './routes/voice-summary.js';
+import { handleVoiceSummary, handleVoiceSummaryAudio } from './routes/voice-summary.js';
 import { pruneTakes } from '../lib/voice/voiceLog.js';
+import { handleTakeOpen, handleTakeChunk, handleTakeStatus, handleTakeFinish, handleTakeAudio, handleTakeDelete, handleChipTakeKeep } from './routes/agent-voice-take.js';
 import { handleAgentDownload } from './routes/agent-download.js';
 import { handleAgentSessionsGet, handleAgentSessionsPut, handleAgentWindowOrderPut } from './routes/agent-sessions.js';
 import { handleContextHandoffDefaultGet } from './routes/agent-handoff-default.js';
@@ -325,8 +340,6 @@ import { handleVersionCheckGet } from './routes/version-check.js';
 import { handleTaxonomyGet } from './routes/taxonomy.js';
 import { handleRecallGet, handleRecallPromptPost, handleRecallHaikuGet } from './routes/recall.js';
 import { handleAgentWorkSelect } from './routes/agent-work.js';
-import { recallCloudRoutes } from './routes/recall-cloud.js';
-import { recallOptionsRoutes } from './routes/recall-options.js';
 import {
   handleBrainAuthDeviceStart,
   handleBrainAuthDevicePoll,
@@ -361,8 +374,25 @@ import {
   handleAppsList, handleAppsLaunchWindow, handleAppsRunning, handleAppsEmbedCheck, handleAppSay, handleAppChats, handleAppChatClose, handleAppChatTitle, handleAppLaunch, handleAppStop, handleAppStatus,
   handleAppLogs, handleAppSnapshot, handleAppCall, handleAppDelete, handleAppIcon, startAppsSweeper,
   handleAppMcpRequest, handleAppScheduleToggle,
-  handleAppDataShare, handleAppSyncPause, handleAppSyncResume, recoverAppPullsAtStart,
+  handleAppDataShare, handleAppSyncPause, handleAppSyncResume, recoverAppPullsAtStart, runAppReadTool, runAppReadBinary, appRuntimeOf,
 } from './routes/apps.js';
+import { handleWidgetConsent, handleWidgetInstall, handleWidgetPreview, handleWidgetRefresh, handleWidgetStatus, handleWidgetToggle } from './routes/apps-widget.js';
+import { handleWidgetBoardGet, handleWidgetBoardOrder, handleWidgetBoardSize, handleDcInstall, handleDcToggle, handleWidgetGalleryGet, phoneWidgetRows, startLabWidgetTicker, stopLabWidgetTicker } from './apps/widget-board.js';
+import { setWidgetAddress, startWidgetService, stopWidgetService, syncWidgets, widgetImage, widgetInstallPage, widgetOnHashes, widgetSummary } from './apps/widget-service.js';
+import { AppHostStore } from './shares/app-hosts.js';
+import { createAppHostListener, type AppHostListener } from './shares/app-host-listener.js';
+import { createAppHostRoot, exposedProjects, OPEN_WAIT_MS, type AppHostRoot } from './shares/app-host-root.js';
+import { configureFixedShares, restoreFixedShares } from './shares/registry.js';
+import { appsHomeDir, configureAppHostHooks } from './routes/apps.js';
+import { gatewayFor } from './apps/gateway.js';
+import { appIconSource } from '../lib/apps/icon-source.js';
+import { listApps, projectOfRecord, updateApp } from '../lib/apps/registry.js';
+import { readEdgeRecord } from '../lib/handsfree/mac/identity.js';
+import { appHostname } from '../lib/handsfree/mac/edge-client.js';
+import { probeReachable } from '../lib/handsfree/mac/tunnel.js';
+import { SHARE_PROBE_HEADER, SHARE_PROBE_PATH } from '../lib/shares/edge/contract.js';
+import { homedir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { closeAllGateways, configureGateways } from './apps/gateway.js';
 import {
   handleSharedList, handleSharedWaiting, handleInstallStatus, handleSharedAccept, handleInstallPreview, handleInstall, handleTrashList, handleTrashRestore,
@@ -374,7 +404,7 @@ import { setAppRequestDelivery } from '../lib/apps/share/app-request.js';
 import { relayCommand } from '../lib/assistant/relay.js';
 import { isSuperManaged } from '../lib/super/inbox.js';
 import './apps/gateway-w3.js';
-import { stopAllRuntimes } from '../lib/apps/supervisor.js';
+import { existingRuntime, onOwnerStopChange, stopAllRuntimes } from '../lib/apps/supervisor.js';
 import { closeMcpClients } from '../lib/apps/mcp-bridge.js';
 import { readLauncherTheme } from './routes/launcher.js';
 import { startParentDeathWatch, startVersionDriftWatch, startUpgradeReadyWatch, registerShutdownHandler, killTrackedChildren, publishDesktopServer } from './lifecycle.js';
@@ -386,16 +416,17 @@ import { startClaudeUpdateJob } from './claude-update-job.js';
 import { readyVersionOnDisk, startSelfUpdateJob } from './self-update-job.js';
 import { startCodexEnsureJob } from './codex-ensure-job.js';
 import { warmLoginPath } from '../lib/tool-finder.js';
+import { warmBridgeNodeProbes } from '../lib/t3-bridge/node-floor.js';
 import { startProjectCatchUpJob } from './project-catch-up-job.js';
 import { startBrainAutoSyncJob } from './brain-auto-sync-job.js';
-import { configureMacListener, macSession, registerHandsfreeMacRoutes, writeMacServerHint } from './routes/handsfree-mac.js';
+import { configureMacListener, configurePhoneAppOpen, macSession, registerHandsfreeMacRoutes, verifyAppHostProbeSeam, writeMacServerHint } from './routes/handsfree-mac.js';
 import { registerShareRoutes } from './routes/shares.js';
 import { registerShareEdgeRoutes } from './routes/shares-edge.js';
 import { edgeCopies } from '../lib/shares/edge/publish.js';
 import { closeAllShares, sweepShareDirs } from './shares/registry.js';
 import { sweepLaunchSettings } from '../lib/claude-launch.js';
 import { setThermalSource } from '../lib/voice/whisperPressure.js';
-import { authFor, handleHandsfreeLogin, handleHandsfreeLogout } from './handsfree-auth.js';
+import { authFor, handleHandsfreeLogin, handleHandsfreeLogout, macHandsfreeAuth, onDeviceRevoked, onKeptDevicesChanged } from './handsfree-auth.js';
 import { handleHandsfreePhone, handlePhonePages } from './handsfree-login.js';
 import { handleAdminShutdown } from './routes/admin.js';
 import { dreamcontextVersion, readDreamcontextVersionFromDisk } from '../lib/manifest.js';
@@ -420,6 +451,7 @@ export function buildRouter(): Router {
 
   // Health
   router.get('/api/health', handleHealthGet);
+  router.get('/api/changes', handleChangesGet);
 
   // Hands-free. The phone's sign-in/out: the Mac store on a Mac-mode phone socket (`authFor`);
   // the desktop has no device store, so 404 there.
@@ -440,6 +472,13 @@ export function buildRouter(): Router {
   registerShareEdgeRoutes(router);
   // Telegram bindings (W2): page-called under /api/telegram, Rust-called under their own prefixes.
   registerTelegramRoutes(router);
+  // People & permissions (slack-izin-profili C2): page-called, vault-scoped.
+  registerAccessRoutes(router);
+  registerSlackRoutes(router);
+  // Memory version (plan hafiza-v2-ayar C5): the Settings card's read, its one-way press and its chat claim.
+  registerMemoryVersionRoutes(router);
+  // The new memory seen and written in the app (plan hafiza-v2-arayuz D12).
+  registerMemoryViewRoutes(router);
   // Version-skew heal: ensure-dashboard shuts a stale server down through this.
   router.post('/api/admin/shutdown', handleAdminShutdown);
 
@@ -497,13 +536,6 @@ export function buildRouter(): Router {
   // The sleep-eval labelling deck on the Tasks screen (tmp/sleep-eval/labels.json).
   router.get('/api/sleep-eval/labels', handleSleepEvalLabelsGet);
   router.post('/api/sleep-eval/labels', handleSleepEvalLabelsPost);
-  // Embedding-model status + warm-up (backs the Hybrid recall card). The MODEL
-  // is vault-agnostic (shared under ~/.dreamcontext/models); the INDEX is
-  // per-vault (guarded inside the handler — needs a resolved contextRoot).
-  router.get('/api/embeddings/status', handleEmbeddingModelStatus);
-  router.post('/api/embeddings/download', handleEmbeddingModelDownload);
-  router.get('/api/embeddings/index/status', handleEmbeddingIndexStatus);
-  router.post('/api/embeddings/index', handleEmbeddingIndexBuild);
 
   // Core
   router.get('/api/core', handleCoreList);
@@ -542,16 +574,6 @@ export function buildRouter(): Router {
   router.get('/api/recall', handleRecallGet);
   // The prompt hook's hybrid recall, run on this server's warm model (loopback only).
   router.post('/api/recall/prompt', handleRecallPromptPost);
-  // Opt-in cloud recall tiers (Settings): status, key, consent, index. Every handler guards itself
-  // (loopback Host, same-origin Origin, loopback socket).
-  router.get('/api/recall/options', recallOptionsRoutes.options);
-  router.get('/api/recall/cloud/status', recallCloudRoutes.status);
-  router.post('/api/recall/cloud/key', recallCloudRoutes.setKey);
-  router.post('/api/recall/cloud/key/copy-voice', recallCloudRoutes.copyVoiceKey);
-  router.post('/api/recall/cloud/enable', recallCloudRoutes.enable);
-  router.post('/api/recall/cloud/disable', recallCloudRoutes.disable);
-  router.post('/api/recall/cloud/index', recallCloudRoutes.startIndex);
-  router.get('/api/recall/cloud/index/status', recallCloudRoutes.indexStatus);
 
   // Brain cloud-sync — GitHub sign-in (app-global) + per-vault brain repo ops.
   // The `/auth` and `/team` prefixes are vault-agnostic (see VAULT_AGNOSTIC_PREFIXES);
@@ -651,6 +673,20 @@ export function buildRouter(): Router {
   router.get('/api/apps/:slug/icon', handleAppIcon);
   router.post('/api/apps/:slug/snapshot', handleAppSnapshot);
   router.post('/api/apps/:slug/call', handleAppCall);
+  // Phone widgets (telefon-widget r2): on is the owner's tap, off any local caller.
+  router.get('/api/apps/:slug/widget', handleWidgetStatus);
+  router.post('/api/apps/:slug/widget', handleWidgetToggle);
+  router.post('/api/apps/:slug/widget/install', handleWidgetInstall);
+  router.post('/api/apps/:slug/widget/refresh', handleWidgetRefresh);
+  router.post('/api/apps/:slug/widget/preview', handleWidgetPreview);
+  router.post('/api/apps/:slug/widget/consent', handleWidgetConsent);
+  // The phone's Widgets board (widget-ekleme-2 C2): every source, vault-agnostic.
+  router.get('/api/widgets/board', handleWidgetBoardGet);
+  router.post('/api/widgets/board', handleWidgetBoardOrder);
+  router.post('/api/widgets/size', handleWidgetBoardSize);
+  router.get('/api/widgets/gallery', handleWidgetGalleryGet);
+  router.post('/api/widgets/dc', handleDcToggle);
+  router.post('/api/widgets/dc/install', handleDcInstall);
   router.post('/api/apps/:slug/mcp-request', handleAppMcpRequest);
   router.post('/api/apps/:slug/schedules/:id', handleAppScheduleToggle);
   // Team data (app-veri-ortak K3, K7): the owner's consent, and a team pull's pause.
@@ -730,6 +766,13 @@ export function buildRouter(): Router {
   router.post('/api/panel/v/:verb', handlePanelVerb);
   router.get('/api/chat-panel/state', handleChatPanelState);
   router.post('/api/chat-panel/browser', handleChatPanelBrowser);
+  // The owner's logins from his own Chrome (plan chrome-cookie-aktar C2): owner page only; the
+  // shell posts /import itself after reading the Keychain and decrypting (no key ever arrives).
+  router.get('/api/browser-import/sources', handleBrowserImportSources);
+  router.get('/api/browser-import/state', handleBrowserImportState);
+  router.post('/api/browser-import/sites', handleBrowserImportSites);
+  router.post('/api/browser-import/import', handleBrowserImportImport);
+  router.post('/api/browser-import/remove', handleBrowserImportRemove);
   // The project's Super Agent (Chat hand-over). Its own verbs are token-gated to the vault's
   // recorded super session; the owner's routes answer only this machine's desktop window.
   router.post('/api/super/v/:verb', handleSuperVerb);
@@ -758,6 +801,17 @@ export function buildRouter(): Router {
   router.post('/api/super/member', handleSuperMember);
   // The Global team's home: prepared (and repaired) on every open from the side menu.
   router.post('/api/global-team/open', handleGlobalTeamOpen);
+  // Threads (plan threads C4): one place every agent posts to the owner, across projects. Fixed
+  // paths before `:ref`; vault-agnostic (VAULT_AGNOSTIC_PREFIXES). The queue's hand-off events
+  // land as `system` lines in the post (armed once).
+  armThreadsSinks();
+  router.get('/api/threads', handleThreadsFeed);
+  router.get('/api/threads/unread', handleThreadsUnread);
+  router.get('/api/threads/targets', handleThreadsTargets);
+  router.post('/api/threads/read', handleThreadsRead);
+  router.post('/api/threads/say', handleThreadsSay);
+  router.post('/api/threads/channels', handleThreadsChannels);
+  router.get('/api/threads/:ref', handleThreadsDetail);
   router.post('/api/assistant/look', handleAssistantLook);
   router.post('/api/assistant/apps', handleAssistantApps);
   router.post('/api/assistant/app-open', handleAssistantAppOpen);
@@ -789,6 +843,7 @@ export function buildRouter(): Router {
   router.post('/api/launcher/self-update', handleLauncherSelfUpdatePost);
   router.get('/api/launcher/update-channel', handleLauncherUpdateChannelGet);
   router.post('/api/launcher/update-channel', handleLauncherUpdateChannelPost);
+  router.post('/api/launcher/app-update-check', handleLauncherAppUpdateCheckPost);
   router.post('/api/launcher/relaunch', handleLauncherRelaunch);
   router.get('/api/launcher/federation-graph', handleLauncherFederationGraph);
   router.post('/api/launcher/connection', handleLauncherConnectionCreate);
@@ -877,6 +932,8 @@ export function buildRouter(): Router {
   // Every chat child running in this process (names, never paths): the phone drawer's
   // "Mac'te açık" section. Gated by isAgentRequest like its neighbours.
   router.get('/api/agent/live-chats', handleAgentLiveChats);
+  // The request project's own logo, for the phone's Super rows (`<img>`, `?vault=`).
+  router.get('/api/project-logo', handleProjectLogo);
   router.get('/api/agent/super-questions', handleSuperPhoneQuestions);
   router.post('/api/agent/super-answer', handleSuperPhoneAnswer);
   router.post('/api/agent/super-permission', handleSuperPhonePermission);
@@ -888,6 +945,10 @@ export function buildRouter(): Router {
   router.get('/api/agent/super-stage', handleSuperStageGet);
   router.post('/api/agent/super-stage/layout', handleSuperStageLayout);
   router.post('/api/agent/super-stage/seen', handleSuperStageSeen);
+  // The phone starts a handed-over project's Super that runs no process (the Mac's own headless start).
+  router.post('/api/agent/super-wake', handleSuperWake);
+  router.post('/api/agent/super-stage/pad', handleSuperStagePad);
+  router.post('/api/agent/super-stage/later', handleSuperStageLater);
   // The project's cached `/` list, for composers with no chat process (the #agents channel).
   router.get('/api/agent/slash-commands', handleAgentSlashCommands);
   // Every past conversation of THIS project, for the surface's "Past chats" picker —
@@ -971,9 +1032,19 @@ export function buildRouter(): Router {
   // and `/config` are vault-AGNOSTIC: speech reads no project state, and the key and the
   // preferences belong to the MACHINE, not to any one project.
   router.post('/api/agent/voice/stt', handleVoiceStt);
+  // The phone's live take (owner 2026-12-05: a voice message is never lost, whatever its
+  // length): appended while it is recorded, kept as a file, transcribed in parts. Vault-scoped.
+  router.post('/api/agent/voice/take', handleTakeOpen);
+  router.post('/api/agent/voice/chip-take', handleChipTakeKeep);
+  router.put('/api/agent/voice/take/:ref/chunk', handleTakeChunk);
+  router.get('/api/agent/voice/take/:ref', handleTakeStatus);
+  router.post('/api/agent/voice/take/:ref/finish', handleTakeFinish);
+  router.get('/api/agent/voice/take/:ref/audio', handleTakeAudio);
+  router.delete('/api/agent/voice/take/:ref', handleTakeDelete);
   router.post('/api/agent/voice/tts', handleVoiceTts);
-  // A `dream-voice` card's play button: the whole summary as one WAV, the same speech Telegram gets.
+  // A `dream-voice` block as a voice message (Mac and phone): made once, stored, played by ranges.
   router.post('/api/agent/voice/summary', handleVoiceSummary);
+  router.get('/api/agent/voice/summary/:id/audio', handleVoiceSummaryAudio);
   router.post('/api/agent/voice/warm', handleVoiceWarm);
   // A chat's agent retranscribes a take it received (`dreamcontext voice retry`). Vault-
   // agnostic: the vault is the one the caller's window token names, never a `?vault=`.
@@ -1128,6 +1199,8 @@ export function buildRouter(): Router {
   router.get('/api/agents/:slug/photo', handleAgentsPhotoGet);
   router.get('/api/agents/:slug/stage', handleAgentsStage);
   router.get('/api/agents/:slug/history', handleAgentsHistory);
+  // What one member made (plan uye-medya-gecmisi C2).
+  router.get('/api/agents/:slug/media', handleAgentsMedia);
   // The member scorecard (plan uye-karnesi C5).
   router.get('/api/agents/:slug/scorecard', handleScorecardGet);
   router.post('/api/agents/:slug/scorecard/rate', handleScorecardRate);
@@ -1137,6 +1210,7 @@ export function buildRouter(): Router {
   router.post('/api/agents/:slug/scorecard/lessons/:id/undo', handleScorecardLessonUndo);
   router.post('/api/agents/:slug/scorecard/lessons/:id/use', handleScorecardLessonUse);
   router.post('/api/agents/:slug/scorecard/goal', handleScorecardGoal);
+  router.post('/api/agents/:slug/scorecard/watch', handleScorecardWatch);
   router.post('/api/agents/:slug/scorecard/check', handleScorecardCheck);
   router.post('/api/agents/:slug/scorecard/draft', handleScorecardDraft);
   router.post('/api/agents/:slug/scorecard/fresh', handleScorecardFresh);
@@ -1182,6 +1256,7 @@ export function buildRouter(): Router {
   // rest — and its read/ack is split for the same reason attention's is: a
   // poll that consumed unread would clear a badge for a window nobody was
   // looking at.
+  router.get('/api/automations/threads/unread', handleAutomationsThreadsUnread);
   router.get('/api/automations/threads', handleAutomationsThreads);
   router.post('/api/automations/threads/read', handleAutomationsThreadRead);
   router.post('/api/automations/threads/say', handleAutomationsSay);
@@ -1204,6 +1279,7 @@ export function buildRouter(): Router {
   router.post('/api/learned/:id/keep', handleLearnedKeep);
   router.post('/api/learned/:id/drop', handleLearnedDrop);
   router.post('/api/learned/:id/edit', handleLearnedEdit);
+  router.post('/api/learned/:id/revert/:eid', handleLearnedRevert);
   router.get('/api/agents/:slug/rules', handleMemberRules);
   router.post('/api/automations/:slug/enable', handleAutomationsEnable);
   router.post('/api/automations/:slug/disable', handleAutomationsDisable);
@@ -1230,6 +1306,7 @@ export function buildRouter(): Router {
   // routes (Router matches full-pattern regex, not prefix), so registration
   // order between the two groups is not load-bearing — still listed
   // most-specific-first for readability, mirroring the lab/objectives discipline.
+  router.get('/api/theses/summary', handleThesesSummary);
   router.get('/api/theses', handleThesesList);
   router.post('/api/theses', handleThesesCreate);
   router.post('/api/theses/:slug/predictions', handleThesesAddPrediction);
@@ -1258,6 +1335,27 @@ export function buildRouter(): Router {
 
   // Whiteboards — editable Excalidraw boards under whiteboards/<slug>/. `default`, `pages`, `trash` and `:slug/rev` before
   // `:slug` (first match wins); every write goes through the store's lock + merge.
+  // The Design tab (C5): one summary of the project's design system, flows and archive.
+  router.get('/api/design/state', handleDesignState);
+  router.get('/api/design/rev', handleDesignRev);
+  router.get('/api/design/page/:slug/:card', handleDesignPage);
+  router.get('/api/design/cover/:slug/:card', handleDesignCover);
+  router.get('/api/design/specimen/:master', handleDesignSpecimen);
+  router.get('/api/design/themes', handleDesignThemes);
+  router.post('/api/design/system', handleDesignSystemInit);
+  router.post('/api/design/flows', handleDesignFlowCreate);
+  // Studio (plan studio-video C7, C9): the Library, one asset, its files, render, layers, briefs (no generation of its own: Claude makes it in chat).
+  router.get('/api/studio/library', handleStudioLibrary);
+  router.get('/api/studio/assets/:slug', handleStudioAsset);
+  router.get('/api/studio/assets/:slug/v/:n', handleStudioVersionFile);
+  router.get('/api/studio/assets/:slug/path', handleStudioVersionPath);
+  router.get('/api/studio/assets/:slug/thumb/:n', handleStudioThumb);
+  router.get('/api/studio/assets/:slug/file', handleStudioFile);
+  router.post('/api/studio/assets/:slug/render', handleStudioRender);
+  router.post('/api/studio/assets/:slug/layers/:id', handleStudioLayer);
+  router.post('/api/studio/brief', handleStudioBrief);
+  router.post('/api/studio/assets/:slug/folders', handleStudioFolders);
+  router.post('/api/studio/assets/:slug/current', handleStudioCurrent);
   router.get('/api/whiteboards', handleWhiteboardsList);
   router.post('/api/whiteboards', handleWhiteboardsCreate);
   router.get('/api/whiteboards/default', handleWhiteboardDefault);
@@ -1270,6 +1368,8 @@ export function buildRouter(): Router {
   router.put('/api/whiteboards/groups/order', handleWhiteboardGroupOrderPut);
   router.post('/api/whiteboards/groups/empty', handleWhiteboardEmptyFolders);
   router.get('/api/whiteboards/:slug/rev', handleWhiteboardRev);
+  router.get('/api/whiteboards/:slug/design', handleWhiteboardDesign);
+  router.get('/api/whiteboards/:slug/design-users', handleWhiteboardDesignUsers);
   router.get('/api/whiteboards/:slug/comments', handleWhiteboardCommentsList);
   router.post('/api/whiteboards/:slug/comments', handleWhiteboardCommentAdd);
   router.post('/api/whiteboards/:slug/comments/:id', handleWhiteboardCommentAction);
@@ -1295,6 +1395,7 @@ export function buildRouter(): Router {
 
   // Changelog / Releases
   router.get('/api/changelog', handleChangelogGet);
+  router.get('/api/releases/names', handleReleaseNamesGet);
   router.get('/api/releases', handleReleasesGet);
   router.get('/api/releases/unreleased', handleUnreleasedGet);
   // Active planning version ("current sprint"). Static `/active` segments must be
@@ -1318,7 +1419,7 @@ export function buildRouter(): Router {
  * `/api/super/v` (the Super Agent's verbs) is here for the same reason; the owner's
  * `/api/super/*` routes are not — the window names its vault.
  */
-const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/embeddings', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent-runtime/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team'];
+const VAULT_AGNOSTIC_PREFIXES = ['/api/health', '/api/changes', '/api/window', '/api/panel/v', '/api/shares', '/api/super/v', '/api/handsfree', '/api/admin/shutdown', '/api/vaults', '/api/launcher', '/api/sleepy', '/api/agent/capabilities', '/api/agent/install', '/api/agent/card-ticket', '/api/agent/cards', '/api/onboarding', '/api/agent/prompt', '/api/agent/download', '/api/agent/pick-paths', '/api/agent/model-config', '/api/agent/model-catalog', '/api/agent/tools', '/api/agent-runtime/tools', '/api/agent/usage-limits', '/api/agent/stats', '/api/agent/accounts', '/api/agent/session-model', '/api/agent/session-stats', '/api/agent/voice/tts', '/api/agent/voice/status', '/api/agent/voice/config', '/api/agent/voice/warm', '/api/agent/voice/retranscribe', '/api/agent/voice/log', '/api/agent/voice/dictation', '/api/agent/voice/focus', '/api/brain/auth', '/api/brain/team', '/api/assistant', '/api/notifications', '/api/notify', '/api/app/machine', '/api/apps/launch-window', '/api/apps/running', '/api/apps/embed-check', '/api/apps/requests/card', '/api/telegram-pairing', '/api/telegram-forward', '/api/telegram-creation', '/api/telegram-readopt', '/api/telegram-group', '/api/agent/voice/summary', '/api/telegram-manager', '/api/mac-owner', '/api/global-team', '/api/threads', '/api/widgets'];
 
 /**
  * D4: adding, signing in or removing an account re-asks that tool's model lists right after the
@@ -1643,8 +1744,11 @@ export async function startPhoneListener(opts: { port?: number } = {}): Promise<
   if (!mainServer) throw new Error('startPhoneListener: the dashboard server is not running');
   const main = mainServer;
   const sockets = new Set<Duplex>();
+  // G6: dreamcontext's own Home Screen rows on this host (widget-ekleme-2).
+  setPhoneWidgetRows(phoneWidgetRows);
   const server = createServer(makeRequestHandler({
-    gate: (req, res) => macPhoneGate(req, res, (m, p) => main.router.match(m, p)),
+    // Every phone request is timed into ~/.dreamcontext/logs/phone-requests.log (phone-request-log.ts).
+    gate: (req, res) => { timePhoneRequest(req, res); return macPhoneGate(req, res, (m, p) => main.router.match(m, p)); },
     router: main.router,
     dashboardDir: main.dashboardDir,
     contextRoot: main.contextRoot,
@@ -1814,6 +1918,31 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
           // dreamcontext Apps: each app's gateway proxies /__dc/api to THIS server and router.
           configureGateways({ dashboardPort: a.port, router, theme: readLauncherTheme });
           stopAppsSweeper = startAppsSweeper();
+          // Phone widgets: Apps whose widget is on stay awake while this server runs (owner, 2 Dec).
+          // Only the desktop app's own server: a terminal `dreamcontext dashboard` beside it would open a
+          // second tunnel and a second backend of the same App on the same data.
+          const startWidgets = (): void => {
+            // Insight widgets keep their insights synced at their TTL while this server runs (D7).
+            startLabWidgetTicker();
+            startWidgetServiceNow();
+          };
+          const startWidgetServiceNow = (): void => startWidgetService({
+            runTool: async (rec, tool, params) => {
+              const r = await runAppReadTool(rec, tool, params);
+              return r.ok ? { ok: true, status: r.status, text: r.text } : { ok: false, code: r.code, message: r.message };
+            },
+            fetchImage: (rec, path) => runAppReadBinary(rec, path),
+            hold: (rec) => appRuntimeOf(rec).acquireShare(),
+            // Only looks: a check never brings back a runtime a removal just forgot.
+            holder: (rec) => existingRuntime(rec.hash) ?? null,
+          });
+          // App hosts (app-sabit-pwa): the desktop server on macOS. The widget service starts once the
+          // first App host set is decided, so a widget App already on its permanent host opens no quick tunnel (W-ADDR).
+          if (isDesktop() && process.platform === 'darwin') {
+            void bootAppHosts(dashboardDir)
+              .catch((err) => console.warn(`[app-hosts] boot failed: ${(err as Error).message}`))
+              .finally(startWidgets);
+          } else if (isDesktop()) startWidgets();
           // A team pull of app data this Mac left half done is finished first (K5, under the brain lock).
           recoverAppPullsAtStart();
         }
@@ -1842,6 +1971,8 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         // Live links first (before the app runtimes and gateways they hold): every share's
         // cloudflared is killed (SIGKILL after 3 s), awaited below inside the 5 s exit.
         const sharesDone = closeAllShares('shutdown').catch(() => undefined);
+        void stopWidgetService().catch(() => undefined);
+        stopLabWidgetTicker();
         unpublishDesktopServer();
         stopAppsSweeper();
         stopAllRuntimes();
@@ -1856,7 +1987,13 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         stopTelegramHub();
         // Mac mode: a graceful shutdown is a Return — the tunnel closes, phones are signed out,
         // sleep and Low Power Mode are restored. Bounded by the 5 s exit below.
-        const macDone = isDesktop() && macSession().isOn() ? macSession().stop({ shutdown: true }).catch(() => undefined) : Promise.resolve();
+        const macStopped = isDesktop() && macSession().isOn() ? macSession().stop({ shutdown: true }).catch(() => undefined) : Promise.resolve();
+        // Then the lease keeper drops the lease and the App host listener closes (C2); no fixed
+        // share's `open` flag changes (D15: the next boot reopens them).
+        // The phone link (plan telefon-handsfree-ayir C1) stops its listener and own tunnel; it lands
+        // and releases nothing: the phone reconnects at the next boot.
+        const linkStopped = macStopped.then(() => (isDesktop() ? macSession().phoneLink().shutdown() : undefined)).catch(() => undefined);
+        const macDone = linkStopped.then(() => stopAppHosts()).catch(() => undefined);
         void Promise.all([macDone, sharesDone]).finally(() => {
           // A child tracked while the Mac-mode stop ran is reaped too (no-op otherwise).
           killTrackedChildren();
@@ -1923,6 +2060,9 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       startCodexEnsureJob();
       // Asked now, in the background, so no request has to wait for a login shell.
       void warmLoginPath();
+      // A bridge Node's `--version` per candidate, asked now off the request thread (it was the
+      // first tools poll's 300+ ms stall when the server's own Node is under the floor).
+      void warmBridgeNodeProbes().catch(() => undefined);
       // Every registered project follows the CLI on disk, however that CLI got there.
       stopProjectCatchUp = startProjectCatchUpJob();
       // A project whose sleep does not come still reaches the team: a full brain sync once it is a
@@ -1947,6 +2087,9 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     // idle (plan hafiza-sureci C6); the server's own recall memos go on one release clock (C5).
     setModelHost(recallWorkerHost, recallWorkerModelError);
     startMemoClock();
+    // Transcript lookups answer cold folders from an index built off the request path (plan
+    // yeniden-indirme-kok C1): no request probes ~17,000 project folders synchronously.
+    startTranscriptIndex();
     // The panel browser's lazy door (super-sag-panel C3): up before any Super spawn writes its argv.
     void startPanelEndpoint().catch(() => { /* the Super then spawns without the panel attach */ });
     void startSuperInbox(listVaults().map((v) => join(v.path, '_dream_context')), { parked: (sid) => parkedSince(sid) !== null })
@@ -1967,4 +2110,208 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       })
       .finally(() => server.listen(port, host, onListening));
   });
+}
+
+// ─── App hosts (app-sabit-pwa): the composition root ────────────────────────
+//
+// One lease keeper (`macSession().leaseKeeper()`), one App host store, one App host listener and
+// the one App host root, wired here and nowhere else. Boot order (C2, lane B): the keeper's crash
+// record first, then the App host listener (up for the whole process before any App host is
+// leased), then the open fixed shares come back, then the set is decided. Every input's change
+// event (store writes, share open/close/renew, a device revoked or kept, the exposed projects, the
+// owner's Stop and Start, a widget turned on or off, an App removed) reaches the root.
+
+/** The App host set's pieces, live while this server runs on a Mac desktop. */
+interface AppHostsRuntime {
+  root: AppHostRoot;
+  listener: AppHostListener;
+  offs: Array<() => void>;
+  shutdown: () => Promise<void>;
+}
+
+let appHostsRuntime: AppHostsRuntime | null = null;
+
+/** The exposed projects are re-read this often (a hands-free start or stop changes them, D3 b). */
+const EXPOSURE_CHECK_MS = 1_000;
+/** The first App host set is awaited at most this long before the widget service starts. */
+const FIRST_SET_WAIT_MS = 15_000;
+
+/** The dreamcontext icon an App with no logo gets (C6 icon routes), read once. */
+function dreamcontextIcon(dashboardDir: string): Buffer | null {
+  try { return readFileSync(join(dashboardDir, 'icons', 'icon-512.png')); } catch { return null; }
+}
+
+/** Every registered project whose folder exists (D18's default exposure). */
+function registeredProjects(): string[] {
+  return listVaults().filter((v) => existsSync(v.path)).map((v) => v.name);
+}
+
+/** Wire the App hosts (desktop on macOS only). Resolves once the first App host set was handed to the keeper (bounded). */
+async function bootAppHosts(dashboardDir: string): Promise<void> {
+  const home = homedir();
+  const appsHome = appsHomeDir();
+  const log = (line: string): void => console.warn(line);
+  const keeper = macSession().leaseKeeper();
+  await keeper.recoverOnBoot();
+  let root: AppHostRoot | null = null;
+  const store = new AppHostStore({ home: () => home, now: () => Date.now(), onChange: () => root?.schedule() });
+  const appOf = (hash: string) => listApps(appsHome).find((a) => a.hash === hash) ?? null;
+  const auth = () => macHandsfreeAuth().store;
+  const icon = dreamcontextIcon(dashboardDir);
+  let probeNonce: string | null = null;
+  const listener = createAppHostListener({
+    store,
+    // routedHosts, not hosts: the keeper's own probe of a starting lease must pass G-HOST.
+    liveHosts: () => new Set(keeper.routedHosts().map((h) => h.toLowerCase())),
+    macSlug: () => readEdgeRecord(home)?.slug ?? null,
+    probeNonce: () => probeNonce,
+    stoppedByOwner: (hash) => root?.stopped(hash) ?? !!appOf(hash)?.stoppedByOwner,
+    appExposed: (hash) => root?.exposed(hash) ?? false,
+    touchDevice: (id) => {
+      try { auth().touchDevice(id); } catch (e) { log(`[app-hosts] the owner's device was not touched: ${(e as Error).message}`); }
+    },
+    deviceKept: (id) => auth().isKeptDeviceHash(id),
+    appName: (hash) => appOf(hash)?.name ?? null,
+    // The App's own icon (owner logo, else its manifest icon): the phone's home screen shows it.
+    logoPath: (hash) => { const rec = appOf(hash); return rec ? appIconSource(appsHome, rec) : null; },
+    defaultIcon: () => icon,
+    widgetSummary,
+    widgetImage,
+    widgetInstallPage,
+    serveGuest: async (hash, req, res, ctx) => {
+      const rec = appOf(hash);
+      if (!rec) { req.resume(); res.writeHead(410, { 'Content-Length': '0' }); res.end(); return; }
+      await (await gatewayFor(appRuntimeOf(rec))).serveGuest(req, res, ctx);
+    },
+    upgradeGuest: async (hash, req, sock, head, ctx) => {
+      const rec = appOf(hash);
+      if (!rec) { sock.destroy(); return; }
+      (await gatewayFor(appRuntimeOf(rec))).upgradeGuest(req, sock, head, ctx);
+    },
+    now: () => Date.now(),
+    log,
+  });
+  await listener.start();
+  await keeper.setAppListener({ port: listener.port, probeHeader: SHARE_PROBE_HEADER, setProbeNonce: (n) => { probeNonce = n; } });
+
+  const verifyProbe = verifyAppHostProbeSeam();
+  const r = createAppHostRoot({
+    store,
+    keeper,
+    apps: () => listApps(appsHome),
+    projectOf: (rec) => projectOfRecord(appsHome, rec)?.vault ?? null,
+    projectExposed: (name) => exposedProjects(macExposedVaults(), registeredProjects)(name),
+    widgetOn: () => widgetOnHashes(appsHome, listApps(appsHome)),
+    keptDevices: () => auth().keptDeviceHashes(),
+    phoneHold: (rec) => appRuntimeOf(rec).acquirePhone(),
+    // The phone's open is the owner's (a kept device): it starts the App like his Open on the Mac.
+    ownerOpen: (rec) => {
+      const next = rec.stoppedByOwner ? updateApp(appsHome, rec.projectRoot, rec.slug, { stoppedByOwner: false }) ?? rec : rec;
+      const rt = appRuntimeOf(next);
+      // Held while it comes up, so a sweep between this start and the phone's first request does not stop it.
+      rt.holdForLaunch();
+      void rt.ensureRunning();
+      return next;
+    },
+    holder: (rec) => existingRuntime(rec.hash) ?? null,
+    cutInvalid: (key) => listener.cutInvalid(key),
+    probeHost: verifyProbe ?? ((host, budgetMs) => (probeNonce
+      ? probeReachable(`https://${host}`, probeNonce, { header: SHARE_PROBE_HEADER, path: SHARE_PROBE_PATH, budgetMs, stepMs: 250 })
+      : Promise.resolve(false))),
+    now: () => Date.now(),
+    log,
+  });
+  root = r;
+
+  configureFixedShares({
+    store,
+    available: () => { const st = keeper.state(); return st.available && st.phase !== 'retrying' && st.lastError !== 'edge_full'; },
+    hasAddress: () => keeper.available(),
+    poolFull: () => Object.keys(keeper.state().refused).length > 0,
+    refusal: (key) => keeper.refusal(key),
+    capReached: (appHash) => store.list().filter((x) => x.appHash !== appHash && x.share?.open && !r.stopped(x.appHash)).length >= keeper.liveCap(),
+    originOf: (key) => { const edge = readEdgeRecord(home); return edge ? `https://${appHostname(edge.slug, key)}` : null; },
+    hostLive: (key) => keeper.appHost(key) !== null,
+    retrying: () => { const st = keeper.state(); return st.phase === 'retrying' || st.lastError !== null; },
+    edgeOutdated: () => keeper.edgeWithoutAppHosts(),
+    cutInvalid: (key) => { listener.cutInvalid(key); },
+    cutGuests: (key) => { listener.cutGuests(key); },
+    changed: () => r.schedule(),
+    appOf: (hash) => {
+      const rec = appOf(hash);
+      const vault = rec ? projectOfRecord(appsHome, rec)?.vault : null;
+      return rec && vault ? { vault, slug: rec.slug } : null;
+    },
+  });
+  configureAppHostHooks({
+    canOpen: () => keeper.available(),
+    // The root hears it first: its warm-key mint must not write the record back before unregister.
+    removed: (hash) => { r.appRemoved(hash); const key = store.remove(hash); if (key) listener.cutInvalid(key); },
+  });
+  configurePhoneAppOpen((hash, deviceId) => r.openForPhone(hash, deviceId));
+  setWidgetAddress({
+    liveHost: (hash) => r.liveHostOf(hash),
+    widgetsChanged: (hashes) => {
+      for (const h of hashes) { try { store.ensureKey(h); } catch (e) { log(`[app-hosts] no host key for a widget App: ${(e as Error).message}`); } }
+      r.schedule();
+    },
+    prepare: (hash) => r.waitLive(hash, OPEN_WAIT_MS),
+  });
+
+  let exposure = macExposedVaults();
+  const exposureTimer = setInterval(() => {
+    const now = macExposedVaults();
+    if (now === exposure) return;
+    exposure = now;
+    // A project left (or joined) the exposed set: owner sessions there change state (C5).
+    r.cutAll();
+    r.schedule();
+  }, EXPOSURE_CHECK_MS);
+  exposureTimer.unref?.();
+  let lastLiveCap = keeper.liveCap();
+  const offs: Array<() => void> = [
+    () => clearInterval(exposureTimer),
+    onDeviceRevoked((deviceHash) => {
+      for (const key of store.revokeDevice(deviceHash)) listener.cutInvalid(key);
+      r.schedule();
+    }),
+    onKeptDevicesChanged(() => { r.cutAll(); r.schedule(); }),
+    onOwnerStopChange((hash, stopped) => r.ownerStopChanged(hash, stopped)),
+    // A widget's quick address follows whether its App's permanent host is live (W-ADDR).
+    keeper.on('hostsChanged', () => {
+      void syncWidgets();
+      // The edge's allowance moved the cap (C4): the App host set is cut again at the new one.
+      const cap = keeper.liveCap();
+      if (cap !== lastLiveCap) { lastLiveCap = cap; r.schedule(); }
+    }),
+  ];
+
+  // Widget Apps of an earlier run get their host key before the first decision (W-D3).
+  for (const h of widgetOnHashes(appsHome, listApps(appsHome))) {
+    try { store.ensureKey(h); } catch (e) { log(`[app-hosts] no host key for a widget App: ${(e as Error).message}`); }
+  }
+  // D15: every App whose fixed share was open opens again on its own.
+  restoreFixedShares();
+  appHostsRuntime = {
+    root: r,
+    listener,
+    offs,
+    shutdown: async () => {
+      for (const off of offs) { try { off(); } catch { /* gone */ } }
+      r.stop();
+      configurePhoneAppOpen(null);
+      setWidgetAddress(null);
+      // The lease drops (the App hosts go dark, the off page shows); `open` flags stay (D15).
+      await keeper.shutdown().catch((e) => log(`[app-hosts] the lease did not drop: ${(e as Error).message}`));
+      await listener.close().catch(() => undefined);
+    },
+  };
+  await Promise.race([r.recompute(), new Promise((res) => { const t = setTimeout(res, FIRST_SET_WAIT_MS); t.unref?.(); })]);
+}
+
+/** Server shutdown: after the hands-free stop, the keeper and the App host listener go. */
+function stopAppHosts(): Promise<void> {
+  const rt = appHostsRuntime;
+  appHostsRuntime = null;
+  return rt ? rt.shutdown() : Promise.resolve();
 }

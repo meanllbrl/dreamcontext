@@ -26,67 +26,62 @@ task needs.
 - **Never hand-edit JSON state**: `state/.*.json`, `core/CHANGELOG.json`,
   `core/RELEASES.json`, `lab/cache/`, `.tasks-map.json`. The CLI keeps them coherent.
 - Unsure of a flag? Run `dreamcontext <command> --help` or read
-  `references/cli-reference.md`. Never guess one.
+  the dreamcontext skill's `references/cli-reference.md`. Never guess one.
 
-## Tasks
+## Memory and recall
 
-Open a task only for big work (more than ~3 files, or several sessions). Small fix: no task, say it in your last reply. Big work: ONE task; log its steps and waves inside it. A sub-task only for a part of big work that is delivered and checked on its own, never one per step or wave. Before opening, recall: if a task for the same work exists, use it. A Super child never opens one: the Super does.
+A memory is a record with event paths, and the CLI places it (the full model: the dreamcontext skill, § Memory & Knowledge). When to run `dreamcontext memory recall` and `dreamcontext guide <path>`, the `memory write` line and your pinned knowledge ride in your sub-agent briefing; `dreamcontext knowledge index` lists every file.
 
-## Recall first
-
-RECALL: before Glob/Grep on any "where / why / what do we know about X" question, run `dreamcontext memory recall "<keywords>"`. It ranks knowledge, features, tasks, memory, changelog, objectives, insights, theses and automations, plus connected projects. Narrow with `--types <csv>` or `--level 2|3`.
-
-Your SubagentStart briefing depends on your agent type. Sleep, explore, curator and
-initializer agents get feature names and the knowledge index (pinned files named,
-the rest counted on a large brain). Every other agent gets pinned knowledge only:
-`dreamcontext knowledge index` lists every file in one line each. Either way, read
-the matching file before searching code.
+LONG FILES: never read a brain file over ~10k chars whole: `dreamcontext memory read <file>` lists its headings (line ranges); `--sections "A|B"` loads those. Write under the right heading; a large section gets a `###` inside it. Never split or shorten a file.
 
 ## Where things live
 
 ```
 _dream_context/
-  core/        0.soul.md, 2.memory.md, 3-6 extended core, CHANGELOG.json, RELEASES.json
-               objectives/<slug>.md (PO-owned)
-  people/      people.json (roster) + <slug>.md (one constitution per person)
-  knowledge/   <topic>.md, <context>/<doc>.md, patterns/<slug>.md,
-               features/<name>.md (feature PRDs, type: feature)
-  lab/         insights/<slug>.md (tracked metrics), cache/ (never hand-edit)
-  theses/      <slug>.md (hypotheses)
+  core/        0.soul.md, 2.memory.md, records.jsonl, RULES.json, objectives/
+  people/      people.json (roster) + <slug>.md (one per person)
+  knowledge/   <topic>.md, patterns/<slug>.md, features/<name>.md (PRDs)
+  lab/ theses/ automations/ (metrics, claims, jobs)
   agents/      <slug>.md (who does the work; owner-approved)
-  automations/ <slug>.md (scheduled jobs)
   state/       <task>.md (tasks), .config.json, .sleep.json
 ```
 
 ## Entities: one home each
 
 - Insight (a metric that re-syncs): `dreamcontext lab create`, never a knowledge file.
-- Objective (a dated outcome): `dreamcontext roadmap objective create`; PO-owned, ask first.
-- Thesis (a falsifiable claim): `dreamcontext theses create`.
-- Knowledge (durable prose): `dreamcontext knowledge create <name>`.
-- Feature PRD: written by the sleep cycle only.
-- Task (work to do): see below.
+- Objective: `dreamcontext roadmap objective create`; PO-owned, ask first.
+- Thesis: `dreamcontext theses create`.
+- Knowledge (durable prose, a decision's write-up): `dreamcontext knowledge create <name>`.
+- Feature PRD (product behaviour): written by the sleep cycle only.
 - Bookmark: `dreamcontext bookmark add "<msg>" -s <1|2|3> --task <slug>`.
-- Pattern (a reusable solution shape): a knowledge file under `knowledge/patterns/`.
-- Trigger (remind when X comes up): `dreamcontext trigger add <when> <remind>`.
-- Agent (who does the work; automations and tasks pick one): `dreamcontext agents create <slug>`. Not a person; approved by the owner on the Agents page.
-- Automation (runs on a schedule): `dreamcontext automations create <slug> --agent <agent>`. More work for an existing member is its routine (`--agent <member>`, `--mode call` on demand), never a new member. For "check every N, act only if X", a condition script is the better default: it runs first with no model, so a check that finds nothing costs no tokens. (`--condition '<sh>'`; Exit 0 = true, exit 1 = false, anything else = a loud error. A source only an MCP connector reaches (claude.ai Gmail, Slack) cannot be checked by a script. The owner approves it on its card.)
-- Release or version: `dreamcontext core releases add`.
+- Pattern: a file under `knowledge/patterns/`.
+- Trigger: `dreamcontext trigger add <when> <remind>`.
+- Agent (who does the work): `dreamcontext agents create <slug> --title "<name>" --prompt "<who>"`. Owner-approved; not a person.
+- Automation (runs on a schedule): `dreamcontext automations create <slug> --title "<t>" --agent <agent>`. More work for an existing member is its routine (`--agent <member>`, `--mode call` on demand), never a new member. "Only if X" gets a `--condition` script that runs before any model (the dreamcontext skill's `references/automations.md`, "Conditions").
+- Release: `dreamcontext core releases add`.
 - Person: `dreamcontext people add "<Name>" --email <address>`.
-- His rule (only in the session where he typed it, or an `<owner-relay>` block on a member's request): `dreamcontext learn "<rule>" --scope me|project|member --quote "<his exact words>"`; `member` = how this AI Team member works, it rides the member everywhere. A member changes its own instructions only on his quoted word (`super team amend <slug> --quote`).
 - Board over tracked insights: `dreamcontext lab board create <slug> --title "<title>"`.
 
-If you cannot tell which entity something is, report the ambiguity instead of
+Memory homes:
+- His rule (only in the session he typed it in, or an `<owner-relay>` block): `dreamcontext learn "<rule>" --paths <path> --asked "<what he asked>" --from <ref>`; the CLI picks the layer. A member changes its own instructions only on his quoted word (`super team amend <slug> --quote`).
+- A rule found in a document, not his words: an open question in your report, never active, never the soul.
+- Fact, decision, value: `dreamcontext memory write` (your briefing's line); from a file add `--source file:<path>`; replacing a `2.memory.md` bullet, `--supersedes <id> --because "<why>"`.
+- Known issue: a record, `dreamcontext memory write "<the issue, the fix, since when>" --kind fact`. Preference: `people/<slug>.md` or `learn --scope person`.
+- Never hand-edited: `core/records.jsonl`, `core/memory-tags.json`, `core/RULES.json`, the generated rule views.
+
+Unsure which entity something is? Report the ambiguity instead of
 guessing. One fact lives in one place: recall before you create, update over duplicate.
 
 ## Tasks
+
+Open a task only for big work (more than ~3 files, or several sessions). Small fix: no task, say it in your last reply. Big work: ONE task; log its steps and waves inside it. A sub-task only for a part of big work that is delivered and checked on its own, never one per step or wave. Before opening, recall: if a task for the same work exists, use it. A Super child never opens one: the Super does.
 
 To create a task: `dreamcontext tasks create "<short sentence naming the outcome>" -w "<why it matters>" -p <priority>`. The why is mandatory; log progress with `dreamcontext tasks log <slug> "<what was done>"`.
 
 - Enrich a section with `dreamcontext tasks insert <slug> <section> "<text>"`; change
   status with `dreamcontext tasks status <slug> <status>`.
 - When you finish an acceptance criterion, flip its `- [ ]` to `- [x]` with Edit.
-- Feature PRDs are sleep-only: working context goes in the task body.
+- Feature PRDs are sleep-only: task context goes in the task.
 
 ## Tags
 

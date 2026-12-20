@@ -123,6 +123,25 @@ describe('hand over', () => {
     expect(r.state.formerChildren ?? []).toContain('plain');
   });
 
+  it('a hand-over right after a relaunch keeps a worktree-less child it started that was cut mid-work (field 2026-12-08)', async () => {
+    await writeSuper(root, (s) => {
+      s.session = 'sup-0';
+      // A plan child: no worktree, no branch; the relaunch cut its process, `resuming` set.
+      s.children.cut = { sessionId: 'cut', brief: 'draw the board', adopted: false, startedAt: 1, row: 'working', resuming: 5, mode: 'plan' };
+      s.children.finished = { sessionId: 'finished', brief: 'done work', adopted: false, startedAt: 1, row: 'done' };
+      s.children.his = { sessionId: 'his', brief: 'his chat', adopted: true, startedAt: 1 };
+      // An old record with no row and nothing resuming proves no job in flight.
+      s.children.legacy = { sessionId: 'legacy', brief: 'old', adopted: false, startedAt: 1 };
+      s.queue.push({ id: 'q-r', sessionId: 'cut', kind: 'restarted', state: 'pending', createdAt: 5 });
+    });
+    const r = await enableSuper(root, { adopt: [], titles: {} });
+    expect(r.state.children.cut).toMatchObject({ row: 'working', resuming: 5 });
+    expect(r.state.formerChildren ?? []).not.toContain('cut');
+    expect(r.state.queue.find((q) => q.id === 'q-r')?.state).toBe('pending');
+    // A finished child and the owner's gone chat are still history, as before.
+    expect(r.state.formerChildren ?? []).toEqual(expect.arrayContaining(['finished', 'his', 'legacy']));
+  });
+
   it('a second hand-over resumes the same session and keeps the layout', async () => {
     reg('a');
     const one = await enableSuper(root, { adopt: ['a'], titles: {} });

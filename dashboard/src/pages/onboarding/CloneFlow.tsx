@@ -16,7 +16,7 @@ import {
 import { BRAIN_KEYS, useAuthStatus, useLogoutGitHub } from '../../hooks/useBrainStatus';
 import { useFixRuns, useReadiness } from '../../hooks/useOnboarding';
 import { openFolderPicker, pickerError } from '../../lib/desktop';
-import { GitHubMark } from '../../components/brain/GitHubLogin';
+import { BrandLogo } from '../../components/brand/BrandLogo';
 import { WaitingCard } from './WaitingCard';
 import { CloneProgress } from './CloneProgress';
 import { homeShort, repoFromLink, sizeLabel } from './handoffPlan';
@@ -265,7 +265,7 @@ export function CloneFlow({ defaultParent, home, onBack, onExistingProject, onBa
     return (
       <div className="ob-panel-body ob-open">
         {back}
-        <h2 className="ob-title"><GitHubMark size={18} /> {t('onboarding.open.cloneTitle')}</h2>
+        <h2 className="ob-title"><BrandLogo name="github" size={18} /> {t('onboarding.open.cloneTitle')}</h2>
         <p className="ob-subtitle">{t('clone.signin.subtitle')}</p>
         <div className="ob-card ob-card--center" data-testid="clone-signin">
           {signinRunning && signin?.status?.deviceCode ? (
@@ -286,7 +286,7 @@ export function CloneFlow({ defaultParent, home, onBack, onExistingProject, onBa
             <>
               <button type="button" className="ob-btn ob-btn--primary ob-btn--wide" disabled={authLoading || !probe || signinRunning}
                 onClick={() => void fixRuns.start('github-signin')} data-testid="clone-signin-btn">
-                <GitHubMark size={16} /> {probe?.login ? t('clone.signin.continueAs').replace('{login}', probe.login) : t('clone.signin.button')}
+                <BrandLogo name="github" size={16} /> {probe?.login ? t('clone.signin.continueAs').replace('{login}', probe.login) : t('clone.signin.button')}
               </button>
               <p className="ob-hint">{probe?.login ? t('clone.signin.ghHint').replace('{login}', probe.login) : t('clone.signin.hint')}</p>
               <p className="ob-hint">{permission}</p>

@@ -1,4 +1,4 @@
-import { renameScorecardMember } from './scorecard.js';
+import { isSuperSubject, renameScorecardMember } from './scorecard.js';
 import { renameOrForgetAgentTaskJobs } from './task-jobs.js';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
@@ -79,6 +79,10 @@ function lockHeld(contextRoot: string, slug: string): boolean {
 /** Rename this machine's `from` to `to`. Throws `AutomationError` when refused. */
 export function renameAgentLocal(contextRoot: string, from: string, to: string, opts: RenameOptions = {}): void {
   if (!isSafeAutomationSlug(from) || !isSafeAutomationSlug(to)) throw new AutomationError(`Cannot rename "${from}" to "${to}".`);
+  // A rename also moves the scorecard card keyed by the slug: `super` is the Super's card.
+  if (isSuperSubject(to)) {
+    throw new AutomationError('"super" is the Super Agent\'s name: pick another name for this member.');
+  }
   // A global agent is renamed by deleting and creating it again: its name keys every project's folder (D1).
   if (isGlobalAgentHere(contextRoot, from)) throw new AutomationError(`"${from}" is a global agent: it keeps its name.`);
   const gitCwd = dirname(contextRoot);

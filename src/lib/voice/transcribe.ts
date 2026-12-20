@@ -132,9 +132,12 @@ export function findFfmpeg(candidates: readonly string[] = FFMPEG_CANDIDATES, ex
   return null;
 }
 
-/** The exact argument array (no shell): OGG in from a file, 16 kHz mono WAV out on stdout. */
+/** The exact argument array (no shell): a voice file in, 16 kHz mono WAV out on stdout. A Telegram
+ *  note (`.ogg`/`.oga`/`.opus`) is read as OGG, as before; any other clip (a Slack m4a, webm, mp4,
+ *  mp3) lets ffmpeg read its own container (slack-oda-gorunum). */
 export function ffmpegArgs(oggPath: string): string[] {
-  return ['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', '-f', 'ogg', '-i', oggPath, '-ar', '16000', '-ac', '1', '-f', 'wav', 'pipe:1'];
+  const ogg = /\.(ogg|oga|opus)$/i.test(oggPath);
+  return ['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', ...(ogg ? ['-f', 'ogg'] : []), '-i', oggPath, '-vn', '-ar', '16000', '-ac', '1', '-f', 'wav', 'pipe:1'];
 }
 
 /** OGG/Opus voice note → WAV bytes. `ffmpeg_missing` when no ffmpeg is installed. */

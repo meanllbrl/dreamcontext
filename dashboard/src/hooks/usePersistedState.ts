@@ -5,7 +5,8 @@ const STORAGE_PREFIX = 'dreamcontext:';
 
 /**
  * Project-scoped localStorage state. Write-through on every setter, no useEffect.
- * Safe because <ProjectProvider> blocks rendering until projectId is resolved.
+ * Safe because <ProjectProvider> renders only once projectId is known (kept from the last open,
+ * or from health), and remounts its subtree when health names a different root.
  */
 export function usePersistedState<T>(
   key: string,

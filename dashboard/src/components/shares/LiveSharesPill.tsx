@@ -89,7 +89,8 @@ function SharesPopover({ anchor, side, rows, onClose, onAgain }: { anchor: HTMLE
   });
 
   const now = Date.now();
-  const live = rows.filter((s) => s.state !== 'closing');
+  // A closed fixed App link keeps its address but is not live (app-sabit-pwa D5): not listed here.
+  const live = rows.filter((s) => s.state !== 'closing' && s.state !== 'closed');
   return createPortal(
     <div ref={ref} className="live-pop" role="dialog" aria-label={t('liveShare.pop.title')} style={pos}>
       <h3>{t('liveShare.pop.title')}</h3>
@@ -111,7 +112,8 @@ function SharesPopover({ anchor, side, rows, onClose, onAgain }: { anchor: HTMLE
                 <>
                   {s.people > 0
                     ? <span className="live-share__live"><span className="live-share__dot" aria-hidden="true" />{(() => {
-                        const names = connectedNames(s, (n) => t('liveShare.guestLabel', { name: n }));
+                        // A fixed App link counts devices, it has no guest names (C7): the count alone.
+                        const names = s.fixed ? '' : connectedNames(s, (n) => t('liveShare.guestLabel', { name: n }));
                         return names ? t('liveShare.people.nNames', { n: String(s.people), names }) : t('liveShare.people.n', { n: String(s.people) });
                       })()}</span>
                     : <span>{t('liveShare.people.none')}</span>}

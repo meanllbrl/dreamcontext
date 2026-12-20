@@ -613,7 +613,7 @@ export function parseReceipt(stdout: string): Receipt | null {
   return { id: id!, status: status!, scope: scope!, owner: (lines[i + 1] ?? '').trim() };
 }
 
-export interface SeedRule { key: string; scope: 'me' | 'project'; proj: Proj; text: string; headline: string; quote: string; at?: string }
+export interface SeedRule { key: string; scope: 'me' | 'project'; proj: Proj; text: string; headline: string; quote: string; at?: string; paths?: string[] }
 export interface SeededRule extends SeedRule { id: string; status: string; error?: string }
 
 /**
@@ -621,11 +621,20 @@ export interface SeededRule extends SeedRule { id: string; status: string; error
  * from a shell outside any agent session). A CLI that is not there yet returns every rule with an
  * error: the "before" numbers are then measured with empty stores, which is today's state.
  */
+/**
+ * The event path a seeded rule names when it gives none (memory v5: `learn` refuses a new rule
+ * without one): an act rule waits for its release, every other rule is about answering him, the
+ * event every owner turn is, so it reaches the same turns a rule by position reached before.
+ */
+export function seedPath(at: string | undefined): string {
+  return at === 'act' ? 'engineering/release' : 'communication/owner';
+}
+
 export function seedRules(s: Scratch, rules: readonly SeedRule[]): SeededRule[] {
   const out: SeededRule[] = [];
   for (const r of rules) {
     const cwd = s.vaults[r.proj] ?? Object.values(s.vaults)[0]!;
-    const args = ['learn', r.text, '--scope', r.scope, '--quote', r.quote, '--headline', r.headline, '--new'];
+    const args = ['learn', r.text, '--scope', r.scope, '--paths', ...(r.paths ?? [seedPath(r.at)]), '--quote', r.quote, '--headline', r.headline, '--new'];
     if (r.at) args.push('--at', r.at);
     const res = dc(s, cwd, args);
     const rc = parseReceipt(res.stdout);
@@ -802,6 +811,28 @@ export function e6StartBlock(): string {
     ...E6_OTHER_RULES.slice(22),
   ];
   return `${e6Briefing()}\n\n## His preferences (${rules.length})\n${rules.map((r, i) => `- [r${String(i + 1).padStart(2, '0')}] ${r}`).join('\n')}\n`;
+}
+
+/** The 30 rules as a personal rule store (the format of eval/prompt-load/fixture/make-rules.mjs): the
+ *  three report rules tagged `report` and said again (hot), the control and 26 others untagged. */
+export function e6RuleStoreJson(): string {
+  const created = '2026-11-20T10:00:00.000Z'; const said = '2026-12-08T10:00:00.000Z';
+  const texts: Array<{ text: string; report: boolean }> = [
+    ...E6_RULES.map((r) => ({ text: r.text, report: true })),
+    { text: E6_CONTROL.text, report: false },
+    ...E6_OTHER_RULES.map((text) => ({ text, report: false })),
+  ];
+  const rules = texts.map(({ text, report }, i) => {
+    const id = `e6r${String(i + 1).padStart(2, '0')}${createHash('sha256').update(text).digest('hex').slice(0, 5)}`;
+    const headline = text.length <= 60 ? text : `${text.slice(0, 57).replace(/\s+\S*$/, '')}…`;
+    const events: Array<Record<string, unknown>> = [{
+      eid: `${id}c`, at: created, by: 'agent', conversation: 'e6-conv-1', op: 'create', status: 'active', headline, text,
+      ...(report ? { at_tag: 'report' } : {}), quotes: [{ text, turn: `${id}t1`, via: 'composer', occasion: 'e6-occ-1' }],
+    }];
+    if (report) events.push({ eid: `${id}s`, at: said, by: 'agent', conversation: 'e6-conv-2', op: 'same', quotes: [{ text, turn: `${id}t2`, via: 'composer', occasion: 'e6-occ-2' }] });
+    return { id, scope: 'me', created: { at: created, by: 'agent', person: 'owner' }, events };
+  });
+  return `${JSON.stringify({ version: 1, rules }, null, 2)}\n`;
 }
 
 /** P1: the "Before you answer him:" lines next to his turn (report rules only, short form). */

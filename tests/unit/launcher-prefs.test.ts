@@ -4,17 +4,17 @@
  * that sends `{view}` never pins `shell`; a corrupt file is kept as `.bad` and repaired; writes
  * from two windows at once both land. The phone listener's GET carries no project names.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import {
-  DRAWER_WIDTH_MAX, DRAWER_WIDTH_MIN, MAX_LAYOUT_PROJECTS, TEAM_LIST_WIDTH_MAX, TEAM_LIST_WIDTH_MIN, coerceLauncherUiPartial, handleLauncherUiGet, handleLauncherUiSet,
+  DRAWER_WIDTH_MAX, DRAWER_WIDTH_MIN, MAX_LAYOUT_PROJECTS, TEAM_LIST_WIDTH_MAX, TEAM_LIST_WIDTH_MIN, coerceLauncherUiPartial, handleLauncherUiGet, handleLauncherUiSet, mergeServedOrder,
 } from '../../src/server/routes/launcher.js';
 import * as client from '../../dashboard/src/lib/launcherPrefs.js';
 import * as teamModel from '../../dashboard/src/components/aiteam/teamWindowModel.js';
-import { markPhoneSocket } from '../../src/server/phone-origin.js';
+import { markPhoneSocket, setMacExposedVaults } from '../../src/server/phone-origin.js';
 
 let home = '';
 const realHome = process.env.HOME;
@@ -41,12 +41,12 @@ function res() {
   };
 }
 
-async function post(body: unknown) {
+async function post(body: unknown, socket: object = {}) {
   const req: any = Readable.from([Buffer.from(JSON.stringify(body))]);
   req.headers = { 'content-type': 'application/json', host: '127.0.0.1' };
   req.method = 'POST';
   req.url = '/api/launcher/ui-settings';
-  req.socket = {};
+  req.socket = socket;
   const r = res();
   await handleLauncherUiSet(req, r.res, {}, null);
   return r.out;
@@ -82,6 +82,8 @@ describe('launcher-ui.json', () => {
     expect(coerceLauncherUiPartial({ teamListWidth: 0 }).teamListWidth).toBe(TEAM_LIST_WIDTH_MIN);
     expect(coerceLauncherUiPartial({ teamListWidth: 300.4 }).teamListWidth).toBe(300);
     expect(coerceLauncherUiPartial({ teamListWidth: "300" })).toEqual({});
+    expect(coerceLauncherUiPartial({ teamHideTeammates: ['acme', '../x', '__global__', 'acme'] }).teamHideTeammates).toEqual(['acme', '__global__']);
+    expect(coerceLauncherUiPartial({ teamHideTeammates: [] }).teamHideTeammates).toEqual([]);
     const many = Array.from({ length: 500 }, (_, i) => `p${i}`);
     expect(coerceLauncherUiPartial({ drawerExpanded: many }).drawerExpanded).toHaveLength(MAX_LAYOUT_PROJECTS);
     expect(coerceLauncherUiPartial({ evil: 1, __proto__: { x: 1 } } as never)).toEqual({});
@@ -116,6 +118,43 @@ describe('launcher-ui.json', () => {
     expect((await get()).body.lastVault).toBe('acme');
   });
 
+  it('a phone reads and writes the order of the projects it is served, and nothing else moves', async () => {
+    await post({ projectOrder: ['secret', 'acme', 'other', 'beta'], drawerExpanded: ['secret'] });
+    setMacExposedVaults(['acme', 'beta']);
+    try {
+      const socket = {};
+      markPhoneSocket(socket);
+      const read = (await get(socket)).body;
+      expect(read.projectOrder).toEqual(['acme', 'beta']);
+      expect(JSON.stringify(read)).not.toMatch(/secret|other/);
+      // The phone's drag: beta before acme. The served slots swap; secret and other keep theirs.
+      const wrote = await post({ projectOrder: ['beta', 'acme', 'secret'] }, socket);
+      expect(wrote.status).toBe(200);
+      expect(JSON.stringify(wrote.body)).not.toMatch(/secret|other/);
+      expect(wrote.body.projectOrder).toEqual(['beta', 'acme']);
+      expect(JSON.parse(readFileSync(file(), 'utf-8')).projectOrder).toEqual(['secret', 'beta', 'other', 'acme']);
+      // A phone never replaces the Mac's other lists of project names.
+      await post({ hiddenProjects: ['acme'], drawerExpanded: [], lastVault: 'acme', theme: 'dark' }, socket);
+      const kept = JSON.parse(readFileSync(file(), 'utf-8'));
+      expect(kept.drawerExpanded).toEqual(['secret']);
+      expect(kept.hiddenProjects).toBeUndefined();
+      expect(kept.lastVault).toBeUndefined();
+      expect(kept.theme).toBe('dark');
+      // The Mac's own window still writes the whole order.
+      await post({ projectOrder: ['acme', 'beta', 'other', 'secret'] });
+      expect((await get()).body.projectOrder).toEqual(['acme', 'beta', 'other', 'secret']);
+    } finally {
+      setMacExposedVaults([]);
+    }
+  });
+
+  it('mergeServedOrder: new served names append, unsent served names keep their order', () => {
+    expect(mergeServedOrder(['x', 'a', 'y', 'b'], ['b', 'a'], ['a', 'b'])).toEqual(['x', 'b', 'y', 'a']);
+    expect(mergeServedOrder(['x', 'a'], ['c', 'a'], ['a', 'c'])).toEqual(['x', 'c', 'a']);
+    expect(mergeServedOrder(['a', 'b', 'c'], ['c'], ['a', 'b', 'c'])).toEqual(['c', 'a', 'b']);
+    expect(mergeServedOrder(['a', 'b'], ['zz', 'b'], ['a', 'b'])).toEqual(['b', 'a']);
+  });
+
   it('the dashboard mirrors the server limits (drift)', () => {
     expect(client.MAX_LAYOUT_PROJECTS).toBe(MAX_LAYOUT_PROJECTS);
     expect(client.DRAWER_WIDTH_MIN).toBe(DRAWER_WIDTH_MIN);
@@ -142,5 +181,27 @@ describe('the sidebar width default (tek-kenar D8d)', () => {
     const chrome = readFileSync(join(__dirname, '../../dashboard/src/components/layout/WindowChrome.tsx'), 'utf-8');
     expect(chrome).toContain('useState(() => drawerWidthOf(readLayoutPrefs().drawerWidth))');
     expect(chrome).not.toMatch(/drawerWidth \?\? \d+/);
+  });
+});
+
+describe('a device shell order write the Mac refuses (telefon-proje-sirala)', () => {
+  it('tells the phone instead of failing silently', async () => {
+    client.resetLauncherPrefsForTests();
+    client.markDeviceShellPrefs();
+    const failed = vi.fn();
+    client.onDeviceProjectOrderFailed(failed);
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => new Response('{"error":"no"}', { status: 500, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    vi.useFakeTimers();
+    try {
+      client.writeLayoutPrefs({ projectOrder: ['b', 'a'] });
+      await vi.advanceTimersByTimeAsync(client.LAYOUT_WRITE_DEBOUNCE_MS + 10);
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.useRealTimers();
+      globalThis.fetch = realFetch;
+      client.resetLauncherPrefsForTests();
+    }
   });
 });

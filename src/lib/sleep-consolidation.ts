@@ -88,6 +88,9 @@ export interface SleepHistoryEntry {
   sessions_processed: number;
   bookmarks_processed: number;
   session_ids: string[];
+  /** The cycle's start (`sleep_started_at`): a covered session's turns are read again from here
+   *  (`historyBoundary`). Absent on older entries. */
+  epoch?: string | null;
 }
 
 export interface CompactionRecord {
@@ -163,11 +166,18 @@ export interface SleepState {
   /**
    * Where automation-output consumption actually stands (SL-9). Absent on older
    * files, which read as `last_consolidated_at` (see `outputsBoundary`). It
-   * advances only when the cycle consumed the outputs (sleep-product ran) or
-   * nothing was pending; a cycle that skipped sleep-product leaves it put, so
+   * advances only when the cycle consumed the outputs (the coordinator's Product section ran) or
+   * nothing was pending; a cycle that skipped it leaves it put, so
    * the outputs surface again next time instead of being marked read unread.
    */
   outputs_consumed_at?: string | null;
+  /**
+   * The epoch (`sleep_started_at`) of the last cycle that completed. The packet is built at
+   * `sleep start` but `last_consolidated_at` is stamped at `sleep done`, so what the Super wrote
+   * while a cycle ran falls between the two; the packet's Super section reads from here instead
+   * (sleep-super.ts). Absent on older files: the section falls back to `last_consolidated_at`.
+   */
+  last_cycle_epoch?: string | null;
   sessions_since_last_sleep: number;
   sessions: SessionRecord[];
   bookmarks: Bookmark[];
@@ -175,7 +185,8 @@ export interface SleepState {
   knowledge_access: Record<string, KnowledgeAccessRecord>;
   dashboard_changes: DashboardChange[];
   compaction_log: CompactionRecord[];
-  recall_mode: 'haiku' | 'raw' | 'hybrid' | 'off';
+  /** Read through `resolveRecallMode`: a stored `hybrid` (gone since 17 Dec) or anything unknown is `haiku`. */
+  recall_mode: 'haiku' | 'raw' | 'off';
   /**
    * The question field (doc2query): judged recall's keyword search also matches each file's "needed
    * when" lines. Absent or false = off (the default until measured); `dreamcontext recall questions on|off`.
@@ -195,6 +206,11 @@ export interface SleepState {
    * generateSnapshot reads this READ-ONLY — it never writes it.
    */
   pendingMigrationNotices: string[];
+  /** When the newest notices were queued: `sleep start` keeps them until a human session's start showed them. */
+  pendingMigrationNoticesAt?: string;
+  /** When a human session's start last showed the pending notices (the SessionStart hook writes it;
+   *  spawned sessions, Super children and app helpers never do). */
+  pendingMigrationNoticesShownAt?: string;
   /**
    * Slugs of the tasks THIS cycle has filed under the task-filing bar — what
    * the per-cycle cap (`sleep.maxNewTasksPerCycle`) counts.
@@ -1016,8 +1032,10 @@ export function buildHistoryEntry(
   result: ConsolidationResult,
   summary: string,
   today: string,
+  epoch: string | null = null,
 ): SleepHistoryEntry {
   return {
+    ...(epoch ? { epoch } : {}),
     date: today,
     consolidated_at: new Date().toISOString(),
     summary: summary.trim(),
@@ -1055,6 +1073,31 @@ export function finalizeSleepState(state: SleepState, summary: string, today: st
   return next;
 }
 
+/** The earlier of two ISO times; an unreadable one is ignored. */
+function earlier(a: string | null | undefined, b: string | null | undefined): string | null {
+  const ok = (x: string | null | undefined): x is string => typeof x === 'string' && !Number.isNaN(Date.parse(x));
+  if (!ok(a)) return ok(b) ? b : null;
+  if (!ok(b)) return a;
+  return Date.parse(a) <= Date.parse(b) ? a : b;
+}
+
+/**
+ * The sleep packet's lower bound, for EVERY section (git, his words, the Super's files): the last
+ * completed cycle's START, not its end. The packet is built at `sleep start` and
+ * `last_consolidated_at` is stamped at `sleep done`, so whatever was written while a cycle ran
+ * (a commit, a message of his, a handoff) fell between the two and reached no packet. Reading
+ * from the previous epoch may show it twice (once more after it was consolidated); twice is safe,
+ * never is not. Older state files, without `last_cycle_epoch`, fall back to the last consolidation.
+ */
+export function packetBoundary(state: Pick<SleepState, 'last_consolidated_at'> & { last_cycle_epoch?: string | null }): string | null {
+  return earlier(state.last_cycle_epoch, state.last_consolidated_at);
+}
+
+/** A session's turn boundary: the start of the last cycle that covered it (same rule as `packetBoundary`). */
+export function historyBoundary(h: Pick<SleepHistoryEntry, 'consolidated_at' | 'epoch'>): string | null {
+  return earlier(h.epoch, h.consolidated_at);
+}
+
 /** The automation-output consumption boundary: its own field, else the last consolidation. */
 export function outputsBoundary(state: Pick<SleepState, 'last_consolidated_at' | 'outputs_consumed_at'>): string | null {
   return typeof state.outputs_consumed_at === 'string' ? state.outputs_consumed_at : state.last_consolidated_at;
@@ -1062,9 +1105,9 @@ export function outputsBoundary(state: Pick<SleepState, 'last_consolidated_at' |
 
 /**
  * Where the consumption boundary goes when a cycle closes (SL-9).
- *  - sleep-product ran, or nothing was pending → the cycle's epoch (falling back
+ *  - the coordinator ran, or nothing was pending → the cycle's epoch (falling back
  *    to now): an output written DURING the cycle surfaces again next time.
- *  - outputs were pending and sleep-product did not run → it stays where it was,
+ *  - outputs were pending and the coordinator did not run → it stays where it was,
  *    so they are offered again. A boundary that was never set (`null`, no cycle
  *    ever completed) takes `nowISO`, the old first-cycle behaviour: there was
  *    nothing pending under it anyway.

@@ -21,6 +21,7 @@
  * `onHarness: 'throw'` hands the HarnessError to the caller instead.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -96,7 +97,7 @@ export async function openApp(opts = {}) {
   }
 }
 
-async function openAppInner({ suite = 'look', build = false, desktop = false, claude = null, target = '/?vault=proj', preflight = true } = {}) {
+async function openAppInner({ suite = 'look', build = false, desktop = false, claude = null, target = '/?vault=proj', preflight = true, ownerKey = false } = {}) {
   // DC_VERIFY_DIST points at another build on purpose (a before run): its age is the point.
   if (build && !process.env.DC_VERIFY_DIST) {
     const stale = staleDist(REPO);
@@ -135,9 +136,13 @@ async function openAppInner({ suite = 'look', build = false, desktop = false, cl
   const shots = join(shotsDir(REPO, suite), String(process.pid));
   mkdirSync(shots, { recursive: true });
   const procs = [];
-  const killAll = () => { for (const p of procs) { try { process.kill(-p.pid, 'SIGTERM'); } catch { /* gone */ } } };
+  // Emptied once signalled: the exit hook never signals a group id that may have been reused since.
+  const killAll = () => { for (const p of procs.splice(0)) { try { process.kill(-p.pid, 'SIGTERM'); } catch { /* gone */ } } };
   // A killed check must not leave its detached servers behind.
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => { killAll(); process.exit(1); });
+  // A script that throws, rejects or calls process.exit early must not leave them either (28 such
+  // servers found 2026-12-05, 2+ days old). Synchronous, so it runs on every exit; a second kill is a no-op.
+  process.once('exit', killAll);
   const start = (cmd, args, opts) => {
     const p = spawn(cmd, args, { stdio: 'ignore', detached: true, ...opts });
     // A failed spawn sets exitCode, which waitFor turns into a throw; unhandled, it would skip killAll.
@@ -155,10 +160,17 @@ async function openAppInner({ suite = 'look', build = false, desktop = false, cl
     throw new HarnessError('start', `the CLI could not register the scratch vault (exit ${added.status ?? added.error?.message}): ${said.slice(0, 300)}`);
   }
 
+  const OWNER_KEY = randomBytes(32).toString('base64url');
   let base = `http://127.0.0.1:${apiPort}`;
   let browser;
   try {
-    const api = start(cli[0], [...cli[1], 'dashboard', '--no-open', '-p', String(apiPort)], { cwd: proj, env });
+    // `ownerKey`: the server holds an owner key (as the Mac app hands it over stdin) and `ownerShell` is
+    // the init script that answers it to the page as the app's shell does, so the owner's own clicks
+    // (`api.ownerPost`) reach the owner-only routes.
+    const api = ownerKey
+      ? start(cli[0], [...cli[1], 'dashboard', '--no-open', '-p', String(apiPort)], { cwd: proj, env: { ...env, DREAMCONTEXT_OWNER_KEY_STDIN: '1' }, stdio: ['pipe', 'ignore', 'ignore'] })
+      : start(cli[0], [...cli[1], 'dashboard', '--no-open', '-p', String(apiPort)], { cwd: proj, env });
+    if (ownerKey) api.stdin.write(`${OWNER_KEY}\n`);
     await waitFor(`${base}/api/health`, 'the API server', api);
     if (!build) {
       const vitePort = await freePort();
@@ -188,10 +200,11 @@ async function openAppInner({ suite = 'look', build = false, desktop = false, cl
 
   return {
     base, home, proj, shots, findings, taken,
+    ...(ownerKey ? { ownerKey: OWNER_KEY, ownerShell: `window.__TAURI_INTERNALS__ = { invoke: async (cmd) => (cmd === 'owner_key' ? ${JSON.stringify(OWNER_KEY)} : null), transformCallback: () => 0, metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } }; window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };` } : {}),
     /** Open `path` at each width, run `act`, screenshot, and collect errors and overflow. */
     async look(path, act = async () => {}, { name = 'page', init } = {}) {
       for (const w of WIDTHS) {
-        const context = await browser.newContext({ viewport: { width: w.width, height: w.height } });
+        const context = await browser.newContext({ viewport: { width: w.width, height: w.height }, ...(process.env.DC_VERIFY_DSF ? { deviceScaleFactor: Number(process.env.DC_VERIFY_DSF) } : {}) });
         // `init(w)` may answer a script to run before the page's own (e.g. playing the Mac app's shell).
         const script = init?.(w);
         if (script) await context.addInitScript(script);

@@ -5,10 +5,12 @@ import { ensureContextRoot } from '../../lib/context-path.js';
 import { error, header, success } from '../../lib/format.js';
 import { isAgentSession } from '../../lib/owner-guard-cli.js';
 import {
-  addCriterion, clearGoal, incidentLine, lessonIncident, moveRating, rateRun, rateableRuns, removeCriterion, setGoal, trendOf, undoLesson, useLesson,
+  addCriterion, clearGoal, incidentLine, lessonIncident, moveRating, rateRun, rateableRuns, removeCriterion, setGoal, trendOf, undoLesson, unwatchInsight, useLesson,
+  watchInsight, watchView,
 } from '../../lib/agents/scorecard-ops.js';
-import { ScorecardRefused, activeCriteria, readScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
-import { checkRun, draftLesson, spawnScorecardJob } from '../../lib/agents/scorecard-judge.js';
+import { NO_CAPS, renderWatchBlock, watchCard } from '../../lib/agents/watch-block.js';
+import { ScorecardRefused, activeCriteria, isSuperSubject, readScorecard, resolveScorecard, runKeyFor, startFresh } from '../../lib/agents/scorecard.js';
+import { checkRun, draftLesson, spawnScorecardJob, sweepGists } from '../../lib/agents/scorecard-judge.js';
 import { recentChatReplies } from '../../lib/agents/scorecard-subjects.js';
 import { getAgent } from '../../lib/agents/store.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
@@ -31,10 +33,35 @@ export function recorderOf(contextRoot: string, env: NodeJS.ProcessEnv = process
  * agent session they run only as the first attempt for that run and note.
  */
 
-function refuse(err: unknown): void {
-  if (err instanceof ScorecardRefused) error(`${err.message} (${err.code})`);
-  else error((err as Error)?.message ?? String(err));
+function refuse(err: unknown, next?: (code: string) => string | null): void {
+  if (err instanceof ScorecardRefused) {
+    error(`${err.message} (${err.code})`);
+    const step = next?.(err.code);
+    if (step) console.error(`  Next: ${step}`);
+  } else error((err as Error)?.message ?? String(err));
   process.exitCode = 1;
+}
+
+/**
+ * What an agent recording his rating does after a refusal (owner 2026-12-03: a member said "there
+ * is no rating command" and kept his 1 star in its notes). Every refusal of `rate` from an agent
+ * session names the way forward, so a refusal is never read as a missing command. CLI only: the
+ * card's own error text stays the owner's plain words.
+ */
+export function rateNextStep(member: string, code: string): string | null {
+  switch (code) {
+    case 'rate_needs_owner_words':
+      return `copy a piece of his message in THIS conversation into --quote, as he typed it (the proof it was his, never stored; your --note says why), and run it again. No words of his here: ask him to say the rating here.`;
+    case 'unknown_run':
+    case 'run_not_rateable':
+      return `rate ${member} as a whole instead: the same command with --general in place of --run/--chat/--last (same --stars and --quote). Inside ${member}'s own chat, --chat this rates the reply he means. \`dreamcontext agents scorecard show ${member}\` lists what can be rated.`;
+    case 'unknown_member':
+      return '`dreamcontext agents list` shows the members here (a global member is listed in every project); use its slug.';
+    case 'quote_used':
+      return 'ask him for a rating of this one in his own words.';
+    default:
+      return null;
+  }
 }
 
 function ownerOnly(what: string): boolean {
@@ -44,6 +71,19 @@ function ownerOnly(what: string): boolean {
   return true;
 }
 
+/**
+ * Who acts on a watch list (plan uye-insight-izleme D7): the owner at his own shell, or, inside an
+ * agent session, only the member that session is, on itself. Null after a refusal was printed.
+ */
+export function watchActor(contextRoot: string, member: string, env: NodeJS.ProcessEnv = process.env): 'owner' | 'member' | null {
+  if (!isAgentSession(env)) return 'owner';
+  const self = sessionMember(env, contextRoot)?.slug;
+  if (self && self === member) return 'member';
+  error(`Only ${member} itself binds its insights; the owner binds them on its Overview. (watch_not_yours)`);
+  process.exitCode = 1;
+  return null;
+}
+
 function stars(n: number | null): string {
   return n === null ? '' : '★'.repeat(n) + '☆'.repeat(5 - n);
 }
@@ -51,16 +91,16 @@ function stars(n: number | null): string {
 export function registerScorecardCommands(agents: Command): void {
   agents
     .command('rate <member>')
-    .description("Rate a member, 1-5 stars, with an optional note that becomes a lesson. Rate one of its finished runs (--run, or --last: its newest; with --quote, the newest one that ended before the quoted words were said), one reply of its chat (--chat), or the member in general, tied to no job (--general). From an agent session it needs --quote with the owner's exact words, and one quote rates one thing. After the Super asked him about a job (its event line said rate=ask run=<key>), --run <key> takes his answer from this conversation since that ask, so a one-word answer (\"Dört.\") is his words. --judged (agent session, with --quote and --run): the stars are your reading of his correction; on a run he rated himself his stars stay (kept_owner_stars). A note from an agent on a run that already has his note is kept beside it as a correction, never in its place. --move <key> --to <general|chat:<session>#<ms>|<source>::<runId>> moves a rating he gave the wrong job (his own terminal only).")
+    .description("Rate a member, 1-5 stars, with an optional note that becomes a lesson. Rate one of its finished runs (--run, or --last: its newest; with --quote, the newest one that ended before the quoted words were said), one reply of its chat (--chat), or the member in general, tied to no job (--general). From an agent session it needs --quote with a piece of the owner's message as typed (the proof, never stored; --note says why, in your words), and one quote rates one thing. After the Super asked him about a job (its event line said rate=ask run=<key>), --run <key> takes his answer from this conversation since that ask, so a one-word answer (\"Dört.\") is his words. --judged (agent session, with --quote and --run): the stars are your reading of his correction; on a run he rated himself his stars stay (kept_owner_stars). A note from an agent on a run that already has his note is kept beside it as a correction, never in its place. --move <key> --to <general|chat:<session>#<ms>|<source>::<runId>> moves a rating he gave the wrong job (his own terminal only).")
     .option('--run <key>', 'The run, as `<routine>::<runId>` (from `agents scorecard show`); also a chat or general rating\'s key')
     .option('--last', 'Its newest finished run')
     .option('--chat <session>', 'A reply of its chat: `<sessionId>#<ms>` (from `agents scorecard show`), `<sessionId>` for that chat\'s newest reply, or `this` (inside the member\'s own chat: this conversation\'s newest reply)')
     .option('--general', 'The member in general, not tied to one job')
     .option('--stars <n>', '1 to 5; 0 clears the rating (only from his own terminal, never an agent session)')
-    .option('--note <text>', 'His words on what to keep or change: they become one lesson the member follows. Left out, the rating keeps its note; --note "" clears it')
-    .option('--quote <words>', "The owner's exact words (required from an agent session)")
+    .option('--note <text>', 'What to keep or change: from his terminal his words; from an agent session your short reading of his rating (what happened, why it earned those stars, 1-2 sentences in his language), never his sentence copied unless he dictated it. It becomes one lesson the member follows. Left out, the rating keeps its note; --note "" clears it')
+    .option('--quote <words>', "A piece of the owner's message as typed (required from an agent session): the proof it was his, never stored; --note is what stays")
     .option('--judged', "The stars are the Super's reading of his correction, not his number (agent session, with --quote and --run)")
-    .option('--incident <text>', 'Your account of what happened (required from an agent session with --note): the job, what happened, what the member did not do. Shown beside his words, labelled as yours; it never counts as his words')
+    .option('--incident <text>', 'Your account of what happened (required from an agent session when --note is his own words; optional when the note is your reading): the job, what happened, what the member did not do. Shown labelled as yours; it never counts as his words')
     .option('--job <name>', 'The job a --general rating refers to (repeat for several); required with --incident on --general', (v: string, acc: string[] = []) => [...acc, v])
     .option('--move <key>', 'Move this rating (its key) to what it was really about; needs --to')
     .option('--to <where>', '`general`, a chat reply `chat:<sessionId>#<ms>`, or a run `<source>::<runId>`')
@@ -122,7 +162,7 @@ export function registerScorecardCommands(agents: Command): void {
         const lesson = r.draft ? (r.slot ? ' · his words are kept beside his note and becoming a lesson' : ' · its note is becoming a lesson') : '';
         success(r.rating ? `Rated ${r.rating.title} ${stars(r.rating.stars)}${kept}${lesson}.` : 'Rating cleared.');
       } catch (err) {
-        refuse(err);
+        refuse(err, agent ? (code) => rateNextStep(member, code) : undefined);
       }
     });
 
@@ -135,7 +175,8 @@ export function registerScorecardCommands(agents: Command): void {
       const projectRoot = dirname(ensureContextRoot());
       try {
         const { card, damaged, scope } = readScorecard(projectRoot, member);
-        const runs = rateableRuns(projectRoot, member, { maxSessions: 20 }).runs;
+        // The Super has no runs of its own (plan super-yildiz D2): its replies and General only.
+        const runs = isSuperSubject(member) ? [] : rateableRuns(projectRoot, member, { maxSessions: 20 }).runs;
         if (opts.json) { console.log(JSON.stringify({ card, damaged: damaged ?? null, trend: trendOf(card), runs: runs.map((r) => ({ key: r.key, title: r.title, startedAt: r.startedAt, status: r.status })) }, null, 2)); return; }
         if (damaged) console.log(chalk.yellow(`The scorecard file could not be read; a copy was kept as ${damaged}.`));
         const t = trendOf(card);
@@ -206,6 +247,49 @@ export function registerScorecardCommands(agents: Command): void {
     try { clearGoal(dirname(ensureContextRoot()), member); success('Goal removed.'); } catch (err) { refuse(err); }
   });
 
+  // What the member watches (plan uye-insight-izleme C6): secondary Lab insights; the goal keeps its own verbs.
+  const ins = agents.command('insights').description('The Lab insights a member watches: their cached values reach every wake of it');
+  ins.command('list <member>')
+    .description('Its main goal and the insights it watches, with their cached values and sync times')
+    .option('--json', 'Machine-readable rows')
+    .action((member: string, opts: { json?: boolean }) => {
+      try {
+        const projectRoot = dirname(ensureContextRoot());
+        resolveScorecard(projectRoot, member); // an unknown member says so (never "start it fresh")
+        const card = watchCard({ projectRoot, member });
+        if (!card) throw new ScorecardRefused('scorecard_unreadable', 409, `${member} has no readable scorecard here: the owner starts it fresh on its Overview.`);
+        const view = watchView(projectRoot, card);
+        if (opts.json) { console.log(JSON.stringify(view, null, 2)); return; }
+        const text = renderWatchBlock(view, { member, caps: NO_CAPS });
+        console.log(text || `${member} watches nothing yet.`);
+      } catch (err) { refuse(err); }
+    });
+  ins.command('add <member> <insight>')
+    .description("Watch one of this project's Lab insights (create it first with `dreamcontext lab create`). From an agent session: only yourself")
+    .action((member: string, insight: string) => {
+      try {
+        const contextRoot = ensureContextRoot();
+        const actor = watchActor(contextRoot, member);
+        if (!actor) return;
+        const r = watchInsight(dirname(contextRoot), member, insight, actor);
+        if (r.alreadyGoal) success(`${insight} is already ${member}'s main goal.`);
+        else if (r.unchanged) success(`${member} already watches ${insight}.`);
+        else success(`${member} now watches ${insight}: it shows with its value on every wake.`);
+      } catch (err) { refuse(err); }
+    });
+  ins.command('remove <member> <insight>')
+    .description('Stop watching one. From an agent session: only one you added yourself')
+    .option('--project <key>', "The binding's project key, for one from another project (`insights list --json` shows it)")
+    .action((member: string, insight: string, opts: { project?: string }) => {
+      try {
+        const contextRoot = ensureContextRoot();
+        const actor = watchActor(contextRoot, member);
+        if (!actor) return;
+        const r = unwatchInsight(dirname(contextRoot), member, insight, actor, opts.project ?? null);
+        success(r.removed ? `${member} no longer watches ${insight}.` : `${member} was not watching ${insight}.`);
+      } catch (err) { refuse(err); }
+    });
+
   sc.command('fresh <member>').description('Move an unreadable scorecard file aside and start fresh').action((member: string) => {
     if (ownerOnly('Starting fresh')) return;
     try {
@@ -231,6 +315,13 @@ export function registerScorecardCommands(agents: Command): void {
       try {
         const out = await draftLesson(dirname(ensureContextRoot()), member, opts.run, { firstOnly: isAgentSession(), ...(opts.slot ? { slot: opts.slot } : {}) });
         console.log(out);
+      } catch (err) { refuse(err); }
+    });
+  // His notes with no lesson, read short for an agent's prompt (plan puan-hafiza, rule v3s7civbqy).
+  sc.command('gists', { hidden: true })
+    .action(async () => {
+      try {
+        console.log(JSON.stringify(await sweepGists(dirname(ensureContextRoot()))));
       } catch (err) { refuse(err); }
     });
 }

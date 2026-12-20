@@ -228,10 +228,11 @@ describe('Auto send (take mode): on sends, off pastes (owner, 2026-11-22)', () =
 
   it('the composer pastes at the caret and never submits in paste mode; the default path still submits', () => {
     const c = read('dashboard/src/components/sleepy/chat/Composer.tsx');
-    const paste = c.slice(c.indexOf("takeModeRef.current === 'paste'"), c.indexOf('// Chips in the box'));
+    const paste = c.slice(c.indexOf("takeModeRef.current === 'paste'"), c.indexOf('// An empty box'));
     expect(paste).toContain('insertTakeAt(typed, lastCaretRef.current, text)');
     expect(paste).not.toContain('setVoiceSubmitTick');
-    expect(c.match(/setVoiceSubmitTick\(\(n\) => n \+ 1\)/g)?.length).toBe(2);
+    // One submit on the voice path: an empty box's take (a box that holds anything is dictation).
+    expect(c.match(/setVoiceSubmitTick\(\(n\) => n \+ 1\)/g)?.length).toBe(1);
   });
 
   it('both languages carry the strings, no em dash', () => {

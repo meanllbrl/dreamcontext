@@ -137,15 +137,30 @@ describe('one run becomes one message', () => {
     expect(m.text).toBe('unparseable CLI output');
   });
 
-  it('offers the published document only when it has something in it', () => {
+  it('offers the published document only when it says more than its answer line', () => {
     const dir = join(contextRoot, 'automations', 'output', 'digest');
     mkdirSync(dir, { recursive: true });
     const outputPath = join(dir, '2026-09-20.md');
-    writeFileSync(outputPath, 'It published.\n', 'utf-8');
+    writeFileSync(outputPath, 'It published.\n\n## Detail\n\n- 3 rows moved\n', 'utf-8');
     const m = buildFeedMessage(contextRoot, MANIFEST, false, RUN,
       [entry({ kind: 'system', event: 'ok', text: 'Finished.' })], runEvent({ outputPath }), null);
     expect(m.document?.name).toBe('2026-09-20.md');
     expect(m.files).toEqual([]);
+  });
+
+  it('a document that is ONLY its answer line is a message, not a file — still the thread\'s reply', () => {
+    const dir = join(contextRoot, 'automations', 'output', 'digest');
+    mkdirSync(dir, { recursive: true });
+    const outputPath = join(dir, '2026-09-21.md');
+    // A title over one sentence is still that one sentence.
+    writeFileSync(outputPath, '# Selam\n\nSelam! 👋 Micheal **burada**.\n', 'utf-8');
+    const m = buildFeedMessage(contextRoot, MANIFEST, false, RUN,
+      [entry({ kind: 'system', event: 'ok', text: 'Finished.' })], runEvent({ outputPath }), null);
+    expect(m.document).toBeNull();
+    expect(m.files).toEqual([]);
+    expect(m.text).toBe('Selam! 👋 Micheal burada.');
+    // The thread still draws the answer, so the count the panel prints is unchanged.
+    expect(m.replyCount).toBe(1);
   });
 
   it('refuses a SYMLINKED document — no card, and it is not counted', () => {
@@ -404,7 +419,8 @@ describe('buildFeed — the whole channel', () => {
     expect(before.unreadBySlug.digest).toBe(2);
     expect(before.messages.filter((m) => m.unread)).toHaveLength(2);
 
-    markThreadRead(contextRoot, 'digest', before.messages[0].newestId as string, home);
+    // The fixture's clock is FEED_NOW: the watermark file prunes rows older than its TTL by the real clock, which the fixed September entries outlive.
+    markThreadRead(contextRoot, 'digest', before.messages[0].newestId as string, home, FEED_NOW.getTime());
     const after = buildFeed(contextRoot, { now: FEED_NOW, home });
     expect(after.unreadBySlug.digest).toBe(1);
     expect(after.messages.filter((m) => m.unread)).toHaveLength(1);

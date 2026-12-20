@@ -120,7 +120,9 @@ describe('refresh.auto: false keeps an insight out of automatic jobs', () => {
 
   it('the server route drops manual-only slugs from an automatic job and never from a forced one', () => {
     const src = read('src/server/routes/lab.ts');
-    expect(src).toMatch(/if \(!force && slugs\) \{\s*slugs = slugs\.filter\(\(s\) => getInsight\(contextRoot, s\)\?\.refresh\.auto !== false\)/);
+    // One helper decides for the route and the phone widgets' tick (insight-widget D7).
+    expect(src).toMatch(/if \(!force && slugs\) \{\s*slugs = autoSyncSlugs\(contextRoot, slugs\)/);
+    expect(read('src/lib/lab/auto-sync.ts')).toMatch(/slugs\.filter\(\(s\) => getInsight\(contextRoot, s\)\?\.refresh\.auto !== false\)/);
     expect(src).toContain('autoSync: m.refresh.auto !== false');
   });
 });

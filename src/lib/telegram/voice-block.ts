@@ -8,7 +8,7 @@
  *
  * The answer path that already sends that answer to Telegram speaks each block as a voice bubble
  * (`server/telegram/voice-reply.ts`) and sends the rest as before. At the Mac chat the block is a
- * voice-message card (dashboard `VoiceCard`), spoken only when its play button is tapped
+ * voice message, made once when it first shows and stored
  * (`POST /api/agent/voice/summary`).
  * Pure: no I/O.
  */

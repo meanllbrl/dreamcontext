@@ -112,6 +112,24 @@ describe('the server shortlist equals the hook-built one', () => {
     expect(via.result.shown).toEqual(own.result.shown);
     expect(via.result.outcome).toBe(own.result.outcome);
   });
+
+  it('a shortlist from a server older than the e5 field is still used, and the label says the server is out of date', async () => {
+    vi.stubEnv('DREAMCONTEXT_RECALL_JUDGE_BIN', join(dir, 'no-such-judge'));
+    const env = { ...process.env };
+    const own = await judgeShortlist('checkout payment webhook retries', null, buildCorpusCached(root), root, { now: NOW, turn: true });
+    const { e5: _gone, ...old } = own;
+    let asked = 0;
+    const r = await judgedPromptRecall('checkout payment webhook retries', null, root, 'bm25', 'claude', {
+      env, home, now: NOW, viaDashboard: async () => { asked++; return { shortlist: old as Shortlist }; },
+    });
+    expect(asked).toBe(1);
+    expect(r.label).toMatch(/ · server out of date$/);
+    expect(r.result.e5).toBeUndefined();
+    const fresh = await judgedPromptRecall('checkout payment webhook retries', null, root, 'bm25', 'claude', {
+      env, home, now: NOW, viaDashboard: async () => ({ shortlist: { ...own, e5: 'broken' } }),
+    });
+    expect(fresh.label).toMatch(/keyword search · e5 broken$/);
+  });
 });
 
 describe('every refusal sends the hook down its own path', () => {

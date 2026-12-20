@@ -1,0 +1,194 @@
+/* Studio's Library and asset pages (plan studio-video): Design's own atoms (dsn-*) plus these. Tokens only. */
+
+/* ─── Library ─────────────────────────────────────────────────────────────── */
+.std-lib { flex: 1; min-height: 0; overflow: auto; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-4); }
+.std-lib-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.std-lib-actions { display: flex; gap: var(--space-2); margin-left: auto; }
+.std-search { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 260px; max-width: 420px; height: 32px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-secondary); color: var(--color-text-tertiary); }
+.std-search:focus-within { border-color: var(--color-accent); }
+.std-search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--color-text); font: inherit; outline: none; }
+.std-search input::-webkit-search-cancel-button { display: none; }
+.std-search-clear { border: 0; background: none; color: var(--color-text-tertiary); font-size: 16px; cursor: pointer; padding: 0 2px; }
+.std-grid { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 176px), 1fr)); }
+.std-tile { position: relative; padding-bottom: var(--space-3); }
+.std-thumb { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; background: var(--color-bg-tertiary); margin-bottom: var(--space-2); }
+/* A poster fills its tile whatever its shape (a 9:16 video in a 4:3 tile): out of the grid flow, cropped from the centre. */
+.std-thumb > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+/* A screen cover is the whole screen, letterboxed like the live frame it replaces. */
+.std-cover img { display: block; width: auto; height: auto; object-fit: contain; border-radius: var(--radius-sm); }
+.std-thumb-icon { color: var(--color-text-tertiary); transform: scale(1.6); }
+.std-kind { position: absolute; left: 6px; bottom: 6px; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: var(--radius-sm); background: var(--color-bg-elevated); color: var(--color-text-secondary); font-size: var(--font-size-2xs); box-shadow: var(--shadow-sm); }
+.std-tile .dsn-badge { z-index: 1; }
+
+/* ─── the state blocks (C8) ───────────────────────────────────────────────── */
+.std-state { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); max-width: 440px; margin: var(--space-8) auto; text-align: center; }
+.std-state h2 { margin: 0; font-size: var(--font-size-lg); }
+.std-state p { margin: 0; color: var(--color-text-secondary); }
+.std-state-btns { display: flex; gap: var(--space-2); margin-top: var(--space-2); flex-wrap: wrap; justify-content: center; }
+
+/* ─── the ask box ─────────────────────────────────────────────────────────── */
+.std-ask { display: flex; flex-direction: column; gap: var(--space-2); max-width: 640px; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-elevated); box-shadow: var(--shadow-md); }
+.std-ask-head { display: flex; align-items: center; gap: var(--space-3); }
+.std-ask-head .dsn-icon-btn { margin-left: auto; }
+.std-ask textarea { width: 100%; resize: vertical; min-height: 64px; padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-secondary); color: var(--color-text); font: inherit; }
+.std-ask-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+
+/* ─── an asset ────────────────────────────────────────────────────────────── */
+.std-main { align-items: stretch; gap: var(--space-2); }
+.std-stage-box { position: relative; flex: 1; min-height: 160px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.std-stage-wrap { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); }
+.std-canvas { position: relative; background: var(--color-bg-tertiary); border-radius: var(--radius-sm); box-shadow: var(--shadow-md); }
+.std-canvas img, .std-canvas video { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; user-select: none; }
+.std-overlay { position: absolute; inset: 0; pointer-events: none; }
+.std-overlay[data-commenting] { pointer-events: auto; cursor: crosshair; touch-action: none; }
+.std-overlay > * { pointer-events: auto; }
+.std-pin { position: absolute; transform: translate(-50%, -100%); }
+.std-region { position: absolute; padding: 0; border: 2px dashed var(--color-accent); border-radius: 4px; background: color-mix(in srgb, var(--color-accent) 8%, transparent); cursor: pointer; }
+.std-region i { position: absolute; left: -2px; top: -26px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--color-accent-strong); color: var(--color-accent-text); font-style: normal; font-size: var(--font-size-2xs); line-height: 24px; text-align: center; }
+.std-region[data-focus] { border-style: solid; background: color-mix(in srgb, var(--color-accent) 18%, transparent); box-shadow: 0 0 0 3px var(--color-accent-soft); }
+.std-region--drag { pointer-events: none; border-style: solid; }
+/* Out of comment mode a region only shows where a note sits: its body lets the click through to the
+   prototype or player under it, its number badge still opens the note. */
+.std-overlay:not([data-commenting]) > .std-region { pointer-events: none; }
+.std-overlay:not([data-commenting]) > .std-region i { pointer-events: auto; cursor: pointer; }
+.std-draft { min-width: 240px; }
+.std-draft .dsn-meta { font-variant-numeric: tabular-nums; }
+
+.std-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-secondary); font-size: var(--font-size-sm); }
+.std-banner span { color: var(--color-text-secondary); }
+.std-banner[data-state='failed'], .std-banner[data-state='problem'] { border-color: var(--color-error); }
+.std-progress { flex: 1 1 120px; height: 4px; border-radius: 2px; background: var(--color-bg-tertiary); overflow: hidden; }
+.std-progress i { display: block; height: 100%; background: var(--color-accent); transition: width .3s; }
+
+/* ─── the video transport ─────────────────────────────────────────────────── */
+.std-transport { display: flex; align-items: center; gap: var(--space-3); width: min(100%, 720px); height: 40px; }
+.std-play { flex: none; }
+.std-time { flex: none; color: var(--color-text-secondary); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
+.std-scrub { position: relative; flex: 1; min-width: 0; height: 28px; display: flex; align-items: center; }
+.std-scrub input[type='range'] { width: 100%; margin: 0; accent-color: var(--color-accent-strong); }
+.std-mark { position: absolute; top: -10px; transform: translateX(-50%); min-width: 18px; height: 18px; padding: 0 4px; border: 0; border-radius: 9px; background: var(--color-accent-strong); color: var(--color-accent-text); font-size: var(--font-size-2xs); line-height: 18px; cursor: pointer; }
+.std-mark[data-focus] { box-shadow: 0 0 0 3px var(--color-accent-soft); }
+.std-live { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+
+/* ─── the version strip ───────────────────────────────────────────────────── */
+.std-versions { display: flex; gap: var(--space-2); overflow-x: auto; padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
+.std-version { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 84px; padding: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-secondary); color: var(--color-text); font: inherit; font-size: var(--font-size-xs); cursor: pointer; text-align: left; }
+.std-version[aria-current='true'] { border-color: var(--color-accent); box-shadow: 0 0 0 2px var(--color-accent-soft); }
+.std-version-thumb { display: block; width: 100%; aspect-ratio: 4 / 3; border-radius: calc(var(--radius-md) - 3px); background: var(--color-bg-tertiary); overflow: hidden; }
+.std-version-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.std-version-name { font-weight: var(--font-weight-semibold); }
+.std-version--failed { justify-content: center; color: var(--color-text-tertiary); cursor: default; }
+
+/* ─── layers ──────────────────────────────────────────────────────────────── */
+.std-layers { display: flex; flex-direction: column; gap: var(--space-2); }
+.std-layers-body { display: flex; gap: var(--space-3); min-width: 0; }
+.std-tracks { --std-name: 96px; position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.std-track { display: flex; align-items: center; height: 28px; }
+.std-track-name { flex: 0 0 var(--std-name); color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+.std-track-lane { position: relative; flex: 1; height: 100%; border-radius: var(--radius-sm); background: var(--color-bg-tertiary); }
+.std-clip { position: absolute; top: 3px; bottom: 3px; min-width: 6px; padding: 0 6px; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-elevated); color: var(--color-text); font: inherit; font-size: var(--font-size-2xs); white-space: nowrap; text-overflow: ellipsis; text-align: left; cursor: pointer; }
+.std-track[data-row='voice'] .std-clip, .std-track[data-row='music'] .std-clip, .std-track[data-row='sfx'] .std-clip { background: var(--color-accent-soft); color: var(--color-accent-ink); border-color: transparent; }
+.std-clip[data-on] { outline: 2px solid var(--color-accent); outline-offset: -1px; }
+.std-clip[data-off] { opacity: .4; text-decoration: line-through; }
+.std-playhead { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--color-accent); pointer-events: none; z-index: 1; }
+.std-layer-panel { flex: 0 0 220px; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-secondary); }
+.std-layer-panel h4 { margin: 0; }
+.std-layer-panel p { margin: 0; overflow: hidden; text-overflow: ellipsis; }
+.std-layer-text { font-size: var(--font-size-sm); }
+.std-layer-btns { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.std-warn { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-bg-secondary); border: 1px solid var(--color-border); font-size: var(--font-size-sm); }
+
+/* ─── generate ────────────────────────────────────────────────────────────── */
+.std-gen-body { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); }
+.std-gen-form { display: flex; flex-direction: column; gap: var(--space-2); }
+.std-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.std-field select, .std-field textarea { padding: 6px var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg); color: var(--color-text); font: inherit; font-size: var(--font-size-sm); }
+.std-field textarea { resize: vertical; }
+.std-refs { display: flex; flex-direction: column; gap: 4px; }
+.std-check { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); }
+.std-cost { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-elevated); }
+.std-cost[data-by='agent'][data-state='proposed'] { border-color: var(--color-accent); }
+.std-cost-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.std-cost-refs { display: flex; gap: var(--space-1); }
+.std-cost-refs img { width: 48px; height: 48px; object-fit: cover; border-radius: var(--radius-sm); background: var(--color-bg-tertiary); }
+.std-cost-rows { display: grid; grid-template-columns: auto 1fr; gap: 2px var(--space-3); margin: 0; font-size: var(--font-size-sm); }
+.std-cost-rows dt { color: var(--color-text-secondary); }
+.std-cost-rows dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.std-cost-prompt summary { cursor: pointer; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.std-cost-prompt p { margin: var(--space-1) 0 0; font-size: var(--font-size-sm); white-space: pre-wrap; }
+.std-cost-btns { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.std-cost-state { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.std-cost-state b { color: var(--color-text); }
+.std-cost-state[data-state="failed"] b { color: var(--color-error); }
+
+/* ─── narrow (a phone, a split pane) ──────────────────────────────────────── */
+.std-asset[data-narrow] .std-layer-panel { flex-basis: 100%; }
+.std-asset[data-narrow] .std-layers-body { flex-wrap: wrap; }
+.std-asset[data-narrow] .std-tracks { --std-name: 64px; }
+@media (max-width: 640px) {
+  .std-lib { padding: var(--space-3); }
+  .std-lib-actions { margin-left: 0; }
+  .std-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ─── the gallery (Direction A): Home, filters, folds, full screen ───────── */
+.std-home-sec h3 { display: flex; align-items: baseline; gap: var(--space-2); }
+.std-home-sec h3 .dsn-link { margin-left: auto; }
+.std-row { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(176px, 200px); overflow-x: auto; padding-bottom: var(--space-1); }
+.std-tile[data-waiting] .std-thumb { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.std-thumb .dsn-thumb { width: 100%; display: grid; place-items: center; }
+.std-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.std-filters .dsn-chip[data-on] { background: var(--color-accent-soft, var(--color-bg-tertiary)); color: var(--color-accent); border-color: var(--color-accent); }
+.std-filter-select { height: 28px; width: auto; }
+.std-phone-ask { display: flex; justify-content: center; padding: var(--space-2) 0; }
+.std-asset[data-max] { position: fixed; inset: 0; z-index: 900; background: #000; }
+.std-asset[data-max] .std-main { padding: 0; }
+.std-full-bar { position: absolute; top: var(--space-3); right: var(--space-3); z-index: 2; display: flex; gap: var(--space-2); opacity: .25; transition: opacity .2s; }
+.std-full-bar:hover, .std-full-bar:focus-within { opacity: 1; }
+.std-asset[data-max] .std-transport { opacity: .35; transition: opacity .2s; }
+.std-asset[data-max] .std-transport:hover, .std-asset[data-max] .std-transport:focus-within { opacity: 1; }
+@media (max-width: 640px) {
+  .std-row { grid-auto-columns: 46%; }
+  .std-albums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.std-lib-top > .dsn-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.std-new-badge { width: auto; min-width: 0; padding: 0 6px; background: var(--color-accent-strong); color: var(--color-accent-text); }
+
+/* ─── zoom ─── */
+.std-stage-box { overflow: hidden; touch-action: none; }
+.std-stage-box[data-zoomed] { cursor: grab; }
+.std-stage-box[data-grabbing] { cursor: grabbing; }
+.std-canvas { transform-origin: center; will-change: transform; }
+/* Pins, labels and the draft keep their size while the asset zooms under them. */
+.std-pin { transform: translate(-50%, -100%) scale(var(--zi, 1)); transform-origin: 50% 100%; }
+.std-region i { transform: scale(var(--zi, 1)); transform-origin: 0 100%; }
+.std-draft { transform: scale(var(--zi, 1)); transform-origin: 0 0; }
+.std-zoom { position: absolute; right: var(--space-2); bottom: var(--space-2); z-index: 3; padding: 2px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-md); }
+
+.std-thread-status { display: inline-flex; align-items: center; gap: 4px; }
+.std-thread-status[data-state="done"] { color: var(--color-success, var(--color-accent-ink)); }
+
+/* ─── the agent is working on a sent comment: its pin / box glows, its row is tinted ─── */
+/* The glow is drawn once, on a layer whose OPACITY breathes (a box-shadow keyframe repaints every
+   frame; the motion contract, css-motion-guard.test.ts). */
+@keyframes std-glow { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.std-pin[data-work], .std-region[data-work] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 50%, transparent); }
+.std-pin[data-work]::after, .std-region[data-work]::after { content: ''; position: absolute; inset: -2px; border-radius: inherit; pointer-events: none; box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 30%, transparent), 0 0 24px 8px color-mix(in srgb, var(--color-accent) 36%, transparent); animation: var(--dc-motion-status-name, std-glow) 1.8s ease-in-out infinite; animation-play-state: var(--dc-motion-play, running); }
+.dsn-thread[data-work="working"] { background: linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent 75%); box-shadow: inset 3px 0 0 var(--color-accent); }
+.dsn-thread[data-work="done"] { box-shadow: inset 3px 0 0 var(--color-success, #2fae78); }
+@media (prefers-reduced-motion: reduce) { .std-pin[data-work]::after, .std-region[data-work]::after { animation: none; } }
+/* A zoomed video draws over the room the transport sits in: the transport stays on top and usable. */
+.std-transport { position: relative; z-index: 4; padding: 0 var(--space-2); border-radius: var(--radius-md); background: var(--color-bg-secondary); }
+
+/* right-click on a picture or video tile */
+.std-ctx { position: fixed; z-index: 50; min-width: 170px; padding: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-lg); }
+.std-ctx button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text); font: inherit; text-align: left; cursor: pointer; }
+.std-ctx button:hover { background: var(--color-bg-tertiary); }
+.std-ctx-note { position: fixed; right: var(--space-4); bottom: var(--space-4); z-index: 50; }
+
+/* ─── the edit bar's handle (foot of the stage) and the spinning render icon ─── */
+.std-bar-handle { align-self: center; display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-3); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-xs); cursor: pointer; }
+.std-bar-handle:hover, .std-bar-handle:focus-visible { background: var(--color-bg-secondary); color: var(--color-text); }
+.std-spin { animation: var(--dc-motion-status-name, std-spin) 0.9s linear infinite; animation-play-state: var(--dc-motion-play, running); }
+@keyframes std-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .std-spin { animation: none; } }

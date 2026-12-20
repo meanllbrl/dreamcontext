@@ -239,10 +239,11 @@ export function prepareScratch(contextRoot: string, round: FixtureRound, dir: st
     last_consolidated_at: round.previousAt,
     sessions,
     bookmarks: [],
-    recall_mode: 'hybrid',
+    recall_mode: 'haiku',
   }, null, 2) + '\n');
 
-  // The embedding cache is content-addressed: copying it means only changed chunks re-embed.
+  // The embedding cache (the sleep's semantic dedup reads it) is content-addressed: copying it means only
+  // changed chunks re-embed.
   // Both layouts: the shard store `.embeddings/e5/` (its own level, plain files only) and the old cache.json.
   const cache = join(srcCtx, '.embeddings', 'cache.json');
   const store = join(srcCtx, '.embeddings', 'e5');

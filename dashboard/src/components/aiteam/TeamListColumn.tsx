@@ -18,6 +18,7 @@ import type { WindowGroups, WindowMember } from './teamWindowModel';
  */
 export function TeamListColumn({
   scope, project, groups, query, onQuery, selected, newOn, orgOn, unsaved, draftNew, compact = false, onSelect, onNew, onOrg, onOpenSearch, onToast,
+  teammates, hidingTeammates, onToggleTeammates,
 }: {
   /** A project's Team, or the Global team's own window (W2: one group, no caption). */
   scope: 'project' | 'global';
@@ -43,6 +44,10 @@ export function TeamListColumn({
   /** Photos only: the magnifier opens the list with its search. */
   onOpenSearch?(): void;
   onToast(msg: string): void;
+  /** How many members belong to a teammate; `groups` already leaves them out when hidden. */
+  teammates: number;
+  hidingTeammates: boolean;
+  onToggleTeammates(): void;
 }) {
   const { t } = useI18n();
   const canMakeGlobal = useCanMakeGlobal();
@@ -104,6 +109,30 @@ export function TeamListColumn({
     <button type="button" className="tw-plus" aria-label={t('aiteam.window.newIn').replace('{group}', label)} onClick={() => onNew(global)} data-testid={testid}>+</button>
   );
   const globalTitle = t('aiteam.window.globalTitle');
+  // No teammate's member here: nothing to hide, no button.
+  const hidden = hidingTeammates ? teammates : 0;
+  const matesLabel = hidden
+    ? t('aiteam.window.matesHidden').replace('{n}', String(hidden))
+    : t('aiteam.window.matesHide');
+  const matesButton = teammates > 0 && (
+    <button type="button" className={`tw-mates${hidden ? ' is-on' : ''}`} onClick={onToggleTeammates} data-testid="tw-mates"
+      title={compact ? (hidden ? `${matesLabel} · ${t('aiteam.window.matesShow')}` : matesLabel) : undefined}
+      aria-label={compact ? (hidden ? `${matesLabel} · ${t('aiteam.window.matesShow')}` : matesLabel) : undefined}>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+        <path d="M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8z" /><circle cx="8" cy="8" r="1.9" /><path d="M2.8 13.2L13.2 2.8" />
+      </svg>
+      {compact
+        ? hidden > 0 && <span className="tw-mates-n">{hidden}</span>
+        : (
+          <>
+            <span className="tw-mates-t">{matesLabel}</span>
+            {hidden
+              ? <span className="tw-mates-show">{t('aiteam.window.matesShow')}</span>
+              : <span className="tw-mates-n">{teammates}</span>}
+          </>
+        )}
+    </button>
+  );
 
   return (
     <nav className={`tw-tl tw-dock-list${compact ? ' tw-tl--compact' : ''}`} aria-label={t('aiteam.window.title')} data-scope={scope}>
@@ -145,7 +174,7 @@ export function TeamListColumn({
             <ul className="tw-members">
               {draftNew === 'project' && draftRow(false)}
               {groups.project.map(row)}
-              {groups.project.length === 0 && draftNew !== 'project' && <li className="tw-gcap">{t('aiteam.window.noMembers')}</li>}
+              {groups.project.length === 0 && draftNew !== 'project' && !hidden && <li className="tw-gcap">{t('aiteam.window.noMembers')}</li>}
             </ul>
           </>
         )}
@@ -164,6 +193,7 @@ export function TeamListColumn({
       {compact ? null : syncOpen
         ? <div className="tw-tl-foot"><TeamSyncStrip onToast={onToast} initiallyOpen /></div>
         : syncOn && inbox.length > 0 && <div className="tw-tl-foot"><TeamSyncStrip onToast={onToast} needsOnly /></div>}
+      {matesButton && <div className="tw-mates-foot">{matesButton}</div>}
     </nav>
   );
 }

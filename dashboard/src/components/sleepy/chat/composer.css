@@ -23,11 +23,11 @@
    rather than a tray of pills, and the session's context/cost readout sits in that
    toolbar's middle rather than on a line of its own. */
 .chat-cmp {
-  /* The field's type, read by the textarea, its mirror and the two-line fallback alike (owner
-     2026-10-30: inline chips sit between the lines with room above and below, never touching
-     the line next to them; the words read easier). */
+  /* The field's type, read by the textarea, its mirror and the two-line fallback alike. Plain
+     text sits on a normal line (owner 2026-12-04: at 1.75 each new line looked like a double
+     one, and the Mac app draws the caret as tall as the line). A chip in the box keeps it. */
   --chat-cmp-fs: var(--font-size-md, 15px);
-  --chat-cmp-lh: 1.75;
+  --chat-cmp-lh: 1.45;
   position: relative;   /* anchors the slash-command menu, which must escape the card */
   flex: 0 0 auto;
   display: flex;
@@ -45,9 +45,6 @@
      descendants — every menu and hover card in here must portal to <body>. */
   container: chatcmp / inline-size;
 }
-/* A chip in the box: a little more room between the lines (owner 2026-10-30), so a chip never
-   crowds the line above or below. The textarea and its mirror read the same variable. */
-.chat-cmp[data-chips] { --chat-cmp-lh: 1.95; }
 
 .chat-cmp-card {
   display: flex;
@@ -451,6 +448,8 @@
   outline: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
 }
 .chat-cmp-mention-glyph { color: var(--color-accent); }
+/* A caller-drawn row (`renderMentionRow`): one line, the caller lays it out. */
+.chat-cmp-mention-row--line { flex-direction: row; align-items: center; }
 /* A caller-drawn face (`renderMentionFace`): sits in the logo's slot, the caller sizes it. */
 .chat-cmp-mention-face { display: inline-flex; flex: 0 0 auto; }
 
@@ -515,8 +514,8 @@
 .chat-cmp-hl-ref[data-slot="4"] { --ref-slot: var(--ref-slot-4); }
 .chat-cmp-hl-ref[data-slot="5"] { --ref-slot: var(--ref-slot-5); }
 .chat-cmp-hl-ref {
-  /* Paints only (inline): the tint reaches a little above and below the letters, inside the
-     room the line height leaves, so a chip never meets the line next to it. */
+  /* Paints only (inline): the tint reaches a little above and below the letters, so the line
+     box and the textarea's caret are untouched. */
   padding-block: 0.12em;
   color: transparent;
   background: color-mix(in srgb, var(--ref-slot) 18%, transparent);
@@ -587,6 +586,31 @@
   line-height: 1;
 }
 .chat-cmp-hl-img[data-state="uploading"] .chat-cmp-hl-thumb { opacity: 0.55; }
+/* A video in the text (owner 2026-12-12 z6ksi9): its first frame with a white ▶ over it. A voice
+   note: an accent disc with the ▶, its length beside it. Drawn in the glyph's room, absolute, so
+   the line box and the caret never move. */
+.chat-cmp-hl-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+.chat-cmp-hl-play::before {
+  content: '';
+  margin-left: 0.12em;
+  border-left: 0.42em solid #fff;
+  border-top: 0.27em solid transparent;
+  border-bottom: 0.27em solid transparent;
+}
+.chat-cmp-hl-img.is-voice .chat-cmp-hl-thumb { background-color: var(--color-accent); border-radius: var(--radius-full); }
+.chat-cmp-hl-img.is-voice .chat-cmp-hl-play { background: none; }
+.chat-cmp-hl-img.is-video .chat-cmp-hl-thumb[data-icon]::after { content: none; }
+.chat-cmp-hl-img.is-voice[data-state="uploading"] .chat-cmp-hl-thumb { animation: var(--dc-motion-status-name, chat-cmp-voice-pulse) 1.1s ease-in-out infinite alternate; animation-play-state: var(--dc-motion-play, running); }
+@keyframes chat-cmp-voice-pulse { from { opacity: 0.45; } to { opacity: 0.9; } }
+@media (prefers-reduced-motion: reduce) { .chat-cmp-hl-img.is-voice .chat-cmp-hl-thumb { animation: none !important; } }
 .chat-cmp-hl-img[data-state="failed"] { box-shadow: inset 0 0 0 1px var(--color-error); }
 .chat-cmp-ref-pop-img {
   display: block;
@@ -597,6 +621,17 @@
   background: var(--color-bg-tertiary);
 }
 /* After a trailing chip: what the textarea's own placeholder can no longer say. */
+/* A board reference's board name, quieter than the element's. In the composer the textarea paints
+   the words ABOVE the mirror, so the muted tail is drawn over them, on the chip's own tint. */
+.chat-chip-muted { color: var(--color-text-secondary); }
+.chat-cmp-hl-ref:not(.chat-cmp-hl-img) .chat-chip-muted {
+  position: relative;
+  z-index: 1;
+  background: linear-gradient(
+    color-mix(in srgb, var(--ref-slot) 18%, transparent),
+    color-mix(in srgb, var(--ref-slot) 18%, transparent)
+  ), var(--color-bg-secondary);
+}
 .chat-cmp-hl-hint { color: var(--color-text-placeholder); }
 
 /* A chip's popover: its whole line or quote, where it came from, Remove, Go to message. */
@@ -623,6 +658,10 @@
 .chat-cmp-ref-pop-source { color: var(--color-text-secondary); display: flex; gap: var(--space-1); align-items: baseline; }
 .chat-cmp-ref-pop-glyph { color: var(--ref-slot); }
 .chat-cmp-ref-pop-text { color: var(--color-text); overflow-wrap: anywhere; white-space: pre-line; max-height: 40vh; overflow-y: auto; }
+/* The size ("33 MB → 3.8 MB") and the state ("Making it smaller…") each on a line of their own
+   under the name: inline they ran into it ("clip.mov33 MBMaking it smaller…"). */
+.chat-cmp-ref-pop-text > .chat-cmp-attachment-size,
+.chat-cmp-ref-pop-text > .chat-cmp-attachment-note { display: block; margin-top: 2px; }
 .chat-cmp-ref-pop-actions { display: flex; gap: var(--space-2); justify-content: flex-end; }
 .chat-cmp-ref-pop-btn {
   padding: var(--space-1) var(--space-2);
@@ -2217,3 +2256,9 @@
 /* The usage panel's way to the Stats page. */
 .chat-cmp-usagedetails { display: block; width: 100%; padding: 6px 0 2px; font-size: calc(12px * var(--zoom)); font-weight: 600; color: var(--color-accent-ink); text-align: left; }
 .chat-cmp-usagedetails:hover { text-decoration: underline; }
+
+/* A message held for its voice notes' words: his words with their chips and a quiet line. */
+.chat-held-bubble { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.chat-held-words { margin: 0; white-space: pre-wrap; }
+.chat-held-note { font-size: var(--font-size-xs, 12px); color: var(--color-text-secondary); }
+.chat-cmp-ref-pop-audio { display: block; width: 100%; margin-top: 4px; }

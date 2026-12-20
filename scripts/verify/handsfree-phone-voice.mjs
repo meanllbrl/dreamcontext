@@ -235,7 +235,10 @@ try {
   report.check('the composer draws the hold-to-talk mic', await until(async () => (await mic.count()) === 1, 10000));
   report.check('…and no read-aloud switch (speech stays the laptop\'s)', (await vis('.chat-cmp-micsplit-caret').count()) === 0);
   // At rest the phone draws no caption at all: the mic is the instruction (owner, 2026-10-21).
-  const note = (await phone.evaluate(() => [...document.querySelectorAll('.chat-cmp-voice-note')].map((e) => e.textContent).join('|'))).trim();
+  // Rest means connected: while the chat still connects the glass mic carries its one line
+  // ("Voice needs your Mac awake", plan pwa-liquid-glass D16), and a hidden composer's notes are no caption.
+  await until(async () => (await mic.isEnabled().catch(() => false)), 15000);
+  const note = (await phone.evaluate(() => [...document.querySelectorAll('.chat-cmp-voice-note')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.textContent).join('|'))).trim();
   report.check(`no resting caption beside the phone's mic ("${note}")`, note === '');
   const box = await mic.boundingBox();
   report.check(`the mic is a touch target (${Math.round(box?.width ?? 0)}x${Math.round(box?.height ?? 0)})`, !!box && box.width >= 32 && box.height >= 32);
@@ -247,6 +250,9 @@ try {
   await phone.evaluate(() => {
     const m = [...document.querySelectorAll('.chat-cmp-mic')].find((e) => e.getBoundingClientRect().height > 0);
     window.__micEvents = [];
+    window.__gum = [];
+    const md = navigator.mediaDevices; const g = md?.getUserMedia?.bind(md);
+    if (g) md.getUserMedia = (c) => { window.__gum.push('called'); return g(c).then((x) => { window.__gum.push('ok'); return x; }, (e) => { window.__gum.push('err:' + e?.name); throw e; }); };
     window.__docEvents = [];
     for (const t of ['pointerdown', 'touchstart']) document.addEventListener(t, (e) => { const el = e.target; window.__docEvents.push(`${t}:${e.pointerType ?? ''}:${el?.tagName}.${String(el?.className).slice(0, 40)}@${Math.round(e.clientX ?? e.touches?.[0]?.clientX ?? -1)},${Math.round(e.clientY ?? e.touches?.[0]?.clientY ?? -1)}`); }, true);
     for (const t of ['pointerdown', 'pointerup', 'pointerleave', 'pointercancel']) m?.addEventListener(t, (e) => window.__micEvents.push(`${t}:${e.pointerType}@${Math.round(performance.now())}`));
@@ -264,7 +270,7 @@ try {
   const at = [{ x: now.x + now.width / 2, y: now.y + now.height / 2, id: 1 }];
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at });
   report.check('holding it records', await until(async () => (await vis('.chat-cmp-mic.is-recording').count()) === 1, 5000),
-    JSON.stringify(await phone.evaluate(() => ({ events: window.__micEvents, doc: window.__docEvents, note: document.querySelector('.chat-cmp-voice-note')?.textContent, mic: (() => { const m = [...document.querySelectorAll('.chat-cmp-mic')].find((e) => e.getBoundingClientRect().height > 0); const r = m?.getBoundingClientRect(); return r ? [Math.round(r.x), Math.round(r.y)] : null; })() }))) + ` touch@${Math.round(at[0].x)},${Math.round(at[0].y)}`);
+    JSON.stringify(await phone.evaluate(() => ({ events: window.__micEvents, doc: window.__docEvents, note: [...document.querySelectorAll('.chat-cmp-voice-note')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.textContent), disabled: [...document.querySelectorAll('.chat-cmp-mic')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.disabled), menu: [...document.querySelectorAll('.chat-cmp-micmenu-list')].map((e) => e.textContent.slice(0, 120)), allNotes: [...document.querySelectorAll('.chat-cmp-voice-note')].map((e) => e.textContent), gum: window.__gum, mic: (() => { const m = [...document.querySelectorAll('.chat-cmp-mic')].find((e) => e.getBoundingClientRect().height > 0); const r = m?.getBoundingClientRect(); return r ? [Math.round(r.x), Math.round(r.y)] : null; })() }))) + ` touch@${Math.round(at[0].x)},${Math.round(at[0].y)}`);
   await phone.waitForTimeout(1200);
   await phone.screenshot({ path: join(SHOTS, '390x844-recording.png') });
   await phone.waitForTimeout(2000);

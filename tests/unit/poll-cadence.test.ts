@@ -15,7 +15,7 @@
  * `window` is defined BEFORE React Query loads: query-core decides `isServer` at import time.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -74,11 +74,11 @@ describe('explicit refetchIntervals (source scan)', () => {
     expect(seen).toBeGreaterThanOrEqual(25);
   });
 
-  it('goal-live and council-live poll at 2 s only while a run is live or the pane\'s turn runs, still behind the phone gate', () => {
+  it('goal-live and council-live poll at 2 s only while a run is live or the pane\'s turn runs, never when idle, still behind the phone gate', () => {
     const src = read('dashboard/src/hooks/useAgentCapabilities.ts');
     for (const route of ['goal-live', 'council-live']) {
       expect(src).toMatch(new RegExp(
-        `refetchInterval: enabled && phoneAllows\\('GET', '/api/agent/${route}'\\)\\s*\\? \\(q\\) => pollMs\\(q\\.state\\.data\\?\\.active \\|\\| busy \\? 2_000 : 15_000\\)\\s*: false,`,
+        `refetchInterval: enabled && phoneAllows\\('GET', '/api/agent/${route}'\\)\\s*\\? \\(q\\) => \\(q\\.state\\.data\\?\\.active \\|\\| busy \\? pollMs\\(2_000\\) : false\\)\\s*: false,`,
       ));
     }
     // A run starts from a turn in the chat pane and stamps its file partway in: the pane's
@@ -88,10 +88,9 @@ describe('explicit refetchIntervals (source scan)', () => {
     expect(pane).toMatch(/<CouncilLivePanel claudeId=\{session\.claudeId\} enabled=\{live\} busy=\{live && session\.busy\}/);
   });
 
-  it('the upgrade badge polls only while an upgrade runs, and skips its tick while the window is hidden', () => {
-    const src = read('dashboard/src/components/layout/UpdateBadge.tsx');
-    const start = src.slice(src.indexOf('const startPolling'), src.indexOf('}, [api, applyStatus, stopPolling]);'));
-    expect(start).toMatch(/setInterval\(\(\) => \{\s*(\/\/[^\n]*\n\s*)*if \(getWindowActivity\(\)\.hidden\) return;/);
+  it('the header has no npm-fed upgrade badge: nothing polls a version feed from the shell', () => {
+    expect(existsSync(join(ROOT, 'dashboard/src/components/layout/UpdateBadge.tsx'))).toBe(false);
+    expect(existsSync(join(ROOT, 'dashboard/src/hooks/useVersionCheck.ts'))).toBe(false);
   });
 });
 

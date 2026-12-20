@@ -52,9 +52,11 @@ import { RegionOutline, useRegionCapture } from './RegionOutline';
 import { quickEditScope, type QuickScope, type Region, type ScopeElement } from './quickEditLogic';
 import { findAgent, useAgents } from '../../hooks/useAgents';
 import { AgentAvatar } from '../agents/AgentAvatar';
-import { BoardDesignContext } from './BoardDesignContext';
-import { nextBoardDesign } from './boardDesign';
-import type { DesignElementLike } from '../../lib/whiteboardDesign';
+import { BoardDesignContext, DesignZoomContext } from './BoardDesignContext';
+import { createDesignZoom } from './designStill';
+import { boardLibraryRefs, nextBoardDesign } from './boardDesign';
+import { useBoardLibraries } from '../../hooks/useBoardLibraries';
+import { withThemeFrom, type DesignElementLike } from '../../lib/whiteboardDesign';
 import './WhiteboardCanvas.css';
 
 // A picture keeps its own pixels in dark mode, WebKit included — see excalidrawImageTheme.ts.
@@ -99,6 +101,18 @@ export interface WhiteboardCanvasApi {
   addNote: () => void;
 }
 
+/**
+ * One library this board names, as the header shows it. `theme`: the board its themes come from
+ * (frontmatter); `issue`: why those themes are not drawn (atomik zincir: a break anywhere down the
+ * theme chain), so the header never claims a source the cards are not drawn in.
+ */
+export interface LibraryPill {
+  slug: string;
+  name: string;
+  theme?: boolean;
+  issue?: { state: string; message: string; via?: string };
+}
+
 export interface WhiteboardCanvasProps {
   /** The board this canvas shows: agent cards send it, and a drop's references name it. */
   boardSlug: string;
@@ -127,6 +141,11 @@ export interface WhiteboardCanvasProps {
   memberMarks?: ReadonlyArray<{ slug: string; name: string; box: [number, number, number, number] }>;
   /** The owner's board: the Comments panel can send its waiting comments to an agent (tahta-yorum-ajana). */
   commentsAsk?: CommentsAskHost;
+  /** The board card's comments column (direction A): undefined floats the panel over the board. */
+  commentsDock?: HTMLElement | null;
+  onCommentsPanel?: (open: boolean) => void;
+  /** The Super window holds the right edge: the comments column steps away. */
+  commentsSuspended?: boolean;
   onMemberMark?: (slug: string) => void;
   /** The empty region the owner dragged out (Decision 12), drawn dashed over the canvas. */
   region?: Region | null;
@@ -141,6 +160,10 @@ export interface WhiteboardCanvasProps {
   /** The board chats' layer (task tahtada-ajanla-calisma): drawn over the canvas with the live
    *  viewport, so a card stays pinned to its spot through pan and zoom. */
   overlay?: (view: { scrollX: number; scrollY: number; zoom: number }, size: { width: number; height: number }) => ReactNode;
+  /** The design libraries this board uses, each time they change (the page header names them). */
+  onLibraries?: (libs: ReadonlyArray<LibraryPill>) => void;
+  /** The board its design themes come from (frontmatter `theme-from`, atomik zincir); never a card on the canvas. */
+  themeFrom?: string | null;
   /** Keep the viewport live for `overlay` (the board has cards or waiting pills). */
   trackView?: boolean;
 }
@@ -176,7 +199,7 @@ const UI_OPTIONS = {
  * Lazy-loaded through `LazyWhiteboardCanvas`, which points Excalidraw at the self-hosted fonts
  * before this module (and the Excalidraw bundle) is imported.
  */
-export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, memberMarks, commentsAsk, onMemberMark, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView }: WhiteboardCanvasProps) {
+export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictures, onSceneChange, onInternalLink, topRight, onSelection, workBox, memberMarks, commentsAsk, commentsDock, onCommentsPanel, commentsSuspended, onMemberMark, region, onRegion, quickBox, onEmpty, onOpenBoard, overlay, trackView, onLibraries, themeFrom = null }: WhiteboardCanvasProps) {
   const tx = useWbText();
   const theme = useDataTheme();
   const phone = useIsMobile();
@@ -189,8 +212,42 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   const lastVersion = useRef<number>(-1);
   // The board's design (C6): recomputed only when the scene changed, the state object kept when
   // the design signature did not move (so design cards re-render only on a design edit).
-  const [boardDesign, setBoardDesign] = useState(() => nextBoardDesign(null, initialScene.elements as unknown as readonly DesignElementLike[]));
+  // Atomik zincir: the frontmatter theme source joins the design as a read-only source, never the scene.
+  const themeFromRef = useRef(themeFrom);
+  themeFromRef.current = themeFrom;
+  const [boardDesign, setBoardDesign] = useState(() => nextBoardDesign(null, withThemeFrom(initialScene.elements as unknown as readonly DesignElementLike[], themeFrom), null, boardSlug));
+  // The zoom a far design card reads to draw its still picture (designStill.ts), outside state.
+  const [designZoom] = useState(createDesignZoom);
+  useEffect(() => () => designZoom.dispose(), [designZoom]);
   const designVersion = useRef<number>(-1);
+  const boardDesignRef = useRef(boardDesign);
+  boardDesignRef.current = boardDesign;
+  // The design libraries the scene names (L8): read on every scene change, so a new instance of a
+  // library master starts its library's fetch; a fetched or changed library redraws the design.
+  const [libRefs, setLibRefs] = useState(() => boardLibraryRefs(withThemeFrom(initialScene.elements as unknown as readonly DesignElementLike[], themeFrom), boardSlug));
+  const libs = useBoardLibraries(libRefs, boardSlug);
+  const libsRef = useRef(libs);
+  libsRef.current = libs;
+  const designElements = useRef<readonly DesignElementLike[]>(initialScene.elements as unknown as readonly DesignElementLike[]);
+  useEffect(() => {
+    const els = withThemeFrom(designElements.current, themeFrom);
+    const refs = boardLibraryRefs(els, boardSlug);
+    setLibRefs((prev) => (prev === refs ? prev : refs));
+    setBoardDesign((prev) => nextBoardDesign(prev, els, libs, boardSlug));
+  }, [libs, boardSlug, themeFrom]);
+  const onLibrariesRef = useRef(onLibraries);
+  onLibrariesRef.current = onLibraries;
+  useEffect(() => {
+    // The libraries THIS board names (a chain's deeper ones are theirs), its theme source marked
+    // with why its themes are not drawn, when they are not.
+    const direct = new Set(libRefs ? libRefs.split(',') : []);
+    const ts = boardDesign.design.themeSource;
+    const broken = ts && ts.slug === themeFrom && !['ok', 'loading', 'unloaded'].includes(ts.state);
+    const issue = broken ? { state: ts.state, message: boardDesign.design.problems.find((p) => p.code.startsWith('theme-source-'))?.message ?? ts.state, ...(ts.via ? { via: ts.via } : {}) } : null;
+    onLibrariesRef.current?.([...(libs?.map.values() ?? [])].filter((l) => direct.has(l.slug)).map((l) => ({
+      slug: l.slug, name: l.name ?? l.slug, ...(l.slug === themeFrom ? { theme: true, ...(issue ? { issue } : {}) } : {}),
+    })));
+  }, [libs, libRefs, themeFrom, boardDesign]);
   const [sizePicker, setSizePicker] = useState<SizePickerState | null>(null);
   /** The selection is only widgets: Excalidraw's properties panel and link popup are hidden. */
   const [widgetsOnly, setWidgetsOnly] = useState(false);
@@ -328,6 +385,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   const handleApi = useCallback((api: ExcalidrawImperativeAPI) => {
     apiRef.current = api;
     setReadyApi(api);
+    { const st = api.getAppState(); designZoom.set({ zoom: st.zoom.value, scrollX: st.scrollX, scrollY: st.scrollY }); }
     unsubscribers.current.forEach((off) => off());
     unsubscribers.current = [
       ...subscribeWidgetSnapping(api),
@@ -410,12 +468,17 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
   // ── saves: content changes only ───────────────────────────────────────────────────────────
   const handleChange = useCallback((elements: readonly OrderedExcalidrawElement[], appState: AppState) => {
     leaveWhole.onAppState(elements, appState);
+    designZoom.set({ zoom: appState.zoom.value, scrollX: appState.scrollX, scrollY: appState.scrollY });
     // Before every early return: `applyRemoteElements` pre-sets `lastVersion`, and a CLI edit
     // arriving that way must still redraw the design cards.
     const dv = getSceneVersion(elements);
     if (dv !== designVersion.current) {
       designVersion.current = dv;
-      setBoardDesign((prev) => nextBoardDesign(prev, elements as unknown as readonly DesignElementLike[]));
+      designElements.current = elements as unknown as readonly DesignElementLike[];
+      const els = withThemeFrom(designElements.current, themeFromRef.current);
+      const refs = boardLibraryRefs(els, boardSlug);
+      setLibRefs((prev) => (prev === refs ? prev : refs));
+      setBoardDesign((prev) => nextBoardDesign(prev, els, libsRef.current, boardSlug));
     }
     // Before the version check: selection, scroll and zoom move the control without a content change.
     const nextPicker = sizePickerFor(elements, appState);
@@ -515,7 +578,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
 
   // ── the size control (A17) and a card's colour: canvasGestures.ts ──────────────────────────
   const setSize = useCallback((elementId: string, size: WidgetSize) => {
-    if (apiRef.current) setWidgetSize(apiRef.current, elementId, size);
+    if (apiRef.current) setWidgetSize(apiRef.current, elementId, size, boardDesignRef.current.design);
   }, []);
   const setColor = useCallback((elementId: string, color: CardColor | null) => {
     if (apiRef.current) setWidgetColor(apiRef.current, elementId, color);
@@ -718,6 +781,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
       <TopRightContext.Provider value={topRight ?? null}>
       <div ref={wrapRef} className={widgetsOnly ? 'wb-canvas-wrap wb-canvas-wrap--widgets-selected' : 'wb-canvas-wrap'}>
         <BoardDesignContext.Provider value={boardDesign}>
+        <DesignZoomContext.Provider value={designZoom}>
         <Excalidraw
           excalidrawAPI={handleApi}
           initialData={initial.data as never}
@@ -729,6 +793,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           renderTopRightUI={renderTopRightUI}
           UIOptions={UI_OPTIONS}
         />
+        </DesignZoomContext.Provider>
         </BoardDesignContext.Provider>
         {workBox && view && <WorkOutline box={workBox} view={view} label={tx('whiteboard.chat.superDot', 'Super is working here')} />}
         {view && memberMarks?.map((m) => (
@@ -742,7 +807,7 @@ export default function WhiteboardCanvas({ boardSlug, initialScene, onApi, pictu
           </button>,
           toolbarSlot,
         )}
-        <BoardComments slug={boardSlug} api={readyApi} wrapRef={wrapRef} toolSlot={commentSlot} phone={phone} ask={commentAsk} agent={commentsAsk} />
+        <BoardComments slug={boardSlug} api={readyApi} wrapRef={wrapRef} toolSlot={commentSlot} phone={phone} ask={commentAsk} agent={commentsAsk} dock={commentsDock} onPanel={onCommentsPanel} suspended={commentsSuspended} />
         {view && (quickBox || region) && (
           <RegionOutline
             box={(quickBox ?? region) as Region}

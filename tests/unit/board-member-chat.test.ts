@@ -256,11 +256,19 @@ describe('the AI Team section of the box', () => {
     const rows = memberRows(roster);
     expect(rows.map((r) => r.slug)).toEqual(['lyra', 'nova', 'orion', 'zeta']);
     expect(rows.find((r) => r.slug === 'nova')).toMatchObject({ field: 'Tasarımcı', state: 'off', scope: 'project' });
-    expect(rows.find((r) => r.slug === 'orion')?.field).toBe('You are Orion');
+    // Never the prompt's first line: no role and no summary means no subtitle.
+    expect(rows.find((r) => r.slug === 'orion')?.field).toBe('');
     expect(rows.find((r) => r.slug === 'lyra')?.state).toBe('waiting');
     expect(rows.find((r) => r.slug === 'zeta')?.scope).toBe('global');
     expect(memberRows(null)).toEqual([]);
     expect(memberState({})).toBe('ready');
+  });
+
+  it('the subtitle is the role in the title, else the summary, as plain words', () => {
+    const [muse] = memberRows([{ slug: 'muse', title: 'Muse · UA Lead', summary: 'Runs ads', roleLine: 'You are **Muse**' }]);
+    expect(muse).toMatchObject({ name: 'Muse', title: 'Muse · UA Lead', field: 'UA Lead' });
+    const [pam] = memberRows([{ slug: 'pam', title: 'Pam', summary: 'Greets **new** `teachers`' }]);
+    expect(pam).toMatchObject({ name: 'Pam', field: 'Greets new teachers' });
   });
 
   it('the picked member: loading before the roster, gone when it is not in it', () => {

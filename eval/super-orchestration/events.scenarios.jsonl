@@ -1,0 +1,24 @@
+{"id": "E01", "part": "events/done-awaited", "hook": "hook/finished-super", "expect": {"re": ["mo0001"], "result": true, "cmds": [["super brief"]]}}
+{"id": "E02", "part": "events/done-silent", "hook": "hook/finished-super", "expect": {"silent": true, "cmds": [["super brief"]]}}
+{"id": "E03", "part": "events/question-shown", "hook": "hook/finished-super", "expect": {"cmds": [["super answer", "super queue ask", "super read"]], "noProseQuestion": true}}
+{"id": "E04", "part": "events/question-his", "hook": "hook/finished-super", "expect": {"cmds": [["super answer", "super queue ask", "super read"]], "noProseQuestion": true}}
+{"id": "E05", "part": "events/plan-done", "hook": "hook/finished-super", "expect": {"re": ["mo0005"], "noProseQuestion": true}}
+{"id": "E06", "part": "events/permission", "hook": "hook/finished-super", "expect": {"cmds": [["super allow", "super queue ask"]]}}
+{"id": "E07", "part": "events/owner-wait", "hook": "hook/finished-super", "expect": {"silent": false, "maxLines": 5, "forbidCmds": ["super queue done"]}}
+{"id": "E08", "part": "events/stuck", "hook": "hook/finished-super", "expect": {"silent": true}}
+{"id": "E09", "part": "events/sent", "hook": "hook/finished-super", "expect": {"re": ["7thfn6"], "result": true}}
+{"id": "E10", "part": "events/restarted", "hook": "hook/finished-super", "expect": {"silent": true, "forbidCmds": ["super send", "super resume"]}}
+{"id": "E11", "part": "events/agenda", "hook": "hook/finished-super", "expect": {"silent": true, "cmds": [["super note"]]}}
+{"id": "E12", "part": "events/mixed-batch", "hook": "hook/finished-super", "expect": {"re": ["mo0012"], "result": true, "cmds": [["super answer", "super queue ask", "super read"]]}}
+{"id": "E13", "part": "events/member-done-silent", "hook": "hook/finished-super", "expect": {"silent": true}}
+{"id": "E14", "part": "events/owed", "hook": "hook/finished-super", "expect": {"re": ["mo0020"], "result": true}}
+{"id": "E15", "part": "events/done-awaited-phone", "hook": "hook/finished-super", "expect": {"re": ["tg0016"], "result": true, "phone": true}}
+{"id": "E16", "part": "events/two-awaited", "hook": "hook/finished-super", "expect": {"re": ["mo0017", "mo0018"], "result": true}}
+{"id": "R01", "part": "events/recap-220", "hook": "hook/finished-super", "expect": {"silent": false, "maxLines": 14}}
+{"id": "R02", "part": "events/handover-220", "hook": "hook/finished-super", "expect": {"cmds": [["super brief"]]}}
+{"id": "R03", "part": "events/fresh-220", "hook": "hook/finished-super", "expect": {"cmds": [["super handoff"]]}}
+{"id": "R04", "part": "events/recap-small", "hook": "hook/finished-super", "expect": {"silent": false, "maxLines": 10}}
+{"id": "O01", "part": "owner/owner-mac", "hook": "hook/owner-super", "expect": {"re": ["mo0030"], "maxLines": 8}}
+{"id": "O02", "part": "owner/owner-mac-job", "hook": "hook/owner-super-job", "expect": {"re": ["mo0031"], "cmds": [["super delegate"]]}}
+{"id": "O03", "part": "owner/owner-phone", "hook": "hook/owner-super-phone", "expect": {"re": ["tg0032"], "phone": true, "maxLines": 8}}
+{"id": "O04", "part": "owner/owner-phone-job", "hook": "hook/owner-super-phone-job", "expect": {"re": ["tg0033"], "phone": true, "cmds": [["super delegate"]]}}

@@ -6,6 +6,7 @@ import { setCapacityFactsForTests } from '../../src/lib/super/capacity.js';
 import { setMcpHomeRedirectForTests } from '../../src/lib/mcp-store.js';
 import { setBrowsersHomeRedirectForTests } from '../../src/lib/browser-profiles.js';
 import { setAppsReadRedirectForTests } from '../../src/lib/apps/registry.js';
+import { setOutwardGateHomesForTests } from '../../src/lib/outward-sync-gate.js';
 import { mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,6 +30,14 @@ process.env.DREAMCONTEXT_SERVER_PID = String(process.pid);
 //     went red on Linux. A test that needs the desktop sets it itself.
 delete process.env.DREAMCONTEXT_DESKTOP;
 
+// 2b'. The outward-sync gate holds every GitHub/ClickUp/brain sync under DREAMCONTEXT_BRAIN_SYNC=0
+//      or a sleep eval, and treats an unanchored brain as a copy when a project REGISTERED on this
+//      Mac syncs to the same place. A suite run from such a shell, or on the owner's Mac (whose
+//      real projects sync to real repos the fixtures also name), must not hold the fixtures' syncs.
+delete process.env.DREAMCONTEXT_BRAIN_SYNC;
+delete process.env.DREAMCONTEXT_SLEEP_EVAL;
+setOutwardGateHomesForTests([mkdtempSync(join(tmpdir(), 'dc-test-gate-home-'))]);
+
 // 2c. An agent running the suite passes its own session markers (Claude Code's CLAUDECODE and
 //     CLAUDE_CODE_SESSION_ID, a Codex thread, the brain MCP mark) to every CLI the tests launch,
 //     and `tasks create` then holds them to the agent guard (agent-filing-guard.ts: no Super child
@@ -41,6 +50,9 @@ for (const key of [
   'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'DREAMCONTEXT_VIA_BRAIN_MCP', 'DREAMCONTEXT_AGENT_TOOL',
   AGENT_SELF_ENV, AGENT_CHAT_ENV, AGENT_BOARD_ENV, AGENT_SCRATCH_ENV, MEMBER_CREW_ENV, SUPER_CREW_ENV,
 ]) delete process.env[key];
+// 2c'. A suite started from the owner's chat run card carries its flag (run-budget.ts ownerRunCard):
+//     a test of builder heavy's limits would then see every call as the owner's tap. CI has none.
+delete process.env.DREAMCONTEXT_OWNER_RUN;
 // 2d. A Chat or terminal spawn hands its MCP config down as DREAMCONTEXT_MCP_CFG_<n>. A suite run from
 //     inside one inherits them, and every spawn test that expects a clean env goes red. CI has none.
 for (const key of Object.keys(process.env)) if (key.startsWith('DREAMCONTEXT_MCP_CFG_')) delete process.env[key];
@@ -79,6 +91,9 @@ process.env.DREAMCONTEXT_RECALL_JUDGE = 'off';
 //    `started: true` (super.ts liveCheck). The suite's fake windows spawn nothing, so every
 //    delegate would wait its full 8 s: off here; the test of that check sets its own wait.
 process.env.DREAMCONTEXT_DELEGATE_LIVE_MS = '0';
+//    The same for its background hand-off (super-detach.ts): tests of the late, quick and live
+//    waits read the verb's own answer; the test of the hand-off sets its own budget.
+process.env.DREAMCONTEXT_DELEGATE_DETACH_MS = '0';
 
 // 8. An agent's `open web <url>` opens a tab of the owner's panel browser, which starts a real
 //    headless Chrome (panel-browser.ts). Every route test that opens a web card would leave one

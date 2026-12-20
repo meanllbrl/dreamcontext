@@ -153,6 +153,16 @@ export function useTheses() {
   });
 }
 
+/** The rail's learning flag and counts, without the theses themselves (plan yeniden-indirme-kok C5). */
+export function useThesesSummary() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['theses', 'summary'],
+    queryFn: () => api.get<{ enabled: boolean; open: number; total: number }>('/theses/summary'),
+    retry: 0,
+  });
+}
+
 /** One thesis — full manifest + confidence breakdown + parsed changelog. */
 export function useThesis(slug: string | null) {
   const api = useApi();

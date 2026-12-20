@@ -49,6 +49,7 @@
  * that is not one: it is the document quoting itself.
  */
 import { SANDBOX_FONT_CSS } from './sandboxFont.js';
+import { FRAME_NO_PAGE_PINCH } from './noPagePinch.js';
 
 export const SANDBOX_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; " +
@@ -269,6 +270,8 @@ export function buildSandboxSrcdoc(input: SandboxSrcdocInput): string {
     `<style ${HOST_STYLE_ATTR}>${css}</style>`,
   ];
   if (overrideCss) parts.push(`<style ${HOST_STYLE_ATTR}>${overrideCss}</style>`);
+  // A touch phone: two fingers in the frame never zoom the page around it (lib/noPagePinch.ts).
+  parts.push(`<script>${FRAME_NO_PAGE_PINCH}</script>`);
   if (headScript) parts.push(`<script>${headScript}</script>`);
   parts.push('</head><body>', html);
   parts.push('</body></html>');

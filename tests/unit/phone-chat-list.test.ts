@@ -103,7 +103,7 @@ describe('the phone is the new shell (hands-free W2)', () => {
     expect(chrome).not.toMatch(/if \(window\.history\.state\?\.phoneChat\) window\.history\.back\(\)/);
     expect(chrome).toMatch(/if \(top\?\.phoneChat === mark\) window\.history\.back\(\)/);
     // Under a sheet going in the same commit, the mark's step waits for the sheet's: WebKit drops a second immediate back.
-    expect(chrome).toMatch(/else if \(top\?\.phoneSheet\) \{\s*window\.addEventListener\('popstate', \(\) => \{\s*if \(window\.history\.state\?\.phoneChat === mark\) window\.history\.back\(\);\s*\}, \{ once: true \}\);/);
+    expect(chrome).toMatch(/if \(layerOnTop\(top\)\) \{\s*const settle = \(\) => \{\s*const s = window\.history\.state;\s*if \(s\?\.phoneChat === mark && layerOnTop\(s\)\) return;\s*window\.removeEventListener\('popstate', settle\);\s*if \(s\?\.phoneChat === mark\) window\.history\.back\(\);\s*\};\s*window\.addEventListener\('popstate', settle\);\s*\} else if \(top\?\.phoneChat === mark\) window\.history\.back\(\);/);
     expect(chrome).toMatch(/if \(isMobile && window\.history\.state\?\.phoneChat\) window\.history\.replaceState\(null, ''\)/);
     expect(surface).not.toContain('history.state?.phoneChat');
   });

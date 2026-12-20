@@ -150,15 +150,18 @@ export function usePageTabs(input: PageTabsInput): PageTabs {
     // he is on (the neighbour the close picked).
     if (view.by === 'owner' && view.mode !== 'float') { setPickKey(null); return; }
     if (view.by === 'owner') return;
+    // The Super's new tab: a presentation, or a page it put side by side (owner 2026-12-06: the
+    // report it opened beside his own tab had no dot, so he never saw it).
+    const newKey = shownKey || (view.mode === 'half' && view.card ? `h:${view.card}` : '');
     if (input.holdToday && wasActive.current === null) {
       setPickKey('today');
-      if (shownKey) setUnseen((u) => (u.has(shownKey) ? u : new Set([...u, shownKey])));
+      if (newKey) setUnseen((u) => (u.has(newKey) ? u : new Set([...u, newKey])));
       return;
     }
     const kept = pickKey && pickKey !== 'today' && tabs.some((t) => t.key === pickKey) ? pickKey : null;
     setPickKey(kept);
-    // He stays on his tab: the Super's new presentation waits there, marked.
-    if (kept && shownKey && shownKey !== kept) setUnseen((u) => (u.has(shownKey) ? u : new Set([...u, shownKey])));
+    // He stays on his tab: the Super's new presentation or page waits there, marked.
+    if (kept && newKey && newKey !== kept) setUnseen((u) => (u.has(newKey) ? u : new Set([...u, newKey])));
   }, [viewKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // Opened is seen.
   const activeKey = active?.key ?? null;

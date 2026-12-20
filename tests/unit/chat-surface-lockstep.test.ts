@@ -67,11 +67,12 @@ describe('CHAT_SURFACE_BRIEFING <-> dream-view parser lockstep', () => {
 
   it('every VIEW_TYPES member is demonstrated somewhere in the briefing', () => {
     const typesInBriefing = new Set(examples.map((json) => (JSON.parse(json) as { type: string }).type));
-    for (const t of VIEW_TYPES) {
+    // `voice` is retired (2026-12-13): still parsed for old transcripts, never taught.
+    for (const t of VIEW_TYPES.filter((x) => x !== 'voice')) {
       expect(typesInBriefing.has(t), `VIEW_TYPES has "${t}" but no briefing example uses it`).toBe(true);
     }
     // Bidirectional: the briefing never demonstrates a type the client doesn't have either.
-    expect(typesInBriefing.size).toBe(VIEW_TYPES.length);
+    expect(typesInBriefing.size).toBe(VIEW_TYPES.length - 1); // minus the retired `voice`
   });
 
   it('a drawing that is kept goes to the draw skill', () => {

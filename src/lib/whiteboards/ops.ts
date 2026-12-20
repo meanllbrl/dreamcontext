@@ -22,6 +22,7 @@ import {
 import { nextIndices } from './store.js';
 import { readWikiSections } from './nav.js';
 import { designRoleOf } from './design.js';
+import { AGENT_GONE_KEY } from './merge.js';
 
 /**
  * Element-level operations behind the `dreamcontext whiteboard` verbs, kept out of the CLI so
@@ -121,8 +122,13 @@ export function bumpVersion(el: WhiteboardElement, now = Date.now()): Whiteboard
   return { ...el, version: num(el.version) + 1, versionNonce: randomInteger(), updated: now };
 }
 
+/**
+ * An agent's deletion (CLI remove, redraw, design ops): marked with the version it was deleted
+ * at, so the store drops it after minutes, not a day (merge.ts `AGENT_TOMBSTONE_KEEP_MS`).
+ */
 export function tombstone(el: WhiteboardElement, now = Date.now()): WhiteboardElement {
-  return bumpVersion({ ...el, isDeleted: true }, now);
+  const dead = bumpVersion({ ...el, isDeleted: true }, now);
+  return { ...dead, customData: { ...(dead.customData ?? {}), [AGENT_GONE_KEY]: dead.version } };
 }
 
 /**
@@ -307,6 +313,174 @@ export function applyUpdate(el: WhiteboardElement, u: WidgetUpdate, now = Date.n
     }
   }
   return bumpVersion(next, now);
+}
+
+// ─── batch moves (one lock, one write) ─────────────────────────────────────
+
+/** One move of a batch: to `x,y`, or by `dx,dy`. */
+export type ElementMove = { id: string; x: number; y: number } | { id: string; dx: number; dy: number };
+
+export const MAX_MOVES = 20000;
+
+/**
+ * Parse a moves file: a JSON array of `{ "id", "x", "y" }` (to) or `{ "id", "dx", "dy" }` (by).
+ * Every row is checked before anything moves.
+ */
+export function parseMoves(text: string): ElementMove[] {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch (err) { throw new WhiteboardValidationError(`the moves file is not JSON: ${(err as Error).message}`); }
+  if (!Array.isArray(raw)) throw new WhiteboardValidationError('the moves file is a JSON array of { "id", "x", "y" } or { "id", "dx", "dy" }');
+  if (raw.length === 0) throw new WhiteboardValidationError('the moves file names no element');
+  if (raw.length > MAX_MOVES) throw new WhiteboardValidationError(`the moves file names over ${MAX_MOVES} elements`);
+  const seen = new Set<string>();
+  return raw.map((row, i) => {
+    const r = row as Record<string, unknown> | null;
+    const where = `moves[${i}]`;
+    if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id) throw new WhiteboardValidationError(`${where}: needs an "id"`);
+    if (seen.has(r.id)) throw new WhiteboardValidationError(`${where}: '${r.id}' is named twice`);
+    seen.add(r.id);
+    const fin = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+    const to = r.x !== undefined || r.y !== undefined;
+    const by = r.dx !== undefined || r.dy !== undefined;
+    if (to === by) throw new WhiteboardValidationError(`${where} (${r.id}): give "x","y" (to) or "dx","dy" (by), not both or neither`);
+    if (to) {
+      if (!fin(r.x) || !fin(r.y)) throw new WhiteboardValidationError(`${where} (${r.id}): "x" and "y" are numbers`);
+      return { id: r.id, x: r.x as number, y: r.y as number };
+    }
+    const dx = r.dx === undefined ? 0 : r.dx;
+    const dy = r.dy === undefined ? 0 : r.dy;
+    if (!fin(dx) || !fin(dy)) throw new WhiteboardValidationError(`${where} (${r.id}): "dx" and "dy" are numbers`);
+    return { id: r.id, dx: dx as number, dy: dy as number };
+  });
+}
+
+/**
+ * Move many elements in one pass. Text bound inside a moved container rides along by the same
+ * delta (unless the batch names it itself). Every id is checked first: one unknown id refuses the
+ * whole batch, nothing moved. Returns the new list and the ids that actually moved.
+ */
+export function moveElements(
+  elements: readonly WhiteboardElement[],
+  moves: readonly ElementMove[],
+  now = Date.now(),
+): { elements: WhiteboardElement[]; moved: string[] } {
+  const index = new Map<string, number>();
+  elements.forEach((e, i) => { if (e.isDeleted !== true) index.set(e.id, i); });
+  const missing = moves.filter((m) => !index.has(m.id)).map((m) => m.id);
+  if (missing.length) throw new WhiteboardValidationError(`no live element ${missing.slice(0, 10).map((id) => `'${id}'`).join(', ')}${missing.length > 10 ? ` (+${missing.length - 10} more)` : ''} on this board; nothing moved`);
+  const delta = new Map<string, { dx: number; dy: number }>();
+  for (const m of moves) {
+    const el = elements[index.get(m.id)!];
+    const d = 'dx' in m ? { dx: m.dx, dy: m.dy } : { dx: m.x - num(el.x), dy: m.y - num(el.y) };
+    delta.set(m.id, d);
+  }
+  // A moved frame carries its children (a child the batch names keeps its own move: never twice).
+  for (const e of elements) {
+    if (e.isDeleted === true || delta.has(e.id)) continue;
+    const f = typeof e.frameId === 'string' ? delta.get(e.frameId) : undefined;
+    if (f) delta.set(e.id, f);
+  }
+  // Bound text follows its container (a label never splits from its box), frame children included.
+  for (const e of elements) {
+    if (e.isDeleted === true || delta.has(e.id)) continue;
+    const c = typeof e.containerId === 'string' ? delta.get(e.containerId) : undefined;
+    if (c) delta.set(e.id, c);
+  }
+  const out = elements.slice();
+  const moved: string[] = [];
+  for (const [id, d] of delta) {
+    if (d.dx === 0 && d.dy === 0) continue;
+    const i = index.get(id)!;
+    const el = out[i];
+    out[i] = bumpVersion({ ...el, x: num(el.x) + d.dx, y: num(el.y) + d.dy }, now);
+    moved.push(id);
+  }
+  // An arrow bound to a moved element keeps touching it: when both ends move by the same delta the
+  // arrow moves whole, else each bound end point moves by its element's delta. An arrow the batch
+  // moved itself (or that rode along) is left as moved. Its label (text bound inside it) moves by
+  // the arrow's own delta when it moves whole, else halfway (its ends' mean), as the label sits
+  // near the arrow's middle.
+  const zero = { dx: 0, dy: 0 };
+  const label = new Map<string, { dx: number; dy: number }>();
+  const endOf = (b: unknown) => {
+    const id = b && typeof b === 'object' ? (b as { elementId?: unknown }).elementId : undefined;
+    return typeof id === 'string' ? delta.get(id) : undefined;
+  };
+  for (let i = 0; i < out.length; i++) {
+    const a = out[i];
+    if (a.isDeleted === true || delta.has(a.id) || !Array.isArray(a.points) || a.points.length < 2) continue;
+    const ds = endOf(a.startBinding);
+    const de = endOf(a.endBinding);
+    if ((!ds || (ds.dx === 0 && ds.dy === 0)) && (!de || (de.dx === 0 && de.dy === 0))) continue;
+    if (ds && de && ds.dx === de.dx && ds.dy === de.dy) {
+      out[i] = bumpVersion({ ...a, x: num(a.x) + ds.dx, y: num(a.y) + ds.dy }, now);
+      moved.push(a.id);
+      label.set(a.id, ds);
+      continue;
+    }
+    const s = ds ?? zero;
+    const e = de ?? zero;
+    // The start point is the origin: move the origin by s and every other point back by s (they
+    // stay put), then the last point by e.
+    const pts = (a.points as unknown[]).map((p, k) => {
+      const [px, py] = [num((p as number[])[0]), num((p as number[])[1])];
+      return k === 0 ? [px, py] : [px - s.dx, py - s.dy];
+    });
+    const last = pts.length - 1;
+    pts[last] = [pts[last][0] + e.dx, pts[last][1] + e.dy];
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    out[i] = bumpVersion({
+      ...a, x: num(a.x) + s.dx, y: num(a.y) + s.dy, points: pts,
+      width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys),
+    }, now);
+    moved.push(a.id);
+    label.set(a.id, { dx: (s.dx + e.dx) / 2, dy: (s.dy + e.dy) / 2 });
+  }
+  for (let i = 0; i < out.length; i++) {
+    const t = out[i];
+    if (t.isDeleted === true || delta.has(t.id) || typeof t.containerId !== 'string') continue;
+    const d = label.get(t.containerId);
+    if (!d) continue;
+    out[i] = bumpVersion({ ...t, x: num(t.x) + d.dx, y: num(t.y) + d.dy }, now);
+    moved.push(t.id);
+  }
+  return { elements: out, moved };
+}
+
+/**
+ * The moves of a shift: every live element whose top is at or below `below` moves by `dy`; with
+ * `rightOf`, every element whose left edge is at or right of it moves by `dx` (both given: an
+ * element meeting either rule moves on the axis it met). Bound text is left to its container, a
+ * child of a moving frame to its frame (it moves with the frame, even when it sits above the line),
+ * and an arrow bound to an element to its bindings (its ends follow what they touch).
+ */
+export function shiftMoves(
+  elements: readonly WhiteboardElement[],
+  opts: { below?: number; dy?: number; rightOf?: number; dx?: number },
+): ElementMove[] {
+  const live = liveElements(elements);
+  const liveIds = new Set(live.map((e) => e.id));
+  const moveOf = (e: WhiteboardElement): ElementMove | null => {
+    const dy = opts.below !== undefined && num(e.y) >= opts.below ? opts.dy ?? 0 : 0;
+    const dx = opts.rightOf !== undefined && num(e.x) >= opts.rightOf ? opts.dx ?? 0 : 0;
+    return dx !== 0 || dy !== 0 ? { id: e.id, dx, dy } : null;
+  };
+  const framesMoving = new Set<string>();
+  for (const e of live) if ((e.type === 'frame' || e.type === 'magicframe') && moveOf(e)) framesMoving.add(e.id);
+  const bound = (b: unknown) => {
+    const id = b && typeof b === 'object' ? (b as { elementId?: unknown }).elementId : undefined;
+    return typeof id === 'string' && liveIds.has(id);
+  };
+  const out: ElementMove[] = [];
+  for (const e of live) {
+    if (typeof e.containerId === 'string' && e.containerId) continue;
+    if (typeof e.frameId === 'string' && framesMoving.has(e.frameId)) continue;
+    if (Array.isArray(e.points) && (bound(e.startBinding) || bound(e.endBinding))) continue;
+    const m = moveOf(e);
+    if (m) out.push(m);
+  }
+  return out;
 }
 
 // ─── remove ───────────────────────────────────────────────────────────────

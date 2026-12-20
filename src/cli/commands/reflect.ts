@@ -9,6 +9,7 @@ import {
   writeReflection,
 } from '../../lib/reflection.js';
 import { info } from '../../lib/format.js';
+import { isMemoryV2 } from '../../lib/memory-version.js';
 
 interface SleepBookmark {
   id: string;
@@ -107,7 +108,7 @@ export function registerReflectCommand(program: Command): void {
         bookmarkSessions,
       });
 
-      const md = formatReflection(result);
+      const md = formatReflection(result, { v2: isMemoryV2(root) });
 
       if (opts.write) {
         const outPath = writeReflection(root, md);

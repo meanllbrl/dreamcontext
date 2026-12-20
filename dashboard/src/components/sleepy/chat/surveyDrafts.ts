@@ -33,6 +33,14 @@ export function surveyDraftKey(claudeId: string, requestId: string): string {
   return `${claudeId}\u0000${requestId}`;
 }
 
+/** A Super queue card's draft (its own `super ask`, a question it carries): keyed by the ITEM,
+ *  under no conversation, so no `result` on the Super chat settles it (its request is never in
+ *  that chat's pending); it lives until the cap evicts it. Review 2026-12-13: keyed under the Super
+ *  session, a refused send remounted the card with his picks gone. */
+export function superItemDraftKey(itemId: string): string {
+  return surveyDraftKey('\u0001super-item', itemId);
+}
+
 /** The conversation and request a key was made from (for the phone's connection log). */
 export function surveyDraftOwner(key: string): { claudeId: string; requestId: string } {
   const at = key.indexOf('\u0000');

@@ -125,6 +125,13 @@ describe('the page\'s one call: noteOwnerWrote', () => {
     noteOwnerWrote('  ');
     expect(post.mock.calls.map((c) => c[0])).toEqual(['/mac-owner/input', '/mac-owner/input']);
   });
+  it('the phone link never asks (the route is on its deny list; the server would not count it)', async () => {
+    const { setPhoneSurfaceForTests } = await import('../../dashboard/src/lib/phoneSurface.js');
+    const { noteOwnerWrote } = await import('../../dashboard/src/lib/ownerAtMac.js');
+    setPhoneSurfaceForTests('mac');
+    try { noteOwnerWrote('telefondan yazdım'); } finally { setPhoneSurfaceForTests(null); }
+    expect(post).not.toHaveBeenCalled();
+  });
   it('a failed call is swallowed (the automatic part simply stays on)', async () => {
     post.mockImplementationOnce(() => Promise.reject(new Error('offline')));
     const { noteOwnerWrote } = await import('../../dashboard/src/lib/ownerAtMac.js');
@@ -139,7 +146,10 @@ describe('every owner input on the Mac passes the one call; nothing released lat
   const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf-8');
   const composer = read('dashboard/src/components/sleepy/chat/Composer.tsx');
   const commit = (() => {
-    const at = composer.indexOf('  const commit = (mode: SubmitMode) => {');
+    // Found by its name, not its whole signature: `commit` grew a voice-first parameter and a
+    // boolean result (5ac2c8cae) and the pin must not care.
+    const at = composer.indexOf('  const commit = (mode: SubmitMode');
+    expect(at, 'Composer commit()').toBeGreaterThan(-1);
     return composer.slice(at, composer.indexOf('\n  const submit = (mode: SubmitMode', at));
   })();
   const called = commit.indexOf('if (!slash) noteOwnerWrote();');
@@ -150,12 +160,19 @@ describe('every owner input on the Mac passes the one call; nothing released lat
   };
 
   it('the composer says so once, right after it knows there is a message, before any delivery', () => {
-    expect(called).toBeGreaterThan(commit.indexOf('if (!quoted.trim()) return;'));
+    const empty = commit.indexOf('if (!quoted.trim()) return');
+    expect(empty).toBeGreaterThan(-1);
+    expect(called).toBeGreaterThan(empty);
     expect(commit.match(/noteOwnerWrote\(/g)).toHaveLength(1);
     // Nothing but a refused send (an unattached picture, resim-ulasmadi), one that waits for an upload
-    // and submits again, a disconnected box or an empty message returns before it.
+    // and submits again, a disconnected box or an empty message returns before it (whatever it
+    // returns; the voice message's `done` helper is its own function, not a way out). The fifth is
+    // a box held for a voice chip's words (9e819be59): holdIfVoicePending makes the call itself.
     const before = commit.slice(0, called);
-    expect(before.match(/return;/g)).toHaveLength(4);
+    expect(before.match(/\breturn\b[^;]*;/g)?.filter((r) => r !== 'return ok;')).toHaveLength(5);
+    expect(before).toContain('if (!voiceOnly && holdIfVoicePending()) return true;');
+    const hold = composer.slice(composer.indexOf('  const holdIfVoicePending = (): boolean => {'), composer.indexOf('\n  const commit = (mode: SubmitMode'));
+    expect(hold).toMatch(/noteOwnerWrote\(\);[\s\S]*return true;\s*\};/);
   });
 
   it('path 1, ⏎ while a card is open: the refused steer queues it, after the call', () => {
@@ -168,7 +185,7 @@ describe('every owner input on the Mac passes the one call; nothing released lat
   });
 
   it('path 3, a sleeping tab: its first message goes through the composer\'s sendVia, after the call', () => {
-    after('if (sendVia) { if (sendVia(message)) sent(); return; }');
+    after('if (sendVia) { const ok = !!sendVia(message);');
     expect(read('dashboard/src/components/sleepy/ParkedChat.tsx')).toMatch(/sendVia=\{sendVia\}/);
   });
 
@@ -176,8 +193,8 @@ describe('every owner input on the Mac passes the one call; nothing released lat
     const card = read('dashboard/src/components/sleepy/chat/SurveyCard.tsx');
     expect(card).toMatch(/resolveNotes\(questions, picks\)\)\) \{ hold\(\); return; \}\n(?:\s*\/\/.*\n)*\s*noteOwnerWrote\(\);/);
     expect(card).toMatch(/unclearMessage\(questions, picks\) \}\)\) \{ hold\(\); return; \}\n\s*noteOwnerWrote\(\);/);
-    // The Super's own question, a child's question, a remote card and a member's own ask are all drawn as SurveyCard.
-    expect(read('dashboard/src/components/sleepy/super/SuperQuestionCard.tsx').match(/<SurveyCard\b/g)?.length).toBe(4);
+    // The Super's own question, its step card (K4), a child's question, a remote card and a member's own ask are all drawn as SurveyCard.
+    expect(read('dashboard/src/components/sleepy/super/SuperQuestionCard.tsx').match(/<SurveyCard\b/g)?.length).toBe(5);
   });
 
   it('must not count: the queue drain, an agent\'s send or card answer never pass the call', () => {
@@ -188,12 +205,19 @@ describe('every owner input on the Mac passes the one call; nothing released lat
   });
 
   it('must not count: nothing the server releases (a held or queued turn, a Telegram turn) raises it; only the gate does', () => {
-    expect(read('src/server/routes/agent-chat.ts')).not.toMatch(/noteOwnerAtMac|noteMacOwnerInput|back-at-mac/);
+    const chat = read('src/server/routes/agent-chat.ts');
+    expect(chat).not.toMatch(/noteOwnerAtMac|noteMacOwnerInput/);
+    // The one thing the chat route takes from back-at-mac (owner 2026-12-11): his words from the
+    // PHONE APP, proven by the classifier (his phone's mark), never a turn the server releases.
+    expect(chat.match(/^import .*back-at-mac.*$/gm)).toEqual([`import { isOwnerWords, noteOwnerOnPhone } from '../../lib/telegram/back-at-mac.js';`]);
+    expect(chat.match(/noteOwnerOnPhone\(/g)).toHaveLength(1);
+    expect(chat).toMatch(/if \(source\.writes && source\.via === 'phone' && isOwnerWords\(text\)\) noteOwnerOnPhone\(\);/);
     expect(read('src/server/telegram/hub.ts')).not.toMatch(/noteOwnerAtMac\(|noteMacOwnerInput/);
     expect(read('src/server/routes/automations.ts').match(/noteOwnerAtMac\(/g)).toBeNull();
     const index = read('src/server/index.ts');
     expect(index).toMatch(/router\.post\('\/api\/mac-owner\/input', handleMacOwnerInput\);/);
-    expect(index).toMatch(/'\/api\/mac-owner'(, '\/api\/global-team')?\]/); // the Global team prefix joined the list (ekip-penceresi-v2)
+    // Vault-agnostic, wherever it sits in the list (later prefixes keep joining it).
+    expect(index).toMatch(/VAULT_AGNOSTIC_PREFIXES = \[[^\]]*'\/api\/mac-owner'/);
   });
 
   // Owner 2026-11-09: Allow / Deny on a permission card on the Mac counts too.

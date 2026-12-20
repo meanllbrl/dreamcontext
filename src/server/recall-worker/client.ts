@@ -163,7 +163,7 @@ export function callRecallWorker(op: RecallWorkerOp, args: unknown, opts: CallOp
     if (w === null) { reject(new RecallWorkerError('worker_unavailable')); return; }
     // An overdue call of an op this worker has answered before means it is stuck: a short call fails
     // fast instead of queueing behind it. An op it has never answered is still on its cold load (the
-    // first shortlist after a spawn loads e5, nano and the corpus past its 5 s; a board image first
+    // first shortlist after a spawn loads the corpus past its 5 s; a board image first
     // loads only sharp): new calls wait for that load within their own deadline, as the in-process
     // server once did; the hard ceiling still ends a hung cold worker.
     if (!long && [...w.pending.values()].some((p) => p.overdue && w.warmOps.has(p.op))) {
@@ -372,7 +372,7 @@ export function _resetRecallWorker(): void {
 
 // ── the model host (C3): the server's model calls, answered by the worker ────────────────────────
 
-/** The e5 and nano calls' deadline: under the task-filing route's 30 s socket. */
+/** The e5 calls' deadline: under the task-filing route's 30 s socket. */
 export const MODEL_CALL_DEADLINE_MS = 20_000;
 
 /** An embed op's answer: the vectors, or null with the worker's model-load error code. */
@@ -387,8 +387,7 @@ export function recallWorkerModelError(): string | null {
 async function embedCall<T>(op: RecallWorkerOp, args: unknown, onProgress?: (v: unknown) => void): Promise<T | null> {
   try {
     const a = await callRecallWorker(op, args, { deadlineMs: MODEL_CALL_DEADLINE_MS, onProgress }) as EmbedAnswer<T>;
-    // The Settings card shows the e5 model: a nano answer never clears or sets its error.
-    if (op !== 'nanoEmbedQuery') lastModelError = a.v === null ? a.err : null;
+    lastModelError = a.v === null ? a.err : null;
     return a.v;
   } catch {
     return null; // no worker, a timeout or an exit: the caller's "model not available" path
@@ -400,7 +399,6 @@ export const recallWorkerHost: ModelHost = {
   embedPassages: (texts, onProgress) => embedCall<Float32Array[]>('embedPassages', { texts }, onProgress
     ? (v) => { const p = v as { done: number; total: number }; onProgress(p.done, p.total); }
     : undefined),
-  nanoEmbedQuery: (text, home) => embedCall<Float32Array>('nanoEmbedQuery', { text, home }),
   async modelDownload(onProgress) {
     const status = await callRecallWorker('modelDownload', {}, {
       deadlineMs: Number.POSITIVE_INFINITY,

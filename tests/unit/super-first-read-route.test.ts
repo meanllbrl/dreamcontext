@@ -3,6 +3,7 @@
  * a start writes the claim exactly where the child's start is recorded; a first read is never
  * pooled; the routes refuse anything but the owner's window with the shell's key.
  */
+import { whereBriefLine } from '../../src/lib/super/where.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.hoisted(() => {
@@ -71,7 +72,7 @@ describe('startFirstRead', () => {
     // A quiet Super that was never sent anything still holds its window token (minted at spawn).
     token = mintWindowToken({ send: (f) => { frames.push(f); return true; }, vault: 'Orbit', contextRoot: root, sessionId: 'sup-1', mode: 'super' }).token;
     writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sup-1', enabled: true }));
-    setFirstReadDepsForTests({ eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: null, limits: [] }), now: Date.now });
+    setFirstReadDepsForTests({ isolated: () => true, eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: null, limits: [] }), now: Date.now });
   });
   afterEach(() => {
     releaseFirstReadLock(root);
@@ -99,7 +100,7 @@ describe('startFirstRead', () => {
     await until(() => commands().length === 1);
     const args = commands()[0].args as Record<string, unknown>;
     // Server text only (S4): the delegate core's own preamble, then the fixed prompt.
-    expect(String(args.prompt).endsWith(FIRST_READ_PROMPT)).toBe(true);
+    expect(String(args.prompt).endsWith(`${FIRST_READ_PROMPT}\n\n${whereBriefLine(undefined)}`)).toBe(true);
     expect(args).toMatchObject({ model: 'opus', effort: 'medium', title: 'Reading Orbit' });
     // The first-read ticket rides the frame's crew field: the server decides the spawn (C15a).
     expect(typeof args.crewTicket).toBe('string');
@@ -112,13 +113,13 @@ describe('startFirstRead', () => {
   });
 
   it('each refusal writes nothing and names its reason', async () => {
-    setFirstReadDepsForTests({ eligible: () => false });
+    setFirstReadDepsForTests({ isolated: () => true, eligible: () => false });
     expect(await startFirstRead(root)).toMatchObject({ ok: false, error: 'not_eligible' });
-    setFirstReadDepsForTests({ eligible: () => true, claudeReady: async () => false });
+    setFirstReadDepsForTests({ isolated: () => true, eligible: () => true, claudeReady: async () => false });
     expect(await startFirstRead(root)).toMatchObject({ ok: false, error: 'claude_not_ready' });
-    setFirstReadDepsForTests({ eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: Date.now(), limits: [{ percent: 100, resetsAt: Date.now() + 60_000 } as never] }) });
+    setFirstReadDepsForTests({ isolated: () => true, eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: Date.now(), limits: [{ percent: 100, resetsAt: Date.now() + 60_000 } as never] }) });
     expect(await startFirstRead(root)).toMatchObject({ ok: false, error: 'limited' });
-    setFirstReadDepsForTests({ eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: null, limits: [] }) });
+    setFirstReadDepsForTests({ isolated: () => true, eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: null, limits: [] }) });
     writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sup-1', enabled: false }));
     resetSuperIndex();
     expect(await startFirstRead(root)).toMatchObject({ ok: false, error: 'super_off' });
@@ -136,10 +137,41 @@ describe('startFirstRead', () => {
     expect(commands()).toHaveLength(0);
   });
 
+  it('a read that cannot run isolated does not start: not_isolated, nothing written, the offer stays (N1, K2)', async () => {
+    setFirstReadDepsForTests({ isolated: () => false, eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: null, limits: [] }) });
+    expect(await startFirstRead(root)).toMatchObject({ ok: false, error: 'not_isolated' });
+    expect(await startFirstRead(root, 'landing')).toMatchObject({ ok: false, error: 'not_isolated' });
+    expect(commands()).toHaveLength(0);
+    await nothingWritten();
+  });
+
+  it('a landing start waits (bounded) for the Super chat the landing just started; a click does not wait', async () => {
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sup-2', enabled: true }));
+    resetSuperIndex();
+    setFirstReadDepsForTests({ isolated: () => true, eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: null, limits: [] }), landingWaitMs: 2_000, landingPollMs: 20 });
+    // A click finds no Super chat for `sup-2`: refused at once.
+    expect(await startFirstRead(root)).toMatchObject({ ok: false, error: 'super_off' });
+    // The landing: the Super's spawn mints its token a moment later, and the read starts.
+    const p = startFirstRead(root, 'landing');
+    setTimeout(() => { token = mintWindowToken({ send: (f) => { frames.push(f); return true; }, vault: 'Orbit', contextRoot: root, sessionId: 'sup-2', mode: 'super' }).token; }, 100);
+    await until(() => commands().length === 1);
+    answer('read-landing');
+    expect(await p).toMatchObject({ ok: true, child: 'read-landing' });
+    expect(readFirstReadClaim(project())?.job).toBe('read-landing');
+  });
+
+  it('a landing whose Super never comes up is refused super_off after the bound, writing nothing', async () => {
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sup-3', enabled: true }));
+    resetSuperIndex();
+    setFirstReadDepsForTests({ isolated: () => true, eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: null, limits: [] }), landingWaitMs: 150, landingPollMs: 20 });
+    expect(await startFirstRead(root, 'landing')).toMatchObject({ ok: false, error: 'super_off' });
+    await nothingWritten();
+  });
+
   it('works again once the cause clears (limit lifted)', async () => {
-    setFirstReadDepsForTests({ eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: Date.now(), limits: [{ percent: 100, resetsAt: Date.now() + 60_000 } as never] }) });
+    setFirstReadDepsForTests({ isolated: () => true, eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: Date.now(), limits: [{ percent: 100, resetsAt: Date.now() + 60_000 } as never] }) });
     expect(await startFirstRead(root)).toMatchObject({ ok: false, error: 'limited' });
-    setFirstReadDepsForTests({ eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: null, limits: [] }) });
+    setFirstReadDepsForTests({ isolated: () => true, eligible: () => true, claudeReady: async () => true, usage: () => ({ fetchedAtMs: null, limits: [] }) });
     const p = startFirstRead(root);
     await until(() => commands().length === 1);
     answer('read-2');
@@ -181,7 +213,7 @@ describe('first-read routes (S1)', () => {
     mkdirSync(join(root, 'state'), { recursive: true });
     process.env.DREAMCONTEXT_DESKTOP = '1';
     setOwnerKey(KEY);
-    setFirstReadDepsForTests({ eligible: () => true });
+    setFirstReadDepsForTests({ isolated: () => true, eligible: () => true });
   });
   afterEach(() => {
     setOwnerKey(null);

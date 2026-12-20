@@ -80,8 +80,12 @@ export interface LiveChatEntry {
   /** Bind a new socket to this child. False when the child can no longer be adopted (it is
    *  exiting or draining) — the caller then spawns as if nothing were live. `how`: a
    *  still-open previous socket is terminated as half-open (default), or — `takeover`, an
-   *  explicit tap — closed 4409 so that live screen stops reconnecting. */
+   *  explicit tap — kept open as a peer beside the new holder (lib/handsfree/mac/peers.ts). */
   adopt: (ws: import('ws').WebSocket, how?: 'halfopen' | 'takeover') => boolean;
+  /** Join `ws` BESIDE the live holder as a peer: it reads the chat live and can write; its first
+   *  message or answer makes it the holder (owner 2026-12-20: one chat, every screen writes).
+   *  False when the child cannot take one (ending, draining, full). */
+  peer?: (ws: import('ws').WebSocket) => boolean;
   /** The socket bound to the child right now while it looks open, else null (detached). A
    *  passive reattach probes it before adopting (agent-chat.ts passiveAdopt). */
   holder?: () => import('ws').WebSocket | null;
@@ -178,6 +182,30 @@ export function markLiveChatDraining(entry: LiveChatEntry, now = Date.now()): vo
   leaveLive(entry);
   drainingChats.add(entry);
   if (!drainingSince.has(entry)) drainingSince.set(entry, now);
+}
+
+/**
+ * Conversations a Super end (`super end`, a retire, a succeeded child's end) is closing right
+ * now: from before its park until its record says ended. Meanwhile `/agent/live-chats` lists it
+ * as finishing, never running, so the window's adopt sweep never reopens it. Field 2026-12-02: the window
+ * closed the tab of a forced end, and in the half second before `endedAt` was written its
+ * "adopt a running child with no tab" sweep saw the child live and unended, reopened it with a
+ * passive reattach whose fallback resumed it: the ended child ran again as the owner's chat and
+ * held its job. Counted, so two ends of one child release it only when both are done.
+ */
+const endingHolds = new Map<string, number>();
+export function holdChatEnding(conversationId: string): () => void {
+  endingHolds.set(conversationId, (endingHolds.get(conversationId) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const n = (endingHolds.get(conversationId) ?? 1) - 1;
+    if (n > 0) endingHolds.set(conversationId, n); else endingHolds.delete(conversationId);
+  };
+}
+export function chatEndingHeld(conversationId: string | null | undefined): boolean {
+  return !!conversationId && endingHolds.has(conversationId);
 }
 
 export function findLiveChat(conversationId: string): LiveChatEntry | null {

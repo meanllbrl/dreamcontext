@@ -3,14 +3,15 @@ import { useApi } from '../context/VaultContext';
 import { pollMs } from '../lib/windowActivity';
 
 /**
- * useAutoSleep — this machine's background-consolidation switch and its job.
+ * useAutoSleep — this machine's background-consolidation switch, its trigger score and its job.
  *
  * MACHINE-LOCAL, unlike everything else in Settings › Sleep: it lives in
- * `.brain-local.json`, never `.config.json`. A synced "yes, sleep for me" would
- * start unattended headless cycles on every teammate's laptop.
+ * `.brain-local.json`, never `.config.json`. On by default (D8): no setting means on at 100.
  */
 
-export type AutoSleepTrigger = 'must-sleep' | 'sleepy';
+/** The score that starts a sleep when nothing is set (mirrors DEFAULT_SLEEP_TRIGGER in setup-config.ts). */
+export const DEFAULT_SLEEP_TRIGGER = 100;
+export type AutoSleepTrigger = number;
 export type AutoSleepJobStatus = 'running' | 'ok' | 'failed' | 'timeout' | 'cancelled' | 'aborted';
 
 export interface AutoSleepJob {
@@ -26,7 +27,26 @@ export interface AutoSleepJob {
 
 export interface AutoSleepState {
   enabled: boolean;
+  /** The score that starts a sleep. */
   trigger: AutoSleepTrigger;
+  /** The local setting could not be read, so it counts as off until it is written again. */
+  unreadable?: boolean;
+  /** Always false: there is no approval to go stale any more (kept for older servers). */
+  consentStale?: boolean;
+  job: AutoSleepJob | null;
+  /** The recorded job's pid is actually alive right now. */
+  jobLive: boolean;
+}
+
+/**
+ * Memory V1 (plan hafiza-v2-ayar): 8a99127b4's shape of the same route on a V1 project. Off by
+ * default, a debt LEVEL as the trigger, and an approval that goes stale when the settings change.
+ */
+export type AutoSleepTriggerV1 = 'must-sleep' | 'sleepy';
+
+export interface AutoSleepStateV1 {
+  enabled: boolean;
+  trigger: AutoSleepTriggerV1;
   approvedAt: string | null;
   /**
    * Enabled, but PAUSED: the settings changed since they were approved. Reported
@@ -41,6 +61,32 @@ export interface AutoSleepState {
 
 /** Poll while a job could be running — the automation-job card cadence. */
 const POLL_MS = 10_000;
+
+/** The same query as {@link useAutoSleep}, typed as a V1 project's server answers it. */
+export function useAutoSleepV1() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['sleep-auto'],
+    queryFn: () => api.get<AutoSleepStateV1>('/sleep/auto'),
+    refetchInterval: (query) => (query.state.data?.jobLive ? pollMs(POLL_MS) : false),
+  });
+}
+
+/** 8a99127b4's `useSetAutoSleep`: the V1 body (a level trigger). */
+export function useSetAutoSleepV1() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { enabled: boolean; trigger?: AutoSleepTriggerV1 }) =>
+      api.put<AutoSleepStateV1>('/sleep/auto', body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['sleep-auto'] });
+      // Turning it on silences every sleep directive, so the tracker's own view
+      // of "should I offer a sleep?" changes with it.
+      qc.invalidateQueries({ queryKey: ['sleep'] });
+    },
+  });
+}
 
 export function useAutoSleep() {
   const api = useApi();
@@ -59,8 +105,7 @@ export function useSetAutoSleep() {
       api.put<AutoSleepState>('/sleep/auto', body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sleep-auto'] });
-      // Turning it on silences every sleep directive, so the tracker's own view
-      // of "should I offer a sleep?" changes with it.
+      // The trigger is the bar's maximum, so the tracker re-reads it.
       qc.invalidateQueries({ queryKey: ['sleep'] });
     },
   });

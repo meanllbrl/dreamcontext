@@ -6,15 +6,25 @@
 //   2. the build's stamp is not the pinned commit;
 //   3. an installed CLI has no readable stamp and no `--installed-from <npm>=<ref>` names it (D7);
 //   4. the report is not the receipt (from, the asked set, one row each, no errors), or an
-//      installed build would lose work and the owner gave no `--accept-drop "<why>"`.
+//      installed build would lose work and the owner gave no `--accept-drop "<why>"`;
+//   5. a related test is red: the guards that NAME a file the cut changes since an installed
+//      build BY PATH, and the tests that import one (`builder guards --since <installed> --named`);
+//      every folder-walking guard too only with `--release "<why>"` (a release, not a job).
 // Then: the app-open note, `npm pack`, HEAD still pinned, `npm i -g --prefix <its prefix> <tarball>`
 // with EVERY npm that had the package (PATH, every nvm node, brew: not Mac-specific), each run
 // with ITS OWN node and a clean env (an inherited `npm_config_prefix` from `npm run` made every
 // npm resolve to the first one's prefix: 29 Kas c, d, e reached nvm 20 only), the spawn-helper
 // chmod, and one proof line per prefix (its installed stamp); a prefix not on the pinned commit
 // fails the run. Never `--force`, never a push.
+// 6. AT INSTALL TIME (not only at the start), per prefix, under a lock on that prefix: the stamp it
+// holds is read again and must be the pinned HEAD or an ancestor of it. Another cut that landed
+// meanwhile (20 Dec: ed60177b8 overwrote 6e5e2ed61, both from a7b7c5e80) stops this install with the
+// lost commits named; `--accept-drop "<why>"` is the owner's explicit rollback. An unreadable stamp
+// warns and goes on.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +33,7 @@ const SHA_RE = /^[0-9a-f]{40,64}$/;
 export function parseArgs(argv) {
   const installedFrom = new Map();
   let acceptDrop = null;
+  let release = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => { const v = argv[++i]; if (v === undefined) throw new Error(`${a} needs a value`); return v; };
@@ -35,9 +46,13 @@ export function parseArgs(argv) {
       const v = a.startsWith('--accept-drop=') ? a.slice('--accept-drop='.length) : val();
       if (!v.trim()) throw new Error('--accept-drop needs the owner\'s reason');
       acceptDrop = v.trim();
+    } else if (a === '--release' || a.startsWith('--release=')) {
+      const v = a.startsWith('--release=') ? a.slice('--release='.length) : val();
+      if (!v.trim()) throw new Error('--release needs the release it is for');
+      release = v.trim();
     } else throw new Error(`unknown argument ${a}`);
   }
-  return { installedFrom, acceptDrop };
+  return { installedFrom, acceptDrop, release };
 }
 
 /** Every distinct real `npm` on PATH, plus the npm running this script (`npm_execpath`). */
@@ -131,12 +146,52 @@ export function checkReceipt(stdout, { pinned, asked }) {
   return { ok: true, report: r };
 }
 
+/**
+ * One install at a time per global prefix: an atomic mkdir lock in the home dir (shared by every
+ * session of the user, unlike a sandbox's $TMPDIR). A dead owner's lock is stolen by RENAMING it to
+ * a unique tomb first (only one thief wins the rename), and the tomb's pid is re-checked: a live one
+ * means a fresh lock was taken meanwhile, so it is put back. `unlock` removes only a lock that is
+ * still ours.
+ */
+export async function lockPrefix(prefix, { dir = join(homedir(), '.dreamcontext'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } }, waitMs = 10 * 60_000, warn = () => {} } = {}) {
+  mkdirSync(dir, { recursive: true });
+  const lock = join(dir, `install-cut-${createHash('sha1').update(prefix).digest('hex').slice(0, 12)}.lock`);
+  const mine = String(process.pid);
+  const start = Date.now();
+  let told = false;
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      writeFileSync(join(lock, 'pid'), mine);
+      return () => {
+        try { if (readFileSync(join(lock, 'pid'), 'utf-8') === mine) rmSync(lock, { recursive: true, force: true }); } catch { /* gone or taken over */ }
+      };
+    } catch (e) {
+      if (e?.code !== 'EEXIST') throw e;
+    }
+    let pid = NaN;
+    try { pid = Number(readFileSync(join(lock, 'pid'), 'utf-8')); } catch { /* being written */ }
+    if (Number.isInteger(pid) && pid > 0 && !alive(pid)) {
+      const tomb = `${lock}.${process.pid}.${Date.now()}.dead`;
+      try { renameSync(lock, tomb); } catch { continue; } // someone else took it: look again
+      let held = NaN;
+      try { held = Number(readFileSync(join(tomb, 'pid'), 'utf-8')); } catch { /* none */ }
+      if (Number.isInteger(held) && held > 0 && alive(held)) { try { renameSync(tomb, lock); } catch { /* lost the race: loop */ } }
+      else rmSync(tomb, { recursive: true, force: true });
+      continue;
+    }
+    if (Date.now() - start > waitMs) throw new Error(`another install:cut (pid ${pid}) holds ${prefix} for over ${Math.round(waitMs / 60_000)} min`);
+    if (!told) { told = true; warn(`  another install:cut is installing into ${prefix}; waiting for it`); }
+    await sleep(2000);
+  }
+}
+
 const defaultRun = (cmd, args, o = {}) => {
   const r = spawnSync(cmd, args, { encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024, stdio: o.inherit ? ['ignore', 'inherit', 'inherit'] : ['ignore', 'pipe', 'pipe'], cwd: o.cwd, env: o.env, timeout: o.timeout ?? 30 * 60_000, shell: process.platform === 'win32' && /\.cmd$/i.test(cmd) });
   return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? String(r.error?.message ?? '') };
 };
 
-export async function installCut({ cwd = process.cwd(), argv = process.argv.slice(2), env = process.env, run = defaultRun, log = console.log, warn = console.error, npms } = {}) {
+export async function installCut({ cwd = process.cwd(), argv = process.argv.slice(2), env = process.env, run = defaultRun, log = console.log, warn = console.error, npms, lockOpts } = {}) {
   const stop = (why) => { warn(`install:cut STOPPED: ${why}`); return 1; };
   let args;
   try { args = parseArgs(argv); } catch (err) { return stop(err.message); }
@@ -149,8 +204,12 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   if (git(['status', '--porcelain']).stdout.trim()) return stop('the worktree has uncommitted changes: commit them first (the install must be exactly one commit)');
   log(`install:cut: pinned ${pinned.slice(0, 12)}`);
 
-  // 2. Build; its stamp must be the pinned commit.
-  if (run('npm', ['run', 'build'], { cwd, inherit: true }).code !== 0) return stop('npm run build failed');
+  // 2. Build; its stamp must be the pinned commit. A clean build of this very commit is already
+  // there when the job just built it (`npm run build && npm run install:cut`): building it again
+  // cost a 4-file phone fix two more minutes per try on a loaded Mac (2026-12-20).
+  const had = readStamp(cwd);
+  if (had && had.sha === pinned && had.dirty === false) log(`install:cut: dist is already a clean build of ${pinned.slice(0, 12)}; not building it again`);
+  else if (run('npm', ['run', 'build'], { cwd, inherit: true }).code !== 0) return stop('npm run build failed');
   const built = readStamp(cwd);
   if (!built || built.sha !== pinned) return stop(`dist/build-commit.json is ${built?.sha ? built.sha.slice(0, 12) : 'missing'}, not the pinned ${pinned.slice(0, 12)}`);
 
@@ -214,6 +273,28 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
     writeFileSync(stampFile, JSON.stringify(st, null, 2) + '\n');
   }
 
+  // 4b. The path guards: tests that read a file this cut changes BY PATH (a briefing, a manifest,
+  // a hash table, a CSS file). `vitest related` follows imports only and never picks them, so
+  // branches merged green while they were red (18 red files on the installed cut, 2026-12-19).
+  // Run over what changed since each installed build, with the CLI just built; red stops here.
+  // A job's install runs its RELATED tests only (owner 2026-12-20): the guards that name a file it
+  // changed and the tests that import one directly (`builder guards --named`). The folder walkers
+  // (44 of a 4-file phone fix's 48) belong to a release: `--release "<why>"` runs them all.
+  const guards = new Set();
+  if (args.release) log(`install:cut: release (${args.release}): every path guard runs`);
+  for (const sha of new Set(found.map((f) => f.sha))) {
+    const g = run(process.execPath, ['dist/index.js', 'builder', 'guards', '--since', sha, ...(args.release ? [] : ['--named'])], { cwd, timeout: 5 * 60_000 });
+    if (g.code !== 0) return stop(`builder guards --since ${sha.slice(0, 12)} failed${g.stderr.trim() ? ` (${g.stderr.trim().slice(0, 300)})` : ''}`);
+    for (const line of g.stdout.split('\n')) if (/\.test\.[cm]?[tj]sx?$/.test(line.trim())) guards.add(line.trim());
+  }
+  // --passWithNoTests: on Windows every guard may sit on the skip list (tests/windows-skip.ts);
+  // nothing to run is not a red.
+  if (guards.size > 0) {
+    log(`install:cut: ${guards.size} ${args.release ? 'path guard' : 'related'} test file(s) of what this cut changes; running them`);
+    const t = run('npx', ['vitest', 'run', '--maxWorkers=2', '--passWithNoTests', ...[...guards].sort()], { cwd, inherit: true, timeout: 20 * 60_000 });
+    if (t.code !== 0) return stop('path guard tests are red (above): fix them on a branch, merge, and run install:cut again');
+  }
+
   // 5. Install the tarball with each npm that had the package.
   const appOpen = process.platform === 'win32'
     ? /dreamcontext-desktop/i.test(run('tasklist', []).stdout)
@@ -229,6 +310,28 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   const done = [];
   const missed = [];
   for (const f of found) {
+    let unlock;
+    try { unlock = await lockPrefix(f.prefix, { ...lockOpts, warn }); } catch (err) { return stop(err.message); }
+    try {
+    // Re-read what this prefix holds NOW: another cut may have landed since step 3.
+    const cur = readStamp(f.pkg)?.sha ?? null;
+    if (!cur || !SHA_RE.test(cur)) {
+      warn(`  ${f.npm} (${f.prefix}): its installed stamp is unreadable at install time; cannot check what it holds, installing anyway`);
+    } else if (cur !== pinned) {
+      const unknown = git(['cat-file', '-e', `${cur}^{commit}`]).code !== 0;
+      const notAncestor = !unknown && git(['merge-base', '--is-ancestor', cur, pinned]).code !== 0;
+      if (unknown || notAncestor) {
+        const landed = cur !== f.sha;
+        const lost = unknown ? '' : git(['log', '--format=%h %s', '-n', '30', cur, `^${pinned}`]).stdout.trim();
+        warn(`  ${f.npm} (${f.prefix}) now holds ${cur.slice(0, 12)}${landed ? ` (it held ${f.sha.slice(0, 12)} when this run started: another install landed meanwhile)` : ''}, ${unknown ? 'which is not a commit of this repo' : `which is NOT an ancestor of ${pinned.slice(0, 12)}. Installing would LOSE`}:`);
+        for (const l of lost.split('\n').filter(Boolean)) warn(`      ${l}`);
+        // The owner's --accept-drop covered what step 4 showed him: never a build that landed since.
+        if (!args.acceptDrop || landed) {
+          return stop(`installing ${pinned.slice(0, 12)} into ${f.prefix} would drop ${unknown ? 'an unknown build' : 'the commits above'}. Merge the branch that holds ${cur.slice(0, 12)} into this one (or this one into it), then run install:cut again${args.acceptDrop ? ' (--accept-drop does not cover a build that landed after it was shown)' : '; the owner\'s explicit rollback is --accept-drop "<why>"'}`);
+        }
+        warn(`  rolled back on the owner's word: ${args.acceptDrop}`);
+      }
+    }
     const r = run(f.npm, ['i', '-g', '--prefix', f.prefix, tgz], { inherit: true, env: f.env });
     if (r.code !== 0) {
       warn(`install:cut FAILED with ${f.npm}. Now: ${done.map((d) => `${d.npm} holds ${pinned.slice(0, 12)}`).concat(found.filter((x) => x !== f && !done.includes(x)).map((x) => `${x.npm} still holds ${x.sha.slice(0, 12)}`)).concat([`${f.npm} still holds ${f.sha.slice(0, 12)} (or a partial install)`]).join('; ')}`);
@@ -243,6 +346,7 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
     const now = readStamp(f.pkg)?.sha ?? null;
     log(`install:cut: proof ${f.prefix}: ${now ? now.slice(0, 12) : 'no stamp'} (${f.pkg}/dist/build-commit.json)`);
     if (now === pinned) done.push(f); else missed.push({ f, now });
+    } finally { unlock(); }
   }
   if (missed.length) {
     warn(`install:cut FAILED: ${missed.length} prefix(es) are not on ${pinned.slice(0, 12)}: ${missed.map((m) => `${m.f.prefix} holds ${m.now ? m.now.slice(0, 12) : 'no stamp'}`).join('; ')}`);

@@ -15,7 +15,7 @@ import { realPath } from '../real-path.js';
  * The Assistant READS every project's brain itself (owner, 2026-10-17): "it should not have to
  * go and ask about everything — some information it should just give". Before this, a question
  * like "the treadmill we picked" ran recall in the hidden vault only, found nothing, and opened
- * a chat in Second-brain to wait for an answer recall would have returned in two seconds.
+ * a chat in Acme to wait for an answer recall would have returned in two seconds.
  *
  * Three reads, served by the server so every project string comes back FENCED and TAINTS the
  * session (autonomy.ts) exactly like `assistant sessions` does:
@@ -77,7 +77,7 @@ function pick(all: Brain[], wanted: string[] | undefined): { picked: Brain[]; un
   return { picked, unknown };
 }
 
-/** True when the query names this vault as a word ("Tilki'nin…" names Tilki, not tilki-marketing-brain). */
+/** True when the query names this vault as a word ("Acme'nin…" names Acme, not acme-marketing-brain). */
 export function queryNamesVault(query: string, vault: string): boolean {
   const q = query.toLocaleLowerCase('tr');
   const v = vault.toLocaleLowerCase('tr');
@@ -111,7 +111,7 @@ export interface RecallBrainsResult { groups: BrainGroup[]; noMatch: string[]; u
 /**
  * Recall across every brain, GROUPED BY VAULT: each vault's best few hits, never one merged
  * list. Merged, one large vault's weak hits bury another's only real answer — "koşu bandı"
- * across all vaults ranked Second-brain's session digest (its #1, rank-penalised as a capture)
+ * across all vaults ranked Acme's session digest (its #1, rank-penalised as a capture)
  * outside the top 10. A vault the query names leads with twice the room; the rest follow by
  * their best hit.
  */

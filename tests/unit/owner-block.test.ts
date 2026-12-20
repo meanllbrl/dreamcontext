@@ -21,6 +21,7 @@ import { agentChatBriefing, cardChatBriefing } from '../../src/lib/whiteboards/c
 import { subagentPrompt } from '../../src/lib/automations/chat-subagents.js';
 import { buildThreadMessagePreamble } from '../../src/lib/automations/verdict.js';
 import type { AutomationManifest } from '../../src/lib/automations/types.js';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 
 let projectRoot: string;
 let contextRoot: string;
@@ -32,6 +33,9 @@ beforeEach(() => {
   projectRoot = realpathSync(mkdtempSync(join(tmpdir(), 'dc-owner-')));
   contextRoot = join(projectRoot, '_dream_context');
   mkdirSync(join(contextRoot, 'state'), { recursive: true });
+  // These briefings pin memory V2's text (the write line); a project with no mark reads as V1.
+  mkdirSync(join(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
   home = realpathSync(mkdtempSync(join(tmpdir(), 'dc-owner-home-')));
   realHome = process.env.HOME;
   process.env.HOME = home;

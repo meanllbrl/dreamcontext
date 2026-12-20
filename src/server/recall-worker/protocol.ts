@@ -1,6 +1,6 @@
 /**
- * The recall worker's wire (plan hafiza-sureci C1). The dashboard server keeps the query models
- * (e5, voyage-4-nano), the native image library (sharp) and the warm recall data in a child
+ * The recall worker's wire (plan hafiza-sureci C1). The dashboard server keeps the e5 model (the task
+ * twin check), the native image library (sharp) and the warm recall data in a child
  * process that exits after a quiet spell, so the operating system takes every page and mapping
  * back (macOS keeps freed malloc pages and loaded library code resident inside a live process).
  * Parent and worker talk over the fork IPC channel only: no port, no new trust boundary.
@@ -9,15 +9,11 @@
 /** Every operation the worker runs; anything else is `unknown_op` and nothing runs. */
 export const RECALL_WORKER_OPS = [
   'shortlist',
-  'promptRecall',
-  'queryRecall',
   'search',
   'teamFit',
   'embedQuery',
   'embedPassages',
-  'nanoEmbedQuery',
   'modelDownload',
-  'indexBuild',
   'compressImage',
 ] as const;
 

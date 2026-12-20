@@ -24,9 +24,10 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseClaudeModelId } from './model-list.js';
-import { claudeAccountsForCatalog, claudeFloor, probeClaudeModels } from './model-probes/claude.js';
-import { codexAccountsForCatalog, codexFloor, probeCodexModels } from './model-probes/codex.js';
-import { antigravityAccountsForCatalog, antigravityFloor, probeAntigravityModels } from './antigravity-models.js';
+import { claudeAccountsForCatalog, claudeFloor, claudeInstalledVersion, probeClaudeModels } from './model-probes/claude.js';
+import { codexHealth } from './codex-bin.js';
+import { codexAccountsForCatalog, codexFloor, codexKnownIds, probeCodexModels } from './model-probes/codex.js';
+import { antigravityAccountsForCatalog, antigravityFloor, managedRuntime, probeAntigravityModels } from './antigravity-models.js';
 
 // ─── Shape ──────────────────────────────────────────────────────────────────────────────
 
@@ -71,11 +72,18 @@ export interface ToolAdapter {
   probe(accountId: string, home: string): Promise<ProbeResult>;
   floor(accountId: string, home: string): Omit<CatalogEntry, 'lastError' | 'lastErrorAt'>;
   ttlMs: number;
+  /** The model ids the tool's OWN list file names now (Codex's `models_cache.json`), when it keeps
+   *  one: an id our answer lacks means the tool learned of it (an update, a release) since we asked. */
+  toolKnows?(accountId: string, home: string): readonly string[];
+  /** The installed tool's version now (cheap: remembered per binary file): another version than
+   *  the one that answered means the tool was updated, and an update can change the list. */
+  toolVersion?(home: string): string | null;
 }
 
 // ─── Timing ─────────────────────────────────────────────────────────────────────────────
 
-/** Antigravity's probe starts the runtime (~8 s): its answer is trusted this long. */
+/** The old trust window of Antigravity's answer (its probe starts the runtime, ~8 s); the catalog now
+ *  re-asks it hourly like the others, since Google adds a model with no file here saying so. */
 export const CATALOG_TTL_MS = 6 * 60 * 60 * 1000;
 /** Claude Code and Codex answer in ~2 s at no cost: a subscription change shows within the hour. */
 export const FAST_TTL_MS = 60 * 60 * 1000;
@@ -220,6 +228,7 @@ export function _resetCatalog(): void {
   memo = null;
   inFlight.clear();
   failedAt.clear();
+  askedFor.clear();
   running = 0;
   queue.length = 0;
   adapterOverride = null;
@@ -235,9 +244,10 @@ function adapter(tool: CatalogTool): ToolAdapter {
   const o = adapterOverride?.[tool];
   if (o) return o;
   switch (tool) {
-    case 'claude': return { accounts: claudeAccountsForCatalog, probe: probeClaudeModels, floor: claudeFloor, ttlMs: FAST_TTL_MS };
-    case 'codex': return { accounts: codexAccountsForCatalog, probe: probeCodexModels, floor: codexFloor, ttlMs: FAST_TTL_MS };
-    default: return { accounts: antigravityAccountsForCatalog, probe: probeAntigravityModels, floor: antigravityFloor, ttlMs: CATALOG_TTL_MS };
+    case 'claude': return { accounts: claudeAccountsForCatalog, probe: probeClaudeModels, floor: claudeFloor, ttlMs: FAST_TTL_MS, toolVersion: claudeInstalledVersion };
+    case 'codex': return { accounts: codexAccountsForCatalog, probe: probeCodexModels, floor: codexFloor, ttlMs: FAST_TTL_MS, toolKnows: codexKnownIds, toolVersion: () => codexHealth().version };
+    // Google adds a model with no file on this Mac saying so: the hour is the only signal then.
+    default: return { accounts: antigravityAccountsForCatalog, probe: probeAntigravityModels, floor: antigravityFloor, ttlMs: FAST_TTL_MS, toolVersion: (home) => managedRuntime(home)?.version ?? null };
   }
 }
 
@@ -372,6 +382,30 @@ function stale(e: CatalogEntry | undefined, ttl: number, now: number): boolean {
   return !e || e.source !== 'tool' || e.checkedAt === null || now - e.checkedAt >= ttl;
 }
 
+/** The change each tool+account was last re-asked for: one ask per change, so a tool whose own
+ *  file names a model its answer never carries is not asked again on every read. */
+const askedFor = new Map<string, string>();
+
+const xyz = (v: string | null | undefined): string => /(\d+\.\d+\.\d+)/.exec(v ?? '')?.[1] ?? '';
+
+/** The tool moved past this answer: it was updated, or its own list names a model the answer
+ *  lacks (a release). Asked again AT ONCE, never held back by the TTL, once per such change. */
+function behindTool(e: CatalogEntry, ad: ToolAdapter, key: string, acct: string, home: string): boolean {
+  if (!ad.toolKnows && !ad.toolVersion) return false;
+  let version = '';
+  let known: readonly string[] = [];
+  try { version = xyz(ad.toolVersion?.(home)); } catch { /* unknown */ }
+  try { known = ad.toolKnows?.(acct, home) ?? []; } catch { /* unknown */ }
+  const have = new Set(e.models.map((m) => m.id));
+  const missing = known.filter((id) => !have.has(id)).sort();
+  const updated = !!version && !!xyz(e.toolVersion) && version !== xyz(e.toolVersion);
+  if (!missing.length && !updated) return false;
+  const change = `${updated ? version : ''}|${missing.join(',')}`;
+  if (askedFor.get(key) === change) return false;
+  askedFor.set(key, change);
+  return true;
+}
+
 /**
  * Ask the tool for one account (none = the start account) when its answer is missing or older
  * than the TTL, or `force`. One probe per tool+account, at most {@link MAX_PARALLEL_PROBES} at
@@ -388,7 +422,7 @@ export function refreshModels(tool: CatalogTool, accountId?: string | null, o: {
   const cached = readStore(home)[tool]?.[acct];
   if (!account || !account.signedIn) return Promise.resolve(modelsFor(tool, acct, home));
   const ad = adapter(tool);
-  if (!o.force && !stale(cached, ad.ttlMs, now)) return Promise.resolve(cached!);
+  if (!o.force && !stale(cached, ad.ttlMs, now) && !behindTool(cached!, ad, key, acct, home)) return Promise.resolve(cached!);
   const existing = inFlight.get(key);
   if (existing) return existing;
   const lastFail = Math.max(failedAt.get(key) ?? 0, cached?.lastErrorAt ?? 0);

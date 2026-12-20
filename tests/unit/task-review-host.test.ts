@@ -23,7 +23,6 @@ import { runTaskJob, type TaskHostDeps, FINDINGS_ON_TASK_CHARS } from '../../src
 import { deliverTask, reviewTask } from '../../src/lib/agents/task-delivery.js';
 import { metaFor, readTaskJobs } from '../../src/lib/agents/task-jobs.js';
 import { parseStatusHistory } from '../../src/lib/task-history.js';
-import { envelopeRefusal } from '../../src/lib/t3-bridge/headless-envelope.js';
 import { approveAutomation } from '../../src/lib/automations/registry.js';
 import { getRunTarget } from '../../src/lib/automations/store.js';
 import type { RunOutcome } from '../../src/lib/automations/runner.js';
@@ -287,26 +286,17 @@ describe('a start from outside the app keeps the reviewer', () => {
 
 // Plan gemini-esitlik criterion 13: the check reads the adapter's `task-step` cell. Codex's is `no`
 // (its envelope reason, unchanged); Gemini's runs, so a Gemini (stored `antigravity`) member takes tasks.
-describe('a Codex member is refused at assignment, a Gemini member is admitted (derived from the adapter cell)', () => {
+describe('Codex and Gemini members are admitted at assignment (derived from the adapter cell; plan codex-her-yerde D8)', () => {
   beforeEach(() => {
     makeAgent(f, 'scout');
     makeAgent(f, 'coder');
     writeTask(f, 'fix', { id: 'task_fix' });
   });
 
-  it('as the doer: 409-class tool_unsupported with the envelope\'s reason; nothing written', () => {
+  it('a Codex member is admitted, as the doer and as the reviewer', () => {
     onTool('coder', 'codex');
-    const prep = prepareAssignment(f.contextRoot, 'fix', 'coder', { home: f.home, source: 'dashboard' });
-    expect(prep).toMatchObject({ ok: false, code: 'tool_unsupported' });
-    expect(!prep.ok && prep.message).toContain(envelopeRefusal('task-step', 'codex'));
-    expect(taskData(f, 'fix').agent ?? null).toBeNull();
-  });
-
-  it('as the reviewer: Codex is refused with the same reason', () => {
-    onTool('coder', 'codex');
-    const prep = prepareAssignment(f.contextRoot, 'fix', 'scout', { home: f.home, source: 'dashboard', reviewer: 'coder' });
-    expect(prep).toMatchObject({ ok: false, code: 'tool_unsupported' });
-    expect(!prep.ok && prep.message).toContain(envelopeRefusal('task-step', 'codex'));
+    expect(prepareAssignment(f.contextRoot, 'fix', 'coder', { home: f.home, source: 'dashboard' }).ok).toBe(true);
+    expect(prepareAssignment(f.contextRoot, 'fix', 'scout', { home: f.home, source: 'dashboard', reviewer: 'coder' }).ok).toBe(true);
   });
 
   it('a Gemini member (stored antigravity) is admitted, as the doer and as the reviewer', () => {
@@ -316,20 +306,23 @@ describe('a Codex member is refused at assignment, a Gemini member is admitted (
     expect(asReviewer.ok).toBe(true);
   });
 
-  it('an envelope with a task-step mode for the tool lets it through', () => {
+  it('a tool the check refuses: 409-class tool_unsupported with its reason, as the doer and the reviewer; nothing written', () => {
     onTool('coder', 'codex');
-    const withMode = (tool: 'codex' | 'antigravity') => (tool === 'codex' ? null : 'refused');
-    const prep = prepareAssignment(f.contextRoot, 'fix', 'coder', { home: f.home, source: 'dashboard', toolCheck: withMode });
-    expect(prep.ok).toBe(true);
+    const refused = (tool: 'codex' | 'antigravity') => (tool === 'codex' ? 'Bu araç görev adımı alamaz.' : null);
+    const prep = prepareAssignment(f.contextRoot, 'fix', 'coder', { home: f.home, source: 'dashboard', toolCheck: refused });
+    expect(prep).toMatchObject({ ok: false, code: 'tool_unsupported' });
+    expect(!prep.ok && prep.message).toContain('Bu araç görev adımı alamaz.');
+    expect(taskData(f, 'fix').agent ?? null).toBeNull();
+    const asReviewer = prepareAssignment(f.contextRoot, 'fix', 'scout', { home: f.home, source: 'dashboard', reviewer: 'coder', toolCheck: refused });
+    expect(asReviewer).toMatchObject({ ok: false, code: 'tool_unsupported' });
   });
 
   // The contract: null = the tool runs task steps; a non-empty reason = it is refused, with that reason.
-  it('the default check: a reason for a tool whose cell is no, null for one whose cell runs', () => {
-    const codex = taskStepToolRefusal('codex');
-    expect(codex).toBe(envelopeRefusal('task-step', 'codex'));
-    expect(codex?.trim().length).toBeGreaterThan(0);
+  it('the default check: null for a tool whose cell runs, a reason for one that is not there', () => {
+    expect(taskStepToolRefusal('codex')).toBeNull();
     expect(taskStepToolRefusal('antigravity')).toBeNull();
     expect(taskStepToolRefusal('gemini')).toBeNull();
     expect(taskStepToolRefusal('nobody')).toMatch(/not a registered tool/);
   });
 });
+

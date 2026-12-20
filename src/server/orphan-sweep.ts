@@ -1,5 +1,5 @@
 // Reap the dev servers and emulators a chat tab's agent left running after the tab's claude
-// is gone. The rule (which groups) lives in src/lib/orphan-processes.ts; this file owns WHEN:
+// is gone, and shut down the iOS Simulators such an agent booted (lib/agent-simulators.ts). The rule (which groups) lives in src/lib/orphan-processes.ts; this file owns WHEN:
 // grace counted in observed time, a ledger line before every signal, and a two-phase
 // SIGTERM → SIGKILL spread across ticks so no timer can signal after the sweeper stops.
 //
@@ -18,11 +18,13 @@ import {
   leaderBlocks,
   ledgerProgram,
   runPs as defaultRunPs,
+  tabLiveness,
   takeSnapshot,
   type OrphanGroup,
   type RunPs,
 } from '../lib/orphan-processes.js';
 import { superWorktreeRoot } from '../lib/super/store.js';
+import { createSimulatorSweeper, type SimulatorSweepDeps } from '../lib/agent-simulators.js';
 
 export const ORPHAN_SWEEP_INTERVAL_MS = 5 * 60_000;
 export const ORPHAN_GRACE_MS = 30 * 60_000;
@@ -47,6 +49,8 @@ export interface OrphanSweepDeps {
   intervalMs?: number;
   /** Where job worktrees live: a dashboard running a build from under it is a job's verify server. */
   worktreeRoot?: string;
+  /** The simulators agents booted (lib/agent-simulators.ts); its home defaults to `home`. */
+  simulators?: SimulatorSweepDeps;
 }
 
 interface Entry {
@@ -77,6 +81,7 @@ export function createOrphanSweeper(deps: OrphanSweepDeps = {}): OrphanSweeper {
   const uid = deps.uid ?? process.getuid?.() ?? -1;
   const intervalMs = deps.intervalMs ?? ORPHAN_SWEEP_INTERVAL_MS;
   const worktreeRoot = deps.worktreeRoot ?? superWorktreeRoot();
+  const simulators = createSimulatorSweeper({ home, ...deps.simulators });
 
   let entries = new Map<number, Entry>();
   let lastSuccessAt: number | null = null;
@@ -140,6 +145,7 @@ export function createOrphanSweeper(deps: OrphanSweepDeps = {}): OrphanSweeper {
       if (gap < 0 || gap >= 3 * intervalMs) {
         console.log(`  [orphan-sweep] grace cleared (${entries.size} entr${entries.size === 1 ? 'y' : 'ies'}): ${gap < 0 ? 'clock moved back' : 'gap since the last successful tick'}`);
         entries = new Map();
+        simulators.clear();
       } else {
         observed = Math.min(gap, intervalMs + 60_000);
       }
@@ -179,6 +185,9 @@ export function createOrphanSweeper(deps: OrphanSweepDeps = {}): OrphanSweeper {
         entry.backoffUntil = t + ORPHAN_KILL_BACKOFF_MS;
       }
     }
+
+    // A simulator an agent booted is not in its process tree: shut down by the same owner rule.
+    if (!stopped) await simulators.tick(tabLiveness(snapshot, selfPid, selfEnv, { worktreeRoot }), observed);
   }
 
   return {

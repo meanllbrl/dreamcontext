@@ -21,6 +21,7 @@ vi.mock('../../src/lib/sleep-cycle-tools.js', async (importOriginal) => ({
 }));
 
 import { getTaskBackend } from '../../src/lib/task-backend/index.js';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 import { registerSleepCommand, readSleepState } from '../../src/cli/commands/sleep.js';
 import {
   BRAIN_SYNC_DONE_MARK,
@@ -68,6 +69,9 @@ describe('sleep done never hangs after recording the debt', () => {
     ctx = join(projectRoot, '_dream_context');
     log = join(ctx, POST_SLEEP_SYNC_LOG_REL);
     writeFileSync(join(ctx, 'state', '.sleep.json'), JSON.stringify({ debt: 65, sessions: [], bookmarks: [] }));
+    // The mocked spawn is memory V2's module; a brain with no mark runs the V1 copy's own.
+    mkdirSync(join(ctx, 'core'), { recursive: true });
+    writeMemoryV2Mark(ctx, { by: 'test' });
     origCwd = process.cwd();
     process.chdir(projectRoot);
     spies.length = 0;
@@ -154,7 +158,7 @@ describe('sleep done never hangs after recording the debt', () => {
 
     expect(out()).toContain('Post-sleep sync: the background run stopped before brain sync finished');
     expect(out()).not.toContain('runs in the background');
-    expect(out()).toMatch(/Phases \(\d+ms\):.*sync \d+ms · embeddings/); // the steps after it still ran
+    expect(out()).toMatch(/Phases \(\d+ms\):.*sync \d+ms · durability/); // the steps after it still ran (embeddings left with e5, 2026-12-17)
   });
 
   it('the previous background run\'s refusal stays loud at the next sleep done', async () => {

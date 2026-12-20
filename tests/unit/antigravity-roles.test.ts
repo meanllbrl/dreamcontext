@@ -59,7 +59,7 @@ describe('syncAntigravityRoles', () => {
     expect(r.ok).toBe(true);
     const names = r.ok ? r.names : [];
     // The core roles, goal, review and council included, are all there.
-    for (const n of ['sleep-state', 'curator-worker', 'initializer-scout', 'dreamcontext-explore', 'goal-planner', 'goal-implementer', 'review-router', 'council-persona', 'reviewer']) expect(names).toContain(n);
+    for (const n of ['sleep-coordinator', 'curator-worker', 'initializer-scout', 'dreamcontext-explore', 'goal-planner', 'goal-implementer', 'review-router', 'council-persona', 'reviewer']) expect(names).toContain(n);
     expect(names).not.toContain('self');
     const shipped = readdirSync(join(ROOT, 'agents')).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3));
     expect(new Set(names)).toEqual(new Set(shipped));
@@ -116,7 +116,7 @@ describe('refreshToolKits', () => {
     const deps = { home, packageDir: repo, accounts: () => ['primary', 'acct-missing'], now: 1_000 };
     const r = refreshToolKits('0.40.0', [{ path: p, version: '0.40.0' }], deps);
     expect(r).toMatchObject({ ran: true, codexProjects: 1, antigravityAccounts: 1, failures: [] });
-    expect(existsSync(join(agentsDir(), 'sleep-state.md'))).toBe(true);
+    expect(existsSync(join(agentsDir(), 'sleep-coordinator.md'))).toBe(true);
     expect(readdirSync(join(antigravityProfileDir('primary', home), 'config', 'skills'))).toContain('dreamcontext');
     const roles = readdirSync(join(home, '.dreamcontext', 'codex', 'roles'));
     expect(roles).toHaveLength(1);

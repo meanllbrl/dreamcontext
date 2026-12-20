@@ -21,8 +21,8 @@
 .today-addline-hint { margin: var(--space-1) 0 0 var(--space-7); font-size: var(--font-size-2xs); color: var(--color-text-tertiary); }
 
 /* All · Waiting on you · Working: a segmented control (Things / iOS). */
-.today-seg { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; margin: var(--space-3) var(--space-4) var(--space-3) var(--space-4); background: var(--color-bg-tertiary); border-radius: var(--radius-md); }
-.today-seg-btn { border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); padding: 4px 10px; border-radius: var(--radius-sm); white-space: nowrap; cursor: pointer; }
+.today-seg { display: inline-flex; align-self: flex-start; max-width: calc(100% - 2 * var(--space-4)); overflow-x: auto; scrollbar-width: none; gap: 2px; padding: 3px; margin: var(--space-3) var(--space-4) var(--space-3) var(--space-4); background: var(--color-bg-tertiary); border-radius: var(--radius-md); }
+.today-seg-btn { border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); padding: 4px 8px; border-radius: var(--radius-sm); white-space: nowrap; flex: none; cursor: pointer; }
 .today-seg-btn[data-on='true'] { background: var(--color-bg); color: var(--color-text); font-weight: var(--font-weight-semibold); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
 .today-seg-btn em { font-style: normal; margin-left: 4px; color: var(--color-text-tertiary); font-weight: var(--font-weight-medium); }
 .today-seg-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
@@ -46,7 +46,7 @@
 .today-col .super-agenda-row .agenda-time { font-size: var(--font-size-2xs); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
 .today-col .agenda-glyph:is([data-kind='question'], [data-kind='approval']),
 .today-col .agenda-glyph[data-status='waiting'] { color: var(--today-pink); }
-.today-col .agenda-mark { -webkit-touch-callout: none; user-select: none; touch-action: manipulation; }
+.today-col .agenda-mark { -webkit-touch-callout: none; user-select: none; touch-action: pan-x pan-y; }
 .today-col .super-agenda-row[data-flash='true'] { background: color-mix(in srgb, var(--today-pink) 10%, transparent); }
 .today-detail { margin: 0 0 var(--space-2) 32px; padding: var(--space-2) 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border); }
 
@@ -119,6 +119,84 @@
   .today-strip > [data-action='notNeeded'] { display: none; }
   .today-strip:not(:has(> :not([data-action='notNeeded']))) { display: none; }
 }
+/* ─── The phone's sheet (`touch`, telefon-ajanda-duzen C1, drawings result-1..6) ───
+   One row skeleton for lines, questions and jobs: a 22 pt mark, the title in up to two lines, a grey
+   second line (chips, where it came from, the time); no button column, the actions are the swipe
+   and the long press. The list is drawn on the sheet's own surface: no panel colour inside it. */
+.today-col[data-touch='true'] { padding: 0; background: transparent; --today-rowbg: transparent; --today-pink: var(--pg-waiting, var(--mood-waiting)); }
+.today-col[data-touch='true'] .today-scroll { padding: 0; }
+.today-col[data-touch='true'] .today-sec { margin-top: var(--space-2); }
+.today-col[data-touch='true'] .today-sec-h { height: 44px; gap: 12px; padding: 0 16px; border-radius: 0; font-size: 17px; line-height: 22px; color: var(--color-text-secondary); }
+.today-col[data-touch='true'] .today-sec-h .super-agenda-n { color: var(--color-text-tertiary); }
+.today-col[data-touch='true'] .today-chev { width: 12px; height: 12px; }
+.today-col[data-touch='true'] .today-chev::before { left: 3px; top: 1px; width: 6px; height: 6px; border-width: 0 1.75px 1.75px 0; }
+.today-col[data-touch='true'] .today-sec[data-closed='true'] .today-chev::before { left: 1px; top: 3px; }
+.today-col[data-touch='true'] :is(.super-agenda-row, .today-job, .today-work) { border-radius: 0; }
+.today-col[data-touch='true'] .super-agenda-row { grid-template-columns: 22px minmax(0, 1fr); column-gap: 12px; padding-left: 16px; min-height: 0; }
+.today-col[data-touch='true'] :is(.super-agenda-row, .today-job):is(:hover, [data-selected='true'], [data-open='true']):not([data-thread='on']) { background-color: transparent; }
+.today-col[data-touch='true'] :is(.super-agenda-row, .today-job):active:not([data-thread='on']) { background-color: var(--pg-fill, var(--color-bg-tertiary)); }
+.today-col[data-touch='true'] .agenda-mark { position: relative; width: 22px; height: 22px; margin-top: 12px; border-radius: var(--radius-full); }
+.today-col[data-touch='true'] button.agenda-mark::after { content: ''; position: absolute; inset: -11px; }
+.today-col[data-touch='true'] button.agenda-mark:hover { background: none; }
+.today-col[data-touch='true'] .agenda-mark .agenda-glyph { width: 22px; height: 22px; }
+.today-col[data-touch='true'] .super-agenda-row-btn { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 12px 16px 12px 0; border-radius: 0; }
+.today-col[data-touch='true'] .super-agenda-row .super-agenda-name,
+.today-col[data-touch='true'] .today-name { font-size: 16px; line-height: 22px; font-weight: var(--font-weight-medium); color: var(--color-text); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.today-col[data-touch='true'] .super-agenda-row[data-status='done'] .super-agenda-name,
+.today-col[data-touch='true'] .super-agenda-row[data-live='false'] .super-agenda-name { color: var(--color-text-secondary); }
+/* The grey line: what is there, one '·' between each; the time keeps its digits aligned. */
+.today-col[data-touch='true'] :is(.today-touch-meta, .today-line) { display: flex; flex-wrap: wrap; align-items: baseline; font-size: 13px; line-height: 18px; color: var(--color-text-tertiary); }
+.today-col[data-touch='true'] .today-touch-meta:empty { display: none; }
+.today-col[data-touch='true'] :is(.today-touch-meta, .today-line) > * + *::before { content: '·'; margin: 0 6px; color: var(--color-text-tertiary); }
+.today-col[data-touch='true'] :is(.today-touch-meta, .today-line) :is(.agenda-time, .today-time, .super-agenda-chip) { font-size: inherit; line-height: inherit; }
+.today-col[data-touch='true'] .today-line > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+/* Jobs: the same skeleton (mark column, title, grey line). */
+.today-col[data-touch='true'] :is(.today-job, .today-work-top) { grid-template-columns: minmax(0, 1fr); }
+.today-col[data-touch='true'] .today-job-btn { grid-template-columns: 22px minmax(0, 1fr); column-gap: 12px; row-gap: 2px; align-items: start; min-height: 0; padding: 12px 16px; border-radius: 0; }
+.today-col[data-touch='true'] .today-job:has(.today-member-mark) .today-job-btn { grid-template-columns: 22px minmax(0, 1fr); }
+.today-col[data-touch='true'] .today-mark { width: 22px; height: 22px; }
+.today-col[data-touch='true'] .today-mark .today-ring { width: 22px; height: 22px; }
+.today-col[data-touch='true'] .today-mark .today-orb { transform: none; }
+.today-col[data-touch='true'] :is(.today-line, .today-stepbar) { grid-column: 2 / -1; }
+.today-col[data-touch='true'] .today-agent { padding: 8px 16px 8px 50px; }
+.today-col[data-touch='true'] .today-steps { padding: 0 16px 0 50px; }
+.today-col[data-touch='true'] .today-undo { padding: 12px 16px; }
+.today-col[data-touch='true'] .today-detail { margin-left: 50px; }
+/* The hairline between two rows starts where the text starts (iOS lists). */
+.today-col[data-touch='true'] :is(.super-agenda-row, .today-job, .today-work) + :is(.super-agenda-row, .today-job, .today-work) {
+  background-image: linear-gradient(var(--pg-line, var(--color-border)), var(--pg-line, var(--color-border)));
+  background-size: calc(100% - 50px) 1px;
+  background-position: right top;
+  background-repeat: no-repeat;
+}
+/* The long-pressed row, lifted over the dimmed screen (PhoneMessageMenu's `lift`, portaled to the
+   body, so the status colours are set here again): its whole text, never clamped. */
+.pg-agenda-lift {
+  --today-run: var(--color-success);
+  --agenda-run: var(--color-success);
+  --agenda-almost: var(--color-success);
+  --agenda-done: var(--color-text-tertiary);
+  --agenda-waiting: var(--pg-waiting, var(--mood-waiting));
+  align-self: stretch;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  column-gap: 12px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--color-bg-elevated);
+  box-shadow: var(--pg-edge-shadow, var(--shadow-lg));
+  color: var(--color-text);
+}
+.pg-agenda-lift :is(.agenda-mark, .today-mark) { width: 22px; height: 22px; display: grid; place-items: center; }
+.pg-agenda-lift :is(.agenda-glyph, .today-ring) { width: 22px; height: 22px; }
+.pg-agenda-lift .agenda-glyph:is([data-kind='question'], [data-kind='approval'], [data-status='waiting']) { color: var(--agenda-waiting); }
+.pg-agenda-lift .agenda-glyph[data-kind='owed'] { color: var(--color-warning); }
+.pg-agenda-lift-tx { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pg-agenda-lift .super-agenda-name { font-size: 16px; line-height: 22px; font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
+.pg-agenda-lift :is(.today-touch-meta, .today-line) { display: flex; flex-wrap: wrap; align-items: baseline; font-size: 13px; line-height: 18px; color: var(--color-text-tertiary); }
+.pg-agenda-lift :is(.today-touch-meta, .today-line) > * + *::before { content: '·'; margin: 0 6px; }
+.pg-agenda-lift .super-agenda-chip { background: none; padding: 0; font-size: inherit; color: inherit; }
+
 /* Several agents on one line: the head is the line with its own gutter. */
 .today-work-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-radius: var(--radius-md); }
 
@@ -162,27 +240,89 @@
 /* While the panel slides back to Today's narrower column (pageSlide.ts), its background runs on to
    the page's right edge, so no empty strip opens behind it; the stage clips the rest. */
 .super-page-panel::after { content: ''; position: absolute; top: 0; bottom: 0; left: 100%; width: 100vw; background: inherit; pointer-events: none; }
-.super-page-tabs { height: 48px; flex: 0 0 48px; display: flex; align-items: stretch; gap: var(--space-5); padding: 0 var(--space-4) 0 var(--space-5); border-bottom: 1px solid var(--color-border); overflow-x: auto; scrollbar-width: none; }
-.super-page-tab { position: relative; display: flex; align-items: center; gap: 6px; border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-tertiary); cursor: pointer; white-space: nowrap; max-width: 220px; padding: 0; }
-.super-page-tab > .super-page-tab-name { overflow: hidden; text-overflow: ellipsis; }
+/* The tab strip, Chrome's way (owner 3 Dec, option A): each tab its own box with round top
+   corners on a strip a tone under the page; the selected tab wears the page colour and flares into
+   the body at its feet. The strip's bottom line is drawn in its background (not a border), so the
+   selected tab covers it inside the scrolling row. Separator, focus ring and the narrowest widths
+   come from the old board tab strip (BoardTabs.css, before ceab429c). */
+.super-page-tabs {
+  height: 48px; flex: 0 0 48px; box-sizing: border-box; display: flex; align-items: flex-end; gap: 0;
+  padding: 0 var(--space-2) 0 var(--space-3); overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  background: linear-gradient(to top, var(--color-border) 1px, var(--color-tabstrip) 1px);
+}
+.super-page-tabs::-webkit-scrollbar { display: none; }
+.super-page-tabwrap {
+  position: relative; display: flex; align-items: center; flex: 1 1 0; min-width: 72px; max-width: 280px; height: 40px;
+  box-sizing: border-box; padding: 0 var(--space-1) 0 0; border: 1px solid transparent; border-bottom: 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+.super-page-tabwrap[data-today] { flex: none; min-width: 0; padding-right: var(--space-1); }
+.super-page-tabwrap > * { position: relative; z-index: 1; }
+.super-page-tabwrap[data-active='true'] { z-index: 2; background: var(--color-bg); border-color: var(--color-border); }
+/* Chrome's feet: the selected tab's bottom corners curve out into the body. */
+.super-page-tabwrap[data-active='true']::before,
+.super-page-tabwrap[data-active='true']::after { content: ''; position: absolute; bottom: 0; width: 9px; height: 9px; pointer-events: none; }
+.super-page-tabwrap[data-active='true']::before { left: -10px; background: radial-gradient(circle at 0 0, transparent 8.5px, var(--color-border) 8.5px, var(--color-border) 9.5px, var(--color-bg) 9.5px); }
+.super-page-tabwrap[data-active='true']::after { right: -10px; background: radial-gradient(circle at 100% 0, transparent 8.5px, var(--color-border) 8.5px, var(--color-border) 9.5px, var(--color-bg) 9.5px); }
+/* Under the pointer an unselected tab gets a soft fill (inset, like Chrome's). */
+.super-page-tabwrap:not([data-active]):hover::after {
+  content: ''; position: absolute; inset: 4px 2px; z-index: 0; border-radius: var(--radius-sm); pointer-events: none;
+  background: color-mix(in srgb, var(--color-bg) 55%, var(--color-tabstrip));
+}
+:is([data-theme='dark'], .surface-night) .super-page-tabwrap:not([data-active]):hover::after { background: color-mix(in srgb, var(--color-bg-tertiary) 55%, var(--color-tabstrip)); }
+/* The quiet line between two tabs that are neither selected nor under the pointer. */
+.super-page-tabwrap:not([data-active]):not(:hover) + .super-page-tabwrap:not([data-active]):not(:hover)::before {
+  content: ''; position: absolute; left: -1px; top: 12px; bottom: 12px; width: 1px; background: var(--color-border-hover);
+}
+.super-page-tab {
+  display: flex; align-items: center; gap: var(--space-2); flex: 1 1 auto; min-width: 0; height: 100%;
+  padding: 0 var(--space-1) 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent;
+  font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-tertiary);
+  cursor: pointer; white-space: nowrap;
+}
+.super-page-tabwrap[data-today] > .super-page-tab { padding-right: var(--space-2); }
 .super-page-tab[aria-selected='true'] { color: var(--color-text); font-weight: var(--font-weight-semibold); }
-.super-page-tab[aria-selected='true']::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--color-text); }
-.super-page-tabwrap { display: flex; align-items: stretch; gap: 2px; flex: none; }
+.super-page-tab:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-border-focus); }
+/* The kind's glyph at the left; the waiting and new dots sit on its corner, the live ring in its place. */
+.super-page-tab-ico { position: relative; flex: none; width: 16px; height: 16px; display: grid; place-items: center; color: var(--color-text-tertiary); }
+.super-page-tab[aria-selected='true'] .super-page-tab-ico { color: var(--color-text); }
+.super-page-tab-kind { font-size: 13px; line-height: 1; }
+.super-page-tab-ico > .super-page-tab-dot { position: absolute; top: -2px; right: -3px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--color-tabstrip); }
+.super-page-tab[aria-selected='true'] .super-page-tab-ico > .super-page-tab-dot { box-shadow: 0 0 0 2px var(--color-bg); }
+/* The name is as wide as it is while there is room (fitTabs: equal widths, then a floor, then the
+   row scrolls); only a cut one fades at its end. */
+.super-page-tab-name { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.super-page-tab-name[data-cut] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+/* An overflowing row draws the end's buttons closer (28 px, no gaps, no rule), so the tabs get
+   the most of a narrow column (the 360 px phone beside Today's six actions). */
+.super-page-tabs[data-tight] :is(.super-page-tabs-end, .today-acts:not(.today-acts--find), .super-panel-acts) { gap: 0; }
+.super-page-tabs[data-tight] .super-page-tabs-end { padding-left: 0; }
+.super-page-tabs[data-tight] .super-page-tabs-end .super-page-tabs-btn { width: 28px; }
+.super-page-tabs[data-tight] .super-page-tabs-sep { display: none; }
 /* A browser tab's ×, by Jakob's law (owner 26 Nov, "çarpı daha efektif olmalı"): a 24px round
-   target, always shown on the active tab, on the others when the pointer is over the tab (always
-   on a touch screen); a round fill under the pointer. Middle click and ⌘W close too. */
+   target inside the tab's box, always shown on the selected tab, on the others when the pointer is
+   over the tab (always on a touch screen); a round fill under the pointer. Middle click and ⌘W close too. */
 .super-page-tab-x {
   flex: none; align-self: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%;
   display: inline-grid; place-items: center; background: transparent; color: var(--color-text-secondary);
-  cursor: pointer; opacity: 0; transition: opacity 120ms ease, background-color 120ms ease;
+  cursor: pointer; opacity: 0; transition: opacity var(--transition-fast), background-color var(--transition-fast);
 }
 .super-page-tabwrap:hover .super-page-tab-x,
 .super-page-tabwrap[data-active='true'] .super-page-tab-x,
 .super-page-tab-x:focus-visible { opacity: 1; }
 .super-page-tab-x:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
 .super-page-tab-x:active { background: var(--color-border-hover); }
+.super-page-tab-x:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
 @media (hover: none) { .super-page-tab-x { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .super-page-tab-x { transition: none; } }
 .super-page-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mood-waiting, #ff5fc4); flex: none; }
+/* Option A: "Read only. Talk to Claude" in one line above a job's chat, never in its tab. */
+.super-page-band {
+  height: 32px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2);
+  padding: 0 var(--space-4); background: var(--color-bg); border-bottom: 1px solid var(--color-border);
+  font-size: var(--font-size-sm); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden;
+}
+.super-page-band > svg { flex: none; }
 .super-page-body { flex: 1 1 auto; min-height: 0; position: relative; }
 
 /* Phone: Chat · Today, one switch at the top (iOS segmented control). */
@@ -260,22 +400,29 @@
 /* The tab row is the panel's one header (task super-sag-panel, C13): the actions at its right
    never shrink, tab names truncate instead (D2). */
 .super-page-tabs-end { flex: none; }
+/* Tabs that run on under the end's buttons: a soft fade at the row's right edge (the half name
+   never shows beside the buttons) and a small arrow, only while the row can still move right. */
+.super-page-tabs-end::before {
+  content: '\203A'; position: absolute; right: 100%; top: 0; bottom: 1px; width: 36px; display: flex; align-items: center; justify-content: flex-end;
+  padding-right: var(--space-1); box-sizing: border-box; pointer-events: none; opacity: 0; transition: opacity var(--transition-fast);
+  background: linear-gradient(to right, transparent, var(--color-tabstrip) 85%); color: var(--color-text-tertiary); font-size: 16px; line-height: 1;
+}
+.super-page-tabs[data-more] .super-page-tabs-end::before { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .super-page-tabs-end::before { transition: none; } }
 .super-panel-acts { display: flex; align-items: center; gap: 2px; flex: none; }
 .super-panel-acts .super-page-tabs-btn:focus-visible, .super-page-tabs-end > .super-page-tabs-btn:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
-.super-page-tabwrap { min-width: 82px; flex: 0 1 auto; }
-/* In a narrow panel a card tab keeps a few letters and its ellipsis (never 0 px); past that the row scrolls. */
-.super-page-tabwrap > .super-page-tab { min-width: 56px; }
-.super-page-tab-note { flex: none; font-size: 11px; font-weight: var(--font-weight-medium); color: var(--color-text-tertiary); padding: 1px 6px; border-radius: var(--radius-full); background: var(--color-bg-tertiary); }
 .super-page-note { position: absolute; left: var(--space-4); right: var(--space-4); bottom: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: var(--font-size-sm); z-index: 3; }
 
 /* The line between the chat and the panel (C15, D17): a 9 px hit area over the panel's left
-   border, lit with the focus colour on hover, while dragging and when focused. */
-.super-panel-divider { position: absolute; width: 9px; z-index: 4; cursor: col-resize; touch-action: none; outline: none; }
+   border, lit with the focus colour on hover, while dragging and when focused. It sits above the centre
+   (5) and the cards (10+) that overlap its 9 px, below the dock (300): at z 4 only the strip beside
+   the tabs took the pointer. */
+.super-panel-divider { position: absolute; width: 9px; z-index: var(--sz-divider, 298); cursor: col-resize; touch-action: none; outline: none; }
 .super-panel-divider::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 1px; background: transparent; transition: background-color 120ms ease-out; }
 .super-panel-divider:is(:hover, :focus-visible, [data-dragging='true'])::after { background: var(--color-border-focus); }
 .super-panel-divider-label { position: absolute; top: 50%; transform: translateY(-50%); left: 12px; padding: 2px 8px; border-radius: var(--radius-full); background: var(--color-bg-elevated); border: 1px solid var(--color-border); font-size: 11px; font-variant-numeric: tabular-nums; color: var(--color-text-secondary); white-space: nowrap; pointer-events: none; }
 /* While dragging, frames (a page, a board) never take the pointer and nothing gets selected. */
-.super-panel-shield { position: fixed; inset: 0; z-index: 3; cursor: col-resize; user-select: none; }
+.super-panel-shield { position: fixed; inset: 0; z-index: var(--sz-divider-shield, 297); cursor: col-resize; user-select: none; }
 
 /* A card hosted in the panel draws no frame of its own: no border, radius or shadow (D15). */
 .super-card-frame[data-chrome='panel'] { border-radius: 0; }
@@ -288,3 +435,15 @@
 .super-page-tabs-sep { display: inline-block; width: 1px; height: 16px; margin: 0 4px; background: var(--color-border); vertical-align: middle; }
 .super-page-tabs-end .super-page-tabs-btn[data-on='true'] { background: var(--color-bg-tertiary); color: var(--color-text); }
 .super-page-body > .panel-browser { position: absolute; inset: 0; }
+/* The Terminal tab's shell fills the body as the browser does (the body is not a flex box). */
+.super-page-body > .panel-terminal { position: absolute; inset: 0; flex: none; }
+/* The Super's Scorecard from Today (SuperScoreEntry): Today's own row at the top, and the card in
+   Today's place with a "‹ Today" back row; no panel tab. */
+/* The Scorecard tab: the strip's own button, a star before its name. */
+.today-score-star { color: var(--color-accent); margin-right: 4px; }
+.today-score { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.today-score-back { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; min-height: 32px; padding: 0 var(--space-2) 0 var(--space-1); border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); cursor: pointer; border-radius: var(--radius-sm); }
+.today-score-back:hover { color: var(--color-text); background: var(--color-bg-secondary); }
+.today-score-back:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.today-col[data-touch='true'] .today-score-back { min-height: 44px; padding: 0 16px 0 12px; font-size: 15px; color: var(--pg-ink, var(--color-text)); }
+.today-col[data-touch='true'] .today-score > .mcb-body, .today-col[data-touch='true'] .today-score > :not(.today-score-back) { padding-left: 16px; padding-right: 16px; }

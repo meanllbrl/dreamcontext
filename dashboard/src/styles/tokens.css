@@ -128,6 +128,19 @@
   --color-amethyst: var(--color-deep-violet);
   --color-caution: #ff7a00;
   --color-silver-mist: var(--color-ash);
+
+  /* An author's initials face (threadsModel tintSlot): each tint mixed half with onyx so white
+     initials read on it in both themes. One agent keeps one colour in Threads and its widget. */
+  --agent-tint-0: color-mix(in srgb, var(--color-azure) 50%, var(--color-onyx));
+  --agent-tint-1: color-mix(in srgb, var(--color-emerald) 50%, var(--color-onyx));
+  --agent-tint-2: color-mix(in srgb, var(--color-rich-plum) 50%, var(--color-onyx));
+  --agent-tint-3: color-mix(in srgb, var(--color-warm-coral) 50%, var(--color-onyx));
+  --agent-tint-4: color-mix(in srgb, var(--color-cobalt-link) 50%, var(--color-onyx));
+  --agent-tint-5: color-mix(in srgb, var(--color-amethyst) 50%, var(--color-onyx));
+  --agent-tint-6: color-mix(in srgb, var(--color-vivid-purple) 50%, var(--color-onyx));
+  --agent-tint-7: color-mix(in srgb, var(--color-caution) 50%, var(--color-onyx));
+  /* Text on the warning orange (a Priority count or tag): dark in both themes, 6.9:1 on #ff7a00. */
+  --color-on-warning: var(--color-onyx);
   --color-slate: #474747;
 
   /* Product finish swatches (decorative) */
@@ -173,6 +186,8 @@
   --color-bg-secondary: var(--color-snow);     /* #ffffff cards */
   --color-bg-tertiary: var(--color-fog);       /* #e9ebf0 chips / inputs on card */
   --color-bg-elevated: var(--color-snow);      /* modals / popovers */
+  /* The panel's tab strip (Chrome tabs): a tone under the page, so the open tab, drawn in --color-bg, joins the body. */
+  --color-tabstrip: color-mix(in srgb, var(--color-bg-tertiary) 70%, var(--color-bg));
 
   --color-text: var(--color-ink);              /* #292d34 primary */
   --color-text-secondary: var(--color-graphite); /* #646464 captions — AA on white */
@@ -425,6 +440,48 @@
   --agent-face-amber: #e08c0c;
   --agent-face-rose: #d63f95;
   --agent-face-eye: var(--color-snow);
+
+  /* ─── Phone liquid glass (pwa-00-tokens, plan pwa-liquid-glass D4): only read under
+     body[data-phone-glass] (styles/phoneGlass.css). Everything else maps to the Mac tokens. ─── */
+  --pg-glass: rgba(255, 255, 255, 0.84);
+  --pg-glass-thin: rgba(255, 255, 255, 0.62);
+  --pg-glass-filter: blur(20px) saturate(1.8);
+  --pg-glass-edge: rgba(255, 255, 255, 0.95);
+  --pg-glass-line: rgba(13, 21, 48, 0.08);
+  --pg-glass-sel: rgba(13, 21, 48, 0.07);
+  --pg-glass-shadow: 0 10px 28px -10px rgba(13, 21, 48, 0.22), 0 1px 3px rgba(13, 21, 48, 0.08);
+  --pg-glass-fade: rgba(255, 255, 255, 0.92);
+  --pg-stage-dot: rgba(41, 45, 52, 0.07);
+  --pg-bubble-own: #f3f1fe;
+  --pg-app-ic-sheen: linear-gradient(rgba(255, 255, 255, 0.14), rgba(0, 0, 0, 0.16));
+  --pg-app-ic-ink: #ffffff;
+  --pg-primary-ink: #6647f0;
+  --pg-dur-fast: 120ms;
+  --pg-dur-base: 240ms;
+  --pg-dur-slow: 320ms;
+  --pg-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* A popover that opens from where the finger was and folds back (the long-press message menu):
+     the iOS menu's spring-like enter, a quick accelerating exit. PhoneMessageActions reads the exit. */
+  --pg-dur-pop-in: 280ms;
+  --pg-dur-pop-out: 170ms;
+  --pg-ease-pop-in: cubic-bezier(0.32, 0.72, 0, 1);
+  --pg-ease-pop-out: cubic-bezier(0.4, 0, 1, 1);
+  /* The phone's one motion vocabulary (telefon-premium-cita C5): phone CSS names these, never a raw
+     curve. iOS's sheet and navigation curve (a fast start that settles softly), the standard curve,
+     and the durations of a page slide, a sheet rising, the tab bar, the keyboard's room. */
+  --pg-ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --pg-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --pg-dur-nav: 300ms;
+  --pg-dur-sheet: 380ms;
+  --pg-dur-bar: 260ms;
+  --pg-dur-kb: 280ms;
+  /* A pulled page settling back, a fade or a colour change, a row's press tint (C5: phone CSS
+     names a duration token too, never a raw number, except an endless loop's period). */
+  --pg-dur-settle: 280ms;
+  --pg-dur-fade: 200ms;
+  --pg-dur-press: 80ms;
+  /* The in-app banner's drop: a small overshoot, like an iOS notification banner. */
+  --pg-ease-overshoot: cubic-bezier(0.2, 0.9, 0.3, 1.1);
 }
 
 /* ─── Dark Mode — ClickUp doesn't ship a canonical dark, so we derive:
@@ -449,6 +506,7 @@
   --color-bg-secondary: #1c1f2a;               /* card surface */
   --color-bg-tertiary: #2a2f3d;                /* chip / tag / input on card */
   --color-bg-elevated: #1c1f2a;                /* modals / popovers */
+  --color-tabstrip: color-mix(in srgb, #000 32%, var(--color-bg));
 
   --color-text: #f5f6fa;                       /* primary */
   --color-text-secondary: #c8ccd9;             /* high-contrast secondary */
@@ -585,4 +643,37 @@
   --agent-face-amber: #ffae3b;
   --agent-face-rose: #f472b6;
   --agent-face-eye: var(--color-snow);
+
+  /* Phone liquid glass, dark (pwa-00-tokens dark). */
+  --pg-glass: rgba(28, 31, 42, 0.78);
+  --pg-glass-thin: rgba(28, 31, 42, 0.58);
+  --pg-glass-edge: rgba(255, 255, 255, 0.16);
+  --pg-glass-line: rgba(255, 255, 255, 0.08);
+  --pg-glass-sel: rgba(255, 255, 255, 0.12);
+  --pg-glass-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --pg-glass-fade: rgba(20, 23, 31, 0.92);
+  --pg-stage-dot: rgba(245, 246, 250, 0.06);
+  --pg-bubble-own: #31304c;
+  --pg-primary-ink: #9d8cff;
+}
+
+/* THE NOTCH'S PALETTE, on top of `surface-night`: the canvas becomes the camera housing's black
+   and every lifted surface is that black with a few percent of the text colour mixed in (lifted
+   black, never the app's navy). Shared by the Mac notch (Notch.tsx puts `surface-night` on its
+   root and on <body> as `dc-notch-doc`, for the composer's portaled menus) and the phone's
+   in-app notice (`surface-notch`, owner 2026-12-11: "uygulamada notch gibi gelsin"). Two classes
+   each, so it outranks `.surface-night` whatever order the stylesheets load in. */
+.dc-notch.surface-night,
+.dc-notch-doc.surface-night,
+.surface-notch.surface-night {
+  /* The camera housing's colour (hardware, theme-independent). */
+  --notch-surface: #000;
+  --color-bg: var(--notch-surface);
+  --color-bg-secondary: color-mix(in srgb, var(--color-text) 7%, var(--notch-surface));
+  --color-bg-tertiary: color-mix(in srgb, var(--color-text) 12%, var(--notch-surface));
+  --color-bg-elevated: color-mix(in srgb, var(--color-text) 9%, var(--notch-surface));
+  --color-border: color-mix(in srgb, var(--color-text) 14%, var(--notch-surface));
+  --color-border-hover: color-mix(in srgb, var(--color-text) 24%, var(--notch-surface));
+  /* The island's hairline: sides and bottom only, so the top fuses with the housing. */
+  --notch-edge: color-mix(in srgb, var(--color-text) 10%, transparent);
 }

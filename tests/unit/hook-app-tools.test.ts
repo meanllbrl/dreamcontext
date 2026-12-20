@@ -67,4 +67,11 @@ describe('hook user-prompt-submit: app tools on this Mac', () => {
   it('nothing for an unrelated prompt', () => {
     expect(appLines(hook('rename the variable in the parser'))).toEqual([]);
   });
+
+  // talimat-yuku C6: only his own turn, matched against his words. A Super event note or a task
+  // notification that names the same words gets no block.
+  it('nothing on a Super event note or a task notification, even when its text names the tool', () => {
+    expect(appLines(hook('[super events] batch=b1 items=1\n- item=q1 child=c1 event=done status=gone\nThe cpu load check on this machine right now finished.'))).toEqual([]);
+    expect(appLines(hook('<task-notification>\n<status>completed</status>\n<summary>cpu load on this machine right now: measured</summary>\n</task-notification>'))).toEqual([]);
+  });
 });

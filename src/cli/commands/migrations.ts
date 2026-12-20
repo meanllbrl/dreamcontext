@@ -6,6 +6,10 @@ import { migrateDiagramsToFolders } from '../../lib/diagrams-migration.js';
 import { dreamcontextVersion } from '../../lib/manifest.js';
 import { success, error, info, warn } from '../../lib/format.js';
 import type { LedgerEntry } from '../../lib/migration-ledger.js';
+import { MEMORY_V2_SETTLE_ID } from '../../migrations/0.50.4-memory-v2.js';
+import { isMemoryV2 } from '../../lib/memory-version.js';
+import { readStoredReport } from '../../lib/memory-v2-activate.js';
+import { moveOutcome } from '../../lib/memory-v2-outcome.js';
 
 /**
  * Register the `dreamcontext migrations` command.
@@ -156,13 +160,21 @@ export function registerMigrationsCommand(program: Command): void {
         }
 
         const root = ensureContextRoot();
+        let summary = opts.summary || `Recorded by agent: ${opts.step}`;
+        // The move to V2's settle entry carries the code's count of what the move did, whatever the
+        // agent wrote, so its "done" can never be read as moved when nothing was carried.
+        if (opts.step === MEMORY_V2_SETTLE_ID && isMemoryV2(root)) {
+          const outcome = moveOutcome(root, readStoredReport(root));
+          summary = `${outcome.line} Agent: ${summary}`;
+          console.log(outcome.line);
+        }
         const entry: LedgerEntry = {
           version: opts.version,
           step: opts.step,
           executor: opts.executor as LedgerEntry['executor'],
           timestamp: new Date().toISOString(),
           filesTouched: Array.isArray(opts.files) ? opts.files : [],
-          summary: opts.summary || `Recorded by agent: ${opts.step}`,
+          summary,
         };
 
         appendLedger(root, entry);

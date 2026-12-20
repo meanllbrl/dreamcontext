@@ -10,7 +10,12 @@
  *    (view | comment | edit, wb-paylasim-yetki D1, G1), an app (view | edit, app-link-salt-okur);
  *    raising it widens an outward surface.
  *  - `POST /api/shares/:id/close`: this Mac (an agent's or the CLI's call too): closing only
- *    narrows exposure.
+ *    narrows exposure. A fixed App link (app-sabit-pwa D5) stays listed `closed` with its link and people.
+ *  - `POST /api/shares/:id/renew` (C7): the owner's page or the CLI: a fixed link's new token, every
+ *    guest out, `{link}` (only the owner's page gets the link back). Renewing only narrows exposure.
+ *  - `POST /api/shares/:id/guests/:chain/revoke` (C7): the owner's page: one device out, `204`.
+ *  - `POST /api/shares/:id/password` `{password}`: the owner's page: a fixed link's new password
+ *    (only its verifier is kept); whoever is in stays in.
  *
  * Over any tunnel the main listener's `cf-*` backstop refuses all four; the phone's route policy
  * denies them; an app's gateway denies `/api/shares` for everyone (page-routes.ts).
@@ -21,7 +26,10 @@ import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { requireLocalDesktop } from './agent-spawn-shared.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import type { Router } from '../router.js';
-import { closeAllShares, closeShare, getShare, listShares, openShare, publicShare, revealShare, setShareAccess, ShareError } from '../shares/registry.js';
+import {
+  closeAllShares, closeShare, getShare, listShares, openShare, publicShare, renewShare, revealShare, revokeShareGuest,
+  setShareAccess, setSharePassword, ShareError,
+} from '../shares/registry.js';
 import '../shares/listener.js';
 import { listVaults } from '../../lib/vaults.js';
 import { resolveActivePerson } from '../../lib/people-resolve.js';
@@ -57,7 +65,8 @@ export async function handleShareCreate(req: IncomingMessage, res: ServerRespons
     const vault = typeof b.vault === 'string' ? b.vault : '';
     const { share, existing } = openShare({
       kind: String(b.kind ?? ''), vault, slug: typeof b.slug === 'string' ? b.slug : '',
-      password: typeof b.password === 'string' ? b.password : null, ai: b.ai === true,
+      // No password field (a fixed link reopened) keeps the link's own; null or '' turns it off.
+      password: typeof b.password === 'string' ? b.password : 'password' in b ? null : undefined, ai: b.ai === true,
       ownerName: ownerFirstName(vault), access: b.access,
       // D13: a board's copy is on by default once Cloudflare is connected; the sheet's switch says off.
       copy: b.copy !== false,
@@ -114,10 +123,54 @@ export async function handleShareClose(req: IncomingMessage, res: ServerResponse
   sendJson(res, 200, { ok: true, ...(s ? { share: publicShare(s) } : {}) });
 }
 
+function shareFailure(res: ServerResponse, e: unknown): void {
+  if (e instanceof ShareError) { sendError(res, e.status, e.code, e.message); return; }
+  throw e;
+}
+
+/** C7 "Linki yenile": the owner's page gets the new link; the CLI (`shares renew`) only the fact. */
+export async function handleShareRenew(req: IncomingMessage, res: ServerResponse, params: Record<string, string>): Promise<void> {
+  noStore(res);
+  if (!requireLocalDesktop(req, res)) { req.resume(); return; }
+  req.resume();
+  try {
+    const { link } = renewShare(params.id ?? '');
+    sendJson(res, 200, fromOwnerPage(req) ? { link } : { ok: true });
+  } catch (e) { shareFailure(res, e); }
+}
+
+/** C7 "Çıkar": one guest device's sessions and tickets revoked, its sockets cut. */
+export async function handleShareGuestRevoke(req: IncomingMessage, res: ServerResponse, params: Record<string, string>): Promise<void> {
+  noStore(res);
+  if (!ownerOnly(req, res)) { req.resume(); return; }
+  req.resume();
+  const chain = params.chain ?? '';
+  if (!/^[A-Za-z0-9_-]{12}$/.test(chain)) { sendError(res, 400, 'bad_chain', 'Give a device from the share sheet.'); return; }
+  try {
+    if (!revokeShareGuest(params.id ?? '', chain)) { sendError(res, 404, 'not_found', 'No such device on this link.'); return; }
+    res.writeHead(204, { 'Content-Length': '0' });
+    res.end();
+  } catch (e) { shareFailure(res, e); }
+}
+
+/** A fixed link's new password (drawing B "Değiştir"): the owner's page only. */
+export async function handleSharePassword(req: IncomingMessage, res: ServerResponse, params: Record<string, string>): Promise<void> {
+  noStore(res);
+  if (!ownerOnly(req, res)) { req.resume(); return; }
+  const b = await parseJsonBody(req);
+  if (!b) { sendError(res, 400, 'bad_body', 'A JSON body is required.'); return; }
+  try {
+    sendJson(res, 200, publicShare(await setSharePassword(params.id ?? '', b.password)));
+  } catch (e) { shareFailure(res, e); }
+}
+
 export function registerShareRoutes(router: Router): void {
   router.get('/api/shares', handleShareList);
   router.post('/api/shares', handleShareCreate);
   router.post('/api/shares/:id/reveal', handleShareReveal);
   router.post('/api/shares/:id/access', handleShareAccess);
   router.post('/api/shares/:id/close', handleShareClose);
+  router.post('/api/shares/:id/renew', handleShareRenew);
+  router.post('/api/shares/:id/password', handleSharePassword);
+  router.post('/api/shares/:id/guests/:chain/revoke', handleShareGuestRevoke);
 }

@@ -6,7 +6,7 @@
  * this module: no route, log or print carries it (G7).
  */
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { SLUG_RE } from './edge-contract.js';
@@ -79,6 +79,28 @@ export function writeStoreJson(home: string, name: string, value: unknown): void
   writeStoreText(home, name, JSON.stringify(value));
 }
 
+/**
+ * Whether `name` is in the store at all, readable or not. Anything but a clean "not there"
+ * (ENOENT) counts as there: a file this process cannot read right now (EMFILE, EACCES, a
+ * symlink) is still a file someone made, and must never be taken for "none yet".
+ */
+export function storeFileExists(home: string, name: string): boolean {
+  let p: string;
+  try { p = storePath(home, name); } catch { return true; }
+  try { lstatSync(p); return true; } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ENOENT'; }
+}
+
+/** A 0600 write that only ever CREATES `name`: an existing file is never replaced (EEXIST). */
+function createStoreText(home: string, name: string, text: string): void {
+  ensureStoreDir(home);
+  const p = storePath(home, name);
+  const tmp = `${p}.${process.pid}.${Date.now().toString(36)}.tmp`;
+  const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try { writeSync(fd, text); } finally { closeSync(fd); }
+  // link(2) is atomic and fails when the target exists, unlike rename(2) which would replace it.
+  try { linkSync(tmp, p); } finally { rmSync(tmp, { force: true }); }
+}
+
 export function removeStoreFile(home: string, name: string): void {
   try { rmSync(storePath(home, name), { force: true }); } catch { /* gone */ }
 }
@@ -113,14 +135,31 @@ export function readIdentity(home: string = homedir()): MacIdentity | null {
   return fromFile(f);
 }
 
-/** The stored identity, made (and written 0600) when there is none. */
+/** `identity.json` is there but cannot be read or is not a valid key: nothing may replace it. */
+export class IdentityUnreadableError extends Error {
+  constructor() { super('the Mac identity exists but cannot be read; it is kept as is'); this.name = 'IdentityUnreadableError'; }
+}
+
+/**
+ * The stored identity, made (and written 0600) only when there is NONE on disk. The key IS the
+ * address (the edge answers the same slug for the same key, a new key gets a new slug), so a
+ * file that exists but reads as null this instant (too many open files, a permission, a torn
+ * copy) throws {@link IdentityUnreadableError} and is left alone: overwriting it would hand the
+ * Mac a new address by itself (6 Dec: wtlftede24 became f4ezxzhb3w). The write is create-only,
+ * so even a race with another writer can never replace a key. Only "Adresi bırak" deletes it.
+ */
 export function ensureIdentity(home: string = homedir()): MacIdentity {
   const have = readIdentity(home);
   if (have) return have;
+  if (storeFileExists(home, IDENTITY_FILE)) throw new IdentityUnreadableError();
   const { privateKey } = generateKeyPairSync('ed25519');
   const priv = privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url');
   const pub = createPublicKey(privateKey).export({ format: 'jwk' }).x as string;
-  writeStoreJson(home, IDENTITY_FILE, { v: 1, pub, priv } satisfies IdentityFile);
+  try { createStoreText(home, IDENTITY_FILE, JSON.stringify({ v: 1, pub, priv } satisfies IdentityFile)); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new IdentityUnreadableError();
+    throw e;
+  }
   const made = readIdentity(home);
   if (!made) throw new Error('the Mac identity could not be stored');
   return made;

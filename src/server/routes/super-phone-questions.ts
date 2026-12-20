@@ -4,11 +4,12 @@ import { isAgentRequest } from '../desktop.js';
 import { isPhoneSocket } from '../phone-origin.js';
 import { readSuperState } from '../../lib/super/store.js';
 import { querySuperId } from '../super-id-query.js';
-import { directQuestion, memberTitle, superSanitizeOpts, superVaultName } from '../../lib/super/inbox.js';
-import { answerChildPermission, answerChildQuestion, answerOwnerItem, childPermission, childQuestions, ownChild } from '../../lib/super/answer.js';
+import { directQuestion, heldBehindItems, memberTitle, superSanitizeOpts, superVaultName } from '../../lib/super/inbox.js';
+import { childDigestName } from '../../lib/super/phone-mirror.js';
+import { answerChildPermission, answerChildQuestion, answerOwnerItem, answerOwnPermission, childPermission, childQuestions, ownChild, ownPermission } from '../../lib/super/answer.js';
 export { cleanPhoneAnswer, phoneAnswerOpen } from '../../lib/super/answer.js';
 import { askSpecFromLegacy, type SuperAskSpec, type SuperQueueItem, type SuperState } from '../../lib/super/types.js';
-import { getChat, pendingRequest, type PendingQuestion, type RegistryQuestion } from '../../lib/assistant/chat-registry.js';
+import { getChat, pendingRequest, type ChatEntry, type PendingQuestion, type RegistryQuestion } from '../../lib/assistant/chat-registry.js';
 
 /**
  * The Super Agent's open questions to the owner, for a surface that holds neither the super
@@ -57,12 +58,61 @@ export interface PhoneSuperQuestion {
   memberTitle?: string;
 }
 
-export interface PhonePermission { tool: string; text: string; description?: string; reason?: string; reasonType?: string }
+/** `who`: the job that asks, by the name its chat card shows; absent = the Super Agent itself.
+ *  Every permission the phone shows sits in the Super's chat (it has no child tab), so a child's
+ *  must say whose it is (owner 2026-12-13: "Write round 2 packets" read as the Super's own). */
+export interface PhonePermission { tool: string; text: string; description?: string; reason?: string; reasonType?: string; who?: string }
+
+/** The id the phone answers the Super's OWN pending permission by (no queue item holds it). */
+export const OWN_PERMISSION_PREFIX = 'own:';
+
+/** When the phone list first saw each own request: its card keeps one place in the chat. */
+const ownSeen = new Map<string, number>();
+const OWN_SEEN_MAX = 200;
+
+/**
+ * The Super's OWN pending permissions, as the phone draws them (owner 2026-12-13: the list said
+ * "Waiting on you · Bash" and the chat showed only "Thinking", while the Super waited 90 minutes).
+ * Its own prompt is a `control_request` the phone's mirror never carries (phone-mirror.ts), and
+ * main's record holds no item for it: without this, only the Mac window ever drew it. A request
+ * an own queue item already holds (a member Super's, `skip`) is listed by that item instead.
+ */
+export function ownPhonePermissions(
+  session: string,
+  e: Pick<ChatEntry, 'pendingQuestion' | 'earlierPending'> | null | undefined,
+  skip: ReadonlySet<string> = new Set(),
+  now: number = Date.now(),
+): PhoneSuperQuestion[] {
+  if (!e) return [];
+  const out: PhoneSuperQuestion[] = [];
+  for (const pq of [...(e.earlierPending ?? []), ...(e.pendingQuestion ? [e.pendingQuestion] : [])]) {
+    if (!pq.isPermission || pq.toolName === 'ExitPlanMode' || skip.has(pq.requestId)) continue;
+    let at = ownSeen.get(pq.requestId);
+    if (at === undefined) {
+      at = now;
+      ownSeen.set(pq.requestId, at);
+      if (ownSeen.size > OWN_SEEN_MAX) ownSeen.delete(ownSeen.keys().next().value as string);
+    }
+    out.push({
+      id: `${OWN_PERMISSION_PREFIX}${pq.requestId}`, kind: 'permission', sessionId: session, requestId: pq.requestId, createdAt: at, card: null,
+      permission: {
+        tool: pq.toolName, text: pq.text,
+        ...(pq.description ? { description: pq.description } : {}),
+        ...(pq.reason ? { reason: pq.reason } : {}),
+        ...(pq.reasonType ? { reasonType: pq.reasonType } : {}),
+      },
+    });
+  }
+  return out;
+}
 
 export interface PhoneSuperQuestions {
   /** The super session (its pin id), or null when the project is not handed over. */
   session: string | null;
   questions: PhoneSuperQuestion[];
+  /** The child questions held behind the one open with him (bekleyen-soru-gorunur), each with
+   *  its job's name: the phone's open card says "1 more decision waiting" under itself. */
+  behind?: Array<{ id: string; name: string }>;
 }
 
 const MAX_ANSWER = 4000;
@@ -204,8 +254,10 @@ export async function handleSuperPhoneQuestions(req: IncomingMessage, res: Serve
     if (qs) return qs;
     return pendingRequest(getChat(item.sessionId), item.requestId) ? null : 'gone';
   }, (item) => {
-    if (!ownChild(state, vault, item)) return null;
-    const pq = childPermission(item);
+    // A member Super's own item (its own session asks): read from its own chat, like main's below.
+    const own = item.own === true && item.sessionId === state.session;
+    if (!own && !ownChild(state, vault, item)) return null;
+    const pq = own ? (item.requestId ? ownPermission(vault, item.sessionId, item.requestId) : null) : childPermission(item);
     // The command text (and what describes it) goes to the signed-in phone only: the laptop
     // answers in the child's tab.
     if (!pq || isPhoneSocket(req)) return pq;
@@ -214,7 +266,24 @@ export async function handleSuperPhoneQuestions(req: IncomingMessage, res: Serve
   }, titleOf);
   // A mirror's command text goes to the signed-in phone only, like a child's.
   if (!isPhoneSocket(req)) for (const q of listed.questions) if (q.member && q.permission) q.permission = { tool: q.permission.tool, text: '' };
-  sendJson(res, 200, listed);
+  if (isPhoneSocket(req) && listed.session) {
+    // A child's permission names its job: on the phone it sits in the Super's chat.
+    for (const q of listed.questions) {
+      if (!q.permission || q.member || q.sessionId === state.session) continue;
+      const who = childDigestName(state, q.sessionId);
+      if (who) q.permission.who = who;
+    }
+    // The Super's OWN pending permission: on the Mac its window draws it in its own chat; the
+    // phone gets it here, the moment its list says "Waiting on you".
+    const held = new Set(state.queue.filter((q) => q.own === true && q.state !== 'done' && q.requestId).map((q) => q.requestId as string));
+    const chat = getChat(listed.session);
+    if (chat && chat.vault === vault) {
+      listed.questions.push(...ownPhonePermissions(listed.session, chat, held));
+      listed.questions.sort((a, b) => a.createdAt - b.createdAt);
+    }
+  }
+  const behind = heldBehindItems(state).map((q) => ({ id: q.id, name: childDigestName(state, q.sessionId) }));
+  sendJson(res, 200, behind.length ? { ...listed, behind } : listed);
 }
 
 /** POST /api/agent/super-answer {item, requestId, picked?, notes?, unclear?} */
@@ -259,6 +328,13 @@ export async function handleSuperPhonePermission(req: IncomingMessage, res: Serv
   // A member's Super answers through its own record (`?superId=m:<slug>`), as the GET listed it.
   const permSuper = querySuperId(req, res, contextRoot);
   if (!permSuper) return;
+  // The Super's OWN pending permission (listed by ownPhonePermissions): its own window, else the server.
+  if (id === `${OWN_PERMISSION_PREFIX}${requestId}`) {
+    const r = await answerOwnPermission(contextRoot, permSuper, { requestId, choice });
+    if (!r.ok) { sendAnswerFailure(res, r.error === 'stale_request' ? 'stale_permission' : r.error); return; }
+    sendJson(res, 200, { ok: true });
+    return;
+  }
   // A member's mirror: its own permission or a job's, answered there; never a grant from the phone.
   const mirror = permSuper === 'main' ? await mainMirror(contextRoot, id) : null;
   if (mirror) {

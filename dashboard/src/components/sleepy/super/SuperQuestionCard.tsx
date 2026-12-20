@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import type { SuperQueueItem } from '../../../lib/superTypes';
 import type { ChatSession, PendingQuestion } from '../chatSession';
 import { ALREADY_ANSWERED_MESSAGE } from '../chat/surveyAnswers';
@@ -6,8 +6,9 @@ import { SurveyCard, SurveyReceipt, type SurveyHost, type SurveyRead } from '../
 import { useSuperQuestions, type SuperRemoteQuestions } from './superJobsStore';
 import { OwnerCardSlot } from './OwnerCardSlot';
 import { ownerCardItemsOf, placeOwnerCards } from './cardPlacement';
-import { surveyDraftKey } from '../chat/surveyDrafts';
+import { superItemDraftKey, surveyDraftKey } from '../chat/surveyDrafts';
 import { RemotePermission } from './SuperPermissionCard';
+import { MoreWaiting } from './MoreWaiting';
 import { useI18n } from '../../../context/I18nContext';
 import { useAgent } from '../../../hooks/useAgents';
 import { requestOpenAgents } from '../../../lib/openAgents';
@@ -54,30 +55,126 @@ export function SuperQuestionCard({ ask, session }: {
       child={item.kind === 'question' ? view.sessionFor(item.sessionId) : undefined}
       remote={view.remote}
       reads={item.kind === 'ask' ? view.readsOf?.(item) : undefined}
+      behind={view.behind}
+      record={view.record}
     />
   );
 }
 
-function OpenQuestion({ item, superSession, child, remote, reads }: {
+function OpenQuestion({ item, superSession, child, remote, reads, behind, record }: {
   item: SuperQueueItem;
+  behind?: readonly { id: string; name: string }[];
+  /** The record its items are answered in (`recordOf`); absent = main's. */
+  record?: string;
   superSession: ChatSession;
   child: ChatSession | undefined;
   remote?: SuperRemoteQuestions;
   /** Its report cards on the stage ("To read: <card> →"). */
   reads?: SurveyRead[];
 }) {
-  // A child's permission that waits for him, on a surface without the child's socket (the
+  // A permission that waits for him (a child's or the Super's own), on a surface without its socket (the
   // hands-free phone): Allow / Deny through the Mac window. On the laptop the child's own tab and
   // the bar answer it: nothing is drawn here.
   if (item.kind === 'permission') {
     const perm = remote?.permissionOf?.(item.id) ?? null;
     return perm && remote?.answerPermission ? <RemotePermission item={item} perm={perm} answer={remote.answerPermission} /> : null;
   }
-  return <OpenAsk item={item} superSession={superSession} child={child} remote={remote} reads={reads} />;
+  // A step card (K4): his pick goes through the owner-answer route, which records it on the card
+  // as HIS (the owner key proves the window); a text in the chat could be anyone's and grants nothing.
+  if (item.kind === 'ask' && item.step) return <StepAsk item={item} record={record ?? MAIN_RECORD} superSession={superSession} reads={reads} behind={behind} />;
+  return <OpenAsk item={item} superSession={superSession} child={child} remote={remote} reads={reads} behind={behind} />;
 }
 
-function OpenAsk({ item, superSession, child, remote, reads }: {
+/**
+ * The Super's step card (`super ask --step`, K4): the same card every question gets, its answer sent
+ * through the owner-answer route (`useOwnerAnswer`, via `chat`), where the server records an
+ * approval only for an exact pick of its first option. A note beside the pick is a condition and
+ * travels with it, so it never approves. A window without the owner key (a plain browser) sends
+ * his answer as text instead: the Super reads it, and the card grants nothing.
+ */
+function StepAsk({ item, record, superSession, reads, behind }: {
   item: SuperQueueItem;
+  record: string;
+  superSession: ChatSession;
+  reads?: SurveyRead[];
+  behind?: readonly { id: string; name: string }[];
+}) {
+  const { t } = useI18n();
+  const answer = useOwnerAnswer(record, item, 'chat');
+  const [attempt, setAttempt] = useState(0);
+  // His last answer as text, for the no-owner-key fallback. A ref, not state: taking it must not
+  // re-run the effect below, which would redraw a card that was sent as unanswered.
+  const lastText = useRef<string | null>(null);
+  /** A text to the Super that wrote nothing: the card comes back and says so (as `OpenAsk`). */
+  const [notSent, setNotSent] = useState(false);
+  /** His answer went as text (no owner key here): it reached the Super but approves nothing. */
+  const [textOnly, setTextOnly] = useState(false);
+  const send = (text: string) => {
+    setNotSent(false);
+    if (!sendToSuper(superSession, text)) { setNotSent(true); setAttempt((a) => a + 1); }
+  };
+  // Each answer's outcome runs this once (`submit` clears the note first). Refused (not the
+  // "answered elsewhere" one): the card comes back answerable; with no owner key here, his answer
+  // goes as text once instead, the card keeps its receipt and says the pick approved nothing.
+  useEffect(() => {
+    if (!answer.note || answer.note === 'owner.answer.answered') return;
+    const text = lastText.current;
+    lastText.current = null;
+    if (answer.fallback && text) {
+      setNotSent(false);
+      if (sendToSuper(superSession, text)) setTextOnly(true);
+      else { setNotSent(true); setAttempt((a) => a + 1); }
+      return;
+    }
+    setAttempt((a) => a + 1);
+  }, [answer.note, answer.fallback, superSession]);
+  const pending = askPendingOf(item);
+  const host: SurveyHost = {
+    answerQuestion: (_requestId, questions, picked, notes) => {
+      const answers: Record<string, string> = {};
+      for (const q of questions) {
+        const pick = picked[q.question]?.trim() || '';
+        const note = notes?.[q.question]?.trim();
+        answers[q.question] = [pick, note].filter(Boolean).join(' - ') || '(no answer)';
+      }
+      lastText.current = superAnswerText(item, questions, picked, notes);
+      setTextOnly(false);
+      answer.submit({ kind: 'question', answers });
+      return true;
+    },
+    // "Unclear" / "Already answered" approve nothing: they go to the Super the way its other cards
+    // send them (re-ask with `super ask`, never AskUserQuestion), and the card waits as before.
+    answer: (_requestId, opts) => {
+      send(opts.message === ALREADY_ANSWERED_MESSAGE ? superAlreadyText(item) : superUnclearText(item, opts.message ?? '').replace('`dreamcontext super ask --json`', '`dreamcontext super ask --step "<the same command>" --json`'));
+      return true;
+    },
+  };
+  return (
+    <div data-testid="super-question-card" data-state="open" data-item={item.id} data-kind={item.kind} data-step="true">
+      <SurveyCard key={`${item.id}:${attempt}`} item={pending} session={host} reads={reads} draftKey={superItemDraftKey(item.id)} notSent={notSent || (!!answer.note && !answer.fallback && answer.note !== 'owner.answer.answered')} receiptNote={textOnly ? t('super.step.textOnly') : undefined} />
+      <BehindLine item={item} behind={behind} />
+    </div>
+  );
+}
+
+/**
+ * Under the card he has open: what waits right after it (bekleyen-soru-gorunur, owner 13 Dec: a
+ * finished plan waited behind another card and nothing said so). The bar's own "more waiting"
+ * look; one at a time stays, this only says that more is coming.
+ */
+function BehindLine({ item, behind }: { item: SuperQueueItem; behind?: readonly { id: string; name: string }[] }) {
+  const { t } = useI18n();
+  const after = item.state === 'escalated' ? (behind ?? []).filter((b) => b.id !== item.id) : [];
+  if (!after.length) return null;
+  const text = after.length === 1
+    ? t('super.question.behindOne').replace('{name}', after[0].name)
+    : t('super.question.behindMany').replace('{n}', String(after.length));
+  return <MoreWaiting under>{text}</MoreWaiting>;
+}
+
+function OpenAsk({ item, superSession, child, remote, reads, behind }: {
+  item: SuperQueueItem;
+  behind?: readonly { id: string; name: string }[];
   superSession: ChatSession;
   child: ChatSession | undefined;
   remote?: SuperRemoteQuestions;
@@ -88,12 +185,15 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
   useEffect(() => (child ? child.subscribe(() => force()) : undefined), [child]);
   /** Bumped when a send to the super wrote nothing: a fresh card, answerable again. */
   const [attempt, setAttempt] = useState(0);
+  /** The last answer was refused (`post` on the phone, `send` to the Super): the card says so. */
+  const [notSent, setNotSent] = useState(false);
 
   const own = childQuestionOf(item, child);
   // The very card every chat draws, its look the same on every host (soru-karti D1).
   const wrap = (card: React.ReactNode) => (
     <div data-testid="super-question-card" data-state="open" data-item={item.id} data-kind={item.kind}>
       {card}
+      <BehindLine item={item} behind={behind} />
     </div>
   );
 
@@ -121,7 +221,15 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
     // Written = handed to the route. A refusal brings the card back with its picks (the draft),
     // except a stale one (answered elsewhere meanwhile): the next read takes that card away.
     const post = (body: Parameters<typeof remote.answer>[1]): boolean => {
-      void remote.answer(item, body).then((r) => { if (r.retry) setAttempt((a) => a + 1); });
+      // A new try is on its way: the old "did not go" line leaves until this one is refused too.
+      setNotSent(false);
+      void remote.answer(item, body).then((r) => {
+        if (!r.retry) return;
+        // Refused: the card comes back with its picks AND says it did not go (owner 2026-12-13:
+        // "seçeneklerden basıyorum gitmiyor", a 409 redrew the card with no word).
+        setNotSent(true);
+        setAttempt((a) => a + 1);
+      });
       return true;
     };
     const host: SurveyHost = {
@@ -134,6 +242,7 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
         item={pending}
         session={host}
         draftKey={surveyDraftKey(item.sessionId, item.requestId)}
+        notSent={notSent}
       />,
     );
   }
@@ -142,14 +251,25 @@ function OpenAsk({ item, superSession, child, remote, reads }: {
     ? askPendingOf(item)
     : { kind: 'question', requestId: item.id, toolName: 'AskUserQuestion', questions: [{ question: item.ownerText ?? '', options: [], kind: 'text' }] };
   const send = (text: string) => {
-    if (!sendToSuper(superSession, text)) setAttempt((a) => a + 1);
+    // A refused send re-mounts the card with its picks (the draft) and says it did not go, the
+    // same fallback as a child's card above: never a silent redraw.
+    setNotSent(false);
+    if (!sendToSuper(superSession, text)) { setNotSent(true); setAttempt((a) => a + 1); }
   };
-  // Handed off either way: a refused send re-mounts the card (`attempt`), its own failure path.
   const host: SurveyHost = {
     answerQuestion: (_requestId, questions, picked, notes) => { send(superAnswerText(item, questions, picked, notes)); return true; },
     answer: (_requestId, opts) => { send(opts.message === ALREADY_ANSWERED_MESSAGE ? superAlreadyText(item) : superUnclearText(item, opts.message ?? '')); return true; },
   };
-  return wrap(<SurveyCard key={`${item.id}:${attempt}`} item={pending} session={host} reads={reads} />);
+  return wrap(
+    <SurveyCard
+      key={`${item.id}:${attempt}`}
+      item={pending}
+      session={host}
+      reads={reads}
+      draftKey={superItemDraftKey(item.id)}
+      notSent={notSent}
+    />,
+  );
 }
 
 const NONE_PLACED: ReadonlySet<string> = new Set();

@@ -14,7 +14,8 @@ import { getAgent } from '../../src/lib/agents/store.js';
 import {
   claimScheduleFire, listScheduleItems, markTold, noteMissedSuperFire, scheduleDir, toldKey, wasTold, writeScheduleItem,
 } from '../../src/lib/super/schedule-queue.js';
-import { scheduleTurnText } from '../../src/lib/super/schedule-job.js';
+import { scheduleTurnText, schedulePostLines } from '../../src/lib/super/schedule-job.js';
+import { consumePostGrant } from '../../src/lib/automations/post-grants.js';
 import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { SCHEDULE_LINES, scheduleVerb, sweepProject, type ScheduleDeps } from '../../src/server/super-schedule.js';
 import { superVerbRefusal } from '../../src/server/routes/super.js';
@@ -290,6 +291,51 @@ describe('the sweep', () => {
   });
 });
 
+describe('a routine with outward places (slack-uye-botlari C5)', () => {
+  function posting(): void {
+    superAuto();
+    updateAutomation(contextRoot, 'sabah', { post: ['slack:C0URUN'] });
+    approveAutomation(projectRoot, getAutomation(contextRoot, 'sabah')!, FIRE, home, 'super-verb');
+    fired('sabah');
+    writeScheduleItem(contextRoot, { slug: 'sabah', fireIso: FIRE.toISOString() }, home);
+  }
+
+  it('the Telegram turn names the post line and the fire gets one grant', async () => {
+    posting();
+    const s = sink();
+    await sweepProject(contextRoot, deps(s, { bound: true, away: true }));
+    expect(s.injected).toEqual([{ text: scheduleTurnText('sabah', FIRE.toISOString(), 'Haberleri özetle ve bana yaz.', undefined, ['slack:C0URUN']), kind: 'schedule' }]);
+    expect(s.injected[0].text).toContain('dreamcontext automations post sabah');
+    expect(s.injected[0].text).not.toContain('C0URUN');
+    expect(consumePostGrant(scope, 'sabah', FIRE.getTime() + 120_000, home)?.fireIso).toBe(FIRE.toISOString());
+  });
+
+  it('the Mac inbox path mints the grant too', async () => {
+    posting();
+    const s = sink();
+    await sweepProject(contextRoot, deps(s));
+    expect(s.enqueued).toHaveLength(1);
+    expect(consumePostGrant(scope, 'sabah', FIRE.getTime() + 120_000, home)).not.toBeNull();
+  });
+
+  it('not queued (the Super went off) or a throwing hand-over revokes the grant', async () => {
+    posting();
+    await sweepProject(contextRoot, deps(sink(), { enqueue: async () => false }));
+    expect(consumePostGrant(scope, 'sabah', FIRE.getTime() + 120_000, home)).toBeNull();
+    await sweepProject(contextRoot, deps(sink(), { enqueue: async () => { throw new Error('disk full'); } }));
+    expect(consumePostGrant(scope, 'sabah', FIRE.getTime() + 120_000, home)).toBeNull();
+  });
+
+  it('a routine without post mints nothing and its turn has no post line', async () => {
+    superAuto(); fired('sabah');
+    writeScheduleItem(contextRoot, { slug: 'sabah', fireIso: FIRE.toISOString() }, home);
+    await sweepProject(contextRoot, deps(sink()));
+    expect(consumePostGrant(scope, 'sabah', FIRE.getTime() + 120_000, home)).toBeNull();
+    expect(schedulePostLines('sabah', [])).toEqual([]);
+    expect(schedulePostLines('sabah', ['slack:C0URUN', 'tg-group:-1001234567'])[0]).toContain('its Slack channels and Telegram groups');
+  });
+});
+
 describe('the verb: super schedule', () => {
   it('only the main Super may run it', () => {
     expect(superVerbRefusal('main', 'schedule')).toBeNull();
@@ -330,7 +376,7 @@ describe('the verb: super schedule', () => {
     const m = getAutomation(contextRoot, id, home)!;
     expect(checkApproval(projectRoot, m, home, 'run').approved).toBe(true);
     writeFileSync(m.path, readFileSync(m.path, 'utf-8').replaceAll('Özetle', 'Başka bir şey yap'));
-    const refused = await scheduleVerb(contextRoot, { op: 'change', id, at: '10:00' }, deps(s));
+    const refused = await scheduleVerb(contextRoot, { op: 'change', id, reply: 'telegram' }, deps(s));
     expect(refused).toMatchObject({ ok: false, error: 'changed_elsewhere' });
   });
 

@@ -2,12 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApi, useVaultId } from '../../context/VaultContext';
 import { useAgents } from '../../hooks/useAgents';
 import { identitiesOf, membersOf } from '../../hooks/useDrawerProjects';
-import { onWindowActivity, pollMs } from '../../lib/windowActivity';
+import { onWindowActivity } from '../../lib/windowActivity';
 import { startPulsedPoll, type PulsedPoll } from '../../lib/pulsedPoll';
 import { buildEkip, ekipPulseKey, memberWaitCounts, projectEkip, type EkipMember, type EkipSummary } from './teamModel';
 import { useVaultSuperRecords } from '../sleepy/super/superRecordStore';
 import { fetchSuperState } from '../sleepy/super/superApi';
+import { rereadOnMemberSeen } from '../sleepy/super/superUnreadStore';
 import { DRAWER_POLL_MS } from '../layout/newshell/drawerModel';
+import { kindsOfEndpoints, onKindsMoved } from '../../lib/changeFeedHub';
+
+/** What the Ekip list reads: the sessions summary and the Super's state. */
+const EKIP_KINDS = kindsOfEndpoints('/agent/sessions', '/super');
 
 /**
  * This project's Ekip rows as the side menu draws them (plan ai-team-alt-ekranlar, Decision 3):
@@ -39,13 +44,17 @@ export function useProjectEkip(): EkipMember[] {
         // Unreadable (null): the last counts stay, like the summary's.
         fetchSuperState(api).then((st) => { if (current() && st) setWaits(memberWaitCounts(st.enabled ? st.queue : [])); }),
       ]),
-      () => pollMs(DRAWER_POLL_MS),
+      () => null,
     );
     poller.current = p;
+    // A move of the summary's or the Super record's kinds re-reads both (W2 C10), no timer.
+    const offMoves = onKindsMoved(EKIP_KINDS, vaultId, () => p.poke(), DRAWER_POLL_MS);
     // Back in front: read at once (plan r4 D8).
     const offFocus = onWindowActivity((next, prev) => { if (next.focused && !prev.focused) p.poke(); });
-    return () => { p.stop(); if (poller.current === p) poller.current = null; offFocus(); };
-  }, [api]);
+    // A member's stage was just read: its number in the list goes now, not at the next poll.
+    const offSeen = rereadOnMemberSeen(vaultId, () => p.poke());
+    return () => { p.stop(); if (poller.current === p) poller.current = null; offFocus(); offSeen(); offMoves(); };
+  }, [api, vaultId]);
   const firstPulse = useRef(true);
   useEffect(() => {
     // The mount's own read already covers the first key.

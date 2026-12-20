@@ -76,6 +76,7 @@ export interface ThesisManifest {
   /** DERIVED from `evidence` via deriveConfidence — never asserted. Recomputed
    *  on every read so a hand-edited/stale persisted value can never linger. */
   confidence: number;
+  /** `sleep-learn` is what the retired learning specialist wrote; the coordinator writes the same value. */
   created_by: 'user' | 'sleep-learn';
   predictions: Prediction[];
   evidence: EvidenceEvent[];
@@ -92,6 +93,13 @@ export interface ThesisManifest {
   checked_at: string | null;
   /** Knowledge doc path this thesis was promoted to, or null. */
   promoted_to: string | null;
+  /**
+   * How often a sleep re-tests it (plan hafiza-yeni-yon D9): `3d`, `12h`, `2w`, or `each` (every
+   * sleep). Absent = whenever fresh evidence arrives, as before.
+   */
+  every?: string | null;
+  /** ISO time a sleep last re-tested it (D9); the next run waits until `every` has passed. */
+  lastCheckedAt?: string | null;
   created_at: string;
   updated_at: string;
   /** Absolute path of the manifest file. */
@@ -112,7 +120,7 @@ export class ThesisError extends Error {
 /**
  * The ONE exported constant encoding when a validated/invalidated thesis is
  * significant enough to promote into a workflow RULE instead of (or in
- * addition to) plain knowledge. Imported by both `sleep-learn` (which only
+ * addition to) plain knowledge. Imported by both the sleep coordinator (which only
  * ever PROPOSES this via a decision ask — it never edits knowledge/workflows
  * itself) and the knowledge-workflows promotion path (task_QcBUZMU1, planning
  * only / not yet built) — a single source of truth so the two can never drift.

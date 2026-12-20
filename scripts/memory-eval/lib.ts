@@ -315,6 +315,30 @@ export function modelCallEnv(base: NodeJS.ProcessEnv = process.env): Record<stri
   return env;
 }
 
+/**
+ * The `~/.claude/projects/<slug>` folder Claude Code opens for a call run in `cwdReal` (every
+ * character outside [A-Za-z0-9] becomes '-'), or null. Mirrors the shim's claudeProjectDirOf.
+ */
+export function claudeProjectDirOf(cwdReal: string, env: NodeJS.ProcessEnv | Record<string, string | undefined>): string | null {
+  const cfgDir = env.CLAUDE_CONFIG_DIR || (env.HOME ? join(env.HOME, '.claude') : null);
+  if (!cfgDir || !cwdReal) return null;
+  return join(cfgDir, 'projects', cwdReal.replace(/[^A-Za-z0-9]/g, '-'));
+}
+
+/**
+ * Remove the projects folder Claude Code left for one harness call (plan yeniden-indirme-kok C9):
+ * only a folder named with `prefix` whose real path is directly inside the projects base.
+ */
+export function removeCallProjectDir(cwdReal: string, env: NodeJS.ProcessEnv | Record<string, string | undefined>, prefix: string): boolean {
+  const dir = claudeProjectDirOf(cwdReal, env);
+  if (!dir || !(dir.split('/').pop() ?? '').includes(prefix)) return false;
+  let baseReal: string; let dirReal: string;
+  try { baseReal = realpathSync(dirname(dir)); dirReal = realpathSync(dir); } catch { return false; }
+  if (dirname(dirReal) !== baseReal) return false;
+  rmrf(dirReal);
+  return true;
+}
+
 /** A fresh, empty 0700 folder under the system temp folder; refuses one that lands under ~. */
 export function modelCallDir(home: string = homedir()): string {
   const d = mkdtempSync(join(tmpdir(), 'memory-eval-call-'));
@@ -350,7 +374,10 @@ export function runClaude(argv: readonly string[], o: { guard: SpendGuard; id: s
     const done = (code: number | null): void => {
       if (settled) return; settled = true;
       clearTimeout(timer);
+      let cwdReal: string | null = null;
+      try { cwdReal = realpathSync(cwd); } catch { /* already gone */ }
       rmrf(cwd);
+      if (cwdReal) removeCallProjectDir(cwdReal, modelCallEnv(), 'memory-eval-call-');
       const p = parseClaudeJson(out);
       // A cut run with no cost line is booked at its limit (it stays open in the ledger).
       if (p.costUsd > 0 || !timedOut) o.guard.settle(o.id, p.costUsd);

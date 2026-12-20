@@ -109,23 +109,6 @@
   .mchat-dot { animation: none !important; }
 }
 
-/* The notification opt-in (Mac mode), in the drawer's foot. */
-.mchat-push-note {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-}
-.mchat-push-btn {
-  min-height: 44px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-secondary);
-  color: var(--color-text);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-}
-.mchat-push-btn:disabled { opacity: 0.6; cursor: default; }
-
 /* ── Narrow-screen readability ─────────────────────────────────────────────────────── */
 
 /* The transcript column gets the screen. (`--chat-card-width` is already `min(680px,100%)`
@@ -257,7 +240,7 @@
 
 /* Real touch targets for the composer strip. The desktop packs these at 24-28px, which is a
    miss-every-other-tap on glass. */
-.agent-surface[data-mobile] :is(
+:is(.agent-surface[data-mobile], [data-phone-cmp]) :is(
   .chat-cmp-send, .chat-cmp-mic, .chat-cmp-iconbtn, .chat-cmp-usagebtn,
   .chat-cmp-modeltrigger, .chat-cmp-compact-btn, .chat-cmp-bypassrow
 ) {
@@ -269,7 +252,7 @@
    16px, and the layout never fully recovers from that zoom. */
 /* The mirror behind it (mentions, reference chips) draws the same text, so it takes the same
    size, or its tints end short of the words they sit under. */
-.agent-surface[data-mobile] :is(.chat-cmp-input, .chat-cmp-hl) {
+:is(.agent-surface[data-mobile], [data-phone-cmp]) :is(.chat-cmp-input, .chat-cmp-hl) {
   font-size: 16px;
 }
 
@@ -281,8 +264,12 @@
    tap on the field goes to the bottom, which opens it. A draft and an open menu keep it open.
    The drag handle is a mouse affordance; a phone resizes by typing. */
 .agent-surface[data-mobile] .chat-cmp { padding-top: var(--space-2); }
-.agent-surface[data-mobile] .chat-cmp-handle { display: none; }
-.agent-surface[data-mobile] .chat-cmp[data-folded]:has(.chat-cmp-input:placeholder-shown) {
+:is(.agent-surface[data-mobile], [data-phone-cmp]) .chat-cmp-handle { display: none; }
+/* The Threads boxes on the phone (`[data-phone-cmp]`, telefon A) take the same one row while
+   empty and closed: a tap on the field opens it (`data-open`, ThreadSendBox), and it closes only
+   when focus leaves the box with no press inside it, so no tap ever re-lays the row under the
+   finger. */
+:is(.agent-surface[data-mobile] .chat-cmp[data-folded], [data-phone-cmp]:not([data-open]) .chat-cmp):has(.chat-cmp-input:placeholder-shown) {
   & .chat-cmp-card { flex-direction: row; align-items: center; }
   & .chat-cmp-body { flex: 1 1 auto; height: var(--space-11); padding: 0 var(--space-1) 0 var(--space-3); justify-content: center; }
   & .chat-cmp-input { height: var(--space-11); padding-top: 11px; padding-bottom: 11px; line-height: 22px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -290,7 +277,7 @@
   & :is(.chat-cmp-perm-wrap, .chat-cmp-spacer, .chat-cmp-usagebtn, .chat-cmp-compact-btn, .chat-cmp-model-wrap, .chat-cmp-micsplit-caret, .chat-cmp-micsplit-rule, .chat-cmp-speaking) { display: none; }
 }
 /* Open, the composer may grow to 40% of the screen and no further. */
-.agent-surface[data-mobile] .chat-cmp-body { max-height: 40dvh; }
+:is(.agent-surface[data-mobile], [data-phone-cmp]) .chat-cmp-body { max-height: 40dvh; }
 
 /* The pin shelf collapses to ONE row of at most 32px: facts scroll sideways instead of
    wrapping, and with a row on the shelf its tags wait until the row is tapped open. */
@@ -301,73 +288,6 @@
 /* On a phone page the top bar carries Chat; the corner dock would only sit on the content. */
 body[data-phone] .agent-dock { display: none; }
 
-/* "Send the connection log to the Mac" — a quiet row in the tunnel drawer's foot, its result under it. */
-/* The foot of the phone's drawer: one short row (PhoneDrawerFoot.tsx). */
-.mfoot { position: relative; border-top: 1px solid var(--color-border); }
-.mfoot-open { padding: var(--space-2) var(--space-3) 0; margin: 0; }
-.mfoot-row { min-height: var(--touch-target, 44px); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); }
-.mfoot-status {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: var(--touch-target, 44px);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-}
-.mfoot-status-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.mfoot-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--color-text-tertiary); }
-.mfoot[data-state="on"] .mfoot-dot { background: var(--color-success); }
-.mfoot-enable { flex: 0 1 auto; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mfoot-more {
-  flex: 0 0 auto;
-  width: var(--touch-target, 44px);
-  height: var(--touch-target, 44px);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-right: auto;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--color-text-tertiary);
-  cursor: pointer;
-}
-.mfoot-log {
-  flex: 0 0 auto;
-  min-height: var(--touch-target, 44px);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--color-accent-strong, var(--color-accent));
-  font-size: var(--font-size-xs);
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.mfoot-log:disabled { opacity: 0.6; cursor: default; }
-.mfoot-status:focus-visible, .mfoot-more:focus-visible, .mfoot-log:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--color-accent-soft); border-radius: var(--radius-sm); }
-.phone-agenda-body.mfoot-sheet { padding: var(--space-2) var(--space-4) var(--space-4); }
-.mfoot-long { margin: 0 0 var(--space-3); font-size: var(--font-size-sm); line-height: 1.5; color: var(--color-text-secondary); }
-.mfoot-long strong { color: var(--color-text); font-weight: var(--font-weight-semibold); }
-.mfoot .mlist-foot-note { position: absolute; left: var(--space-3); right: var(--space-3); bottom: 100%; z-index: 1; box-shadow: var(--shadow-lg); }
-.mlist-foot-note {
-  margin: 0 0 var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  font-size: var(--font-size-sm);
-}
-.mlist-foot-note:empty { display: none; }
-.mlist-foot-note[data-tone="good"] { background: var(--color-success-subtle); color: var(--color-success); }
-.mlist-foot-note[data-tone="bad"] { background: var(--color-warning-subtle); color: var(--color-warning); }
 /* The reply groups' line (cards.css) sits inside the phone's narrower gutter. */
 .agent-surface[data-mobile] .chat-scroll-inner--reply { padding-left: 0; }
 .agent-surface[data-mobile] .chat-reply-line { left: calc(-1 * var(--space-2)); }
@@ -412,3 +332,5 @@ body[data-phone] .agent-dock { display: none; }
    (the remote screens share one roster) comes back here as its active pane alone, full width. */
 .agent-surface[data-mobile] .agent-pane:not(.active) { display: none; }
 .agent-surface[data-mobile] .agent-pane.active { flex: 1 1 auto; width: 100%; max-width: none; }
+/* The member chat head's Rate (MemberRateHead) sits on the bar's centre line, like Agenda. */
+.mchat-head-title ~ .sc-rate-anchor { align-self: center; flex: none; }

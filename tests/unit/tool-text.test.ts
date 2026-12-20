@@ -30,7 +30,7 @@ const mdFiles = (dir: string, out: string[] = []): string[] => {
 
 describe('toolText', () => {
   it('rewrites the phrases a briefing and a recipe use', () => {
-    expect(toolText('ONE `review-router` sub-agent (Agent tool, model sonnet, effort low) told', 'codex')).toBe('ONE `review-router` sub-agent (spawn_agent, effort low) told');
+    expect(toolText('ONE `review-router` sub-agent (Agent tool, model opus, effort low) told', 'codex')).toBe('ONE `review-router` sub-agent (spawn_agent, effort low) told');
     expect(toolText('ONE `reviewer` (model opus, effort high, not in the background)', 'codex')).toBe('ONE `reviewer` (effort high, not in the background)');
     expect(toolText('INVOKE any that fit via the Skill tool', 'codex')).toBe('INVOKE any that fit by opening its SKILL.md');
     expect(toolText('the Agent tool with `subagent_type` set', 'codex')).toBe('spawn_agent with `agent_type` set');

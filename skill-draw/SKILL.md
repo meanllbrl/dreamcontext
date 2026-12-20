@@ -1,9 +1,9 @@
 ---
 name: draw
 description: >-
-  Drawing: Excalidraw files and dreamcontext whiteboards (`dreamcontext whiteboard draw|add|kit`),
+  Drawing: Excalidraw files and dreamcontext whiteboards (`dreamcontext whiteboard …`),
   and the Chat view's `dream-html` diagrams. Load BEFORE drawing a diagram, flowchart, chart,
-  wireframe, mockup or board. Triggers: draw, sketch, diagram, wireframe, excalidraw, whiteboard,
+  wireframe, mockup or (design) board. Triggers: draw, sketch, diagram, wireframe, excalidraw, whiteboard,
   çiz, çizim, diyagram, şema, akış şeması, grafik çiz, tahtaya çiz.
 ---
 
@@ -39,10 +39,12 @@ A number (MRR, signups, a trend) is a live `insight` widget (`whiteboard add <bo
 
 A design board (themes, masters, copies): `skill-design/design-board.md` and
 `kit --topic design-mode`; its cards change only through `whiteboard design`.
+Bulk is one command, never a loop: `shift`, `update --moves`, `design show --all`, `design merge --auto-props`.
 
 ## 3. Five design rules
 
-1. Use a builder; never hand-roll rectangles and text when one fits.
+1. Use a builder; never hand-roll rectangles and text when one fits. A database, a figure, a
+   file icon is a `piece`; a yes/no fork a flow `branch` (`kit --topic pieces`).
 2. Visual first: a flow, a funnel, a device, a chart before a sentence.
 3. Text for a glance: a width on every block, the conclusion first, under ~4 lines.
 4. No overlap: flow with `stack` / `row` / `panel`, never hand-place.

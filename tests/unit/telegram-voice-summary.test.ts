@@ -4,6 +4,7 @@
  * message; at the Mac nothing is spoken; every failure says so and sends the text. The hub and the
  * member adapter run for real against a fake transport; the voice itself is injected.
  */
+import { TELEGRAM_TURN_FULL } from '../../src/lib/super/telegram-turn.js';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +15,9 @@ import { TelegramHub, type ActiveBinding } from '../../src/server/telegram/hub.j
 import { SUPER_TELEGRAM_LINE, superBriefing } from '../../src/server/chat-modes.js';
 import { buildAskBlock } from '../../src/lib/automations/runner.js';
 import type { SpeakSummaryResult } from '../../src/server/voice-speak.js';
+import { noteOwnerChannelKey, resetOwnerChannels } from '../../src/lib/owner-channel.js';
+import { beforeEach as beforeEachChannel } from 'vitest';
+beforeEachChannel(() => resetOwnerChannels());
 
 type Sent = { method: string; chatId: number; text?: string; extra?: Record<string, unknown> };
 
@@ -91,7 +95,7 @@ describe('Super answers (hub.onAssistantText)', () => {
     const { hub, ab, log, spoken } = setup('super', OK);
     const sid = 'sess-1';
     (hub as unknown as { superSessions: Map<string, string> }).superSessions.set(sid, ab.key);
-    (hub as unknown as { presence: Map<string, unknown> }).presence.set(ab.key, { via: 'telegram', at: Date.now() });
+    noteOwnerChannelKey(hub.agentKeyOf(ab), 'telegram');
     hub.noteReply(ab, 42, { ref: 'abc123', quote: 'sesli özetle', from: 'owner' });
     const landed = await hub.onAssistantText(sid, `<!-- re:abc123 -->\nÖzet geliyor.\n\n${BLOCK}`, { turns: [], inputs: undefined });
     expect(landed).toBe(true);
@@ -109,7 +113,7 @@ describe('Super answers (hub.onAssistantText)', () => {
   it('a voice-only answer still counts as landed (no "ended silent")', async () => {
     const { hub, ab } = setup('super', OK);
     (hub as unknown as { superSessions: Map<string, string> }).superSessions.set('s', ab.key);
-    (hub as unknown as { presence: Map<string, unknown> }).presence.set(ab.key, { via: 'telegram', at: Date.now() });
+    noteOwnerChannelKey(hub.agentKeyOf(ab), 'telegram');
     expect(await hub.onAssistantText('s', `<!-- re:abc123 -->\n${BLOCK}`, { turns: [], inputs: undefined })).toBe(true);
   });
 
@@ -129,7 +133,7 @@ describe('Super answers (hub.onAssistantText)', () => {
   ] as const)('%s: its line, then the summary as text; no sendVoice', async (reason, words) => {
     const { hub, ab, log } = setup('super', async () => ({ ok: false, reason }));
     (hub as unknown as { superSessions: Map<string, string> }).superSessions.set('s', ab.key);
-    (hub as unknown as { presence: Map<string, unknown> }).presence.set(ab.key, { via: 'telegram', at: Date.now() });
+    noteOwnerChannelKey(hub.agentKeyOf(ab), 'telegram');
     expect(await hub.onAssistantText('s', `<!-- re:abc123 -->\n${BLOCK}`, { turns: [], inputs: undefined })).toBe(true);
     expect(log.some((l) => l.method === 'sendVoice')).toBe(false);
     const texts = log.filter((l) => l.method === 'sendMessage').map((l) => l.text ?? '');
@@ -143,7 +147,7 @@ describe("a member's bot (one path for every bot, owner 2026-11-14)", () => {
     const { hub, ab, log, spoken } = setup('ozetci', OK, join(home, '_dream_context'));
     const sid = 'member-sess';
     (hub as unknown as { superSessions: Map<string, string> }).superSessions.set(sid, ab.key);
-    (hub as unknown as { presence: Map<string, unknown> }).presence.set(ab.key, { via: 'telegram', at: Date.now() });
+    noteOwnerChannelKey(hub.agentKeyOf(ab), 'telegram');
     hub.noteReply(ab, 9, { ref: 'abc123', quote: 'sesli özetle', from: 'owner' });
     expect(await hub.onAssistantText(sid, `<!-- re:abc123 -->\nTamam.\n\n${BLOCK}`, { turns: [], inputs: undefined })).toBe(true);
     expect(spoken).toEqual(['Dört boyda da iş yapılır. Kart seni bekliyor.']);
@@ -155,7 +159,7 @@ describe("a member's bot (one path for every bot, owner 2026-11-14)", () => {
 describe('he asked for a voice and the answer carried no block (owner 2026-11-16, Atlas)', () => {
   type Turn = { ref: string; key: string; chatId: number; sessionId: string; startedAt: number; typing: null; answered: boolean; wantsVoice?: boolean; voiced?: boolean };
   type Inner = {
-    superSessions: Map<string, string>; presence: Map<string, unknown>; turns: Map<string, Turn>;
+    superSessions: Map<string, string>; turns: Map<string, Turn>;
     onChatChange(entry: { sessionId: string; status: string }, from: string): void;
   };
   /** A live Telegram turn for his message, the Super's text sent through the real answer path,
@@ -165,7 +169,7 @@ describe('he asked for a voice and the answer carried no block (owner 2026-11-16
     const inner = hub as unknown as Inner;
     const sid = `sess-${target}`;
     inner.superSessions.set(sid, ab.key);
-    inner.presence.set(ab.key, { via: 'telegram', at: Date.now() });
+    noteOwnerChannelKey(hub.agentKeyOf(ab), 'telegram');
     hub.noteReply(ab, 42, { ref: 'pe23f1', quote: his, from: 'owner' });
     // The turn as `injectText` opens it (`beginTurn`), without its typing timer.
     const turn: Turn = { ref: 'pe23f1', key: ab.key, chatId: 777, sessionId: sid, startedAt: Date.now(), typing: null, answered: false, wantsVoice: asksForVoice(his), voiced: false };
@@ -215,8 +219,11 @@ describe('the briefings', () => {
     expect(SUPER_TELEGRAM_LINE).toContain('2500 characters');
     expect(SUPER_TELEGRAM_LINE).toContain('Never send one unasked');
     expect(SUPER_TELEGRAM_LINE).toContain('Only the block speaks');
-    expect(superBriefing()).toContain(SUPER_TELEGRAM_LINE);
-    expect(superBriefing(null, { slug: 'strateji', title: 'Atlas', field: 'strateji' } as never)).toContain(SUPER_TELEGRAM_LINE);
+    // It rides the phone-bound turn's <telegram-turn> block, for main and member Supers alike (talimat-yuku C2a).
+    expect(TELEGRAM_TURN_FULL).toContain(SUPER_TELEGRAM_LINE);
+    expect(TELEGRAM_TURN_FULL).toContain('`dream-voice` block, that block ends with it too');
+    expect(superBriefing()).not.toContain(SUPER_TELEGRAM_LINE);
+    expect(superBriefing(null, { slug: 'strateji', title: 'Atlas', field: 'strateji' } as never)).toContain('`<telegram-turn>`');
   });
 
   it("a member's ask block names the block", () => {
@@ -225,7 +232,9 @@ describe('the briefings', () => {
 });
 
 describe('one door', () => {
-  it('sendVoice is called only by the voice reply and the hub group result', () => {
+  // A third door (c71cc5521, 18 Dec, owner: a routine's spoken summary reaches its group): a routine
+  // post speaks only its own `dream-voice` block (voiceAnswer), the same "only the block speaks" rule.
+  it('sendVoice is called only by the voice reply, the hub group result and a routine post', () => {
     const hits: string[] = [];
     const walk = (dir: string): void => {
       for (const n of readdirSync(dir)) {
@@ -235,6 +244,6 @@ describe('one door', () => {
       }
     };
     walk(join(__dirname, '../../src'));
-    expect(hits.sort()).toEqual(['src/lib/telegram/transport.ts', 'src/server/telegram/hub.ts', 'src/server/telegram/voice-reply.ts']);
+    expect(hits.sort()).toEqual(['src/lib/automations/routine-posts.ts', 'src/lib/telegram/transport.ts', 'src/server/telegram/hub.ts', 'src/server/telegram/voice-reply.ts']);
   });
 });

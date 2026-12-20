@@ -1,0 +1,74 @@
+files considered: 3035; Opus 5.5 sessions taken: 400; newest 2026-12-10T00:48:51.732Z, oldest 2026-12-04T22:45:18.384Z
+
+=== ALL: 400 sessions, 32400 calls; max ctx > 200k: 273, > 300k: 67, > 500k: 2
+ACTUAL: in 5571M tok, read share 98.0%, $4364; grow to 1M (compact@1000k): in 5307M, $4317
+cap	restart $	restart in(M)	compact $	compact in(M)	vs 1M in (restart)	vs 1M $ (restart)
+100k	5515	3954	3143	2199	1.34x	0.78x
+150k	4010	3776	3290	2935	1.41x	1.08x
+200k	3940	4144	3581	3647	1.28x	1.10x
+250k	4044	4593	3906	4422	1.16x	1.07x
+300k	4108	4829	4058	4782	1.10x	1.05x
+350k	4137	4916	4102	4881	1.08x	1.04x
+400k	4172	4995	4135	4958	1.06x	1.03x
+450k	4180	5034	4155	5008	1.05x	1.03x
+500k	4219	5112	4200	5091	1.04x	1.02x
+550k	4246	5154	4245	5143	1.03x	1.02x
+600k	4273	5197	4270	5180	1.02x	1.01x
+650k	4296	5220	4294	5208	1.02x	1.00x
+optimum restart: 200k ($3940), within 2%: 150k, 200k; optimum compact: 100k
+multiple at optimum vs growing to 1M: input tokens 1.28x, dollars 1.10x
+  restart@250k vs 1M: input 1.16x, $ 1.07x
+  restart@300k vs 1M: input 1.10x, $ 1.05x
+  restart@400k vs 1M: input 1.06x, $ 1.03x
+  restart@650k vs 1M: input 1.02x, $ 1.00x
+
+=== sessions that crossed the threshold: grow to 1M vs restart at the threshold ===
+200k: 273 sessions; input 1.32x, dollars 1.11x
+250k: 210 sessions; input 1.20x, dollars 1.09x
+300k: 67 sessions; input 1.26x, dollars 1.14x
+400k: 2 sessions; input 1.61x, dollars 1.32x
+650k: 1 sessions; input 1.14x, dollars 0.80x
+
+=== Super children (worktrees): 9 sessions, 528 calls; max ctx > 200k: 5, > 300k: 1, > 500k: 0
+ACTUAL: in 103M tok, read share 97.9%, $86; grow to 1M (compact@1000k): in 120M, $95
+cap	restart $	restart in(M)	compact $	compact in(M)	vs 1M in (restart)	vs 1M $ (restart)
+100k	132	80	67	37	1.49x	0.72x
+150k	84	70	68	53	1.72x	1.13x
+200k	78	73	70	62	1.63x	1.22x
+250k	82	86	78	80	1.39x	1.16x
+300k	86	98	82	92	1.22x	1.10x
+350k	86	99	83	95	1.20x	1.11x
+400k	87	101	85	97	1.19x	1.10x
+450k	89	106	88	104	1.13x	1.07x
+500k	95	118	94	117	1.02x	1.00x
+550k	95	120	95	120	1.00x	1.00x
+600k	95	120	95	120	1.00x	1.00x
+650k	95	120	95	120	1.00x	1.00x
+optimum restart: 200k ($78), within 2%: 200k; optimum compact: 100k
+multiple at optimum vs growing to 1M: input tokens 1.63x, dollars 1.22x
+  restart@250k vs 1M: input 1.39x, $ 1.16x
+  restart@300k vs 1M: input 1.22x, $ 1.10x
+  restart@400k vs 1M: input 1.19x, $ 1.10x
+  restart@650k vs 1M: input 1.00x, $ 1.00x
+
+=== Owner chats / Super panes (main checkout): 391 sessions, 31872 calls; max ctx > 200k: 268, > 300k: 66, > 500k: 2
+ACTUAL: in 5468M tok, read share 98.0%, $4278; grow to 1M (compact@1000k): in 5187M, $4222
+cap	restart $	restart in(M)	compact $	compact in(M)	vs 1M in (restart)	vs 1M $ (restart)
+100k	5383	3873	3076	2162	1.34x	0.78x
+150k	3925	3707	3222	2882	1.40x	1.08x
+200k	3862	4070	3511	3585	1.27x	1.09x
+250k	3962	4507	3828	4342	1.15x	1.07x
+300k	4022	4731	3976	4690	1.10x	1.05x
+350k	4051	4817	4019	4786	1.08x	1.04x
+400k	4085	4895	4050	4861	1.06x	1.03x
+450k	4091	4928	4067	4904	1.05x	1.03x
+500k	4124	4994	4105	4974	1.04x	1.02x
+550k	4151	5035	4150	5023	1.03x	1.02x
+600k	4178	5078	4175	5061	1.02x	1.01x
+650k	4201	5101	4199	5089	1.02x	1.00x
+optimum restart: 200k ($3862), within 2%: 150k, 200k; optimum compact: 100k
+multiple at optimum vs growing to 1M: input tokens 1.27x, dollars 1.09x
+  restart@250k vs 1M: input 1.15x, $ 1.07x
+  restart@300k vs 1M: input 1.10x, $ 1.05x
+  restart@400k vs 1M: input 1.06x, $ 1.03x
+  restart@650k vs 1M: input 1.02x, $ 1.00x

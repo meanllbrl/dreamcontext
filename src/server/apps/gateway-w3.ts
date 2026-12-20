@@ -4,6 +4,8 @@
  * identities it accepts (`cookie` = the window's page, `bearer` = the backend's DC_TOKEN).
  *
  *   /__dc/sdk.js      cookie + bearer   the SDK (src/lib/apps/sdk/dc.mjs), as a module
+ *   /__dc/kit.js      cookie + bearer   the page kit (src/lib/apps/sdk/kit.mjs), KIT_APP first
+ *   /__dc/kit.css     cookie + bearer   the kit's styles (system colours only)
  *   /__dc/notify      cookie + bearer   {body, sound?, banner?, notch?, path?}: the title is the
  *                                       registered app name (never page text); 30 a minute
  *   /__dc/mcp/:s/:t   bearer only       a key-based MCP call, no Claude turn (mcp-bridge.ts)
@@ -113,6 +115,36 @@ export function sdkSource(): string {
 registerGatewayRoute('/__dc/sdk.js', { cookie: true, bearer: true }, (_gw, _req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
   res.end(sdkSource());
+});
+
+// ─── the page kit (app-kiti K4) ─────────────────────────────────────────────────────
+
+const kitCache = new Map<string, string>();
+/** dist/apps/<name> in the bundle, src/lib/apps/sdk/<name> from source, like sdkSource(). */
+export function kitSource(name: 'kit.mjs' | 'kit.css'): string {
+  const hit = kitCache.get(name);
+  if (hit !== undefined) return hit;
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [join(here, 'apps', name), join(here, '..', '..', 'lib', 'apps', 'sdk', name), join(here, '..', 'src', 'lib', 'apps', 'sdk', name)];
+  for (const c of candidates) {
+    if (existsSync(c)) { const text = readFileSync(c, 'utf-8'); kitCache.set(name, text); return text; }
+  }
+  throw new Error(`the app kit (${name}) is missing from this install`);
+}
+
+/** The served kit module: the App's id first, so a reused port never shows another App's stored copy. */
+export function kitModule(appId: string): string {
+  return `const KIT_APP = ${JSON.stringify(String(appId))};\n${kitSource('kit.mjs')}`;
+}
+
+registerGatewayRoute('/__dc/kit.js', { cookie: true, bearer: true }, (gw, _req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+  res.end(kitModule(gw.runtime.hash));
+});
+
+registerGatewayRoute('/__dc/kit.css', { cookie: true, bearer: true }, (_gw, _req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+  res.end(kitSource('kit.css'));
 });
 
 // ─── notify ─────────────────────────────────────────────────────────────────────────

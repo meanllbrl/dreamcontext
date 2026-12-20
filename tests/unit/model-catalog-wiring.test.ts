@@ -169,3 +169,51 @@ describe('sleep accepts what a Claude account offers (C2, at save time)', () => 
     expect(isKnownSleepModel('claude-kestrel-9')).toBe(false);
   });
 });
+
+describe('a list the tool itself has moved past is re-asked at once, not after the TTL', () => {
+  function counting(known: () => string[], version: () => string | null) {
+    const n = { probes: 0 };
+    setCatalogAdaptersForTests({
+      codex: {
+        ...adapter('codex', []),
+        probe: async (id) => { n.probes++; return answers[id] ?? { ok: false, error: 'exit' }; },
+        toolKnows: () => known(),
+        toolVersion: () => version(),
+      },
+    });
+    return n;
+  }
+
+  it('Codex naming a model the answer lacks re-asks at once, and only once for that change', async () => {
+    let known = ['gpt-6'];
+    const n = counting(() => known, () => '0.177.4');
+    answers['codex-a'] = { ...CODEX_GOOD, toolVersion: '0.177.4' };
+    await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(1);
+    await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(1); // the same list: the TTL holds
+    known = ['gpt-6.3-astra', 'gpt-6'];
+    const e = await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(2); // asked at once, no waiting
+    // The probe still does not carry it (an older Codex): not asked again for the same change.
+    expect(e.models.map((m) => m.id)).not.toContain('gpt-6.3-astra');
+    await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(2);
+  });
+
+  it('an updated Codex binary re-asks at once', async () => {
+    let version = '0.164.0';
+    const n = counting(() => [], () => version);
+    answers['codex-a'] = { ...CODEX_GOOD, toolVersion: '0.164.0' };
+    await refreshModels('codex', 'codex-a', { home });
+    await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(1);
+    version = '0.177.4';
+    answers['codex-a'] = { ...CODEX_GOOD, toolVersion: '0.177.4', models: [row('gpt-6.3-astra', { isDefault: true }), row('gpt-6')] };
+    const e = await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(2);
+    expect(e.models.map((m) => m.id)).toContain('gpt-6.3-astra');
+    await refreshModels('codex', 'codex-a', { home });
+    expect(n.probes).toBe(2); // the new answer carries the new version: nothing left to ask
+  });
+});
