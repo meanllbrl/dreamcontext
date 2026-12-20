@@ -1669,7 +1669,7 @@ export function measureSnapshot(
   const taskOverride = loadTaskOverride(root);
   if (taskOverride) {
     parts.push('## Task Format Override (ACTIVE — follow for every task)\n');
-    parts.push(renderOverrideBriefing(taskOverride));
+    parts.push(renderOverrideBriefing(taskOverride, { compact: memoryV2 }));
     parts.push('');
     flushPinned('task-override');
   }
