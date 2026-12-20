@@ -15,8 +15,15 @@
 // npm resolve to the first one's prefix: 29 Kas c, d, e reached nvm 20 only), the spawn-helper
 // chmod, and one proof line per prefix (its installed stamp); a prefix not on the pinned commit
 // fails the run. Never `--force`, never a push.
+// 6. AT INSTALL TIME (not only at the start), per prefix, under a lock on that prefix: the stamp it
+// holds is read again and must be the pinned HEAD or an ancestor of it. Another cut that landed
+// meanwhile (20 Dec: ed60177b8 overwrote 6e5e2ed61, both from a7b7c5e80) stops this install with the
+// lost commits named; `--accept-drop "<why>"` is the owner's explicit rollback. An unreadable stamp
+// warns and goes on.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -133,12 +140,33 @@ export function checkReceipt(stdout, { pinned, asked }) {
   return { ok: true, report: r };
 }
 
+/** One install at a time per global prefix: an atomic mkdir lock, stolen when its owner pid is gone. */
+export async function lockPrefix(prefix, { dir = tmpdir(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } }, waitMs = 10 * 60_000, warn = () => {} } = {}) {
+  const lock = join(dir, `dreamcontext-install-cut-${createHash('sha1').update(prefix).digest('hex').slice(0, 12)}.lock`);
+  const start = Date.now();
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      writeFileSync(join(lock, 'pid'), String(process.pid));
+      return () => { try { rmSync(lock, { recursive: true, force: true }); } catch { /* gone */ } };
+    } catch (e) {
+      if (e?.code !== 'EEXIST') throw e;
+    }
+    let pid = NaN;
+    try { pid = Number(readFileSync(join(lock, 'pid'), 'utf-8')); } catch { /* being written */ }
+    if (Number.isInteger(pid) && pid > 0 && !alive(pid)) { rmSync(lock, { recursive: true, force: true }); continue; }
+    if (Date.now() - start > waitMs) throw new Error(`another install:cut (pid ${pid}) holds ${prefix} for over ${Math.round(waitMs / 60_000)} min`);
+    if (Date.now() - start < 1) warn(`  another install:cut is installing into ${prefix}; waiting for it`);
+    await sleep(2000);
+  }
+}
+
 const defaultRun = (cmd, args, o = {}) => {
   const r = spawnSync(cmd, args, { encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024, stdio: o.inherit ? ['ignore', 'inherit', 'inherit'] : ['ignore', 'pipe', 'pipe'], cwd: o.cwd, env: o.env, timeout: o.timeout ?? 30 * 60_000, shell: process.platform === 'win32' && /\.cmd$/i.test(cmd) });
   return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? String(r.error?.message ?? '') };
 };
 
-export async function installCut({ cwd = process.cwd(), argv = process.argv.slice(2), env = process.env, run = defaultRun, log = console.log, warn = console.error, npms } = {}) {
+export async function installCut({ cwd = process.cwd(), argv = process.argv.slice(2), env = process.env, run = defaultRun, log = console.log, warn = console.error, npms, lockOpts } = {}) {
   const stop = (why) => { warn(`install:cut STOPPED: ${why}`); return 1; };
   let args;
   try { args = parseArgs(argv); } catch (err) { return stop(err.message); }
@@ -249,6 +277,26 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   const done = [];
   const missed = [];
   for (const f of found) {
+    let unlock;
+    try { unlock = await lockPrefix(f.prefix, { ...lockOpts, warn }); } catch (err) { return stop(err.message); }
+    try {
+    // Re-read what this prefix holds NOW: another cut may have landed since step 3.
+    const cur = readStamp(f.pkg)?.sha ?? null;
+    if (!cur || !SHA_RE.test(cur)) {
+      warn(`  ${f.npm} (${f.prefix}): its installed stamp is unreadable at install time; cannot check what it holds, installing anyway`);
+    } else if (cur !== pinned) {
+      if (git(['cat-file', '-e', `${cur}^{commit}`]).code !== 0) {
+        warn(`  ${f.npm} (${f.prefix}): it now holds ${cur.slice(0, 12)}, which is not a commit of this repo; cannot check it, installing anyway`);
+      } else if (git(['merge-base', '--is-ancestor', cur, pinned]).code !== 0) {
+        const lost = git(['log', '--format=%h %s', '-n', '30', cur, `^${pinned}`]).stdout.trim();
+        warn(`  ${f.npm} (${f.prefix}) now holds ${cur.slice(0, 12)}${cur !== f.sha ? ` (it held ${f.sha.slice(0, 12)} when this run started: another install landed meanwhile)` : ''}, which is NOT an ancestor of ${pinned.slice(0, 12)}. Installing would LOSE:`);
+        for (const l of lost.split('\n').filter(Boolean)) warn(`      ${l}`);
+        if (!args.acceptDrop) {
+          return stop(`installing ${pinned.slice(0, 12)} into ${f.prefix} would drop the commits above. Merge the branch that holds ${cur.slice(0, 12)} into this one (or this one into it), then run install:cut again; the owner's explicit rollback is --accept-drop "<why>"`);
+        }
+        warn(`  rolled back on the owner's word: ${args.acceptDrop}`);
+      }
+    }
     const r = run(f.npm, ['i', '-g', '--prefix', f.prefix, tgz], { inherit: true, env: f.env });
     if (r.code !== 0) {
       warn(`install:cut FAILED with ${f.npm}. Now: ${done.map((d) => `${d.npm} holds ${pinned.slice(0, 12)}`).concat(found.filter((x) => x !== f && !done.includes(x)).map((x) => `${x.npm} still holds ${x.sha.slice(0, 12)}`)).concat([`${f.npm} still holds ${f.sha.slice(0, 12)} (or a partial install)`]).join('; ')}`);
@@ -263,6 +311,7 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
     const now = readStamp(f.pkg)?.sha ?? null;
     log(`install:cut: proof ${f.prefix}: ${now ? now.slice(0, 12) : 'no stamp'} (${f.pkg}/dist/build-commit.json)`);
     if (now === pinned) done.push(f); else missed.push({ f, now });
+    } finally { unlock(); }
   }
   if (missed.length) {
     warn(`install:cut FAILED: ${missed.length} prefix(es) are not on ${pinned.slice(0, 12)}: ${missed.map((m) => `${m.f.prefix} holds ${m.now ? m.now.slice(0, 12) : 'no stamp'}`).join('; ')}`);

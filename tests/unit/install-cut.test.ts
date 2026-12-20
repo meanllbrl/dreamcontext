@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkReceipt, cleanNpmEnv, installCut, knownNpms, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
+import { checkReceipt, cleanNpmEnv, installCut, knownNpms, lockPrefix, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
 
 const PIN = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
@@ -224,5 +224,72 @@ describe('cleanNpmEnv / knownNpms', () => {
     const got = knownNpms({ NVM_DIR: join(dir, 'nvm') }, 'darwin');
     expect(got).toContain(join(dir, 'nvm', 'versions', 'node', 'v20.1.0', 'bin', 'npm'));
     expect(got).toContain(join(dir, 'nvm', 'versions', 'node', 'v22.2.0', 'bin', 'npm'));
+  });
+});
+
+
+describe('install-time ancestry guard (20 Dec: two cuts overwrote each other)', () => {
+  const OTHER = 'd'.repeat(40);
+  // The stamp changes between step 3 and the install: another cut landed in the gap.
+  const racing = (o: { ancestor: boolean; unreadable?: boolean }) => {
+    const base = stubRun();
+    const stamp = join(globalRoot, 'dreamcontext', 'dist', 'build-commit.json');
+    const run = (cmd: string, args: string[], opts?: { env?: Record<string, string> }) => {
+      if (args[0] === 'pack') {
+        if (o.unreadable) writeFileSync(stamp, 'not json'); else writeFileSync(stamp, JSON.stringify({ sha: OTHER }));
+      }
+      if (cmd === 'git' && args[0] === 'merge-base') return { code: o.ancestor ? 0 : 1, stdout: '', stderr: '' };
+      if (cmd === 'git' && args[0] === 'log') return { code: 0, stdout: 'abc1234 fix sidebar\n', stderr: '' };
+      return base.run(cmd, args, opts);
+    };
+    return { run, calls: base.calls };
+  };
+
+  it('stops before npm i when what the prefix holds now is not an ancestor, naming the lost commits', async () => {
+    const r = await go(racing({ ancestor: false }));
+    expect(r.code).toBe(1);
+    expect(r.installed).toBe(false);
+    expect(r.out).toMatch(/would LOSE/);
+    expect(r.out).toMatch(/abc1234 fix sidebar/);
+    expect(r.out).toMatch(/another install landed meanwhile/);
+    expect(r.out).toMatch(/Merge the branch/);
+  });
+
+  it('--accept-drop is the explicit rollback and installs', async () => {
+    const r = await go(racing({ ancestor: false }), ['--accept-drop', 'sahip: geri dön']);
+    expect(r.code).toBe(0);
+    expect(r.installed).toBe(true);
+    expect(r.out).toMatch(/rolled back on the owner's word/);
+  });
+
+  it('an ancestor now (a newer installed build the cut contains) installs without a word', async () => {
+    const r = await go(racing({ ancestor: true }));
+    expect(r.code).toBe(0);
+    expect(r.installed).toBe(true);
+  });
+
+  it('an unreadable stamp at install time warns and installs', async () => {
+    const r = await go(racing({ ancestor: false, unreadable: true }));
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/unreadable at install time/);
+  });
+});
+
+describe('lockPrefix', () => {
+  it('a second install waits for the first, steals a dead owner lock, releases on unlock', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'ic-lock-'));
+    try {
+      const un1 = await lockPrefix('/p', { dir: d });
+      let slept = 0;
+      const un2 = await lockPrefix('/p', { dir: d, sleep: async () => { if (++slept === 2) un1(); }, alive: () => true });
+      expect(slept).toBe(2);
+      un2();
+      const un3 = await lockPrefix('/p', { dir: d });
+      const un4 = await lockPrefix('/p', { dir: d, alive: () => false, sleep: async () => {} });
+      un4(); un3();
+      const un5 = await lockPrefix('/p', { dir: d });
+      await expect(lockPrefix('/p', { dir: d, alive: () => true, waitMs: -1, sleep: async () => {} })).rejects.toThrow(/holds/);
+      un5();
+    } finally { rmSync(d, { recursive: true, force: true }); }
   });
 });
