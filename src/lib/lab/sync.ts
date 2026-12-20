@@ -6,6 +6,7 @@ import { getAdapter, scriptFilePath } from './adapters/index.js';
 import { readCredentials, redactSecrets } from './credentials.js';
 import { getInsight, listInsights, readCache, writeCache, writeInsightBinding } from './store.js';
 import { resolveTweaks } from './tweaks.js';
+import { insidePull, runPull, type PullOutcome } from './pull.js';
 import { rollupSeries } from './rollup.js';
 import {
   appendFunnelHistory,
@@ -122,6 +123,8 @@ export interface SyncOptions {
   now?: () => number;
   /** Freshness-probe budget override in ms (tests); default FRESHNESS_PROBE_TIMEOUT_MS. */
   probeTimeoutMs?: number;
+  /** One run's pull results by script path: a run pulls each file once. */
+  pullMemo?: Map<string, Promise<PullOutcome>>;
 }
 
 /** One insight settled during a `syncAll` run — emitted as it happens, not at the end. */
@@ -562,6 +565,12 @@ export interface SyncPlan {
  * ZERO upstream requests.
  */
 export function planSyncInsight(contextRoot: string, slug: string, opts: Pick<SyncOptions, 'force' | 'now'> = {}): SyncPlan {
+  const plan = planSyncCore(contextRoot, slug, opts);
+  const pull = plan.action === 'skip' ? null : getInsight(contextRoot, slug)?.pull;
+  return pull ? { ...plan, detail: `data pull ${pull.file || '(no file)'} first, then ${plan.detail}` } : plan;
+}
+
+function planSyncCore(contextRoot: string, slug: string, opts: Pick<SyncOptions, 'force' | 'now'>): SyncPlan {
   const manifest = getInsight(contextRoot, slug);
   if (!manifest) throw new LabError(`Insight not found: ${slug}`);
   const force = normalizeSyncForce(opts.force);
@@ -602,6 +611,52 @@ export function planSyncInsight(contextRoot: string, slug: string, opts: Pick<Sy
     probe: canProbe,
     detail: canProbe ? 'probe to record the marker, then fetch' : 'fetch',
   };
+}
+
+/** Write a failed run: the prior data, body and marker are KEPT, the error is
+ *  recorded loudly, and `fetchedAt` stays the last good fetch (never "now"). */
+function writeFailure(
+  contextRoot: string,
+  manifest: InsightManifest,
+  prior: InsightCache | null,
+  tweakValues: InsightCache['tweaks'],
+  message: string,
+  nowMs: number,
+): void {
+  const slug = manifest.slug;
+  const failCache: InsightCache = {
+    slug,
+    fetchedAt: prior?.fetchedAt ?? '',
+    tweaks: prior?.tweaks ?? tweakValues,
+    granularity: prior?.granularity ?? 'daily',
+    unit: prior?.unit ?? manifest.unit,
+    series: prior?.series ?? [],
+    latest: prior?.latest ?? null,
+    error: message,
+    errorAt: new Date(nowMs).toISOString(),
+    // Keep the prior hash — this run failed, so the tripwire baseline is unchanged.
+    scriptHash: prior?.scriptHash ?? null,
+    history: appendHistory(prior, {
+      at: new Date(nowMs).toISOString(),
+      status: 'failed',
+      latest: null,
+      granularity: null,
+      error: message,
+    }),
+  };
+  // Preserve the prior funnel/matrix/dataset snapshots + trails, and the
+  // prior html/app body — same keep-prior contract as series.
+  if (prior?.funnel) failCache.funnel = prior.funnel;
+  if (prior?.funnelHistory) failCache.funnelHistory = prior.funnelHistory;
+  if (prior?.matrix) failCache.matrix = prior.matrix;
+  if (prior?.matrixHistory) failCache.matrixHistory = prior.matrixHistory;
+  if (prior?.datasets) failCache.datasets = prior.datasets;
+  if (prior?.datasetHistory) failCache.datasetHistory = prior.datasetHistory;
+  if (prior?.html !== undefined) failCache.html = prior.html;
+  if (prior?.app) failCache.app = prior.app;
+  // The kept data still belongs to the kept marker.
+  if (prior?.sourceFreshness) failCache.sourceFreshness = prior.sourceFreshness;
+  writeCache(contextRoot, slug, failCache);
 }
 
 /** Sync one insight by slug. */
@@ -647,6 +702,26 @@ export async function syncInsight(
     probeTimeoutMs: opts.probeTimeoutMs,
   };
   const queryKey = computeQueryKey(manifest, resolvedTweaks, newHash);
+
+  // ── Data pull: refresh the local copy the source reads BEFORE probing or
+  // fetching it. A failed pull fails the run (prior data kept, error on the
+  // card): fetching on would re-stamp the old copy as fresh. Skipped inside a
+  // pull's own process tree, where it would start itself again. ──
+  if (manifest.pull) {
+    if (insidePull()) {
+      console.log(`[lab] ${slug}: inside a data pull — not starting ${manifest.pull.file || 'the pull'} again.`);
+    } else {
+      const pulled = await runPull(contextRoot, manifest, secretValues, opts.pullMemo);
+      if (!pulled.ok) {
+        const since = prior?.fetchedAt ? ` The card keeps the last good data, from ${prior.fetchedAt}.` : '';
+        const message = `${pulled.error ?? `Data pull ${pulled.file} failed.`}${since}`;
+        console.error(`[lab] sync failed for ${slug}: ${message}`);
+        writeFailure(contextRoot, manifest, prior, resolvedTweaks.values, message, nowMs);
+        return { slug, status: 'failed', error: message };
+      }
+      console.log(`[lab] ${slug}: data pull ${pulled.file} ok (${Math.round(pulled.ms / 100) / 10}s).`);
+    }
+  }
 
   // ── Upstream probe ('user' and stale automatic runs; never 'hard'). Skip
   // only when marker AND queryKey match the last real fetch (probePlan). ──
@@ -874,39 +949,7 @@ export async function syncInsight(
     const message = redactSecrets(rawMsg, secretValues);
     console.error(`[lab] sync failed for ${slug}: ${message}`);
 
-    const failCache: InsightCache = {
-      slug,
-      fetchedAt: prior?.fetchedAt ?? '',
-      tweaks: prior?.tweaks ?? resolvedTweaks.values,
-      granularity: prior?.granularity ?? 'daily',
-      unit: prior?.unit ?? manifest.unit,
-      series: prior?.series ?? [],
-      latest: prior?.latest ?? null,
-      error: message,
-      errorAt: new Date(nowMs).toISOString(),
-      // Keep the prior hash — this run failed, so the tripwire baseline is unchanged.
-      scriptHash: prior?.scriptHash ?? null,
-      history: appendHistory(prior, {
-        at: new Date(nowMs).toISOString(),
-        status: 'failed',
-        latest: null,
-        granularity: null,
-        error: message,
-      }),
-    };
-    // Preserve the prior funnel/matrix/dataset snapshots + trails, and the
-    // prior html/app body — same keep-prior contract as series.
-    if (prior?.funnel) failCache.funnel = prior.funnel;
-    if (prior?.funnelHistory) failCache.funnelHistory = prior.funnelHistory;
-    if (prior?.matrix) failCache.matrix = prior.matrix;
-    if (prior?.matrixHistory) failCache.matrixHistory = prior.matrixHistory;
-    if (prior?.datasets) failCache.datasets = prior.datasets;
-    if (prior?.datasetHistory) failCache.datasetHistory = prior.datasetHistory;
-    if (prior?.html !== undefined) failCache.html = prior.html;
-    if (prior?.app) failCache.app = prior.app;
-    // The kept data still belongs to the kept marker.
-    if (prior?.sourceFreshness) failCache.sourceFreshness = prior.sourceFreshness;
-    writeCache(contextRoot, slug, failCache);
+    writeFailure(contextRoot, manifest, prior, resolvedTweaks.values, message, nowMs);
 
     return { slug, status: 'failed', error: message };
   }
@@ -992,9 +1035,25 @@ export async function syncAll(
   opts: SyncAllOptions = {},
 ): Promise<SyncAllResult> {
   const only = opts.only ? new Set(opts.only) : null;
-  const slugs = listInsights(contextRoot)
-    .map((m) => m.slug)
-    .filter((slug) => !only || only.has(slug));
+  const manifests = listInsights(contextRoot).filter((m) => !only || only.has(m.slug));
+  const slugs = manifests.map((m) => m.slug);
+
+  // Data pulls run FIRST, once per script, outside the per-insight watchdog (a
+  // pull may legitimately take minutes; the insights that share it then fetch
+  // against the fresh copy). Only for insights this run will actually fetch.
+  const pullMemo = opts.pullMemo ?? new Map<string, Promise<PullOutcome>>();
+  if (!insidePull()) {
+    const secretValues = Object.values(readCredentials(contextRoot));
+    const pulls: Promise<PullOutcome>[] = [];
+    for (const m of manifests) {
+      if (!m.pull) continue;
+      let action: SyncPlan['action'] = 'fetch';
+      try { action = planSyncInsight(contextRoot, m.slug, opts).action; } catch { /* syncInsight reports it */ }
+      if (action !== 'skip') pulls.push(runPull(contextRoot, m, secretValues, pullMemo));
+    }
+    await Promise.all(pulls);
+  }
+  opts = { ...opts, pullMemo };
 
   const total = slugs.length;
   const timeoutMs = opts.insightTimeoutMs

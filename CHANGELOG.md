@@ -4,6 +4,7 @@ All notable changes to dreamcontext will be documented in this file.
 
 ## [Unreleased]
 
+- **Refresh pulls the data too.** An insight can name its data-pull script (`pull: pull/refresh.mjs`); Refresh, Sync board and `lab sync` run it first, then read the fresh copy. If the pull fails, the card says so and keeps the last good numbers with their date, never showing old data as new. The script must live inside the brain: symlinks and paths outside it are refused.
 - **Telegram, like a person would use it.** A picture reaches the chat once: a retry, a second path or a restart never sends it again; asked for again later, one quiet line points at it. A question is one message under its pictures (one album), with the line that explains it inside; it never moves down, it is pinned while it waits and the pin goes once he answers. A job's status is one message, pinned while it runs, and a short update about it changes that message instead of a new one; after a restart the same message is edited. A short result with its pictures is one album, the result its caption.
 - **A slow, busy Mac.** At most 2 type-checks, test runs or browser checks run at once across the whole Mac, short ones included, and only 1 while it is hot or heavily loaded.
 - **No second session after a restart.** A job that was mid-way when the app restarted gets 10 minutes to come back before it is called gone, so it is no longer handed out a second time. A chat is started without a window only once the window has really been closed for 45 seconds.
