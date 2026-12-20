@@ -215,6 +215,17 @@ function vaultRel(abs: string): string | null {
   return abs.slice(i + `${sep}_dream_context${sep}`.length).split(sep).join('/');
 }
 
+/**
+ * The one contract of a bare-word cite (D7), read by both sides: what a reply's word is kept as
+ * ({@link noteCites}) and what a row is cited by ({@link citeTokensOf}). A whole word of lower-case
+ * letters, digits and inner hyphens, any number of segments: a 10-character id (letters only too),
+ * or a slug of 6+ characters with a hyphen. Paths are matched apart, by VAULT_PATH.
+ */
+export function isCiteToken(word: string): boolean {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(word)) return false;
+  return word.includes('-') ? word.length >= 6 : word.length === 10;
+}
+
 function noteCites(s: FoldState, text: string, at: string): void {
   const sentences = text.split(/(?<=[.!?])\s+|\n+/);
   for (const sentence of sentences) {
@@ -223,8 +234,7 @@ function noteCites(s: FoldState, text: string, at: string): void {
     for (const m of sentence.matchAll(VAULT_PATH)) found.add(m[1]!);
     for (const m of sentence.matchAll(CITE_TOKEN)) {
       const tok = m[1]!;
-      // Only what can be a row's own token: a 10-character id (letters only too), or a slug of 6+ with a hyphen.
-      if (tok.includes('-') ? tok.length < 6 : tok.length !== 10) continue;
+      if (!isCiteToken(tok)) continue;
       found.add(tok);
     }
     for (const tok of found) {
@@ -445,12 +455,9 @@ function pathsOfKey(key: string): string[] {
 /** The ids and slugs a reply may name an item by ("Cited": ids and slugs only, word-bounded). */
 function citeTokensOf(key: string): string[] {
   const id = key.slice(key.indexOf(':') + 1);
-  if (key.startsWith('rec:') || key.startsWith('rule:')) return [id];
-  if (key.startsWith('doc:') || key.startsWith('task:')) {
-    const last = id.split('/').pop() ?? id;
-    return [...pathsOfKey(key), ...(last.length >= 6 && last.includes('-') ? [last] : [])];
-  }
-  return pathsOfKey(key);
+  const word = key.startsWith('rec:') || key.startsWith('rule:') ? id
+    : key.startsWith('doc:') || key.startsWith('task:') ? (id.split('/').pop() ?? id) : '';
+  return [...pathsOfKey(key), ...(word && isCiteToken(word) ? [word] : [])];
 }
 
 /** Turn the folded facts into the trace this person may see. */

@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildTrace, foldTranscript, parseDelivered, resetChatMemoryCache, transcriptIn } from '../../src/lib/chat-memory.js';
+import { buildTrace, foldTranscript, isCiteToken, parseDelivered, resetChatMemoryCache, transcriptIn } from '../../src/lib/chat-memory.js';
 import type { ExploreIndex, ExploreItem } from '../../src/lib/memory-explore.js';
 
 let tmp: string;
@@ -147,6 +147,11 @@ describe('C3: the chat trace', () => {
     expect(lv('rule:abcdefghij')).toBe('cited');
     expect(lv('doc:patterns/diagnostic-repair-loop')).toBe('opened');
     expect(lv('doc:crate-sizes')).toBe('opened');
+  });
+
+  it('one cite contract: ids and slugs of any shape are tokens, short or partial words are not', () => {
+    for (const w of ['abcdefghij', 'ab12cd34ef', 'r-0011223344', 'dreamcontext-apps', Array.from({ length: 34 }, () => 'ab').join('-')]) expect(isCiteToken(w)).toBe(true);
+    for (const w of ['apples', 'a-b', 'abcdefghijk', 'Dreamcontext-apps', 'x--y', '-leading']) expect(isCiteToken(w)).toBe(false);
   });
 
   it('a task slug of any length is cited whole', async () => {
