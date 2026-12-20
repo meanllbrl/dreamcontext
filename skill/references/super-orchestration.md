@@ -410,7 +410,7 @@ do: tell him once (Settings → MCP → Connect) and hold that job until he has;
 hoping the server appears.
 
 **Tool.** "Gemini" = `--tool antigravity`, "GPT"/OpenAI = `--tool codex`; ready ones and models: `## Tools on this Mac`.
-A Codex Super defaults to Codex for new delegated and pooled jobs. Use `--tool claude` with a Claude model for a Claude child. Jobs started with `--from` keep their saved tool.
+A Codex Super follows the model table: `--model sonnet|opus` is a Claude child, no `--tool`; no Claude model stays on Codex. `--from` keeps the saved tool.
 
 **Handoffs.** A child's work moving to a fresh session goes through `delegate --succeeds <old child>`:
 the card, brief and task pass to the new child and the old one is ended (told to stop first if busy).
