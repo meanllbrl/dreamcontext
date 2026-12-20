@@ -180,6 +180,19 @@ export interface RefreshConfig {
 }
 
 /**
+ * The optional data-pull step (`pull:` in the manifest). A pull script refreshes
+ * the LOCAL copy an insight's source reads (e.g. `lab/data/*.json`), so a sync
+ * first runs it, then fetches. `file` is relative to `lab/` and must stay inside
+ * the brain (no symlink, no path outside the brain root).
+ */
+export interface PullConfig {
+  /** Path relative to `lab/` (`.mjs`, `.js`, `.cjs` or `.sh`). Empty = malformed. */
+  file: string;
+  /** Wall-clock ceiling for one pull run, in seconds. */
+  timeout_seconds: number;
+}
+
+/**
  * What the source said about its own freshness at the last REAL fetch, stored
  * in the synced cache. `checkedAt` is deliberately NOT here: probe checks are
  * per machine and live in the machine-local sidecar `state/.lab-freshness.json`,
@@ -230,6 +243,8 @@ export interface InsightManifest {
   /** null when the `source:` block is malformed (read stays lenient). */
   source: InsightSource | null;
   refresh: RefreshConfig;
+  /** The data-pull step a sync runs before fetching, or null (none declared). */
+  pull?: PullConfig | null;
   tweaks: TweakDecl[];
   /**
    * `tweaks_from: <slug>`: this insight shares that insight's date window. A window change on
