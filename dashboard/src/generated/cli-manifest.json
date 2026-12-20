@@ -3360,6 +3360,18 @@
       ]
     },
     {
+      "path": "learn title",
+      "desc": "Give an untitled rule a real title; his words never change (sleep: from `learn list --untitled --json`)",
+      "args": [
+        "<id>",
+        "<title>"
+      ],
+      "valueFlags": [
+        "--base",
+        "--by"
+      ]
+    },
+    {
       "path": "learn undo",
       "desc": "Undo a rule (\"geri al\"); the rule it replaced comes back",
       "args": [

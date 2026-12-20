@@ -82,10 +82,10 @@ function onOwnerTurn(v: RuleView): boolean {
   return splitPaths(v.paths).known.some((p) => OWNER_TURN_PATHS.some((o) => o === p || o.startsWith(`${p}/`)));
 }
 
-/** A tagged `critical` rule in full (decision 12): headline, id, where, text. */
+/** A tagged `critical` rule in full (decision 12): its text, id and where. */
 function criticalForm(v: RuleView): string {
-  const body = v.text && v.text !== v.headline ? `: ${v.text}` : '';
-  return `- ${v.headline} [${v.id}${whereOf(v)}]${body}`;
+  // The text alone (plan core-ekrani-v2 D7): a title beside it says the rule twice.
+  return `- ${v.text || v.headline} [${v.id}${whereOf(v)}]`;
 }
 
 /**
@@ -244,16 +244,6 @@ function weightOrder(a: RuleView, b: RuleView): number {
 
 // ─── Short form and the host limit ──────────────────────────────────────────
 
-/**
- * True when the headline is only the text's own start, cut (`…`): printing both says the rule twice
- * (talimat-yuku D4), so the text stands alone.
- */
-export function headlineIsCut(v: Pick<RuleView, 'headline' | 'text'>): boolean {
-  if (!v.text || v.text === v.headline) return false;
-  const head = v.headline.replace(/(?:…|\.\.\.)\s*$/, '').trimEnd();
-  return head.length > 0 && v.text.startsWith(head);
-}
-
 /** One line per rule: its headline and id; a hot rule (said again lately) also carries its text, once. */
 function whereOf(v: Pick<RuleView, 'scope'>): string {
   return v.scope === 'me' ? '' : v.scope === 'member' ? ', yours' : v.scope === 'person' ? ', preference in this project' : ', this project';
@@ -261,9 +251,8 @@ function whereOf(v: Pick<RuleView, 'scope'>): string {
 
 export function shortForm(v: RuleView): string {
   const where = whereOf(v);
-  if (v.hot && v.text && headlineIsCut(v)) return `- ${v.text} [${v.id}, said again${where}]`;
-  if (v.hot && v.text && v.text !== v.headline) return `- ${v.headline} [${v.id}, said again${where}]: ${v.text}`;
-  if (v.hot) return `- ${v.headline} [${v.id}, said again${where}]`;
+  // A hot rule rides as its text alone (plan core-ekrani-v2 D7): the text holds the title's meaning.
+  if (v.hot) return `- ${v.text || v.headline} [${v.id}, said again${where}]`;
   return `- ${v.headline} [${v.id}${where}]`;
 }
 
@@ -282,8 +271,7 @@ export function fallbackShown(v: Pick<RuleView, 'id' | 'headline'>): string {
 
 /** The full text of a rule, for the `act` opening. */
 function fullForm(v: RuleView): string {
-  if (headlineIsCut(v)) return `- ${v.text} [${v.id}]`;
-  return v.text && v.text !== v.headline ? `- ${v.headline} [${v.id}]: ${v.text}` : `- ${v.headline} [${v.id}]`;
+  return `- ${v.text || v.headline} [${v.id}]`;
 }
 
 /**

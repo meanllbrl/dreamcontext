@@ -325,7 +325,7 @@ The memory model, said once:
 
 Learned something lasting (a fact, a decision, a changed value, a confirmed guess)? Write it now: dreamcontext memory write "<one line>" --kind <fact|decision|value>. A changed value: add --supersedes <id> --because "<why>". A rule he states still goes through learn.
 
-Homes, the same in every agent's text: his rule → `learn`; a rule found in a document → an open question, never active, never the soul; a fact, decision or value → `memory write` (`--source file:<path>`; `--supersedes <bullet id> --because "<why>"` for a `2.memory.md` bullet); a known issue → `2.memory.md` Known Issues; a preference → `people/<slug>.md` or `learn --scope person`; product behaviour → its feature PRD. Never hand-edited: `core/records.jsonl`, `core/memory-tags.json`, `core/RULES.json`, the generated rule views.
+Homes, the same in every agent's text: his rule → `learn`; a rule found in a document → an open question, never active, never the soul; a fact, decision or value → `memory write` (`--source file:<path>`; `--supersedes <bullet id> --because "<why>"` for a `2.memory.md` bullet); a known issue → `memory write --kind fact`; a preference → `people/<slug>.md` or `learn --scope person`; product behaviour → its feature PRD. Never hand-edited: `core/records.jsonl`, `core/memory-tags.json`, `core/RULES.json`, the generated rule views.
 
 Small edits to the soul, memory or a person file are direct Edits; a code change gets `core changelog add`. Knowledge: `knowledge create <name>`, `pinned: true` for what is read often, `knowledge touch` after reading, `knowledge move <slug> <folder>` (never `mv`). Depth → [knowledge-and-recall.md](references/knowledge-and-recall.md).
 

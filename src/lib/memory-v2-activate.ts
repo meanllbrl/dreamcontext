@@ -21,6 +21,7 @@ import {
 } from '../migrations/0.50.4-memory-v2.js';
 import { migrateVault, runChanges } from '../cli/commands/memory-tag.js';
 import { bumpMemoryIndexKey } from './memory-index.js';
+import { archiveOldCloudIndex } from './memory-tidy.js';
 import { bulletParagraphNotes, moveNotesToRecords, notesCarried, pruneCarriedNotes } from './memory-v2-notes.js';
 
 /**
@@ -282,42 +283,8 @@ function backupPress(root: string, press: string, home: string, now: Date, backu
   return dir;
 }
 
-/**
- * The old cloud index (`voyage-4.*`) and the never-shipped meaning-space map (`space.json`): no code
- * has read them since cloud search left recall (b10333480), and they weigh ~70 MB. A moved brain
- * kept them and the owner deleted them by hand (19 Dec). The press moves them into its backup folder
- * (`brain/.embeddings/`): archived, never deleted. The e5 store, its old `cache.json`, the dedup log
- * and the health file stay (the task twin check and the near-duplicate check read them).
- */
-export const OLD_CLOUD_INDEX_FILES = ['voyage-4.f32', 'voyage-4.json', 'voyage-4.meta.json', 'space.json'] as const;
-
-/** Move {@link OLD_CLOUD_INDEX_FILES} into `<backupDir>/brain/.embeddings/`. Links and non-files are left. Never throws. */
-export function archiveOldCloudIndex(root: string, backupDir: string): { files: string[]; bytes: number } {
-  const out = { files: [] as string[], bytes: 0 };
-  const dir = join(root, '.embeddings');
-  if (!backupDir || !existsSync(dir) || isLink(dir)) return out;
-  for (const name of OLD_CLOUD_INDEX_FILES) {
-    const src = join(dir, name);
-    try {
-      const st = lstatSync(src);
-      if (!st.isFile()) continue;
-      const dest = join(backupDir, 'brain', '.embeddings', name);
-      if (existsSync(dest)) continue; // never over an earlier copy
-      mkdirSync(dirname(dest), { recursive: true });
-      try {
-        renameSync(src, dest);
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
-        copyFileSync(src, dest);
-        if (lstatSync(dest).size !== st.size) { rmSync(dest, { force: true }); continue; }
-        unlinkSync(src);
-      }
-      out.files.push(name);
-      out.bytes += st.size;
-    } catch { /* absent or unmovable: it stays where it is */ }
-  }
-  return out;
-}
+// The old cloud index and its archive live in memory-tidy.ts (the update's tidy archives it too).
+export { OLD_CLOUD_INDEX_FILES, archiveOldCloudIndex } from './memory-tidy.js';
 
 /** The backup's manifest says the press finished its copy (it is kept forever, D6.3). */
 function closeBackupManifest(dir: string, press: string): void {
