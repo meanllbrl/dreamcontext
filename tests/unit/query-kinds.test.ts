@@ -133,6 +133,7 @@ describe('query kinds table', () => {
       'dashboard/src/components/sleepy/super/useMemberSummaries.ts': "dispatch: starts a cold member's waiting work (C4)",
       'dashboard/src/api/access.ts': 'access cards follow a remote approval while the sheet is open',
       'dashboard/src/api/slack.ts': 'Slack link status follows a remote sign-in',
+      'dashboard/src/hooks/useMemoryView.ts': "Core's Used in this chat follows the chat he keeps writing in, only while Core is open on a V2 brain (core-tek-ekran)",
       'dashboard/src/hooks/useAutomations.ts': 'the queue view (5 s) is mounted only while its panel is open',
       'dashboard/src/components/appLink/InboxWindow.tsx': 'the notification inbox window, open only while shown',
       'dashboard/src/components/shares/ShareSheet.tsx': "a guest's round on a shared board, followed only while the share sheet is open (enabled)",

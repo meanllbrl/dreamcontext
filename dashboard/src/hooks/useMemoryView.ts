@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../context/VaultContext';
 import { useMemoryVersionNumber } from '../memory-v1/version';
+import { pollMs } from '../lib/windowActivity';
 
 /**
  * The new memory in the app (plan hafiza-v2-arayuz C6): what the agent reads, the records, the
@@ -80,6 +81,8 @@ export interface RuleRow {
   reach: 'always' | 'path' | 'message';
   paths: string[];
   updatedAt: string;
+  /** The store's short headline, when it has one. */
+  headline?: string;
 }
 
 export interface RuleGroup { layer: RuleLayer; member?: string; rows: RuleRow[] }
@@ -197,6 +200,133 @@ export function useRuleAction() {
   return useMutation({
     mutationFn: (w: { id: string; op: 'keep' | 'drop' | 'undo' } | { id: string; op: 'edit'; text: string }) =>
       api.post(`/learned/${encodeURIComponent(w.id)}/${w.op}`, w.op === 'edit' ? { text: w.text } : {}),
+    onSuccess: (_r, w) => {
+      void queryClient.invalidateQueries({ queryKey: MEMORY_VIEW_KEY });
+      void queryClient.invalidateQueries({ queryKey: ['learned', w.id] });
+    },
+  });
+}
+
+// ─── Core as one explorer (plan core-tek-ekran C1, C3): types mirror src/lib/memory-explore.ts
+// and src/lib/chat-memory.ts ───
+
+export type ExploreKind =
+  | 'Knowledge' | 'Pattern' | 'Feature'
+  | 'Rule' | 'Preference'
+  | 'Fact' | 'Decision' | 'Value' | 'Check' | 'Alert'
+  | 'Core file' | 'Person';
+
+export type ExploreGroup = 'waiting' | 'generated' | 'rules' | 'facts' | 'project';
+
+export interface ExploreItem {
+  key: string;
+  kind: ExploreKind;
+  group: ExploreGroup;
+  browse: boolean;
+  title: string;
+  sub: string;
+  topic: string;
+  topics: string[];
+  paths: string[];
+  text: string;
+  tags: string[];
+  updatedAt: string;
+  waiting: boolean;
+  status?: string;
+}
+
+export interface ExploreIndex {
+  version: 2;
+  items: ExploreItem[];
+  counts: Record<ExploreGroup, number>;
+  builtMs: number;
+}
+
+export type TraceVia = 'start' | 'recall' | 'rules' | 'act-rule' | 'guide' | 'read' | 'search';
+export type TraceLevel = 'delivered' | 'opened' | 'cited';
+
+export interface TraceItem {
+  key: string | null;
+  kind: string;
+  title: string;
+  topic?: string;
+  via: TraceVia;
+  why?: string;
+  level: TraceLevel;
+  at: string;
+  tokens: number;
+  times: number;
+  quote?: string;
+  quoteAt?: string;
+  partial: boolean;
+}
+
+export interface ChatTrace {
+  version: 2;
+  id: string;
+  title: string;
+  turns: number;
+  tokens: number;
+  start?: { tokens: number; coreIds: string[]; at: string; partial: boolean; cancelled: boolean };
+  items: TraceItem[];
+  readMs: number;
+}
+
+export interface ChatList { version: 2; current: string | null; chats: { id: string; title: string; updatedAt: string }[] }
+
+export interface RuleHistoryStep { eid: string; at: string; op: 'create' | 'replace' | 'edit' | 'revert' | 'same'; text: string; why: string; revertable: boolean }
+
+export function useExplore() {
+  const api = useApi();
+  const on = useV2();
+  return useQuery({
+    queryKey: [...MEMORY_VIEW_KEY, 'explore'],
+    queryFn: () => api.get<ExploreIndex>('/memory/explore'),
+    enabled: on,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useChats() {
+  const api = useApi();
+  const on = useV2();
+  return useQuery({
+    queryKey: [...MEMORY_VIEW_KEY, 'chats'],
+    queryFn: () => api.get<ChatList>('/memory/chats'),
+    enabled: on,
+    refetchOnWindowFocus: true,
+  });
+}
+
+/** The chat's trace follows the chat while Core is open: on focus and every 15 s while visible. */
+export function useChatTrace(id: string | null) {
+  const api = useApi();
+  const on = useV2();
+  return useQuery({
+    queryKey: [...MEMORY_VIEW_KEY, 'chat', id],
+    queryFn: () => api.get<ChatTrace>(`/memory/chats/${encodeURIComponent(id ?? '')}`),
+    enabled: on && !!id,
+    refetchOnWindowFocus: true,
+    refetchInterval: () => pollMs(15_000),
+    retry: false,
+  });
+}
+
+/** A rule's card and its change history (`GET /api/learned/:id`, the cards' own read). */
+export function useRuleDetail(id: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['learned', id ?? '', 'history'],
+    queryFn: () => api.get<{ card: { id: string; text?: string; headline?: string }; history?: RuleHistoryStep[] }>(`/learned/${encodeURIComponent(id ?? '')}`),
+    enabled: !!id,
+  });
+}
+
+export function useRevertRule() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, eid }: { id: string; eid: string }) => api.post(`/learned/${encodeURIComponent(id)}/revert/${encodeURIComponent(eid)}`, {}),
     onSuccess: (_r, w) => {
       void queryClient.invalidateQueries({ queryKey: MEMORY_VIEW_KEY });
       void queryClient.invalidateQueries({ queryKey: ['learned', w.id] });

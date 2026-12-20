@@ -62,7 +62,7 @@ describe('C3: the chat trace', () => {
       '  [record] core/records.jsonl  (1k chars)',
       '    Why: The pear decision.',
       '    > Pears are out of scope this year because the trees are young',
-      '  [knowledge] tilki::knowledge/lesson-plans.md  (1k chars)',
+      '  [knowledge] peerlab::knowledge/lesson-plans.md  (1k chars)',
       '    Why: A peer page.',
     ].join('\n');
     const file = write([
@@ -102,7 +102,7 @@ describe('C3: the chat trace', () => {
     expect(by('doc:harvest-calendar')).toMatchObject({ via: 'recall', level: 'cited', why: 'Picking dates.' });
     expect(by('doc:harvest-calendar')!.quote).toMatch(/harvest-calendar says September/);
     expect(by('rec:r-5566778899')).toMatchObject({ via: 'recall', level: 'cited' });
-    expect(by(null, 'From tilki')).toMatchObject({ via: 'recall' });
+    expect(by(null, 'From peerlab')).toMatchObject({ via: 'recall' });
     // Every level is one of D7's three.
     expect(new Set(t.items.map((i) => i.level))).toEqual(new Set(['delivered', 'cited']));
     for (const i of t.items) expect(['delivered', 'opened', 'cited']).toContain(i.level);
