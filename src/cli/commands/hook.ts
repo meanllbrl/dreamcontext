@@ -634,17 +634,21 @@ export interface PromptRecall {
 
 /** Pick the model-free recall hits for one prompt (any mode but `off`): the judge's fallback and the raw mode. */
 export async function selectPromptRecall(prompt: string, root: string, recallMode: RecallMode, _deps: PromptRecallDeps = {}): Promise<PromptRecall> {
+  // The vault's bilingual search keywords (search-keywords.ts): the model-free side reads them as the judged one does.
+  const { keywordQuestionField } = await import('../../lib/when-lines.js');
+  const field = keywordQuestionField(root);
+  const kw = field ? { questions: field } : {};
   // The Haiku extractor is a `claude` call: under a Codex or Antigravity prompt hook it would spend
   // the owner's Claude account behind that tool's back (row 30). BM25 there, and the header says so.
   if (recallMode === 'haiku' && hookTool() !== null) {
-    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true }), label: 'BM25 · Haiku is Claude only', haiku: false };
+    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true, ...kw }), label: 'BM25 · Haiku is Claude only', haiku: false };
   }
   if (recallMode === 'haiku') {
     // The model-free side of the default mode: the judge's fallback when it is off or cannot run
     // (judgedPromptRecall is the default path; the old single-call index extractor is retired from the hook).
-    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true }), label: 'BM25', haiku: false };
+    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true, ...kw }), label: 'BM25', haiku: false };
   }
-  return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_INJECT_TOP_K, { collapseFamilies: true }), label: 'BM25', haiku: false };
+  return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_INJECT_TOP_K, { collapseFamilies: true, ...kw }), label: 'BM25', haiku: false };
 }
 
 /**
@@ -805,10 +809,10 @@ export async function judgedPromptRecall(
       cwd,
     };
   }
-  const { whenLinesLookup, whenLinesForContent } = await import('../../lib/when-lines.js');
+  const { whenLinesLookup, searchLinesForContent } = await import('../../lib/when-lines.js');
   // The question field (doc2query): the keyword search also matches each file's "needed when" lines.
   const questions = recallQuestionsOn(root, env)
-    ? questionField(whenLinesForContent(root, o.home), recallQuestionsWeight(env, QUESTION_WEIGHT))
+    ? questionField(searchLinesForContent(root, o.home), recallQuestionsWeight(env, QUESTION_WEIGHT))
     : undefined;
   const result = await judgedRecall(prompt, prev, corpus, root, {
     home: o.home, now, ...(questions ? { questions } : {}),

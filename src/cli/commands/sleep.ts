@@ -2472,7 +2472,7 @@ export function registerRecallCommand(program: Command): void {
         success(`Recall question field ${a}`);
         return;
       }
-      const { readWhenLines, vaultIdOf, pendingDocs, runWhenLinesWriter } = await import('../../lib/when-lines.js');
+      const { readWhenLines, vaultIdOf, pendingDocs, pendingKeywordDocs, runWhenLinesWriter } = await import('../../lib/when-lines.js');
       const { buildCorpusCached } = await import('../../lib/recall-corpus-cache.js');
       if (a === 'fill') {
         const r = await runWhenLinesWriter(root, { log: (l) => info(l) });
@@ -2481,9 +2481,13 @@ export function registerRecallCommand(program: Command): void {
         return;
       }
       if (a !== 'status') { warn(`Unknown action: ${a} (on | off | fill | status)`); process.exitCode = 1; return; }
-      const pending = pendingDocs(buildCorpusCached(root), readWhenLines(vaultIdOf(root))).length;
+      const corpus = buildCorpusCached(root);
+      const pending = pendingDocs(corpus, readWhenLines(vaultIdOf(root))).length;
+      const { readKeywords } = await import('../../lib/search-keywords.js');
+      const kwPending = pendingKeywordDocs(corpus, readKeywords(vaultIdOf(root))).length;
       console.log(header('Recall question field'));
       console.log(`  ${recallQuestionsOn(root) ? chalk.green('on') : chalk.dim('off')}; ${pending} file(s) without lines for their current version (\`dreamcontext recall questions fill\`)`);
+      console.log(`  Bilingual search keywords: ${process.env.DREAMCONTEXT_RECALL_KEYWORDS === '0' || process.env.DREAMCONTEXT_RECALL_KEYWORDS === 'off' ? chalk.dim('off (env)') : chalk.green('on')}; ${kwPending} file(s) without keywords for their current version (the same fill writes them)`);
     });
 
 }

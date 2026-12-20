@@ -384,7 +384,13 @@ async function currentVaultRecall(
     ...(types ? { types } : {}),
     ...(minLevel ? { minLevel } : {}),
   });
-  return { hits: bm25Search(query, corpus, topK, { collapseFamilies: true, aliasGroups: aliasGroups(loadProjectVocabulary(root)) }), corpusSize: corpus.length };
+  // The bilingual search keywords (search-keywords.ts) as the question field, as a turn's search reads them.
+  const { keywordQuestionField } = await import('../../lib/when-lines.js');
+  const kw = keywordQuestionField(root);
+  return {
+    hits: bm25Search(query, corpus, topK, { collapseFamilies: true, aliasGroups: aliasGroups(loadProjectVocabulary(root)), ...(kw ? { questions: kw } : {}) }),
+    corpusSize: corpus.length,
+  };
 }
 
 /**
