@@ -82,6 +82,10 @@ process.stdin.on('data', (c) => {
 process.stdin.on('end', () => { chain.then(() => process.exit(0)); });
 `;
 
+/** The running chat's row: the drawer's, or the glass home's (`pg-row-<vault>:mac:<id>` / `:tab:`). */
+const liveRow = (p, id) => projRow(p, 'proj').locator(`[data-testid="drawer-chat-row"][data-chat-id="${id}"]`)
+  .or(p.locator(`[data-testid="pg-row-proj:mac:${id}"] .pg-chat-row, [data-testid="pg-row-proj:tab:${id}"] .pg-chat-row`));
+
 const report = {
   pass: 0, fails: [],
   check(label, cond, detail) {
@@ -212,7 +216,7 @@ try {
     const macFirst = await until(() => JSON.stringify(mac.frames).includes(c.first.slice(0, 12)), 30000);
     report.check(`${c.name}: the Mac window gets the agent's first words`, macFirst, JSON.stringify(mac.frames.filter((f) => f.type === 'assistant' || f.type === 'result')).slice(0, 600));
     await expand(phone, 'proj');
-    const row = projRow(phone, 'proj').locator(`[data-testid="drawer-chat-row"][data-chat-id="${id}"]`);
+    const row = liveRow(phone, id);
     report.check(`${c.name}: the running chat is a drawer row`, await until(async () => (await row.count()) > 0, 20000));
     await row.first().click();
     report.check(`${c.name}: the chat opens on the phone`, await until(() => chatShown(phone), 15000));
@@ -238,7 +242,7 @@ try {
     for (let i = 0; i < 3; i++) { const x = phone.locator('.announcements-modal-close'); if (!(await x.count())) break; await x.first().click().catch(() => {}); await phone.waitForTimeout(300); }
     if (!(await chatShown(phone).catch(() => false))) {
       await expand(phone, 'proj').catch(() => {});
-      const row2 = projRow(phone, 'proj').locator(`[data-testid="drawer-chat-row"][data-chat-id="${id}"]`);
+      const row2 = liveRow(phone, id);
       if (await until(async () => (await row2.count()) > 0, 20000)) await row2.first().click({ timeout: 8000, force: true }).catch(() => {});
       await until(() => chatShown(phone), 15000);
     }
