@@ -57,8 +57,10 @@ export function acpRuntimeInstructions(label: string, runtime: { readonly model?
   return `<dreamcontext-runtime>\n${toolIdentity(label)}${asModel} No need to mention this otherwise. You can embed images, video and audio in your reply with Markdown image syntax and absolute file paths. Link any other file you produce by its absolute path.\n</dreamcontext-runtime>`;
 }
 
-/** At most this much briefing goes to Codex; a longer file is cut, never refused. */
-export const MAX_DEVELOPER_INSTRUCTIONS = 60_000;
+/** At most this much briefing goes to Codex; a longer file is cut, never refused. Sized for the
+ *  Super Agent's whole briefing: measured 2026-12-20 at ~55k with a 5-member team, and its tail
+ *  (`## Tools on this Mac`, the team) is what a cut drops first. */
+export const MAX_DEVELOPER_INSTRUCTIONS = 200_000;
 
 /**
  * The briefing as Codex's developer instructions, in Codex's words ({@link toolText}), after the

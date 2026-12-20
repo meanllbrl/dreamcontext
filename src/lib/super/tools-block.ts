@@ -95,6 +95,8 @@ export function renderToolsBlock(tools: readonly ToolInfo[], claudeModels: reado
   const body = [
     'Each child runs on one tool. Start one with `dreamcontext super delegate --tool <tool> --model <id> --prompt \'…\'`',
     '(`super pool add` takes the same flags). AI Team members (`super team ask`) run on their own tool.',
+    'Which tool when he names none: the model table\'s row, a Claude model while `claude` is ready below, whatever tool you run on',
+    '(`--model sonnet` = a Claude child). Another tool only when he names it or Claude is not ready; then its small, mid or large model, never its default by habit.',
     'Map the owner\'s words: "Gemini" or Google = antigravity, "GPT", OpenAI or ChatGPT = codex, Opus/Sonnet/Haiku = claude.',
     'A model he names is matched to the closest id below (family, version, size, high/medium/low), never refused; none',
     'close: tell him which ones this Mac has. A tool that is not ready: tell him the one step, never start it there.',

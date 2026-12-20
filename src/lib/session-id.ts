@@ -26,8 +26,16 @@ export function sessionTool(env: NodeJS.ProcessEnv = process.env): 'codex' | 'an
  * Super children (a84c882b7) and new standalone automations (b4a10d27f) stay on Codex; every other
  * session (Claude, Antigravity, a terminal) names none, so the job takes the default.
  */
-export function inheritedJobTool(env: NodeJS.ProcessEnv = process.env): 'codex' | undefined {
+export function inheritedJobTool(env: NodeJS.ProcessEnv = process.env, model?: string): 'codex' | undefined {
+  // A Claude model named for the job is a Claude job (the Super's cheapest-that-fits rows name
+  // Claude models): a Codex lead's `--model sonnet` must never start a Codex child on its default.
+  if (model !== undefined && isClaudeModelName(model)) return undefined;
   return sessionTool(env) === 'codex' ? 'codex' : undefined;
+}
+
+/** A Claude model as a job names it: an alias (`opus`, `sonnet[1m]`) or a full `claude-…` id. */
+export function isClaudeModelName(model: string): boolean {
+  return /^(?:opus|sonnet|haiku|fable)(?:\[[^\]]*\])?$|^claude-[a-z0-9.\-[\]]+$/i.test(model.trim());
 }
 
 /** Where the awake caller's own transcript is kept: which store, under which id. */

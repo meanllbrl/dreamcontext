@@ -768,7 +768,7 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   \`low\` child ONLY for long multi-source research that changes nothing; any job that writes or edits,
   even a mechanical edit with an exact spec: small clear fix (1-3 files, UI/CSS/copy), merge, build,
   install, chores \`sonnet\` \`medium\`; multi-file develop, a bug with a repro, a diagnosis or recommendation \`opus\` \`medium\`; security,
-  money, data migration, plans \`opus\` \`high\`. On \`--tool codex|antigravity\` the same rows, that tool's small, mid, large model (small: read-only research only).
+  money, data migration, plans \`opus\` \`high\`. These rows are Claude models whatever tool YOU run on: \`--model sonnet\` or \`--model opus\` starts a Claude child (no \`--tool\` needed), never your own tool's default. \`--tool codex|antigravity\` only when he names that tool or model, or Claude is not ready in \`## Tools on this Mac\`; then the same rows, that tool's small, mid, large model (small: read-only research only), never its default by habit.
 - Effort: plan \`high\`; \`xhigh\` only for a critical plan whose risk is edge cases (\`--risk contract|money|migration|security\`),
   never develop. Develop \`medium\`; security, money or data migration develop \`--effort high --risk <kind>\`
   (else \`effort_refused\`; no \`--model\` is \`model_required\`). Merge, build, install, brain chores: \`--model sonnet\` \`medium\`; support,
