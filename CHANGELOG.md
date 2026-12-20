@@ -2,6 +2,22 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.7] - 2026-12-21
+
+Stable release: everything from the 0.50.1-0.50.6 betas except Memory V2, plus the fixes since.
+
+- **Studio.** A flow opens side by side, one comment panel for every screen, and a draft comment is never lost.
+- **Phone and Mac in one chat.** Both can write into the same chat at the same time; nothing is shut out.
+- **Unread count.** It rises only for what comes back to you.
+- **One model table.** Claude, Codex and Gemini pick from one table: the server picks the model, refuses a weak one, and moves off Claude when it nears its limit. Each tool's model list follows that tool.
+- **Slack and routines.** Messages keep Slack's format; files and voice reach Slack and Telegram, and when they cannot, the reason is said.
+- **Permissions.** A domain allowed "always" is never asked again; a card approves only the words it opened with.
+- **Phone.** PDFs pan when zoomed and free their memory; the chat returns to the right conversation, sends smoothly and the keyboard closes cleanly; Codex chats stream live.
+- **Steadier app.** A thread no longer jumps on open, the sidebar never cuts the chat, the Super chat survives a restart, a sub-job says "done" once, a routine that reports nothing shows "unclear", Lab Refresh pulls the data, long rules are never dropped silently and GitHub task sync survives long bodies.
+- **Shorter instructions.** Agents read shorter instructions every turn and skills are about 5% shorter, with no rule lost.
+- **Beta channel only:** the one-line "Waiting for you" with its Review window, and the one-tap step card for an outward step (Settings › This machine › Beta).
+- **Off for now:** Memory V2 (no move offered off Beta; a project already on V2 stays on V2), bilingual search keywords (`DREAMCONTEXT_RECALL_KEYWORDS=on`) and the automatic cleanup that deletes old branches (`DREAMCONTEXT_AUTO_CLEAN=on`).
+
 ## [0.50.0] - 2026-12-01
 
 - **Refresh pulls the data too.** An insight can name its data-pull script (`pull: pull/refresh.mjs`); Refresh, Sync board and `lab sync` run it first, then read the fresh copy. If the pull fails, the card says so and keeps the last good numbers with their date, never showing old data as new. The script must live inside the brain: symlinks and paths outside it are refused.
