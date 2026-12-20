@@ -82,18 +82,11 @@ export async function checkedOutBranches(repo: string): Promise<Set<string> | nu
 
 const mtime = async (p: string): Promise<number> => { try { return (await fsp.stat(p)).mtimeMs; } catch { return 0; } };
 
-/** The local branches that count as home here: dev, beta, main, master and the main checkout's own. */
+/** The local branches that count as home here: dev, beta, main and master that exist (never the
+ *  checkout's current branch: a temporary one would hold work that later goes with it). */
 export async function localHomeBranches(repo: string): Promise<string[]> {
-  const out = new Set<string>();
-  const head = await git(repo, ['worktree', 'list', '--porcelain']);
-  if (head.code === 0) {
-    const first = head.stdout.split('\n\n')[0] ?? '';
-    const m = /^branch refs\/heads\/(.+)$/m.exec(first);
-    if (m && !m[1].startsWith('super/')) out.add(m[1].trim());
-  }
-  for (const b of ['dev', 'beta', 'main', 'master']) out.add(b);
   const real: string[] = [];
-  for (const b of out) if ((await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${b}`])).code === 0) real.push(b);
+  for (const b of ['dev', 'beta', 'main', 'master']) if ((await git(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${b}`])).code === 0) real.push(b);
   return real;
 }
 

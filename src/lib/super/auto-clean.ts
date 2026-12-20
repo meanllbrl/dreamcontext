@@ -237,10 +237,11 @@ export async function lastAutoClean(home: string = homedir()): Promise<AutoClean
 export const LOW_HELP_BYTES = 1024 ** 3;
 
 /** Is a round due? Pure. */
-export function autoCleanDue(last: Pick<AutoCleanRecord, 'at' | 'bytesFreed' | 'freeAfter'> | null, free: number | null, now: number): AutoCleanRecord['trigger'] | null {
+export function autoCleanDue(last: Pick<AutoCleanRecord, 'at' | 'bytesFreed' | 'freeAfter' | 'failed'> | null, free: number | null, now: number): AutoCleanRecord['trigger'] | null {
   const since = last === null ? Infinity : now - last.at;
   if (since >= AUTO_CLEAN_EVERY_MS) return 'hourly';
-  if (free !== null && free < LOW_FREE_BYTES && since >= LOW_RECHECK_MS) {
+  // A round that failed waits for the hourly one, low space or not (no retry loop).
+  if (free !== null && free < LOW_FREE_BYTES && since >= LOW_RECHECK_MS && !last?.failed) {
     const helped = !last || last.bytesFreed >= LOW_HELP_BYTES || last.freeAfter === null || free < last.freeAfter - LOW_HELP_BYTES;
     if (helped) return 'low-space';
   }

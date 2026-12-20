@@ -14,6 +14,7 @@ import {
 import {
   AUTO_CLEAN_EVERY_MS, LOW_FREE_BYTES, LOW_HELP_BYTES, LOW_RECHECK_MS, autoCleanDue, startCleanJob, readCleanJob, _cleanJobSettled, autoCleanLine, heldBranches, oldRunScratch, runScratchRoot,
 } from '../../src/lib/super/auto-clean.js';
+import { toRealSpelling } from '../../src/lib/super/worktree-sweep.js';
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -38,6 +39,17 @@ describe('classifyBranch', () => {
   });
 });
 
+describe('toRealSpelling (the in-use guard reads lsof\'s real paths)', () => {
+  it('turns the root into its real spelling and leaves real-spelled paths alone', () => {
+    const root = '/var/folders/ab/T';
+    const realRoot = '/private/var/folders/ab/T';
+    expect(toRealSpelling('/private/var/folders/ab/T/dreamcontext-runs/x/f', root, realRoot)).toBe('/private/var/folders/ab/T/dreamcontext-runs/x/f');
+    expect(toRealSpelling('/var/folders/ab/T/dreamcontext-runs/x/f', root, realRoot)).toBe('/private/var/folders/ab/T/dreamcontext-runs/x/f');
+    expect(toRealSpelling('node run.mjs /var/folders/ab/T/a /private/var/folders/ab/T/b', root, realRoot)).toBe('node run.mjs /private/var/folders/ab/T/a /private/var/folders/ab/T/b');
+    expect(toRealSpelling('/same/x', '/same', '/same')).toBe('/same/x');
+  });
+});
+
 describe('autoCleanDue', () => {
   const rec = (agoMs: number, freed = 0, freeAfter: number | null = LOW_FREE_BYTES / 2) => ({ at: NOW - agoMs, bytesFreed: freed, freeAfter });
   it('runs hourly, and early on low space only when a round can help', () => {
@@ -54,6 +66,9 @@ describe('autoCleanDue', () => {
     // Space fell since: again.
     expect(autoCleanDue(rec(LOW_RECHECK_MS, 0, low), low - 2 * LOW_HELP_BYTES, NOW)).toBe('low-space');
     expect(autoCleanDue(rec(1000), null, NOW)).toBeNull();
+    // A failed round waits for the hourly one, low space or not.
+    expect(autoCleanDue({ ...rec(LOW_RECHECK_MS, 0, null), failed: true }, low, NOW)).toBeNull();
+    expect(autoCleanDue({ ...rec(AUTO_CLEAN_EVERY_MS, 0, null), failed: true }, low, NOW)).toBe('hourly');
   });
 });
 
