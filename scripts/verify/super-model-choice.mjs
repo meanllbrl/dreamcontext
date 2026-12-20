@@ -132,8 +132,8 @@ try {
   for (const x of rows) console.log(`    ${x.kind} ${x.mode ?? '-'} tool=${x.tool} model=${x.model ?? '-'} effort=${x.effort ?? '-'} · ${String(x.brief ?? '').slice(0, 60)}`);
   const plan = rows.find((x) => x.mode === 'plan');
   const fix = rows.find((x) => x !== plan);
-  check('the plan row is the table\'s: Claude opus high', plan && plan.tool === 'claude' && /^opus/.test(plan.model ?? '') && plan.effort === 'high', JSON.stringify(plan));
-  check('the small fix row is the table\'s: Claude sonnet medium', fix && fix.tool === 'claude' && /^sonnet/.test(fix.model ?? '') && (fix.effort ?? 'medium') === 'medium', JSON.stringify(fix));
+  check('the plan row is the table\'s: Claude opus high', plan && plan.tool === 'claude' && /^(?:claude-)?opus/.test(plan.model ?? '') && plan.effort === 'high', JSON.stringify(plan));
+  check('the small fix row is the table\'s: Claude sonnet medium', fix && fix.tool === 'claude' && /^(?:claude-)?sonnet/.test(fix.model ?? '') && (fix.effort ?? 'medium') === 'medium', JSON.stringify(fix));
 } finally {
   stop();
 }
