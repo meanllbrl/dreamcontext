@@ -30,9 +30,6 @@ export interface ModelRouteIn {
   ready: () => readonly OtherTool[];
   /** No Claude account has room (tool-headroom.ts `claudeNearLimit`). */
   claudeNear: boolean;
-  /** Claude is not signed in on this Mac (tools-block `claudeSignedIn`): a Claude child cannot
-   *  start at all, so the job moves even to an unproven (`?`) cell rather than die at login. */
-  claudeOut?: boolean;
   rooms: (tool: FactTool) => readonly AccountRoom[];
   /** The route's own refusals for a candidate (`modelRefusal`, a member crew's `crewToolRefusal`). */
   refused: (tool: OtherTool, model: string) => string | null;
@@ -127,18 +124,17 @@ export function settleModel(i: ModelRouteIn): ModelRouteOut {
  */
 export function rerouteClaude(i: Omit<ModelRouteIn, 'tool'>): Extract<ModelRouteOut, { ok: true }> | null {
   const row = rowOfJob({ mode: i.mode, model: i.model, risk: i.risk, worktree: i.worktree });
-  if ((i.claudeNear || i.claudeOut) && !i.claudeOnly && !i.words.some((w) => CLAUDE_WORD.test(w))) {
+  if (i.claudeNear && !i.claudeOnly && !i.words.some((w) => CLAUDE_WORD.test(w))) {
     let best: { tool: OtherTool; cell: Cell; account: string } | null = null;
     for (const t of i.ready()) {
       const got = cellWithAccount(row, t, i.rooms(t));
-      if (!got || (!got.cell.proven && !i.claudeOut) || i.refused(t, got.cell.id)) continue;
-      const better = !best || (got.cell.proven && !best.cell.proven)
-        || (got.cell.proven === best.cell.proven && priceOf(t, got.cell.id) < priceOf(best.tool, best.cell.id))
-        || (got.cell.proven === best.cell.proven && priceOf(t, got.cell.id) === priceOf(best.tool, best.cell.id) && (got.cell.speedRank ?? 99) < (best.cell.speedRank ?? 99));
+      if (!got || !got.cell.proven || i.refused(t, got.cell.id)) continue;
+      const better = !best || priceOf(t, got.cell.id) < priceOf(best.tool, best.cell.id)
+        || (priceOf(t, got.cell.id) === priceOf(best.tool, best.cell.id) && (got.cell.speedRank ?? 99) < (best.cell.speedRank ?? 99));
       if (better) best = { tool: t, cell: got.cell, account: got.account };
     }
     if (best) {
-      const why = i.claudeOut ? 'Claude not signed in' : 'Claude near its limit';
+      const why = 'Claude near its limit';
       return {
         ok: true, tool: best.tool, model: best.cell.id,
         ...(best.cell.effort ? { effort: i.effort ?? best.cell.effort } : { dropEffort: true as const }),

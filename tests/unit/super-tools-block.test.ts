@@ -319,6 +319,11 @@ describe('the Model table (plan model-bilgisi D4, criterion 4)', () => {
       expect(claudeSignedIn(empty, {})).toBe(false); // parsed whole, no login
       writeFileSync(join(empty, '.claude.json'), '{"oauthAccount": {"emailAdd'); // half written
       expect(claudeSignedIn(empty, {})).toBe(true);
+      writeFileSync(join(empty, '.claude.json'), '{"numStartups": 3}');
+      writeFileSync(join(empty, '.zshrc'), 'alias ll="ls -l"\nexport CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n'); // the server's env lacks it
+      expect(claudeSignedIn(empty, {})).toBe(true);
+      writeFileSync(join(empty, '.zshrc'), '# export CLAUDE_CODE_OAUTH_TOKEN=\n');
+      expect(claudeSignedIn(empty, {})).toBe(false);
     } finally { rmSync(empty, { recursive: true, force: true }); }
   });
 

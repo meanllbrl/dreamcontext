@@ -144,7 +144,6 @@ import { asCatalogTool, modelRefusal } from '../../lib/model-catalog.js';
 import { familiesNamedIn } from '../../lib/model-pick.js';
 import { accountsWithRoom, claudeNearLimit, readyOtherTools } from '../../lib/super/tool-headroom.js';
 import { rerouteClaude, reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
-import { claudeSignedIn } from '../../lib/super/tools-block.js';
 import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome } from '../chat-park.js';
 import { findChildShells, signalShells, type ClosedShell, type FoundShells } from '../child-shells.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
@@ -3411,7 +3410,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         model: job.model, effort: job.effort, mode: job.mode,
         risk: rk.risk ?? context?.policy?.risk, worktree: !!job.worktree, words: jobWords(context, null, ow.grant),
         claudeOnly: job.sleep === true || claudeOnlyMcp(root, job.mcp ?? []),
-        ready: readyOtherTools, claudeNear: !job.tool && claudeNearLimit(), claudeOut: !job.tool && !claudeSignedIn(homedir()),
+        ready: readyOtherTools, claudeNear: !job.tool && claudeNearLimit(),
         rooms: (t: Parameters<typeof accountsWithRoom>[0]) => accountsWithRoom(t),
         refused: (t: OtherTool, m: string) => modelRefusal(t, m) ?? (crewSlug ? crewToolRefusal(t, narrowestMode('bypassPermissions', root, [crewSlug])) : null),
       });
