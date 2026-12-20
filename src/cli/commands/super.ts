@@ -655,11 +655,18 @@ export function registerSuperCommand(program: Command): void {
     .action((o: { topic: string; repo?: string }) => run('returns-ask', { topic: o.topic, ...(o.repo !== undefined ? { repo: o.repo } : {}) }));
 
   s.command('clean')
-    .description('Give disk back from ~/.claude-worktrees. A DRY RUN by default: JSON of what would go (ended children\'s clean worktrees on a branch, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, this repo\'s old test temp), totals per category, and what stays with the reason (in use by a process, the global CLI\'s target, a live or asking child, uncommitted changes, commits on no other branch or remote, recent). Deletes only with --apply; ask the owner first. Branches are always kept')
-    .option('--apply', 'Really remove what the dry run lists (each row re-checked first)')
+    .description('Leftovers clean themselves: the app runs this round hourly and at once on low disk space, with no button (last round: super state machine.autoClean, log ~/.dreamcontext/logs/auto-clean.log). This command starts a round in the BACKGROUND and answers at once. A DRY RUN by default: what would go (ended children\'s clean worktrees, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, our old test temp and run scratch, branches whose work is home, unmerged branches idle 7+ days after a git bundle in ~/.dreamcontext/backups/branches) and what stays with the reason (in use, the global CLI\'s target, a live or asking child, uncommitted changes, commits on no other ref, recent). --apply runs one round now. Read the result with --result')
+    .option('--apply', 'Run one cleaning round now (each row re-checked first)')
     .option('--dry-run', 'Only list (the default; kept for older callers)')
-    .action((o: { apply?: boolean; dryRun?: boolean }) => {
+    .option('--result', 'Print the last background clean job\'s result (local read: any session, no server)')
+    .action(async (o: { apply?: boolean; dryRun?: boolean; result?: boolean }) => {
       if (o.apply && o.dryRun) { usage('--apply and --dry-run contradict each other: pick one'); return; }
+      if (o.result) {
+        const { readCleanJob, cleanJobPath } = await import('../../lib/super/auto-clean.js');
+        const j = await readCleanJob();
+        process.stdout.write(JSON.stringify(j ?? { state: 'none', message: `no clean job has run yet (${cleanJobPath()})` }, null, 2) + '\n');
+        return;
+      }
       return run('clean', { apply: o.apply === true });
     });
 

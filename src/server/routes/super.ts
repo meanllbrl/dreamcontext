@@ -105,7 +105,7 @@ import {
   MERGE_RETURNS_MS, WorktreeRefused, bounded, childCheckout, createChildWorktree, discardFreshWorktree, git, mergeChildren, reattachChildWorktree, removeChildWorktree, seedChildDeps, repoOfWorktree,
   worktreeStatus, plannedChildWorktree, type CreatedWorktree, type MergeChild,
 } from '../../lib/super/worktrees.js';
-import { pendingReturns } from '../../lib/super/returns.js';
+import { pendingReturns, runningStamp } from '../../lib/super/returns.js';
 import { renderReturnsPage } from '../../lib/super/returns-page.js';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
 import { DEFAULT_READ_BYTES, readLastReply, readTail, renderNeutralRead, renderTail } from '../../lib/super/transcript-tail.js';
@@ -138,7 +138,11 @@ import { readLimitSignal } from '../../lib/claude-limit-signal.js';
 import { SUCCESSOR_STOP_TEXT, ownershipWarnings, succeedChild } from '../../lib/super/succession.js';
 import { addToOutbox, keepFirstPrompt } from '../../lib/super/outbox.js';
 import { cachedLeftovers, defaultPlaces, diskUsage, forgetLeftovers, oldTestTmp } from '../../lib/super/disk-leftovers.js';
-import { applySweep, holdForResume, machineGuards, noteWorkBranch, planSweep, publicPlan, removingWorktrees, sweepEnded } from '../../lib/super/worktree-sweep.js';
+import { heldBranches, lastAutoClean, lockedRound, oldRunScratch, startAutoClean, startCleanJob } from '../../lib/super/auto-clean.js';
+import { planBranchPrune } from '../../lib/super/branch-prune.js';
+import { readLinkedRepoRegistry } from '../../lib/linked-repos.js';
+import { listVaults as listAllVaults } from '../../lib/vaults.js';
+import { holdForResume, machineGuards, noteWorkBranch, planSweep, publicPlan, readSuperRecords, removingWorktrees, sweepEnded } from '../../lib/super/worktree-sweep.js';
 import { readMachineFacts } from './machine.js';
 import { homedir, tmpdir } from 'node:os';
 import { picturesToPull, planImageGroup, type ImageChain, type ImageGroupPlan } from '../../lib/super/image-group.js';
@@ -921,6 +925,35 @@ const TIDY_IO: TidyIo = {
   // D14: the ended-child janitor, hourly per vault (never on the first tick: start-up just ran it).
   janitor: (root) => sweepEnded({ root: superWorktreeRoot(), contextRoot: root, trigger: 'hourly' }),
 };
+
+/**
+ * Leftovers clean themselves (auto-clean.ts): the full sweep and the branch prune, hourly and at
+ * once on low space, with no button. Every vault's live chats hold their worktrees and branches.
+ */
+export function startSuperAutoClean(): void {
+  startAutoClean(() => {
+    const roots = listAllVaults().map((v) => join(v.path, '_dream_context')).filter((r) => existsSync(r));
+    const liveWorktrees = new Map<string, string>();
+    const liveChildren = new Map<string, string>();
+    return {
+      installedSha: runningStamp()?.sha ?? null,
+      liveWorktrees, liveChildren,
+      contextRoot: async () => {
+        for (const r of roots) {
+          try {
+            const st = await readSuperState(r, superSanitizeOpts());
+            for (const [sid, ch] of Object.entries(st.children)) {
+              if (!isLiveChat(sid)) continue;
+              liveChildren.set(sid, `child ${sid} runs right now`);
+              if (ch.worktree) liveWorktrees.set(ch.worktree, `child ${sid} runs right now`);
+            }
+          } catch { /* no Super record in that vault */ }
+        }
+        return roots[0] ?? null;
+      },
+    };
+  });
+}
 
 /** The super's last `open image|pdf|video`, per vault and kind (image-group.ts): the next one of
  *  that kind within the window joins its group. In memory: a restart only ends a chain. */
@@ -2750,7 +2783,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       // hold a delegate and owe the owner no message.
       const light = await lightModeNow(facts, readMachineFacts);
       const notes = machineNotes(machineRoom(facts, { lightMode: light.on }), light, facts.heat);
-      machine = { ...facts, claudeSessionsMeans: CLAUDE_SESSIONS_MEANS, notes, leftovers, leftoversMeasuredAt: left.measuredAt };
+      // The last automatic clean on this Mac (auto-clean.ts): what went, in one line.
+      const auto = await lastAutoClean();
+      const autoClean = auto ? { at: auto.at, trigger: auto.trigger, line: auto.line, freeAfter: auto.freeAfter } : null;
+      machine = { ...facts, claudeSessionsMeans: CLAUDE_SESSIONS_MEANS, notes, leftovers, leftoversMeasuredAt: left.measuredAt, autoClean };
     }
     // Container titles can be child text (an adopted chat's tab title or last reply): fenced
     // like every other child-derived string (D10).
@@ -3842,29 +3878,45 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
 
   clean: async (c, b, res) => {
     const root = c.who.contextRoot;
-    // A DRY RUN unless the caller says `apply: true` (deleting is irreversible; an older CLI
-    // that sent `{ dryRun: false }` only lists). The sweep covers every folder under
-    // ~/.claude-worktrees (worktree-sweep.ts): what goes, what stays and why.
+    // A DRY RUN unless the caller says `apply: true`. Either way a BACKGROUND job (field
+    // 2026-12-20: the sweep of 93 worktrees outlived the request, socket hang up twice): this
+    // answers at once, the job writes ~/.dreamcontext/super-clean.json, `super clean --result`
+    // reads it. `--apply` is one automatic round now (auto-clean.ts): sweep and branches.
     const apply = b.apply === true;
     const wtRoot = superWorktreeRoot();
     // This server's own view of a child is the freshest: a chat it runs is live, whatever the
     // record says yet.
     const live = new Map<string, string>();
+    const liveKids = new Map<string, string>();
     for (const [sid, ch] of Object.entries(c.state.children)) {
-      if (ch.worktree && isLiveChat(sid)) live.set(ch.worktree, `child ${sid} runs right now`);
+      if (!isLiveChat(sid)) continue;
+      liveKids.set(sid, `child ${sid} runs right now`);
+      if (ch.worktree) live.set(ch.worktree, `child ${sid} runs right now`);
     }
-    const take = async () => machineGuards(wtRoot, root, homedir(), live);
-    const { guards, warnings, root: realRoot } = await take();
-    const plan = await planSweep({ root: realRoot, guards, testTmp: await oldTestTmp(tmpdir()), warnings });
-    if (!apply) { ok(res, { dryRun: true, ...publicPlan(plan) }); return; }
-    const fresh = (await take()).guards;
-    // Each removal is re-checked right before it acts and written into its child's OWN record
-    // (main or member), inside applySweep (recheckBeforeActing, noteWorkBranch).
-    const result = await applySweep(plan, fresh, { contextRoot: root, home: homedir() });
-    forgetLeftovers();
+    const installedSha = runningStamp()?.sha ?? null;
+    const dry = async () => {
+      const { guards, warnings, root: realRoot } = await machineGuards(wtRoot, root, homedir(), live);
+      const plan = await planSweep({ root: realRoot, guards, testTmp: await oldTestTmp(tmpdir()), scratch: await oldRunScratch(homedir(), tmpdir()), warnings });
+      // The branches a round would delete (home) or bundle then delete (old, unmerged).
+      const repos = new Set<string>(Object.values(readLinkedRepoRegistry(homedir())));
+      for (const i of plan.items) if (i.repo) repos.add(i.repo);
+      const { records, unsure } = readSuperRecords(root, homedir());
+      const branches = unsure ? { items: [], kept: [], warnings: [unsure] } : await planBranchPrune({ repos: [...repos], held: heldBranches(records, liveKids), installedSha });
+      return { dryRun: true, ...publicPlan(plan), branches: { items: branches.items, keptCount: branches.kept.length, warnings: branches.warnings } };
+    };
+    const wet = async () => {
+      const r = await lockedRound({ contextRoot: root, liveWorktrees: live, liveChildren: liveKids, installedSha, trigger: 'manual' });
+      forgetLeftovers();
+      if (r === 'busy') return { dryRun: false, busy: true, message: 'an automatic clean round is running right now; its line lands in super state machine.autoClean' };
+      return { dryRun: false, ...(r ?? { failed: true }) };
+    };
+    const job = await startCleanJob({ apply, run: apply ? wet : dry });
     ok(res, {
-      dryRun: false, ...result,
-      branchesKept: plan.items.filter((i) => result.removed.includes(i.path) && i.category !== 'build-output' && i.branch).map((i) => i.branch),
+      started: job.started, apply, resultFile: job.file,
+      message: job.started
+        ? `started in the background; read the result with: dreamcontext super clean --result`
+        : 'a clean job is already running; read it with: dreamcontext super clean --result',
+      lastAutoClean: await lastAutoClean(),
     });
   },
 

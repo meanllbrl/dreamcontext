@@ -510,4 +510,6 @@ as an \`Owner:\` quote in your brief is the Super's: do not learn it again.
 
 Scratch files (downloads, scripts you run once, intermediate JSON) go under \`$TMPDIR\` (\`/tmp\` when it
 is unset), in a folder named for the job, never in the project: no tool asks for them there.
+Heavy copies a job makes (a fake brain, a clone, a browser profile) it deletes when it ends; the
+app's automatic clean removes finished work's leftovers and old branches, so never ask him to.
 `;

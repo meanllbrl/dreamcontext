@@ -32,7 +32,7 @@ children that finish fast. Verbs are in
    running `claude` processes on the whole machine (every project, terminal tab, app chat and you);
    a child that is `starting`, parked or ended has none, so it is not the number of children (read
    those from `status`). Removing worktrees or files frees disk, never memory or swap: do not offer
-   it for a RAM squeeze. A `light mode is on` note is the app slowing its animations and polling:
+   it for a RAM squeeze. Disk cleans itself (`machine.autoClean`): never offer a cleanup. A `light mode is on` note is the app slowing its animations and polling:
    it holds no job and nothing needs closing or switching off.
    Heavy steps run one at a time per checkout (each worktree has its own lock) and share the
    machine's steps: at most 2 at once machine-wide, short checks (tsc, a few test files) counted

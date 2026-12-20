@@ -284,6 +284,11 @@ task log. Give every \`dreamcontext builder\` and \`dreamcontext ci wait\` call 
 
 ${NO_TASK_PATH}
 
+LEFTOVERS: every run removes its own heavy copies when it ends (a fake brain, a fake HOME, a
+browser profile, a clone, a worktree it made); only its result file and logs stay. A script that
+leaves them is broken: scratch goes under \`$TMPDIR/dreamcontext-runs/\` (\`scripts/lib/scratch.mjs\`
+where the repo has it), which the app's automatic clean empties after a day.
+
 ## 0. Set up
 
   S=<task-slug>

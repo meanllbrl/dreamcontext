@@ -47,7 +47,7 @@ function superRecordPaths(root: string): Array<{ id: SuperId; path: string }> {
  * Removing a worktree goes through `git worktree remove` (never `--force`): the branch stays.
  */
 
-export const SWEEP_CATEGORIES = ['child-worktree', 'release-worktree', 'stale-worktree', 'build-output', 'test-tmp'] as const;
+export const SWEEP_CATEGORIES = ['child-worktree', 'release-worktree', 'stale-worktree', 'build-output', 'test-tmp', 'run-scratch'] as const;
 export type SweepCategory = typeof SWEEP_CATEGORIES[number];
 
 export const KEEP_REASONS = [
@@ -411,12 +411,14 @@ const ownerOf = (row: EndedRow | undefined) => (row ? { child: row.child, superI
 /** Look at every folder under `root` and say what would go and what stays. Removes nothing. */
 export async function planSweep(o: {
   root: string; guards: SweepGuards; testTmp?: readonly string[]; now?: number; warnings?: string[];
+  /** Measurement, benchmark and verify scratch folders left behind (auto-clean.ts `oldRunScratch`). */
+  scratch?: readonly string[];
   inspect?: (p: string) => Promise<WorktreeFacts>;
 }): Promise<SweepPlan> {
   const now = o.now ?? Date.now();
   const facts = await pool(await folders(o.root), 6, o.inspect ?? inspectWorktree);
   const verdicts = facts.map((f) => ({ f, v: classify(f, o.guards, now) }));
-  const sizes = await diskUsage([...facts.flatMap((f) => [f.path, ...f.heavy]), ...(o.testTmp ?? [])], 600_000);
+  const sizes = await diskUsage([...facts.flatMap((f) => [f.path, ...f.heavy]), ...(o.testTmp ?? []), ...(o.scratch ?? [])], 600_000);
   const size = (p: string) => sizes.get(p) ?? 0;
   const items: SweepItem[] = [];
   const kept: KeptItem[] = [];
@@ -435,6 +437,13 @@ export async function planSweep(o: {
     items.push({
       category: 'test-tmp', path: dirname(tests[0]), bytes: tests.reduce((n, t) => n + size(t), 0), count: tests.length,
       why: 'this repo\'s own test temp folders, older than a day', remove: [...tests],
+    });
+  }
+  const scratch = o.scratch ?? [];
+  if (scratch.length) {
+    items.push({
+      category: 'run-scratch', path: dirname(scratch[0]), bytes: scratch.reduce((n, t) => n + size(t), 0), count: scratch.length,
+      why: 'measurement, benchmark and verify scratch left behind, older than a day', remove: [...scratch],
     });
   }
   items.sort((a, b) => b.bytes - a.bytes);
@@ -508,7 +517,7 @@ export async function applySweep(plan: SweepPlan, guards: SweepGuards, o: {
   let bytesFreed = 0;
   for (const item of plan.items) {
     try {
-      if (item.category === 'test-tmp') {
+      if (item.category === 'test-tmp' || item.category === 'run-scratch') {
         for (const t of item.remove ?? []) await fsp.rm(t, { recursive: true, force: true });
       } else {
         // In `removing` FIRST (a resume from here waits), then the one recheck, then act.
@@ -546,7 +555,7 @@ export async function applySweep(plan: SweepPlan, guards: SweepGuards, o: {
           }
         } finally { removing.delete(item.path); }
       }
-      if (item.category === 'test-tmp') removed.push(...(item.remove ?? [])); else removed.push(item.path);
+      if (item.category === 'test-tmp' || item.category === 'run-scratch') removed.push(...(item.remove ?? [])); else removed.push(item.path);
       bytesFreed += item.bytes;
       await o.onRemoved?.(item);
     } catch (err) {
@@ -558,7 +567,7 @@ export async function applySweep(plan: SweepPlan, guards: SweepGuards, o: {
 
 /** The plan as JSON for the CLI: the test temp row without its thousands of paths. */
 export function publicPlan(plan: SweepPlan): SweepPlan {
-  return { ...plan, items: plan.items.map((i) => (i.category === 'test-tmp' ? { ...i, remove: undefined } : i)) };
+  return { ...plan, items: plan.items.map((i) => (i.category === 'test-tmp' || i.category === 'run-scratch' ? { ...i, remove: undefined } : i)) };
 }
 
 /** The plan as a few readable lines (the dry-run report). */

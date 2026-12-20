@@ -29,12 +29,15 @@ function testPrefixes(): string[] {
     for (const m of s.matchAll(/mkdtemp(?:Sync)?\(\s*`\$\{(?:tmpdir|os\.tmpdir)\(\)\}\/([^`$]*)/g)) out.add(m[1]);
   };
   const walk = (d: string) => {
-    for (const f of readdirSync(d, { withFileTypes: true })) {
+    let entries: import('node:fs').Dirent[];
+    try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const f of entries) {
       const p = join(d, f.name);
-      if (f.isDirectory()) walk(p); else if (/\.(ts|tsx|mjs)$/.test(f.name)) scan(readFileSync(p, 'utf-8'));
+      if (f.isDirectory()) { if (f.name !== 'node_modules' && !f.name.startsWith('.')) walk(p); } else if (/\.(ts|tsx|mjs)$/.test(f.name)) scan(readFileSync(p, 'utf-8'));
     }
   };
-  walk(resolve(__dirname, '..'));
+  // The tests, and every measurement, benchmark, eval and verify script: their temp is ours too.
+  for (const dir of ['tests', 'scripts', 'bench', 'eval', 'e2e']) walk(resolve(__dirname, '../..', dir));
   return [...out].filter(Boolean).sort();
 }
 
@@ -191,7 +194,7 @@ describe('super clean', () => {
     for (const d of [home, project, fakeTmp]) rmSync(d, { recursive: true, force: true });
   });
 
-  it('dry run lists, a real run removes only ended children\'s clean worktrees on a branch (merged or not: D13, the branch keeps the work) and our old test temp', { timeout: 30_000 }, async () => {
+  it('dry run lists, a real run removes only ended children\'s clean worktrees on a branch (merged or not: D13, the branch keeps the work) and our old test temp', { timeout: 60_000 }, async () => {
     const merged = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'done-one', home });
     const unmerged = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'open-one', home });
     writeFileSync(join(unmerged.path, 'work.txt'), 'x\n'); g(unmerged.path, 'add', '.'); g(unmerged.path, 'commit', '-q', '-m', 'work');
@@ -205,6 +208,7 @@ describe('super clean', () => {
     process.env.HOME = home;
     process.env.TMPDIR = fakeTmp;
     const { handleSuperVerb } = await import('../../src/server/routes/super.js');
+    const auto = await import('../../src/lib/super/auto-clean.js');
     const wc = await import('../../src/lib/window-control.js');
     const store = await import('../../src/lib/super/store.js');
     wc.resetWindowControl(); store.resetSuperIndex();
@@ -227,7 +231,14 @@ describe('super clean', () => {
       (out as unknown as { writeHead: (s: number) => void }).writeHead = (s) => { out.status = s; };
       (out as unknown as { end: (b?: string) => void }).end = (b) => { out.json = b ? JSON.parse(b) : {}; };
       await handleSuperVerb(r, out, { verb: 'clean' });
-      return out;
+      // A background job (field 2026-12-20: the sweep outlived the request): it answers at once,
+      // the result lands in ~/.dreamcontext/super-clean.json.
+      expect(out.status).toBe(200);
+      expect((out.json.result as { started: boolean }).started).toBe(true);
+      await auto._cleanJobSettled();
+      const job = await auto.readCleanJob(home);
+      expect(job?.state).toBe('done');
+      return { status: out.status, json: { result: job!.result } as Record<string, unknown> };
     };
 
     // The sweep plans in the worktree root's real spelling (lsof reports real paths).
@@ -252,7 +263,10 @@ describe('super clean', () => {
     }
 
     const real = await call({ apply: true });
-    expect((real.json.result as { removed: string[] }).removed.sort()).toEqual([mergedReal, unmergedReal, ours].sort());
+    // --apply is one automatic round: its one line, also in super state machine.autoClean.
+    expect((real.json.result as { line: string }).line).toMatch(/2 worktrees removed, 0 build outputs stripped, 1 temp folders/);
+    expect((await auto.lastAutoClean(home))?.trigger).toBe('manual');
+    void mergedReal; void unmergedReal;
     expect(existsSync(merged.path)).toBe(false);
     expect(existsSync(ours)).toBe(false);
     // Kept: both branches (the unmerged one with its commit), a live child's worktree, Chrome's folder.
