@@ -2,7 +2,7 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
-## [Unreleased]
+## [0.50.0] - 2026-12-01
 
 - **Refresh pulls the data too.** An insight can name its data-pull script (`pull: pull/refresh.mjs`); Refresh, Sync board and `lab sync` run it first, then read the fresh copy. If the pull fails, the card says so and keeps the last good numbers with their date, never showing old data as new. The script must live inside the brain: symlinks and paths outside it are refused.
 - **The board's "who does it" menu.** The AI Team is one row; pressing it opens the members in the same menu, with a way back and arrow keys. Under a member's name is its role, never the start of its instructions. A project with no member keeps the row, which leads to adding one.
