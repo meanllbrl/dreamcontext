@@ -179,13 +179,21 @@ function docKind(slug: string, type?: string): ExploreKind {
 
 /** A page's opening in plain words: its description, then its first prose. */
 function docText(description: string, content: string): string {
-  const prose = content
-    .split('\n')
-    .filter((l) => l.trim() && !/^(#|```|---|\||<!--|!\[)/.test(l.trim()))
-    .join(' ')
-    .replace(/[*_`[\]]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  // Only the opening is kept, so stop reading lines once it is there (D13: whole pages cost 80 ms here).
+  const want = DOC_TEXT_CHARS - description.length;
+  const lines: string[] = [];
+  let have = 0;
+  let from = 0;
+  while (have < want && from < content.length) {
+    let to = content.indexOf('\n', from);
+    if (to < 0) to = content.length;
+    const l = content.slice(from, to).trim();
+    from = to + 1;
+    if (!l || /^(#|```|---|\||<!--|!\[)/.test(l)) continue;
+    lines.push(l);
+    have += l.length + 1;
+  }
+  const prose = lines.join(' ').replace(/[*_`[\]]/g, '').replace(/\s+/g, ' ').trim();
   return [description.trim(), prose].filter(Boolean).join(' · ').slice(0, DOC_TEXT_CHARS);
 }
 
@@ -207,30 +215,37 @@ function fileSig(path: string): string {
 /**
  * The record and rule rows are the slow part of the index (D13): they are kept per vault, home and
  * gate behind the stat signature of every file they read (the records store, each visible rule
- * store, the roster, this Mac's identity), so a write through the UI shows on the next read. A
- * short age bound covers what a rule's derivation reads from the clock.
+ * store, the roster, this Mac's identity, the member stores' folder), so a write through the UI
+ * shows on the next read. Which rule stores are visible is worked out once per fill: it asks git
+ * who this Mac is, which costs tens of ms a call. A short age bound covers that answer and what a
+ * rule's derivation reads from the clock.
  */
 const ROWS_MAX_AGE_MS = 30_000;
-const rowsMemo = new Map<string, { sig: string; at: number; items: ExploreItem[] }>();
+const rowsMemo = new Map<string, { files: string[]; sig: string; at: number; items: ExploreItem[] }>();
 
-function rowsSig(root: string, home: string): string {
-  const files = [join(root, RECORDS_REL), peopleJsonPath(root), join(home, '.dreamcontext', 'me', 'me.json')];
+function sigOf(files: readonly string[]): string {
+  return files.map((f) => `${f}=${fileSig(f)}`).join('|');
+}
+
+function rowFiles(root: string, home: string): string[] {
+  const files = [join(root, RECORDS_REL), peopleJsonPath(root), join(home, '.dreamcontext', 'me', 'me.json'), join(root, 'agents')];
   try {
     const loc = visibleStores(root, home, { personal: personalRulesVisible(root, home).visible });
     for (const ref of loc.refs()) files.push(ref.file);
   } catch { files.push('?'); }
-  return files.map((f) => `${f}=${fileSig(f)}`).join('|');
+  return files;
 }
 
 function recordAndRuleItems(root: string, home: string, gate: string | null | undefined): ExploreItem[] {
   const key = `${root}\u0000${home}\u0000${gate === undefined ? '~' : gate ?? ''}`;
-  const sig = rowsSig(root, home);
   const hit = rowsMemo.get(key);
-  if (hit && hit.sig === sig && Date.now() - hit.at < ROWS_MAX_AGE_MS) return hit.items;
+  if (hit && Date.now() - hit.at < ROWS_MAX_AGE_MS && sigOf(hit.files) === hit.sig) return hit.items;
+  const files = rowFiles(root, home);
+  const sig = sigOf(files);
   const items: ExploreItem[] = [];
   for (const r of recordsView(root, { home, ...(gate !== undefined ? { gate } : {}) }).rows) items.push(recordItem(r));
   for (const g of rulesView(root, { home }).groups) for (const r of g.rows) items.push(ruleItem(r, g.layer, g.member));
-  rowsMemo.set(key, { sig, at: Date.now(), items });
+  rowsMemo.set(key, { files, sig, at: Date.now(), items });
   return items;
 }
 

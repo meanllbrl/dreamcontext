@@ -178,7 +178,7 @@ const handleChatTrace: Handler = async (req, res, params, root) => {
   try {
     const { state, ms } = await foldTranscript(file);
     let title = '';
-    try { title = readSessionTitles(root).get(id) ?? readSessionTitles(root).get(raw) ?? ''; } catch { title = ''; }
+    try { const titles = readSessionTitles(root); title = titles.get(id) ?? titles.get(raw) ?? ''; } catch { title = ''; }
     sendJson(res, 200, { ...buildTrace(root, state, exploreIndex(root), { id, title }), readMs: ms });
   } catch (e) { failed(res, 'Reading the chat', e); }
 };

@@ -145,10 +145,14 @@ export function CoreExplorer({ focus, onNavigate }: { focus?: FocusTarget; onNav
   };
 
   const open = (key: string) => {
-    const next = rowFor(key);
+    let next = rowFor(key);
     if (!next) { setPendingKey(key); return; }
     if (row) setTrail((t) => pushTrail(t, { rowId: row.id, key: row.key, query, kind, topic, listScroll: listRef.current?.scrollTop ?? 0, readerScroll: readerRef.current?.scrollTop ?? 0 }));
-    if (!visible.some((v) => v.key === key) && filtering) { setQuery(''); setKind(''); setTopic(''); }
+    if (!visible.some((v) => v.key === key) && filtering) {
+      setQuery(''); setKind(''); setTopic('');
+      // The unfiltered list is what shows next: select its row, so a narrow window opens it in place.
+      next = groups.flatMap((g) => g.rows).find((r) => r.key === key) ?? next;
+    }
     setRow(next);
     setExpanded(true);
     if (readerRef.current) readerRef.current.scrollTop = 0;
@@ -167,7 +171,9 @@ export function CoreExplorer({ focus, onNavigate }: { focus?: FocusTarget; onNav
     if (!entry) return;
     setTrail(rest);
     setQuery(entry.query); setKind(entry.kind); setTopic(entry.topic);
-    setRow(rowFor(entry.key) ?? row);
+    // The list comes back as it was, so the row keeps the id it had there.
+    const was = rowFor(entry.key);
+    setRow(was ? { ...was, id: entry.rowId } : row);
     setExpanded(true);
     pendingScroll.current = { list: entry.listScroll, reader: entry.readerScroll };
   };
@@ -248,6 +254,10 @@ export function CoreExplorer({ focus, onNavigate }: { focus?: FocusTarget; onNav
     if (!trace && chatId && traceQ.isLoading) list = [<p key="l" className="cx-note">Reading this chat…</p>, ...list];
   }
 
+  // A narrow window opens the reader under its row; a row in no list (opened from a link) opens on top.
+  const listed = filtering ? visible : groups.flatMap((g) => g.rows);
+  const strayRow = narrow && expanded && row && !explore.isLoading && !listed.some((r) => r.id === row.id) ? renderRow(row) : null;
+
   return (
     <div className="cx" data-testid="core-explorer">
       <div className="cx-head">
@@ -280,7 +290,7 @@ export function CoreExplorer({ focus, onNavigate }: { focus?: FocusTarget; onNav
       </div>
       {notice && <div className="mv-ok" role="status" style={{ margin: '8px 0 0' }}>{notice}</div>}
       <div className="cx-main">
-        <section ref={listRef} className="cx-list" aria-label="Memories">{list}</section>
+        <section ref={listRef} className="cx-list" aria-label="Memories">{strayRow}{list}</section>
         <section ref={readerRef} className="cx-reader" aria-label="Selected memory">
           {!narrow && row && reader(row)}
           {!narrow && !row && index && <div className="cx-blank"><p>Pick a memory on the left to read it whole.</p></div>}
