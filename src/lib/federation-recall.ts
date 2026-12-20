@@ -7,6 +7,7 @@ import {
   type RecallHit,
 } from './recall.js';
 import { buildCorpusCached, peerCacheDir } from './recall-corpus-cache.js';
+import { keywordQuestionField } from './when-lines.js';
 import { listConnections } from './connections.js';
 import { listVaults, resolveVaultContextRoot, VaultError } from './vaults.js';
 
@@ -157,7 +158,10 @@ export function crossVaultRecall(
       .filter((doc) => isCurrent || opts.curatedPeers !== true || !isPeerNoise(doc, opts.types));
 
     const label = target.label ?? target.name;
-    const vaultHits = bm25Search(query, corpus, topK, { now });
+    // Each vault's bilingual search keywords on this Mac (search-keywords.ts), as its own search reads them:
+    // plain `memory recall` comes through here whenever a peer is connected.
+    const keywords = keywordQuestionField(contextRoot, home);
+    const vaultHits = bm25Search(query, corpus, topK, { now, ...(keywords ? { questions: keywords } : {}) });
     for (const h of vaultHits) {
       hits.push({
         hit: {

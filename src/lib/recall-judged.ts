@@ -18,6 +18,7 @@
  * confidence prompt, deliver >= 1): 34-35/57 owner must files, 79-81% precision, silent 7-8/9.
  */
 import { bm25Search, docKey, queryTermCount, strongRecallHit, tokenize, type CorpusDoc, type QuestionField } from './recall.js';
+import { keywordQuestionField } from './when-lines.js';
 import { blockDate, headingPathAt } from './recall-sections.js';
 import { loadStatuses } from './overrides.js';
 import { isTerminal, type StatusDef } from './task-status.js';
@@ -254,7 +255,10 @@ export async function judgeTurnLists(query: string, prev: string | null, corpus:
   const q2 = prev && prev.trim() ? `${query}\n${prev}` : null;
   const now = o.now ?? new Date();
 
-  const search = (q: string) => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, snippets: false, ...(o.questions ? { questions: o.questions } : {}) })
+  // The question field: the hook's own when `recall_questions` is on, else the vault's bilingual search keywords
+  // (search-keywords.ts), so every turn caller (the hook, the dashboard's shortlist, the worker) searches them.
+  const questions: QuestionField | undefined = o.questions ?? keywordQuestionField(root, o.home) ?? undefined;
+  const search = (q: string) => bm25Search(q, corpus, BM25_DEPTH, { now, collapseFamilies: true, snippets: false, ...(questions ? { questions } : {}) })
     .filter((h) => ok(h.doc));
   const wordHits = search(query);
   const words = wordHits.map((h) => docKey(h.doc));

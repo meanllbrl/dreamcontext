@@ -204,7 +204,7 @@ describe('needed-when lines', () => {
     expect(pendingDocs(corpus, readWhenLines(id, home))).toEqual([]);
     expect(whenLinesLookup(root, home)(docKey(curatedDocs(corpus)[0]!))).toEqual([expect.stringMatching(/^line \d$/)]);
     await runWhenLinesWriter(root, { home, corpus, call });
-    expect(call).toHaveBeenCalledTimes(1);
+    expect(call).toHaveBeenCalledTimes(2); // one lines batch and one search-keyword batch, nothing on the second run
     expect(readFileSync(join(home, '.dreamcontext', 'when-lines', `${id}.jsonl`), 'utf-8').trim().split('\n')).toHaveLength(r.written);
   });
 
