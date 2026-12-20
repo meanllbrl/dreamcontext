@@ -40,7 +40,7 @@ export interface ModelRouteIn {
 }
 
 export type ModelRouteOut =
-  | { ok: false; error: 'model_weak'; message: string }
+  | { ok: false; error: 'model_weak' | 'model_not_connected' | 'model_owner_only'; message: string }
   | {
     ok: true;
     tool?: OtherTool;
