@@ -53,7 +53,7 @@ import { handleWindowCommand } from './routes/window-control.js';
 import { handleChatPanelBrowser, handleChatPanelState, handlePanelVerb } from './routes/panel.js';
 import { handleBrowserImportImport, handleBrowserImportRemove, handleBrowserImportSites, handleBrowserImportSources, handleBrowserImportState } from './routes/browser-import.js';
 import { setWindowControlBase } from '../lib/window-control.js';
-import { armSuperSuccession, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperLater, handleSuperBrowser, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer, handleSuperFirstReadGet, handleSuperFirstReadPost } from './routes/super.js';
+import { armSuperSuccession, startSuperAutoClean, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperLater, handleSuperBrowser, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer, handleSuperFirstReadGet, handleSuperFirstReadPost } from './routes/super.js';
 import { closeAllPanelBrowsers, startPanelEndpoint, stopPanelEndpoint } from './panel-browser.js';
 import { serveStatic } from './static.js';
 import { handleHealthGet } from './routes/health.js';
@@ -2097,6 +2097,8 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       // Queued super sends a relaunch must not lose (lib/super/outbox.ts).
       .then(() => {
         armSuperOutbox(); armSuperSuccession();
+        // Leftovers clean themselves (auto-clean.ts): hourly, at once on low space, no button.
+        startSuperAutoClean();
         // D14: one ended-child janitor round per vault at start (then hourly from the tidy clock),
         // one vault after another, never awaited: removes ended children's clean worktrees, keeps
         // every branch, gives back what is home.

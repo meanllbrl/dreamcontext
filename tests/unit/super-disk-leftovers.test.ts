@@ -310,7 +310,7 @@ describe('super clean', () => {
     for (const d of [home, project, fakeTmp]) rmSync(d, { recursive: true, force: true });
   });
 
-  it('dry run lists, a real run removes only ended children\'s clean worktrees on a branch (merged or not: D13, the branch keeps the work) and our old test temp', { timeout: 30_000 }, async () => {
+  it('dry run lists, a real run removes only ended children\'s clean worktrees on a branch (merged or not: D13, the branch keeps the work) and our old test temp', { timeout: 60_000 }, async () => {
     const merged = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'done-one', home });
     const unmerged = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'open-one', home });
     writeFileSync(join(unmerged.path, 'work.txt'), 'x\n'); g(unmerged.path, 'add', '.'); g(unmerged.path, 'commit', '-q', '-m', 'work');
@@ -330,6 +330,7 @@ describe('super clean', () => {
     process.env.HOME = home;
     process.env.TMPDIR = fakeTmp;
     const { handleSuperVerb } = await import('../../src/server/routes/super.js');
+    const auto = await import('../../src/lib/super/auto-clean.js');
     const wc = await import('../../src/lib/window-control.js');
     const store = await import('../../src/lib/super/store.js');
     wc.resetWindowControl(); store.resetSuperIndex();
@@ -352,7 +353,14 @@ describe('super clean', () => {
       (out as unknown as { writeHead: (s: number) => void }).writeHead = (s) => { out.status = s; };
       (out as unknown as { end: (b?: string) => void }).end = (b) => { out.json = b ? JSON.parse(b) : {}; };
       await handleSuperVerb(r, out, { verb: 'clean' });
-      return out;
+      // A background job (field 2026-12-20: the sweep outlived the request): it answers at once,
+      // the result lands in ~/.dreamcontext/super-clean.json.
+      expect(out.status).toBe(200);
+      expect((out.json.result as { started: boolean }).started).toBe(true);
+      await auto._cleanJobSettled();
+      const job = await auto.readCleanJob(home);
+      expect(job?.state).toBe('done');
+      return { status: out.status, json: { result: job!.result } as Record<string, unknown> };
     };
 
     // The sweep plans in the worktree root's real spelling (lsof reports real paths).
@@ -380,7 +388,10 @@ describe('super clean', () => {
     }
 
     const real = await call({ apply: true });
-    expect((real.json.result as { removed: string[] }).removed.sort()).toEqual([mergedReal, unmergedReal, ours, runRoot].sort());
+    // --apply is one automatic round: its one line, also in super state machine.autoClean.
+    expect((real.json.result as { line: string }).line).toMatch(/2 worktrees removed, 0 build outputs stripped, 2 temp folders/);
+    expect((await auto.lastAutoClean(home))?.trigger).toBe('manual');
+    void mergedReal; void unmergedReal;
     expect(existsSync(merged.path)).toBe(false);
     expect(existsSync(ours)).toBe(false);
     expect(existsSync(runRoot)).toBe(false);

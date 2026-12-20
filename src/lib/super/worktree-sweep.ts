@@ -255,13 +255,23 @@ const run = (cmd: string, args: readonly string[], timeout = 30_000): Promise<{ 
   });
 });
 
+/**
+ * `text` with every `root/` turned into `realRoot/`, leaving what is already in the real spelling
+ * alone (review r2: on macOS `/var/folders/…/T` sits inside `/private/var/folders/…/T`, and a plain
+ * replace made lsof's real paths `/private/private/…`, so nothing ever matched).
+ */
+export function toRealSpelling(text: string, root: string, realRoot: string): string {
+  if (root === realRoot) return text;
+  return text.split(realRoot + sep).map((part) => part.split(root + sep).join(realRoot + sep)).join(realRoot + sep);
+}
+
 /** Every path a running process holds under `root` (lsof: cwd, txt, open files) and every
  *  command line naming `root`. `inUse: null` when either listing failed or came back partial. */
 export async function runningUses(root: string, realRoot: string = root): Promise<{ inUse: string[] | null; commands: string[] }> {
   const [lsof, ps] = await Promise.all([run('lsof', ['-n', '-P', '-w', '-F', 'n']), run('ps', ['-axww', '-o', 'command='])]);
   if (!lsof.ok || !ps.ok) return { inUse: null, commands: [] };
   // Either spelling of the root, always handed on in the real one (what the plan's paths use).
-  const real = (l: string) => (root === realRoot ? l : l.split(root + sep).join(realRoot + sep));
+  const real = (l: string) => toRealSpelling(l, root, realRoot);
   const names = (l: string) => l.includes(root) || l.includes(realRoot);
   const inUse = [...new Set(lsof.out.split('\n').filter((l) => l.startsWith('n') && names(l)).map((l) => real(l.slice(1))))];
   const commands = ps.out.split('\n').filter(names).map(real);
