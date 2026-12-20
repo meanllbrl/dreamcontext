@@ -4926,7 +4926,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       const firstRead = args.firstRead === true;
       // An explicit `--model` (an escalated `--model opus` job among them) is a pick: kept under Eco Plus.
       noteChatModelPick(childId, d.model);
-      const s = spawn(false, childId, false, 'chat', prepared.inline, d.model, true, prepared.token, false, d.effort, firstRead, d.mode) as ChatSession;
+      const s = spawn(false, childId, false, 'chat', prepared.inline, d.model, true, prepared.token, false, d.effort, firstRead, d.mode, d.account ?? '') as ChatSession;
       s.setSuperChild(true);
       // …and it STAYS marked until the server's push names it (the mark effect would otherwise
       // unmark it on the next roster change, before the push lands).

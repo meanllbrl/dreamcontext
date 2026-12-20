@@ -411,6 +411,28 @@ export async function protectedAutomationAccount(deps: PickDeps & { threshold?: 
 }
 
 /**
+ * The register ids of the Claude accounts a child may start on NOW (plan model-bilgisi D5): the
+ * same filter as {@link protectedAutomationAccount} (never "Only mine", signed out or refused; under
+ * the threshold on both windows) but from the cached readings only, never a probe. A reading of any
+ * age counts only when it PROVES the account past the threshold (`provenPastThreshold`): an
+ * unreadable or stale one is room (fail open toward the work). No register: `[null]` (the machine's
+ * own `~/.claude`) when it has room. Never throws.
+ */
+export function claudeAccountsWithRoom(deps: Pick<PickDeps, 'home' | 'now'> & { threshold?: number } = {}): (string | null)[] {
+  try {
+    const c = contextFor(deps);
+    const threshold = deps.threshold ?? agentThresholdFor(c.home);
+    if (threshold >= 100) return c.accounts.length ? c.accounts.filter((a) => !a.ownerOnly).map((a) => a.id) : [null];
+    const room = (dir: string): boolean => !provenPastThreshold(cachedUsage(dir), threshold, c.now);
+    if (c.accounts.length === 0) return room(c.fallback.configDir) ? [null] : [];
+    const out = signedOutAccounts(c.accounts, c.home, c.now);
+    return c.accounts
+      .filter((a) => !a.ownerOnly && !out.has(a.id) && !(c.rejectedUntil[a.id] && c.rejectedUntil[a.id]!.until > c.now) && room(a.configDir ?? c.home))
+      .map((a) => a.id);
+  } catch { return [null]; }
+}
+
+/**
  * The account a RESUME of an agent's session goes out on (an answer, a reply): the usual pick,
  * moved off an "Only mine" account to the first other signed-in one when one exists. Never
  * gated by the threshold: a person typed the message that resumes it.

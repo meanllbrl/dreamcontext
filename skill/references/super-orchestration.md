@@ -285,9 +285,10 @@ others are refused.
 | Sonnet | sonnet | fast | 2 / 10 | high |
 | Haiku | haiku | fastest | 0.1 / 0.5 | medium |
 
-Work type → setting (the owner: `xhigh` only where edge cases are the risk, else what fits). Decide it
-for every job before delegating, the cheapest that fits; a habit or a handoff line never sets it. The
-briefing carries this map in short (`tests/unit/super-model-map.test.ts` keeps the two agreeing):
+The `Model table` in `## Tools on this Mac` is the source for every tool: its rows (find, write, code,
+plan) are the kinds below, its claude column this map (`tests/unit/super-model-map.test.ts`). Decide it
+for every job, the cheapest that fits (`xhigh` only where edge cases are the risk); a habit or a handoff
+line never sets it:
 - a short lookup (find a file, a line, a status) is NOT a child (each opens with ~60k of context):
   run it as a sub-agent in your own turn (Agent tool, `model: haiku`, e.g. `dreamcontext-explore`)
   that only
@@ -434,9 +435,8 @@ block, `[super event]`/`[super events]`/`[super handover]`/`[super recap]` turn,
   side (`super open image <ref> <result> --present`) before you tell him it matches.
 - **A step only he can do** (D15): what it is in one plain sentence, why it is his in one, then the button,
   run card or link; never a service's internal name without what it is.
-- **Near his usage limit** (C5): a `[usage]` line in your turn is information only. No job waits, goes
-  to a smaller model or is delayed for it, and you never tell him about it (his rule, 25 Kas); only a real
-  limit error (a refused request) stops a job.
+- **Claude near its limit**: no job waits for it. The server moves a new Claude job to another tool's
+  proven cell at its start and says so (`on Codex: Claude near its limit`); nothing for you to do.
 - **Measure only what can change a decision** (owner 2026-12-20): an obvious fact (waiting jobs load
   the Mac) is taken as given, never proven. His memory measurement (old vs new, tokens read) always runs.
 - **The same card again is one card** (D6): a repeated `super ask` answers `repeated: true`; never re-send it.

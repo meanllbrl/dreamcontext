@@ -141,6 +141,9 @@ import { lastMainChainContext, readHandoffRecord, resolveHandoffFor } from '../.
 import { newWorkLead } from '../../lib/super/send-rotation.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
 import { asCatalogTool, modelRefusal } from '../../lib/model-catalog.js';
+import { familiesNamedIn } from '../../lib/model-pick.js';
+import { accountsWithRoom, claudeNearLimit, readyOtherTools } from '../../lib/super/tool-headroom.js';
+import { reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
 import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome } from '../chat-park.js';
 import { findChildShells, signalShells, type ClosedShell, type FoundShells } from '../child-shells.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
@@ -704,7 +707,12 @@ function containerArg(c: SuperCaller, b: Record<string, unknown>, res: ServerRes
   return id;
 }
 
-const ok = (res: ServerResponse, result: unknown) => sendJson(res, 200, { ok: true, result });
+/** Keys a verb adds to whatever its answer turns out to be (plan model-bilgisi C4: `rerouted`, `warning`). */
+const replyExtra = new WeakMap<ServerResponse, Record<string, unknown>>();
+const ok = (res: ServerResponse, result: unknown) => {
+  const x = replyExtra.get(res);
+  sendJson(res, 200, { ok: true, result: x && result && typeof result === 'object' && !Array.isArray(result) ? { ...result, ...x } : result });
+};
 
 /** A card or a group the record holds, by id (`super stack|float` take either). */
 function targetArg(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse): { id: string; group: boolean } | null {
@@ -1395,7 +1403,8 @@ function ownerWordsArg(c: SuperCaller, b: Record<string, unknown>): { grant?: { 
   const quote = b.ownerWords.replace(/\s+/g, ' ').trim().slice(0, 300);
   if (quote.length < 8) return { error: '--owner-words is his exact words, as text' };
   // Only a quote that itself asks for the effort (or names Fable) can be the grant; any other piece of his message proves nothing.
-  if (!asksForEffort(quote) && !FABLE_WORD_RE.test(quote.toLowerCase())) return { error: '--owner-words must be the part of his message that asks for the higher effort (or names Fable)' };
+  // …or names a model (plan model-bilgisi D8: his word lets a model the table calls weak run).
+  if (!asksForEffort(quote) && !FABLE_WORD_RE.test(quote.toLowerCase()) && !namesAModel(quote)) return { error: '--owner-words must be the part of his message that asks for the higher effort, or names Fable or the model' };
   const sid = c.state.session;
   const entry = sid ? superOwnerMsgEntry(sid) : null;
   const debts = (c.state.owed ?? []).filter((d) => d.kind === 'msg').map((d) => d.gist ?? '');
@@ -1403,6 +1412,18 @@ function ownerWordsArg(c: SuperCaller, b: Record<string, unknown>): { grant?: { 
     || quoteTypedHere(quote, { keys: [c.who.sessionId, sid].filter((k): k is string => !!k) });
   if (!found) return { error: 'owner_words_unverified' };
   return { grant: { ref: msgRef(quote), words: quote, at: Date.now() } };
+}
+/** Does a quote name a model: an id (`gpt-6-luna`, `gemini-…`, `claude-…`) or a family of the model table? */
+function namesAModel(quote: string): boolean {
+  return familiesNamedIn(quote).length > 0 || /(?<![a-z0-9])(?:gpt|gemini|claude)-[a-z0-9.-]+/i.test(quote);
+}
+/** The claude.ai connectors among `--mcp` names: a job needing one is tied to Claude. */
+function claudeOnlyMcp(root: string, names: readonly string[]): boolean {
+  if (!names.length) return false;
+  try {
+    const { local, connectors } = knownChildMcp(dirname(root));
+    return names.some((n) => connectors.has(n) && !local.has(n));
+  } catch { return false; }
 }
 /** C10: his message of this turn (or the `--origin` one) as a possible grant. */
 function turnGrant(c: SuperCaller, ref: string | undefined): { ref: string; words: string; at: number } | null {
@@ -1649,6 +1670,8 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
       // The child runs LEAN (D14): only these of the user's MCP servers ([] = none).
       mcp: job.mcp ?? [],
       ...(job.tool ? { tool: job.tool } : {}),
+      // The account the server chose for it (a reroute or a default fill: it offers the model and has room).
+      ...(job.tool && job.account ? { account: job.account } : {}),
       // A member Super's child (plan-r10 1): a one-time `crewTicket` the window passes on the
       // child's connection, which ties it to EXACTLY this super from its first spawn (the
       // `memberCrew` hint beside it only narrows). Main's frame carries neither, unchanged.
@@ -3338,6 +3361,31 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const trusted = fromRow ? !explicit : pred ? (!!pred.context?.policy && pred.context.policy.model === job.model && pred.context.policy.effort === (job.effort ?? pred.context.policy.effort)) || (!pred.context && !str(b.model) && !str(b.effort)) : false;
       const ow = ownerWordsArg(c, b);
       if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
+      // Plan model-bilgisi C4: his word, the default fill, the weak-model check, the reroute; on
+      // every path (a `--from` pool row too), before the policy and the existing checks run on the result.
+      if (succeeds === undefined) {
+        const crewSlug = memberOfSuperId(c.superId);
+        const settled = settleModel({
+          tool: job.tool as OtherTool | undefined, model: job.model, effort: job.effort, mode: job.mode,
+          risk: rk.risk ?? context?.policy?.risk, worktree: !!job.worktree, words: jobWords(context, null, ow.grant),
+          claudeOnly: job.sleep === true || claudeOnlyMcp(root, job.mcp ?? []),
+          ready: readyOtherTools, claudeNear: !job.tool && claudeNearLimit(),
+          rooms: (t) => accountsWithRoom(t), refused: (t, m) => modelRefusal(t, m) ?? (crewSlug ? crewToolRefusal(t, narrowestMode('bypassPermissions', root, [crewSlug])) : null),
+        });
+        if (!settled.ok) { refuse(res, 400, settled.error, settled.message); return; }
+        if (settled.tool) job.tool = settled.tool;
+        if (settled.model) job.model = settled.model;
+        if (settled.dropEffort) delete job.effort;
+        if (settled.effort) job.effort = settled.effort;
+        if (settled.account) job.account = settled.account;
+        if (settled.rerouted) {
+          const tail = reroutedSuffix(settled.rerouted.to);
+          job.title = `${job.title.slice(0, Math.max(0, MAX_TITLE - tail.length))}${tail}`;
+          if (job.brief) job.brief = `${job.brief}${tail}`;
+        }
+        const extraKeys = { ...(settled.rerouted ? { rerouted: settled.rerouted } : {}), ...(settled.warning ? { warning: settled.warning } : {}), ...(settled.filled ? { filled: settled.filled } : {}) };
+        if (Object.keys(extraKeys).length) replyExtra.set(res, extraKeys);
+      }
       if (!trusted && !(fromRow && !fromRow.context && !explicit)) {
         const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk ?? pred?.context?.policy?.risk, full: b.full === true || job.laneIntent === 'full' || (!!pred && childLaneFull(pred)), ownerAsked: !!ow.grant, ...(pred ? { prior: childPrior(pred) } : {}) }, jobWords(context, null, ow.grant));
         if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
@@ -4665,6 +4713,16 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
       const grant = ow.grant ?? turnGrant(c, originArg.ref);
       const nextMode = mode ?? ch.mode ?? 'basic';
+      // Plan model-bilgisi D8: a model the table calls weak for the work this child now does, unless his word names it.
+      if (model || mode) {
+        const weak = settleModel({
+          tool: ch.tool as OtherTool | undefined, model: model ?? ch.model, effort: effort ?? ch.effort, mode: nextMode,
+          risk: rk.risk ?? ch.context?.policy?.risk, worktree: !!ch.worktree, words: jobWords(ch.context, grant),
+          claudeOnly: true, ready: () => [], claudeNear: false, rooms: (t) => accountsWithRoom(t), refused: () => null,
+        });
+        if (!weak.ok) { refuse(res, 400, weak.error, weak.message); return; }
+        if (weak.warning) replyExtra.set(res, { warning: weak.warning });
+      }
       const v = childPolicy({ tool: ch.tool, mode: nextMode, model: model ?? ch.model, effort: effort ?? ch.effort, risk: rk.risk ?? ch.context?.policy?.risk, full: b.full === true || childLaneFull(ch), ownerAsked: !!ow.grant, prior: childPrior(ch) },
         jobWords(ch.context, grant), { lowerOnModeSwitch: !!mode && !effort && nextMode !== (ch.mode ?? 'basic'), modelKept: true });
       if (!v.ok) { refuse(res, 400, v.error, v.message); return; }

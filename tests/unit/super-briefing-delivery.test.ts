@@ -52,10 +52,10 @@ describe('the Super briefing on Codex', () => {
       expect(text).toContain('dreamcontext super delegate');
       expect(text).toContain('## Your AI Team');
       expect(text).toContain('## Tools on this Mac');
-      // The table's rows survive the Codex rewrite: they are what `--model` takes.
-      expect(text).toMatch(/plans `opus` `high`/);
-      expect(text).toMatch(/chores `sonnet` `medium`/);
-      expect(text).toContain('These rows are Claude models on any tool you run on');
+      // The Model table survives the Codex rewrite: its cells are what `--model` takes.
+      expect(text).toMatch(/\| plan: [^|]+\| opus high( ⚡)? \| gpt-6\.3-astra high( ⚡)? \|/);
+      expect(text).toMatch(/\| write: [^|]+\| sonnet medium( ⚡)? \|/);
+      expect(text).toContain('`Model table` in `## Tools on this Mac`');
       // The Codex note no longer tells a lead to leave a delegated child's model unset.
       expect(text).toContain('`dreamcontext super delegate --model <name>`');
       expect(text).toContain('there they ARE the model, a Claude child');
@@ -71,15 +71,16 @@ describe('the Super briefing on Codex', () => {
     const stdio = readFileSync('src/lib/t3-bridge/stdio.ts', 'utf-8');
     expect(stdio).toMatch(/readFileSync\(args\.briefingFile, 'utf-8'\)\.slice\(0, MAX_DEVELOPER_INSTRUCTIONS\)/);
     const text = toolText(superBriefing(), 'antigravity');
-    expect(text).toContain('These rows are Claude models on any tool you run on');
+    expect(text).toContain('`Model table` in `## Tools on this Mac`');
     expect(CLAUDE_ONLY.test(toolText(superBriefing(), 'codex'))).toBe(false);
   });
 });
 
-describe('the tools block names the default tool', () => {
-  it('says a Claude row while Claude is ready, whatever tool the lead runs on', () => {
-    expect(toolsBlock).toContain("Which tool when he names none: the model table's row, a Claude model while `claude` is ready below");
-    expect(toolsBlock).toContain('never its default by habit');
+describe('the tools block carries the Model table', () => {
+  it('one column per ready tool; the codex cells are the table\'s, never the account default', () => {
+    expect(toolsBlock).toContain('Model table (the ONE source of a job\'s tool and model');
+    expect(toolsBlock).toContain('| row | claude | codex |');
+    expect(toolsBlock).toMatch(/\| code: [^|]+\| opus medium( ⚡)? \| gpt-6\.2-sol medium( ⚡)? \|/);
   });
 });
 
@@ -113,10 +114,10 @@ describe('every tool\'s lead gets the tool list and the model table from the one
       expect(text).toContain('## Tools on this Mac');
       expect(text).toContain('`dreamcontext super delegate --tool <tool> --model <id>');
       expect(text).toContain('gpt-6.2-sol');
-      expect(text).toContain("Which tool when he names none: the model table's row");
-      expect(text).toMatch(/plans `opus` `high`/);
-      expect(text).toMatch(/chores `sonnet` `medium`/);
-      expect(text).toContain('These rows are Claude models on any tool you run on');
+      expect(text).toContain('Model table (the ONE source');
+      expect(text).toMatch(/\| plan: [^|]+\| opus high( ⚡)? \| gpt-6\.3-astra high( ⚡)? \|/);
+      expect(text).toMatch(/\| write: [^|]+\| sonnet medium( ⚡)? \|/);
+      expect(text).toContain('`Model table` in `## Tools on this Mac`');
     });
   }
 });
@@ -127,6 +128,7 @@ describe('a delegated child gets the same tool lines, to reach another tool thro
     expect(child).toContain('## Other tools on this Mac');
     expect(child).toContain('`dreamcontext ask --tool <tool> --model <id>');
     expect(child).toContain('gpt-6.2-sol');
+    expect(child).toContain('| row | claude | codex |');
     expect(child).not.toContain('super delegate');
     expect(childToolsBlock('')).toBe('');
   });

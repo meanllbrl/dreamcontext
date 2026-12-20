@@ -76,7 +76,6 @@ import { chatTabTitleNudge, chatTabTitleStopBlock } from '../../lib/chat-tab-tit
 import { bm25Search, docKey, loadSkillDocs, namedProjectSkills, queryTermCount, questionField, QUESTION_WEIGHT, RECALL_STRONG_SCORE, strongRecallHit, type RecallHit, type CorpusDoc } from '../../lib/recall.js';
 import { RECALL_QUERY_MIN_CHARS, promptOwnerText, recallQuery, recallTurn, stripSuperTeamBlocks, teamFitQuery, teamHitsFromWire, teamPromptDirectives, teamRouteOf, type TeamHit } from '../../lib/agents/team-roster.js';
 import { REMEMBER_INTENT_LINE, detectRememberIntent } from '../../lib/remember-intent.js';
-import { nearLimitLine } from '../../lib/super/usage-line.js';
 import { SUPER_CHILD_SLEEP_LINE, isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
 import {
   deliverForTurn, helperLines, momentLines, newSinceLines, promptSurface, stampSession,
@@ -3016,15 +3015,6 @@ export function registerHookCommand(program: Command): void {
         console.log(fullBlock('authorization')
           ? (v2Lines ? SUBAGENT_DISPATCH_AUTHORIZATION : SUBAGENT_DISPATCH_AUTHORIZATION_V1)
           : (v2Lines ? SUBAGENT_DISPATCH_REMINDER : SUBAGENT_DISPATCH_REMINDER_V1));
-      }
-      // C5 (iyilesme-360 D11): the main Super near its account's limit; one small read, no state.
-      if (!isNestedClaudeHook()) {
-        const usage = nearLimitLine({
-          contextRoot: root,
-          ids: [onceSid, process.env.CLAUDE_CODE_SESSION_ID ?? '', process.env.DREAMCONTEXT_TAB_SESSION ?? ''],
-          configDir: process.env.CLAUDE_CONFIG_DIR,
-        });
-        if (usage) console.log(usage);
       }
 
       // What the owner wrote, without what a machine wrapped around it (audit MM-1). Null `query`:

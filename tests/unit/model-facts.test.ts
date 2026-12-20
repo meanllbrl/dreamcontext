@@ -166,3 +166,12 @@ describe('model-facts — readout, window, picker', () => {
     expect(MODEL_ALIASES).toEqual(['opus', 'sonnet', 'haiku', 'fable']);
   });
 });
+
+describe('GPT prices derive from the tool table (plan model-bilgisi C1)', () => {
+  it('keeps the old tier prices and estimate; astra has no tier', async () => {
+    const m = await import('../../src/lib/model-facts.js');
+    expect(m.GPT_TIER_PRICES).toEqual({ luna: { in: 0.2, out: 1.2 }, terra: { in: 2, out: 12 }, sol: { in: 5, out: 30 } });
+    expect(m.estimateGptCostUsd('gpt-6-luna', { input: 1_000_000, output: 1_000_000 })).toBeCloseTo(1.4);
+    expect(m.estimateGptCostUsd('gpt-6.3-astra', { input: 1 })).toBeNull();
+  });
+});

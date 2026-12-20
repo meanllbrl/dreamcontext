@@ -57,7 +57,7 @@ describe('the Super Agent is never a tab (D9, AC1)', () => {
     // The child's id is minted first so its lean MCP set (orchestration plan r5 D14) is known at the spawn.
     // Its children too, except the project's first read (C15a): explicitBypass = firstRead with
     // bp = false, so that one tab never claims bypass whatever the vault's switch says.
-    expect(surface).toMatch(/spawn\(false, childId, false, 'chat', prepared\.inline, d\.model, true, prepared\.token, false, d\.effort, firstRead, d\.mode\)/);
+    expect(surface).toMatch(/spawn\(false, childId, false, 'chat', prepared\.inline, d\.model, true, prepared\.token, false, d\.effort, firstRead, d\.mode, d\.account \?\? ''\)/);
     expect(surface).toMatch(/const firstRead = args\.firstRead === true;/);
   });
 

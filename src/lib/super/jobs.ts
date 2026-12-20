@@ -40,6 +40,9 @@ export interface Job {
   mcp?: string[];
   /** The child runs on this tool (Track T W4). Absent = Claude. */
   tool?: SuperChildTool;
+  /** The tool account the server pinned (plan model-bilgisi D6, D9): set ONLY by the server, never
+   *  parsed from a verb's body. It offers the job's model and has room. */
+  account?: string;
   /**
    * `delegate --fast|--full` (plan sirket-yavaslik D3): the lane the server writes into the
    * worktree's git folder. Only with a worktree; the code still checks the diff (run-lane.ts).

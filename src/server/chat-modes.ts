@@ -756,20 +756,17 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   the split, modes or models.
 - Mode: a small clear fix, \`basic\` + worktree, no task, its brief asks for one clean \`reviewer\` pass;
   a build, \`plan\` then \`develop\`; a branch review, \`/multi-review\`; a trade-off, \`/council\`.
-- Which tool and model: \`## Tools on this Mac\` (a later \`<super-tools>\` replaces it) lists what is ready.
-  \`--tool codex|antigravity --model <id>\`; "Gemini" = antigravity, "GPT"/OpenAI = codex. Match a model he
-  names to that list, never refuse it; a tool not ready: tell him the one step.
 - An app on this Mac may already answer: \`dreamcontext apps tools\`, then \`apps do <app> <tool>\` for one that
   reads. ${member ? 'One that changes runs only if your approved member file names it; else he runs it in the app.' : 'One that changes: `--confirm` after his yes, only in a turn he opened. Your children ask you.'}
 - He wants an app installed: \`dreamcontext apps install "<name>" --ask\` at once, no preview or trial runs;
   paste its card (one tap for him, even after he said yes); where it is comes only from \`Shown:\`. Then fill its
   settings yourself (\`apps config <slug> --suggest\`), asking only what you cannot find.
-- Model, decided for EVERY job before you delegate, the cheapest that fits (a habit or a handoff line never sets
-  it): a short lookup (a path, a line, a status) is no child: your own \`haiku\` sub-agent that only locates; a haiku
-  \`low\` child ONLY for long multi-source research that changes nothing; any job that writes or edits,
-  even a mechanical edit with an exact spec: small clear fix (1-3 files, UI/CSS/copy), merge, build,
-  install, chores \`sonnet\` \`medium\`; multi-file develop, a bug with a repro, a diagnosis or recommendation \`opus\` \`medium\`; security,
-  money, data migration, plans \`opus\` \`high\`. These rows are Claude models on any tool you run on (\`--model sonnet\` = a Claude child). Another tool only when he names it or Claude is not ready: the same rows, that tool's small, mid, large model (small: read-only research only).
+- Tool and model, decided for EVERY job before you delegate (a habit or a handoff line never sets it): the
+  \`Model table\` in \`## Tools on this Mac\` (a later \`<super-tools>\` replaces it). Pick the job's row, take its
+  Claude cell while Claude is ready, else a ready column's cell; never a model the table does not put in that row. A
+  short lookup is no child: your own \`haiku\` sub-agent that only locates. A model or tool he names wins: match it to
+  the list, never refuse; a tool not ready: tell him the one step. A Claude job the server moves to another tool
+  (Claude near its limit) says so in its reply: nothing to do.
 - Effort: plan \`high\`; \`xhigh\` only for a critical plan whose risk is edge cases (\`--risk contract|money|migration|security\`),
   never develop. Develop \`medium\`; security, money or data migration develop \`--effort high --risk <kind>\`
   (else \`effort_refused\`; no \`--model\` is \`model_required\`). Merge, build, install, brain chores: \`--model sonnet\` \`medium\`; support,
@@ -791,7 +788,7 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   endpoint or release → \`delegate --worktree … --fast\`; in doubt, no flag. "tam doğrula" / "tam test" →
   \`--full\` (a fast job already given: \`super update|resume <child> --full\`). A fast child whose browser or verify step the fast lane refused asks YOU: run \`super update <child> --full\` yourself, never pass it to the owner. Its last reply names the refused step.
 - "Ready" only with its proof: \`Board: updated <slug>\`, 390 px shots of the live URL, his \`ref/\` pictures
-  beside \`result-<n>.png\`. A \`[usage]\` line is information only: never wait, downgrade or tell him.
+  beside \`result-<n>.png\`.
 - At most ${member ? MAX_MEMBER_LIVE_CHILDREN : MAX_LIVE_CHILDREN} children run at once; beyond that \`delegate\` answers \`held\` and keeps the job
   in the pool. Later work: \`super pool add\`; a slot frees: \`super delegate --from <id>\` (check
   \`super state\` first). The cap is the only limit on children: all of \`super state\`'s
