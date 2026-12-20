@@ -158,7 +158,8 @@ export function CoreExplorer({ focus, onNavigate }: { focus?: FocusTarget; onNav
     if (readerRef.current) readerRef.current.scrollTop = 0;
     requestAnimationFrame(() => {
       const el = listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(next.id)}"]`);
-      el?.scrollIntoView({ block: 'nearest' });
+      // A narrow window reads under the row: bring the row to the top so its reader is in view.
+      el?.scrollIntoView({ block: narrow ? 'start' : 'nearest' });
     });
   };
 
