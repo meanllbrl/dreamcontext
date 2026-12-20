@@ -141,12 +141,41 @@ describe('installCut', () => {
       };
       const out: string[] = [];
       const code = await installCut({ cwd, argv: [], run, log: (l: string) => out.push(l), warn: (l: string) => out.push(l), npms: ['/n/npm'] });
-      expect(base.calls.find((c) => c.args[2] === 'guards')!.args).toEqual(['dist/index.js', 'builder', 'guards', '--since', OLD]);
+      // A job's install: its related tests only (`--named`), owner 2026-12-20.
+      expect(base.calls.find((c) => c.args[2] === 'guards')!.args).toEqual(['dist/index.js', 'builder', 'guards', '--since', OLD, '--named']);
       expect(base.calls.find((c) => c.cmd === 'npx')!.args).toContain('tests/unit/css-motion-guard.test.ts');
       expect(code).toBe(red ? 1 : 0);
       expect(base.calls.some((c) => c.args[0] === 'pack')).toBe(!red);
       if (red) expect(out.join('\n')).toMatch(/path guard tests are red/);
     }
+  });
+
+  it('a clean build of the pinned commit already in dist is not built again', async () => {
+    mkdirSync(join(cwd, 'dist'), { recursive: true });
+    writeFileSync(join(cwd, 'dist', 'build-commit.json'), JSON.stringify({ sha: PIN, branch: 'super/cut', dirty: false, builtAt: 'x' }));
+    const base = stubRun();
+    const out: string[] = [];
+    expect(await installCut({ cwd, argv: [], run: base.run, log: (l: string) => out.push(l), warn: (l: string) => out.push(l), npms: ['/n/npm'] })).toBe(0);
+    expect(base.calls.some((c) => c.cmd === 'npm' && c.args.join(' ') === 'run build')).toBe(false);
+    expect(out.join('\n')).toMatch(/already a clean build/);
+    // A dirty one is built again.
+    writeFileSync(join(cwd, 'dist', 'build-commit.json'), JSON.stringify({ sha: PIN, branch: 'super/cut', dirty: true, builtAt: 'x' }));
+    const again = stubRun();
+    expect(await installCut({ cwd, argv: [], run: again.run, log: () => {}, warn: () => {}, npms: ['/n/npm'] })).toBe(0);
+    expect(again.calls.some((c) => c.cmd === 'npm' && c.args.join(' ') === 'run build')).toBe(true);
+  });
+
+  it('a release (--release "<why>") runs every path guard, folder walkers too', async () => {
+    const base = stubRun();
+    const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
+      if (args[1] === 'builder' && args[2] === 'guards') { base.calls.push({ cmd, args }); return { code: 0, stdout: '', stderr: '' }; }
+      return base.run(cmd, args, o);
+    };
+    const out: string[] = [];
+    const code = await installCut({ cwd, argv: ['--release', 'beta 0.51.0 cut'], run, log: (l: string) => out.push(l), warn: (l: string) => out.push(l), npms: ['/n/npm'] });
+    expect(code).toBe(0);
+    expect(base.calls.find((c) => c.args[2] === 'guards')!.args).toEqual(['dist/index.js', 'builder', 'guards', '--since', OLD]);
+    expect(out.join('\n')).toMatch(/release \(beta 0\.51\.0 cut\): every path guard runs/);
   });
 
   it('a drop stops it with every group named; --accept-drop installs and writes the why into the stamp', async () => {

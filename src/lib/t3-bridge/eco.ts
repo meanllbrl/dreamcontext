@@ -23,17 +23,31 @@ export interface EcoJoins {
   onReady: (nativeThreadId: string) => void;
   onRotated: (nativeThreadId: string) => AppContext[];
   onResult: (nativeThreadId: string, contextTokens: number) => AppContext[];
+  /** The turn is under way (an agent frame went out): map the pane to its thread as soon as the
+   *  tool has written it, not only at the turn's end. */
+  onProgress: (nativeThreadId: string) => void;
 }
+
+/** How often a turn still looking for its thread's file looks again. */
+const PROGRESS_LOOK_MS = 1000;
 
 export function ecoJoins(projectRoot: string, env: NodeJS.ProcessEnv, o: { codexHome?: string; tool?: string; accountId?: string } = {}): EcoJoins {
   const contextRoot = join(projectRoot, '_dream_context');
   const tab = typeof env.DREAMCONTEXT_TAB_SESSION === 'string' ? env.DREAMCONTEXT_TAB_SESSION : '';
-  const record = (id: string): void => {
+  const record = (id: string): boolean => {
+    if (!tab || !id) return false;
     // Only a thread Codex has written down: a mapped thread with no rollout is refused on reopen.
     // A tool with no transcript of ours to find: T3 named a thread the tool holds, which is enough.
     const written = o.tool === 'claude' ? !!findTranscriptBySessionId([id]) : !o.tool || o.tool === 'codex' ? !!findCodexRollout(id, o.codexHome) : true;
-    if (tab && id && written) recordAgentSession(contextRoot, tab, id, isInstanceTool(o.tool) ? o.accountId || 'primary' : undefined);
+    if (!written) return false;
+    recordAgentSession(contextRoot, tab, id, isInstanceTool(o.tool) ? o.accountId || 'primary' : undefined);
+    return true;
   };
+  // The thread mapped mid-turn, and when it was last looked for. Until a turn has mapped it, every
+  // other screen (the phone's history, a reload, the drawer) asks the pane id and finds nothing:
+  // a first turn that runs twenty minutes was twenty minutes of an empty chat on the phone.
+  let mapped = '';
+  let lookedAt = 0;
   return {
     // Recorded once a turn has run (`onResult`), never at thread start: Codex writes a thread's
     // rollout with its first turn, and a mapped thread with no rollout is refused on reopen.
@@ -56,8 +70,15 @@ export function ecoJoins(projectRoot: string, env: NodeJS.ProcessEnv, o: { codex
         return [];
       }
     },
+    onProgress: (id) => {
+      if (!id || id === mapped) return;
+      const now = Date.now();
+      if (now - lookedAt < PROGRESS_LOOK_MS) return;
+      lookedAt = now;
+      if (record(id)) mapped = id;
+    },
     onResult: (id, contextTokens) => {
-      record(id);
+      if (record(id)) mapped = id;
       const nudge = maybeNudge(contextRoot, { session_id: id, context_tokens: contextTokens }, env);
       return nudge ? [{ key: 'dreamcontext-context', text: nudge }] : [];
     },

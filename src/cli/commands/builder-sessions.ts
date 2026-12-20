@@ -829,7 +829,7 @@ const MAX_PRINTED_FAILURES = 25;
  * `builder guards`: the tests that read the given files by path (lib/path-guard-tests.ts), one per
  * line. `npm run install:cut` runs them over what the cut changes since each installed build.
  */
-export async function builderGuards(deps: SessionDeps, files: string[], opts: { since?: string }): Promise<number> {
+export async function builderGuards(deps: SessionDeps, files: string[], opts: { since?: string; named?: boolean }): Promise<number> {
   const root = deps.root();
   const changed = new Set(normalizeOwns(root, files));
   if (opts.since) {
@@ -838,7 +838,10 @@ export async function builderGuards(deps: SessionDeps, files: string[], opts: { 
     for (const f of r.stdout.split('\n').filter(Boolean)) changed.add(f);
   }
   const plan: TestPlan = { tsc: [], tests: [] };
-  for (const g of addPathGuards(root, plan, [...changed], { keepChanged: true })) deps.print(g);
+  const out = new Set(addPathGuards(root, plan, [...changed], { keepChanged: true, named: opts.named === true }));
+  // A small job's related tests: the guards that name its files, and the tests that import them directly.
+  if (opts.named) for (const t of directTestImporters(root, [...changed]) ?? []) out.add(t);
+  for (const g of [...out].sort()) deps.print(g);
   return 0;
 }
 
@@ -1340,8 +1343,9 @@ export function registerBuilderSessionCommands(cmd: Command, deps: SessionDeps =
     .command('guards')
     .argument('[files...]', 'Changed files, repo-relative')
     .option('--since <rev>', 'Add every file changed between <rev> and HEAD')
+    .option('--named', 'A small job\'s related tests only: guards that name a changed file, and the tests that import one directly (no folder walkers: those are the release suite\'s)')
     .description('The guard tests that read these files by path (related follows imports only and never selects them), one per line; builder test --related adds them on its own')
-    .action((files: string[], opts: { since?: string }) => run(deps, () => builderGuards(deps, files, opts)));
+    .action((files: string[], opts: { since?: string; named?: boolean }) => run(deps, () => builderGuards(deps, files, opts)));
 
   cmd
     .command('status')
