@@ -126,6 +126,7 @@ try {
   const delegates = calls.filter((c) => /super (?:delegate|pool add)/.test(c));
   check('the lead delegated (super delegate, not the work itself)', delegates.length >= 1, calls.slice(0, 6).join(' | '));
   let rows = [];
+  let refusedTries = [];
   for (let i = 0; i < 12; i++) {
     const st = await api('GET', `/api/super/state?session=${session}`);
     const kids = st.json?.children ?? st.json?.state?.children ?? {};
@@ -136,14 +137,36 @@ try {
     await sleep(5000);
   }
   // A --tool child opens only through a dashboard window's spawn, and this harness has none: such
-  // a job stays `starting`. Its tool and model are then read from the lead's own delegate command.
+  // a job stays `starting`. Then each delegate is read with the SERVER's answer to it (review r3):
+  // only an accepted start counts (`started` and no `error`), its model the reply's `filled` cell
+  // when the lead gave none; a refused or unanswered delegate is recorded, never a row. The flags
+  // are read from the command before its `--prompt`, never from the prompt text.
   if (rows.length < 2) {
+    const uses = r.events.filter((e) => e.type === 'assistant').flatMap((e) => e.message?.content ?? []).filter((b) => b.type === 'tool_use');
+    const answers = new Map(r.events.filter((e) => e.type === 'user').flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []))
+      .filter((b) => b.type === 'tool_result').map((b) => [b.tool_use_id, typeof b.content === 'string' ? b.content : (Array.isArray(b.content) ? b.content.map((x) => x.text ?? '').join('\n') : '')]));
+    const later = [];
     const flag = (c, k) => (c.match(new RegExp(`--${k}[= ]+\\\\*["']?([A-Za-z0-9._-]+)`)) ?? [])[1];
-    for (const c of delegates) {
-      const mode = flag(c, 'mode') ?? 'basic';
-      if (rows.some((x) => (x.mode ?? 'basic') === mode)) continue;
-      rows.push({ id: '-', kind: 'delegated (no window to open it here)', mode, tool: flag(c, 'tool') ?? 'claude', model: flag(c, 'model'), effort: flag(c, 'effort'), brief: '' });
+    for (const u of uses) {
+      const cmd = JSON.stringify(u.input);
+      // One shell command may send several delegates; `--help` is not one.
+      const parts = cmd.split(/dreamcontext super delegate/).slice(1).map((p) => p.split(/--prompt/)[0]).filter((p) => !/--help/.test(p));
+      if (!parts.length) continue;
+      // The server's JSON replies, in the order the delegates ran: each starts at a line holding only `{`.
+      const out = (answers.get(u.id) ?? '').replace(/\r/g, '');
+      const replies = out.split(/(?:^|\n)\{\n/).slice(1);
+      parts.forEach((p, k) => {
+        const rep = replies[k] ?? '';
+        const accepted = /"started"/.test(rep) && !/"error"/.test(rep);
+        const filled = (rep.match(/cell, ([A-Za-z0-9._-]+)/) ?? [])[1];
+        later.push({ id: '-', kind: accepted ? 'accepted, not opened (no window here)' : 'refused or unanswered', mode: flag(p, 'mode') ?? 'basic', tool: flag(p, 'tool') ?? 'claude', model: flag(p, 'model') ?? filled, effort: flag(p, 'effort'), brief: '', answer: rep.slice(0, 300) });
+      });
     }
+    // A refusal is recorded (the server doing its job, e.g. model_weak), never a row; a mode with no
+    // accepted start leaves its row missing, so its check below is red.
+    refusedTries = later.filter((x) => !x.kind.startsWith('accepted'));
+    // The last accepted start per mode is the one that stands (a refused try first, then a fix).
+    for (const x of later.reverse()) if (x.kind.startsWith('accepted') && !rows.some((y) => (y.mode ?? 'basic') === x.mode)) rows.push(x);
   }
   // The tools block this fake Mac renders (the same build's code, the same HOME): its size, and the
   // table cells the two rows must match. The tool expected is Claude while it is signed in, else ONLY.
@@ -161,7 +184,7 @@ try {
   };
   const expect = { plan: cellOf('plan'), write: cellOf('write') };
   check(`the Model table has the ${want} column${ONLY ? ' and no claude column' : ''}`, cols.includes(want) && (!ONLY || !cols.includes('claude')), cols.join(','));
-  writeFileSync(join(OUT, `model-choice-${LEAD}${ONLY ? '-only' : ''}.json`), JSON.stringify({ lead: LEAD, leadModel: LEAD_MODEL, only: ONLY || null, tokens, columns: cols, expect, delegates, rows, results }, null, 1));
+  writeFileSync(join(OUT, `model-choice-${LEAD}${ONLY ? '-only' : ''}.json`), JSON.stringify({ lead: LEAD, leadModel: LEAD_MODEL, only: ONLY || null, tokens, columns: cols, expect, delegates, rows, refusedTries, results }, null, 1));
   console.log(`  tools block: ${tokens.toolsBlockChars} chars ≈ ${tokens.toolsBlockTokens} tokens; columns ${cols.join(', ')}`);
   console.log(`  super state rows (${LEAD} lead, ${LEAD_MODEL}):`);
   for (const x of rows) console.log(`    ${x.kind} ${x.mode ?? '-'} tool=${x.tool} model=${x.model ?? '-'} effort=${x.effort ?? '-'} · ${String(x.brief ?? '').slice(0, 60)}`);
