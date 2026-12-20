@@ -10,6 +10,10 @@ import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { antigravityProfileDir } from '../../../src/lib/antigravity-accounts.js';
 import { runBridgeStdio } from '../../../src/lib/t3-bridge/stdio.js';
+import { baselineOf } from '../../../src/lib/agent-runtime/core/surface-policy.js';
+
+/** A chat whose policy offers MCP servers (D18: a Gemini start offers them only when its policy does; Auto does not). */
+const MCP_CHAT = baselineOf('bypassPermissions', 'interactive', 'chat');
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 const AGENT = join(ROOT, 'src/vendor/t3/apps/server/scripts/acp-mock-agent.ts');
@@ -269,7 +273,7 @@ describe.skipIf(nodeMajor < 22)('Antigravity on the bridge (fake ACP agent)', ()
     let onResult: (() => void) | null = null;
     const finished = new Promise<void>((r) => { onResult = r; });
     const done = runBridgeStdio(
-      { tool: 'antigravity', cwd, model: '', mode: 'auto', paneId: 'pane-1', binaryPath: fakeAgent(dir) },
+      { tool: 'antigravity', cwd, model: '', mode: 'bypassPermissions', paneId: 'pane-1', binaryPath: fakeAgent(dir), surface: MCP_CHAT },
       {
         input, home: dir, env: { ...process.env, DREAMCONTEXT_CLI: '/fake/cli.js', DREAMCONTEXT_TAB_SESSION: 'tab-7' },
         write: (l) => { const f = JSON.parse(l) as Record<string, unknown>; frames.push(f); if (f.type === 'result') onResult?.(); },
@@ -380,7 +384,7 @@ describe.skipIf(nodeMajor < 22)('Antigravity on the bridge (fake ACP agent)', ()
     const input = new PassThrough();
     const frames: Record<string, any>[] = [];
     const done = runBridgeStdio(
-      { tool: 'antigravity', cwd, model: '', mode: 'auto', paneId: 'pane-1', binaryPath: fakeAgent(dir), mcpConfig: lean },
+      { tool: 'antigravity', cwd, model: '', mode: 'bypassPermissions', paneId: 'pane-1', binaryPath: fakeAgent(dir), surface: MCP_CHAT, mcpConfig: lean },
       {
         input, home: dir, env: { ...process.env, DREAMCONTEXT_CLI: '/fake/cli.js' },
         write: (l) => { frames.push(JSON.parse(l) as Record<string, any>); },
@@ -539,7 +543,7 @@ describe.skipIf(nodeMajor < 22)('Antigravity on the bridge (fake ACP agent)', ()
     const lean = join(dir, 'lean.json');
     writeFileSync(lean, JSON.stringify({ mcpServers: { 'fox-ok': { command: 'fox' }, 'owl-down': { command: 'owl' } } }));
     const done = runBridgeStdio(
-      { tool: 'antigravity', cwd, model: '', mode: 'auto', paneId: 'pane-1', binaryPath: fakeAgent(dir), mcpConfig: lean },
+      { tool: 'antigravity', cwd, model: '', mode: 'bypassPermissions', paneId: 'pane-1', binaryPath: fakeAgent(dir), surface: MCP_CHAT, mcpConfig: lean },
       { input, write: (l) => { frames.push(JSON.parse(l) as Record<string, unknown>); }, env: process.env, home: dir, checkServers: async (servers) => new Map(servers.map((s) => [s.name, s.name === 'fox-ok' ? 'connected' as const : 'needs-auth' as const])) },
     );
     input.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'one' } })}\n`);

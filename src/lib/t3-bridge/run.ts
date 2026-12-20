@@ -342,6 +342,8 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
       if (!thread && tool === 'antigravity') printErr(`${JSON.stringify({ dc_receipt: frame.session_id })}\n`);
       thread = frame.session_id;
     }
+    // A request the bridge refused by the surface's policy itself (session.ts `noteDenial`).
+    if (frame.type === 'system' && frame.subtype === 'dc_denial') { denials.push({ tool_name: frame.tool_name, tool_input: frame.tool_input ?? {} }); return; }
     if (frame.type === 'control_request') {
       const req = frame.request as { subtype?: unknown; tool_name?: unknown; input?: unknown } | undefined;
       if (req?.subtype !== 'can_use_tool') return;
