@@ -16,6 +16,12 @@ vi.hoisted(() => {
   const { tmpdir } = require('node:os') as typeof import('node:os');
   process.env.HOME = mkdtempSync(`${tmpdir()}/super-detach-home-`);
 });
+// This Mac's Claude is signed in here: a fake HOME with no login would weigh a move to another tool
+// (model-bilgisi), reading the tool registry on the timed path this file measures.
+vi.mock('../../src/lib/super/tools-block.js', async (orig) => ({
+  ...(await orig<typeof import('../../src/lib/super/tools-block.js')>()),
+  claudeSignedIn: () => true,
+}));
 
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
