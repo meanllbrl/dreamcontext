@@ -125,7 +125,8 @@ function freePort() {
 }
 
 async function startServer(port) {
-  const PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath), join(HOME, '.local', 'bin')].join(':');
+  // The stand-ins first: Node's own folder (Homebrew's) may hold a real `codex`, which would win.
+  const PATH = [join(HOME, '.local', 'bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath)].join(':');
   const srv = spawn(process.execPath, [CLI, 'dashboard', '--no-open', '-p', String(port)], {
     cwd: PROJ,
     env: {
@@ -225,6 +226,28 @@ try {
     await phone.screenshot({ path: join(SHOTS, `${c.name}-landed.png`) });
     report.check(`${c.name}: the final answer lands on the phone`, done, t.slice(0, 400));
     console.log(`      chat-history on the phone: ${history.join(' | ') || 'none'}`);
+    // THE OWNER'S CASE (ref-2): the Mac window holds the chat again and runs a new turn; the phone
+    // comes back to it (a reload restores its tab PASSIVELY: "This chat is open on your Mac").
+    history.length = 0;
+    const mac2 = await laptop(`resume=${id}&reattach=1${c.q}`);
+    await sleep(1200);
+    mac2.ws.send(JSON.stringify({ type: 'user', text: `${c.ask} again` }));
+    await until(() => JSON.stringify(mac2.frames).includes(c.first.slice(0, 12)), 30000);
+    await phone.reload({ waitUntil: 'domcontentloaded' });
+    await sleep(4000);
+    for (let i = 0; i < 3; i++) { const x = phone.locator('.announcements-modal-close'); if (!(await x.count())) break; await x.first().click().catch(() => {}); await phone.waitForTimeout(300); }
+    if (!(await chatShown(phone).catch(() => false))) {
+      await expand(phone, 'proj').catch(() => {});
+      const row2 = projRow(phone, 'proj').locator(`[data-testid="drawer-chat-row"][data-chat-id="${id}"]`);
+      if (await until(async () => (await row2.count()) > 0, 20000)) await row2.first().click({ timeout: 8000, force: true }).catch(() => {});
+      await until(() => chatShown(phone), 15000);
+    }
+    await sleep(3000);
+    t = await paneText();
+    await phone.screenshot({ path: join(SHOTS, `${c.name}-restored.png`) });
+    report.check(`${c.name}: restored on the phone, the earlier answer is there`, t.includes(c.final), t.slice(0, 400));
+    report.check(`${c.name}: restored on the phone, no Super steps line`, (await phone.locator('.chat-pane:visible [data-testid="super-steps"]').count()) === 0);
+    console.log(`      chat-history after the restore: ${history.join(' | ') || 'none'}`);
     await back(phone);
   }
   report.check('no console error on the phone', errors.length === 0, errors.join(' | '));
