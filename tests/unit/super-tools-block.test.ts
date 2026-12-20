@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   renderToolsBlock, superOwnerToolsBlock, stripSuperToolsBlocks, toolsBlockFingerprint, notReadyFix,
-  renderThreadsSection, threadsChannelsNow, withThreadsSection, NO_CHANNELS_LINE,
+  renderThreadsSection, threadsChannelsNow, withThreadsSection, NO_CHANNELS_LINE, claudeSignedIn,
 } from '../../src/lib/super/tools-block.js';
 import type { ToolInfo } from '../../src/lib/t3-bridge/registry.js';
 import { superBriefing } from '../../src/server/chat-modes.js';
@@ -304,6 +304,14 @@ describe('the Model table (plan model-bilgisi D4, criterion 4)', () => {
     const codexOnly = renderToolsBlock([claude, codex], undefined, undefined, { claudeSignedIn: false, claudeNearLimit: true });
     expect(codexOnly).toContain('| row | codex |');
     expect(codexOnly).not.toContain('Claude is near its limit');
+  });
+
+  it('Claude counts as signed in with only an API key (review r1 risk)', () => {
+    const empty = mkdtempSync(join(tmpdir(), 'no-claude-'));
+    try {
+      expect(claudeSignedIn(empty, {})).toBe(false);
+      expect(claudeSignedIn(empty, { ANTHROPIC_API_KEY: 'x' })).toBe(true);
+    } finally { rmSync(empty, { recursive: true, force: true }); }
   });
 
   it('⚡ on the fastest cell, ? on an unproven one, never luna past find', () => {

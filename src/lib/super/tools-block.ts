@@ -235,8 +235,10 @@ export function toolsBlockFingerprint(block: string): string | null {
 /** The last block `refreshSuperTools` rendered: what a turn reads, so a turn never runs a tool. */
 let blockCache: string | null = null;
 
-/** Is Claude signed in on this Mac: an account register, or the machine's own `~/.claude.json` login. */
-export function claudeSignedIn(home: string): boolean {
+/** Is Claude signed in on this Mac: an account register, the machine's own `~/.claude.json` login,
+ *  or an API key in the environment (review r1: an API-key Mac keeps its claude column). */
+export function claudeSignedIn(home: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.ANTHROPIC_API_KEY) return true;
   try {
     if (listClaudeAccounts(home).length) return true;
     const j = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf-8')) as { oauthAccount?: unknown };

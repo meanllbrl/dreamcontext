@@ -26,6 +26,8 @@ const LEAD = arg('lead', 'codex');
 const LEAD_MODEL = arg('model', LEAD === 'codex' ? 'gpt-6.3-astra' : 'gemini-helium-high');
 const ONLY = arg('only', '');
 if (ONLY && ONLY !== LEAD) throw new Error('--only names the lead tool: --lead codex --only codex, or --lead antigravity --only antigravity');
+// An API key counts as a Claude sign-in too (tools-block claudeSignedIn): none in an --only run.
+if (ONLY) delete process.env.ANTHROPIC_API_KEY;
 const CLI = arg('cli', 'dreamcontext');
 /** The source tree whose tools block is rendered for the token count and the expected cells. */
 const SRC = arg('src', process.cwd());
