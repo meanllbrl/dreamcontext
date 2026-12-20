@@ -154,6 +154,13 @@ describe('C3: the chat trace', () => {
     for (const w of ['apples', 'a-b', 'abcdefghijk', 'Dreamcontext-apps', 'x--y', '-leading']) expect(isCiteToken(w)).toBe(false);
   });
 
+  it('a page whose slug is one plain word is never cited by that word', async () => {
+    const ix: ExploreIndex = { ...INDEX, items: [...INDEX.items, item('doc:onboarding', 'Knowledge', 'Onboarding')] };
+    const file = write([user('go', 1), att('UserPromptSubmit', '— Memory recall —\n  [knowledge] knowledge/onboarding.md  (1k chars)', 1), say('The onboarding flow is fine.', 2)]);
+    const t = buildTrace(root, (await foldTranscript(file)).state, ix, { id: 'c', title: '' });
+    expect(t.items.find((i) => i.key === 'doc:onboarding')?.level).toBe('delivered');
+  });
+
   it('a task slug of any length is cited whole', async () => {
     const slug = Array.from({ length: 30 }, (_, i) => `w${i}`).join('-');
     writeFileSync(join(root, 'state', `${slug}.md`), '---\nname: A long task\n---\n');

@@ -455,9 +455,10 @@ function pathsOfKey(key: string): string[] {
 /** The ids and slugs a reply may name an item by ("Cited": ids and slugs only, word-bounded). */
 function citeTokensOf(key: string): string[] {
   const id = key.slice(key.indexOf(':') + 1);
-  const word = key.startsWith('rec:') || key.startsWith('rule:') ? id
-    : key.startsWith('doc:') || key.startsWith('task:') ? (id.split('/').pop() ?? id) : '';
-  return [...pathsOfKey(key), ...(word && isCiteToken(word) ? [word] : [])];
+  if (key.startsWith('rec:') || key.startsWith('rule:')) return isCiteToken(id) ? [id] : [];
+  // A page or task is cited by its slug only when it has a hyphen: a bare word (onboarding) is ordinary prose.
+  const slug = key.startsWith('doc:') || key.startsWith('task:') ? (id.split('/').pop() ?? id) : '';
+  return [...pathsOfKey(key), ...(slug.includes('-') && isCiteToken(slug) ? [slug] : [])];
 }
 
 /** Turn the folded facts into the trace this person may see. */
