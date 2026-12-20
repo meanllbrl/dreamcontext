@@ -9,7 +9,7 @@ import { request } from 'node:http';
 import { execFile } from 'node:child_process';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
 import type { InstalledEntry } from '../../lib/super/returns.js';
-import { windowEnv } from './window.js';
+import { WINDOW_KEY_MISSING_TODO, windowEnv, windowKeyMissing } from './window.js';
 import { dreamcontextVersion } from '../../lib/manifest.js';
 import { compareVersions } from '../../lib/version-check.js';
 import { MAX_LIVE_CHILDREN } from '../../lib/super/types.js';
@@ -61,8 +61,10 @@ export function mayCallSuper(env: NodeJS.ProcessEnv = process.env): boolean {
  * called `super ask`, was told only "not the Super Agent", and the owner never heard the question).
  * A refusal that names no way leaves the agent ending its turn with a question nobody sees.
  */
-export function notTheSuperAgent(env: NodeJS.ProcessEnv = process.env): { error: 'not_a_chat'; message: string; todo?: string } {
+export function notTheSuperAgent(env: NodeJS.ProcessEnv = process.env): { error: 'not_a_chat'; message: string; todo?: string; reason?: 'window_key_missing' } {
   const base = { error: 'not_a_chat' as const, message: NOT_THE_SUPER_AGENT };
+  // The Super chat itself, started without its window key (an app restart): never a silent lock.
+  if (mayCallSuper(env) && windowKeyMissing(env)) return { ...base, reason: 'window_key_missing', todo: WINDOW_KEY_MISSING_TODO };
   if (env[MEMBER_CREW_ENV]) {
     return { ...base, todo: `you are a job of member ${env[MEMBER_CREW_ENV]}'s Super Agent: ask with your own AskUserQuestion tool and stop; it reaches the owner through that Super Agent. Do not end your turn with a question in plain text.` };
   }

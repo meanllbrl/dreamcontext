@@ -29,9 +29,25 @@ export function windowEnv(env: NodeJS.ProcessEnv = process.env): { url: string; 
   return { url, token };
 }
 
+/**
+ * A dreamcontext chat tab (the server marks every one) whose window key is missing: it was
+ * started before the app knew its own address (an app restart). Never a silent lock: the
+ * refusal says what fixes it, and the app restarts the chat with its key once a window holds it.
+ */
+export function windowKeyMissing(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.DREAMCONTEXT_CHAT_TAB === '1' && windowEnv(env) === null;
+}
+
+export const WINDOW_KEY_MISSING_TODO = 'this chat was started without its window key (the app restarted under it). Tell the owner in one line: "close this chat and open it again" (the app restarts it with the key); then run the command again. Do not retry it before that.';
+
+/** The `not_a_chat` refusal body, with the fix when this is a chat that lost its key. */
+export function notAChat(message: string, env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
+  return windowKeyMissing(env) ? { error: 'not_a_chat', reason: 'window_key_missing', message, todo: WINDOW_KEY_MISSING_TODO } : { error: 'not_a_chat', message };
+}
+
 export function callWindow(verb: string, body: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<CallResult> {
   const e = windowEnv(env);
-  if (!e) return Promise.resolve({ status: 401, body: { error: 'not_a_chat', message: NOT_A_CHAT } });
+  if (!e) return Promise.resolve({ status: 401, body: notAChat(NOT_A_CHAT, env) });
   const url = new URL(`/api/window/${verb}`, e.url);
   const payload = JSON.stringify(body);
   return new Promise((resolve) => {

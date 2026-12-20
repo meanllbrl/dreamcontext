@@ -1806,6 +1806,11 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     console.warn(`[setup] dreamcontext could not be put on the Terminal's PATH; add by hand: ${appCli.line || appCli.dir}`);
   }
   const { port, contextRoot, open, host = '127.0.0.1' } = options;
+  // Where a chat's CLI calls the window verbs, known BEFORE anything can spawn a chat: the boot
+  // below (team mail, the outbox, the schedule, the resume waker) may start a Super before the
+  // listen, and a chat spawned with no base never gets its window key (Tilki 2026-12-20: every
+  // `super` verb said not_a_chat after an app restart). The app always passes its port.
+  if (port > 0) setWindowControlBase(`http://127.0.0.1:${port}`);
   const router = buildRouter();
   const dashboardDir = getDashboardDir();
 
