@@ -224,7 +224,8 @@ const timeOf = (iso: string): number => {
 };
 
 const TERMINAL: Record<string, HistorySession['status']> = {
-  ok: 'ok', replied: 'ok', failed: 'failed', timeout: 'failed', skipped: 'skipped',
+  // `unclear` published its report (it only never said whether the job worked): the history shows it.
+  ok: 'ok', unclear: 'ok', replied: 'ok', failed: 'failed', timeout: 'failed', skipped: 'skipped',
 };
 
 /** How long past its own timeout a run started on another machine still reads as running. */
@@ -366,7 +367,7 @@ export function recentRunFacts(
 function runStatus(entries: readonly ThreadEntry[], run: RunEvent | null, f: RunFacts): HistorySession['status'] {
   const end = terminalOf(entries);
   const ended = end ? TERMINAL[end.event!]
-    : run?.status === 'ok' ? 'ok'
+    : run?.status === 'ok' || run?.status === 'unclear' ? 'ok'
       : run?.status === 'failed' || run?.status === 'timeout' ? 'failed'
         : null;
   // A turn after the end (a reply, an answered question) that has not closed: while something

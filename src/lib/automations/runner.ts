@@ -1404,7 +1404,8 @@ export function declaredRunOutcome(result: string | null | undefined): { kind: '
   if (typeof result !== 'string' || result === '') return null;
   const lines = result.split('\n').map(bareResultLine).filter((l) => l !== '');
   const failedOf = (l: string): string | null => {
-    if (!l.toUpperCase().startsWith(RUN_FAILED_PREFIX)) return null;
+    // Exact case: an answer that merely opens "Run failed: …" in prose is not a declaration.
+    if (!l.startsWith(RUN_FAILED_PREFIX)) return null;
     return l.slice(RUN_FAILED_PREFIX.length).trim().slice(0, DECLARED_FAILURE_MAX_CHARS) || 'the run declared itself failed';
   };
   for (const l of [...lines.slice(0, DECLARED_FAILURE_LINES), ...lines.slice(-RESULT_LINE_TAIL)]) {
@@ -1417,7 +1418,7 @@ export function declaredRunOutcome(result: string | null | undefined): { kind: '
 
 /** `RUN OK` as a line of its own, punctuation and markdown dress aside. */
 function isRunOkLine(line: string): boolean {
-  return line.replace(/[*_`.!>]/g, '').trim().toUpperCase() === RUN_OK_LINE;
+  return line.replace(/[*_`.!>]/g, '').trim() === RUN_OK_LINE;
 }
 
 /** The document without its closing `RUN OK` line: the line is for the scheduler, not the reader. PURE. */

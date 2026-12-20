@@ -1063,7 +1063,8 @@ export function buildRunTrace(input: RunTraceInput): WorkTrace | null {
   return {
     v: 1, id: traceId(key), key, kind: 'run', at: input.fireIso, project: projectRef(input.projectRoot),
     asks: [{ by: input.ask.by, text: capText(input.ask.text, ASK_MAX_CHARS) }], did, files: boundedFiles,
-    status: input.status === 'ok' ? 'ok' : input.status === 'timeout' ? 'interrupted' : 'failed',
+    // `unclear` did its work and published it; whether the job worked is unknown, never a failure.
+    status: input.status === 'ok' || input.status === 'unclear' ? 'ok' : input.status === 'timeout' ? 'interrupted' : 'failed',
     through: input.finishedAt.getTime(),
     ...(input.document && !refused ? { document: headTail(input.document, DID_MAX_CHARS) } : {}),
     runKey: key,

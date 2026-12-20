@@ -71,7 +71,8 @@ describe('declaredRunOutcome: the run\'s own verdict line (otomasyon-durum)', ()
     expect(declaredRunOutcome('Revenue up 4%.\n\n## Numbers\n- a\n\nRUN OK')).toEqual({ kind: 'ok' });
     expect(declaredRunOutcome('Done.\n**RUN OK**\n')).toEqual({ kind: 'ok' });
     expect(declaredRunOutcome('Done.\n`RUN OK`.')).toEqual({ kind: 'ok' });
-    expect(declaredRunOutcome('Done.\nrun ok')).toEqual({ kind: 'ok' });
+    expect(declaredRunOutcome('Done.\nrun ok')).toBeNull();
+    expect(declaredRunOutcome('Run failed: the API said no.\nMore.')).toBeNull();
   });
 
   it('a report with no line is no verdict (the run becomes unclear, never ok)', () => {
