@@ -59,7 +59,7 @@ The `memory` command group is your interface to the curated corpus. **Nine chann
 | `knowledge` | `knowledge/**/*.md` (excl. `features/`) | deep docs, decisions, patterns, boards |
 | `feature` | `knowledge/features/**` | feature PRDs (its OWN channel — never double-counted as knowledge) |
 | `task` | `state/*.md` + session digests | in-flight and closed work |
-| `memory` | `core/2.memory.md` + bookmarks | technical decisions, known issues, salient moments |
+| `memory` | memory records (`core/records.jsonl`; `core/2.memory.md` until its notes are carried) + bookmarks | technical decisions, known issues, salient moments |
 | `changelog` | every `core/CHANGELOG.json` entry | ship history |
 | `objective` | `core/objectives/*.md` | roadmap OKR outcomes |
 | `insight` | `lab/insights/*.md` | curated analytics metrics (the `## Meaning` prose) |

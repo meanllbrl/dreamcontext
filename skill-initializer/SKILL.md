@@ -161,7 +161,7 @@ Populate the always-loaded core from the gathered intelligence (you or a final i
   (`dreamcontext people add`, then `people show` to read it back).
 - **Decisions and facts** — one line each as a record (`dreamcontext memory write "<line>"
   --kind decision|fact --source file:<path>`); a decision's write-up is knowledge.
-- **2.memory.md** — Known Issues (no LIFO ship-narrative — that lives in CHANGELOG).
+- **Known issues** — records (`dreamcontext memory write --kind fact`), never `2.memory.md` bullets (no LIFO ship-narrative — that lives in CHANGELOG).
 - **4.tech_stack.md** — detected frameworks **and their conventions** + infra, not a flat dep dump.
 - **People** (`dreamcontext people add "<Name>" --email <address>`, one per distinct human git author).
 - **Taxonomy** (`dreamcontext taxonomy add domain:<concept>`) for recurring nouns.
