@@ -119,7 +119,7 @@ try {
   const session = (await api('POST', '/api/super/enable', {})).json?.session;
   check('the Super is enabled', !!session, String(session));
   const r = await turn(`tool=${LEAD}&mode=super&sessionId=${session}&model=${LEAD_MODEL}&bypass=1`, OWNER);
-  writeFileSync(join(OUT, `model-choice-${LEAD}-events.json`), JSON.stringify(r.events, null, 1));
+  writeFileSync(join(OUT, `model-choice-${LEAD}${ONLY ? "-only" : ""}-events.json`), JSON.stringify(r.events, null, 1));
   check(`a ${LEAD} Super turn ran`, !r.refused && r.events.some((e) => e.type === 'result'), r.refused ? `refused ${r.refused}` : 'no result');
   // What the lead itself read: its tools block and the table's Claude rule rode its briefing.
   const calls = r.events.filter((e) => e.type === 'assistant').flatMap((e) => e.message?.content ?? []).filter((b) => b.type === 'tool_use').map((b) => JSON.stringify(b.input));
@@ -134,6 +134,16 @@ try {
       ...(Array.isArray(pool) ? pool : Object.values(pool)).map((p) => ({ id: p.id, kind: 'pool', mode: p.job?.mode ?? p.mode, tool: p.job?.tool ?? p.tool ?? 'claude', model: p.job?.model ?? p.model, effort: p.job?.effort ?? p.effort, brief: p.job?.brief ?? p.brief }))];
     if (rows.length >= 2) break;
     await sleep(5000);
+  }
+  // A --tool child opens only through a dashboard window's spawn, and this harness has none: such
+  // a job stays `starting`. Its tool and model are then read from the lead's own delegate command.
+  if (rows.length < 2) {
+    const flag = (c, k) => (c.match(new RegExp(`--${k}[= ]+\\\\*["']?([A-Za-z0-9._-]+)`)) ?? [])[1];
+    for (const c of delegates) {
+      const mode = flag(c, 'mode') ?? 'basic';
+      if (rows.some((x) => (x.mode ?? 'basic') === mode)) continue;
+      rows.push({ id: '-', kind: 'delegated (no window to open it here)', mode, tool: flag(c, 'tool') ?? 'claude', model: flag(c, 'model'), effort: flag(c, 'effort'), brief: '' });
+    }
   }
   // The tools block this fake Mac renders (the same build's code, the same HOME): its size, and the
   // table cells the two rows must match. The tool expected is Claude while it is signed in, else ONLY.

@@ -303,6 +303,7 @@ describe('the Model table (plan model-bilgisi D4, criterion 4)', () => {
     // A Mac with no Claude sign-in (the registry still lists Claude ready): only the other columns.
     const codexOnly = renderToolsBlock([claude, codex], undefined, undefined, { claudeSignedIn: false, claudeNearLimit: true });
     expect(codexOnly).toContain('| row | codex |');
+    expect(codexOnly).toMatch(/- `claude` \([^)]*\): signed out: .*Do not start a child on it\./);
     expect(codexOnly).not.toContain('Claude is near its limit');
   });
 

@@ -129,10 +129,12 @@ export function modelTableLines(offered: Partial<Record<FactTool, readonly strin
  * The block, from what the registry and the Claude list say. Pure: the tests drive it with any
  * readiness. Only READY tools are offered; a tool that is not ready says what the owner must do.
  */
-export function renderToolsBlock(tools: readonly ToolInfo[], claudeModels: readonly ModelOption[] = BASE_MODEL_OPTIONS, note?: ToolsCatalogNote, o: { claudeNearLimit?: boolean; claudeSignedIn?: boolean } = {}): string {
+export function renderToolsBlock(toolsIn: readonly ToolInfo[], claudeModels: readonly ModelOption[] = BASE_MODEL_OPTIONS, note?: ToolsCatalogNote, o: { claudeNearLimit?: boolean; claudeSignedIn?: boolean } = {}): string {
+  // The registry always lists Claude ready; on a Mac with no Claude sign-in Claude is signed out
+  // HERE, the one place: its line says so and it has no column (owner 2026-12-20; live run: a
+  // Gemini Super read "claude: ready" and started both jobs on Claude).
+  const tools = o.claudeSignedIn === false ? toolsIn.map((t) => (t.tool === 'claude' ? { ...t, signedIn: false, ready: false } : t)) : toolsIn;
   const claudeReady = tools.some((t) => t.tool === 'claude' && t.ready);
-  // The registry always lists Claude ready; a Mac with no Claude sign-in gets no claude column (owner 2026-12-20).
-  const tableTools = o.claudeSignedIn === false ? tools.filter((t) => t.tool !== 'claude') : tools;
   const body = [
     'Each child runs on one tool. Start one with `dreamcontext super delegate --tool <tool> --model <id> --prompt \'…\'`',
     '(`super pool add` takes the same flags). AI Team members (`super team ask`) run on their own tool.',
@@ -140,8 +142,8 @@ export function renderToolsBlock(tools: readonly ToolInfo[], claudeModels: reado
     'A model he names is matched to the closest id below (family, version, size, high/medium/low), never refused; none',
     'close: tell him which ones this Mac has. A tool that is not ready: tell him the one step, never start it there.',
     ...tools.map((t) => toolLine(t, claudeModels, note)),
-    ...modelTableLines(offeredByReadyTool(tableTools, claudeModels, note)),
-    ...(o.claudeNearLimit && claudeReady && o.claudeSignedIn !== false ? [CLAUDE_NEAR_LIMIT_LINE] : []),
+    ...modelTableLines(offeredByReadyTool(tools, claudeModels, note)),
+    ...(o.claudeNearLimit && claudeReady ? [CLAUDE_NEAR_LIMIT_LINE] : []),
   ].join('\n');
   return withHeader(body);
 }
