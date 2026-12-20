@@ -27,6 +27,7 @@ import {
   validateRuleText,
   weeklySayings,
   withStore,
+  rulesBackupPath,
   writeStore,
   type RuleEvent,
   type RuleRecord,
@@ -171,7 +172,9 @@ describe('rules-store: files (C2, G2)', () => {
     withStore(ref, (s) => { s.rules.push(record()); return { result: null, changed: true }; });
     withStore(ref, (s) => { s.rules.push(record()); return { result: null, changed: true }; });
     expect(readStore(ref).rules).toHaveLength(2);
-    expect(JSON.parse(readFileSync(`${ref.file}.bak`, 'utf-8')).rules).toHaveLength(1);
+    // In a brain the backup lives under state/.rules-bak/ (never beside the store, inside git).
+    expect(existsSync(`${ref.file}.bak`)).toBe(false);
+    expect(JSON.parse(readFileSync(rulesBackupPath(ref), 'utf-8')).rules).toHaveLength(1);
     const view = readFileSync(join(ctx, PROJECT_RULES_VIEW_REL), 'utf-8');
     expect(view).toMatch(/^---\n[\s\S]*generated: true[\s\S]*---/);
     expect(view).toContain('## Active');

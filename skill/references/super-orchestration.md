@@ -55,7 +55,7 @@ children that finish fast. Verbs are in
    also names a fitting skill (`→ SKILL: <name>`); the brief must not rely on it.
    A Plan unit's prompt carries the premise question's answer, the Environment (repo, base branch
    + SHA, sync mode, tools), what is out of scope, the owner's decisions and the validation method
-   (his, else "related tests + tsc": the full suite runs once per release cut, detached), so it has little left to ask. A child's question is yours first:
+   (his, else "related tests + tsc": the full suite runs once per release cut, detached, with `--release "<why>"`; never a job's), so it has little left to ask. A child's question is yours first:
    answer it (`super answer`) from the brief or the brain, else with your own call when it stays on his
    machine and can be undone; escalate only what is his by kind (§2). A `shown=owner` one waits on his
    Mac bar only (never Telegram): when it is his and he is away, put it to him with `queue ask`.
@@ -410,7 +410,7 @@ do: tell him once (Settings → MCP → Connect) and hold that job until he has;
 hoping the server appears.
 
 **Tool.** "Gemini" = `--tool antigravity`, "GPT"/OpenAI = `--tool codex`; ready ones and models: `## Tools on this Mac`.
-A Codex Super defaults to Codex for new delegated and pooled jobs. Use `--tool claude` with a Claude model for a Claude child. Jobs started with `--from` keep their saved tool.
+A Codex or Gemini Super follows the model table: `--model sonnet|opus` is a Claude child, no `--tool`; else its own tool. `--from` keeps the saved tool.
 
 **Handoffs.** A child's work moving to a fresh session goes through `delegate --succeeds <old child>`:
 the card, brief and task pass to the new child and the old one is ended (told to stop first if busy).
@@ -437,6 +437,8 @@ block, `[super event]`/`[super events]`/`[super handover]`/`[super recap]` turn,
 - **Near his usage limit** (C5): a `[usage]` line in your turn is information only. No job waits, goes
   to a smaller model or is delayed for it, and you never tell him about it (his rule, 25 Kas); only a real
   limit error (a refused request) stops a job.
+- **Measure only what can change a decision** (owner 2026-12-20): an obvious fact (waiting jobs load
+  the Mac) is taken as given, never proven. His memory measurement (old vs new, tokens read) always runs.
 - **The same card again is one card** (D6): a repeated `super ask` answers `repeated: true`; never re-send it.
 - Gates are never skipped for speed: Develop's end review, `tasks ready`, verify.
   A refused `plan link` (open Critical/Major, a lens not SOLID) is never built past on the Super's own

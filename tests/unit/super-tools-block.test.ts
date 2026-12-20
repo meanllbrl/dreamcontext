@@ -96,7 +96,7 @@ describe('the briefing tells the Super how to pick a tool', () => {
 
   it('the spawn appends the block and an owner turn carries <super-tools> (agent-chat.ts)', () => {
     const src = readFileSync(join(__dirname, '../../src/server/routes/agent-chat.ts'), 'utf-8');
-    expect(src).toMatch(/\[ownBrief, globalHomeBrief, subagents\?\.roster \?\? '', superTeamBlock, superToolsSpawn, superModelsSpawn, superOwned\]/);
+    expect(src).toMatch(/\[ownBrief, globalHomeBrief, childToolsSpawn, subagents\?\.roster \?\? '', superTeamBlock, superToolsSpawn, superModelsSpawn, superOwned\]/);
     expect(src).toMatch(/superOwnerToolsBlock\(\{ text, block: toolsBlockNow\(\), delivered: superTools\.delivered \}\)/);
   });
 });

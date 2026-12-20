@@ -330,6 +330,25 @@ describe('per-record delivery (plan kural-yeri C1, decisions 9 and 12)', () => {
     expect(v2).not.toContain('without the…');
   });
 
+  // hafiza-artik-kok (plan core-ekrani-v2 D7): on V2 a critical, hot or act line is the rule's text
+  // alone for every rule, even one with a real title, so a filled title never makes a line longer.
+  it('V2: a titled critical and a hot rule ride as their text alone; V1 keeps title and text', () => {
+    const crit = tagged('project', 'Tests green first', { paths: ['engineering/release'], severity: 'critical' }, { text: 'Never push without the tests green' });
+    const hot = rule('project', 'His word before a merge', { hot: true, text: 'Merge, push, tag only when he says so' });
+    writeStore(projectStoreRef(ctx, home), { version: 1, rules: [crit, hot] });
+    const v1Block = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
+    expect(v1Block).toContain(`- Tests green first [${crit.id}, this project]: Never push without the tests green`);
+    const v1Turn = momentLines(deliverForTurn(ctx, { surface: 'owner', prompt: 'durum' }, { home: join(tmp, 'nobody'), now: NOW }))!;
+    expect(v1Turn).toContain(`- His word before a merge [${hot.id}, said again, this project]: Merge, push, tag only when he says so`);
+    writeMemoryV2Mark(ctx, { by: 'test' });
+    const v2Block = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
+    expect(v2Block).toContain(`- Never push without the tests green [${crit.id}, this project]`);
+    expect(v2Block).not.toContain('Tests green first');
+    const v2Turn = momentLines(deliverForTurn(ctx, { surface: 'owner', prompt: 'durum' }, { home: join(tmp, 'nobody'), now: NOW }))!;
+    expect(v2Turn).toContain(`- Merge, push, tag only when he says so [${hot.id}, said again, this project]`);
+    expect(v2Turn).not.toContain('His word before a merge');
+  });
+
   it('no event wrote a severity: his never/always words make a tagged rule critical in the view, so it rides in full', () => {
     const never = tagged('project', 'Never push on Fridays', { paths: ['engineering/release'] }, { text: 'Never push on Fridays, the release waits' });
     const plain = tagged('project', 'Push from the release branch', { paths: ['engineering/release'] });

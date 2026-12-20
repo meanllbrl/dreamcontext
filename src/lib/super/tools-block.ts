@@ -95,6 +95,8 @@ export function renderToolsBlock(tools: readonly ToolInfo[], claudeModels: reado
   const body = [
     'Each child runs on one tool. Start one with `dreamcontext super delegate --tool <tool> --model <id> --prompt \'…\'`',
     '(`super pool add` takes the same flags). AI Team members (`super team ask`) run on their own tool.',
+    'Which tool when he names none: the model table\'s row, a Claude model while `claude` is ready below, whatever tool you run on',
+    '(`--model sonnet` = a Claude child). Another tool only when he names it or Claude is not ready; then its small, mid or large model, never its default by habit.',
     'Map the owner\'s words: "Gemini" or Google = antigravity, "GPT", OpenAI or ChatGPT = codex, Opus/Sonnet/Haiku = claude.',
     'A model he names is matched to the closest id below (family, version, size, high/medium/low), never refused; none',
     'close: tell him which ones this Mac has. A tool that is not ready: tell him the one step, never start it there.',
@@ -164,6 +166,21 @@ export function withThreadsSection(block: string, channels: readonly ThreadChann
   if (!HEADER_RE.test(block)) return block;
   const body = block.slice(block.indexOf('\n') + 1);
   return withHeader(`${body}\n${renderThreadsSection(channels)}`);
+}
+
+/**
+ * A Super child's view of the same block (owner y8aona, 2026-12-20): it starts no child, but a step
+ * that calls for another tool's model reaches it through `dreamcontext ask`. The tool lines are the
+ * Super's own, so both read one source; '' when the block has none.
+ */
+export function childToolsBlock(superBlock: string): string {
+  const lines = superBlock.split('\n').filter((l) => l.startsWith('- `'));
+  if (!lines.length) return '';
+  return [
+    '## Other tools on this Mac',
+    'A step your brief calls for on another tool\'s model (GPT = codex, Gemini = antigravity): `dreamcontext ask --tool <tool> --model <id> "<prompt>"`, read-only unless `--write`. Your own sub-agents stay on your tool.',
+    ...lines,
+  ].join('\n');
 }
 
 /** The fingerprint a block's own header carries, or null. */

@@ -122,11 +122,14 @@ export function buildGuardIndex(root: string, pkgDir = root): GuardIndex {
 }
 
 /** The guard tests (repo-relative, sorted) that read any of `changed` (repo-relative) by path. */
-export function guardTestsFor(index: GuardIndex, changed: string[], o: { keepChanged?: boolean } = {}): string[] {
+export function guardTestsFor(index: GuardIndex, changed: string[], o: { keepChanged?: boolean; named?: boolean } = {}): string[] {
   const want = new Set(changed.map(toPosix));
   const out = new Set<string>();
   for (const [test, fs] of index.files) for (const f of fs) if (want.has(f)) { out.add(test); break; }
-  for (const [test, ds] of index.dirs) {
+  // `named`: only a test that names a changed FILE. A folder walker (a lint over dashboard/src, a
+  // token scan) is the release suite's: it made 44 of a 4-file phone fix's 48 install guards
+  // (2026-12-20, owner: a small job's install runs its build and its related tests only).
+  if (!o.named) for (const [test, ds] of index.dirs) {
     if (out.has(test)) continue;
     for (const d of ds) if ([...want].some((c) => c.startsWith(`${d}/`))) { out.add(test); break; }
   }

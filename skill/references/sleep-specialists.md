@@ -59,7 +59,7 @@ On a **remote backend** (ClickUp/GitHub), an unmapped `person:<slug>` is NOT sil
 
 **Dates.** Tasks carry a `start_date`/`due_date` range in frontmatter (both `YYYY-MM-DD|null`). Reaching `completed` also stamps `start_date` when the task was closed without ever being started. Moving a start past its due date reschedules that due date (the window's length is preserved), so a start>due range should never exist. A task tagged `backlog` must have no dates, and a dated task must not be `backlog` (mutual exclusion) — don't set a date on a backlog item without removing the tag.
 
-**Recall before reconciling.** If you're unsure whether a decision observed this session was already captured elsewhere (memory entry, sibling task, knowledge file), run `dreamcontext memory recall "<topic>"` to surface the top hits across the corpus before you edit. Recall is cheaper than grep, deterministic, and avoids duplicating a decision that already lives in `2.memory.md` (which the coordinator's State section owns).
+**Recall before reconciling.** If you're unsure whether a decision observed this session was already captured elsewhere (memory entry, sibling task, knowledge file), run `dreamcontext memory recall "<topic>"` to surface the top hits across the corpus before you edit. Recall is cheaper than grep, deterministic, and avoids duplicating a decision that already lives as a record (which the coordinator's State section owns).
 
 ### 4. Status — review only when genuinely needed
 

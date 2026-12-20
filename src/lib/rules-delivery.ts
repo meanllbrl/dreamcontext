@@ -83,11 +83,12 @@ function onOwnerTurn(v: RuleView): boolean {
   return splitPaths(v.paths).known.some((p) => OWNER_TURN_PATHS.some((o) => o === p || o.startsWith(`${p}/`)));
 }
 
-/** A tagged `critical` rule in full (decision 12): headline, id, where, text. */
+/**
+ * A tagged `critical` rule in full (decision 12). V2: its text alone (plan core-ekrani-v2 D7: a title
+ * beside the text says the rule twice). V1 unchanged: headline, id, where, text.
+ */
 function criticalForm(v: RuleView, v2 = false): string {
-  // V2: a headline that is only the text's own cut start is not written before the text (the line
-  // carried the same words twice). The rule itself is whole either way.
-  if (v2 && headlineIsCut(v)) return `- ${v.text} [${v.id}${whereOf(v)}]`;
+  if (v2) return `- ${v.text || v.headline} [${v.id}${whereOf(v)}]`;
   const body = v.text && v.text !== v.headline ? `: ${v.text}` : '';
   return `- ${v.headline} [${v.id}${whereOf(v)}]${body}`;
 }
@@ -103,8 +104,8 @@ function sessionLine(v: RuleView, v2 = false): string {
 }
 
 /** A turn's line of an `always` rule: today's short form, one line when tagged. */
-function alwaysLine(v: RuleView): string {
-  return isTaggedRule(v) ? fallbackForm(v) : shortForm(v);
+function alwaysLine(v: RuleView, v2 = false): string {
+  return isTaggedRule(v) ? fallbackForm(v) : shortForm(v, v2);
 }
 
 export type DeliverySurface = 'owner' | 'child' | 'dispatch' | 'finished' | 'act' | 'machine';
@@ -248,6 +249,11 @@ function weightOrder(a: RuleView, b: RuleView): number {
 
 // ─── Short form and the host limit ──────────────────────────────────────────
 
+/** One line per rule: its headline and id; a hot rule (said again lately) also carries its text, once. */
+function whereOf(v: Pick<RuleView, 'scope'>): string {
+  return v.scope === 'me' ? '' : v.scope === 'member' ? ', yours' : v.scope === 'person' ? ', preference in this project' : ', this project';
+}
+
 /**
  * True when the headline is only the text's own start, cut (`…`): printing both says the rule twice
  * (talimat-yuku D4), so the text stands alone.
@@ -258,14 +264,10 @@ export function headlineIsCut(v: Pick<RuleView, 'headline' | 'text'>): boolean {
   return head.length > 0 && v.text.startsWith(head);
 }
 
-/** One line per rule: its headline and id; a hot rule (said again lately) also carries its text, once. */
-function whereOf(v: Pick<RuleView, 'scope'>): string {
-  return v.scope === 'me' ? '' : v.scope === 'member' ? ', yours' : v.scope === 'person' ? ', preference in this project' : ', this project';
-}
-
-export function shortForm(v: RuleView): string {
+/** `v2`: a hot rule rides as its text alone (plan core-ekrani-v2 D7); V1 keeps headline and text. */
+export function shortForm(v: RuleView, v2 = false): string {
   const where = whereOf(v);
-  if (v.hot && v.text && headlineIsCut(v)) return `- ${v.text} [${v.id}, said again${where}]`;
+  if (v.hot && v.text && (v2 || headlineIsCut(v))) return `- ${v.text} [${v.id}, said again${where}]`;
   if (v.hot && v.text && v.text !== v.headline) return `- ${v.headline} [${v.id}, said again${where}]: ${v.text}`;
   if (v.hot) return `- ${v.headline} [${v.id}, said again${where}]`;
   return `- ${v.headline} [${v.id}${where}]`;
@@ -285,8 +287,8 @@ export function fallbackShown(v: Pick<RuleView, 'id' | 'headline'>): string {
 }
 
 /** The full text of a rule, for the `act` opening. */
-function fullForm(v: RuleView): string {
-  if (headlineIsCut(v)) return `- ${v.text} [${v.id}]`;
+function fullForm(v: RuleView, v2 = false): string {
+  if (v2 || headlineIsCut(v)) return `- ${v.text || v.headline} [${v.id}]`;
   return v.text && v.text !== v.headline ? `- ${v.headline} [${v.id}]: ${v.text}` : `- ${v.headline} [${v.id}]`;
 }
 
@@ -346,7 +348,7 @@ export function preferencesBlock(contextRoot: string, opts: DeliveryOpts & { max
   const r = rulesInForce(contextRoot, opts);
   // The session member's own rules ride whole wherever it works (D4), tagged or not, as on its turns.
   const v2 = isMemoryV2(contextRoot);
-  const shown = r.active.map((v) => (isOwnMemberRule(v, opts.member) && !isAlwaysRule(v) ? shortForm(v) : sessionLine(v, v2)));
+  const shown = r.active.map((v) => (isOwnMemberRule(v, opts.member) && !isAlwaysRule(v) ? shortForm(v, v2) : sessionLine(v, v2)));
   if (shown.length === 0 && r.proposed.length === 0 && r.notes.length === 0) return null;
   const L: string[] = ['### His preferences (learned rules, `dreamcontext learn`)', ''];
   if (shown.length > 0) {
@@ -481,6 +483,7 @@ export function deliverForTurn(root: string, input: DeliverInput, opts: Delivery
   let r: RulesInForce;
   try { r = rulesInForce(root, { ...opts, kind }); } catch { return empty(); }
   if (input.surface === 'act') return actDelivery(root, input, r.active);
+  const v2 = isMemoryV2(root);
   // A child's first prompt already carries its rules block: those ids are not printed twice (owner
   // turn only; lines are only removed, so the memory room never shrinks).
   const inPrompt = input.surface === 'owner' ? idsInRulesBlock(str(input.prompt)) : new Set<string>();
@@ -498,7 +501,7 @@ export function deliverForTurn(root: string, input: DeliverInput, opts: Delivery
   if (input.surface === 'finished') {
     const langLine = str(input.prompt).includes('[owner language]');
     const own = active.filter((v) => isAlwaysRule(v) || v.hot || isOwnMemberRule(v, opts.member) || ownerEvent(v) || (!langLine && namesLanguage(v)));
-    const lines = foldLines(own.map(shortForm), opts.max ?? TURN_LINES_MAX_CHARS, moreLine(opts.member));
+    const lines = foldLines(own.map((v) => shortForm(v, v2)), opts.max ?? TURN_LINES_MAX_CHARS, moreLine(opts.member));
     return sized({ always: [], moment: lines, matched: [], considered: r.active.length });
   }
   // `always` rides first; then this member's own rules (whole, D4), a rule naming his language, hot
@@ -515,7 +518,7 @@ export function deliverForTurn(root: string, input: DeliverInput, opts: Delivery
   const relevant = input.surface === 'child' || input.surface === 'dispatch'
     ? relevantRules(jobText(input), forTurn.filter((v) => !isTaggedRule(v) || (v.severity === 'critical' && !v.always))).filter((v) => !taken.has(v.id))
     : [];
-  const lines = foldLines([...always.map(alwaysLine), ...rest.map(shortForm), ...relevant.map(textForm)], opts.max ?? TURN_LINES_MAX_CHARS, moreLine(opts.member));
+  const lines = foldLines([...always.map((v) => alwaysLine(v, v2)), ...rest.map((v) => shortForm(v, v2)), ...relevant.map(textForm)], opts.max ?? TURN_LINES_MAX_CHARS, moreLine(opts.member));
   const a = Math.min(always.length, lines.length);
   const m = Math.min(always.length + rest.length, lines.length);
   return sized({
@@ -782,7 +785,7 @@ export function newSinceLines(root: string | null, session: string, opts: Delive
   // Session start carries every rule meant for this agent, so does the news of one written since.
   const fresh = r.active.filter((v) => v.changed_at > since);
   if (fresh.length === 0) return null;
-  return ['New since this session started (in force now):', ...foldLines(fresh.map(shortForm), 2_000, moreLine(opts.member))].join('\n');
+  return ['New since this session started (in force now):', ...foldLines(fresh.map((v) => shortForm(v, !!root && isMemoryV2(root))), 2_000, moreLine(opts.member))].join('\n');
 }
 
 // ─── Before something that cannot be taken back (D16d) ──────────────────────
@@ -919,7 +922,8 @@ function actDelivery(root: string, input: DeliverInput, active: RuleView[]): Del
   const kind = actKind(str(input.tool_name), ti);
   if (!kind) return empty();
   // A tagged rule reaches an act through its event's detector row (W2), never through `at: act` here.
-  const rules = active.filter((v) => v.at_tag === 'act' && byPosition(v) && actRuleApplies(v, kind)).map(fullForm);
+  const v2 = isMemoryV2(root);
+  const rules = active.filter((v) => v.at_tag === 'act' && byPosition(v) && actRuleApplies(v, kind)).map((v) => fullForm(v, v2));
   let patterns: PatternDoc[] = [];
   try { patterns = loadPatterns(root).filter((p) => p.act && !p.generated); } catch { patterns = []; }
   const opened: string[] = [];

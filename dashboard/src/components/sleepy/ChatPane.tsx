@@ -3,7 +3,6 @@ import { shownQuestion } from '../../lib/questionText';
 import { useEmbed } from '../embed/embedMode';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { GoalLivePanel } from './GoalLivePanel';
-import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { readAgentSettings, onAgentSettings } from '../../lib/agentSettings';
 import { shownContextHandoff } from '../../lib/chatProtocol';
 import { useIsMobile, useRemoteDesktop } from '../../hooks/useIsMobile';
@@ -82,7 +81,7 @@ import type { ChatAction, ChatOpenPage } from './chat/chatActions';
 import { openExternalUrl } from '../../lib/desktop';
 import {
   AccountSwitchBanner, HandoffCard,
-  BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, MirrorStartLine, ReconnectingChip, SessionEndedBanner, HandedOverBanner, TakenOverBanner,
+  BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, MirrorStartLine, ReconnectingChip, SessionEndedBanner, HandedOverBanner,
   SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue, FallbackLine, SuperToolLine,
 } from './chat/Banners';
 import { surveyDraftKey } from './chat/surveyDrafts';
@@ -3491,9 +3490,7 @@ export function ChatPane({
   // A real process exit (`meta-exit`) OR the WS having dropped — either way the composer
   // is replaced by the Session-ended banner (state 12); `status==='connecting'` never
   // reaches here (that's the ReconnectingChip's own condition, below).
-  // A remote screen's tab the Mac's window holds is not ended: it keeps its composer, and the
-  // first send takes the chat (hands-free sekmeler W2).
-  const ended = (session.status === 'closed' && !(remoteDesktop && session.takenOver)) || !!conv.exited;
+  const ended = session.status === 'closed' || !!conv.exited;
 
   // Not signed in (chatProtocol's `auth-required`) — takes precedence over `ended`, because
   // when the CLI exits on a failed-auth turn "Session ended · Resume" would send the user
@@ -3501,7 +3498,7 @@ export function ChatPane({
   const needsSignIn = !!conv.authRequired;
   /** The Composer is what draws under the shelf: the negation of every banner branch below, in
    *  the same order. The checkout chip rides in its bottom row only then. */
-  const composerDrawn = !needsSignIn && !session.handedOver && !(session.takenOver && !remoteDesktop)
+  const composerDrawn = !needsSignIn && !session.handedOver
     && !ended && !hitlPending && !readOnly;
 
   // The turn is in flight but the transcript has nothing to show for it yet — before the
@@ -4220,8 +4217,6 @@ export function ChatPane({
         />
       ) : session.handedOver ? (
         <HandedOverBanner />
-      ) : session.takenOver && !remoteDesktop ? (
-        <TakenOverBanner onPhone={isMacPhoneSurface()} onTakeBack={() => void session.takeBack()} />
       ) : ended ? (
         <SessionEndedBanner onResume={onResume} />
       ) : hitlPending ? (
@@ -4233,9 +4228,6 @@ export function ChatPane({
         <SuperReadOnlyLine finished={readOnly === 'finished'} />
       ) : (
         <>
-        {/* A remote screen keeps its composer on a tab the Mac's window holds (hands-free
-            sekmeler W2, D3): the first send takes the chat (Composer), the banner says so. */}
-        {session.takenOver && <TakenOverBanner onPhone writeTakes onTakeBack={() => void session.takeBack()} />}
         <Composer
           session={session}
           idle={idleBypass !== undefined}
@@ -4253,7 +4245,7 @@ export function ChatPane({
           contextHandoff={shownContextHandoff(conv.contextHandoff, machineEco)}
           onContextHandoffChange={session.setContextHandoff}
           busy={session.busy}
-          connected={session.status === 'open' || (remoteDesktop && session.takenOver)}
+          connected={session.status === 'open'}
           quote={replyQuote}
           onClearQuote={() => setQuote(convId, null)}
           // THIS SESSION's permission mode, not the project's remembered default (the

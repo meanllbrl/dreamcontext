@@ -51,7 +51,7 @@ describe('super CLI, a dropped call', () => {
         await program.parseAsync(['node', 'dreamcontext', 'super', 'delegate', '--prompt', 'Same job.', '--model', 'sonnet', ...(force ? ['--force'] : [])]);
       }
       process.env.DREAMCONTEXT_AGENT_TOOL = 'codex';
-      for (const cmd of [['delegate'], ['delegate', '--tool', 'claude', '--model', 'opus'], ['pool', 'add']]) {
+      for (const cmd of [['delegate'], ['delegate', '--tool', 'claude', '--model', 'opus'], ['delegate', '--model', 'sonnet'], ['delegate', '--model', 'gpt-6.2-sol'], ['pool', 'add']]) {
         const program = new Command();
         program.exitOverride();
         registerSuperCommand(program);
@@ -67,8 +67,9 @@ describe('super CLI, a dropped call', () => {
       process.exitCode = 0;
     }
     const delegates = bodies.filter((b) => b.url === '/api/super/v/delegate');
-    expect(delegates.map((d) => d.body.force)).toEqual([true, undefined, undefined, undefined]);
-    expect(delegates.map((d) => d.body.tool)).toEqual([undefined, undefined, 'codex', 'claude']);
+    expect(delegates.map((d) => d.body.force)).toEqual([true, undefined, undefined, undefined, undefined, undefined]);
+    // A Codex lead's Claude model (the table's rows) is a Claude child; a Codex id, or none, stays on Codex.
+    expect(delegates.map((d) => d.body.tool)).toEqual([undefined, undefined, 'codex', 'claude', undefined, 'codex']);
     expect(bodies.find(b => b.url === '/api/super/v/pool-add')?.body.tool).toBe('codex');
   });
 

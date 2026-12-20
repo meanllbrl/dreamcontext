@@ -1437,6 +1437,7 @@
       "valueFlags": [
         "--max-wait",
         "--because",
+        "--release",
         "--tail",
         "--wait",
         "--max-run",
@@ -3357,6 +3358,18 @@
       "args": [],
       "valueFlags": [
         "--quote"
+      ]
+    },
+    {
+      "path": "learn title",
+      "desc": "Give an untitled rule a real title; his words never change (sleep: from `learn list --untitled --json`)",
+      "args": [
+        "<id>",
+        "<title>"
+      ],
+      "valueFlags": [
+        "--base",
+        "--by"
       ]
     },
     {

@@ -323,7 +323,7 @@ function capToBytes(lines: string[], maxBytes: number): string {
  *
  * Pure function — no I/O.
  */
-export function formatReflection(result: ReflectionResult): string {
+export function formatReflection(result: ReflectionResult, opts: { v2?: boolean } = {}): string {
   const lines: string[] = [
     '# Reflection Candidates',
     '',
@@ -350,7 +350,8 @@ export function formatReflection(result: ReflectionResult): string {
     lines.push('');
     lines.push('---');
     lines.push('');
-    lines.push('*To promote a candidate, add it to `_dream_context/core/2.memory.md` or a*');
+    // On V2 a promotion is a record (`memory write`), never a `2.memory.md` bullet.
+    lines.push(opts.v2 ? '*To promote a candidate, write it as a record (`dreamcontext memory write`) or add it to a*' : '*To promote a candidate, add it to `_dream_context/core/2.memory.md` or a*');
     lines.push('*knowledge file. Run `dreamcontext reflect` again to see it excluded.*');
     lines.push('');
   }

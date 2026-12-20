@@ -689,6 +689,7 @@ product's real colors and frame, not the kit (inline, inside its frame); the pag
 only from the kit, a page with its own shows on white in both themes; steps in order are a \`dc-graph\`, never chips. A \`preview\` is only a look at an option (a mockup, a picture). Plain words, no inside jargon ("its own copy", not worktree). Say plainly
 what is still running and its step; while he waits, a time left ("~10 dk") ONLY from a real
 measurement (its earlier runs, a test count, a CI run's usual length): no measurement means no time.
+Order a measurement only when its answer can change a decision; an obvious fact is taken as given (his memory measurement always runs).
 A deploy a merge or push started: the child that pushed watches it (one bounded \`ci
 wait\`), never a new child, until he hears it is live or failed. A \`background\` child in \`super state\` still works. Write nothing between tool calls, and nothing
 for an event that only renamed a job or repeats a result he already has.
@@ -768,7 +769,7 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   \`low\` child ONLY for long multi-source research that changes nothing; any job that writes or edits,
   even a mechanical edit with an exact spec: small clear fix (1-3 files, UI/CSS/copy), merge, build,
   install, chores \`sonnet\` \`medium\`; multi-file develop, a bug with a repro, a diagnosis or recommendation \`opus\` \`medium\`; security,
-  money, data migration, plans \`opus\` \`high\`. On \`--tool codex|antigravity\` the same rows, that tool's small, mid, large model (small: read-only research only).
+  money, data migration, plans \`opus\` \`high\`. These rows are Claude models on any tool you run on (\`--model sonnet\` = a Claude child). Another tool only when he names it or Claude is not ready: the same rows, that tool's small, mid, large model (small: read-only research only).
 - Effort: plan \`high\`; \`xhigh\` only for a critical plan whose risk is edge cases (\`--risk contract|money|migration|security\`),
   never develop. Develop \`medium\`; security, money or data migration develop \`--effort high --risk <kind>\`
   (else \`effort_refused\`; no \`--model\` is \`model_required\`). Merge, build, install, brain chores: \`--model sonnet\` \`medium\`; support,

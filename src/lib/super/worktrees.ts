@@ -10,6 +10,7 @@ import { keepSpotlightOff } from '../worktree-noindex.js';
 import { acceptableWorktree, superWorktreeRoot } from './store.js';
 import { SUPER_BRANCH_RE, SUPER_SLUG_RE, validBase } from './types.js';
 import type { SuperChild } from './types.js';
+import { installedCutSha } from '../installed-cut.js';
 
 export { validBase };
 
@@ -304,11 +305,15 @@ export async function createChildWorktree(o: {
   noCheckout?: boolean;
   /** Seed node_modules in the background instead of waiting for it (a delegate's worktree). */
   seedLater?: boolean;
+  /** Tests only: the installed cut, instead of the running build's stamp. */
+  installedCut?: (repoPath: string) => string | null;
 }): Promise<CreatedWorktree> {
   const home = o.home ?? homedir();
   const repo = resolveWorktreeRepo(o.projectRoot, o.repo, o.home);
   if (!validSlug(o.slug)) throw new WorktreeRefused('invalid_slug', 'slug must be a-z, 0-9 and -, starting with a letter or digit, at most 60 characters');
-  const base = o.base === undefined || o.base === null || o.base === '' ? 'HEAD' : o.base;
+  // No base named: the installed cut (lib/installed-cut.ts), which every job ships into, never the
+  // code checkout's HEAD (2026-12-20: a 19 Nov fix branch, 2,735 commits behind what was installed).
+  const base = o.base === undefined || o.base === null || o.base === '' ? ((o.installedCut ?? installedCutSha)(repo.path) ?? 'HEAD') : o.base;
   if (!validBase(base)) throw new WorktreeRefused('invalid_base', 'base must be a branch, tag or commit (letters, digits, . _ / -), never an option');
   const branch = `super/${o.slug}`;
   if (!SUPER_BRANCH_RE.test(branch)) throw new WorktreeRefused('invalid_slug', 'the branch name would be invalid');

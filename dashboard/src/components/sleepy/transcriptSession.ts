@@ -47,9 +47,7 @@ export function createTranscriptSession(
     // 'open', not 'closed': closed draws "Session ended · Resume", and a card read only has
     // nothing to resume from here (the Super Agent does that with `super resume`).
     status: 'open',
-    takenOver: false,
     handedOver: false,
-    takeBack: () => Promise.resolve(false),
     setOnScreen: noop,
     opened: true,
     busy: false,

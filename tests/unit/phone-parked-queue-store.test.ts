@@ -146,7 +146,7 @@ describe('the phone parked queue store (r1 parked-message-not-durable, r2 restor
     expect(session).not.toMatch(/readParked\(/);
     expect(session).toContain('saveParked(vault, claudeId, conv.queued, paused)');
     // dispose releases FIRST, in a finally, before any teardown step that could throw.
-    const dispose = session.slice(session.indexOf('function dispose(): void {'));
+    const dispose = session.slice(session.indexOf('function dispose(opts?: { respawn?: boolean }): void {'));
     expect(dispose.indexOf('finally { releaseParked(vault, claudeId, id); }')).toBeGreaterThan(0);
     expect(dispose.indexOf('finally { releaseParked(vault, claudeId, id); }')).toBeLessThan(dispose.indexOf('renderFlush.cancel()'));
     const surface = readFileSync(join(root, 'AgentSurface.tsx'), 'utf8');
@@ -159,7 +159,7 @@ describe('the phone parked queue store (r1 parked-message-not-durable, r2 restor
     expect(dropAt).toBeLessThan(close.indexOf('}, [vault]);'));
     // resumeChatSession (the one respawn with carryQueueInto): dispose, then drop, before spawn.
     const resume = surface.slice(surface.indexOf('const oldQueued = cs.getModel().queued;'));
-    expect(resume.indexOf('cs.dispose()')).toBeLessThan(resume.indexOf('if (vault) dropParked(vault, cs.claudeId)'));
+    expect(resume.indexOf('cs.dispose({ respawn: true })')).toBeLessThan(resume.indexOf('if (vault) dropParked(vault, cs.claudeId)'));
     expect(resume.indexOf('if (vault) dropParked(vault, cs.claudeId)')).toBeLessThan(resume.indexOf('carryQueueInto('));
     expect((surface.match(/carryQueueInto\(s/g) ?? []).length).toBe(1);
   });

@@ -223,9 +223,10 @@ describe('C5: the sleep procedures', () => {
     expect(product).toMatch(phrase('A file that contradicts itself'));
   });
 
-  it('the coordinator\'s State writes one Known Issues line per repeated tool error, nothing without a fix', () => {
+  it('the coordinator\'s State writes one known issue per repeated tool error (a record on V2), nothing without a fix', () => {
     expect(state).toMatch(phrase('**Repeated tool errors → Known Issues.**'));
-    expect(state).toMatch(phrase('write ONE Known Issues line per error'));
+    expect(state).toMatch(phrase('write ONE known issue per error: on V2 a record'));
+    expect(state).toMatch(phrase('on a V1 brain only, a Known Issues line in `2.memory.md`'));
     expect(state).toMatch(phrase('the error, the fix, since when'));
     expect(state).toMatch(phrase('No fix on record in the session: write nothing for that error'));
     expect(state).toMatch(phrase('never `learn` it'));
