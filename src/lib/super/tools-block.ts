@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { listClaudeAccounts } from '../claude-accounts.js';
 import { homedir } from 'node:os';
@@ -237,15 +237,32 @@ export function toolsBlockFingerprint(block: string): string | null {
 /** The last block `refreshSuperTools` rendered: what a turn reads, so a turn never runs a tool. */
 let blockCache: string | null = null;
 
-/** Is Claude signed in on this Mac: an account register, the machine's own `~/.claude.json` login,
- *  or an API key in the environment (review r1: an API-key Mac keeps its claude column). */
+/** The last `~/.claude.json` reading, by its mtime and size: the file can be megabytes and the
+ *  delegate route asks on every start. */
+let claudeJsonSeen: { path: string; mtimeMs: number; size: number; login: boolean } | null = null;
+
+/**
+ * Is Claude signed in on this Mac? false ONLY when it is KNOWN not to be (review r4: the delegate
+ * route moves a job on false, so a guess must never read as signed out): no key or token in the
+ * environment (API key, auth token, a `claude setup-token` token, Bedrock/Vertex/Foundry), no
+ * account register, and a `~/.claude.json` that is missing, or parsed whole with no
+ * `oauthAccount`. A file that cannot be read or parsed (Claude rewrites it while chats run) counts
+ * as signed in.
+ */
 export function claudeSignedIn(home: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (env.ANTHROPIC_API_KEY) return true;
+  const set = (k: string) => !!(env[k] ?? '').trim();
+  if (['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'].some(set)) return true;
+  try { if (listClaudeAccounts(home).length) return true; } catch { return true; }
+  const path = join(home, '.claude.json');
+  let st;
+  try { st = statSync(path); } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ENOENT'; }
+  if (claudeJsonSeen && claudeJsonSeen.path === path && claudeJsonSeen.mtimeMs === st.mtimeMs && claudeJsonSeen.size === st.size) return claudeJsonSeen.login;
   try {
-    if (listClaudeAccounts(home).length) return true;
-    const j = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf-8')) as { oauthAccount?: unknown };
-    return !!j.oauthAccount && typeof j.oauthAccount === 'object';
-  } catch { return false; }
+    const j = JSON.parse(readFileSync(path, 'utf-8')) as { oauthAccount?: unknown };
+    const login = !!j.oauthAccount && typeof j.oauthAccount === 'object';
+    claudeJsonSeen = { path, mtimeMs: st.mtimeMs, size: st.size, login };
+    return login;
+  } catch { return true; }
 }
 
 /** Claude's ids as the start account's catalog names them (the build's aliases offline). */

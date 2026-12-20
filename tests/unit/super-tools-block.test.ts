@@ -307,11 +307,18 @@ describe('the Model table (plan model-bilgisi D4, criterion 4)', () => {
     expect(codexOnly).not.toContain('Claude is near its limit');
   });
 
-  it('Claude counts as signed in with only an API key (review r1 risk)', () => {
+  it('Claude is signed out only when that is known; every sign-in kind and an unreadable file count as in (review r1 risk, r4)', () => {
     const empty = mkdtempSync(join(tmpdir(), 'no-claude-'));
     try {
-      expect(claudeSignedIn(empty, {})).toBe(false);
-      expect(claudeSignedIn(empty, { ANTHROPIC_API_KEY: 'x' })).toBe(true);
+      expect(claudeSignedIn(empty, {})).toBe(false); // no file, no register, no env
+      for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK']) expect(claudeSignedIn(empty, { [k]: 'x' })).toBe(true);
+      expect(claudeSignedIn(empty, { ANTHROPIC_API_KEY: '   ' })).toBe(false);
+      writeFileSync(join(empty, '.claude.json'), '{"oauthAccount": {"emailAddress": "a@b.c"}}');
+      expect(claudeSignedIn(empty, {})).toBe(true);
+      writeFileSync(join(empty, '.claude.json'), '{"numStartups": 3, "other": true}');
+      expect(claudeSignedIn(empty, {})).toBe(false); // parsed whole, no login
+      writeFileSync(join(empty, '.claude.json'), '{"oauthAccount": {"emailAdd'); // half written
+      expect(claudeSignedIn(empty, {})).toBe(true);
     } finally { rmSync(empty, { recursive: true, force: true }); }
   });
 
