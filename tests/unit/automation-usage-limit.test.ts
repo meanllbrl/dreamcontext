@@ -71,7 +71,8 @@ function cappedEnvelope(extra: Record<string, unknown> = {}): string {
 function healthyEnvelope(result: string): string {
   return JSON.stringify({
     session_id: 'sess_ok',
-    result,
+    // A scheduled run closes with its verdict line (otomasyon-durum).
+    result: result.endsWith('\n') ? `${result}RUN OK\n` : `${result}\nRUN OK`,
     is_error: false,
     permission_denials: [],
     total_cost_usd: 0.02,

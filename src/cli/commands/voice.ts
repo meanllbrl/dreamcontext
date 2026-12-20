@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { request } from 'node:http';
-import { windowEnv } from './window.js';
+import { notAChat, windowEnv } from './window.js';
 
 /**
  * `dreamcontext voice retry [ref] [--language <code>]` — a chat's agent asks the Mac to
@@ -21,7 +21,7 @@ interface CallResult { status: number; body: Record<string, unknown> }
 
 export function callRetranscribe(body: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<CallResult> {
   const e = windowEnv(env);
-  if (!e) return Promise.resolve({ status: 401, body: { error: 'not_a_chat', message: NOT_A_CHAT } });
+  if (!e) return Promise.resolve({ status: 401, body: notAChat(NOT_A_CHAT, env) });
   const url = new URL('/api/agent/voice/retranscribe', e.url);
   const payload = JSON.stringify(body);
   return new Promise((resolve) => {

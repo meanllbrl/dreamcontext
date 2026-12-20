@@ -9,7 +9,7 @@ import { request } from 'node:http';
 import { execFile } from 'node:child_process';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
 import type { InstalledEntry } from '../../lib/super/returns.js';
-import { windowEnv } from './window.js';
+import { WINDOW_KEY_MISSING_TODO, windowEnv, windowKeyMissing } from './window.js';
 import { dreamcontextVersion } from '../../lib/manifest.js';
 import { compareVersions } from '../../lib/version-check.js';
 import { MAX_LIVE_CHILDREN } from '../../lib/super/types.js';
@@ -61,8 +61,10 @@ export function mayCallSuper(env: NodeJS.ProcessEnv = process.env): boolean {
  * called `super ask`, was told only "not the Super Agent", and the owner never heard the question).
  * A refusal that names no way leaves the agent ending its turn with a question nobody sees.
  */
-export function notTheSuperAgent(env: NodeJS.ProcessEnv = process.env): { error: 'not_a_chat'; message: string; todo?: string } {
+export function notTheSuperAgent(env: NodeJS.ProcessEnv = process.env): { error: 'not_a_chat'; message: string; todo?: string; reason?: 'window_key_missing' } {
   const base = { error: 'not_a_chat' as const, message: NOT_THE_SUPER_AGENT };
+  // The Super chat itself, started without its window key (an app restart): never a silent lock.
+  if (mayCallSuper(env) && windowKeyMissing(env)) return { ...base, reason: 'window_key_missing', todo: WINDOW_KEY_MISSING_TODO };
   if (env[MEMBER_CREW_ENV]) {
     return { ...base, todo: `you are a job of member ${env[MEMBER_CREW_ENV]}'s Super Agent: ask with your own AskUserQuestion tool and stop; it reaches the owner through that Super Agent. Do not end your turn with a question in plain text.` };
   }
@@ -725,11 +727,18 @@ export function registerSuperCommand(program: Command): void {
     .action((o: { topic: string; repo?: string }) => run('returns-ask', { topic: o.topic, ...(o.repo !== undefined ? { repo: o.repo } : {}) }));
 
   s.command('clean')
-    .description('Give disk back from ~/.claude-worktrees. A DRY RUN by default: JSON of what would go (ended children\'s clean worktrees on a branch, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, this repo\'s old test temp: the suite\'s marked temp roots and older folders only a test could have made; a name the product makes too is counted as unsure and kept), totals per category, and what stays with the reason (in use by a process, the global CLI\'s target, a live or asking child, uncommitted changes, commits on no other branch or remote, recent). Deletes only with --apply; ask the owner first. Branches are always kept')
-    .option('--apply', 'Really remove what the dry run lists (each row re-checked first)')
+    .description('Leftovers clean themselves: the app runs this round hourly and at once on low disk space, with no button (last round: super state machine.autoClean, log ~/.dreamcontext/logs/auto-clean.log). This command starts a round in the BACKGROUND and answers at once. A DRY RUN by default: what would go (ended children\'s clean worktrees, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, our old test temp (a name the product makes too is kept as unsure) and run scratch, branches whose work is home, unmerged branches idle 7+ days after a git bundle in ~/.dreamcontext/backups/branches) and what stays with the reason (in use, the global CLI\'s target, a live or asking child, uncommitted changes, commits on no other ref, recent). --apply runs one round now. Read the result with --result')
+    .option('--apply', 'Run one cleaning round now (each row re-checked first)')
     .option('--dry-run', 'Only list (the default; kept for older callers)')
-    .action((o: { apply?: boolean; dryRun?: boolean }) => {
+    .option('--result', 'Print the last background clean job\'s result (local read: any session, no server)')
+    .action(async (o: { apply?: boolean; dryRun?: boolean; result?: boolean }) => {
       if (o.apply && o.dryRun) { usage('--apply and --dry-run contradict each other: pick one'); return; }
+      if (o.result) {
+        const { readCleanJob, cleanJobPath } = await import('../../lib/super/auto-clean.js');
+        const j = await readCleanJob();
+        process.stdout.write(JSON.stringify(j ?? { state: 'none', message: `no clean job has run yet (${cleanJobPath()})` }, null, 2) + '\n');
+        return;
+      }
       return run('clean', { apply: o.apply === true });
     });
 

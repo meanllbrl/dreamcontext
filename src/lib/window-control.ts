@@ -113,6 +113,11 @@ export function setWindowControlBase(url: string): void {
   if (/^http:\/\/127\.0\.0\.1:\d+$/.test(url)) baseUrl = url;
 }
 
+/** Is the base known, so a token minted now reaches its chat's env? */
+export function windowControlBaseKnown(): boolean {
+  return baseUrl !== '';
+}
+
 /**
  * Mint a token for one chat process. Returns its env (empty when the server's port is not
  * known yet, so a chat never gets a URL that points nowhere) and the release to run on exit.

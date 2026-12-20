@@ -845,6 +845,10 @@ function printRunOutcome(outcome: RunOutcome): void {
   if (outcome.status === 'ok') {
     success(label);
     if (outcome.outputPath) console.log(chalk.dim(`  output: ${outcome.outputPath}`));
+  } else if (outcome.status === 'unclear') {
+    // It ran and published, but never said whether its job worked: not a success to report.
+    warn(`${label}${suffix}`);
+    if (outcome.outputPath) console.log(chalk.dim(`  output: ${outcome.outputPath}`));
   } else if (outcome.status === 'condition-false') {
     // Its condition answered this fire: nothing ran, and that is no failure.
     console.log(`${outcome.slug}: condition not met — no agent ran`);

@@ -128,7 +128,8 @@ export function createEchoAdapter(o: EchoOptions = {}): EchoHandle {
   const seen: EchoSeen[] = [];
   const chats: EchoChat[] = [];
   const homeOf = o.home ?? (() => homedir());
-  const reply = o.reply ?? ((p: string) => `# Echo\n\nDone: ${p.split('\n')[0]!.slice(0, 80)}`);
+  // A scheduled fire asks for its verdict line (runner RESULT_LINE_CONTRACT): echo follows it like a real agent.
+  const reply = o.reply ?? ((p: string) => `# Echo\n\nDone: ${p.split('\n')[0]!.slice(0, 80)}${p.includes('RESULT LINE:') ? '\n\nRUN OK' : ''}`);
 
   const adapter: AgentAdapter = {
     id: ECHO_ID,

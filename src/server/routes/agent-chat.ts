@@ -204,7 +204,7 @@ import {
   childMcpNarrowed, childMcpNeedingSignIn, childMcpOfferLine, connectorListSettled, connectorOnAccount, connectorListSettleMs, connectorRulesFor, knownChildMcp, knownMcpServers, leanAllowlist, mcpFileNames, mcpCardServers, mcpDrift, mcpGrantFor, parseMcpNames, projectMcpJson, removeLeanMcpConfig, sweepLeanMcpDir, unloadedConnectors, writeLeanMcpConfig,
 } from '../../lib/super/lean-mcp.js';
 import { openRequest } from '../../lib/super/request-answer.js';
-import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowToken, setWindowControlBase, tokensOfSession } from '../../lib/window-control.js';
+import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowToken, setWindowControlBase, tokensOfSession, windowControlBaseKnown } from '../../lib/window-control.js';
 import { dropChatStage, noteChatBrowserTabs, noteChatTurnEnd, registerChatBrowser } from '../chat-panel.js';
 import { runningAutomations, unreadAutomationPosts } from '../assistant-inbox.js';
 import {
@@ -3865,6 +3865,10 @@ export function startChatSession(
       ...(isSuper ? { superId: opts.agent ? superIdOfMember(opts.agent) : 'main' as const } : {}),
     })
     : null;
+  /** Spawned before the server knew its own address: this process has no window key, so every
+   *  `window`/`super`/`present` verb it runs is refused. A window that adopts it restarts it in
+   *  place (adoptSocket), and the successor's spawn mints the key. */
+  const windowKeyMissing = !!windowControl && !windowControl.env.DREAMCONTEXT_WINDOW_TOKEN;
   // The prompt hook's AI TEAM MEMBER line (team-roster.ts): `super` for the Super, `offer` for an
   // ordinary Chat tab whose routing roster really rides this spawn, '' for everything else (a Super
   // child, an agent's own tab, the Assistant, a card). ALWAYS set: env is `{...process.env, …}`, so
@@ -3885,7 +3889,7 @@ export function startChatSession(
   const ordinaryWork = superCrewEnv === '1' && !bridgeCommand && !adapterChat && !app && !scopedCard && !card && !isAssistant
     && spawnModeAt >= 0 && ordinaryWorkMode(argv[spawnModeAt + 1]);
   const ordinaryRoots = ordinaryWork ? linkedWritableRoots(projectRoot) : [];
-  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(firstReadEnv ? { [FIRST_READ_ENV]: '1' } : {}), ...spawnProfileEnv(spawnProfile, idArg), [SPAWN_MODEL_ENV]: bridgeTool && !claudeEngineTool(bridgeTool) ? '' : spawnModel || '', ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && !claudeEngineTool(bridgeTool) ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
+  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_WINDOW_KEY_MISSING: windowKeyMissing ? '1' : '', DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(firstReadEnv ? { [FIRST_READ_ENV]: '1' } : {}), ...spawnProfileEnv(spawnProfile, idArg), [SPAWN_MODEL_ENV]: bridgeTool && !claudeEngineTool(bridgeTool) ? '' : spawnModel || '', ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && !claudeEngineTool(bridgeTool) ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
   // An app chat's hook and listed verbs call `dreamcontext` with no login-shell PATH behind them.
   if (app) childEnv.PATH = cliAwarePath(childEnv.PATH ?? '');
   // On the app's own Node the CLI lives only in its launcher folder: every chat's hooks need it.
@@ -5878,6 +5882,14 @@ export function startChatSession(
     if (how !== 'promote') sendMeta({ subtype: 'reattached', adopted: true, busy: turnsInFlight > 0 });
     // A level change that came while no socket was here respawns now (it waited for one).
     if (respawnTo !== null) scheduleRespawn();
+    // Born with no window key (started before the server listened): the in-place restart the MCP
+    // grant uses (same conversation, same socket, held frames to the successor) gives it one, at
+    // once when idle, else at the turn's end. Never left locked out of its own window.
+    else if (windowKeyMissing && windowControlBaseKnown() && !mcpGrantPending) {
+      console.info(`[chat] ${chatRegistryId.slice(0, 8)}: restarting in place, it was started without its window key`);
+      mcpGrantPending = true;
+      armMcpGrant();
+    }
     if (registry) { sendMeta(cardsFrame()); flushHeld(); }
     // A spoken turn still being answered: the new socket reads the rest of it aloud.
     if (isSuper && voiceArmed) sendMeta({ subtype: 'voice_turn' });

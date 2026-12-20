@@ -41,7 +41,7 @@ let home: string;
 const NOW = new Date('2026-10-12T09:00:00.000Z');
 
 const CLAUDE_JSON_OK = JSON.stringify({
-  session_id: 'sess_target', result: '# Done\n\nAll good.\n', is_error: false, permission_denials: [],
+  session_id: 'sess_target', result: '# Done\n\nAll good.\n\nRUN OK\n', is_error: false, permission_denials: [],
   total_cost_usd: 0.01, num_turns: 2, duration_ms: 1000, subtype: 'success',
 });
 

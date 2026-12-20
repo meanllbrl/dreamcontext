@@ -53,7 +53,7 @@ import { handleWindowCommand } from './routes/window-control.js';
 import { handleChatPanelBrowser, handleChatPanelState, handlePanelVerb } from './routes/panel.js';
 import { handleBrowserImportImport, handleBrowserImportRemove, handleBrowserImportSites, handleBrowserImportSources, handleBrowserImportState } from './routes/browser-import.js';
 import { setWindowControlBase } from '../lib/window-control.js';
-import { armSuperSuccession, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperLater, handleSuperBrowser, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer, handleSuperFirstReadGet, handleSuperFirstReadPost } from './routes/super.js';
+import { armSuperSuccession, startSuperAutoClean, handleSuperActivity, handleSuperDisable, handleSuperEnable, handleSuperEnd, handleSuperLayout, handleSuperRecap, handleSuperFresh, handleSuperSeen, handleSuperPad, handleSuperPadAdd, handleSuperLater, handleSuperBrowser, handleSuperPadRemove, handleSuperAgendaDay, handleSuperAgendaDays, handleSuperOpen, handleSuperMember, handleSuperOwedDrop, handleSuperStateGet, handleSuperVerb, handleSuperOwnerAnswer, handleSuperFirstReadGet, handleSuperFirstReadPost } from './routes/super.js';
 import { closeAllPanelBrowsers, startPanelEndpoint, stopPanelEndpoint } from './panel-browser.js';
 import { serveStatic } from './static.js';
 import { handleHealthGet } from './routes/health.js';
@@ -1806,6 +1806,11 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     console.warn(`[setup] dreamcontext could not be put on the Terminal's PATH; add by hand: ${appCli.line || appCli.dir}`);
   }
   const { port, contextRoot, open, host = '127.0.0.1' } = options;
+  // Where a chat's CLI calls the window verbs, known BEFORE anything can spawn a chat: the boot
+  // below (team mail, the outbox, the schedule, the resume waker) may start a Super before the
+  // listen, and a chat spawned with no base never gets its window key (Tilki 2026-12-20: every
+  // `super` verb said not_a_chat after an app restart). The app always passes its port.
+  if (port > 0) setWindowControlBase(`http://127.0.0.1:${port}`);
   const router = buildRouter();
   const dashboardDir = getDashboardDir();
 
@@ -2097,6 +2102,8 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       // Queued super sends a relaunch must not lose (lib/super/outbox.ts).
       .then(() => {
         armSuperOutbox(); armSuperSuccession();
+        // Leftovers clean themselves (auto-clean.ts): hourly, at once on low space, no button.
+        startSuperAutoClean();
         // D14: one ended-child janitor round per vault at start (then hourly from the tidy clock),
         // one vault after another, never awaited: removes ended children's clean worktrees, keeps
         // every branch, gives back what is home.

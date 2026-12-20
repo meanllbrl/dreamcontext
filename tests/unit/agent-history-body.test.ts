@@ -292,7 +292,7 @@ describe('the terminal entry carries the published line', () => {
     approveAutomation(projectRoot, manifest, NOW, home);
     const child = Object.assign(new EventEmitter(), { pid: 7, stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => {} });
     const done = runAutomation(contextRoot, 'digest', { now: () => NOW, home, spawnImpl: vi.fn(() => child) as unknown as SpawnImpl, killImpl: vi.fn(), notify: () => {} });
-    child.stdout.emit('data', Buffer.from(JSON.stringify({ session_id: 's', result: '# Digest\n\nWAU is down 4%.\n', is_error: false, permission_denials: [], subtype: 'success' })));
+    child.stdout.emit('data', Buffer.from(JSON.stringify({ session_id: 's', result: '# Digest\n\nWAU is down 4%.\n\nRUN OK\n', is_error: false, permission_denials: [], subtype: 'success' })));
     child.emit('close', 0);
     await done;
     expect(readThread(contextRoot, 'digest').find((e) => e.event === 'ok')?.result).toBe('WAU is down 4%.');

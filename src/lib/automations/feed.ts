@@ -33,7 +33,7 @@ import { realPath } from '../real-path.js';
 /** The STATUS WORD, not a badge (K26/K40). `needs-you` is a run that stopped to
  *  ask and is therefore neither finished nor still working; `skipped` is a fire
  *  that never became one at all. */
-export type FeedStatus = 'running' | 'done' | 'failed' | 'timeout' | 'needs-you' | 'skipped';
+export type FeedStatus = 'running' | 'done' | 'unclear' | 'failed' | 'timeout' | 'needs-you' | 'skipped';
 
 export interface FeedFile {
   /** Brain-relative, always — an absolute path from the cache is normalised
@@ -165,7 +165,7 @@ export interface FeedResult {
  * conversation failed would be the lie.
  */
 const TERMINAL: Record<string, FeedStatus> = {
-  ok: 'done', failed: 'failed', timeout: 'timeout', skipped: 'skipped', replied: 'done',
+  ok: 'done', unclear: 'unclear', failed: 'failed', timeout: 'timeout', skipped: 'skipped', replied: 'done',
 };
 /** Four is what a message card can show without becoming a folder — the same
  *  ceiling `THREAD_FILES_MAX` puts on one post. */
@@ -413,7 +413,7 @@ export function threadRootId(ordered: ThreadEntry[]): string | null {
 }
 
 /** Events that end a run; the document is placed before the first of them. */
-const ANSWER_ANCHORS = new Set(['ok', 'replied', 'failed', 'timeout']);
+const ANSWER_ANCHORS = new Set(['ok', 'unclear', 'replied', 'failed', 'timeout']);
 
 /**
  * "N replies", and when the last one landed — THE count, printed by the feed

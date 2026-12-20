@@ -46,7 +46,10 @@ export type RunStatus =
   | 'awaiting-approval'
   /** A scheduled fire whose condition script did not hold (kosullu-otomasyon): no agent woke.
    *  Quiet, never a fault, and never the card's face (the last real run stays its status). */
-  | 'condition-false';
+  | 'condition-false'
+  /** It ran and published, but never said whether its job worked (no RUN OK / RUN FAILED line):
+   *  not a success, shown as its own word with the attention tone. */
+  | 'unclear';
 export type Weekday = 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat';
 
 /** Every slot the agent fires on (union) — the backend's own type, imported
@@ -936,7 +939,7 @@ export function useAnswerQuestion() {
 // duplicated the way every other block in this file duplicates its backend.
 
 /** The STATUS WORD a message shows. A word, never a badge (K26/K40). */
-export type FeedStatus = 'running' | 'done' | 'failed' | 'timeout' | 'needs-you' | 'skipped';
+export type FeedStatus = 'running' | 'done' | 'unclear' | 'failed' | 'timeout' | 'needs-you' | 'skipped';
 
 export interface FeedFile {
   /** Brain-relative — the server normalises an absolute cache path before it
@@ -1054,7 +1057,7 @@ export interface ThreadEntry {
   id: string;
   runId: string;
   kind: 'system' | 'agent' | 'user';
-  event?: 'started' | 'ok' | 'failed' | 'timeout' | 'asked' | 'replied' | 'skipped' | 'routine';
+  event?: 'started' | 'ok' | 'unclear' | 'failed' | 'timeout' | 'asked' | 'replied' | 'skipped' | 'routine';
   at: string;
   text: string;
   files?: string[];
