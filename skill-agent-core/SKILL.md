@@ -57,7 +57,7 @@ _dream_context/
 - Pattern: a file under `knowledge/patterns/`.
 - Trigger: `dreamcontext trigger add <when> <remind>`.
 - Agent (who does the work): `dreamcontext agents create <slug> --title "<name>" --prompt "<who>"`. Owner-approved; not a person.
-- Automation (runs on a schedule): `dreamcontext automations create <slug> --title "<t>" --agent <agent>`. More work for an existing member is its routine (`--agent <member>`, `--mode call` on demand), never a new member. For "check every N, act only if X", a condition script is the better default: it runs first with no model, so a check that finds nothing costs no tokens. (`--condition '<sh>'`; Exit 0 = true, exit 1 = false, anything else = a loud error. A source only an MCP connector reaches (claude.ai Gmail, Slack) cannot be checked by a script. The owner approves it on its card.)
+- Automation (runs on a schedule): `dreamcontext automations create <slug> --title "<t>" --agent <agent>`. More work for an existing member is its routine (`--agent <member>`, `--mode call` on demand), never a new member. "Only if X" gets a `--condition` script that runs before any model (the dreamcontext skill's `references/automations.md`, "Conditions").
 - Release: `dreamcontext core releases add`.
 - Person: `dreamcontext people add "<Name>" --email <address>`.
 - Board over tracked insights: `dreamcontext lab board create <slug> --title "<title>"`.
