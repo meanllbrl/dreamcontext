@@ -364,7 +364,7 @@ When dreamcontext gets in your way — a recall gap, a missing command, a confus
 
 ## Structure
 
-The brain's folders, one line each: [cli-reference.md](references/cli-reference.md) § Brain layout (full tree). Projects vary: `ls _dream_context/`.
+The brain's folders, one line each: [cli-reference.md](references/cli-reference.md) § Brain layout (full tree). Projects vary: `ls _dream_context/`. Knowledge is grouped by context folder: related docs share `knowledge/<context>/`, and diagrams live INSIDE their context folder (`<title>/<title>.excalidraw.md`).
 
 ---
 
