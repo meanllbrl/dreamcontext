@@ -80,6 +80,7 @@ describe('a chat started before the server knew its address', () => {
     const { ws, id } = start();
     expect(spawnEnvs[0].DREAMCONTEXT_WINDOW_TOKEN).toBeUndefined();
     expect(spawnEnvs[0].DREAMCONTEXT_WINDOW_URL).toBeUndefined();
+    expect(spawnEnvs[0].DREAMCONTEXT_WINDOW_KEY_MISSING).toBe('1');
     ws.drop();
     // The server is listening now; the restored window adopts the running process.
     setWindowControlBase('http://127.0.0.1:4173');
@@ -92,6 +93,7 @@ describe('a chat started before the server knew its address', () => {
     expect(spawned).toHaveLength(2);
     expect(spawnEnvs[1].DREAMCONTEXT_WINDOW_URL).toBe('http://127.0.0.1:4173');
     expect(spawnEnvs[1].DREAMCONTEXT_WINDOW_TOKEN).toMatch(/^[0-9a-f]{48}$/);
+    expect(spawnEnvs[1].DREAMCONTEXT_WINDOW_KEY_MISSING).toBe('');
   });
 
   it('a chat born with its key is adopted as is, never restarted for it', async () => {
@@ -107,7 +109,7 @@ describe('a chat started before the server knew its address', () => {
 });
 
 describe('the CLI in a chat with no window key', () => {
-  const keyless = { DREAMCONTEXT_CHAT_TAB: '1', DREAMCONTEXT_TAB_SESSION: 'abc', DREAMCONTEXT_TEAM_ROUTE: 'super' } as NodeJS.ProcessEnv;
+  const keyless = { DREAMCONTEXT_WINDOW_KEY_MISSING: '1', DREAMCONTEXT_CHAT_TAB: '1', DREAMCONTEXT_TAB_SESSION: 'abc', DREAMCONTEXT_TEAM_ROUTE: 'super' } as NodeJS.ProcessEnv;
 
   it('names the fix (close and reopen the chat) instead of a bare not_a_chat', async () => {
     expect(windowKeyMissing(keyless)).toBe(true);
@@ -119,8 +121,9 @@ describe('the CLI in a chat with no window key', () => {
     expect(notTheSuperAgent(keyless).todo).toMatch(/close this chat and open it again/);
   });
 
-  it('a terminal (no chat mark) keeps the plain refusal', async () => {
+  it('a terminal, or a chat that never gets a key (an app chat), keeps the plain refusal', async () => {
     expect(windowKeyMissing({})).toBe(false);
+    expect(windowKeyMissing({ DREAMCONTEXT_CHAT_TAB: '1', DREAMCONTEXT_WINDOW_KEY_MISSING: '' })).toBe(false);
     const w = await callWindow('state', {}, {});
     expect(w.body.reason).toBeUndefined();
   });

@@ -30,12 +30,13 @@ export function windowEnv(env: NodeJS.ProcessEnv = process.env): { url: string; 
 }
 
 /**
- * A dreamcontext chat tab (the server marks every one) whose window key is missing: it was
- * started before the app knew its own address (an app restart). Never a silent lock: the
- * refusal says what fixes it, and the app restarts the chat with its key once a window holds it.
+ * A chat whose window key the server meant to give and could not (`DREAMCONTEXT_WINDOW_KEY_MISSING`,
+ * set by agent-chat.ts only then): it was started before the app knew its own address (an app
+ * restart). Never a silent lock: the refusal says what fixes it, and the app restarts the chat with
+ * its key once a window holds it. A chat that never gets a key (an app's chat) has no marker.
  */
 export function windowKeyMissing(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.DREAMCONTEXT_CHAT_TAB === '1' && windowEnv(env) === null;
+  return env.DREAMCONTEXT_WINDOW_KEY_MISSING === '1' && windowEnv(env) === null;
 }
 
 export const WINDOW_KEY_MISSING_TODO = 'this chat was started without its window key (the app restarted under it). Tell the owner in one line: "close this chat and open it again" (the app restarts it with the key); then run the command again. Do not retry it before that.';
