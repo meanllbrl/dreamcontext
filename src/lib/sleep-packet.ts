@@ -784,7 +784,7 @@ export function renderSleepPacket(p: SleepPacket): string {
   }
   if (p.owner_words) { L.push(''); L.push(...renderOwnerWords(p.owner_words)); }
   if (p.ratings) { L.push(''); L.push(...renderRatingsBlock(p.ratings)); }
-  if (p.super) { L.push(''); L.push(...renderSuperBlocks(p.super, p.since)); }
+  if (p.super) { L.push(''); L.push(...renderSuperBlocks(p.super, p.since, { v2: true })); }
   if (p.repeated_errors) { L.push(''); L.push(...renderRepeatedErrors(p.repeated_errors)); }
   L.push('');
   L.push('## Git since the last consolidation (all branches)');

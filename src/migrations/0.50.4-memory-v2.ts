@@ -18,6 +18,7 @@ import {
 } from '../cli/commands/memory-tag.js';
 import { bumpMemoryIndexKey } from '../lib/memory-index.js';
 import { moveNotesToRecords, notesCarried, pruneCarriedNotes } from '../lib/memory-v2-notes.js';
+import { runMemoryTidy, tidySummary } from '../lib/memory-tidy.js';
 import type { Migration, MigrationStepResult } from './types.js';
 
 /**
@@ -613,10 +614,28 @@ export const MEMORY_V2_SETTLE_INSTRUCTION = [
   '7. Your last reply (it is what reaches the Super and is relayed to the owner) starts with the Outcome line exactly as status printed it.',
 ].join('\n');
 
+export const MEMORY_TIDY_STEP = 'memory-v2/tidy';
+
+/**
+ * The last step, on every run: the old memory leftovers (memory-tidy.ts). It never fails the update
+ * (no `failedCount`: what it cannot do it says, and the next run tries again).
+ */
+export function runTidyStep(root: string, opts: { home?: string; now?: Date } = {}): MigrationStepResult {
+  const r = runMemoryTidy(root, opts);
+  const summary = tidySummary(r);
+  const touched = r.bakMoved.map((rel) => join(root, rel));
+  return {
+    step: MEMORY_TIDY_STEP,
+    filesTouched: touched,
+    summary: summary || 'Memory tidy: nothing to tidy.',
+    detected: summary === '',
+  };
+}
+
 export const migration0504MemoryV2: Migration = {
   version: MEMORY_V2_VERSION,
   everyRun: true,
-  steps: [(root: string): MigrationStepResult => runMemoryV2(root), (root: string): MigrationStepResult => runNotesMove(root)],
+  steps: [(root: string): MigrationStepResult => runMemoryV2(root), (root: string): MigrationStepResult => runNotesMove(root), (root: string): MigrationStepResult => runTidyStep(root)],
   agentTask: {
     id: MEMORY_V2_SETTLE_ID,
     title: MEMORY_V2_SETTLE_TITLE,
