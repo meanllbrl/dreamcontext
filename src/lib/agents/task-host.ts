@@ -232,7 +232,7 @@ async function resolveWorkspace(
   const registered = listRegisteredProjects(home).map(realOr);
   if (!registered.includes(realOr(projectRoot))) return { refused: `the brain would not resolve from the worktree on ${machine} (the scheduler does not know this project)` };
   try {
-    const wt = await attachChildWorktree({ projectRoot, repo: meta.repo, slug: taskWorkspaceSlug(view.id), base: meta.base ?? 'HEAD', home });
+    const wt = await attachChildWorktree({ projectRoot, repo: meta.repo, slug: taskWorkspaceSlug(view.id), base: meta.base, home });
     if (wt.created && wt.base) patchMeta(projectRoot, view.id, { base: wt.base }, home);
     // Filled from the object store, raw: the host never runs a conversion the repo's config names
     // (a worktree a crash left half filled is filled again).

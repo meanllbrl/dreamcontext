@@ -7,8 +7,9 @@
 //   3. an installed CLI has no readable stamp and no `--installed-from <npm>=<ref>` names it (D7);
 //   4. the report is not the receipt (from, the asked set, one row each, no errors), or an
 //      installed build would lose work and the owner gave no `--accept-drop "<why>"`;
-//   5. a path guard test is red: the tests that read a file the cut changes since an installed
-//      build BY PATH (`dreamcontext builder guards --since <installed>`), which `related` never picks.
+//   5. a related test is red: the guards that NAME a file the cut changes since an installed
+//      build BY PATH, and the tests that import one (`builder guards --since <installed> --named`);
+//      every folder-walking guard too only with `--release "<why>"` (a release, not a job).
 // Then: the app-open note, `npm pack`, HEAD still pinned, `npm i -g --prefix <its prefix> <tarball>`
 // with EVERY npm that had the package (PATH, every nvm node, brew: not Mac-specific), each run
 // with ITS OWN node and a clean env (an inherited `npm_config_prefix` from `npm run` made every
@@ -32,6 +33,7 @@ const SHA_RE = /^[0-9a-f]{40,64}$/;
 export function parseArgs(argv) {
   const installedFrom = new Map();
   let acceptDrop = null;
+  let release = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => { const v = argv[++i]; if (v === undefined) throw new Error(`${a} needs a value`); return v; };
@@ -44,9 +46,13 @@ export function parseArgs(argv) {
       const v = a.startsWith('--accept-drop=') ? a.slice('--accept-drop='.length) : val();
       if (!v.trim()) throw new Error('--accept-drop needs the owner\'s reason');
       acceptDrop = v.trim();
+    } else if (a === '--release' || a.startsWith('--release=')) {
+      const v = a.startsWith('--release=') ? a.slice('--release='.length) : val();
+      if (!v.trim()) throw new Error('--release needs the release it is for');
+      release = v.trim();
     } else throw new Error(`unknown argument ${a}`);
   }
-  return { installedFrom, acceptDrop };
+  return { installedFrom, acceptDrop, release };
 }
 
 /** Every distinct real `npm` on PATH, plus the npm running this script (`npm_execpath`). */
@@ -198,8 +204,12 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   if (git(['status', '--porcelain']).stdout.trim()) return stop('the worktree has uncommitted changes: commit them first (the install must be exactly one commit)');
   log(`install:cut: pinned ${pinned.slice(0, 12)}`);
 
-  // 2. Build; its stamp must be the pinned commit.
-  if (run('npm', ['run', 'build'], { cwd, inherit: true }).code !== 0) return stop('npm run build failed');
+  // 2. Build; its stamp must be the pinned commit. A clean build of this very commit is already
+  // there when the job just built it (`npm run build && npm run install:cut`): building it again
+  // cost a 4-file phone fix two more minutes per try on a loaded Mac (2026-12-20).
+  const had = readStamp(cwd);
+  if (had && had.sha === pinned && had.dirty === false) log(`install:cut: dist is already a clean build of ${pinned.slice(0, 12)}; not building it again`);
+  else if (run('npm', ['run', 'build'], { cwd, inherit: true }).code !== 0) return stop('npm run build failed');
   const built = readStamp(cwd);
   if (!built || built.sha !== pinned) return stop(`dist/build-commit.json is ${built?.sha ? built.sha.slice(0, 12) : 'missing'}, not the pinned ${pinned.slice(0, 12)}`);
 
@@ -267,16 +277,20 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   // a hash table, a CSS file). `vitest related` follows imports only and never picks them, so
   // branches merged green while they were red (18 red files on the installed cut, 2026-12-19).
   // Run over what changed since each installed build, with the CLI just built; red stops here.
+  // A job's install runs its RELATED tests only (owner 2026-12-20): the guards that name a file it
+  // changed and the tests that import one directly (`builder guards --named`). The folder walkers
+  // (44 of a 4-file phone fix's 48) belong to a release: `--release "<why>"` runs them all.
   const guards = new Set();
+  if (args.release) log(`install:cut: release (${args.release}): every path guard runs`);
   for (const sha of new Set(found.map((f) => f.sha))) {
-    const g = run(process.execPath, ['dist/index.js', 'builder', 'guards', '--since', sha], { cwd, timeout: 5 * 60_000 });
+    const g = run(process.execPath, ['dist/index.js', 'builder', 'guards', '--since', sha, ...(args.release ? [] : ['--named'])], { cwd, timeout: 5 * 60_000 });
     if (g.code !== 0) return stop(`builder guards --since ${sha.slice(0, 12)} failed${g.stderr.trim() ? ` (${g.stderr.trim().slice(0, 300)})` : ''}`);
     for (const line of g.stdout.split('\n')) if (/\.test\.[cm]?[tj]sx?$/.test(line.trim())) guards.add(line.trim());
   }
   // --passWithNoTests: on Windows every guard may sit on the skip list (tests/windows-skip.ts);
   // nothing to run is not a red.
   if (guards.size > 0) {
-    log(`install:cut: ${guards.size} path guard test file(s) read what this cut changes; running them`);
+    log(`install:cut: ${guards.size} ${args.release ? 'path guard' : 'related'} test file(s) of what this cut changes; running them`);
     const t = run('npx', ['vitest', 'run', '--maxWorkers=2', '--passWithNoTests', ...[...guards].sort()], { cwd, inherit: true, timeout: 20 * 60_000 });
     if (t.code !== 0) return stop('path guard tests are red (above): fix them on a branch, merge, and run install:cut again');
   }

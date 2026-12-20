@@ -161,6 +161,19 @@ describe('the sweep', () => {
     expect(r.parked).toEqual(['a', 'b']);
   });
 
+  it('no pressure still parks a chat idle 2 h+ (its MCP servers end with it), never a terminal, never a notice', async () => {
+    const old = parkable('old', 150); const recent = parkable('recent', 100);
+    const term = parkable('term', 300, { kind: 'terminal', pid: 4242 });
+    const busyOld = parkable('busyOld', 600, { busy: () => true });
+    const d = deps(quiet);
+    expect((await sweepOnce(d)).parked).toEqual(['old']);
+    expect(old.parked).toEqual(['long-idle']);
+    expect(recent.parked).toEqual([]);
+    expect(term.parked).toEqual([]);
+    expect(busyOld.parked).toEqual([]);
+    expect(d.notices).toEqual([]);
+  });
+
   it('no pressure parks nothing and posts nothing', async () => {
     const a = parkable('a', 45);
     const d = deps(quiet);
