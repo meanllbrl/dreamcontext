@@ -17,13 +17,17 @@ const fake = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { tmpdir } = require('node:os') as typeof import('node:os');
   process.env.HOME = mkdtempSync(`${tmpdir()}/super-model-home-`);
-  return { near: false, rooms: {} as Record<string, { id: string; offered: string[] }[]>, ready: [] as string[] };
+  return { near: false, signedIn: true, rooms: {} as Record<string, { id: string; offered: string[] }[]>, ready: [] as string[] };
 });
 
 vi.mock('../../src/lib/super/tool-headroom.js', async (orig) => ({
   ...(await orig<typeof import('../../src/lib/super/tool-headroom.js')>()),
   accountsWithRoom: (t: string) => fake.rooms[t] ?? [],
   claudeNearLimit: () => fake.near,
+}));
+vi.mock('../../src/lib/super/tools-block.js', async (orig) => ({
+  ...(await orig<typeof import('../../src/lib/super/tools-block.js')>()),
+  claudeSignedIn: () => fake.signedIn,
 }));
 vi.mock('../../src/lib/t3-bridge/registry.js', async (orig) => ({
   ...(await orig<typeof import('../../src/lib/t3-bridge/registry.js')>()),
@@ -66,6 +70,13 @@ describe('the reroute (D6)', () => {
     expect(rerouteClaude(base({ mode: 'plan' }))).toMatchObject({ tool: 'codex', model: 'gpt-6.3-astra' });
     const onlyGemini = rerouteClaude(base({ ready: () => ['antigravity'] }));
     expect(onlyGemini).toBeNull();
+  });
+
+  it('Claude not signed in: the job moves even to a ? cell (a proven one first), and says why', () => {
+    const gemOnly = rerouteClaude(base({ claudeNear: false, claudeOut: true, ready: () => ['antigravity'] }));
+    expect(gemOnly).toMatchObject({ tool: 'antigravity', model: 'gemini-helium-medium', rerouted: { why: 'Claude not signed in' } });
+    expect(rerouteClaude(base({ claudeNear: false, claudeOut: true }))).toMatchObject({ tool: 'codex', model: 'gpt-6.2-sol' });
+    expect(rerouteClaude(base({ claudeNear: false, claudeOut: false }))).toBeNull();
   });
 
   it('a luna-only account with room and a full astra account WITHOUT room: no reroute there', () => {
@@ -140,6 +151,7 @@ describe('the delegate route wiring', () => {
     token = mintWindowToken({ send: (f) => { frames.push(f); return true; }, vault: 'acme', contextRoot: root, sessionId: 'sup-1', mode: 'super' }).token;
     writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sup-1', enabled: true }));
     fake.near = false;
+    fake.signedIn = true;
     fake.ready = ['codex'];
     fake.rooms = { codex: [{ id: 'acct-luna', offered: LUNA_ONLY }, { id: 'primary', offered: CODEX_FULL }] };
   });
@@ -172,6 +184,14 @@ describe('the delegate route wiring', () => {
     expect(args()).toMatchObject({ tool: 'codex', model: 'gpt-6.2-sol', account: 'primary' });
     expect(String(args().title)).toContain('(on Codex: Claude near its limit)');
     expect(r.json.result).toMatchObject({ rerouted: { to: 'codex', model: 'gpt-6.2-sol', account: 'primary' } });
+  });
+
+  it('Claude not signed in on this Mac: the job starts on codex and its row says why', async () => {
+    fake.signedIn = false;
+    const r = await delegate({ prompt: 'Build the export.', brief: 'export', mode: 'develop', model: 'opus' });
+    expect(args()).toMatchObject({ tool: 'codex', model: 'gpt-6.2-sol', account: 'primary' });
+    expect(String(args().title)).toContain('(on Codex: Claude not signed in)');
+    expect(r.json.result).toMatchObject({ rerouted: { why: 'Claude not signed in' } });
   });
 
   it('no candidate: stays on Claude and starts at once', async () => {
