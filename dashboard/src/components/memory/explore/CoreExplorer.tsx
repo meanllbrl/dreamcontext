@@ -166,7 +166,10 @@ export function CoreExplorer({ focus, onNavigate }: { focus?: FocusTarget; onNav
   };
 
   useEffect(() => {
-    if (pendingKey && byKey.has(pendingKey)) { setPendingKey(null); open(pendingKey); }
+    if (!pendingKey) return;
+    if (byKey.has(pendingKey)) { setPendingKey(null); open(pendingKey); return; }
+    // Core lists a fixed set of core files: one the loaded index lacks never arrives, so the default opens.
+    if (index && pendingKey.startsWith('core:')) setPendingKey(null);
   });
 
   const back = () => {

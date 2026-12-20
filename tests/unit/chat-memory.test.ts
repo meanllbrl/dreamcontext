@@ -149,6 +149,14 @@ describe('C3: the chat trace', () => {
     expect(lv('doc:crate-sizes')).toBe('opened');
   });
 
+  it('a task slug of any length is cited whole', async () => {
+    const slug = Array.from({ length: 30 }, (_, i) => `w${i}`).join('-');
+    writeFileSync(join(root, 'state', `${slug}.md`), '---\nname: A long task\n---\n');
+    const file = write([user('go', 1), att('UserPromptSubmit', `— Memory recall —\n  [task] state/${slug}.md  (1k chars)`, 1), say(`Working on ${slug} now.`, 2)]);
+    const t = buildTrace(root, (await foldTranscript(file)).state, INDEX, { id: 'c', title: '' });
+    expect(t.items.find((i) => i.key === `task:${slug}`)?.level).toBe('cited');
+  });
+
   it('a Read of a brain file with no delivery joins as opened', async () => {
     const file = write([user('look', 1), tool('t9', 'Read', { file_path: `${root}/knowledge/harvest-calendar.md` }, 2)]);
     const t = buildTrace(root, (await foldTranscript(file)).state, INDEX, { id: 'c', title: '' });

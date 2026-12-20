@@ -97,10 +97,10 @@ const HIT_LINE = /^\s{1,4}\[([a-z-]+)(?: · [a-z]+)?\] (\S+?)(?:\s{2}\(\d+k? cha
 const CLI_HIT_HEAD = /^\s{2}(?:([^\s:]+)::)?\[([a-z-]+)\]/;
 const CLI_HIT_PATH = /^\s{4}((?:state|knowledge|core|people|whiteboards|automations|agents|lab)\/\S+)$/;
 const GUIDE_RULE = /^\[([a-z0-9]{10})\] rule · /;
-const VAULT_PATH = /(?:^|[\s`'"(])((?:knowledge|state|core|people)\/[A-Za-z0-9._/-]{1,200}\.(?:md|json|jsonl))/g;
+const VAULT_PATH = /(?:^|[\s`'"(])((?:knowledge|state|core|people)\/[A-Za-z0-9._/-]{1,400}\.(?:md|json|jsonl))/g;
 /** A whole word of lower-case letters, digits and inner hyphens: an id or a slug is only ever cited whole. */
-const CITE_TOKEN = /(?<![A-Za-z0-9_-])([a-z0-9]+(?:-[a-z0-9]+){0,20})(?![A-Za-z0-9_-])/g;
-const MEMORY_READ = /\bdreamcontext\s+memory\s+read\b([^\n;&]*)/g;
+const CITE_TOKEN = /(?<![A-Za-z0-9_-])([a-z0-9]+(?:-[a-z0-9]+)*)(?![A-Za-z0-9_-])/g;
+const MEMORY_READ = /\bdreamcontext\s+memory\s+read\b([^\n;&|]*)/g;
 
 function init(): FoldState {
   return {
@@ -216,7 +216,6 @@ function vaultRel(abs: string): string | null {
 }
 
 function noteCites(s: FoldState, text: string, at: string): void {
-  if (s.cites.size >= MAX_CITES) return;
   const sentences = text.split(/(?<=[.!?])\s+|\n+/);
   for (const sentence of sentences) {
     if (!sentence.trim()) continue;
@@ -302,11 +301,13 @@ function step(s: FoldState, row: unknown): void {
       if (/\bdreamcontext\s+guide\b/.test(cmd)) s.calls.set(o.id, { via: 'guide', at });
       else if (/\bdreamcontext\s+memory\s+recall\b/.test(cmd)) s.calls.set(o.id, { via: 'search', at });
       // Every argument of a `memory read`: relative, under _dream_context/, or absolute, after any flags.
-      for (const m of cmd.matchAll(MEMORY_READ)) {
+      // A quoted argument that holds a separator (--sections "A|B") is one argument, never the command's end.
+      const plain = cmd.replace(/"[^"\n]*"|'[^'\n]*'/g, (q) => (/[|;&]/.test(q) ? '""' : q));
+      for (const m of plain.matchAll(MEMORY_READ)) {
         for (const raw of m[1]!.split(/\s+/)) {
           const arg = raw.replace(/^['"]|['"]$/g, '');
           const rel = (isAbsolute(arg) ? vaultRel(arg) : arg.replace(/^(?:\.\/)?_dream_context\//, '')) ?? '';
-          if (!/^(?:knowledge|state|core|people)\/[A-Za-z0-9._/-]{1,200}\.md$/.test(rel)) continue;
+          if (!/^(?:knowledge|state|core|people)\/[A-Za-z0-9._/-]{1,400}\.md$/.test(rel)) continue;
           if (!s.opened.has(rel)) s.opened.set(rel, at);
         }
       }
