@@ -233,6 +233,9 @@ export function childChipParts(catalog: PickerToolState[], session: ChatSession 
   return chipFromPickerLabel(label ?? (isDefaultTool(tool) ? modelNameFromId(model) : undefined), model, effort, tool);
 }
 
+/** A model name past this many characters wraps in a 160px Others tile (an OpenRouter name). */
+const LONG_CHIP_NAME = 18;
+
 /**
  * A child's model chip: a Codex or Antigravity child's tool mark (an icon, no tool word) and the
  * model's full name as the picker shows it, then its level. The name is never cut: in a narrow
@@ -248,7 +251,7 @@ function ChildModelChip({ session, child }: { session: ChatSession | undefined; 
   const label = otherTool ? toolLabel(tool, undefined, child?.model ?? session?.model) : '';
   const words = [label, parts ? (parts.level ? `${parts.name} · ${parts.level}` : parts.name) : ''].filter(Boolean).join(' ');
   return (
-    <span className="super-tile-model" data-testid="super-card-model" data-tool={tool} title={words} aria-label={words}>
+    <span className="super-tile-model" data-testid="super-card-model" data-tool={tool} data-long={(parts?.name ?? label).length > LONG_CHIP_NAME ? '' : undefined} title={words} aria-label={words}>
       {otherTool && <ToolMark tool={tool} />}
       <span className="super-tile-model-name" data-testid="super-card-model-name">{parts ? parts.name : label}</span>
       {parts?.level ? <span className="super-tile-model-level">{`· ${parts.level}`}</span> : null}

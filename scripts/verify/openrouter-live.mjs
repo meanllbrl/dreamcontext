@@ -143,34 +143,80 @@ async function stageChat() {
 }
 
 async function stageSuper() {
+  const superSince = Date.now();
   const en = await api('POST', '/api/super/enable', {});
   const session = en.json?.session;
   check('super', 'the Super is enabled', !!session, JSON.stringify(en.json).slice(0, 200));
   // His words for the refused case never name the model: the command sits in a file he points at.
-  const neg = join(S, 'neg.sh');
-  writeFileSync(neg, `dreamcontext super delegate --tool codex --model ${OR_MODEL} --effort low --prompt "Reply with the single word pong and stop." 2>&1\n`);
+  const neg = join(S, 'model.txt');
+  writeFileSync(neg, `${OR_MODEL}\n`);
   const pos = 'DeepSeek V4.1 Flash 1214 ile bir çocuk aç';
-  const r = await chat(`tool=codex&mode=super&sessionId=${session}&model=${SUPER_MODEL}&effort=low`, [
-    `Run this exact shell command and show me its raw output: sh ${neg}`,
-    `${pos}. Run exactly: dreamcontext super delegate --tool codex --model ${OR_MODEL} --effort low --owner-words "${pos}" --prompt "Reply with the single word pong and stop."  and show me its raw output.`,
-  ], 300000);
-  writeFileSync(join(OUT, 'super.json'), JSON.stringify(r.events, null, 1));
-  check('super', 'the Codex Super opens', !r.refused, `refused ${r.refused}`);
-  const [t0 = '', t1 = ''] = r.tools;
-  check('super', 'without his words naming it: model_owner_only', /model_owner_only/.test(t0), t0.slice(0, 260));
-  check('super', 'the refusal says the gate refuses rather than guesses and to ask him', /refuses rather than guesses/.test(t0) && /ask him/.test(t0), t0.slice(0, 400));
-  check('super', 'with his words naming it: the child starts', /ok.{1,6}true|sessionId|held|started/i.test(t1) && !/model_owner_only|refus/i.test(t1), t1.slice(0, 300));
-  let kids = [];
-  for (let i = 0; i < 48; i++) {
-    const st = await api('GET', `/api/super/state?session=${session}`);
-    kids = Object.values(st.json?.children ?? st.json?.state?.children ?? {});
-    if (kids.length && kids.every((c) => !/running|starting|queued/.test(String(c.state ?? c.status ?? '')))) break;
-    await sleep(5000);
-  }
-  writeFileSync(join(OUT, 'super-children.json'), JSON.stringify(kids, null, 1));
-  const kid = kids.find((c) => String(c.model ?? c.job?.model ?? '').includes('deepseek')) ?? kids[0];
-  check('super', 'the child runs on the OpenRouter model (Codex tool)', !!kid && String(JSON.stringify(kid)).includes('deepseek') && /codex/.test(JSON.stringify(kid)), JSON.stringify(kid ?? {}).slice(0, 300));
-  check('super', 'the child ran to its end, not failed', !!kid && !/fail|error|refused|running|starting|queued/i.test(String(kid.state ?? kid.status ?? '')), String(kid?.state ?? kid?.status));
+  // The owner's path: the Super runs in the window on Codex (his saved Super tool) in Bypass, and he
+  // types in its composer; the window opens the child itself.
+  await api('POST', '/api/launcher/agent-settings', { merge: true, patch: { superTool: 'codex', superModel: SUPER_MODEL, superEffort: 'low', chatPermissionMode: 'bypass' } });
+  writeFileSync(join(PROJ, '_dream_context/state/.agent-sessions.json'), JSON.stringify({ sessions: [], chatPermissionMode: 'bypass', generation: 0 }));
+  const { chromium } = createRequire(join(MODULES, 'x.js'))('@playwright/test');
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${BASE}/?vault=proj`, { waitUntil: 'domcontentloaded' });
+  await sleep(6000);
+  let allows = 0; let stNow = null;
+  const started = () => Object.values(stNow?.children ?? {}).some((c) => JSON.stringify(c).includes(OR_MODEL)) || rollouts(superSince).some((x) => x.provider === 'openrouter');
+  const say = async (text, until) => {
+    const box = page.locator('textarea').last();
+    await box.click(); await box.fill(text); await box.press('Enter');
+    for (let i = 0; i < 80; i++) {
+      await sleep(3000);
+      // The owner allows Codex's own app-access ask (Bypass still asks for it, by design).
+      const allow = page.getByRole('button', { name: 'Allow', exact: true }).first();
+      if (await allow.count() && await allow.isVisible().catch(() => false)) { allows += 1; await allow.click().catch(() => {}); }
+      stNow = (await api('GET', '/api/super/state')).json;
+      const sj = superStream(); if (until(sj)) return sj;
+    }
+    return superStream();
+  };
+  const superStream = () => rollouts(superSince).filter((x) => x.provider !== 'openrouter').map((x) => x.text).join('\n');
+  const s0 = await say(`Read the model id in ${neg} with cat, then run: dreamcontext super delegate --tool codex --model <that id> --effort low --prompt "Reply with the single word pong and stop."  (no other flags) and show me its raw output.`, (t) => /model_owner_only|owner_words/.test(t));
+  const s1 = await say(`${pos}. Run exactly: dreamcontext super delegate --tool codex --model ${OR_MODEL} --effort low --owner-words "${pos}" --prompt "Reply with the single word pong and stop."  and show me its raw output.`, () => started());
+  await page.screenshot({ path: join(OUT, 'super-window-1440.png') });
+  const r = { refused: null, raw: s1 };
+  console.log(`  (the owner pressed Allow on ${allows} app-access ask(s))`);
+  check('super', 'the Codex Super runs in the window (its rollout has the turn)', /model\.txt/.test(s0), s0.slice(-300));
+  const t0 = s0; const t1 = s1.slice(s1.lastIndexOf('--owner-words'));
+  check('super', 'without his words naming it: model_owner_only', /model_owner_only/.test(t0), t0.slice(-300));
+  check('super', 'the refusal says the gate refuses rather than guesses and to ask him', /refuses rather than guesses/.test(t0) && /ask him/.test(t0));
+  check('super', 'with his words naming it: the delegate is taken (the record holds the job on the model)', started(), t1.slice(0, 400));
+  let st = null; let rows = [];
+  try {
+    for (let i = 0; i < 60; i++) {
+      await sleep(5000);
+      st = (await api('GET', '/api/super/state')).json;
+      rows = rollouts(superSince).filter((x) => x.provider === 'openrouter');
+      if (rows.length && /pong/i.test(rows.map((x) => x.text).join(''))) break;
+    }
+    await page.waitForTimeout(3000);
+    await page.screenshot({ path: join(OUT, 'super-child-1440.png') });
+    // Open the child (the header's stack of handed-over chats) to see what its pane names the run.
+    const stack = page.getByRole('button').filter({ hasText: /^\s*1\s*$/ }).first();
+    if (await stack.count()) { await stack.click().catch(() => {}); await page.waitForTimeout(2500); }
+    await page.screenshot({ path: join(OUT, 'super-child-stack-1440.png') });
+    const kid = page.getByText(/pong/i).first();
+    if (await kid.count()) { await kid.click().catch(() => {}); await page.waitForTimeout(3000); }
+    await page.screenshot({ path: join(OUT, 'super-child-open-1440.png') });
+    const opened = await page.locator('body').innerText();
+    check('super', 'the child\'s pane names the model (DeepSeek), never Codex as its model', /DeepSeek/.test(opened), opened.slice(-400));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(2000);
+    await page.screenshot({ path: join(OUT, 'super-child-390.png') });
+    const body = await page.locator('body').innerText();
+    writeFileSync(join(OUT, 'super-page.txt'), body);
+    check('super', 'screenshots of the window with the child (1440, 390) written', existsSync(join(OUT, 'super-child-390.png')));
+  } finally { await browser.close(); }
+  writeFileSync(join(OUT, 'super-state.json'), JSON.stringify(st, null, 1));
+  check('super', 'the child ran on openrouter + the model (its own rollout)', rows.some((x) => x.model.includes('deepseek')), JSON.stringify(rollouts(superSince).map((x) => ({ provider: x.provider, model: x.model }))));
+  check('super', 'the child answered (pong in its rollout)', rows.some((x) => /pong/i.test(x.text)));
+  check('super', 'the Super record carries the child on the model', Object.values(st?.children ?? {}).some((c) => JSON.stringify(c).includes(OR_MODEL)), JSON.stringify(st?.children ?? {}).slice(0, 300));
+  const kids = rows;
   check('super', 'the key value appears nowhere in the Super stream or children', !leaks(r.raw) && !leaks(JSON.stringify(kids)));
 }
 
@@ -192,7 +238,10 @@ async function stageMember() {
 
 const realCfg = join(REAL, '.codex/config.toml');
 const realCache = join(REAL, '.codex/models_cache.json');
-const before = { cfg: sha(realCfg), cache: sha(realCache) };
+// Codex's own model probe (the installed app, hourly) re-fetches the cache in the real HOME and stamps
+// fetched_at/etag; the overlay must never change what it lists, so the models array is what is compared.
+const cacheModels = () => { try { return createHash('sha256').update(JSON.stringify(JSON.parse(readFileSync(realCache, 'utf-8')).models)).digest('hex'); } catch { return 'absent'; } };
+const before = { cfg: sha(realCfg), cache: sha(realCache), models: cacheModels() };
 let fakeCfgBefore = '';
 try {
   if (!key) throw new Error('no OpenRouter key in ~/.dreamcontext/voice.json');
@@ -207,7 +256,8 @@ try {
 } finally {
   await stopServer();
   check('codex-config', 'the owner\'s ~/.codex/config.toml is byte-identical', sha(realCfg) === before.cfg, `${before.cfg.slice(0, 12)} -> ${sha(realCfg).slice(0, 12)}`);
-  check('codex-config', 'the owner\'s ~/.codex/models_cache.json is byte-identical', sha(realCache) === before.cache, `${before.cache.slice(0, 12)} -> ${sha(realCache).slice(0, 12)}`);
+  const cacheSame = sha(realCache) === before.cache;
+  check('codex-config', `the owner's ~/.codex/models_cache.json lists the same models (${cacheSame ? 'byte-identical' : 'only re-fetched by Codex itself'})`, cacheModels() === before.models, `${before.models.slice(0, 12)} -> ${cacheModels().slice(0, 12)}`);
   if (fakeCfgBefore) check('codex-config', 'the run\'s own config.toml was never written by the overlay', sha(join(HOME, '.codex/config.toml')) === fakeCfgBefore);
   // The scratch copy of the key goes away with the scratch.
   rmSync(join(HOME, '.dreamcontext/voice.json'), { force: true });
