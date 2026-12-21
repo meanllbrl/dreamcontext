@@ -10,8 +10,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   CATALOG_TTL_MS, catalogCachePath, cleanApiModel, connectModel, connectedModels, connectedPath, disconnectModel, displayName,
-  openRouterCatalog, openRouterModel, openRouterTurnCost, ownToolOf, resolveQuery, searchModels, searchRuns, wordsNameModel,
+  openRouterCatalog, openRouterModel, openRouterTurnCost, resolveQuery, searchModels, searchRuns, wordsNameModel,
 } from '../../src/lib/openrouter/catalog.js';
+import { ownToolHere, ownToolOf } from '../../src/lib/super/model-route.js';
 
 const D1214 = 'deepseek/deepseek-v4.1-flash-1214';
 
@@ -185,7 +186,7 @@ describe('D8: a family whose own tool is on this Mac (owner decision lot3jr)', (
 
   it('the own tool wins every talk of the family; only the full OpenRouter id opens the copy', () => {
     connect([{ id: GEM, name: 'Google: Gemini 2.5 Flash' }, { id: SON, name: 'Anthropic: Claude Sonnet 4.5' }, { id: GPT, name: 'OpenAI: GPT-5.1' }]);
-    const here = () => true;
+    const here = (id: string) => ownToolOf(id) !== null;
     for (const w of ['google gemini ile yap', 'gemini 2.5 flash ile yap', 'Google: Gemini 2.5 Flash yapsın', 'gemini2.5 ile']) {
       expect(wordsNameModel(w, GEM, home, here), w).toBe(false);
     }
@@ -205,6 +206,10 @@ describe('D8: a family whose own tool is on this Mac (owner decision lot3jr)', (
     expect(ownToolOf('google/gemma-3-27b')).toBeNull();
     expect(ownToolOf('openai/gpt-oss-120b')).toBeNull();
     expect(ownToolOf(D1214)).toBeNull();
+    // Installed decides, so a missing Gemini leaves its OpenRouter copy nameable like any other.
+    expect(ownToolHere(GEM, (t) => t !== 'antigravity')).toBe(false);
+    expect(ownToolHere(GEM, () => true)).toBe(true);
+    expect(ownToolHere(D1214, () => true)).toBe(false);
   });
 });
 

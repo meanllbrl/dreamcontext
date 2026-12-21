@@ -15,8 +15,6 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { asOpenRouterId, isOpenRouterId } from '../model-id.js';
 import { OPENROUTER_BASE, OPENROUTER_HEADERS } from './key.js';
-import { claudeInstalled } from '../claude-launch.js';
-import { antigravityInstalled } from '../antigravity-accounts.js';
 
 export interface OpenRouterModel {
   id: string;
@@ -376,35 +374,17 @@ function namingIn(words: readonly string[], id: string, name: string): boolean {
   return false;
 }
 
-/** The tool of this Mac that runs this OpenRouter model's own family (Claude for `anthropic/…`,
- *  Gemini for `google/gemini…`, Codex for OpenAI's GPT models), or null for any other vendor. */
-export type OwnTool = 'claude' | 'antigravity' | 'codex';
-export function ownToolOf(id: string): OwnTool | null {
-  const [vendor = '', tail = ''] = id.toLowerCase().split('/');
-  if (vendor === 'anthropic') return 'claude';
-  if (vendor === 'google' && tail.startsWith('gemini')) return 'antigravity';
-  if (vendor === 'openai' && !tail.startsWith('gpt-oss')) return 'codex';
-  return null;
-}
-
-/** Is that tool here? Codex always is (every OpenRouter model runs on it). */
-function ownToolHere(tool: OwnTool, home: string): boolean {
-  if (tool === 'codex') return true;
-  if (tool === 'claude') return claudeInstalled();
-  return antigravityInstalled({ home });
-}
-
 /** Whether the owner's words name this connected model (D8): its id or its display name, or a
  *  naming ({@link namingIn}) that names it and no other connected model.
- *  An OpenRouter copy of a family whose own tool is on this Mac ("google gemini", "claude sonnet")
- *  is named by its full OpenRouter id alone: any other talk of that family means the own tool. */
-export function wordsNameModel(words: string, id: string, home: string = homedir(), here: (tool: OwnTool) => boolean = (t) => ownToolHere(t, home)): boolean {
+ *  An OpenRouter copy of a family whose own tool is on this Mac (`ownToolHere`, the Super's
+ *  model-route.ts: "google gemini", "claude sonnet") is named by its full OpenRouter id alone: any
+ *  other talk of that family means the own tool. */
+export function wordsNameModel(words: string, id: string, home: string = homedir(), ownToolHere: (id: string) => boolean = () => false): boolean {
   const lower = words.toLowerCase();
   const connected = connectedModels(home);
   const row = connected.find((m) => m.id === id);
   if (!row) return false;
-  const own = ownToolOf(id);
-  if (own && here(own)) {
+  if (ownToolHere(id)) {
     const esc = id.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`(?<![\\p{L}\\p{N}/])${esc}(?![\\p{L}\\p{N}])`, 'u').test(lower);
   }

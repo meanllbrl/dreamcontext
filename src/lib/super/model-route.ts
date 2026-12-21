@@ -12,7 +12,8 @@ import { familiesNamedIn, cellFor, rowOfJob, strengthOf, ROW_NEEDS, type Cell, t
 import { toolModelFact } from '../model-facts.js';
 import type { AccountRoom } from './tool-headroom.js';
 import { isOpenRouterId } from '../model-id.js';
-import { openRouterModel, ownToolOf, wordsNameModel as wordsNameOpenRouter } from '../openrouter/catalog.js';
+import { openRouterModel, wordsNameModel as wordsNameOpenRouter } from '../openrouter/catalog.js';
+import { listTools } from '../t3-bridge/registry.js';
 
 export type OtherTool = 'codex' | 'antigravity';
 export const TOOL_NAME: Record<FactTool, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' };
@@ -80,19 +81,42 @@ const priceOf = (tool: FactTool, id: string): number => {
   return p ? p.in + p.out : Infinity;
 };
 
+/** The tool of this Mac that runs this OpenRouter model's own family (Claude for `anthropic/…`,
+ *  Gemini for `google/gemini…`, Codex for OpenAI's GPT models), or null for any other vendor
+ *  (`google/gemma…`, `openai/gpt-oss…`, DeepSeek, Qwen…). */
+export function ownToolOf(id: string): FactTool | null {
+  const [vendor = '', tail = ''] = id.toLowerCase().split('/');
+  if (vendor === 'anthropic') return 'claude';
+  if (vendor === 'google' && tail.startsWith('gemini')) return 'antigravity';
+  if (vendor === 'openai' && !tail.startsWith('gpt-oss')) return 'codex';
+  return null;
+}
+
+/** Owner decision lot3jr: is this OpenRouter model's own family's tool installed on this Mac? Then
+ *  his talk of that family ("google gemini", "claude sonnet") means the own tool, never the paid
+ *  copy. Installed, not signed in: in doubt the gate refuses. */
+export function ownToolHere(id: string, installed: (tool: FactTool) => boolean = toolInstalled): boolean {
+  const own = ownToolOf(id);
+  return !!own && installed(own);
+}
+function toolInstalled(tool: FactTool): boolean {
+  try { return listTools().some((t) => t.tool === tool && t.installed); } catch { return true; }
+}
+
 /**
  * D8: the Super never picks an OpenRouter model itself. One runs only when it is connected on this
  * Mac and his own words name it (its id, its name, or a word that finds only it among the connected
  * ones). Null: not an OpenRouter id, or it passes.
  */
-export function openRouterGate(model: string, words: readonly string[], home?: string): Extract<ModelRouteOut, { ok: false }> | null {
+export function openRouterGate(model: string, words: readonly string[], home?: string, installed?: (tool: FactTool) => boolean): Extract<ModelRouteOut, { ok: false }> | null {
   if (!isOpenRouterId(model)) return null;
   const row = openRouterModel(model, home);
   if (!row) {
     return { ok: false, error: 'model_not_connected', message: `${model} is not connected on this Mac: he connects it in the model picker or with \`dreamcontext openrouter connect ${model}\`` };
   }
-  if (!wordsNameOpenRouter(words.join('\n'), model, home)) {
-    const own = ownToolOf(model);
+  const ownHere = (id: string): boolean => ownToolHere(id, installed);
+  if (!wordsNameOpenRouter(words.join('\n'), model, home, ownHere)) {
+    const own = ownHere(model) ? ownToolOf(model) : null;
     const passes = own
       ? `this family's own tool (${TOOL_NAME[own]}) is the one his talk of it means; only the full OpenRouter id "${model}" in his words opens this copy`
       : `one word alone never names it; his words naming it "${row.name}" always pass`;

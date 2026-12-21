@@ -145,7 +145,7 @@ import { connectedModels, wordsNameModel as wordsNameOpenRouter } from '../../li
 import { isOpenRouterEngine, isOpenRouterId, toolForModelId } from '../../lib/model-id.js';
 import { familiesNamedIn } from '../../lib/model-pick.js';
 import { accountsWithRoom, claudeNearLimit, readyOtherTools } from '../../lib/super/tool-headroom.js';
-import { openRouterGate, rerouteClaude, reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
+import { openRouterGate, ownToolHere, rerouteClaude, reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
 import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome } from '../chat-park.js';
 import { findChildShells, signalShells, type ClosedShell, type FoundShells } from '../child-shells.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
@@ -1456,7 +1456,7 @@ function ownerWordsArg(c: SuperCaller, b: Record<string, unknown>): { grant?: { 
  *  table, or an OpenRouter model connected here (its id, name or a word only it matches, D8)? */
 function namesAModel(quote: string): boolean {
   return familiesNamedIn(quote).length > 0 || /(?<![a-z0-9])(?:gpt|gemini|claude)-[a-z0-9.-]+/i.test(quote)
-    || connectedModels().some((m) => wordsNameOpenRouter(quote, m.id));
+    || connectedModels().some((m) => wordsNameOpenRouter(quote, m.id, undefined, (id) => ownToolHere(id)));
 }
 /** The claude.ai connectors among `--mcp` names: a job needing one is tied to Claude. */
 function claudeOnlyMcp(root: string, names: readonly string[]): boolean {
