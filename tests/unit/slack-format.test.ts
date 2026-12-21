@@ -79,7 +79,9 @@ describe('markdownToSlack (slack-bicim)', () => {
   it('an agent\'s own words keep Slack\'s mention forms (owner 2026-12-21)', () => {
     const own = (s: string) => markdownToSlack(s, { mentions: true });
     expect(own('Bakar mısınız <@U087FJ9FV5H> <@U07TLNQEQQL>')).toBe('Bakar mısınız <@U087FJ9FV5H> <@U07TLNQEQQL>');
-    expect(own('<!here> <!channel> bkz <#C0URUN|dreamco-pod>')).toBe('<!here> <!channel> bkz <#C0URUN|dreamco-pod>');
+    // A channel-wide ping only in a room say (`broadcast`); a routine's result keeps it escaped.
+    expect(markdownToSlack('<!here> <!channel> bkz <#C0URUN|dreamco-pod>', { mentions: true, broadcast: true })).toBe('<!here> <!channel> bkz <#C0URUN|dreamco-pod>');
+    expect(own('<!here> <!channel> bkz <#C0URUN|dreamco-pod>')).toBe('&lt;!here&gt; &lt;!channel&gt; bkz <#C0URUN|dreamco-pod>');
     expect(own('**<@U0CAN_X>**')).toBe('*&lt;@U0CAN_X&gt;*'); // not an id shape: stays text
     expect(own('**Sonuç** <@U0CAN>')).toBe('*Sonuç* <@U0CAN>');
     // A broadcast Slack does not have, code, and a quote never ping.
@@ -94,6 +96,9 @@ describe('markdownToSlack (slack-bicim)', () => {
     expect(own('@Mehmet Nuraydın onaylar mısın')).toBe('<@U01> onaylar mısın');
     expect(own('- @ali.veli.')).toBe('• <@U03>.');
     expect(own('@Zeynep bilmiyor')).toBe('@Zeynep bilmiyor');
+    // A first name and a surname that is no member's full name tags no one (never the wrong person).
+    expect(own('@Mehmet Yılmaz gelsin')).toBe('@Mehmet Yılmaz gelsin');
+    expect(own('@Mehmet Nuraydın Bey')).toBe('@Mehmet Nuraydın Bey');
     expect(own('mail: a@mehmet.com')).toBe('mail: a@mehmet.com');
     expect(own('`@Mehmet` ve > alıntı')).toBe('`@Mehmet` ve &gt; alıntı');
     expect(own('> @Mehmet dedi')).toBe('> @Mehmet dedi');

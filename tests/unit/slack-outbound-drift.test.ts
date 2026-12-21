@@ -63,7 +63,7 @@ describe('SlackWeb.send', () => {
     expect(f.calls).toHaveLength(0);
   });
 
-  it('an agent\'s room-say keeps its mentions and resolves @Name from the channel (cached); a room-line never pings', async () => {
+  it('an agent\'s room-say keeps its mentions (a routine its person mentions) and resolves @Name from the channel (cached); a room-line never pings', async () => {
     const calls: string[] = [];
     const fetch: FetchLike = async (url, init) => {
       const method = url.slice('https://slack.com/api/'.length);
@@ -84,6 +84,8 @@ describe('SlackWeb.send', () => {
     expect(calls).toContain('text:<@U087FJ9FV5H> <!here> <@U01> @Can <@U03> @Deniz');
     expect(await web.send('routine-post', BOT, 'C0URUN', '@mehmet nuraydın')).toBe(true);
     expect(calls).toContain('text:<@U01>');
+    expect(await web.send('routine-post', BOT, 'C0URUN', '<!channel> <@U01>')).toBe(true);
+    expect(calls).toContain('text:&lt;!channel&gt; <@U01>'); // a routine never pings the whole channel
     expect(calls.filter((c) => c === 'users.list')).toHaveLength(1); // cached per channel
     expect(await web.send('room-line', BOT, 'C0URUN', '<!channel> @Mehmet')).toBe(true);
     expect(calls).toContain('text:&lt;!channel&gt; @Mehmet');

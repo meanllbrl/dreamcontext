@@ -344,7 +344,7 @@ export class SlackWeb {
     // An agent's own words may tag people (`<@U…>`, `@Name` of a channel member); a system line never.
     const speaking = SLACK_SPEAKING_KINDS.includes(kind);
     const names = speaking && /(^|[^\p{L}\p{N}_@.])@[\p{L}\p{N}]/u.test(text) ? await this.channelNames(botToken, channel) : undefined;
-    const pieces = splitSlack(slackText(text, { ...(this.home ? { home: this.home } : {}), mentions: speaking, ...(names ? { names } : {}) }));
+    const pieces = splitSlack(slackText(text, { ...(this.home ? { home: this.home } : {}), mentions: speaking, broadcast: kind === 'room-say', ...(names ? { names } : {}) }));
     if (!pieces.length) return false;
     for (const piece of pieces) {
       const r = await this.call('chat.postMessage', botToken, {

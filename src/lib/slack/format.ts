@@ -25,11 +25,15 @@ export function escapeSlack(text: string): string {
  */
 export interface SlackMentions {
   mentions?: boolean;
+  /** `<!here>` and `<!channel>` too: only a room `say`, never a routine's result (Super 2026-12-21). */
+  broadcast?: boolean;
   names?: ReadonlyMap<string, string>;
 }
 
 /** Slack's own mention forms, as they read once escaped (an optional `|label` kept). */
-const MENTION_RE = /&lt;((?:@[UW][A-Z0-9]{2,30}|#[CG][A-Z0-9]{2,30})(?:\|[^\s&|]{1,80})?|!(?:here|channel))&gt;/g;
+const MENTION_RE = /&lt;((?:@[UW][A-Z0-9]{2,30}|#[CG][A-Z0-9]{2,30})(?:\|[^\s&|]{1,80})?)&gt;/g;
+/** A channel-wide ping, once escaped. */
+const BROADCAST_RE = /&lt;(!(?:here|channel))&gt;/g;
 /** `@` then up to three words of a name (a handle may hold `.`, `-`, `'`). */
 const AT_NAME_RE = /(^|[^\p{L}\p{N}_@.&/:=])@([\p{L}\p{N}][\p{L}\p{N}._'’-]*(?: [\p{L}\p{N}][\p{L}\p{N}._'’-]*){0,2})/gu;
 
@@ -78,6 +82,7 @@ function inline(raw: string, m: SlackMentions = {}): string {
   if (m.mentions) {
     // The agent's own mention, set aside like code so no mark rule eats a `_` in its label.
     s = s.replace(MENTION_RE, (_m, body: string) => { codes.push(`<${body}>`); return `${CODE}${codes.length - 1}${CODE}`; });
+    if (m.broadcast) s = s.replace(BROADCAST_RE, (_m, body: string) => { codes.push(`<${body}>`); return `${CODE}${codes.length - 1}${CODE}`; });
     const names = m.names;
     if (names?.size) {
       // `@Name`: the longest run of words that is a member's name; an unknown name stays as written.
@@ -87,6 +92,8 @@ function inline(raw: string, m: SlackMentions = {}): string {
         if (/https?:|www\.|\]\(/i.test(token)) return whole;
         const parts = words.split(' ');
         for (let n = parts.length; n > 0; n--) {
+          // A capitalised next word is a surname: `@Mehmet Yılmaz` that is no member's full name tags no one.
+          if (n < parts.length && /^\p{Lu}/u.test(parts[n])) return whole;
           const head = parts.slice(0, n).join(' ');
           // A Turkish suffix after an apostrophe (`@Mehmet'e`, `@Mehmet’in`) stays after the mention.
           const cut = Math.max(head.lastIndexOf("'"), head.lastIndexOf('’'));
@@ -195,7 +202,7 @@ export function markdownToSlack(md: string, m: SlackMentions = {}): string {
 
 /** An answer as Slack shows it: secrets and the home folder removed, then the Markdown converted. */
 export function slackText(text: string, o: { home?: string } & SlackMentions = {}): string {
-  return markdownToSlack(scrubHome(redactSecrets(String(text ?? '')), o.home ?? homedir()), { mentions: o.mentions, names: o.names });
+  return markdownToSlack(scrubHome(redactSecrets(String(text ?? '')), o.home ?? homedir()), { mentions: o.mentions, broadcast: o.broadcast, names: o.names });
 }
 
 /** The text ends inside an open code block (an odd number of fence lines). */
