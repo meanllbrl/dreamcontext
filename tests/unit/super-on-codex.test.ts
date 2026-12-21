@@ -60,6 +60,12 @@ describe('a delegated job on Codex', () => {
     expect(script.indexOf('--mcp-config')).toBeGreaterThan(0);
     expect(script.indexOf('--mcp-config')).toBeLessThan(script.indexOf('--extra-root'));
   });
+
+  it('keeps an OpenRouter id on Codex (live run 21 Dec: it was dropped for the default model), never on Claude', () => {
+    const base = { effort: '', mode: 'auto', pane: '', resume: '', briefingArg: [], node: '/n', cli: '/c' };
+    expect(bridgeChatScript({ ...base, tool: 'codex', model: 'deepseek/deepseek-v4.1-flash-1214' })).toContain('"--model" "deepseek/deepseek-v4.1-flash-1214"');
+    expect(bridgeChatScript({ ...base, tool: 'claude', model: 'deepseek/deepseek-v4.1-flash-1214' })).not.toContain('deepseek');
+  });
 });
 
 describe('a narrow Codex surface', () => {
