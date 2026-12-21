@@ -142,6 +142,7 @@ import { newWorkLead } from '../../lib/super/send-rotation.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
 import { asCatalogTool, modelRefusal } from '../../lib/model-catalog.js';
 import { connectedModels, wordsNameModel as wordsNameOpenRouter } from '../../lib/openrouter/catalog.js';
+import { isOpenRouterEngine, isOpenRouterId } from '../../lib/model-id.js';
 import { familiesNamedIn } from '../../lib/model-pick.js';
 import { accountsWithRoom, claudeNearLimit, readyOtherTools } from '../../lib/super/tool-headroom.js';
 import { openRouterGate, rerouteClaude, reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
@@ -5483,9 +5484,11 @@ function ownersChat(sid: string, ch: SuperChild): boolean {
 /** D6/C2: refuse (400 `unknown_model`, naming the offered ids) a model no signed-in account of
  *  the child's tool offers. With no good answer yet only the shape check ran. */
 function modelRefusedFor(tool: string | undefined, model: string, res: ServerResponse): boolean {
-  const why = modelRefusal(asCatalogTool(tool) ?? 'claude', model);
+  const on = asCatalogTool(tool) ?? 'claude';
+  const why = modelRefusal(on, model);
   if (!why) return false;
-  refuse(res, 400, 'unknown_model', why);
+  // An OpenRouter id on Codex is refused only when it is not connected here: say so by its code.
+  refuse(res, 400, isOpenRouterEngine(on) && isOpenRouterId(model) ? 'model_not_connected' : 'unknown_model', why);
   return true;
 }
 

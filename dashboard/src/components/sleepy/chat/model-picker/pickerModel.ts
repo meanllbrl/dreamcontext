@@ -4,6 +4,7 @@
  */
 import { canonicalModelId, currentFamilyRow, modelFamily, type ModelConfig } from '../../../../lib/agentComposer';
 import {
+  OPENROUTER_ENGINE,
   OPENROUTER_LABEL, OPENROUTER_RAIL, capacityFooter, capacityUntilOf, defaultToolId, findRuntimeTool, modelLabelOf, openRouterProviderOf, sentIdOf, toolLabel, wireIdOf,
   type OpenRouterProvider, type RuntimeTool, type Translate,
 } from '../../../../lib/runtimeTools';
@@ -340,7 +341,7 @@ export function withRuntime(states: PickerToolState[], runtime: readonly Runtime
 export function withOpenRouter(states: PickerToolState[], runtime: readonly RuntimeTool[]): PickerToolState[] {
   const p = openRouterProviderOf(runtime);
   if (!p || states.some((s) => s.openRouter)) return states;
-  const at = states.findIndex((s) => findRuntimeTool(s.tool, runtime)?.id === 'codex');
+  const at = states.findIndex((s) => findRuntimeTool(s.tool, runtime)?.id === OPENROUTER_ENGINE);
   if (at < 0) return states;
   return [...states.slice(0, at + 1), openRouterState(p), ...states.slice(at + 1)];
 }

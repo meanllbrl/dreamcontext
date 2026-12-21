@@ -97,6 +97,8 @@ export function sameTool(a: string | null | undefined, b: string | null | undefi
 /** The picker's rail key for OpenRouter models. Never a wire tool: they run on Codex. */
 export const OPENROUTER_RAIL = 'openrouter';
 export const OPENROUTER_LABEL = 'OpenRouter';
+/** The wire tool OpenRouter models run on (`src/lib/model-id.ts` OPENROUTER_ENGINE, mirrored): the one place the dashboard names it. */
+export const OPENROUTER_ENGINE = 'codex';
 
 /** The server's OpenRouter id shape (`src/lib/model-id.ts`, mirrored): `vendor/model[:variant]`. */
 const OPENROUTER_ID_RE = /^[a-z0-9][a-z0-9._-]*\/[a-z0-9._-]+(?::[a-z0-9._-]+)?$/i;
@@ -112,7 +114,7 @@ export function openRouterProviderOf(tools: readonly RuntimeTool[] = latest): Op
 
 /** The rail a chat on `tool` + `model` sits in: OpenRouter for a Codex chat on an OpenRouter id. */
 export function railOf(tool: string, model: string | null | undefined): string {
-  return isOpenRouterModel(model) && (tool === 'codex' || tool === OPENROUTER_RAIL) ? OPENROUTER_RAIL : tool;
+  return isOpenRouterModel(model) && (tool === OPENROUTER_ENGINE || tool === OPENROUTER_RAIL) ? OPENROUTER_RAIL : tool;
 }
 
 /** The wire tool a rail's model runs on: Codex for the OpenRouter rail, else the rail itself. */
@@ -130,7 +132,7 @@ export function openRouterModelName(model: string, tools: readonly RuntimeTool[]
  * or job's `model`: a Codex run on an OpenRouter id is "OpenRouter", never Codex (D7).
  */
 export function toolLabel(id: string | null | undefined, tools: readonly RuntimeTool[] = latest, model?: string | null): string {
-  if (id === OPENROUTER_RAIL || (model && isOpenRouterModel(model) && (id === 'codex' || findRuntimeTool(id, tools)?.id === 'codex'))) return OPENROUTER_LABEL;
+  if (id === OPENROUTER_RAIL || (model && isOpenRouterModel(model) && (id === OPENROUTER_ENGINE || findRuntimeTool(id, tools)?.id === OPENROUTER_ENGINE))) return OPENROUTER_LABEL;
   const t = findRuntimeTool(id, tools);
   if (t) return t.label;
   const raw = id || BOOT_DEFAULT_TOOL;

@@ -22,6 +22,7 @@ import { sendError, sendJson } from '../middleware.js';
 import { codexHealth } from '../../lib/codex-bin.js';
 import { connectedModels } from '../../lib/openrouter/catalog.js';
 import { openRouterKey } from '../../lib/openrouter/key.js';
+import { isOpenRouterEngine } from '../../lib/model-id.js';
 import { isAgentHost, isAgentRequest, isDesktop } from '../desktop.js';
 import {
   capacityUntil, defaultSentId, listAdapters,
@@ -151,7 +152,7 @@ export function openRouterProvider(home?: string): OpenRouterProviderWire {
 export async function buildRuntimeTools(adapters: readonly AgentAdapter[] = listAdapters(), o: BuildOptions = {}): Promise<RuntimeToolsResponse> {
   const tools = await Promise.all(adapters.map(async (a) => {
     try {
-      if (a.id === 'codex') return { ...(await toolWire(a, o)), providers: { openrouter: openRouterProvider() } };
+      if (isOpenRouterEngine(a.id)) return { ...(await toolWire(a, o)), providers: { openrouter: openRouterProvider() } };
       return await toolWire(a, o);
     } catch (e) {
       return {

@@ -1190,7 +1190,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // after it because it IS a spawn caller. Same latest-value ref idiom as
   // `chatPermissionModeRef` above.
   const resumeChatRef = useRef<
-    ((cs: ChatSession, targetBypass?: boolean, targetAccountId?: string, heldTexts?: string[]) => ChatSession) | null
+    ((cs: ChatSession, targetBypass?: boolean, targetAccountId?: string, heldTexts?: string[], pick?: { model: string; effort: string }) => ChatSession) | null
   >(null);
   /** The chats the last hand-over skipped because a remote screen holds them (their titles). */
   const [superSkipped, setSuperSkipped] = useState<string[]>([]);

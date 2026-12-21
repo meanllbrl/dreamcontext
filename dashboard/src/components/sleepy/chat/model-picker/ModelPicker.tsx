@@ -292,7 +292,7 @@ export function ModelPicker(p: ModelPickerProps) {
             {!searching && tool && !tool.ready && !toolLockedWhy(tool.tool) && !(tool.openRouter && tool.blocker === 'no-key') && (
               <p className="mp-note mp-note--warn" data-testid="model-picker-signin">
                 {blockerLine(tool)}
-                {!isDefaultTool(tool.tool) && blockerFix(tool.blocker, tool.tool) && <CodexFix fix={blockerFix(tool.blocker, tool.tool)!} />}
+                {!isDefaultTool(tool.tool) && blockerFix(tool.blocker, tool.tool) && <CodexFix fix={blockerFix(tool.blocker, tool.tool)!} {...(tool.openRouter ? { working: 'Installing the helper…' } : {})} />}
                 {isDefaultTool(tool.tool) && tool.blocker === 'signed-out' && (
                   <> · <button type="button" className="mp-link" onClick={() => { p.onOpenSettings('accounts'); p.close(); }}>Sign in</button></>
                 )}

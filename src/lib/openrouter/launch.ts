@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { isOpenRouterId } from '../model-id.js';
+import { isOpenRouterEngine, isOpenRouterId } from '../model-id.js';
 import { OPENROUTER_BASE, OPENROUTER_HEADERS, OPENROUTER_KEY_ENV } from './key.js';
 
 /** One `-c key=value` pair, the value already TOML. */
@@ -111,7 +111,7 @@ export function ownerShellExclude(home: string = homedir()): { exclude: string[]
 
 /** The tool's name for the owner: "OpenRouter" for a Codex run on an OpenRouter id (D7). */
 export function toolLabelFor<T extends string>(tool: T, model: string | null | undefined, label: (tool: T) => string): string {
-  return tool === 'codex' && isOpenRouterId(model) ? 'OpenRouter' : label(tool);
+  return isOpenRouterEngine(tool) && isOpenRouterId(model) ? 'OpenRouter' : label(tool);
 }
 
 export const notConnectedLine = (id: string): string => `${id} is not connected. Connect it in the model picker.`;

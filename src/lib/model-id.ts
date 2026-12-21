@@ -49,7 +49,15 @@ export function asOpenRouterId(v: unknown): string | null {
   return isOpenRouterId(v) ? v as string : null;
 }
 
+/** The engine every OpenRouter model runs on (D1): the one place the server names it. */
+export const OPENROUTER_ENGINE = 'codex' as const;
+
+/** Is `tool` the engine OpenRouter models run on? */
+export function isOpenRouterEngine(tool: unknown): boolean {
+  return tool === OPENROUTER_ENGINE;
+}
+
 /** The tool an id runs on when its shape decides it: an OpenRouter id runs on Codex (D1). */
-export function toolForModelId(v: unknown): 'codex' | null {
-  return isOpenRouterId(v) ? 'codex' : null;
+export function toolForModelId(v: unknown): typeof OPENROUTER_ENGINE | null {
+  return isOpenRouterId(v) ? OPENROUTER_ENGINE : null;
 }

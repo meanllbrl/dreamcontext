@@ -4897,7 +4897,8 @@
         "--label",
         "--agents",
         "--retry",
-        "--round-timeout"
+        "--round-timeout",
+        "--model"
       ]
     },
     {

@@ -136,8 +136,11 @@ describe('OpenRouter rail: the picker', () => {
 
   it('needs the helper: one install line that never names Codex', () => {
     const out = html({ tools: tools(provider({ ready: false, blocker: 'needs-codex', models: [] })) });
-    const note = /data-testid="model-picker-signin">([^<]*)/.exec(out)?.[1] ?? '';
-    expect(note).toBe('OpenRouter models need a one-time helper install');
+    const note = /data-testid="model-picker-signin">([\s\S]*?)<\/p>/.exec(out)?.[1] ?? '';
+    expect(note.split('<')[0]).toBe('OpenRouter models need a one-time helper install · ');
+    // its fix is the install button, and nothing in the line names the engine
+    expect(note).toContain('data-testid="codex-fix"');
+    expect(note.replace(/data-testid="[^"]*"/g, '')).not.toMatch(/codex/i);
     expect(out).not.toContain('data-testid="openrouter-add"');
   });
 
