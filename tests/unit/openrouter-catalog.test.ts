@@ -109,18 +109,62 @@ describe('the connected list (D3, C1)', () => {
     expect(wordsNameModel('DeepSeek V4.1 Flash 1214 yapsın', D1214, home)).toBe(true);
     expect(wordsNameModel('deepseek1214 ile dene', D1214, home)).toBe(true);
     expect(wordsNameModel('bunu düzelt', D1214, home)).toBe(false);
-    // His Turkish: a suffix after an apostrophe, the name in two words (r2 edge-cases-2).
-    expect(wordsNameModel("DeepSeek Flash'la yap", D1214, home)).toBe(true);
-    expect(wordsNameModel('deepseek flash ile yap', D1214, home)).toBe(true);
-    expect(wordsNameModel("bunu deepseek1214'e ver", D1214, home)).toBe(true);
-    // One word alone never names it (r2 edge-cases-1): a vendor or family word may be ordinary text.
-    expect(wordsNameModel('deepseek ile yap', D1214, home)).toBe(false);
-    expect(wordsNameModel("DeepSeek'le yap", D1214, home)).toBe(false);
-    // A number, a date, a time or a piece of a word never names it (review r1 edge-cases-1).
-    for (const w of ['fix the code please', 'toplantı 14.12 tarihinde', 'saat 12:14', 'saat 21:14', 'v4.1 sürümü', 'deep work', 'seek it', '1214', '21.12', '14:12', '....', '👍👍', 'gemini flash ile yap', 'flash1214', 'google takvimime toplantıyı ekle', 'run that command again', 'v4 1 sürümü']) {
+    // His Turkish, one DeepSeek connected (r2/r3 edge-cases-2): apostrophe or not, its brand alone,
+    // its product name without the date, two words of its name side by side.
+    for (const w of ["DeepSeek Flash'la yap", 'deepseek flash ile yap', "bunu deepseek1214'e ver", 'DeepSeek V4.1 Flash ile yap',
+      "DeepSeek'le yap", 'deepseek ile yap', 'deepseek flashla yap', 'deepseekle yap', 'deepseek v4.1 olsun', 'DeepSeek, lütfen.']) {
+      expect(wordsNameModel(w, D1214, home), w).toBe(true);
+    }
+    // A number, a date, a time, a piece of a word, another vendor's word never names it (r1-r2 edge-cases-1).
+    for (const w of ['fix the code please', 'toplantı 14.12 tarihinde', 'saat 12:14', 'saat 21:14', 'v4.1 sürümü', 'deep work', 'seek it', '1214', '21.12', '14:12', '....', '👍👍', 'gemini flash ile yap', 'flash1214', 'google takvimime toplantıyı ekle', 'run that command again', 'v4 1 sürümü', 'flash ile yap', 'v4.1 flash']) {
       expect(wordsNameModel(w, D1214, home), w).toBe(false);
     }
     expect(wordsNameModel('deepseek1214 ile dene', 'openai/gpt-oss-120b', home)).toBe(false); // not connected
+  });
+});
+
+describe('D8 naming across vendors (review r3 edge-cases)', () => {
+  const connect = (models: Array<{ id: string; name: string }>) => {
+    mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+    writeFileSync(connectedPath(home), JSON.stringify({ models: models.map((m) => ({ ...m, priceIn: null, priceOut: null, tools: true })) }));
+  };
+
+  it('a vendor that is its own brand names its model alone; one that is an ordinary word or another product never does', () => {
+    connect([
+      { id: 'qwen/qwen3-coder', name: 'Qwen3 Coder' },
+      { id: 'google/gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
+      { id: 'cohere/command-a', name: 'Command A' },
+      { id: 'openai/gpt-oss-120b', name: 'gpt-oss-120b' },
+      { id: 'meta-llama/llama-4-maverick', name: 'Llama 4 Maverick' },
+    ]);
+    for (const w of ["Qwen'le yap", 'qwen coder ile yap', 'qwen3 coder', 'qwenle yap']) expect(wordsNameModel(w, 'qwen/qwen3-coder', home), w).toBe(true);
+    expect(wordsNameModel('gemini 2.5 flash ile yap', 'google/gemini-2.5-flash', home)).toBe(true);
+    expect(wordsNameModel('Llama 4 Maverick yapsın', 'meta-llama/llama-4-maverick', home)).toBe(true);
+    expect(wordsNameModel('google takvimime toplantıyı ekle', 'google/gemini-2.5-flash', home)).toBe(false);
+    expect(wordsNameModel('gemini ile yap', 'google/gemini-2.5-flash', home)).toBe(false);
+    expect(wordsNameModel('run that command again', 'cohere/command-a', home)).toBe(false);
+    expect(wordsNameModel('openai hesabım doldu', 'openai/gpt-oss-120b', home)).toBe(false);
+    expect(wordsNameModel('meta açıklamasını düzelt', 'meta-llama/llama-4-maverick', home)).toBe(false);
+    expect(wordsNameModel('llama ile yap', 'meta-llama/llama-4-maverick', home)).toBe(false);
+  });
+
+  it('two models of one brand: the brand alone names neither; the words that are more of one name pick it', () => {
+    connect([
+      { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' },
+      { id: D1214, name: 'DeepSeek V4.1 Flash 1214' },
+      { id: 'deepseek/deepseek-r9-distill', name: 'R9 Distill' },
+    ]);
+    expect(wordsNameModel('deepseek ile yap', D1214, home)).toBe(false);
+    expect(wordsNameModel('deepseek flash ile yap', D1214, home)).toBe(false);
+    expect(wordsNameModel('deepseek flash ile yap', 'deepseek/deepseek-v4.1-flash', home)).toBe(false);
+    expect(wordsNameModel('deepseek flash 1214 ile yap', D1214, home)).toBe(true);
+    expect(wordsNameModel("deepseek1214'le yap", D1214, home)).toBe(true);
+    expect(wordsNameModel('deepseek r9 ile yap', 'deepseek/deepseek-r9-distill', home)).toBe(true);
+    expect(wordsNameModel('deepseek r9 ile yap', D1214, home)).toBe(false);
+    // His whole name for one is not also the shorter name it holds.
+    expect(wordsNameModel('DeepSeek V4.1 Flash 1214 ile yap', D1214, home)).toBe(true);
+    expect(wordsNameModel('DeepSeek V4.1 Flash 1214 ile yap', 'deepseek/deepseek-v4.1-flash', home)).toBe(false);
+    expect(wordsNameModel('DeepSeek V4.1 Flash ile yap', 'deepseek/deepseek-v4.1-flash', home)).toBe(true);
   });
 });
 

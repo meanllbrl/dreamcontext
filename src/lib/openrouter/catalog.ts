@@ -274,58 +274,141 @@ export function resolveQuery(models: readonly OpenRouterModel[], q: string): { o
   return { one: bases.length === 1 ? bases[0]! : null, candidates: hits };
 }
 
-/** An id's own words: its segments after the vendor (`deepseek-v4.1-flash-1214` → deepseek, v4, 1,
- *  flash, 1214), the vendor first, lower case. */
+/** An id's own words, split on every separator (the compact form's walk). */
 function idSegments(id: string): string[] {
   return id.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 }
 
-/**
- * Whether a naming (one word, or two words side by side, joined) names this model: two or more of
- * its id's segments in order with the separators dropped, one of them the model's own family word
- * (its first word after the vendor: `deepseek flash`, `deepseek1214`, `google gemini`). One word
- * alone never does, so a vendor, a family word that is also an ordinary word (`google`, `command`,
- * `meta`), a number, a date, a time or a piece of a word never opens the gate.
- */
-function namingNamesId(naming: string, id: string): boolean {
-  const w = naming.replace(/[^a-z0-9]/g, '');
-  if (w.length < 4) return false;
+/** Turkish case endings he types after a name, with or without the apostrophe ("deepseekle",
+ *  "flasha", "qwen'den"). Only ever stripped from the last word of a naming. */
+const TR_SUFFIX = new Set([
+  'a', 'e', 'ya', 'ye', 'i', 'ı', 'u', 'ü', 'yi', 'yı', 'yu', 'yü', 'la', 'le', 'yla', 'yle',
+  'da', 'de', 'ta', 'te', 'dan', 'den', 'tan', 'ten', 'in', 'ın', 'un', 'ün', 'nin', 'nın', 'nun', 'nün',
+  'ca', 'ce',
+]);
+
+/** A model's name as words: its id after the vendor split on dashes (a version like `v4.1` stays
+ *  whole), its display name's words, and its brand: the family word with its trailing digits
+ *  dropped (`qwen3` → qwen), kept only when the vendor is that same brand (`deepseek/deepseek-…`,
+ *  `qwen/qwen3-…`, `mistralai/mistral-…`). A vendor that is also an ordinary word or a different
+ *  product (`google/gemini`, `cohere/command`, `meta-llama/llama`, `openai/gpt`) has no brand. */
+interface ModelWords { seqs: string[][]; family: string; base: string; brand: string | null }
+function modelWords(id: string, name: string): ModelWords {
   const slash = id.indexOf('/');
-  const family = idSegments(id.slice(slash + 1))[0] ?? '';
-  if (family.length < 3 || !/[a-z]/.test(family)) return false;
-  // A one-letter segment (`command-a`) is never a word of its own here.
-  const segs = idSegments(id).filter((x) => x.length >= 2);
+  const vendor = id.slice(0, slash).toLowerCase();
+  const tail = id.slice(slash + 1).toLowerCase().replace(/:[a-z0-9-]+$/, '');
+  const idWords = tail.split(/[-_/\s]+/).filter(Boolean);
+  const nameWords = name.toLowerCase().split(/[\s:()/,]+/).filter(Boolean);
+  const family = (idWords[0] ?? '').split(/[^a-z0-9]/)[0] ?? '';
+  const base = family.replace(/\d+$/, '');
+  const vendorJoined = vendor.replace(/[^a-z0-9]/g, '');
+  const brand = base.length >= 3 && /[a-z]/.test(base) && vendorJoined.startsWith(base) ? base : null;
+  return { seqs: [[...vendor.split(/[^a-z0-9]+/).filter(Boolean), ...idWords], nameWords], family, base, brand };
+}
+
+/** Does his word say this model word, the last word of a naming also with a Turkish ending? */
+function wordIs(his: string, w: string, last: boolean): boolean {
+  if (his === w) return true;
+  return last && /[a-z]/.test(w) && his.startsWith(w) && TR_SUFFIX.has(his.slice(w.length));
+}
+
+/** Two or more of his words side by side, each a word of the model's name in that order, one of
+ *  them its family or brand word ("DeepSeek V4.1 Flash", "deepseek flash", "qwen coder"). */
+function runNames(run: readonly string[], m: ModelWords): boolean {
+  const fam = (x: string): boolean => x === m.family || (m.base.length >= 3 && x === m.base);
+  for (const seq of m.seqs) {
+    let at = 0;
+    let hasFam = false;
+    let ok = true;
+    for (let k = 0; k < run.length && ok; k++) {
+      const last = k === run.length - 1;
+      let hit = -1;
+      for (let j = at; j < seq.length; j++) if (wordIs(run[k]!, seq[j]!, last)) { hit = j; break; }
+      if (hit < 0) ok = false;
+      else { if (fam(seq[hit]!)) hasFam = true; at = hit + 1; }
+    }
+    if (ok && hasFam) return true;
+  }
+  return false;
+}
+
+/** One word written compact: two or more id segments joined in order, one the family word
+ *  (`deepseek1214`, `deepseekflash`), a Turkish ending allowed after it. */
+function compactNames(word: string, id: string, family: string): boolean {
+  const segs = idSegments(id.slice(id.indexOf('/') + 1)).filter((x) => x.length >= 2);
   const walk = (from: number, rest: string, fam: boolean, n: number): boolean => {
-    if (rest === '') return n >= 2 && fam;
+    if (n >= 2 && fam && (rest === '' || TR_SUFFIX.has(rest))) return true;
     for (let i = from; i < segs.length; i++) {
       const x = segs[i]!;
       if (rest.startsWith(x) && walk(i + 1, rest.slice(x.length), fam || x === family, n + 1)) return true;
     }
     return false;
   };
-  return walk(0, w, false, 0);
+  return /[a-z]/.test(family) && walk(0, word.replace(/[^a-z0-9]/g, ''), false, 0);
 }
 
-/** His words as namings: each word cut at its first apostrophe (Turkish suffixes: `DeepSeek'le` →
- *  deepseek), then every word alone and every two side by side. */
-function namingsOf(lower: string): string[] {
-  const words = lower.split(/\s+/).map((t) => t.split(/['\u2019]/)[0]!).filter(Boolean);
-  const out: string[] = [...words];
-  for (let i = 0; i + 1 < words.length; i++) out.push(words[i]! + words[i + 1]!);
-  return out;
+/** His words, lower case, each cut at its first apostrophe and stripped of edge punctuation
+ *  (a version's inner dot stays: `v4.1`). */
+function hisWords(lower: string): string[] {
+  return lower.split(/\s+/)
+    .map((t) => t.split(/['\u2019]/)[0]!.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .filter(Boolean);
+}
+
+/**
+ * The one rule for "his words name this model" (D8, review r1-r3 edge-cases): a naming is
+ *  - the brand alone, when the model's vendor is its own brand (`deepseek`, `qwen`, `DeepSeek'le`,
+ *    `deepseekle`): a vendor that is an ordinary word or another product (google, command, meta,
+ *    openai, claude) never names one alone;
+ *  - or two or more of his words side by side that are words of the model's name in order, one of
+ *    them its family or brand (`DeepSeek V4.1 Flash`, `deepseek flash'la`, `qwen coder`);
+ *  - or one compact word of its id segments (`deepseek1214'e`).
+ * Numbers, dates, times and pieces of words never match: every word must equal a name word.
+ */
+function namingIn(words: readonly string[], id: string, name: string): boolean {
+  const m = modelWords(id, name);
+  if (!m.family) return false;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (m.brand && wordIs(w, m.brand, true)) return true;
+    if (compactNames(w, id, m.family)) return true;
+    for (let j = i + 2; j <= words.length; j++) {
+      if (runNames(words.slice(i, j), m)) return true;
+    }
+  }
+  return false;
 }
 
 /** Whether the owner's words name this connected model (D8): its id or its display name, or a
- *  naming ({@link namingNamesId}) that names it and no other connected model. */
+ *  naming ({@link namingIn}) that names it and no other connected model. */
 export function wordsNameModel(words: string, id: string, home: string = homedir()): boolean {
   const lower = words.toLowerCase();
   const connected = connectedModels(home);
   const row = connected.find((m) => m.id === id);
   if (!row) return false;
-  if (lower.includes(id.toLowerCase()) || lower.includes(row.name.toLowerCase())) return true;
-  for (const n of namingsOf(lower)) {
-    if (!namingNamesId(n, id)) continue;
-    if (connected.every((m) => m.id === id || !namingNamesId(n, m.id))) return true;
+  // Its id or its whole name, as whole words ("Command A" is not in "command again"); a longer
+  // connected name that holds this one ("… Flash 1214" holds "… Flash") is the one he named.
+  const whole = (m: ConnectedModel): boolean => [m.id, m.name].some((t) => {
+    const esc = t.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'u').test(lower);
+  });
+  if (whole(row)) {
+    const name = row.name.toLowerCase();
+    return !connected.some((o) => o.id !== id && o.name.length > row.name.length && o.name.toLowerCase().includes(name) && whole(o));
   }
-  return false;
+  const his = hisWords(lower);
+  if (!namingIn(his, id, row.name)) return false;
+  // Unique: the same words must not also name another connected model (two DeepSeeks: "deepseek"
+  // alone names neither; "deepseek flash 1214" names one).
+  const others = connected.filter((m) => m.id !== id && namingIn(his, m.id, m.name));
+  if (!others.length) return true;
+  // Both named: his words are more of this one's name than of any other's.
+  const score = (mid: string, mname: string): number => {
+    const mw = modelWords(mid, mname);
+    const all = new Set([...mw.seqs[0]!, ...mw.seqs[1]!]);
+    return his.filter((w) => all.has(w)).length;
+  };
+  const mine = score(id, row.name);
+  return others.every((o) => score(o.id, o.name) < mine);
 }
+
