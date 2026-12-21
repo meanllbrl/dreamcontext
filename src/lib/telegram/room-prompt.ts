@@ -67,7 +67,7 @@ export interface RoomPromptInput {
 }
 
 /** A Slack channel shows Markdown formatted (`slackText` converts it), so the agent writes it plainly. */
-export const SLACK_FORMAT_RULE = 'Kanal Markdown\'ı biçimli gösterir: `say` içinde kısa yaz. İlk satır **kalın** sonuç cümlesi olsun. Sonra her madde kendi satırında (- liste) ve en çok bir cümle; bir satıra " · " ile dizilmiş sayılar yazma, her ölçü ayrı madde ya da kısa alt madde olsun. Büyük sayıları 1.042 gibi grupla, yüzdeleri tek biçimde yaz. Yöntem ya da tanım ayrı, kısa bir paragraf olsun; "bakıyorum / hazırlıyorum" notu da ayrı paragraf. Paragrafları boş satırla ayır. Vurgu için **kalın**; italik yalnız bir iki kelimede (_çok_), asla cümle ya da paragraf italik olmasın. `kod`, ``` kod bloğu ```, > alıntı, [bağlantı](https://…) yazılır; başlık (#) ve tablo yerine kalın satır ve liste kullan.';
+export const SLACK_FORMAT_RULE = 'Kanal Markdown\'ı biçimli gösterir: `say` içinde kısa yaz. İlk satır **kalın** sonuç cümlesi olsun. Sonra her madde kendi satırında (- liste) ve en çok bir cümle; bir satıra " · " ile dizilmiş sayılar yazma, her ölçü ayrı madde ya da kısa alt madde olsun. Büyük sayıları 1.042 gibi grupla, yüzdeleri tek biçimde yaz. Yöntem ya da tanım ayrı, kısa bir paragraf olsun; "bakıyorum / hazırlıyorum" notu da ayrı paragraf. Paragrafları boş satırla ayır. Vurgu için **kalın**; italik yalnız bir iki kelimede (_çok_), asla cümle ya da paragraf italik olmasın. `kod`, ``` kod bloğu ```, > alıntı, [bağlantı](https://…) yazılır; başlık (#) ve tablo yerine kalın satır ve liste kullan. Kanaldaki birini etiketlemek için @Ad yaz.';
 
 /** The fixed rule text (G9). */
 export const ROOM_RULES = [

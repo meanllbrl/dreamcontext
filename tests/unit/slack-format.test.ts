@@ -76,6 +76,29 @@ describe('markdownToSlack (slack-bicim)', () => {
     expect(out).toContain('&lt;!channel&gt;');
     expect(out).toContain('*&lt;!here&gt;*');
   });
+  it('an agent\'s own words keep Slack\'s mention forms (owner 2026-12-21)', () => {
+    const own = (s: string) => markdownToSlack(s, { mentions: true });
+    expect(own('Bakar mısınız <@U087FJ9FV5H> <@U07TLNQEQQL>')).toBe('Bakar mısınız <@U087FJ9FV5H> <@U07TLNQEQQL>');
+    expect(own('<!here> <!channel> bkz <#C0URUN|dreamco-pod>')).toBe('<!here> <!channel> bkz <#C0URUN|dreamco-pod>');
+    expect(own('**<@U0CAN_X>**')).toBe('*&lt;@U0CAN_X&gt;*'); // not an id shape: stays text
+    expect(own('**Sonuç** <@U0CAN>')).toBe('*Sonuç* <@U0CAN>');
+    // A broadcast Slack does not have, code, and a quote never ping.
+    expect(own('<!everyone> `<@U0CAN>`')).toBe('&lt;!everyone&gt; `&lt;@U0CAN&gt;`');
+    expect(own('> <!channel> dedi ki <@U0CAN>')).toBe('> &lt;!channel&gt; dedi ki &lt;@U0CAN&gt;');
+    expect(own('```\n<!channel>\n```')).toBe('```\n&lt;!channel&gt;\n```');
+  });
+  it('@Name of a channel member becomes a mention; an unknown name stays text', () => {
+    const names = new Map([['mehmet', 'U01'], ['mehmet nuraydın', 'U01'], ['ilker', 'U02'], ['ali.veli', 'U03']]);
+    const own = (s: string) => markdownToSlack(s, { mentions: true, names });
+    expect(own('@Mehmet ve @İlker, bakın.')).toBe('<@U01> ve <@U02>, bakın.');
+    expect(own('@Mehmet Nuraydın onaylar mısın')).toBe('<@U01> onaylar mısın');
+    expect(own('- @ali.veli.')).toBe('• <@U03>.');
+    expect(own('@Zeynep bilmiyor')).toBe('@Zeynep bilmiyor');
+    expect(own('mail: a@mehmet.com')).toBe('mail: a@mehmet.com');
+    expect(own('`@Mehmet` ve > alıntı')).toBe('`@Mehmet` ve &gt; alıntı');
+    expect(own('> @Mehmet dedi')).toBe('> @Mehmet dedi');
+    expect(markdownToSlack('@Mehmet', { names })).toBe('@Mehmet'); // not the agent's words: no lookup
+  });
   it('Turkish characters survive', () => {
     const t = 'Çağrı, şöyle güzel: ı İ ğ Ğ ü Ü ş Ş ö Ö ç Ç';
     expect(md(`**${t}**`)).toBe(`*${t}*`);
