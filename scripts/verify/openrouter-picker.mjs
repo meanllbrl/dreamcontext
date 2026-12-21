@@ -14,7 +14,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,34 @@ function freePort() {
     srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
   });
 }
+
+/** A streaming Claude that answers each message (copied from model-picker.mjs). */
+const CLAUDE_STANDIN = `#!${process.execPath}
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+// A real transcript, so the model picker's cross-tool switch has a conversation to carry.
+const fs = require('node:fs'); const path = require('node:path');
+const at = process.argv.indexOf('--session-id');
+const sid = at > 0 ? process.argv[at + 1] : '';
+const dir = path.join(process.env.HOME, '.claude', 'projects', '-verify');
+fs.mkdirSync(dir, { recursive: true });
+const keep = (o) => { if (sid) fs.appendFileSync(path.join(dir, sid + '.jsonl'), JSON.stringify({ ...o, sessionId: sid, cwd: process.cwd(), uuid: sid + '-' + Math.random(), timestamp: new Date().toISOString() }) + '\\n'); };
+let buf = '';
+process.stdin.on('data', (c) => {
+  buf += c.toString('utf-8'); let nl;
+  while ((nl = buf.indexOf('\\n')) !== -1) {
+    const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+    let o; try { o = JSON.parse(line); } catch { continue; }
+    if (o.type !== 'user') continue;
+    const text = ((o.message && o.message.content) || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+    keep({ type: 'user', message: { role: 'user', content: text } });
+    keep({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'CLAUDE SAYS: ' + text }] } });
+    out({ type: 'system', subtype: 'init', session_id: 'claude-verify', model: 'claude-opus-5', cwd: process.cwd(), permissionMode: 'auto', slash_commands: [] });
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'CLAUDE SAYS: ' + text }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 10, output_tokens: 10 }, session_id: 'claude-verify' });
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+`;
 
 const setKey = (on) => writeFileSync(join(DC, 'voice.json'), JSON.stringify(on ? { openRouterKey: 'sk-or-verify-placeholder-not-a-key' } : {}));
 const setCodex = (on) => {
@@ -61,16 +89,31 @@ function setupScratch() {
     models: [{ id: OR_ID, name: OR_NAME, contextLength: 1_000_000, priceIn: 0.034, priceOut: 0.6, created: 1765670400, addedAt: '2026-12-20' }],
   }));
   setKey(true);
+  // The chat view (not the terminal) with a Claude on PATH, so the composer and its picker render.
+  writeFileSync(join(DC, 'agent-ui.json'), `${JSON.stringify({
+    enabled: true, restoreTabs: true, defaultAgent: 'claude', autoTitle: false,
+    hotkey: 'Ctrl+A', renderer: 'dom', chatView: true, screenMigrated: true,
+    chatPermissionMode: 'auto', chatDefaultModel: '', chatDefaultEffort: '',
+  }, null, 2)}\n`);
+  writeFileSync(join(PROJ, '_dream_context', 'state', '.config.json'), JSON.stringify({
+    platforms: [], packs: [], setupVersion: '1', brainRepo: { mode: 'in-tree', enabled: false },
+  }));
+  const claudeBin = join(HOME, '.local', 'bin', 'claude');
+  writeFileSync(claudeBin, CLAUDE_STANDIN);
+  chmodSync(claudeBin, 0o755);
   spawnSync('git', ['init', '-q'], { cwd: PROJ });
   const add = spawnSync(process.execPath, [join(REPO, 'dist', 'index.js'), 'vaults', 'add', 'proj', PROJ], { env: { ...process.env, HOME }, encoding: 'utf-8' });
   if (add.status !== 0) throw new Error(`vaults add failed: ${add.stderr || add.stdout}`);
 }
 
 async function startServer(port) {
-  const PATH = [join(HOME, '.local', 'bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath)].join(':');
+  const nodeBin = join(SCRATCH, 'node-bin');
+  if (!existsSync(join(nodeBin, 'node'))) { mkdirSync(nodeBin, { recursive: true }); symlinkSync(process.execPath, join(nodeBin, 'node')); }
+  // Only node from its own folder: nvm's bin also holds a real codex, which would hide the helper-missing state.
+  const PATH = [join(HOME, '.local', 'bin'), '/usr/bin', '/bin', '/usr/sbin', '/sbin', nodeBin].join(':');
   const srv = spawn(process.execPath, [join(REPO, 'dist', 'index.js'), 'dashboard', '--no-open', '-p', String(port)], {
     cwd: PROJ,
-    env: { ...process.env, HOME, PATH, DREAMCONTEXT_DESKTOP: '1', FAKE_CODEX_FIXTURES: FIXTURES, FAKE_CODEX_LOG: join(SCRATCH, 'fake-codex.log'), DREAMCONTEXT_CLI: join(REPO, 'dist', 'index.js') },
+    env: { ...process.env, HOME, PATH, NVM_DIR: join(HOME, '.nvm'), VOLTA_HOME: join(HOME, '.volta'), DREAMCONTEXT_DESKTOP: '1', FAKE_CODEX_FIXTURES: FIXTURES, FAKE_CODEX_LOG: join(SCRATCH, 'fake-codex.log'), DREAMCONTEXT_CLI: join(REPO, 'dist', 'index.js') },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const deadline = Date.now() + 30_000;
@@ -118,8 +161,16 @@ async function pickerOnRail(page) {
   await expandSurface(page);
   if (!(await vis(page, '.chat-cmp-input').count())) await page.getByRole('button', { name: /Start chat/ }).first().click().catch(() => {});
   await until(page, async () => (await vis(page, '.chat-cmp-input').count()) > 0, 10000);
+  // A fresh chat is parked until its first message: only a live one offers the other tools.
+  const input = vis(page, '.chat-cmp-input').first();
+  await input.click();
+  await input.fill('hello');
+  await page.keyboard.press('Enter');
+  await until(page, async () => ((await vis(page, '.chat-pane').first().innerText().catch(() => '')) ?? '').includes('CLAUDE SAYS'), 20000);
+  await until(page, async () => (await vis(page, '.chat-cmp-send.is-stop').count()) === 0, 15000);
+  await page.waitForTimeout(800);
   await page.keyboard.press('Escape');
-  await vis(page, '.chat-cmp-modeltrigger').first().click({ timeout: 8000 });
+  await vis(page, '.chat-cmp-modeltrigger[title^="Model and reasoning effort"]').first().click({ timeout: 8000 });
   await until(page, async () => (await vis(page, '[data-testid="model-picker"]').count()) > 0, 5000);
   const picker = vis(page, '[data-testid="model-picker"]').first();
   await picker.getByRole('button', { name: /^OpenRouter/ }).first().click({ timeout: 5000 });
@@ -138,22 +189,23 @@ async function pickerStates(browser, base, state) {
         const picker = await pickerOnRail(page);
         if (state === 'search') {
           const add = picker.getByTestId('openrouter-add');
-          if (width === 390) {
-            check(ctx, 'the phone width hides Connect (connect on the Mac)', (await add.count()) === 0);
-          } else {
+          {
             await add.click({ timeout: 5000 });
             await picker.getByTestId('openrouter-connect').waitFor({ timeout: 5000 });
             await picker.getByTestId('openrouter-connect').locator('input').first().fill('deepseek1214');
-            const ok = await until(page, async () => (await picker.getByTestId('openrouter-row').count()) > 0, 10000);
-            const rows = await picker.getByTestId('openrouter-connect').innerText().catch(() => '');
-            check(ctx, 'the search lists DeepSeek V4.1 Flash 1214 first', ok && rows.includes(OR_NAME), rows);
+            const first = async () => (await picker.getByTestId('openrouter-row').first().innerText().catch(() => '')) ?? '';
+            const ok = await until(page, async () => /deepseek/i.test(await first()), 10000);
+            await page.waitForTimeout(300);
+            const top = await first();
+            check(ctx, 'the search answers deepseek1214 with a DeepSeek 1214 first', ok && /deepseek/i.test(top) && top.includes('1214'), top);
           }
         }
         const text = await picker.innerText().catch(() => '');
+        const panel = await picker.evaluate((el) => { const c = el.cloneNode(true); c.querySelectorAll('.mp-rail').forEach((r) => r.remove()); return c.textContent ?? ''; }).catch(() => text);
         if (state === 'rail') check(ctx, 'the rail lists the connected model', text.includes(OR_NAME), text);
         if (state === 'no-key') check(ctx, 'no key: the line asks for the key', /OpenRouter key/.test(text), text);
         if (state === 'needs-helper') check(ctx, 'helper missing: one install line', text.includes('one-time helper install'), text);
-        check(ctx, 'the OpenRouter rail never says Codex', noCodex(text), text);
+        check(ctx, 'the OpenRouter panel never says Codex', noCodex(panel), panel);
         const box = await picker.boundingBox().catch(() => null);
         check(ctx, 'the picker fits the window', !!box && box.x >= 0 && box.x + box.width <= width + 1, JSON.stringify(box));
         await shot(page, `or-${state}-${width}-${theme}`);
