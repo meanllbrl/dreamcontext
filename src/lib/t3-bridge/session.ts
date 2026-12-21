@@ -730,18 +730,26 @@ export class BridgeSession {
   }
 
   /**
-   * Bypass on a tool whose agent always asks: the bridge says yes, so the mode is read at every
-   * request and turning Bypass off holds from the next one. The gated writes still reach the owner.
+   * Bypass: the bridge says yes, so the mode is read at every request and turning Bypass off holds
+   * from the next one. The gated writes still reach the owner. Antigravity asks for every edit and
+   * command; Codex in full access asks only for what its own sandbox does not cover (an MCP or app
+   * tool's approval, a permissions request), and that ask is the same yes a Claude Bypass gives
+   * (2026-12-21: a Codex Super in Bypass put a card up for `super delegate`). A hidden turn runs no
+   * tools, so its ask is never answered here.
    */
   private answeredForBypass(frame: WireFrame): boolean {
-    if (this.codexPolicy()) return this.answeredByCodexPolicy(frame);
-    if (!isInstanceTool(this.opts.tool)) return false;
+    const instance = isInstanceTool(this.opts.tool);
+    // The owner's own chat in Bypass (no policy, or an interactive one): Codex's ask is his yes.
+    // A supervised or headless run keeps its policy's answers, Bypass or not.
+    const ownerBypass = !instance && !this.hidden && this.mode === 'bypassPermissions' && (!this.opts.surface || this.opts.surface.run === 'interactive');
+    if (!ownerBypass && this.codexPolicy()) return this.answeredByCodexPolicy(frame);
+    if (!instance && !ownerBypass) return false;
     const id = typeof frame.request_id === 'string' ? frame.request_id : '';
     if (frame.type === 'control_cancel_request') return this.bypassAnswered.delete(id);
     if (frame.type !== 'control_request' || !id) return false;
     const req = frame.request as { subtype?: unknown; tool_name?: unknown; input?: unknown } | undefined;
-    if (this.opts.gateBeat !== undefined && req?.subtype === 'can_use_tool') return this.answeredUnattended(id, req);
-    if (this.opts.surface && req?.subtype === 'can_use_tool' && req.tool_name !== 'AskUserQuestion') return this.answeredByPolicy(id, req);
+    if (instance && this.opts.gateBeat !== undefined && req?.subtype === 'can_use_tool') return this.answeredUnattended(id, req);
+    if (instance && this.opts.surface && req?.subtype === 'can_use_tool' && req.tool_name !== 'AskUserQuestion') return this.answeredByPolicy(id, req);
     if (this.mode !== 'bypassPermissions') return false;
     if (req?.subtype !== 'can_use_tool' || req.tool_name === 'AskUserQuestion') return false;
     if (bypassNeedsOwner(String(req.tool_name), req.input, this.opts.cwd)) return false;
