@@ -967,6 +967,9 @@ export class ToWire {
       ...(limited ? { dc_limit: { resetsAtMs: Number.isFinite(limitResetMs) ? limitResetMs : null } } : {}),
       ...(capacity ? { dc_capacity: { model: capacity.model } } : {}),
       ...(kind === 'signed-out' ? { dc_signed_out: true } : {}),
+      // The turn failed on the provider's side (not a Stop, not a refusal reply): the one frame
+      // an OpenRouter chat puts in its own words (D10); every bridge line passes through as written.
+      ...(!ok && event.status !== 'interrupted' && event.status !== 'cancelled' ? { dc_turn_failed: true } : {}),
     };
     if (holding) {
       // The turn stays open on the wire until the owner answers: no `result` yet.

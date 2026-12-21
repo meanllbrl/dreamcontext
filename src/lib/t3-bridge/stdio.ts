@@ -738,7 +738,9 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // D7: Codex's "Model metadata for <id> not found" item is not the owner's to read.
       if (frame.type === 'assistant' && isModelMetadataNotice(assistantText(frame))) { trace('drop', { type: 'model metadata notice' }); return; }
       // D10: a failed turn says what OpenRouter did in our words, never an upstream body.
-      if (frame.type === 'result' && frame.is_error && !frame.dc_synthetic && typeof frame.result === 'string' && frame.result && !isOpenRouterLine(frame.result)) {
+      // Only the turn's own failure (to-wire's `dc_turn_failed`): a Stop, a "send that again" line
+      // or a local start failure keeps its words (review r1 edge-cases, error-line-overmatch).
+      if (frame.type === 'result' && frame.is_error && frame.dc_turn_failed === true && typeof frame.result === 'string' && frame.result && !isOpenRouterLine(frame.result)) {
         frame = { ...frame, result: openRouterErrorLine(statusInError(frame.result), orRow.name) };
       }
     }

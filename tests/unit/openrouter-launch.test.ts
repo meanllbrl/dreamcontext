@@ -6,7 +6,7 @@
  *  - a ChatGPT Codex start carries no OpenRouter pair and no key;
  *  - a not-connected model or a missing key is refused before anything opens.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -49,6 +49,12 @@ describe('readShellExclude (the owner\'s config.toml)', () => {
   it('none set is [], an unknown shape is null', () => {
     expect(readShellExclude('model = "gpt"\n[other]\nexclude = ["x"]\n')).toEqual([]);
     expect(readShellExclude('[shell_environment_policy]\nexclude = "A"\n')).toBeNull();
+  });
+  it('only the turn\'s own failure is put in OpenRouter words; Stop and bridge lines pass through (r1 edge-cases)', () => {
+    const src = readFileSync(join(process.cwd(), 'src/lib/t3-bridge/stdio.ts'), 'utf-8');
+    expect(src).toMatch(/frame\.dc_turn_failed === true/);
+    const wire = readFileSync(join(process.cwd(), 'src/lib/t3-bridge/to-wire.ts'), 'utf-8');
+    expect(wire).toMatch(/!ok && event\.status !== 'interrupted' && event\.status !== 'cancelled' \? \{ dc_turn_failed: true \}/);
   });
   it('a comment after the value and the inline table are read; another spelling is null, never none (r1 edge-cases-3)', () => {
     expect(readShellExclude('[shell_environment_policy]\nexclude = ["DATABASE_URL"] # db\n')).toEqual(['DATABASE_URL']);

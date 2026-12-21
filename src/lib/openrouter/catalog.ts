@@ -281,23 +281,27 @@ function idSegments(id: string): string[] {
 }
 
 /**
- * Whether one of the owner's words names this model by itself: a whole segment of its id that is a
- * word (letters, 4+ characters, `deepseek`, `flash`), or two or more of its segments in order with
- * the separators dropped and one of them such a word (`deepseek1214`). A number, a date, a time or
- * a piece of a segment (`14.12`, `12:14`, `v4.1`, `deep`, `code` for `coder`) never does.
+ * Whether one of the owner's words names this model by itself: one of its leading words (its vendor
+ * or the model's first word, `deepseek`), or two or more of its id's segments in order with the
+ * separators dropped, one of them a leading word (`deepseek1214`). A later word another model may
+ * share (`flash` for Gemini Flash), a number, a date, a time or a piece of a word (`14.12`, `12:14`,
+ * `v4.1`, `deep`, `code` for `coder`, `....`) never does.
  */
 function wordNamesId(word: string, id: string): boolean {
   const w = word.replace(/[^a-z0-9]/g, '');
   if (w.length < 4) return false;
   const segs = idSegments(id);
   const isWord = (x: string): boolean => x.length >= 4 && /[a-z]/.test(x) && !/^v?\d+$/.test(x);
-  if (segs.some((x) => x === w && isWord(x))) return true;
+  // The id's leading words: its vendor and the model's first word (`deepseek/deepseek-…` → deepseek).
+  const slash = id.indexOf('/');
+  const lead = new Set([idSegments(id.slice(0, slash))[0], idSegments(id.slice(slash + 1))[0]].filter((x): x is string => !!x && isWord(x)));
+  if (lead.has(w)) return true;
   // Ordered picks of 2+ segments, joined: small ids, so a walk over them is cheap.
   const walk = (from: number, rest: string, words: boolean, n: number): boolean => {
     if (rest === '') return n >= 2 && words;
     for (let i = from; i < segs.length; i++) {
       const x = segs[i]!;
-      if (rest.startsWith(x) && walk(i + 1, rest.slice(x.length), words || isWord(x), n + 1)) return true;
+      if (rest.startsWith(x) && walk(i + 1, rest.slice(x.length), words || lead.has(x), n + 1)) return true;
     }
     return false;
   };

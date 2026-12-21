@@ -326,11 +326,15 @@ export function tokensOf(stdout: string): { read: number | null; out: number | n
   const t = stdout.trim();
   for (let i = t.indexOf('{'); i !== -1; i = t.indexOf('{', i + 1)) {
     try {
-      const d = JSON.parse(t.slice(i)) as { usage?: Record<string, unknown> };
+      const d = JSON.parse(t.slice(i)) as { usage?: Record<string, unknown>; dc_tool?: unknown };
       const u = d && typeof d === 'object' ? d.usage : undefined;
       if (!u || typeof u !== 'object') return { read: null, out: null };
       const n = (k: string): number => (typeof u[k] === 'number' && Number.isFinite(u[k]) ? u[k] as number : 0);
-      return { read: n('input_tokens') + n('cache_read_input_tokens') + n('cache_creation_input_tokens'), out: n('output_tokens') };
+      // Codex's (t3-run, `dc_tool`) input already holds its cached part; Claude's does not.
+      const read = typeof d.dc_tool === 'string' && d.dc_tool !== 'claude'
+        ? n('input_tokens')
+        : n('input_tokens') + n('cache_read_input_tokens') + n('cache_creation_input_tokens');
+      return { read, out: n('output_tokens') };
     } catch { /* not the start of the document */ }
   }
   return { read: null, out: null };

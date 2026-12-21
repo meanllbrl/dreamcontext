@@ -12,9 +12,9 @@ describe('tokensOf', () => {
     expect(tokensOf(doc)).toEqual({ read: 90_200, out: 3100 });
   });
 
-  it('t3-run (Codex, an OpenRouter model): its usage shape, after log lines', () => {
-    const doc = `starting codex\n${JSON.stringify({ type: 'result', total_cost_usd: 0.04, usage: { input_tokens: 50_000, cache_read_input_tokens: 20_000, output_tokens: 900 } })}`;
-    expect(tokensOf(doc)).toEqual({ read: 70_000, out: 900 });
+  it('t3-run (Codex, an OpenRouter model): its input already holds the cached part (read once, r1 edge-cases), after log lines', () => {
+    const doc = `starting codex\n${JSON.stringify({ type: 'result', dc_tool: 'codex', total_cost_usd: 0.04, usage: { input_tokens: 50_000, cache_read_input_tokens: 20_000, output_tokens: 900 } })}`;
+    expect(tokensOf(doc)).toEqual({ read: 50_000, out: 900 });
   });
 
   it('no document or no usage: unknown, never zero', () => {

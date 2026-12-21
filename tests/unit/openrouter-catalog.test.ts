@@ -111,7 +111,7 @@ describe('the connected list (D3, C1)', () => {
     expect(wordsNameModel('bunu düzelt', D1214, home)).toBe(false);
     expect(wordsNameModel('deepseek ile yap', D1214, home)).toBe(true);
     // A number, a date, a time or a piece of a word never names it (review r1 edge-cases-1).
-    for (const w of ['fix the code please', 'toplantı 14.12 tarihinde', 'saat 12:14', 'saat 21:14', 'v4.1 sürümü', 'deep work', 'seek it', '1214']) {
+    for (const w of ['fix the code please', 'toplantı 14.12 tarihinde', 'saat 12:14', 'saat 21:14', 'v4.1 sürümü', 'deep work', 'seek it', '1214', '21.12', '14:12', '....', '👍👍', 'gemini flash ile yap', 'flash1214']) {
       expect(wordsNameModel(w, D1214, home), w).toBe(false);
     }
     expect(wordsNameModel('deepseek1214 ile dene', 'openai/gpt-oss-120b', home)).toBe(false); // not connected
