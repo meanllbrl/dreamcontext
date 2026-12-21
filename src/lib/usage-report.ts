@@ -463,6 +463,7 @@ export function buildStats(q: StatsQuery, home: string = homedir()): StatsWire {
   const zero = () => new Array<number>(buckets.length).fill(0);
   const series: StatsWire['series'] = {};
   const seriesOf = (tool: string) => (series[tool] ??= { tokens: zero(), cost: zero() });
+  let sawOpenRouter = q.off.has('openrouter');
   const totals: StatsWire['totals'] = { tokens: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, cost: 0, cacheSavings: 0, costParts: [0, 0, 0, 0], fastCost: 0, hasFast: false };
   const unpriced = new Set<string>();
   const chart = { work: zero(), memory: zero(), sleep: zero(), estSaved: zero() };
@@ -546,8 +547,12 @@ export function buildStats(q: StatsQuery, home: string = homedir()): StatsWire {
       const project = asleep && run ? run.project : v.project;
       // An OpenRouter model's turns ran on Codex but are the owner's OpenRouter spend: their own
       // series and filter key, never Codex's (plan openrouter-modeller D7).
-      const seriesKey = isOpenRouterId(model) ? 'openrouter' : v.f.tool;
-      if (q.off.has(seriesKey) || (q.project !== null && project !== q.project) || q.off.has(`${v.f.tool}:${who ?? ''}`)) continue;
+      // Its menu row is listed whenever such rows exist, filtered or not, so turning it off never
+      // hides the switch that turns it back on; a Codex account's switch does not hide it.
+      const viaOR = isOpenRouterId(model);
+      const seriesKey = viaOR ? 'openrouter' : v.f.tool;
+      if (viaOR) sawOpenRouter = true;
+      if (q.off.has(seriesKey) || (q.project !== null && project !== q.project) || (!viaOR && q.off.has(`${v.f.tool}:${who ?? ''}`))) continue;
       const i = indexOf(hour);
       if (i < 0) continue;
       const s = seriesOf(seriesKey);
@@ -859,7 +864,7 @@ export function buildStats(q: StatsQuery, home: string = homedir()): StatsWire {
       { id: 'claude', name: 'Claude Code', counted: true, accounts: names.claude.map(({ id, label, plan }) => ({ id, label, plan })) },
       { id: 'codex', name: 'Codex', counted: true, accounts: [...new Set(views.filter((v) => v.f.tool === 'codex' && v.account).map((v) => v.account as string))].map((id) => ({ id, label: names.label('codex', id), plan: names.codex.find((a) => a.id === id)?.plan ?? '' })) },
       { id: 'antigravity', name: 'Antigravity', counted: true, accounts: [] },
-      ...(series.openrouter ? [{ id: 'openrouter', name: 'OpenRouter', counted: true, accounts: [] }] : []),
+      ...(sawOpenRouter ? [{ id: 'openrouter', name: 'OpenRouter', counted: true, accounts: [] }] : []),
       ...NOT_COUNTED.map((t) => ({ ...t, counted: false, accounts: [] })),
     ],
     projects: [...new Set(views.map((v) => v.project))].filter((p) => p !== 'Unknown').sort((a, b) => a.localeCompare(b)),

@@ -280,6 +280,8 @@ describe('usage ledger', () => {
     const off = buildStats({ range: '7d', project: null, off: new Set(['openrouter']), now: NOW }, home);
     expect(off.totals.tokens).toBe(110);
     expect(off.series.openrouter).toBeUndefined();
+    // Off, its menu row stays so it can be turned back on (r2 frontend-1).
+    expect(off.tools.find((t) => t.id === 'openrouter')).toMatchObject({ name: 'OpenRouter' });
   });
 
   it('a Codex rollout moved to the archive is one set of requests', async () => {
