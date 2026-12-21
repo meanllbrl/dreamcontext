@@ -31,6 +31,8 @@ const STAGES = arg('stage', 'chat,super,member').split(',');
 const CLI = arg('cli', 'dreamcontext');
 const PORT = Number(arg('port', '45793'));
 const S = arg('scratch', '/tmp/or-live-s');
+// The scratch is deleted whole: only a folder under /tmp is ever taken.
+if (!/^\/(private\/)?tmp\/[^/]+/.test(S) || S.includes('..')) { console.error(`--scratch must be a folder under /tmp: ${S}`); process.exit(2); }
 const OUT = arg('out', '/tmp/openrouter-live/out');
 const OR_MODEL = arg('model', 'deepseek/deepseek-v4.1-flash-1214');
 const SUPER_MODEL = arg('super-model', 'gpt-6-luna');
