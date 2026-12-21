@@ -3050,7 +3050,13 @@ export function createChatSession(
       conv = {
         ...conv,
         items: [...conv.items, item],
-        draft: '',
+        // The draft is the mirror of the box he is writing in (`syncDraft`), and it goes only
+        // when it IS this text (a carried draft sent as is). A queued row leaving at a turn's
+        // end, a resubmit, a window send: none of them is what is in the box, and clearing the
+        // mirror there made the next ↩ quote (built from the mirror) replace an hour-long draft
+        // with the quote alone (user report 2026-12-21). The composer resets the mirror itself
+        // after its own sends.
+        ...(conv.draft.trim() === clean ? { draft: '' } : {}),
         // A deliberate send lifts a pause: the user has just said "carry on", so the queue
         // behind this message is wanted again. A STEER says no such thing — it is one message
         // handed to the turn in flight, and the rows Stop held back stay held.

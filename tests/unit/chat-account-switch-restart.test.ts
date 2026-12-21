@@ -314,6 +314,21 @@ describe('a respawn\'s held, already-sent text (resubmit rows)', () => {
     s.dispose();
   });
 
+  it('a queued message leaving by itself keeps the draft he is writing (user report 2026-12-21)', async () => {
+    const { createChatSession } = await import('../../dashboard/src/components/sleepy/chatSession');
+    const s = createChatSession('demo', false, () => {}, '6f1c2e9a-a001-4a5b-8c9d-0123456789ac', false, '', '', '', '', false, 'basic', '', '', null, '');
+    last().open();
+    s.send('first turn');
+    s.enqueue('the queued one');
+    const long = Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join('\n');
+    s.syncDraft(long);   // what the composer mirrors on every keystroke
+    last().frame({ type: 'result', subtype: 'success', is_error: false, result: 'ok', num_turns: 1 });
+    expect(userFrames().map((f) => f.text)).toContain('the queued one');
+    // A ↩ quote builds the box from this mirror: clearing it here replaced the draft with the quote.
+    expect(s.getModel().draft).toBe(long);
+    s.dispose();
+  });
+
   it('never visible while auto-drainable, never in the draft, sent exactly once on open', async () => {
     const s = await respawnWithHeld('the held one');
     expect(s.status).toBe('connecting');
