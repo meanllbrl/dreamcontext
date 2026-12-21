@@ -8280,9 +8280,29 @@ const AGENT_FILE_BOARD_MAX_BYTES = AGENT_FILE_HTML_MAX_BYTES;
 export function agentFileTextCap(abs: string): number {
   const lower = abs.toLowerCase();
   if (lower.endsWith('.excalidraw.md') || lower.endsWith('.excalidraw')) return AGENT_FILE_BOARD_MAX_BYTES;
-  const ext = extname(lower);
-  return ext === '.html' || ext === '.htm' ? AGENT_FILE_HTML_MAX_BYTES : AGENT_FILE_MAX_BYTES;
+  return isWebPageExt(extname(lower)) ? AGENT_FILE_HTML_MAX_BYTES : AGENT_FILE_MAX_BYTES;
 }
+
+function isWebPageExt(ext: string): boolean {
+  return ext === '.html' || ext === '.htm';
+}
+
+/** The policy a streamed page (`?page=1`) is served under, framed or opened directly: scripts and
+ *  inline styles run, pictures, fonts and media come only from the page itself (`data:`/`blob:`),
+ *  nothing is fetched, posted or framed, and the `sandbox` makes its origin opaque, so it never
+ *  speaks to this server as the app. */
+export const STREAMED_PAGE_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  'img-src data: blob:',
+  'media-src data: blob:',
+  'font-src data:',
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+  'sandbox allow-scripts',
+].join('; ');
 
 /** A file over its branch's cap: the size and the limit ride along, so a card can say how big
  *  it is and what the limit is instead of "could not be read". */
@@ -8564,6 +8584,22 @@ export async function handleAgentFile(
   const rawType = AGENT_FILE_RAW_CONTENT_TYPE[ext];
   const wantsRaw = url.searchParams.get('raw') === '1';
   const probe = url.searchParams.get('probe') === '1';
+
+  // A WEB PAGE, AS ITSELF (`?page=1`): what a browser does with a local file. The themed reader
+  // reads a page whole into a JSON body (capped, `agentFileTextCap`); a page over that cap (a
+  // funnel preview with its pictures inline was 14 MB, 2026-12-21) is streamed here instead and
+  // drawn by URL, so its size never matters. Held by its own policy whatever loads it: an opaque
+  // origin (`sandbox allow-scripts`), nothing fetched from anywhere (only what it carries inline),
+  // framed only by the app itself.
+  if (url.searchParams.get('page') === '1' && isWebPageExt(ext)) {
+    if (st.size > AGENT_MEDIA_MAX_BYTES) { sendTooLarge(res, st.size, AGENT_MEDIA_MAX_BYTES, 'File is too large to stream.'); return; }
+    if (probe) { sendProbe(res, st.size, AGENT_MEDIA_MAX_BYTES, st.mtimeMs); return; }
+    res.setHeader('Content-Security-Policy', STREAMED_PAGE_CSP);
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    serveMedia(req, res, abs, st.size, 'text/html; charset=utf-8', REVALIDATE, fileEtag(st, 'page'));
+    return;
+  }
 
   // A PAGE OR A PDF, AS ITS PICTURE: a preview tile (`thumb=`) draws a report's first screen or a
   // PDF's first page (page-preview.ts), the way it draws a picture's small copy. No preview (no

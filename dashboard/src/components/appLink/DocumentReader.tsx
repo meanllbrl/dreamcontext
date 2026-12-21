@@ -493,6 +493,7 @@ function ViewerDocument({
 }: { path: string; onOpen: (path: string) => void; onWikilink: (target: string) => void; vaultReads: boolean }) {
   const api = useApi();
   const { t } = useI18n();
+  const tx = useText();
   const state = useFileContent(path, vaultReads);
   const docRef = useRef<HTMLDivElement | null>(null);
 
@@ -510,7 +511,17 @@ function ViewerDocument({
     <div ref={docRef} className="viewer-doc">
       <InlineAudioPortals slots={audioSlots} />
       {state.loading && <p className="viewer-status">{t('viewer.loading')}</p>}
-      {state.error && <p className="viewer-status viewer-status--error">{t('viewer.failed')} {state.error}</p>}
+      {state.error && (state.tooLarge
+        // A text preview is read whole, so it keeps its cap: the way out is the file's own app.
+        ? (
+          <p className="viewer-status viewer-status--error">
+            {tx('reader.textTooLarge', 'This file is too large to preview here.')}{' '}
+            <button type="button" className="viewer-inline-action" onClick={() => { void revealPath(api, path, 'auto'); }}>
+              {tx('reader.openOnComputer', 'Open on computer')}
+            </button>
+          </p>
+        )
+        : <p className="viewer-status viewer-status--error">{t('viewer.failed')} {state.error}</p>)}
       {data?.type === 'markdown' && typeof data.content === 'string' && (
         <MarkdownPreview content={stripFrontmatter(data.content)} onWikilink={onWikilink} />
       )}
@@ -558,10 +569,71 @@ function HtmlPage(props: Parameters<typeof HtmlPageLive>[0]) {
 function HtmlPageLive({
   path, vaultReads, fileActions, zoomBridge = false, fill = false, desktop = false, onPageFit,
 }: { path: string; embedded: boolean; vaultReads: boolean; fileActions: boolean; zoomBridge?: boolean; fill?: boolean; desktop?: boolean; onPageFit?: (width: number) => void }) {
+  const state = useProjectHtml(path, vaultReads, fill);
+  // Too large to read whole and theme: the page itself, streamed by URL, as a browser opens it.
+  if (state.tooLarge) return <StreamedPage path={path} fill={fill} fileActions={fileActions} />;
+  return <ThemedPage path={path} state={state} fileActions={fileActions} zoomBridge={zoomBridge} fill={fill} desktop={desktop} onPageFit={onPageFit} />;
+}
+
+/**
+ * A page over the themed reader's cap (`agentFileTextCap`, 8 MB: a funnel preview with its
+ * pictures inline was 14 MB, 2026-12-21), drawn the way a browser opens a local file: its `src` is
+ * the file route's `page=1`, which streams it under its own policy (opaque origin, nothing fetched,
+ * `STREAMED_PAGE_CSP`), so its size never matters. No kit, theme or bridges: it is shown as its
+ * author made it. A second load is the page navigating itself away, as in the themed frame.
+ */
+export function StreamedPage({ path, fill = false, fileActions = false, className, frameRef }: {
+  path: string; fill?: boolean; fileActions?: boolean; className?: string; frameRef?: RefObject<HTMLIFrameElement | null>;
+}) {
+  const tx = useText();
+  const { vault } = useVaultId();
+  const loads = useRef(0);
+  const [torn, setTorn] = useState(false);
+  const src = agentFileUrl(vault, path, { page: true });
+  useLayoutEffect(() => { loads.current = 0; setTorn(false); }, [src]);
+  const frame = torn
+    ? (
+      <p className="viewer-status viewer-status--error" role="alert">
+        {tx('reader.htmlNavigated', 'This page tried to open another web page, so it was stopped.')}
+      </p>
+    )
+    : (
+      <iframe
+        ref={frameRef}
+        className={className ?? 'doc-reader-html-frame'}
+        data-streamed-page=""
+        title={fileNameOf(path)}
+        sandbox="allow-scripts"
+        allow=""
+        referrerPolicy="no-referrer"
+        src={src}
+        onLoad={() => { loads.current += 1; if (loads.current >= 2) setTorn(true); }}
+        style={className || fill ? undefined : { height: STREAMED_PAGE_HEIGHT, minHeight: 0 }}
+      />
+    );
+  if (className) return frame;
+  return (
+    <div className={fill ? 'doc-reader-html doc-reader-html--fill' : 'doc-reader-html'}>
+      {fill ? <div className="doc-reader-html-box">{frame}</div> : frame}
+      <div className="doc-reader-html-foot">
+        <span className="doc-reader-html-note">
+          {tx('reader.streamedNote', 'A large page, shown as it is: nothing is loaded from the web.')}
+        </span>
+        {fileActions && <FileActions path={path} compact />}
+      </div>
+    </div>
+  );
+}
+
+/** A streamed page reports no height of its own (no bridge): a tall reading box, scrolled inside. */
+const STREAMED_PAGE_HEIGHT = 720;
+
+function ThemedPage({
+  path, state, fileActions, zoomBridge = false, fill = false, desktop = false, onPageFit,
+}: { path: string; state: ReturnType<typeof useProjectHtml>; fileActions: boolean; zoomBridge?: boolean; fill?: boolean; desktop?: boolean; onPageFit?: (width: number) => void }) {
   const tx = useText();
   const { t } = useI18n();
   const { resolved: theme } = useTheme();
-  const state = useProjectHtml(path, vaultReads, fill);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   // The host-side element that takes focus back from the frame when a picture opens (releaseFrameFocus).
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -676,9 +748,7 @@ function HtmlPageLive({
   return (
     <div ref={rootRef} tabIndex={-1} className={fill ? 'doc-reader-html doc-reader-html--fill' : 'doc-reader-html'}>
       {state.loading && <p className="viewer-status">{t('viewer.loading')}</p>}
-      {state.error && (state.tooLarge
-        ? <p className="viewer-status viewer-status--error">{tx('reader.tooLarge', 'This page is too large to show here (the limit is 8 MB). Open it on the computer.')}</p>
-        : <p className="viewer-status viewer-status--error">{t('viewer.failed')} {state.error}</p>)}
+      {state.error && <p className="viewer-status viewer-status--error">{t('viewer.failed')} {state.error}</p>}
       {torn && (
         <p className="viewer-status viewer-status--error" role="alert">
           {tx('reader.htmlNavigated', 'This page tried to open another web page, so it was stopped.')}
