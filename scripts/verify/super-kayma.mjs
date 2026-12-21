@@ -655,8 +655,7 @@ async function runOne(engine, VIEW) {
     await browser.close();
     srv.kill('SIGTERM');
     spawnSync('pkill', ['-f', bin]);
-    // The server may still be writing its compile cache as it exits: a scratch left behind is no failure.
-    try { rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* left in tmp */ }
+    rmSync(SCRATCH, { recursive: true, force: true });
   }
   return result.verdicts;
 }
