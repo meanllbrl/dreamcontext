@@ -15,6 +15,8 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { asOpenRouterId, isOpenRouterId } from '../model-id.js';
 import { OPENROUTER_BASE, OPENROUTER_HEADERS } from './key.js';
+import { claudeInstalled } from '../claude-launch.js';
+import { antigravityInstalled } from '../antigravity-accounts.js';
 
 export interface OpenRouterModel {
   id: string;
@@ -288,11 +290,9 @@ const TR_SUFFIX = new Set([
 ]);
 
 /** A model's name as words: its id after the vendor split on dashes (a version like `v4.1` stays
- *  whole), its display name's words, and its brand: the family word with its trailing digits
- *  dropped (`qwen3` → qwen), kept only when the vendor is that same brand (`deepseek/deepseek-…`,
- *  `qwen/qwen3-…`, `mistralai/mistral-…`). A vendor that is also an ordinary word or a different
- *  product (`google/gemini`, `cohere/command`, `meta-llama/llama`, `openai/gpt`) has no brand. */
-interface ModelWords { seqs: string[][]; family: string; base: string; brand: string | null }
+ *  whole), its display name's words, its family word and that word without trailing digits
+ *  (`qwen3` → qwen). */
+interface ModelWords { seqs: string[][]; family: string; base: string }
 function modelWords(id: string, name: string): ModelWords {
   const slash = id.indexOf('/');
   const vendor = id.slice(0, slash).toLowerCase();
@@ -301,9 +301,7 @@ function modelWords(id: string, name: string): ModelWords {
   const nameWords = name.toLowerCase().split(/[\s:()/,]+/).filter(Boolean);
   const family = (idWords[0] ?? '').split(/[^a-z0-9]/)[0] ?? '';
   const base = family.replace(/\d+$/, '');
-  const vendorJoined = vendor.replace(/[^a-z0-9]/g, '');
-  const brand = base.length >= 3 && /[a-z]/.test(base) && vendorJoined.startsWith(base) ? base : null;
-  return { seqs: [[...vendor.split(/[^a-z0-9]+/).filter(Boolean), ...idWords], nameWords], family, base, brand };
+  return { seqs: [[...vendor.split(/[^a-z0-9]+/).filter(Boolean), ...idWords], nameWords], family, base };
 }
 
 /** Does his word say this model word, the last word of a naming also with a Turkish ending? */
@@ -357,10 +355,9 @@ function hisWords(lower: string): string[] {
 
 /**
  * The one rule for "his words name this model" (D8, review r1-r3 edge-cases): a naming is
- *  - the brand alone, when the model's vendor is its own brand (`deepseek`, `qwen`, `DeepSeek'le`,
- *    `deepseekle`): a vendor that is an ordinary word or another product (google, command, meta,
- *    openai, claude) never names one alone;
- *  - or two or more of his words side by side that are words of the model's name in order, one of
+ *  - never one word alone (`deepseek`, `DeepSeek'le`, `qwen`): one word never opens a paid model
+ *    (owner decision lot3jr);
+ *  - two or more of his words side by side that are words of the model's name in order, one of
  *    them its family or brand (`DeepSeek V4.1 Flash`, `deepseek flash'la`, `qwen coder`);
  *  - or one compact word of its id segments (`deepseek1214'e`).
  * Numbers, dates, times and pieces of words never match: every word must equal a name word.
@@ -370,7 +367,7 @@ function namingIn(words: readonly string[], id: string, name: string): boolean {
   if (!m.family) return false;
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
-    if (m.brand && wordIs(w, m.brand, true)) return true;
+    // A compact word is two or more id segments; one name word alone is never a naming (lot3jr).
     if (compactNames(w, id, m.family)) return true;
     for (let j = i + 2; j <= words.length; j++) {
       if (runNames(words.slice(i, j), m)) return true;
@@ -379,13 +376,38 @@ function namingIn(words: readonly string[], id: string, name: string): boolean {
   return false;
 }
 
+/** The tool of this Mac that runs this OpenRouter model's own family (Claude for `anthropic/…`,
+ *  Gemini for `google/gemini…`, Codex for OpenAI's GPT models), or null for any other vendor. */
+export type OwnTool = 'claude' | 'antigravity' | 'codex';
+export function ownToolOf(id: string): OwnTool | null {
+  const [vendor = '', tail = ''] = id.toLowerCase().split('/');
+  if (vendor === 'anthropic') return 'claude';
+  if (vendor === 'google' && tail.startsWith('gemini')) return 'antigravity';
+  if (vendor === 'openai' && !tail.startsWith('gpt-oss')) return 'codex';
+  return null;
+}
+
+/** Is that tool here? Codex always is (every OpenRouter model runs on it). */
+function ownToolHere(tool: OwnTool, home: string): boolean {
+  if (tool === 'codex') return true;
+  if (tool === 'claude') return claudeInstalled();
+  return antigravityInstalled({ home });
+}
+
 /** Whether the owner's words name this connected model (D8): its id or its display name, or a
- *  naming ({@link namingIn}) that names it and no other connected model. */
-export function wordsNameModel(words: string, id: string, home: string = homedir()): boolean {
+ *  naming ({@link namingIn}) that names it and no other connected model.
+ *  An OpenRouter copy of a family whose own tool is on this Mac ("google gemini", "claude sonnet")
+ *  is named by its full OpenRouter id alone: any other talk of that family means the own tool. */
+export function wordsNameModel(words: string, id: string, home: string = homedir(), here: (tool: OwnTool) => boolean = (t) => ownToolHere(t, home)): boolean {
   const lower = words.toLowerCase();
   const connected = connectedModels(home);
   const row = connected.find((m) => m.id === id);
   if (!row) return false;
+  const own = ownToolOf(id);
+  if (own && here(own)) {
+    const esc = id.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![\\p{L}\\p{N}/])${esc}(?![\\p{L}\\p{N}])`, 'u').test(lower);
+  }
   // Its id or its whole name, as whole words ("Command A" is not in "command again"); a longer
   // connected name that holds this one ("… Flash 1214" holds "… Flash") is the one he named.
   const whole = (m: ConnectedModel): boolean => [m.id, m.name].some((t) => {

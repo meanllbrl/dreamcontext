@@ -12,7 +12,7 @@ import { familiesNamedIn, cellFor, rowOfJob, strengthOf, ROW_NEEDS, type Cell, t
 import { toolModelFact } from '../model-facts.js';
 import type { AccountRoom } from './tool-headroom.js';
 import { isOpenRouterId } from '../model-id.js';
-import { openRouterModel, wordsNameModel as wordsNameOpenRouter } from '../openrouter/catalog.js';
+import { openRouterModel, ownToolOf, wordsNameModel as wordsNameOpenRouter } from '../openrouter/catalog.js';
 
 export type OtherTool = 'codex' | 'antigravity';
 export const TOOL_NAME: Record<FactTool, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' };
@@ -92,7 +92,11 @@ export function openRouterGate(model: string, words: readonly string[], home?: s
     return { ok: false, error: 'model_not_connected', message: `${model} is not connected on this Mac: he connects it in the model picker or with \`dreamcontext openrouter connect ${model}\`` };
   }
   if (!wordsNameOpenRouter(words.join('\n'), model, home)) {
-    return { ok: false, error: 'model_owner_only', message: `${row.name} is an OpenRouter model: it runs only when his own words name it (\`--owner-words "<his words naming it>"\`; the gate refuses rather than guesses: unsure, ask him which model he means; his words naming it "${row.name}" always pass); never pick it yourself, use the Model table's cell` };
+    const own = ownToolOf(model);
+    const passes = own
+      ? `this family's own tool (${TOOL_NAME[own]}) is the one his talk of it means; only the full OpenRouter id "${model}" in his words opens this copy`
+      : `one word alone never names it; his words naming it "${row.name}" always pass`;
+    return { ok: false, error: 'model_owner_only', message: `${row.name} is an OpenRouter model: it runs only when his own words name it (\`--owner-words "<his words naming it>"\`; the gate refuses rather than guesses: unsure, ask him which model he means; ${passes}); never pick it yourself, use the Model table's cell` };
   }
   return null;
 }

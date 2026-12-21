@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   CATALOG_TTL_MS, catalogCachePath, cleanApiModel, connectModel, connectedModels, connectedPath, disconnectModel, displayName,
-  openRouterCatalog, openRouterModel, openRouterTurnCost, resolveQuery, searchModels, searchRuns, wordsNameModel,
+  openRouterCatalog, openRouterModel, openRouterTurnCost, ownToolOf, resolveQuery, searchModels, searchRuns, wordsNameModel,
 } from '../../src/lib/openrouter/catalog.js';
 
 const D1214 = 'deepseek/deepseek-v4.1-flash-1214';
@@ -109,11 +109,15 @@ describe('the connected list (D3, C1)', () => {
     expect(wordsNameModel('DeepSeek V4.1 Flash 1214 yapsın', D1214, home)).toBe(true);
     expect(wordsNameModel('deepseek1214 ile dene', D1214, home)).toBe(true);
     expect(wordsNameModel('bunu düzelt', D1214, home)).toBe(false);
-    // His Turkish, one DeepSeek connected (r2/r3 edge-cases-2): apostrophe or not, its brand alone,
-    // its product name without the date, two words of its name side by side.
+    // His Turkish, one DeepSeek connected (r2/r3 edge-cases-2): apostrophe or not, its product name
+    // without the date, two words of its name side by side.
     for (const w of ["DeepSeek Flash'la yap", 'deepseek flash ile yap', "bunu deepseek1214'e ver", 'DeepSeek V4.1 Flash ile yap',
-      "DeepSeek'le yap", 'deepseek ile yap', 'deepseek flashla yap', 'deepseekle yap', 'deepseek v4.1 olsun', 'DeepSeek, lütfen.']) {
+      'deepseek flashla yap', 'deepseek v4.1 olsun']) {
       expect(wordsNameModel(w, D1214, home), w).toBe(true);
+    }
+    // One word alone never opens a paid model, even with one DeepSeek connected (lot3jr).
+    for (const w of ["DeepSeek'le yap", 'deepseek ile yap', 'deepseekle yap', 'DeepSeek, lütfen.', 'deepseek']) {
+      expect(wordsNameModel(w, D1214, home), w).toBe(false);
     }
     // A number, a date, a time, a piece of a word, another vendor's word never names it (r1-r2 edge-cases-1).
     for (const w of ['fix the code please', 'toplantı 14.12 tarihinde', 'saat 12:14', 'saat 21:14', 'v4.1 sürümü', 'deep work', 'seek it', '1214', '21.12', '14:12', '....', '👍👍', 'gemini flash ile yap', 'flash1214', 'google takvimime toplantıyı ekle', 'run that command again', 'v4 1 sürümü', 'flash ile yap', 'v4.1 flash']) {
@@ -129,7 +133,7 @@ describe('D8 naming across vendors (review r3 edge-cases)', () => {
     writeFileSync(connectedPath(home), JSON.stringify({ models: models.map((m) => ({ ...m, priceIn: null, priceOut: null, tools: true })) }));
   };
 
-  it('a vendor that is its own brand names its model alone; one that is an ordinary word or another product never does', () => {
+  it('no vendor word alone names its model; two of its name words in order do', () => {
     connect([
       { id: 'qwen/qwen3-coder', name: 'Qwen3 Coder' },
       { id: 'google/gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
@@ -137,11 +141,13 @@ describe('D8 naming across vendors (review r3 edge-cases)', () => {
       { id: 'openai/gpt-oss-120b', name: 'gpt-oss-120b' },
       { id: 'meta-llama/llama-4-maverick', name: 'Llama 4 Maverick' },
     ]);
-    for (const w of ["Qwen'le yap", 'qwen coder ile yap', 'qwen3 coder', 'qwenle yap']) expect(wordsNameModel(w, 'qwen/qwen3-coder', home), w).toBe(true);
-    expect(wordsNameModel('gemini 2.5 flash ile yap', 'google/gemini-2.5-flash', home)).toBe(true);
+    for (const w of ['qwen coder ile yap', 'qwen3 coder']) expect(wordsNameModel(w, 'qwen/qwen3-coder', home), w).toBe(true);
+    for (const w of ["Qwen'le yap", 'qwenle yap', 'qwen']) expect(wordsNameModel(w, 'qwen/qwen3-coder', home), w).toBe(false);
+    // Gemini's own tool not on this Mac: its OpenRouter copy is named like any other.
+    expect(wordsNameModel('gemini 2.5 flash ile yap', 'google/gemini-2.5-flash', home, () => false)).toBe(true);
     expect(wordsNameModel('Llama 4 Maverick yapsın', 'meta-llama/llama-4-maverick', home)).toBe(true);
     expect(wordsNameModel('google takvimime toplantıyı ekle', 'google/gemini-2.5-flash', home)).toBe(false);
-    expect(wordsNameModel('gemini ile yap', 'google/gemini-2.5-flash', home)).toBe(false);
+    expect(wordsNameModel('gemini ile yap', 'google/gemini-2.5-flash', home, () => false)).toBe(false);
     expect(wordsNameModel('run that command again', 'cohere/command-a', home)).toBe(false);
     expect(wordsNameModel('openai hesabım doldu', 'openai/gpt-oss-120b', home)).toBe(false);
     expect(wordsNameModel('meta açıklamasını düzelt', 'meta-llama/llama-4-maverick', home)).toBe(false);
@@ -165,6 +171,40 @@ describe('D8 naming across vendors (review r3 edge-cases)', () => {
     expect(wordsNameModel('DeepSeek V4.1 Flash 1214 ile yap', D1214, home)).toBe(true);
     expect(wordsNameModel('DeepSeek V4.1 Flash 1214 ile yap', 'deepseek/deepseek-v4.1-flash', home)).toBe(false);
     expect(wordsNameModel('DeepSeek V4.1 Flash ile yap', 'deepseek/deepseek-v4.1-flash', home)).toBe(true);
+  });
+});
+
+describe('D8: a family whose own tool is on this Mac (owner decision lot3jr)', () => {
+  const connect = (models: Array<{ id: string; name: string }>) => {
+    mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+    writeFileSync(connectedPath(home), JSON.stringify({ models: models.map((m) => ({ ...m, priceIn: null, priceOut: null, tools: true })) }));
+  };
+  const GEM = 'google/gemini-2.5-flash';
+  const SON = 'anthropic/claude-sonnet-4.5';
+  const GPT = 'openai/gpt-5.1';
+
+  it('the own tool wins every talk of the family; only the full OpenRouter id opens the copy', () => {
+    connect([{ id: GEM, name: 'Google: Gemini 2.5 Flash' }, { id: SON, name: 'Anthropic: Claude Sonnet 4.5' }, { id: GPT, name: 'OpenAI: GPT-5.1' }]);
+    const here = () => true;
+    for (const w of ['google gemini ile yap', 'gemini 2.5 flash ile yap', 'Google: Gemini 2.5 Flash yapsın', 'gemini2.5 ile']) {
+      expect(wordsNameModel(w, GEM, home, here), w).toBe(false);
+    }
+    for (const w of ['claude sonnet ile yap', 'Claude Sonnet 4.5 yapsın', 'Anthropic: Claude Sonnet 4.5', 'claude-sonnet-4.5 ile yap']) {
+      expect(wordsNameModel(w, SON, home, here), w).toBe(false);
+    }
+    expect(wordsNameModel('OpenAI: GPT-5.1 ile yap', GPT, home, here)).toBe(false);
+    expect(wordsNameModel(`bunu ${GEM} ile yap`, GEM, home, here)).toBe(true);
+    expect(wordsNameModel(`${SON}'la yap`, SON, home, here)).toBe(true);
+    expect(wordsNameModel(`${GPT} ile`, GPT, home, here)).toBe(true);
+  });
+
+  it('only the families with an own tool: gemma, gpt-oss and other vendors keep the naming rule', () => {
+    expect(ownToolOf(GEM)).toBe('antigravity');
+    expect(ownToolOf(SON)).toBe('claude');
+    expect(ownToolOf(GPT)).toBe('codex');
+    expect(ownToolOf('google/gemma-3-27b')).toBeNull();
+    expect(ownToolOf('openai/gpt-oss-120b')).toBeNull();
+    expect(ownToolOf(D1214)).toBeNull();
   });
 });
 
