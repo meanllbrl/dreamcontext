@@ -158,7 +158,15 @@ const BACK = new Set(['a', 'ı', 'o', 'u']);
 const HARD = new Set(['ç', 'f', 'h', 'k', 'p', 's', 'ş', 't', 'x']);
 
 /** The locative of a name, apostrophe included: "Gemini" → "Gemini'de", "Codex" → "Codex'te". */
+/** Names whose last vowel is said otherwise than written ("OpenRouter" is said "-rauter"). */
+const SAID_VOWEL: Readonly<Record<string, string>> = { openrouter: 'a' };
+
 export function trLocative(name: string): string {
+  const said = SAID_VOWEL[name.toLocaleLowerCase('tr')];
+  if (said) {
+    const last = name[name.length - 1]!.toLocaleLowerCase('tr');
+    return `${name}'${HARD.has(last) ? 't' : 'd'}${said}`;
+  }
   const low = name.toLocaleLowerCase('tr');
   let vowel = 'e';
   for (let i = low.length - 1; i >= 0; i--) {

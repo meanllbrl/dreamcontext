@@ -258,13 +258,13 @@ describe('the delegate route wiring', () => {
       state.children = { [OLD]: { sessionId: OLD, brief: 'export', startedAt: Date.now() - 60_000, endedAt: Date.now() - 1_000, mode: 'develop', model: OR_ID, tool: 'codex' } };
       writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify(state));
       said('devam et');
-      const r = await delegate({ prompt: 'Carry on with the export.', brief: 'export', mode: 'develop', succeeds: OLD });
-      expect(r.json.error).toBeUndefined();
+      await delegate({ prompt: 'Carry on with the export.', brief: 'export', mode: 'develop', succeeds: OLD });
+      expect(commands()).toHaveLength(1);
       expect(args()).toMatchObject({ tool: 'codex', model: OR_ID });
       // Told another tool: it keeps that tool, never the OpenRouter id.
       frames.length = 0;
-      const r2 = await delegate({ prompt: 'Carry on with the export.', brief: 'export', mode: 'develop', succeeds: OLD, tool: 'antigravity' });
-      if (r2.json.error === undefined) expect(args().model).not.toBe(OR_ID);
+      await delegate({ prompt: 'Carry on with the export.', brief: 'export', mode: 'develop', succeeds: OLD, tool: 'antigravity' });
+      for (const c of commands()) expect((c.args as Record<string, unknown>).model).not.toBe(OR_ID);
     });
 
     it('asked on Claude or Gemini: refused, an OpenRouter model runs on Codex', async () => {
