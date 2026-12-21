@@ -96,10 +96,13 @@ function inline(raw: string, m: SlackMentions = {}): string {
         const stop = spans.findIndex((x) => x.w.endsWith('.'));
         const kept = stop >= 0 ? spans.slice(0, stop + 1) : spans;
         const parts = kept.map((x) => x.w);
+        // A word past the ones read (a fourth: `@Ayşe Nur Yılmaz Demir`) still counts as a surname.
+        const next = stop < 0 ? /^[^\S\n]+([\p{L}\p{N}])/u.exec(all.slice(at + whole.length)) : null;
+        if (next) parts.push(next[1]);
         // A capitalised next word, or one in a lower-case name's own case, is a surname (`@Mehmet Yılmaz`,
         // `@mehmet yılmaz`, `@mehmet Yılmaz`): unless the whole is a member's full name, it tags no one.
         const lower = !/^\p{Lu}/u.test(parts[0]);
-        for (let n = parts.length; n > 0; n--) {
+        for (let n = kept.length; n > 0; n--) {
           if (n < parts.length && (/^\p{Lu}/u.test(parts[n]) || lower)) return whole;
           const head = words.slice(0, kept[n - 1].end);
           // A Turkish suffix after an apostrophe (`@Mehmet'e`, `@Mehmet’in`) stays after the mention.

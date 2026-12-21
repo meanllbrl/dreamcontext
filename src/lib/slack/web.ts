@@ -79,6 +79,7 @@ export function slackErrorText(json: Record<string, unknown>): string {
 
 /** One page of `users.list`, the fields the name lookup reads. */
 type SlackUserPage = { members?: { id?: string; name?: string; real_name?: string; deleted?: boolean; profile?: { display_name?: string; real_name?: string } }[]; response_metadata?: { next_cursor?: string } };
+type SlackUser = NonNullable<SlackUserPage['members']>[number];
 
 /** What `apps.manifest.create` returns that dreamcontext keeps. */
 export interface CreatedApp {
@@ -307,16 +308,29 @@ export class SlackWeb {
       if (!full) return;
       for (const k of new Set([full, full.split(' ')[0]])) (seen.get(k) ?? seen.set(k, new Set()).get(k)!).add(id);
     };
+    const found = new Set<string>();
     cursor = undefined;
     for (let page = 0; page < SLACK_READ_PAGES; page++) {
       const r: SlackResult<SlackUserPage> = await this.call<SlackUserPage>('users.list', botToken, { limit: 200, cursor });
       if (!r.ok) return this.noNames(key);
       for (const u of r.members ?? []) {
-        if (!u.id || u.deleted || !members.has(u.id)) continue;
+        if (!u.id || !members.has(u.id)) continue;
+        found.add(u.id);
+        if (u.deleted) continue;
         for (const n of [u.profile?.display_name, u.profile?.real_name, u.real_name, u.name]) add(n, u.id);
       }
       cursor = r.response_metadata?.next_cursor || undefined;
       if (!cursor) break;
+    }
+    // A member users.list does not list (another workspace in a Slack Connect channel) is read one by
+    // one: a name it shares must still count as shared. Not readable = no names at all, never a guess.
+    for (const id of members) {
+      if (found.has(id)) continue;
+      const r = await this.userInfo(botToken, id);
+      if (!r.ok) return this.noNames(key);
+      const u = r.user as SlackUser;
+      if (u.deleted) continue;
+      for (const n of [u.profile?.display_name, u.profile?.real_name, u.real_name, u.name]) add(n, id);
     }
     for (const [k, ids] of seen) if (ids.size === 1) names.set(k, [...ids][0]);
     this.namesCache.set(key, { at: Date.now(), names });

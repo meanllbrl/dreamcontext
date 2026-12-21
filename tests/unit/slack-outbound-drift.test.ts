@@ -91,6 +91,29 @@ describe('SlackWeb.send', () => {
     expect(calls).toContain('text:&lt;!channel&gt; @Mehmet');
   });
 
+  it('a channel member users.list does not list (Slack Connect) is read by users.info; a name it shares tags no one; unreadable = no names', async () => {
+    const make = (info: 'ok' | 'fail') => {
+      const texts: string[] = [];
+      const fetch: FetchLike = async (url, init) => {
+        const method = url.slice('https://slack.com/api/'.length);
+        const body = new URLSearchParams(String(init.body ?? ''));
+        const json = (j: unknown) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => j });
+        if (method === 'conversations.members') return json({ ok: true, members: ['U01', 'U05', 'U06'] });
+        if (method === 'users.list') return json({ ok: true, members: [{ id: 'U01', name: 'mehmet', real_name: 'Mehmet Nuraydın' }, { id: 'U06', name: 'zeynep', real_name: 'Zeynep Ak' }] });
+        if (method === 'users.info') return info === 'ok' ? json({ ok: true, user: { name: 'mkaya', real_name: 'Mehmet Kaya' } }) : json({ ok: false, error: 'user_not_found' });
+        texts.push(String(body.get('text')));
+        return json({ ok: true, ts: '1733222333.000100' });
+      };
+      return { web: new SlackWeb({ fetch, home: '/Users/deniz' }), texts };
+    };
+    const a = make('ok');
+    expect(await a.web.send('room-say', BOT, 'C0URUN', '@Mehmet @Zeynep @Mehmet Kaya')).toBe(true);
+    expect(a.texts).toEqual(['@Mehmet <@U06> <@U05>']);
+    const b = make('fail');
+    expect(await b.web.send('room-say', BOT, 'C0URUN', '@Zeynep')).toBe(true);
+    expect(b.texts).toEqual(['@Zeynep']);
+  });
+
   it('a room-line escapes <!channel> and <@U…>, redacts an xapp- and a xoxb- token, scrubs the home path; the token only in the header', async () => {
     const f = fakeFetch();
     const web = new SlackWeb({ fetch: f.fetch, home: '/Users/deniz' });

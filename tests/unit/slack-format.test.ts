@@ -108,6 +108,11 @@ describe('markdownToSlack (slack-bicim)', () => {
     expect(own('@Mehmet\tYılmaz')).toBe('@Mehmet\tYılmaz');
     expect(own('@Mehmet\u00a0Yılmaz gelsin')).toBe('@Mehmet\u00a0Yılmaz gelsin');
     expect(own('@Mehmet\u00a0Nuraydın\tve')).toBe('<@U01>\tve');
+    // A fourth word is a surname too: a three-word member is never tagged for a longer name.
+    const four = new Map([['ayşe', 'U04'], ['ayşe nur yilmaz', 'U04']]);
+    expect(markdownToSlack('@Ayşe Nur Yılmaz Demir gelsin', { mentions: true, names: four })).toBe('@Ayşe Nur Yılmaz Demir gelsin');
+    expect(markdownToSlack('@ayşe nur yılmaz demir', { mentions: true, names: four })).toBe('@ayşe nur yılmaz demir');
+    expect(markdownToSlack('@Ayşe Nur Yılmaz bakar mısın', { mentions: true, names: four })).toBe('<@U04> bakar mısın');
     expect(own('@mehmet nuraydin, @MEHMET NURAYDIN ve @Ilker')).toBe('<@U01>, <@U01> ve <@U02>');
     // A full stop ends the name: the next sentence is not a surname.
     expect(own('@Mehmet. Yarın gel')).toBe('<@U01>. Yarın gel');
