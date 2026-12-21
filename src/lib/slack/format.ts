@@ -31,7 +31,7 @@ export interface SlackMentions {
 /** Slack's own mention forms, as they read once escaped (an optional `|label` kept). */
 const MENTION_RE = /&lt;((?:@[UW][A-Z0-9]{2,30}|#[CG][A-Z0-9]{2,30})(?:\|[^\s&|]{1,80})?|!(?:here|channel))&gt;/g;
 /** `@` then up to three words of a name (a handle may hold `.`, `-`, `'`). */
-const AT_NAME_RE = /(^|[^\p{L}\p{N}_@.&])@([\p{L}\p{N}][\p{L}\p{N}._'’-]*(?: [\p{L}\p{N}][\p{L}\p{N}._'’-]*){0,2})/gu;
+const AT_NAME_RE = /(^|[^\p{L}\p{N}_@.&/:=])@([\p{L}\p{N}][\p{L}\p{N}._'’-]*(?: [\p{L}\p{N}][\p{L}\p{N}._'’-]*){0,2})/gu;
 
 /** A name as the lookup keys it: one form for `İlker`/`ilker`, whatever the case. */
 export function slackNameKey(name: string): string {
@@ -81,15 +81,21 @@ function inline(raw: string, m: SlackMentions = {}): string {
     const names = m.names;
     if (names?.size) {
       // `@Name`: the longest run of words that is a member's name; an unknown name stays as written.
-      s = s.replace(AT_NAME_RE, (whole, pre: string, words: string) => {
+      s = s.replace(AT_NAME_RE, (whole, pre: string, words: string, at: number, all: string) => {
+        // Inside an address (`https://medium.com/@x`, `[a](https://…?u=@x)`) it is part of the link.
+        const token = all.slice(all.lastIndexOf(' ', at) + 1, at + pre.length);
+        if (/https?:|www\.|\]\(/i.test(token)) return whole;
         const parts = words.split(' ');
         for (let n = parts.length; n > 0; n--) {
           const head = parts.slice(0, n).join(' ');
-          const name = head.replace(/[.'’-]+$/, '');
-          const id = names.get(slackNameKey(name));
-          if (!id) continue;
-          codes.push(`<@${id}>`);
-          return `${pre}${CODE}${codes.length - 1}${CODE}${head.slice(name.length)}${words.slice(head.length)}`;
+          // A Turkish suffix after an apostrophe (`@Mehmet'e`, `@Mehmet’in`) stays after the mention.
+          const cut = Math.max(head.lastIndexOf("'"), head.lastIndexOf('’'));
+          for (const name of [head.replace(/[.'’-]+$/, ''), ...(cut > head.lastIndexOf(' ') + 1 ? [head.slice(0, cut)] : [])]) {
+            const id = names.get(slackNameKey(name));
+            if (!id) continue;
+            codes.push(`<@${id}>`);
+            return `${pre}${CODE}${codes.length - 1}${CODE}${words.slice(name.length)}`;
+          }
         }
         return whole;
       });

@@ -19,6 +19,8 @@ import { tsAfter } from './store.js';
 
 /** A channel's members by name are read again after this (a name lookup for `@Name`). */
 const SLACK_NAMES_TTL_MS = 60 * 60 * 1000;
+/** After Slack refused a name lookup, it is tried again after this. */
+const SLACK_NAMES_RETRY_MS = 5 * 60 * 1000;
 /** The kinds that carry an agent's own words: its mentions reach people (owner 2026-12-21). */
 const SLACK_SPEAKING_KINDS: readonly SlackKind[] = ['room-say', 'routine-post'];
 
@@ -293,7 +295,7 @@ export class SlackWeb {
     let cursor: string | undefined;
     for (let page = 0; page < SLACK_READ_PAGES; page++) {
       const r = await this.call<{ members?: string[]; response_metadata?: { next_cursor?: string } }>('conversations.members', botToken, { channel, limit: 1000, cursor });
-      if (!r.ok) return names;
+      if (!r.ok) return this.noNames(key);
       for (const m of r.members ?? []) members.add(m);
       cursor = r.response_metadata?.next_cursor || undefined;
       if (!cursor) break;
@@ -308,7 +310,7 @@ export class SlackWeb {
     cursor = undefined;
     for (let page = 0; page < SLACK_READ_PAGES; page++) {
       const r: SlackResult<SlackUserPage> = await this.call<SlackUserPage>('users.list', botToken, { limit: 200, cursor });
-      if (!r.ok) return names;
+      if (!r.ok) return this.noNames(key);
       for (const u of r.members ?? []) {
         if (!u.id || u.deleted || !members.has(u.id)) continue;
         for (const n of [u.profile?.display_name, u.profile?.real_name, u.real_name, u.name]) add(n, u.id);
@@ -318,6 +320,14 @@ export class SlackWeb {
     }
     for (const [k, ids] of seen) if (ids.size === 1) names.set(k, [...ids][0]);
     this.namesCache.set(key, { at: Date.now(), names });
+    return names;
+  }
+
+  /** Slack refused the lookup (an older install, a rate limit): no names, and no new try for a while,
+   *  so every message with an `@` does not wait on Slack again. */
+  private noNames(key: string): Map<string, string> {
+    const names = new Map<string, string>();
+    this.namesCache.set(key, { at: Date.now() - SLACK_NAMES_TTL_MS + SLACK_NAMES_RETRY_MS, names });
     return names;
   }
 

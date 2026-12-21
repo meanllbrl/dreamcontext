@@ -97,6 +97,11 @@ describe('markdownToSlack (slack-bicim)', () => {
     expect(own('mail: a@mehmet.com')).toBe('mail: a@mehmet.com');
     expect(own('`@Mehmet` ve > alıntı')).toBe('`@Mehmet` ve &gt; alıntı');
     expect(own('> @Mehmet dedi')).toBe('> @Mehmet dedi');
+    // A Turkish suffix stays after the mention.
+    expect(own("@Mehmet'e sordum, @İlker’in notu, @Mehmet Nuraydın'a")).toBe("<@U01>'e sordum, <@U02>’in notu, <@U01>'a");
+    // An `@` inside an address is the link's, never a mention.
+    expect(own('[profil](https://youtube.com/@mehmet)')).toBe('<https://youtube.com/@mehmet|profil>');
+    expect(own('bkz https://medium.com/@mehmet/yazi ve x.com?u=@mehmet')).toBe('bkz https://medium.com/@mehmet/yazi ve x.com?u=@mehmet');
     expect(markdownToSlack('@Mehmet', { names })).toBe('@Mehmet'); // not the agent's words: no lookup
   });
   it('Turkish characters survive', () => {
