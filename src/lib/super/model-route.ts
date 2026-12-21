@@ -92,7 +92,7 @@ export function openRouterGate(model: string, words: readonly string[], home?: s
     return { ok: false, error: 'model_not_connected', message: `${model} is not connected on this Mac: he connects it in the model picker or with \`dreamcontext openrouter connect ${model}\`` };
   }
   if (!wordsNameOpenRouter(words.join('\n'), model, home)) {
-    return { ok: false, error: 'model_owner_only', message: `${row.name} is an OpenRouter model: it runs only when his own words name it (\`--owner-words "<his words naming it>"\`; his words pass when they say "${row.name}", or two words of that name in order with its family word); never pick it yourself, use the Model table's cell` };
+    return { ok: false, error: 'model_owner_only', message: `${row.name} is an OpenRouter model: it runs only when his own words name it (\`--owner-words "<his words naming it>"\`; the gate refuses rather than guesses: unsure, ask him which model he means; his words naming it "${row.name}" always pass); never pick it yourself, use the Model table's cell` };
   }
   return null;
 }
