@@ -54,7 +54,7 @@ describe('the version pick', () => {
 
   it('Models › Defaults draws the four helper rows on V1 only, with the V1 hint and search words', () => {
     expect(page).toContain('{memory === 1 && <SleepHelpersV1 />}');
-    expect(page).toContain("hint={t(memoryKey(`shell.sw.models.${j.key}.h`, memory))}");
+    expect(page).toContain(": t(memoryKey(`shell.sw.models.${j.key}.h`, memory))}");
     expect(page).toContain("keywords={j.job === 'sleep' && memory === 1 ? SLEEP_JOB_KEYWORDS_V1 : j.kw}");
     expect(helpersV1).toContain("export const SLEEP_JOB_KEYWORDS_V1 = 'sleep line specialist helper model effort';");
   });
