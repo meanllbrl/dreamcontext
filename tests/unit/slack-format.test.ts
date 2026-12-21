@@ -102,6 +102,7 @@ describe('markdownToSlack (slack-bicim)', () => {
     // Whatever the case, and dotted or dotless i: a surname that does not fit tags no one.
     expect(own('@mehmet yılmaz gelsin')).toBe('@mehmet yılmaz gelsin');
     expect(own('@MEHMET YILMAZ gelsin')).toBe('@MEHMET YILMAZ gelsin');
+    expect(own('@mehmet Yılmaz gelsin')).toBe('@mehmet Yılmaz gelsin');
     expect(own('@mehmet nuraydin, @MEHMET NURAYDIN ve @Ilker')).toBe('<@U01>, <@U01> ve <@U02>');
     // A full stop ends the name: the next sentence is not a surname.
     expect(own('@Mehmet. Yarın gel')).toBe('<@U01>. Yarın gel');
