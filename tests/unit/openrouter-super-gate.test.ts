@@ -40,7 +40,7 @@ describe('OpenRouter gate (D8)', () => {
   it('his words naming the id, the name, or a word only it matches pass', () => {
     expect(openRouterGate(OR_ID, [`run it on ${OR_ID}`], home)).toBeNull();
     expect(openRouterGate(OR_ID, [`use ${NAME.toLowerCase()} for this`], home)).toBeNull();
-    expect(openRouterGate(OR_ID, ['deepseek ile yap'], home)).toBeNull();
+    expect(openRouterGate(OR_ID, ['deepseek flash ile yap'], home)).toBeNull();
   });
 
   it('no words naming it: model_owner_only, with his name for it and the way through', () => {

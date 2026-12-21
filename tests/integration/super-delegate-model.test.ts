@@ -229,8 +229,8 @@ describe('the delegate route wiring', () => {
     afterEach(() => { markSuperEventTurn('sup-1', false); rmSync(join(process.env.HOME!, '.dreamcontext', 'openrouter-models.json'), { force: true }); });
 
     it('his words naming it: starts on Codex with the id, though the call named no tool (a Claude Super)', async () => {
-      said('bunu deepseek ile yap');
-      const r = await delegate({ prompt: 'Build the export.', brief: 'export', mode: 'develop', model: OR_ID, ownerWords: 'bunu deepseek ile yap' });
+      said('bunu deepseek flash ile yap');
+      const r = await delegate({ prompt: 'Build the export.', brief: 'export', mode: 'develop', model: OR_ID, ownerWords: 'bunu deepseek flash ile yap' });
       expect(r.json.error).toBeUndefined();
       expect(commands()).toHaveLength(1);
       expect(args()).toMatchObject({ tool: 'codex', model: OR_ID });

@@ -109,9 +109,15 @@ describe('the connected list (D3, C1)', () => {
     expect(wordsNameModel('DeepSeek V4.1 Flash 1214 yapsın', D1214, home)).toBe(true);
     expect(wordsNameModel('deepseek1214 ile dene', D1214, home)).toBe(true);
     expect(wordsNameModel('bunu düzelt', D1214, home)).toBe(false);
-    expect(wordsNameModel('deepseek ile yap', D1214, home)).toBe(true);
+    // His Turkish: a suffix after an apostrophe, the name in two words (r2 edge-cases-2).
+    expect(wordsNameModel("DeepSeek Flash'la yap", D1214, home)).toBe(true);
+    expect(wordsNameModel('deepseek flash ile yap', D1214, home)).toBe(true);
+    expect(wordsNameModel("bunu deepseek1214'e ver", D1214, home)).toBe(true);
+    // One word alone never names it (r2 edge-cases-1): a vendor or family word may be ordinary text.
+    expect(wordsNameModel('deepseek ile yap', D1214, home)).toBe(false);
+    expect(wordsNameModel("DeepSeek'le yap", D1214, home)).toBe(false);
     // A number, a date, a time or a piece of a word never names it (review r1 edge-cases-1).
-    for (const w of ['fix the code please', 'toplantı 14.12 tarihinde', 'saat 12:14', 'saat 21:14', 'v4.1 sürümü', 'deep work', 'seek it', '1214', '21.12', '14:12', '....', '👍👍', 'gemini flash ile yap', 'flash1214']) {
+    for (const w of ['fix the code please', 'toplantı 14.12 tarihinde', 'saat 12:14', 'saat 21:14', 'v4.1 sürümü', 'deep work', 'seek it', '1214', '21.12', '14:12', '....', '👍👍', 'gemini flash ile yap', 'flash1214', 'google takvimime toplantıyı ekle', 'run that command again', 'v4 1 sürümü']) {
       expect(wordsNameModel(w, D1214, home), w).toBe(false);
     }
     expect(wordsNameModel('deepseek1214 ile dene', 'openai/gpt-oss-120b', home)).toBe(false); // not connected

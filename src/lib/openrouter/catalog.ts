@@ -281,44 +281,51 @@ function idSegments(id: string): string[] {
 }
 
 /**
- * Whether one of the owner's words names this model by itself: one of its leading words (its vendor
- * or the model's first word, `deepseek`), or two or more of its id's segments in order with the
- * separators dropped, one of them a leading word (`deepseek1214`). A later word another model may
- * share (`flash` for Gemini Flash), a number, a date, a time or a piece of a word (`14.12`, `12:14`,
- * `v4.1`, `deep`, `code` for `coder`, `....`) never does.
+ * Whether a naming (one word, or two words side by side, joined) names this model: two or more of
+ * its id's segments in order with the separators dropped, one of them the model's own family word
+ * (its first word after the vendor: `deepseek flash`, `deepseek1214`, `google gemini`). One word
+ * alone never does, so a vendor, a family word that is also an ordinary word (`google`, `command`,
+ * `meta`), a number, a date, a time or a piece of a word never opens the gate.
  */
-function wordNamesId(word: string, id: string): boolean {
-  const w = word.replace(/[^a-z0-9]/g, '');
+function namingNamesId(naming: string, id: string): boolean {
+  const w = naming.replace(/[^a-z0-9]/g, '');
   if (w.length < 4) return false;
-  const segs = idSegments(id);
-  const isWord = (x: string): boolean => x.length >= 4 && /[a-z]/.test(x) && !/^v?\d+$/.test(x);
-  // The id's leading words: its vendor and the model's first word (`deepseek/deepseek-…` → deepseek).
   const slash = id.indexOf('/');
-  const lead = new Set([idSegments(id.slice(0, slash))[0], idSegments(id.slice(slash + 1))[0]].filter((x): x is string => !!x && isWord(x)));
-  if (lead.has(w)) return true;
-  // Ordered picks of 2+ segments, joined: small ids, so a walk over them is cheap.
-  const walk = (from: number, rest: string, words: boolean, n: number): boolean => {
-    if (rest === '') return n >= 2 && words;
+  const family = idSegments(id.slice(slash + 1))[0] ?? '';
+  if (family.length < 3 || !/[a-z]/.test(family)) return false;
+  // A one-letter segment (`command-a`) is never a word of its own here.
+  const segs = idSegments(id).filter((x) => x.length >= 2);
+  const walk = (from: number, rest: string, fam: boolean, n: number): boolean => {
+    if (rest === '') return n >= 2 && fam;
     for (let i = from; i < segs.length; i++) {
       const x = segs[i]!;
-      if (rest.startsWith(x) && walk(i + 1, rest.slice(x.length), words || lead.has(x), n + 1)) return true;
+      if (rest.startsWith(x) && walk(i + 1, rest.slice(x.length), fam || x === family, n + 1)) return true;
     }
     return false;
   };
   return walk(0, w, false, 0);
 }
 
-/** Whether the owner's words name this connected model (D8): its id or its display name, or one
- *  word that names it by itself ({@link wordNamesId}) and names no other connected model. */
+/** His words as namings: each word cut at its first apostrophe (Turkish suffixes: `DeepSeek'le` →
+ *  deepseek), then every word alone and every two side by side. */
+function namingsOf(lower: string): string[] {
+  const words = lower.split(/\s+/).map((t) => t.split(/['\u2019]/)[0]!).filter(Boolean);
+  const out: string[] = [...words];
+  for (let i = 0; i + 1 < words.length; i++) out.push(words[i]! + words[i + 1]!);
+  return out;
+}
+
+/** Whether the owner's words name this connected model (D8): its id or its display name, or a
+ *  naming ({@link namingNamesId}) that names it and no other connected model. */
 export function wordsNameModel(words: string, id: string, home: string = homedir()): boolean {
   const lower = words.toLowerCase();
   const connected = connectedModels(home);
   const row = connected.find((m) => m.id === id);
   if (!row) return false;
   if (lower.includes(id.toLowerCase()) || lower.includes(row.name.toLowerCase())) return true;
-  for (const tok of lower.split(/\s+/)) {
-    if (!wordNamesId(tok, id)) continue;
-    if (connected.every((m) => m.id === id || !wordNamesId(tok, m.id))) return true;
+  for (const n of namingsOf(lower)) {
+    if (!namingNamesId(n, id)) continue;
+    if (connected.every((m) => m.id === id || !namingNamesId(n, m.id))) return true;
   }
   return false;
 }
