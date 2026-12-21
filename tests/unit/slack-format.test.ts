@@ -90,7 +90,7 @@ describe('markdownToSlack (slack-bicim)', () => {
     expect(own('```\n<!channel>\n```')).toBe('```\n&lt;!channel&gt;\n```');
   });
   it('@Name of a channel member becomes a mention; an unknown name stays text', () => {
-    const names = new Map([['mehmet', 'U01'], ['mehmet nuraydın', 'U01'], ['ilker', 'U02'], ['ali.veli', 'U03']]);
+    const names = new Map([['mehmet', 'U01'], ['mehmet nuraydin', 'U01'], ['ilker', 'U02'], ['ali.veli', 'U03']]);
     const own = (s: string) => markdownToSlack(s, { mentions: true, names });
     expect(own('@Mehmet ve @İlker, bakın.')).toBe('<@U01> ve <@U02>, bakın.');
     expect(own('@Mehmet Nuraydın onaylar mısın')).toBe('<@U01> onaylar mısın');
@@ -99,6 +99,13 @@ describe('markdownToSlack (slack-bicim)', () => {
     // A first name and a surname that is no member's full name tags no one (never the wrong person).
     expect(own('@Mehmet Yılmaz gelsin')).toBe('@Mehmet Yılmaz gelsin');
     expect(own('@Mehmet Nuraydın Bey')).toBe('@Mehmet Nuraydın Bey');
+    // Whatever the case, and dotted or dotless i: a surname that does not fit tags no one.
+    expect(own('@mehmet yılmaz gelsin')).toBe('@mehmet yılmaz gelsin');
+    expect(own('@MEHMET YILMAZ gelsin')).toBe('@MEHMET YILMAZ gelsin');
+    expect(own('@mehmet nuraydin, @MEHMET NURAYDIN ve @Ilker')).toBe('<@U01>, <@U01> ve <@U02>');
+    // A full stop ends the name: the next sentence is not a surname.
+    expect(own('@Mehmet. Yarın gel')).toBe('<@U01>. Yarın gel');
+    expect(own('Tamam @Mehmet Nuraydın. Sonra')).toBe('Tamam <@U01>. Sonra');
     expect(own('mail: a@mehmet.com')).toBe('mail: a@mehmet.com');
     expect(own('`@Mehmet` ve > alıntı')).toBe('`@Mehmet` ve &gt; alıntı');
     expect(own('> @Mehmet dedi')).toBe('> @Mehmet dedi');

@@ -37,9 +37,9 @@ const BROADCAST_RE = /&lt;(!(?:here|channel))&gt;/g;
 /** `@` then up to three words of a name (a handle may hold `.`, `-`, `'`). */
 const AT_NAME_RE = /(^|[^\p{L}\p{N}_@.&/:=])@([\p{L}\p{N}][\p{L}\p{N}._'’-]*(?: [\p{L}\p{N}][\p{L}\p{N}._'’-]*){0,2})/gu;
 
-/** A name as the lookup keys it: one form for `İlker`/`ilker`, whatever the case. */
+/** A name as the lookup keys it: one form for `İlker`/`ilker`/`Ilker`/`ılker`, whatever the case (dotted and dotless i are one letter). */
 export function slackNameKey(name: string): string {
-  return String(name ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR');
+  return String(name ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR').replace(/ı/g, 'i');
 }
 
 /** A home folder path in the text becomes `~` (the Mac's user name never leaves). */
@@ -90,10 +90,15 @@ function inline(raw: string, m: SlackMentions = {}): string {
         // Inside an address (`https://medium.com/@x`, `[a](https://…?u=@x)`) it is part of the link.
         const token = all.slice(all.lastIndexOf(' ', at) + 1, at + pre.length);
         if (/https?:|www\.|\]\(/i.test(token)) return whole;
-        const parts = words.split(' ');
+        // A name ends at a full stop: `@Mehmet. Yarın gel` is Mehmet, then a new sentence.
+        const ws = words.split(' ');
+        const end = ws.findIndex((w) => w.endsWith('.'));
+        const parts = end >= 0 ? ws.slice(0, end + 1) : ws;
+        // The next word written in the name's own case is a surname (`@Mehmet Yılmaz`, `@mehmet yılmaz`):
+        // unless the whole is a member's full name, it tags no one, never the wrong person.
+        const upper = /^\p{Lu}/u.test(parts[0]);
         for (let n = parts.length; n > 0; n--) {
-          // A capitalised next word is a surname: `@Mehmet Yılmaz` that is no member's full name tags no one.
-          if (n < parts.length && /^\p{Lu}/u.test(parts[n])) return whole;
+          if (n < parts.length && /^\p{Lu}/u.test(parts[n]) === upper) return whole;
           const head = parts.slice(0, n).join(' ');
           // A Turkish suffix after an apostrophe (`@Mehmet'e`, `@Mehmet’in`) stays after the mention.
           const cut = Math.max(head.lastIndexOf("'"), head.lastIndexOf('’'));
