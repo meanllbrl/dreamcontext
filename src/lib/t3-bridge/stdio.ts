@@ -21,7 +21,7 @@ import { BridgeOpenTimeout, BridgeSession, toolLabel, type BridgeSessionOptions 
 import { isOpenRouterId } from '../model-id.js';
 import { openRouterModel } from '../openrouter/catalog.js';
 import { OPENROUTER_KEY_ENV, openRouterKey } from '../openrouter/key.js';
-import { NO_KEY_LINE, isModelMetadataNotice, isOpenRouterLine, notConnectedLine, openRouterErrorLine, openRouterLaunch, ownerShellExclude, statusInError, toolLabelFor } from '../openrouter/launch.js';
+import { NO_KEY_LINE, OWNER_EXCLUDE_UNREAD_LINE, isModelMetadataNotice, isOpenRouterLine, notConnectedLine, openRouterErrorLine, openRouterLaunch, ownerShellExclude, statusInError, toolLabelFor } from '../openrouter/launch.js';
 import { syncAntigravitySkills } from '../antigravity-skills.js';
 import { syncAntigravityRoles } from '../agent-runtime/adapters/gemini/roles.js';
 import { findPackageDir } from '../catalog.js';
@@ -518,11 +518,15 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     rmSync(privateTmp, { recursive: true, force: true });
     return 1;
   }
-  const orPairs = orRow ? (() => {
-    const own = ownerShellExclude(home);
-    if (own.unread) trace('err', { type: 'openrouter: ~/.codex/config.toml shell_environment_policy.exclude not read; the key alone is excluded' });
-    return openRouterLaunch({ model: orRow.id, contextLength: orRow.contextLength, ownerExclude: own.exclude });
-  })() : [];
+  // His own excludes are carried over (the override replaces Codex's array); excludes this reader
+  // cannot read refuse the start: a third party's shell never sees what he chose to hide.
+  const own = orRow ? ownerShellExclude(home) : null;
+  if (own?.unread) {
+    emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: OWNER_EXCLUDE_UNREAD_LINE, num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool });
+    rmSync(privateTmp, { recursive: true, force: true });
+    return 1;
+  }
+  const orPairs = orRow && own ? openRouterLaunch({ model: orRow.id, contextLength: orRow.contextLength, ownerExclude: own.exclude }) : [];
   // A narrow surface hears from Codex which servers exist, and starts with none but its own.
   const listMcp = deps.listMcp ?? (() => {
     const r = spawnSync(binaryPath ?? (process.platform === 'win32' ? 'codex.cmd' : 'codex'), ['mcp', 'list', '--json'], { cwd: args.cwd, env: scrubbedCodexEnv(childEnv), encoding: 'utf-8', timeout: MCP_LIST_LIMIT_MS, shell: process.platform === 'win32' });

@@ -91,6 +91,22 @@ describe('an automation on Codex', () => {
     expect(reqs[0]!.env?.DREAMCONTEXT_AUTOMATION_SLUG).toBe('digest');
   });
 
+  it('a routine on an OpenRouter model with no tool runs on Codex, never Claude; another tool is refused (r1 edge-cases-2)', async () => {
+    signIn();
+    const or = 'deepseek/deepseek-v4.1-flash-1214';
+    approveAutomation(projectRoot, createAutomation(contextRoot, { slug: 'or-digest', title: 'or-digest', days: 'daily', at: '09:00', prompt: 'Write the digest.', model: or }), NOW, home);
+    const { impl, calls } = spawnOnce(ENVELOPE);
+    const tools: string[] = [];
+    const adapterRun = (tool: string): HeadlessRun => {
+      tools.push(tool);
+      return { child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 'thread-o' }), result: Promise.resolve({ ok: true, sessionId: 'thread-o', text: '# Digest\n\nDone.\n\nRUN OK', outcome: { kind: 'success' as const }, exitCode: 0 }) };
+    };
+    const outcome = await runAutomation(contextRoot, 'or-digest', { now: () => NOW, home, spawnImpl: impl, killImpl: vi.fn(), notify: () => {}, log: () => {}, adapterRun });
+    expect(outcome.status).toBe('ok');
+    expect(calls).toHaveLength(0);
+    expect(tools).toEqual(['codex']);
+  });
+
   it('a capacity refusal is never an ok run', async () => {
     signIn();
     make('digest', 'codex');

@@ -274,19 +274,47 @@ export function resolveQuery(models: readonly OpenRouterModel[], q: string): { o
   return { one: bases.length === 1 ? bases[0]! : null, candidates: hits };
 }
 
-/** Whether the owner's words name this connected model: its id, its display name, or search runs
- *  that resolve to it among the connected ones (D8). */
+/** An id's own words: its segments after the vendor (`deepseek-v4.1-flash-1214` → deepseek, v4, 1,
+ *  flash, 1214), the vendor first, lower case. */
+function idSegments(id: string): string[] {
+  return id.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/**
+ * Whether one of the owner's words names this model by itself: a whole segment of its id that is a
+ * word (letters, 4+ characters, `deepseek`, `flash`), or two or more of its segments in order with
+ * the separators dropped and one of them such a word (`deepseek1214`). A number, a date, a time or
+ * a piece of a segment (`14.12`, `12:14`, `v4.1`, `deep`, `code` for `coder`) never does.
+ */
+function wordNamesId(word: string, id: string): boolean {
+  const w = word.replace(/[^a-z0-9]/g, '');
+  if (w.length < 4) return false;
+  const segs = idSegments(id);
+  const isWord = (x: string): boolean => x.length >= 4 && /[a-z]/.test(x) && !/^v?\d+$/.test(x);
+  if (segs.some((x) => x === w && isWord(x))) return true;
+  // Ordered picks of 2+ segments, joined: small ids, so a walk over them is cheap.
+  const walk = (from: number, rest: string, words: boolean, n: number): boolean => {
+    if (rest === '') return n >= 2 && words;
+    for (let i = from; i < segs.length; i++) {
+      const x = segs[i]!;
+      if (rest.startsWith(x) && walk(i + 1, rest.slice(x.length), words || isWord(x), n + 1)) return true;
+    }
+    return false;
+  };
+  return walk(0, w, false, 0);
+}
+
+/** Whether the owner's words name this connected model (D8): its id or its display name, or one
+ *  word that names it by itself ({@link wordNamesId}) and names no other connected model. */
 export function wordsNameModel(words: string, id: string, home: string = homedir()): boolean {
   const lower = words.toLowerCase();
   const connected = connectedModels(home);
   const row = connected.find((m) => m.id === id);
   if (!row) return false;
   if (lower.includes(id.toLowerCase()) || lower.includes(row.name.toLowerCase())) return true;
-  // Each word of 4+ characters is tried as a query among the connected ones.
-  const asModels: OpenRouterModel[] = connected.map((m) => ({ ...m, tools: true }));
-  for (const tok of lower.split(/\s+/).filter((t) => t.length >= 4)) {
-    const r = resolveQuery(asModels, tok);
-    if (r.one?.id === id) return true;
+  for (const tok of lower.split(/\s+/)) {
+    if (!wordNamesId(tok, id)) continue;
+    if (connected.every((m) => m.id === id || !wordNamesId(tok, m.id))) return true;
   }
   return false;
 }

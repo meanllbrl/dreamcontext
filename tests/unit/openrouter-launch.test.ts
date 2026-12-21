@@ -50,6 +50,15 @@ describe('readShellExclude (the owner\'s config.toml)', () => {
     expect(readShellExclude('model = "gpt"\n[other]\nexclude = ["x"]\n')).toEqual([]);
     expect(readShellExclude('[shell_environment_policy]\nexclude = "A"\n')).toBeNull();
   });
+  it('a comment after the value and the inline table are read; another spelling is null, never none (r1 edge-cases-3)', () => {
+    expect(readShellExclude('[shell_environment_policy]\nexclude = ["DATABASE_URL"] # db\n')).toEqual(['DATABASE_URL']);
+    expect(readShellExclude('[shell_environment_policy]\nexclude = ["A#1", \'B\'] # two\n')).toEqual(['A#1', 'B']);
+    expect(readShellExclude('shell_environment_policy = { inherit = "core", exclude = ["AWS_PROFILE", "DATABASE_URL"] }\n')).toEqual(['AWS_PROFILE', 'DATABASE_URL']);
+    expect(readShellExclude('shell_environment_policy = { exclude = ["X"] } # mine\n')).toEqual(['X']);
+    expect(readShellExclude('shell_environment_policy = { inherit = "core" }\n')).toEqual([]);
+    expect(readShellExclude('shell_environment_policy = { exclude = "X" }\n')).toBeNull();
+    expect(readShellExclude('shell_environment_policy = "x"\n')).toBeNull();
+  });
   it('reads ~/.codex/config.toml; no file is no exclude', () => {
     const home = mkdtempSync(join(tmpdir(), 'dc-or-cfg-'));
     try {

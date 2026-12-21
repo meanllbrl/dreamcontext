@@ -30,7 +30,7 @@ vi.mock('../../src/lib/t3-bridge/registry.js', async (orig) => ({
   listTools: () => fake.ready.map((tool) => ({ tool, ready: true, models: [] })),
 }));
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -250,6 +250,21 @@ describe('the delegate route wiring', () => {
       expect(r.status).toBe(400);
       expect(r.json).toMatchObject({ error: 'model_not_connected' });
       expect(commands()).toHaveLength(0);
+    });
+
+    it('a successor naming no model or tool takes the old one\'s OpenRouter model on Codex, never Claude (r1 edge-cases-2)', async () => {
+      const OLD = '0b1e5a52-4c8e-4d7e-9a1b-2f3c4d5e6f70';
+      const state = JSON.parse(readFileSync(join(root, SUPER_STATE_REL), 'utf-8')) as Record<string, unknown>;
+      state.children = { [OLD]: { sessionId: OLD, brief: 'export', startedAt: Date.now() - 60_000, endedAt: Date.now() - 1_000, mode: 'develop', model: OR_ID, tool: 'codex' } };
+      writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify(state));
+      said('devam et');
+      const r = await delegate({ prompt: 'Carry on with the export.', brief: 'export', mode: 'develop', succeeds: OLD });
+      expect(r.json.error).toBeUndefined();
+      expect(args()).toMatchObject({ tool: 'codex', model: OR_ID });
+      // Told another tool: it keeps that tool, never the OpenRouter id.
+      frames.length = 0;
+      const r2 = await delegate({ prompt: 'Carry on with the export.', brief: 'export', mode: 'develop', succeeds: OLD, tool: 'antigravity' });
+      if (r2.json.error === undefined) expect(args().model).not.toBe(OR_ID);
     });
 
     it('asked on Claude or Gemini: refused, an OpenRouter model runs on Codex', async () => {

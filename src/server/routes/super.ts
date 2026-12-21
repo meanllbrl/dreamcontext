@@ -142,7 +142,7 @@ import { newWorkLead } from '../../lib/super/send-rotation.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
 import { asCatalogTool, modelRefusal } from '../../lib/model-catalog.js';
 import { connectedModels, wordsNameModel as wordsNameOpenRouter } from '../../lib/openrouter/catalog.js';
-import { isOpenRouterEngine, isOpenRouterId } from '../../lib/model-id.js';
+import { isOpenRouterEngine, isOpenRouterId, toolForModelId } from '../../lib/model-id.js';
 import { familiesNamedIn } from '../../lib/model-pick.js';
 import { accountsWithRoom, claudeNearLimit, readyOtherTools } from '../../lib/super/tool-headroom.js';
 import { openRouterGate, rerouteClaude, reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
@@ -1575,6 +1575,11 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
   // `-high`) gets none of ours.
   // No --model: the tool's own default (an Antigravity account's choice included); the model it
   // really runs on reaches the record from its first `system/init` (agent-chat.ts noteChildModel).
+  // An OpenRouter id runs on its engine whatever path set it (review r1 edge-cases-2): a job that
+  // names no tool takes it; one that names another tool is refused, never started on Claude.
+  const engine = toolForModelId(jobIn.model);
+  if (engine && jobIn.tool && jobIn.tool !== engine) { refuse(res, 400, 'model_tool_mismatch', `${jobIn.model} is an OpenRouter model: it runs on Codex (--tool codex)`); return; }
+  if (engine && !jobIn.tool) jobIn = { ...jobIn, tool: engine };
   const job: Job = jobIn.effort || (!!jobIn.tool && capability(jobIn.tool, 'effort').state === 'emulated') ? jobIn : { ...jobIn, effort: childDefaultEffort(jobIn.mode) };
   // One worktree, one live session: refused before anything is made, pooled or counted.
   if (job.worktree) {
@@ -3397,7 +3402,13 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       // C10: the model and effort from the job's facts. A pool row or a predecessor made before
       // this build (no context) starts as today; a successor naming none takes the old one's.
       const pred = succeeds !== undefined ? c.state.children[succeeds] : undefined;
-      if (pred && !str(b.model) && pred.model) job.model = pred.model;
+      if (pred && !str(b.model) && pred.model) {
+        // An inherited OpenRouter model brings its engine (Codex); a successor told another tool
+        // keeps that tool and its own default model instead (review r1 edge-cases-2).
+        const engine = toolForModelId(pred.model);
+        if (!engine) job.model = pred.model;
+        else if (!job.tool || job.tool === engine) { job.model = pred.model; job.tool = engine; }
+      }
       if (pred && !str(b.effort) && pred.effort) job.effort = pred.effort;
       // A wrong --risk is refused on every path, the trusted ones too.
       const rk = riskArg(b);

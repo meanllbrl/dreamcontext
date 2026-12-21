@@ -1,5 +1,5 @@
 import { ecoPlusKeepEnv, resolveSpawnModel } from '../eco-plus.js';
-import { isOpenRouterId } from '../model-id.js';
+import { isOpenRouterId, toolForModelId } from '../model-id.js';
 import { appendLowered, ecoPlusDefault } from '../context-watch.js';
 import { assertNotAppChat } from '../apps/chat-store.js';
 import { cliAwarePath } from './cli-path.js';
@@ -3090,6 +3090,15 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         : `a question is waiting for your answer ("${openQuestion.question.slice(0, 120)}") — answer it in the app, or run \`dreamcontext automations questions ${slug}\``,
     );
   }
+
+  // An OpenRouter model runs on its engine (Codex) whatever set it: a routine's own model over a
+  // Claude member's tool included (review r1 edge-cases-2). A run that names another tool is
+  // refused with the reason, never started on Claude with an id Claude cannot run.
+  const orEngine = toolForModelId(manifest.model);
+  if (orEngine && manifest.tool && manifest.tool !== orEngine) {
+    return shortCircuit('blocked', `"${manifest.title}" uses the OpenRouter model ${manifest.model}, which runs on Codex, but names the tool ${manifest.tool}.`);
+  }
+  if (orEngine && !manifest.tool) manifest = { ...manifest, tool: orEngine, account: undefined };
 
   // Step 4.55 — THE AGENT PICK (plan npmsiz-beta C17). A job whose agent (its stored tool, absent =
   // Claude) is not in this Mac's pick does not start: refused here, before account protection

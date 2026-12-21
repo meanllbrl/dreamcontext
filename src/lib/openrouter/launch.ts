@@ -39,13 +39,43 @@ export function openRouterLaunch(o: { model: string; contextLength?: number | nu
 
 // ─── the owner's own excludes (a small, tested reader; the repo has no TOML parser) ────────
 
+/** A TOML line without its comment: a `#` outside a string starts it (`["A#1"] # db` → `["A#1"]`). */
+export function stripTomlComment(line: string): string {
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quote) {
+      if (ch === '\\' && quote === '"') { i++; continue; }
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '#') return line.slice(0, i).trimEnd();
+  }
+  return line;
+}
+
+/** The text of a bracketed value from its opening `[`, through the matching `]`; null = unclosed. */
+function bracketed(text: string): string | null {
+  let depth = 0;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote) {
+      if (ch === '\\' && quote === '"') { i++; continue; }
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '[') depth++;
+    else if (ch === ']' && --depth === 0) return text.slice(0, i + 1);
+  }
+  return null;
+}
+
 /** A TOML string array's items: `["A", 'B', "C*"]`, one or many lines. null = not that shape. */
 function parseStringArray(body: string): string[] | null {
   const inner = body.trim();
   if (!inner.startsWith('[') || !inner.endsWith(']')) return null;
   const items: string[] = [];
   const re = /\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*(,|$)/y;
-  let rest = inner.slice(1, -1).replace(/#[^\n]*/g, '').trim();
+  let rest = inner.slice(1, -1).split('\n').map(stripTomlComment).join('\n').trim();
   if (!rest) return [];
   if (rest.endsWith(',')) rest = rest.slice(0, -1);
   re.lastIndex = 0;
@@ -66,7 +96,7 @@ function valueFrom(lines: string[], i: number, afterEq: string): string {
   let out = '';
   for (let j = i; j < lines.length; j++) {
     const piece = j === i ? v : lines[j]!;
-    for (const ch of piece.replace(/#[^\n]*$/, '')) {
+    for (const ch of stripTomlComment(piece)) {
       if (ch === '[') depth++;
       if (ch === ']') depth--;
     }
@@ -79,7 +109,9 @@ function valueFrom(lines: string[], i: number, afterEq: string): string {
 /**
  * The owner's `shell_environment_policy.exclude` from his `config.toml` text: `[]` when he set
  * none; null = present but not in a shape this reader knows (the run then excludes the key alone).
- * Reads the `[shell_environment_policy]` table's `exclude` and the dotted top-level form.
+ * Reads the `[shell_environment_policy]` table's `exclude`, the dotted top-level form and the
+ * inline table (`shell_environment_policy = { exclude = [...] }`); a comment after a value is
+ * dropped. Any other spelling of it reads as null, never as none (review r1 edge-cases-3).
  */
 export function readShellExclude(text: string): string[] | null {
   const lines = text.split(/\r?\n/);
@@ -89,12 +121,19 @@ export function readShellExclude(text: string): string[] | null {
     const head = /^\[\s*([^\]]+?)\s*\]\s*(#.*)?$/.exec(line);
     if (head && !line.startsWith('[[')) { table = head[1]!.replace(/\s+/g, ''); continue; }
     if (line.startsWith('[[')) { table = '[array]'; continue; }
-    const kv = /^([A-Za-z0-9_."-]+)\s*=\s*(.*)$/.exec(line);
+    const kv = /^([A-Za-z0-9_."' -]+?)\s*=\s*(.*)$/.exec(stripTomlComment(line));
     if (!kv) continue;
-    const key = kv[1]!.replace(/"/g, '');
+    const key = kv[1]!.replace(/["'\s]/g, '');
     const full = table ? `${table}.${key}` : key;
-    if (full !== 'shell_environment_policy.exclude') continue;
-    return parseStringArray(valueFrom(lines, i, kv[2]!));
+    if (full === 'shell_environment_policy.exclude') return parseStringArray(valueFrom(lines, i, kv[2]!));
+    if (full === 'shell_environment_policy') {
+      const v = kv[2]!.trim();
+      if (!v.startsWith('{')) return null;
+      const at = /(?:^\{|,)\s*["']?exclude["']?\s*=\s*/.exec(v);
+      if (!at) return /\bexclude\b/.test(v) ? null : [];
+      const arr = bracketed(v.slice(at.index + at[0].length));
+      return arr === null ? null : parseStringArray(arr);
+    }
   }
   return [];
 }
@@ -115,6 +154,7 @@ export function toolLabelFor<T extends string>(tool: T, model: string | null | u
 }
 
 export const notConnectedLine = (id: string): string => `${id} is not connected. Connect it in the model picker.`;
+export const OWNER_EXCLUDE_UNREAD_LINE = 'OpenRouter did not start: shell_environment_policy.exclude in ~/.codex/config.toml could not be read. Write it as exclude = ["NAME", ...] under [shell_environment_policy].';
 export const NO_KEY_LINE = 'Add your OpenRouter key to run OpenRouter models (Settings › Voice).';
 
 /** D10: an OpenRouter failure in our words, from the status Codex reports; never an upstream body. */
