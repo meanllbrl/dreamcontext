@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildCorpus, docKey } from '../../src/lib/recall.js';
@@ -95,6 +95,34 @@ describe('the judge prompt and parser', () => {
     const r = await runJudge('p', Date.now() + 400, { commandFor: (p) => ({ file: bin, args: [], stdin: p }), cwd: dir });
     expect(r.outcome).toBe('timeout');
     expect(Date.now() - t0).toBeLessThan(3000);
+  });
+
+  it('runJudge answers on the whole result line, not on the exit, and tells the judge to end', async () => {
+    const bin = join(dir, 'lingering-judge.sh');
+    // Two writes (half a line is no answer), then a slow shutdown.
+    writeFileSync(bin, `#!/bin/sh\ntrap 'touch "${dir}/ended"; exit 0' TERM\nprintf '{"type":"result","is_error":false,'\nsleep 0.3\nprintf '"result":"{}","total_cost_usd":0.004}\\n'\nsleep 6 &\nwait\n`);
+    chmodSync(bin, 0o755);
+    const t0 = Date.now();
+    const r = await runJudge('p', Date.now() + 10_000, { commandFor: (p) => ({ file: bin, args: [], stdin: p }), cwd: dir });
+    expect(r).toMatchObject({ outcome: 'answered', text: '{}', usd: 0.004 });
+    expect(Date.now() - t0).toBeLessThan(4000);
+    await vi.waitFor(() => expect(existsSync(join(dir, 'ended'))).toBe(true), 3000);
+  });
+
+  it('an error result, or a caller with its own parser, still waits for the exit', async () => {
+    const bin = join(dir, 'failing-judge.sh');
+    writeFileSync(bin, '#!/bin/sh\necho \'{"type":"result","is_error":true,"result":"sorry"}\'\nsleep 0.4\necho "usage limit reached" >&2\nexit 3\n');
+    chmodSync(bin, 0o755);
+    const call = { commandFor: (p: string) => ({ file: bin, args: [], stdin: p }), cwd: dir };
+    expect(await runJudge('p', Date.now() + 10_000, call)).toMatchObject({ outcome: 'failed', cause: 'rate limited' });
+    const own = join(dir, 'own-parser.sh');
+    writeFileSync(own, '#!/bin/sh\necho \'{"result":"first","is_error":false}\'\nsleep 0.4\necho second\n');
+    chmodSync(own, 0o755);
+    const r = await runJudge('p', Date.now() + 10_000, {
+      commandFor: (p) => ({ file: own, args: [], stdin: p }), cwd: dir,
+      parse: (s) => ({ ok: true, text: s, costUsd: 0, sawResult: true, isError: false }),
+    });
+    expect(r.text).toContain('second');
   });
 });
 
