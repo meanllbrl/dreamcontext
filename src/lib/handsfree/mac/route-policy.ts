@@ -281,6 +281,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/launcher/self-update': deny(INSTALL),
   'POST /api/launcher/self-update': deny(INSTALL),
   'GET /api/launcher/update-channel': deny(INSTALL),
+  'GET /api/launcher/beta-features': agnostic('the Mac\'s Beta switch as one boolean: the phone draws the same beta-only surfaces as the Mac; side-effect free'),
   'POST /api/launcher/update-channel': deny(INSTALL),
   'POST /api/launcher/app-update-check': deny(INSTALL),
   'POST /api/launcher/relaunch': deny(LAUNCHER),

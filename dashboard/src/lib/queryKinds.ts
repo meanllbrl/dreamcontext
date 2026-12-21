@@ -169,6 +169,7 @@ export const QUERY_KINDS: readonly QueryKindEntry[] = [
   out(['assistant-status'], 'assistant', MACHINE),
   out(['sw-assistant-status'], 'assistant', MACHINE),
   out(['launcher-update-channel'], 'updates', MACHINE),
+  out(['launcher-beta-features'], 'updates', MACHINE),
   out(['onboarding-readiness'], 'onboarding', 'a setup check re-asked by its own buttons'),
   out(['onboarding-agent-settings'], 'onboarding', MACHINE),
   out(['shares-edge'], 'shares service', 'the share service is remote'),
