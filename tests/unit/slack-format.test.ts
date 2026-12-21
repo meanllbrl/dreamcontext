@@ -103,6 +103,11 @@ describe('markdownToSlack (slack-bicim)', () => {
     expect(own('@mehmet yılmaz gelsin')).toBe('@mehmet yılmaz gelsin');
     expect(own('@MEHMET YILMAZ gelsin')).toBe('@MEHMET YILMAZ gelsin');
     expect(own('@mehmet Yılmaz gelsin')).toBe('@mehmet Yılmaz gelsin');
+    // Any space in a line separates a surname: two spaces, a tab, a no-break space.
+    expect(own('@Mehmet  Yılmaz gelsin')).toBe('@Mehmet  Yılmaz gelsin');
+    expect(own('@Mehmet\tYılmaz')).toBe('@Mehmet\tYılmaz');
+    expect(own('@Mehmet\u00a0Yılmaz gelsin')).toBe('@Mehmet\u00a0Yılmaz gelsin');
+    expect(own('@Mehmet\u00a0Nuraydın\tve')).toBe('<@U01>\tve');
     expect(own('@mehmet nuraydin, @MEHMET NURAYDIN ve @Ilker')).toBe('<@U01>, <@U01> ve <@U02>');
     // A full stop ends the name: the next sentence is not a surname.
     expect(own('@Mehmet. Yarın gel')).toBe('<@U01>. Yarın gel');

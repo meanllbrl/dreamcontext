@@ -35,7 +35,7 @@ const MENTION_RE = /&lt;((?:@[UW][A-Z0-9]{2,30}|#[CG][A-Z0-9]{2,30})(?:\|[^\s&|]
 /** A channel-wide ping, once escaped. */
 const BROADCAST_RE = /&lt;(!(?:here|channel))&gt;/g;
 /** `@` then up to three words of a name (a handle may hold `.`, `-`, `'`). */
-const AT_NAME_RE = /(^|[^\p{L}\p{N}_@.&/:=])@([\p{L}\p{N}][\p{L}\p{N}._'’-]*(?: [\p{L}\p{N}][\p{L}\p{N}._'’-]*){0,2})/gu;
+const AT_NAME_RE = /(^|[^\p{L}\p{N}_@.&/:=])@([\p{L}\p{N}][\p{L}\p{N}._'’-]*(?:[^\S\n]+[\p{L}\p{N}][\p{L}\p{N}._'’-]*){0,2})/gu;
 
 /** A name as the lookup keys it: one form for `İlker`/`ilker`/`Ilker`/`ılker`, whatever the case (dotted and dotless i are one letter). */
 export function slackNameKey(name: string): string {
@@ -88,21 +88,23 @@ function inline(raw: string, m: SlackMentions = {}): string {
       // `@Name`: the longest run of words that is a member's name; an unknown name stays as written.
       s = s.replace(AT_NAME_RE, (whole, pre: string, words: string, at: number, all: string) => {
         // Inside an address (`https://medium.com/@x`, `[a](https://…?u=@x)`) it is part of the link.
-        const token = all.slice(all.lastIndexOf(' ', at) + 1, at + pre.length);
+        const token = all.slice(all.slice(0, at).search(/\S*$/), at + pre.length);
         if (/https?:|www\.|\]\(/i.test(token)) return whole;
         // A name ends at a full stop: `@Mehmet. Yarın gel` is Mehmet, then a new sentence.
-        const ws = words.split(' ');
-        const end = ws.findIndex((w) => w.endsWith('.'));
-        const parts = end >= 0 ? ws.slice(0, end + 1) : ws;
+        // Words split on any space in a line (two spaces, a tab, a no-break space), their spacing kept.
+        const spans = [...words.matchAll(/\S+/g)].map((x) => ({ w: x[0], end: x.index + x[0].length }));
+        const stop = spans.findIndex((x) => x.w.endsWith('.'));
+        const kept = stop >= 0 ? spans.slice(0, stop + 1) : spans;
+        const parts = kept.map((x) => x.w);
         // A capitalised next word, or one in a lower-case name's own case, is a surname (`@Mehmet Yılmaz`,
         // `@mehmet yılmaz`, `@mehmet Yılmaz`): unless the whole is a member's full name, it tags no one.
         const lower = !/^\p{Lu}/u.test(parts[0]);
         for (let n = parts.length; n > 0; n--) {
           if (n < parts.length && (/^\p{Lu}/u.test(parts[n]) || lower)) return whole;
-          const head = parts.slice(0, n).join(' ');
+          const head = words.slice(0, kept[n - 1].end);
           // A Turkish suffix after an apostrophe (`@Mehmet'e`, `@Mehmet’in`) stays after the mention.
           const cut = Math.max(head.lastIndexOf("'"), head.lastIndexOf('’'));
-          for (const name of [head.replace(/[.'’-]+$/, ''), ...(cut > head.lastIndexOf(' ') + 1 ? [head.slice(0, cut)] : [])]) {
+          for (const name of [head.replace(/[.'’-]+$/, ''), ...(cut > head.search(/\S*$/) ? [head.slice(0, cut)] : [])]) {
             const id = names.get(slackNameKey(name));
             if (!id) continue;
             codes.push(`<@${id}>`);
