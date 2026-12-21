@@ -544,10 +544,13 @@ export function buildStats(q: StatsQuery, home: string = homedir()): StatsWire {
       // A sleep is its run's project's, wherever a specialist's folder was: every total below reads
       // this one name, so a project filter cannot split a run between two bases.
       const project = asleep && run ? run.project : v.project;
-      if (q.off.has(v.f.tool) || (q.project !== null && project !== q.project) || q.off.has(`${v.f.tool}:${who ?? ''}`)) continue;
+      // An OpenRouter model's turns ran on Codex but are the owner's OpenRouter spend: their own
+      // series and filter key, never Codex's (plan openrouter-modeller D7).
+      const seriesKey = isOpenRouterId(model) ? 'openrouter' : v.f.tool;
+      if (q.off.has(seriesKey) || (q.project !== null && project !== q.project) || q.off.has(`${v.f.tool}:${who ?? ''}`)) continue;
       const i = indexOf(hour);
       if (i < 0) continue;
-      const s = seriesOf(v.f.tool);
+      const s = seriesOf(seriesKey);
       s.tokens[i] += tokens; s.cost[i] += cost;
       totals.tokens += tokens; totals.input += input; totals.cacheRead += cacheRead; totals.cacheWrite += cacheWrite; totals.output += output;
       totals.cost += cost;
@@ -856,6 +859,7 @@ export function buildStats(q: StatsQuery, home: string = homedir()): StatsWire {
       { id: 'claude', name: 'Claude Code', counted: true, accounts: names.claude.map(({ id, label, plan }) => ({ id, label, plan })) },
       { id: 'codex', name: 'Codex', counted: true, accounts: [...new Set(views.filter((v) => v.f.tool === 'codex' && v.account).map((v) => v.account as string))].map((id) => ({ id, label: names.label('codex', id), plan: names.codex.find((a) => a.id === id)?.plan ?? '' })) },
       { id: 'antigravity', name: 'Antigravity', counted: true, accounts: [] },
+      ...(series.openrouter ? [{ id: 'openrouter', name: 'OpenRouter', counted: true, accounts: [] }] : []),
       ...NOT_COUNTED.map((t) => ({ ...t, counted: false, accounts: [] })),
     ],
     projects: [...new Set(views.map((v) => v.project))].filter((p) => p !== 'Unknown').sort((a, b) => a.localeCompare(b)),

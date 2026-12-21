@@ -119,7 +119,7 @@ export function railOf(tool: string, model: string | null | undefined): string {
 
 /** The wire tool a rail's model runs on: Codex for the OpenRouter rail, else the rail itself. */
 export function wireToolOfRail(rail: string): string {
-  return rail === OPENROUTER_RAIL ? 'codex' : rail;
+  return rail === OPENROUTER_RAIL ? OPENROUTER_ENGINE : rail;
 }
 
 /** An OpenRouter model's name as the connected list holds it, else the id. */
@@ -188,10 +188,10 @@ export type Translate = (key: string) => string;
  * D16: the tooltip of a control the tool does not have ("Gemini'de yok: <one reason>"), or null
  * when the tool has it. The control itself stays on screen, greyed.
  */
-export function missingTitle(id: string | null | undefined, name: string, t: Translate, tools: readonly RuntimeTool[] = latest): string | null {
+export function missingTitle(id: string | null | undefined, name: string, t: Translate, tools: readonly RuntimeTool[] = latest, model?: string | null): string | null {
   const cap = capOf(id, name, tools);
   if (cap.state !== 'no') return null;
-  const label = toolLabel(id, tools);
+  const label = toolLabel(id, tools, model);
   return t('runtime.missing')
     .replace('{where}', trLocative(label))
     .replace('{tool}', label)
@@ -199,9 +199,9 @@ export function missingTitle(id: string | null | undefined, name: string, t: Tra
 }
 
 /** D16: the composer's line while a turn runs on a tool that takes no message inside a turn, or null. */
-export function busyNote(id: string | null | undefined, t: Translate, tools: readonly RuntimeTool[] = latest): string | null {
+export function busyNote(id: string | null | undefined, t: Translate, tools: readonly RuntimeTool[] = latest, model?: string | null): string | null {
   if (capRuns(capOf(id, 'steerMidTurn', tools))) return null;
-  const label = toolLabel(id, tools);
+  const label = toolLabel(id, tools, model);
   return t('runtime.busyNote').replace('{where}', trLocative(label)).replace('{tool}', label);
 }
 

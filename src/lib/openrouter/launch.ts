@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isOpenRouterEngine, isOpenRouterId } from '../model-id.js';
-import { OPENROUTER_BASE, OPENROUTER_HEADERS, OPENROUTER_KEY_ENV } from './key.js';
+import { OPENROUTER_BASE, OPENROUTER_HEADERS, OPENROUTER_KEY_ENV, OPENROUTER_PROVIDER } from './key.js';
 
 /** One `-c key=value` pair, the value already TOML. */
 export interface ConfigPair { key: string; value: string }
@@ -23,7 +23,7 @@ export function openRouterLaunch(o: { model: string; contextLength?: number | nu
   const headers = Object.entries(OPENROUTER_HEADERS).map(([k, v]) => `${toml(k)}=${toml(v)}`).join(',');
   const exclude = [...new Set([...(o.ownerExclude ?? []), OPENROUTER_KEY_ENV])];
   const pairs: ConfigPair[] = [
-    { key: 'model_provider', value: toml('openrouter') },
+    { key: 'model_provider', value: toml(OPENROUTER_PROVIDER) },
     { key: 'model_providers.openrouter.name', value: toml('OpenRouter') },
     { key: 'model_providers.openrouter.base_url', value: toml(OPENROUTER_BASE) },
     { key: 'model_providers.openrouter.env_key', value: toml(OPENROUTER_KEY_ENV) },

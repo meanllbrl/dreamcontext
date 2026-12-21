@@ -12,3 +12,5 @@ export { OPENROUTER_BASE, OPENROUTER_HEADERS, redactKey } from '../voice/openrou
 
 /** The env variable the key travels in, and the one Codex's shell policy always excludes. */
 export const OPENROUTER_KEY_ENV = 'DREAMCONTEXT_OPENROUTER_KEY';
+/** The provider id Codex is configured with for OpenRouter; a rollout's `model_provider` names it. */
+export const OPENROUTER_PROVIDER = 'openrouter';

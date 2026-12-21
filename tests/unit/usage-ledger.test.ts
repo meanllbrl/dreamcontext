@@ -258,6 +258,30 @@ describe('usage ledger', () => {
     expect(claudeSleepMark(call('FOO=1 /usr/local/bin/dreamcontext sleep done --summary x'))).toBe('done');
   });
 
+  it('an OpenRouter model run on Codex is its own OpenRouter series, never Codex (D7)', async () => {
+    const dir = join(home, '.codex', 'sessions');
+    mkdirSync(dir, { recursive: true });
+    const tokens = { type: 'token_count', info: { last_token_usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 }, total_token_usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 } } };
+    writeFileSync(join(dir, 'rollout-or.jsonl'), [
+      JSON.stringify({ timestamp: at(30), type: 'session_meta', payload: { id: 'o1', cwd: '/w', model_provider: 'openrouter' } }),
+      JSON.stringify({ timestamp: at(30), type: 'turn_context', payload: { model: 'deepseek/deepseek-v4.1-flash-1214' } }),
+      JSON.stringify({ timestamp: at(29), type: 'event_msg', payload: tokens }),
+    ].join('\n') + '\n');
+    writeFileSync(join(dir, 'rollout-gpt.jsonl'), [
+      JSON.stringify({ timestamp: at(30), type: 'session_meta', payload: { id: 'g1', cwd: '/w' } }),
+      JSON.stringify({ timestamp: at(30), type: 'turn_context', payload: { model: 'gpt-x' } }),
+      JSON.stringify({ timestamp: at(29), type: 'event_msg', payload: tokens }),
+    ].join('\n') + '\n');
+    await scan();
+    const s = stats();
+    expect(s.series.openrouter?.tokens.reduce((a, b) => a + b, 0)).toBe(110);
+    expect(s.series.codex?.tokens.reduce((a, b) => a + b, 0)).toBe(110);
+    expect(s.tools.find((t) => t.id === 'openrouter')).toMatchObject({ name: 'OpenRouter', counted: true });
+    const off = buildStats({ range: '7d', project: null, off: new Set(['openrouter']), now: NOW }, home);
+    expect(off.totals.tokens).toBe(110);
+    expect(off.series.openrouter).toBeUndefined();
+  });
+
   it('a Codex rollout moved to the archive is one set of requests', async () => {
     const dir = join(home, '.codex', 'sessions');
     const arch = join(home, '.codex', 'archived_sessions');

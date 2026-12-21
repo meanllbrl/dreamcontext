@@ -2666,8 +2666,8 @@ export function ChatPane({
   // What this chat's tool cannot do, read from its capabilities (`/api/agent-runtime/tools`,
   // D16): the control stays, greyed, with "<tool>'de yok: <why>". Null where the tool can.
   const runtimeTools = useRuntimeTools().data;
-  const stopMissing = useMemo(() => missingTitle(session.tool, 'stopSubagent', t, runtimeTools ?? undefined), [session.tool, t, runtimeTools]);
-  const turnNote = useMemo(() => busyNote(session.tool, t, runtimeTools ?? undefined), [session.tool, t, runtimeTools]);
+  const stopMissing = useMemo(() => missingTitle(session.tool, 'stopSubagent', t, runtimeTools ?? undefined, model), [session.tool, t, runtimeTools, model]);
+  const turnNote = useMemo(() => busyNote(session.tool, t, runtimeTools ?? undefined, model), [session.tool, t, runtimeTools, model]);
   const toolName = toolLabel(isDefaultTool(session.tool, runtimeTools ?? undefined) ? '' : session.tool, runtimeTools ?? undefined, model);
   /** ↩ on a message. In a Super view it is a reply: a chip AT THE CARET (owner 2026-10-24: a
    *  second ↩ adds one, the same message again flashes the chip it has) whose block names the

@@ -15,8 +15,11 @@ import { foldCase, isUnattendedRun, matchSnippet, oneLine, promptLabel, type Pas
 import { firstCodexUserText, parseCodexRolloutHistory } from './codex-history.js';
 import { CODEX_THREAD_RE, codexRolloutCwd, findCodexRollout } from './codex-threads.js';
 import { realPath } from '../real-path.js';
+import { OPENROUTER_PROVIDER } from '../openrouter/key.js';
 
-export type CodexPastSession = PastSession & { tool: 'codex'; unattended: boolean };
+/** `openRouter`: the thread ran on an OpenRouter model (its rollout's `model_provider`), so the
+ *  owner sees it named OpenRouter, never Codex (plan openrouter-modeller D7). */
+export type CodexPastSession = PastSession & { tool: 'codex'; unattended: boolean; openRouter?: true };
 
 /** Rollouts looked at per listing, newest day first: bounds a machine with years of threads. */
 const MAX_ROLLOUTS = 2000;
@@ -27,6 +30,7 @@ interface Summary {
   readonly prompts: readonly string[];
   readonly startedAt: number | null;
   readonly gitBranch: string;
+  readonly openRouter: boolean;
 }
 
 interface Rollout { readonly path: string; readonly id: string; readonly mtimeMs: number; readonly size: number }
@@ -66,11 +70,13 @@ function summarize(r: Rollout): Summary | null {
   if (!prompts.length) return null;
   const firstAt = (items[0] as { at?: number } | undefined)?.at ?? null;
   let gitBranch = '';
+  let openRouter = false;
   try {
-    const meta = JSON.parse(raw.slice(0, raw.indexOf('\n'))) as { payload?: { git?: { branch?: unknown } } };
+    const meta = JSON.parse(raw.slice(0, raw.indexOf('\n'))) as { payload?: { git?: { branch?: unknown }; model_provider?: unknown } };
     if (typeof meta.payload?.git?.branch === 'string') gitBranch = meta.payload.git.branch.slice(0, 200);
+    openRouter = meta.payload?.model_provider === OPENROUTER_PROVIDER;
   } catch { /* no branch */ }
-  return { id: r.id, prompts, startedAt: firstAt, gitBranch };
+  return { id: r.id, prompts, startedAt: firstAt, gitBranch, openRouter };
 }
 
 function read(r: Rollout, cwdOnly: boolean): { cwd: string | null; summary: Summary | null } {
@@ -177,7 +183,7 @@ export function listCodexSessions(
     rows.push({
       id, title, named: !!remembered, preview, updatedAt: r.mtimeMs, startedAt: summary.startedAt,
       sizeBytes: r.size, gitBranch: summary.gitBranch, agentRun: false, tool: 'codex',
-      unattended: rolloutUnattended(r.path), ...hit,
+      unattended: rolloutUnattended(r.path), ...(summary.openRouter ? { openRouter: true as const } : {}), ...hit,
     });
   }
   return rows;

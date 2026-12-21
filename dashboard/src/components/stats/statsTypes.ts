@@ -82,4 +82,4 @@ export interface StatsWire {
   notCounted: Array<{ id: string; name: string }>;
 }
 
-export const TOOL_COLOR: Record<string, string> = { claude: 'var(--chart-5)', codex: 'var(--chart-2)' };
+export const TOOL_COLOR: Record<string, string> = { claude: 'var(--chart-5)', codex: 'var(--chart-2)', openrouter: 'var(--chart-4)' };

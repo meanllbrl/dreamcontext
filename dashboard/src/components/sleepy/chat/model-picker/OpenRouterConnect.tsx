@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../../../context/VaultContext';
+import { notifyDictationChanged } from '../../../../lib/voice/useDictationReady';
 
 export interface OpenRouterSearchRow {
   id: string;
@@ -131,6 +132,8 @@ export function OpenRouterKeyField({ replace = false }: { replace?: boolean }) {
     try {
       await api.put('/agent/voice/config', { openRouterKey: v });
       setKey('');
+      // The same key powers dictation: its readiness is read again too.
+      notifyDictationChanged();
       await qc.invalidateQueries({ queryKey: ['agent-runtime-tools'] });
     } catch {
       setError('The key could not be saved. Try again.');
