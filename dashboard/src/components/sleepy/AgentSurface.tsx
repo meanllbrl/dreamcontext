@@ -3974,23 +3974,41 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     resumeChatRef.current?.(chat, undefined, accountId);
   }, []);
 
-  const changeChatModelFor = useCallback((sid: string, id: string) => {
-    if (!id) return;
+  /** Returns false when the move is not this path's (one across the OpenRouter boundary). */
+  const changeChatModelFor = useCallback((sid: string, id: string): boolean => {
+    if (!id) return true;
     const live = liveChat(sid);
     // An OpenRouter model is the run's launch, not a live switch (the bridge refuses `set_model`
-    // across it): the same thread restarts on the new model (plan openrouter-modeller D6).
+    // across it). Only OpenRouter -> OpenRouter restarts the same thread on the new model, at the
+    // turn boundary like an account move (plan openrouter-modeller D6); a move across the boundary
+    // is a vendor move (an OpenAI thread never resumes on another provider, a Claude chat cannot
+    // run the id): the picker's rail switch (pickChatTool) does it, never this path.
     const was = live ? modelForSession(live) : '';
-    if (live && id !== was && (isOpenRouterModel(id) || isOpenRouterModel(was))) {
-      noteChatModelPick(live.claudeId, id);
+    const onRail = !!live && railOf(live.tool, was) === OPENROUTER_RAIL;
+    if (live && id !== was && (isOpenRouterModel(id) || onRail)) {
+      if (!(onRail && isOpenRouterModel(id))) return false;
+      const chat = live;
+      noteChatModelPick(chat.claudeId, id);
       setSessionModel((prev) => ({ ...prev, [sid]: id }));
-      resumeChatRef.current?.(live, undefined, undefined, [], { model: id, effort: '' });
-      return;
+      const go = () => { resumeChatRef.current?.(chat, undefined, undefined, [], { model: id, effort: '' }); };
+      if (restartWaits(chat)) {
+        const off = chat.subscribe(() => {
+          if (sessions.current.get(chat.id) !== chat) { off(); return; }
+          if (restartWaits(chat)) return;
+          off();
+          go();
+        });
+        return true;
+      }
+      go();
+      return true;
     }
     // The picker IS the pick event: a live chat records it in `setModel`, a parked one here, so its
     // Resume keeps the picked model under Eco Plus.
     if (live) live.setModel(id);
     else noteChatModelPick(sessionListRef.current.find((m) => m.id === sid)?.claudeId ?? '', id);
     setSessionModel((prev) => ({ ...prev, [sid]: id }));
+    return true;
   }, [liveChat, modelForSession]);
   const changeChatEffortFor = useCallback((sid: string, level: string) => {
     if (!level) return;
@@ -4112,9 +4130,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       return 'after-turn';
     },
     setModel: (sid, model) => {
-      if (!liveChat(sid)) return false;
-      changeChatModelFor(sid, model);
-      return true;
+      if (!liveChat(sid)) return 'not-running';
+      // An OpenRouter model is his pick alone (plan openrouter-modeller D8): never an agent's.
+      if (isOpenRouterModel(model)) return 'openrouter';
+      return changeChatModelFor(sid, model) ? 'ok' : 'openrouter';
     },
     setEffort: (sid, level) => {
       if (!liveChat(sid)) return false;

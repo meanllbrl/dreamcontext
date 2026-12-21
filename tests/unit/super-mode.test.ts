@@ -70,7 +70,7 @@ describe('no agent-facing spawn path accepts super (AC1)', () => {
       openNew: vi.fn(async () => 'conv-new'),
       split: vi.fn(), join: vi.fn(), focus: vi.fn(),
       setMode: vi.fn(() => 'now' as const),
-      setModel: vi.fn(() => true), setEffort: vi.fn(() => true),
+      setModel: vi.fn(() => 'ok' as const), setEffort: vi.fn(() => true),
       send: vi.fn(() => 'sent' as const), close: vi.fn(),
     };
     await runWindowVerb(deps, 'new', { mode: 'super', prompt: 'x' });

@@ -50,7 +50,7 @@ describe('the window send verb passes the lead and says whether it rode', () => 
   const deps = (send: WindowVerbDeps['send']): WindowVerbDeps => ({
     self: 'super-1', window: 'Main', panes: [{ id: 'p1', tabs: ['super-1', 'child-1'], active: 'super-1' }], activePaneId: 'p1',
     tabs: [tab('super-1'), tab('child-1')], openNew: vi.fn(async () => 'x'), split: vi.fn(), join: vi.fn(), focus: vi.fn(),
-    setMode: vi.fn(() => 'now' as const), setModel: vi.fn(() => true), setEffort: vi.fn(() => true), send, close: vi.fn(),
+    setMode: vi.fn(() => 'now' as const), setModel: vi.fn(() => 'ok' as const), setEffort: vi.fn(() => true), send, close: vi.fn(),
   });
 
   it('sent with a lead: lead true; steered: no lead flag; no lead arg: none passed', async () => {
