@@ -289,7 +289,12 @@ describe('fix by class, re-review from the CLI', () => {
     expect(reviewStatus(deps, T, 'end').text).toMatch(/red final check comes back to this loop/);
     // Without a fix note the round is refused, like any fix round.
     await expect(reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(2), paths: ['b.ts'] })).rejects.toThrow(/Write the fix note first/);
-    note(['the final check went red: b.ts lost a row']);
+    // Four Minors fixed after a PASS cost a third round on 2026-12-22: a PASS stands.
+    note(['four Minors of round 1, fixed after its PASS']);
+    await expect(reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(2), paths: ['b.ts'] })).rejects.toThrow(/a PASS stands[\s\S]*after-pass:/);
+    note(['after-pass: <what went red>']);
+    await expect(reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(2), paths: ['b.ts'] })).rejects.toThrow(/a PASS stands/);
+    note(['after-pass: the final check went red: b.ts lost a row']);
     await expect(reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(1), paths: ['b.ts'] })).rejects.toThrow(/nothing was fixed/);
     await expect(reviewPacket(deps, T, 'end', 'review-frontend', { tree: tree(2), paths: ['b.ts'] })).rejects.toThrow(/after the final check/);
     const p = await reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(2), paths: ['b.ts'] });

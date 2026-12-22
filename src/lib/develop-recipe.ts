@@ -104,7 +104,8 @@ const END_FINAL_CHECK = `- The final check, ONCE, after the last PASS: \`dreamco
   ~60 s, for at most 15 min; still busy = run anyway, with at most 2 test workers, and record
   the load line. Then, each through \`dreamcontext builder heavy --\`, the task's Validation
   method when it is a command, the builds and generator scripts the change needs, and the
-  observed check below on that build. Nothing of this runs before the code PASS: measured over
+  observed check below on that build. Once a browser run is green, one more look at the same product code (the same script, or a
+  throwaway one) takes only a slot that is free now: exit 77 PROOF DEFERRED = go on and close. Nothing of this runs before the code PASS: measured over
   72 reviewed runs, a build or browser pass before the review was redone after its fixes in 83%
   of them. A fix after this check changed the code, so its re-run needs no \`--because\`. A run's own
   proof is the tests of its whole diff, the type checks and the build; the full suite is not
@@ -177,7 +178,10 @@ next packet refuses without it. A Major counts only with a concrete harm written
 without is recorded as Minor and opens no round. A class in its 2nd counted round asks for a
 redesign (a \`redesign:\` line); in its 3rd the loop stops and \`builder review status\` prints
 the owner's stop card: ask it as an owner card (a Super Agent never answers it), then record
-his pick with \`builder review decide\`. Rounds are never capped. A simple job's loop neither: past its review and one fix round it is a normal loop.`;
+his pick with \`builder review decide\`. Rounds are never capped. A simple job's loop neither: past its review and one fix round it is a normal loop.
+A PASS stands: Minors and Nits are never fixed after it, they go into your last reply. Only a red final
+check, or a change the owner asked for, opens another round, named in changes.md by an
+\`after-pass: <what went red>\` line (the packet refuses without it).`;
 
 /**
  * After a judge (2026-10-31): 13 minutes an hour went to re-running everything, more than the
