@@ -40,6 +40,7 @@ import {
   HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordCancelled, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
 } from '../../lib/run-budget.js';
 import { suiteGuard } from '../../lib/suite-guard.js';
+import { realPath } from '../../lib/real-path.js';
 import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES, SIMPLE_MAX_FILES, SIMPLE_MAX_LINES } from '../../lib/run-lane.js';
 import { laneHere } from '../../lib/lane-intent.js';
 import { acquireBrowserSlot } from '../../lib/builder-tools.js';
@@ -819,7 +820,9 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   // is free now; otherwise nothing runs and the job ends on its green tests (PROOF_DEFERRED_NEXT).
   const simpleNoWait = simpleProofNoWait(kind, laned?.pick, owner, opts.because);
   // A bigger job's EXTRA look does not stand in line either: its proof on this product code is there.
-  const product = kind === 'browser' && open && codeTop && tree ? productTree(recordToplevel(codeTop), tree) : null;
+  // The folder it runs in is part of it: `npm run verify:ui` in another package is another page.
+  const productCode = kind === 'browser' && open && codeTop && tree ? productTree(recordToplevel(codeTop), tree) : null;
+  const product = productCode && codeTop ? `${productCode} ${relative(codeTop, realPath(deps.cwd()))}` : null;
   const provedAt = !simpleNoWait && product && open && codeTop && !owner && opts.because === undefined
     ? extraProof(readBudget(budget), open, product, command, step?.target ?? '', { cwd: deps.cwd(), top: codeTop, nowMs: started })
     : null;
@@ -1000,7 +1003,8 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
           : `builder heavy: HARNESS: the check stopped in its own setup${scope ? `, and the ${HARNESS_FREE_RUNS} uncounted HARNESS runs on this code are spent: this one counts` : ''}. Fix the setup or the script.`);
       }
       if (code !== 0 && !cancelled && kind && scope && given === null) recordRed(budget, scope, target, Date.now(), recordable ? null : logPath);
-      if (product && open && !killed && !cancelled && !harness) recordProof(budget, open, product, command, code === 0, Date.now());
+      // One that ran into the ceiling is red too: the green before it stands no longer.
+      if (product && open && (!killed || killed === 'ceiling') && !cancelled && !harness) recordProof(budget, open, product, command, code === 0 && !killed, Date.now());
       recordCheck(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran, ended: Date.now(), exit: killed === 'ceiling' ? null : code, waits, ...(killed === 'ceiling' ? { reason: 'ceiling' } : {}) });
       held.release();
       resolveExit(cancelled ? HEAVY_CANCELLED_EXIT : code);

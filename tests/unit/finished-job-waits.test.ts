@@ -80,6 +80,16 @@ describe('a full suite hidden from the command line', () => {
     expect(ran()).toEqual(fine);
   }, 60_000);
 
+  it('reads each runner by its own flags: a word after Jest\'s --bail is a test, and a doubtful value is a name', async () => {
+    runner('jest');
+    const J = 'node_modules/.bin/jest';
+    const fine = ['--bail src/billing', '--ci --bail src/billing', '--bail billing', '--bail 1', 'src/billing --bail', '--maxWorkers src/billing', '--silent src/billing', 'run'];
+    expect(await run(fine.map((a) => `${J} ${a} || exit 9`).join('\n'))).toBe(0);
+    expect(ran()).toEqual(fine);
+    expect(await run(`${V} run --retry src/a\n`)).toBe(0);
+    for (const w of [`${J} $NONE`, `${J} --ci --bail`, `${J} --runInBand --maxWorkers 50%`, `${V} run --bail 1 --retry 2`]) expect(await run(`${w}\n`), w).toBe(HEAVY_OVER_BUDGET_EXIT);
+  }, 60_000);
+
   it('is off with --release, off a job branch, inside another runner, and once its check is over', async () => {
     expect(await run(`${V} run\n`, { release: 'the 0.50.8 release cut' })).toBe(0);
     put('node_modules/.bin/vitest', `#!/usr/bin/env node\nrequire('node:fs').appendFileSync(process.env.RAN, process.argv.slice(2).join(' ') + '\\n');\nif (process.argv.includes('outer.test.ts')) require('node:child_process').execFileSync(process.argv[1], ['run'], { stdio: 'inherit' });\n`);
@@ -93,6 +103,12 @@ describe('a full suite hidden from the command line', () => {
     expect(at(process.pid)).toBe(HEAVY_OVER_BUDGET_EXIT);
     expect(at(over)).toBe(0);
   }, 60_000);
+
+  it('a check inside a check carries one guard, its own, and keeps the other node options', () => {
+    const outer = suiteGuard(join(dir, 'a "b" c'), { NODE_OPTIONS: '--max-old-space-size=4096' }, 'a')!.env;
+    const inner = suiteGuard(join(dir, 'in'), outer, 'b')!.env.NODE_OPTIONS!;
+    expect(inner).toMatch(/^--max-old-space-size=4096 --require "[^"]*\/in\/suite-guard-\w+\.cjs"$/);
+  });
 
   it('a guard that cannot be set up lets the check run', () => {
     put('file', 'x');
