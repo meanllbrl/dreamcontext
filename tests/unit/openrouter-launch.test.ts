@@ -112,7 +112,7 @@ describe('C2: the bridge puts the key only in the app-server env', () => {
   const connect = () => writeFileSync(join(home, '.dreamcontext', 'openrouter-models.json'), JSON.stringify({ version: 1, models: [{ id: OR_ID, name: 'DeepSeek V4.1 Flash 1214', contextLength: 1048576, priceIn: 0.034, priceOut: 0.6, created: 1797206400, addedAt: '2026-12-20T00:00:00Z' }] }));
   const withKey = () => writeFileSync(join(home, '.dreamcontext', 'voice.json'), JSON.stringify({ openRouterKey: KEY }));
 
-  const run = async (model: string): Promise<Array<Record<string, unknown>>> => {
+  const run = async (model: string, takesCatalog?: (file: string) => boolean): Promise<Array<Record<string, unknown>>> => {
     const f = loadFixture('tool_call_read_only_on_request');
     const inner = replayFactory(f.transcript);
     const frames: Array<Record<string, unknown>> = [];
@@ -121,7 +121,7 @@ describe('C2: the bridge puts the key only in the app-server env', () => {
       { cwd: f.workspace, prompt: f.prompt, surface: 'automation', model },
       {
         write: (line: string) => { for (const l of line.split('\n').filter(Boolean)) { try { frames.push(JSON.parse(l)); } catch { /* not a frame */ } } },
-        env, home, brain: null, envGate: true, listMcp: () => [],
+        env, home, brain: null, envGate: true, listMcp: () => [], ...(takesCatalog ? { takesCatalog } : {}),
         clientFactory: { open: (o: { settings: unknown; environment: NodeJS.ProcessEnv }) => { opened.push({ settings: o.settings as Record<string, unknown>, environment: { ...o.environment } }); return inner.open(o as never); } } as never,
         runtimePolicyOverride: policyFor(f),
       },
@@ -142,6 +142,17 @@ describe('C2: the bridge puts the key only in the app-server env', () => {
     expect(args).not.toContain(KEY);
     expect(JSON.stringify(frames)).not.toContain(KEY);
     expect(JSON.stringify(frames)).not.toContain('Codex');
+  }, 40_000);
+
+  it('the run gets a model list of its own with the real window, only when this Codex reads it', async () => {
+    connect(); withKey();
+    let row: Record<string, unknown> = {};
+    await run(OR_ID, (file) => { row = JSON.parse(readFileSync(file, 'utf-8')).models[0]; return true; });
+    expect(row).toMatchObject({ slug: OR_ID, context_window: 1048576, max_context_window: 1048576 });
+    expect(String(opened[0]!.settings.launchArgs)).toContain('model_catalog_json=');
+    await run(OR_ID, () => false);
+    expect(String(opened[1]!.settings.launchArgs)).not.toContain('model_catalog_json');
+    expect(String(opened[1]!.settings.launchArgs)).toContain('model_context_window=1048576');
   }, 40_000);
 
   it('a ChatGPT Codex start carries no OpenRouter pair and no key', async () => {

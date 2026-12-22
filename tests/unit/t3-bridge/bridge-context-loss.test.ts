@@ -115,7 +115,7 @@ describe('a Codex chat hears the same notice (T3 replay)', () => {
     const out: Record<string, unknown>[] = [];
     let buf = '';
     const done = runBridgeStdio(
-      { tool: 'codex', cwd: f.workspace, model: f.model, mode: 'bypassPermissions', paneId: 'pane-codex-notice' },
+      { tool: 'codex', cwd: f.workspace, model: f.model, mode: 'default', paneId: 'pane-codex-notice' },
       {
         input, env: {}, home: mkdtempSync(join(tmpdir(), 'dc-codex-notice-')), brain,
         clientFactory: replayFactory(f.transcript), runtimePolicyOverride: policyFor(f),

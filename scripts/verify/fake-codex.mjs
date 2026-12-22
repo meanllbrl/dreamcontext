@@ -13,6 +13,7 @@
  *   ASYNCASK → an async question (`request_user_input_async`: Codex 0.164 ends the turn on an
  *              agentMessage with `delivery: "async"` and its `questions`); the next turn that
  *              carries "My answer: X" replies "PICKED X"
+ *   CTX=<used>/<window> → a short reply whose usage reports that context (window 0 = Codex names none)
  *   anything else → a short text reply. The tab name only
  *                                                          comes from the bridge's hidden follow-up turn.
  *
@@ -65,6 +66,8 @@ const SCENARIOS = [
  *  screen to open it mid-turn (phone-codex-live.mjs). */
 const SLOW_MS = 250;
 let slow = false;
+/** CTX in the prompt: what this chat's usage updates report from now on (context-ring.mjs). */
+let ctx = null;
 const TITLE = '\n\n```dream-view\n{"type":"title","text":"Codex verify chat"}\n```';
 
 let thread = '';
@@ -138,6 +141,10 @@ async function pump(entries, pos, from, scenario) {
     let frame = rehome(e.frame, from);
     // Responses to requests already answered (or never sent by this client) are not replayed.
     if (frame.id !== undefined && !frame.method) continue;
+    if (ctx && frame.method === 'thread/tokenUsage/updated') {
+      const at = { totalTokens: ctx.used, inputTokens: ctx.used, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 };
+      frame = { ...frame, params: { ...frame.params, tokenUsage: { ...frame.params.tokenUsage, total: at, last: at, modelContextWindow: ctx.window || null } } };
+    }
     // An async question arrives whole, on its item/completed, as in a real Codex 0.164 rollout.
     if (asyncAsk && scenario === 'simple') {
       const item = frame.params?.item;
@@ -205,6 +212,8 @@ async function onRequest(msg) {
       }
       wantTitle = text.includes('dreamcontext_tab_title');
       slow = /\bSLOW\b/.test(text);
+      const size = text.match(/\bCTX=(\d+)\/(\d+)/);
+      if (size) ctx = { used: Number(size[1]), window: Number(size[2]) };
       turnSeq += 1;
       const scenario = SCENARIOS.find(([re]) => re.test(text))?.[1] ?? 'simple';
       log(`turn/start "${text.slice(0, 60)}" → ${scenario}`);

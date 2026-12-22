@@ -19,7 +19,9 @@ import { join } from 'node:path';
 import { codexChildEnv, codexCommand } from '../codex-bin.js';
 import { BridgeOpenTimeout, BridgeSession, toolLabel, type BridgeSessionOptions } from './session.js';
 import { isOpenRouterId } from '../model-id.js';
+import { contextWindowOf } from '../context-window.js';
 import { openRouterModel } from '../openrouter/catalog.js';
+import { codexTakesCatalog, writeRunCatalog } from '../openrouter/codex-catalog.js';
 import { OPENROUTER_KEY_ENV, openRouterKey } from '../openrouter/key.js';
 import { NO_KEY_LINE, OWNER_EXCLUDE_UNREAD_LINE, isModelMetadataNotice, isOpenRouterLine, notConnectedLine, openRouterErrorLine, openRouterLaunch, ownerShellExclude, statusInError, toolLabelFor } from '../openrouter/launch.js';
 import { syncAntigravitySkills } from '../antigravity-skills.js';
@@ -267,6 +269,8 @@ export interface StdioDeps {
   readonly codexKit?: (o: CodexKitOptions) => CodexKit;
   /** Tests: stands in for `codex mcp list --json`. */
   readonly listMcp?: () => CodexListedServer[] | null;
+  /** Tests: does the installed Codex read our model list? */
+  readonly takesCatalog?: (file: string) => boolean;
   /** Tests: stands in for a transient Codex's `mcpServerStatus/list` (the sign-in state per server). */
   readonly probeAuth?: typeof probeCodexMcp;
   /** Called by `/clear` after the fresh thread opened (consumes the handoff record). What it
@@ -526,7 +530,10 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     rmSync(privateTmp, { recursive: true, force: true });
     return 1;
   }
-  const orPairs = orRow && own ? openRouterLaunch({ model: orRow.id, contextLength: orRow.contextLength, ownerExclude: own.exclude }) : [];
+  // The model's real window reaches Codex only through a list of ours (codex-catalog.ts).
+  const takesCatalog = deps.takesCatalog ?? ((file: string) => !!binaryPath && codexTakesCatalog({ bin: binaryPath, file, env: scrubbedCodexEnv(childEnv), cwd: args.cwd, home }));
+  const orCatalog = orRow ? writeRunCatalog(privateTmp, orRow.id, orRow.contextLength) : null;
+  const orPairs = orRow && own ? openRouterLaunch({ model: orRow.id, contextLength: orRow.contextLength, ownerExclude: own.exclude, catalogFile: orCatalog && takesCatalog(orCatalog) ? orCatalog : null }) : [];
   // A narrow surface hears from Codex which servers exist, and starts with none but its own.
   const listMcp = deps.listMcp ?? (() => {
     const r = spawnSync(binaryPath ?? (process.platform === 'win32' ? 'codex.cmd' : 'codex'), ['mcp', 'list', '--json'], { cwd: args.cwd, env: scrubbedCodexEnv(childEnv), encoding: 'utf-8', timeout: MCP_LIST_LIMIT_MS, shell: process.platform === 'win32' });
@@ -790,6 +797,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       tool: args.tool,
       cwd: args.cwd,
       model: args.model,
+      windowOf: (model) => contextWindowOf({ tool: args.tool, model, home, ...(account ? { codexDir: account.shadowHomePath } : {}) }),
       ...(args.effort ? { effort: args.effort } : {}),
       mode: startMode,
       paneId: args.paneId || randomUUID(),
@@ -865,11 +873,11 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     }
   }
 
-  const ack = (requestId: unknown, error?: string): void => {
+  const ack = (requestId: unknown, error?: string, response: Record<string, unknown> = {}): void => {
     if (typeof requestId !== 'string') return;
     emit(error
       ? { type: 'control_response', response: { subtype: 'error', request_id: requestId, error } }
-      : { type: 'control_response', response: { subtype: 'success', request_id: requestId, response: {} } });
+      : { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
   };
 
   // One frame at a time: a steer must not race the turn it steers. The snapshot is read first,
@@ -1040,7 +1048,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           if (orModelSwitch(req.model)) { ack(frame.request_id, OR_MODEL_REOPENS); return; }
           // The owner's pick always wins over a model the ladder put in: nothing is set back.
           if (typeof req.model === 'string' && req.model) { session.setModel(req.model); currentModel = req.model; ladder.ownerSetModel(); }
-          ack(frame.request_id);
+          // The new model's window rides the answer, so the ring moves with the pick, not a turn later.
+          ack(frame.request_id, undefined, { context_window: session.wire.contextWindow });
           return;
         case 'stop_task': {
           // One sub-agent's card asked to stop. The tool says whether it can (Codex can close one).

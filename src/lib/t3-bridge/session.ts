@@ -79,6 +79,8 @@ export interface BridgeSessionOptions {
   readonly tool: 'codex' | 'claude' | InstanceTool;
   readonly cwd: string;
   readonly model: string;
+  /** The window of a model before its run reported one (context-window.ts). */
+  readonly windowOf?: (model: string) => number | null;
   readonly effort?: string;
   readonly mode: string;
   /** The pane's stable id: T3's app thread id, so every T3 id stays scoped to this pane. */
@@ -476,7 +478,7 @@ export class BridgeSession {
     this.mode = opts.mode;
     this.model = opts.model;
     this.effort = opts.effort ?? '';
-    this.wire = new ToWire({ tool: opts.tool, model: opts.model, cwd: opts.cwd, permissionMode: opts.mode, threadId: opts.paneId, ...(opts.onSidechain ? { onSidechain: opts.onSidechain } : {}), ...(opts.onCompacting ? { onCompacting: opts.onCompacting } : {}) });
+    this.wire = new ToWire({ tool: opts.tool, model: opts.model, cwd: opts.cwd, permissionMode: opts.mode, threadId: opts.paneId, ...(opts.windowOf ? { windowOf: opts.windowOf } : {}), ...(opts.onSidechain ? { onSidechain: opts.onSidechain } : {}), ...(opts.onCompacting ? { onCompacting: opts.onCompacting } : {}) });
   }
 
   static async open(opts: BridgeSessionOptions): Promise<BridgeSession> {

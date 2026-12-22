@@ -244,6 +244,26 @@ export function priceForModelId(model: string): TokenPrice {
 export const SMALL_WINDOW_MODEL =
   /haiku-4|haiku-3|3-haiku|3-opus|3-[57]-sonnet|opus-4-[01]\b|opus-4-5\b|sonnet-4-[05]\b|-4-\d{8}/;
 
+/**
+ * A Claude model's context window, in tokens. 1M is the DEFAULT and 200K the exception: every
+ * model Claude Code offers today has a 1M window, and an unrecognised Claude id is far more likely
+ * to be a NEW model than a retired one.
+ *
+ * The `[1m]` marker is honoured but is not the only signal: a transcript's `message.model` is
+ * always the bare id (`claude-opus-5`) even when the session runs the `[1m]` variant. The observed
+ * footprint can only ever promote: a session cannot be at 130% of its window, so exceeding 200K IS
+ * evidence of the larger one.
+ *
+ * Claude only. Any other tool's window is `contextWindowOf` (context-window.ts). MIRRORED as
+ * `contextLimitFor` in dashboard/src/lib/agentComposer.ts.
+ */
+export function claudeWindow(usedTokens: number, modelId: string): number {
+  if (usedTokens > 200_000) return 1_000_000;
+  const id = modelId.toLowerCase();
+  if (id.includes('1m')) return 1_000_000;
+  return SMALL_WINDOW_MODEL.test(id) ? 200_000 : 1_000_000;
+}
+
 /** Sleep ids older builds wrote into `.config.json` and `sleep config set`: still accepted
  *  (an existence contract: a brain configured with `claude-opus-5` must keep working). */
 export const LEGACY_SLEEP_MODEL_IDS = ['claude-opus-5', 'claude-sonnet-5', 'claude-haiku-4-5'] as const;

@@ -207,7 +207,7 @@ export function readOnlyAllows(toolName: string, input: unknown, scope?: ReadOnl
 }
 
 /** `write` and the fakes stand in for stdout and Codex in tests. */
-export interface RunDeps extends Partial<Pick<StdioDeps, 'clientFactory' | 'runtimePolicyOverride' | 'home' | 'listMcp'>> {
+export interface RunDeps extends Partial<Pick<StdioDeps, 'clientFactory' | 'runtimePolicyOverride' | 'home' | 'listMcp' | 'takesCatalog'>> {
   readonly write?: (line: string) => void;
   /** Where the start receipt goes (default stderr). */
   readonly writeErr?: (line: string) => void;
@@ -405,6 +405,7 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
       ...(deps.home ? { home: deps.home } : {}),
       ...(deps.clientFactory ? { clientFactory: deps.clientFactory } : {}),
       ...(deps.listMcp ? { listMcp: deps.listMcp } : {}),
+      ...(deps.takesCatalog ? { takesCatalog: deps.takesCatalog } : {}),
       ...(deps.runtimePolicyOverride ? { runtimePolicyOverride: deps.runtimePolicyOverride } : {}),
       ...(brain ? { brain } : {}),
       onResult: (session, frame) => {

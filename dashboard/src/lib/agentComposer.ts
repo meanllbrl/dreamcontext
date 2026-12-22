@@ -453,13 +453,36 @@ export interface ContextBand {
   frac: number;
 }
 
+/**
+ * The ladder fitted to the running model's window. A window of 1M or more, or an unknown one, keeps
+ * it as written. On a smaller one both rungs land before the point where the tool compacts by itself
+ * (~90% of the window; Codex measured at 94%): firm up to 68k and severe up to 45k ahead of it, the
+ * same leads Claude's learned compaction points use (context-watch.ts), as shares of a small window
+ * so a tiny one still has two rungs. Only ever lowers a rung; fitting twice changes nothing.
+ *
+ * MIRRORED in src/lib/setup-config.ts, the owner (tests/unit/context-window.test.ts).
+ */
+export function fitLadderToWindow<T extends { nudgeAt: number; hardAt: number; remindEvery?: number }>(ladder: T, window: number | null | undefined): T {
+  if (!window || !Number.isFinite(window) || window <= 0 || window >= 1_000_000) return ladder;
+  const end = window * 0.9;
+  const nudgeAt = Math.floor(Math.min(ladder.nudgeAt, end - Math.min(68_000, end * 0.4)));
+  const hardAt = Math.floor(Math.max(nudgeAt, Math.min(ladder.hardAt, end - Math.min(45_000, end * 0.25))));
+  if (nudgeAt === ladder.nudgeAt && hardAt === ladder.hardAt) return ladder;
+  return {
+    ...ladder, nudgeAt, hardAt,
+    ...(ladder.remindEvery === undefined ? {} : { remindEvery: Math.min(ladder.remindEvery, Math.max(10_000, hardAt - nudgeAt)) }),
+  };
+}
+
 /** The two edges a pane's `context_handoff` frame carries (a Super child's are 250k / 400k), or
- *  the mirrored human pair when the frame has not arrived or is malformed. */
-export function bandEdgesOf(state: { nudgeAt?: unknown; hardAt?: unknown } | null | undefined): readonly number[] {
+ *  the mirrored human pair when the frame has not arrived or is malformed.
+ *  `window` = the running model's: on a smaller one the edges move with the hand-off reminder's. */
+export function bandEdgesOf(state: { nudgeAt?: unknown; hardAt?: unknown } | null | undefined, window?: number | null): readonly number[] {
   const a = state?.nudgeAt;
   const b = state?.hardAt;
-  if (typeof a === 'number' && typeof b === 'number' && Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > a) return [a, b];
-  return CONTEXT_BAND_EDGES;
+  const own = typeof a === 'number' && typeof b === 'number' && Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > a;
+  const at = fitLadderToWindow({ nudgeAt: own ? a : CONTEXT_BAND_EDGES[0], hardAt: own ? b : CONTEXT_BAND_EDGES[1] }, window);
+  return [at.nudgeAt, at.hardAt];
 }
 
 export function contextBands(used: number, limit: number, bandEdges: readonly number[] = CONTEXT_BAND_EDGES): ContextBand[] {
@@ -808,7 +831,14 @@ export interface SessionStats {
  * (`chat/ContextReadout.tsx`) is replaced by the redesigned ring. A type whose home is a
  * deleted file is a type that gets re-declared three times.
  */
-export type ContextUsage = { used: number; limit: number; pct: number };
+export type ContextUsage = { used: number; /** null = nobody knows the window: no percentage. */ limit: number | null; pct: number | null };
+
+/** A reading from its two numbers; a window nobody knows (null) gives no percentage. */
+export function contextReading(used: number, limit: number | null | undefined): ContextUsage {
+  return limit && limit > 0
+    ? { used, limit, pct: Math.min(100, Math.round((used / limit) * 100)) }
+    : { used, limit: null, pct: null };
+}
 
 /** Model ids whose context window is 200K rather than 1M: the Haiku 4.x/3 line, and the
  *  Opus/Sonnet generations before 4.6. Everything the CLI can run today — Opus 4.6+, Opus 5,
@@ -820,7 +850,8 @@ export const CONTEXT_WINDOW_SMALL = 200_000;
 export const CONTEXT_WINDOW_LARGE = 1_000_000;
 
 /**
- * The running model's context window, in tokens.
+ * A CLAUDE model's context window, in tokens. MIRRORS `claudeWindow` in src/lib/model-facts.ts.
+ * Another tool's window comes from the server on the wire (`TurnUsage.window`), never from here.
  *
  * 1M is the DEFAULT and 200K the exception — the inverse of what this used to be. That
  * inversion is the whole point: every model Claude Code offers today (Opus 4.6+, Opus 5,
@@ -919,7 +950,7 @@ export interface UsageLimit {
    *  `handoffAt` is present ONLY when this pane has context handoff ON: it is the token
    *  threshold the bar draws its marker tick at, and the number the meta line words itself
    *  around. Absent ⇒ the row renders exactly as it did before the feature. */
-  detail?: { used: number; limit: number; handoffAt?: number };
+  detail?: { used: number; limit: number | null; handoffAt?: number };
   /** Weekly only, when a per-model cap is the binding one. */
   scope?: string;
 }
@@ -975,13 +1006,13 @@ export function usageLimits(
     // the window limit would put the tick on (or off) the right edge, where it reads as
     // a rendering bug rather than as a threshold. A 1M-token window with a 200k handoff
     // is the common case and lands at 20%.
-    const handoffAt = handoff?.enabled && handoff.nudgeAt > 0 && handoff.nudgeAt < ctx.limit
+    const handoffAt = handoff?.enabled && handoff.nudgeAt > 0 && ctx.limit !== null && handoff.nudgeAt < ctx.limit
       ? handoff.nudgeAt
       : undefined;
     limits.push({
       key: 'context',
       title: 'Context window',
-      percent: Math.min(100, Math.max(0, ctx.pct)),
+      percent: Math.min(100, Math.max(0, ctx.pct ?? 0)),
       resetsAt: null,
       detail: { used: ctx.used, limit: ctx.limit, ...(handoffAt !== undefined ? { handoffAt } : {}) },
     });

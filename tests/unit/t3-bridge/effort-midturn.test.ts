@@ -18,7 +18,7 @@ describe('/effort mid-turn', () => {
     const out: Record<string, unknown>[] = [];
     let buf = '';
     const done = runBridgeStdio(
-      { tool: 'codex', cwd: f.workspace, model: f.model, mode: 'bypassPermissions', paneId: 'pane-effort-mid' },
+      { tool: 'codex', cwd: f.workspace, model: f.model, mode: 'default', paneId: 'pane-effort-mid' },
       {
         input, env: {}, home: mkdtempSync(join(tmpdir(), 'dc-effort-mid-')),
         clientFactory: replayFactory(f.transcript), runtimePolicyOverride: policyFor(f),
