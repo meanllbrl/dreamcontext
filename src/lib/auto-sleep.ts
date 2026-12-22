@@ -453,6 +453,8 @@ export function reviewMarkEvent(o: {
   run?: string;
   atCommit: ReadonlySet<string> | null;
   shown?: ReadonlySet<string> | null;
+  /** Brain-diff lines against `commit` at the close (the sleep's own output): the score counts only lines beyond it. */
+  diffBase?: number;
   coordinator?: { sha?: string | null; model?: string | null; mac?: string | null };
 }): RecordEvent & { reviewedEids: string[]; coordinator?: { sha?: string | null; model?: string | null; mac?: string | null } } {
   const close = Date.parse(o.at);
@@ -469,6 +471,7 @@ export function reviewMarkEvent(o: {
     eid: o.eid, id: 'review', ev: 'reviewed', at: o.at, by: 'sleep', commit: o.commit,
     ...(o.run ? { run: o.run } : {}),
     reviewedEids,
+    ...(o.diffBase && o.diffBase > 0 ? { diffBase: Math.round(o.diffBase) } : {}),
     ...(o.coordinator ? { coordinator: o.coordinator } : {}),
   };
 }
@@ -537,22 +540,26 @@ function fileLines(path: string): number {
   } catch { return 0; }
 }
 
+/** Files that are no memory: a backup a migration keeps or drops (`RULES.json.bak`) is never brain work. */
+const SCORE_DIFF_EXCLUDE = [':(exclude,glob)**/*.bak'] as const;
+
 /**
  * Brain-diff lines not in the reviewed commit tree (D8): added plus deleted lines of the memory
  * folders between the mark's commit and the working tree, plus the lines of new untracked files.
+ * Backups (`*.bak`) count nothing: dropping a 3,000-line rules backup is no new knowledge.
  */
 export function brainDiffLinesSince(contextRoot: string, commit: string): number {
   if (!/^[0-9a-f]{7,64}$/i.test(commit)) return 0;
   const dirs = SCORE_DIFF_DIRS.filter((d) => existsSync(join(contextRoot, d)));
   if (dirs.length === 0) return 0;
-  const num = gitOut(contextRoot, ['diff', '--relative', '--numstat', commit, '--', ...dirs]);
+  const num = gitOut(contextRoot, ['diff', '--relative', '--numstat', commit, '--', ...dirs, ...SCORE_DIFF_EXCLUDE]);
   if (num === null) return 0;
   let n = 0;
   for (const l of num.split('\n')) {
     const m = /^(\d+)\t(\d+)\t/.exec(l);
     if (m) n += Number(m[1]) + Number(m[2]);
   }
-  const untracked = gitOut(contextRoot, ['ls-files', '--others', '--exclude-standard', '--', ...dirs]);
+  const untracked = gitOut(contextRoot, ['ls-files', '--others', '--exclude-standard', '--', ...dirs, ...SCORE_DIFF_EXCLUDE]);
   for (const rel of (untracked ?? '').split('\n').map((x) => x.trim()).filter(Boolean)) n += fileLines(join(contextRoot, rel));
   return n;
 }
@@ -638,7 +645,9 @@ export function reviewSignals(contextRoot: string, fold: Fold, state: Pick<Sleep
   const mark = fold.reviewed;
   if (mark) {
     try { out.reviewed = reviewedEventSet(contextRoot, fold) ?? undefined; } catch { out.reviewed = new Set([mark.eid]); }
-    try { out.brainDiffLines = brainDiffLinesSince(contextRoot, mark.commit); } catch { out.brainDiffLines = 0; }
+    // The mark names the commit the packet was built on, so the sleep's own output (changelog,
+    // records, PRDs) sits in the diff after it; `diffBase` is that diff at the close, never counted again.
+    try { out.brainDiffLines = Math.max(0, brainDiffLinesSince(contextRoot, mark.commit) - (mark.diffBase ?? 0)); } catch { out.brainDiffLines = 0; }
   }
   try {
     const since = mark?.at ?? state.last_consolidated_at ?? undefined;
