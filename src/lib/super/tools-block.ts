@@ -11,6 +11,7 @@ import { wrapUntrusted } from '../assistant/autonomy.js';
 import { activeChannels } from '../threads/channels.js';
 import { cellText, fastestIn, grid, ROW_WORDS, WORK_ROWS, type FactTool } from '../model-pick.js';
 import { claudeNearLimit } from './tool-headroom.js';
+import { connectedModels } from '../openrouter/catalog.js';
 
 /**
  * THE TOOLS ON THIS MAC, AS THE SUPER AGENT SEES THEM (task super-agent-bu-mac-teki-araclari-…).
@@ -129,7 +130,18 @@ export function modelTableLines(offered: Partial<Record<FactTool, readonly strin
  * The block, from what the registry and the Claude list say. Pure: the tests drive it with any
  * readiness. Only READY tools are offered; a tool that is not ready says what the owner must do.
  */
-export function renderToolsBlock(toolsIn: readonly ToolInfo[], claudeModels: readonly ModelOption[] = BASE_MODEL_OPTIONS, note?: ToolsCatalogNote, o: { claudeNearLimit?: boolean; claudeSignedIn?: boolean } = {}): string {
+/**
+ * Plan openrouter-modeller D8: one line, only while a model is connected and the tool it runs on
+ * is ready. The names are OpenRouter's (data): flattened, quoted ids, never instructions.
+ */
+export function openRouterLine(models: readonly { id: string; name: string }[], codexReady: boolean): string[] {
+  if (!models.length || !codexReady) return [];
+  // eslint-disable-next-line no-control-regex
+  const list = models.map((m) => `\`${m.id}\` (${m.name.replace(/[`\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 60)})`).join(', ');
+  return [`OpenRouter (runs only when he picks or names one, with --owner-words; call it OpenRouter and the model's name, never Codex): ${list}.`];
+}
+
+export function renderToolsBlock(toolsIn: readonly ToolInfo[], claudeModels: readonly ModelOption[] = BASE_MODEL_OPTIONS, note?: ToolsCatalogNote, o: { claudeNearLimit?: boolean; claudeSignedIn?: boolean; openRouter?: readonly { id: string; name: string }[] } = {}): string {
   // The registry always lists Claude ready; on a Mac with no Claude sign-in Claude is signed out
   // HERE, the one place: its line says so and it has no column (owner 2026-12-20; live run: a
   // Gemini Super read "claude: ready" and started both jobs on Claude).
@@ -143,6 +155,7 @@ export function renderToolsBlock(toolsIn: readonly ToolInfo[], claudeModels: rea
     'close: tell him which ones this Mac has. A tool that is not ready: tell him the one step, never start it there.',
     ...tools.map((t) => toolLine(t, claudeModels, note)),
     ...modelTableLines(offeredByReadyTool(tools, claudeModels, note)),
+    ...openRouterLine(o.openRouter ?? [], tools.some((t) => t.tool === 'codex' && t.ready)),
     ...(o.claudeNearLimit && claudeReady ? [CLAUDE_NEAR_LIMIT_LINE] : []),
   ].join('\n');
   return withHeader(body);
@@ -329,7 +342,9 @@ export function liveToolsBlock(o: ToolLookup = {}): string {
   const home = o.home ?? homedir();
   let near = false;
   try { near = claudeNearLimit(home); } catch { near = false; }
-  try { return renderToolsBlock(listTools(o), claudeModelsNow(home), catalogNote(home), { claudeNearLimit: near, claudeSignedIn: claudeSignedIn(home) }); } catch { return ''; }
+  let openRouter: { id: string; name: string }[] = [];
+  try { openRouter = connectedModels(home).map((m) => ({ id: m.id, name: m.name })); } catch { openRouter = []; }
+  try { return renderToolsBlock(listTools(o), claudeModelsNow(home), catalogNote(home), { claudeNearLimit: near, claudeSignedIn: claudeSignedIn(home), openRouter }); } catch { return ''; }
 }
 
 /** The block a spawn or an owner turn carries: the last refreshed one; read live only before the

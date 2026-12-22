@@ -47,7 +47,8 @@ export interface WindowVerbDeps {
   focus: (sid: string, paneId: string) => void;
   /** Respawns the chat in the new mode, at its next turn boundary. */
   setMode: (sid: string, mode: ChatMode) => 'now' | 'after-turn';
-  setModel: (sid: string, model: string) => boolean;
+  /** 'openrouter': refused, an OpenRouter model (or a move off one) is his pick in the model picker. */
+  setModel: (sid: string, model: string) => 'ok' | 'not-running' | 'openrouter';
   setEffort: (sid: string, level: string) => boolean;
   /** Busy: steered into the running turn; asking: queued behind the open card; idle: sent. A
    *  `lead` line (super send, a big idle child) goes ahead of the text only on the idle branch. */
@@ -169,7 +170,9 @@ export async function runWindowVerb(deps: WindowVerbDeps, verb: string, args: Re
   }
   if (verb === 'model') {
     const model = typeof args.model === 'string' ? args.model : '';
-    if (!deps.setModel(t.sid, model)) return { ok: false, error: 'that chat is not running' };
+    const set = deps.setModel(t.sid, model);
+    if (set === 'not-running') return { ok: false, error: 'that chat is not running' };
+    if (set === 'openrouter') return { ok: false, error: 'an OpenRouter model is his own pick: he moves a chat onto or off one in the model picker' };
     return { ok: true, result: { tab: t.tab, model, applies: 'from the next turn' } };
   }
   if (verb === 'effort') {

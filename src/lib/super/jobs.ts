@@ -3,6 +3,7 @@ import { sanitizeModel } from '../claude-args.js';
 import { MAX_BRIEF, MAX_TITLE, OWED_ID_RE, SUPER_SLUG_RE, TASK_SLUG_RE, type SuperChildTool } from './types.js';
 import { WHERE_TARGETS, isWhereTarget, type WhereTarget } from './where.js';
 import { parseMcpNames } from './lean-mcp.js';
+import { isOpenRouterEngine, isOpenRouterId, toolForModelId } from '../model-id.js';
 import { ownerBrief } from './owner-brief.js';
 
 /**
@@ -94,8 +95,11 @@ export function parseJob(b: Record<string, unknown>): { job: Job } | { error: st
   if (step && !OWED_ID_RE.test(step)) return { error: 'step is an owed id (o<n>) from a kind=step line' };
   const mcp = parseMcpNames(b.mcp);
   if ('error' in mcp) return { error: mcp.error };
-  const tool = str(b.tool);
+  // An OpenRouter model runs on Codex on every lead (plan openrouter-modeller D9): a call naming
+  // none takes Codex here too, so a raw route call never starts it on Claude.
+  const tool = str(b.tool) ?? toolForModelId(model) ?? undefined;
   if (tool && tool !== 'claude' && tool !== 'codex' && tool !== 'antigravity') return { error: 'tool must be claude, codex or antigravity' };
+  if (model && isOpenRouterId(model) && !isOpenRouterEngine(tool)) return { error: `${model} is an OpenRouter model: it runs on Codex (--tool codex)` };
   const laneIntent = str(b.laneIntent);
   if (laneIntent && laneIntent !== 'fast' && laneIntent !== 'full') return { error: 'laneIntent must be fast or full' };
   if (laneIntent && !worktree) return { error: '--fast and --full need --worktree: the lane lives in the worktree' };

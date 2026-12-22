@@ -328,7 +328,10 @@ function WebFile({ elementId, file, title, active, size, zoomBridge, desktop, on
   const [attempt, setAttempt] = useState(0);
   const [granting, setGranting] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const access = useFileAccess(agentFileUrl(vault, file.path, { raw: true }), attempt);
+  // A web page is asked about as itself (`page=1`, streamed): a page over the themed reader's cap
+  // still opens (the reader falls back to the streamed frame), so only the stream's ceiling counts.
+  const isPage = /\.html?$/i.test(file.path);
+  const access = useFileAccess(agentFileUrl(vault, file.path, isPage ? { page: true } : { raw: true }), attempt);
 
   const allow = (path: string) => {
     setGranting(true);

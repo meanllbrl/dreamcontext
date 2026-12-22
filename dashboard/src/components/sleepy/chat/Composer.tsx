@@ -102,7 +102,7 @@ import { recordPhoneEvent } from '../../../lib/phoneConnLog';
 import { REPLY_TO_RE } from '../../../lib/superTypes';
 import { useStageCards } from '../super/stageCards';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
-import { isDefaultTool, toolLabel } from '../../../lib/runtimeTools';
+import { isDefaultTool, isOpenRouterModel, openRouterModelName, toolLabel } from '../../../lib/runtimeTools';
 import { useChatPanelBus } from './ChatSidePanel';
 import { GlobeGlyph, TerminalGlyph } from '../super/PagePanelView';
 import { rememberLastChat } from '../../handsfree/phone/phoneRecord';
@@ -3114,7 +3114,7 @@ export function Composer({
   // works (a disabled textarea drops focus to <body>, killing surface-level chords).
   const disabled = !canWrite;
   // A chat on another tool whose list has not come names its tool, never an invented model.
-  const modelLabel = modelLabelFor(modelConfig, model) || toolLabel(session.tool);
+  const modelLabel = (isOpenRouterModel(model) ? openRouterModelName(model) : modelLabelFor(modelConfig, model)) || toolLabel(session.tool, undefined, model);
   // This Mac's Eco Plus, live (Settings → Chat → Tasarruf modu): the chip's tag and the menu's line.
   const [ecoPlus, setEcoPlus] = useState(() => readAgentSettings().ecoPlus);
   useEffect(() => onAgentSettings((c) => setEcoPlus(c.ecoPlus)), []);
@@ -3206,7 +3206,7 @@ export function Composer({
     const ownTool = mode === 'super' ? s.superTool : saved.tool;
     const codex = !!ownTool;
     const [m, e] = mode === 'super' ? [s.superModel, s.superEffort] : [saved.model, saved.effort];
-    const value = [codex ? toolLabel(ownTool) : '', m ? (codex ? m : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), e].filter(Boolean).join(' · ');
+    const value = [codex ? toolLabel(ownTool, undefined, m) : '', m ? (codex ? openRouterModelName(m) : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), isOpenRouterModel(m) ? '' : e].filter(Boolean).join(' · ');
     return t('shell.composer.newChats').replace('{value}', value);
   };
   /** Who this box talks to: the agent, else the tool this chat runs on. */
@@ -3215,7 +3215,7 @@ export function Composer({
   const memberKnown = !!agentSummary;
   const memberLabel = useMemo(() => (memberKnown ? <MemberAutonomy slug={agent} variant="composer" /> : undefined), [memberKnown, agent]);
   // The tool's own name from the registry (`/api/agent-runtime/tools`): "Gemini is working…".
-  const speaker = agent ? agentName : toolLabel(isDefaultTool(session.tool) ? '' : session.tool);
+  const speaker = agent ? agentName : toolLabel(isDefaultTool(session.tool) ? '' : session.tool, undefined, model);
   const stableAccountChange = useStableHandler((id: string) => { onAccountChange?.(id); menu.close(); });
   const stableHandoffChange = useStableHandler((enabled: boolean) => onContextHandoffChange?.(enabled));
   const stablePick = useStableHandler((kind: 'files' | 'folders', close: () => void) => { void pickPaths(kind, close); });
@@ -3426,7 +3426,7 @@ export function Composer({
                   ? { onRetry: () => { retryChip(att.id); closeRefPop(); } }
                   : {})}
                 {...(chipMedia(att) ? { media: chipMedia(att) } : {})}
-                {...(isDefaultTool(session.tool) ? {} : { toolName: toolLabel(session.tool) })}
+                {...(isDefaultTool(session.tool) ? {} : { toolName: toolLabel(session.tool, undefined, model) })}
               />
             ) : null;
           })()}

@@ -30,15 +30,15 @@ vi.mock('../../src/lib/t3-bridge/registry.js', async (orig) => ({
   listTools: () => fake.ready.map((tool) => ({ tool, ready: true, models: [] })),
 }));
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, resetSuperIndex } from '../../src/lib/super/store.js';
-import { emptySuperState } from '../../src/lib/super/types.js';
-import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
+import { emptySuperState, msgRef } from '../../src/lib/super/types.js';
+import { _resetSuperInbox, markSuperEventTurn, noteSuperOwnerMsg } from '../../src/lib/super/inbox.js';
 import { resetCapacityForTests } from '../../src/lib/super/capacity.js';
 import { handleSuperVerb, _setDelegateWaitsForTests } from '../../src/server/routes/super.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
@@ -214,5 +214,64 @@ describe('the delegate route wiring', () => {
     const r = await delegate({ prompt: 'Build the export.', brief: 'export', mode: 'develop', tool: 'codex' });
     expect(args()).toMatchObject({ tool: 'codex', model: 'gpt-6.2-sol', account: 'primary' });
     expect(String((r.json.result as { filled?: string }).filled)).toContain('code cell');
+  });
+
+  describe('an OpenRouter model (plan openrouter-modeller D8, D9)', () => {
+    const OR_ID = 'deepseek/deepseek-v4.1-flash-1214';
+    const said = (words: string) => { markSuperEventTurn('sup-1', false); noteSuperOwnerMsg('sup-1', msgRef(words), { words }); };
+    beforeEach(() => {
+      const home = process.env.HOME!;
+      mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+      writeFileSync(join(home, '.dreamcontext', 'openrouter-models.json'), JSON.stringify({
+        models: [{ id: OR_ID, name: 'DeepSeek V4.1 Flash 1214', contextLength: 1_000_000, priceIn: 0.03, priceOut: 0.6, created: null, addedAt: '2026-12-20' }],
+      }));
+    });
+    afterEach(() => { markSuperEventTurn('sup-1', false); rmSync(join(process.env.HOME!, '.dreamcontext', 'openrouter-models.json'), { force: true }); });
+
+    it('his words naming it: starts on Codex with the id, though the call named no tool (a Claude Super)', async () => {
+      said('bunu deepseek flash ile yap');
+      const r = await delegate({ prompt: 'Build the export.', brief: 'export', mode: 'develop', model: OR_ID, ownerWords: 'bunu deepseek flash ile yap' });
+      expect(r.json.error).toBeUndefined();
+      expect(commands()).toHaveLength(1);
+      expect(args()).toMatchObject({ tool: 'codex', model: OR_ID });
+    });
+
+    it('no words naming it: model_owner_only; nothing starts', async () => {
+      said('export ekranını düzelt');
+      const r = await delegate({ prompt: 'Build the export.', brief: 'export', mode: 'develop', tool: 'codex', model: OR_ID });
+      expect(r.status).toBe(400);
+      expect(r.json).toMatchObject({ error: 'model_owner_only' });
+      expect(commands()).toHaveLength(0);
+    });
+
+    it('not connected on this Mac: model_not_connected; nothing starts', async () => {
+      said('qwen ile yap: qwen/qwen-9-coder');
+      const r = await delegate({ prompt: 'Build the export.', brief: 'export', mode: 'develop', model: 'qwen/qwen-9-coder' });
+      expect(r.status).toBe(400);
+      expect(r.json).toMatchObject({ error: 'model_not_connected' });
+      expect(commands()).toHaveLength(0);
+    });
+
+    it('a successor naming no model or tool takes the old one\'s OpenRouter model on Codex, never Claude (r1 edge-cases-2)', async () => {
+      const OLD = '0b1e5a52-4c8e-4d7e-9a1b-2f3c4d5e6f70';
+      const state = JSON.parse(readFileSync(join(root, SUPER_STATE_REL), 'utf-8')) as Record<string, unknown>;
+      state.children = { [OLD]: { sessionId: OLD, brief: 'export', startedAt: Date.now() - 60_000, endedAt: Date.now() - 1_000, mode: 'develop', model: OR_ID, tool: 'codex' } };
+      writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify(state));
+      said('devam et');
+      await delegate({ prompt: 'Carry on with the export.', brief: 'export', mode: 'develop', succeeds: OLD });
+      expect(commands()).toHaveLength(1);
+      expect(args()).toMatchObject({ tool: 'codex', model: OR_ID });
+      // Told another tool: it keeps that tool, never the OpenRouter id.
+      frames.length = 0;
+      await delegate({ prompt: 'Carry on with the export.', brief: 'export', mode: 'develop', succeeds: OLD, tool: 'antigravity' });
+      for (const c of commands()) expect((c.args as Record<string, unknown>).model).not.toBe(OR_ID);
+    });
+
+    it('asked on Claude or Gemini: refused, an OpenRouter model runs on Codex', async () => {
+      const r = await delegate({ prompt: 'Build the export.', brief: 'export', mode: 'develop', tool: 'antigravity', model: OR_ID });
+      expect(r.status).toBe(400);
+      expect(String(r.json.message)).toContain('runs on Codex');
+      expect(commands()).toHaveLength(0);
+    });
   });
 });

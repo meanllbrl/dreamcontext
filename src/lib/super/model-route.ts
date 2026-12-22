@@ -11,6 +11,9 @@
 import { familiesNamedIn, cellFor, rowOfJob, strengthOf, ROW_NEEDS, type Cell, type FactTool, type WorkRow } from '../model-pick.js';
 import { toolModelFact } from '../model-facts.js';
 import type { AccountRoom } from './tool-headroom.js';
+import { isOpenRouterId } from '../model-id.js';
+import { openRouterModel, wordsNameModel as wordsNameOpenRouter } from '../openrouter/catalog.js';
+import { listTools } from '../t3-bridge/registry.js';
 
 export type OtherTool = 'codex' | 'antigravity';
 export const TOOL_NAME: Record<FactTool, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' };
@@ -24,6 +27,8 @@ export interface ModelRouteIn {
   worktree: boolean;
   /** His words the job rests on (origin, grants, a verified `--owner-words`). */
   words: readonly string[];
+  /** The model is the child's own, kept (an update that changes only the mode): never gated again. */
+  keptModel?: boolean;
   /** Tied to Claude: a claude.ai connector, the sleep, the first read. */
   claudeOnly: boolean;
   /** The other tools ready on this Mac now (read only when a reroute is weighed). */
@@ -36,7 +41,7 @@ export interface ModelRouteIn {
 }
 
 export type ModelRouteOut =
-  | { ok: false; error: 'model_weak'; message: string }
+  | { ok: false; error: 'model_weak' | 'model_not_connected' | 'model_owner_only'; message: string }
   | {
     ok: true;
     tool?: OtherTool;
@@ -76,6 +81,50 @@ const priceOf = (tool: FactTool, id: string): number => {
   return p ? p.in + p.out : Infinity;
 };
 
+/** The tool of this Mac that runs this OpenRouter model's own family (Claude for `anthropic/…`,
+ *  Gemini for `google/gemini…`, Codex for OpenAI's GPT models), or null for any other vendor
+ *  (`google/gemma…`, `openai/gpt-oss…`, DeepSeek, Qwen…). */
+export function ownToolOf(id: string): FactTool | null {
+  const [vendor = '', tail = ''] = id.toLowerCase().split('/');
+  if (vendor === 'anthropic') return 'claude';
+  if (vendor === 'google' && tail.startsWith('gemini')) return 'antigravity';
+  if (vendor === 'openai' && !tail.startsWith('gpt-oss')) return 'codex';
+  return null;
+}
+
+/** Owner decision lot3jr: is this OpenRouter model's own family's tool installed on this Mac? Then
+ *  his talk of that family ("google gemini", "claude sonnet") means the own tool, never the paid
+ *  copy. Installed, not signed in: in doubt the gate refuses. */
+export function ownToolHere(id: string, installed: (tool: FactTool) => boolean = toolInstalled): boolean {
+  const own = ownToolOf(id);
+  return !!own && installed(own);
+}
+function toolInstalled(tool: FactTool): boolean {
+  try { return listTools().some((t) => t.tool === tool && t.installed); } catch { return true; }
+}
+
+/**
+ * D8: the Super never picks an OpenRouter model itself. One runs only when it is connected on this
+ * Mac and his own words name it (its id, its name, or a word that finds only it among the connected
+ * ones). Null: not an OpenRouter id, or it passes.
+ */
+export function openRouterGate(model: string, words: readonly string[], home?: string, installed?: (tool: FactTool) => boolean): Extract<ModelRouteOut, { ok: false }> | null {
+  if (!isOpenRouterId(model)) return null;
+  const row = openRouterModel(model, home);
+  if (!row) {
+    return { ok: false, error: 'model_not_connected', message: `${model} is not connected on this Mac: he connects it in the model picker or with \`dreamcontext openrouter connect ${model}\`` };
+  }
+  const ownHere = (id: string): boolean => ownToolHere(id, installed);
+  if (!wordsNameOpenRouter(words.join('\n'), model, home, ownHere)) {
+    const own = ownHere(model) ? ownToolOf(model) : null;
+    const passes = own
+      ? `this family's own tool (${TOOL_NAME[own]}) is the one his talk of it means; only the full OpenRouter id "${model}" in his words opens this copy`
+      : `one word alone never names it; his words naming it "${row.name}" always pass`;
+    return { ok: false, error: 'model_owner_only', message: `${row.name} is an OpenRouter model: it runs only when his own words name it (\`--owner-words "<his words naming it>"\`; the gate refuses rather than guesses: unsure, ask him which model he means; ${passes}); never pick it yourself, use the Model table's cell` };
+  }
+  return null;
+}
+
 export function settleModel(i: ModelRouteIn): ModelRouteOut {
   const tool: FactTool = i.tool ?? 'claude';
   const row = rowOfJob({ mode: i.mode, model: i.model, risk: i.risk, worktree: i.worktree });
@@ -92,6 +141,15 @@ export function settleModel(i: ModelRouteIn): ModelRouteOut {
       out.account = got.account;
       out.filled = `no --model: the Model table's ${row} cell, ${model}${got.cell.proven ? '' : ' (not proven for this row)'}`;
     }
+  }
+
+  // OpenRouter (D8, D9): his named choice, so no table check or warning; the gate, unless kept.
+  if (model && isOpenRouterId(model)) {
+    if (!i.keptModel) {
+      const gate = openRouterGate(model, i.words);
+      if (gate) return gate;
+    }
+    return out;
   }
 
   // (1)+(3) D8: a weak model for a job that writes is refused, unless his word names it. Only the

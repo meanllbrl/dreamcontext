@@ -183,7 +183,8 @@ export function registerSleepEvalCommand(sleep: Command): void {
     .option('--retry <run>', 'Re-run, inside that finished run, each of its rounds that did not end ok (e.g. a timeout under load); refused if the agent or CLI changed since')
     .option('--round-timeout <minutes>', 'Per-round ceiling in minutes (default 45)')
     .option('--no-score', 'Do not score at the end')
-    .action(async (opts: { rounds?: string; for?: string; label?: string; agents: string; keepScratch?: boolean; score: boolean; retry?: string; roundTimeout?: string }) => {
+    .option('--model <id>', 'Run every agent on this model instead of its own (an OpenRouter id runs on Codex)')
+    .action(async (opts: { rounds?: string; for?: string; label?: string; agents: string; keepScratch?: boolean; score: boolean; retry?: string; roundTimeout?: string; model?: string }) => {
       const root = ensureContextRoot();
       if (opts.retry && (opts.rounds || opts.for)) {
         error('--retry repairs an existing run as it was made: drop --rounds and --for.');
@@ -208,6 +209,7 @@ export function registerSleepEvalCommand(sleep: Command): void {
           label: opts.label ?? null,
           keepScratch: !!opts.keepScratch,
           retry: opts.retry ?? null,
+          model: opts.model ?? null,
           ...(opts.roundTimeout && Number(opts.roundTimeout) > 0 ? { roundTimeoutMs: Math.min(180, Number(opts.roundTimeout)) * 60_000 } : {}),
           log: info,
         });

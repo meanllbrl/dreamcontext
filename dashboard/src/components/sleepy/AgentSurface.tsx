@@ -72,7 +72,7 @@ import { quotePath, FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { CHAT_MODE_ROWS, DEFAULT_CHAT_MODE, type ChatMode } from '../../lib/chatModes';
 import { bindChatAgent, chatAgentFor } from '../../lib/chatAgentBinding';
 import { bindChatTool, chatToolFor, noteSuperCannotLead, OPEN_TOOL_CHAT_EVENT, type ChatTool, type OpenToolChatDetail } from '../../lib/chatToolBinding';
-import { defaultToolId, findRuntimeTool, isDefaultTool, sameTool as sameRuntimeTool, toolLabel } from '../../lib/runtimeTools';
+import { OPENROUTER_RAIL, defaultToolId, findRuntimeTool, isDefaultTool, isOpenRouterModel, railOf, sameTool as sameRuntimeTool, toolLabel } from '../../lib/runtimeTools';
 import { useAgents, findAgent } from '../../hooks/useAgents';
 import { useWhiteboardList } from '../../hooks/useWhiteboards';
 import { preparePrompt, promptFitsInline, developKickoffPrompt, trainKickoffPrompt, initializerKickoffPrompt } from '../../lib/agentPrompt';
@@ -1190,7 +1190,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // after it because it IS a spawn caller. Same latest-value ref idiom as
   // `chatPermissionModeRef` above.
   const resumeChatRef = useRef<
-    ((cs: ChatSession, targetBypass?: boolean, targetAccountId?: string, heldTexts?: string[]) => ChatSession) | null
+    ((cs: ChatSession, targetBypass?: boolean, targetAccountId?: string, heldTexts?: string[], pick?: { model: string; effort: string }) => ChatSession) | null
   >(null);
   /** The chats the last hand-over skipped because a remote screen holds them (their titles). */
   const [superSkipped, setSuperSkipped] = useState<string[]>([]);
@@ -2694,14 +2694,23 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const cs = sessions.current.get(sid);
     if (!cs || cs.kind !== 'chat') return;
     const chat = cs as ChatSession;
-    if (chat.tool === tool) return;
+    // The rail decides, not the wire tool (plan openrouter-modeller D6): Codex and an OpenRouter
+    // model both run on Codex, yet a move between them is a move to another vendor.
+    const fromModel = modelForSession(chat);
+    const fromRail = railOf(chat.tool, fromModel);
+    if (fromRail === railOf(tool, pickedModel)) return;
+    const vendorMove = chat.tool === tool;
+    // The Super Agent never runs on an OpenRouter model (its rail is passive there).
+    if (vendorMove && chat.mode === 'super') return;
     const fresh = !chat.busy && chat.getModel().items.length === 0;
     // The Super Agent is ONE conversation id per project (the server refuses any other as a
     // second Super, field 2026-12-15: a Super moved to Codex under a new id sat on "Reconnecting…"
     // forever). It moves to the other tool IN PLACE: same id, restarted on that tool, its text
     // carried by the same confirmed hand-off a plain chat's switch uses.
     // A plain chat with history moves the same way: one thread, never a second tab beside it.
-    const inPlace = chat.mode === 'super' || !fresh;
+    // Codex <-> OpenRouter is never in place: an OpenAI thread is not resumed on another provider,
+    // so the conversation goes to a NEW pane with its summary.
+    const inPlace = !vendorMove && (chat.mode === 'super' || !fresh);
     const carried = fresh ? chat.getModel().draft : '';
     const claudeId = inPlace ? chat.claudeId : newClaudeId();
     // The new chat's first message when a conversation was carried: it picks up at once, as the
@@ -2711,19 +2720,20 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     let opening = '';
     if (!fresh) {
       // The tool's own name and vendor, as the registry lists them (`/api/agent-runtime/tools`).
-      const name = toolLabel(tool);
+      const name = toolLabel(tool, undefined, pickedModel);
       const ok = await confirmAction({
         title: tRef.current('chat.toolHandoff.title').replace('{tool}', name),
         // A reply running now stops at the move (the chat restarts on the other tool): said, not hidden.
-        body: tRef.current('chat.toolHandoff.body').replaceAll('{tool}', name).replace('{vendor}', findRuntimeTool(tool || null)?.vendor ?? name)
+        body: tRef.current('chat.toolHandoff.body').replaceAll('{tool}', name).replace('{vendor}', isOpenRouterModel(pickedModel) ? name : findRuntimeTool(tool || null)?.vendor ?? name)
           + (chat.busy ? ` ${tRef.current('chat.toolHandoff.busy')}` : ''),
         confirmLabel: tRef.current('chat.toolHandoff.confirm'),
         cancelLabel: tRef.current('chat.toolHandoff.cancel'),
       });
       if (!ok) return;
       try {
-        const r = await scopedApi.post<{ seeded?: boolean }>('/agent/tool-handoff', { from: isDefaultTool(chat.tool) ? defaultToolId() : chat.tool, to: isDefaultTool(tool) ? defaultToolId() : tool, id: chat.claudeId, pane: claudeId });
-        if (r?.seeded) opening = tRef.current('chat.toolHandoff.continue').replace('{tool}', toolLabel(chat.tool));
+        const openrouter = fromRail === OPENROUTER_RAIL ? 'from' : isOpenRouterModel(pickedModel) ? 'to' : undefined;
+        const r = await scopedApi.post<{ seeded?: boolean }>('/agent/tool-handoff', { from: isDefaultTool(chat.tool) ? defaultToolId() : chat.tool, to: isDefaultTool(tool) ? defaultToolId() : tool, id: chat.claudeId, pane: claudeId, ...(openrouter ? { openrouter } : {}) });
+        if (r?.seeded) opening = tRef.current('chat.toolHandoff.continue').replace('{tool}', toolLabel(chat.tool, undefined, fromModel));
       } catch (err) {
         void confirmAction({ title: tRef.current('chat.toolHandoff.failed'), body: err instanceof Error ? err.message : String(err), confirmLabel: tRef.current('chat.toolHandoff.ok') });
         return;
@@ -3964,15 +3974,42 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     resumeChatRef.current?.(chat, undefined, accountId);
   }, []);
 
-  const changeChatModelFor = useCallback((sid: string, id: string) => {
-    if (!id) return;
+  /** Returns false when the move is not this path's (one across the OpenRouter boundary). */
+  const changeChatModelFor = useCallback((sid: string, id: string): boolean => {
+    if (!id) return true;
     const live = liveChat(sid);
+    // An OpenRouter model is the run's launch, not a live switch (the bridge refuses `set_model`
+    // across it). Only OpenRouter -> OpenRouter restarts the same thread on the new model, at the
+    // turn boundary like an account move (plan openrouter-modeller D6); a move across the boundary
+    // is a vendor move (an OpenAI thread never resumes on another provider, a Claude chat cannot
+    // run the id): the picker's rail switch (pickChatTool) does it, never this path.
+    const was = live ? modelForSession(live) : '';
+    const onRail = !!live && railOf(live.tool, was) === OPENROUTER_RAIL;
+    if (live && id !== was && (isOpenRouterModel(id) || onRail)) {
+      if (!(onRail && isOpenRouterModel(id))) return false;
+      const chat = live;
+      noteChatModelPick(chat.claudeId, id);
+      setSessionModel((prev) => ({ ...prev, [sid]: id }));
+      const go = () => { resumeChatRef.current?.(chat, undefined, undefined, [], { model: id, effort: '' }); };
+      if (restartWaits(chat)) {
+        const off = chat.subscribe(() => {
+          if (sessions.current.get(chat.id) !== chat) { off(); return; }
+          if (restartWaits(chat)) return;
+          off();
+          go();
+        });
+        return true;
+      }
+      go();
+      return true;
+    }
     // The picker IS the pick event: a live chat records it in `setModel`, a parked one here, so its
     // Resume keeps the picked model under Eco Plus.
     if (live) live.setModel(id);
     else noteChatModelPick(sessionListRef.current.find((m) => m.id === sid)?.claudeId ?? '', id);
     setSessionModel((prev) => ({ ...prev, [sid]: id }));
-  }, [liveChat]);
+    return true;
+  }, [liveChat, modelForSession]);
   const changeChatEffortFor = useCallback((sid: string, level: string) => {
     if (!level) return;
     liveChat(sid)?.setEffort(level);
@@ -4093,9 +4130,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       return 'after-turn';
     },
     setModel: (sid, model) => {
-      if (!liveChat(sid)) return false;
-      changeChatModelFor(sid, model);
-      return true;
+      if (!liveChat(sid)) return 'not-running';
+      // An OpenRouter model is his pick alone (plan openrouter-modeller D8): never an agent's.
+      if (isOpenRouterModel(model)) return 'openrouter';
+      return changeChatModelFor(sid, model) ? 'ok' : 'openrouter';
     },
     setEffort: (sid, level) => {
       if (!liveChat(sid)) return false;

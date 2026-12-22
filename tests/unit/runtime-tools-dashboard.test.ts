@@ -134,6 +134,14 @@ describe('D16: a control the tool lacks stays, greyed, and says why', () => {
     expect(busyNote('claude', t, TOOLS)).toBeNull();
   });
 
+  it('a chat on an OpenRouter model is named OpenRouter in these lines, never Codex (D7)', () => {
+    const noStop = TOOLS.map((x) => (x.id === 'codex' ? { ...x, capabilities: { stopSubagent: { state: 'no' as const, why: 'no single stop' }, steerMidTurn: { state: 'no' as const } } } : x));
+    const or = 'deepseek/deepseek-v4.1-flash-1214';
+    expect(missingTitle('codex', 'stopSubagent', t, noStop, or)).toBe("OpenRouter'da yok: no single stop");
+    expect(busyNote('codex', t, noStop, or)).toBe("Tur bitince gönderilir (tur içinde mesaj OpenRouter'da yok)");
+    expect(missingTitle('codex', 'stopSubagent', t, noStop, 'gpt-6.3-astra')).toBe("Codex'te yok: no single stop");
+  });
+
   it('a running row of a tool that cannot stop one sub-agent wears a greyed Stop with the reason, never none', () => {
     const card = read('components/sleepy/chat/SubAgentCard.tsx');
     expect(card).toMatch(/\{!onStop && stopMissing && run\.status === 'running' && \(/);

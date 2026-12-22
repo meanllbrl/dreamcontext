@@ -6,6 +6,7 @@
  * new thread, mode, model) into adapter calls. Every adapter event goes through `ToWire` and out
  * as Claude stream-json frames through `emit`.
  */
+import { isOpenRouterId } from '../model-id.js';
 import { appendFileSync, chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as NodeServices from '@effect/platform-node/NodeServices';
@@ -68,6 +69,7 @@ import { wordsWithContext } from './context.js';
 import type { AcpMcpServer } from './launch.js';
 import { claudeCommand, shellWord, SpawnGuardError } from '../claude-launch.js';
 import type { ClaudeKit } from './claude-kit.js';
+import { toolLabelFor } from '../openrouter/launch.js';
 import type { ClaudeAgentSdkQueryRunner } from '@t3tools/server/orchestration-v2/Adapters/ClaudeAdapterV2';
 
 export type ClientFactory = CodexAdapterV2.CodexAppServerClientFactoryShape;
@@ -268,6 +270,8 @@ const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const TOOL_LABEL: Record<BridgeSessionOptions['tool'], string> = { codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity' };
 export const toolLabel = (tool: BridgeSessionOptions['tool']): string => TOOL_LABEL[tool];
+/** The run's name in the bridge's own lines: "OpenRouter" for a Codex run on an OpenRouter id (D7). */
+export const runLabel = (tool: BridgeSessionOptions['tool'], model?: string | null): string => toolLabelFor(tool, model, toolLabel);
 
 /** The agent's own question before it loads a project's `.agents/hooks.json`. */
 const WORKSPACE_TRUST_QUESTION = /trust the authors of this workspace/i;
@@ -278,8 +282,8 @@ const CLOSE_LIMIT_MS = 5_000;
 
 /** The tool neither started nor refused in time. Its message is what the owner reads. */
 export class BridgeOpenTimeout extends Error {
-  constructor(tool: BridgeSessionOptions['tool'], ms: number) {
-    const label = toolLabel(tool);
+  constructor(tool: BridgeSessionOptions['tool'], ms: number, model?: string | null) {
+    const label = runLabel(tool, model);
     super(`${label} did not answer within ${Math.round(ms / 1000)} seconds, so this chat was stopped. If its sign-in has expired, sign in again from the model picker, then open this chat again.`);
   }
 }
@@ -480,7 +484,7 @@ export class BridgeSession {
     const ms = opts.openLimitMs ?? OPEN_LIMIT_MS;
     let timer: NodeJS.Timeout | undefined;
     const limit = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new BridgeOpenTimeout(opts.tool, ms)), ms);
+      timer = setTimeout(() => reject(new BridgeOpenTimeout(opts.tool, ms, opts.model)), ms);
       opts.abortOpen?.addEventListener('abort', () => reject(new Error('the chat was closed')), { once: true });
     });
     try {
@@ -566,7 +570,7 @@ export class BridgeSession {
     // What the agent really runs on, its own default included (Antigravity with no model asked):
     // every later `system/init` names it, so the chat's composer and its Super card show it. The
     // selection we send stays as asked, so an account default keeps following the account.
-    const runsOn = (model: string): void => { if (/^[A-Za-z0-9._[\]-]{1,80}$/.test(model)) this.wire.setModel(model); };
+    const runsOn = (model: string): void => { if (/^[A-Za-z0-9._[\]-]{1,80}$/.test(model) || isOpenRouterId(model)) this.wire.setModel(model); };
     const open = Effect.gen(function* () {
       const kit = opts.tool === 'claude' ? opts.claudeKit : undefined;
       const adapter = instanceKit ? (yield* instanceKit.createInstance({
@@ -607,7 +611,7 @@ export class BridgeSession {
       Stream.runForEach(session.events, (event) => Effect.sync(() => this.onEvent(event))).pipe(
         Effect.catchCause((cause) => Effect.sync(() => this.opts.log?.(`t3 event stream ended: ${String(cause).slice(0, 300)}`))),
         // Ended while open = Codex is gone: close the open turn loudly, then end the bridge.
-        Effect.ensuring(Effect.sync(() => { if (!this.closed) this.fatal(`${toolLabel(this.opts.tool)} stopped running.`); })),
+        Effect.ensuring(Effect.sync(() => { if (!this.closed) this.fatal(`${runLabel(this.opts.tool, this.opts.model)} stopped running.`); })),
         Effect.provideService(Scope.Scope, scope),
       ),
     );
@@ -726,18 +730,26 @@ export class BridgeSession {
   }
 
   /**
-   * Bypass on a tool whose agent always asks: the bridge says yes, so the mode is read at every
-   * request and turning Bypass off holds from the next one. The gated writes still reach the owner.
+   * Bypass: the bridge says yes, so the mode is read at every request and turning Bypass off holds
+   * from the next one. The gated writes still reach the owner. Antigravity asks for every edit and
+   * command; Codex in full access asks only for what its own sandbox does not cover (an MCP or app
+   * tool's approval, a permissions request), and that ask is the same yes a Claude Bypass gives
+   * (2026-12-21: a Codex Super in Bypass put a card up for `super delegate`). A hidden turn runs no
+   * tools, so its ask is never answered here.
    */
   private answeredForBypass(frame: WireFrame): boolean {
-    if (this.codexPolicy()) return this.answeredByCodexPolicy(frame);
-    if (!isInstanceTool(this.opts.tool)) return false;
+    const instance = isInstanceTool(this.opts.tool);
+    // The owner's own chat in Bypass (no policy, or an interactive one): Codex's ask is his yes.
+    // A supervised or headless run keeps its policy's answers, Bypass or not.
+    const ownerBypass = !instance && !this.hidden && this.mode === 'bypassPermissions' && (!this.opts.surface || this.opts.surface.run === 'interactive');
+    if (!ownerBypass && this.codexPolicy()) return this.answeredByCodexPolicy(frame);
+    if (!instance && !ownerBypass) return false;
     const id = typeof frame.request_id === 'string' ? frame.request_id : '';
     if (frame.type === 'control_cancel_request') return this.bypassAnswered.delete(id);
     if (frame.type !== 'control_request' || !id) return false;
     const req = frame.request as { subtype?: unknown; tool_name?: unknown; input?: unknown } | undefined;
-    if (this.opts.gateBeat !== undefined && req?.subtype === 'can_use_tool') return this.answeredUnattended(id, req);
-    if (this.opts.surface && req?.subtype === 'can_use_tool' && req.tool_name !== 'AskUserQuestion') return this.answeredByPolicy(id, req);
+    if (instance && this.opts.gateBeat !== undefined && req?.subtype === 'can_use_tool') return this.answeredUnattended(id, req);
+    if (instance && this.opts.surface && req?.subtype === 'can_use_tool' && req.tool_name !== 'AskUserQuestion') return this.answeredByPolicy(id, req);
     if (this.mode !== 'bypassPermissions') return false;
     if (req?.subtype !== 'can_use_tool' || req.tool_name === 'AskUserQuestion') return false;
     if (bypassNeedsOwner(String(req.tool_name), req.input, this.opts.cwd)) return false;
@@ -774,7 +786,7 @@ export class BridgeSession {
     }
     if (!existsSync(this.opts.gateBeat!)) {
       deny('The write gate did not run.');
-      this.fatal(`${toolLabel(this.opts.tool)} stopped: its write gate did not run, so this child must not go on.`);
+      this.fatal(`${runLabel(this.opts.tool, this.opts.model)} stopped: its write gate did not run, so this child must not go on.`);
       return true;
     }
     if (bypassNeedsOwner(String(req.tool_name), req.input, this.opts.cwd)) {
@@ -933,7 +945,7 @@ export class BridgeSession {
     if (this.hidden) {
       for (const frame of this.wire.beginTurn()) this.opts.emit(frame);
       this.opts.emit({
-        type: 'result', subtype: 'error_during_execution', is_error: true, result: `${toolLabel(this.opts.tool)} is still finishing. Send that again in a moment.`,
+        type: 'result', subtype: 'error_during_execution', is_error: true, result: `${runLabel(this.opts.tool, this.opts.model)} is still finishing. Send that again in a moment.`,
         num_turns: 0, total_cost_usd: 0, usage: {}, session_id: this.wire.sessionId, dc_tool: this.opts.tool,
       });
       return;
@@ -965,7 +977,7 @@ export class BridgeSession {
       if (!this.activeRun) this.clearFirstWord();
       this.opts.emit({
         type: 'result', subtype: 'error_during_execution', is_error: true,
-        result: `${toolLabel(this.opts.tool)} could not start the turn: ${failure}`,
+        result: `${runLabel(this.opts.tool, this.opts.model)} could not start the turn: ${failure}`,
         num_turns: 0, total_cost_usd: 0, usage: {}, session_id: this.wire.sessionId, dc_tool: this.opts.tool,
       });
     }
@@ -1040,7 +1052,7 @@ export class BridgeSession {
     if (failure) {
       this.opts.emit({
         type: 'result', subtype: 'error_during_execution', is_error: true,
-        result: `${toolLabel(this.opts.tool)} could not compact: ${failure}`,
+        result: `${runLabel(this.opts.tool, this.opts.model)} could not compact: ${failure}`,
         num_turns: 0, total_cost_usd: 0, usage: {}, session_id: this.wire.sessionId, dc_tool: this.opts.tool,
       });
     }
@@ -1088,7 +1100,7 @@ export class BridgeSession {
     const hidden = { text: '', finished, finish, stopping: false };
     this.hidden = hidden;
     const timer = setTimeout(() => { void this.cancelHidden(); }, ms);
-    const deadline = setTimeout(() => { if (this.hidden === hidden) this.fatal(`${toolLabel(this.opts.tool)} stopped responding.`); }, ms + 20_000);
+    const deadline = setTimeout(() => { if (this.hidden === hidden) this.fatal(`${runLabel(this.opts.tool, this.opts.model)} stopped responding.`); }, ms + 20_000);
     try {
       const failure = await this.startRun(this.turnMessage(text), []);
       if (failure) this.endHidden();
@@ -1165,7 +1177,7 @@ export class BridgeSession {
   /** The turn never began: the owner hears why in plain words, and the turn ends like a Stop. */
   private stopSilentTurn(run: NonNullable<BridgeSession['activeRun']>, ms: number): void {
     if (this.closed || this.hidden || this.activeRun !== run) return;
-    const tool = toolLabel(this.opts.tool);
+    const tool = runLabel(this.opts.tool, this.opts.model);
     this.opts.emit({
       type: 'assistant',
       message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: `${tool} did not start answering within ${Math.round(ms / 1000)} seconds, so this turn was stopped. A tool server that does not answer it holds every turn this way: Settings > Tool servers shows which one. Open a new chat to try again.` }] },
@@ -1183,7 +1195,7 @@ export class BridgeSession {
     await this.awaitTurnId();
     if (this.closed || this.hidden || this.activeRun !== run) return;
     const session = this.session;
-    if (!session || !this.providerThread || !run.providerTurnId) { this.fatal(`${toolLabel(this.opts.tool)} stopped responding.`); return; }
+    if (!session || !this.providerThread || !run.providerTurnId) { this.fatal(`${runLabel(this.opts.tool, this.opts.model)} stopped responding.`); return; }
     this.closeAfterStop(run);
     await this.run(session.interruptTurn({ providerThread: this.providerThread, providerTurnId: run.providerTurnId as never }));
   }

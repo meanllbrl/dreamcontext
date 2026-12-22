@@ -1067,7 +1067,7 @@ export async function noteChildModel(sessionId: string, model: string, lowered =
   const root = superKeyOfChild(sessionId);
   // Only what `super resume` accepts back (sanitizeModel): a `[1m]`-tagged id would make the
   // child impossible to resume, so the record keeps what it had.
-  if (!root || model.length > 60 || sanitizeModel(model) !== model) return;
+  if (!root || sanitizeModel(model) !== model) return;
   const st = await readSuperState(root);
   const have = st.children[sessionId];
   // `lowered` (Eco Plus, plan eco-plus K3) is only ever set, never cleared: a resumed child keeps it.

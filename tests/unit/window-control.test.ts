@@ -133,7 +133,7 @@ describe('runWindowVerb (the surface half)', () => {
       join: vi.fn(),
       focus: vi.fn(),
       setMode: vi.fn(() => 'after-turn' as const),
-      setModel: vi.fn(() => true),
+      setModel: vi.fn(() => 'ok' as const),
       setEffort: vi.fn(() => true),
       send: vi.fn(() => 'sent' as const),
       close: vi.fn(),

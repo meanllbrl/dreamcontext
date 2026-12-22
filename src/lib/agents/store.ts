@@ -454,12 +454,14 @@ function applyIdentityPatch(agent: AgentManifest, patch: AgentIdentityPatch): Ag
 }
 
 /** The identity checks a create and an edit share, on the full resulting agent. */
-function validateIdentity(contextRoot: string, a: AgentManifest): void {
+function validateIdentity(contextRoot: string, a: AgentManifest, prev?: AgentManifest): void {
   validateAutomationForWrite({
     slug: a.slug,
     title: a.title,
     mode: 'call',
     model: a.model,
+    // An edit that keeps its saved model is not refused when that model was disconnected since.
+    modelKept: !!prev && prev.model === a.model,
     effort: a.effort,
     photo: a.photo,
     whiteboard: a.whiteboard,
@@ -632,7 +634,7 @@ export function updateAgent(contextRoot: string, slug: string, patch: AgentIdent
     throw new AutomationError('A global agent has no home board: a board belongs to one project.');
   }
   const next = applyIdentityPatch(agent, patch);
-  validateIdentity(contextRoot, next);
+  validateIdentity(contextRoot, next, agent);
   if (agent.implicit && patch.autonomy !== undefined && next.autonomy !== agent.autonomy) {
     throw new AutomationError(`"${slug}" still lives in its old automation file, which cannot hold an autonomy level: run \`dreamcontext update\` (it splits old files into an agent and its routine), then try again.`);
   }

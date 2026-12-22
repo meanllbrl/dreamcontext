@@ -1517,7 +1517,7 @@ export function delegateArgs(args: Record<string, unknown>): {
   const title = str(args.title, MAX_TITLE) || str(args.brief, MAX_TITLE);
   // The tool account the server pinned (it offers the model and has room); only beside a tool.
   const account = otherToolOf(args.tool) && typeof args.account === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(args.account) ? args.account : '';
-  return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(otherToolOf(args.tool) ? { tool: args.tool as string } : {}), ...(childId ? { childId } : {}), ...(account ? { account } : {}) };
+  return { ok: true, prompt, mode, model: str(args.model, 120), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(otherToolOf(args.tool) ? { tool: args.tool as string } : {}), ...(childId ? { childId } : {}), ...(account ? { account } : {}) };
 }
 
 /** The single-use prompt token the server minted for a delegate frame, or '' (an older server's

@@ -78,14 +78,16 @@ async function run(fix: CodexFixId, qc: QueryClient): Promise<void> {
  * It shows what it is doing, says why when it fails, and refetches the tool list so the models
  * come alive with no restart. A failure stays on this line: Claude chats are not involved.
  */
-export function CodexFix({ fix }: { fix: CodexFixId }) {
+/** `working` replaces the line shown while it runs (the OpenRouter rail never names the engine). */
+export function CodexFix({ fix, working }: { fix: CodexFixId; working?: string }) {
   const qc = useQueryClient();
-  const s = useSyncExternalStore(subscribe, () => stateOf(fix));
+  // The same snapshot on the server: a static render (the picker's tests) has no store to wait for.
+  const s = useSyncExternalStore(subscribe, () => stateOf(fix), () => stateOf(fix));
   if (s.running) {
     return (
       <>
         {' · '}
-        <span data-testid="codex-fix-working" role="status">{WORKING[fix]}</span>
+        <span data-testid="codex-fix-working" role="status">{working ?? WORKING[fix]}</span>
         {s.signInPage && <> <button type="button" className="mp-link" data-testid="codex-signin-page" onClick={() => { void openExternalUrl(s.signInPage); }}>No browser? Open the page</button></>}
       </>
     );

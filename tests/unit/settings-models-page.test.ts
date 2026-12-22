@@ -49,7 +49,9 @@ describe('one chip per job', () => {
       expect(src).not.toMatch(/<select/);
       expect(src).not.toMatch(/setModel\(|onModelChange=\{onModelChange\}|pickTool\(/);
     }
-    expect(chip).toMatch(/target=\{target \?\? \{\}\}/);
+    // The caller's target, plus OpenRouter locked with its reason on a passive chip.
+    expect(chip).toMatch(/: target \?\? \{\};/);
+    expect(chip).toMatch(/target=\{pickerTarget\}/);
   });
 
   it('Esc closes the picker only: the window steps aside for `.sw-popover`', () => {

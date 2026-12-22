@@ -16,12 +16,12 @@ let home = '';
 let proj = '';
 let other = '';
 
-function thread(id: string, cwd: string, said: string[], branch = 'main'): void {
+function thread(id: string, cwd: string, said: string[], branch = 'main', provider?: string): void {
   const dir = join(home, '.codex', 'sessions', '2026', '10', '31');
   mkdirSync(dir, { recursive: true });
   const line = (type: string, payload: unknown) => JSON.stringify({ timestamp: '2026-10-31T10:00:00.000Z', type, payload });
   writeFileSync(join(dir, `rollout-2026-10-31T10-00-00-${id}.jsonl`), [
-    line('session_meta', { id, cwd, git: { branch } }),
+    line('session_meta', { id, cwd, git: { branch }, ...(provider ? { model_provider: provider } : {}) }),
     line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>cwd</environment_context>' }] }),
     ...said.map((t) => line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: t }] })),
     line('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }),
@@ -45,6 +45,14 @@ describe('Past chats lists a project\'s Codex threads', () => {
     const rows = listCodexSessions(proj, { home });
     expect(rows.map((r) => r.id)).toEqual([A]);
     expect(rows[0]).toMatchObject({ title: 'fix the invoice export', preview: 'and add a test', tool: 'codex', gitBranch: 'feat/x', named: false, agentRun: false });
+  });
+
+  it('a thread run on an OpenRouter model says so; an OpenAI one carries no flag', () => {
+    thread(A, proj, ['on deepseek'], 'main', 'openrouter');
+    thread(B, proj, ['on gpt'], 'main', 'openai');
+    const rows = listCodexSessions(proj, { home });
+    expect(rows.find((r) => r.id === A)?.openRouter).toBe(true);
+    expect(rows.find((r) => r.id === B)).not.toHaveProperty('openRouter');
   });
 
   it('a thread nobody said anything in is not a chat', () => {

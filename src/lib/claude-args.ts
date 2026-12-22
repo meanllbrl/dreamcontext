@@ -8,11 +8,13 @@
  * ids too — `src/lib` must not import from `src/server`, and a SECOND copy of
  * the regex is exactly the drift this move exists to prevent.
  */
+import { modelIdOrEmpty } from './model-id.js';
 
-/** Strict model-token gate. Claude Code's `--model` takes an alias (`opus`/`sonnet`/
- *  `haiku`) or a full model id — all of which are `[A-Za-z0-9._-]`. Anything with a shell
- *  metacharacter, whitespace, or over 64 chars is rejected to '' (no flag), so the value is
- *  safe to interpolate into the `claude` shell command. Never trusts the client. */
+/** Strict model-token gate: the ONE model-id shape rule (`model-id.ts`, plan openrouter-modeller
+ *  C6). A provider id (`opus`, `claude-opus-4-1`, `gpt-6.3-astra`: `[A-Za-z0-9._-]`, at most 64)
+ *  or an OpenRouter id (`deepseek/deepseek-v4.1-flash-1214`, at most 120). Anything with a shell
+ *  metacharacter or whitespace is rejected to '' (no flag), so the value is safe to interpolate
+ *  into a shell command. Never trusts the client. */
 export function sanitizeModel(v: string | null): string {
-  return v && v.length <= 64 && /^[A-Za-z0-9._-]+$/.test(v) ? v : '';
+  return modelIdOrEmpty(v);
 }

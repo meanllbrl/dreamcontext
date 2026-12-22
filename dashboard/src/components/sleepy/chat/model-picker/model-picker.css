@@ -8,11 +8,11 @@
 .mp-body { display: flex; min-height: 0; flex: 1 1 auto; }
 .mp-rail {
   display: flex; flex-direction: column; align-items: center; gap: 6px;
-  flex: 0 0 60px; padding: 10px 0;
+  flex: 0 0 68px; padding: 10px 0;
   border-right: 1px solid var(--color-border);
 }
 .mp-tool {
-  position: relative; width: 52px; padding: 6px 2px;
+  position: relative; width: 64px; padding: 6px 2px;
   display: flex; flex-direction: column; align-items: center; gap: 3px;
   border: 0; border-radius: var(--radius-md, 8px); background: transparent;
   color: var(--color-text-primary); font-size: 16px; cursor: pointer;
@@ -144,3 +144,37 @@
 /* A grouped row's effort chips (approved drawings 1 and 2): always under the list for the model
    the chat is on; each picks its own sent id, and a chip whose id has a live mark says so in ink. */
 .mp-effort.is-marked { color: var(--color-warning-ink, var(--color-warning)); }
+
+/* OpenRouter rail (plan openrouter-modeller D6, drawing picker-draft-a.html). */
+.mp-or { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; }
+.mp-or-key { padding: 4px 4px 6px; }
+.mp-or-back { align-self: flex-start; padding: 2px 4px; font-size: 12.5px; }
+.mp-or-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius-md, 8px); }
+.mp-or-row:hover { background: var(--color-bg-tertiary); }
+.mp-or-row.is-off { color: var(--color-text-tertiary, var(--color-text-secondary)); }
+.mp-or-row.is-off:hover { background: transparent; }
+.mp-or-text { flex: 1 1 auto; min-width: 0; }
+.mp-or-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-or-line { font-size: 12px; color: var(--color-text-secondary); }
+.mp-or-row.is-off .mp-or-line { color: inherit; }
+.mp-or-connect {
+  flex: 0 0 auto; padding: 4px 10px; border: 0; border-radius: var(--radius-md, 8px);
+  background: var(--color-accent-strong); color: var(--color-accent-text); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+}
+.mp-or-connect:disabled { opacity: .55; cursor: default; }
+.mp-or-done { flex: 0 0 auto; font-size: 12.5px; color: var(--color-text-secondary); }
+.mp-or-foot { padding: 4px; font-size: 12px; color: var(--color-text-secondary); }
+.mp-or-add {
+  width: 100%; gap: 8px; padding: 0 8px; border: 0; background: none;
+  color: var(--color-text-secondary); font: inherit; font-size: 14px; text-align: left; cursor: pointer;
+}
+.mp-or-add:hover { color: var(--color-text-primary); }
+.mp-or-plus { font-size: 16px; line-height: 1; }
+.mp-or-label { font-size: 12.5px; color: var(--color-text-secondary); }
+.mp-or-keyrow { display: flex; gap: 8px; }
+.mp-or-keyrow input {
+  flex: 1 1 auto; min-width: 0; padding: 6px 8px; border: 1px solid var(--color-border);
+  border-radius: var(--radius-md, 8px); background: var(--color-bg-secondary); color: var(--color-text-primary); font: inherit; font-size: 13px;
+}
+.mp-or-chips { align-items: center; justify-content: space-between; font-size: 12.5px; }
+.mp-or-chips .mp-or-line { font-size: 12.5px; }

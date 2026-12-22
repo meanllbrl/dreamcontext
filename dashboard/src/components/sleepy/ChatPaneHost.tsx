@@ -165,6 +165,8 @@ function ChatPaneHostInner({
     if (mode !== 'super') return undefined;
     const out: Record<string, string> = {};
     for (const x of pickerTools) {
+      // OpenRouter models never run the Super Agent (plan openrouter-modeller D8): passive, with why.
+      if (x.openRouter) { out[x.tool] = t('chat.modelPicker.lock.openRouterSuper'); continue; }
       if (sameTool(x.tool, session.tool, runtime ?? undefined)) continue;
       const cap = capOf(x.tool, 'super', runtime ?? undefined);
       if (cap.state === 'no') out[x.tool] = cap.why || t('chat.modelPicker.lock.super');
