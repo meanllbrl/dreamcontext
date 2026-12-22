@@ -29,18 +29,22 @@ try {
     const { mark, pid } = JSON.parse(raw);
     process.kill(pid, 0); // throws once the check that set this is over: then it judges nothing
     const args = process.argv.slice(2).filter((a) => a.trim() !== '');
-    const value = /^--(?:reporter|maxWorkers|minWorkers|testTimeout|hookTimeout|teardownTimeout|outputFile|pool|retry|bail)$/;
+    const jest = /[\\\\/]jest(?:\\.js)?$/.test(process.argv[1]);
+    // What follows a flag is skipped only when THIS runner reads it as the flag's value and it looks
+    // like one. Jest's --bail takes none: the word after it is a test. In doubt it is a name.
+    const number = jest ? /^--(?:maxWorkers|testTimeout)$/ : /^--(?:maxWorkers|minWorkers|testTimeout|hookTimeout|teardownTimeout|retry|bail)$/;
+    const text = jest ? /^--outputFile$/ : /^--(?:reporter|pool|outputFile)$/;
     const plain = /^(?:-i|-w|--(?:reporter|maxWorkers|minWorkers|testTimeout|hookTimeout|teardownTimeout|outputFile|pool|retry|bail|silent|passWithNoTests|fileParallelism|no-file-parallelism|color|no-color|logHeapUsage|clearScreen|watch|no-watch|isolate|no-isolate|run|coverage|no-coverage|ci|runInBand)(?:\\.[\\w.]+)?(?:=.*)?)$/;
     let whole = true;
     for (let i = 0; i < args.length && whole; i++) {
-      if (value.test(args[i])) {
-        // A path here may be a test's name, not the flag's value: not ours to tell.
-        const v = args[i + 1];
-        if (v !== undefined && !v.startsWith('-')) { i += 1; if (args[i - 1] !== '--outputFile' && /\\.(?:test|spec)\\./.test(v)) whole = false; }
-      } else if (!(i === 0 && args[i] === 'run') && args[i] !== '--' && !plain.test(args[i])) whole = false;
+      const v = args[i + 1];
+      if (v !== undefined && !v.startsWith('-') && (number.test(args[i]) || text.test(args[i]))) {
+        i += 1;
+        if (number.test(args[i - 1]) ? !/^\\d+%?$/.test(v) : args[i - 1] !== '--outputFile' && /\\.(?:test|spec)\\./.test(v)) whole = false;
+      } else if (!(i === 0 && args[i] === 'run' && !jest) && args[i] !== '--' && !plain.test(args[i])) whole = false;
     }
     if (whole) {
-      require('node:fs').writeFileSync(mark, JSON.stringify({ cwd: process.cwd(), command: [/jest/.test(process.argv[1]) ? 'jest' : 'vitest', ...args].join(' ') }));
+      require('node:fs').writeFileSync(mark, JSON.stringify({ cwd: process.cwd(), command: [jest ? 'jest' : 'vitest', ...args].join(' ') }));
       process.stderr.write('dreamcontext: STOPPED before it started, this names no test file, so it is the full test suite.\\n');
       process.exit(77);
     }
@@ -67,8 +71,10 @@ export function suiteGuard(dir: string, env: NodeJS.ProcessEnv, id: string): Sui
     }
     const mark = join(dir, `suite-stopped-${id}.json`);
     const quoted = `"${file.replace(/(["\\])/g, '\\$1')}"`;
+    // A check inside a check: the outer one's guard, maybe another version's, must not answer for this one.
+    const outer = (env.NODE_OPTIONS ?? '').replace(/\s*--require "(?:[^"\\]|\\.)*suite-guard-[0-9a-f]+\.cjs"/g, '').trim();
     return {
-      env: { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ? `${env.NODE_OPTIONS} ` : ''}--require ${quoted}`, [SUITE_GUARD_ENV]: JSON.stringify({ mark, pid: process.pid }) },
+      env: { ...env, NODE_OPTIONS: `${outer ? `${outer} ` : ''}--require ${quoted}`, [SUITE_GUARD_ENV]: JSON.stringify({ mark, pid: process.pid }) },
       stopped: () => {
         try {
           if (!existsSync(mark)) return null;
