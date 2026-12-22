@@ -48,6 +48,10 @@ export const RUN_STATUSES = [
   // A scheduled fire whose condition script said "do not wake" (kosullu-otomasyon): no model
   // turn, no notify, never a failure, never the cache's face. Consecutive rows fold into one.
   'condition-false',
+  // A scheduled run that ended cleanly but never said whether its job worked (no `RUN OK` /
+  // `RUN FAILED:` line, runner.ts `declaredRunOutcome`): its document publishes, but it is not
+  // `ok`. Advances the watermark like `ok` (the child ran); notifies and forwards as its own word.
+  'unclear',
 ] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
@@ -689,7 +693,7 @@ export type ThreadEntryKind = 'system' | 'agent' | 'user';
  *  `routine` is NOT terminal: a conversation turn set up a scheduled automation for its agent
  *  (`automations create --answer`, after the owner pressed the proposal's first choice). The
  *  text names it and when it runs. */
-export type ThreadSystemEvent = 'started' | 'ok' | 'failed' | 'timeout' | 'asked' | 'replied' | 'skipped' | 'routine' | ThreadHandoffEvent;
+export type ThreadSystemEvent = 'started' | 'ok' | 'unclear' | 'failed' | 'timeout' | 'asked' | 'replied' | 'skipped' | 'routine' | ThreadHandoffEvent;
 
 /** Threads (plan threads C1): a hand-off's state, a `system` entry in a POST's record only. The
  *  owner's act on his own machine, written by the server, never by an agent. `text` is its line. */

@@ -36,6 +36,22 @@ boot JS 1760 KB in 6 files (ceiling 2048 KB), CSS 215 KB (ceiling 400 KB); the w
 (C5) is 154 files, 7581 KB, so its ceiling is 8340 KB (measured + 10%): run with
 `--list-max 8540160` bytes (or `DC_PHONE_LIST_MAX=8540160`).
 
+## Repeatable checks before the device run
+
+With a fresh local build, run each script through `dreamcontext builder heavy -- node`.
+
+- `scripts/verify/phone-eski-sayfa.mjs` changes the live sort between touch down and release
+  on a cached list. The invoice preview must update in place and the invoice must open.
+  Returning from a chat accepts the sort. Returning from the background keeps the list
+  in place until Show latest is tapped. Details expands the Mac note and OK dismisses it.
+- `scripts/verify/phone-composer-scroll.mjs` delays the viewport resize for 200 ms after
+  a send and records each frame in `tmp/verify-phone-composer-scroll/send-motion.json`.
+  Columns are elapsed milliseconds, composer bottom, bubble top and distance from the end
+  in CSS pixels. A reply during reading must preserve the offset until the latest button is tapped.
+
+These Chromium checks emulate viewport changes. Check the keyboard and background transitions
+in iOS as well, including a real Home Screen launch.
+
 ## How it measures
 
 - Scratch HOME, projects `orchard` (300 turns over three days, Threads posts) and `lighthouse`;

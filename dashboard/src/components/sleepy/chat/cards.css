@@ -531,7 +531,7 @@ video.chat-msg-user-media-el { cursor: default; }
 /* ...but the LAST block ends at the card's padding. The rule above out-specifies
    MarkdownPreview's own `> :last-child { margin-bottom: 0 }` (0,3,1 over 0,3,0), so every answer
    card carried one block gap of empty space under its last line, its bottom twice its top (owner
-   2026-11-08, Tilki Super: "böyle kalıyor"). One class more than the block rule wins it back;
+   2026-11-08, Acme Super: "böyle kalıyor"). One class more than the block rule wins it back;
    the last list's last item drops its own item gap for the same reason. */
 .chat-msg-assistant-body .md-preview .markdown-body > :last-child,
 .chat-msg-assistant-body .md-preview .markdown-body > :is(ul, ol):last-child > li:last-child {
@@ -1037,6 +1037,7 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-surveycard-receipt-said { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chat-surveycard-receipt-about { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-tertiary); }
 .chat-surveycard-receipt .chat-surveycard-sep { color: var(--color-text-tertiary); }
+.chat-surveycard-receipt-note { margin: var(--space-1) 0 0; color: var(--color-text-secondary); font-size: var(--font-size-xs); line-height: 1.4; }
 
 /* The "more" menu: Unclear / Already answered, rare, so out of the footer's way. */
 .chat-surveycard-more { position: relative; }

@@ -79,6 +79,7 @@ const HISTORY_WORD: Record<string, string> = {
   'awaiting-review': 'Stopped to ask you',
   'awaiting-approval': 'Stopped to ask about a manifest change',
   'condition-false': 'Condition not met — the agent did not wake',
+  unclear: 'Result unclear — it did not say whether the job worked',
 };
 
 /**

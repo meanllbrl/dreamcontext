@@ -243,10 +243,11 @@ describe('sub-agent briefing on a large brain (form: full)', () => {
 
   it('keeps the directive first, the recall line, and the task-format override', () => {
     const text = generateSubagentBriefing({ root: vault.context, form: 'full' });
-    expect(text.indexOf('MANDATORY')).toBeGreaterThan(-1);
-    expect(text.indexOf('MANDATORY')).toBeLessThan(500);
-    expect(text).toContain('MUST check the feature list');
-    expect(text).toContain('BEFORE using Glob, Grep, or searching code');
+    // Normal voice since talimat-yuku C7 (2026-12-10): the same directive, first, without caps.
+    const head = 'This project has documented context files: check the feature list and knowledge index';
+    expect(text.indexOf(head)).toBeGreaterThan(-1);
+    expect(text.indexOf(head)).toBeLessThan(500);
+    expect(text).toContain('below before Glob, Grep or a code search');
     expect(text).toContain('ACTIVE TASK-FORMAT OVERRIDE:');
     expect(text).toContain('Estimate');
     expect(text).toContain('Drawing (an `.excalidraw.md`, a diagram file, a whiteboard): read `.claude/skills/draw/SKILL.md` first');

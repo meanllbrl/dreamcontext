@@ -77,9 +77,11 @@ describe('C8: the learn paragraph is in every text an agent reads', () => {
     'skill/SKILL.md': read('skill/SKILL.md'),
     'skill/references/knowledge-and-recall.md': read('skill/references/knowledge-and-recall.md'),
     'src/templates/CLAUDE.md': read('src/templates/CLAUDE.md'),
-    'superBriefing()': superBriefing(),
-    'superBriefing(member)': superBriefing(undefined, memberSlotOf({ slug: 'scout-helper', title: 'Scout helper' })),
-    SUPER_BRIEF_TEXT,
+    // A Super's system prompt is the chat surface plus its briefing; `learn` is explained once, in
+    // the surface's "His rules" (talimat-yuku D2d), and the briefing points at it.
+    'superBriefing()': `${CHAT_SURFACE_BRIEFING}\n${superBriefing()}`,
+    'superBriefing(member)': `${CHAT_SURFACE_BRIEFING}\n${superBriefing(undefined, memberSlotOf({ slug: 'scout-helper', title: 'Scout helper' }))}`,
+    SUPER_BRIEF_TEXT: `${CHAT_SURFACE_BRIEFING}\n${SUPER_BRIEF_TEXT}`,
     CHAT_SURFACE_BRIEFING,
     SUPER_CHILD_BRIEFING,
     'superChildSurfaceBriefing()': superChildSurfaceBriefing('/x/surface-reference.md'),
@@ -162,6 +164,13 @@ describe('C8: the learn paragraph is in every text an agent reads', () => {
     expect(buildTurnLearningDirective({ slug: 'scout-helper', learning: false, pattern: '' })).toBe('');
   });
 
+  it('the Super briefing points at His rules instead of saying learn a second time (talimat-yuku D2d)', () => {
+    for (const b of [superBriefing(), SUPER_BRIEF_TEXT]) {
+      expect(b).toContain('- His rule: `dreamcontext learn` in that turn, exactly as "His rules" says');
+      expect(b).not.toContain('--same <id>');
+    }
+  });
+
   it('a Super child leaves a rule that reached it only as an Owner: quote to the Super', () => {
     expect(SUPER_CHILD_BRIEFING).toMatch(phrase('as an `Owner:` quote in your brief is the Super\'s: do not learn it again'));
   });
@@ -175,9 +184,10 @@ describe('C10: what the Super passes on', () => {
   ];
   for (const [name, b] of briefs) {
     it(`${name}: his decision is quoted under Owner:, the Super's reading apart and never softer`, () => {
-      expect(b, name).toMatch(phrase("His decision goes into a child's brief under an `Owner:` line, distilled, never pasted."));
-      expect(b, name).toMatch(phrase('never narrows, softens or contradicts his'));
-      expect(b, name).toMatch(phrase('the brief says both, and that his word decides'));
+      expect(b, name).toMatch(phrase("His lasting decision on a task goes into its ledger"));
+      expect(b, name).toMatch(phrase('(no task: an `Owner:` line)'));
+      expect(b, name).toMatch(phrase('Your reading never narrows his'));
+      expect(b, name).toMatch(phrase('A new word of his against the ledger: ONE card that names both'));
     });
     it(`${name}: an approved text not sent yet is a file under state/.super/approved/ (main's only)`, () => {
       const approved = phrase('save it as a file under `_dream_context/state/.super/approved/` when he approves it');
@@ -213,9 +223,10 @@ describe('C5: the sleep procedures', () => {
     expect(product).toMatch(phrase('A file that contradicts itself'));
   });
 
-  it('the coordinator\'s State writes one Known Issues line per repeated tool error, nothing without a fix', () => {
+  it('the coordinator\'s State writes one known issue per repeated tool error (a record on V2), nothing without a fix', () => {
     expect(state).toMatch(phrase('**Repeated tool errors → Known Issues.**'));
-    expect(state).toMatch(phrase('write ONE Known Issues line per error'));
+    expect(state).toMatch(phrase('write ONE known issue per error: on V2 a record'));
+    expect(state).toMatch(phrase('on a V1 brain only, a Known Issues line in `2.memory.md`'));
     expect(state).toMatch(phrase('the error, the fix, since when'));
     expect(state).toMatch(phrase('No fix on record in the session: write nothing for that error'));
     expect(state).toMatch(phrase('never `learn` it'));

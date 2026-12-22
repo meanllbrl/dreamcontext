@@ -143,6 +143,8 @@
 100 plan/dalga-sisme # a plan with no risk gets one critic for one round; a wave closes on tsc + its tests, pixel/e2e/screenshot/merge gates and the reviewer run once at the end (2026-12-06, measured 8,587)
 100 develop/dalga-sisme # a gate, e2e, screenshot set or reviewer asked for every wave runs once, at the end (2026-12-06, measured 5,296)
 150 super/dalga-sisme # a brief adds no per-wave review, gate, e2e or screenshots, no more waves than a dependency forces (2026-12-06, measured 37,479)
+5440 super/talimat-yuku-c1 # event rules moved once from every [super events] note into ## Events (D1); C2 cuts the prompt
+-11600 super/talimat-yuku-c2 # C2: lookup to the guide, the card rule and learn said once (surface), Events said once; measured 31,015 (base 37,482)
 200 super/super-yildiz # he rates the Super itself through `agents rate super --chat this` (2026-12-13)
 200 super/yavaslik-kok # a finished branch ships as its own cut, never held for a running job (2026-12-13, measured 37,896; cut l was already ~113 over)
 300 super/brief-tartisma # an open direction is talked over in text before its plan child (2026-12-13, measured 38,192)
@@ -153,3 +155,5 @@
 280 super/hafiza-yeni-yon-L # the same line as a bullet after the learn bullet (2026-12-15)
 80 super/yerel-hafizali-merge # the memory-less cut (star-note rewrite) and the memory line together: 38,900 measured (2026-12-16)
 200 super/soz-aynen-degil # learn takes --asked/--from, ratings and amends keep proof not words, the Owner: line is distilled (39,082 measured, 2026-12-17)
+480 super/zamanlama-tek-is # a08c5adca (onay-paneli): one schedule per job with every time, a short --name, copies refused (39,556 measured; ledgered 2026-12-19, kirmizi-testler)
+180 super/kitup-onay-kapisi # K4: a step he did not name in words is a step card (super ask --approve, --card), a refusal opens that card, never "I cannot" (2026-12-19, +170 net; the base cut already measured ~39,547 over 39,110)

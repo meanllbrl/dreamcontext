@@ -351,7 +351,7 @@ const SYSTEM_NAME = /(^|-)(system|sistem|design-system|tasarim-sistemi|component
 /**
  * Blocker 12: being a design board is the board's TYPE (`kind: design`), never only the removable
  * `design-role` frontmatter key. A design board without a role (a copy, a move or a sync that
- * dropped the key; Tilki's boards never had one) is read as:
+ * dropped the key; Acme's boards never had one) is read as:
  * - the project's system, when no board says `design-role: system`: the design board most named by
  *   the others' `theme-from` (ties by slug), else the first whose slug names a system or theme;
  * - a flow, otherwise.

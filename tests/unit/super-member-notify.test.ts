@@ -27,7 +27,7 @@ import { _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib
 import { _resetNotchInbox, listNotchEvents, setPresence, setSuperFinishBanner, wireNotchInbox } from '../../src/lib/assistant/notch-inbox.js';
 import { SUPER_STATE_REL, resetSuperIndex, superRecordPath } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperState } from '../../src/lib/super/types.js';
-import { _resetSuperInbox, memberTurnOrigin, startSuperInbox, superOwnerSpoke } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, memberTurnOrigin, noteNoticeDelivery, startSuperInbox, superOwnerSpoke } from '../../src/lib/super/inbox.js';
 import { applyReadMarks, markSeen, noteReply, parseReadPatch, readReadMarks, sanitizeReadMarks, unseenReplies } from '../../src/lib/super/read-marks.js';
 import { memberSummaries, ownerTurnRuns, summarizeMember } from '../../src/lib/super/member-summary.js';
 import { createAgent } from '../../src/lib/agents/store.js';
@@ -49,8 +49,11 @@ async function makeVault(member: Partial<SuperState> = {}): Promise<void> {
 }
 
 const reg = (sid: string, mode = 'super'): ChatHandle => registerChat({ sessionId: sid, conversationId: sid, vault: 'acme', mode });
+let msgSeq = 0;
 const answer = (h: ChatHandle, text = 'Route is ready.') => {
   h.userSent('plan it');
+  // His message, delivered as startChatSession does (okunmadi-sayisi C2): the answer counts once.
+  noteNoticeDelivery(h.sessionId, 'owner', [`msg-${++msgSeq}`]);
   h.observe({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
   h.observe({ type: 'result' });
 };
@@ -289,5 +292,62 @@ describe('the phone push', () => {
     expect(await own.onChange({ entry: entry(ROTA), from: 'working' } as never)).toBe(1);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ title: 'Rota Planner', body: 'Cevap verdi' });
+  });
+});
+
+describe('main Super\'s turn verdict (okunmadi-sayisi C3, criteria 3-5)', () => {
+  const eventTurn = async (h: ChatHandle, batch: string, text = 'Child finished its step.') => {
+    const { _openEventTurnForTests } = await import('../../src/lib/super/inbox.js');
+    h.userSent(`[super events] batch=${batch} items=1`, { server: true });
+    _openEventTurnForTests(MAIN, batch, root);
+    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+    h.observe({ type: 'result' });
+  };
+
+  it('a child done event with no agenda move counts nothing and rings nothing; a line entering Done counts once', async () => {
+    await makeVault();
+    wireNotchInbox();
+    const banners: string[] = [];
+    setSuperFinishBanner((t) => { banners.push(t); });
+    setPresence('vault-acme', 'acme', 'other');
+    const h = reg(MAIN);
+    await eventTurn(h, 'b-silent');
+    await settle();
+    expect(banners).toEqual([]);
+    expect((await readReadMarks(root, 'main'))?.replies ?? []).toEqual([]);
+    // The silent turn still keeps the row's last line fresh (Decision 8).
+    expect((await readReadMarks(root, 'main'))?.lastLine?.text).toBe('Child finished its step.');
+    // The Super moves a line of his agenda into Done during the next event turn: it counts once.
+    const { writeSuper } = await import('../../src/lib/super/inbox.js');
+    await writeSuper(root, 'main', (s) => { s.pad = [...(s.pad ?? []), { id: 'n1', section: 'done', text: 'Login shipped', at: Date.now() }] as SuperState['pad']; });
+    await eventTurn(h, 'b-done', 'Login is shipped.');
+    await settle();
+    expect(banners).toHaveLength(1);
+    expect((await readReadMarks(root, 'main'))?.replies).toHaveLength(1);
+    const { readSuperState } = await import('../../src/lib/super/store.js');
+    expect((await readSuperState(root)).countBatches).toEqual(['b-done']);
+    // The move is spent with its turn: the next silent event adds nothing.
+    await eventTurn(h, 'b-after');
+    await settle();
+    expect((await readReadMarks(root, 'main'))?.replies).toHaveLength(1);
+  });
+
+  it('three prose blocks answering one message add 1; an owed turn for that message adds 0', async () => {
+    await makeVault();
+    wireNotchInbox();
+    setPresence('vault-acme', 'acme', 'other');
+    const h = reg(MAIN);
+    h.userSent('ship it');
+    noteNoticeDelivery(MAIN, 'owner', ['m-ship']);
+    for (const t of ['One.', 'Two.', 'Three.']) h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: t }] } });
+    h.observe({ type: 'result' });
+    await settle();
+    expect((await readReadMarks(root, 'main'))?.replies).toHaveLength(1);
+    h.userSent('[super owed] m-ship', { server: true });
+    noteNoticeDelivery(MAIN, 'owed', ['m-ship']);
+    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'As I said, shipped.' }] } });
+    h.observe({ type: 'result' });
+    await settle();
+    expect((await readReadMarks(root, 'main'))?.replies).toHaveLength(1);
   });
 });

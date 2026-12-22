@@ -23,11 +23,26 @@ export function sessionTool(env: NodeJS.ProcessEnv = process.env): 'codex' | 'an
 
 /**
  * The tool a NEW job started from this command inherits when none is named: a Codex chat's new
- * Super children (a84c882b7) and new standalone automations (b4a10d27f) stay on Codex; every other
+ * standalone automations (b4a10d27f) stay on Codex (Super jobs: {@link delegateJobTool}); every other
  * session (Claude, Antigravity, a terminal) names none, so the job takes the default.
  */
 export function inheritedJobTool(env: NodeJS.ProcessEnv = process.env): 'codex' | undefined {
   return sessionTool(env) === 'codex' ? 'codex' : undefined;
+}
+
+/**
+ * The tool a NEW Super job takes when `--tool` names none (owner uzjy4r + y8aona, 2026-12-20): a
+ * Claude model named for it is a Claude child on every lead; otherwise a Codex or Gemini lead's job
+ * stays on its own tool (a Mac where Claude is off). Claude and a terminal name none.
+ */
+export function delegateJobTool(env: NodeJS.ProcessEnv = process.env, model?: string): 'codex' | 'antigravity' | undefined {
+  if (model !== undefined && isClaudeModelName(model)) return undefined;
+  return sessionTool(env) ?? undefined;
+}
+
+/** A Claude model as a job names it: an alias (`opus`, `sonnet[1m]`) or a full `claude-…` id. */
+export function isClaudeModelName(model: string): boolean {
+  return /^(?:opus|sonnet|haiku|fable)(?:\[[^\]]*\])?$|^claude-[a-z0-9.\-[\]]+$/i.test(model.trim());
 }
 
 /** Where the awake caller's own transcript is kept: which store, under which id. */

@@ -15,6 +15,7 @@ import { isAutomationBoundSession } from '../../lib/automations/session-registry
 import { isSafeAutomationSlug } from '../../lib/automations/store.js';
 import { CHAT_MODES, type ChatMode } from '../chat-modes.js';
 import { readSuperState } from '../../lib/super/store.js';
+import { readReadMarks, unseenReplies } from '../../lib/super/read-marks.js';
 import { memberSummaries, memberSuperSessions } from '../../lib/super/member-summary.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { superSanitizeOpts } from '../../lib/super/inbox.js';
@@ -578,6 +579,22 @@ function readSurface(contextRoot: string, phone = false): StoredSurface {
   return parseSurface(text);
 }
 
+/**
+ * The conversation the Mac's chat surface has in front (plan core-tek-ekran D6): the active tab of
+ * the focused pane (`activePane` is a surface-wide pane position, not an index into `sessions`),
+ * else that pane's first tab, resolved to its current Claude session. Shells and automation runs
+ * are not chats. Always the Mac's roster, never the phone's. Null when there is none.
+ */
+export function focusedChatSession(contextRoot: string): string | null {
+  const surface = readSurface(contextRoot, false);
+  const pane = surface.activePane ?? 0;
+  const chats = surface.sessions.filter((m) => !!m.sessionId && m.kind !== 'shell' && m.kind !== 'automation');
+  const inPane = chats.filter((m) => (m.pane ?? 0) === pane);
+  const pick = inPane.find((m) => m.active) ?? inPane[0];
+  if (!pick?.sessionId) return null;
+  return resolveAgentSession(contextRoot, pick.sessionId) || pick.sessionId;
+}
+
 /** The project's chat permission mode as the window saved it: what the window spawns main's Super
  *  under, so a server-started Super (headless-super.ts) runs under the same one. */
 export function rosterPermissionMode(contextRoot: string): ChatPermissionMode {
@@ -849,7 +866,10 @@ export async function handleAgentSessionsGet(
     // `memberHeld`: every session a member Super holds (its own, its children, its former ones).
     // A window reads only main's record at load, so this is how a restored tab of a member's
     // child stays out of its chat windows (field 2026-11-18: a member's helper became a tab).
-    sendJson(res, 200, { ...rosterSummary(saved, superUnread ? emptySuperState() : superState, childRunsNow, memberSessions), members, memberHeld: [...memberSessions] });
+    // Main Super's unread count, the phone list's own number (okunmadi-sayisi C8): the Mac drawer,
+    // rail and page tabs read it here, whether or not a Super pane is mounted.
+    const mainUnread = !superUnread && superState.enabled ? unseenReplies(await readReadMarks(contextRoot).catch(() => null)) : 0;
+    sendJson(res, 200, { ...rosterSummary(saved, superUnread ? emptySuperState() : superState, childRunsNow, memberSessions), members, memberHeld: [...memberSessions], mainUnread });
     return;
   }
   const body = surfaceBody(saved, (id) => isAutomationBoundSession(id, home) !== null);
@@ -872,7 +892,9 @@ export async function handleAgentSessionsGet(
 
 /** One Mac window tab as a remote screen seeds it: never a path, a mode, an agent or an
  *  automation. */
-export interface DesktopSeedTab { title: string; sessionId: string; pane: number; kind: 'agent' | 'chat'; bypass: boolean; active?: true; tool?: string }
+export interface DesktopSeedTab { title: string; sessionId: string; pane: number; kind: 'agent' | 'chat'; bypass: boolean; active?: true; tool?: string;
+  /** The model the Mac tab runs on, so a phone shows it and resumes on it (a Codex chat read "opus"). */
+  model?: string }
 
 /**
  * The Mac window's tabs a remote screen may seed from (`GET /api/agent/sessions?of=desktop` on a
@@ -886,7 +908,7 @@ export function desktopSeed(saved: Pick<SavedSurface, 'sessions'>, superState: {
   for (const m of saved.sessions) {
     const kind = m.kind ?? 'agent';
     if ((kind !== 'agent' && kind !== 'chat') || !m.sessionId || m.sessionId === superState.session || m.mode === 'super') continue;
-    out.push({ title: m.title, sessionId: m.sessionId, pane: m.pane ?? 0, kind, bypass: m.bypass, ...(m.active ? { active: true as const } : {}), ...(m.tool ? { tool: m.tool } : {}) });
+    out.push({ title: m.title, sessionId: m.sessionId, pane: m.pane ?? 0, kind, bypass: m.bypass, ...(m.active ? { active: true as const } : {}), ...(m.tool ? { tool: m.tool } : {}), ...(m.model ? { model: m.model } : {}) });
   }
   return out;
 }

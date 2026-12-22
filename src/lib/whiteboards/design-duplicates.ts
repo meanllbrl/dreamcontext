@@ -51,7 +51,7 @@ export function suffixKind(token: string): 'theme' | 'width' | 'round' | 'device
 
 /**
  * A master name without its trailing theme, width, device and round parts: `nav-arti-1440` ->
- * `nav-arti`, `nav-tilki-koyu-390-3ec6` -> `nav-tilki`. The first part always stays.
+ * `nav-arti`, `nav-acme-koyu-390-3ec6` -> `nav-acme`. The first part always stays.
  */
 export function nameStem(name: string): { stem: string; tail: string[] } {
   const parts = name.split('-');

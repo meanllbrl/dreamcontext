@@ -2,7 +2,7 @@
 name: initializer-verifier
 description: >
   Read-only initializer gate: proves the new brain has no placeholders, a clean doctor, real recall hits and no duplicate topics; returns PASS or FAIL with evidence.
-model: sonnet
+model: opus
 tools:
   - Read
   - Glob
@@ -52,7 +52,7 @@ Run the **real checks** and return a verdict with evidence. Do not reason about 
 ## Iron rules
 
 - **Run the real checks.** A check you didn't run is a FAIL, not a pass-by-assumption.
-- **Any unreplaced `{{TOKEN}}` or a failing `doctor` is a FAIL.** No exceptions.
+- **Any unreplaced `{{TOKEN}}` or a failing `doctor` is a FAIL.**
 - **Never mark PASS without evidence** — the exact command and its output must be in your report.
 - **You do not fix the corpus.** On FAIL, report precisely which check failed and where (file/path)
   so the orchestrator can route it back to Phase 4/5.

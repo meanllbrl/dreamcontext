@@ -1782,7 +1782,6 @@ export const LEGACY_TEST_TMP_PREFIXES: readonly string[] = [
   'undelivered-',
   'upgrade-lock-',
   'upgrade-wait-',
-  'usage-line-',
   'vault-logo-',
   'vault-logo-phone-',
   'vc-rt-',

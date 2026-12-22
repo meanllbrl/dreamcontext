@@ -215,7 +215,7 @@ describe('criterion 3: a third adapter stored on a manifest completes an automat
     const NOW = new Date('2026-11-30T09:00:00.000Z');
     const seen: HeadlessRequest[] = [];
     try {
-      setTestAdapters([echoAdapter(() => ({ ok: true, sessionId: 'echo-thread', text: '# Echo\n\nDone.', outcome: { kind: 'success' } }), seen)]);
+      setTestAdapters([echoAdapter(() => ({ ok: true, sessionId: 'echo-thread', text: '# Echo\n\nDone.\n\nRUN OK', outcome: { kind: 'success' } }), seen)]);
       const m = createAutomation(contextRoot, { slug: 'echo-digest', title: 'Echo digest', days: 'daily', at: '09:00', prompt: 'Write it.', tool: 'echo' as never });
       expect(getAutomation(contextRoot, 'echo-digest')?.tool).toBe('echo');
       approveAutomation(projectRoot, m, NOW, home);

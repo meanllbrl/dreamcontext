@@ -204,6 +204,31 @@ function badId(res: ServerResponse, id: string | undefined): boolean {
   return true;
 }
 
+/** One step of a rule's life as Core's reader draws it (plan core-tek-ekran C5): never his quote. */
+export interface RuleHistoryStep {
+  eid: string;
+  at: string;
+  op: 'create' | 'replace' | 'edit' | 'revert' | 'same';
+  /** The rule's text (else headline) after this step; '' for "said again". */
+  text: string;
+  why: string;
+  /** An edit nothing later changed or reverted: Core offers to put it back. */
+  revertable: boolean;
+}
+
+/** Every change of `rec`, newest first. */
+export function ruleHistory(rec: RuleRecord, locate?: RuleLocator | null): RuleHistoryStep[] {
+  const all = deriveChanges(rec, locate);
+  return all.map((c, i) => {
+    const field = c.fields.text ? 'text' : c.fields.headline ? 'headline' : null;
+    const to = field ? asText(c.fields[field]!.to) : c.op === 'same' ? '' : c.delivered.to;
+    const later = all.slice(i + 1);
+    const reverted = later.some((x) => x.op === 'revert' && x.reverts === c.eid);
+    const changedAfter = later.some((x) => x.op === 'edit' || x.op === 'revert' || x.op === 'replace');
+    return { eid: c.eid, at: c.at, op: c.op, text: to, why: c.op === 'revert' ? '' : c.why, revertable: c.op === 'edit' && !reverted && !changedAfter };
+  }).reverse();
+}
+
 function storeError(res: ServerResponse, err: unknown): void {
   if (err instanceof RulesStoreError) {
     sendError(res, err.code === 'unsafe' ? 403 : 409, `store_${err.code}`, err.message);
@@ -225,7 +250,9 @@ export async function handleLearnedGet(
     // A receipt that named a change draws it; an eid this rule does not hold draws the rule card.
     const eid = new URL(req.url ?? '', 'http://localhost').searchParams.get('eid') ?? '';
     const change = eid ? changeFacts(found.rec, eid, found.locate) : null;
-    sendJson(res, 200, { card: learnedCardFacts(found.view, found.replacedHeadline, null, found.replacedView, change) });
+    let history: RuleHistoryStep[] = [];
+    try { history = ruleHistory(found.rec, found.locate); } catch { history = []; }
+    sendJson(res, 200, { card: learnedCardFacts(found.view, found.replacedHeadline, null, found.replacedView, change), history });
   } catch (err) { storeError(res, err); }
 }
 

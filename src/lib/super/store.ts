@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import {
   AGENDA_REF, isMemberCardRef, MAIN_MEMBER_CARD_REF, MAX_PAD, PAD_AUTO_WHY, PAD_ID_RE, PAD_SECTIONS, PAD_STAGES, cleanPadText, MAX_OWNER_MARKS_BYTES, OWNER_MARK_KEY_RE, OWNER_MARK_KINDS, type OwnerMark, CHILD_ROWS, CONTAINER_ID_RE, CONTAINER_KINDS, CONTAINER_PLACES, CONTAINER_SHAPES, MAX_BRIEF, MAX_WAIT_KEY, MAX_CONTAINERS, MAX_DISMISSED, MAX_ENDED_CHILDREN,
-  MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_REQUEST_RESULT, THREAD_HANDOFF_RE, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
+  MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_REQUEST_RESULT, THREAD_HANDOFF_RE, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
   CONTAINER_SIZES, MAX_START_ERROR, MSG_REF_RE, POOL_ID_RE, QUEUE_ID_RE, QUEUE_KINDS, QUEUE_STATES, STUCK_REASONS, TASK_SLUG_RE, TEAM_JOB_ID_RE, VIEW_MODES, askLine, cleanAskOptions, cleanAskSpec, defaultShape, isMediaKind, MAX_HELD,
   MAX_OWED_CLOSED, MAX_OWED_MSG_GIST, MAX_OWED_OPEN, MAX_OWED_SAID, MAX_OWED_SAID_HEAD, MAX_SENT, MEMBER_ITEM_OF, OWED_ID_RE, SENT_RE, type SuperOwed,
   MAX_REFUSAL_INPUT, MAX_REFUSAL_REASON, REFUSAL_SOURCES, REFUSAL_WORD_RE, ROUTINE_FACT_RE, MAX_PROGRESS_JOBS, type ProgressJob, GRANT_SIZES, type GrantOffer, type GrantSize, type RefusalFact,
@@ -16,6 +16,7 @@ import {
   JOB_RISKS, type JobContext, type JobRisk, LATER_KEY_RE, LATER_MAX_MS, LATER_MAX_ENTRIES, type SuperLaterEntry,
 } from './types.js';
 import { JOB_EFFORTS, parseJob, promptHash } from './jobs.js';
+import { isWhereTarget, parseWhere } from './where.js';
 import { cleanMigrationIds } from './migration-ids.js';
 // The one canonical post-ref shape (Threads C2), from the store-free leaf: importing it through
 // threads/ref.ts would load the posts, agent and task stores with this file (see ref-shape.ts).
@@ -24,7 +25,8 @@ import { sanitizeModel } from '../claude-args.js';
 import { capAskShows } from './ask-show.js';
 import { OWNER_WAIT_KINDS, type OwnerWaitKind } from './owner-wait.js';
 import { parseMcpNames } from './lean-mcp.js';
-import { sanitizeOutward } from './outward.js';
+import { MAX_OUTWARD, cardCovers, sanitizeOutward } from './outward.js';
+import type { AskStep } from './step-card.js';
 import { isSafeAutomationSlug } from '../agents/slot.js';
 import { renameWithRetry } from '../fs-retry.js';
 import { readFileCached } from '../live-data/file-cache.js';
@@ -400,6 +402,9 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
       const v = finite(c[k]);
       if (v !== undefined && v >= 0) child[k] = v;
     }
+    // Where the owner wants its result, and the step debt it carries out (K1, K2).
+    if (isWhereTarget(c.target)) child.target = c.target;
+    if (typeof c.step === 'string' && OWED_ID_RE.test(c.step)) child.step = c.step;
     const sent = cleanSent(c.sent);
     if (sent.length) child.sent = sent;
     // A migration child (`delegate --migration`) keeps its marker: one such child per project.
@@ -546,7 +551,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
     // A scheduled job names its Super automation and the fire it answers for (super-rutin C3).
     const scheduled = q.kind === 'schedule' && typeof q.automation === 'string' && okMember(q.automation)
       && typeof q.fire === 'string' && Number.isFinite(Date.parse(q.fire))
-      ? { automation: q.automation, fire: new Date(Date.parse(q.fire)).toISOString(), ...(isConditionData(q.conditionData) && q.conditionData ? { conditionData: q.conditionData } : {}) }
+      ? { automation: q.automation, fire: new Date(Date.parse(q.fire)).toISOString(), ...(isConditionData(q.conditionData) && q.conditionData ? { conditionData: q.conditionData } : {}), ...(Array.isArray(q.tidy) && q.tidy.length && q.tidy.every((l: unknown) => typeof l === 'string') ? { tidy: [...q.tidy] as string[] } : {}) }
       : undefined;
     if (q.kind === 'schedule' && !scheduled) continue;
     // An owner item exists only for its wait (which card of the child he must act on).
@@ -657,6 +662,9 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(q.kind === 'permission' && q.toSuper === true ? { toSuper: true as const } : {}),
       ...(options.length ? { options } : {}),
       ...(askSpec && askSpec.ok ? { ask: askSpec.spec } : {}),
+      ...(isAsk ? cleanAskStep(q.step) : {}),
+      ...(isRequest && sanitizeOutward(q.outward) ? { outward: sanitizeOutward(q.outward)! } : {}),
+      ...(isRequest && finite(q.outwardUsed) !== undefined ? { outwardUsed: q.outwardUsed as number } : {}),
       ...(read.length ? { read } : {}),
       ...(text ? { text } : {}),
       ...(isNote && q.ownerAsked === true ? { ownerAsked: true as const } : {}),
@@ -672,6 +680,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(result ? { result } : {}),
       ...(acceptedAt !== undefined && acceptedAt >= 0 ? { acceptedAt } : {}),
       ...(doneAt !== undefined && doneAt >= 0 ? { doneAt } : {}),
+      ...((q.kind === 'recap' || q.kind === 'handover' || q.kind === 'fresh') && finite(q.awaySince) !== undefined && (q.awaySince as number) >= 0 ? { awaySince: q.awaySince as number } : {}),
       ...(q.kind === 'owner' && q.ofTurn === true && isRecord(q.wait) && q.wait.kind === 'stalled' ? { ofTurn: true as const } : {}),
       ...(answers ? { answers } : {}),
       ...(isReply && q.cancels === true ? { cancels: true as const } : {}),
@@ -870,6 +879,8 @@ function sanitizeTeam(raw: unknown): SuperTeamJob[] {
       ...(nonNegative(j.liveSince) !== undefined ? { liveSince: nonNegative(j.liveSince) } : {}),
       ...(nonNegative(j.toldAt) !== undefined ? { toldAt: nonNegative(j.toldAt) } : {}),
       ...(nonNegative(j.progressAt) !== undefined ? { progressAt: nonNegative(j.progressAt) } : {}),
+      ...(isWhereTarget(j.target) ? { target: j.target } : {}),
+      ...(typeof j.task === 'string' && TASK_SLUG_RE.test(j.task) ? { task: j.task } : {}),
     });
   }
   // Over the cap the oldest follow-ups go first; a member's current root never does (plan-r10 1b).
@@ -1041,6 +1052,8 @@ function sanitizePool(raw: unknown, opts: SanitizeOpts): SuperPoolItem[] {
       id: p.id, title: j.title, prompt: j.prompt, hash: promptHash(j.prompt), createdAt,
       ...(note ? { note } : {}),
       ...(j.task ? { task: j.task } : {}),
+      ...(j.target ? { target: j.target } : {}),
+      ...(j.step ? { step: j.step } : {}),
       ...(j.mode !== 'basic' ? { mode: j.mode } : {}),
       ...(j.model ? { model: j.model } : {}),
       ...(j.effort ? { effort: j.effort } : {}),
@@ -1085,11 +1098,11 @@ function sanitizeOwnerBatches(raw: unknown): string[] {
 }
 
 /** A member Super's main-origin batch ids: unique, newest MAX_MAIN_BATCHES kept. */
-function sanitizeMainBatches(raw: unknown): string[] {
+function sanitizeMainBatches(raw: unknown, max: number = MAX_MAIN_BATCHES): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   for (const b of raw) if (typeof b === 'string' && QUEUE_ID_RE.test(b) && !out.includes(b)) out.push(b);
-  return out.slice(-MAX_MAIN_BATCHES);
+  return out.slice(-max);
 }
 
 /** A child's or a debt's outward actions: labels of the fixed shape, unique, at most MAX_SENT. */
@@ -1108,7 +1121,7 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
   const ids = new Set<string>();
   for (const d of raw) {
     if (!isRecord(d) || typeof d.id !== 'string' || !OWED_ID_RE.test(d.id) || ids.has(d.id)) continue;
-    if (d.kind !== 'msg' && d.kind !== 'result') continue;
+    if (d.kind !== 'msg' && d.kind !== 'result' && d.kind !== 'step') continue;
     if (typeof d.ref !== 'string' || !MSG_REF_RE.test(d.ref)) continue;
     const seq = finite(d.seq);
     const at = finite(d.at);
@@ -1144,10 +1157,17 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
     }
     const marked = finite(d.marked);
     if (d.kind === 'msg' && marked !== undefined && marked > 0) out.marked = marked;
+    // A step debt's place (K2): malformed fields drop one by one, never the debt.
+    if (d.kind === 'step') {
+      if (isWhereTarget(d.target)) out.target = d.target;
+      if (isWhereTarget(d.where) || d.where === 'unknown') out.where = d.where;
+      if (typeof d.unchecked === 'string') { const u = parseWhere(`Unchecked: ${d.unchecked}`).unchecked; if (u) out.unchecked = u; }
+      if (typeof d.card === 'string' && QUEUE_ID_RE.test(d.card)) out.card = d.card;
+    }
     if (isRecord(d.closed)) {
       const cat = finite(d.closed.at);
       const by = d.closed.by;
-      if (cat !== undefined && (by === 'mark' || by === 'owner' || by === 'takeback')) out.closed = { at: cat, by };
+      if (cat !== undefined && (by === 'mark' || by === 'owner' || by === 'takeback' || by === 'done')) out.closed = { at: cat, by };
     }
     // A debt an "Unclear? Ask again" / "Already answered" tap opened before 2026-11-15: its gist is
     // a bare "…", nothing the Super can answer under its ref. Healed on read: closed by his hand.
@@ -1216,6 +1236,7 @@ export function sanitizeSuperState(input: unknown, opts: SanitizeOpts = {}): Sup
   const since = finite(away.since);
   const events = finite(away.events);
   const mainBatches = sanitizeMainBatches(raw.mainBatches);
+  const countBatches = sanitizeMainBatches(raw.countBatches, MAX_COUNT_BATCHES);
   const member = typeof raw.member === 'string' && okMember(raw.member) ? raw.member : undefined;
   const owed = sanitizeOwed(raw.owed);
   const rawOwedSeq = finite(raw.owedSeq);
@@ -1270,6 +1291,7 @@ export function sanitizeSuperState(input: unknown, opts: SanitizeOpts = {}): Sup
     ...(pq.queue ? { presentQueue: pq.queue } : {}),
     ...(member ? { member } : {}),
     ...(mainBatches.length ? { mainBatches } : {}),
+    ...(countBatches.length ? { countBatches } : {}),
     ...(owed.length ? { owed } : {}),
     ...(owedSeq ? { owedSeq } : {}),
     ...(owedSince !== undefined && owedSince > 0 ? { owedSince } : {}),
@@ -2082,4 +2104,22 @@ export function sanitizeJobContext(raw: unknown): JobContext | undefined {
     };
   }
   return out.origin || out.pictures.length || out.policy ? out : undefined;
+}
+
+/** A step card's record (K4, step-card.ts), re-checked whole: a command no card may show, or an
+ *  answer of the wrong shape, drops the step (the card then grants nothing), never widens it. */
+function cleanAskStep(raw: unknown): { step?: AskStep } {
+  if (!isRecord(raw) || typeof raw.command !== 'string' || typeof raw.label !== 'string') return {};
+  const command = raw.command;
+  if (!command || command.length > MAX_OUTWARD || /[\u0000-\u001f\u007f]/.test(command) || !cardCovers(command).ok) return {};
+  const label = askLine(raw.label);
+  if (!label || label !== raw.label || [...label].length > 60) return {};
+  const step: AskStep = { command, label };
+  const ok = raw.ok;
+  if (isRecord(ok) && finite(ok.at) !== undefined && (ok.by === 'tap' || ok.by === 'words')) {
+    step.ok = { at: ok.at as number, by: ok.by, ...(typeof ok.ref === 'string' && MSG_REF_RE.test(ok.ref) ? { ref: ok.ref } : {}) };
+  }
+  if (raw.no === true && !step.ok) step.no = true;
+  if (finite(raw.used) !== undefined) step.used = raw.used as number;
+  return { step };
 }

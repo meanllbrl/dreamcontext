@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { listClaudeAccounts } from '../claude-accounts.js';
 import { homedir } from 'node:os';
 import { refreshCodexHealth } from '../codex-bin.js';
 import { allEntries, catalogAccounts, CATALOG_TOOLS, modelsFor, refreshModels, SAFE_ID, type CatalogEntry } from '../model-catalog.js';
@@ -6,6 +9,8 @@ import { BASE_MODEL_OPTIONS, modelOptionsFrom, type ModelOption } from '../model
 import { listTools, type ToolId, type ToolInfo, type ToolLookup } from '../t3-bridge/registry.js';
 import { wrapUntrusted } from '../assistant/autonomy.js';
 import { activeChannels } from '../threads/channels.js';
+import { cellText, fastestIn, grid, ROW_WORDS, WORK_ROWS, type FactTool } from '../model-pick.js';
+import { claudeNearLimit } from './tool-headroom.js';
 
 /**
  * THE TOOLS ON THIS MAC, AS THE SUPER AGENT SEES THEM (task super-agent-bu-mac-teki-araclari-…).
@@ -87,11 +92,49 @@ function toolLine(t: ToolInfo, claudeModels: readonly ModelOption[], note?: Tool
   return `- ${name}: ready. ${models} ${effort}`.trimEnd();
 }
 
+/** The ids each READY tool offers on this Mac (its start account's list plus what other accounts add). */
+function offeredByReadyTool(tools: readonly ToolInfo[], claudeModels: readonly ModelOption[], note?: ToolsCatalogNote): Partial<Record<FactTool, string[]>> {
+  const out: Partial<Record<FactTool, string[]>> = {};
+  for (const t of tools) {
+    if (!t.ready) continue;
+    const own = t.tool === 'claude' ? claudeModels.map((m) => m.id) : t.models.map((m) => m.id);
+    out[t.tool] = [...new Set([...own, ...(note?.[t.tool]?.also ?? []).flatMap((a) => a.ids)])];
+  }
+  return out;
+}
+
+/** The line the block ends with while no Claude account has room for a child (D7). */
+export const CLAUDE_NEAR_LIMIT_LINE = 'Claude is near its limit on every account: a new Claude job the server starts on another tool\'s cell by itself, and its reply says so. Nothing waits.';
+
+/**
+ * The Model table (plan model-bilgisi D4): rows = work, columns = ready tools, cell = the cheapest
+ * model that does that work (model-pick.ts, the one picker), ⚡ on each row's fastest cell, `?` on
+ * a cell no model of that tool is proven for. No ready tool: no table.
+ */
+export function modelTableLines(offered: Partial<Record<FactTool, readonly string[]>>): string[] {
+  const tools = Object.keys(offered) as FactTool[];
+  if (!tools.length) return [];
+  const g = grid(offered);
+  return [
+    'Model table (the ONE source of a job\'s tool and model; row = the job, cell = the cheapest model that does it as `<id> <effort>`; ⚡ fastest; `?` none proven for that row; - none):',
+    `| row | ${tools.join(' | ')} |`,
+    ...WORK_ROWS.map((row) => {
+      const fast = fastestIn(g[row]);
+      return `| ${row}: ${ROW_WORDS[row]} | ${tools.map((t) => `${cellText(g[row][t] ?? null)}${fast.has(t) ? ' ⚡' : ''}`).join(' | ')} |`;
+    }),
+  ];
+}
+
 /**
  * The block, from what the registry and the Claude list say. Pure: the tests drive it with any
  * readiness. Only READY tools are offered; a tool that is not ready says what the owner must do.
  */
-export function renderToolsBlock(tools: readonly ToolInfo[], claudeModels: readonly ModelOption[] = BASE_MODEL_OPTIONS, note?: ToolsCatalogNote): string {
+export function renderToolsBlock(toolsIn: readonly ToolInfo[], claudeModels: readonly ModelOption[] = BASE_MODEL_OPTIONS, note?: ToolsCatalogNote, o: { claudeNearLimit?: boolean; claudeSignedIn?: boolean } = {}): string {
+  // The registry always lists Claude ready; on a Mac with no Claude sign-in Claude is signed out
+  // HERE, the one place: its line says so and it has no column (owner 2026-12-20; live run: a
+  // Gemini Super read "claude: ready" and started both jobs on Claude).
+  const tools = o.claudeSignedIn === false ? toolsIn.map((t) => (t.tool === 'claude' ? { ...t, signedIn: false, ready: false } : t)) : toolsIn;
+  const claudeReady = tools.some((t) => t.tool === 'claude' && t.ready);
   const body = [
     'Each child runs on one tool. Start one with `dreamcontext super delegate --tool <tool> --model <id> --prompt \'…\'`',
     '(`super pool add` takes the same flags). AI Team members (`super team ask`) run on their own tool.',
@@ -99,6 +142,8 @@ export function renderToolsBlock(tools: readonly ToolInfo[], claudeModels: reado
     'A model he names is matched to the closest id below (family, version, size, high/medium/low), never refused; none',
     'close: tell him which ones this Mac has. A tool that is not ready: tell him the one step, never start it there.',
     ...tools.map((t) => toolLine(t, claudeModels, note)),
+    ...modelTableLines(offeredByReadyTool(tools, claudeModels, note)),
+    ...(o.claudeNearLimit && claudeReady ? [CLAUDE_NEAR_LIMIT_LINE] : []),
   ].join('\n');
   return withHeader(body);
 }
@@ -166,6 +211,21 @@ export function withThreadsSection(block: string, channels: readonly ThreadChann
   return withHeader(`${body}\n${renderThreadsSection(channels)}`);
 }
 
+/**
+ * A Super child's view of the same block (owner y8aona, 2026-12-20): it starts no child, but a step
+ * that calls for another tool's model reaches it through `dreamcontext ask`. The tool lines are the
+ * Super's own, so both read one source; '' when the block has none.
+ */
+export function childToolsBlock(superBlock: string): string {
+  const lines = superBlock.split('\n').filter((l) => l.startsWith('- `') || l.startsWith('Model table') || l.startsWith('| '));
+  if (!lines.length) return '';
+  return [
+    '## Other tools on this Mac',
+    'A step your brief calls for on another tool\'s model (GPT = codex, Gemini = antigravity): `dreamcontext ask --tool <tool> --model <id> "<prompt>"`, read-only unless `--write`. Your own sub-agents stay on your tool.',
+    ...lines,
+  ].join('\n');
+}
+
 /** The fingerprint a block's own header carries, or null. */
 export function toolsBlockFingerprint(block: string): string | null {
   const m = HEADER_RE.exec(block);
@@ -176,6 +236,42 @@ export function toolsBlockFingerprint(block: string): string | null {
 
 /** The last block `refreshSuperTools` rendered: what a turn reads, so a turn never runs a tool. */
 let blockCache: string | null = null;
+
+/** A line of a shell profile exporting a Claude key or token (`export CLAUDE_CODE_OAUTH_TOKEN=…`). */
+const SIGN_IN_EXPORT_RE = /^\s*(?:export\s+)?(?:ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY)=\S/m;
+
+/** The last `~/.claude.json` reading, by its mtime and size: the file can be megabytes and the
+ *  delegate route asks on every start. */
+let claudeJsonSeen: { path: string; mtimeMs: number; size: number; login: boolean } | null = null;
+
+/**
+ * Is Claude signed in on this Mac? Read by the tools block only (whether Claude has a line that
+ * says ready and a column); false only when nothing says it is (review r4, r5): no key or token in
+ * the environment or exported in a shell profile (API key, auth token, a `claude setup-token`
+ * token, Bedrock/Vertex/Foundry), no account register, and a `~/.claude.json` that is missing, or
+ * parsed whole with no `oauthAccount`. A file that cannot be read or parsed (Claude rewrites it while chats run) counts
+ * as signed in.
+ */
+export function claudeSignedIn(home: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const set = (k: string) => !!(env[k] ?? '').trim();
+  if (['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'].some(set)) return true;
+  try { if (listClaudeAccounts(home).length) return true; } catch { return true; }
+  // The desktop app's server does not source the shell profile; a Claude child started from a
+  // login shell does. A key or token exported there is a sign-in (review r5).
+  for (const rc of ['.zshrc', '.zprofile', '.zshenv', '.bash_profile', '.bashrc', '.profile']) {
+    try { if (SIGN_IN_EXPORT_RE.test(readFileSync(join(home, rc), 'utf-8'))) return true; } catch { /* no such file */ }
+  }
+  const path = join(home, '.claude.json');
+  let st;
+  try { st = statSync(path); } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ENOENT'; }
+  if (claudeJsonSeen && claudeJsonSeen.path === path && claudeJsonSeen.mtimeMs === st.mtimeMs && claudeJsonSeen.size === st.size) return claudeJsonSeen.login;
+  try {
+    const j = JSON.parse(readFileSync(path, 'utf-8')) as { oauthAccount?: unknown };
+    const login = !!j.oauthAccount && typeof j.oauthAccount === 'object';
+    claudeJsonSeen = { path, mtimeMs: st.mtimeMs, size: st.size, login };
+    return login;
+  } catch { return true; }
+}
 
 /** Claude's ids as the start account's catalog names them (the build's aliases offline). */
 function claudeModelsNow(home: string): ModelOption[] {
@@ -231,7 +327,9 @@ export async function refreshSuperTools(home: string = homedir()): Promise<void>
  *  `codex --version` synchronously on a cold memory: a turn reads {@link toolsBlockNow} instead. */
 export function liveToolsBlock(o: ToolLookup = {}): string {
   const home = o.home ?? homedir();
-  try { return renderToolsBlock(listTools(o), claudeModelsNow(home), catalogNote(home)); } catch { return ''; }
+  let near = false;
+  try { near = claudeNearLimit(home); } catch { near = false; }
+  try { return renderToolsBlock(listTools(o), claudeModelsNow(home), catalogNote(home), { claudeNearLimit: near, claudeSignedIn: claudeSignedIn(home) }); } catch { return ''; }
 }
 
 /** The block a spawn or an owner turn carries: the last refreshed one; read live only before the

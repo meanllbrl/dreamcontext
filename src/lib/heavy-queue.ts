@@ -54,6 +54,14 @@ const SIZE = { check: 1, look: 2, unknown: 3, build: 3, browser: 4, suite: 5 } a
 /** Shell glue that runs nothing long around a real step. */
 const GLUE = /^(?:cd\s|export\s|true$|echo\s|tail\b|head\b|grep\b|tee\b|wc\b|cat$)/;
 
+/**
+ * A dependency install into this checkout (`npm ci`, `npm install` with no package named): a new
+ * worktree's first step. It is short (539 packages in 15 s, 2026-12-20) and touches nothing
+ * shared, yet as "not a known check" it stood in the heavy line: a 4-file phone fix waited 16 min
+ * behind another job's 38-min suite to run it. It takes the fast line.
+ */
+const DEPS_INSTALL = /^npm\s+(?:ci|install|i)(?:\s+(?:--?[a-z][\w-]*(?:=\S+)?|\d?>&\d|\d?>\s*\/dev\/null))*\s*$/;
+
 /** A test run that names no plain files (`vitest run tests/unit`) can be the whole suite. */
 const unbounded = (step: HeavyStep): boolean =>
   step.kind === 'check' && step.target !== 'tsc' && step.scoped === undefined && !step.related;
@@ -133,6 +141,32 @@ export function countRelatedTests(cwd: string, sources: readonly string[], cap: 
   }
 }
 
+/**
+ * The test files (repo-relative, sorted) that import one of `sources` DIRECTLY, by a relative
+ * specifier: what a central file's own tests are when its whole import graph is nearly the suite.
+ * Null when git cannot list the files.
+ */
+export function directTestImporters(cwd: string, sources: readonly string[]): string[] | null {
+  try {
+    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.ts', '*.tsx', '*.mts', '*.js', '*.mjs'], { cwd: root, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean);
+    const noExt = (p: string) => p.replace(/\.[cm]?[jt]sx?$/, '');
+    const want = new Set(sources.map((s) => repoRelativeSource(root, cwd, s)).filter((s): s is string => s !== null).flatMap((s) => [noExt(s), noExt(s).replace(/\/index$/, '')]));
+    const out: string[] = [];
+    for (const f of files) {
+      if (!TEST_FILE.test(f)) continue;
+      let text: string;
+      try { text = readFileSync(join(root, f), 'utf-8'); } catch { continue; }
+      for (const m of text.matchAll(IMPORT)) {
+        if (want.has(noExt(posix.resolve('/', posix.dirname(f), m[1]).slice(1)))) { out.push(f); break; }
+      }
+    }
+    return out.sort();
+  } catch {
+    return null;
+  }
+}
+
 /** How many test files the package at `cwd` tracks: the denominator of a --related file's share. */
 export function countTestFiles(cwd: string): number {
   try {
@@ -165,11 +199,14 @@ export function safeLabel(command: string, scripts: Record<string, string> = {})
 export function queueOf(command: string, scripts: Record<string, string> = {}, countRelated?: RelatedCount): QueuePick {
   const steps: HeavyStep[] = [];
   let unknown = false;
+  let deps = false;
   for (const s of shellSegments(command)) {
     const step = heavyStep(s, scripts);
     if (step) steps.push(step);
+    else if (DEPS_INSTALL.test(s.trim()) && !/\s(?:-g|--global)\b/.test(s)) deps = true;
     else if (!GLUE.test(s)) unknown = true;
   }
+  if (!unknown && deps && steps.length === 0) return { line: 'fast', size: SIZE.check, why: 'dependency install', shared: false };
   const size = Math.max(steps.length === 0 || unknown ? SIZE.unknown : 0, ...steps.map(stepSize));
   if (unknown || steps.length === 0) return { line: 'heavy', size, why: 'not a known short check', shared: false };
   // What cannot touch a build's output: a type-check that writes nothing, or tests named by file.
@@ -271,7 +308,7 @@ function byNeed(now: number): (a: Ticket, b: Ticket) => number {
 export type Running = Readonly<Record<string, number>>;
 
 /**
- * Who goes next. The line is shared by every project on the Mac (owner, 2026-12-13: a Tilki
+ * Who goes next. The line is shared by every project on the Mac (owner, 2026-12-13: a Acme
  * one-screen job waited behind another project's builds), so turns go round the projects: the
  * next place goes to the project running and already placed the fewest, its own most needy job
  * first (the starving by age, then the smallest, then the first to ask); a tie goes to the

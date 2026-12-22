@@ -22,8 +22,9 @@ import { dirname, join } from 'node:path';
 import { accessBase } from '../access/profiles.js';
 import { readJsonUnder, scopeOfContextRoot, writeJsonUnder } from '../telegram/config.js';
 import { checkApproval } from './registry.js';
-import { buildRoutinePosts, type RoutinePostInput } from './routine-posts.js';
+import { buildRoutinePosts, type RoutinePlaceResult, type RoutinePostInput } from './routine-posts.js';
 import { postOf, type AutomationManifest } from './types.js';
+import { causeFromError, causeLine, causeNext } from '../failure-cause.js';
 
 /** How long a handed-over fire may post. */
 export const POST_GRANT_TTL_MS = 6 * 3_600_000;
@@ -92,6 +93,18 @@ export function consumePostGrant(scope: string, slug: string, now: number = Date
   return null;
 }
 
+/** A grant of this routine already spent for a fire still in its window: a later post of that fire
+ *  goes nowhere outward, and is told so (a file in a second post is the usual case). */
+export function spentPostGrant(scope: string, slug: string, now: number = Date.now(), home: string = homedir()): boolean {
+  if (!SLUG_RE.test(slug)) return false;
+  let names: string[];
+  try { names = readdirSync(dirOf(scope, home)); } catch { return false; }
+  return names.some((n) => {
+    const m = /^([a-z0-9][a-z0-9-]{0,99})\.(\d{1,15})\.used$/.exec(n);
+    return !!m && m[1] === slug && now - Number(m[2]) <= POST_GRANT_TTL_MS;
+  });
+}
+
 /** Expired grants and spent ones older than a day go. */
 export function sweepPostGrants(scope: string, now: number = Date.now(), home: string = homedir()): void {
   const dir = dirOf(scope, home);
@@ -109,22 +122,31 @@ export function sweepPostGrants(scope: string, now: number = Date.now(), home: s
 /**
  * A Super routine's result to its approved outward places, once per handed-over fire: only a
  * `target: super` routine with an approved `post` whose live grant this call spends. Anything else
- * (a member's routine, a second post of the fire, a turn with no fire) goes nowhere outward and
- * says `none`. A send failure is `failed` (the Threads entry is already written by the caller).
+ * (a member's routine, a turn with no fire) goes nowhere outward and says `none`; a second post of
+ * a fire whose result already went says `spent`. A send failure is `failed` (the Threads entry is
+ * already written by the caller). `report` says, place by place, what landed (the post's `files`
+ * too) and why anything did not.
  */
 export async function postSuperRoutineResult(
   contextRoot: string,
   manifest: AutomationManifest,
   text: string,
-  opts: Pick<RoutinePostInput, 'home' | 'fetchImpl' | 'slackFetch' | 'log'> & { now?: number } = {},
-): Promise<'sent' | 'none' | 'failed'> {
+  opts: Pick<RoutinePostInput, 'home' | 'fetchImpl' | 'slackFetch' | 'log' | 'files'> & { now?: number } = {},
+): Promise<{ outcome: 'sent' | 'none' | 'spent' | 'failed'; report: RoutinePlaceResult[]; why?: string }> {
+  const none = { outcome: 'none' as const, report: [] };
   const places = postOf(manifest.post ?? []);
-  if (manifest.target !== 'super' || places.length === 0) return 'none';
+  if (manifest.target !== 'super' || places.length === 0) return none;
   const home = opts.home ?? homedir();
-  if (!checkApproval(dirname(contextRoot), manifest, opts.home, 'run').approved) return 'none';
-  const grant = consumePostGrant(scopeOfContextRoot(contextRoot), manifest.slug, opts.now ?? Date.now(), home);
-  if (!grant) return 'none';
-  const send = buildRoutinePosts({ contextRoot, slug: manifest.slug, title: manifest.title, agent: null, post: places, status: 'ok', summary: text, home, ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}), ...(opts.slackFetch ? { slackFetch: opts.slackFetch } : {}), ...(opts.log ? { log: opts.log } : {}) });
-  if (!send) return 'none';
-  try { await send(); return 'sent'; } catch { return 'failed'; }
+  const now = opts.now ?? Date.now();
+  if (!checkApproval(dirname(contextRoot), manifest, opts.home, 'run').approved) return none;
+  const scope = scopeOfContextRoot(contextRoot);
+  const grant = consumePostGrant(scope, manifest.slug, now, home);
+  if (!grant) return { outcome: spentPostGrant(scope, manifest.slug, now, home) ? 'spent' : 'none', report: [] };
+  const send = buildRoutinePosts({ contextRoot, slug: manifest.slug, title: manifest.title, agent: null, post: places, status: 'ok', summary: text, home, ...(opts.files?.length ? { files: opts.files } : {}), ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}), ...(opts.slackFetch ? { slackFetch: opts.slackFetch } : {}), ...(opts.log ? { log: opts.log } : {}) });
+  if (!send) return none;
+  try { return { outcome: 'sent', report: await send() }; } catch (err) {
+    // Never a bare "failed": the step, the status or system message, and what to do next.
+    const c = causeFromError(err, { what: 'the routine\'s places' });
+    return { outcome: 'failed', report: [], why: `${causeLine(c)}. ${causeNext(c)}` };
+  }
 }

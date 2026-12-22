@@ -19,7 +19,7 @@ vi.mock('../../../dashboard/src/context/VaultContext.js', () => ({
 }));
 
 const { I18nProvider } = await import('../../../dashboard/src/context/I18nContext.js');
-const { MemoryVersionCardView, memoryCardFace, shortMoveDate } = await import('../../../dashboard/src/components/settings/MemoryVersionCard.js');
+const { MemoryVersionCardView, memoryCardFace, memoryCardShown, shortMoveDate } = await import('../../../dashboard/src/components/settings/MemoryVersionCard.js');
 const { RequiresUpdateBar, requiresUpdateShown } = await import('../../../dashboard/src/components/layout/RequiresUpdateBanner.js');
 type Payload = import('../../../dashboard/src/hooks/useMemoryVersion.js').MemoryVersionPayload;
 type Face = import('../../../dashboard/src/components/settings/MemoryVersionCard.js').MemoryCardFace;
@@ -176,6 +176,16 @@ describe('the card states (drawing-settings.html)', () => {
       .toContain('Moved, with a warning: the skills were busy');
   });
 
+  it('the move\'s real outcome is on the card; nothing carried reads as an error, never as moved', () => {
+    const line = 'Outcome: NOTHING CARRIED. The switch is on V2 but no memory note became a record and nothing was tagged: 0 notes became records (2 live records now), 18 notes still only in core/2.memory.md, 0 tagged, 49 left for sleep\'s tagging at the press. This is not a finished move.';
+    const face = memoryCardFace({ ...v2, outcome: { verdict: 'nothing', line, recordsMoved: 0, notesLeft: 18, recordsNow: 2 } }, null, false);
+    expect(face).toMatchObject({ kind: 'v2', outcome: { verdict: 'nothing' } });
+    const out = html(face);
+    expect(text(out)).toContain('NOTHING CARRIED');
+    expect(out).toContain('mv-line--error');
+    expect(out).toContain('role="alert"');
+  });
+
   it('no off control anywhere, no em dash', () => {
     for (const face of [{ kind: 'v1', notice: null }, { kind: 'moving' }, memoryCardFace(v2, null, false)] as Face[]) {
       const t = text(html(face, face.kind === 'v1'));
@@ -234,5 +244,15 @@ describe('the wiring (source)', () => {
     const chrome = read('components/layout/WindowChrome.tsx');
     expect(chrome.match(/<RequiresUpdateBanner vault=\{activeVault \|\| null\} onUpdate=\{openSoftwareUpdate\} \/>/g)?.length).toBe(2);
     expect(chrome).toMatch(/queueDrawerIntent\(activeVault, \{ kind: 'page', page: 'settings', id: 'general' \}\)/);
+  });
+});
+
+describe('stable cut 2026-12-21: the card is Beta only for a V1 project', () => {
+  it('hidden when the server offers no move to a V1 project; shown on V2, on Beta, and while loading', () => {
+    const base = { phase: 'v1', ownVersion: '0.50.7', requiresNewer: false } as const;
+    expect(memoryCardShown({ ...base, version: 1, pressOpen: false })).toBe(false);
+    expect(memoryCardShown({ ...base, version: 1, pressOpen: true })).toBe(true);
+    expect(memoryCardShown({ ...base, version: 2, phase: 'done', pressOpen: true })).toBe(true);
+    expect(memoryCardShown(undefined)).toBe(true);
   });
 });

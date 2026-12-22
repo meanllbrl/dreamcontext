@@ -79,7 +79,7 @@ export interface PushNotifierDeps {
   /** This child's Super, ANY Super of any project (main or a member), found from the
    *  child itself, never from the vault's name: `session` is the chat its permission lands in.
    *  Null = not a child. Absent = only `superChild` against the project's main Super decides.
-   *  (Owner 2026-12-11: a Tilki Super child's "Turn finished" reached the phone while the notch,
+   *  (Owner 2026-12-11: a Acme Super child's "Turn finished" reached the phone while the notch,
    *  which asks the child, kept it quiet.) */
   childSuper?: (id: string) => { session: string | null } | null;
   /** THE NOTCH'S OWN RULE for a finished turn (`notch-inbox.ts` `finishIsOwnerNews`): the phone

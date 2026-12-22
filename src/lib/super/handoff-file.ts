@@ -79,12 +79,25 @@ function capField(s: string): string {
 }
 
 /** One entry: the six handoff parts, each capped. `at` is an ISO timestamp. */
-export function renderSuperHandoffEntry(at: string, fields: HandoffFields, note?: string): string {
+export function renderSuperHandoffEntry(at: string, fields: HandoffFields, note?: string, taskLines: readonly string[] = []): string {
   const lines = [`## ${at} — Handoff`];
   for (const f of HANDOFF_FIELDS) lines.push(`- **${f.label}:** ${capField(clean(fields[f.key]))}`);
   const extra = clean(note);
   if (extra) lines.push(`- **Note:** ${capField(extra)}`);
+  // K3: the open tasks its jobs run for, each with its newest decision (the server's, never the
+  // session's memory): a fresh session reads the ledger, never a re-summary.
+  for (const t of taskLines) { const l = clean(t.replace(/^-\s*/, '')); if (l) lines.push(`- ${capField(l)}`); }
   return lines.join('\n');
+}
+
+/** The tasks a super record's live jobs run for (children not ended, team jobs still open). */
+export function liveTaskSlugs(record: unknown): string[] {
+  if (!record || typeof record !== 'object') return [];
+  const r = record as { children?: Record<string, { task?: unknown; endedAt?: unknown }>; team?: Array<{ task?: unknown; open?: unknown }> };
+  const out: string[] = [];
+  for (const ch of Object.values(r.children ?? {})) if (ch && ch.endedAt === undefined && typeof ch.task === 'string') out.push(ch.task);
+  for (const j of Array.isArray(r.team) ? r.team : []) if (j && j.open === true && typeof j.task === 'string') out.push(j.task);
+  return [...new Set(out)];
 }
 
 /** The entries of an existing file, newest first (each a `## … — Handoff` block). */

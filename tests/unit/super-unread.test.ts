@@ -370,3 +370,31 @@ describe('an open question keeps the row asking until it is answered, read or no
     expect(superRowMarks({ children: {}, queue: [] }).asking).toBe(false);
   });
 });
+
+describe('the server verdict decides the pane\'s units (okunmadi-sayisi C4, D7: countBatches)', () => {
+  const ev = (id: string, batch: string, ts: number): UnreadItem => user(id, `[super events] batch=${batch} items=1\n- item=q1 child=abc event=done`, ts);
+  const units = (items: UnreadItem[], count: string[], fold = true) => unreadUnits(items, { fold, ownerBatches: [], openQuestions: [], countBatches: count });
+
+  it('an event turn is a unit only when its batch counted; nothing under a silent one is', () => {
+    const items = [ev('e1', 'b1', 10), text('r1', 'step done', 11), ev('e2', 'b2', 20), text('r2', 'login shipped', 21)];
+    // The same job saying done again folds into the first line: the unit sits on the line drawn.
+    expect(units(items, ['b2']).map((u) => u.itemId)).toEqual(['e1']);
+    expect(units(items, ['b2'], false).map((u) => u.itemId)).toEqual(['r2']);
+    expect(units(items, [])).toEqual([]);
+    // Another job's line is its own: the unit is on it.
+    const other = [ev('e1', 'b1', 10), text('r1', 'step done', 11), user('e3', '[super events] batch=b3 items=1\n- item=q2 child=xyz event=done', 30), text('r3', 'other job', 31)];
+    expect(units(other, ['b3']).map((u) => u.itemId)).toEqual(['e3']);
+  });
+
+  it('three prose blocks answering one message are one unit, its last block', () => {
+    const items = [user('u', 'ship it', 10), text('a', 'One.', 11), text('b', 'Two.', 12), text('c', 'Three.', 13)];
+    expect(units(items, []).map((u) => u.itemId)).toEqual(['c']);
+    // Without the server's ring (an older server, a phone mirror): every block, as before.
+    expect(unreadUnits(items, { fold: true, ownerBatches: [], openQuestions: [] }).map((u) => u.itemId)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('a question still counts under a silent event turn', () => {
+    const got = unreadUnits([ev('e1', 'b1', 10)], { fold: true, ownerBatches: [], openQuestions: [{ id: 'q', createdAt: 11 }], countBatches: [] });
+    expect(got.map((u) => u.question)).toEqual(['q']);
+  });
+});

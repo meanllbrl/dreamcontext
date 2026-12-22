@@ -70,7 +70,7 @@ export const CHAT_MODE_ROWS: readonly ChatModeRow[] = [
   // dreamcontext MCP lets a chat change its own mode, this row becomes Pilot 2.0: a name that
   // promises the capability only once it exists.
   { id: 'basic', name: 'Basic', version: '1.0', insight: 'Plain chat, no mode.' },
-  { id: 'plan', name: 'Planner', version: '2.6', insight: 'Plans, gets reviewed, ends with a task.' },
+  { id: 'plan', name: 'Planner', version: '2.7', insight: 'Plans, gets reviewed, ends with a task.' },
   { id: 'develop', name: 'Developer', version: '2.1', insight: 'Builds in waves, then a clean review.' },
   { id: 'train', name: 'Train Me', version: '0.2', insight: 'Learns your taste from your picks.', maturity: 'ALPHA' },
 ];
@@ -78,12 +78,12 @@ export const CHAT_MODE_ROWS: readonly ChatModeRow[] = [
 /**
  * Memory V1 (plan hafiza-v2-ayar): 8a99127b4's rows. V2 bumped the briefed modes' versions when
  * their briefs gained the memory write line; a V1 project's briefs are 8a99127b4's, so its menu
- * shows 8a99127b4's versions. Same ids, names, insights and order as {@link CHAT_MODE_ROWS}.
+ * shows 8a99127b4's versions, Planner 2.6 aside (talimat-yuku D2d). Same ids, names, insights and order as {@link CHAT_MODE_ROWS}.
  * Mirrors the server's V1 brief text pinned in src/lib/memory-v1/chat-modes-text.ts.
  */
 export const CHAT_MODE_ROWS_V1: readonly ChatModeRow[] = [
   { id: 'basic', name: 'Basic', version: '1.0', insight: 'Plain chat, no mode.' },
-  { id: 'plan', name: 'Planner', version: '2.5', insight: 'Plans, gets reviewed, ends with a task.' },
+  { id: 'plan', name: 'Planner', version: '2.6', insight: 'Plans, gets reviewed, ends with a task.' },
   { id: 'develop', name: 'Developer', version: '2.0', insight: 'Builds in waves, then a clean review.' },
   { id: 'train', name: 'Train Me', version: '0.1', insight: 'Learns your taste from your picks.', maturity: 'ALPHA' },
 ];

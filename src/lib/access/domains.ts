@@ -141,9 +141,20 @@ export function gateVerdict(judge: Pick<ScopeResult, 'verdict' | 'domains'>, per
   const map = person?.domains ?? {};
   if (judge.verdict === 'refused') return 'refused';
   if (msg.some((d) => d !== 'other' && map[d]?.state === 'refusal')) return 'refused';
-  if (msg.length && msg.every((d) => d !== 'other' && map[d]?.state === 'grant')) return 'inside';
+  if (coveredByGrants(msg, person)) return 'inside';
   if (judge.verdict === 'inside') return scopeLines(person).some((l) => l.kind === 'grant') ? 'inside' : 'outside';
   return 'outside';
+}
+
+/**
+ * The owner's standing yes (rule 2juqp6yltw): the message names at least one domain, none
+ * `other`, and every one is granted to this person. Covers an answer AND a request to do
+ * something: a granted domain is never asked again, whatever the message wants done in it.
+ */
+export function coveredByGrants(msg: readonly MessageDomain[] | undefined, person: { domains?: DomainMap } | null): boolean {
+  const map = person?.domains ?? {};
+  const named: readonly MessageDomain[] = Array.isArray(msg) ? msg : [];
+  return named.length > 0 && named.every((d) => d !== 'other' && map[d]?.state === 'grant');
 }
 
 /** The domains a card may offer to grant: named by the message, grantable, not yet granted (never `other`). */

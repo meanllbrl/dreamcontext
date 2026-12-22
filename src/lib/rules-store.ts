@@ -20,8 +20,10 @@
  * for him. A hand edit of a view is not applied and not lost: it is copied aside and the caller
  * is told to use `learn edit`.
  *
- * Text is checked at write AND at render (G3): a synced or hand-edited store passes the same check
- * or the rule is skipped and listed as invalid. Every path is checked (G2): no symlink, contained.
+ * Text is checked at write AND at render (G3). At write every check runs, lengths included. At
+ * render only safety counts (a <tag>, empty text): a synced or hand-edited rule that is merely long
+ * is still delivered whole; one that fails is listed as invalid and named by doctor and sleep, never
+ * dropped quietly. Every path is checked (G2): no symlink, contained.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import {
@@ -119,6 +121,8 @@ export interface RuleEvent {
   /** create / replace: the rule judge could not place it (Doc 2026-11-25): it waits for HIS word.
    *  A later `same` (a re-run, his words again, the judge's own merge) never puts it in force; only keep. */
   held?: boolean;
+  /** edit: a title filled in for a rule that had only its text's cut start (`learn title`); sets `headline` only. */
+  fill?: boolean;
   // ── Memory tags (plan kural-yeri C3): ride on create / replace / edit, newest write wins. An older
   //    CLI keeps them (it never rewrites an event) and ignores them. ──
   /** Event paths (`design/ui`); an empty list clears them. */
@@ -226,13 +230,19 @@ export function oneLine(s: string): string {
   return s.replace(/\s+/g, ' ').trim();
 }
 
-/** Why these fields cannot be a rule, or null. The same check runs at write and at render. */
-export function validateRuleText(f: { headline?: string; text?: string; says?: string[]; when?: string }): string | null {
+/**
+ * Why these fields cannot be a rule, or null. At write (the default) every check runs, lengths
+ * included, so a long rule is refused with a message saying so. At render (`render: true`) only
+ * what makes a rule unsafe or empty counts: a stored rule that is merely long (a hand edit, a
+ * teammate's sync, a translation) is still delivered whole, never dropped for its length, and a
+ * stray line break is folded to a space, never a reason to drop it.
+ */
+export function validateRuleText(f: { headline?: string; text?: string; says?: string[]; when?: string }, opts: { render?: boolean } = {}): string | null {
   const check = (label: string, v: string | undefined, max: number): string | null => {
     if (v === undefined) return null;
-    if (/[\r\n]/.test(v)) return `${label} must be one line`;
+    if (!opts.render && /[\r\n]/.test(v)) return `${label} must be one line`;
     if (TAG_RE.test(v)) return `${label} must not carry <tags>`;
-    if (v.length > max) return `${label} is ${v.length} chars, at most ${max}`;
+    if (!opts.render && v.length > max) return `${label} is ${v.length} chars, at most ${max}: say it shorter (his own words stay in --quote)`;
     return null;
   };
   if (f.headline !== undefined && !f.headline.trim()) return 'headline is empty';
@@ -581,12 +591,15 @@ export function writeStore(ref: StoreRef, store: RulesStoreFile, opts: { now?: D
   }
 
   store.view_hash = sha(view);
-  // The previous good store stays as `.bak`: an unparsable store is never treated as empty.
+  // The previous good store stays as a `.bak` (an unparsable store is never treated as empty): for a
+  // store inside a brain under `state/.rules-bak/`, which git never tracks, else beside the store.
+  // A backup that cannot be written never blocks the store write.
   if (existsSync(ref.file)) {
     try {
       parseStore(readFileSync(ref.file, 'utf-8'));
-      copyFileSync(ref.file, `${ref.file}.bak`);
-      if (personal) chmodSync(`${ref.file}.bak`, 0o600);
+      const bak = rulesBackupPath(ref);
+      copyFileSync(ref.file, bak);
+      if (personal) chmodSync(bak, 0o600);
     } catch { /* an unreadable current file is not copied over a good .bak */ }
   }
   atomicWrite(ref.file, serializeStore(store), personal ? 0o600 : undefined);
@@ -603,6 +616,32 @@ export function writeStore(ref: StoreRef, store: RulesStoreFile, opts: { now?: D
     try { rmSync(legacy, { force: true }); } catch { /* best effort: an old view left behind is cosmetic */ }
   }
   return notice;
+}
+
+/** Where a brain's rule backups live: machine-local, ignored by git through its own `.gitignore`. */
+export const RULES_BACKUP_DIR_REL = join('state', '.rules-bak');
+
+/**
+ * The `.bak` of a store: a store inside a brain writes it to `<contextRoot>/state/.rules-bak/<store path,
+ * / as __>.bak` (the folder holds a `.gitignore` of `*`, so no mode of brain sync ever tracks it); a
+ * machine-local store (his personal store, a global member's) keeps it beside itself, outside any git.
+ * Throws when the folder is a link or leaves the brain (the caller then writes no backup).
+ */
+export function rulesBackupPath(ref: Pick<StoreRef, 'file' | 'contextRoot'>): string {
+  if (!ref.contextRoot) return `${ref.file}.bak`;
+  const state = join(ref.contextRoot, 'state');
+  const dir = join(ref.contextRoot, RULES_BACKUP_DIR_REL);
+  for (const p of [state, dir]) if (isSymlink(p)) throw new RulesStoreError(`${p} is a symlink: refused`, 'unsafe');
+  mkdirSync(dir, { recursive: true });
+  const realRoot = realPath(ref.contextRoot);
+  const realDir = realPath(dir);
+  if (!realDir.startsWith(realRoot + sep)) throw new RulesStoreError(`${dir} leaves the vault: refused`, 'unsafe');
+  const ignore = join(dir, '.gitignore');
+  if (!existsSync(ignore) && !isSymlink(ignore)) writeFileSync(ignore, '*\n', 'utf-8');
+  const rel = relative(ref.contextRoot, ref.file).split(sep).join('__');
+  const bak = join(dir, `${rel}.bak`);
+  if (isSymlink(bak)) throw new RulesStoreError(`${bak} is a symlink: refused`, 'unsafe');
+  return bak;
 }
 
 /** A view a command generated (`generated: true` in its frontmatter), never a hand-written page. */
@@ -997,13 +1036,42 @@ export function deriveRule(rec: RuleRecord, now: Date = new Date()): RuleView {
     v.hot_until = new Date(hot.until).toISOString();
     v.hot = now.getTime() < hot.until;
   }
+  // A stored rule is never dropped for its length (G3 at render checks safety only): the text is
+  // delivered whole, folded to one line; only the headline, a display line, is cut to its limit.
+  v.text = oneLine(v.text);
+  v.when = oneLine(v.when);
+  v.says = v.says.map(oneLine).filter(Boolean);
+  v.headline = headlineFrom(v.headline);
   // No event wrote a severity: derive it here, once, for every reader (delivery and the index alike).
   if (!v.severity) v.severity = ruleSeverity(v, PROJECT_OWNER.has(rec) ? PROJECT_OWNER.get(rec) : rec.scope === 'project' ? null : undefined);
   if (v.status === 'active' || v.status === 'proposed') {
-    const why = !first ? 'no create event' : validateRuleText({ headline: v.headline, text: v.text, says: v.says, when: v.when || undefined });
+    const why = !first ? 'no create event' : validateRuleText({ headline: v.headline, text: v.text, says: v.says, when: v.when || undefined }, { render: true });
     if (why) { v.status = 'invalid'; v.invalid_reason = why; }
   }
   return v;
+}
+
+export interface InvalidRule { id: string; scope: RuleScope; member?: string; reason: string }
+
+/**
+ * Every rule a caller in `contextRoot` can see that is NOT delivered because it is invalid, plus
+ * each store that cannot be read. Doctor and sleep say these out loud: a rule is never lost quietly.
+ */
+export function invalidRules(contextRoot: string | null, home: string = homedir(), now: Date = new Date()): { rules: InvalidRule[]; unreadable: string[] } {
+  const rules: InvalidRule[] = [];
+  const unreadable: string[] = [];
+  for (const ref of visibleStores(contextRoot, home).refs()) {
+    let store: RulesStoreFile;
+    try { store = readStore(ref); } catch (e) {
+      unreadable.push(`${ref.member ? `member ${ref.member.slug}` : ref.scope} (${(e as Error).message})`);
+      continue;
+    }
+    for (const v of deriveAll(store, now)) {
+      if (v.status !== 'invalid' || v.moved_to) continue;
+      rules.push({ id: v.id, scope: v.scope, ...(v.member ? { member: v.member } : {}), reason: v.invalid_reason ?? 'invalid' });
+    }
+  }
+  return { rules, unreadable };
 }
 
 /** Every phrase a rule can be matched on (D7): headline, `when`, each `says`, each stored quote. */
@@ -1323,6 +1391,8 @@ export interface RuleEdit {
   audience?: AgentKind[];
   /** The sleep tagging run writing it. */
   run?: string;
+  /** A title fill (`fillTitle`): marked on the event, so a Geri al of an earlier edit is not blocked by it. */
+  fill?: boolean;
 }
 
 /** The tag fields an edit sets. */
@@ -1391,11 +1461,53 @@ export function editRule(ref: StoreRef, id: string, edit: RuleEdit, actor: Actor
       ...(edit.quotes && edit.quotes.length ? { quotes: edit.quotes } : {}),
       ...(edit.why ? { why: oneLine(edit.why).slice(0, 200) } : {}),
       ...(edit.base ? { base: edit.base } : {}),
+      ...(edit.fill ? { fill: true } : {}),
     };
     rec.events.push(ev);
     return { result: { ok: true, rule: deriveRule(rec, actor.now), eid: ev.eid }, changed: true };
   }, actor.now, { actor: { owner: !!actor.owner }, quote: { text: '', here: false } });
   return result.ok ? { ...result, notice } : result;
+}
+
+/**
+ * True when a rule has no title of its own: its headline is its text's start cut with an ellipsis
+ * (`headlineFrom`). A headline without an ellipsis is a real title, even when it is the text's opening words.
+ */
+export function isUntitled(v: Pick<RuleView, 'headline' | 'text'>): boolean {
+  if (!v.text || v.text === v.headline) return false;
+  if (!/(?:…|\.\.\.)\s*$/.test(v.headline)) return false;
+  const head = v.headline.replace(/(?:…|\.\.\.)\s*$/, '').trimEnd();
+  return head.length > 0 && v.text.startsWith(head);
+}
+
+/** Why a title cannot be stored as a fill, or null when it can. */
+export function titleProblem(title: string): string | null {
+  const t = oneLine(title);
+  if (!t) return 'the title is empty';
+  if (t.length > TEXT_LIMITS.headline) return `the title is over ${TEXT_LIMITS.headline} characters`;
+  if (/[{}]/.test(t)) return 'the title holds a brace';
+  if (/(?:…|\.\.\.)\s*$/.test(t)) return 'the title ends in an ellipsis';
+  return validateRuleText({ headline: t });
+}
+
+/**
+ * Fill the title of an untitled rule (plan core-ekrani-v2 C5): one `edit` event setting `headline`
+ * only, marked `fill`. Refused, writing nothing, when `base` is missing or stale, the rule is not
+ * {@link isUntitled}, it is in a member store, it is not active or proposed, or the title is bad.
+ * His words are never touched: the text, its sayings and its status stay as they are.
+ */
+export function fillTitle(ref: StoreRef, id: string, title: string, base: string, actor: Actor & { owner?: boolean }): StatusChange & { eid?: string } {
+  if (ref.scope === 'member') return { ok: false, reason: 'a member\'s rule keeps its title until he edits it' };
+  if (!base) return { ok: false, reason: 'pass --base (the rule\'s base from `learn list --untitled --json`)' };
+  const bad = titleProblem(title);
+  if (bad) return { ok: false, reason: bad };
+  let current: RuleView | null = null;
+  try { const rec = findRecord(readStore(ref), id); current = rec ? deriveRule(rec, actor.now) : null; } catch (e) { return { ok: false, reason: (e as Error).message }; }
+  if (!current) return { ok: false, reason: `no rule ${id} in the ${ref.scope} store` };
+  if (current.status !== 'active' && current.status !== 'proposed') return { ok: false, reason: `${id} is ${current.status}: only a rule in force or waiting gets a title` };
+  if (!isUntitled(current)) return { ok: false, reason: `${id} already has a title of its own` };
+  // editRule re-checks the base under the store lock: a text edited since the read is refused there.
+  return editRule(ref, id, { headline: oneLine(title), base, fill: true, why: 'title filled' }, actor);
 }
 
 // ─── The changelog of a rule (plan kural-oneri-kok D7, invariant I3) ────────
@@ -1501,7 +1613,8 @@ export function revertEdit(ref: StoreRef, id: string, eid: string, actor: Actor 
     const at = events.findIndex((e) => e.eid === eid);
     const target = events[at];
     if (!target || target.op !== 'edit' || target.moved_to || !setsRuleField(target)) return { result: { ok: false, reason: `${eid} is not an edit of ${id}` }, changed: false };
-    const later = events.slice(at + 1).filter((e) => (e.op === 'edit' && setsRuleField(e)) || e.op === 'supersede' || e.op === 'replace');
+    // A title fill after it never blocks a Geri al: it set the headline only, and the revert restores both.
+    const later = events.slice(at + 1).filter((e) => (e.op === 'edit' && setsRuleField(e) && !e.fill) || e.op === 'supersede' || e.op === 'replace');
     if (later.length > 0) {
       const own = later.some((e) => revertedEid(e) === eid);
       return { result: { ok: false, reason: own ? `${eid} is already reverted` : `${id} changed again after ${eid}: undo that change first` }, changed: false };
@@ -1510,6 +1623,8 @@ export function revertEdit(ref: StoreRef, id: string, eid: string, actor: Actor 
     const before = fieldsBefore(events, at, emptyFields());
     const back: Partial<Record<RuleFieldKey, unknown>> = {};
     for (const k of RULE_FIELD_KEYS) if (target[k] !== undefined) back[k] = before[k];
+    // A fill after the edit set a title for the edited text: the revert gives back the old title too.
+    if (back.text !== undefined && back.headline === undefined && events.slice(at + 1).some((e) => e.fill)) back.headline = before.headline;
     const ev: RuleEvent = { ...stamp(actor), op: 'edit', ...(back as Partial<RuleFields>), why: `reverted ${eid}` };
     rec.events.push(ev);
     return { result: { ok: true, rule: deriveRule(rec, actor.now), eid: ev.eid }, changed: true };

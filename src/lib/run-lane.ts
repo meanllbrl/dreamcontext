@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { foldAscii } from './fold-ascii.js';
+import { installedCutSha } from './installed-cut.js';
 
 /**
  * Which process a change gets: `dreamcontext builder lane`. Measured 2026-10-31 over 20 Develop
@@ -341,15 +342,27 @@ function tryGit(cwd: string, args: string[]): string | null {
   try { return git(cwd, args).trim(); } catch { return null; }
 }
 
-/** Where this branch left the default branch; on the default branch itself, HEAD. */
-function defaultBase(cwd: string): string {
+/**
+ * Where a change's own diff starts: the NEWEST fork point among the installed cut and the default
+ * branch. The installed cut comes first because every job ships into it; read only against `main`,
+ * a 4-file phone fix on a branch carrying weeks of installed work read as thousands of files and
+ * `full: permissions path` (2026-12-20), so no simple-job rule ever applied to it.
+ */
+export function defaultBase(cwd: string, installed: string | null = installedCutSha(cwd)): string {
   const remoteHead = tryGit(cwd, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
-  for (const ref of [remoteHead, 'main', 'master']) {
+  let best: string | null = null;
+  for (const ref of [installed, remoteHead, 'main', 'master']) {
     if (!ref) continue;
     const base = tryGit(cwd, ['merge-base', 'HEAD', ref]);
-    if (base) return base;
+    if (!base) continue;
+    // Keep the newer one: a fork point that already contains the current best is closer to HEAD.
+    if (!best || (base !== best && isAncestor(cwd, best, base))) best = base;
   }
-  return 'HEAD';
+  return best ?? 'HEAD';
+}
+
+function isAncestor(cwd: string, a: string, b: string): boolean {
+  try { execFileSync('git', ['merge-base', '--is-ancestor', a, b], { cwd, stdio: 'ignore' }); return true; } catch { return false; }
 }
 
 /** `git diff -z --numstat --no-renames` records: `added\tdeleted\tpath\0`. */

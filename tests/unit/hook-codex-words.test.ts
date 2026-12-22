@@ -35,7 +35,9 @@ describe('prompt hook in Codex words', () => {
       expect(codex.stdout.split('\n').filter((l) => CLAUDE_ONLY.test(l))).toEqual([]);
       expect(codex.stdout).not.toContain('(Read tool)');
       const claude = run([]);
-      expect(claude.stdout).toContain('via the Skill tool');
+      // talimat-yuku C5: the gate is one line; Claude loads the skill, Codex opens its SKILL.md.
+      expect(claude.stdout).toContain('load the skill that fits this turn');
+      expect(claude.stdout).not.toContain('OPEN the SKILL.md');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

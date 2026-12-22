@@ -1231,7 +1231,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   // A phone opens with the drawer over the page (its first screen is the chat list), unless the
   // window was built to land a link: a notification tap goes straight to its chat.
   const [floatingOpen, setFloatingOpen] = useState(() => newShell && readIsMobile() && !wasOpenedForLink());
-  // Hover peek: with the drawer shut, the pointer on the drawer button opens it over the page at
+  // Hover peek: with the drawer shut, the pointer on the drawer button opens it at
   // once, and it closes when the pointer leaves the button AND the drawer (a short grace crosses
   // the gap between them). A click on the button while it peeks pins it (the normal toggle).
   const [peek, setPeek] = useState(false);
@@ -1259,7 +1259,10 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   // chat (a row tap closes it, back reopens it), even sideways on a Plus or Pro Max wider than 900;
   // on `tablet-portrait` the home is drawn beside the chat by `homeDocked`, never over it.
   const drawerFloats = narrow || (deviceShell && !activeOnChat) || glass;
-  const docked = !drawerFloats && drawerOpen;
+  // A hover peek on a window wide enough to dock takes the docked place in the row, so the page
+  // makes room (a peek laid over it cut the chat's left edge). It floats over the page only where
+  // the drawer itself floats (≤900).
+  const docked = !drawerFloats && (drawerOpen || peek);
   const drawerVisible = newShell && (docked || (drawerFloats && floatingOpen) || peek);
   const drawerFloating = !docked;
   // The docked drawer LEAVES instead of vanishing (owner, 2026-11-22: "küt gibi geçiyor"): when
@@ -1279,7 +1282,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     return () => window.clearTimeout(timer);
   }, [drawerLeaving]);
   const drawerGhost = drawerLeaving && !drawerVisible;
-  const peekOnly = peek && !(drawerFloats && floatingOpen);
+  const peekOnly = peek && drawerFloats && !floatingOpen;
   const onDrawerHover = useCallback((over: boolean) => {
     clearPeekTimer();
     if (!newShell) return;
@@ -1473,7 +1476,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     newShell && !deviceShell && !navMode ? sidebarOpen : [], mountedNames, drawerVisible,
     newShell && !deviceShell ? (navMode ? projectOrder : drawerFolded) : [], drawerHidden);
   // The Mac's running chats, for the chat rows of projects this window has not mounted.
-  const { live: liveChats, answered: liveAnswered } = useDrawerChats({ activeVault, drawerVisible: drawerVisible || homeDocked, enabled: newShell });
+  const { live: liveChats, answered: liveAnswered, refreshState } = useDrawerChats({ activeVault, drawerVisible: drawerVisible || homeDocked, enabled: newShell });
   // A device shell's one published fact: memoized on the read and the tabs, a constant elsewhere.
   const deviceChats = useMemo<DeviceChats>(() => {
     if (!deviceShell) return NO_DEVICE_CHATS;
@@ -2371,6 +2374,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
                   shown={homeShown}
                   chats={deviceChats}
                   live={liveChats}
+                  refreshState={refreshState}
                   projects={projectOrder.length ? projectOrder : (activeVault ? [activeVault] : [])}
                   layout={phoneLayout}
                   readVault={activeVault}

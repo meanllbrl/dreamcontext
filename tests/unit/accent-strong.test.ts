@@ -41,6 +41,8 @@ function walk(dir: string, exts: string[], out: string[] = []): string[] {
 const NON_TEXT_FILLS: Record<string, string> = {
   'components/aiteam/ManageMembersModal.css::.tw-edge:hover::after, .tw-edge:focus-visible::after, body.tw-resizing .tw-edge::after': 'a resize edge line',
   'components/aiteam/member/MemberLearned.css::.ml-dot.is-you': 'dot',
+  'components/memory/explore/explore.css::.cx-step::before': 'a history step dot',
+  'components/memory/explore/explore.css::.cx-dot': 'the waiting dot',
   'components/sleepy/super/BrowserCard.css::.bcard-agent-caret': 'the agent caret bar',
   'components/layout/newshell/ChatDrawer.css::.ns-dr-win[data-drop-before="true"]::after, .ns-dr-win[data-drop-after="true"]::after': 'drop line',
   'components/roadmap/Priority.css::.pc-bar > span': 'bar',

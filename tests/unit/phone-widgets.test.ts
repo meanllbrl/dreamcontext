@@ -372,3 +372,35 @@ describe('the widget menu closes without a jump (review r1: close-motion-ends-in
     expect(src).toContain('export const WIDGET_MENU_OUT_MS = 200;');
   });
 });
+
+describe('the widget hold answers at once and the dim closes (owner 2026-12-20)', () => {
+  it('holds 400 ms, sinks under the finger meanwhile, and the lift rises from the sink', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../../dashboard/src/components/phone/PhoneWidgets.tsx', import.meta.url), 'utf-8');
+    expect(src).toContain('export const WIDGET_HOLD_MS = 400;');
+    expect(src).toContain("el.dataset.pressing = '';");
+    expect(src).toMatch(/delete press\.current\.el\.dataset\.pressing/);
+    const css = readFileSync(new URL('../../dashboard/src/components/phone/phoneWidgets.css', import.meta.url), 'utf-8');
+    expect(css).toMatch(/\.pg-wd-cell\[data-pressing\] \{ transform: scale\(0\.95\);/);
+    expect(css).toMatch(/@keyframes pg-wd-lift \{ from \{ transform: scale\(0\.95\); \}/);
+  });
+  it('the full-width stack over the dim takes no tap; only the menu does', async () => {
+    const { readFileSync } = await import('node:fs');
+    const css = readFileSync(new URL('../../dashboard/src/components/phone/phoneWidgets.css', import.meta.url), 'utf-8');
+    expect(css).toMatch(/\.pg-wd-menu-stack \{[^}]*pointer-events: none;/);
+    expect(css).toMatch(/\.pg-wd-layer:not\(\[data-out\]\) \.pg-wd-menu-stack > \.pg-wd-menu \{ pointer-events: auto; \}/);
+    expect(css).toMatch(/\.pg-wd-layer\[data-out\] \{ pointer-events: none; \}/);
+  });
+});
+
+describe('restingRect: the lifted copy is built at the widget\'s real size (review r1)', () => {
+  it('takes the sink\'s scale back out about the centre', async () => {
+    const { restingRect } = await import('../../dashboard/src/components/phone/PhoneWidgets.tsx');
+    const el = {
+      offsetWidth: 200, offsetHeight: 100,
+      getBoundingClientRect: () => ({ left: 15, top: 52.5, width: 190, height: 95 }),
+    } as unknown as HTMLElement;
+    const r = restingRect(el);
+    expect(r).toEqual({ left: 10, top: 50, width: 200, height: 100 });
+  });
+});

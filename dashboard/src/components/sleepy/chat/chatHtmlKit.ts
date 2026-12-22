@@ -396,6 +396,41 @@ const KIT_TABS = `(function () {
 })();`;
 
 /**
+ * A HUG DOC NEVER COLLAPSES TO ITS PADDING (owner 2026-12-19, "bu maketi dreamcontext açamadı":
+ * a mockup drawn 24 px wide, "Ece Kaya" one letter per line).
+ *
+ * `.dc-doc--hug` takes its width from its content (`max-inline-size: max-content`). A box with
+ * `container-type: inline-size` (or `size`) is size-contained: its max-content width is its own
+ * padding and nothing else, so a hug doc holding one collapses to that padding and everything
+ * inside wraps a letter per line. The kit switches containment off on its OWN cards inside a hug
+ * doc (chat-html-kit.css), but a page's own box (a mockup's `.mk-app`) may need its containment
+ * for its `@container` rules, so the page keeps it and the HUG gives way instead: a hug doc that
+ * holds any size-contained box takes the normal reading width. Run on the parsed page and again
+ * on load (a page script may build its markup late). Touches only the page's own markup.
+ */
+export const KIT_HUG = `(function () {
+  function release() {
+    var docs = document.querySelectorAll('.dc-doc--hug');
+    for (var i = 0; i < docs.length; i++) {
+      var doc = docs[i];
+      if (doc.hasAttribute('data-dc-hug-off')) continue;
+      var all = doc.getElementsByTagName('*');
+      for (var j = 0; j < all.length; j++) {
+        var type = getComputedStyle(all[j]).containerType;
+        if (type && type !== 'normal') {
+          doc.setAttribute('data-dc-hug-off', '');
+          doc.style.maxInlineSize = 'none';
+          break;
+        }
+      }
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', release);
+  else release();
+  window.addEventListener('load', release);
+})();`;
+
+/**
  * The kit's DIAGRAM engine — `chat-html-graph.js`, mirrored here by
  * `scripts/gen-chat-html-kit-mirror.mjs` (never hand-edit; the unit suite pins the two
  * byte-identical). A `.dc-graph` of `.dc-node`s and `.dc-edge`s is DATA until this runs:
@@ -409,6 +444,7 @@ export const KIT_GRAPH = "/**\n * chat-html-graph.js \u2014 the kit's DIAGRAM en
  * engine — as ONE script, so the srcdoc and the exported file cannot carry different halves.
  */
 export const KIT_BEHAVIOUR = `${KIT_TABS}
+${KIT_HUG}
 ${KIT_GRAPH}`;
 
 export interface ChatSrcdocInput {

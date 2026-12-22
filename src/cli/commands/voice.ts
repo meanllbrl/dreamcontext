@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { request } from 'node:http';
-import { windowEnv } from './window.js';
+import { notAChat, windowEnv } from './window.js';
 
 /**
  * `dreamcontext voice retry [ref] [--language <code>]` — a chat's agent asks the Mac to
@@ -21,7 +21,7 @@ interface CallResult { status: number; body: Record<string, unknown> }
 
 export function callRetranscribe(body: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<CallResult> {
   const e = windowEnv(env);
-  if (!e) return Promise.resolve({ status: 401, body: { error: 'not_a_chat', message: NOT_A_CHAT } });
+  if (!e) return Promise.resolve({ status: 401, body: notAChat(NOT_A_CHAT, env) });
   const url = new URL('/api/agent/voice/retranscribe', e.url);
   const payload = JSON.stringify(body);
   return new Promise((resolve) => {
@@ -86,7 +86,8 @@ export function registerVoiceCommand(program: Command): void {
       const { speakToFile } = await import('../../server/voice-file.js');
       const r = await speakToFile(words, opts.out, { signal: AbortSignal.timeout(10 * 60_000) });
       if (!r.ok) {
-        process.stderr.write(`${JSON.stringify({ error: r.reason, message: r.message }, null, 2)}\n`);
+        // A failed voice says why (each cause) and what to do next, never only "it failed".
+        process.stderr.write(`${JSON.stringify({ error: r.reason, message: r.message, ...(r.cause ? { cause: r.cause } : {}), ...(r.next ? { next: r.next } : {}) }, null, 2)}\n`);
         process.exitCode = 1;
         return;
       }

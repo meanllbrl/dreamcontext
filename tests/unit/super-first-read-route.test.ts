@@ -3,6 +3,7 @@
  * a start writes the claim exactly where the child's start is recorded; a first read is never
  * pooled; the routes refuse anything but the owner's window with the shell's key.
  */
+import { whereBriefLine } from '../../src/lib/super/where.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.hoisted(() => {
@@ -99,7 +100,7 @@ describe('startFirstRead', () => {
     await until(() => commands().length === 1);
     const args = commands()[0].args as Record<string, unknown>;
     // Server text only (S4): the delegate core's own preamble, then the fixed prompt.
-    expect(String(args.prompt).endsWith(FIRST_READ_PROMPT)).toBe(true);
+    expect(String(args.prompt).endsWith(`${FIRST_READ_PROMPT}\n\n${whereBriefLine(undefined)}`)).toBe(true);
     expect(args).toMatchObject({ model: 'opus', effort: 'medium', title: 'Reading Orbit' });
     // The first-read ticket rides the frame's crew field: the server decides the spawn (C15a).
     expect(typeof args.crewTicket).toBe('string');

@@ -60,6 +60,7 @@ export function PhoneBagNote() {
   const { state } = usePhoneLink();
   const [, bump] = useState(0);
   const glass = usePhoneGlass();
+  const [expanded, setExpanded] = useState(false);
   if (!state?.bagMode || bagNoteDismissed(state.startedAt)) return null;
   const ok = () => { dismissBagNote(state.startedAt); bump((n) => n + 1); };
   // The glass phone draws it as its notice strip (pwa-01 `notice`), same words, same OK: the first
@@ -72,7 +73,11 @@ export function PhoneBagNote() {
         <PhoneNotice
           tone="info"
           title={cut > 0 ? words.slice(0, cut + 1) : words}
-          body={cut > 0 ? words.slice(cut + 2) : undefined}
+          body={expanded && cut > 0 ? words.slice(cut + 2) : undefined}
+          disclosure={cut > 0 ? {
+            expanded, label: t(expanded ? 'phone.bag.less' : 'phone.bag.details'),
+            toggle: () => setExpanded(v => !v),
+          } : undefined}
           action={t('handsfree.mac.ok')}
           onAction={ok}
         />

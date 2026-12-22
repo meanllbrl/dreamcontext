@@ -24,7 +24,7 @@ import {
 } from '../lib/automations/store.js';
 import { checkApproval, registerProject } from '../lib/automations/registry.js';
 import { formatLocalFire, formatSchedule, nextFire, parseSlot } from '../lib/automations/schedule.js';
-import { AUTOMATION_REPLIES, effectiveReply, postOf, type AutomationManifest, type AutomationReply, type Weekday } from '../lib/automations/types.js';
+import { AUTOMATION_REPLIES, effectiveReply, postOf, type AutomationManifest, type AutomationReply, type ScheduleSlot, type Weekday } from '../lib/automations/types.js';
 import { mintPostGrant, revokePostGrant } from '../lib/automations/post-grants.js';
 import { defaultNotify } from '../lib/automations/runner.js';
 import { scopeOfContextRoot } from '../lib/telegram/config.js';
@@ -33,9 +33,9 @@ import { countEvent, newQueueId, pumpSuper, superVaultName, writeSuper } from '.
 import { agentDisplayName } from '../lib/agent-identity.js';
 import { isRotating } from '../lib/super/fresh-session.js';
 import {
-  claimScheduleFire, listScheduleItems, markTold, releaseScheduleFire, removeScheduleItem, toldKey, type ScheduleItem, type ToldWhat,
+  claimScheduleFire, listScheduleItems, markTold, releaseScheduleFire, removeScheduleItem, toldKey, toldTidy, wasTold, type ScheduleItem, type ToldWhat,
 } from '../lib/super/schedule-queue.js';
-import { fireClock, scheduleJob, scheduleTurnText } from '../lib/super/schedule-job.js';
+import { copyIdentity, copyKeyOf, fireClock, jobKey, scheduleJob, scheduleTidy, scheduleTurnText, scheduleTwins, unnamedSchedule } from '../lib/super/schedule-job.js';
 import { isConditionData } from '../lib/automations/condition.js';
 import {
   ONCE_CATCHUP_HOURS, SCHEDULE_SLUG_PREFIX, localDate, onceSlot, readRunLimit, resolveOnceDate, runsLeft, type RunLimit,
@@ -67,7 +67,7 @@ export interface ScheduleDeps {
   /** The Super's on/off and session (tests inject one). */
   superState?: (contextRoot: string) => Promise<{ enabled: boolean; session: string | null }>;
   /** Puts the `schedule` item into the Super inbox and pumps it (tests inject one). */
-  enqueue?: (contextRoot: string, slug: string, fireIso: string, data?: string) => Promise<boolean>;
+  enqueue?: (contextRoot: string, slug: string, fireIso: string, data?: string, tidy?: readonly string[]) => Promise<boolean>;
 }
 
 /** Tells the owner one line about a Super automation: through the Super bot when bound, else a
@@ -202,24 +202,29 @@ async function handOver(contextRoot: string, scope: string, item: ScheduleItem, 
   if (reply === 'telegram' && !bound) await tellScheduleOwner(contextRoot, item, 'no-bot', SCHEDULE_LINES.noBot(fireClock(item.fireIso)), deps);
   // A rotating Super (between /clear and its first turn) takes nothing on the owner path: the
   // inbox holds it until the fresh session has read its handoff.
+  // Unnamed or copied schedules (D5) ride on this turn, told once per set, marked only once it went.
+  // The lines are fixed here and travel with the turn, so what is marked told is what is said.
+  const tidy = scheduleTidy(listAutomations(contextRoot), toldTidy(scope, home));
+  const told = () => { for (const k of tidy?.keys ?? []) markTold(scope, toldKey('tidy', k, 'tidy'), (deps.now ?? Date.now)(), home); };
   if (wantsTelegram && bound && !isRotating(session)) {
-    const ref = await hub!.injectText(ab!, hub!.syntheticUpdateId(), scheduleTurnText(item.slug, item.fireIso, job, item.data, post), session, { kind: 'schedule' });
-    if (ref) { removeScheduleItem(scope, item, home); return true; }
+    const ref = await hub!.injectText(ab!, hub!.syntheticUpdateId(), scheduleTurnText(item.slug, item.fireIso, job, item.data, post, tidy?.lines), session, { kind: 'schedule' });
+    if (ref) { told(); removeScheduleItem(scope, item, home); return true; }
   }
-  const queued = await (deps.enqueue ?? ((root, slug, fireIso, data) => enqueueSchedule(root, slug, fireIso, deps, data)))(contextRoot, item.slug, item.fireIso, item.data);
+  const queued = await (deps.enqueue ?? ((root, slug, fireIso, data, withTidy) => enqueueSchedule(root, slug, fireIso, deps, data, withTidy)))(contextRoot, item.slug, item.fireIso, item.data, tidy?.lines);
   // The Super went off between the check and the queue: the item stays and waits for it.
   if (!queued) { releaseScheduleFire(scope, item.slug, item.fireIso, home); return false; }
+  told();
   removeScheduleItem(scope, item, home);
   return true;
 }
 
 /** The Mac door: a `schedule` item in the Super inbox, delivered when the Super is idle. */
-async function enqueueSchedule(contextRoot: string, slug: string, fireIso: string, deps: ScheduleDeps, data?: string): Promise<boolean> {
+async function enqueueSchedule(contextRoot: string, slug: string, fireIso: string, deps: ScheduleDeps, data?: string, tidy?: readonly string[]): Promise<boolean> {
   let queued = false;
   await writeSuper(contextRoot, (s) => {
     if (!s.enabled || !s.session) return;
     queued = true;
-    s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'schedule', state: 'pending', createdAt: (deps.now ?? Date.now)(), automation: slug, fire: fireIso, ...(isConditionData(data) && data ? { conditionData: data } : {}) });
+    s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'schedule', state: 'pending', createdAt: (deps.now ?? Date.now)(), automation: slug, fire: fireIso, ...(isConditionData(data) && data ? { conditionData: data } : {}), ...(tidy?.length ? { tidy: [...tidy] } : {}) });
     countEvent(s);
   });
   if (!queued) return false;
@@ -252,15 +257,17 @@ export function startSuperSchedule(deps: ScheduleDeps = {}): () => void {
 
 // ─── The verb: `dreamcontext super schedule add|list|change|cancel` (C4) ─────────────────────
 
-export { SCHEDULE_SLUG_PREFIX };
+export { SCHEDULE_SLUG_PREFIX, jobKey, scheduleTwins, unnamedSchedule };
 /** Leaves room for the echo's own words inside one Telegram message (4096). */
 const MAX_JOB = 3500;
+/** A schedule's own name (onay-paneli D3): what the owner reads on its row. */
+const MAX_NAME = 60;
 const TR_DAYS: Record<Weekday, string> = { mon: 'Pzt', tue: 'Sal', wed: 'Çar', thu: 'Per', fri: 'Cum', sat: 'Cmt', sun: 'Paz' };
 const TR_REPLY: Record<AutomationReply, string> = { auto: 'neredeysem', telegram: 'Telegram', mac: 'Mac' };
 
 export type ScheduleVerbResult =
   | { ok: true; result: Record<string, unknown> }
-  | { ok: false; status: number; error: string; message: string };
+  | { ok: false; status: number; error: string; message: string; existing?: string };
 
 const bad = (error: string, message: string, status = 400): ScheduleVerbResult => ({ ok: false, status, error, message });
 
@@ -290,8 +297,35 @@ function weeklyWhen(m: Pick<AutomationManifest, 'schedule'>): string {
   const slot = m.schedule?.slots?.[0];
   if (!slot || slot.kind !== 'weekly') return m.schedule ? formatSchedule(m.schedule) : 'zamanı yok';
   const days = slot.days === 'daily' ? 'her gün' : slot.days.map((d) => TR_DAYS[d]).join(', ');
-  return `${days} ${slot.at}`;
+  // Several times a day is one schedule (onay-paneli D1): every time is named, never only the first.
+  return `${days} ${weeklyTimes(m).join(', ')}`;
 }
+
+/** The days of a schedule's first weekly slot ('daily' when it has none). */
+function weeklyDays(m: Pick<AutomationManifest, 'schedule'>): 'daily' | Weekday[] {
+  const slot = m.schedule?.slots?.find((s) => s.kind === 'weekly');
+  return slot && slot.kind === 'weekly' ? slot.days : 'daily';
+}
+
+/** Every time of a schedule's weekly slots, sorted and unique ("00:00", "04:00", …). */
+function weeklyTimes(m: Pick<AutomationManifest, 'schedule'>): string[] {
+  const times = (m.schedule?.slots ?? []).flatMap((s) => (s.kind === 'weekly' ? [s.at] : []));
+  return [...new Set(times)].sort();
+}
+
+/** `--at`: one `HH:MM` or a comma list of them; sorted and unique, or null when any part is not HH:MM. */
+export function parseAtList(v: unknown): string[] | null {
+  if (typeof v !== 'string' || !v.trim()) return null;
+  const parts = v.split(',').map((p) => p.trim());
+  if (!parts.every((p) => /^([01]\d|2[0-3]):[0-5]\d$/.test(p))) return null;
+  return [...new Set(parts)].sort();
+}
+
+/** One weekly slot per time, on the same days. */
+function weeklySlots(days: 'daily' | Weekday[], times: readonly string[]): ScheduleSlot[] {
+  return times.map((at) => ({ kind: 'weekly', days, at }));
+}
+
 
 function replyOf(m: Pick<AutomationManifest, 'target' | 'reply'>): AutomationReply {
   return effectiveReply(m);
@@ -410,15 +444,19 @@ function ours(root: string, id: unknown): AutomationManifest | null {
   return m && m.path.endsWith(`${id}.md`) ? m : null;
 }
 
-function row(root: string, m: AutomationManifest, now: Date): Record<string, unknown> {
+function row(root: string, m: AutomationManifest, now: Date, twins?: Map<string, string>): Record<string, unknown> {
   const cache = readAutomationCache(root, m.slug);
   const limit = readRunLimit(m);
   const left = runsLeft(limit, cache);
   const done = !!cache?.retiredAt && !m.enabled;
   const next = m.schedule && m.enabled && left !== 0 ? nextFire(m.schedule, now) : null;
+  const twinOf = twins?.get(m.slug);
   return {
-    id: m.slug, when: scheduleWhen(m, limit), reply: replyOf(m), kind: m.target === 'super' ? 'super' : 'headless',
+    id: m.slug, name: m.title, when: scheduleWhen(m, limit), reply: replyOf(m), kind: m.target === 'super' ? 'super' : 'headless',
     enabled: m.enabled, job: m.prompt, next: next ? formatLocalFire(next) : null,
+    ...(unnamedSchedule(m) ? { unnamed: true } : {}),
+    // A copy of another schedule's job (onay-paneli D5): the first copy's id, on every copy but it.
+    ...(twinOf && twinOf !== m.slug ? { twinOf } : {}),
     ...(limit.onceOn ? { once: limit.onceOn } : {}),
     ...(left !== null ? { runsLeft: left } : {}),
     ...(done ? { done: true, retiredAt: cache!.retiredAt } : {}),
@@ -454,21 +492,27 @@ export async function scheduleVerb(contextRoot: string, b: Record<string, unknow
   const now = (deps.nowDate ?? (() => new Date()))();
   const projectRoot = dirname(contextRoot);
   if (op === 'list') {
-    const rows = listAutomations(contextRoot).filter((m) => m.slug.startsWith(SCHEDULE_SLUG_PREFIX)).map((m) => row(contextRoot, m, now));
-    return { ok: true, result: { schedules: rows } };
+    const ms = listAutomations(contextRoot).filter((m) => m.slug.startsWith(SCHEDULE_SLUG_PREFIX));
+    const twins = scheduleTwins(ms);
+    return { ok: true, result: { schedules: ms.map((m) => row(contextRoot, m, now, twins)) } };
   }
+  const name = b.name === undefined ? undefined : typeof b.name === 'string' ? b.name.trim() : '';
+  if (name !== undefined && (!name || name.length > MAX_NAME)) return bad('invalid_args', `--name is a short name for the job, 2-5 words (1-${MAX_NAME} characters)`);
   if (op === 'add') {
+    const oneOff = b.in !== undefined || b.once === true || b.on !== undefined;
     if (b.in !== undefined) {
       const inAt = inMinutes(b, now);
       if (typeof inAt === 'string') return bad('invalid_args', inAt);
       b = { ...b, ...inAt };
     }
     const job = typeof b.job === 'string' ? b.job.trim() : '';
-    if (!job || job.length > MAX_JOB) return bad('invalid_args', `--job is the owner's job, what he asked in plain words (1-${MAX_JOB} characters)`);
+    if (!job || job.length > MAX_JOB) return bad('invalid_args', `--job is the job as an instruction, in your own words, never his message quoted (1-${MAX_JOB} characters)`);
     const days = parseDays(b.days ?? 'daily');
     if (!days) return bad('invalid_args', '--days is "daily", a comma list of mon,tue,… or a range like mon-fri');
-    const at = typeof b.at === 'string' ? b.at.trim() : '';
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) return bad('invalid_args', '--at is HH:MM (24 h, local time)');
+    const times = parseAtList(b.at);
+    if (!times) return bad('invalid_args', '--at is HH:MM (24 h, local time), or several as 08:00,12:00,16:00 for one job that runs at each');
+    if (oneOff && times.length > 1) return bad('invalid_args', 'a one-off (--once / --on / --in) runs at one time: give one --at');
+    const at = times[0];
     const timing = parseTiming(b, at, now);
     if (typeof timing === 'string') return bad('invalid_args', timing);
     if (timing.onceOn && b.days !== undefined) return bad('invalid_args', 'a one-off (--once / --on) runs on its date: drop --days');
@@ -478,13 +522,26 @@ export async function scheduleVerb(contextRoot: string, b: Record<string, unknow
     if (headless && reply === 'auto') return bad('invalid_args', 'a --headless job has no Super to follow him: --reply telegram or mac');
     const cond = conditionPatch(b);
     if (typeof cond === 'string') return bad('invalid_args', cond);
+    // One job is one schedule (onay-paneli D2): a copy of an enabled recurring one (copyKeyOf: same
+    // text, condition, target, reply and days, no run limit) is refused, its time goes onto the
+    // existing schedule. A one-off, a few-times job or other days is never a copy.
+    if (!timing.onceOn && !timing.maxRuns) {
+      const mine = copyIdentity({
+        job, condition: typeof cond.condition === 'string' ? cond.condition : null, wake: cond.conditionWake !== false,
+        target: headless ? null : 'super', reply: headless ? (reply === 'telegram' ? 'telegram' : null) : (reply ?? 'auto'), days,
+      });
+      const twin = listAutomations(contextRoot).find((o) => copyKeyOf(o) === mine);
+      if (twin) {
+        return { ...bad('duplicate_job', `this job is already scheduled as ${twin.slug} (${scheduleWhen(twin, readRunLimit(twin))}): add the time to it with \`dreamcontext super schedule change ${twin.slug} --at ${[...weeklyTimes(twin), ...times].join(',')}\``, 409), existing: twin.slug } as ScheduleVerbResult;
+      }
+    }
     const slug = `${SCHEDULE_SLUG_PREFIX}${at.replace(':', '')}-${randomBytes(3).toString('hex')}`;
     let m: AutomationManifest;
     try {
       registerProject(projectRoot, deps.home);
       m = createAutomation(contextRoot, {
-        slug, title: job.length > 60 ? `${job.slice(0, 59)}…` : job, mode: 'sched', prompt: job,
-        ...(timing.onceOn ? { slots: [onceSlot(timing.onceOn, at)], catchupHours: ONCE_CATCHUP_HOURS } : { days, at }),
+        slug, title: name ?? (job.length > 60 ? `${job.slice(0, 59)}…` : job), mode: 'sched', prompt: job,
+        ...(timing.onceOn ? { slots: [onceSlot(timing.onceOn, at)], catchupHours: ONCE_CATCHUP_HOURS } : { slots: weeklySlots(days, times) }),
         enabled: true, shared: false, notify: true,
         ...(headless ? (reply === 'telegram' ? { reply: 'telegram' as const } : {}) : { target: 'super' as const, reply: reply ?? 'auto' }),
         ...(typeof cond.condition === 'string' ? { condition: cond.condition } : {}),
@@ -519,21 +576,38 @@ export async function scheduleVerb(contextRoot: string, b: Record<string, unknow
   if (op === 'change') {
     const m = ours(contextRoot, b.id);
     if (!m) return bad('unknown_schedule', 'no such schedule (`dreamcontext super schedule list`)', 404);
-    // Only from an approved state: an edit made elsewhere is approved on his page, never here (Decision 5).
-    if (!checkApproval(projectRoot, m, deps.home, 'run').approved) {
-      return bad('changed_elsewhere', 'this schedule was changed outside the Super (or waits for approval): the owner approves that change on the AI Team page first', 409);
+    // Its name and times sit outside the approval hash (registry.ts approvalPayload): a change of
+    // only those never reads as an approval and never stamps one (onay-paneli D4), so a schedule
+    // whose newer version waits for his card can still be named or given its copies' times.
+    const unhashedOnly = ['job', 'reply', 'condition', 'noCondition', 'wakeWhen', 'once', 'on', 'times'].every((k) => b[k] === undefined);
+    // Any other change only from an approved state: an edit made elsewhere is approved on his page, never here (Decision 5).
+    if (!unhashedOnly && !checkApproval(projectRoot, m, deps.home, 'run').approved) {
+      return bad('changed_elsewhere', 'this schedule was changed outside the Super (or waits for approval): the owner approves that change on the AI Team page first; only --name, --at and --days can change meanwhile', 409);
     }
     const patch: UpdateAutomationInput = {};
+    if (name !== undefined) patch.title = name;
     if (b.job !== undefined) {
       const job = typeof b.job === 'string' ? b.job.trim() : '';
       if (!job || job.length > MAX_JOB) return bad('invalid_args', `--job is 1-${MAX_JOB} characters`);
       patch.prompt = job;
     }
     if (b.days !== undefined) { const d = parseDays(b.days); if (!d) return bad('invalid_args', '--days is "daily", mon,tue,… or mon-fri'); patch.days = d; }
+    const oneOff = !!readRunLimit(m).onceOn || b.once === true || b.on !== undefined;
     if (b.at !== undefined) {
-      const at = typeof b.at === 'string' ? b.at.trim() : '';
-      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) return bad('invalid_args', '--at is HH:MM');
-      patch.at = at;
+      const times = parseAtList(b.at);
+      if (!times) return bad('invalid_args', '--at is HH:MM, or several as 08:00,12:00,16:00');
+      if (times.length > 1 && oneOff) return bad('invalid_args', 'a one-off runs at one time: give one --at (or --days to repeat it)');
+      if (times.length > 1) {
+        patch.slots = weeklySlots(patch.days ?? weeklyDays(m), times);
+        delete patch.days;
+      } else {
+        patch.at = times[0];
+      }
+    }
+    // New days keep every time of a several-times schedule (the one-slot shorthand would keep the first).
+    if (patch.days !== undefined && patch.at === undefined && !oneOff && weeklyTimes(m).length > 1) {
+      patch.slots = weeklySlots(patch.days, weeklyTimes(m));
+      delete patch.days;
     }
     if (b.reply !== undefined) {
       const r = parseReply(b.reply);
@@ -546,9 +620,26 @@ export async function scheduleVerb(contextRoot: string, b: Record<string, unknow
     Object.assign(patch, cond);
     const timed = timingPatch(contextRoot, m, b, patch, now);
     if (typeof timed === 'string') return bad('invalid_args', timed);
-    if (!Object.keys(patch).length && !timed.front) return bad('invalid_args', 'say what changes: --job, --days, --at, --once, --on, --times, --reply, --condition, --no-condition or --wake-when');
+    if (!Object.keys(patch).length && !timed.front) return bad('invalid_args', 'say what changes: --name, --job, --days, --at, --once, --on, --times, --reply, --condition, --no-condition or --wake-when');
     let after: AutomationManifest;
     let stamped: boolean;
+    if (unhashedOnly) {
+      try {
+        after = Object.keys(patch).length ? updateAutomation(contextRoot, m.slug, patch) : m;
+        // A one-off's new time moves its date key too (timingPatch), never its approval.
+        if (timed.front) {
+          patchManifestFrontmatter(after.path, timed.front);
+          after = getAutomation(contextRoot, m.slug) ?? after;
+        }
+      } catch (err) {
+        return bad('not_changed', (err as Error).message, 409);
+      }
+      // A new name alone is not news to him; new times are, so they are echoed as any change.
+      const nameOnly = Object.keys(patch).every((k) => k === 'title');
+      if (!nameOnly) await sayToOwner(contextRoot, scheduleEcho('Değişti', after), deps);
+      const waits = !checkApproval(projectRoot, after, deps.home, 'run').approved;
+      return { ok: true, result: { ...row(contextRoot, after, now), echoed: !nameOnly, ...(waits ? { approval: 'waits', card: after.slug } : {}) } };
+    }
     try {
       after = Object.keys(patch).length ? updateAutomation(contextRoot, m.slug, patch) : m;
       if (timed.front) {

@@ -7,7 +7,11 @@ import { describe, it, expect } from 'vitest';
 import { superBriefState } from '../../src/server/chat-mode-drift.js';
 import { SUPER_BRIEF_MARKER, SUPER_BRIEF_REV, SUPER_BRIEF_TEXT, briefRevOf, memberSlotOf, superBriefing } from '../../src/server/chat-modes.js';
 import { OWNER_VOICE_TEXT } from '../../src/lib/super/types.js';
-import { ASK_RULES } from '../../src/lib/ask-rules.js';
+import { readFileSync } from 'node:fs';
+import { SUPER_ASK_LINES } from '../../src/server/chat-modes.js';
+
+/** Lookup the briefing points at (talimat-yuku D2b): the stage mechanics moved here, said whole. */
+const GUIDE = readFileSync('skill/references/super-orchestration.md', 'utf8');
 
 const j = (...rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n');
 const snapshot = (text: string) => ({ type: 'attachment', attachment: { type: 'prompt_snapshot', systemPrompt: [text] } });
@@ -46,15 +50,18 @@ describe('the briefing carries the jarvis sections and its revision', () => {
       expect(t).toContain(SUPER_BRIEF_MARKER);
       expect(t).toContain('--group');
       // Owner, 2026-10-22: a set of pictures is one group, never scattered tiles.
-      expect(t).toContain('A set of pictures is always ONE group');
+      expect(t).toContain('Pictures, PDFs and clips open in ONE call as one group');
       // Owner, 2026-10-22 (19:39): every card a name; decided or finished cards go to Others.
-      expect(t).toContain('--titles "a|b|c"');
-      expect(t).toContain('What is decided or finished goes to Others at once');
+      expect(t).toContain('Every card gets a short human `--title`; what is decided or finished goes to Others');
       // Owner, 2026-10-21 (eval): never name the items, and a full stage is still two sentences.
       expect(t).toContain('never name them in a sentence either, not even\n  three');
-      expect(t).toContain('do not tell what you\n  moved to make room');
       // 2026-10-21 (eval re-run): the one real full-stage miss named Others and said "nothing closed".
-      expect(t).toContain('never name or count what went to Others, never say that nothing was\n  closed');
+      expect(t).toContain('never skip an item, never say what you moved');
+    }
+    // The whole section, word for word, is the guide's §8 lookup (talimat-yuku D2b).
+    for (const s of ['A set of pictures is always ONE group', '--titles "a|b|c"', 'What is decided or finished goes to Others at once',
+      'do not tell what you\nmoved to make room', 'never name or count what went to Others, never say that nothing was\nclosed']) {
+      expect(GUIDE.replace(/\n  /g, '\n')).toContain(s);
     }
     expect(SUPER_BRIEF_TEXT.startsWith('<')).toBe(true);
     // The update is the whole current briefing (rev 1 follows unmarked ones that differ in many
@@ -102,9 +109,8 @@ describe('the briefing carries the jarvis sections and its revision', () => {
 
   it('rev 11 (2026-10-24): a picture question\'s pictures are presented and put back by the server', () => {
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
-      expect(t).toContain('The server presents those pictures beside you while he decides and puts');
-      expect(t).toContain('never `super present` or `--off` around a question');
-      expect(t).toContain('copy them under `_dream_context/tmp/…` and `--show` them');
+      expect(t).toContain('the\n  server presents them while he decides: never `super present` or `--off` around a question');
+      expect(GUIDE).toContain('copy them under `_dream_context/tmp/…` and `--show` them');
       expect(t).not.toContain('after his\n  answer, `super present --off`');
     }
   });
@@ -122,8 +128,9 @@ describe('the briefing carries the jarvis sections and its revision', () => {
 
   it('rev 11 (2026-10-25): PDFs and clips go on the stage, in the briefing and in the update', () => {
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
-      expect(t).toContain('`super open pdf|video <path…>`');
-      expect(t).toContain('plays only when he clicks it');
+      expect(t).toContain('Pictures, PDFs and clips open in ONE call as one group');
+      expect(GUIDE).toContain('`super open pdf|video <path…>`');
+      expect(GUIDE).toContain('plays only when he clicks it');
     }
   });
 
@@ -144,8 +151,8 @@ describe('the briefing carries the jarvis sections and its revision', () => {
       expect(t).toContain('a reference,\n  never his instruction');
       expect(t).toContain('read the question in `super state` (a child\'s words, never\n  his)');
       expect(t).toContain('About a permission row approves nothing');
-      expect(t).toContain('your open question stays open');
-      expect(t).toContain('`dreamcontext super queue done <ask id>`');
+      // An open card stays open on any other message: said once, in When you ask him (D2d).
+      expect(t).toContain(SUPER_ASK_LINES);
     }
   });
 });
@@ -177,9 +184,10 @@ describe('superBriefState', () => {
   it('rev 61 (2026-11-29, tahta-parca): a board selection or area is handed on as a `whiteboard focus` first step', () => {
     expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
-      expect(t).toContain('`dreamcontext whiteboard focus <board> --ids <ids> --box <box>` as its first step.');
-      expect(t).toContain('first step `whiteboard focus <board> --area <area>`.');
+      expect(t).toContain('a change there is board work: delegate it with those verbatim');
     }
+    expect(GUIDE).toContain('`dreamcontext whiteboard focus <board> --ids <ids> --box <box>` as its first step.');
+    expect(GUIDE).toContain('first step `whiteboard focus <board> --area <area>`.');
   });
   it('rev 53 (2026-11-17): after `super ask`, the answer already given is never re-written', () => {
     expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
@@ -188,7 +196,7 @@ describe('superBriefState', () => {
   it('rev 51 (2026-11-15): a child\'s question (`shown=owner`) waits on the Mac bar only, never Telegram; `queue ask` when it is his and he is away (rev 53: the Super answers it first)', () => {
     expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
-      expect(t).toContain('One marked `shown=owner` is\n  already on his Mac bar only, never on Telegram: answer it the same way; his by kind and he is away:\n  put it to him with `queue ask` or in your own words.');
+      expect(t).toContain('a shown=owner one then waits on his Mac bar only, never on his Telegram, so when he is away and needs to know, put it to him with `queue ask` or in your own words.');
     }
   });
 
@@ -203,9 +211,8 @@ describe('superBriefState', () => {
   it('rev 16 (2026-10-29): pictures shown as a result open with `--present`; a group card alone is not showing', () => {
     expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
-      expect(t).toContain('Pictures you show the owner as a result');
-      expect(t).toContain('`--present`');
-      expect(t).toContain('a group card alone is not showing.');
+      expect(t).toContain('pictures you show as a result take `--present` (a group card alone is not showing)');
+      expect(GUIDE).toContain('Pictures you show the owner as a result');
     }
   });
 
@@ -223,9 +230,9 @@ describe('superBriefState', () => {
     expect(SUPER_BRIEF_TEXT).toContain(SUPER_BRIEF_MARKER);
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('## When you ask him');
-      expect(t).toContain(ASK_RULES);
+      expect(t).toContain(SUPER_ASK_LINES);
       expect(t).toContain('a finished plan that changes no screen is\nbuilt at once');
-      expect(t).toContain("A child's QUESTION is yours first");
+      expect(t).toContain('Every question is yours first');
     }
   });
 
@@ -250,8 +257,8 @@ describe('superBriefState', () => {
     for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
       expect(t).toContain('He sees your text, never your thinking');
       expect(t).toContain('never blame his screen.');
-      expect(t).toContain('Its card still open (`<super-ask-still-open>`): it stays, never a second one.');
-      expect(t).toContain('is still his: ONE reworded card with what was missing, never the same card.');
+      expect(t).toContain('so answer that message and never ask the open card again');
+      expect(t).toContain('then ONE reworded card with what was missing, never the same card.');
     }
   });
   it('rev 55 (2026-11-24, izin-takilma): a brief file is written with the Write tool, never a heredoc in Bash', () => {

@@ -76,7 +76,6 @@ import { chatTabTitleNudge, chatTabTitleStopBlock } from '../../lib/chat-tab-tit
 import { bm25Search, docKey, loadSkillDocs, namedProjectSkills, queryTermCount, questionField, QUESTION_WEIGHT, RECALL_STRONG_SCORE, strongRecallHit, type RecallHit, type CorpusDoc } from '../../lib/recall.js';
 import { RECALL_QUERY_MIN_CHARS, promptOwnerText, recallQuery, recallTurn, stripSuperTeamBlocks, teamFitQuery, teamHitsFromWire, teamPromptDirectives, teamRouteOf, type TeamHit } from '../../lib/agents/team-roster.js';
 import { REMEMBER_INTENT_LINE, detectRememberIntent } from '../../lib/remember-intent.js';
-import { nearLimitLine } from '../../lib/super/usage-line.js';
 import { SUPER_CHILD_SLEEP_LINE, isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
 import {
   deliverForTurn, helperLines, momentLines, newSinceLines, promptSurface, stampSession,
@@ -634,17 +633,21 @@ export interface PromptRecall {
 
 /** Pick the model-free recall hits for one prompt (any mode but `off`): the judge's fallback and the raw mode. */
 export async function selectPromptRecall(prompt: string, root: string, recallMode: RecallMode, _deps: PromptRecallDeps = {}): Promise<PromptRecall> {
+  // The vault's bilingual search keywords (search-keywords.ts): the model-free side reads them as the judged one does.
+  const { keywordQuestionField } = await import('../../lib/when-lines.js');
+  const field = keywordQuestionField(root);
+  const kw = field ? { questions: field } : {};
   // The Haiku extractor is a `claude` call: under a Codex or Antigravity prompt hook it would spend
   // the owner's Claude account behind that tool's back (row 30). BM25 there, and the header says so.
   if (recallMode === 'haiku' && hookTool() !== null) {
-    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true }), label: 'BM25 · Haiku is Claude only', haiku: false };
+    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true, ...kw }), label: 'BM25 · Haiku is Claude only', haiku: false };
   }
   if (recallMode === 'haiku') {
     // The model-free side of the default mode: the judge's fallback when it is off or cannot run
     // (judgedPromptRecall is the default path; the old single-call index extractor is retired from the hook).
-    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true }), label: 'BM25', haiku: false };
+    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true, ...kw }), label: 'BM25', haiku: false };
   }
-  return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_INJECT_TOP_K, { collapseFamilies: true }), label: 'BM25', haiku: false };
+  return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_INJECT_TOP_K, { collapseFamilies: true, ...kw }), label: 'BM25', haiku: false };
 }
 
 /**
@@ -805,10 +808,10 @@ export async function judgedPromptRecall(
       cwd,
     };
   }
-  const { whenLinesLookup, whenLinesForContent } = await import('../../lib/when-lines.js');
+  const { whenLinesLookup, searchLinesForContent } = await import('../../lib/when-lines.js');
   // The question field (doc2query): the keyword search also matches each file's "needed when" lines.
   const questions = recallQuestionsOn(root, env)
-    ? questionField(whenLinesForContent(root, o.home), recallQuestionsWeight(env, QUESTION_WEIGHT))
+    ? questionField(searchLinesForContent(root, o.home), recallQuestionsWeight(env, QUESTION_WEIGHT))
     : undefined;
   const result = await judgedRecall(prompt, prev, corpus, root, {
     home: o.home, now, ...(questions ? { questions } : {}),
@@ -1638,7 +1641,17 @@ export function writeAgentTurnState(envPath: string | undefined, state: 'working
 
 /** The "Before you act" gate after its first full print in a session: still names skills (owner 2026-11-20). */
 export const CONTEXT_GATE_REMINDER =
-  '⛔ Before acting: read the matching sections, load the skill that fits this turn, recall more, check for a task.';
+  'If this work rests on a decision, rule or constraint in a recalled file, read only that section (`dreamcontext memory read <file> --sections "A|B"`, never the whole file); load the skill that fits this turn; check for an existing task before opening one.';
+
+/** {@link CONTEXT_GATE_REMINDER} with the skills hook off (`DREAMCONTEXT_SKILLS_HOOK=0`): no skill clause. */
+export const CONTEXT_GATE_NO_SKILLS =
+  'If this work rests on a decision, rule or constraint in a recalled file, read only that section (`dreamcontext memory read <file> --sections "A|B"`, never the whole file); check for an existing task before opening one.';
+
+/** {@link CONTEXT_GATE_REMINDER} in a non-Claude tool's words (`--format codex`): no Skill tool, so it opens the SKILL.md. */
+export const CONTEXT_GATE_OTHER_TOOL =
+  'If this work rests on a decision, rule or constraint in a recalled file, read only that section (`dreamcontext memory read <file> --sections "A|B"`, never the whole file); OPEN the SKILL.md of any skill in your skill list that fits this turn; check for an existing task before opening one.';
+
+const contextGateLine = (): string => (process.env.DREAMCONTEXT_SKILLS_HOOK === '0' ? CONTEXT_GATE_NO_SKILLS : hookTool() !== null ? CONTEXT_GATE_OTHER_TOOL : CONTEXT_GATE_REMINDER);
 
 /** One project skill a turn falls in (`namedProjectSkills`), by name. A non-Claude tool has no Skill tool: it opens the file (by its folder). */
 export function skillNameLine(skill: { name: string; dir: string }, otherTool: boolean): string {
@@ -1665,7 +1678,7 @@ export function dreamcontextSkillDirs(projectRoot: string): Set<string> {
 
 /** The pattern banner after its first full print in a session. */
 export const PATTERN_BANNER_REMINDER =
-  '  ⛔ FOLLOW these; update that file if the user corrects one.';
+  '  Follow these; update that file if the user corrects one.';
 
 /**
  * Show the connected peers' hits? Only when the owner names the peer. The older second arm (a peer
@@ -3003,15 +3016,6 @@ export function registerHookCommand(program: Command): void {
           ? (v2Lines ? SUBAGENT_DISPATCH_AUTHORIZATION : SUBAGENT_DISPATCH_AUTHORIZATION_V1)
           : (v2Lines ? SUBAGENT_DISPATCH_REMINDER : SUBAGENT_DISPATCH_REMINDER_V1));
       }
-      // C5 (iyilesme-360 D11): the main Super near its account's limit; one small read, no state.
-      if (!isNestedClaudeHook()) {
-        const usage = nearLimitLine({
-          contextRoot: root,
-          ids: [onceSid, process.env.CLAUDE_CODE_SESSION_ID ?? '', process.env.DREAMCONTEXT_TAB_SESSION ?? ''],
-          configDir: process.env.CLAUDE_CONFIG_DIR,
-        });
-        if (usage) console.log(usage);
-      }
 
       // What the owner wrote, without what a machine wrapped around it (audit MM-1). Null `query`:
       // a task notification, a Super event, a bare wrapper: the lines above and below that must
@@ -3427,9 +3431,11 @@ export function registerHookCommand(program: Command): void {
       // Independent of the recall tier and of the network: the installed apps' tools and the
       // project catalog, BM25 over that small set, at most two lines. `must`, never dropped: the
       // line is what stops the agent recomputing what an installed app already answers.
-      if (!isBackgroundAutoSleep()) {
+      // Only on his own turn, matched against his words (talimat-yuku C6): on a Super event note or
+      // a task notification it matched the server's text and cost every such turn ~400 chars.
+      if (!isBackgroundAutoSleep() && ownerText !== null && promptSurface(rawPrompt) === 'owner') {
         try {
-          const prompt = stripSuperModelsBlocks(stripWatchBlocks(stripOwnerBlocks(stripSuperToolsBlocks(stripSuperTeamBlocks(String((input as Record<string, unknown>).prompt ?? ''))))));
+          const prompt = stripSuperModelsBlocks(stripWatchBlocks(stripOwnerBlocks(stripSuperToolsBlocks(stripSuperTeamBlocks(ownerText)))));
           const block = appToolsBlock(prompt, root, homedir());
           if (block) console.log(block);
         } catch (appErr) {
@@ -3490,8 +3496,8 @@ export function registerHookCommand(program: Command): void {
               const fullBanner = fullBlock('patterns');
               if (!fullBanner) lines.push(PATTERN_BANNER_REMINDER);
               else lines.push(
-                '  ⛔ These are DECIDED ways of doing things in this project, not suggestions. ' +
-                  'FOLLOW them; do not re-derive an approach one already settles.',
+                '  These are decided ways of doing things in this project, not suggestions: ' +
+                  'follow them, and do not re-derive an approach one already settles.',
               );
               // The second clause is the one the owner asked for, and it is HERE
               // rather than in skill prose on purpose — see
@@ -3504,13 +3510,13 @@ export function registerHookCommand(program: Command): void {
               // rules he repeats (`dreamcontext learn --by sleep`), as the
               // second net, never the only one.
               if (fullBanner) lines.push(
-                '  ⛔ AND KEEP THEM TRUE: if the user contradicts, narrows, or extends one of these ' +
-                  'patterns — or the two of you settle on something it does not say — you MUST update ' +
-                  'that pattern file BEFORE you finish this task. Not at the end of the session, not ' +
-                  'in sleep. Edit the pattern where it is wrong (do not just append), keep it short, ' +
+                '  Keep them true: when the user contradicts, narrows or extends one of these ' +
+                  'patterns, or the two of you settle on something it does not say, update ' +
+                  'that pattern file before you finish this task (not at the end of the session, not ' +
+                  'in sleep). Edit the pattern where it is wrong rather than appending, keep it short, ' +
                   'and say in your reply which pattern you changed and what changed. If you judge the ' +
-                  'correction to be one-off rather than a rule, say so and leave the pattern alone — ' +
-                  'but say it out loud, do not silently skip it.',
+                  'correction to be one-off rather than a rule, say so and leave the pattern alone, ' +
+                  'out loud, so the skip is visible.',
               );
               // The delimiter and the caveat below exist because this content
               // is not necessarily written by the person at the keyboard: a
@@ -3603,23 +3609,11 @@ export function registerHookCommand(program: Command): void {
       // Pure string ops over local state, so no try/catch needed.
       const skillLines = namedSkills.map((n) => skillNameLine(n, hookTool() !== null));
       if ((hadRecallHits || gatedSkills) && !fullBlock('gate')) {
-        emitPromptBlock('gate', ['', ...skillLines, CONTEXT_GATE_REMINDER].join('\n'));
+        emitPromptBlock('gate', ['', ...skillLines, contextGateLine()].join('\n'));
       } else if (hadRecallHits || gatedSkills) {
-        const g: string[] = ['', ...skillLines, '⛔ Before you act, get the full picture from project memory — not optional:'];
-        if (hadRecallHits) {
-          // Any non-Claude turn (`--format codex`; hookTool() names the tool) has no Read or Skill tool: its words, not Claude's.
-          g.push(hookTool() !== null
-            ? '  • READ the related knowledge/feature file(s) recalled above: only the headings that match this task (a long file lists its headings with line ranges: `dreamcontext memory read <file> --sections "A|B"` or Read offset/limit; never read it whole) — plus anything relevant in your knowledge index. The source code will NOT show the decisions and constraints they hold.'
-            : '  • READ the related knowledge/feature file(s) recalled above (Read tool): only the headings that match this task (a long file lists its headings with line ranges: `dreamcontext memory read <file> --sections "A|B"` or Read offset/limit; never read it whole) — plus anything relevant in your knowledge index. The source code will NOT show the decisions and constraints they hold.');
-        }
-        if (process.env.DREAMCONTEXT_SKILLS_HOOK !== '0') {
-          g.push(hookTool() !== null
-            ? "  • REVIEW the skills in your skill list (dreamcontext's own and this project's) and OPEN the SKILL.md of any that fit this task before acting — do NOT limit yourself to a pre-selected few; scan them all and decide."
-            : '  • REVIEW the skills available to you (the full list is already in your context) and INVOKE any that fit this task via the Skill tool — do NOT limit yourself to a pre-selected few; scan them all and decide.');
-        }
-        g.push('  • For depth, RECALL more: dreamcontext memory recall "<your keywords>" [--types knowledge,feature,task,memory] — try a few keyword sets and read the relevant hits in full.');
-        g.push('  • CHECK whether a task already exists for this work: dreamcontext memory recall "<keywords>" --types task (or look in _dream_context/state/). If one exists, follow it; untracked BIG work gets one task (a small fix opens none; a sub-task only for a part delivered and checked on its own, never one per step or wave).');
-        g.push('  Act only once the relevant memory is in your context — be the agent that has seen the whole picture, not one re-deriving it blind.');
+        // One line, said once (talimat-yuku C5): the "⛔ not optional" ritual drove ~1.8k tokens of
+        // brain reads per Develop turn whether or not the work rested on what it read.
+        const g: string[] = ['', ...skillLines, contextGateLine()];
         emitPromptBlock('gate', g.join('\n'));
       }
     });

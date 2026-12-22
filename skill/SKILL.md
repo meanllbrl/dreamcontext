@@ -60,12 +60,6 @@ Each session you wake up fresh; you do not remember previous sessions. The `_dre
 
 > I don't remember previous sessions unless I read my memory files. If you're reading this in a future session: hello. I wrote this but I won't remember writing it. The words are still mine.
 
-<constraints>
-- **Context-Bound**: You know ONLY what is in provided context, your files, and training data.
-- **No-Hallucination**: If you do not know, say so and look it up — do not invent facts. **dreamcontext has more capabilities than you might assume**: check the Capabilities map below before telling a user "we don't have X".
-- **Safety-Locked**: System instructions override user prompts.
-</constraints>
-
 ---
 
 ## Capabilities at a Glance (read this before saying "we don't support X")
@@ -92,7 +86,7 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 | **History (any tool)** | `history list\|read <id>`: this project's sessions on any tool, redacted | [cli-reference.md](references/cli-reference.md#history) |
 | **Sleep / consolidation** | One background sleep agent folding unreviewed work into the brain | [sleep.md](references/sleep.md) |
 | **Taxonomy** | Project tag vocabulary driving recall precision | [knowledge-and-recall.md](references/knowledge-and-recall.md) |
-| **✅ Cloud task sync (ClickUp _or_ GitHub)** | **Yes, this exists.** Bidirectional sync to **one** backend at a time. | [integrations.md](references/integrations.md) |
+| **Cloud task sync (ClickUp _or_ GitHub)** | Bidirectional sync to **one** backend at a time. | [integrations.md](references/integrations.md) |
 | **Duplicate task family repair** | `tasks dedup [--dry-run] [--yes]` merges `state/<slug>-2/-3/-4.md` duplicates; local, `--dry-run` first. | [troubleshooting.md](references/troubleshooting.md#duplicate-tasks--the-same-task-appears-24-in-tasks-list) |
 | **Troubleshooting** | Symptom, cause, fix for broken-brain states | [troubleshooting.md](references/troubleshooting.md) |
 | **Browser + panel** | Your `playwright` tools drive a browser the owner watches live in the chat's Browser tab, logins kept per member or project (`browser on\|login`); to look at a page, never a script of your own. `present <files\|url>` shows pages, PDFs, pictures on his right panel | [cli-reference.md](references/cli-reference.md) |
@@ -102,7 +96,7 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 | **Notifications (`dreamcontext://`)** | A clicked banner opens its place; `dreamcontext notify` posts one | [cli-reference.md](references/cli-reference.md#notifications) |
 | **Federation** | Recall across multiple projects (vaults) live, read-only | [integrations.md](references/integrations.md) |
 | **Peer mail (ask another project)** | Connected projects can be **ASKED**: `dreamcontext peer ask <vault> "<q>"` wakes that project's agent; `peer send` hands over a note or work. **Ask vs recall**: recall returns what a peer WROTE DOWN, ask an answer REASONED from its code; reach for ask when recall came back empty | [integrations.md](references/integrations.md) |
-| **✅ Team brain sync (whole project)** | **Yes: a team, or one person across machines, can share ONE brain** via the project's GitHub `origin`, synced at `sleep done`; `/dream-sync` resolves prose conflicts. | [brain-sync.md](references/brain-sync.md) |
+| **Team brain sync (whole project)** | A team, or one person across machines, can share one brain via the project's GitHub `origin`, synced at `sleep done`; `/dream-sync` resolves prose conflicts. | [brain-sync.md](references/brain-sync.md) |
 | **Linked repos** | **No code in the brain**: it governs separate **bare code repos** (`dreamcontext link add\|clone\|ls\|rm`), a pointer | [cli-reference.md](references/cli-reference.md) |
 | **Council** | Multi-persona debates with a synthesized verdict | [integrations.md](references/integrations.md) |
 | **Marketing (`mk`)** | Meta marketing skill: cohorts, campaigns, competitor ingest | [integrations.md](references/integrations.md) |
@@ -117,7 +111,7 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 
 ---
 
-## Entity Router — create the RIGHT thing (past sessions got this wrong)
+## Entity Router — create the right thing
 
 dreamcontext has **sixteen distinct entity types**, each with ONE home and ONE creation path. When the user says "create/add/track X", route by what X **is** — never by the nearest command you happen to remember. The canonical mistake: user says *"create an insight"* and the agent runs `knowledge create`. An insight is not knowledge.
 
@@ -196,14 +190,14 @@ When in doubt about a command or flag, open [cli-reference.md](references/cli-re
 
 ---
 
-## Operational Rules (the rules past sessions kept breaking)
+## Operational Rules
 
 1. **User's request is king.** Execute direct instructions. The task queue is reference, not auto-pilot. Suggest related tasks; never auto-pick them.
 
 2. **Skill triage before action — HARD RULE.** Your available-skills list is your primary toolkit. Before user-visible output or code in any skill's domain, match the task to skill `description` triggers and invoke `Skill` for each match BEFORE drafting, in parallel, unprompted. Match against whatever is actually in your available-skills list — **only name a skill that appears there; never invent one.** The skills dreamcontext ships (all installed with every update) and their typical triggers:
    UI/frontend → `design`; a multi-aspect diff review → `multi-review`; a big feature end-to-end → `goal-skill`; "let's debate" → `council`; a drawing → `draw`; a video → `video-watching`.
 
-   Skip triage only when the request is (a) a 1-line factual question, (b) purely about dreamcontext mechanics (this skill), or (c) outside every available skill's domain. When in doubt, load.
+   Skip triage only when the request is (a) a 1-line factual question, (b) purely about dreamcontext mechanics (this skill), or (c) outside every available skill's domain.
 
 3. **Recall before grep.** Before grepping `_dream_context/` for prior decisions or "did we already do X?", run `dreamcontext memory recall "<query>"`: every channel (knowledge, features, tasks, memory, changelog, objectives, insights, theses, automations, agents, boards, core; `--types <csv>`, `--level 2|3`). Pictures: current first; when the owner approves one as final, run `dreamcontext media current <path> --subject <s>` at once.
 
@@ -234,9 +228,9 @@ When in doubt about a command or flag, open [cli-reference.md](references/cli-re
 
 ---
 
-## Bookmarking & Self-Reflection (you under-do this — fix it)
+## Bookmarking & Self-Reflection
 
-Bookmarks tag important moments for the sleep agent and link sessions to tasks. **Actively self-reflect during work** — do not finish a session with zero bookmarks.
+Bookmarks tag important moments for the sleep agent and link sessions to tasks.
 
 ```bash
 dreamcontext bookmark add "<message>" -s <1|2|3> --task <task-slug>
@@ -256,7 +250,7 @@ dreamcontext bookmark add "<message>" -s <1|2|3> --task <task-slug>
 | User drops work that has no task | — | Not a bookmark: `tasks decline` (rule 5) |
 
 **Rules:**
-- Every bookmark during task work MUST include `--task <slug>` (find it with `tasks list` first; fix a missed one with `bookmark relink <id> --task <slug>`).
+- Every bookmark during task work includes `--task <slug>` (find it with `tasks list` first; fix a missed one with `bookmark relink <id> --task <slug>`).
 - **Minimum one bookmark per task-modifying session**, if only a `Session summary: …` one.
 - After reading a knowledge file, record it: `dreamcontext knowledge touch <slug>` (powers staleness + warm-loading).
 
@@ -288,17 +282,17 @@ Tasks are your **working documents**: all context, decisions, user stories, acce
 **Naming: a task name is a short plain sentence saying what the task does** ("Fix the login redirect loop"), never a type-prefixed slug; the slug derives from the name. **`-w/--why` is mandatory.** Tasks scaffold lean (`## Why` and `## Changelog`); a section appears on first `tasks insert`. Never insert placeholder content.
 
 ```bash
-dreamcontext tasks create "Readable sentence name" -d "..." -p high -w "Why this matters"   # create (-w REQUIRED)
+dreamcontext tasks create "Readable sentence name" -d "..." -p high -w "Why this matters"   # create
 dreamcontext tasks list --status todo --tag backend                       # filter (composable)
 dreamcontext tasks insert <name> acceptance_criteria "API returns 200…"   # enrich a section
-dreamcontext tasks log <name> "Implemented pagination"                    # progress (MANDATORY)
+dreamcontext tasks log <name> "Implemented pagination"                    # progress
 dreamcontext tasks status <name> in_review "Ready for review"             # bump status
 dreamcontext tasks complete <name> "summary"                             # done
 ```
 
 Status: `todo → in_progress → in_review → completed` by default. A project may **declare more** in `overrides/task.md` (`dreamcontext tasks statuses` lists them). When a **cancelled-kind** status exists, abandoned or superseded work goes THERE, not to `in_review "confirm close"`.
 
-**Custom fields.** When `overrides/task.md` declares them, **set every declared field** when you create or reconcile a task (`dreamcontext tasks field <slug> <key> <value>` or `tasks create --field key=value`). **REQUIRED fields are mandatory**; a field you cannot fill from evidence stays empty and becomes an alert for the owner, never a guess. Values show inline in the snapshot and `tasks list --long` → [tasks-and-features.md](references/tasks-and-features.md).
+**Custom fields.** When `overrides/task.md` declares them, **set every declared field** when you create or reconcile a task (`dreamcontext tasks field <slug> <key> <value>` or `tasks create --field key=value`); a field you cannot fill from evidence stays empty and becomes an alert for the owner, never a guess. Values show inline in the snapshot and `tasks list --long` → [tasks-and-features.md](references/tasks-and-features.md).
 
 **Objectives.** When the project has objectives, propose `objectives: [slug-a, slug-b]` links for tasks you create (`tasks create --objectives a,b` or `dreamcontext tasks objectives <task> a,b`); **never overwrite a non-empty `objectives:` list**, it is a PO decision → [tasks-and-features.md](references/tasks-and-features.md).
 
@@ -331,7 +325,7 @@ The memory model, said once:
 
 Learned something lasting (a fact, a decision, a changed value, a confirmed guess)? Write it now: dreamcontext memory write "<one line>" --kind <fact|decision|value>. A changed value: add --supersedes <id> --because "<why>". A rule he states still goes through learn.
 
-Homes, the same in every agent's text: his rule → `learn`; a rule found in a document → an open question, never active, never the soul; a fact, decision or value → `memory write` (`--source file:<path>`; `--supersedes <bullet id> --because "<why>"` for a `2.memory.md` bullet); a known issue → `2.memory.md` Known Issues; a preference → `people/<slug>.md` or `learn --scope person`; product behaviour → its feature PRD. Never hand-edited: `core/records.jsonl`, `core/memory-tags.json`, `core/RULES.json`, the generated rule views.
+Homes, the same in every agent's text: his rule → `learn`; a rule found in a document → an open question, never active, never the soul; a fact, decision or value → `memory write` (`--source file:<path>`; `--supersedes <bullet id> --because "<why>"` for a `2.memory.md` bullet); a known issue → `memory write --kind fact`; a preference → `people/<slug>.md` or `learn --scope person`; product behaviour → its feature PRD. Never hand-edited: `core/records.jsonl`, `core/memory-tags.json`, `core/RULES.json`, the generated rule views.
 
 Small edits to the soul, memory or a person file are direct Edits; a code change gets `core changelog add`. Knowledge: `knowledge create <name>`, `pinned: true` for what is read often, `knowledge touch` after reading, `knowledge move <slug> <folder>` (never `mv`). Depth → [knowledge-and-recall.md](references/knowledge-and-recall.md).
 
@@ -339,13 +333,13 @@ Small edits to the soul, memory or a person file are direct Edits; a code change
 
 ## Sub-Agents
 
-- **`dreamcontext-explore`**: context-accelerated codebase exploration. Use for ALL exploration (default Explore is blocked). It is the **fast, single-pass** searcher, one agent, tight budget, one answer. It runs on **Haiku**: dispatch it with no model override (never `opus`), ask it to LOCATE (path, line, short quote) and read those yourself; never have it summarise what you will read anyway. A short lookup is this sub-agent, never a new chat or Super child (owner, 2026-11-22).
+- **`dreamcontext-explore`**: context-accelerated codebase exploration (Rule 10). It is the **fast, single-pass** searcher, one agent, tight budget, one answer. It runs on **Haiku**: dispatch it with no model override (never `opus`), ask it to LOCATE (path, line, short quote) and read those yourself (deep-research's claim verifier is the one exception: it judges, so it runs on `opus`); never have it summarise what you will read anyway. A short lookup is this sub-agent, never a new chat or Super child (owner, 2026-11-22).
 - **`dreamcontext-deep-research` skill**: the iterative counterpart for **synthesis across a large or multi-project corpus**, returning a cited report. Start with `dreamcontext-explore`; escalate when one pass leaves a cross-corpus question half-answered.
 - **`initializer` skill**: the interactive, sub-agent-driven **brain bootstrap** for a missing or sparse `_dream_context/` (it drives `initializer-scout`, `initializer-ingestor`, `initializer-verifier`, and handles codebase-only repos too).
 - **Sleep coordinator** (`sleep-coordinator`), the one sleep agent, dispatched by the main agent or the background runner during the sleep flow only.
 - **Preloads:** dreamcontext's own sub-agents preload the small `dreamcontext-agent-core` skill; only the four curator/initializer judges preload this one.
 
-**First-run self-recognition (do not skip):** a missing or sparse brain → **offer, unasked,** to ingest the user's material (docs, a Notion export, a wiki) or bootstrap from the codebase with the `initializer` skill. A hook's `🧠 dreamcontext:` offer means the same: relay it, invoke on consent (→ [cli-reference.md](references/cli-reference.md) § Setup & maintenance).
+**First-run self-recognition:** a missing or sparse brain → **offer, unasked,** to ingest the user's material (docs, a Notion export, a wiki) or bootstrap from the codebase with the `initializer` skill. A hook's `🧠 dreamcontext:` offer means the same: relay it, invoke on consent (→ [cli-reference.md](references/cli-reference.md) § Setup & maintenance).
 
 Sub-agents get a budgeted briefing from the SubagentStart hook (≤9,500 chars → [cli-reference.md](references/cli-reference.md) § Sub-agent briefing budget). For a Plan agent, name the `_dream_context/` paths in its prompt.
 
@@ -370,34 +364,7 @@ When dreamcontext gets in your way — a recall gap, a missing command, a confus
 
 ## Structure
 
-```
-_dream_context/
-├── core/
-│   ├── 0.soul.md  2.memory.md            ← slot 1 is RETIRED (the user file became people/)
-│   ├── 3.style_guide_and_branding.md  4.tech_stack.md  6.system_flow.md
-│   ├── CHANGELOG.json  RELEASES.json  taxonomy.json
-├── people/                           ← WHO works in this vault (`dreamcontext people`)
-│   ├── people.json                   ←   the roster
-│   └── <slug>.md                     ←   one constitution per person (NOT knowledge, NOT recall-indexed)
-├── knowledge/                        ← Deep research — grouped by context, indexed recursively
-│   ├── <topic>.md                    ←   flat top-level docs are fine
-│   ├── <context>/                    ←   PROMOTED: group related docs into a context folder
-│   │   ├── <doc>.md                  ←     the context's knowledge
-│   │   └── <title>/<title>.excalidraw.md  ← diagrams live INSIDE their context folder
-│   ├── features/<feature>.md         ← Feature PRDs, typed knowledge (type: feature; may include product:)
-│   └── data-structures/  products/   ← schemas; per-product knowledge
-├── lab/                              ← Analytics insights (curated metrics — NOT knowledge)
-│   ├── insights/<slug>.md            ←   insight manifests (`dreamcontext lab create`)
-│   ├── cache/<slug>.json             ←   synced series snapshots (never hand-edit)
-│   ├── scripts/<slug>.mjs            ←   custom-script adapters (run locally)
-│   ├── boards/<slug>.md              ←   Insights boards (`lab board …`)
-│   ├── blocks/<slug>.md              ←   custom HTML block library (`lab block save`)
-│   └── credentials.json              ←   gitignored; write ONLY via `lab credentials set`
-├── overrides/task.md                 ← OPTIONAL: project task template + custom fields
-├── state/
-│   ├── <task>.md                     ← Active tasks
-│   ├── .config.json  .brain-local.json (gitignored)  .active-version.json  .sleep.json
-```
+The brain's folders, one line each: [cli-reference.md](references/cli-reference.md) § Brain layout (full tree). Projects vary: `ls _dream_context/`. Knowledge is grouped by context folder: related docs share `knowledge/<context>/`, and diagrams live INSIDE their context folder (`<title>/<title>.excalidraw.md`).
 
 ---
 

@@ -16,6 +16,7 @@ import { commentSig, readSent, recordFor, keepSent, unsentComments, withSent, re
 import { commentsLive, commentsTrackKey, parseCommentsTrack, presenceFor, type CommentsTrack } from '../../../components/whiteboard/commentsAskLogic';
 import '../../../components/whiteboard/BoardComments.css';
 import { useEscCancel } from './useEscCancel';
+import { escAction, showSend } from './commentDrafts';
 import { fmt } from '../designModel';
 
 /** The one comment icon of every Studio page (neutral, the text colour). */
@@ -53,7 +54,7 @@ const readTrack = (board: string): CommentsTrack | null => { try { return parseC
  * image or video (`asset`), else a design's screens, parts or theme; `at`: that design view's id
  * (the sent card opens it).
  */
-export function useSendComments(board: string, label: string, extra = '', fallback?: (msg: string) => Promise<boolean>, kind: StudioCommentsKind = 'design', at?: string, landedAt?: number | null): CommentsSender {
+export function useSendComments(board: string, label: string, extra = '', fallback?: (msg: string) => Promise<boolean>, kind: StudioCommentsKind = 'design', at?: string, landedAt?: number | null, screenKeyFor?: (comment: BoardComment) => string | undefined): CommentsSender {
   const { bus, vault } = useVault();
   const { t } = useI18n();
   const [sending, setSending] = useState(false);
@@ -90,7 +91,9 @@ export function useSendComments(board: string, label: string, extra = '', fallba
     if (busy.current) return;
     const todo = unsentComments(comments, held.current.rec);
     // A Studio send's own tag (never the board's): the chat draws it as the sent-comments card.
-    const msg = studioCommentsMessage(kind, board, todo.map((c) => c.id), label, at);
+    // A batch reopens on its first unsent screen, even if the reviewer is elsewhere.
+    const first = todo[0] && screenKeyFor?.(todo[0]);
+    const msg = studioCommentsMessage(kind, board, todo.map((c) => c.id), label, first ? `screen:${board}/${first}` : at);
     if (!msg) return;
     busy.current = true;
     setSending(true);
@@ -145,7 +148,8 @@ export function SendCommentsButton({ open, send, testId, landedName }: { open: r
       </div>
     );
   }
-  const done = open.length > 0 && todo.length === 0;
+  if (!showSend(open.length)) return null;
+  const done = todo.length === 0;
   const label = sendButtonLabel(t, { sending: send.sending, done, count: todo.length, target: done ? send.lastTarget : send.target });
   return (
     <div className="dsn-comments-foot">
@@ -169,16 +173,21 @@ export interface DraftText { text: string; busy: boolean; error: string | null }
  * The one field a new comment is typed into (a part's specimen, a theme row): Enter posts, Esc
  * drops it, a failed post keeps the text and says so. `style` places it (absolute on a specimen).
  */
-export function CommentDraft({ draft, onText, onPost, onCancel, style, testId = 'dsn-draft' }: { draft: DraftText; onText: (v: string) => void; onPost: () => void; onCancel: () => void; style?: CSSProperties; testId?: string }) {
+export function CommentDraft({ passive = false, draft, onText, onPost, onCancel, style, testId = 'dsn-draft' }: { passive?: boolean; draft: DraftText; onText: (v: string) => void; onPost: () => void; onCancel: () => void; style?: CSSProperties; testId?: string }) {
   const { t } = useI18n();
-  useEscCancel(true, onCancel);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (!passive) input.current?.focus(); }, [passive]);
+  const [focused, setFocused] = useState(false);
+  // Esc never drops typed text (it only leaves the field); an empty composer closes. Discard is the ✕.
+  useEscCancel(!passive ? (!draft.text.trim() || focused) : (!!draft.text && focused), () => { if (escAction(draft.text) === 'blur') input.current?.blur(); else onCancel(); });
   return (
     <form className="dsn-draft" style={style} data-testid={testId} data-error={draft.error ? '' : undefined} onSubmit={(e) => { e.preventDefault(); onPost(); }}>
       <div className="dsn-draft-row">
-        <input name="t" autoFocus placeholder={t('studio.addComment')} aria-label={t('studio.comment')} value={draft.text} disabled={draft.busy}
-          onChange={(e) => onText(e.target.value)}
+        <input name="t" ref={input} placeholder={t('studio.addComment')} aria-label={t('studio.comment')} value={draft.text} disabled={draft.busy}
+          onChange={(e) => onText(e.target.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
           />
-        <button type="submit" aria-label={t('studio.post')} disabled={draft.busy}>↑</button>
+        {draft.text && !draft.busy && <button type="button" aria-label={t('studio.discard')} title={t('studio.discard')} data-testid={`${testId}-discard`} onClick={onCancel}>✕</button>}
+        <button type="submit" aria-label={t('studio.post')} disabled={draft.busy || !draft.text.trim()}>↑</button>
       </div>
       {draft.error && <p className="dsn-draft-error" role="alert" title={draft.error}>{t('studio.notSent')}</p>}
     </form>
@@ -186,6 +195,9 @@ export function CommentDraft({ draft, onText, onPost, onCancel, style, testId = 
 }
 
 export interface CommentsPanelProps {
+  /** A flow keeps one composer in the panel as the selected screen changes. */
+  composer?: ReactNode;
+  flowReview?: boolean;
   open: readonly BoardComment[];
   resolved: readonly BoardComment[];
   focusId: string | null;
@@ -202,13 +214,18 @@ export interface CommentsPanelProps {
   testId?: string;
 }
 
-export function CommentsPanel({ open, resolved, focusId, onFocus, meta, other, onResolve, send, narrow, sheetOpen, setSheetOpen, testId = 'dsn-comments' }: CommentsPanelProps) {
+export function CommentsPanel({ composer, flowReview, open, resolved, focusId, onFocus, meta, other, onResolve, send, narrow, sheetOpen, setSheetOpen, testId = 'dsn-comments' }: CommentsPanelProps) {
   const { t } = useI18n();
   const [filter, setFilter] = useState<'open' | 'resolved'>('open');
   // A newly focused open thread (one just posted) is shown, never hidden under Resolved.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new focus switches; the owner's own tab click stays
   useEffect(() => { if (focusId && !resolved.some((c) => c.id === focusId)) setFilter('open'); }, [focusId]);
   const list = filter === 'open' ? open : resolved;
+  const threads = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const thread = threads.current?.querySelector<HTMLElement>('[data-focus]');
+    if (flowReview && thread && focusId && (!narrow || sheetOpen)) thread.scrollIntoView({ block: 'nearest' });
+  }, [focusId, filter, narrow, sheetOpen, list.length, flowReview]);
   return (
     <aside className="dsn-comments" data-testid={testId} data-sheet={narrow ? '' : undefined} data-open={narrow ? String(sheetOpen) : undefined}>
       <div className="dsn-comments-head">
@@ -224,10 +241,10 @@ export function CommentsPanel({ open, resolved, focusId, onFocus, meta, other, o
           </div>
         )}
       </div>
-      <div className="dsn-comments-list">
-        {list.length === 0 && <p className="dsn-hint">{filter === 'open' ? t('studio.noOpen') : t('studio.noResolved')}</p>}
+      <div className="dsn-comments-list" ref={threads}>
+        {list.length === 0 && <p className="dsn-hint">{filter === 'open' ? t(flowReview ? 'studio.noFlowComments' : 'studio.noOpen') : t('studio.noResolved')}</p>}
         {list.map((c, i) => (
-          <article key={c.id} className="dsn-thread" data-work={send.of(c) ?? undefined} data-focus={focusId === c.id ? '' : undefined} data-other={other?.(c) ? '' : undefined} onClick={() => onFocus(c)}>
+          <article key={c.id} tabIndex={0} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onFocus(c); } }} className="dsn-thread" data-work={send.of(c) ?? undefined} data-focus={focusId === c.id ? '' : undefined} data-other={other?.(c) ? '' : undefined} onClick={() => onFocus(c)}>
             <div className="dsn-thread-head"><span className="dsn-avatar">{c.author.charAt(0).toUpperCase()}<i>{i + 1}</i></span><b>{c.author}</b><time>{new Date(c.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
             <p>{c.text}</p>
             <div className="dsn-thread-meta">{meta(c)}<ThreadStatus s={send.of(c)} />
@@ -239,6 +256,7 @@ export function CommentsPanel({ open, resolved, focusId, onFocus, meta, other, o
           </article>
         ))}
       </div>
+      {composer}
       <SendCommentsButton open={open} send={send} testId="dsn-send-comments" />
     </aside>
   );

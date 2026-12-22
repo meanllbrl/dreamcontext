@@ -478,6 +478,16 @@ function candidateOf(p: Parkable): ParkCandidate {
  * while the Super read the child as finished. `super end` (an explicit end) is not held by it.
  */
 
+/**
+ * Any chat idle this long is parked whatever the load (2026-12-20). Parked only under memory
+ * pressure, a finished chat kept its Claude and every MCP server it started (a headless Playwright
+ * browser server, Codex) alive for good: 5 chats idle 14-19 h, each with its Playwright MCP, on a
+ * Mac with no pressure reading. A parked chat resumes on its next message, so this frees what an
+ * idle chat holds and loses nothing; the keep rules (busy, asking, background, an owner card,
+ * focus, exempt) hold as for every park.
+ */
+export const LONG_IDLE_MS = 2 * 60 * 60_000;
+
 /** A delegated Super Agent child idle this long after its turn ended is parked (D13). */
 export const DONE_CHILD_IDLE_MS = 10 * 60_000;
 
@@ -510,14 +520,16 @@ export async function sweepOnce(deps: SweepDeps = sweepDeps ?? defaultSweepDeps(
     const facts = await deps.readFacts();
     const forced = forcedPressure();
     const pressure = forced ? { level: forced, deficitGb: Infinity, limits: ['swap' as const] } : parkPressure(facts);
-    if (pressure.level === 'none') return { parked: [], pressure };
+    // No pressure: only chats idle past LONG_IDLE_MS, and never a terminal (it can hold a shell job).
+    const longIdle = pressure.level === 'none';
     const now = deps.now();
-    const minIdle = parkIdleOverrideMs() ?? minIdleFor(pressure.level);
+    const minIdle = longIdle ? LONG_IDLE_MS : parkIdleOverrideMs() ?? minIdleFor(pressure.level);
     const pick = { minIdleMs: minIdle, focusGraceMs: parkFocusGraceMs() };
-    const all = [...parkables.values()];
+    const all = [...parkables.values()].filter((p) => !longIdle || p.kind === 'chat');
+    const policy: ParkPressure = longIdle ? { level: 'soft', deficitGb: Infinity, limits: [] } : pressure;
     // The last guards, read only for the ones the policy would pick: a transcript (or a
     // sub-agent's) written inside the idle window, and a terminal with a shell descendant.
-    const picked = pickChatsToPark(all.map(candidateOf), { ...pressure, deficitGb: Infinity }, now, pick);
+    const picked = pickChatsToPark(all.map(candidateOf), { ...policy, deficitGb: Infinity }, now, pick);
     const terminalPids = picked.map((id) => parkables.get(id)).filter((p): p is Parkable => p?.kind === 'terminal' && !!p.pid).map((p) => p.pid!);
     let shellBusy = new Set<number>();
     if (terminalPids.length) {
@@ -538,14 +550,15 @@ export async function sweepOnce(deps: SweepDeps = sweepDeps ?? defaultSweepDeps(
       }
       return now - act.at >= minIdle;
     }));
-    const order = pickChatsToPark(all.filter((p) => clear.has(p.id)).map(candidateOf), pressure, now, pick);
-    const reason = pressure.level === 'hard' ? 'machine-hard' : 'machine';
+    const order = pickChatsToPark(all.filter((p) => clear.has(p.id)).map(candidateOf), policy, now, pick);
+    const reason = longIdle ? 'long-idle' : pressure.level === 'hard' ? 'machine-hard' : 'machine';
     const parked: string[] = [];
     for (const id of order) {
-      const outcome = await parkChat(id, reason, {}, { pressure: pressure.level }).catch((): ParkOutcome => 'refused');
+      const outcome = await parkChat(id, reason, {}, longIdle ? NO_PRESSURE_CONTEXT : { pressure: pressure.level }).catch((): ParkOutcome => 'refused');
       if (outcome === 'parked' || outcome === 'drained') parked.push(id);
     }
-    if (parked.length) deps.notice(parked.length, pressure);
+    if (parked.length && longIdle) console.log(`[chat-park] ${parked.length} chat(s) idle ${LONG_IDLE_MS / 3_600_000} h+ parked (their MCP servers end with them)`);
+    else if (parked.length) deps.notice(parked.length, pressure);
     return { parked, pressure };
   } finally {
     sweeping = false;

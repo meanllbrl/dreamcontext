@@ -525,7 +525,7 @@ const PageRouter = memo(function PageRouter({
       case 'sleep':
         return <SleepPage />;
       case 'core':
-        return <CorePage focus={focus} />;
+        return <CorePage focus={focus} onNavigate={(page, id) => nav.navigate(page, id ?? null)} />;
       case 'knowledge':
         return <KnowledgePage focus={focus} onNavigate={(page, id) => nav.navigate(page, id ?? null)} />;
       case 'council':

@@ -4,6 +4,7 @@
  * message; at the Mac nothing is spoken; every failure says so and sends the text. The hub and the
  * member adapter run for real against a fake transport; the voice itself is injected.
  */
+import { TELEGRAM_TURN_FULL } from '../../src/lib/super/telegram-turn.js';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -218,8 +219,11 @@ describe('the briefings', () => {
     expect(SUPER_TELEGRAM_LINE).toContain('2500 characters');
     expect(SUPER_TELEGRAM_LINE).toContain('Never send one unasked');
     expect(SUPER_TELEGRAM_LINE).toContain('Only the block speaks');
-    expect(superBriefing()).toContain(SUPER_TELEGRAM_LINE);
-    expect(superBriefing(null, { slug: 'strateji', title: 'Atlas', field: 'strateji' } as never)).toContain(SUPER_TELEGRAM_LINE);
+    // It rides the phone-bound turn's <telegram-turn> block, for main and member Supers alike (talimat-yuku C2a).
+    expect(TELEGRAM_TURN_FULL).toContain(SUPER_TELEGRAM_LINE);
+    expect(TELEGRAM_TURN_FULL).toContain('`dream-voice` block, that block ends with it too');
+    expect(superBriefing()).not.toContain(SUPER_TELEGRAM_LINE);
+    expect(superBriefing(null, { slug: 'strateji', title: 'Atlas', field: 'strateji' } as never)).toContain('`<telegram-turn>`');
   });
 
   it("a member's ask block names the block", () => {
@@ -228,7 +232,9 @@ describe('the briefings', () => {
 });
 
 describe('one door', () => {
-  it('sendVoice is called only by the voice reply and the hub group result', () => {
+  // A third door (c71cc5521, 18 Dec, owner: a routine's spoken summary reaches its group): a routine
+  // post speaks only its own `dream-voice` block (voiceAnswer), the same "only the block speaks" rule.
+  it('sendVoice is called only by the voice reply, the hub group result and a routine post', () => {
     const hits: string[] = [];
     const walk = (dir: string): void => {
       for (const n of readdirSync(dir)) {
@@ -238,6 +244,6 @@ describe('one door', () => {
       }
     };
     walk(join(__dirname, '../../src'));
-    expect(hits.sort()).toEqual(['src/lib/telegram/transport.ts', 'src/server/telegram/hub.ts', 'src/server/telegram/voice-reply.ts']);
+    expect(hits.sort()).toEqual(['src/lib/automations/routine-posts.ts', 'src/lib/telegram/transport.ts', 'src/server/telegram/hub.ts', 'src/server/telegram/voice-reply.ts']);
   });
 });

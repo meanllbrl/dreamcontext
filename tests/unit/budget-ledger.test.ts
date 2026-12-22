@@ -42,9 +42,10 @@ describe('a budget ledger', () => {
     for (const n of names) expect(readBudget(n).length).toBeGreaterThan(0);
     // The numbers the old one-line ceilings carried on 5 Dec 2026 (budgets only grow from here).
     expect(budget('briefing-ceilings', 'plan')).toBeGreaterThanOrEqual(8350);
-    expect(budget('briefing-ceilings', 'super')).toBeGreaterThanOrEqual(37300);
+    // The Super's two fell once, on purpose and measured (talimat-yuku C2, 10 Dec 2026: 37,482 -> 31,015 chars).
+    expect(budget('briefing-ceilings', 'super')).toBeGreaterThanOrEqual(31300);
     expect(budget('orchestration-guide')).toBeGreaterThanOrEqual(44200);
-    expect(budget('super-briefing')).toBeGreaterThanOrEqual(36258 - Math.ceil(2529 * 1.15));
+    expect(budget('super-briefing')).toBeGreaterThanOrEqual(27500);
   });
 
   it('the repo merges every ledger with the union driver', () => {

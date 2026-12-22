@@ -1419,6 +1419,16 @@
       ]
     },
     {
+      "path": "builder guards",
+      "desc": "The guard tests that read these files by path (related follows imports only and never selects them), one per line; builder test --related adds them on its own",
+      "args": [
+        "[files...]"
+      ],
+      "valueFlags": [
+        "--since"
+      ]
+    },
+    {
       "path": "builder heavy",
       "desc": "Run a type-check, build, test run or browser verify script in its line: a short check through a fast slot, anything else holding this checkout's heavy lock (each worktree has its own) and one of the machine's heavy slots (every repo together: as many as its cores and free memory allow, at most 2 while the load is past the cores, 1 past twice the cores; short checks have their own 2 fast slots; serious or critical heat or critical memory pressure: one step for the whole machine, short checks included), smaller first; a check that already passed on the same code prints its receipt instead of running (exit: the command's, 75 = the wait ran out, nothing ran, the place is kept, 78 = the line was still full after the wait, so the check goes on in the background: NOT passed yet, run the --wait <id> line it printed, or 77 = past the repeat limit or a RED full-suite record (rerun its files: builder test --failed), nothing ran, 5 = a full suite, or a browser check of the built app, needs a fresh build first; a verify script's 78 = HARNESS, it stopped in its own setup, and the run is not counted). A whole-suite run keeps a record of its red files",
       "args": [
@@ -1427,6 +1437,7 @@
       "valueFlags": [
         "--max-wait",
         "--because",
+        "--release",
         "--tail",
         "--wait",
         "--max-run",
@@ -3350,6 +3361,18 @@
       ]
     },
     {
+      "path": "learn title",
+      "desc": "Give an untitled rule a real title; his words never change (sleep: from `learn list --untitled --json`)",
+      "args": [
+        "<id>",
+        "<title>"
+      ],
+      "valueFlags": [
+        "--base",
+        "--by"
+      ]
+    },
+    {
       "path": "learn undo",
       "desc": "Undo a rule (\"geri al\"); the rule it replaced comes back",
       "args": [
@@ -5154,7 +5177,9 @@
         "--options",
         "--body",
         "--show",
-        "--for"
+        "--for",
+        "--step",
+        "--approve"
       ]
     },
     {
@@ -5170,7 +5195,7 @@
     },
     {
       "path": "super clean",
-      "desc": "Give disk back from ~/.claude-worktrees. A DRY RUN by default: JSON of what would go (ended children's clean worktrees on a branch, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, this repo's old test temp: the suite's marked temp roots and older folders only a test could have made; a name the product makes too is counted as unsure and kept), totals per category, and what stays with the reason (in use by a process, the global CLI's target, a live or asking child, uncommitted changes, commits on no other branch or remote, recent). Deletes only with --apply; ask the owner first. Branches are always kept",
+      "desc": "Leftovers clean themselves: the app runs this round hourly and at once on low disk space, with no button (last round: super state machine.autoClean, log ~/.dreamcontext/logs/auto-clean.log). This command starts a round in the BACKGROUND and answers at once. A DRY RUN by default: what would go (ended children's clean worktrees, release worktrees idle 2+ days, any worktree idle 7+ days, git-ignored node_modules, dist and Rust target of worktrees idle 1+ day, our old test temp (a name the product makes too is kept as unsure) and run scratch, branches whose work is home, unmerged branches idle 7+ days after a git bundle in ~/.dreamcontext/backups/branches) and what stays with the reason (in use, the global CLI's target, a live or asking child, uncommitted changes, commits on no other ref, recent). --apply runs one round now. Read the result with --result",
       "args": []
     },
     {
@@ -5195,6 +5220,7 @@
         "--origin",
         "--outward",
         "--rule",
+        "--card",
         "--for",
         "--brief",
         "--mode",
@@ -5206,6 +5232,8 @@
         "--slug",
         "--base",
         "--task",
+        "--target",
+        "--step",
         "--mcp",
         "--tool",
         "--job"
@@ -5376,6 +5404,7 @@
         "--origin",
         "--outward",
         "--rule",
+        "--card",
         "--brief",
         "--mode",
         "--model",
@@ -5386,6 +5415,8 @@
         "--slug",
         "--base",
         "--task",
+        "--target",
+        "--step",
         "--mcp",
         "--tool",
         "--job"
@@ -5555,6 +5586,7 @@
       "args": [],
       "valueFlags": [
         "--job",
+        "--name",
         "--at",
         "--in",
         "--days",
@@ -5574,11 +5606,12 @@
     },
     {
       "path": "super schedule change",
-      "desc": "Change a scheduled job (only what you name); refused with changed_elsewhere when it was edited outside you",
+      "desc": "Change a scheduled job (only what you name); --name, --at and --days always work, anything else is refused with changed_elsewhere while a change waits for his approval",
       "args": [
         "<id>"
       ],
       "valueFlags": [
+        "--name",
         "--job",
         "--at",
         "--days",
@@ -5668,7 +5701,11 @@
         "--brief",
         "--model",
         "--effort",
-        "--origin"
+        "--origin",
+        "--target",
+        "--task",
+        "--outward",
+        "--card"
       ]
     },
     {

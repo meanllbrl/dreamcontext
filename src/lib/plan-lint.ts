@@ -61,7 +61,7 @@ function parseWaves(map: string): Wave[] {
 /**
  * A whole-screen or regression gate tied to every wave: pixel or visual equality, an e2e suite,
  * a screenshot set, a cross-branch merge check or a reviewer "after each wave". Measured on
- * Tilki's calendar redesign (2026-12-06): briefs and plan asked for unit + e2e + a 0-pixel gate
+ * Acme's calendar redesign (2026-12-06): briefs and plan asked for unit + e2e + a 0-pixel gate
  * + 390 px shots + a reviewer at the end of every wave; 52% of its 14.5 active hours went to
  * proving, and the W8 plan split into 9 sub-waves that each ran the 25-state gate. A wave closes
  * on its type-check and its own tests; these run once, at the end of the build.

@@ -309,7 +309,7 @@ describe('one home per kind of knowledge in every placement text (plan hafiza-uy
     ['his rule', /learn/],
     ['a rule found in a document', /rule found in a document/],
     ['a fact, decision or value', /memory write/],
-    ['a known issue', /Known Issues/],
+    ['a known issue', /known issue\W[^\n]*memory write/i],
     ['a preference', /people\/<slug>\.md/],
     ['never hand-edited records', /core\/records\.jsonl/],
     ['never hand-edited tags', /core\/memory-tags\.json/],

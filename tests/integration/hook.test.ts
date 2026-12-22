@@ -1623,9 +1623,7 @@ describe('hook user-prompt-submit (integration)', () => {
     scaffoldSkills(tmpDir);
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'review this PR with the team' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, skillsEnv());
-    expect(output).toContain('get the full picture from project memory'); // gate fired
-    expect(output).toContain('REVIEW the skills available');              // behaviour: scan the full list
-    expect(output).toContain('do NOT limit yourself');                   // no arbitrary subset
+    expect(output).toContain('never the whole file); load the skill that fits this turn'); // gate fired, one line (C5)
     expect(output).not.toContain('Related skills');                      // old limited list is gone
     expect(output).not.toContain('• multi-review');                      // no hardcoded skill listing
   });
@@ -1644,21 +1642,21 @@ describe('hook user-prompt-submit (integration)', () => {
     ].join('\n'));
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'coding standards security testing error handling naming' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, skillsEnv());
-    expect(output).not.toContain('get the full picture from project memory');
+    expect(output).not.toContain('in a recalled file, read only that section');
   });
 
   it('unrelated prompt does not fire the gate', () => {
     scaffoldSkills(tmpDir);
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'xyzzy qqq zzz nothing here' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, skillsEnv());
-    expect(output).not.toContain('get the full picture from project memory');
+    expect(output).not.toContain('in a recalled file, read only that section');
   });
 
   it('no .claude/skills dir → skills do not fire the gate (sleep reminder intact)', () => {
     writeSleep(ctx, { debt: DEBT_DROWSY, sessions: [], bookmarks: [], triggers: [], knowledge_access: {}, dashboard_changes: [] });
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'review this PR with the team' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, skillsEnv());
-    expect(output).not.toContain('get the full picture from project memory');
+    expect(output).not.toContain('in a recalled file, read only that section');
     expect(output).not.toContain('Sleep debt is'); // D8: no per-prompt sleep line
   });
 
@@ -1666,7 +1664,7 @@ describe('hook user-prompt-submit (integration)', () => {
     scaffoldSkills(tmpDir);
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'ok' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, skillsEnv());
-    expect(output).not.toContain('get the full picture from project memory');
+    expect(output).not.toContain('in a recalled file, read only that section');
   });
 
   it('DREAMCONTEXT_SKILLS_HOOK=0 → skills do not fire the gate', () => {
@@ -1677,7 +1675,7 @@ describe('hook user-prompt-submit (integration)', () => {
       DREAMCONTEXT_MEMORY_HOOK: '0',
       DREAMCONTEXT_SKILLS_HOOK: '0',
     });
-    expect(output).not.toContain('get the full picture from project memory');
+    expect(output).not.toContain('in a recalled file, read only that section');
   });
 
   // ─── context gate: read-related-memory behaviour when recall surfaces docs ──
@@ -1701,11 +1699,9 @@ describe('hook user-prompt-submit (integration)', () => {
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, env);
     expect(output).toContain('Memory recall');                              // recall block ran
     expect(output).toContain('webhook-retry-policy.md');                    // candidate listed (recall block)
-    expect(output).toContain('get the full picture from project memory');   // gate header
-    expect(output).toContain('READ the related knowledge/feature');          // behaviour: read recalled docs
-    expect(output).toContain('CHECK whether a task');                        // behaviour: check for a task
-    expect(output).toContain('dreamcontext memory recall');                  // behaviour: recall more
-    expect(output).not.toContain('REVIEW the skills available');             // skills hook off → no skill bullet
+    expect(output).toContain('in a recalled file, read only that section');       // behaviour: read recalled docs (C5)
+    expect(output).toContain('check for an existing task');                  // behaviour: check for a task
+    expect(output).not.toContain('load the skill that fits');                // skills hook off → no skill clause
   });
 
   // ─── insight read-path directive (SKILL.md Operational Rule 13) ────────────
@@ -1757,7 +1753,7 @@ describe('hook user-prompt-submit (integration)', () => {
     const input = JSON.stringify({ session_id: 'sess-1', prompt: 'xyzzy qqq zzz nothing matches here at all' });
     const output = runWithStdin('hook user-prompt-submit', input, tmpDir, env);
     expect(output).not.toContain('Sleep debt is'); // D8: no per-prompt sleep line
-    expect(output).not.toContain('get the full picture from project memory');
+    expect(output).not.toContain('in a recalled file, read only that section');
   });
 });
 

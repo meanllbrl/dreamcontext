@@ -110,6 +110,14 @@ describe('what a member bot sends', () => {
     expect(tg.texts().at(-1)).toBe("✋ <b>Günlük rapor</b>: Mac'te kararını bekliyor");
   });
 
+  it('an unclear run (no RUN OK / RUN FAILED line) always goes, like a failure, with its headline (otomasyon-durum)', async () => {
+    const unclear = buildRoutineForward(input({ status: 'unclear', error: 'no line', resultText: 'Paddle yenilemesi başarısız oldu.' }));
+    expect(unclear).not.toBeNull();
+    await unclear!();
+    expect(tg.texts().at(-1)).toContain('işin yapılıp yapılmadığını bildirmedi');
+    expect(tg.texts().at(-1)).toContain('Paddle yenilemesi başarısız oldu.');
+  });
+
   it('a refused fire says WHY (changed vs never approved), names the AI Team page and the way to Onayla on the phone (owner 2026-11-19)', async () => {
     const cases: Array<[NonNullable<ForwardInput['approvalNeeded']>, string]> = [
       ['not-approved', 'onaylanmadığı için çalışmadı'],

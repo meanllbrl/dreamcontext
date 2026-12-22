@@ -14,6 +14,8 @@ import { parseViewBlock } from '../chat-view-spec.js';
 import type { OwnerLanguage } from './owner-language.js';
 import { MAX_TASK_SLUG_LENGTH } from '../task-slug.js';
 import type { OutwardGrant } from './outward.js';
+import type { WhereAt, WhereTarget } from './where.js';
+import type { AskStep } from './step-card.js';
 
 export const SUPER_STATE_VERSION = 1 as const;
 
@@ -1011,6 +1013,12 @@ export interface SuperChild {
   toldAt?: number;
   /** When a written `progress` delivery last named it, epoch ms (C3). */
   progressAt?: number;
+  /** Where the owner wants its result (`delegate --target`, where.ts): a done short of it opens a
+   *  step debt (K2). Absent = none named. */
+  target?: WhereTarget;
+  /** The step debt this child was started to carry out (`delegate --step <owed id>`): its done at
+   *  that debt's target closes it. */
+  step?: string;
 }
 
 /** Ended children the record keeps (newest first); older ones drop out of it, except one that
@@ -1141,6 +1149,15 @@ export interface SuperQueueItem {
   /** An `ask` in AskUserQuestion's own shape (`cleanAskSpec`): the chat draws it with the same
    *  card a normal agent's question gets. An older record has only `ownerText`/`options`. */
   ask?: SuperAskSpec;
+  /** An `ask` opened with `--step` (K4, step-card.ts): the exact command its first option approves,
+   *  and his answer as the server recorded it. Kept after the card closes (the grant reads it). */
+  step?: AskStep;
+  /** A `request` that carries an outward step the owner approved (`team ask --outward`, K4): the
+   *  member passes it on to the child that runs it (`delegate --for <item> --outward`). */
+  outward?: OutwardGrant;
+  /** When a child of the member took that step (`delegate --for <item> --outward`): one request,
+   *  one child (K4). */
+  outwardUsed?: number;
   /** Process exits that ended a turn carrying it (server-only, plan r4 D10). */
   exits?: number;
   /** An `ended` item's record of the child's last brief (who and when are `sessionId` and
@@ -1244,11 +1261,18 @@ export interface SuperQueueItem {
   cut?: true;
   /** An `owed` item's debts (`SuperOwed.id`), fixed when it was queued. */
   owed?: string[];
+  /** A `recap` / `handover` / `fresh` item: when the absence it sums up began (ms), captured when it
+   *  was queued, before `away` resets. Its text lists only children that are live or changed since
+   *  then (talimat-yuku C3); the rest fold into one line. Absent on an older record. */
+  awaySince?: number;
   /** A `schedule` item's fire (ISO): the Super automation's turn the owner scheduled (`automation`
    *  names it). The job text is read from the approved manifest at delivery, never stored here. */
   fire?: string;
   /** A `schedule` item's condition output (kosullu-otomasyon C6): data the turn fences. */
   conditionData?: string;
+  /** A `schedule` item that carries the once-told tidy note (onay-paneli D5): its lines, fixed
+   *  when it was queued (what was marked told is what is said). */
+  tidy?: string[];
   /** A `member` item: the kind of the member's item it mirrors (`answers` names that item). */
   of?: MemberItemOf;
   /** An OWN item (K1): its `sessionId` is the record's own session. Only on `question`,
@@ -1693,6 +1717,10 @@ export interface SuperTeamJob {
   awaited?: true;
   /** The owner message it answers (`msgRef`): every awaited=owner event of it says `origin=<ref>`. */
   origin?: string;
+  /** Where the owner wants its result (`team ask --target`, where.ts K1): a done short of it opens a step debt. */
+  target?: WhereTarget;
+  /** The task it works for (`team ask --task`): its decision ledger rode the brief (K3). */
+  task?: string;
   /** The model and effort this job runs on: its own (`team ask --model/--effort`), else the
    *  member's settings at the time. Recorded, never written to the member. */
   model?: string;
@@ -1712,7 +1740,7 @@ export interface SuperTeamJob {
   concluded?: TeamJobConclusion;
   /** The one-line notes about a request job already told to the super (`noteRequestToMain`: quiet
    *  for 30 minutes, never started, the member off or unapproved). On the record, so a restart
-   *  never tells the same note again (Tilki 2026-11-21: one "has not closed" line per restart). */
+   *  never tells the same note again (Acme 2026-11-21: one "has not closed" line per restart). */
   saidNotes?: TeamSaidNote[];
   /** The newest post of this job's run the super was given (on the chain's first job): every post
    *  reaches it once, whichever event carries it. */
@@ -1818,6 +1846,9 @@ export const JOB_RISKS = ['security', 'money', 'migration', 'contract'] as const
 export type JobRisk = typeof JOB_RISKS[number];
 
 export interface SuperPoolItem {
+  /** Where the owner wants its result, and the step debt it carries out (K1, K2). */
+  target?: WhereTarget;
+  step?: string;
   id: string;
   title: string;
   prompt: string;
@@ -1918,6 +1949,10 @@ export interface SuperState {
   /** Batch ids of a member Super's turns that were main Super's work (`main:*`): the owner's unread
    *  skips them. A ring of MAX_MAIN_BATCHES beside `ownerBatches`. Absent = none. */
   mainBatches?: string[];
+  /** Batch ids of event turns whose verdict raised the owner's unread count (notice.ts, plan
+   *  okunmadi-sayisi C4): the Mac's unread line counts an event turn only when it is here. A ring
+   *  of MAX_COUNT_BATCHES. Absent = none. */
+  countBatches?: string[];
   /** What the Super still owes the owner (owed.ts): every open debt, the newest MAX_OWED_CLOSED
    *  closed ones. Absent = none. */
   owed?: SuperOwed[];
@@ -1980,7 +2015,16 @@ export const LATER_MAX_ENTRIES = 200;
 export interface SuperOwed {
   /** `o<seq>`. */
   id: string;
-  kind: 'msg' | 'result';
+  /** `step` (K2): a job finished short of the place the owner wants it (`target`): the last
+   *  step (publish, merge, deploy, look on the phone) is owed. No section of the Super closes it;
+   *  only the step really done, his answer on the card linked to it (`card`), or his drop. */
+  kind: 'msg' | 'result' | 'step';
+  /** A `step` debt: where he wants it, where it stands, and what nobody looked at. */
+  target?: WhereTarget;
+  where?: WhereAt;
+  unchecked?: string;
+  /** A `step` debt: the Super's card that asks him for that step (`super ask --step <id>`). */
+  card?: string;
   /** The reference a section closes it with (`msgRef`, the child's origin, or a synthetic one). */
   ref: string;
   /** A multi-part message's part refs: a section under any of them closes it too. */
@@ -2005,7 +2049,8 @@ export interface SuperOwed {
   /** Left open by an end he stopped (`stop`) or a limit refused (`limit`): shown after OWED_PARK_MS. */
   parked?: 'stop' | 'limit';
   parkedAt?: number;
-  closed?: { at: number; by: 'mark' | 'owner' | 'takeback' };
+  /** `done`: a step debt whose step went (the job reached its target, or its push or deploy went). */
+  closed?: { at: number; by: 'mark' | 'owner' | 'takeback' | 'done' };
   /** A `msg` debt: his questions that were open beside this message (queue ids: the Super's own
    *  `ask`, a child's question put to him). The Super reads his words against each and decides:
    *  they answer it (`super queue answer`) or not (`super queue keep`). While one is undecided and
@@ -2074,7 +2119,7 @@ export interface SuperPadItem {
   why?: PadAutoWhy;
   /** A Done line the super closed (`note done --reached`): what is now true FOR HIM, in its words.
    *  Required to close a line tied to a job (pad.ts `padDoneNeedsReached`): a job ending, even a
-   *  clean one, is not his outcome (2026-12-03, Tilki: "Tema ayrı tahta" closed by the super's own
+   *  clean one, is not his outcome (2026-12-03, Acme: "Tema ayrı tahta" closed by the super's own
    *  `note done` while its child had reported it could not be done, and the super later blamed the
    *  system). Kept only on a Done line: a line that leaves Done loses it. */
   reached?: string;
@@ -2566,6 +2611,8 @@ export const MAX_POOL_BYTES = 524_288;
 export const MAX_OWNER_BATCHES = 100;
 /** `mainBatches`' ring (a member Super's main-origin turns). */
 export const MAX_MAIN_BATCHES = 100;
+/** `countBatches`' ring (event turns that raised the unread count). */
+export const MAX_COUNT_BATCHES = 100;
 /** `super ask`: at most this many options, each at most this many characters (refused, never cut). */
 export const MAX_ASK_OPTIONS = 4;
 export const MAX_ASK_OPTION = 24;
@@ -2877,41 +2924,20 @@ export const SUPER_SHOW_SECTION = `## Show, don't tell
   card. More than 3: ONE group, \`dreamcontext super open task <slug…> --group "Tasks"\`. Never
   write the items as a list in the chat, and never name them in a sentence either, not even
   three: the cards show them. At most two sentences ("5 open tasks are on the stage, in
-  'Tasks'"). Stage full (409 too_many_containers, \`limit: stage\`): first \`super stack\` finished or idle
-  cards into Others, then open. Never close a card to make room and never skip an item. A full
-  stage changes nothing in the reply: still at most two sentences, and do not tell what you
-  moved to make room: never name or count what went to Others, never say that nothing was
-  closed. Only when the record itself is full (\`limit: record\`), open what fits and say in
-  one sentence how many did not.
-- A dreamcontext whiteboard opens with \`super open whiteboard <slug>\`, never \`board\` (a
-  project .excalidraw.md file).
-  Never its export PNG (Telegram gets its pictures).
-- A set of pictures is always ONE group: \`super open image <a> <b> …\` in one call (the server
-  groups them; a picture opened within 2 minutes of the last joins its group). \`--no-group\` only
-  when the owner wants them apart. Pictures of a child's work: always \`--for <child>\`, so they
-  go to Others once that job moves on (you send it new work, end it, or he saw a newer result).
-- A PDF or a clip to show: \`super open pdf|video <path…>\` (a project file; a PDF opens large, a
-  clip wide and plays only when he clicks it). Several are one group and take \`--for\`, like pictures.
-- Every card you open gets a short human name: \`--title "…"\`, several with \`--titles "a|b|c"\`.
-  What is decided or finished goes to Others at once (\`super stack <card|group>\`); the stage
-  also moves a card nobody touched for 45 minutes and a finished job the owner saw.
-- A live job's card (working, asking, stuck, waiting on him) always floats: never stack or group
-  it (409 \`live_child\`); the stage makes room for it by itself.
-- A tracked metric comes up: \`super open insight <slug>\` instead of writing the number.
-- The owner has to decide something visual (a mockup, a layout): ask with \`super ask --json\`,
-  each option's \`preview\` an \`<img src="…">\` of a project file (or name cards with
-  \`--show <cards…>\`). The server presents those pictures beside you while he decides and puts
-  them back in Others after his answer: never \`super present\` or \`--off\` around a question.
-  A child's pictures in its worktree: copy them under \`_dream_context/tmp/…\` and \`--show\` them.
-- A site or a long document to look at: \`super present <card>\` (one card: the wide spotlight, the
-  site at its desktop width, you a small chat beside it). Pictures, slides or 5+ screenshots:
-  \`super present <c1…c8>\` (a filmstrip). A metric stays a large card, never a presentation.
-- Pictures you show the owner as a result (a child's screenshots, a design): open them with
-  \`--present\`, so he sees them at once; a group card alone is not showing.
-- Your answer would describe something he can look at: open it and write one line.
-- The server opens a child's pinned dev server (a tab of his browser) and its live browser (a
-  card) by itself. Do not reopen or describe them. Unpinned: \`super open web <url>\`; any
-  address opens as a tab of his browser (\`--card\`: a card).`;
+  'Tasks'"). A full stage: \`super stack\` finished or idle cards into Others first; never close a
+  card to make room, never skip an item, never say what you moved. Only a full record
+  (\`limit: record\`): open what fits and say in one sentence how many did not.
+- A dreamcontext whiteboard opens with \`super open whiteboard <slug>\`, never \`board\`. Never its export PNG.
+  Pictures, PDFs and clips open in ONE call as one group, \`--for <child>\` when they are a child's
+  work; pictures you show as a result take \`--present\` (a group card alone is not showing).
+  Every card gets a short human \`--title\`; what is decided or finished goes to Others
+  (\`super stack\`); a live job's card always floats.
+- A tracked metric comes up: \`super open insight <slug>\` instead of writing the number. Your
+  answer would describe something he can look at: open it and write one line.
+- A visual decision: \`super ask --json\` with \`<img src>\` previews (or \`--show <cards…>\`); the
+  server presents them while he decides: never \`super present\` or \`--off\` around a question.
+- A child's pinned dev server and live browser open by themselves: never reopen or describe them.
+- Groups, sizes, layouts and each verb's answers: the guide's §7 and §8.`;
 
 /** The spoken reply rule (K1). The block rides only while the owner's speech switch is on
  *  (the composer's speaker button), so with it off a dictated message is answered like a typed

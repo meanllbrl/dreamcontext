@@ -2,9 +2,8 @@
  * Tilki Takvim > Studio, the dashboard half (plan tilki-takvim-studio, Lane A):
  *  - the shared comment layer: a click is a point, a drag a region, corners in any order; the
  *    pins and boxes it draws;
- *  - a flow's overview (D10): its groups in order, numbered tiles, a long group's "+n", the parts it
- *    uses by folder, the empty note; the board itself is "Open in canvas";
- *  - the wiring, pinned in source: flow -> overview, canvas -> board, part and theme comments carry
+ *  - flow navigation groups all screens and parts without a preliminary gallery.
+ *  - the wiring, pinned in source: flow -> review, canvas -> board, part and theme comments carry
  *    the specimen's scheme and the token row.
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -21,7 +20,8 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({
 }));
 
 const { isRegion, boxOf, CommentOverlay } = await import('../../dashboard/src/pages/design/studio/CommentOverlay.js');
-const { FlowOverview, screenItem, partsOfFlow } = await import('../../dashboard/src/pages/design/studio/FlowOverview.js');
+const { reviewView } = await import('../../dashboard/src/pages/design/designModel.js');
+const { FlowOverview, partsOfFlow } = await import('../../dashboard/src/pages/design/studio/FlowOverview.js');
 const { I18nProvider } = await import('../../dashboard/src/context/I18nContext.js');
 const { QueryClient, QueryClientProvider } = await import('../../dashboard/node_modules/@tanstack/react-query/build/modern/index.js');
 
@@ -76,12 +76,13 @@ describe('the shared comment layer', () => {
   });
 });
 
-describe("a flow's overview", () => {
-  it('a screen tile carries its step, its title and its open comments', () => {
-    const f = flowOf([]);
-    const it1 = screenItem(f, scr('hafta', 1, 'Hafta · bireysel', 2));
-    expect(it1).toMatchObject({ kind: 'screen', title: '1 · Hafta · bireysel', openComments: 2, screen: { flow: 'calendar-design', key: 'hafta' } });
-    expect(screenItem(f, scr('liste-telefon', null)).title).toBe('M liste telefon');
+describe("a flow's review", () => {
+  it('opens the first available screen and preserves a link to a specific screen', () => {
+    const f = flowOf([{ name: 'Blank', screens: [] }, { name: 'Week', screens: [scr('hafta', 1), scr('liste', 2)] }]);
+    const s = stateWith(f);
+    expect(reviewView(s, {kind:'flow', flow:f.slug})).toEqual({kind:'screen', flow:f.slug, key:'hafta'});
+    const linked = {kind:'screen', flow:f.slug, key:'liste'} as const;
+    expect(reviewView(s, linked)).toBe(linked);
   });
 
   it('lists the parts this flow uses, by folder, the unfiled last', () => {
@@ -102,22 +103,25 @@ describe("a flow's overview", () => {
     const f = flowOf([{ name: '1 · Görünümler', screens: long }, { name: '4 · Planlama ve ekleme', screens: [scr('ders-ekle', 1, 'Ders ekle · boş')] }]);
     const html = render(createElement(FlowOverview, { state: stateWith(f), flow: f.slug, go: () => {} }));
     expect(html.indexOf('1 · Görünümler')).toBeLessThan(html.indexOf('4 · Planlama ve ekleme'));
-    expect(html.match(/data-testid="dsn-flow-group"/g)).toHaveLength(2);
+    expect(html.match(/<optgroup/g)).toHaveLength(2);
     expect(html).not.toContain('dsn-flow-more');
     expect(html).toContain('1 · Ders ekle · boş');
-    expect(html).toContain('data-testid="std-tile-flow:calendar-design:g0-g0"');
-    expect(html).toContain('std-tile-flow:calendar-design:g13-g13');
+    expect(html).toContain('value="g0"');
+    expect(html).toContain('value="g13"');
+    expect(html).not.toContain('std-tile');
   });
 
-  it('a group of any size shows every tile, never a "+n"', () => {
+  it('a group of any size lists every screen, never a "+n"', () => {
     const f = flowOf([{ name: 'Other', screens: Array.from({ length: 5 }, (_, i) => scr(`s${i}`, i + 1)) }]);
     const html = render(createElement(FlowOverview, { state: stateWith(f), flow: f.slug, go: () => {} }));
     expect(html).not.toContain('dsn-flow-more');
-    expect(html.match(/std-tile-flow:/g)).toHaveLength(5);
+    expect(html.match(/<option value="s\d+"/g)).toHaveLength(5);
   });
 
   it('a flow with no screens says so and points at its canvas', () => {
     const f = flowOf([]);
+    const blank = {kind:'flow', flow:f.slug} as const;
+    expect(reviewView(stateWith(f), blank)).toBe(blank);
     const html = render(createElement(FlowOverview, { state: stateWith(f), flow: f.slug, go: () => {} }));
     expect(html).toContain('data-testid="dsn-flow-empty"');
   });
@@ -127,8 +131,8 @@ describe('the wiring', () => {
   const page = src('pages/DesignPage.tsx');
   const sys = src('pages/design/SystemPages.tsx');
 
-  it('a flow opens its overview, the canvas is its own view with "Open in canvas"', () => {
-    expect(page).toMatch(/case 'flow': return <FlowOverview /);
+  it('a flow opens the review, the canvas is its own view with "Open in canvas"', () => {
+    expect(page).toContain('reviewView(state, requested)');
     expect(page).toMatch(/case 'canvas': return <FlowCanvas /);
     expect(page).toMatch(/go\(\{ kind: 'canvas', flow: v\.flow \}\)\} data-testid="dsn-open-canvas"/);
     // A new flow is empty: it opens on its canvas, where screens are drawn.

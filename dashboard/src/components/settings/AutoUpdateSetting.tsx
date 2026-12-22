@@ -4,6 +4,7 @@ import { useI18n } from '../../context/I18nContext';
 import { useApi } from '../../context/VaultContext';
 import { SettingGroup, SettingRow, Toggle } from './SettingRow';
 import { SaveMark, useInstantSave } from './useInstantSave';
+import { BETA_FEATURES_KEY } from '../../hooks/useBetaFeatures';
 import { channelStatusLine, updateStatusLine, versionLabel, type UpdateChannelView } from '../../lib/selfUpdateStatus';
 import { consumeUpdateCheckRequest, UPDATE_CHECK_EVENT } from '../../lib/updateCheckRequest';
 import './AutoUpdateSetting.css';
@@ -47,6 +48,8 @@ export function AutoUpdateSetting({ top = false }: { top?: boolean } = {}) {
       await queryClient.cancelQueries({ queryKey: CHANNEL_KEY });
       const view = await api.ownerPost<UpdateChannelView>('/launcher/update-channel', { channel: next ? 'beta' : 'stable' });
       queryClient.setQueryData(CHANNEL_KEY, view);
+      // The beta-only surfaces follow the switch at once.
+      void queryClient.invalidateQueries({ queryKey: BETA_FEATURES_KEY });
     });
   };
 

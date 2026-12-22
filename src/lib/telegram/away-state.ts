@@ -22,6 +22,14 @@ export function writeAwayState(away: boolean, home: string = homedir(), now: num
   try { writeTelegramJson(join(telegramBase(home), AWAY_STATE_FILE), { v: 1, away, at: now }, home); } catch { /* stays at the Mac */ }
 }
 
+/** When the away mark was last written (ms), whatever it says; null with none. A recap's fallback start (talimat-yuku C3). */
+export function awayStateAt(home: string = homedir()): number | null {
+  const r = readTelegramJson(join(telegramBase(home), AWAY_STATE_FILE), home);
+  if (!r.ok || !r.value || typeof r.value !== 'object') return null;
+  const at = (r.value as { at?: unknown }).at;
+  return typeof at === 'number' && Number.isFinite(at) ? at : null;
+}
+
 /** Read by a runner. `alive` is injectable for tests. */
 export function ownerAwayNow(home: string = homedir(), now: number = Date.now(), alive: (h: string) => boolean = (h) => serverAlive(h)): boolean {
   if (!alive(home)) return true;

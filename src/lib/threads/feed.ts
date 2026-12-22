@@ -485,6 +485,22 @@ export function isNewsEntry(e: ThreadEntry): boolean {
   return !!e.event && RUN_NEWS_EVENTS.has(e.event);
 }
 
+/**
+ * Is this post his at all (okunmadi-sayisi C9, owner 18 Dec: the count rises only for what comes
+ * back to him)? A post he started or wrote in, a Priority post, or one that asks him (a needs-yes
+ * post, a run that asked). Any other post stays in the feed, read or not, and adds nothing.
+ */
+export function postCountsForOwner(first: ThreadEntry, entries: readonly ThreadEntry[]): boolean {
+  if (first.kind === 'user' || first.priority === 'priority' || first.postKind === 'needs-yes') return true;
+  return entries.some((e) => (e.kind === 'user' && e.text.trim() !== '') || (e.kind === 'system' && e.event === 'asked' && !e.handoff));
+}
+
+/** A news entry that counts for him: never a hand-off's `answered` line (C9), the answer itself is
+ *  the agent's words under it. A `refused` one still counts: what he handed reached no one. */
+export function isOwnerNewsEntry(e: ThreadEntry): boolean {
+  return isNewsEntry(e) && !(e.kind === 'system' && !!e.handoff && e.event !== 'refused');
+}
+
 /** Did the owner open this thread (his message is its first entry, written as the run id was
  *  minted)? A run whose earlier entries were pruned may start with his LATER reply: not opened by
  *  him, still the agent's post. An unreadable stamp reads as opened (fail toward not a post). */
@@ -574,10 +590,10 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
     });
     const rawReplies = (repliesTo.get(b.ref) ?? []).sort((x, y) => byIdAsc(x, y));
     const replies: (FeedReply | FeedHidden)[] = rawReplies.map((r): FeedReply | FeedHidden => (visible(r.project) ? r : { hidden: true, line: PHONE_HIDDEN_LINE }));
-    const counted = [
+    const counted = postCountsForOwner(b.first, [...b.own, ...rawReplies.flatMap((r) => r.entries)]) ? [
       ...b.counted.filter((e) => !(e.kind === 'system' && e.handoff && hiddenHandoffs.has(e.handoff))),
       ...rawReplies.filter((r) => visible(r.project)).flatMap((r) => r.entries),
-    ].filter(isNewsEntry);
+    ].filter(isOwnerNewsEntry) : [];
     const newest = maxEntry(counted);
     const lastVisible = maxEntry([
       ...b.own.filter((e) => !(e.kind === 'system' && e.handoff && hiddenHandoffs.has(e.handoff))),

@@ -204,6 +204,8 @@
 350 FINDING_FIRST_2026_12_02 # +100 on dev's board-png line (bulgu-kapisi-olay-turu, measured 36,972 with a guide). soru-once-bulgu: every card comes after its finding in the turn's text, an event turn too, `queue ask` too on Telegram (measured 36,904)
 200 LEARN_EDIT_2026_12_04
 140 DALGA_SISME_2026_12_06 # dalga-sisme: a brief adds no per-wave review, gate, e2e or screenshots and no more waves than a dependency forces (measured 37,494 with a guide)
+5440 super/talimat-yuku-c1 # event rules moved once from every [super events] note into ## Events (D1); C2 cuts the prompt
+-11400 super/talimat-yuku-c2 # C2: lookup to the guide, the card rule and learn said once (surface), Events said once; measured 31,015 (base 37,482)
 200 SUPER_YILDIZ_2026_12_13 # super-yildiz: he rates the Super itself, `agents rate super --chat this`; no number asks for it; never --judged on itself
 200 SHIP_EACH_2026_12_13 # measured 37,896 (cut l was ~113 over its ceilings already); yavaslik-kok: a finished branch ships to his Mac as its own cut, never held for a running job
 300 BRIEF_TARTISMA_2026_12_13 # brief-tartisma: an open direction is talked over in text before its plan child; merged into the weigh paragraph (measured 38,207 with a guide)
@@ -211,3 +213,5 @@
 280 MEMORY_WRITE_LINE_2026_12_15 # hafiza-yeni-yon Lane L: the live write door line as one bullet after the learn bullet (267 chars + "- " + newline)
 80 YEREL_HAFIZALI_MERGE_2026_12_16 # the memory-less cut (star-note rewrite) and the memory-write line together: 38,900 measured
 200 SOZ_AYNEN_DEGIL_2026_12_17 # soz-aynen-degil: learn takes --asked/--from, ratings and amends keep proof not words, the Owner: line is distilled (39,082 measured)
+480 SCHEDULE_NAME_2026_12_18 # a08c5adca (onay-paneli): one schedule per job with every time, a short --name, copies refused, twinOf merged on his yes (39,556 measured; ledgered 2026-12-19, kirmizi-testler)
+105 KITUP_KOKLER_2026_12_19 # kitup-kokler K1+K3: --target on delegate, the Owner: bullet becomes the task ledger rule, Done says short of target is not done (+103 on a base already at 39,556)

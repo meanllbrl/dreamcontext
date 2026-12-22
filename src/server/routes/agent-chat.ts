@@ -73,7 +73,7 @@ import { chatSubagents } from '../../lib/automations/chat-subagents.js';
 import {
   chatSpawnRoster, collectTeam, memberCallState, promptOwnerText, renderSuperTeamBlock, superOwnerTurnBlocks, superSpawnTeamBlock, superTeamState, teamBlockFingerprint, teamFingerprint,
 } from '../../lib/agents/team-roster.js';
-import { refreshSuperTools, superOwnerToolsBlock, toolsBlockFingerprint, toolsBlockNow } from '../../lib/super/tools-block.js';
+import { childToolsBlock, refreshSuperTools, superOwnerToolsBlock, toolsBlockFingerprint, toolsBlockNow } from '../../lib/super/tools-block.js';
 import {
   FIRST_READ_LIVE_BLOCK, SUPER_BRIEF_REV, SUPER_BRIEF_REV_V1, SUPER_BRIEF_TEXT, SUPER_BRIEF_TEXT_V1, memberSlotOf, modeBriefing,
   superMemberBriefing, superMemberBriefingV1, type ChatMode,
@@ -179,15 +179,18 @@ import { crewBridgeMode, crewToolRefusal, narrowestMode } from '../../lib/super/
 import { ordinaryWorkAllows, ordinaryWorkMode } from '../../lib/super/ordinary-work.js';
 import { clearSuperNote, delegatedChildMcp, handedOverChildRoot, isHandedOverChild, keyOfRef, mainRootOf, memberOfSuperId, peekSuperNote, readSuperState, setPhoneHoldsProbe, superEntry, superIdOfMember, superIndex, superOfChild, superOfEnded, superOfSession } from '../../lib/super/store.js';
 import { remoteViewOf } from './super-remote.js';
+import { printedRefs, telegramTurnBlock } from '../../lib/super/telegram-turn.js';
+import { telegramHub } from '../telegram/hub.js';
 import { ownerLanguageBlock, withOwnerLanguage } from '../../lib/super/owner-language.js';
 import { OWNER_VOICE_TEXT, SUPER_FRAME_EVENT, SUPER_NOTE_TEXT, aboutHeads, msgRef, ownerMsgBlock, partRefs } from '../../lib/super/types.js';
 import { noteOwnerWords, waitingCards } from '../../lib/super/owner-consent.js';
-import { childDigestName, MIRROR_CLOSE_ENDED, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
+import { ChatPeers, drivingFrameType, quietErrors } from '../../lib/handsfree/mac/peers.js';
+import { childDigestName, MIRROR_CLOSE_ENDED, mirrorCarriesLine, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
 import {
-  attachSuperInbox, isOwnerProse, markSuperEventTurn, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superAsksBeside, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
+  attachSuperInbox, isOwnerProse, markSuperEventTurn, noteNoticeDelivery, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superAsksBeside, superStepTargets, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
   childHasOpenCard, deliverHeldOwnerReceipts, lookupOwnerCard, noteChildEnding, noteChildParking, ownerCardLiveEdge, ownerItemRecord, retryHeldOwnerCards,
 } from '../../lib/super/inbox.js';
-import { answerOwnerItem } from '../../lib/super/answer.js';
+import { SUPER_ANSWER_PREFIX, answerOwnerItem } from '../../lib/super/answer.js';
 import { registerOwnerCardLookup, registerOwnerItemCloser, registerOwnerReceiptDeliverer } from '../owner-receipts.js';
 import { isOwnerCardKind, noteSuperSend, takeSuperSend } from '../../lib/super/owner-wait.js';
 import type { OwnerReceiptMark } from '../../lib/assistant/chat-registry.js';
@@ -201,7 +204,7 @@ import {
   childMcpNarrowed, childMcpNeedingSignIn, childMcpOfferLine, connectorListSettled, connectorOnAccount, connectorListSettleMs, connectorRulesFor, knownChildMcp, knownMcpServers, leanAllowlist, mcpFileNames, mcpCardServers, mcpDrift, mcpGrantFor, parseMcpNames, projectMcpJson, removeLeanMcpConfig, sweepLeanMcpDir, unloadedConnectors, writeLeanMcpConfig,
 } from '../../lib/super/lean-mcp.js';
 import { openRequest } from '../../lib/super/request-answer.js';
-import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowToken, setWindowControlBase, tokensOfSession } from '../../lib/window-control.js';
+import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowToken, setWindowControlBase, tokensOfSession, windowControlBaseKnown } from '../../lib/window-control.js';
 import { dropChatStage, noteChatBrowserTabs, noteChatTurnEnd, registerChatBrowser } from '../chat-panel.js';
 import { runningAutomations, unreadAutomationPosts } from '../assistant-inbox.js';
 import {
@@ -1343,11 +1346,18 @@ export function phoneDeviceShowing(sessionId: string): string | null {
 }
 /** Every live chat session in this process — desktop-spawned ones included, because a phone
  *  may adopt any of them. */
-const deviceSessions = new Set<{ device: () => DeviceTag | null; revoke: () => void; releasePhone: () => boolean }>();
+const deviceSessions = new Set<{ device: () => DeviceTag | null; revoke: () => void; turnDevice: () => DeviceTag | null; revokeTurn: () => void; releasePhone: () => boolean }>();
 /** The remote mirrors of every live chat that has them (lib/super/phone-mirror.ts): a Super
  *  Agent's (read and chat) and a Super child's (watch-only, made on its first watch). Closed by
  *  the same revocation and return as the sessions above, and by the chat's own end. */
 const superMirrorSets = new Set<MirrorSet<DeviceTag>>();
+/** The `_meta` frames a peer screen is sent besides the holder: the turn's state, its end and
+ *  its cards. Everything else sent there (window verbs, account and MCP state) is the holder's. */
+const PEER_META = new Set(['turn_state', 'exit', 'error', 'cards']);
+/** Every live chat's peer screens (lib/handsfree/mac/peers.ts): `all` closes every phone peer
+ *  (Mac mode's Return), otherwise only those whose device is no longer signed in. Run BEFORE the
+ *  holders are revoked, so a holder that goes never hands the chat to a signed-out phone. */
+const peerRevokers = new Set<(all: boolean) => number>();
 /** Owner frames that came from a phone mirror (written at once like every owner frame, or
  *  re-fed to a successor; the mark rides on the frame itself). */
 const mirrorFrames = new WeakSet<Buffer>();
@@ -1722,9 +1732,12 @@ function armDeviceRevocation(): void {
  *  valid in ITS store. Returns how many. */
 export function revokeStaleDeviceSessions(): number {
   let n = 0;
+  for (const f of peerRevokers) n += f(false);
   for (const s of [...deviceSessions]) {
     const d = s.device();
-    if (d && !deviceStillValid(d)) { s.revoke(); n++; }
+    if (d && !deviceStillValid(d)) { s.revoke(); n++; continue; }
+    const t = s.turnDevice();
+    if (t && !deviceStillValid(t)) { s.revokeTurn(); n++; }
   }
   for (const m of superMirrorSets) n += m.revokeStale();
   return n;
@@ -1739,6 +1752,7 @@ export function revokeStaleDeviceSessions(): number {
  */
 export function releasePhoneSessions(): number {
   let n = 0;
+  for (const f of peerRevokers) n += f(true);
   for (const s of [...deviceSessions]) if (s.releasePhone()) n++;
   for (const m of superMirrorSets) n += m.closeAll(MAC_CLOSE_MODE_ENDED, 'mac mode ended');
   return n;
@@ -1987,7 +2001,7 @@ export async function passiveAdopt(
    *  phone must not bind it (the caller makes the socket a watch-only mirror or closes it 4403);
    *  the frames held for the bind are dropped, never replayed into a read-only mirror. */
   handedOver?: () => boolean,
-): Promise<'adopted' | 'taken' | 'aborted' | 'unadoptable' | 'handed_over'> {
+): Promise<'adopted' | 'peered' | 'taken' | 'aborted' | 'unadoptable' | 'handed_over'> {
   // The client sees its socket OPEN the moment the upgrade completes, but the chat binds it only
   // once the probe has decided (up to HOLDER_PROBE_MS). A frame sent in that window (the owner
   // typing right after a reconnect) is held here and replayed into the chat after the adopt —
@@ -2019,6 +2033,14 @@ export async function passiveAdopt(
       const now = entry.holder ? entry.holder() : null;
       if (now !== holder) continue;            // someone else adopted meanwhile: probe the new one
       if (verdict === 'alive') {
+        // The holder stays; this screen joins beside it, reading live and free to write (owner
+        // 2026-12-20). Only a child that cannot take a peer turns it away.
+        ws.off('message', hold);
+        if (handedOver?.()) { held.length = 0; return 'handed_over'; }
+        if (entry.peer?.(ws)) {
+          for (const d of held.splice(0)) ws.emit('message', d);
+          return 'peered';
+        }
         try { ws.close(MAC_CLOSE_TAKEN_OVER, 'taken_over'); } catch { /* gone */ }
         return 'taken';
       }
@@ -2862,6 +2884,10 @@ export function startChatSession(
   /** The device whose socket drives this child — per SOCKET: set by whichever phone socket
    *  binds it, cleared when a desktop socket adopts it, kept across a detach. */
   let ownerDevice: DeviceTag | null = socketDevice.get(initialWs) ?? null;
+  /** The phone that held this chat while the RUNNING turn ran (it started it, or took it mid-turn):
+   *  kept when another screen takes the chat over, cleared when the turn ends, so signing that
+   *  phone out still cuts the turn it drove (a disconnect or a Mac takeover cannot launder it). */
+  let turnDevice: DeviceTag | null = null;
   const { bypass, sessionId, resumeId, model, modelSource, effort, mode, account, initialPrompt, deferPrompt } = opts;
 
   const contextRoot = join(projectRoot, '_dream_context');
@@ -3356,6 +3382,8 @@ export function startChatSession(
   // The Super's `## Tools on this Mac` (tools-block.ts): which tools can start a child right now
   // and their models. In this spawn's prompt; an owner message carries it again when it changed.
   const superToolsSpawn = isSuper ? toolsBlockNow() : '';
+  // A delegated child: the same tool lines, to reach another tool's model through `dreamcontext ask`.
+  const childToolsSpawn = !isSuper && opts.leanMcp ? childToolsBlock(toolsBlockNow()) : '';
   const superTools: { inPrompt: string | null; delivered: string | null } = { inPrompt: null, delivered: null };
   /** The tools block's fingerprint once this spawn's briefing file really carried it. */
   let spawnToolsFp: string | null = null;
@@ -3428,7 +3456,7 @@ export function startChatSession(
     // The main Super's lessons from his ratings (D6, D7): last, after every rule above, which win.
     // A member's own Super carries its member's block in `agentChat.briefing` already.
     const superOwned = ownerRef?.member === SUPER_SUBJECT ? ownerBriefingSection(buildOwnerBlock(ownerRef, null)) : '';
-    const modeBrief = [ownBrief, globalHomeBrief, subagents?.roster ?? '', superTeamBlock, superToolsSpawn, superModelsSpawn, superOwned].filter(Boolean).join('\n\n');
+    const modeBrief = [ownBrief, globalHomeBrief, childToolsSpawn, subagents?.roster ?? '', superTeamBlock, superToolsSpawn, superModelsSpawn, superOwned].filter(Boolean).join('\n\n');
     // A Super Agent's delegated child (lean, above) is also told how to reach its Super Agent, and
     // gets the lean surface: each card's rule and example, the full text as a file it reads when it
     // needs more (measured ~8k tokens less on every call). No reference file: the full text.
@@ -3475,6 +3503,9 @@ export function startChatSession(
   // The Super Agent's briefing revision (K9): a new session carries it in its system prompt; a
   // resumed one learns from its transcript whether this revision still has to reach it.
   const superBrief = { inPrompt: true, due: false };
+  // Whether superBrief is known (talimat-yuku K8): a resumed main Super learns it from its
+  // transcript; until that read succeeds, its event notes carry the event rules in full.
+  let superBriefKnown = !(resumeTarget && isSuper && !opts.agent && !isAssistant && !card);
   // A resumed member chat (card chats too): what its transcript holds of the owner block. No
   // transcript: `unknown`, so a non-empty block rides once.
   if (resumeTarget && ownerRef) {
@@ -3496,7 +3527,10 @@ export function startChatSession(
       const jsonl = transcript ? readFileSync(transcript, 'utf-8') : '';
       // No transcript found for a resume: nothing proves the revision arrived, so it rides once.
       // Main's briefing revision only: a member's Super carries its own slot (chat-modes.ts).
-      if (isSuper && !opts.agent) Object.assign(superBrief, transcript ? superBriefState(jsonl, superBriefRev) : { inPrompt: false, due: true });
+      if (isSuper && !opts.agent) {
+        Object.assign(superBrief, transcript ? superBriefState(jsonl, superBriefRev) : { inPrompt: false, due: true });
+        superBriefKnown = true;
+      }
       // The team it holds: the header in its birth prompt, or the last `<super-team>` a message
       // carried since its last compaction. No transcript: nothing proves a team arrived.
       if (isSuper && !opts.agent && transcript) Object.assign(superTeam, superTeamState(jsonl));
@@ -3803,6 +3837,19 @@ export function startChatSession(
     : null;
 
   if (mirrors) superMirrorSets.add(mirrors);
+  /** The other screens open on this chat beside its holder (lib/handsfree/mac/peers.ts, owner
+   *  2026-12-20): each reads it live and can write. Not the Assistant (its socket is the relay). */
+  const peers: ChatPeers<import('ws').WebSocket> | null = isAssistant ? null : new ChatPeers<import('ws').WebSocket>({ onFrame: (sock, raw) => onPeerFrame(sock, raw) });
+  const revokePeers = (all: boolean): number => {
+    if (!peers?.size) return 0;
+    return peers.close(DEVICE_REVOKED_CLOSE, all ? 'mac mode ended' : 'device signed out', (sock) => {
+      const tag = socketDevice.get(sock);
+      return !!tag && (all ? tag.store === 'mac' : !deviceStillValid(tag));
+    });
+  };
+  if (peers) peerRevokers.add(revokePeers);
+  /** A peer's answer is being written (the holder is told to drop its copy of that card). */
+  let peerAnswering = false;
   const windowControl = !isAssistant && !card && !app
     ? mintWindowToken({
       send: (frame) => {
@@ -3818,6 +3865,10 @@ export function startChatSession(
       ...(isSuper ? { superId: opts.agent ? superIdOfMember(opts.agent) : 'main' as const } : {}),
     })
     : null;
+  /** Spawned before the server knew its own address: this process has no window key, so every
+   *  `window`/`super`/`present` verb it runs is refused. A window that adopts it restarts it in
+   *  place (adoptSocket), and the successor's spawn mints the key. */
+  const windowKeyMissing = !!windowControl && !windowControl.env.DREAMCONTEXT_WINDOW_TOKEN;
   // The prompt hook's AI TEAM MEMBER line (team-roster.ts): `super` for the Super, `offer` for an
   // ordinary Chat tab whose routing roster really rides this spawn, '' for everything else (a Super
   // child, an agent's own tab, the Assistant, a card). ALWAYS set: env is `{...process.env, …}`, so
@@ -3838,7 +3889,7 @@ export function startChatSession(
   const ordinaryWork = superCrewEnv === '1' && !bridgeCommand && !adapterChat && !app && !scopedCard && !card && !isAssistant
     && spawnModeAt >= 0 && ordinaryWorkMode(argv[spawnModeAt + 1]);
   const ordinaryRoots = ordinaryWork ? linkedWritableRoots(projectRoot) : [];
-  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(firstReadEnv ? { [FIRST_READ_ENV]: '1' } : {}), ...spawnProfileEnv(spawnProfile, idArg), [SPAWN_MODEL_ENV]: bridgeTool && !claudeEngineTool(bridgeTool) ? '' : spawnModel || '', ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && !claudeEngineTool(bridgeTool) ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
+  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_WINDOW_KEY_MISSING: windowKeyMissing ? '1' : '', DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(firstReadEnv ? { [FIRST_READ_ENV]: '1' } : {}), ...spawnProfileEnv(spawnProfile, idArg), [SPAWN_MODEL_ENV]: bridgeTool && !claudeEngineTool(bridgeTool) ? '' : spawnModel || '', ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && !claudeEngineTool(bridgeTool) ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
   // An app chat's hook and listed verbs call `dreamcontext` with no login-shell PATH behind them.
   if (app) childEnv.PATH = cliAwarePath(childEnv.PATH ?? '');
   // On the app's own Node the CLI lives only in its launcher folder: every chat's hooks need it.
@@ -4216,6 +4267,8 @@ export function startChatSession(
   };
   /** Return (planned): a phone-held session lets go — 4411 (the phone reloads into its off page), detach, nothing cut. */
   const releasePhone = (): boolean => {
+    // A planned let-go: the turn a phone drove is no longer its own to answer for (nothing is cut).
+    if (turnDevice?.store === 'mac') turnDevice = null;
     if (ownerDevice?.store !== 'mac') return false;
     ownerDevice = null;
     dropPhoneSocket('mac mode ended', MAC_CLOSE_MODE_ENDED);
@@ -4239,12 +4292,22 @@ export function startChatSession(
     if (socketDevice.get(sock)?.store !== 'mac') return;
     sock.off('message', onSocketFrame);
     try { sock.close(code, reason); } catch { /* gone */ }
-    onSocketGone();
+    // Only while it is still the holder: a close that fired synchronously already handed the
+    // chat to a peer, and a second socket-gone would detach that new holder.
+    if (ws === sock) onSocketGone();
     phoneLetGo();
     const t = setTimeout(() => { try { if (typeof sock.terminate === 'function') sock.terminate(); } catch { /* gone */ } }, 1000);
     t.unref?.();
   }
-  const deviceSession = { device: () => ownerDevice, revoke: revokeForDevice, releasePhone };
+  /** The phone that drove the running turn was signed out while another screen holds the chat:
+   *  the turn is cut all the same (the rule above), the holder just sees the chat end. */
+  const revokeTurn = (): void => {
+    if (deviceRevoked) return;
+    if (turnsInFlight === 0) { turnDevice = null; return; }
+    deviceRevoked = true;
+    void cutChild().catch(() => { /* already gone */ });
+  };
+  const deviceSession = { device: () => ownerDevice, turnDevice: () => turnDevice, revoke: revokeForDevice, revokeTurn, releasePhone };
   armDeviceRevocation();
   deviceSessions.add(deviceSession);
 
@@ -4261,6 +4324,7 @@ export function startChatSession(
     lastTurnEndedAt: null,
     adopt: (next, how) => adoptSocket(next, how),
     holder: () => (alive && !detached && ws.readyState === ws.OPEN ? ws : null),
+    ...(peers ? { peer: (sock: import('ws').WebSocket) => addPeer(sock) } : {}),
     supersede: () => supersedeLive(),
     cut: () => cutChild(),
     pid: child.pid,
@@ -4282,6 +4346,69 @@ export function startChatSession(
     limitMoving: () => switchGate.then(() => serverMove !== null || (switchPending && (!detached || serverMovesSoon())), () => false),
   } : null;
   if (live) registerLiveChat(live);
+  /** Another screen joins this chat beside its holder (a passive open that found the holder
+   *  alive, or the holder an explicit open replaced). It is told the turn state like a reattach
+   *  (and replays what it missed from chat-history), and the questions still open. */
+  function addPeer(sock: import('ws').WebSocket): boolean {
+    if (!peers || !alive || handedOff || lingerTimer || lingerKillTimer || deviceRevoked) return false;
+    if (!peers.add(sock)) return false;
+    try {
+      sock.send(JSON.stringify({ type: '_meta', subtype: 'reattached', adopted: true, busy: turnsInFlight > 0 }));
+      if (activeAccountId) sock.send(JSON.stringify({ type: '_meta', subtype: 'account_active', accountId: activeAccountId }));
+      if (registry) sock.send(JSON.stringify({ type: '_meta', ...cardsFrame() }));
+      // A Super Agent's prompts are the window's (its bridge): a peer of it only talks.
+      if (!isSuper) for (const { line } of outstandingAsks.values()) sock.send(line);
+    } catch { /* gone */ }
+    return true;
+  }
+  /** A frame from a peer screen. Its first DRIVING frame (a message, an answer, a stop…) makes
+   *  it the holder and the screen it replaces stays on as a peer; anything else it sends on its
+   *  own (visibility, focus) never moves the chat. A Super Agent's peer only talks: its words go
+   *  in where they are, the window keeps the bridge. */
+  function onPeerFrame(sock: import('ws').WebSocket, raw: Buffer | string): void {
+    if (!alive || !peers) return;
+    const tag = socketDevice.get(sock);
+    if (tag && !deviceStillValid(tag)) { peers.close(DEVICE_REVOKED_CLOSE, 'device signed out', (s2) => s2 === sock); return; }
+    // A Super child now (its project was handed over): a phone only watches it.
+    if (tag && pinId && isHandedOverChild(pinId)) { peers.close(MAC_CLOSE_HANDED_OVER, 'handed_over', (s2) => s2 === sock); return; }
+    const kind = drivingFrameType(raw);
+    if (kind === null) {
+      try {
+        const o = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf-8')) as { type?: unknown; visible?: unknown; respawn?: unknown };
+        if (o?.type === 'visibility') socketVisible.set(sock, o.visible === true);
+        // This screen restarts the conversation in place (an account, mode or Resume change): it
+        // takes the chat first, so its goodbye ends this process and every other screen lands on
+        // the successor (never the old process left running under the old settings).
+        else if (o?.type === 'end' && o.respawn === true && adoptSocket(sock, 'promote')) onSocketFrame(raw);
+      } catch { /* not a frame */ }
+      return;
+    }
+    if (isSuper) {
+      if (kind !== 'user') return;
+      const text = mirrorOwnerText(raw);
+      if (text === null) return;
+      const echo = ownerEchoFrame(text);
+      if (!detached && ws.readyState === ws.OPEN) { try { ws.send(echo); } catch { /* closing */ } }
+      peers.send(echo, sock);
+      mirrors?.echo(text, sock);
+      onWsMessage(raw);
+      return;
+    }
+    // An answer to a card is no screen taking the lead (a screen can answer on its own: "always
+    // allow" in two tabs): it goes in only while that question is still open, and never moves the
+    // chat. A second answer to one question (both screens, or a card already answered elsewhere)
+    // is dropped.
+    if (kind === 'answer') {
+      let rid: unknown;
+      try { rid = (JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf-8')) as { requestId?: unknown }).requestId; } catch { return; }
+      if (typeof rid === 'string' && outstandingAsks.has(rid)) { peerAnswering = true; try { onWsMessage(raw); } finally { peerAnswering = false; } }
+      return;
+    }
+    // The process is restarting in place: the words wait for its successor, as the holder's do.
+    if (handedOff && kind === 'user') { holdForSuccessor(raw); return; }
+    if (!adoptSocket(sock, 'promote')) return;
+    onSocketFrame(raw);
+  }
   /** A phone joins this Super Agent beside its holder. It reads the turn state like a reattach
    *  (and replays what it missed from chat-history); the window's prompts are not its own. */
   function addMirror(sock: import('ws').WebSocket, device: DeviceTag): boolean {
@@ -4340,6 +4467,9 @@ export function startChatSession(
   /** The next socket-gone ends the child instead of detaching it: the client said goodbye
    *  (`end`, a closed tab). A respawn's supersede is counted apart (`pendingSupersedes`). */
   let endOnSocketGone = false;
+  /** The goodbye was a respawn in place (`{type:'end', respawn:true}`): the next socket-gone drains
+   *  even with a peer open, never handing the old process to it. */
+  let endForRespawn = false;
   /** Opens of this conversation that superseded it and were not refused. While any is
    *  counted the next socket-gone drains; a refused open withdraws its own (`supersedeLive`). */
   let pendingSupersedes = 0;
@@ -4521,6 +4651,7 @@ export function startChatSession(
   const openTurn = (): void => {
     if (turnsInFlight === 0) turnStartedAt = Date.now();
     turnsInFlight += 1;
+    if (ownerDevice?.store === 'mac') turnDevice = ownerDevice;
     stopSettledLate = false;
     if (live) markTurnStarted(live);
     armDetachReap();
@@ -4529,6 +4660,7 @@ export function startChatSession(
    *  included (see `turnsInFlight`). */
   const closeTurn = (stopped = false): void => {
     turnsInFlight = 0;
+    turnDevice = null;
     dropAllAsks();
     // Every frame written before this result is answered by it (the CLI folds them in one turn).
     if (voiceArmed) { voiceArmed = false; sendMeta({ subtype: 'voice_turn_end' }); }
@@ -4989,6 +5121,19 @@ export function startChatSession(
    * delivered once the write landed. Every turn into a Super passes here: his messages, the inbox
    * event turn, a card's feedback and a rotation's turn. Not a Super: nothing.
    */
+  // The `<telegram-turn>` block this session last received in full (its hash), null: none yet or
+  // a compaction since (talimat-yuku C2a). A respawn starts at null: the full block rides again.
+  let telegramTurnHeld: string | null = null;
+  // `refs`: the turn's own refs from the records; `parts`: every text part the turn carries, whose
+  // printed refs (owed list, held digest, event lines, any later block) join them (printedRefs).
+  const telegramTurnFor = (refs: readonly string[], parts: readonly (string | null | undefined)[]): { text: string; hash: string } | null => {
+    try {
+      const hub = telegramHub();
+      const all = [...new Set([...refs.filter(Boolean), ...printedRefs(parts)])];
+      if (!hub || !hub.phoneBoundNow(chatRegistryId, all)) return null;
+      return telegramTurnBlock(telegramTurnHeld);
+    } catch { return null; }
+  };
   const superModelsBlockFor = (text: string): { block: string | null; commit: () => void } => {
     if (!isSuper) return { block: null, commit: () => { /* not a Super */ } };
     const now = ecoModelsNow();
@@ -5122,7 +5267,7 @@ export function startChatSession(
       });
     }
     // ...and names the language he writes in (owner-language.ts): a briefing rule hundreds of
-    // thousands of tokens back lost to English notes and tool output (Tilki 2026-11-08).
+    // thousands of tokens back lost to English notes and tool output (Acme 2026-11-08).
     if (isSuper && !text.startsWith('/')) {
       const lang = serverContinue ? superKnownLanguage(chatRegistryId) : superOwnerLanguage(chatRegistryId, text);
       content.push({ type: 'text', text: ownerLanguageBlock(lang) });
@@ -5230,6 +5375,9 @@ export function startChatSession(
     // Those questions, remembered on this message's debt: the Super decides on each (answered by
     // his words, or kept) before its answer to him counts as given. His own words only.
     const asksBeside = isSuper && ownWords && words !== null && stillOpen ? superAsksBeside(chatRegistryId, abouts) : [];
+    // K4: his own proven words (never an agent's window send, a room message or a server turn) and
+    // the questions they speak to: only these may approve or refuse a step card, at intake.
+    const stepWords = isSuper && ownWords && words !== null ? superStepTargets(chatRegistryId, abouts) : null;
     // What it still owes him from before rides every message of his (owed.ts), a block the replay drops.
     const owedBlock = isSuper && !text.startsWith('/') ? superOwedBlock(chatRegistryId, text, tgRef) : null;
     if (owedBlock) content.push({ type: 'text', text: owedBlock });
@@ -5244,14 +5392,26 @@ export function startChatSession(
     if (isSuper) {
       const own = text.startsWith('/') || serverWritten ? null : tgRef ?? msgRef(text);
       noteSuperOwnerMsg(chatRegistryId, own, own ? { parts: partRefs(text, tgRef ?? undefined), words: promptOwnerText(text) ?? '', pictures: ownerPicturePaths(text, contextRoot) } : {});
+      // Where the turn comes from, for its unread verdict (okunmadi-sayisi C2): his card answer, or
+      // a message in his own words (one count per message, by its ref). A server continue, a run
+      // report or a slash command is no delivery: the running origin carries on.
+      if (!text.startsWith('/')) {
+        if (text.trimStart().startsWith(SUPER_ANSWER_PREFIX)) noteNoticeDelivery(chatRegistryId, 'answer', [`answer:${/item=([A-Za-z0-9_-]+)/.exec(text)?.[1] ?? Date.now()}:${Date.now()}`]);
+        else if (ownWords) noteNoticeDelivery(chatRegistryId, 'owner', [own ?? `msg:${Date.now()}`]);
+      }
     }
+    // The Telegram rules ride only a turn whose answer can reach his phone (talimat-yuku C2a), last,
+    // after every server block, decided by the hub's own route (after his channel was noted above).
+    const tgTurn = isSuper && !text.startsWith('/') ? telegramTurnFor([tgRef ?? msgRef(text), ...partRefs(text, tgRef ?? undefined)], content.map((c) => (c.type === 'text' ? c.text : null))) : null;
+    if (tgTurn) content.push({ type: 'text', text: tgTurn.text });
     const wrote = writeStdin({ type: 'user', message: { role: 'user', content } });
+    if (tgTurn && wrote) telegramTurnHeld = tgTurn.hash;
     // Written, and not a slash command: the owner's lease, the running event turn marked
     // steered, an open `ask` answered, the held events it carried delivered (plan r4 D4, D7, D18).
     if (isSuper && wrote && !text.startsWith('/')) superOwnerSpoke(chatRegistryId, Date.now(), held?.items ?? [], abouts, midTurn, ownWords, text);
     // His message is owed an answer until a section of the Super's says it (never the server's own continue).
     // A continue the server writes after a limit, a sign-in or a reset is never his message.
-    if (isSuper && wrote && !text.startsWith('/') && !serverContinue && !serverWritten) void superOwnerOwes(chatRegistryId, text, Date.now(), tgRef, ownerPicturePaths(text, contextRoot), asksBeside);
+    if (isSuper && wrote && !text.startsWith('/') && !serverContinue && !serverWritten) void superOwnerOwes(chatRegistryId, text, Date.now(), tgRef, ownerPicturePaths(text, contextRoot), asksBeside, stepWords);
     if (handMarks) {
       if (wrote) void superOwnerMarksCarried(handMarks.carry);
       else superOwnerMarksReturned(handMarks.carry);
@@ -5280,6 +5440,8 @@ export function startChatSession(
     // The inbox's event chip is conversation the phone reads too. Nothing else sent here is the
     // mirror's, and the window's verbs and state (its token's channel) never leave its socket.
     if (mirrors && frame.subtype === SUPER_FRAME_EVENT) mirrors.frame(JSON.stringify({ type: '_meta', ...frame }));
+    // What a peer screen needs to draw the same chat: whether a turn runs, how it ended, its cards.
+    if (peers?.size && typeof frame.subtype === 'string' && PEER_META.has(frame.subtype)) peers.send(JSON.stringify({ type: '_meta', ...frame }));
     if (ws.readyState === ws.OPEN) {
       try { ws.send(JSON.stringify({ type: '_meta', ...frame })); } catch { /* closing */ }
     }
@@ -5439,6 +5601,7 @@ export function startChatSession(
     unregisterResumePane();
     stopPing();
     if (live) unregisterLiveChat(live);
+    peerRevokers.delete(revokePeers);
     if (mirrors) { mirrors.closeAll(MIRROR_CLOSE_ENDED, 'super ended'); superMirrorSets.delete(mirrors); digestKeys.delete(pinId); digestSeq.delete(pinId); stageKeys.delete(pinId); }
     unregisterPark();
     parkAsk?.settle('already');
@@ -5503,6 +5666,7 @@ export function startChatSession(
     if (registry) appendOpenLog('chat_end', { session: chatRegistryId.slice(0, 8), why, turns: turnsInFlight, background: backgroundTasks, detached });
     // The phone's mirrors leave with the stdin: their reconnect lands on the successor.
     mirrors?.closeAll(MIRROR_CLOSE_ENDED, 'super ended');
+    peers?.close(MIRROR_CLOSE_ENDED, 'chat ended');
     clearDetachTimers();
     if (switchStallTimer) { clearTimeout(switchStallTimer); switchStallTimer = null; }
     resumeAtReset.cancel();
@@ -5673,19 +5837,23 @@ export function startChatSession(
 
   /** A client's reattach: bind `next` to this very child. False when the child can no longer
    *  be adopted (exiting, draining, or handing off) — the caller then spawns a resume. */
-  function adoptSocket(next: import('ws').WebSocket, how: 'halfopen' | 'takeover' = 'halfopen'): boolean {
+  function adoptSocket(next: import('ws').WebSocket, how: 'halfopen' | 'takeover' | 'promote' = 'halfopen'): boolean {
     if (!alive || lingerTimer || lingerKillTimer || handedOff || deviceRevoked) return false;
+    // A peer becoming the holder leaves the peer set first (its socket stays open).
+    peers?.release(next);
     const prev = ws;
     prev.off('message', onSocketFrame);
     prev.off('close', onSocketGone);
     prev.off('error', onSocketGone);
-    // A late error on the abandoned socket must not throw for want of a listener.
-    prev.on('error', () => { /* abandoned socket */ });
+    // A late error on the abandoned socket must not throw for want of a listener (one listener
+    // per socket: a screen moving between holder and peer must not pile them up).
+    quietErrors(prev);
     if (prev !== next && prev.readyState === prev.OPEN) {
-      if (how === 'takeover') {
-        // An explicit tap took the chat from a LIVE screen: it is told (4409) and stops its
-        // reconnect loop, offering "Buraya al" — never terminated as if it were dead.
-        try { prev.close(MAC_CLOSE_TAKEN_OVER, 'taken_over'); } catch { /* gone */ }
+      if (how === 'takeover' || how === 'promote') {
+        // Another screen took the lead (an explicit open, or it wrote): the live screen it
+        // replaces stays on as a peer, reading and free to write (owner 2026-12-20). Only a full
+        // peer set closes it, and its client simply reconnects.
+        if (!peers?.add(prev)) { try { prev.close(MAC_CLOSE_TAKEN_OVER, 'taken_over'); } catch { /* gone */ } }
       } else {
         // Still "open" means half-open: the client already moved to `next`.
         try { if (typeof prev.terminate === 'function') prev.terminate(); else prev.close(); } catch { /* gone */ }
@@ -5697,6 +5865,11 @@ export function startChatSession(
     // Per socket: a phone socket makes its device the owner, a desktop socket clears it.
     const phoneHadIt = ownerDevice?.store === 'mac';
     ownerDevice = socketDevice.get(next) ?? null;
+    // A phone taking the chat mid-turn drives that turn from here on.
+    if (ownerDevice?.store === 'mac' && turnsInFlight > 0) turnDevice = ownerDevice;
+    // The Mac OPENING it on purpose (an explicit takeover) answers for the turn from here on, as
+    // before; a Mac that merely wrote into it (`promote`) or a holder handed over does not.
+    else if (how === 'takeover' && !socketDevice.has(next)) turnDevice = null;
     // The Mac took it back from the phone: the phone's hold is released (K6 `held:phone`).
     if (phoneHadIt && ownerDevice?.store !== 'mac') phoneLetGo();
     detached = false;
@@ -5706,9 +5879,17 @@ export function startChatSession(
     if (isSuper) superSocketAttached(chatRegistryId);
     // Tells the client it got the SAME process back and whether a turn is still running —
     // what it missed meanwhile it replays from chat-history.
-    sendMeta({ subtype: 'reattached', adopted: true, busy: turnsInFlight > 0 });
+    if (how !== 'promote') sendMeta({ subtype: 'reattached', adopted: true, busy: turnsInFlight > 0 });
     // A level change that came while no socket was here respawns now (it waited for one).
     if (respawnTo !== null) scheduleRespawn();
+    // Born with no window key (started before the server listened): the in-place restart the MCP
+    // grant uses (same conversation, same socket, held frames to the successor) gives it one, at
+    // once when idle, else at the turn's end. Never left locked out of its own window.
+    else if (windowKeyMissing && windowControlBaseKnown() && !mcpGrantPending) {
+      console.info(`[chat] ${chatRegistryId.slice(0, 8)}: restarting in place, it was started without its window key`);
+      mcpGrantPending = true;
+      armMcpGrant();
+    }
     if (registry) { sendMeta(cardsFrame()); flushHeld(); }
     // A spoken turn still being answered: the new socket reads the rest of it aloud.
     if (isSuper && voiceArmed) sendMeta({ subtype: 'voice_turn' });
@@ -5778,8 +5959,17 @@ export function startChatSession(
     disposeSurface();
     if (!alive || lingerTimer || lingerKillTimer) return;
     stopPing();
-    if (!live || endOnSocketGone || pendingSupersedes > 0) { drain(); return; }
+    if (!live || pendingSupersedes > 0) { drain(); return; }
     if (detached) return;   // close and error both fired
+    // Another screen still has this chat open: it holds it now, even when this one closed its
+    // tab (`end`): the chat ends only with its last screen.
+    // A Super child (its project handed over) never passes to a phone: the phones only watch it,
+    // so they are told so and another Mac window may still take it.
+    const handedOverNow = !!pinId && isHandedOverChild(pinId);
+    if (handedOverNow) peers?.close(MAC_CLOSE_HANDED_OVER, 'handed_over', (sock) => socketDevice.has(sock));
+    const nextPeer = !deviceRevoked && !endForRespawn ? peers?.newest((sock) => !handedOverNow || !socketDevice.has(sock)) ?? null : null;
+    if (nextPeer && adoptSocket(nextPeer, 'promote')) { endOnSocketGone = false; return; }
+    if (endOnSocketGone) { drain(); return; }
     detached = true;
     detachedAt = Date.now();
     armDetachReap();
@@ -5805,7 +5995,10 @@ export function startChatSession(
       // and comes back parsed (type/subtype only — full typed parsing is the CLIENT's job,
       // chatProtocol.ts) so the server knows when an interrupt has actually resolved.
       const obj = routeChildLine(line, {
-        send: (l) => { if (ws.readyState === ws.OPEN) { try { ws.send(l); } catch { /* closing */ } } },
+        send: (l) => {
+          if (ws.readyState === ws.OPEN) { try { ws.send(l); } catch { /* closing */ } }
+          if (peers?.size && (!isSuper || mirrorCarriesLine(l))) peers.send(l);
+        },
         mirror: (l) => mirrors?.line(l),
         control: (o) => mcpControl.handle(o),
         // A question card that points at something not on it ("örnekteki gibi", "as shown
@@ -5843,6 +6036,8 @@ export function startChatSession(
       superSignals?.observe(obj);
       // A compaction drops the message that carried the briefing update (never the system prompt).
       if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary' && !superBrief.inPrompt) superBrief.due = true;
+      // ...and the full `<telegram-turn>` block: the next phone-bound turn carries it again.
+      if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary') telegramTurnHeld = null;
       // It drops a `<super-team>` a message carried too: what it holds is its system prompt's block.
       if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary') superTeam.delivered = superTeam.inPrompt;
       if (isSuper && obj.type === 'system' && obj.subtype === 'compact_boundary') superTools.delivered = superTools.inPrompt;
@@ -6195,7 +6390,8 @@ export function startChatSession(
     // Before the respawn's early return too: a successor starts with no handoff run, so nothing
     // would ever end this process's rotation hold but the 120 s cap.
     if (isSuper) { clearFresh(chatRegistryId); stopRotating(chatRegistryId); }
-    if (handedOff) { spawnSuccessor(); return; }
+    // A respawn in place: the peers reconnect and land on the successor.
+    if (handedOff) { peers?.close(MIRROR_CLOSE_ENDED, 'chat restarting'); spawnSuccessor(); return; }
     if (handoffRun) setHandoffRun(failHandoffRun(handoffRun, 'The session exited before the fresh one answered.'));
     sendMeta({ subtype: 'exit', code });
     const stderrMessage = withoutShellJobControlNoise(stderrTail).trim();
@@ -6207,6 +6403,8 @@ export function startChatSession(
     // shell) is somebody ending it, not a failure.
     if (code !== null && code !== 0 && code <= 128 && !observedConversation && !resumeTarget) noteLeanChildFailed(stderrMessage.slice(-500) || `It exited with code ${code} before its first reply.`);
     try { ws.close(); } catch { /* already closed */ }
+    // The peers were told the exit above: their clients show the chat ended, as the holder's does.
+    peers?.close(1000, 'chat ended');
   });
 
   // ── Auto-switch: move the turn to another account BEFORE the limit lands ───────────
@@ -6989,6 +7187,9 @@ export function startChatSession(
       attached: () => alive,
       bound: () => alive && !detached && ws.readyState === ws.OPEN,
       idle: () => turnsInFlight === 0 && !superEventTurnOpen && !stdinEnding() && respawnTo === null,
+      // Event notes point at the briefing's rules only while this session holds its revision
+      // (talimat-yuku K8); a member's Super (opts.agent) is never tracked: full lines.
+      briefHeld: () => (opts.agent || !superBriefKnown || superBrief.due ? 'none' : superBrief.inPrompt ? 'prompt' : 'delivered'),
       deliver: (text, event, cancelled) => new Promise<boolean>((resolve) => {
         // `cancelled`: the inbox gave up waiting (a slow account switch); the items are still
         // pending there, so this turn must never be written late.
@@ -7001,7 +7202,8 @@ export function startChatSession(
           .then((held) => {
             // An owner message that went first in the chain wins: this event waits for idle.
             if (held || blocked()) return resolve(false);
-            sendMeta({ subtype: SUPER_FRAME_EVENT, ...event });
+            const { refs: _refs, ...frame } = event;
+            sendMeta({ subtype: SUPER_FRAME_EVENT, ...frame });
             syncSuperModel();
             openTurn();
             lastSentText = null;
@@ -7010,8 +7212,12 @@ export function startChatSession(
             // His Telegram reactions ride an event turn too (reactions.ts): a note, never an item.
             const reactions = takeSuperReactionBlock(chatRegistryId);
             const models = superModelsBlockFor(text);
-            const wrote = writeStdin({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }, ...(reactions ? [{ type: 'text' as const, text: reactions }] : []), ...(models.block ? [{ type: 'text' as const, text: models.block }] : [])] } });
+            // Its results can reach his phone (a Telegram message's job, hands-free, he is on Telegram):
+            // the Telegram rules ride last (talimat-yuku C2a), by the hub's own route.
+            const tgTurn = telegramTurnFor(event.refs ?? [], [text, reactions]);
+            const wrote = writeStdin({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }, ...(reactions ? [{ type: 'text' as const, text: reactions }] : []), ...(models.block ? [{ type: 'text' as const, text: models.block }] : []), ...(tgTurn ? [{ type: 'text' as const, text: tgTurn.text }] : [])] } });
             if (wrote) models.commit();
+            if (tgTurn && wrote) telegramTurnHeld = tgTurn.hash;
             if (!wrote) superEventTurnOpen = false;
             // The owner's "New session" turn is out: its result rotates the pane even when the
             // super writes no handoff (handoff-rotation.ts). Only after a write that landed.
@@ -7338,6 +7544,11 @@ export function startChatSession(
       const text = mirrorOwnerText(raw);
       if (text !== null) mirrors.echo(text, ws);
     }
+    // The other screens open on this chat show the holder's words too (owner 2026-12-20).
+    if (peers?.size && alive) {
+      const text = mirrorOwnerText(raw);
+      if (text !== null) peers.send(ownerEchoFrame(text));
+    }
     onWsMessage(raw);
   }
 
@@ -7349,14 +7560,16 @@ export function startChatSession(
     let msg: {
       type?: string; text?: string; requestId?: string; behavior?: string; updatedInput?: unknown;
       message?: string; model?: string; effort?: string; targetUuid?: string; mode?: string;
-      taskId?: string; enabled?: boolean; visible?: boolean; voice?: boolean; voiceTake?: unknown;
+      taskId?: string; enabled?: boolean; visible?: boolean; voice?: boolean; voiceTake?: unknown; respawn?: unknown;
       source?: string;
     };
     try { msg = JSON.parse(str); } catch { return; } // malformed control frame — ignore
 
     // The client is closing this pane on purpose (a closed tab, a respawn): the socket's close
     // that follows ends the child as it always did, instead of detaching it for a reattach.
-    if (msg.type === 'end') { endOnSocketGone = true; if (registry) noteChildEnding(chatRegistryId); return; }
+    // A respawn in place (an account, mode or Resume change) ends it HERE even with another screen
+    // open: the successor is this conversation, and a peer reconnects onto it.
+    if (msg.type === 'end') { endOnSocketGone = true; if (msg.respawn === true) endForRespawn = true; if (registry) noteChildEnding(chatRegistryId); return; }
 
     // MCP status and sign-in (task mcp-management), desktop-held sockets only.
     if (msg.type === 'mcpConnect' || msg.type === 'mcpReconnect' || msg.type === 'mcpRefresh') { onMcpMessage(msg as { type: string; name?: unknown }); return; }
@@ -7564,6 +7777,9 @@ export function startChatSession(
         type: 'control_response',
         response: { subtype: 'success', request_id: msg.requestId, response },
       });
+      // Every other screen drops its copy of the card (one answer per question, any screen).
+      if (peers?.size) peers.send(JSON.stringify({ type: 'control_cancel_request', request_id: msg.requestId }));
+      if (peerAnswering && ws.readyState === ws.OPEN) { try { ws.send(JSON.stringify({ type: 'control_cancel_request', request_id: msg.requestId })); } catch { /* closing */ } }
       dropAsk(msg.requestId);
       registry?.answered(msg.requestId, msg.behavior === 'allow' ? (msg.updatedInput as { answers?: unknown } | undefined)?.answers : undefined);
       return;

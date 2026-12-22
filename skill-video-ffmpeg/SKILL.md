@@ -57,7 +57,7 @@ flash transition, alpha webm, rotation, detection filters.
 
 ## 2 · Fixed rules
 
-- **Never write over the original.** Output goes to an `out/` folder next to the input (the scripts do this).
+- **Never write over the original** (nor point `-y` at the input path). Output goes to an `out/` folder next to the input (the scripts do this).
 - **Final delivery standard:** H.264 (libx264, `medium`, CRF 18), `yuv420p`, bt709-tagged, tv range,
   AAC 192k 48 kHz, `+faststart`, metadata and chapters stripped. All in `ENCODE` in `_ff.mjs`.
 - **The macOS hardware encoder (`videotoolbox`) is for previews only.** ~4× faster but visibly worse,
@@ -144,8 +144,6 @@ Short-form videos ship in many languages. The scripts **detect the script from t
 
 ## Don't
 
-- Don't overwrite the original or point `-y` at the input path.
-- Don't hand-write long `filter_complex` graphs when a script exists; start from `recipes.md` if you must.
 - Don't use unlicensed music or stock; don't upload someone else's private recording to a public service.
 - Don't put API keys or personal data into commands, filenames or metadata.
 

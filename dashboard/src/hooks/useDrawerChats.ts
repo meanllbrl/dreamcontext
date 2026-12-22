@@ -11,7 +11,7 @@
  * the change hub (`live`, `supers`, `agents`: a chat registered, gone or changing status), with
  * the former cadence only while the hub fails (W2 C12: no 3 s timer on the phone, no 15 s one here).
  */
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ApiClient } from '../api/client';
 import { isDesktop } from '../lib/desktop';
@@ -26,6 +26,7 @@ export function useDrawerChats(o: { activeVault: string; drawerVisible: boolean;
   live: LiveChatsWire | undefined;
   /** The Mac answered the read at least once since the page loaded (the phone's kept copy is not an answer). */
   answered: boolean;
+  refreshState?: 'offline' | 'updating';
 } {
   const activity = useWindowActivity();
   const tunnel = isMacPhoneSurface();
@@ -34,7 +35,7 @@ export function useDrawerChats(o: { activeVault: string; drawerVisible: boolean;
     : false;
   // The phone draws its last known list at once and asks the Mac behind it (telefon-app-acilis-hiz).
   const kept = lastKnownQuery(`live-chats:${o.activeVault}`, () => new ApiClient(o.activeVault).get<LiveChatsWire>('/agent/live-chats'));
-  const { data, dataUpdatedAt, isPlaceholderData } = useQuery({
+  const { data, dataUpdatedAt, isPlaceholderData, isError, isPaused, refetch } = useQuery({
     queryKey: ['drawer-live-chats', o.activeVault],
     queryFn: async () => {
       const wire = await kept.queryFn();
@@ -64,5 +65,21 @@ export function useDrawerChats(o: { activeVault: string; drawerVisible: boolean;
   // drawn from its kept copy is still not an answer).
   const everAnswered = useRef(false);
   if (dataUpdatedAt > 0 && !isPlaceholderData) everAnswered.current = true;
-  return { live: data, answered: data !== undefined && (isPlaceholderData ? everAnswered.current : dataUpdatedAt > 0) };
+  const lastHidden = useRef(0);
+  // Focus can arrive while the observer is still disabled. Re-read after it is
+  // enabled, even for a quick switch within staleTime. Join an automatic read.
+  const resume = useRef(false);
+  useEffect(() => {
+    if (!tunnel) return;
+    if (activity.hidden) {
+      lastHidden.current = Date.now();
+      resume.current = true;
+    } else if (resume.current && ms !== false) {
+      resume.current = false;
+      void refetch({ cancelRefetch: false });
+    }
+  }, [tunnel, activity.hidden, ms, refetch]);
+  const answered = data !== undefined && (isPlaceholderData ? everAnswered.current : dataUpdatedAt > 0);
+  const refreshState = isError || isPaused ? 'offline' : !answered || dataUpdatedAt <= lastHidden.current ? 'updating' : undefined;
+  return { live: data, answered, refreshState: tunnel ? refreshState : undefined };
 }

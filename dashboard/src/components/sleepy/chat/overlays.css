@@ -229,6 +229,68 @@
 .pdf-viewer-status.error { color: var(--color-error); }
 .pdf-viewer-blocked { display: flex; flex-direction: column; align-items: center; gap: 12px; }
 
+/* ── The phone's own page reader (PdfPages.tsx) ──────────────────────────────────────
+   Pages fit the width and stack in one native scroll; the reader zooms its pages, never the app. */
+.pdf-viewer--pages .pdf-viewer-head { padding-top: max(12px, env(safe-area-inset-top)); align-items: center; }
+.pdf-viewer--pages .pdf-viewer-close { width: 44px; height: 44px; margin: -8px -10px -8px 0; font-size: 17px; }
+.pdf-viewer--pages .pdf-viewer-actions { padding: 0 12px 8px; }
+.pdf-viewer--pages .pdf-viewer-actions .chat-fileactions-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.pdf-viewer--pages .pdf-viewer-actions .chat-fileactions-row::-webkit-scrollbar { display: none; }
+.pdf-viewer--pages .pdf-viewer-actions .chat-btn { flex: 0 0 auto; white-space: nowrap; }
+.pdf-viewer--pages .pdf-viewer-stage { padding: 0; align-items: stretch; justify-content: stretch; }
+.pdf-pages { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
+.pdf-pages-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  /* The reader takes the pinch itself (touch handlers); the browser only scrolls. */
+  touch-action: pan-x pan-y;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.pdf-pages-column { box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; will-change: auto; }
+.pdf-pages-column[data-pinching] { will-change: transform; }
+.pdf-page {
+  flex: 0 0 auto;
+  position: relative;
+  background: #fff;
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+.pdf-page-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pdf-page:not([data-drawn]) .pdf-page-canvas { opacity: 0; }
+.pdf-page[data-drawn] .pdf-page-canvas { opacity: 1; transition: opacity 160ms ease-out; }
+.pdf-page--skeleton {
+  animation: var(--dc-motion-status-name, pdf-page-pulse) 1.2s ease-in-out infinite alternate;
+  animation-play-state: var(--dc-motion-play, running);
+}
+@keyframes pdf-page-pulse { from { opacity: 0.55; } to { opacity: 0.9; } }
+@media (prefers-reduced-motion: reduce) {
+  .pdf-page--skeleton { animation: none; }
+  .pdf-page[data-drawn] .pdf-page-canvas { transition: none; }
+}
+.pdf-pages-pill {
+  position: absolute;
+  left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(20, 20, 24, 0.72);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+}
+.pdf-pages-pill[data-on] { opacity: 1; }
+
 /* ── "Couldn't show this" (chat/FileUnavailable.tsx) ──────────────────────────────────
    The card a surface shows in place of a picture or a clip that never loaded. It is drawn
    on two very different backgrounds — the panel's own surface and the image viewer's

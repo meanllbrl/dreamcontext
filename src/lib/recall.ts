@@ -1880,6 +1880,26 @@ export interface Bm25Options {
 /** One doc's question field, tokenized. */
 export interface QuestionTerms { tf: Map<string, number>; len: number }
 
+/** A field word this long or longer also matches a query word it starts (Turkish case endings). */
+export const QUESTION_PREFIX_MIN = 5;
+/** At most this many letters past the field word (`güncelleme` meets `güncellemeye`, not `güncellemelerimizden`). */
+export const QUESTION_PREFIX_EXTRA = 4;
+
+/**
+ * A query word's count in one doc's question field: its exact count, else the count of the field words it
+ * starts with. The field's words are written in the dictionary form (`güncelleme`, the bilingual keywords),
+ * and the tokenizer does not strip every Turkish ending a message carries (`güncellemeye`), so an exact match
+ * alone misses them. The body's own search is unchanged.
+ */
+export function questionTermFreq(q: QuestionTerms, term: string): number {
+  const exact = q.tf.get(term);
+  if (exact) return exact;
+  // The field words it can start with are its own prefixes 1-4 letters shorter: at most 4 lookups, never a scan.
+  let n = 0;
+  for (let k = Math.max(QUESTION_PREFIX_MIN, term.length - QUESTION_PREFIX_EXTRA); k < term.length; k++) n += q.tf.get(term.slice(0, k)) ?? 0;
+  return n;
+}
+
 /** The question field of a search: each doc's tokenized questions (null = none) and the field's weight. */
 export interface QuestionField { of: (doc: CorpusDoc) => QuestionTerms | null; weight: number }
 
@@ -1973,7 +1993,7 @@ export function bm25Search(
       if (!q) continue;
       qDocs++;
       qLenSum += q.len;
-      for (const term of queryTerms) if (q.tf.has(term)) qdf.set(term, (qdf.get(term) ?? 0) + 1);
+      for (const term of queryTerms) if (questionTermFreq(q, term) > 0) qdf.set(term, (qdf.get(term) ?? 0) + 1);
     }
     if (qDocs > 0 && qdf.size > 0) {
       const avgQLen = qLenSum / qDocs;
@@ -1982,7 +2002,7 @@ export function bm25Search(
         if (!q) return 0;
         let s = 0;
         for (const term of queryTerms) {
-          const tf = q.tf.get(term) ?? 0;
+          const tf = questionTermFreq(q, term);
           if (tf === 0) continue;
           const dfT = qdf.get(term) ?? 0;
           const idf = Math.log(1 + (N - dfT + 0.5) / (dfT + 0.5));

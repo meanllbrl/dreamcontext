@@ -1,7 +1,7 @@
 /**
  * `dreamcontext t3-run --tool antigravity` against T3's fake ACP agent: a real `runBridgeStdio`,
  * T3's real driver, the agent as a child. The fake asks before `cat server/package.json`: a read-only
- * run lets that plain read through and prints one `claude -p`-shaped document.
+ * run refuses it by its surface policy (listed in permission_denials) and prints one `claude -p`-shaped document.
  */
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -93,7 +93,7 @@ describe.skipIf(nodeMajor < 22)('headless Antigravity run (fake ACP agent)', () 
     expect(readdirSync(agents)).toEqual(expect.arrayContaining(['sleep-coordinator.md', 'goal-planner.md', 'reviewer.md']));
     // A surface that stays on Claude is refused before anything starts.
     const refused: string[] = [];
-    const code = await runT3Headless({ cwd, prompt: 'x', surface: 'board-agent', tool: 'antigravity' }, { write: (l) => refused.push(l), env: process.env, home: dir, brain: null });
+    const code = await runT3Headless({ cwd, prompt: 'x', surface: 'peer', tool: 'antigravity' }, { write: (l) => refused.push(l), env: process.env, home: dir, brain: null });
     expect(code).not.toBe(0);
   }, 240_000);
 });

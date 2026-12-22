@@ -35,8 +35,8 @@ let projectRoot: string;
 let contextRoot: string;
 let home: string;
 
-const CLAUDE_OK = JSON.stringify({ session_id: 'sess_nw', result: '# Orders\n\nTwo new.', is_error: false, permission_denials: [], total_cost_usd: 0.01, num_turns: 1, duration_ms: 500, subtype: 'success' });
-const CODEX_OK = JSON.stringify({ session_id: '019a0000-0000-7000-8000-000000000002', result: '# Orders', is_error: false, permission_denials: [], total_cost_usd: 0.02, num_turns: 1, duration_ms: 500, subtype: 'success', dc_tool: 'codex' });
+const CLAUDE_OK = JSON.stringify({ session_id: 'sess_nw', result: '# Orders\n\nTwo new.\n\nRUN OK', is_error: false, permission_denials: [], total_cost_usd: 0.01, num_turns: 1, duration_ms: 500, subtype: 'success' });
+const CODEX_OK = JSON.stringify({ session_id: '019a0000-0000-7000-8000-000000000002', result: '# Orders\n\nRUN OK', is_error: false, permission_denials: [], total_cost_usd: 0.02, num_turns: 1, duration_ms: 500, subtype: 'success', dc_tool: 'codex' });
 
 function spawnRecorder(stdout = CLAUDE_OK): { impl: SpawnImpl; calls: Array<{ bin: string; args: string[] }> } {
   const calls: Array<{ bin: string; args: string[] }> = [];
@@ -280,7 +280,7 @@ describe('Codex', () => {
     const prompts: string[] = [];
     const adapterRun = (_tool: string, req: { prompt: string }) => {
       prompts.push(req.prompt);
-      return { child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 'thread-c' }), result: Promise.resolve({ ok: true, sessionId: 'thread-c', text: '# Orders', outcome: { kind: 'success' as const }, exitCode: 0 }) };
+      return { child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 'thread-c' }), result: Promise.resolve({ ok: true, sessionId: 'thread-c', text: '# Orders\n\nRUN OK', outcome: { kind: 'success' as const }, exitCode: 0 }) };
     };
     const out = await runAutomation(contextRoot, SLUG, base(b.impl, cond({ verdict: 'true', data: 'rye x3' }), { notify: () => {}, now: () => later, fireAt: later, adapterRun }));
     expect(out.status).toBe('ok');

@@ -179,6 +179,8 @@ export interface ProseBullet {
   ordinal: number;
   /** 1-based line of the bullet's first line in the file (frontmatter included). */
   line: number;
+  /** 1-based line of the bullet's last non-blank line (its continuation included). */
+  endLine: number;
 }
 
 /**
@@ -195,7 +197,7 @@ export function splitBullets(markdown: string): ProseBullet[] {
   const out: ProseBullet[] = [];
   const counts = new Map<string, number>();
   let heading = '';
-  let cur: { heading: string; parts: string[]; line: number } | null = null;
+  let cur: { heading: string; parts: string[]; line: number; end: number } | null = null;
   let fence = false;
   const close = (): void => {
     const c = cur;
@@ -207,23 +209,24 @@ export function splitBullets(markdown: string): ProseBullet[] {
     const k = `${c.heading}\u0000${lead}`;
     const ordinal = counts.get(k) ?? 0;
     counts.set(k, ordinal + 1);
-    out.push({ heading: c.heading, text, lead, ordinal, line: c.line });
+    out.push({ heading: c.heading, text, lead, ordinal, line: c.line, endLine: c.end });
   };
   for (; i < lines.length; i++) {
     const l = lines[i]!;
-    if (/^\s*(```|~~~)/.test(l)) { fence = !fence; if (cur) cur.parts.push(l); continue; }
-    if (fence) { if (cur) cur.parts.push(l); continue; }
+    if (/^\s*(```|~~~)/.test(l)) { fence = !fence; if (cur) { cur.parts.push(l); cur.end = i + 1; } continue; }
+    if (fence) { if (cur) { cur.parts.push(l); if (l.trim()) cur.end = i + 1; } continue; }
     const h = /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(l);
     if (h) { close(); heading = h[1]!.trim(); continue; }
     const b = /^(?:[-*+]|\d+[.)])\s+(.*)$/.exec(l);
     if (b) {
       close();
-      cur = { heading, parts: [b[1]!], line: i + 1 };
+      cur = { heading, parts: [b[1]!], line: i + 1, end: i + 1 };
       continue;
     }
     if (cur && (/^\s+\S/.test(l) || l.trim() === '')) {
       if (l.trim() === '' && (i + 1 >= lines.length || !/^\s+\S/.test(lines[i + 1]!))) { close(); continue; }
       cur.parts.push(l.trim() === '' ? '' : l.replace(/^\s{1,4}/, ''));
+      if (l.trim() !== '') cur.end = i + 1;
       continue;
     }
     close();

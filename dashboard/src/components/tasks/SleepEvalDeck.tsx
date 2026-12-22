@@ -77,7 +77,7 @@ export function useSleepEvalLabels() {
   });
 }
 
-/** `r-20261014-2121` / `tilki-r-20261014-2121` → `14.10`. */
+/** `r-20261014-2121` / `acme-r-20261014-2121` → `14.10`. */
 function roundDate(round: string): string {
   const m = round.match(/r-(\d{4})(\d{2})(\d{2})-/);
   return m ? `${m[3]}.${m[2]}.${m[1]}` : round;

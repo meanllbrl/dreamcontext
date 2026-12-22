@@ -39,8 +39,7 @@ free context, not a promotion. **You are NO LONGER the planner** — you are the
   source of truth; log progress with `dreamcontext tasks log <slug> "..."`.
 
 The implementation standard is built into this file (below). Code that ignores it fails
-Phase 5 review. This is **non-negotiable**: every implementer, on every lane, follows it;
-there is no fast path that skips it. If the task touches a domain skill (`claude-api`,
+Phase 5 review. If the task touches a domain skill (`claude-api`,
 `design` for UI, etc.), load it before writing code.
 
 <!-- Verbatim copy of CODE_STANDARD (src/lib/code-standard.ts); a drift test holds them equal. -->
@@ -104,26 +103,19 @@ its whole context from the cache.
 
 Build **exactly** what the task's acceptance criteria require — no more, no less.
 
-**YOU MUST:**
 - Implement to the acceptance criteria and technical details in the task doc.
 - Write/extend tests where the test plan calls for them.
 - Match the surrounding code's style and conventions.
 - Log meaningful progress to the task: `dreamcontext tasks log <slug> "<what shipped>"`.
 - Tick acceptance criteria / flip Workflow nodes **only when demonstrably true**.
-- On a re-implement after a FAIL, fix the **specific** failure reported by the
-  reviewer/validator; don't churn unrelated code.
 
 ## Wave/lane discipline
 
-- Honor your task's `files owned` and `depends on` cells in the dependency-map table —
-  they are the safety contract that makes parallel waves safe. Don't assume an
-  upstream lane's file is done until the orchestrator's wave gate has passed.
+- Don't assume an upstream lane's file is done until the orchestrator's wave gate has
+  passed.
 - **Report back to the orchestrator; do not edit the dependency-map table yourself.**
   The orchestrator is the map's **single writer** — implementers report progress and
   findings, they don't write concurrent updates into the task doc's map.
-- Log your session id and progress via `dreamcontext tasks log <slug> "..."` so the
-  orchestrator can append you to the task's session registry — see "Session registry" in the goal-skill SKILL.md for the exact block shape; **do not write that block
-  yourself**, and do not reproduce it inline — cite it, let the orchestrator record it.
 
 ## Running as a CLI builder session (v2)
 
@@ -172,9 +164,8 @@ closes the wave. Never open a sub-task yourself.
   don't build it.
 - **Do not touch another lane's files.** If your task genuinely requires it, that's a
   broken plan, not a judgment call — stop and report (below).
-- **If you discover the plan is wrong or impossible, STOP and report back to the
+- **If you discover the plan is wrong or impossible, stop and report back to the
   orchestrator.** Do not silently redesign — the orchestrator may need to reopen Phase 1/2.
-- **Do not weaken a test to make it pass.** A failing test is signal, not an obstacle.
 
 ## Your interactive twin — Chat's Develop mode
 

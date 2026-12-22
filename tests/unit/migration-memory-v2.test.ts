@@ -275,8 +275,8 @@ describe('memory-v2 migration: the commit point', () => {
 });
 
 describe('memory-v2 migration: a done brain', () => {
-  it('a sleep- trace in the sidecar: detected, marked, nothing changed, no backup', () => {
-    writeFileSync(join(root, 'core', 'memory-tags.json'), JSON.stringify({ version: 1, entries: { 'b-x': { file: 'core/0.soul.md', paths: ['design/ui'], at: '2026-01-01T00:00:00.000Z', run: 'sleep-20260101-abcdef' } } }));
+  it('a migrate- trace in the sidecar: detected, marked, nothing changed, no backup', () => {
+    writeFileSync(join(root, 'core', 'memory-tags.json'), JSON.stringify({ version: 1, entries: { 'b-x': { file: 'core/0.soul.md', paths: ['design/ui'], at: '2026-01-01T00:00:00.000Z', run: 'migrate-20260101-abcdef' } } }));
     expect(hasTaggingTrace(root)).toBe(true);
     const before = brain();
     const r = runMemoryV2(root, { home });
@@ -284,6 +284,20 @@ describe('memory-v2 migration: a done brain', () => {
     expect(brain()).toEqual(before);
     expect(backups()).toEqual([]);
     expect(memoryV2Marked(root)).toBe(true);
+  });
+
+  it('a V1 sleep\'s tags (sleep- trace) are not the pass: the pass still tags the rest and keeps sleep\'s tag', () => {
+    const sleepTag = { file: 'core/0.soul.md', paths: ['design/ui'], at: '2026-01-01T00:00:00.000Z', run: 'sleep-20260101-abcdef' };
+    writeFileSync(join(root, 'core', 'memory-tags.json'), JSON.stringify({ version: 1, entries: { 'b-x': sleepTag } }));
+    expect(hasTaggingTrace(root)).toBe(false);
+    const r = runMemoryV2(root, { home });
+    expect(r.failedCount ?? 0).toBe(0);
+    expect(r.detected).toBe(false);
+    expect(backups()).toHaveLength(1);
+    const entries = readMemoryTagsRaw(root).entries;
+    expect(entries['b-x']).toMatchObject({ paths: ['design/ui'], run: 'sleep-20260101-abcdef' });
+    expect(Object.values(entries).some((e) => String(e.run).startsWith('migrate-'))
+      || parseStore(readFileSync(join(root, 'core', 'RULES.json'), 'utf-8')).rules.some((x) => x.events.some((e) => String(e.run ?? '').startsWith('migrate-')))).toBe(true);
   });
 
   it('a manual tag or an undo is not a trace; his shared general store is never read for one', () => {

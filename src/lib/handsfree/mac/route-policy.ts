@@ -112,6 +112,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
   'DELETE /api/handsfree/mac/tunnel/fixed': deny(MAC_ADMIN),
   'POST /api/handsfree/mac/uninstall': deny(MAC_ADMIN),
+  'POST /api/handsfree/mac/notify': deny('laptop-only: `dreamcontext notify --owner` on this Mac pushes an agent\'s notice to the phones; a phone never sends one'),
   'POST /api/admin/shutdown': deny(SERVER_ADMIN),
   // Live links: opening a public link is the owner's own click on the laptop; the list, the
   // reveal and the close stay there too (shares are this Mac's, never the phone's).
@@ -209,6 +210,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/memory/records/:id': allow(READ),
   'GET /api/memory/rules': allow(READ),
   'GET /api/memory/paths': allow(READ),
+  // Core as one explorer (plan core-tek-ekran): the index, and what memory did in a chat; a phone is
+  // told no run (the chat list withholds runs, a trace of one answers 404).
+  'GET /api/memory/explore': allow(READ),
+  'GET /api/memory/chats': allow(READ),
+  'GET /api/memory/chats/:id': allow(READ),
   'POST /api/memory/records': allow(PROJECT_WRITE),
   'POST /api/memory/records/:id/retire': allow(PROJECT_WRITE),
   'POST /api/memory/rules': allow(PROJECT_WRITE),
@@ -275,6 +281,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/launcher/self-update': deny(INSTALL),
   'POST /api/launcher/self-update': deny(INSTALL),
   'GET /api/launcher/update-channel': deny(INSTALL),
+  'GET /api/launcher/beta-features': agnostic('the Mac\'s Beta switch as one boolean: the phone draws the same beta-only surfaces as the Mac; side-effect free'),
   'POST /api/launcher/update-channel': deny(INSTALL),
   'POST /api/launcher/app-update-check': deny(INSTALL),
   'POST /api/launcher/relaunch': deny(LAUNCHER),

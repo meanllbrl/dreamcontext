@@ -11,6 +11,7 @@ import {
   momentLines, preferencesBlock, promptSurface, rulesInForce,
 } from '../../src/lib/rules-delivery.js';
 import { firstActInSession } from '../../src/lib/hook-delivery.js';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
 import { HOOK_OUTPUT_MAX_CHARS } from '../../src/lib/snapshot-budget.js';
 
 let tmp: string;
@@ -48,6 +49,19 @@ function seed(me: RuleRecord[], project: RuleRecord[] = []): void {
   if (project.length) writeStore(projectStoreRef(ctx, home), { version: 1, rules: project });
 }
 
+describe('promptSurface: the harness wrapper around a task notification', () => {
+  // talimat-sadelestirme (2026-12-20): Claude Code now puts a "[SYSTEM NOTIFICATION - NOT USER INPUT]"
+  // preamble before <task-notification>; read as his words, every such turn got an owner turn's rules.
+  it('a wrapped task notification is a finished turn, never his words', () => {
+    const wrapped = '[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.\n\n<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
+    expect(promptSurface(wrapped)).toBe('finished');
+  });
+
+  it('only the preamble paragraph goes: his words after a blank line stay his', () => {
+    expect(promptSurface('[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated event.\n\nbunu da düzelt lütfen, raporu yeniden yaz')).toBe('owner');
+  });
+});
+
 describe('rules-delivery: session start (criterion 7 as replaced)', () => {
   it('every active rule of both stores is in the block with its id; proposed ones are named, not in force', () => {
     const a = rule('me', 'Write to him in plain Turkish', { at: 'always' });
@@ -61,6 +75,14 @@ describe('rules-delivery: session start (criterion 7 as replaced)', () => {
     expect(block).toContain('this project');
     expect(block).toMatch(new RegExp(`Waiting for his word.*${p.id}`));
     expect(block.split('\n').filter((l) => l.includes(p.id))).toHaveLength(1);
+  });
+
+  it('a rule over the length limits is still in the block (it was dropped silently before 2026-12-19)', () => {
+    const head = 'Write every report to him in plain Turkish, numbers first, no jargon at all';
+    const long = rule('me', head, { text: `${head}. `.repeat(5).trim() });
+    seed([long]);
+    const block = preferencesBlock(ctx, { home, now: NOW })!;
+    expect(block).toContain(`[${long.id}`);
   });
 
   it('nothing stored: no block; an unreadable store says so and never reads as empty', () => {
@@ -82,7 +104,7 @@ describe('rules-delivery: session start (criterion 7 as replaced)', () => {
 });
 
 describe('rules-delivery: by position (P1, sub-agent, dispatch)', () => {
-  it('an owner turn gets always, hot and report/ask rules; a plain rule rides only at session start', () => {
+  it('an owner turn gets always and hot rules; report/ask and plain rules ride only at session start (D4)', () => {
     const a = rule('me', 'Plain Turkish, no jargon', { at: 'always' });
     const r = rule('me', 'Numbers first', { at: 'report' });
     const h = rule('project', 'Never merge without his word', { hot: true, text: 'Merge, push, tag only when he says so' });
@@ -92,7 +114,7 @@ describe('rules-delivery: by position (P1, sub-agent, dispatch)', () => {
     const text = momentLines(d)!;
     expect(text).toMatch(/^Before you answer him/);
     expect(text).toContain(a.id);
-    expect(text).toContain(r.id);
+    expect(text).not.toContain(r.id);
     expect(text).toContain(`${h.id}, said again, this project]: Merge, push, tag only when he says so`);
     expect(text).not.toContain(plain.id);
     expect(d.matched).toEqual([]);
@@ -130,7 +152,37 @@ describe('rules-delivery: by position (P1, sub-agent, dispatch)', () => {
     expect(promptSurface('[dreamcontext] The app was restarted while you were working, so go on.')).toBe('finished');
     expect(promptSurface('bunu düzelt')).toBe('owner');
     expect(deliverForTurn(ctx, { surface: 'machine' }, { home, now: NOW }).chars).toBe(0);
-    expect(momentLines(deliverForTurn(ctx, { surface: 'finished' }, { home, now: NOW }))).toContain('Numbers first');
+    expect(momentLines(deliverForTurn(ctx, { surface: 'finished' }, { home, now: NOW }))).toBeNull();
+  });
+
+  it('K4: finished work carries always, hot and language rules (not report/ask); the language rule goes when the turn has its own [owner language] line', () => {
+    const a = rule('me', 'Plain words, no jargon', { at: 'always' });
+    const r = rule('me', 'Numbers first', { at: 'report' });
+    const q = rule('me', 'Ask before a paid run', { at: 'ask' });
+    const h = rule('me', 'Opus for sub-agents', { hot: true });
+    const lang = rule('me', 'Write to him in Turkish');
+    seed([a, r, q, h, lang]);
+    const d = deliverForTurn(ctx, { surface: 'finished', prompt: '[super event] child finished' }, { home, now: NOW });
+    const text = momentLines(d)!;
+    // Measured 2026-12-10: the hot report rule left the finished turn and the events suite lost ~6 points.
+    for (const kept of [lang, a, h]) expect(text).toContain(kept.id);
+    for (const gone of [r, q]) expect(text).not.toContain(gone.id);
+    const withLine = momentLines(deliverForTurn(ctx, { surface: 'finished', prompt: '[super event] done\n[owner language] The owner writes Turkish.' }, { home, now: NOW }))!;
+    expect(withLine).not.toContain(lang.id);
+    for (const kept of [a, h]) expect(withLine).toContain(kept.id);
+    // The owner turn keeps the language rule, always and hot.
+    const owner = momentLines(deliverForTurn(ctx, { surface: 'owner', prompt: 'durum' }, { home, now: NOW }))!;
+    for (const kept of [a, h, lang]) expect(owner).toContain(kept.id);
+    for (const gone of [r, q]) expect(owner).not.toContain(gone.id);
+  });
+
+  it('K4: a hot rule whose headline is its own text cut prints the text once', () => {
+    const long = 'Soru kartları azalsın: ajan karar verebildiği yerde soru kartı açmaz, kararı verir ve söyler';
+    const h = rule('me', 'Soru kartları azalsın: ajan karar verebildiği yerde soru…', { hot: true, text: long });
+    seed([h]);
+    const text = momentLines(deliverForTurn(ctx, { surface: 'owner', prompt: 'durum' }, { home, now: NOW }))!;
+    expect(text).toContain(`- ${long} [${h.id}, said again]`);
+    expect(text.split('Soru kartları azalsın')).toHaveLength(2);
   });
 
   it('a vault whose person shares no email with me.json gets no personal rule, and says so', () => {
@@ -263,6 +315,38 @@ describe('per-record delivery (plan kural-yeri C1, decisions 9 and 12)', () => {
     const turn = deliverForTurn(ctx, { surface: 'owner', prompt: 'hello' }, { home: join(tmp, 'nobody'), now: NOW });
     expect(turn.always.join('\n')).toContain(always.id);
     expect([...turn.always, ...turn.moment, ...turn.matched].join('\n')).not.toContain(normal.id);
+  });
+
+  // talimat-sadelestirme (2026-12-20): on a V2 brain a critical rule whose headline is its text's cut
+  // start is written once, the text whole; a V1 brain keeps the two-part line.
+  it('session start, V2: a cut headline is not written before its own text', () => {
+    const crit = tagged('project', 'Never push without the…', { paths: ['engineering/release'], severity: 'critical' }, { text: 'Never push without the tests green on the shipped commit' });
+    writeStore(projectStoreRef(ctx, home), { version: 1, rules: [crit] });
+    const v1 = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
+    expect(v1).toContain(`- Never push without the… [${crit.id}, this project]: Never push without the tests green on the shipped commit`);
+    writeMemoryV2Mark(ctx, { by: 'test' });
+    const v2 = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
+    expect(v2).toContain(`- Never push without the tests green on the shipped commit [${crit.id}, this project]`);
+    expect(v2).not.toContain('without the…');
+  });
+
+  // hafiza-artik-kok (plan core-ekrani-v2 D7): on V2 a critical, hot or act line is the rule's text
+  // alone for every rule, even one with a real title, so a filled title never makes a line longer.
+  it('V2: a titled critical and a hot rule ride as their text alone; V1 keeps title and text', () => {
+    const crit = tagged('project', 'Tests green first', { paths: ['engineering/release'], severity: 'critical' }, { text: 'Never push without the tests green' });
+    const hot = rule('project', 'His word before a merge', { hot: true, text: 'Merge, push, tag only when he says so' });
+    writeStore(projectStoreRef(ctx, home), { version: 1, rules: [crit, hot] });
+    const v1Block = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
+    expect(v1Block).toContain(`- Tests green first [${crit.id}, this project]: Never push without the tests green`);
+    const v1Turn = momentLines(deliverForTurn(ctx, { surface: 'owner', prompt: 'durum' }, { home: join(tmp, 'nobody'), now: NOW }))!;
+    expect(v1Turn).toContain(`- His word before a merge [${hot.id}, said again, this project]: Merge, push, tag only when he says so`);
+    writeMemoryV2Mark(ctx, { by: 'test' });
+    const v2Block = preferencesBlock(ctx, { home: join(tmp, 'nobody'), now: NOW })!;
+    expect(v2Block).toContain(`- Never push without the tests green [${crit.id}, this project]`);
+    expect(v2Block).not.toContain('Tests green first');
+    const v2Turn = momentLines(deliverForTurn(ctx, { surface: 'owner', prompt: 'durum' }, { home: join(tmp, 'nobody'), now: NOW }))!;
+    expect(v2Turn).toContain(`- Merge, push, tag only when he says so [${hot.id}, said again, this project]`);
+    expect(v2Turn).not.toContain('His word before a merge');
   });
 
   it('no event wrote a severity: his never/always words make a tagged rule critical in the view, so it rides in full', () => {

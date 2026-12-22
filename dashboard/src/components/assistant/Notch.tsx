@@ -1718,7 +1718,7 @@ export function Notch() {
           )}
           {/* Words only in the open panel (or popped out). Quiet there is nothing to say them
               with; peeking, the card under this row already says it (owner, 2026-11-01: the
-              row said "tilki needs y…" above "tilki needs permission"). */}
+              row said "acme needs y…" above "acme needs permission"). */}
           {(drawnOpen || popped) && <span className="dc-notch__name">{pillText}</span>}
         </span>
         {/* Always drawn: it is the grid's middle column (0 wide without a camera housing), so
@@ -1862,8 +1862,8 @@ export function Notch() {
           session={session}
           actions={actions}
           modelConfig={modelConfig}
-          model={session.model || modelConfig.defaultModel}
-          effort={session.effort || modelConfig.defaultEffort}
+          model={session.model}
+          effort={session.effort}
           mode="assistant"
           permissionMode={autonomy === 'bypass' ? 'bypass' : 'auto'}
           canSignInInApp={false}

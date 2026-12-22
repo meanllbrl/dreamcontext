@@ -6,6 +6,7 @@ import { RequestError } from '../api/client';
 import { phoneAllows } from '../lib/phoneSurface';
 import { pollMs } from '../lib/windowActivity';
 import type { ScheduleSlot } from '../../../src/lib/automations/types.js';
+import type { PendingChange } from './useAgents';
 import { bumpPhotoEpoch } from '../components/agents/photoEpoch';
 import { shrinkPhoto } from '../lib/shrinkPhoto';
 
@@ -45,7 +46,10 @@ export type RunStatus =
   | 'awaiting-approval'
   /** A scheduled fire whose condition script did not hold (kosullu-otomasyon): no agent woke.
    *  Quiet, never a fault, and never the card's face (the last real run stays its status). */
-  | 'condition-false';
+  | 'condition-false'
+  /** It ran and published, but never said whether its job worked (no RUN OK / RUN FAILED line):
+   *  not a success, shown as its own word with the attention tone. */
+  | 'unclear';
 export type Weekday = 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat';
 
 /** Every slot the agent fires on (union) — the backend's own type, imported
@@ -123,6 +127,10 @@ export interface AutomationSummary {
   approvalReason: ApprovalReason | null;
   /** Approved, running on its last approved text, while a newer version waits for the owner's card. Optional: an older server sends none. */
   changeWaits?: boolean;
+  /** What waits, said by name (onay-paneli D8): only while a change waits. Optional: an older server sends none. */
+  pendingChange?: PendingChange | null;
+  /** Copies of one Super schedule's job (onay-paneli C2): the first slug of the group, else null. */
+  twinGroup?: string | null;
   cache: AutomationCacheSummary | null;
   review: 'off' | 'agent' | 'output';
   /** The question currently holding this automation, if any (either an
@@ -931,7 +939,7 @@ export function useAnswerQuestion() {
 // duplicated the way every other block in this file duplicates its backend.
 
 /** The STATUS WORD a message shows. A word, never a badge (K26/K40). */
-export type FeedStatus = 'running' | 'done' | 'failed' | 'timeout' | 'needs-you' | 'skipped';
+export type FeedStatus = 'running' | 'done' | 'unclear' | 'failed' | 'timeout' | 'needs-you' | 'skipped';
 
 export interface FeedFile {
   /** Brain-relative — the server normalises an absolute cache path before it
@@ -1049,7 +1057,7 @@ export interface ThreadEntry {
   id: string;
   runId: string;
   kind: 'system' | 'agent' | 'user';
-  event?: 'started' | 'ok' | 'failed' | 'timeout' | 'asked' | 'replied' | 'skipped' | 'routine';
+  event?: 'started' | 'ok' | 'unclear' | 'failed' | 'timeout' | 'asked' | 'replied' | 'skipped' | 'routine';
   at: string;
   text: string;
   files?: string[];

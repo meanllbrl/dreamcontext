@@ -388,7 +388,7 @@ function chatChild(vault: string, r: OpenRow, o: { selected: boolean; windowId?:
 }
 
 /** A name folded for search: the language's own case rules (Turkish İ/ı), no diacritics, and the
- *  dotless ı read as i, so "tilki", "TİLKİ" and "Tılkı" are one name. */
+ *  dotless ı read as i, so "kırık", "KİRİK" and "Kirik" are one name. */
 export function foldProjectName(name: string, locale = 'tr'): string {
   return name.toLocaleLowerCase(locale).normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i').trim();
 }

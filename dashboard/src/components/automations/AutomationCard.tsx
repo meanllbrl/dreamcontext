@@ -81,6 +81,13 @@ function Badges({ summary }: { summary: AutomationSummary }) {
       </span>,
     );
   }
+  if (summary.cache?.status === 'unclear') {
+    badges.push(
+      <span key="unclear" className="auto-badge auto-badge--failure" title={summary.cache?.error ?? undefined}>
+        result unclear
+      </span>,
+    );
+  }
   if (!summary.enabled) {
     badges.push(<span key="disabled" className="auto-badge auto-badge--muted">disabled</span>);
   }
@@ -109,6 +116,7 @@ function statusWord(status: RunStatus | null): string {
     case 'orphaned': return 'orphaned';
     case 'awaiting-review': return 'awaiting verdict';
     case 'condition-false': return 'condition not met';
+    case 'unclear': return 'result unclear';
     default: return status;
   }
 }
@@ -327,7 +335,7 @@ export function AutomationCard({
    */
   const state = summary.pendingQuestion
     ? 'asking'
-    : summary.cache?.status === 'failed' || summary.cache?.status === 'timeout' || summary.cache?.status === 'orphaned'
+    : summary.cache?.status === 'failed' || summary.cache?.status === 'timeout' || summary.cache?.status === 'orphaned' || summary.cache?.status === 'unclear'
       ? 'bad'
       : hardBlocked
         ? 'blocked'

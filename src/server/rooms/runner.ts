@@ -26,9 +26,9 @@
  * `room say` passes the egress judge; any file for a non-owner goes only from a draft card.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import { executeClaudeDetached, type ClaudeExecution, type ClaudeExecOptions } from '../../lib/automations/runner.js';
 import { accountEnvFor, resolveConfigDir } from '../../lib/claude-accounts.js';
@@ -39,7 +39,8 @@ import { cliAwarePath } from '../../lib/automations/cli-path.js';
 import { killPortable } from '../../lib/proc.js';
 import { AGENT_CHAT_ENV } from '../../lib/automations/types.js';
 import { QUICK_RECALL_SCOPE, QUICK_RECALL_SCOPE_ENV, quickBrainRoot, quickBrainToolArgs, quickCliShimDir } from '../../lib/whiteboards/quick-memory.js';
-import { MEDIA_FILE, readOutbound } from '../../lib/telegram/files.js';
+import { readRoomFiles } from '../../lib/telegram/room-files.js';
+export { readRoomFiles, ROOM_FILES_MAX_BYTES, type RoomFileRules } from '../../lib/telegram/room-files.js';
 import { inboundTurnText, pickInboundMedia, saveInbound } from '../../lib/telegram/inbound.js';
 import { markdownImages } from '../../lib/telegram/format.js';
 import { superMediaRoots } from '../telegram/media-roots.js';
@@ -53,22 +54,23 @@ import type { UploadFile } from '../../lib/telegram/transport.js';
 import { voiceAnswer } from '../../lib/telegram/voice-block.js';
 import { cardAbout, closedCardHtml, voiceCaptionHtml } from '../../lib/telegram/system-lines.js';
 import { speakSummary, type SpeakSummaryResult } from '../voice-speak.js';
+import { causeFromError, voiceFailureWhy } from '../../lib/failure-cause.js';
 import { VOICE_DEADLINE_MS } from '../telegram/voice-reply.js';
 import { ROOM_SCHEMA, readRoomAnswer, roomSystemPrompt, roomUserMessage, type RoomAnswer } from '../../lib/telegram/room-prompt.js';
 import {
-  ROOM_LINES, approvedTurnText, asShown, authorLabel, batchWords, consentable, foldBatch, redactPaths, requestIdFrom, roomCard, stripHidden, type RoomLine,
+  ROOM_LINES, approvedTurnText, asShown, authorLabel, batchWords, consentable, foldBatch, oneLine, redactPaths, requestIdFrom, roomCard, stripHidden, type RoomLine,
 } from '../../lib/telegram/rooms.js';
-import { TG_UPLOAD_MAX_BYTES, type ButtonRecord } from '../../lib/telegram/contract.js';
+import { type ButtonRecord } from '../../lib/telegram/contract.js';
 import { identityFor } from '../telegram/identity.js';
 import { appChatRefusal } from '../../lib/apps/chat-store.js';
 import { telegramOwnText, type ActiveBinding, type TelegramHub } from '../telegram/hub.js';
 import type { SuperId } from '../../lib/super/types.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
 import { ACCESS_SCOPE_RE, personOf, readAccess, writeAccess, type AccessLine } from '../../lib/access/profiles.js';
-import { gateVerdict, judgeLines, missingDomains, scopeLines, type DomainMap } from '../../lib/access/domains.js';
+import { coveredByGrants, domainNames, gateVerdict, isDomainId, judgeLines, missingDomains, scopeLines, type DomainId, type DomainMap, type MessageDomain } from '../../lib/access/domains.js';
 import { EGRESS_FAILED, SCOPE_FAILED, type ScopeResult } from '../../lib/access/judge.js';
 import {
-  CHOICE_LABELS, accessCardButtons, accessCardHtml, accessChoiceLabel, draftCardButtons, draftCardHtml, draftShowsWhole, requestCardButtons, typedPromptHtml, type AccessButtonChoice,
+  CHOICE_LABELS, accessCardButtons, accessCardHtml, accessChoiceLabel, alwaysDoLabel, draftCardButtons, draftCardHtml, draftShowsWhole, requestCardButtons, typedPromptHtml, type AccessButtonChoice,
 } from '../../lib/access/card-text.js';
 import { claudeJudge, judged, type AccessJudge } from '../access/judge-run.js';
 import {
@@ -201,7 +203,12 @@ export interface RoomDeps {
 
 type VoiceNote = { file_id?: string; file_size?: number; duration?: number };
 /** A member's request still waiting on the owner's card (open or held). His own never waits. */
+/** A request's catalog domains (what its card's "Hep yap" grants); anything else read is dropped. */
+const requestDomains = (q: Pick<RoomRequest, 'domains'>): DomainId[] => (q.domains ?? []).filter(isDomainId);
 const waitsOnOwner = (q: RoomRequest): boolean => (q.status === 'open' || q.status === 'held') && !q.own;
+/** What a person's request carries to {@link RoomRunner.newRequest}: the domains its message names
+ *  (the scope judge's) and whether the owner's press on a card just approved these very words. */
+interface RequestGrant { domains: readonly MessageDomain[]; pressed: boolean }
 /** A waiting item of a room, in arrival order: a person's text, their voice note (heard in the
  *  drain), or work an owner's card answer queued behind the room's running turn. */
 type Who = { authorId: number; author: string; personId: string; thread?: string };
@@ -218,7 +225,7 @@ interface RoomState {
  *  parts an earlier say of it already put there (skipped, never twice); `notSent` with `why`: the
  *  parts the room did not take and the reason; the request stays open for a say of only those parts. `pendingReview`: a non-owner's result went
  *  to the owner as a draft card first (G1b). */
-export type RoomSayResult = { ok: true; group: string; sent?: string[]; alreadySent?: string[]; notSent?: string[]; why?: Record<string, string>; pendingReview?: true } | { ok: false; status: number; error: string; message: string };
+export type RoomSayResult = { ok: true; group: string; sent?: string[]; alreadySent?: string[]; notSent?: string[]; why?: Record<string, string>; pendingReview?: true; /** The voice went as TEXT: why (never a bare "voice sent"). */ voiceAsText?: string } | { ok: false; status: number; error: string; message: string };
 
 /** Telegram's limit for one message, after the HTML escape. */
 const TG_TEXT_MAX = 4096;
@@ -235,75 +242,6 @@ export function splitEscaped(text: string, max = TG_TEXT_MAX): string[] {
   }
   if (cur) out.push(cur);
   return out;
-}
-
-/** The most one `room say` may attach in all (the one send limit, 49 MB). */
-export const ROOM_FILES_MAX_BYTES = TG_UPLOAD_MAX_BYTES;
-const PHOTO_EXT: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
-const CONTENT_EXT: Record<string, string> = { ...PHOTO_EXT, '.gif': 'image/gif', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
-
-/** A file name that holds keys or credentials, whatever folder it is in. */
-const SECRET_NAME_RE = /^(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.pgpass|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*credentials.*|.*secrets?\.json|.*\.(?:pem|key|p12|pfx|keychain))$/i;
-
-/** Where a group file may come from: the project, the media-only folders of his private chat, and
- *  the brain (whose private pages stay closed). */
-export interface RoomFileRules {
-  projectRoot: string;
-  mediaRoots: readonly string[];
-  brain?: string | null;
-  isGitIgnored?: (root: string, rel: string) => boolean;
-}
-
-/**
- * The files a `room say` names, read whole BEFORE anything is sent (a bad one refuses the say, so
- * nothing half-lands). THE rule of his private chat (`files.ts` `readOutbound`, owner 2026-11-21:
- * "atabilmesi gerektiğini düşünüyorum"): inside the project, or a picture, clip or PDF from the
- * folders a Super's screenshots live in (linked repos, worktrees, the temp folders); never a
- * symlink, a hardlink, `.git`, the secret class or a git-ignored project file. Because others read
- * the group, also never a dot file or a key file by name, never empty, and inside the brain only a
- * page the room may read (`quickReadable`: never `people/`, `lab/`, `inbox/`) or a picture, clip or
- * PDF the Super made under `tmp/` or a task's `state/assets/`; together within Telegram's upload size.
- */
-export function readRoomFiles(paths: readonly string[], rules: RoomFileRules): { ok: true; files: { file: UploadFile; photo: boolean; path: string }[] } | { ok: false; message: string } {
-  const real = (a: string) => { try { return realpathSync.native(a); } catch { return null; } };
-  const brainReal = rules.brain ? real(rules.brain) : null;
-  const under = (p: string, r: string) => p === r || p.startsWith(r.endsWith(sep) ? r : r + sep);
-  const out: { file: UploadFile; photo: boolean; path: string }[] = [];
-  let total = 0;
-  for (const raw of paths) {
-    const p = resolve(rules.projectRoot, raw);
-    const name = basename(p);
-    let st;
-    try { st = lstatSync(p); } catch { return { ok: false, message: `no such file: ${name}` }; }
-    if (st.isSymbolicLink() || !st.isFile()) return { ok: false, message: `not a plain file: ${name}` };
-    if (st.size === 0) return { ok: false, message: `${name} is empty` };
-    const r = readOutbound(p, {
-      roots: [rules.projectRoot], projectRoot: rules.projectRoot, mediaRoots: rules.mediaRoots,
-      maxBytes: ROOM_FILES_MAX_BYTES, ...(rules.isGitIgnored ? { isGitIgnored: rules.isGitIgnored } : {}),
-    });
-    if (!r.ok) return { ok: false, message: `${name} may not go to a group (${r.reason})` };
-    const at = real(p) ?? p;
-    if (basename(at).startsWith('.') || SECRET_NAME_RE.test(basename(at))) return { ok: false, message: `${name} may not go to a group` };
-    // Under a dot folder (`.claude/`, `.vscode/`, `.cursor/`: settings, MCP configs) only a picture,
-    // clip or PDF, the way his private chat sends a worktree's screenshots.
-    if (r.file.rel.split('/').slice(0, -1).some((seg) => seg.startsWith('.')) && !MEDIA_FILE.test(at)) return { ok: false, message: `${name} may not go to a group` };
-    // Inside ANY brain (this project's, or a worktree's or a linked repo's copy of `_dream_context/`):
-    // only a page the room may read, or a picture, clip or PDF the Super made under `tmp/` or a
-    // task's `state/assets/`.
-    const segs = (brainReal && under(at, brainReal) ? ['_dream_context', ...relative(brainReal, at).split(sep)] : at.split(sep));
-    const bi = segs.lastIndexOf('_dream_context');
-    if (bi >= 0) {
-      const rel = segs.slice(bi + 1).join('/');
-      const made = MEDIA_FILE.test(rel) && (rel.startsWith('tmp/') || rel.startsWith('state/assets/'));
-      if (!made && !quickReadable(rel)) return { ok: false, message: `${name} is a private page of the brain` };
-    }
-    total += r.file.data.length;
-    if (total > ROOM_FILES_MAX_BYTES) return { ok: false, message: 'the files are larger than Telegram takes (49 MB in all)' };
-    const ext = extname(name).toLowerCase();
-    const type = CONTENT_EXT[ext];
-    out.push({ file: { name: r.file.name, data: r.file.data, ...(type ? { contentType: type } : {}) }, photo: !!PHOTO_EXT[ext], path: p });
-  }
-  return { ok: true, files: out };
 }
 
 /** A local picture written into a result (`![name](path)`) as in his private chat: its path goes
@@ -594,16 +532,24 @@ export class RoomRunner {
     return { ...judge, verdict: gateVerdict(judge, p) };
   }
 
-  /** An allowed person's message, its verdict known: Onayla, a refusal, the owner, or an answer. */
-  private async dispatch(c: RoomCarrier, personId: string, batch: RoomLine[], p: PersonNow, verdict: ScopeResult, st: RoomState | null, once?: string): Promise<void> {
+  /**
+   * An allowed person's message, its verdict known: Onayla, a refusal, the owner, or an answer.
+   * `pressed`: the owner just answered a card that showed these words (Always, Just this question,
+   * or his own line that now covers them): that press is his yes for this request too, so a
+   * request to do something never gets a second card behind it.
+   */
+  private async dispatch(c: RoomCarrier, personId: string, batch: RoomLine[], p: PersonNow, verdict: ScopeResult, st: RoomState | null, once?: string, pressed = false): Promise<void> {
     const last = batch[batch.length - 1];
-    if (verdict.kind === 'change') { await this.newRequest(c, batch, verdict.topic); return; }
+    // A refusal (a refused domain, or one of his own "never" lines) is never covered by a grant:
+    // such a request keeps its card, as before.
+    const grant: RequestGrant = verdict.verdict === 'refused' ? { domains: [], pressed: false } : { domains: verdict.domains ?? [], pressed };
+    if (verdict.kind === 'change') { await this.newRequest(c, batch, verdict.topic, undefined, grant); return; }
     if (verdict.verdict === 'refused') { await c.line(ROOM_LINES.cannotShare, last.thread); return; }
     if (verdict.verdict !== 'inside' && once === undefined) {
       await this.openAccessCard(c, personId, last.author, [asShown(batchWords(batch))], verdict, p, false, last.thread);
       return;
     }
-    await this.answerTurn(c, personId, batch, p, st, once);
+    await this.answerTurn(c, personId, batch, p, st, once, grant);
   }
 
   /** A silenced person hears the fixed line once per room, then nothing. */
@@ -634,7 +580,7 @@ export class RoomRunner {
 
   /** The room agent answers ONE person (G3a): their own session, their lines, the ticked tools;
    *  its `say` passes the egress judge (G1); its `request` becomes the Onayla card. */
-  private async answerTurn(c: RoomCarrier, personId: string, batch: RoomLine[], p: PersonNow, st: RoomState | null, once?: string): Promise<void> {
+  private async answerTurn(c: RoomCarrier, personId: string, batch: RoomLine[], p: PersonNow, st: RoomState | null, once?: string, grant?: RequestGrant): Promise<void> {
     const ab = c.agent;
     const last = batch[batch.length - 1];
     const thread = last.thread;
@@ -675,7 +621,7 @@ export class RoomRunner {
       if (!run.answer) { await c.line(ROOM_LINES.cannotAnswer, thread); return; }
       const paths = this.privatePaths(root, brainReal);
       if (run.answer.request) {
-        await this.newRequest(c, batch, redactPaths(run.answer.request.summary, paths));
+        await this.newRequest(c, batch, redactPaths(run.answer.request.summary, paths), undefined, grant);
         return;
       }
       const say = redactPaths(run.answer.say, paths).trim();
@@ -897,6 +843,7 @@ export class RoomRunner {
     const typed = choice === 'typed' ? (text ?? '').trim() : '';
     if (choice === 'typed' && !typed) return { ok: false, error: 'invalid' };
     if (choice === 'approve' || choice === 'reject') return this.answerRequestCard(scope, cardId, choice, via);
+    if (choice === 'always' && getCard(scope, cardId, this.hub.home)?.card === 'request') return this.answerRequestCard(scope, cardId, choice, via);
     const card = claimCard(scope, cardId, choice, via, this.hub.home, this.hub.now());
     if (!card) return { ok: false, error: 'stale' };
     // The copy's bot (presses, the close, his saved line's echo); the room by the card's agent.
@@ -945,12 +892,22 @@ export class RoomRunner {
       return;
     }
     const p = await this.personNow(c, card.person);
+    // His press approves only the words the card was opened with: words the person added while it
+    // waited (joined onto the card, never onto its Telegram copy) are judged again and get no press,
+    // so a request in them reaches the Super only through his grants or its own Onayla card.
+    const seen = card.words.length <= 1;
+    if (!seen && (choice === 'always' || choice === 'once')) {
+      const again = await this.scopeOf(card.personLabel, p, card.words.join('\n'));
+      await this.dispatch(c, card.person, batch, p, again, null, choice === 'once' ? card.topic || 'bu soru' : undefined, false);
+      return;
+    }
     const pressed: ScopeResult = { kind: card.kind, topic: card.topic, verdict: 'inside', domains: card.domains ?? [] };
-    if (choice === 'always') { await this.dispatch(c, card.person, batch, p, pressed, null); return; }
-    if (choice === 'once') { await this.dispatch(c, card.person, batch, p, pressed, null, card.topic || 'bu soru'); return; }
-    // "Kendim yazayım": the question is judged again against the line he wrote.
+    if (choice === 'always') { await this.dispatch(c, card.person, batch, p, pressed, null, undefined, true); return; }
+    if (choice === 'once') { await this.dispatch(c, card.person, batch, p, pressed, null, card.topic || 'bu soru', true); return; }
+    // "Kendim yazayım": the question is judged again against the line he wrote; when his line
+    // covers it (and the card showed every word), his press was the yes for it.
     const verdict = await this.scopeOf(card.personLabel, p, card.words.join('\n'));
-    await this.dispatch(c, card.person, batch, p, verdict, null);
+    await this.dispatch(c, card.person, batch, p, verdict, null, undefined, seen && verdict.verdict === 'inside');
   }
 
   /** A draft card's Gönder: exactly the text it showed, its voice and its files, then the request closes. */
@@ -986,20 +943,31 @@ export class RoomRunner {
 
   // ── Requests (C5, D6, D7, D9) ──
 
-  private async newRequest(c: RoomCarrier, batch: RoomLine[], summary: string, arrivedAt?: number): Promise<void> {
+  /**
+   * A request to do something reaches the Super. The owner's own goes at once; a person's goes at
+   * once too when the owner already said yes (rule 2juqp6yltw): he just pressed a card that showed
+   * these words, or the person's granted domains cover every domain the request names. Only then
+   * no card: anything else (an `other` domain, a domain not granted, no domain read) gets the
+   * Onayla card, whose "Hep yap" grants the missing domains for good.
+   */
+  private async newRequest(c: RoomCarrier, batch: RoomLine[], summary: string, arrivedAt?: number, grant?: RequestGrant): Promise<void> {
     const ab = c.agent;
     const last = batch[batch.length - 1];
     const thread = last.thread;
     const sup = ab.superRef();
     if (!sup) { await c.line(ROOM_LINES.cannotAnswer, thread); return; }
     const owner = await ab.ownerName();
-    const record = readRoom(ab.scope, ab.target, c.key, this.hub.home);
     // The owner's own words (every line of the batch from his bound carrier account, by id): his
     // message IS the approval. No card, no "özelden sordum": the turn goes to his Super now, never
     // behind a member's request waiting on him. A member's line in the batch keeps the card.
     const own = batch.every((l) => c.isOwner(l.personId ?? tgPerson(l.authorId)));
-    // D9: a member's request waits behind every one not yet answered (open or held), in order.
-    const held = !own && record.requests.some(waitsOnOwner);
+    // The person's standing yes, read now (a card answered a moment ago has already written it).
+    const asker = !own && grant ? await this.personNow(c, last.personId ?? tgPerson(last.authorId)) : null;
+    const byGrant = !!asker && asker.status === 'allowed' && (grant!.pressed || coveredByGrants(grant!.domains, asker));
+    const record = readRoom(ab.scope, ab.target, c.key, this.hub.home);
+    // D9: a member's request waits behind every one not yet answered (open or held), in order;
+    // one the owner already said yes to waits on nobody.
+    const held = !own && !byGrant && record.requests.some(waitsOnOwner);
     const req: RoomRequest = {
       id: this.mintId(record),
       status: held ? 'held' : 'open',
@@ -1020,6 +988,11 @@ export class RoomRunner {
     if (thread) req.thread = thread;
     if (own && last.msgId) req.msgId = last.msgId;
     if (last.context) req.context = last.context;
+    // His standing yes: written only here, by the check above, never by a judge or a room agent.
+    if (byGrant) req.pressed = { via: 'grant', at: Date.now() };
+    // What the card's "Hep yap" would grant: the request's grantable domains the person lacks.
+    const missing = !own && !byGrant && grant ? missingDomains(grant.domains, asker) : [];
+    if (missing.length) req.domains = missing;
     // An own request left open by a restart mid-delivery has nobody to close it: it goes too.
     // An answered request stays FOLLOW_UP_KEEP_MS (its words are already gone): a later result of
     // the same job ("I'll tell you when it is done") still lands in its thread.
@@ -1029,6 +1002,15 @@ export class RoomRunner {
     if (own) {
       // In flight from here: no re-offer sends a card for it while it is delivered.
       this.inFlight.add(req.id);
+      void ab.enqueue(() => this.deliver(c, req.id, c.title() ?? '', owner))
+        .finally(() => this.inFlight.delete(req.id));
+      return;
+    }
+    if (byGrant) {
+      // No card: the room hears it started (on delivery), the owner only hears what started and why.
+      this.inFlight.add(req.id);
+      const named = (grant!.domains.filter(isDomainId) as DomainId[]);
+      if (!grant!.pressed) await ab.notice('info', ROOM_LINES.grantedRequest(oneLine(last.author), oneLine(c.title() ?? ''), domainNames(named, 'tr'), req.summary === '—' ? oneLine(req.words, 200) : req.summary)).catch(() => undefined);
       void ab.enqueue(() => this.deliver(c, req.id, c.title() ?? '', owner))
         .finally(() => this.inFlight.delete(req.id));
       return;
@@ -1092,7 +1074,9 @@ export class RoomRunner {
     const ab = c.ab;
     const { messages } = roomCard(req, c.title() ?? '');
     for (const m of messages.slice(0, -1)) await this.hub.send(ab, m);
-    const recId = await this.hub.sendButtons(ab, messages[messages.length - 1], [['Onayla', 'Reddet']], { kind: 'room-request', requestId: req.id, singleUse: true }, { chatId: c.key });
+    // THE same buttons as a Slack channel's card (Onayla / Reddet, and "Hep yap" when it can grant).
+    const { rows } = requestCardButtons({ domains: requestDomains(req) });
+    const recId = await this.hub.sendButtons(ab, messages[messages.length - 1], rows, { kind: 'room-request', requestId: req.id, singleUse: true }, { chatId: c.key });
     const mid = this.hub.buttonMessageId(recId);
     const record = readRoom(ab.scope, ab.target, c.key, this.hub.home);
     const q = record.requests.find((x) => x.id === req.id);
@@ -1112,6 +1096,7 @@ export class RoomRunner {
       id: newCardId(), card: 'request', bot: c.agent.key, target: c.agent.target, room: c.key, roomTitle: title, carrier: c.kind,
       person: req.personId ?? tgPerson(req.authorId), personLabel: req.authorLabel, isNew: false, firstInRoom: false,
       words: [req.words], topic: '', kind: 'change', summary: req.summary, requestId: req.id, wordsHash: requestHash(req),
+      ...(requestDomains(req).length ? { domains: requestDomains(req) } : {}),
       ...(req.thread ? { thread: req.thread } : {}), at: this.hub.now(),
     };
     putCard(scope, card, this.hub.home);
@@ -1119,12 +1104,20 @@ export class RoomRunner {
     if (!copy) return;
     const { messages } = roomCard(req, title);
     try { for (const m of messages.slice(0, -1)) await this.hub.send(copy, m); } catch { return; }
-    const { rows, choices } = requestCardButtons();
+    const { rows, choices } = requestCardButtons({ domains: card.domains });
     await this.sendCopy(c.agent, card, messages[messages.length - 1], rows, choices);
   }
 
-  /** Onayla / Reddet on a request card, from the Mac (owner key) or its Telegram copy (presser-checked). */
-  private async answerRequestCard(scope: string, cardId: string, choice: 'approve' | 'reject', via: 'telegram' | 'mac'): Promise<{ ok: true; label: string } | { ok: false; error: 'stale' | 'invalid' }> {
+  /** "Hep yap": the request's domains become the person's for good (his press is the proof), and
+   *  the person is allowed. The next request in those domains goes without a card. */
+  private grantRequestDomains(scope: string, person: string, domains: readonly DomainId[]): void {
+    const proof = { owner: true as const, via: 'card' as const };
+    for (const d of domains) writeAccess(scope, { op: 'domain', person, domain: d, state: 'grant' }, proof, this.hub.home);
+    if (domains.length) writeAccess(scope, { op: 'status', person, status: 'allowed' }, proof, this.hub.home);
+  }
+
+  /** Onayla / Reddet / Hep yap on a request card, from the Mac (owner key) or its Telegram copy (presser-checked). */
+  private async answerRequestCard(scope: string, cardId: string, choice: 'approve' | 'reject' | 'always', via: 'telegram' | 'mac'): Promise<{ ok: true; label: string } | { ok: false; error: 'stale' | 'invalid' }> {
     const open = getCard(scope, cardId, this.hub.home);
     if (!open || open.card !== 'request' || open.answered || !open.requestId) return { ok: false, error: 'stale' };
     const c = this.registry.find(open.bot, open.room);
@@ -1135,7 +1128,8 @@ export class RoomRunner {
     if (!req || req.status !== 'open' || requestHash(req) !== open.wordsHash) return { ok: false, error: 'stale' };
     const card = claimCard(scope, cardId, choice, via, this.hub.home, this.hub.now());
     if (!card) return { ok: false, error: 'stale' };
-    const label = CHOICE_LABELS[choice];
+    const label = choice === 'always' ? alwaysDoLabel(card.domains ?? []) : CHOICE_LABELS[choice];
+    if (choice === 'always') this.grantRequestDomains(scope, card.person, card.domains ?? []);
     const copyAb = this.hub.active.get(copyBotOf(card) as never) ?? null;
     if (via === 'mac' && copyAb && card.tg) await this.hub.closeAnswered(copyAb, card.tg.messageId, closedCardHtml(`✓ ${label} (Mac)`, cardAbout(`${card.personLabel} · ${card.roomTitle}`))).catch(() => false);
     const owner = await c.agent.ownerName();
@@ -1201,7 +1195,12 @@ export class RoomRunner {
         await this.promoteHeld(c);
         return '✗ Reddedildi';
       }
-      if (idx !== 0) return ROOM_LINES.cardStale;
+      // idx 2 is "Hep yap" (only on a card that named grantable domains): Onayla, plus the
+      // request's domains become the person's for good.
+      const always = idx === 2 ? requestDomains(req) : [];
+      if (idx !== 0 && !always.length) return ROOM_LINES.cardStale;
+      const person = req.personId ?? tgPerson(req.authorId);
+      if (always.length) this.grantRequestDomains(ab.scope, person, always);
       // G0: his press on the card that showed these words, marked by THIS handler only.
       req.pressed = { via: 'telegram', at: Date.now() };
       writeRoom(ab.scope, ab.target, record, this.hub.home);
@@ -1209,7 +1208,7 @@ export class RoomRunner {
       delivering = true;
       void c.agent.enqueue(() => this.deliver(c, id, title, owner))
         .finally(() => this.inFlight.delete(id));
-      return '✓ Onaylandı, iletiliyor';
+      return always.length ? `✓ ${alwaysDoLabel(always)}, iletiliyor` : '✓ Onaylandı, iletiliyor';
     } finally {
       if (!delivering) this.inFlight.delete(id);
     }
@@ -1271,7 +1270,8 @@ export class RoomRunner {
     if (notice) now.ownNoticed = true;
     writeRoom(ab.scope, ab.target, now, this.hub.home);
     // His own: a reaction on his message says it started; only when it does not land is it said in words.
-    if (!cur.own) await c.line(ROOM_LINES.approved(owner), cur.thread);
+    // A request his granted domains covered had no card: the room hears it started, not a press.
+    if (!cur.own) await c.line(cur.pressed?.via === 'grant' ? ROOM_LINES.started : ROOM_LINES.approved(owner), cur.thread);
     else if (!(cur.msgId && await c.react(cur.msgId).catch(() => false))) await c.line(ROOM_LINES.started, cur.thread);
     if (notice) await c.line(ROOM_LINES.ownVisible, cur.thread);
     this.inFlight.delete(requestId);
@@ -1366,6 +1366,7 @@ export class RoomRunner {
     const before = new Set(followUp ? [] : req.said ?? []);
     const skipped: string[] = [];
     const sent: string[] = [];
+    let voiceAsText: string | undefined;
     try {
       if (say) {
         if (before.has('text')) skipped.push('text');
@@ -1376,7 +1377,10 @@ export class RoomRunner {
         if (before.has('voice')) skipped.push('voice');
         else {
           const how = await this.speakTo(c, spoken, req.thread);
-          if (how) { landed.push(`${how === 'voice' ? '🔊' : '🔊✎'} ${spoken.text}`); sent.push('voice'); }
+          if (how) {
+            landed.push(`${how.how === 'voice' ? '🔊' : '🔊✎'} ${spoken.text}`); sent.push('voice');
+            if (how.how === 'text') voiceAsText = how.why;
+          }
           else { notSent.push('voice'); why.voice = `${carrierName(c.kind)} did not take the voice`; }
         }
       }
@@ -1407,7 +1411,7 @@ export class RoomRunner {
     const quote = splitEscaped(landed.join('\n\n'), 3800 - head.length);
     await ab.echo(`${head}\n<blockquote>${quote[0] ?? ''}${quote.length > 1 ? '…' : ''}</blockquote>`).catch(() => undefined);
     if (!notSent.length) await this.promoteHeld(c);
-    return { ok: true, group: title, sent, ...(skipped.length ? { alreadySent: skipped } : {}), ...(notSent.length ? { notSent, why } : {}) };
+    return { ok: true, group: title, sent, ...(skipped.length ? { alreadySent: skipped } : {}), ...(notSent.length ? { notSent, why } : {}), ...(voiceAsText ? { voiceAsText } : {}) };
   }
 
   /** A result's text into the room, as many messages as it needs; true only when every one landed. */
@@ -1420,21 +1424,24 @@ export class RoomRunner {
    * chat hears), sent as a voice message. Anything that stops the voice sends its words as text
    * instead, and the owner hears why privately: a voice asked for never ends in silence.
    */
-  private async speakTo(c: RoomCarrier, v: { title: string; text: string }, thread?: string): Promise<'voice' | 'text' | false> {
+  private async speakTo(c: RoomCarrier, v: { title: string; text: string }, thread?: string): Promise<{ how: 'voice' } | { how: 'text'; why: string } | false> {
     let r: SpeakSummaryResult = { ok: false, reason: 'failed' };
+    // Why its words went as text instead, for the agent that said it (owner 2026-12-18).
+    let why = `${carrierName(c.kind)} rooms take no voice here`;
     if (c.voices) {
       c.typing('record_voice');
       try {
         const speak = this.deps.speak ?? this.hub.deps.speakSummary ?? ((t: string) => speakSummary(t, { home: this.hub.home, signal: AbortSignal.timeout(VOICE_DEADLINE_MS) }));
         r = await speak(v.text);
-      } catch { r = { ok: false, reason: 'failed' }; }
-      if (r.ok && await c.voice({ caption: voiceCaptionHtml(v), ogg: r.ogg, seconds: r.seconds }, thread)) return 'voice';
+      } catch (e) { r = { ok: false, reason: 'failed', why: [causeFromError(e, { what: 'the voice' })] }; }
+      if (r.ok && await c.voice({ caption: voiceCaptionHtml(v), ogg: r.ogg, seconds: r.seconds }, thread)) return { how: 'voice' };
+      why = r.ok ? `the voice was made but ${carrierName(c.kind)} did not take the audio` : voiceFailureWhy(r);
     }
     const asText = await this.sendLong(c, v.title ? `${v.title}\n${v.text}` : v.text, thread);
     if (!asText) return false;
     // Told only when its words truly went as text (a refused text is a part not sent).
     if (c.voices && (r.ok || r.reason !== 'nothing_speakable')) await c.agent.notice('warn', ROOM_LINES.voiceAsText(c.title() ?? '')).catch(() => undefined);
-    return 'text';
+    return { how: 'text', why };
   }
 
   /** A Telegram group stops (unbound, kicked, "Gruptan çıkar"). */

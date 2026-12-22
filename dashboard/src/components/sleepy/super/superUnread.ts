@@ -81,12 +81,18 @@ export function unreadUnits(
     mainBatches?: readonly string[];
     /** Where a new conversation opens after a handoff (groupSuperEventTurns `breaks`). */
     breaks?: ReadonlySet<string>;
+    /** The event turns whose verdict raised his count on the server (notice.ts, okunmadi-sayisi
+     *  C4/D7). Given: an event turn is a unit only when its batch is here, nothing under a silent
+     *  one is, and a turn's prose is ONE unit (its last block), as the server counts one reply per
+     *  turn. Absent (an older server, a phone mirror): every event turn and every block, as before. */
+    countBatches?: readonly string[];
   },
 ): UnreadUnit[] {
   const folded = new Set<string>();
   const anchors = new Map<string, string>();
   /** Items under a main batch: the event turn itself and every item up to the next user item. */
   const forMain = new Set<string>();
+  if (opts.countBatches) return countedUnits(items, { ...opts, countBatches: opts.countBatches });
   if (opts.mainBatches?.length) {
     const main = new Set(opts.mainBatches);
     const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(items.map((it) => it.id)), breaks: opts.breaks });
@@ -121,6 +127,59 @@ export function unreadUnits(
     const anchor = anchors.get(it.id);
     if (anchor) units.push({ key: anchor, ts, itemId: it.id, question: null });
     else if (it.kind === 'text' && it.done && it.text?.trim() && !folded.has(it.id)) units.push({ key: `t:${keyOf(it)}`, ts, itemId: it.id, question: null });
+  }
+  for (const q of opts.openQuestions) units.push({ key: `q:${q.id}`, ts: q.createdAt, itemId: null, question: q.id });
+  return units.sort((a, b) => a.ts - b.ts);
+}
+
+/**
+ * The units under the server's verdict (okunmadi-sayisi C4, D7): ONE unit per turn that raised his
+ * count, as the server counts it. A turn he opened (his message) is its last finished prose block.
+ * A server-opened turn (an event, an owed answer) is a unit only when its batch is in
+ * `countBatches`: on its event line when the pane folds (the line it is folded under, when a
+ * repeat folded it into an earlier one), else its last prose block. Nothing under a silent or a
+ * main-work turn is a unit. Open questions are units as always.
+ */
+function countedUnits(
+  items: readonly UnreadItem[],
+  opts: { fold: boolean; ownerBatches: readonly string[]; openQuestions: ReadonlyArray<{ id: string; createdAt: number }>; mainBatches?: readonly string[]; breaks?: ReadonlySet<string>; countBatches: readonly string[] },
+): UnreadUnit[] {
+  const counting = new Set(opts.countBatches);
+  const main = new Set(opts.mainBatches ?? []);
+  // Every server turn on its own (nothing folded), to know where each one starts.
+  const { groups: turns } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(items.map((it) => it.id)), breaks: opts.breaks });
+  // The line each item is drawn under when the pane folds (a repeat folds into an earlier line).
+  const lineOf = new Map<string, { anchor: string; full: boolean }>();
+  if (opts.fold) {
+    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(), breaks: opts.breaks });
+    for (const g of groups.values()) for (const id of [g.anchor, ...g.folded]) lineOf.set(id, { anchor: g.anchor, full: g.full });
+  }
+  const units: UnreadUnit[] = [];
+  let opened = false;
+  /** The running turn: does it count, and where its prose unit sits in `units` (-1 = none yet). */
+  let counts = false;
+  let prose = -1;
+  for (const it of items) {
+    const turn = turns.get(it.id);
+    if (turn) {
+      opened = true;
+      counts = turn.batch !== null && counting.has(turn.batch) && !main.has(turn.batch);
+      prose = -1;
+      const line = lineOf.get(it.id);
+      if (counts && line && !line.full) {
+        // Drawn as a line: the line is the unit, its prose stays behind it.
+        units.push({ key: `e:${msgRef(`b|${turn.batch}`)}`, ts: it.ts ?? 0, itemId: line.anchor, question: null });
+        counts = false;
+      }
+      continue;
+    }
+    if (it.kind === 'user') { opened = true; counts = true; prose = -1; continue; }
+    if (opts.breaks?.has(it.id)) { counts = false; prose = -1; }
+    if (!opened || !counts) continue;
+    if (it.kind !== 'text' || !it.done || !it.text?.trim()) continue;
+    const unit: UnreadUnit = { key: `t:${keyOf(it)}`, ts: it.ts ?? 0, itemId: it.id, question: null };
+    if (prose >= 0) units[prose] = unit;
+    else { units.push(unit); prose = units.length - 1; }
   }
   for (const q of opts.openQuestions) units.push({ key: `q:${q.id}`, ts: q.createdAt, itemId: null, question: q.id });
   return units.sort((a, b) => a.ts - b.ts);
@@ -274,6 +333,17 @@ export const SERVER_WRITTEN_OPENINGS = [
 export function serverWrote(text: string): boolean {
   const words = text.trimStart();
   return !!superEventOf(words) || SERVER_WRITTEN_OPENINGS.some((p) => words.startsWith(p));
+}
+
+/** Did the turn that just ended start with a prompt the owner typed? Its opening is the newest
+ *  user item; a server-written one, or none, is not his (okunmadi-sayisi C10). */
+export function turnAnswersOwner(items: ReadonlyArray<{ kind: string; text?: string; superEvent?: unknown; serverPrompt?: unknown }>): boolean {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind !== 'user') continue;
+    return !it.superEvent && !it.serverPrompt && !serverWrote(it.text ?? '');
+  }
+  return false;
 }
 
 /**

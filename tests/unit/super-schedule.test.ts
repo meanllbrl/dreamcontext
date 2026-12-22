@@ -376,7 +376,7 @@ describe('the verb: super schedule', () => {
     const m = getAutomation(contextRoot, id, home)!;
     expect(checkApproval(projectRoot, m, home, 'run').approved).toBe(true);
     writeFileSync(m.path, readFileSync(m.path, 'utf-8').replaceAll('Özetle', 'Başka bir şey yap'));
-    const refused = await scheduleVerb(contextRoot, { op: 'change', id, at: '10:00' }, deps(s));
+    const refused = await scheduleVerb(contextRoot, { op: 'change', id, reply: 'telegram' }, deps(s));
     expect(refused).toMatchObject({ ok: false, error: 'changed_elsewhere' });
   });
 

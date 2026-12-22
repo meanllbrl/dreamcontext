@@ -3,7 +3,13 @@
  * nothing-lost.mjs: prove every rule and fact removed from an instruction file
  * still exists in a file the reader can reach.
  *
- *   node eval/instructions-slim/nothing-lost.mjs --target skill|sleep-agents|agents|briefings [--strict] [--root <dir>]
+ *   node eval/instructions-slim/nothing-lost.mjs --target skill|skills|sleep-agents|agents|briefings|events|hook [--strict] [--root <dir>] [--render <dir>]
+ *
+ * `events` and `hook` (talimat-yuku K1) compare RENDERED text, not source: the base tree's
+ * compose-turn render frozen into the baseline as `render.<part>.txt` (scripts/prompt-load/
+ * freeze-base.mjs), against the tree under test's render (`--render`, default
+ * tmp/prompt-load/current). A sentence that left an event note may live in the Super prompt; one
+ * that left a turn's hook output may live in the session-start block or a system prompt.
  *
  * `briefings` (2026-11-12, gece-duzeltme B7) checks the chat surface briefing, the mode and Super
  * briefings, the Super orchestration guide, and every product skill's `description:` (units read
@@ -58,11 +64,23 @@ const DESCRIBED_SKILLS = [
 /** What each target compares: baseline file → home files (repo-relative). A home written
  *  `description:<path>` is that file's frontmatter description; a group with `description: true`
  *  takes its units from the baseline's description instead of its body. */
-function targetGroups(target, root) {
+function targetGroups(target, root, verified, render) {
+  if (target === 'events' || target === 'hook') {
+    const cur = (part) => relative(root, join(render, `${part}.txt`));
+    const prefix = target === 'events' ? 'render.events.' : 'render.hook.';
+    const sys = ['sys.super', 'sys.surface', 'sys.super-member', 'sys.develop', 'sys.plan', 'sys.basic'].map((n) => cur(n.replace('.', '/')));
+    return [...verified].filter((n) => n.startsWith(prefix)).sort().map((n) => {
+      const part = n.slice('render.'.length, -'.txt'.length).replace('.', '/');
+      const homes = target === 'events'
+        ? [cur(part), ...sys, 'skill/references/super-orchestration.md', cur('events/telegram-turn')]
+        : [cur(part), cur('hook/session-start'), ...sys];
+      return { baseline: n, homes };
+    });
+  }
   if (target === 'briefings') {
     return [
       { baseline: 'chat-surface.ts', homes: ['src/server/chat-surface.ts', 'skill-draw/references/chat-html.md', 'skill-draw/SKILL.md'] },
-      { baseline: 'chat-modes.ts', homes: ['src/server/chat-modes.ts', 'skill/references/super-orchestration.md', 'src/server/chat-surface.ts'] },
+      { baseline: 'chat-modes.ts', homes: ['src/server/chat-modes.ts', 'skill/references/super-orchestration.md', 'src/server/chat-surface.ts', 'src/lib/super/telegram-turn.ts', 'src/lib/super/event-rules.ts'] },
       { baseline: 'super-orchestration.md', homes: ['skill/references/super-orchestration.md', 'src/server/chat-modes.ts'] },
       { baseline: 'skill-draw.SKILL.md', homes: ['skill-draw/SKILL.md', 'skill-draw/references/chat-html.md'] },
       ...DESCRIBED_SKILLS.map((d) => ({
@@ -78,7 +96,8 @@ function targetGroups(target, root) {
     return [{ baseline: 'SKILL.md', homes: ['skill/SKILL.md', ...refs, 'skill-agent-core/SKILL.md'] }];
   }
   if (target === 'sleep-agents') {
-    return ['sleep-tasks', 'sleep-product', 'sleep-state'].map((name) => ({
+    return ['sleep-tasks', 'sleep-product', 'sleep-state', 'sleep-coordinator', 'sleep-learn']
+      .filter((name) => verified.has(`${name}.md`)).map((name) => ({
       baseline: `${name}.md`,
       homes: [`agents/${name}.md`, ...SLEEP_SHARED_HOMES],
     }));
@@ -107,7 +126,30 @@ function targetGroups(target, root) {
       { baseline: 'agent-core-SKILL.md', homes: ['skill-agent-core/SKILL.md', 'src/lib/agent-guidance.ts'] },
     ];
   }
-  throw new UsageError('--target must be `skill`, `sleep-agents`, `agents` or `briefings`');
+  if (target === 'skills') {
+    // Every product skill but the main one (skill-denetimi 2026-12): a unit dropped from a
+    // SKILL.md may live in that skill's own reference files or, for the agent-core skill, in the
+    // main skill.
+    const mdIn = (dir) => {
+      const out = [];
+      const walk = (rel) => {
+        const abs = join(root, rel);
+        if (!existsSync(abs)) return;
+        for (const e of readdirSync(abs, { withFileTypes: true })) {
+          const r = `${rel}/${e.name}`;
+          if (e.isDirectory() && e.name !== 'template' && e.name !== 'node_modules') walk(r);
+          else if (e.isFile() && e.name.endsWith('.md') && r !== `${dir}/SKILL.md`) out.push(r);
+        }
+      };
+      walk(dir);
+      return out.sort();
+    };
+    return [...verified].filter((n) => n.startsWith('skill-') && n.endsWith('.SKILL.md')).sort().map((n) => {
+      const dir = n.slice(0, -'.SKILL.md'.length);
+      return { baseline: n, homes: [`${dir}/SKILL.md`, ...mdIn(dir)] };
+    });
+  }
+  throw new UsageError('--target must be `skill`, `skills`, `sleep-agents`, `agents`, `briefings`, `events` or `hook`');
 }
 
 /** A SKILL.md's frontmatter `description:` as one line ('' when it has none). */
@@ -121,20 +163,22 @@ function frontmatterDescription(text) {
 }
 
 function parseArgs(argv) {
-  const opts = { target: null, strict: false, root: DEFAULT_ROOT };
+  const opts = { target: null, strict: false, root: DEFAULT_ROOT, render: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--strict') opts.strict = true;
     else if (arg === '--target') opts.target = argv[++i] ?? null;
+    else if (arg === '--render') opts.render = resolve(argv[++i] ?? '');
     else if (arg === '--root') {
       const value = argv[++i];
       if (!value) throw new UsageError('--root needs a directory');
       opts.root = resolve(value);
     } else throw new UsageError(`Unknown argument: ${arg}`);
   }
-  if (!['skill', 'sleep-agents', 'agents', 'briefings'].includes(opts.target)) {
-    throw new UsageError('--target must be `skill`, `sleep-agents`, `agents` or `briefings`');
+  if (!['skill', 'skills', 'sleep-agents', 'agents', 'briefings', 'events', 'hook'].includes(opts.target)) {
+    throw new UsageError('--target must be `skill`, `skills`, `sleep-agents`, `agents`, `briefings`, `events` or `hook`');
   }
+  opts.render ??= join(opts.root, 'tmp', 'prompt-load', 'current');
   return opts;
 }
 
@@ -142,7 +186,13 @@ function parseArgs(argv) {
 function extractUnits(text, label) {
   const units = [];
   const seen = new Set();
-  for (const block of extractBlocks(text)) {
+  // A rendered turn (`render.*`, the events and hook targets) is line-based, never markdown
+  // paragraphs: a server data line (`- item=…`, no closing period) must not swallow the rule
+  // sentence on the next line into one unit (talimat-yuku C1 moved those rules).
+  const blocks = label.startsWith('render.')
+    ? text.split('\n').map((t, i) => ({ kind: 'item', text: t, line: i + 1 })).filter((bl) => bl.text.trim() !== '')
+    : extractBlocks(text);
+  for (const block of blocks) {
     const pieces = block.kind === 'row' ? block.cells : [block.text];
     for (const piece of pieces) {
       for (const sentence of splitSentences(piece)) {
@@ -259,7 +309,7 @@ function run(opts) {
   const results = [];
   const skippedHomes = new Set();
 
-  for (const group of targetGroups(opts.target, opts.root)) {
+  for (const group of targetGroups(opts.target, opts.root, verified, opts.render)) {
     const baseText = readBaseline(opts.root, verified, group.baseline);
     const units = extractUnits(group.description ? frontmatterDescription(baseText) : baseText, group.baseline);
     const homes = [];

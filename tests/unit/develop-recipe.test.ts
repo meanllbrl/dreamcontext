@@ -469,16 +469,16 @@ describe('no tick without evidence, in both recipes', () => {
 /**
  * 2026-10-24 (owner, model-efor report): a judge with no effort named inherited the lead's, so a
  * medium lead had medium reviewers. Every judge dispatch names its own: Opus high, the router
- * Sonnet low, and the agent definitions pin the same (agents/ frontmatter).
+ * Opus low (2026-12-19: sub-agents run on Opus), and the agent definitions pin the same (agents/ frontmatter).
  */
 describe('every judge names its model and effort, in both recipes', () => {
   for (const [name, recipe] of [['develop', D], ['fan-out', R]] as const) {
-    it(`${name}: reviewers, the team and the validator run Opus high; the router Sonnet low`, () => {
+    it(`${name}: reviewers, the team and the validator run Opus high; the router Opus low`, () => {
       const judges = [...recipe.matchAll(/`(reviewer|goal-validator)` (?:sub-agent )?\(([^)]*)\)/g)];
       expect(judges.length).toBeGreaterThanOrEqual(2);
       for (const [, , opts] of judges) expect(opts).toMatch(/model opus, effort high/);
       expect(recipe).toMatch(/sub-agent each \(model opus, effort high, not in the background\)/);
-      expect(recipe).toContain('ONE `review-router` sub-agent (Agent tool, model sonnet, effort low)');
+      expect(recipe).toContain('ONE `review-router` sub-agent (Agent tool, model opus, effort low)');
       expect(recipe).not.toMatch(/model opus(?!, effort)/);
     });
   }
@@ -490,7 +490,9 @@ describe('every judge names its model and effort, in both recipes', () => {
     for (const judge of ['reviewer', 'review-security', 'review-edge-cases', 'review-frontend', 'review-cloud-functions', 'goal-plan-reviewer', 'goal-validator']) {
       expect(fm(judge), judge).toMatch(/^model: opus\neffort: high$/m);
     }
-    expect(fm('review-router')).toMatch(/^model: sonnet\neffort: low$/m);
+    // 2026-12-19 (6abfc6309, sub-agent model rule): the definition runs on Opus and the recipe's
+    // dispatch names Opus too, so the two agree. The effort is what differs from the judges.
+    expect(fm('review-router')).toMatch(/^model: opus\neffort: low$/m);
   });
 });
 

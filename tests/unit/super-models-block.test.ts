@@ -10,13 +10,13 @@ describe('the block', () => {
   it('eco=plus carries the Eco Plus table and the escalation; eco=off hands the rows back', () => {
     const plus = renderModelsBlock('plus');
     expect(plus.startsWith('<super-models eco=plus>')).toBe(true);
-    expect(plus).toContain('REPLACES the Model rows');
+    expect(plus).toContain('REPLACES the claude column of the Model table');
     expect(plus).toContain('multi-file develop, a bug with a repro, analysis: `sonnet` `medium`');
     expect(plus).toContain('--model opus --effort high');
     expect(plus).toContain('super update <child> --model opus');
-    expect(plus).toContain('mid model');
+    expect(plus).toContain('Other tools: the Model table\'s cells');
     expect(plus).not.toMatch(/—/);
-    expect(renderModelsBlock('off')).toContain('Model rows of your briefing apply again');
+    expect(renderModelsBlock('off')).toContain('claude column applies again');
     expect(modelsStateIn(`x ${renderModelsBlock('off')} y ${renderModelsBlock('plus')}`)).toBe('plus');
   });
 

@@ -780,7 +780,7 @@ export interface AgendaRow {
   allowed?: true;
   /** An unanswered line: the debt the Super still owes him (`SuperOwed.id`), and what it is. */
   owed?: string;
-  owedKind?: 'msg' | 'result';
+  owedKind?: 'msg' | 'result' | 'step';
   at: number;
   /** A pad note's status of five (C1), who wrote it (`owner` = him), its day (`bornAt`, absent =
    *  `at`) and the job it follows (`for`). Absent on every other row. */
@@ -1506,7 +1506,7 @@ const CHILD_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
  *  prompt is present. `childId`: the id the server named for the child (it finds the child by it
  *  when this window's answer is lost); absent from an older server, then the window picks one. */
 export function delegateArgs(args: Record<string, unknown>): {
-  ok: true; prompt: string; mode: AgentSpawnMode; model: string; effort: string; title: string; mcp: string[]; tool?: string; childId?: string;
+  ok: true; prompt: string; mode: AgentSpawnMode; model: string; effort: string; title: string; mcp: string[]; tool?: string; childId?: string; account?: string;
 } | { ok: false; error: string } {
   const childId = typeof args.childId === 'string' && CHILD_ID_RE.test(args.childId) ? args.childId : undefined;
   const prompt = typeof args.prompt === 'string' ? args.prompt : '';
@@ -1515,7 +1515,9 @@ export function delegateArgs(args: Record<string, unknown>): {
   // eslint-disable-next-line no-control-regex
   const str = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n) : '');
   const title = str(args.title, MAX_TITLE) || str(args.brief, MAX_TITLE);
-  return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(otherToolOf(args.tool) ? { tool: args.tool as string } : {}), ...(childId ? { childId } : {}) };
+  // The tool account the server pinned (it offers the model and has room); only beside a tool.
+  const account = otherToolOf(args.tool) && typeof args.account === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(args.account) ? args.account : '';
+  return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(otherToolOf(args.tool) ? { tool: args.tool as string } : {}), ...(childId ? { childId } : {}), ...(account ? { account } : {}) };
 }
 
 /** The single-use prompt token the server minted for a delegate frame, or '' (an older server's

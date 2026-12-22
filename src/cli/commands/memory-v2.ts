@@ -1,7 +1,9 @@
 import type { Command } from 'commander';
+import { join } from 'node:path';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { memoryVersion } from '../../lib/memory-version.js';
 import { folderBytes, memoryV2PressedAt, readStoredReport, type StoredReport } from '../../lib/memory-v2-activate.js';
+import { moveOutcome } from '../../lib/memory-v2-outcome.js';
 
 /**
  * `dreamcontext memory v2 status` (plan hafiza-v2-ayar C6): read-only. There is no CLI turn-on
@@ -54,9 +56,16 @@ export function memoryV2StatusLines(
     lines.push('No move report on this Mac (the move was made on another one).');
     return lines;
   }
+  if (typeof report.recordsMoved === 'number') {
+    const para = report.notesBulleted ? ` (${report.notesBulleted} written as paragraphs, made list items first, no word changed)` : '';
+    const out = `${para}${report.notesRemoved ? `; ${report.notesRemoved} taken out of core/2.memory.md, their words kept in the records` : ''}`;
+    lines.push(`Memory notes carried into records: ${report.recordsMoved}${out}.`);
+  }
+  else lines.push('Memory notes carried into records: not yet (the next `dreamcontext update` carries them).');
   lines.push(`Tagged in the move: ${report.tagged} rules and notes.`);
   lines.push(`Left for the first V2 sleep: ${report.leftForSleep}.`);
   if (report.recordsBefore > 0) lines.push(`Records already kept before the move: ${report.recordsBefore}.`);
+  if (report.archived?.files.length) lines.push(`Old cloud search index moved into ${join(report.archived.dir, 'brain', '.embeddings')}: ${report.archived.files.join(', ')} (${(report.archived.bytes / 1024 / 1024).toFixed(1)} MB; nothing reads it since cloud search left recall).`);
   lines.push(...backupAndUndoLines(report, bytes));
   lines.push('The move to V2 itself cannot be turned off.');
   for (const w of report.warnings ?? []) lines.push(`Warning: ${w}`);
@@ -78,14 +87,19 @@ export function registerMemoryV2Command(memory: Command): void {
       const report = readStoredReport(root);
       const pressedHere = memoryV2PressedAt(root);
       const backupBytesNow = report?.backupDir ? folderBytes(report.backupDir) || null : null;
+      // What the move really did, counted now (never the fixed text of a "done").
+      const outcome = info.version === 2 ? moveOutcome(root, report) : null;
       if (opts.json) {
         console.log(JSON.stringify({
           ...info,
+          ...(outcome ? { outcome } : {}),
           ...(report ? { report: { ...report, ...(backupBytesNow !== null ? { backupBytes: backupBytesNow } : {}) } } : {}),
           ...(pressedHere ? { pressedHere } : {}),
         }));
         return;
       }
-      for (const line of memoryV2StatusLines(info, report, pressedHere, backupBytesNow)) console.log(line);
+      const lines = memoryV2StatusLines(info, report, pressedHere, backupBytesNow);
+      if (outcome) lines.splice(1, 0, outcome.line);
+      for (const line of lines) console.log(line);
     });
 }

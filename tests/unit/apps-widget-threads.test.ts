@@ -50,11 +50,13 @@ afterEach(() => {
 const modelIn = (exposed: string[] | null) => threadsWidgetModel(buildThreadsFeed({ ...threadsViewOpts(exposed), home, filters: { unread: true } }).posts);
 const summaryIn = (exposed: string[] | null) => unreadSummary({ ...threadsViewOpts(exposed), home });
 
+// Normal-priority posts here ask him (needs-yes): since okunmadi-sayisi (dd02fa3ba, owner 18 Dec)
+// only his posts, Priority ones and questions count, and the badge is what these tests compare.
 describe('threads-widget T2: the model equals the Threads badge', () => {
   it('count and Priority equal unreadSummary on the same view, a hidden project included; a reply makes a read post count again', () => {
     const urgent = appendPostEntry(orbit, '_super', { title: 'Urgent', text: 'now', priority: 'priority', now: at(30), home });
-    appendPostEntry(lumen, 'scribe-zeta', { title: 'FYI', text: 'a', now: at(20), home });
-    const read = appendPostEntry(lumen, 'scribe-zeta', { title: 'Old', text: 'b', now: at(40), home });
+    appendPostEntry(lumen, 'scribe-zeta', { title: 'FYI', text: 'a', postKind: 'needs-yes', now: at(20), home });
+    const read = appendPostEntry(lumen, 'scribe-zeta', { title: 'Old', text: 'b', postKind: 'needs-yes', now: at(40), home });
     const readRef = refOf(LUMEN, 'scribe-zeta', read.runId);
     markPostRead(readRef, readThreadDetail(readRef, { home })!.post.lastId, home);
     for (const view of [null, [LUMEN], [ORBIT, LUMEN]]) {
@@ -74,9 +76,9 @@ describe('threads-widget T2: the model equals the Threads badge', () => {
   });
 
   it('one face per author and project; badge = that author\'s unread; Priority first, then newest; a face opens its newest post', () => {
-    const a1 = appendPostEntry(lumen, 'scribe-zeta', { title: 'One', text: 'x', now: at(50), home });
-    const a2 = appendPostEntry(lumen, 'scribe-zeta', { title: 'Two', text: 'x', now: at(10), home });
-    appendPostEntry(orbit, 'scribe-zeta', { title: 'Same agent, other project', text: 'x', now: at(5), home });
+    const a1 = appendPostEntry(lumen, 'scribe-zeta', { title: 'One', text: 'x', postKind: 'needs-yes', now: at(50), home });
+    const a2 = appendPostEntry(lumen, 'scribe-zeta', { title: 'Two', text: 'x', postKind: 'needs-yes', now: at(10), home });
+    appendPostEntry(orbit, 'scribe-zeta', { title: 'Same agent, other project', text: 'x', postKind: 'needs-yes', now: at(5), home });
     appendPostEntry(orbit, '_super', { title: 'Big', text: 'x', priority: 'priority', now: at(60), home });
     const m = modelIn(null);
     expect(m.faces.map((f) => [f.project, f.n, f.priority])).toEqual([

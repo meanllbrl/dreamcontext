@@ -61,14 +61,14 @@ const rowVersions = (html: string): Array<[string, string]> =>
 
 describe('the chat-mode chip and menu', () => {
   it('a V1 project sees 8a99127b4\'s brief versions, a V2 project the current ones', () => {
-    expect(chip(1)).toContain('Mode Planner 2.5');
-    expect(chip(2)).toContain('Mode Planner 2.6');
-    expect(rowVersions(menu(1))).toEqual([['Basic', '1.0'], ['Planner', '2.5'], ['Developer', '2.0'], ['Train Me', '0.1']]);
-    expect(rowVersions(menu(2))).toEqual([['Basic', '1.0'], ['Planner', '2.6'], ['Developer', '2.1'], ['Train Me', '0.2']]);
+    expect(chip(1)).toContain('Mode Planner 2.6');
+    expect(chip(2)).toContain('Mode Planner 2.7');
+    expect(rowVersions(menu(1))).toEqual([['Basic', '1.0'], ['Planner', '2.6'], ['Developer', '2.0'], ['Train Me', '0.1']]);
+    expect(rowVersions(menu(2))).toEqual([['Basic', '1.0'], ['Planner', '2.7'], ['Developer', '2.1'], ['Train Me', '0.2']]);
   });
 
   it('with no version given they stay on the current rows (callers outside a project)', () => {
-    expect(chip()).toContain('Mode Planner 2.6');
+    expect(chip()).toContain('Mode Planner 2.7');
     expect(menu()).toBe(menu(2));
   });
 

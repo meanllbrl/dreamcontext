@@ -66,6 +66,14 @@ export interface MemoryV2Report {
   backupBytes: number;
   /** Live records already in `core/records.jsonl` before the press (written while the brain was V1). */
   recordsBefore: number;
+  /** Notes of `core/2.memory.md` the move carried into records (absent on a report written before this step existed). */
+  recordsMoved?: number;
+  /** Notes written as bold-lead paragraphs the press turned into bullets before carrying them (no word changed). */
+  notesBulleted?: number;
+  /** Carried notes the move took out of `core/2.memory.md` (their words stay in the store and the backup). */
+  notesRemoved?: number;
+  /** The old cloud index files the press moved into a backup folder (`dir`, absolute), and their size in bytes. */
+  archived?: { files: string[]; bytes: number; dir: string };
   /** A step after the mark that did not finish (healed by the next press or SessionStart). */
   warnings?: string[];
 }
@@ -79,6 +87,8 @@ export interface MemoryVersionPayload extends MemoryVersionInfo {
   press?: string;
   error?: { code: string; message: string };
   report?: MemoryV2Report;
+  /** What the move really did, counted now (V2 only): the verdict and its one line. */
+  outcome?: { verdict: 'carried' | 'partial' | 'nothing'; line: string; recordsMoved: number; notesLeft: number; recordsNow: number };
   /** Who finishes the move: a Super child, a chat tab the card opens, or nobody (yet). */
   session?: 'super' | 'app' | 'none';
   /** The server-built settle prompt, only with `session: 'app'` and only until claimed. */
@@ -87,6 +97,8 @@ export interface MemoryVersionPayload extends MemoryVersionInfo {
   ownVersion: string;
   /** The mark requires a version above `ownVersion`. */
   requiresNewer: boolean;
+  /** The move to V2 is offered here: a V2 project, or a V1 one on a Beta-channel Mac. */
+  pressOpen?: boolean;
 }
 
 /** The mark's path for a `_dream_context/` root. */

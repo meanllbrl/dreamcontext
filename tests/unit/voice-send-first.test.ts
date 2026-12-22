@@ -151,13 +151,12 @@ describe('the composer sends the voice message first', () => {
     expect(effect.indexOf("if (scratch.attachments.some((a) => a.kind === 'page')) return;"))
       .toBeLessThan(effect.indexOf('activeVoiceIdRef.current = next;'));
   });
-  it('the bubble goes only once the chat really took the words, even a chat taken back from the Mac later', () => {
+  it('the bubble goes only once the chat really took the words (no take-back step since 2026-12-20: every screen writes)', () => {
     const commit = composer.slice(composer.indexOf('const commit = (mode: SubmitMode, voiceOnly?'), composer.indexOf('const submit = (mode'));
     expect(commit).toContain('const done = (ok: boolean): boolean => { voiceOnly?.settle?.(ok); return ok; };');
-    const takeBack = commit.slice(commit.indexOf('session.takeBack().then'), commit.indexOf('let refused = false;\n    deliver'));
-    expect(takeBack).toContain('if (!ok) { done(false); return; }');
-    expect(takeBack).toContain('if (refused) { done(false); return; }');
-    expect(takeBack).toMatch(/sent\(\);\s*done\(true\);/);
+    expect(commit).not.toContain('session.takeBack');
+    const send = commit.slice(commit.indexOf('let refused = false;\n    deliver'));
+    expect(send).toContain('if (refused)');
   });
   it('the bubble leaves in the same tick its message lands, and that message is a voice bubble at once', () => {
     // One bubble off the bus, its listeners told now (never a frame with two copies), the rest

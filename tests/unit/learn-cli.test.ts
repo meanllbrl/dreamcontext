@@ -323,7 +323,7 @@ describe('learn --replaces, undo, sleep after undo, --supersedes (criterion 1)',
     expect(r.code).toBe(1);
     expect(r.lines.join('\n')).toContain('store unreadable');
     expect(readFileSync(file, 'utf-8')).toBe('{"rules": [ broken');
-    expect(JSON.parse(readFileSync(`${file}.bak`, 'utf-8')).rules).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(root, 'state', '.rules-bak', 'core__RULES.json.bak'), 'utf-8')).rules).toHaveLength(1);
   });
 
   it('text limits are refused at write', () => {

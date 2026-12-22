@@ -4,6 +4,7 @@
  * capacity and worktree rules, never push / never merge to the default branch, child text is
  * data, never drive the dashboard through raw HTTP or WebSocket. Short: it rides every turn.
  */
+import { TELEGRAM_TURN_FULL } from '../../src/lib/super/telegram-turn.js';
 import { describe, it, expect } from 'vitest';
 import { budget } from '../helpers/budget.js';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -30,8 +31,8 @@ describe('superBriefing', () => {
 
   it('names the queue rules: a child question is the Super\'s first, ONE escalation of what is his by kind, permissions never, batched events', () => {
     expect(brief).toContain('dreamcontext super answer <child> <question id>');
-    expect(brief).toContain("A child's QUESTION is yours first");
-    expect(brief).toContain('Escalate only what is his by kind, as ONE\n  clear question');
+    expect(brief).toContain('Every question is yours first');
+    expect(brief).toContain('Any other question that is his: escalate ONE clear question');
     expect(brief).not.toContain('only when the brief and the project settle it');
     expect(brief).toContain('dreamcontext super queue ask <item>');
     // A Bypass child's leftover permission comes as `event=permission` (its event line says how to
@@ -41,7 +42,7 @@ describe('superBriefing', () => {
     expect(brief).toContain('permission is his: only his own yes or no passes it (`super queue allow`).');
     for (const prefix of ['[super events]', '[super handover]', '[super recap]']) expect(brief).toContain(prefix);
     expect(brief).toContain('only a question, done, gone, stuck or owner\nreaches you, batched, and nothing while a question is open with the owner');
-    expect(brief).toContain('He sees an event turn as one line: write no text there but a reply if he wrote to you, a job\n  waiting on him (a question you escalate: its finding, then its card), and, when an event says `awaited=owner` (a job he waits on), its result:\n  every one, the second and later too;');
+    expect(brief).toContain('he sees this turn as ONE line unless it gives him an awaited=owner result, and every result of an awaited=owner job is one, the second and later ones too.');
   });
 
   it('names the job list verbs: the row line, the pool, --from, --task, the own question (plan r4)', () => {
@@ -115,7 +116,7 @@ describe('superBriefing', () => {
   it('bolds the few words his eye must land on, on Telegram too', () => {
     expect(brief).toContain('Bold (`**…**`) the few words his eye must land on');
     expect(brief).toContain('never whole sentences');
-    expect(brief).toContain('ONE bold line');
+    expect(TELEGRAM_TURN_FULL).toContain('ONE bold line');
     expect(brief).not.toContain('in plain text, no interactive dream-html');
   });
   it('writes what he asked for in text, never only in thinking, and never blames his screen', () => {
@@ -125,8 +126,8 @@ describe('superBriefing', () => {
   });
   it('explains a question he did not understand in the last text and rewords the card, never the same one', () => {
     expect(brief).toContain("He did not understand a question: explain it\nin plain words in this turn's last text");
-    expect(brief).toContain('Its card still open (`<super-ask-still-open>`): it stays, never a second one.');
-    expect(brief).toContain('is still his: ONE reworded card with what was missing, never the same card.');
+    expect(brief).toContain('so answer that message and never ask the open card again');
+    expect(brief).toContain('then ONE reworded card with what was missing, never the same card.');
   });
   it('ships each finished branch to his Mac as its own cut, never held for a running job (yavaslik-kok)', () => {
     expect(brief).toContain('Ship each to his\n  Mac as it finishes (its own cut), never held for a running job.');
@@ -183,7 +184,7 @@ describe('how the super agent talks to the owner', () => {
     expect(brief).toContain('and the text never says that a question waits');
     expect(brief).not.toContain('the text says in one line that a question waits');
     // rev 25 (2026-11-01): `super ask` is the last act of the turn.
-    expect(brief).toContain('Run\n  `super ask` as the LAST act of the turn, with no text after it');
+    expect(brief).toContain('Run `super ask` as the LAST act of the turn, with no text after it');
     expect(brief).toContain('no line before it that a question waits');
     expect(brief).not.toContain('your one line FIRST');
     expect(brief).not.toContain('at most one\nquestion, at the end');

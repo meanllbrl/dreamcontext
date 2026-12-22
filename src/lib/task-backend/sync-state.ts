@@ -62,6 +62,12 @@ export interface TaskSyncEntry {
    * nothing about this link, and a pull must not read it as an unlink.
    */
   remote_parent_via_list?: boolean;
+  /**
+   * True while the issue holds a CAPPED copy of this task (its body was over GitHub's limit):
+   * the local file is then the only truth for the prose, and a pull never reads the remote prose
+   * back over it, wherever the capped-body marker ends up in the remote text.
+   */
+  capped_push?: boolean;
 }
 
 export interface SyncStateFile {
@@ -1076,6 +1082,18 @@ export class SyncLedger {
     const all = this.readQueue();
     const queue = all.filter((q) => !(q.slug === slug && q.ts <= upToTs));
     if (queue.length === all.length && existsSync(this.queuePath)) return; // nothing to drop: no write
+    this.writeLedger(this.queuePath, queue);
+  }
+
+  /**
+   * Drop a slug's create/push ops whose task file is gone: they can never replay, and kept
+   * they hold the queue's "waiting since" date forever. Delete ops stay: they carry the
+   * remoteId and close the remote item on their own.
+   */
+  dropWritesForMissing(slug: string): void {
+    const all = this.readQueue();
+    const queue = all.filter((q) => !(q.slug === slug && q.kind !== 'delete'));
+    if (queue.length === all.length) return;
     this.writeLedger(this.queuePath, queue);
   }
 

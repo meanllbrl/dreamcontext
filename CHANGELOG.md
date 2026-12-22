@@ -2,8 +2,26 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
-## [Unreleased]
+## [0.50.7] - 2026-12-21
 
+Stable release: everything from the 0.50.1-0.50.6 betas except Memory V2, plus the fixes since.
+
+- **Studio.** A flow opens side by side, one comment panel for every screen, and a draft comment is never lost.
+- **Phone and Mac in one chat.** Both can write into the same chat at the same time; nothing is shut out.
+- **Unread count.** It rises only for what comes back to you.
+- **One model table.** Claude, Codex and Gemini pick from one table: the server picks the model, refuses a weak one, and moves off Claude when it nears its limit. Each tool's model list follows that tool.
+- **Slack and routines.** Messages keep Slack's format; files and voice reach Slack and Telegram, and when they cannot, the reason is said.
+- **Permissions.** A domain allowed "always" is never asked again; a card approves only the words it opened with.
+- **Phone.** PDFs pan when zoomed and free their memory; the chat returns to the right conversation, sends smoothly and the keyboard closes cleanly; Codex chats stream live.
+- **Steadier app.** A thread no longer jumps on open, the sidebar never cuts the chat, the Super chat survives a restart, a sub-job says "done" once, a routine that reports nothing shows "unclear", Lab Refresh pulls the data, long rules are never dropped silently and GitHub task sync survives long bodies.
+- **Leftovers clean themselves.** Every hour, and at once when free disk drops under 20 GB, the app removes finished worktrees, old build output and temp folders; a branch whose work is already home is deleted, and an unmerged one idle 7+ days is saved as a bundle (kept 90 days) before it goes. Its last line is in `super state` and `~/.dreamcontext/logs/auto-clean.log`.
+- **Shorter instructions.** Agents read shorter instructions every turn and skills are about 5% shorter, with no rule lost.
+- **Beta channel only:** the one-line "Waiting for you" with its Review window, and the one-tap step card for an outward step (Settings › This machine › Beta).
+- **Off for now:** Memory V2 (no move offered off Beta; a project already on V2 stays on V2) and bilingual search keywords (`DREAMCONTEXT_RECALL_KEYWORDS=on`).
+
+## [0.50.0] - 2026-12-01
+
+- **Refresh pulls the data too.** An insight can name its data-pull script (`pull: pull/refresh.mjs`); Refresh, Sync board and `lab sync` run it first, then read the fresh copy. If the pull fails, the card says so and keeps the last good numbers with their date, never showing old data as new. The script must live inside the brain: symlinks and paths outside it are refused.
 - **The board's "who does it" menu.** The AI Team is one row; pressing it opens the members in the same menu, with a way back and arrow keys. Under a member's name is its role, never the start of its instructions. A project with no member keeps the row, which leads to adding one.
 - **Telegram, like a person would use it.** A picture reaches the chat once: a retry, a second path or a restart never sends it again; asked for again later, one quiet line points at it. A question is one message under its pictures (one album), with the line that explains it inside; it never moves down, it is pinned while it waits and the pin goes once he answers. A job's status is one message, pinned while it runs, and a short update about it changes that message instead of a new one; after a restart the same message is edited. A short result with its pictures is one album, the result its caption.
 - **A slow, busy Mac.** At most 2 type-checks, test runs or browser checks run at once across the whole Mac, short ones included, and only 1 while it is hot or heavily loaded.

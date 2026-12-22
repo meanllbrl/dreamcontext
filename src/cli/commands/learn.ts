@@ -52,6 +52,8 @@ import {
   dropRule,
   editRule,
   ensureMeFile,
+  fillTitle,
+  isUntitled,
   findRecord,
   foldText,
   headlineFrom,
@@ -1312,7 +1314,7 @@ function sameRealPath(a: string, b: string): boolean {
 
 function storeFailure(e: unknown): LearnOutcome {
   if (e instanceof RulesStoreError && e.code === 'unreadable') {
-    return refuse(`${e.message}. Nothing was written; the last good copy is the store's .bak file.`, 'store unreadable');
+    return refuse(`${e.message}. Nothing was written; the last good copy is the store's .bak file (in a brain: state/.rules-bak/; an older CLI wrote it beside the store).`, 'store unreadable');
   }
   return refuse((e as Error).message);
 }
@@ -1808,7 +1810,24 @@ function describe(v: RuleView, contextRoot: string | null): string[] {
   return lines;
 }
 
-export function learnList(ctx: LearnContext, opts: { me?: boolean; project?: boolean; all?: boolean; member?: string } = {}): { lines: string[]; rules: RuleView[] } {
+/**
+ * Give an untitled rule (its headline only the cut start of its text) a real title (plan core-ekrani-v2
+ * C5). Sleep's work list is `learn list --untitled --json`. His words never change: one edit setting
+ * the headline only, refused when the base is stale, the rule already has a title or is a member's.
+ */
+export function learnTitle(id: string, title: string, flags: { base?: string; by?: string }, ctx: LearnContext): LearnOutcome {
+  if (flags.by !== undefined && flags.by !== 'sleep') return refuse('--by takes only "sleep"');
+  try {
+    const found = locateRule(ctx, id);
+    if (!found) return refuse(`no rule ${id}`);
+    const actor = actorOf(ctx, flags.by === 'sleep' ? 'sleep' : undefined);
+    const r = fillTitle(found.ref, id, title, flags.base ?? '', actor);
+    if (!r.ok) return refuse(r.reason);
+    return { code: 0, lines: [`Titled ${id}: "${r.rule.headline}" (his words unchanged)`], id, status: r.rule.status, scope: found.ref.scope };
+  } catch (e) { return storeFailure(e); }
+}
+
+export function learnList(ctx: LearnContext, opts: { me?: boolean; project?: boolean; all?: boolean; member?: string; untitled?: boolean } = {}): { lines: string[]; rules: RuleView[] } {
   const only = opts.me || opts.project || opts.member !== undefined;
   const showMe = opts.me || !only;
   const showProject = (opts.project || !only) && !!ctx.contextRoot;
@@ -1821,6 +1840,8 @@ export function learnList(ctx: LearnContext, opts: { me?: boolean; project?: boo
     try { views = deriveAll(readStore(ref), ctx.now); } catch (e) { lines.push(`${title}: store unreadable (${(e as Error).message})`); return; }
     views = views.filter((v) => !v.moved_to);
     if (!opts.all) views = views.filter((v) => v.status === 'active' || v.status === 'proposed' || v.status === 'invalid');
+    // Sleep's work list for titles: rules in force or waiting whose headline is only their text's cut start.
+    if (opts.untitled) views = views.filter((v) => (v.status === 'active' || v.status === 'proposed') && isUntitled(v));
     all.push(...views);
     lines.push(`${title} (${views.length})`);
     for (const v of views) lines.push(...describe(v, ctx.contextRoot));
@@ -1847,7 +1868,8 @@ export function learnList(ctx: LearnContext, opts: { me?: boolean; project?: boo
       if (line) lines.push(line);
     }
   }
-  if (memberSlug) {
+  // A member's rule keeps its title until he edits it: never on the untitled list.
+  if (memberSlug && !opts.untitled) {
     const m = resolveMember(ctx, memberSlug);
     if (typeof m === 'string') lines.push(`Member rules: ${m}`);
     else {
@@ -2001,8 +2023,9 @@ export function registerLearnCommand(program: Command): void {
     .option('--project', 'Only this project\'s rules')
     .option('--member <slug>', 'Only this member\'s rules (default in a member session: its own, beside his and this project\'s)')
     .option('--all', 'Also replaced and undone rules')
+    .option('--untitled', 'Only rules with no title of their own (headline = the text\'s cut start): sleep fills them with `learn title`')
     .option('--json', 'Machine-readable')
-    .action((opts: { me?: boolean; project?: boolean; all?: boolean; member?: string; json?: boolean }, cmd: { parent?: { opts(): { json?: boolean } } | null }) => {
+    .action((opts: { me?: boolean; project?: boolean; all?: boolean; member?: string; untitled?: boolean; json?: boolean }, cmd: { parent?: { opts(): { json?: boolean } } | null }) => {
       opts.json = wantsJson(opts, cmd);
       const out = learnList(liveContext(), opts);
       if (opts.json) console.log(JSON.stringify(out.rules, null, 2));
@@ -2027,6 +2050,12 @@ export function registerLearnCommand(program: Command): void {
       for (const s of v.sayings) console.log(`    ${s.at.slice(0, 10)}  "${s.text}"  (${s.via || 'no ledger turn'}, by ${s.by})`);
     });
 
+  learnCmd.command('title').argument('<id>', 'Rule id').argument('<title>', 'A short title in the rule\'s own language (at most 60 characters, no ellipsis)')
+    .description('Give an untitled rule a real title; his words never change (sleep: from `learn list --untitled --json`)')
+    .option('--base <eid>', 'The rule\'s base from `learn list --untitled --json` (required)')
+    .option('--by <who>', 'sleep (a sleep run filling titles)')
+    .option('--json', 'Machine-readable')
+    .action((id: string, title: string, opts: { base?: string; by?: string; json?: boolean }) => print(learnTitle(id, title, opts, liveContext()), opts.json));
   learnCmd.command('undo').argument('<id>', 'Rule id').description('Undo a rule ("geri al"); the rule it replaced comes back')
     .action((id: string) => print(learnUndo(id, liveContext())));
   learnCmd.command('keep').argument('<id>', 'Rule id').description('Make a waiting rule active (needs his word about it)')

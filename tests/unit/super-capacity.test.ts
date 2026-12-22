@@ -7,6 +7,7 @@
  *  - a delegation goes to the window as a `super_command`, and the child it opened is recorded
  *    with its brief and a chat container.
  */
+import { whereBriefLine } from '../../src/lib/super/where.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.hoisted(() => {
@@ -150,7 +151,7 @@ describe('super delegate', () => {
     expect(commands).toEqual([expect.objectContaining({
       verb: 'delegate',
       // K10 (jarvis plan r9): every delegated prompt starts with the pin-your-dev-server line.
-      args: expect.objectContaining({ prompt: `${DEV_SERVER_LINE}\n\nWrite the migration for the users table.`, mode: 'develop', brief: 'users migration', title: 'users migration' }),
+      args: expect.objectContaining({ prompt: `${DEV_SERVER_LINE}\n\nWrite the migration for the users table.\n\n${whereBriefLine(undefined)}`, mode: 'develop', brief: 'users migration', title: 'users migration' }),
     })]);
     const deadline = (commands[0].args as { deadline: number }).deadline;
     expect(deadline).toBeGreaterThan(Date.now());

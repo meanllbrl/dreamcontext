@@ -268,13 +268,16 @@ describe('a whiteboard selection on the page block (board writing field, 2026-11
     expect(server.splitPageContext('x\n\n[On page whiteboards board=q3 area=0,0,-1,1]').page).toBeNull();
   });
 
+  // The briefing says it is board work, handed on verbatim; what each field means is the guide's
+  // §8 lookup (talimat-yuku D2b).
   it('the Super is told what area= means', () => {
-    expect(read('src/server/chat-modes.ts')).toMatch(/\\`area=<x>,<y>,<w>,<h>\\` is an empty region the owner chose: draw inside it; pass it verbatim/);
+    expect(read('src/server/chat-modes.ts')).toContain('With \\`sel=\\`/\\`ids=\\`/\\`box=\\` or \\`area=\\` on it, a change there is board work: delegate it with those verbatim');
+    expect(read('skill/references/super-orchestration.md')).toMatch(/`area=<x>,<y>,<w>,<h>` is an empty region the owner chose: draw inside it; pass it verbatim/);
   });
 
   it('the Super is told what sel/box/ids mean and to delegate with them verbatim', () => {
-    const prompt = read('src/server/chat-modes.ts');
-    expect(prompt).toMatch(/sel=<n> box=<x>,<y>,<w>,<h> ids=<id>/);
-    expect(prompt).toMatch(/delegate it with board, ids and box verbatim/);
+    const guide = read('skill/references/super-orchestration.md');
+    expect(guide).toMatch(/sel=<n> box=<x>,<y>,<w>,<h> ids=<id>/);
+    expect(guide).toMatch(/delegate it with board, ids and box verbatim/);
   });
 });

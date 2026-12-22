@@ -31,6 +31,7 @@ import { frontmatterList } from '../../lib/frontmatter.js';
 import {
   MEMORY_REL, SOUL_REL, buildMemoryIndex, bumpMemoryIndexKey, hasTaggedRecord,
 } from '../../lib/memory-index.js';
+import { RECORDS_REL } from '../../lib/records-store.js';
 import { MEMORY_ROOTS, MEMORY_TREE, isPersonRoot, splitPaths, treeText } from '../../lib/memory-paths.js';
 import { placeRecord } from '../../lib/memory-place.js';
 import {
@@ -987,6 +988,9 @@ export function migrateVault(contextRoot: string, opts: MigrateOpts = {}): Migra
   for (const r of idx.records) {
     if (deduped.has(r.id) || r.status === 'superseded') continue;
     if (r.scope === 'member') continue;
+    // A record of the V2 store carries its paths from its own write (`memory write --paths`); it is no rule
+    // and no bullet, so a tag here would fail ("no rule r-… in the project store") and stop the pass.
+    if (r.source.file === RECORDS_REL) continue;
     if (isRatingRecord(r)) continue; // his ratings: never tagged, never a rule edit (plan puan-hafiza D5)
     if (!doFiles && r.id.startsWith('file:')) { if (r.paths.length === 0) res.filesLeft.push(r.id); continue; }
     if (r.id.startsWith('b-') && sidecar[r.id] && !isMigrationRun(sidecar[r.id]!.run)) continue;

@@ -3072,25 +3072,6 @@ export function Composer({
     // The socket is down on the phone (D13): parked and sent on reconnect, drawn meanwhile as his
     // sent bubble from this frame (`outbox`, sohbet-anlik-acilis), never a row of the queue strip.
     if (parked && !isConnected) { deliver(() => enqueue({ steerWhenPossible: true, outbox: true })); sent(); return done(true); }
-    // A remote screen's tab whose chat the Mac's window holds (hands-free sekmeler W2, D3): the
-    // first send takes the chat, then sends, once. A take that fails leaves the text here.
-    if (session.takenOver && session.takeBack) {
-      void session.takeBack().then((ok: boolean) => {
-        if (!ok) { done(false); return; }
-        // The same three deliveries as any send, now that the chat is here: a turn the Mac was
-        // running is steered (or queued), a ⌥⏎ queues, an idle chat starts a turn.
-        let refused = false;
-        deliver(() => {
-          if (mode === 'queue') enqueue();
-          else if (session.busy) { if (!session.steer(message)) enqueue({ steerWhenPossible: true }); }
-          else if (session.send(message) === false) refused = true;
-        });
-        if (refused) { done(false); return; }
-        sent();
-        done(true);
-      });
-      return true;
-    }
     let refused = false;
     deliver(() => {
       if (mode === 'queue') enqueue();
@@ -3132,7 +3113,8 @@ export function Composer({
   // ONLY disconnection disables the textarea — it must stay focusable while Claude
   // works (a disabled textarea drops focus to <body>, killing surface-level chords).
   const disabled = !canWrite;
-  const modelLabel = modelLabelFor(modelConfig, model);
+  // A chat on another tool whose list has not come names its tool, never an invented model.
+  const modelLabel = modelLabelFor(modelConfig, model) || toolLabel(session.tool);
   // This Mac's Eco Plus, live (Settings → Chat → Tasarruf modu): the chip's tag and the menu's line.
   const [ecoPlus, setEcoPlus] = useState(() => readAgentSettings().ecoPlus);
   useEffect(() => onAgentSettings((c) => setEcoPlus(c.ecoPlus)), []);

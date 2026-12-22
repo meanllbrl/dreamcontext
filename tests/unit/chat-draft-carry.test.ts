@@ -112,7 +112,7 @@ describe('a chat respawn carries the composer draft', () => {
     // A RESPAWN replaces a session it just disposed. A spawn of a NEW conversation (⌘T, the
     // Plan→Develop hand-off, the skill-insert fallback, a DORMANT tab's resume — whose session
     // object is long gone) has no draft to inherit and must not be forced to carry one.
-    const replacements = sites.filter((s) => /\.dispose\(\)/.test(s.before));
+    const replacements = sites.filter((s) => /\.dispose\((?:\{ respawn: true \})?\)/.test(s.before));
     // …and only a CHAT session has a mirrored draft. The type marker is what says so: the
     // callback either takes a `ChatSession` or narrows one out of the roster's union.
     const fromChat = replacements.filter((s) => /ChatSession/.test(s.before));
@@ -131,7 +131,7 @@ describe('a chat respawn carries the composer draft', () => {
     for (const site of fromChat) {
       // 1. The draft is READ, and read BEFORE the dispose that ends the outgoing session.
       const readAt = site.before.search(/getModel\(\)\.draft/);
-      const disposeAt = site.before.search(/\.dispose\(\)/);
+      const disposeAt = site.before.search(/\.dispose\((?:\{ respawn: true \})?\)/);
       expect(readAt, `${site.name} does not read the outgoing draft`).toBeGreaterThan(-1);
       expect(readAt, `${site.name} reads the draft AFTER dispose — read it first`).toBeLessThan(disposeAt);
       // 2. It is handed to the incoming session, right where it is spawned.

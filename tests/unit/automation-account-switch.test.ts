@@ -66,7 +66,8 @@ function limits(percent: number): ProbeOutcome {
 
 function envelope(result: string, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({
-    session_id: 'sess_1', result, is_error: false, permission_denials: [],
+    // A scheduled run closes with its verdict line (otomasyon-durum).
+    session_id: 'sess_1', result: result.endsWith('\n') ? `${result}RUN OK\n` : `${result}\nRUN OK`, is_error: false, permission_denials: [],
     total_cost_usd: 0.01, num_turns: 1, duration_ms: 900, subtype: 'success', ...extra,
   });
 }

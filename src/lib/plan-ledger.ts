@@ -32,7 +32,7 @@ export const PLAN_BUDGET_BASE = 3;
 /**
  * A plan with no risk in it (no auth, money, secrets, data migration, outbound message or hot
  * path) gets ONE critic and ONE round, then its planner settles what is open (2026-12-06, owner:
- * "çok fazla insan token tüketimi ve yavaşlık konusunda şikayet ediyor"). Measured on Tilki's
+ * "çok fazla insan token tüketimi ve yavaşlık konusunda şikayet ediyor"). Measured on Acme's
  * calendar redesign: the plan phase took 19% of the work's 174 M tokens, its reviewers 11 M, and
  * the W8 plan ran 3 rounds of 2-3 opus lenses for a screen with no money or data path in it.
  * Risk plans keep the critic + second lens and PLAN_BUDGET_BASE rounds.
@@ -723,11 +723,13 @@ export function changesLines(planText: string, prefix: 'redesign' | 'split'): st
  * (`<what was cut>`, `<the one place you fixed it>`, `<what the plan now does and why>`), so a
  * part holding one, anywhere and with anything around it, is not filled in. Code a filled line
  * names is not a placeholder: a generic or a tag is one word (`Promise<void>`, `<button>`) or
- * carries a comma or a capital (`Map<string, Gate>`).
+ * carries a comma or a capital (`Map<string, Gate>`). Text inside a backtick code span is what the
+ * note QUOTES (a command with its own `<the same command>` slot), never the CLI's template: the
+ * printed placeholders are never backticked, so they are looked for outside the spans.
  */
 export function isTemplatePart(part: string): boolean {
   const p = part.trim();
-  return p.length === 0 || /<[a-z]+ [a-z ]+>/.test(p);
+  return p.length === 0 || /<[a-z]+ [a-z ]+>/.test(p.replace(/`[^`]*`/g, ''));
 }
 
 /**

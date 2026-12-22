@@ -50,6 +50,9 @@ import { listRunSidecars } from '../../lib/automations/store.js';
 import type { AppRunBrief } from '../../lib/apps/brief.js';
 import { resolveRunSession, readSessionDigest } from '../../lib/automations/session.js';
 import { foreignRunEvidence, readAutomationSession } from '../../lib/automations/session-registry.js';
+import { describePendingChange, type PendingChangeInfo } from '../../lib/agents/pending-change.js';
+import { scheduleTwins } from '../../lib/super/schedule-job.js';
+import { SCHEDULE_SLUG_PREFIX } from '../../lib/super/schedule-limit.js';
 import {
   approvalFields,
   changedApprovalFields,
@@ -244,6 +247,12 @@ interface AutomationSummary {
   approvalReason: string | null;
   /** Approved, running on its last approved text, while a newer version waits for the owner's card. */
   changeWaits: boolean;
+  /** What waits, said by name (onay-paneli D8): only while a change waits, never for a
+   *  teammate's read-only routine. */
+  pendingChange: PendingChangeInfo | null;
+  /** Copies of one Super schedule's job (onay-paneli C2): the first slug of the group, sorted;
+   *  null for a routine with no copy. */
+  twinGroup: string | null;
   cache: AutomationCacheSummary | null;
   review: AutomationManifest['review'];
   /** The agent's home board, or null. Approval-hashed; on the summary so the
@@ -320,11 +329,15 @@ function cacheSummary(cache: AutomationCache | null, approvedNow: boolean): Auto
   };
 }
 
-function summarize(projectRoot: string, contextRoot: string, m: AutomationManifest): AutomationSummary {
+function summarize(projectRoot: string, contextRoot: string, m: AutomationManifest, twins?: Map<string, string>): AutomationSummary {
   // The runner's own question (`approvedTarget`): a change waiting for the owner's card leaves the
   // routine running on its last approved text, so it reads approved and says a change waits.
   const view = approvedTarget(projectRoot, m, undefined, 'run');
   const approval = view.verdict;
+  // As the agents list says it (agents.ts): a waiting change, never a teammate's read-only file.
+  const waiting = view.pending !== null || (!approval.approved && approval.reason === 'manifest-changed');
+  const readOnly = !approval.approved && approval.reason === 'not_owner';
+  const twinsOf = m.slug.startsWith(SCHEDULE_SLUG_PREFIX) ? (twins ?? scheduleTwins(listAutomations(contextRoot))) : null;
   return {
     slug: m.slug,
     title: m.title,
@@ -354,6 +367,8 @@ function summarize(projectRoot: string, contextRoot: string, m: AutomationManife
     approved: approval.approved,
     approvalReason: approval.approved ? null : approval.reason,
     changeWaits: view.pending !== null,
+    pendingChange: waiting && !readOnly ? describePendingChange(contextRoot, m, view.pending !== null) : null,
+    twinGroup: twinsOf?.get(m.slug) ?? null,
     cache: cacheSummary(readAutomationCache(contextRoot, m.slug), approval.approved),
     review: m.review,
     whiteboard: m.whiteboard ?? null,
@@ -404,7 +419,9 @@ export async function handleAutomationsList(
 ): Promise<void> {
   try {
     const projectRoot = dirname(contextRoot);
-    const automations = listAutomations(contextRoot).map((m) => summarize(projectRoot, contextRoot, m));
+    const all = listAutomations(contextRoot);
+    const twins = scheduleTwins(all);
+    const automations = all.map((m) => summarize(projectRoot, contextRoot, m, twins));
     // An absolute path of this Mac stays home.
     sendJson(res, 200, { automations: isPhoneSocket(req) ? automations.map((a) => (a.cache ? { ...a, cache: { ...a.cache, outputPath: null } } : a)) : automations });
   } catch {

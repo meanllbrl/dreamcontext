@@ -160,7 +160,23 @@ describe('a fresh V1 install equals 8a99127b4 (criterion 1)', () => {
     const v2Only = new Set(['agents/sleep-coordinator.md', 'skill/references/super-orchestration.md']);
     // Heading-based reading of long brain files (plan baslik-okuma, owner 2026-12-17) is for V1 and V2
     // alike: V1 installs these four from the current tree, not from an overlay copy.
-    for (const f of ['agents/sleep-product.md', 'agents/sleep-tasks.md', 'skill/references/automations.md', 'src/templates/init/2.memory.md']) v2Only.add(f);
+    for (const f of ['agents/sleep-product.md', 'agents/sleep-tasks.md', 'agents/sleep-learn.md', 'skill/references/automations.md', 'src/templates/init/2.memory.md']) v2Only.add(f);
+    // Studio's flow review lines (3b8cc9434, 6db20da63, 18-19 Dec): no memory text; V1 installs the current file.
+    v2Only.add('skill-design/design-board.md');
+    // Instruction cuts (skill-denetimi, 2026-12-19): shouting, repeats and stale facts out of skills and
+    // agents, no memory text; V1 installs the current file.
+    for (const f of [
+      'agents/council-persona.md', 'agents/council-synthesizer.md', 'agents/dreamcontext-explore.md',
+      'agents/goal-implementer.md', 'agents/goal-plan-reviewer.md', 'agents/goal-planner.md', 'agents/goal-validator.md',
+      'agents/review-cloud-functions.md', 'agents/review-edge-cases.md', 'agents/review-frontend.md',
+      'agents/review-router.md', 'agents/review-security.md', 'agents/reviewer.md',
+      'skill-apps/SKILL.md', 'skill-council/SKILL.md', 'skill-deep-research/SKILL.md', 'skill-design/SKILL.md',
+      'skill-goal-skill/SKILL.md', 'skill-image-generation-craft/SKILL.md', 'skill-multi-review/SKILL.md',
+      'skill-patterns/SKILL.md', 'skill-sync/SKILL.md', 'skill-video-ffmpeg/SKILL.md', 'skill-video-remotion/SKILL.md',
+      'skill-video-watching/SKILL.md',
+      // skill-denetimi-devam: one music level under the voice, no memory text.
+      'skill-video-edit-patterns/references/kinetic-typography.md',
+    ]) v2Only.add(f);
     const overlayRel = (f: string): string => (f.startsWith('src/templates/') ? `templates/${f.slice('src/templates/'.length)}` : f);
     const v1Bytes = (f: string): string => execFileSync('git', ['-C', ROOT, 'show', `${V1_COMMIT}:${f}`], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
     const missing = changed.filter((f) => !v2Only.has(f) && existsSync(join(ROOT, f))

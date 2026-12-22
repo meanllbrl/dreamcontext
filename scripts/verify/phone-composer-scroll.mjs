@@ -54,6 +54,14 @@ process.stdin.on('data', (c) => {
     if (!line) continue;
     let o; try { o = JSON.parse(line); } catch { continue; }
     if (o.type !== 'user') continue;
+    if (line.includes('Send motion probe')) {
+      // Keep the stream quiet during dismissal, then add a reply while the reader is above it.
+      setTimeout(() => {
+        out({ type: 'assistant', message: { id: 'msg_' + crypto.randomUUID(), role: 'assistant', content: [{ type: 'text', text: 'Delayed reply arrived.' }] } });
+        out({ type: 'result', subtype: 'success', is_error: false, result: 'done', num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 }, session_id: sid });
+      }, 3000);
+      continue;
+    }
     if (!inited) { inited = true; out({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-opus-5', cwd: process.cwd(), permissionMode: 'auto', slash_commands: [] }); }
     const text = Array.from({ length: 80 }, (_, i) => 'Paragraph ' + (i + 1) + ' of a long answer about the invoice export.').join('\\n\\n') + '\\n\\nAll tests pass.';
     out({ type: 'assistant', message: { id: 'msg_' + crypto.randomUUID(), role: 'assistant', content: [{ type: 'text', text }] } });
@@ -164,74 +172,136 @@ try {
     await cdp.send('Input.synthesizeScrollGesture', { x: 195, y, yDistance: up, gestureSourceType: 'touch', speed: 900, preventFling: true });
     await page.waitForTimeout(350);
   };
-  const trigger = page.locator('.chat-cmp-model-wrap .chat-cmp-modeltrigger:visible').first();
+  if (await page.locator('body[data-phone-glass]').count()) {
+    // The glass phone keeps model controls in chat info. A long answer stops at its start.
+    const atStart = await state(page);
+    report.check('a long reply stops with its first paragraph in view', atStart.fromBottom > 844 &&
+      await page.locator('.chat-scroll:visible').evaluate(el => {
+        const first = [...el.querySelectorAll('p')].find(p => p.textContent.startsWith('Paragraph 1 '));
+        return first && first.getBoundingClientRect().top >= el.getBoundingClientRect().top - 2 &&
+          first.getBoundingClientRect().bottom < el.getBoundingClientRect().bottom;
+      }), JSON.stringify(atStart));
+    await page.getByTestId('chat-jump').first().tap({ timeout: 4000 });
+    report.check('latest reaches the end of the long reply', await until(async () => (await state(page)).fromBottom <= 2, 2500));
+    await page.screenshot({ path: join(SHOTS, '1-latest.png') });
+  } else {
+    const trigger = page.locator('.chat-cmp-model-wrap .chat-cmp-modeltrigger:visible').first();
 
-  let s = await state(page);
-  report.check('at the bottom, unfocused, the composer is open with the model on it', s.folded === false && s.model && s.mode, JSON.stringify(s));
-  const openHeight = s.height;
-  await page.screenshot({ path: join(SHOTS, '1-bottom-open.png') });
+    let s = await state(page);
+    report.check('at the bottom, unfocused, the composer is open with the model on it', s.folded === false && s.model && s.mode, JSON.stringify(s));
+    const openHeight = s.height;
+    await page.screenshot({ path: join(SHOTS, '1-bottom-open.png') });
 
-  // The reported flow: into the field, then onto the model, as a finger does it.
+    // The reported flow: into the field, then onto the model, as a finger does it.
+    await input.tap();
+    await page.waitForTimeout(400);
+    await trigger.tap();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.waitForTimeout(700);
+    s = await state(page);
+    report.check('field, then model: the picker is on screen and stays there', s.modelMenu && s.model && s.folded === false, JSON.stringify(s));
+    await page.screenshot({ path: join(SHOTS, '2-model-picker.png') });
+
+    // A finger on the transcript closes a menu like a tap anywhere else, so it is the transcript
+    // moving by itself that a menu has to survive; that case is below, once the view is off the bottom.
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    await swipe(-3000);
+    s = await state(page);
+    report.check('back at the bottom with the menu put away', !s.modelMenu && s.fromBottom <= 48, JSON.stringify(s));
+
+    await swipe(90);
+    s = await state(page);
+    report.check(`a short scroll leaves it open (${s.fromBottom}px up)`, s.fromBottom > 0 && s.folded === false && s.model, JSON.stringify(s));
+    await trigger.tap();
+    await page.waitForTimeout(300);
+    await page.evaluate(() => { const e = [...document.querySelectorAll('.agent-surface[data-mobile] .chat-scroll')].find((x) => x.getBoundingClientRect().height > 0); e.scrollTop -= 400; });
+    await page.waitForTimeout(300);
+    s = await state(page);
+    report.check(`an open menu holds the composer open while the view moves (${s.fromBottom}px up)`, s.modelMenu && s.folded === false && s.fromBottom >= 160, JSON.stringify(s));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    await swipe(-3000);
+
+    await swipe(600);
+    s = await state(page);
+    report.check(`scrolling up folds it to one row (${openHeight}px to ${s.height}px, ${s.fromBottom}px up)`, s.folded === true && !s.model && s.height < openHeight, JSON.stringify(s));
+    const delta = openHeight - s.height;
+    report.check(`the height it gives back (${delta}px) stays under the fold distance's margin`, delta <= 96);
+    await page.screenshot({ path: join(SHOTS, '3-scrolled-up-folded.png') });
+    const samples = await page.evaluate(() => new Promise((done) => {
+      const cmp = [...document.querySelectorAll('.agent-surface[data-mobile] .chat-cmp')].find((e) => e.getBoundingClientRect().height > 0);
+      const seen = []; let n = 0;
+      const tick = () => { seen.push(cmp.hasAttribute('data-folded')); if (++n < 45) requestAnimationFrame(tick); else done(seen); };
+      tick();
+    }));
+    report.check('at rest it does not flicker', new Set(samples).size === 1, samples.join(','));
+
+    // The fold's own hysteresis: creep back down until just past the slack, then up again.
+    await swipe(-(s.fromBottom - 80));
+    s = await state(page);
+    report.check(`still folded just above the bottom (${s.fromBottom}px up)`, s.folded === true, JSON.stringify(s));
+
+    await page.locator('.chat-cmp-input:visible').first().tap();
+    await page.waitForTimeout(600);
+    s = await state(page);
+    report.check('a tap on the field goes to the bottom and opens the composer', s.folded === false && s.model && s.fromBottom <= 48, JSON.stringify(s));
+    await page.screenshot({ path: join(SHOTS, '4-field-tap.png') });
+
+    await input.fill('half a thought');
+    await page.waitForTimeout(200);
+    await swipe(600);
+    s = await state(page);
+    report.check(`something typed holds it open through a scroll (${s.fromBottom}px up)`, s.fromBottom >= 160 && s.folded === false && s.model, JSON.stringify(s));
+  }
+
+  // A late viewport report like iOS. Use an actual tap: submit() deliberately re-focuses the field.
   await input.tap();
+  await input.fill('Send motion probe');
+  await page.evaluate(() => {
+    const vv = window.visualViewport;
+    Object.defineProperty(vv, 'height', { configurable: true, get: () => innerHeight - 320 });
+    vv.dispatchEvent(new Event('resize'));
+    document.activeElement.addEventListener('blur', () => setTimeout(() => {
+      delete vv.height;
+      vv.dispatchEvent(new Event('resize'));
+    }, 200), { once: true });
+  });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const shown = selector => [...document.querySelectorAll(selector)].find(el => el.offsetHeight);
+    const card = shown('.chat-cmp-card'), scroll = shown('.chat-scroll');
+    window.motionFrames = [];
+    document.addEventListener('pointerup', () => {
+      const start = performance.now();
+      const tick = () => {
+        const bubble = [...scroll.querySelectorAll('.chat-msg-user-bubble')].find(el => el.textContent.includes('Send motion probe'));
+        const t = performance.now() - start;
+        window.motionFrames.push([t, card.getBoundingClientRect().bottom, bubble?.getBoundingClientRect().top ?? null,
+          scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop].map(v => v === null ? v : Math.round(v)));
+        if (t < 650) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }, { once: true, capture: true });
+  });
+  await page.locator('.chat-cmp-send.is-enabled:visible').first().tap();
+  await page.waitForTimeout(800);
+  const frames = await page.evaluate(() => window.motionFrames);
+  writeFileSync(join(SHOTS, 'send-motion.json'), JSON.stringify(frames));
+  const moving = frames.filter(f => f[2] !== null);
+  const forward = index => moving.every((f, i) => !i || f[index] >= moving[i - 1][index] - 2);
+  const positions = new Set(moving.map(f => f[1])).size;
+  report.check(`send: bubble and composer travel together (${positions} positions)`,
+    positions >= 5 && forward(1) && forward(2) && moving.at(-1)[1] - moving[0][1] > 250, JSON.stringify(frames));
+  report.check('send: pinned through keyboard close', moving.length > 0 && moving.every(f => Math.abs(f[3]) <= 2), JSON.stringify(frames));
+  await swipe(580);
+  const readTop = () => page.locator('.chat-scroll:visible').first().evaluate(el => el.scrollTop);
+  const before = await readTop();
+  const received = await until(async () => (await page.locator('.chat-scroll:visible').innerText()).includes('Delayed reply arrived.'), 8000);
   await page.waitForTimeout(400);
-  await trigger.tap();
-  await page.evaluate(() => document.activeElement?.blur?.());
-  await page.waitForTimeout(700);
-  s = await state(page);
-  report.check('field, then model: the picker is on screen and stays there', s.modelMenu && s.model && s.folded === false, JSON.stringify(s));
-  await page.screenshot({ path: join(SHOTS, '2-model-picker.png') });
-
-  // A finger on the transcript closes a menu like a tap anywhere else, so it is the transcript
-  // moving by itself that a menu has to survive; that case is below, once the view is off the bottom.
-  await page.keyboard.press('Escape');
-  await page.waitForTimeout(300);
-  await swipe(-3000);
-  s = await state(page);
-  report.check('back at the bottom with the menu put away', !s.modelMenu && s.fromBottom <= 48, JSON.stringify(s));
-
-  await swipe(90);
-  s = await state(page);
-  report.check(`a short scroll leaves it open (${s.fromBottom}px up)`, s.fromBottom > 0 && s.folded === false && s.model, JSON.stringify(s));
-  await trigger.tap();
-  await page.waitForTimeout(300);
-  await page.evaluate(() => { const e = [...document.querySelectorAll('.agent-surface[data-mobile] .chat-scroll')].find((x) => x.getBoundingClientRect().height > 0); e.scrollTop -= 400; });
-  await page.waitForTimeout(300);
-  s = await state(page);
-  report.check(`an open menu holds the composer open while the view moves (${s.fromBottom}px up)`, s.modelMenu && s.folded === false && s.fromBottom >= 160, JSON.stringify(s));
-  await page.keyboard.press('Escape');
-  await page.waitForTimeout(300);
-  await swipe(-3000);
-
-  await swipe(600);
-  s = await state(page);
-  report.check(`scrolling up folds it to one row (${openHeight}px to ${s.height}px, ${s.fromBottom}px up)`, s.folded === true && !s.model && s.height < openHeight, JSON.stringify(s));
-  const delta = openHeight - s.height;
-  report.check(`the height it gives back (${delta}px) stays under the fold distance's margin`, delta <= 96);
-  await page.screenshot({ path: join(SHOTS, '3-scrolled-up-folded.png') });
-  const samples = await page.evaluate(() => new Promise((done) => {
-    const cmp = [...document.querySelectorAll('.agent-surface[data-mobile] .chat-cmp')].find((e) => e.getBoundingClientRect().height > 0);
-    const seen = []; let n = 0;
-    const tick = () => { seen.push(cmp.hasAttribute('data-folded')); if (++n < 45) requestAnimationFrame(tick); else done(seen); };
-    tick();
-  }));
-  report.check('at rest it does not flicker', new Set(samples).size === 1, samples.join(','));
-
-  // The fold's own hysteresis: creep back down until just past the slack, then up again.
-  await swipe(-(s.fromBottom - 80));
-  s = await state(page);
-  report.check(`still folded just above the bottom (${s.fromBottom}px up)`, s.folded === true, JSON.stringify(s));
-
-  await page.locator('.chat-cmp-input:visible').first().tap();
-  await page.waitForTimeout(600);
-  s = await state(page);
-  report.check('a tap on the field goes to the bottom and opens the composer', s.folded === false && s.model && s.fromBottom <= 48, JSON.stringify(s));
-  await page.screenshot({ path: join(SHOTS, '4-field-tap.png') });
-
-  await input.fill('half a thought');
-  await page.waitForTimeout(200);
-  await swipe(600);
-  s = await state(page);
-  report.check(`something typed holds it open through a scroll (${s.fromBottom}px up)`, s.fromBottom >= 160 && s.folded === false && s.model, JSON.stringify(s));
+  report.check('a reply leaves the reading position alone', received && Math.abs(await readTop() - before) < 3 && (await state(page)).fromBottom > 160);
+  await page.getByTestId('chat-jump').first().tap({ timeout: 3000 });
+  report.check('one tap returns to latest', await until(async () => (await state(page)).fromBottom <= 2, 2000));
 } catch (e) {
   report.check(`the run finished: ${e?.message ?? e}`, false);
 } finally {

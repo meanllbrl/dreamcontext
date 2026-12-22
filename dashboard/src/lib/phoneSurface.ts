@@ -56,6 +56,7 @@ export const MAC_DENIED_API_ROUTES: readonly string[] = [
   'POST /api/handsfree/mac/tunnel/fixed',
   'DELETE /api/handsfree/mac/tunnel/fixed',
   'POST /api/handsfree/mac/uninstall',
+  'POST /api/handsfree/mac/notify',
   'POST /api/admin/shutdown',
   'GET /api/shares',
   'POST /api/shares',

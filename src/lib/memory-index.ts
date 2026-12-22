@@ -33,7 +33,7 @@ import { readRuleRecords } from './memory-rules-channel.js';
 import { ratingRecords } from './memory-rating-channel.js';
 import { projectScorecardPath } from './agents/scorecard-peek.js';
 import { readMemoryTags, MEMORY_TAGS_REL, type MemoryTag } from './memory-tags.js';
-import { bulletSuperseded, loadFold, RECORDS_REL, recordsDamageLine, type Fold, type LiveRecord } from './records-store.js';
+import { bulletSuperseded, carriedPaths, loadFold, RECORDS_REL, recordsDamageLine, type Fold, type LiveRecord } from './records-store.js';
 import { hasPeopleLayout, isSafePersonSlug, listPeople } from './people-store.js';
 import { personGate, projectOwnerSlug } from './person-gate.js';
 import { mayActOnAlert } from './memory-place.js';
@@ -235,8 +235,13 @@ export function alertWhoOf(contextRoot: string): AlertWho {
   return { roster, ownerSlug };
 }
 
-export function liveIndexRecords(fold: Fold, gate: string | null, who: AlertWho = { roster: true, ownerSlug: null }): MemoryRecord[] {
+export function liveIndexRecords(
+  fold: Fold, gate: string | null, who: AlertWho = { roster: true, ownerSlug: null }, tags: ReadonlyMap<string, MemoryTag> | null = null,
+): MemoryRecord[] {
   const out: MemoryRecord[] = [];
+  // A record written before it carried its predecessor's paths (or one the move to V2 folded a tagged
+  // bullet into) takes them from the chain: the bullet's sidecar tag or the replaced record's paths.
+  const bulletPaths = (b: string): readonly string[] | undefined => tags?.get(b)?.paths;
   for (const r of fold.records.values()) {
     let scope: MemoryScope = 'project';
     if (r.scope.startsWith('person:')) {
@@ -248,7 +253,7 @@ export function liveIndexRecords(fold: Fold, gate: string | null, who: AlertWho 
     // The same rule as `memory raise|resolve` and the core: `person:owner` is the roster's owner, a rosterless brain's every session.
     if (r.kind === 'alert' && r.alert?.for.startsWith('person:')
       && !mayActOnAlert(r.alert.for, { interactive: true, why: 'the index' }, { roster: who.roster, gate, ownerSlug: who.ownerSlug, closedHint: null }).ok) continue;
-    const { known, unknown } = splitPaths(r.paths);
+    const { known, unknown } = splitPaths(r.paths.length > 0 || r.status !== 'live' ? r.paths : carriedPaths(fold, r.id, bulletPaths));
     out.push(makeRecord({
       id: r.id,
       title: bulletTitle(r.text),
@@ -356,7 +361,7 @@ export function buildMemoryIndex(contextRoot: string, opts: MemoryIndexOpts): { 
   } catch (e) {
     notes.push(`the scorecard could not be read (${(e as Error).message}): ratings are not indexed`);
   }
-  if (fold) records.push(...liveIndexRecords(fold, gate, alertWhoOf(contextRoot)));
+  if (fold) records.push(...liveIndexRecords(fold, gate, alertWhoOf(contextRoot), tags));
   for (const rel of fileRels(contextRoot)) {
     try {
       const r = fileRecord(contextRoot, rel, realRoot, notes);

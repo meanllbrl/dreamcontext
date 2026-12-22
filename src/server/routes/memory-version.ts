@@ -21,6 +21,14 @@ import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { readPeople } from '../../lib/people-store.js';
 import { dreamcontextVersion } from '../../lib/manifest.js';
 import { compareVersions } from '../../lib/version-check.js';
+import { moveOutcome } from '../../lib/memory-v2-outcome.js';
+import { betaFeaturesOn } from '../../lib/update-channel.js';
+
+/** Test seam: the beta switch (null = the Mac's own update channel). */
+let betaSwitch: (() => boolean) | null = null;
+export function _setMemoryV2BetaForTests(f: (() => boolean) | null): void { betaSwitch = f; }
+/** The move to V2 is offered on the Beta channel only (stable cut 2026-12-21: V2 is not ready). */
+const v2PressOpen = (): boolean => (betaSwitch ? betaSwitch() : betaFeaturesOn());
 
 /**
  * Memory version routes (plan hafiza-v2-ayar C5, D6, D7, D11).
@@ -110,6 +118,8 @@ export function memoryVersionView(root: string): MemoryVersionPayload & { byName
     phase,
     ownVersion: own,
     requiresNewer: !!info.requires && compareVersions(info.requires, own) > 0,
+    // A project already on V2 stays V2 and keeps its card; a V1 one sees no move off Beta.
+    pressOpen: info.version === 2 || v2PressOpen(),
   };
   if (mem?.press) out.press = mem.press;
   if (phase === 'failed' && mem?.error) out.error = mem.error;
@@ -117,6 +127,10 @@ export function memoryVersionView(root: string): MemoryVersionPayload & { byName
   if (info.problem && phase !== 'moving') out.error = { code: 'mark_blocked', message: markProblemMessage(info.problem) };
   const byName = personName(root, info.by);
   if (byName) out.byName = byName;
+  if (info.version === 2) {
+    const o = moveOutcome(root, stored, undefined, { light: true });
+    out.outcome = { verdict: o.verdict, line: o.line, recordsMoved: o.recordsMoved, notesLeft: o.notesLeft, recordsNow: o.recordsNow };
+  }
   if (info.version === 2 && stored) {
     out.report = plain(stored);
     // Only the Mac that pressed finishes the move: a synced report on a teammate's Mac offers nothing.
@@ -225,6 +239,10 @@ export async function handlePress(req: IncomingMessage, res: ServerResponse, _p:
     return;
   }
   const root = contextRoot;
+  if (!v2PressOpen()) {
+    sendError(res, 403, 'beta_only', 'Memory V2 is on the Beta channel only for now; this Mac is on stable.');
+    return;
+  }
   const key = keyOf(root);
   const cur = presses.get(key);
   if (cur?.phase === 'moving') { sendJson(res, 409, { ok: false, error: 'busy', message: 'A move is already running for this project.', press: cur.press }); return; }

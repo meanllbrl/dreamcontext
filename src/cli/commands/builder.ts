@@ -201,6 +201,19 @@ export function builderReviewPick(deps: BuilderDeps, file: string): number {
 }
 
 /** Is this checkout a cut or integration branch (`super/yerel-*`, or HEAD a merge commit)? Unreadable = no. */
+/**
+ * A full suite on a job's branch (every `super/*` branch a Super child or a task works on, the
+ * `super/yerel-*` release cut aside) needs `--release "<why>"`. The develop recipe said so in
+ * prose and it did not hold (2026-12-20: a 38-min suite of one job held the machine's only heavy
+ * slot while a 4-file phone fix waited 16 min to run a 15 s `npm ci`). A cut on `dev` or `beta`
+ * runs it as before.
+ */
+export function suiteNeedsRelease(cwd: string): boolean {
+  const top = gitToplevel(cwd);
+  const branch = top ? branchOf(top) : null;
+  return branch !== null && branch.startsWith('super/') && !/^super\/yerel-/.test(branch);
+}
+
 function cutOrIntegrationHere(cwd: string): boolean {
   const top = gitToplevel(cwd);
   if (!top) return false;
@@ -217,7 +230,7 @@ export function builderLane(deps: BuilderDeps, opts: { from?: string; to?: strin
   if (opts.from) markPhase(deps.cwd(), 'end', undefined, Date.now());
   deps.print(`${pick.lane}: ${pick.reason}`);
   if (pick.lane === 'fast') {
-    deps.print(`one short read: ONE reviewer, model sonnet, effort low, the diff only, one round (a second only after a Critical); tests: builder test --related and the type-checks; browser: ${pick.visible ? 'a before and an after screenshot of the changed screen (one run each) on the local dev server or a preview (dreamcontext shots, or the ops card\'s shots_script), no script of your own' : 'none, nothing visible changed'}; no project QA member, no payment matrix`);
+    deps.print(`one short read: ONE reviewer, model opus, effort low, the diff only, one round (a second only after a Critical); tests: builder test --related and the type-checks; browser: ${pick.visible ? 'a before and an after screenshot of the changed screen (one run each) on the local dev server or a preview (dreamcontext shots, or the ops card\'s shots_script), no script of your own' : 'none, nothing visible changed'}; no project QA member, no payment matrix`);
     deps.print(`end your last reply with this line: ${FAST_DONE_LINE}`);
     return;
   }
@@ -326,6 +339,8 @@ function printReceipt(deps: BuilderDeps, plan: ReceiptPlan, tail: number | undef
 
 export interface HeavyOptions {
   maxWait?: string; because?: string; fresh?: boolean; tail?: string;
+  /** A full suite on a job's branch: the release it is for (owner 2026-12-20, {@link suiteNeedsRelease}). */
+  release?: string;
   /** Start the check as its own process and return its id at once. */
   detach?: boolean;
   /** Block on a detached check (≤ 9 min a call) and return its exit. */
@@ -503,6 +518,7 @@ async function heavyDetach(deps: BuilderDeps, argv: string[], opts: HeavyOptions
   const log = join(dir, `${id}.log`);
   const pass = [
     '--max-wait', opts.maxWait ?? String(HEAVY_DETACHED_WAIT_S), ...(opts.because != null ? ['--because', opts.because] : []),
+    ...(opts.release != null ? ['--release', opts.release] : []),
     ...(opts.fresh ? ['--fresh'] : []), ...(opts.maxRun != null ? ['--max-run', opts.maxRun] : []),
   ];
   const self = deps.selfArgv?.() ?? [process.execPath, process.argv[1]];
@@ -722,6 +738,12 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   const owner = ownerRunCard(process.env);
   if (owner) deps.printErr(`builder heavy: started from the owner's run card: his tap is his decision, so the run limits do not refuse it (it still waits its turn in line)`);
   if (suite && notWhole) deps.printErr(`builder heavy: not provably the whole suite (${notWhole}): it keeps no suite record, and cannot close one`);
+  if (step?.kind === 'suite' && !owner && suiteNeedsRelease(deps.cwd()) && !validReason(opts.release ?? '')) {
+    deps.printErr('builder heavy: REFUSED, a full test suite is a release step, never a job\'s check (owner 2026-12-20). NOTHING ran.');
+    deps.printErr('  Your proof is the type-check, the tests of your diff and your own browser step: dreamcontext builder heavy -- \'npx tsc --noEmit && npx vitest run <your test files>\'');
+    deps.printErr('  This branch is a release cut? dreamcontext builder heavy --detach --release "<the release and why it needs the suite>" -- ' + shellQuote(command));
+    return HEAVY_OVER_BUDGET_EXIT;
+  }
   if (suite) {
     const refused = suiteGate(deps, suite, opts, command, owner);
     if (refused !== null) return refused;
@@ -993,6 +1015,7 @@ export function registerBuilderCommand(program: Command, deps: BuilderDeps = DEF
     .option('--max-wait <seconds>', `How long to stand in line (default ${HEAVY_DEFAULT_WAIT_S}, so one Bash call holds it). Past that, or when still in line, the check goes on as a detached runner by itself and prints its --wait <id> line; an explicit value over ${HEAVY_DEFAULT_WAIT_S} is how long that runner waits (default ${HEAVY_DETACHED_WAIT_S})`)
     .option('--because <reason>', 'Run past the repeat limit, once per run and command; the reason stays in `builder budget`')
     .option('--fresh', 'Run it even when a green receipt for the same code exists (the run is recorded)')
+    .option('--release <reason>', 'A full test suite on a job branch (super/*): the release it is for. Without it a job never runs the full suite: its proof is tsc, the tests of its diff and its own browser step')
     .option('--tail <lines>', 'Show only the last N lines of its output (instead of piping to tail, which hides the exit code)')
     .option('--detach', 'Start the check as its own process (it outlives this session) and print its id at once; follow it with --wait <id>. A full test suite starts this way')
     .option('--wait <id>', `Block on a detached check (at most ${HEAVY_WAIT_SLICE_S / 60} min a call; call again) and exit with its exit (${HEAVY_DIED_EXIT} = it died with no result, ${HEAVY_NOT_RUN_EXIT} = it ended without running: its wait in line ran out)`)

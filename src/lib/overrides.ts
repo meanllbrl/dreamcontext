@@ -629,11 +629,16 @@ export function removeCustomField(contextRoot: string, key: string): TaskOverrid
  * snapshot (main agent) and the sub-agent briefing so BOTH honor the project's
  * task format, fill every custom field per its prompt, and never drift.
  */
-export function renderOverrideBriefing(ov: TaskOverride): string {
+export function renderOverrideBriefing(ov: TaskOverride, opts: { compact?: boolean } = {}): string {
   const lines: string[] = [];
-  lines.push('This project OVERRIDES the default task shape via `_dream_context/overrides/task.md`.');
-  lines.push('When you CREATE or RECONCILE a task, follow THAT file — its section layout and its');
-  lines.push('`## Agent Instructions` — not the defaults, and set the custom fields below.');
+  if (opts.compact) {
+    // A memory V2 snapshot: the same contract in fewer words (every key, kind and rule stays).
+    lines.push('When you CREATE or RECONCILE a task, follow `_dream_context/overrides/task.md` (its sections and `## Agent Instructions`), not the defaults, and set its custom fields.');
+  } else {
+    lines.push('This project OVERRIDES the default task shape via `_dream_context/overrides/task.md`.');
+    lines.push('When you CREATE or RECONCILE a task, follow THAT file — its section layout and its');
+    lines.push('`## Agent Instructions` — not the defaults, and set the custom fields below.');
+  }
   if (ov.customFields.length > 0) {
     const required = ov.customFields.filter((f) => f.required);
     lines.push('');
@@ -676,11 +681,21 @@ export function renderOverrideBriefing(ov: TaskOverride): string {
       cancelled: 'abandoned / superseded / obsoleted — never finished, never live',
     };
     lines.push('');
-    lines.push('**This project declares its own task statuses.** Use EXACTLY these keys with');
-    lines.push('`dreamcontext tasks status <slug> <key>` (and `tasks list -s <key>`); the shipped keys still exist:');
-    for (const s of sortByOrder(ov.statuses)) {
-      const under = SHIPPED_STATUS_KEYS.includes(s.key) ? '' : `, under \`${parentOf(ov.statuses, s.key)}\``;
-      lines.push(`- \`${s.key}\` — ${s.label} (kind: ${s.kind} — ${KIND_MEANING[s.kind]}${under})`);
+    if (opts.compact) {
+      const kinds = [...new Set(sortByOrder(ov.statuses).map((s) => s.kind))];
+      lines.push('**This project declares its own task statuses.** Use EXACTLY these keys with `dreamcontext tasks status <slug> <key>` (and `tasks list -s <key>`); the shipped keys still exist: '
+        + sortByOrder(ov.statuses).map((s) => {
+          const under = SHIPPED_STATUS_KEYS.includes(s.key) ? '' : `, under \`${parentOf(ov.statuses, s.key)}\``;
+          return `\`${s.key}\` ${s.label} (${s.kind}${under})`;
+        }).join(' · ') + '.');
+      lines.push(`Kinds: ${kinds.map((k) => `${k} = ${KIND_MEANING[k]}`).join('; ')}.`);
+    } else {
+      lines.push('**This project declares its own task statuses.** Use EXACTLY these keys with');
+      lines.push('`dreamcontext tasks status <slug> <key>` (and `tasks list -s <key>`); the shipped keys still exist:');
+      for (const s of sortByOrder(ov.statuses)) {
+        const under = SHIPPED_STATUS_KEYS.includes(s.key) ? '' : `, under \`${parentOf(ov.statuses, s.key)}\``;
+        lines.push(`- \`${s.key}\` — ${s.label} (kind: ${s.kind} — ${KIND_MEANING[s.kind]}${under})`);
+      }
     }
     const cancelled = ov.statuses.filter((s) => s.kind === 'cancelled');
     if (cancelled.length > 0) {

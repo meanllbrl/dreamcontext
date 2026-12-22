@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync,
+  copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -16,10 +16,13 @@ import { mergedHelperOverride, writeBrainLocal } from './setup-config.js';
 import { inspectSleepLock, SLEEP_LOCK_STALE_MS, type SleepState } from './sleep-consolidation.js';
 import { AUTO_SLEEP_TIMEOUT_MS, autoSleepLockPath } from './auto-sleep-runner.js';
 import {
-  MEMORY_V2_SETTLE_ID, MEMORY_V2_SETTLE_TITLE, MEMORY_V2_SETTLE_WORK_STEP, MEMORY_V2_VERSION, backupBrain, pressedAtValue, tagPass,
+  MEMORY_V2_SETTLE_ID, MEMORY_V2_SETTLE_TITLE, MEMORY_V2_SETTLE_WORK_STEP, MEMORY_V2_VERSION, backupBrain, markNotesMoveDone, pressedAtValue, tagPass,
   thisMacPressedAt, type TagPassOpts,
 } from '../migrations/0.50.4-memory-v2.js';
 import { migrateVault, runChanges } from '../cli/commands/memory-tag.js';
+import { bumpMemoryIndexKey } from './memory-index.js';
+import { archiveOldCloudIndex } from './memory-tidy.js';
+import { bulletParagraphNotes, moveNotesToRecords, notesCarried, pruneCarriedNotes } from './memory-v2-notes.js';
 
 /**
  * Turning a project's memory on to V2 (plan hafiza-v2-ayar D6, C4): ONE function, run by the
@@ -70,7 +73,7 @@ export interface ActivateOpts {
   onStep?: (step: ActivateStep) => void;
 }
 
-export type ActivateStep = 'locked' | 'backup' | 'tag' | 'report' | 'mark' | 'post-mark';
+export type ActivateStep = 'locked' | 'backup' | 'tag' | 'notes' | 'report' | 'mark' | 'post-mark';
 
 export type ActivateResult =
   | {
@@ -280,6 +283,9 @@ function backupPress(root: string, press: string, home: string, now: Date, backu
   return dir;
 }
 
+// The old cloud index and its archive live in memory-tidy.ts (the update's tidy archives it too).
+export { OLD_CLOUD_INDEX_FILES, archiveOldCloudIndex } from './memory-tidy.js';
+
 /** The backup's manifest says the press finished its copy (it is kept forever, D6.3). */
 function closeBackupManifest(dir: string, press: string): void {
   const file = join(dir, 'manifest.json');
@@ -382,6 +388,18 @@ async function postMark(root: string, opts: ActivateOpts, warnings: string[]): P
     }
   } catch (e) { warnings.push(`the skills and agents were not updated (${(e as Error).message}); the next session start finishes them`); }
   return healed;
+}
+
+/**
+ * After the mark: the carried notes out of `core/2.memory.md` ({@link pruneCarriedNotes}). After it,
+ * so a press that stops earlier leaves a V1 brain whose memory file still says everything. Returns
+ * how many bullets went. Never throws.
+ */
+function pruneNotesStep(root: string, home: string, warnings: string[]): number {
+  const pruned = pruneCarriedNotes(root);
+  if (pruned.removed > 0) bumpMemoryIndexKey(root, home);
+  if (pruned.refused) warnings.push('the carried notes stay in core/2.memory.md: taking them out would have changed another note; the next sleep removes them');
+  return pruned.removed;
 }
 
 /** A report for a brain moved where no report is kept (a teammate's Mac, a lost file). */
@@ -490,7 +508,8 @@ export async function activateMemoryV2(root: string, opts: ActivateOpts): Promis
     // Re-check inside the locks.
     const inside = markEntry(root);
     if (inside === 'blocked') return refuse('mark_blocked');
-    if (inside === 'file') return await alreadyOn(root, opts);
+    // Without the sleep lock the memory file is not cut: a sleep may be writing it.
+    if (inside === 'file') return await alreadyOn(root, opts, sleepHeld);
     if (!sleepHeld) return refuse('sleeping');
     if (sleepRunning(root, now)) return refuse('sleeping');
     step('locked');
@@ -504,13 +523,16 @@ export async function activateMemoryV2(root: string, opts: ActivateOpts): Promis
 }
 
 /** The mark is there: run the post-mark steps still missing, return the stored report. */
-async function alreadyOn(root: string, opts: ActivateOpts): Promise<ActivateResult> {
+async function alreadyOn(root: string, opts: ActivateOpts, mayCut: boolean): Promise<ActivateResult> {
   const warnings: string[] = [];
   const healed = await postMark(root, opts, warnings);
+  const removed = mayCut ? pruneNotesStep(root, opts.home ?? homedir(), warnings) : 0;
+  if (removed > 0) healed.push('notes-pruned');
   const stored = readStoredReport(root);
   let report: MemoryV2Report = stored ? plainReport(stored) : reportFromMark(root);
-  if (stored && (warnings.length > 0 || stored.warnings?.length)) {
+  if (stored && (removed > 0 || warnings.length > 0 || stored.warnings?.length)) {
     const next: StoredReport = { ...stored };
+    if (removed > 0) next.notesRemoved = (stored.notesRemoved ?? 0) + removed;
     if (warnings.length > 0) next.warnings = warnings; else delete next.warnings;
     try { writeStoredReport(root, next); } catch { /* the press is done either way */ }
     report = plainReport(next);
@@ -539,6 +561,13 @@ async function press(root: string, opts: ActivateOpts, home: string, now: Date, 
   writeStoredReport(root, moveReport({ ...facts, backupDir, leftForSleep: 0, pass: { tagged: 0 } }));
   writePressedAt(root, now.toISOString(), pressId);
 
+  // 3b. Notes written as bold-lead paragraphs become bullets (no word changes), so the tagging and
+  // the carry below see them. The backup above keeps the file as it was.
+  // Counted with an earlier stopped press of this move's, and kept in the report at once: a press
+  // that stops later still names what it did to the file.
+  const bulleted = bulletParagraphNotes(root) + (stopped?.notesBulleted ?? 0);
+  if (bulleted > 0) writeStoredReport(root, { ...moveReport({ ...facts, backupDir, leftForSleep: 0, pass: { tagged: 0 } }), notesBulleted: bulleted });
+
   // 4. Tagging (a brain with a trace takes the trace path inside tagPass).
   step('tag');
   const pass = tagPass(root, { home, now, backupDir, migrate: opts.migrate });
@@ -546,10 +575,30 @@ async function press(root: string, opts: ActivateOpts, home: string, now: Date, 
   closeBackupManifest(backupDir, pressId);
   const leftForSleep = pass.detected ? untaggedCount(root, home, now, opts.migrate) : pass.leftForSleep;
 
+  // 4b. The memory notes into records (plan v2-tasima-kok): V2's one home of a decision or a known
+  // issue. Inert on V1 (no V1 reader opens the store); a rerun after a stop writes nothing twice.
+  step('notes');
+  try {
+    const notes = moveNotesToRecords(root, { now, home, run: pass.run ?? pressId });
+    if (notes.moved.length > 0) bumpMemoryIndexKey(root, home);
+  } catch (e) {
+    return refuse('failed', `the notes were not carried into records: ${(e as Error).message}`);
+  }
+  // 4c. The old cloud index into the backup (no reader on V1 or V2: inert either side of the mark).
+  const archivedNow = archiveOldCloudIndex(root, backupDir);
+  const archived = archivedNow.files.length > 0 ? { ...archivedNow, dir: backupDir } : stopped?.archived;
+
   // 5. Inert writes: the gitattributes line, the report with the pass, the settle sighting.
   step('report');
   ensureRecordsUnionLine(root);
-  const report = moveReport({ ...facts, backupDir, leftForSleep, pass });
+  // Counted from the store, so an earlier press of this move that stopped after carrying some counts too.
+  const report: StoredReport = {
+    ...moveReport({ ...facts, backupDir, leftForSleep, pass }),
+    recordsMoved: notesCarried(root),
+    ...(bulleted > 0 ? { notesBulleted: bulleted } : {}),
+    ...(archived ? { archived } : {}),
+  };
+  markNotesMoveDone(root, `Carried ${report.recordsMoved} memory notes into records at the press.`);
   writeStoredReport(root, report);
   writeSettleWork(root, now);
 
@@ -559,7 +608,7 @@ async function press(root: string, opts: ActivateOpts, home: string, now: Date, 
     writeMemoryV2Mark(root, { by: opts.by, now });
   } catch (e) {
     // Someone else's mark landed between the re-check and here: the brain is V2; heal and say so.
-    if (markEntry(root) === 'file') return alreadyOn(root, opts);
+    if (markEntry(root) === 'file') return alreadyOn(root, opts, true);
     return refuse('failed', (e as Error).message);
   }
 
@@ -568,9 +617,15 @@ async function press(root: string, opts: ActivateOpts, home: string, now: Date, 
   const warnings: string[] = [];
   let healed: string[] = [];
   try { healed = await postMark(root, opts, warnings); } catch (e) { warnings.push((e as Error).message); }
-  const finalReport: MemoryV2Report = warnings.length > 0 ? { ...report, warnings } : report;
-  if (warnings.length > 0) { try { writeStoredReport(root, finalReport); } catch { /* the press is done */ } }
-  return { ok: true, report: finalReport, wroteMark: true, healed, alreadyOn: false };
+  const removed = pruneNotesStep(root, home, warnings);
+  const finalReport: StoredReport = {
+    ...report,
+    ...(removed > 0 ? { notesRemoved: removed } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+  if (removed > 0) healed.push('notes-pruned');
+  if (removed > 0 || warnings.length > 0) { try { writeStoredReport(root, finalReport); } catch { /* the press is done */ } }
+  return { ok: true, report: plainReport(finalReport), wroteMark: true, healed, alreadyOn: false };
 }
 
 /** The post-mark steps a V2 brain still lacks (doctor, the route): empty when all are done. */

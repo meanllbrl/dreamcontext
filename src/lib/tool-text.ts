@@ -60,7 +60,7 @@ export function toolNote(tool: TextTool, o: { roles?: readonly string[]; roleDir
   const skills = tool === 'codex'
     ? `${ours} and this project's .claude/skills are in your skill list. ${use}`
     : `${ours} are in your skill list; this project's own are .claude/skills/<name>/SKILL.md. ${use}`;
-  const models = 'Model names (opus, sonnet, haiku, fable) and a "model" for a sub-agent are Claude\'s: you run on your own model and leave a sub-agent\'s model unset.';
+  const models = 'Model names (opus, sonnet, haiku, fable) and a "model" for a sub-agent are Claude\'s: you run on your own model and leave your own sub-agent\'s model unset. `dreamcontext super delegate --model <name>` (and `super pool add`) is not a sub-agent: there they ARE the model, a Claude child; pass them as the Super Agent table says (`super update` keeps a child on its own tool).';
   if (tool === 'codex') {
     const roles = o.roles?.length ? ` Configured roles: ${o.roles.join(', ')}.` : '';
     return [

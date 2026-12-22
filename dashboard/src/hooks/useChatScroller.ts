@@ -114,12 +114,14 @@ const FRAME_MAX_MS = 50;
  *  growth he can see glides. Else it closes 1 - e^(-dt / FOLLOW_TAU_MS) of the distance (at least
  *  GLIDE_MIN_STEP), and lands exactly within GLIDE_LAND_PX: a line is there in under 100 ms, a
  *  screenful in under FOLLOW_SETTLE_MS, and no step is ever the whole of a line. */
-export function glideStep(from: number, to: number, view = 0, dt = FRAME_MS): number {
+export function glideStep(from: number, to: number, view = 0, dt = FRAME_MS, mode: 'landing' | 'live' = 'landing'): number {
   const d = to - from;
   const a = Math.abs(d);
-  if (a <= GLIDE_LAND_PX || (view > 0 && a > view)) return to;
+  if (a <= GLIDE_LAND_PX || (mode === 'landing' && view > 0 && a > view)) return to;
   const share = 1 - Math.exp(-Math.min(FRAME_MAX_MS, Math.max(1, dt)) / FOLLOW_TAU_MS);
-  return from + Math.sign(d) * Math.min(a, Math.max(GLIDE_MIN_STEP, a * share));
+  // A tall live card crossing the viewport boundary must not turn a glide into a jump.
+  const distance = view > 0 ? Math.min(a, view) : a;
+  return from + Math.sign(d) * Math.min(a, Math.max(GLIDE_MIN_STEP, distance * share));
 }
 
 interface Glide { frame: number; at: number; target: number; canWrite: (from: number, to: number) => boolean; onStep?: (top: number) => void }
@@ -134,6 +136,7 @@ export function glideScrollTo(
   target: number,
   canWrite: (from: number, to: number) => boolean = () => true,
   onStep?: (top: number) => void,
+  mode: 'landing' | 'live' = 'landing',
 ): void {
   let g = glides.get(el);
   if (!g) { g = { frame: 0, at: 0, target, canWrite, onStep }; glides.set(el, g); }
@@ -150,7 +153,7 @@ export function glideScrollTo(
     if (!el.isConnected || !run.canWrite(el.scrollTop, to)) { run.at = 0; return; }
     // Reduced motion: no glide, the list lands (C5).
     const from = glideFrom(el.scrollTop, el.scrollHeight - el.clientHeight, el.clientHeight, viewEdgeOf(el));
-    el.scrollTop = reducedMotion() ? to : glideStep(from, to, el.clientHeight, dt);
+    el.scrollTop = reducedMotion() ? to : glideStep(from, to, el.clientHeight, dt, mode);
     noteViewEdge(el);
     run.onStep?.(el.scrollTop);
     if (Math.abs(to - el.scrollTop) >= 1) run.frame = requestAnimationFrame(tick);
@@ -221,6 +224,87 @@ export const FEED_AT_BOTTOM_PX = 48;
  *  after that a new post is live growth: it follows the bottom, never re-lands. */
 export const BARE_WAIT_MS = 5000;
 
+/** The row a list's reader is on: the first row whose bottom is below the view's top, and how far
+ *  its top sits from the view's top. The list's rows are the children of its first child (the
+ *  stream's inner column). Null for an empty list. */
+export interface RowAnchor { row: Element; offset: number }
+export function captureRowAnchor(el: HTMLElement): RowAnchor | null {
+  const rows = el.firstElementChild?.children;
+  if (!rows || rows.length === 0) return null;
+  const top = el.getBoundingClientRect().top;
+  for (const row of Array.from(rows)) {
+    const r = row.getBoundingClientRect();
+    if (r.bottom > top) return { row, offset: r.top - top };
+  }
+  return null;
+}
+
+/** Pure: where the list must stand so a row that moved from `before` to `now` (px below the view's
+ *  top) is back where he saw it. */
+export function heldTop(scrollTop: number, before: number, now: number): number {
+  return Math.max(0, scrollTop + now - before);
+}
+
+/**
+ * A LIST KEEPS ITS PLACE WHEN ITS BOX OR ITS ROWS CHANGE SIZE (owner 18 Dec, 0.50.6: "thread
+ * detayını açınca ekran kayıyor"). Opening a thread on a computer puts its panel beside the feed:
+ * the feed loses 560 px of width, every post wraps to more lines and the content grows by screens,
+ * while the offset stays the same number, so the view slid up to posts from hours earlier. The
+ * chat pane always held its place on a resize (`ChatPane`'s ResizeObserver); the Threads lists did
+ * not. Now any change of the list's box (a panel opening or closing, a window resize, a keyboard)
+ * or of its content not drawn by a commit (a picture loading, a card growing) keeps what he was
+ * reading: at the bottom, the bottom; further up, the row he was on, at the same height. A phone's
+ * follow glide already aims at the end, so it is left alone. Takes the list's at-bottom state;
+ * returns the note of the reader's row (`note`), for the list's own writes and its scroll.
+ *
+ * A scroll that comes with a box of another size is the layout's, not his: WebKit moves the offset
+ * itself when the box narrows and fires that scroll BEFORE the observer runs (measured 18 Dec: the
+ * feed read 77 px above its end, "not at the bottom", and the observer then kept the wrong place).
+ * `note(true)` (a scroll) then notes nothing and answers false, so the list keeps its last
+ * at-bottom state too; the observer, a moment later, puts the place back and notes it. The lists
+ * also turn the browser's own scroll anchoring off (`overflow-anchor: none`), as the chat pane does.
+ */
+export function boxChanged(noted: { w: number; h: number } | null, w: number, h: number): boolean {
+  return !!noted && (noted.w !== w || noted.h !== h);
+}
+export function useHoldPlace(ref: RefObject<HTMLElement | null>, atBottom: { current: boolean }): (fromScroll?: boolean) => boolean {
+  const anchor = useRef<RowAnchor | null>(null);
+  const box = useRef<{ w: number; h: number } | null>(null);
+  const capture = (el: HTMLElement) => {
+    anchor.current = captureRowAnchor(el);
+    box.current = { w: el.clientWidth, h: el.clientHeight };
+  };
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    capture(el);
+    const ro = new ResizeObserver(() => {
+      if (!el.isConnected || el.clientHeight === 0 || gliding(el)) { capture(el); return; }
+      if (atBottom.current) {
+        if (el.scrollHeight - el.clientHeight - el.scrollTop >= 1) setScrollTop(el, el.scrollHeight);
+      } else {
+        const a = anchor.current;
+        if (a && a.row.isConnected) {
+          const now = a.row.getBoundingClientRect().top - el.getBoundingClientRect().top;
+          if (Math.abs(now - a.offset) >= 1) setScrollTop(el, heldTop(el.scrollTop, a.offset, now));
+        }
+      }
+      capture(el);
+    });
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `capture` only writes refs
+  }, [ref, atBottom]);
+  return (fromScroll = false) => {
+    const el = ref.current;
+    if (!el) return false;
+    if (fromScroll && boxChanged(box.current, el.clientWidth, el.clientHeight)) return false;
+    capture(el);
+    return true;
+  };
+}
+
 /**
  * THE opening of a Threads list (the channel feed and the phone conversation share it; owner
  * 2026-12-16, "okunmadığım yerden başlamalı scroll"). Each opening (`epoch`) lands on the "New"
@@ -250,6 +334,10 @@ export function useUnreadLanding(
     for (const ev of evs) el.addEventListener(ev, mine, { passive: true });
     return () => { for (const ev of evs) el.removeEventListener(ev, mine); };
   }, [ref]);
+  // Every list this opens also keeps its place when its box changes (a thread panel beside it).
+  // The anchor is noted at each scroll and after each of this hook's own writes, never per
+  // commit: the commit that opens a thread panel has already narrowed the list by then.
+  const noteAnchor = useHoldPlace(ref, atBottom);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !last) return;
@@ -260,18 +348,22 @@ export function useUnreadLanding(
       landedAt.current = performance.now();
       landAtUnread(el, line);
       measure(el);
+      noteAnchor();
       return;
     }
     if (bare.current && performance.now() - landedAt.current > BARE_WAIT_MS) bare.current = false;
     if (bare.current && anchor) {
       const line = el.querySelector(divider);
-      if (line) { bare.current = false; landAtUnread(el, line, { glide: true }); return; }
+      if (line) { bare.current = false; landAtUnread(el, line, { glide: true }); noteAnchor(); return; }
     }
     if (atBottom.current) followBottom(el, { drawn: true });
+    noteAnchor();
   }, [ref, last, anchor, divider, epoch]);
   return () => {
     const el = ref.current;
-    if (el) atBottom.current = gliding(el) || el.scrollHeight - el.scrollTop - el.clientHeight <= FEED_AT_BOTTOM_PX;
+    // A scroll the layout made (the box changed size) is not his: the observer puts the place back.
+    if (!el || !noteAnchor(true)) return;
+    atBottom.current = gliding(el) || el.scrollHeight - el.scrollTop - el.clientHeight <= FEED_AT_BOTTOM_PX;
   };
 }
 

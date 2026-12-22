@@ -59,7 +59,7 @@ export interface MemberCall {
 
 /**
  * The member's call state, judged on the SLOT `super team ask` judges (`getAutomation(slug)`: a
- * same-slug automation wins over the agent, as Tilki's `doctor`), never the composed target:
+ * same-slug automation wins over the agent, as Acme's `doctor`), never the composed target:
  * missing, then turned off, then the RUN approval (a foreign owner first). Throws what
  * `getAutomation` throws; `sayToAgent` turns that into its `say_refused`.
  */
@@ -545,11 +545,13 @@ const SERVER_LINE_RE = /If you start a dev server, pin its url \(a `dream-view` 
 /**
  * Blocks a harness or the app writes into a turn: a finished background task, a dictation tag, and
  * a sub-agent's or teammate's message (`<agent-message>`, its lead line and the harness note after
- * it), and the rules block the app appends to a child's first prompt or a dispatch
+ * it), the harness's "[SYSTEM NOTIFICATION - NOT USER INPUT]" preamble before a task notification (2026-12:
+ * read as his words, every background-task turn got an owner turn's rules and a recall on that preamble),
+ * and the rules block the app appends to a child's first prompt or a dispatch
  * (`<dreamcontext-owner-rules>`, rules-delivery.ts DISPATCH_RULES_OPEN: never his words). Searching on a sub-agent's report sent several KB of model text to the judge: those turns ran
  * p50 5 s, p90 35 s, and some hit the hook's 120 s cutoff with nothing delivered.
  */
-const MACHINE_BLOCK_RE = /<task-notification>[\s\S]*?(?:<\/task-notification>|$)|<voice-take\b[^>\n]{0,300}>|<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)|(?:Another Claude session sent a message:\s*)?<agent-message\b[\s\S]*?(?:<\/agent-message>|$)|That "other Claude session" is an agent[^\n]*|<dreamcontext-owner-rules>[\s\S]*?(?:<\/dreamcontext-owner-rules>|$)/g;
+const MACHINE_BLOCK_RE = /\[SYSTEM NOTIFICATION - NOT USER INPUT\][^\n]*(?:\n(?!\s*\n)(?!<task-notification>)[^\n]*)*|<task-notification>[\s\S]*?(?:<\/task-notification>|$)|<voice-take\b[^>\n]{0,300}>|<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)|(?:Another Claude session sent a message:\s*)?<agent-message\b[\s\S]*?(?:<\/agent-message>|$)|That "other Claude session" is an agent[^\n]*|<dreamcontext-owner-rules>[\s\S]*?(?:<\/dreamcontext-owner-rules>|$)/g;
 /**
  * The labels Telegram's inbound text gives the message he replied to or quoted (telegram/inbound.ts
  * `inboundTurnText`, MIRRORED there, drift test in prompt-hook-diet.test.ts). That text is the
@@ -559,6 +561,10 @@ const MACHINE_BLOCK_RE = /<task-notification>[\s\S]*?(?:<\/task-notification>|$)
  */
 export const TELEGRAM_QUOTED_LABELS = ['Yanıtlanan mesaj', 'Alıntı', 'Başka sohbetten yanıt'] as const;
 const TELEGRAM_QUOTED_RE = new RegExp(`(^|\\n)(?:${TELEGRAM_QUOTED_LABELS.join('|')}): "(?:[^"\\\\\\n]|\\\\.)*"`, 'g');
+/** Text minus the Telegram quoted blocks above (what he replied to is not what he said). */
+export function withoutTelegramQuotes(text: string): string {
+  return text.replace(TELEGRAM_QUOTED_RE, '$1').trim();
+}
 /** The dock's page header (`[On page tasks view="…"]`): where he stood, not what he asked. */
 const PAGE_HEADER_RE = /\[On page [^\]\n]*\]/g;
 /** An absolute or home path: a file name the turn carries, not a word he searched for. */

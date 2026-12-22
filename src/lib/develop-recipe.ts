@@ -55,6 +55,9 @@ A red full suite earns none: while its record is red, a second full run exits 77
 \`dreamcontext builder test --failed\`, which reruns only its files. Exit 77 = NOTHING ran: read the result you have, or
 change the code. \`--because "<why>"\` is not part of a normal run: only a repeat on unchanged
 code needs it, once per run and command, recorded in \`builder budget\`; past it you stop and ask the owner.
+Whenever this recipe says to stop and tell the owner, first run
+\`dreamcontext tasks status "$S" in_review "<why you stopped>"\`: the Super hears a finished job
+by its task, so a stop that leaves the task in progress reads as work still going.
 A check that already passed on the same code does not run again: \`builder heavy\` and \`builder test\`
 print its receipt (when, the command, its log) and exit 0 at once, and a type check also reuses one across
 Markdown and version-only changes. \`--fresh\` runs it anyway. Give \`builder heavy\` the check alone: a
@@ -71,7 +74,7 @@ const LANE_STEP = `Then read the lane off the diff:
 
 It prints \`fast: <why>\`, \`light: <why>\` or \`full: <why>\`; log the line, you never override it. FAST
 (only in a worktree the Super opened with \`--fast\`, and only when the diff is look or copy with no money in it):
-ONE \`reviewer\`, model sonnet, effort low, the diff only, one round (a second only after a Critical, then
+ONE \`reviewer\`, model opus, effort low, the diff only, one round (a second only after a Critical, then
 light takes over); \`builder test --related\` and the type-checks; a before and an after screenshot (one \`shots\` run each, taken only when a slot is free now: else PROOF DEFERRED, below) of the changed screen on the
 LOCAL dev server or a preview (staging shows the old build) with \`dreamcontext shots <url>\`, or
 \`shots <url> --script <path>\` when the ops card names a shots_script; a flow neither can do gets ONE
@@ -88,7 +91,9 @@ done and that the screen is seen in the next install, never a retry; the tests o
 type-checks, never the full suite (\`builder heavy\` refuses both past that, whatever code changed);
 its end loop (\`builder review open\`) takes only \`--lenses reviewer\`; a FAIL after the review and
 ONE fix round means it was not simple: no card, the normal loop goes on, never capped. Money,
-security and migration paths are never simple; a cut or merge branch keeps its one full suite.
+security and migration paths are never simple. No job runs the full suite: on a \`super/*\` branch
+\`builder heavy\` refuses it without \`--release "<why>"\`, and its install (\`npm run install:cut\`)
+runs its build and its related tests only. A measurement runs only when its result can change a decision; an obvious fact (waiting jobs load the Mac, a small change is small) is taken as given, never proven. The owner's memory measurement (old vs new, searches, reads and tokens read) changes decisions and always runs.
 Full: the pick below.
 
 CI: never \`gh run watch\`, \`gh pr checks --watch\` or a polling loop (refused). Wait with
@@ -119,7 +124,7 @@ const END_FINAL_CHECK = `- The final check, ONCE, after the last PASS: \`dreamco
  * Every judge names its effort (owner, 2026-10-24): Opus `high` whatever the lead runs at (an
  * unnamed one inherited it, so a medium lead had medium judges), the router Sonnet `low`.
  */
-const END_REVIEW_PICK = `Pick the end review first, in its own step: ONE \`review-router\` sub-agent (Agent tool, model sonnet, effort low) told
+const END_REVIEW_PICK = `Pick the end review first, in its own step: ONE \`review-router\` sub-agent (Agent tool, model opus, effort low) told
 to classify \`git diff <START> <NOW> -- <the review's paths, by name>\`. Write its reply to
 $ROOT/tmp/develop/$S/route.md, then:
 
@@ -293,6 +298,11 @@ task log. Give every \`dreamcontext builder\` and \`dreamcontext ci wait\` call 
 
 ${NO_TASK_PATH}
 
+LEFTOVERS: every run removes its own heavy copies when it ends (a fake brain, a fake HOME, a
+browser profile, a clone, a worktree it made); only its result file and logs stay. A script that
+leaves them is broken: scratch goes under \`$TMPDIR/dreamcontext-runs/\` (\`scripts/lib/scratch.mjs\`
+where the repo has it), which the app's automatic clean empties after a day.
+
 ## 0. Set up
 
   S=<task-slug>
@@ -332,7 +342,7 @@ docs checks), which a related-tests run cannot find.
 A wave's check is its type-check and its tests, nothing heavier. A brief or plan that asks for a
 pixel or visual gate, an e2e suite, a screenshot set, a cross-branch merge check or a reviewer
 every wave runs it ONCE, in section 3, and your log says so (risk work and the owner's own
-words keep theirs). Measured on Tilki's calendar redesign (2026-12-06): those per-wave steps
+words keep theirs). Measured on Acme's calendar redesign (2026-12-06): those per-wave steps
 took 52% of 14.5 active hours.
 
 ${WAVE_SUBTASKS}

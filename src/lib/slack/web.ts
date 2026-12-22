@@ -30,6 +30,17 @@ export type SlackFileError = 'missing_scope' | 'too_large' | 'failed';
 /** A refused upload: the kind, and Slack's own code (tokens scrubbed) when it gave one. */
 export type SlackUploadResult = { ok: true } | { ok: false; error: SlackFileError; detail?: string };
 
+/** A spoken summary (a `dream-voice` block) in Slack: an audio file Slack plays in place; a bot has
+ *  no voice-note kind. A room's `room say` and a routine's result upload it under this name. */
+export const SLACK_VOICE_FILE = 'voice-summary.ogg';
+
+/** Why an upload did not land, in plain words (a room's `room say` and a routine's result read the same). */
+export function slackUploadWhy(r: Exclude<SlackUploadResult, { ok: true }>, appName: string): string {
+  if (r.error === 'missing_scope') return `the Slack app "${appName}" was added before it could post files (no files:write): the owner presses "Add to Slack again" on it in Settings › Slack, once`;
+  if (r.error === 'too_large') return 'the file is too large for Slack';
+  return `Slack refused the upload${r.detail ? ` (${r.detail})` : ''}`;
+}
+
 export interface SlackWebOptions {
   fetch?: FetchLike;
   /** Per call (ms). */

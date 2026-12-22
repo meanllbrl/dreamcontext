@@ -121,10 +121,10 @@ describe('app card pop-up wiring', () => {
     expect(popup).not.toMatch(/\bdecide\(|api\.post/);
   });
 
-  it('the band draws one line per app card, never the full card over the chat', () => {
+  it('the waiting dialog lists one item per app card, never the full card; picking it opens the pop-up', () => {
     expect(band).not.toMatch(/<AppRequestCard\b/);
-    expect(band).toContain('data-testid="super-app-row"');
-    expect(band).toMatch(/onOpenApp\?\.\(id\)/);
+    expect(band).toContain('testId="super-app-row"');
+    expect(band).toContain("if (key.startsWith('app:')) { onOpenApp?.(key.slice(4)); return; }");
   });
 
   it('the Super screen opens the pop-up and its rows reopen it', () => {

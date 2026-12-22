@@ -425,7 +425,8 @@ describe('(a) one learn instruction on every surface', () => {
     'skill/references/knowledge-and-recall.md': readFileSync(join(ROOT, 'skill/references/knowledge-and-recall.md'), 'utf-8'),
     AGENTS_MD_BODY,
     CHAT_SURFACE_BRIEFING,
-    'superBriefing()': superBriefing(),
+    // The Super's system prompt: the surface (its "His rules") plus the briefing (talimat-yuku D2d).
+    'superBriefing()': `${CHAT_SURFACE_BRIEFING}\n${superBriefing()}`,
   };
   for (const [name, text] of Object.entries(surfaces)) {
     it(`${name} carries the one trigger and the one same/replaces/job paragraph word for word`, () => {

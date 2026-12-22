@@ -421,6 +421,117 @@ describe('a change request with no Telegram (criterion 6)', () => {
   });
 });
 
+describe('a granted domain is never asked again (rule 2juqp6yltw, owner 2026-12-18)', () => {
+  const grantDomain = (user: string, label: string, domain: 'data' | 'work') => {
+    allow(user, label, []);
+    expect(writeAccess(scope, { op: 'domain', person: `slack:T0ACME:${user}`, domain, state: 'grant' }, { owner: true, via: 'page' }, home).ok).toBe(true);
+    expect(writeAccess(scope, { op: 'status', person: `slack:T0ACME:${user}`, status: 'allowed' }, { owner: true, via: 'page' }, home).ok).toBe(true);
+  };
+
+  it('Always on the first card covers that request AND every later one in the domain: no Onayla card, the Super gets each turn', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    // The room agent cannot make the table itself: it asks for the work (a `request`).
+    answers.push({ say: '', request: { summary: 'Son bir ayın niş bazlı retention tablosu.' } });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> niş bazlı retention tablosu verir misin', ts(1)));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'access' })).toHaveLength(1), { timeout: 5000 });
+    const first = openCards(scope, home, { card: 'access' })[0];
+    expect(first.domains).toEqual(['data']);
+    expect(await rooms.answerCard(scope, first.id, 'always', 'mac')).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(openCards(scope, home)).toEqual([]);
+    expect(personOf(scope, 'slack:T0ACME:U0CAN', home).person?.domains?.data?.state).toBe('grant');
+    // The same kind of request again: asked of nobody.
+    answers.push({ say: '', request: { summary: 'Geçen haftanın retention tablosu.' } });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> geçen haftanınkini de verir misin', ts(2)));
+    await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 5000 });
+    expect(openCards(scope, home)).toEqual([]);
+    const reqs = readRoom(scope, 'super', `slack-${CH}`, home).requests;
+    expect(reqs.every((q) => q.status === 'approved')).toBe(true);
+  });
+
+  it('a "do something" message (kind change) in a granted domain goes without a card; the owner only hears what started', async () => {
+    const appId = await install('super', 'acme Super');
+    grantDomain('U0CAN', 'Can', 'data');
+    const sent = superListens();
+    scopeSays = () => ({ kind: 'change', topic: 'retention tablosu', verdict: 'inside', domains: ['data'] });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> web appte retention tablosu hazırla', ts(1)));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(openCards(scope, home)).toEqual([]);
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('Tamam, bakıyorum.'), { timeout: 5000 });
+    expect(postsBy(appId).map((p) => p.text).some((t) => t.includes('onayladı'))).toBe(false);
+  });
+
+  it('a domain not granted keeps the card, and its "Hep yap" grants it for good: the next one in that domain is not asked', async () => {
+    await install('super', 'acme Super');
+    grantDomain('U0CAN', 'Can', 'data');
+    const sent = superListens();
+    scopeSays = () => ({ kind: 'change', topic: 'görev', verdict: 'outside', domains: ['work'] });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> sprint görevlerini güncelle', ts(1)));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
+    const card = openCards(scope, home, { card: 'request' })[0];
+    expect(card.domains).toEqual(['work']);
+    expect(sent).toEqual([]);
+    expect(await rooms.answerCard(scope, card.id, 'always', 'mac')).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(personOf(scope, 'slack:T0ACME:U0CAN', home).person?.domains?.work?.state).toBe('grant');
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> şunu da güncelle', ts(2)));
+    await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 5000 });
+    expect(openCards(scope, home)).toEqual([]);
+  });
+
+  it('a press approves only the words the card opened with: a request in words added while it waited still gets its own card', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> geçen haftaki satışlar ne kadar?', ts(1)));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'access' })).toHaveLength(1), { timeout: 5000 });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> bir de eski kampanyayı sil', ts(2)));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'access' })[0].words).toHaveLength(2), { timeout: 5000 });
+    scopeSays = () => ({ kind: 'change', topic: 'kampanya', verdict: 'outside', domains: ['work'] });
+    const card = openCards(scope, home, { card: 'access' })[0];
+    expect(await rooms.answerCard(scope, card.id, 'once', 'mac')).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
+    await quiet();
+    expect(sent).toEqual([]);
+  });
+
+  it('his own "never" line still wins over a granted domain: a refused request keeps its card', async () => {
+    await install('super', 'acme Super');
+    grantDomain('U0CAN', 'Can', 'work');
+    const sent = superListens();
+    scopeSays = () => ({ kind: 'change', topic: 'production', verdict: 'refused', domains: ['work'] });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> production ayarını değiştir', ts(1)));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
+    await quiet();
+    expect(sent).toEqual([]);
+  });
+
+  it('a request outside every domain (`other`) still asks, and its card has no "Hep yap"', async () => {
+    await install('super', 'acme Super');
+    grantDomain('U0CAN', 'Can', 'data');
+    const sent = superListens();
+    scopeSays = () => ({ kind: 'change', topic: 'e-posta', verdict: 'outside', domains: ['other'] });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> müşteriye e-posta at', ts(1)));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
+    expect(openCards(scope, home, { card: 'request' })[0].domains).toBeUndefined();
+    expect(await rooms.answerCard(scope, openCards(scope, home, { card: 'request' })[0].id, 'always', 'mac')).toMatchObject({ ok: false });
+    expect(sent).toEqual([]);
+  });
+
+  it('the Telegram copy of a request card carries the same "Hep yap" button, and a press there grants the domain', async () => {
+    await pairSuperTelegram();
+    await install('super', 'acme Super');
+    grantDomain('U0CAN', 'Can', 'data');
+    const sent = superListens();
+    scopeSays = () => ({ kind: 'change', topic: 'görev', verdict: 'outside', domains: ['work'] });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> sprint görevlerini güncelle', ts(1)));
+    await vi.waitFor(() => expect(labelsOf(lastCard())).toEqual(['Onayla', 'Reddet', 'Hep yap: İş ve durum']), { timeout: 5000 });
+    press(lastCard(), 'Hep yap');
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(personOf(scope, 'slack:T0ACME:U0CAN', home).person?.domains?.work?.state).toBe('grant');
+  });
+});
+
 describe('two agents in one channel (criterion 4)', () => {
   it('only the mentioned one answers, in the thread; a follow-up with no mention starts nothing (owner 2026-12-14); a message naming both gets two answers', async () => {
     const sup = await install('super', 'acme Super');

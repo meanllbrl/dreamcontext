@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   renderToolsBlock, superOwnerToolsBlock, stripSuperToolsBlocks, toolsBlockFingerprint, notReadyFix,
-  renderThreadsSection, threadsChannelsNow, withThreadsSection, NO_CHANNELS_LINE,
+  renderThreadsSection, threadsChannelsNow, withThreadsSection, NO_CHANNELS_LINE, claudeSignedIn,
 } from '../../src/lib/super/tools-block.js';
 import type { ToolInfo } from '../../src/lib/t3-bridge/registry.js';
 import { superBriefing } from '../../src/server/chat-modes.js';
@@ -88,15 +88,17 @@ describe('the "Tools on this Mac" block', () => {
 describe('the briefing tells the Super how to pick a tool', () => {
   it('names --tool and maps Gemini and GPT', () => {
     const b = superBriefing();
-    expect(b).toContain('`--tool codex|antigravity --model <id>`');
-    expect(b).toContain('"Gemini" = antigravity');
-    expect(b).toContain('"GPT"/OpenAI = codex');
+    expect(b).toContain('`Model table` in `## Tools on this Mac`');
     expect(b).toContain('## Tools on this Mac');
+    const block = renderToolsBlock([{ tool: 'claude', label: 'Claude', installed: true, signedIn: true, nodeOk: true, ready: true, defaultModel: null, models: [] }]);
+    expect(block).toContain('`dreamcontext super delegate --tool <tool> --model <id>');
+    expect(block).toContain('"Gemini" or Google = antigravity');
+    expect(block).toContain('"GPT", OpenAI or ChatGPT = codex');
   });
 
   it('the spawn appends the block and an owner turn carries <super-tools> (agent-chat.ts)', () => {
     const src = readFileSync(join(__dirname, '../../src/server/routes/agent-chat.ts'), 'utf-8');
-    expect(src).toMatch(/\[ownBrief, globalHomeBrief, subagents\?\.roster \?\? '', superTeamBlock, superToolsSpawn, superModelsSpawn, superOwned\]/);
+    expect(src).toMatch(/\[ownBrief, globalHomeBrief, childToolsSpawn, subagents\?\.roster \?\? '', superTeamBlock, superToolsSpawn, superModelsSpawn, superOwned\]/);
     expect(src).toMatch(/superOwnerToolsBlock\(\{ text, block: toolsBlockNow\(\), delivered: superTools\.delivered \}\)/);
   });
 });
@@ -283,5 +285,60 @@ describe('every Super briefing carries the Threads rule and the active channel l
     const last = s.split('\n').pop()!;
     expect(last.match(/<\/untrusted-project-output>/g)).toHaveLength(1);
     expect(last).toContain('line break');
+  });
+});
+
+describe('the Model table (plan model-bilgisi D4, criterion 4)', () => {
+  const claude: ToolInfo = { tool: 'claude', label: 'Claude', installed: true, signedIn: true, nodeOk: true, ready: true, defaultModel: null, models: [] };
+  const m = (id: string) => ({ id, label: id, efforts: ['low', 'medium', 'high'], defaultEffort: null });
+  const codex: ToolInfo = { tool: 'codex', label: 'Codex', installed: true, signedIn: true, nodeOk: true, ready: true, defaultModel: 'gpt-6-luna', models: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna'].map(m) } as ToolInfo;
+  const gemini: ToolInfo = { tool: 'antigravity', label: 'Antigravity', installed: true, signedIn: true, nodeOk: true, ready: true, defaultModel: 'gemini-helium-high', models: ['gemini-helium-high', 'gemini-helium-medium', 'gemini-helium-low'].map((id) => ({ id, label: id, efforts: [], defaultEffort: null })) } as ToolInfo;
+
+  it('one column per ready tool: 1, 2 and 3 tools', () => {
+    expect(renderToolsBlock([claude])).toContain('| row | claude |');
+    expect(renderToolsBlock([claude, codex])).toContain('| row | claude | codex |');
+    expect(renderToolsBlock([claude, codex, gemini])).toContain('| row | claude | codex | antigravity |');
+    expect(renderToolsBlock([codex])).toContain('| row | codex |');
+    expect(renderToolsBlock([{ ...codex, ready: false }])).not.toContain('Model table');
+    // A Mac with no Claude sign-in (the registry still lists Claude ready): only the other columns.
+    const codexOnly = renderToolsBlock([claude, codex], undefined, undefined, { claudeSignedIn: false, claudeNearLimit: true });
+    expect(codexOnly).toContain('| row | codex |');
+    expect(codexOnly).toMatch(/- `claude` \([^)]*\): signed out: .*Do not start a child on it\./);
+    expect(codexOnly).not.toContain('Claude is near its limit');
+  });
+
+  it('Claude is signed out only when that is known; every sign-in kind and an unreadable file count as in (review r1 risk, r4)', () => {
+    const empty = mkdtempSync(join(tmpdir(), 'no-claude-'));
+    try {
+      expect(claudeSignedIn(empty, {})).toBe(false); // no file, no register, no env
+      for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK']) expect(claudeSignedIn(empty, { [k]: 'x' })).toBe(true);
+      expect(claudeSignedIn(empty, { ANTHROPIC_API_KEY: '   ' })).toBe(false);
+      writeFileSync(join(empty, '.claude.json'), '{"oauthAccount": {"emailAddress": "a@b.c"}}');
+      expect(claudeSignedIn(empty, {})).toBe(true);
+      writeFileSync(join(empty, '.claude.json'), '{"numStartups": 3, "other": true}');
+      expect(claudeSignedIn(empty, {})).toBe(false); // parsed whole, no login
+      writeFileSync(join(empty, '.claude.json'), '{"oauthAccount": {"emailAdd'); // half written
+      expect(claudeSignedIn(empty, {})).toBe(true);
+      writeFileSync(join(empty, '.claude.json'), '{"numStartups": 3}');
+      writeFileSync(join(empty, '.zshrc'), 'alias ll="ls -l"\nexport CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n'); // the server's env lacks it
+      expect(claudeSignedIn(empty, {})).toBe(true);
+      writeFileSync(join(empty, '.zshrc'), '# export CLAUDE_CODE_OAUTH_TOKEN=\n');
+      expect(claudeSignedIn(empty, {})).toBe(false);
+    } finally { rmSync(empty, { recursive: true, force: true }); }
+  });
+
+  it('⚡ on the fastest cell, ? on an unproven one, never luna past find', () => {
+    const b = renderToolsBlock([claude, codex, gemini]);
+    expect(b).toMatch(/\| find: [^|]+\| haiku low ⚡ \| gpt-6-luna low ⚡ \| gemini-helium-low \|/);
+    expect(b).toMatch(/\| plan: [^|]+\| opus high( ⚡)? \| gpt-6\.3-astra high( ⚡)? \| gemini-helium-high\? \|/);
+    expect(b.split('\n').filter((l) => /^\| (write|code|plan):/.test(l)).join('\n')).not.toContain('luna');
+  });
+
+  it('the near-limit line only while Claude has no account with room; the fingerprint moves once', () => {
+    const off = renderToolsBlock([claude, codex]);
+    const on = renderToolsBlock([claude, codex], undefined, undefined, { claudeNearLimit: true });
+    expect(off).not.toContain('Claude is near its limit');
+    expect(on).toContain('Claude is near its limit on every account');
+    expect(toolsBlockFingerprint(on)).not.toBe(toolsBlockFingerprint(off));
   });
 });

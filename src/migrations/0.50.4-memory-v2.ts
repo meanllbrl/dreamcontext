@@ -16,6 +16,9 @@ import { LEARNED_RULES_VIEW_REL, RULES_JSON_REL } from '../lib/rules-store.js';
 import {
   appendRunEntry, migrateVault, newRunId, runChanges, type MigrateOpts, type MigrateResult,
 } from '../cli/commands/memory-tag.js';
+import { bumpMemoryIndexKey } from '../lib/memory-index.js';
+import { moveNotesToRecords, notesCarried, pruneCarriedNotes } from '../lib/memory-v2-notes.js';
+import { runMemoryTidy, tidySummary } from '../lib/memory-tidy.js';
 import type { Migration, MigrationStepResult } from './types.js';
 
 /**
@@ -73,7 +76,13 @@ export function markMemoryV2Done(root: string, summary: string, filesTouched: st
   });
 }
 
-const tracedRun = (run: unknown): boolean => typeof run === 'string' && (run.startsWith('migrate-') || run.startsWith('sleep-'));
+/**
+ * A tagging pass of the move itself (`migrate-`). A V1 sleep's tags (`sleep-`) are not one: V1 sleep
+ * tags a few items per cycle, so taking its trace as "the pass ran" skipped the pass on every brain a
+ * V1 sleep had touched (this brain: 47 tagged by sleep, 49 left, the press tagged 0). The pass keeps
+ * what a person or sleep set (memory-tag.ts D8), so running it after sleep's tags is safe.
+ */
+const tracedRun = (run: unknown): boolean => typeof run === 'string' && run.startsWith('migrate-');
 
 function regularFileText(file: string): string | null {
   try {
@@ -427,6 +436,109 @@ export function runMemoryV2(root: string, opts: MemoryV2Opts = {}): MigrationSte
   }
 }
 
+// ─── Notes into records (plan v2-tasima-kok) ────────────────────────────────
+
+/** The notes step's ledger marker: written by the press and by {@link runNotesMove}. */
+export const MEMORY_V2_NOTES_DONE = 'memory-v2/notes-done';
+export const MEMORY_V2_NOTES_STEP = 'memory-v2/notes';
+
+export function notesMoveMarked(root: string): boolean {
+  return isApplied(readLedger(root), MEMORY_V2_VERSION, MEMORY_V2_NOTES_DONE);
+}
+
+export function markNotesMoveDone(root: string, summary: string, filesTouched: string[] = []): void {
+  if (notesMoveMarked(root)) return;
+  appendLedger(root, {
+    version: MEMORY_V2_VERSION, step: MEMORY_V2_NOTES_DONE, executor: 'detected', timestamp: new Date().toISOString(), filesTouched, summary,
+  });
+}
+
+export interface NotesStepOpts {
+  home?: string;
+  now?: Date;
+  /** Test seam: the backup writer (default {@link backupBrain}). */
+  backup?: (root: string, run: string, home: string, now: Date) => string;
+}
+
+/**
+ * A brain moved to V2 before the press carried notes into records (CLI 0.50.6 up to this fix):
+ * `update` carries them now, once, behind its own backup, and adds the count to the stored report.
+ * A V1 brain, a done brain or one with no note to carry returns clean.
+ */
+export function runNotesMove(root: string, opts: NotesStepOpts = {}): MigrationStepResult {
+  const step = MEMORY_V2_NOTES_STEP;
+  const home = opts.home ?? homedir();
+  const now = opts.now ?? new Date();
+  const clean = (summary: string): MigrationStepResult => ({ step, filesTouched: [], summary, detected: true });
+  if (!existsSync(join(root, 'core'))) return clean('No brain core here: nothing to carry');
+  if (!isMemoryV2(root)) return clean('This project is on memory V1: its notes stay notes until it is turned on in Settings');
+  const memoryFile = join(root, 'core', '2.memory.md');
+  // A brain moved before the move took its carried notes out of core/2.memory.md: take them out now
+  // (their words are in the store and the move's backup). Cheap when there is none: one read.
+  const pruned = (): MigrationStepResult | null => {
+    const r = pruneCarriedNotes(root);
+    if (r.removed === 0) return null;
+    bumpMemoryIndexKey(root, home);
+    const report = readReportRaw(root);
+    if (report) {
+      const before = typeof report.notesRemoved === 'number' ? report.notesRemoved : 0;
+      try { writeReportRaw(root, { ...report, notesRemoved: before + r.removed }); } catch { /* the file is cut; only the report's count is stale */ }
+    }
+    return { step, filesTouched: [memoryFile], detected: false, summary: `Took ${r.removed} carried memory note${r.removed === 1 ? '' : 's'} out of core/2.memory.md (each is a record now).` };
+  };
+  if (notesMoveMarked(root) && pruneCarriedNotes(root, { dryRun: true }).removed === 0) return clean('The notes are already records');
+  const locks = join(root, 'state', '.locks');
+  try { mkdirSync(locks, { recursive: true }); } catch { return clean('The migration lock folder cannot be made: it runs next time'); }
+  try {
+    return withFileLockSync(join(locks, 'memory-v2.lock'), () => {
+      if (notesMoveMarked(root)) return pruned() ?? clean('The notes are already records');
+      const plan = moveNotesToRecords(root, { now, home, dryRun: true });
+      if (plan.moved.length === 0) {
+        markNotesMoveDone(root, 'No memory note left to carry into records');
+        return pruned() ?? clean('No memory note left to carry into records');
+      }
+      const run = newRunId('migrate', now);
+      let backup: string;
+      try {
+        backup = (opts.backup ?? backupBrain)(root, run, home, now);
+      } catch (e) {
+        return { step, filesTouched: [], detected: false, failedCount: 1, summary: `Notes wait: the backup could not be written (${(e as Error).message}). It is tried again on the next update.` };
+      }
+      const res = moveNotesToRecords(root, { now, home, run });
+      if (res.moved.length > 0) bumpMemoryIndexKey(root, home);
+      const report = readReportRaw(root);
+      if (report) {
+        try { writeReportRaw(root, { ...report, recordsMoved: notesCarried(root) }); } catch { /* the records are written; only the report's count is stale */ }
+      }
+      const out = pruned();
+      const summary = `Carried ${res.moved.length} memory note${res.moved.length === 1 ? '' : 's'} into records (backup ${backup}).${out ? ` ${out.summary}` : ''}`;
+      const files = [join(root, 'core', 'records.jsonl'), ...(out ? [memoryFile] : [])];
+      markNotesMoveDone(root, summary, files);
+      return { step, filesTouched: files, summary, detected: false };
+    }, { waitMs: 0, staleMs: LOCK_STALE_MS });
+  } catch (e) {
+    if (/^Busy:/.test((e as Error).message)) return clean('Another run is moving this memory now');
+    return { step, filesTouched: [], detected: false, failedCount: 1, summary: `Notes wait: ${(e as Error).message}. It is tried again on the next update.` };
+  }
+}
+
+function readReportRaw(root: string): Record<string, unknown> & { recordsMoved?: unknown } | null {
+  const text = regularFileText(join(root, MEMORY_V2_REPORT_REL));
+  if (!text) return null;
+  try {
+    const j = JSON.parse(text) as unknown;
+    return j && typeof j === 'object' && !Array.isArray(j) ? j as Record<string, unknown> : null;
+  } catch { return null; }
+}
+
+function writeReportRaw(root: string, report: Record<string, unknown>): void {
+  const file = join(root, MEMORY_V2_REPORT_REL);
+  if (isLink(file)) throw new Error('the report path is a link: refused');
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(report, null, 2)}\n`, 'utf-8');
+  renameSync(tmp, file);
+}
+
 // ─── The settle session (plan hafiza-v2-ayar D7, C7) ─────────────────────────
 
 /** The agent task that finishes a press: one session explains the move to the owner. */
@@ -492,19 +604,38 @@ export function memoryV2SettleDue(root: string): boolean {
 }
 
 export const MEMORY_V2_SETTLE_INSTRUCTION = [
-  "This project's memory was just moved to V2 from Settings. Finish the move and tell the owner what changed.",
-  '1. Run `dreamcontext memory v2 status` and read its report: what was tagged, what is left for sleep, where the backup is.',
-  '2. Only when the report says records are left for sleep, run the first V2 sleep now (`dreamcontext sleep start`, then follow it to `sleep done`). Otherwise skip the sleep.',
-  '3. Tell the owner in plain words, in a few short lines: memory now runs on V2; sleep runs by itself in the background; one sleep agent does the work the four did; notes are kept as records; teammates need dreamcontext 0.50.6 or newer and are told to update until they do; the backup folder (name it, with its size). Use the numbers from the report.',
+  "This project's memory was just switched to V2 from Settings. Finish the move and tell the owner what it really did.",
+  '1. Run `dreamcontext memory v2 status` and read its Outcome line (counted by code: how many memory notes became records, how many are still only prose, what was tagged, what is left for sleep, what stayed a file) and its backup line.',
+  '2. Never run `dreamcontext sleep start` in this session (it is not this session\'s job and is refused here): whatever the report leaves for sleep waits for the next sleep.',
+  '3. Tell the owner in plain words, in a few short lines. Your first line is the Outcome line\'s numbers, as printed, never rounded up: how many notes became records, how many are left, what stayed a file. When it says NOTHING CARRIED or PARTLY CARRIED, say so plainly: the switch is on but the memory did not move (or moved only in part); never call it moved, done or a success. Then: sleep runs by itself in the background when auto-sleep is on (else at the next sleep the owner starts); one sleep agent does the work the four did; teammates need dreamcontext 0.50.6 or newer and are told to update until they do; the backup folder (name it, with its size).',
   '4. The tags the move added can be undone with the undo line the report names; the move to V2 itself cannot be turned off. Never offer a way back to V1.',
   "5. Delete nothing and ask nothing, unless a step would delete or rebind the owner's things: ask that in one card first.",
-  `6. Record it: \`dreamcontext migrations record --version ${MEMORY_V2_VERSION} --step ${MEMORY_V2_SETTLE_ID} --executor agent --summary "<one line>"\`.`,
+  `6. Record it: \`dreamcontext migrations record --version ${MEMORY_V2_VERSION} --step ${MEMORY_V2_SETTLE_ID} --executor agent --summary "<one line>"\` (the CLI puts the Outcome line in front of your summary).`,
+  '7. Your last reply (it is what reaches the Super and is relayed to the owner) starts with the Outcome line exactly as status printed it.',
 ].join('\n');
+
+export const MEMORY_TIDY_STEP = 'memory-v2/tidy';
+
+/**
+ * The last step, on every run: the old memory leftovers (memory-tidy.ts). It never fails the update
+ * (no `failedCount`: what it cannot do it says, and the next run tries again).
+ */
+export function runTidyStep(root: string, opts: { home?: string; now?: Date } = {}): MigrationStepResult {
+  const r = runMemoryTidy(root, opts);
+  const summary = tidySummary(r);
+  const touched = r.bakMoved.map((rel) => join(root, rel));
+  return {
+    step: MEMORY_TIDY_STEP,
+    filesTouched: touched,
+    summary: summary || 'Memory tidy: nothing to tidy.',
+    detected: summary === '',
+  };
+}
 
 export const migration0504MemoryV2: Migration = {
   version: MEMORY_V2_VERSION,
   everyRun: true,
-  steps: [(root: string): MigrationStepResult => runMemoryV2(root)],
+  steps: [(root: string): MigrationStepResult => runMemoryV2(root), (root: string): MigrationStepResult => runNotesMove(root), (root: string): MigrationStepResult => runTidyStep(root)],
   agentTask: {
     id: MEMORY_V2_SETTLE_ID,
     title: MEMORY_V2_SETTLE_TITLE,

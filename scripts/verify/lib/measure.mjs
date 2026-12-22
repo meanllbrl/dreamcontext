@@ -11,14 +11,16 @@
  *   DC_VERIFY_PHASE  `before` / `after` / a lane name. Screenshots and scratch vaults are
  *                    keyed by it, so two lanes can run the same suite at once.
  */
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { namedScratch } from '../../lib/scratch.mjs';
 
 export const PHASE = process.env.DC_VERIFY_PHASE || 'after';
 
 export const distIndex = (repo) => resolve(repo, process.env.DC_VERIFY_DIST || join('dist', 'index.js'));
 export const shotsDir = (repo, suite) => join(repo, 'tmp', `verify-${suite}`, PHASE);
-export const scratchDir = (name) => join(tmpdir(), `${name}-${PHASE}`);
+/** Scratch vaults and fake HOMEs: under the known run root, removed when the run exits
+ *  (scripts/lib/scratch.mjs). Only screenshots and results stay, in `tmp/`. */
+export const scratchDir = (name) => namedScratch(`${name}-${PHASE}`);
 
 /**
  * WCAG contrast of an element's text (or a pseudo-element's, e.g. `::placeholder`) against

@@ -259,18 +259,89 @@ export const KNOWN_SLEEP_MODEL_VALUES: readonly string[] = Object.freeze([
   ...MODEL_ALIASES,
 ]);
 
+export const GPT_PRICES_AS_OF = '2026-11-01';
+
+// ─── Every tool's models, by family (plan model-bilgisi D1, C1) ─────────────────────────────────
+
+/** The four rows of work every reader uses (D2): what a job does, not how big it is. */
+export type WorkRow = 'find' | 'write' | 'code' | 'plan';
+export const WORK_ROWS: readonly WorkRow[] = ['find', 'write', 'code', 'plan'];
+/** strong = proven for that work; ok = does it, not proven (or no source says more); weak = never for it. */
+export type Strength = 'strong' | 'ok' | 'weak';
+export type FactTool = 'claude' | 'codex' | 'antigravity';
+
+export interface ToolModelFact {
+  tool: FactTool;
+  family: string;
+  /** Matches every id (any version, any effort suffix) of the family. */
+  match: RegExp;
+  strength: Readonly<Record<WorkRow, Strength>>;
+  /** 1 = fastest, on one scale across tools; null = no source says. */
+  speedRank: number | null;
+  /** USD per million tokens; null = unknown (counts as the dearest). */
+  price: { in: number; out: number } | null;
+  contextWindow: number | null;
+  /** Never a table cell (Fable: only his word runs it). */
+  cell: boolean;
+  source: string;
+  asOf: string;
+}
+
+const CODEX_SOURCE = 'Codex 0.177.4 model cache (~/.codex/models_cache.json, OpenAI\'s own descriptions) + OpenAI list prices';
+const CODEX_AS_OF = '2026-12-20';
+const GEMINI_SOURCE = 'Antigravity runtime 1.4.1 catalog (names only); no public Google page for Helium or Hydrogen found 2026-12-20, so every strength is ok';
+
+const claudeRow = (family: ModelFamilyKey, strength: Record<WorkRow, Strength>): ToolModelFact => {
+  const f = factForFamily(family) as ModelFact;
+  return {
+    tool: 'claude', family, match: new RegExp(`(?<![a-z])${family}(?![a-z])`), strength, speedRank: f.latencyRank,
+    price: { in: f.price.in, out: f.price.out }, contextWindow: f.contextWindow, cell: family !== 'fable',
+    source: `${MODEL_FACTS_SOURCE}; strengths = the Super's model policy (owner)`, asOf: MODEL_FACTS_AS_OF,
+  };
+};
+const S = (find: Strength, write: Strength, code: Strength, plan: Strength): Record<WorkRow, Strength> => ({ find, write, code, plan });
+
+/**
+ * One row per model family per tool. Claude's strengths ARE today's policy (haiku finds, sonnet
+ * writes, opus codes and plans; Fable only on his word), so the Claude column the picker derives is
+ * exactly the briefing's old rows. A strength no dated source supports is `ok`, never `strong`.
+ * Order inside a tool breaks a tie between equal cells (first wins).
+ */
+export const TOOL_MODEL_FACTS: readonly ToolModelFact[] = Object.freeze([
+  claudeRow('haiku', S('strong', 'weak', 'weak', 'weak')),
+  claudeRow('sonnet', S('strong', 'strong', 'ok', 'ok')),
+  claudeRow('opus', S('strong', 'strong', 'strong', 'strong')),
+  claudeRow('fable', S('strong', 'strong', 'strong', 'strong')),
+  // "Fast and affordable model for easier tasks."
+  { tool: 'codex', family: 'luna', match: /(?<![a-z])luna(?![a-z])/, strength: S('ok', 'weak', 'weak', 'weak'), speedRank: 1, price: { in: 0.2, out: 1.2 }, contextWindow: 272_000, cell: true, source: CODEX_SOURCE, asOf: CODEX_AS_OF },
+  // "Efficient model that excels at visual understanding and computer use."
+  { tool: 'codex', family: 'terra', match: /(?<![a-z])terra(?![a-z])/, strength: S('ok', 'ok', 'ok', 'ok'), speedRank: 2, price: { in: 2, out: 12 }, contextWindow: 500_000, cell: true, source: CODEX_SOURCE, asOf: CODEX_AS_OF },
+  // "Fast, go-to model for coding and everyday work."
+  { tool: 'codex', family: 'sol', match: /(?<![a-z])sol(?![a-z])/, strength: S('strong', 'strong', 'strong', 'ok'), speedRank: 2, price: { in: 5, out: 30 }, contextWindow: 500_000, cell: true, source: CODEX_SOURCE, asOf: CODEX_AS_OF },
+  // "Our most capable and intuitive model." No list price published to us: null (the dearest).
+  { tool: 'codex', family: 'astra', match: /(?<![a-z])astra(?![a-z])/, strength: S('strong', 'strong', 'strong', 'strong'), speedRank: 3, price: null, contextWindow: 272_000, cell: true, source: CODEX_SOURCE, asOf: CODEX_AS_OF },
+  // Helium first: the runtime's default model on every account seen (the tie-break).
+  { tool: 'antigravity', family: 'helium', match: /^gemini-(?:[\d.]+-)?helium(?![a-z])/, strength: S('ok', 'ok', 'ok', 'ok'), speedRank: null, price: null, contextWindow: null, cell: true, source: GEMINI_SOURCE, asOf: CODEX_AS_OF },
+  { tool: 'antigravity', family: 'hydrogen', match: /^gemini-(?:[\d.]+-)?hydrogen(?![a-z])/, strength: S('ok', 'ok', 'ok', 'ok'), speedRank: null, price: null, contextWindow: null, cell: true, source: GEMINI_SOURCE, asOf: CODEX_AS_OF },
+]);
+
+/** The family row a model id of `tool` belongs to, or undefined (not in the table). */
+export function toolModelFact(tool: string, id: string): ToolModelFact | undefined {
+  const v = (id ?? '').trim().toLowerCase();
+  if (!v) return undefined;
+  return TOOL_MODEL_FACTS.find((f) => f.tool === tool && f.match.test(v));
+}
+
 /**
  * OpenAI's list prices, USD per million tokens, for the COST ESTIMATE of a headless Codex run.
  * Not a model fact the app promises: a ChatGPT login pays by its plan, never by the token, and
  * OpenAI's list moves. A model with no row of its own is priced at its tier's row (`gpt-6-luna` as
- * Luna); a name with no known tier has no estimate (null), never a guess.
+ * Luna); a name with no known tier has no estimate (null), never a guess. Derived from the codex
+ * rows above (astra has no price, so no tier).
  */
-export const GPT_PRICES_AS_OF = '2026-11-01';
-export const GPT_TIER_PRICES: Readonly<Record<'sol' | 'terra' | 'luna', { in: number; out: number }>> = Object.freeze({
-  sol: { in: 5, out: 30 },
-  terra: { in: 2, out: 12 },
-  luna: { in: 0.2, out: 1.2 },
-});
+export const GPT_TIER_PRICES: Readonly<Record<'sol' | 'terra' | 'luna', { in: number; out: number }>> = Object.freeze(
+  Object.fromEntries(TOOL_MODEL_FACTS.filter((f) => f.tool === 'codex' && f.price).map((f) => [f.family, f.price])) as Record<'sol' | 'terra' | 'luna', { in: number; out: number }>,
+);
 
 export function estimateGptCostUsd(model: string, usage: { input?: number; cached?: number; output?: number }): number | null {
   const tier = /\b(sol|terra|luna)\b/i.exec(model.replace(/[-_.]/g, ' '))?.[1]?.toLowerCase() as keyof typeof GPT_TIER_PRICES | undefined;

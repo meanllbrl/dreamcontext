@@ -524,7 +524,7 @@ export interface BackgroundShell {
 }
 
 /** A background shell that wrote no output for this long is no longer background work (owner
- *  2026-12-03, Tilki e387893b: a `tail -f` Monitor over a job that had ended held a finished child
+ *  2026-12-03, Acme e387893b: a `tail -f` Monitor over a job that had ended held a finished child
  *  as `background` and `super end` refused it). The same bar as the Super's BACKGROUND_QUIET_MS:
  *  ten minutes is past any pause a running build or test run leaves between two lines of output,
  *  and a watch that has nothing to say for that long is not what the child waits on. */
@@ -1367,7 +1367,9 @@ export function registerChat(init: {
       alive();
       // A new turn: an interrupt asked for while nothing ran belongs to no turn.
       if (e.status !== 'working' && e.status !== 'asking') { interruptAsked = false; limitAsked = false; }
-      if (text.trim() && !text.trimStart().startsWith('/')) { if (sentOnce || e.lastTurn) promptedTurn = true; sentOnce = true; }
+      // A slash message (`/goal-skill ...`) is a message too: it starts a model turn that answers it. A
+      // local command's own result never ends a turn (`isLocalCommandFrame`), so it holds nothing.
+      if (text.trim()) { if (sentOnce || e.lastTurn) promptedTurn = true; sentOnce = true; }
       if (!e.title && text.trim()) e.title = messageLine(text, 80);
       if (text.trim() && !text.trimStart().startsWith('/')) messagesOwed += 1;
       // A send the server noted for an agent (`super send`, an agent's `window send` into the

@@ -59,7 +59,8 @@ describe('what is a post (C2)', () => {
       refOf(ORBIT, 'scout-nine', g.runId), refOf(LUMEN, 'scribe-zeta', m.runId), refOf(ORBIT, '_super', s.runId),
     ]);
     expect(posts.map((p) => p.author.kind)).toEqual(['global', 'member', 'super']);
-    expect(posts[2]).toMatchObject({ project: ORBIT, title: 'Release notes', body: 'v2', source: 'post', priority: 'normal', unread: true });
+    // A plain post that is not his, asks him nothing and is not Priority adds nothing (okunmadi-sayisi C9).
+    expect(posts[2]).toMatchObject({ project: ORBIT, title: 'Release notes', body: 'v2', source: 'post', priority: 'normal', unread: false });
   });
 
   it('a reply post is not a post; it joins under the original, its author read from its own folder', () => {
@@ -171,7 +172,8 @@ describe('unread (C7)', () => {
     const p1 = appendPostEntry(orbit, '_super', { title: 'Urgent', text: '', priority: 'priority', channel: 'engineering', now: at(30), home });
     appendPostEntry(lumen, 'scribe-zeta', { title: 'FYI', text: '', now: at(20), home });
     let sum = unreadSummary({ home });
-    expect(sum.count).toBe(2);
+    // Only the Priority post counts; the plain FYI is not his (okunmadi-sayisi C9).
+    expect(sum.count).toBe(1);
     expect(sum.priority).toBe(true);
     expect(sum.channels).toEqual([expect.objectContaining({ id: 'engineering', unread: 1, archived: false })]);
     // The channel's opening date rides with it, an ISO stamp ("You opened this channel on …").
@@ -179,11 +181,12 @@ describe('unread (C7)', () => {
     const ref = refOf(ORBIT, '_super', p1.runId);
     markPostRead(ref, readThreadDetail(ref, { home })!.post.lastId, home);
     sum = unreadSummary({ home });
-    expect(sum.count).toBe(1);
+    expect(sum.count).toBe(0);
     expect(sum.priority).toBe(false);
-    expect(buildThreadsFeed({ home, filters: { unread: true } }).posts.map((p) => p.title)).toEqual(['FYI']);
+    expect(buildThreadsFeed({ home, filters: { unread: true } }).posts.map((p) => p.title)).toEqual([]);
+    // A reply under the Priority post raises it again.
     appendPostEntry(lumen, 'scribe-zeta', { replyTo: ref, text: 'On it', now: new Date(Date.now() + 1000), home });
-    expect(unreadSummary({ home }).count).toBe(2);
+    expect(unreadSummary({ home }).count).toBe(1);
   });
 
   it('the owner\'s own text under a post never raises its count', () => {
@@ -210,6 +213,7 @@ describe('unread (C7)', () => {
   it('a refused hand-off line is news', () => {
     const p = appendPostEntry(orbit, '_super', { title: 'Plan', text: '', now: at(30), home });
     markPostRead(refOf(ORBIT, '_super', p.runId), p.id, home);
+    appendPostEntry(orbit, '_super', { postId: p.runId, role: 'user', text: 'ask them', handoffs: [{ id: 'h3', target: `super:${LUMEN}`, intent: 'job' }], now: at(6), home });
     appendPostEntry(orbit, '_super', { postId: p.runId, role: 'system', event: 'refused', handoff: 'h3', text: 'Lumen Bakery\'s Super Agent is off', now: at(5), home });
     expect(unreadSummary({ home }).count).toBe(1);
   });
@@ -246,8 +250,8 @@ describe('phone view (settled r3-security-1)', () => {
     expect(JSON.stringify(posts)).not.toContain(LUMEN);
     expect(posts[0].unread).toBe(false);
     expect(unreadSummary({ home, phone }).count).toBe(0);
-    // The desktop counts it.
-    expect(unreadSummary({ home }).count).toBe(2);
+    // The desktop counts it (the Lumen-only post is not his: it adds nothing, okunmadi-sayisi C9).
+    expect(unreadSummary({ home }).count).toBe(1);
 
     const detail = readThreadDetail(ref, { home, phone })!;
     expect(JSON.stringify(detail)).not.toContain('secret lumen answer');
@@ -320,6 +324,12 @@ describe('run posts live as long as session posts (C2, C6)', () => {
     appendPostEntry(lumen, '_super', { replyTo: ref, text: 'Checked the numbers', now: at(1), home });
     feed = buildThreadsFeed({ home }).posts;
     expect(feed[0].replies).toHaveLength(1);
+    // A reply under a run post he never wrote in is not his (okunmadi-sayisi C9).
+    expect(feed[0].unread).toBe(false);
+    // He asks under it; the answer that follows raises it.
+    appendThreadEntry(orbit, 'month-close', { runId, kind: 'user', text: 'Why?', via: 'dashboard', now: at(1) });
+    appendPostEntry(lumen, '_super', { replyTo: ref, text: 'A refund batch.', now: new Date(Date.now() + 1000), home });
+    feed = buildThreadsFeed({ home }).posts;
     expect(feed[0].unread).toBe(true);
   });
 

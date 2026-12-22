@@ -17,7 +17,8 @@ import {
 } from '../../lib/slack/contract.js';
 import { readCursor, readSlackApps, readSlackConfig, listSlackScopes, tsAfter, tsOf, updateCursor } from '../../lib/slack/store.js';
 import { admitChannelMessage, admitSlack, mentionsApp, type Admitted, type AgentContext, type SlackEventPayload, type SlackMessageLike } from '../../lib/slack/events.js';
-import { SlackWeb, type FetchLike } from '../../lib/slack/web.js';
+import { SLACK_VOICE_FILE, SlackWeb, slackUploadWhy, type FetchLike } from '../../lib/slack/web.js';
+import type { UploadFile } from '../../lib/telegram/transport.js';
 import { SlackOAuthStates, slackAuthorizeUrl } from '../../lib/slack/oauth.js';
 import { claimOwner, configAccess } from '../../lib/slack/config-token.js';
 import { dropAgentApp, findSlackApp, installedAgents, recordInstall } from '../../lib/slack/apps.js';
@@ -29,7 +30,7 @@ import { ownerName, ROOM_WORKING_SLACK } from '../../lib/telegram/rooms.js';
 import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
 import { agentAbsent } from '../../lib/agents/store.js';
 import { memberScope } from '../../lib/agents/scope.js';
-import type { AgentLink, RoomCarrier } from '../rooms/carrier.js';
+import type { AgentLink, RoomCarrier, RoomFileSent } from '../rooms/carrier.js';
 import { deliverRoomTurn } from '../rooms/deliver.js';
 import { SLACK_NO_FILES_LINE, SLACK_NO_UPLOAD_LINE, fileNameLines, savedFileLines, threadContext, type GatherDeps } from './attachments.js';
 import type { ActiveBinding, TelegramHub } from '../telegram/hub.js';
@@ -277,13 +278,31 @@ export class SlackHubs {
       if (ok && thread) hub.answeredIn(scope, target, channel, thread);
       return ok;
     };
+    // A file into the thread; a spoken summary goes through it too (an audio file Slack plays).
+    const file = async (f: { file: UploadFile; photo: boolean }, thread?: string): Promise<RoomFileSent> => {
+      const app = hub.app(scope, target);
+      if (!app?.botToken || app.state !== 'installed') return { ok: false, why: 'this agent is not in Slack (Settings › Slack)' };
+      if (app.muted.includes(channel)) return { ok: false, why: 'this channel is muted for the agent' };
+      if (titleOf() === null) return { ok: false, why: 'the agent is no longer in this channel' };
+      const r = await hub.web.uploadFile(app.botToken, channel, f.file, thread ? { thread } : {});
+      if (r.ok) { if (thread) hub.answeredIn(scope, target, channel, thread); return { ok: true }; }
+      // An install made before `files:write`: the thread is told how to give it, once per agent,
+      // and the owner's `room say` reads the same fix.
+      if (r.error === 'missing_scope') {
+        hub.scopeGaps.delete(slackAgentKey(scope, target));
+        const k = `${slackAgentKey(scope, target)} files:write`;
+        if (!hub.told.has(k)) { hub.told.add(k); await post('room-line', SLACK_NO_UPLOAD_LINE, thread); }
+      }
+      return { ok: false, why: slackUploadWhy(r, app.name) };
+    };
     return {
       kind: 'slack',
       key: slackRoomKey(channel),
       agent: this.link(scope, target),
-      // Files go into the thread (slack-oda-gorunum, `files:write`); a voice still goes as text.
+      // Files go into the thread (slack-oda-gorunum, `files:write`); a spoken summary goes the same
+      // way, as an audio file (a bot has no voice-note kind). Not landed: its words go as text.
       files: true,
-      voices: false,
+      voices: true,
       title: titleOf,
       live: () => {
         const app = hub.app(scope, target);
@@ -302,25 +321,8 @@ export class SlackHubs {
         return hub.web.react(app.botToken, channel, msgId, ROOM_WORKING_SLACK).catch(() => false);
       },
       typing: () => { /* Slack shows no typing for a bot's Web API posts */ },
-      file: async (f, thread) => {
-        const app = hub.app(scope, target);
-        if (!app?.botToken || app.state !== 'installed') return { ok: false, why: 'this agent is not in Slack (Settings › Slack)' };
-        if (app.muted.includes(channel)) return { ok: false, why: 'this channel is muted for the agent' };
-        if (titleOf() === null) return { ok: false, why: 'the agent is no longer in this channel' };
-        const r = await hub.web.uploadFile(app.botToken, channel, f.file, thread ? { thread } : {});
-        if (r.ok) { if (thread) hub.answeredIn(scope, target, channel, thread); return { ok: true }; }
-        // An install made before `files:write`: the thread is told how to give it, once per agent,
-        // and the owner's `room say` reads the same fix.
-        if (r.error === 'missing_scope') {
-          hub.scopeGaps.delete(slackAgentKey(scope, target));
-          const k = `${slackAgentKey(scope, target)} files:write`;
-          if (!hub.told.has(k)) { hub.told.add(k); await post('room-line', SLACK_NO_UPLOAD_LINE, thread); }
-          return { ok: false, why: `the Slack app "${app.name}" was added before it could post files (no files:write): the owner presses "Add to Slack again" on it in Settings › Slack, once` };
-        }
-        if (r.error === 'too_large') return { ok: false, why: 'the file is too large for Slack' };
-        return { ok: false, why: `Slack refused the upload${r.detail ? ` (${r.detail})` : ''}` };
-      },
-      voice: async () => false,
+      file,
+      voice: async (v, thread) => (await file({ file: { name: SLACK_VOICE_FILE, data: v.ogg, contentType: 'audio/ogg' }, photo: false }, thread)).ok,
     };
   }
 

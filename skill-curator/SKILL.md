@@ -53,7 +53,7 @@ fan-out. Say so and run a **light path**: one `curator-auditor` over the whole c
 `curator-worker` for the handful of fixes, then verify. Reserve the full orchestration for a brain
 with real accreted drift across domains.
 
-## Commitment ritual (do this FIRST — non-negotiable)
+## Before anything else
 
 1. **Announce**: tell the user you're running the curator orchestration and what it's allowed to do
    (MOVE/MERGE/SPLIT/RENAME/RE-TYPE/RETIRE), and that **it mutates the real corpus** — so it runs
@@ -61,8 +61,6 @@ with real accreted drift across domains.
 2. **TodoWrite** the phases (0–7) as items. A phase isn't done until its gate passes.
 3. **Track iteration counts** in the todo text for each convergence loop, e.g.
    `Phase 4: execute (batch 3/6)`, `Phase 6: verify (iteration 2/3)`.
-
-Skipping the ritual is the first step toward executing destructive moves the user never saw.
 
 ## Orchestration flow
 
@@ -99,7 +97,7 @@ flowchart TD
 
 Dispatch **`curator-auditor`** (read-only). For a full curate, **fan out in parallel, one auditor
 per domain** (single message, multiple Agent calls), each blind to the others — you merge their
-findings:
+findings (one pass over a drifted brain misses cross-cutting duplicates and status drift):
 
 | Domain | What it audits |
 |---|---|
@@ -108,7 +106,7 @@ findings:
 | `features` | reconcile status to reality, rename to current vocabulary, dedup vs knowledge, flag stale |
 | `tasks` | finished tasks still open (STATUS-BUMP), duplicate/stale tasks (MERGE/RETIRE), orphans → attach to a planning version |
 | `versions` | reconcile release/version statuses so they're tidy and consistent |
-| `objectives` | PO-authored roadmap objectives (`core/objectives/*.md`): dangling `depends_on`/task links, stale status overrides, malformed dates/metrics, target dates long past with no progress — flag; never rewrite PO prose (STATUS-BUMP/RETAG only, PO owns the file) |
+| `objectives` | PO-authored roadmap objectives (`core/objectives/*.md`): link, status and date hygiene only; PO owns the prose |
 
 Give each auditor its domain + the conventions you read in Phase 0. Each returns a **source → action
 → target** findings table. A finding that says "clean up knowledge" without naming each file and the
@@ -185,28 +183,6 @@ Say what changed; sleep runs on its own, so never offer one.
 - Update the TodoWrite count before each loop-back. Past the cap → stop and escalate with specifics.
 - "Curated" is defined by Phase 6 PASS **plus** a clean idempotency re-run — not by the corpus
   looking tidier.
-
-## Red Flags — STOP, you're about to corrupt the brain
-
-| Thought | Reality |
-|---|---|
-| "I'll just start moving and merging files." | Plan first, confirm the shape (Phase 3), THEN execute. The curator mutates real content. |
-| "I know the conventions, no need to read them." | Read them at run time (Phase 0). The brain conforms to *today's* shape, which you may be misremembering. |
-| "These two files look similar — I'll delete one." | MERGE folds + repoints + preserves; RETIRE archives. Silent deletion loses signal and dangles wikilinks. |
-| "This task is probably done, bump it to completed." | Reality-based only. Cite the changelog/release/code evidence, or leave it. |
-| "Recall is fine, skip the before/after." | A reorg can drop a relevant doc from reach. Snapshot before, diff after — it's an acceptance criterion. |
-| "Verifier passed, we're done." | Not until the idempotency re-run is clean. Residual churn = conventions not reached. |
-| "It's a feature AND a knowledge file — leave both." | One home per topic. RE-TYPE / fold to the canonical one; the verifier fails this. |
-| "I'll author the whole reorg myself." | The orchestrator dispatches auditors + workers. You synthesize the plan and gate; you don't run every merge by hand. |
-
-## Rationalization table
-
-| If you think… | The truth is… | So… |
-|---|---|---|
-| "Auditing every domain is overhead; I'll eyeball it." | One pass over a drifted brain misses cross-cutting dupes and status drift. | Fan out an auditor per domain; merge their findings. |
-| "The user will just approve the plan, skip the gate." | A wrong MERGE/RETIRE is expensive to unwind once files move. | Confirm the shape in Phase 3 before executing. |
-| "Conventions don't change that often, hardcoding is fine." | The point of the curator is to track *current* conventions. Hardcoding makes it stale the day the skill changes. | Read taxonomy vocab + the live skill + soul at run time. |
-| "Verifier will rubber-stamp." | A mis-prompted verifier rubber-stamps. Give it the checklist + the recall snapshot and demand evidence. | Treat FAIL as binding; loop or escalate. |
 
 ## Hard rules
 

@@ -3,7 +3,6 @@ import { shownQuestion } from '../../lib/questionText';
 import { useEmbed } from '../embed/embedMode';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { GoalLivePanel } from './GoalLivePanel';
-import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { readAgentSettings, onAgentSettings } from '../../lib/agentSettings';
 import { shownContextHandoff } from '../../lib/chatProtocol';
 import { useIsMobile, useRemoteDesktop } from '../../hooks/useIsMobile';
@@ -20,7 +19,7 @@ import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
 import { modelLabelFor, type ModelConfig } from '../../lib/agentComposer';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
-import { keyboardShrink } from '../../hooks/useAppViewport';
+import { glideFrom as kbCloseGlideFrom, keyboardShrink } from '../../hooks/useAppViewport';
 import { PhoneChatInfo, openComposerModel, publishSuperDoor, usePhonePaneEvent, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { PendingVoiceBubbles } from './chat/PendingVoiceBubbles';
 import { usePendingVoice } from '../../lib/voice/pendingVoice';
@@ -82,7 +81,7 @@ import type { ChatAction, ChatOpenPage } from './chat/chatActions';
 import { openExternalUrl } from '../../lib/desktop';
 import {
   AccountSwitchBanner, HandoffCard,
-  BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, MirrorStartLine, ReconnectingChip, SessionEndedBanner, HandedOverBanner, TakenOverBanner,
+  BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, MirrorStartLine, ReconnectingChip, SessionEndedBanner, HandedOverBanner,
   SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue, FallbackLine, SuperToolLine,
 } from './chat/Banners';
 import { surveyDraftKey } from './chat/surveyDrafts';
@@ -738,6 +737,12 @@ function riseFromComposer(scroller: HTMLElement | null, itemId: string): void {
   // keyframe would show them for the length of the motion.
   const parts = Array.from(row.children).filter((p): p is HTMLElement => p instanceof HTMLElement
     && !p.matches('.chat-m-hoverbar, .pg-swipe-reply'));
+  // The pinned list already carries the bubble with the closing keyboard.
+  // A second upward transform would reverse its direction in the first frames.
+  if (document.body.hasAttribute('data-kb-closing')) {
+    for (const p of parts) p.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+    return;
+  }
   const from = { transform: 'translateY(28px) scale(0.94)', transformOrigin: 'bottom right', opacity: '0.35' };
   // Drawn at the start pose from this commit on, and moved from the first frame that is painted:
   // a send's own work (the Working state, the header) can hold the first paint back, and a motion
@@ -1236,7 +1241,7 @@ export function ChatPane({
       // A view he took is never pulled back: setStick(false) stops this glide (the one release
       // point). The follow's own stop does not, so its last glide lands on the cap.
       (from, to) => !glideRef.current && shouldWrite(from, to, inputAt(), performance.now()),
-      (top) => { prevTopRef.current = top; restoreTopRef.current = top; });
+      (top) => { prevTopRef.current = top; restoreTopRef.current = top; }, 'live');
   }, []);
   /** A phone that follows: the browser's own pull-back of the offset (a row at the end giving way
    *  to its stand-in, `glideFrom`) is put back before it is drawn, and before anything notes the
@@ -1444,6 +1449,7 @@ export function ChatPane({
     catchUpTimerRef.current = window.setTimeout(() => { if (stickRef.current && !fingerDownRef.current) scrollToBottom(); }, INPUT_QUIET_MS + 20);
   };
   const fingersDown = (e: React.TouchEvent) => {
+    stopGlide(scrollRef.current);
     const f = fingersRef.current;
     // A finger that went away unseen (stale) is no finger: start counting afresh.
     if (!fingerDownRef.current) { f.ids.clear(); f.moved = false; }
@@ -1765,7 +1771,7 @@ export function ChatPane({
     // The Super view draws no thinking at all (owner 2026-11-07, "hani nerede?"). What the CLI
     // streams as thinking is a SUMMARY written by another model: it paraphrases the Super's own
     // words and can carry the summarizer's note ("Bu üç blok da Claude'un kendi önceki metni…",
-    // Tilki transcript a4d8d7cb line 832). Shown, it read as the Super's answer while the real
+    // Acme transcript a4d8d7cb line 832). Shown, it read as the Super's answer while the real
     // one was never written. Only the Super's text reaches the owner; the live line says "Thinking".
     if (item.kind === 'thinking') return superView || !item.text; // ThinkingBlock's own null branch
     if (item.kind === 'text') return !item.text && item.done;  // AssistantMessage's null branch
@@ -2415,6 +2421,13 @@ export function ChatPane({
       undoPullBack(el);
       if (stickRef.current) scrollToBottom();
       else holdAnchorSteady();
+      // The keyboard closing (useAppViewport wrote the taller box once): the rows just moved down
+      // by however far the view kept its bottom edge. They are drawn where they were and slide
+      // there with the composer, on the compositor (owner 2026-12-19, "kapanış takılıyor").
+      if (was && boxH > was.h && document.body.hasAttribute('data-kb-closing') && scrollMirrorsWait()
+        && performance.now() - inputAt() >= INPUT_QUIET_MS) {
+        kbCloseGlideFrom(content, (was.bottom - was.h) - el.scrollTop);
+      }
       noteViewEdge(el);
       // Content growing below a resting view moves no offset and fires no scroll event. A view
       // that follows counts as at the end: on a phone the follow glides a few frames behind the
@@ -3477,9 +3490,7 @@ export function ChatPane({
   // A real process exit (`meta-exit`) OR the WS having dropped — either way the composer
   // is replaced by the Session-ended banner (state 12); `status==='connecting'` never
   // reaches here (that's the ReconnectingChip's own condition, below).
-  // A remote screen's tab the Mac's window holds is not ended: it keeps its composer, and the
-  // first send takes the chat (hands-free sekmeler W2).
-  const ended = (session.status === 'closed' && !(remoteDesktop && session.takenOver)) || !!conv.exited;
+  const ended = session.status === 'closed' || !!conv.exited;
 
   // Not signed in (chatProtocol's `auth-required`) — takes precedence over `ended`, because
   // when the CLI exits on a failed-auth turn "Session ended · Resume" would send the user
@@ -3487,7 +3498,7 @@ export function ChatPane({
   const needsSignIn = !!conv.authRequired;
   /** The Composer is what draws under the shelf: the negation of every banner branch below, in
    *  the same order. The checkout chip rides in its bottom row only then. */
-  const composerDrawn = !needsSignIn && !session.handedOver && !(session.takenOver && !remoteDesktop)
+  const composerDrawn = !needsSignIn && !session.handedOver
     && !ended && !hitlPending && !readOnly;
 
   // The turn is in flight but the transcript has nothing to show for it yet — before the
@@ -3598,6 +3609,8 @@ export function ChatPane({
     fold: !!superCtx,
     ownerBatches: superCtx?.ownerBatches ?? NO_BATCHES,
     mainBatches: superCtx?.mainBatches ?? NO_BATCHES,
+    // Absent on a phone mirror's context: the old rule (every event turn) stays there.
+    ...(superCtx?.countBatches ? { countBatches: superCtx.countBatches } : {}),
     breaks: conversationBreaks,
     openQuestions: superQuestionView?.open ?? NO_QUESTIONS,
     scrollRef,
@@ -4115,7 +4128,7 @@ export function ChatPane({
           <PhoneChatInfo
             title={phoneInfo.title}
             avatar={<PhoneAvatar kind={phoneInfo.avatar} initial={phoneInfo.initial} src={phoneInfo.picture} keep={phoneInfo.keep} size={56} />}
-            modelLabel={bare ? undefined : modelLabelFor(modelConfig, model)}
+            modelLabel={bare ? undefined : (modelLabelFor(modelConfig, model) || toolName)}
             onModel={bare ? undefined : () => openComposerModel(session.claudeId)}
             branch={bare ? null : <CheckoutChips shelf={shelf} onOpenUrl={openExternalUrl} />}
             items={conv.items}
@@ -4204,8 +4217,6 @@ export function ChatPane({
         />
       ) : session.handedOver ? (
         <HandedOverBanner />
-      ) : session.takenOver && !remoteDesktop ? (
-        <TakenOverBanner onPhone={isMacPhoneSurface()} onTakeBack={() => void session.takeBack()} />
       ) : ended ? (
         <SessionEndedBanner onResume={onResume} />
       ) : hitlPending ? (
@@ -4217,9 +4228,6 @@ export function ChatPane({
         <SuperReadOnlyLine finished={readOnly === 'finished'} />
       ) : (
         <>
-        {/* A remote screen keeps its composer on a tab the Mac's window holds (hands-free
-            sekmeler W2, D3): the first send takes the chat (Composer), the banner says so. */}
-        {session.takenOver && <TakenOverBanner onPhone writeTakes onTakeBack={() => void session.takeBack()} />}
         <Composer
           session={session}
           idle={idleBypass !== undefined}
@@ -4237,7 +4245,7 @@ export function ChatPane({
           contextHandoff={shownContextHandoff(conv.contextHandoff, machineEco)}
           onContextHandoffChange={session.setContextHandoff}
           busy={session.busy}
-          connected={session.status === 'open' || (remoteDesktop && session.takenOver)}
+          connected={session.status === 'open'}
           quote={replyQuote}
           onClearQuote={() => setQuote(convId, null)}
           // THIS SESSION's permission mode, not the project's remembered default (the

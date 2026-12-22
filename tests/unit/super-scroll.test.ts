@@ -268,10 +268,11 @@ describe('the follow glides only for growth he is watching arrive (owner 2026-12
     expect(followGlides({ ...idle, sinceSendMs: 300 })).toBe(true);
     expect(followGlides({ ...idle, sinceSendMs: FOLLOW_AFTER_SEND_MS })).toBe(false);
   });
-  it('farther than the view lands even mid-turn; a glide already running is re-aimed, not cut', () => {
-    expect(followGlides({ ...idle, busy: true, distance: 555 })).toBe(false);
+  it('keeps live growth and ongoing motion smooth beyond a screenful', () => {
+    expect(followGlides({ ...idle, busy: true, distance: 555 })).toBe(true);
     expect(followGlides({ ...idle, gliding: true })).toBe(true);
-    expect(followGlides({ ...idle, gliding: true, distance: 900 })).toBe(false);
+    expect(followGlides({ ...idle, gliding: true, distance: 900 })).toBe(true);
+    expect(followGlides({ ...idle, sinceSendMs: 300, distance: 900 })).toBe(true);
   });
   it('nothing to move, or an unmeasured view: no glide', () => {
     expect(followGlides({ ...idle, busy: true, distance: 0 })).toBe(false);

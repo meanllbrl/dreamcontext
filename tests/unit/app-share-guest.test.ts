@@ -28,7 +28,8 @@ const savedDesktop = process.env.DREAMCONTEXT_DESKTOP;
 interface Res { status: number; headers: http.IncomingHttpHeaders; text: string; json: any }
 function gwReq(gw: AppGateway, opts: { method?: string; path: string; headers?: Record<string, string>; body?: string }): Promise<Res> {
   return new Promise((resolve, reject) => {
-    const r = http.request({ host: '127.0.0.1', port: gw.port, method: opts.method ?? 'GET', path: opts.path, headers: { host: `127.0.0.1:${gw.port}`, ...(opts.headers ?? {}) }, agent: false }, (res) => {
+    // Node frames no body on a DELETE without a length: the bytes would read as a second request.
+    const r = http.request({ host: '127.0.0.1', port: gw.port, method: opts.method ?? 'GET', path: opts.path, headers: { host: `127.0.0.1:${gw.port}`, ...(opts.body !== undefined ? { 'content-length': String(Buffer.byteLength(opts.body)) } : {}), ...(opts.headers ?? {}) }, agent: false }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => {

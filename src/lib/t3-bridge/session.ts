@@ -170,6 +170,16 @@ export function policyAnswer(policy: SurfacePolicy, tool: string, input: unknown
   return { action: 'deny', message: `Refused: ${v.why} Finish without it, and say what you could not do.` };
 }
 
+/**
+ * A headless run's document lists what was refused (`permission_denials`, as `claude -p` does).
+ * The bridge answers such a request itself, so `run.ts` never sees it: it is said on the stream as
+ * a `dc_denial` frame, for a headless policy only (a consumer that does not know the subtype ignores it).
+ */
+function noteDenial(opts: Pick<BridgeSessionOptions, 'surface' | 'emit'>, req: { tool_name?: unknown; input?: unknown }): void {
+  if (opts.surface?.run !== 'headless') return;
+  opts.emit({ type: 'system', subtype: 'dc_denial', tool_name: String(req.tool_name ?? ''), tool_input: req.input ?? {} });
+}
+
 /** The card's words for a command run in another folder than the session's (Build notes, round 8). */
 export function cwdNote(input: unknown, sessionCwd: string): string | null {
   const rec = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
@@ -745,6 +755,7 @@ export class BridgeSession {
   private answeredUnattended(id: string, req: { tool_name?: unknown; input?: unknown }): boolean {
     const deny = (message: string): boolean => {
       this.bypassAnswered.add(id);
+      noteDenial(this.opts, req);
       void this.answer(id, { behavior: 'deny', message }).catch((err) => this.opts.log?.(`child answer failed: ${String(err).slice(0, 200)}`));
       return true;
     };
@@ -807,6 +818,7 @@ export class BridgeSession {
       this.opts.emit({ ...unattendedRefusalFrame(req.tool_name, req.input, a.message, toolUseId) });
     }
     this.bypassAnswered.add(id);
+    if (a.action !== 'allow') noteDenial(this.opts, req);
     const answer = a.action === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: a.message };
     void this.answer(id, answer).catch((err) => this.opts.log?.(`policy answer failed: ${String(err).slice(0, 200)}`));
     return true;
@@ -843,6 +855,7 @@ export class BridgeSession {
       return false;
     }
     this.bypassAnswered.add(id);
+    if (a.action !== 'allow') noteDenial(this.opts, req);
     const answer = a.action === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: a.message };
     void this.answer(id, answer).catch((err) => this.opts.log?.(`policy answer failed: ${String(err).slice(0, 200)}`));
     return true;

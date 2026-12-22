@@ -7,6 +7,9 @@
  *   GET  /api/memory/records/:id                   one record with its writer and history
  *   GET  /api/memory/rules                         every rule in force or waiting, by layer
  *   GET  /api/memory/paths                         the event-path tree a record, rule or file reaches the agent on
+ *   GET  /api/memory/explore                       every item Core lists for this Mac's person (plan core-tek-ekran C1)
+ *   GET  /api/memory/chats                         the chats Core can trace, and the one in front (C3)
+ *   GET  /api/memory/chats/:id                     what memory did in that chat: delivered, opened, cited (C3)
  *   POST /api/memory/records                       { text, kind, scope?, paths?, supersedes?, because? } → runMemoryWrite
  *   POST /api/memory/records/:id/retire            { because } → retireRecord
  *   POST /api/memory/rules                         { text, scope, paths?, always? } → learnJudged
@@ -37,6 +40,19 @@ import { personGate, projectOwnerSlug } from '../../lib/person-gate.js';
 import { keepRule } from '../../lib/rules-store.js';
 import { locateRule } from './learned.js';
 import { knowledgeEntry } from './knowledge.js';
+import { exploreIndex } from '../../lib/memory-explore.js';
+import { buildTrace, foldTranscript, transcriptIn } from '../../lib/chat-memory.js';
+import { isAgentHost } from '../desktop.js';
+import { isPhoneSocket } from '../phone-origin.js';
+import { projectRootOf, sanitizeUuid } from './agent-spawn-shared.js';
+import { computeChatSessions } from './agent-chat-sessions.js';
+import { focusedChatSession } from './agent-sessions.js';
+import { resolveAgentSession } from '../../lib/agent-session-map.js';
+import { phoneReadsAsRun } from '../../lib/automations/run-chat.js';
+import { appChatRefusal } from '../../lib/apps/chat-store.js';
+import { resolveProjectDirs } from '../../lib/transcript-sessions.js';
+import { readSessionTitles } from '../../lib/session-titles.js';
+import { defaultToolId } from '../../lib/agent-runtime/index.js';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string) => Promise<void>;
 
@@ -111,6 +127,60 @@ const handlePaths: Handler = async (_req, res, _params, root) => {
 const handleRules: Handler = async (_req, res, _params, root) => {
   if (v1Get(res, root)) return;
   try { sendJson(res, 200, { version: 2, ...rulesView(root) }); } catch (e) { failed(res, 'Reading the rules', e); }
+};
+
+const handleExplore: Handler = async (_req, res, _params, root) => {
+  if (v1Get(res, root)) return;
+  try { sendJson(res, 200, exploreIndex(root)); } catch (e) { failed(res, 'Reading memory', e); }
+};
+
+/** How many rows the Chat view's lister is asked for, so 20 Claude chats remain after the filter. */
+const CHATS_FETCH = 60;
+const CHATS_SHOWN = 20;
+
+interface ChatRow { id: string; title: string; updatedAt: number; tool?: string }
+
+const handleChats: Handler = async (req, res, _params, root) => {
+  if (v1Get(res, root)) return;
+  const empty = { version: 2, current: null, chats: [] };
+  if (!isAgentHost()) { sendJson(res, 200, empty); return; }
+  const phone = isPhoneSocket(req);
+  try {
+    const listed = await computeChatSessions(root, { limit: String(CHATS_FETCH) }, { phone }) as { sessions?: ChatRow[] };
+    const claude = defaultToolId();
+    const chats = (listed.sessions ?? [])
+      .filter((s) => (s.tool ?? claude) === claude && !appChatRefusal(s.id))
+      .slice(0, CHATS_SHOWN)
+      .map((s) => ({ id: s.id, title: s.title, updatedAt: new Date(s.updatedAt).toISOString() }));
+    // The chat in front on the Mac; a phone is told only one of the rows it was given.
+    let current: string | null = null;
+    try { current = focusedChatSession(root); } catch { current = null; }
+    if (current && !chats.some((c) => c.id === current)) current = phone ? null : current;
+    if (!current) current = chats[0]?.id ?? null;
+    sendJson(res, 200, { version: 2, current, chats });
+  } catch { sendJson(res, 200, empty); }
+};
+
+const handleChatTrace: Handler = async (req, res, params, root) => {
+  if (v1Get(res, root)) return;
+  if (!isAgentHost()) { sendError(res, 404, 'not_found', 'No chat here.'); return; }
+  // C3.1, in order: the id's shape, the tab's current session, the phone's run gate, an app's chat,
+  // then the file itself inside this project's conversation folders.
+  const raw = sanitizeUuid(params.id ?? '');
+  if (!raw) { sendError(res, 400, 'bad_id', 'Not a chat id.'); return; }
+  const id = resolveAgentSession(root, raw) || raw;
+  if (isPhoneSocket(req) && phoneReadsAsRun(root, [raw, id])) { sendError(res, 404, 'not_found', 'No chat here.'); return; }
+  if (appChatRefusal(id) || appChatRefusal(raw)) { sendError(res, 404, 'not_found', 'No chat here.'); return; }
+  let dirs: string[] = [];
+  try { dirs = resolveProjectDirs(projectRootOf(root)); } catch { dirs = []; }
+  const file = transcriptIn(dirs, id);
+  if (!file) { sendError(res, 404, 'not_found', 'No chat here.'); return; }
+  try {
+    const { state, ms } = await foldTranscript(file);
+    let title = '';
+    try { const titles = readSessionTitles(root); title = titles.get(id) ?? titles.get(raw) ?? ''; } catch { title = ''; }
+    sendJson(res, 200, { ...buildTrace(root, state, exploreIndex(root), { id, title }), readMs: ms });
+  } catch (e) { failed(res, 'Reading the chat', e); }
 };
 
 const handleWrite: Handler = async (req, res, _params, root) => {
@@ -237,7 +307,7 @@ const handleFileTags: Handler = async (req, res, _params, root) => {
   try { sendJson(res, 200, { ok: true, line: out.lines[0] ?? '', entry: knowledgeEntry(root, slug) }); } catch (e) { failed(res, 'Reading the page', e); }
 };
 
-export const memoryViewHandlers = { handlePaths, handleStart, handleRecords, handleRecord, handleRules, handleWrite, handleRetire, handleNewRule, handleFileTags };
+export const memoryViewHandlers = { handleExplore, handleChats, handleChatTrace, handlePaths, handleStart, handleRecords, handleRecord, handleRules, handleWrite, handleRetire, handleNewRule, handleFileTags };
 
 export function registerMemoryViewRoutes(router: Router): void {
   router.get('/api/memory/start', handleStart);
@@ -245,6 +315,9 @@ export function registerMemoryViewRoutes(router: Router): void {
   router.get('/api/memory/records/:id', handleRecord);
   router.get('/api/memory/rules', handleRules);
   router.get('/api/memory/paths', handlePaths);
+  router.get('/api/memory/explore', handleExplore);
+  router.get('/api/memory/chats', handleChats);
+  router.get('/api/memory/chats/:id', handleChatTrace);
   router.post('/api/memory/records', handleWrite);
   router.post('/api/memory/records/:id/retire', handleRetire);
   router.post('/api/memory/rules', handleNewRule);

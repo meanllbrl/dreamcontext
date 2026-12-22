@@ -27,6 +27,9 @@ body[data-phone-glass] .pg-wd-cell {
   transition: transform var(--pg-dur-fast) var(--pg-ease);
 }
 body[data-phone-glass] .pg-wd-cell:active { transform: scale(0.98); }
+/* The hold under the finger (PhoneWidgets WIDGET_HOLD_MS 400): a short wait (120 ms) so a quick tap or a
+   scroll never sinks, then the widget presses in until it lifts, as the iOS Home Screen does. */
+body[data-phone-glass] .pg-wd-cell[data-pressing] { transform: scale(0.95); transition: transform var(--pg-dur-base) var(--pg-ease) var(--pg-dur-fast); }
 body[data-phone-glass] .pg-wd-cell[data-size='small'] { aspect-ratio: 1 / 1; }
 body[data-phone-glass] .pg-wd-cell[data-size='medium'] { grid-column: span 2; aspect-ratio: 2.12 / 1; }
 body[data-phone-glass] .pg-wd-cell[data-size='large'] { grid-column: span 2; aspect-ratio: 1 / 1.02; }
@@ -140,6 +143,10 @@ body[data-phone-glass] .pg-wd-menu-stack {
   position: absolute;
   left: 0;
   right: 0;
+  /* The stack is a full-width box over the dim: it takes no tap itself, so a tap beside the menu,
+     between it and the widget or on the lifted copy lands on the dim and closes (owner 2026-12-20
+     "boşluğa tıkladığımda fokus kapanmadı"). Only the menu takes taps. */
+  pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -147,20 +154,22 @@ body[data-phone-glass] .pg-wd-menu-stack {
   animation: pg-msg-menu-in var(--pg-dur-fast) var(--pg-ease);
 }
 body[data-phone-glass] .pg-wd-lifted { box-shadow: var(--pg-edge-shadow); border-radius: 22px; }
+/* Not while it closes: the layer's [data-out] lock must still reach the menu's rows (review r1). */
+body[data-phone-glass] .pg-wd-layer:not([data-out]) .pg-wd-menu-stack > .pg-wd-menu { pointer-events: auto; }
 /* The lift and the way out (owner 2026-12-12 "açılırken bir şey yok, kapanırken bir animasyon
    yok"): the widget rises out of its place on the iOS sheet curve while the menu grows from under
    it; a close settles the widget back and fades the menu and the dim, then the layer goes
    (WIDGET_MENU_OUT_MS = 200 in PhoneWidgets.tsx). Only transform and opacity move. */
 body[data-phone-glass] .pg-wd-layer .pg-wd-menu-stack { animation: none; }
-body[data-phone-glass] .pg-wd-layer .pg-wd-lifted { transform-origin: center; animation: pg-wd-lift var(--pg-dur-slow) var(--pg-ease-spring) both; }
-body[data-phone-glass] .pg-wd-layer .pg-wd-menu { transform-origin: top left; animation: pg-wd-menu-grow var(--pg-dur-pop-in) var(--pg-ease-spring) calc(var(--pg-dur-fast) / 3) both; }
+body[data-phone-glass] .pg-wd-layer .pg-wd-lifted { transform-origin: center; animation: pg-wd-lift var(--pg-dur-base) var(--pg-ease-spring) both; }
+body[data-phone-glass] .pg-wd-layer .pg-wd-menu { transform-origin: top left; animation: pg-wd-menu-grow var(--pg-dur-pop-in) var(--pg-ease-spring) both; }
 body[data-phone-glass] .pg-wd-layer .pg-msg-menu-scrim { animation: pg-wd-fade-in var(--pg-dur-base) var(--pg-ease) both; }
 body[data-phone-glass] .pg-wd-layer[data-out] { pointer-events: none; }
 body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-lifted { animation: pg-wd-settle var(--pg-dur-fade) var(--pg-ease-spring) both; }
 body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-menu { animation: pg-wd-menu-shrink var(--pg-dur-pop-out) var(--pg-ease) both; }
 body[data-phone-glass] .pg-wd-layer[data-out] .pg-msg-menu-scrim,
 body[data-phone-glass] .pg-wd-layer[data-out] .pg-wd-menu-hint { animation: pg-wd-fade-out var(--pg-dur-fade) var(--pg-ease) both; }
-@keyframes pg-wd-lift { from { transform: scale(1); } 60% { transform: scale(1.055); } to { transform: scale(1.04); } }
+@keyframes pg-wd-lift { from { transform: scale(0.95); } 55% { transform: scale(1.055); } to { transform: scale(1.04); } }
 @keyframes pg-wd-settle { from { transform: scale(1.04); opacity: 1; } to { transform: scale(1); opacity: 0; } }
 @keyframes pg-wd-menu-grow { from { opacity: 0; transform: translateY(-8px) scale(0.86); } to { opacity: 1; transform: none; } }
 @keyframes pg-wd-menu-shrink { to { opacity: 0; transform: translateY(-6px) scale(0.9); } }
@@ -176,6 +185,7 @@ body[data-phone-glass] .pg-wg-add:not(:disabled):active { transform: scale(0.94)
 @media (prefers-reduced-motion: reduce) {
   body[data-phone-glass] .pg-wd-layer .pg-wd-lifted, body[data-phone-glass] .pg-wd-layer .pg-wd-menu,
   body[data-phone-glass] .pg-wd-layer .pg-msg-menu-scrim, body[data-phone-glass] .pg-wd-layer .pg-wd-menu-hint { animation: none; }
+  body[data-phone-glass] .pg-wd-cell[data-pressing] { transform: scale(0.98); transition: none; }
 }
 body[data-phone-glass] .pg-wd-menu-stack > .pg-wd-menu { flex: none; }
 body[data-phone-glass] .pg-wd-menu-size { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
