@@ -311,9 +311,21 @@ function causeOf(err: string, stderr: string, text: string, spawnError: boolean,
 }
 
 /**
+ * claude's answer as soon as it is whole on stdout, or null. claude prints its one result line and then takes
+ * another ~0.7 s (more on a busy machine) to shut down; waiting for that made every prompt late by it. Only a
+ * good answer ends the wait early: an error result, or a line still being written, waits for the exit and its code.
+ */
+export function wholeAnswer(stdout: string): ClaudeResult | null {
+  if (!stdout.trimEnd().endsWith('}')) return null;
+  const r = parseClaudeOutput(stdout);
+  return r.ok ? r : null;
+}
+
+/**
  * The ONE judge call: an async spawn in its own process group, the whole group killed at `deadlineAt`
  * (epoch ms). Hooks off, no session written, no tools, cwd an empty 0700 folder under the system temp
  * folder, env without dreamcontext keys or session markers. The prompt goes on stdin. Never throws.
+ * Resolves on claude's whole answer ({@link wholeAnswer}), not on its exit; its group is then told to end.
  */
 export function runJudge(prompt: string, deadlineAt: number, o: RunJudgeOpts = {}): Promise<JudgeCall> {
   const now = o.now ?? Date.now;
@@ -357,12 +369,25 @@ export function runJudge(prompt: string, deadlineAt: number, o: RunJudgeOpts = {
     }, Math.max(1, left));
     child.stdout?.setEncoding('utf-8');
     child.stderr?.setEncoding('utf-8');
-    child.stdout?.on('data', (c: string) => { out += c; });
+    // claude's own output only: a caller's `parse` may read a partial answer as a whole one.
+    const answerEarly = (): void => {
+      if (settled || timedOut || o.parse) return;
+      const r = wholeAnswer(out);
+      if (!r) return;
+      // SIGTERM, not SIGKILL: claude finishes its own shutdown. Nothing here waits for it.
+      if (child.pid !== undefined) { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ } }
+      child.stdin?.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+      finish({ outcome: 'answered', text: r.text, usd: r.costUsd, ms: now() - t0 });
+    };
+    child.stdout?.on('data', (c: string) => { out += c; answerEarly(); });
     child.stderr?.on('data', (c: string) => { err = (err + c).slice(-4000); });
     child.stdin?.on('error', () => { /* a child that died early is reported by close / error */ });
     child.on('error', (e) => finish({ outcome: 'failed', text: '', usd: 0, ms: now() - t0, cause: causeOf(e.message, err, '', true, null) }));
     child.on('close', (code) => {
-      if (timedOut) return;
+      if (settled || timedOut) return;
       const r = parse(out);
       // A finished judge leaves nothing behind it in its group.
       if (child.pid !== undefined) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }
