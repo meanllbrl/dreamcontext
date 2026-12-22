@@ -3,11 +3,14 @@
  * rows first then newest (D8), the unread total equal to the Threads tab's count, and a
  * conversation drawn as WhatsApp does (D9: day pills, one "N unread" divider, his words as bubbles).
  */
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import {
-  conversationItems, conversationOf, filterRows, isOtherSpeaker, replyTarget, snippetOf, threadsByAgent, unreadMark, SNIPPET_MAX,
+  conversationItems, conversationOf, filterRows, isOtherSpeaker, replyTarget, snippetOf, superInstead, threadsByAgent, unreadMark, SNIPPET_MAX,
 } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 import type { FeedAuthor, FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
+
+const src = (f: string) => readFileSync(new URL(`../../dashboard/src/components/threads/${f}`, import.meta.url), 'utf-8');
 
 let n = 0;
 function post(author: FeedAuthor, at: string, over: Partial<FeedPost> = {}): FeedPost {
@@ -71,10 +74,58 @@ describe('threadsByAgent (AC6)', () => {
     const answered = threadsByAgent([post(SUPER, '2026-12-15T13:20:00Z', { postKind: 'needs-yes', said: [{ kind: 'owner', at: '2026-12-15T13:30:00Z', text: 'Yes' }] })]);
     expect(answered.rows[0].asking).toBe(false);
   });
-  it('the strip picks a project; the search reads name, title and body', () => {
-    expect(filterRows(rows, 'harbor', []).map((r) => r.id)).toEqual(['super@harbor']);
-    expect(filterRows(rows, null, ['doc']).map((r) => r.id)).toEqual(['member:darwin@orchard']);
-    expect(filterRows(rows, null, ['nothing-like-this'])).toEqual([]);
+  it('the search reads name, project, title and body', () => {
+    expect(filterRows(rows, ['harbor']).map((r) => r.id)).toEqual(['super@harbor']);
+    expect(filterRows(rows, ['orchard', 'doc']).map((r) => r.id)).toEqual(['member:darwin@orchard']);
+    expect(filterRows(rows, ['nothing-like-this'])).toEqual([]);
+  });
+});
+
+describe('no real agent behind a post: the project Super row', () => {
+  const words = "Owner: 'every hour from 10'";
+  const SELF_NAMED: FeedAuthor = { kind: 'run', slug: 'super-is-1000-aa', name: words, agent: 'super-is-1000-aa', noAgent: true };
+  const GONE: FeedAuthor = { kind: 'member', slug: 'scribe', name: 'scribe', noAgent: true };
+  const handedGone = [{ id: 'h', target: 'member:harbor/scribe', intent: 'job' as const, at: '2026-12-15T09:00:00Z', state: 'sent' as const, events: [], noAgent: true as const }];
+
+  it('scheduled runs, a deleted agent and a message handed to one share the Super row; no post is lost', () => {
+    const posts = [
+      post(SELF_NAMED, '2026-12-15T10:00:00Z'), post({ ...SELF_NAMED, slug: 'super-is-1100-bb', agent: 'super-is-1100-bb' }, '2026-12-15T11:00:00Z'),
+      post(GONE, '2026-12-15T08:00:00Z'), post(DOC, '2026-12-15T07:00:00Z'),
+      post(OWNER, '2026-12-15T09:00:00Z', { handed: handedGone }),
+    ];
+    const { rows } = threadsByAgent(posts);
+    expect(rows.map((r) => [r.id, r.name, r.posts.length])).toEqual([['super@orchard', 'orchard', 3], ['super@harbor', 'harbor', 1], ['member:darwin@orchard', 'Doc', 1]]);
+    expect(rows.reduce((n2, r) => n2 + r.posts.length, 0)).toBe(posts.length);
+    expect(rows.some((r) => r.name.includes(words))).toBe(false);
+  });
+  it('a reply under such a post goes to the Super by name; under a real author, to that author', () => {
+    const { rows } = threadsByAgent([post(SUPER, '2026-12-15T09:00:00Z'), post(SELF_NAMED, '2026-12-15T10:00:00Z')]);
+    expect(superInstead(replyTarget(rows[0].posts)!)).toBe('super:orchard');
+    expect(superInstead(post(SUPER, '2026-12-15T09:00:00Z'))).toBeUndefined();
+    // A job that stopped to ask him gets his answer itself.
+    expect(superInstead(post(SELF_NAMED, '2026-12-15T09:00:00Z', { runWaits: true }))).toBeUndefined();
+    expect(superInstead(post(RUN_DOC, '2026-12-15T09:00:00Z'))).toBeUndefined();
+    expect(src('ThreadSendBox.tsx')).toMatch(/live\.current\.to \? \[\{ target: live\.current\.to, intent \}\]/);
+    expect(src('PhoneThreadsChat.tsx')).toMatch(/to=\{superInstead\(target\)\}/);
+  });
+});
+
+describe('the channel strip', () => {
+  const posts = [
+    post(DOC, '2026-12-15T07:00:00Z', { channel: 'growth', title: 'In growth', unread: true }),
+    post(DOC, '2026-12-15T12:00:00Z', { channel: 'design', title: 'In design', unread: true }),
+    post(SUPER, '2026-12-15T09:00:00Z'),
+    post(OWNER, '2026-12-15T13:00:00Z', { channel: 'ops', handed: [{ id: 'h', target: 'member:orchard/darwin', intent: 'job', at: '2026-12-15T13:00:00Z', state: 'sent', events: [] }] }),
+  ];
+  it('a channel shows only the agents with posts in it, their newest post there and its unread', () => {
+    const { rows } = threadsByAgent(posts, 'growth');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 'member:darwin@orchard', unread: 1, at: '2026-12-15T07:00:00Z', last: { title: 'In growth' } });
+    expect(threadsByAgent(posts, 'nobody-here').rows).toEqual([]);
+    expect(threadsByAgent(posts).rows).toHaveLength(2);
+  });
+  it('a row keeps its name and face where only his own message is in the channel', () => {
+    expect(threadsByAgent(posts, 'ops').rows[0]).toMatchObject({ name: 'Doc', face: DOC });
   });
 });
 

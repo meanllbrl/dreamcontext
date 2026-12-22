@@ -51,6 +51,8 @@ export interface FeedAuthor {
   agent?: string;
   /** A run's agent is a global agent (its own posts are kind `global`); absent: a member, or an older server. */
   agentGlobal?: true;
+  /** No real agent behind it (a scheduled job of the Super, a deleted agent): the phone's Super row. */
+  noAgent?: true;
   /** Its face, the one the Team page draws (absent for the Super, and from an older server). */
   face?: AgentFace;
   /** Its photo: the agent slug `/api/agents/:slug/photo` serves and the file's stamp. */
@@ -84,6 +86,8 @@ export interface FeedHanded {
   state: FeedHandedState;
   line?: string;
   stateAt?: string;
+  /** The agent it was handed to is gone. */
+  noAgent?: true;
   events: { event: ThreadHandoffEvent; at: string; line: string; id: string }[];
 }
 
@@ -108,6 +112,8 @@ export interface FeedPost {
   last: string;
   lastId: string;
   run?: { slug: string; runId: string };
+  /** That run stopped to ask him and still waits for his answer (told for a `noAgent` run). */
+  runWaits?: true;
   /** The title is only the body's first line cut short: the row draws no title line. */
   titleInBody?: true;
   /** The owner's name in this project when known; absent: "You". */
