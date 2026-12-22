@@ -21,7 +21,9 @@ export interface RuntimeModel { id: string; label: string; family: string; effor
 export interface RuntimeAccount { id: string; label: string; current: boolean }
 /** OpenRouter models on this Mac (plan openrouter-modeller C5): carried by the codex row, since
  *  they run on Codex, apart from its accounts. Mirrors `OpenRouterProviderWire`. */
-export interface OpenRouterModelRow { id: string; name: string; contextLength: number | null; priceIn: number | null; priceOut: number | null; created: number | null }
+export interface OpenRouterModelRow { id: string; name: string; contextLength: number | null; priceIn: number | null; priceOut: number | null; created: number | null;
+  /** The model's own reasoning levels, lowest first; [] = none; absent = not known (yet). */
+  efforts?: string[]; defaultEffort?: string | null }
 export interface OpenRouterProvider { ready: boolean; blocker: '' | 'no-key' | 'needs-codex'; models: OpenRouterModelRow[] }
 export interface RuntimeTool {
   id: string;
@@ -125,6 +127,25 @@ export function wireToolOfRail(rail: string): string {
 /** An OpenRouter model's name as the connected list holds it, else the id. */
 export function openRouterModelName(model: string, tools: readonly RuntimeTool[] = latest): string {
   return openRouterProviderOf(tools)?.models.find((m) => m.id === model)?.name ?? model;
+}
+
+const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const effortRank = (e: string): number => { const at = EFFORT_ORDER.indexOf(e); return at < 0 ? EFFORT_ORDER.length : at; };
+
+/**
+ * The level a chat on this OpenRouter model really runs at when `asked` is its setting ('' = the
+ * model has none, or its levels are not known). MIRRORED from `src/lib/openrouter/catalog.ts`
+ * (`openRouterEffort`), which the bridge applies: a chip never names a level that is not sent,
+ * and never another tool's default.
+ */
+export function openRouterEffort(model: string, asked: string | null | undefined, tools: readonly RuntimeTool[] = latest): string {
+  const m = openRouterProviderOf(tools)?.models.find((x) => x.id === model);
+  if (!m?.efforts) return asked || '';
+  if (asked && m.efforts.includes(asked)) return asked;
+  if (!asked || !EFFORT_ORDER.includes(asked)) return m.defaultEffort ?? '';
+  const real = m.efforts.filter((e) => e !== 'none');
+  const below = real.filter((e) => effortRank(e) < effortRank(asked));
+  return below[below.length - 1] ?? real[0] ?? m.defaultEffort ?? '';
 }
 
 /**

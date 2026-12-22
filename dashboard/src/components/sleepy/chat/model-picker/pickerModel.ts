@@ -39,7 +39,7 @@ export interface PickerToolState {
   /** Why not, in one line; '' when ready. */
   blocker: '' | 'not-installed' | 'wont-start' | 'outdated' | 'signed-out' | 'needs-node' | 'no-key' | 'needs-codex';
   /** The OpenRouter rail (plan openrouter-modeller D6): its rows are connected models, it has a
-   *  "Connect a model" row, no effort and no account chip. */
+   *  "Connect a model" row and no account chip; each row has its own efforts, or none. */
   openRouter?: true;
   current: PickerModel[];
   legacy: PickerModel[];
@@ -274,7 +274,7 @@ export function openRouterState(p: OpenRouterProvider): PickerToolState {
     label: OPENROUTER_LABEL,
     ready: p.ready,
     blocker: p.blocker,
-    current: p.models.map((m) => ({ tool: OPENROUTER_RAIL, id: m.id, label: m.name || m.id })),
+    current: p.models.map((m) => ({ tool: OPENROUTER_RAIL, id: m.id, label: m.name || m.id, efforts: m.efforts ?? [] })),
     legacy: [],
     efforts: [],
     openRouter: true,

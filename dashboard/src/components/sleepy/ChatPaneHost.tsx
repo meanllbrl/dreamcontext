@@ -10,7 +10,7 @@ import type { ChatTool } from '../../lib/chatToolBinding';
 import { useI18n } from '../../context/I18nContext';
 import { codexModelConfig, useAgentModelConfig, useAgentTools, useRuntimeTools } from '../../hooks/useAgentCapabilities';
 import { usePickerTools } from '../../hooks/usePickerTools';
-import { capOf, isDefaultTool, sameTool } from '../../lib/runtimeTools';
+import { capOf, isDefaultTool, isOpenRouterModel, openRouterEffort, sameTool } from '../../lib/runtimeTools';
 import type { ChatFeed } from './chat/chatFeed';
 import { chatAgentFor } from '../../lib/chatAgentBinding';
 import { useMemberRunFeed } from './super/useMemberRunFeed';
@@ -151,9 +151,11 @@ function ChatPaneHostInner({
   const codexConfig = ownInfo ? codexModelConfig(ownInfo) : null;
   // D9: a model or effort the list no longer offers is KEPT and shown by name; the menu simply
   // does not offer it. Only an empty value falls to a default, and only to the chat's own tool's.
-  const { config: paneConfig, model: paneModel, effort: paneEffort } = paneModelChoice({
+  const { config: paneConfig, model: paneModel, effort: toolEffort } = paneModelChoice({
     onOtherTool, toolConfig: codexConfig, claudeConfig, model, effort,
   });
+  // An OpenRouter model's level is its own, never the default of the tool it runs on.
+  const paneEffort = isOpenRouterModel(paneModel) ? openRouterEffort(paneModel, effort, runtime) : toolEffort;
   const pickTool = actions.pickTool;
   // An agent's chat has no surface that could move it: its picker draws the other tools locked.
   // The Super Agent moves to any tool whose `super` surface runs (a new Super chat there, like any

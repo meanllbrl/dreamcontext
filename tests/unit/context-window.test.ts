@@ -117,6 +117,30 @@ describe('the reading on the wire', () => {
     w.setModel('gpt-new');
     expect(w.contextWindow).toBeNull();
   });
+  it('a pick made mid-turn holds: the old model\'s later reports do not bring its window back', () => {
+    const report = (w: ToWire, max: number) => w.translate({ type: 'provider_thread.updated', providerThread: { contextUsage: { usedTokens: 200_000, maxTokens: max } } } as never);
+    const w = new ToWire({ tool: 'codex', model: 'gpt-6.2-sol', cwd: '/', permissionMode: 'default', windowOf: (m) => (m === 'gpt-6.3-astra' ? 258_400 : null) });
+    w.beginTurn();
+    report(w, 475_000);
+    expect(w.contextWindow).toBe(475_000);
+    w.setModel('gpt-6.3-astra');
+    report(w, 475_000);
+    expect(w.contextWindow).toBe(258_400);
+    expect(w.contextTokens).toBe(200_000);
+    // Picked back before the turn ended: its reports count again.
+    w.setModel('gpt-6.2-sol');
+    report(w, 475_000);
+    expect(w.contextWindow).toBe(475_000);
+  });
+  it('a turn on the new model reports its own window; a model the tool names mid-turn is that turn\'s', () => {
+    const report = (w: ToWire, max: number) => w.translate({ type: 'provider_turn.updated', providerTurn: { status: 'running', tokenUsage: { usedTokens: 1_000, maxTokens: max } } } as never);
+    const w = new ToWire({ tool: 'antigravity', model: '', cwd: '/', permissionMode: 'default' });
+    report(w, 100_000);
+    expect(w.contextWindow).toBe(100_000);
+    w.setModel('gemini-helium-high', true);
+    report(w, 1_048_576);
+    expect(w.contextWindow).toBe(1_048_576);
+  });
   it('Gemini with no size reported is unknown', () => {
     expect(run({ tool: 'antigravity', model: 'gemini-helium-high', used: 90_000 }).contextWindow).toBeNull();
   });

@@ -360,6 +360,8 @@ export function effortsFor(tool: CatalogTool, value: string, accountId?: string 
 
 /** Any account's listed efforts for this model: the effort gate's allow-list (D10). */
 export function effortsAnyAccount(tool: CatalogTool, value: string, home: string = homedir()): string[] {
+  // An OpenRouter model's levels are its connected row's, never a Codex account's list.
+  if (isOpenRouterId(value)) return tool === 'codex' ? openRouterModel(value, home)?.efforts ?? [] : [];
   const out = new Set<string>();
   for (const e of allEntries(tool, home)) for (const m of e.models) if (matchesRow(value, m)) for (const x of m.efforts) out.add(x);
   return [...out];

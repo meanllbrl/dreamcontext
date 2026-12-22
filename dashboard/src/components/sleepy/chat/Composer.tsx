@@ -102,7 +102,7 @@ import { recordPhoneEvent } from '../../../lib/phoneConnLog';
 import { REPLY_TO_RE } from '../../../lib/superTypes';
 import { useStageCards } from '../super/stageCards';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
-import { isDefaultTool, isOpenRouterModel, openRouterModelName, toolLabel } from '../../../lib/runtimeTools';
+import { isDefaultTool, isOpenRouterModel, openRouterEffort, openRouterModelName, toolLabel } from '../../../lib/runtimeTools';
 import { useChatPanelBus } from './ChatSidePanel';
 import { GlobeGlyph, TerminalGlyph } from '../super/PagePanelView';
 import { rememberLastChat } from '../../handsfree/phone/phoneRecord';
@@ -3127,7 +3127,8 @@ export function Composer({
   // This Mac's Eco Plus, live (Settings → Chat → Tasarruf modu): the chip's tag and the menu's line.
   const [ecoPlus, setEcoPlus] = useState(() => readAgentSettings().ecoPlus);
   useEffect(() => onAgentSettings((c) => setEcoPlus(c.ecoPlus)), []);
-  const effortValue = effort || modelConfig.defaultEffort;
+  // An OpenRouter model runs at its own level: the config's default is Codex's own model's.
+  const effortValue = isOpenRouterModel(model) ? openRouterEffort(model, effort) : effort || modelConfig.defaultEffort;
   // The agent this chat speaks as, read live from the agent roster so a rename on the Agents
   // page shows here. Only a bound chat asks for the list; while it loads (or if the agent is
   // gone) the slug stands in.
@@ -3215,7 +3216,7 @@ export function Composer({
     const ownTool = mode === 'super' ? s.superTool : saved.tool;
     const codex = !!ownTool;
     const [m, e] = mode === 'super' ? [s.superModel, s.superEffort] : [saved.model, saved.effort];
-    const value = [codex ? toolLabel(ownTool, undefined, m) : '', m ? (codex ? openRouterModelName(m) : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), isOpenRouterModel(m) ? '' : e].filter(Boolean).join(' · ');
+    const value = [codex ? toolLabel(ownTool, undefined, m) : '', m ? (codex ? openRouterModelName(m) : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), isOpenRouterModel(m) ? openRouterEffort(m, e) : e].filter(Boolean).join(' · ');
     return t('shell.composer.newChats').replace('{value}', value);
   };
   /** Who this box talks to: the agent, else the tool this chat runs on. */
@@ -3748,7 +3749,7 @@ export function Composer({
           <ModelTrigger
             modelLabel={modelLabel}
             // A model with no effort levels (Haiku 4.5) names none.
-            effortValue={effortsForModel(modelConfig, model).length ? effortValue : ''}
+            effortValue={isOpenRouterModel(model) || effortsForModel(modelConfig, model).length ? effortValue : ''}
             disabled={!canCompose}
             open={menu.open === 'model'}
             onToggle={toggleModel}

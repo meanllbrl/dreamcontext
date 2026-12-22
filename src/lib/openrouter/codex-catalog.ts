@@ -91,7 +91,9 @@ export function codexTakesCatalog(o: { bin: string; file: string; env: NodeJS.Pr
   // No answer in time (a busy Mac) is no verdict: this run goes without the list, the next asks again.
   if (r.error || r.status === null) return false;
   const ok = r.status === 0;
-  if (key) {
+  // Only a refusal of the list itself is remembered (Codex names the setting). Anything else, say a
+  // typo in his config.toml, is no verdict: once fixed, the next chat must get the full window.
+  if (key && (ok || /model_catalog_json/.test(r.stderr ?? ''))) {
     let link = false;
     try { link = lstatSync(memo).isSymbolicLink(); } catch { /* not there yet */ }
     try { if (!link) writeFileSync(memo, `${JSON.stringify({ key, ok })}\n`, { mode: 0o600 }); } catch { /* asked again next time */ }

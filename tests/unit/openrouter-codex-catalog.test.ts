@@ -35,9 +35,9 @@ describe('the row', () => {
 
 describe.skipIf(process.platform === 'win32')('codexTakesCatalog', () => {
   /** A stand-in Codex: notes each call, then exits as told. */
-  const fake = (exit: number): string => {
+  const fake = (exit: number, says = ''): string => {
     const bin = join(dir, 'codex');
-    writeFileSync(bin, `#!/bin/sh\necho "$@" >> "${join(dir, 'calls')}"\nexit ${exit}\n`);
+    writeFileSync(bin, `#!/bin/sh\necho "$@" >> "${join(dir, 'calls')}"\necho "${says}" >&2\nexit ${exit}\n`);
     chmodSync(bin, 0o755);
     return bin;
   };
@@ -49,10 +49,17 @@ describe.skipIf(process.platform === 'win32')('codexTakesCatalog', () => {
     expect(ask(bin)).toBe(true);
     expect(ask(bin)).toBe(true);
     expect(calls()).toBe(1);
-    fake(17);
+    fake(1, 'Error: failed to parse model_catalog_json path m.json as JSON: missing field x');
     expect(ask(bin)).toBe(false);
     expect(ask(bin)).toBe(false);
     expect(calls()).toBe(2);
+  });
+  it('a failure that is not about the list (a typo in config.toml) is not remembered', () => {
+    const bin = fake(1, 'Error: config.toml:1:11: invalid basic string');
+    expect(ask(bin)).toBe(false);
+    expect(ask(bin)).toBe(false);
+    expect(calls()).toBe(2);
+    expect(existsSync(join(dir, '.dreamcontext', 'codex-catalog-check.json'))).toBe(false);
   });
   it('a Codex that did not answer is no verdict: nothing is remembered', () => {
     expect(ask(join(dir, 'missing'))).toBe(false);

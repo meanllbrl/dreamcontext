@@ -572,7 +572,7 @@ export class BridgeSession {
     // What the agent really runs on, its own default included (Antigravity with no model asked):
     // every later `system/init` names it, so the chat's composer and its Super card show it. The
     // selection we send stays as asked, so an account default keeps following the account.
-    const runsOn = (model: string): void => { if (/^[A-Za-z0-9._[\]-]{1,80}$/.test(model) || isOpenRouterId(model)) this.wire.setModel(model); };
+    const runsOn = (model: string): void => { if (/^[A-Za-z0-9._[\]-]{1,80}$/.test(model) || isOpenRouterId(model)) this.wire.setModel(model, true); };
     const open = Effect.gen(function* () {
       const kit = opts.tool === 'claude' ? opts.claudeKit : undefined;
       const adapter = instanceKit ? (yield* instanceKit.createInstance({
