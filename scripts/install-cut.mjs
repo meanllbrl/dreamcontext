@@ -10,6 +10,8 @@
 //   5. a related test is red: the guards that NAME a file the cut changes since an installed
 //      build BY PATH, and the tests that import one (`builder guards --since <installed> --named`);
 //      every folder-walking guard too only with `--release "<why>"` (a release, not a job).
+//      They run in parts of PART_SIZE files, each with its own time limit; a part out of time is
+//      said as that, never as red; a part that passed on this commit is not run again.
 // Then: the app-open note, `npm pack`, HEAD still pinned, `npm i -g --prefix <its prefix> <tarball>`
 // with EVERY npm that had the package (PATH, every nvm node, brew: not Mac-specific), each run
 // with ITS OWN node and a clean env (an inherited `npm_config_prefix` from `npm run` made every
@@ -29,6 +31,9 @@ import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SHA_RE = /^[0-9a-f]{40,64}$/;
+// About 1000 files in ONE 20-minute process never finished on a loaded Mac (2026-12-22).
+export const PART_SIZE = 100;
+export const PART_TIMEOUT_MS = 20 * 60_000;
 
 export function parseArgs(argv) {
   const installedFrom = new Map();
@@ -188,7 +193,7 @@ export async function lockPrefix(prefix, { dir = join(homedir(), '.dreamcontext'
 
 const defaultRun = (cmd, args, o = {}) => {
   const r = spawnSync(cmd, args, { encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024, stdio: o.inherit ? ['ignore', 'inherit', 'inherit'] : ['ignore', 'pipe', 'pipe'], cwd: o.cwd, env: o.env, timeout: o.timeout ?? 30 * 60_000, shell: process.platform === 'win32' && /\.cmd$/i.test(cmd) });
-  return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? String(r.error?.message ?? '') };
+  return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? String(r.error?.message ?? ''), timedOut: r.error?.code === 'ETIMEDOUT', signal: r.signal ?? null };
 };
 
 export async function installCut({ cwd = process.cwd(), argv = process.argv.slice(2), env = process.env, run = defaultRun, log = console.log, warn = console.error, npms, lockOpts } = {}) {
@@ -290,9 +295,29 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   // --passWithNoTests: on Windows every guard may sit on the skip list (tests/windows-skip.ts);
   // nothing to run is not a red.
   if (guards.size > 0) {
-    log(`install:cut: ${guards.size} ${args.release ? 'path guard' : 'related'} test file(s) of what this cut changes; running them`);
-    const t = run('npx', ['vitest', 'run', '--maxWorkers=2', '--passWithNoTests', ...[...guards].sort()], { cwd, inherit: true, timeout: 20 * 60_000 });
-    if (t.code !== 0) return stop('path guard tests are red (above): fix them on a branch, merge, and run install:cut again');
+    const files = [...guards].sort();
+    const total = Math.ceil(files.length / PART_SIZE);
+    log(`install:cut: ${files.length} ${args.release ? 'path guard' : 'related'} test file(s) of what this cut changes; running them in ${total} part(s)`);
+    // One empty marker per passed part, named by the commit and the part's file list. In the
+    // repo's common git dir: never in the worktree, which must stay clean.
+    const common = git(['rev-parse', '--git-common-dir']).stdout.trim();
+    const passed = common ? join(resolve(cwd, common), 'dc-install-passed') : null;
+    for (let i = 0; i < total; i++) {
+      const part = files.slice(i * PART_SIZE, (i + 1) * PART_SIZE);
+      const name = `part ${i + 1} of ${total} (${part.length} file(s))`;
+      const marker = passed && join(passed, createHash('sha1').update([pinned, ...part].join('\n')).digest('hex'));
+      if (marker && existsSync(marker)) { log(`install:cut: ${name} already passed on this commit; not run again`); continue; }
+      log(`install:cut: ${name}`);
+      const t = run('npx', ['vitest', 'run', '--maxWorkers=2', '--passWithNoTests', ...part], { cwd, inherit: true, timeout: PART_TIMEOUT_MS });
+      if (t.timedOut) return stop(`${name} ran out of time (${PART_TIMEOUT_MS / 60_000} min). That is not a red test (check the output above for one): run install:cut again, passed parts are not repeated`);
+      if (t.signal) return stop(`${name} was killed (${t.signal}) before it finished: run install:cut again, passed parts are not repeated`);
+      if (t.code !== 0) return stop(`path guard tests are red in ${name} (above): fix them on a branch, merge, and run install:cut again`);
+      // Only a run over exactly the pinned commit counts.
+      const still = git(['rev-parse', '--verify', 'HEAD']).stdout.trim() === pinned && !git(['status', '--porcelain']).stdout.trim();
+      if (marker && still) {
+        try { mkdirSync(passed, { recursive: true }); writeFileSync(marker, ''); } catch { /* no memo: a rerun just repeats this part */ }
+      }
+    }
   }
 
   // 5. Install the tarball with each npm that had the package.
