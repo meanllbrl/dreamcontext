@@ -9,9 +9,10 @@ import { join } from 'node:path';
 import { getChat, isBackgroundStep, onChatChange, registerChat } from '../../src/lib/assistant/chat-registry.js';
 import { AT_MAC_IDLE_MS, parseMacActivity, type MacActivity } from '../../src/lib/handsfree/mac/at-mac.js';
 import { PushNotifier, type PushPayload } from '../../src/lib/handsfree/mac/push-notifier.js';
+import { watchMacSleep } from '../../src/lib/handsfree/mac/sleep-watch.js';
 import { PushStore } from '../../src/lib/handsfree/mac/push-store.js';
 import { PhoneFront } from '../../src/lib/handsfree/mac/phone-front.js';
-import { lookedAtSince, setPresence } from '../../src/lib/assistant/notch-inbox.js';
+import { lookedAtSince, setLastInputProbe, setPresence } from '../../src/lib/assistant/notch-inbox.js';
 import { chatAnswersPhone, noteChatChannel, noteRefChannel, resetOwnerChannels } from '../../src/lib/owner-channel.js';
 import { announceOwnerHead, setOwnerQuestionSinks, type OwnerQuestionPush } from '../../src/lib/super/owner-question.js';
 
@@ -78,7 +79,7 @@ beforeEach(() => {
   stop = onChatChange((c) => { pending.push(n.onChange(c)); });
 });
 afterEach(() => {
-  stop(); setPresence('w', null); resetOwnerChannels(); vi.restoreAllMocks();
+  setLastInputProbe(null); stop(); setPresence('w', null); resetOwnerChannels(); vi.restoreAllMocks();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -171,6 +172,52 @@ describe('2. he leaves: what is open and unseen goes, once', () => {
     expect(sent).toEqual([]);
   });
 
+  it('a reply he read before switching away never goes, though no look caught him in the chat', async () => {
+    setLastInputProbe(async () => mac!.lastInputAt);
+    const c = chat();
+    setPresence('w', 'proj', c.sessionId, clock - 5_000);
+    c.finish();
+    await settle();
+    // Read, then a click into another app, before the next look.
+    clock += 6_000; here();
+    setPresence('w', null, null, clock);
+    await Promise.resolve();
+    gone();
+    await n.checkHeld();
+    expect(sent).toEqual([]);
+  });
+
+  it('a window that lost the front by itself after he walked off proves nothing', async () => {
+    setLastInputProbe(async () => mac!.lastInputAt);
+    const c = chat();
+    setPresence('w', 'proj', c.sessionId, clock - 5_000);
+    mac = { atMac: true, lastInputAt: clock - 1_000 };
+    c.finish();
+    await settle();
+    clock += 60_000;
+    setPresence('w', null, null, clock);
+    await Promise.resolve();
+    mac = { atMac: false, lastInputAt: clock - 61_000 };
+    await n.checkHeld();
+    expect(kinds()).toEqual(['turn']);
+  });
+
+  it('the Mac going to sleep sends what waits at once; it is his again only when he touches it', async () => {
+    chat().ask('p5', 'Bash');
+    await settle();
+    expect(sent).toEqual([]);
+    expect(await n.macSleeps()).toBe(1);
+    expect(kinds()).toEqual(['permission']);
+    // A notice landing between that and the sleep itself.
+    chat().finish();
+    await settle();
+    expect(kinds()).toEqual(['permission', 'turn']);
+    clock += 1_000; here();
+    chat().finish();
+    await settle();
+    expect(kinds()).toEqual(['permission', 'turn']);
+  });
+
   it('a chat replying twice while he works is one notice', async () => {
     const c = chat(); c.finish(); c.finish();
     await settle();
@@ -246,6 +293,14 @@ describe('a held notice is dropped only once it landed', () => {
   });
 });
 
+describe.runIf(process.platform === 'darwin')('the real sleep listener', () => {
+  it('hears the notice macOS posts before sleep', async () => {
+    let stopWatch = () => {};
+    await new Promise<void>((resolve) => { stopWatch = watchMacSleep(async () => { resolve(); }, true); });
+    stopWatch();
+  }, 20_000);
+});
+
 describe('3. he is away: as before', () => {
   it('every notice goes at once', async () => {
     gone();
@@ -280,6 +335,29 @@ describe('4. the phone he writes from is answered there', () => {
     noteChatChannel('sup', 'phone');
     // An event turn answers nobody.
     expect(chatAnswersPhone('sup', [])).toBe(false);
+  });
+
+  it('a notice he asked for from the phone is not held; one asked for on the Mac is', () => {
+    const c = chat();
+    const ask = () => n.pushOwnerNotice({ vault: 'proj', conversationId: null, title: 'Rapor', body: '', from: [c.sessionId] });
+    noteChatChannel(c.sessionId, 'phone');
+    expect(ask()).toMatchObject({ push: 1, held: false });
+    noteChatChannel(c.sessionId, 'mac');
+    expect(ask()).toMatchObject({ push: 0, held: true });
+  });
+
+  it("a turn's text says which message it answers, for that turn only", () => {
+    const c = chat();
+    const say = (text: string) => c.h.observe({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+    c.h.userSent('event');
+    say('<!-- re:ph0001 -->\nX is done.');
+    expect(getChat(c.sessionId)!.turnMarks).toEqual(['ph0001']);
+    c.h.observe({ type: 'result', subtype: 'success' });
+    expect(getChat(c.sessionId)!.lastTurn!.marks).toEqual(['ph0001']);
+    c.h.userSent('event');
+    say('Nothing for him.');
+    c.h.observe({ type: 'result', subtype: 'success' });
+    expect(getChat(c.sessionId)!.lastTurn!.marks).toBeUndefined();
   });
 
   it('a result owed to a phone message is never held', () => {

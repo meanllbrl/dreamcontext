@@ -23,7 +23,7 @@ import { EdgeClient, edgeOrigin } from '../../lib/handsfree/mac/edge-client.js';
 import { setMacPhoneSource } from '../handsfree-login.js';
 import { phoneDeviceShowing, releasePhoneSessions } from './agent-chat.js';
 import { landPhoneRosterOnDesktop } from './agent-sessions.js';
-import { getChat, isBackgroundStep, onChatChange } from '../../lib/assistant/chat-registry.js';
+import { getChat, isBackgroundStep, listChats, onChatChange } from '../../lib/assistant/chat-registry.js';
 import { channelIs, chatAnswersPhone, setPhoneResultSink } from '../../lib/owner-channel.js';
 import { telegramHub } from '../telegram/hub.js';
 import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
@@ -35,8 +35,9 @@ import { setPhoneCarriesAgent } from '../../lib/telegram/back-at-mac.js';
 import { setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
 import { setThreadPrioritySink } from '../../lib/threads/notify.js';
 import { isMainWork, memberTurnOrigin, superKnownLanguage, superTurnRefs } from '../../lib/super/inbox.js';
-import { finishIsOwnerNews, lookedAtSince } from '../../lib/assistant/notch-inbox.js';
+import { finishIsOwnerNews, lookedAtSince, setLastInputProbe } from '../../lib/assistant/notch-inbox.js';
 import { macActivity, pollMacActivity, type MacActivity } from '../../lib/handsfree/mac/at-mac.js';
+import { watchMacSleep } from '../../lib/handsfree/mac/sleep-watch.js';
 import { postReadMark } from '../../lib/threads/read.js';
 import { sendOwnerNotice } from '../../lib/telegram/owner-notice.js';
 import { sessionSpeaker } from '../../lib/agent-identity.js';
@@ -436,7 +437,7 @@ export const handsfreeMacRoutes = {
     let conversationId: string | null = null;
     try { conversationId = superEntry(join(vault.path, '_dream_context'), member ? `m:${member}` : 'main').session ?? null; } catch { /* the project page */ }
     const r = armPushNotifier().pushOwnerNotice({
-      vault: vault.name, conversationId, title: b.title, body: typeof b.body === 'string' ? b.body : '', who: member ? 'member' : 'super',
+      vault: vault.name, conversationId, title: b.title, body: typeof b.body === 'string' ? b.body : '', who: member ? 'member' : 'super', from: callerChats(b.from),
       // Held while he is at the Mac, and no phone to take it once he leaves: his bot does.
       ...(b.telegramLater === true ? { instead: () => {
         void sendOwnerNotice({ contextRoot: join(vault.path, '_dream_context'), member, title: b.title as string, body: typeof b.body === 'string' ? b.body : '' })
@@ -496,6 +497,13 @@ export function setPushForTests(next: { store?: PushStore | null; vapid?: VapidK
 }
 
 let notifier: PushNotifier | null = null;
+
+/** The registry chats these ids name, by tab or by conversation. */
+function callerChats(ids: unknown): string[] {
+  if (!Array.isArray(ids)) return [];
+  const named = new Set(ids.slice(0, 4).filter((x) => typeof x === 'string'));
+  return listChats().filter((e) => named.has(e.sessionId) || (e.conversationId && named.has(e.conversationId))).map((e) => e.sessionId);
+}
 
 /** Does this chat's agent (a main or member Super) answer him on Telegram now: his last message to
  *  it came through its bot, under the 24 h routing cap (`lib/owner-channel.ts`)? Then its turn and
@@ -571,6 +579,7 @@ export function armPushNotifier(): PushNotifier {
     turnIsNews: (e) => finishIsOwnerNews(e) && !isBackgroundStep(e),
     macActivity: () => (activityOverride ?? macActivity)(),
     pollMacActivity: async () => (activityOverride ? activityOverride() : pollMacActivity()),
+    watchSleep: (onSleep) => (activityOverride ? () => {} : watchMacSleep(onSleep)),
     seenOnMac: (where, since, input) => lookedAtSince(where, since, input),
     answersPhone: (sid) => chatAnswersPhone(sid, superTurnRefs(sid)),
     // Who a Super session speaks as (agent-identity.ts): a member by its name, the project's
@@ -589,6 +598,7 @@ export function armPushNotifier(): PushNotifier {
     send: (sub, payload) => (pushSendOverride ?? ((x, p) => sendPush(x, p, { vapid: macVapid(), contact: macPublicOrigin() ?? 'mailto:handsfree@dreamcontext.ai' })))(sub, payload),
   });
   const n = notifier;
+  setLastInputProbe(async () => (activityOverride ? activityOverride() : await pollMacActivity())?.lastInputAt ?? null);
   onChatChange((c) => { void n.onChange(c).catch((err) => { console.warn('[handsfree-push] notifier failed:', (err as Error)?.message ?? err); }); });
   // A question the Super Agent put to the owner has no registry edge: it pushes from here.
   setOwnerQuestionSinks({

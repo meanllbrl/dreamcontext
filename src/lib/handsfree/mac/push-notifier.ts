@@ -119,6 +119,9 @@ export interface PushNotifierDeps {
   macActivity?: () => MacActivity | null;
   /** The same, off the main thread: read every {@link HELD_CHECK_MS} while something is held. */
   pollMacActivity?: () => Promise<MacActivity | null>;
+  /** Calls back when the Mac is about to sleep (`sleep-watch.ts`), until the returned stop. Runs
+   *  only while something is held. */
+  watchSleep?: (onSleep: () => Promise<unknown>) => () => void;
   /** Does what this chat says now answer a message he wrote from the phone? Then the phone gets it
    *  wherever he is (rule gywoxi334c). */
   answersPhone?: (sessionId: string) => boolean;
@@ -252,6 +255,9 @@ export class PushNotifier {
   private readonly now: () => number;
   private held: Held[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private stopWatch: (() => void) | null = null;
+  /** When the Mac last went to sleep: he is back only once he touches it after that. */
+  private sleptAt = -Infinity;
 
   constructor(private readonly d: PushNotifierDeps) {
     this.now = d.now ?? Date.now;
@@ -320,7 +326,11 @@ export class PushNotifier {
 
   /** Is he at the Mac? Unknown is no: the notice goes out as before. */
   private atMac(): boolean {
-    try { return this.d.macActivity?.()?.atMac === true; } catch { return false; }
+    try { return this.isHere(this.d.macActivity?.() ?? null); } catch { return false; }
+  }
+
+  private isHere(mac: MacActivity | null): boolean {
+    return mac?.atMac === true && mac.lastInputAt > this.sleptAt;
   }
 
   /**
@@ -381,15 +391,18 @@ export class PushNotifier {
    *
    * `held`: he is at the Mac, so nothing went and it waits here until he leaves; opening the project
    * on the Mac counts as seeing it. `instead` sends it when he left and no phone can take it.
+   * `from` = the chats the call may come from (one chat's ids): asked for from the phone, it is
+   * never held.
    */
-  pushOwnerNotice(n: { vault: string; conversationId: string | null; title: string; body: string; who?: 'super' | 'member'; instead?: () => void }): { push: number; inApp: number; inAppCovered: boolean; held: boolean; why: string | null; done: Promise<number> } {
+  pushOwnerNotice(n: { vault: string; conversationId: string | null; title: string; body: string; who?: 'super' | 'member'; instead?: () => void; from?: readonly string[] }): { push: number; inApp: number; inAppCovered: boolean; held: boolean; why: string | null; done: Promise<number> } {
     const none = (why: string | null, held = false) => ({ push: 0, inApp: 0, inAppCovered: false, held, why, done: Promise.resolve(0) });
     const payload: PushPayload = { kind: 'notice', vault: n.vault, conversationId: n.conversationId, title: clip(n.title, 80), body: clip(n.body), url: pushUrl(n.vault, n.conversationId), ...(n.who ? { who: n.who } : {}) };
+    const toPhone = (n.from ?? []).some((sid) => this.toPhone(sid));
     const waits: Waits = {
-      key: '', sessionId: OWNER_NOTICE_SESSION, ...(n.instead ? { instead: n.instead } : {}),
+      key: '', sessionId: OWNER_NOTICE_SESSION, toPhone, ...(n.instead ? { instead: n.instead } : {}),
       seen: (since, input) => this.seenOnMac({ sessionId: null, vault: n.vault }, since, input),
     };
-    const atMac = this.atMac();
+    const atMac = !toPhone && this.atMac();
     const reaches = this.reaches(n.vault);
     if (!reaches && !(atMac && n.instead)) return none('the phone app does not carry this project');
     const targets: Targets = reaches ? this.targetsFor(OWNER_NOTICE_SESSION, n.vault, atMac) : { push: [], inApp: [], held: 0 };
@@ -437,7 +450,9 @@ export class PushNotifier {
   }
 
   private arm(): void {
-    if (this.timer || this.held.length === 0) return;
+    if (this.held.length === 0) { this.stopWatch?.(); this.stopWatch = null; return; }
+    try { this.stopWatch ??= this.d.watchSleep?.(() => this.macSleeps()) ?? null; } catch { /* no watch: it goes once the Mac wakes */ }
+    if (this.timer) return;
     this.timer = (this.d.setTimer ?? setTimeout)(() => {
       this.timer = null;
       void this.checkHeld().catch((err) => { console.warn('[handsfree-push] held notices failed:', (err as Error)?.message ?? err); }).finally(() => this.arm());
@@ -445,9 +460,16 @@ export class PushNotifier {
     this.timer.unref?.();
   }
 
+  /** The Mac is about to sleep (its lid closed, or he chose Sleep): what is held goes now, before
+   *  the network does. */
+  async macSleeps(): Promise<number> {
+    this.sleptAt = this.now();
+    try { return await this.checkHeld(true); } finally { this.arm(); }
+  }
+
   /** One look at what is held: drop what he answered or saw; if he left (or it cannot be told),
    *  send the rest, once. Resolves to the pushes that landed. */
-  async checkHeld(): Promise<number> {
+  async checkHeld(leaving = false): Promise<number> {
     let mac: MacActivity | null = null;
     try { mac = this.d.pollMacActivity ? await this.d.pollMacActivity() : this.d.macActivity?.() ?? null; } catch { /* unknown: send */ }
     const input = mac?.lastInputAt ?? null;
@@ -458,8 +480,8 @@ export class PushNotifier {
       try { if (h.seen?.(h.at, input)) return false; } catch { /* unknown: unseen */ }
       return true;
     });
-    if (mac?.atMac) { this.held = waiting; return 0; }
-    const due = waiting.filter((h) => (h.notBefore ?? 0) <= this.now());
+    if (!leaving && this.isHere(mac)) { this.held = waiting; return 0; }
+    const due = waiting.filter((h) => leaving || (h.notBefore ?? 0) <= this.now());
     this.held = waiting.filter((h) => !due.includes(h));
     return this.release(due);
   }

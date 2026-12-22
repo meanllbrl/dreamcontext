@@ -136,7 +136,7 @@ describe('runNotifyOwner: one call, every channel, each one reported', () => {
     const phone = vi.fn(async () => ({ push: 1, pushed: 1, inApp: 0, why: null }));
     const d = deps({ phone });
     const r = await runNotifyOwner('Spor', 'Bugün sporunu yapmadın', {}, d);
-    expect(phone).toHaveBeenCalledWith({ vault: 'Kalori', title: 'Spor', body: 'Bugün sporunu yapmadın', member: null, telegramLater: true });
+    expect(phone).toHaveBeenCalledWith({ vault: 'Kalori', title: 'Spor', body: 'Bugün sporunu yapmadın', member: null, from: expect.any(Array), telegramLater: true });
     expect(r.channels.map((c) => [c.channel, c.reached])).toEqual([['phone', true], ['telegram', true], ['mac', true]]);
     expect(r.exitCode).toBe(0);
   });

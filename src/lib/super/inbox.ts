@@ -5097,12 +5097,20 @@ function noticeFactsOf(sessionId: string): { key: string; origin: NoticeOrigin; 
   };
 }
 
-/** The owner messages the Super's current (or just-ended) turn answers; null = not a Super session.
- *  An event turn answers none. */
+/** The owner messages this Super's current (or just-ended) turn answers: those that opened it, and
+ *  those its text answers under their mark (an event turn telling the result of a job he started);
+ *  for a Super's child, the message its job came from. Null = neither. */
 export function superTurnRefs(sessionId: string): readonly string[] | null {
   const f = noticeFactsOf(sessionId);
-  if (!f) return null;
-  return f.origin === 'event' ? [] : f.refs;
+  if (!f) {
+    const ref = superOfChild(sessionId);
+    if (!ref) return null;
+    const origin = lastStates.get(superKey(ref.root, ref.superId))?.children[sessionId]?.origin;
+    return origin ? [origin] : null;
+  }
+  const e = getChat(sessionId);
+  const marks = (e?.status === 'idle' ? e.lastTurn?.marks : e?.turnMarks) ?? [];
+  return [...(f.origin === 'event' ? [] : f.refs), ...marks];
 }
 
 /** Does the running turn count so far (Telegram's sound, decided at emit time, C7)? */

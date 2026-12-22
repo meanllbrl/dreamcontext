@@ -23,6 +23,7 @@ import {
   type BuildNotifierResult,
 } from '../../lib/automations/notifier.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
+import { agentSessionId } from '../../lib/session-id.js';
 import { sendOwnerNotice } from '../../lib/telegram/owner-notice.js';
 import { callMac, MacCliError } from './handsfree-mac.js';
 
@@ -206,6 +207,11 @@ export function runNotify(title: string, body: string | undefined, opts: NotifyC
 
 // ─── --owner: reach the owner everywhere (owner 2026-12-17) ─────────────────
 
+/** The ids of the chat this command runs in, as the app may know it (its tab, its conversation). */
+function callerChats(env: NodeJS.ProcessEnv): string[] {
+  return [...new Set([env.DREAMCONTEXT_TAB_SESSION, agentSessionId(env)].filter((x): x is string => !!x))];
+}
+
 /** One channel's outcome: reached, or why not (never dropped silently). */
 export interface ChannelOutcome { channel: 'phone' | 'telegram' | 'mac'; reached: boolean; detail: string }
 
@@ -214,7 +220,7 @@ export interface PhoneNoticeReply { push: number; pushed: number; inApp: number;
 export interface OwnerDeps extends NotifyDeps {
   env?: NodeJS.ProcessEnv;
   /** POSTs the notice to the running app's phone push (`/api/handsfree/mac/notify`). */
-  phone?: (body: { vault: string; title: string; body: string; member: string | null; telegramLater: true }) => Promise<PhoneNoticeReply>;
+  phone?: (body: { vault: string; title: string; body: string; member: string | null; from: string[]; telegramLater: true }) => Promise<PhoneNoticeReply>;
   telegram?: typeof sendOwnerNotice;
 }
 
@@ -249,7 +255,7 @@ export async function runNotifyOwner(title: string, body: string | undefined, op
     let shownInApp = false;
     let held = false;
     try {
-      const r = await (deps.phone ?? ((b) => callMac<PhoneNoticeReply>('POST', 'notify', b, home)))({ vault: vault.name, title: title.trim(), body: text, member, telegramLater: true });
+      const r = await (deps.phone ?? ((b) => callMac<PhoneNoticeReply>('POST', 'notify', b, home)))({ vault: vault.name, title: title.trim(), body: text, member, from: callerChats(deps.env ?? process.env), telegramLater: true });
       held = r.held === true;
       // Telegram is skipped only when the open app surely shows it (or falls back to its push).
       shownInApp = r.inApp > 0 && r.inAppCovered === true;

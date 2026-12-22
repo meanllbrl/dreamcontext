@@ -125,6 +125,26 @@ function noteTurnedTo(key: string, now: number): void {
   while (turnedTo.size > TURNED_CAP) turnedTo.delete(turnedTo.keys().next().value as string);
 }
 
+/** When a key or the mouse was last touched (`handsfree/mac/at-mac.ts`); set by what holds notices. */
+let lastInput: (() => Promise<number | null>) | null = null;
+export function setLastInputProbe(fn: (() => Promise<number | null>) | null): void { lastInput = fn; }
+
+/** The window left what it showed: he had looked at it up to his last touch. A screen that locked by
+ *  itself carries an older touch, so what arrived after he walked off stays unseen. */
+function noteLeft(p: Presence, vault: string | null, sessionId: string | null, now: number): void {
+  if (!lastInput || now - p.at > PRESENCE_TTL_MS) return;
+  const keys = [
+    ...(p.vault && p.vault !== vault ? [`v:${p.vault}`] : []),
+    ...(p.sessionId && p.sessionId !== sessionId ? [`s:${p.sessionId}`] : []),
+  ];
+  if (!keys.length) return;
+  void lastInput().then((at) => {
+    if (at === null) return;
+    const seen = Math.min(at, now);
+    for (const k of keys) if (seen > (turnedTo.get(k) ?? 0)) noteTurnedTo(k, seen);
+  }).catch(() => { /* unknown: unseen */ });
+}
+
 /**
  * A window reports what it shows while focused (`vault`, and the chat that has the focus when
  * the chat surface is open), or that it lost focus (`null`).
@@ -133,9 +153,10 @@ export function setPresence(label: string, vault: string | null, sessionId: stri
   if (vault === null) {
     // Only the window that holds the report may withdraw it: a blur in window A arriving after
     // window B gained focus must not erase B.
-    if (presence && presence.label === label) presence = null;
+    if (presence && presence.label === label) { noteLeft(presence, null, null, now); presence = null; }
     return;
   }
+  if (presence) noteLeft(presence, vault, sessionId, now);
   if (presence?.vault !== vault) noteTurnedTo(`v:${vault}`, now);
   if (sessionId && presence?.sessionId !== sessionId) noteTurnedTo(`s:${sessionId}`, now);
   presence = { label, vault, sessionId, at: now };

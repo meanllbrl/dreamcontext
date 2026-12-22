@@ -36,7 +36,7 @@
 
 import { lstatSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { sentOutwards } from '../super/owed.js';
+import { replyMarkRefs, sentOutwards } from '../super/owed.js';
 import { isCliOwnLine, readLimitSignal } from '../claude-limit-signal.js';
 import { closeCardsById, noteAssistantCards } from '../cards/records.js';
 import { answeredBy, isOwnerCardKind, MAX_OWNER_WAITS, ownerCardsIn, refusalsOfCommand, refusalsSettledByRun, refusalWait, refusalWaitId, runReceiptCommand, supersedesCard, takeSuperSend, type OwnerCardKind, type OwnerWait, type OwnerWaitKind } from '../super/owner-wait.js';
@@ -230,6 +230,8 @@ export interface ChatEntry {
     prompted?: true;
     /** Nothing was written into the chat since its last turn: background work ending woke this one. */
     woken?: true;
+    /** The messages its text answered (`<!-- re:<ref> -->`). */
+    marks?: string[];
   };
   /** When the newest turn marked `prompted` ended: a reader that has not read every turn since
    *  (a wake turn ending right after it) still sees that a turn answered someone. */
@@ -238,6 +240,8 @@ export interface ChatEntry {
    *  newest text of its own (never a CLI-own line). Equal to the running turn's number = this turn
    *  already said something, e.g. the finding a Super's question rests on (`wroteInTurn`). */
   textTurn?: number;
+  /** The messages the running turn's text answers so far; its end moves them to `lastTurn.marks`. */
+  turnMarks?: string[];
 }
 
 export interface ChatHandle {
@@ -1340,6 +1344,8 @@ export function registerChat(init: {
           emitAssistantText(e.sessionId, text, { cliOwn, limit: refusal !== null, limitResetsAtMs: refusal?.resetsAtMs ?? null });
           const own = cliOwn || refusal !== null ? '' : stripReplyMark(text).trim();
           if (own) { e.textTurn = turn; turnTexts.set(e.sessionId, own.slice(0, THOUGHT_CHARS)); }
+          const marks = cliOwn ? [] : replyMarkRefs(text);
+          if (marks.length) e.turnMarks = [...new Set([...(e.turnMarks ?? []), ...marks])];
           // The Super's reply mark (`<!-- re:<ref> -->`) is for the window, never a last line.
           e.lastAssistantText.push(cap(stripReplyMark(text)));
           if (e.lastAssistantText.length > TEXT_RING) e.lastAssistantText.splice(0, e.lastAssistantText.length - TEXT_RING);
@@ -1365,7 +1371,9 @@ export function registerChat(init: {
           ...(promptedTurn ? { prompted: true as const } : {}),
           ...(!written && e.lastTurn ? { woken: true as const } : {}),
           ...(limitAsked ? { limited: true } : {}),
+          ...(e.turnMarks ? { marks: e.turnMarks } : {}),
         };
+        delete e.turnMarks;
         if (!isLocalCommandFrame(frame)) { written = writtenMidTurn; writtenMidTurn = false; }
         if (promptedTurn) e.promptedEndedAt = e.lastTurn.endedAt;
         if (!isLocalCommandFrame(frame)) promptedTurn = false;
@@ -1443,6 +1451,7 @@ export function registerChat(init: {
       openTools.clear();
       syncTools();
       e.lastTurn = { endedAt: new Date().toISOString(), interrupted: true, resultSeq: ++resultSeq };
+      delete e.turnMarks;
       promptedTurn = false;
       limitAsked = false;
       setStatus(e, 'idle');
