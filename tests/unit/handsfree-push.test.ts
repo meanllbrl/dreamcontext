@@ -149,7 +149,7 @@ describe('the push routes (AC7): the device comes from the cookie, a signed-out 
   beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'push-routes-')); process.env.HOME = home; });
   afterEach(async () => {
     auth.setMacHandsfreeAuthForTests(null);
-    setPushForTests({ store: null, vapid: null, send: null });
+    setPushForTests({ store: null, vapid: null, send: null, activity: () => null });
     if (saved === undefined) delete process.env.HOME; else process.env.HOME = saved;
     rmSync(home, { recursive: true, force: true });
   });

@@ -36,7 +36,7 @@
 
 import { lstatSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { sentOutwards } from '../super/owed.js';
+import { replyMarkRefs, sentOutwards } from '../super/owed.js';
 import { isCliOwnLine, readLimitSignal } from '../claude-limit-signal.js';
 import { closeCardsById, noteAssistantCards } from '../cards/records.js';
 import { answeredBy, isOwnerCardKind, MAX_OWNER_WAITS, ownerCardsIn, refusalsOfCommand, refusalsSettledByRun, refusalWait, refusalWaitId, runReceiptCommand, supersedesCard, takeSuperSend, type OwnerCardKind, type OwnerWait, type OwnerWaitKind } from '../super/owner-wait.js';
@@ -228,6 +228,10 @@ export interface ChatEntry {
     wrote?: true;
     /** A message written into the chat started or reached this turn, or it asked a question. */
     prompted?: true;
+    /** Nothing was written into the chat since its last turn: background work ending woke this one. */
+    woken?: true;
+    /** The messages its text answered (`<!-- re:<ref> -->`). */
+    marks?: string[];
   };
   /** When the newest turn marked `prompted` ended: a reader that has not read every turn since
    *  (a wake turn ending right after it) still sees that a turn answered someone. */
@@ -236,6 +240,8 @@ export interface ChatEntry {
    *  newest text of its own (never a CLI-own line). Equal to the running turn's number = this turn
    *  already said something, e.g. the finding a Super's question rests on (`wroteInTurn`). */
   textTurn?: number;
+  /** The messages the running turn's text answers so far; its end moves them to `lastTurn.marks`. */
+  turnMarks?: string[];
 }
 
 export interface ChatHandle {
@@ -569,6 +575,12 @@ export function openBackground(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroun
     const last = Math.max(Number.isFinite(seen) ? seen : -Infinity, Number.isFinite(wrote) ? wrote : -Infinity);
     return now - last < silentMs;
   });
+}
+
+/** Did this chat only take note of one background step ending while others still run? Its turn is a
+ *  step of a job, not its end: the last one is (field 2026-12-22: 31 of 77 "turn finished" were wakes). */
+export function isBackgroundStep(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'>): boolean {
+  return e.lastTurn?.woken === true && !e.lastTurn.prompted && openBackground(e).length > 0;
 }
 
 /** The count park reads (AC7): {@link openBackground}'s, plus a server still up (parking would
@@ -1058,6 +1070,10 @@ export function registerChat(init: {
    *  such a turn answers someone and is never held as a mere wait (inbox.ts `waitsOnBackground`).
    *  The chat's very first message (its brief) is no prompt. */
   let promptedTurn = false;
+  /** Was anything written into the chat since its last model `result`? */
+  let written = false;
+  /** ...while a turn was already running: the CLI may answer it in a turn of its own, after that one's `result`. */
+  let writtenMidTurn = false;
   let sentOnce = init.resumed === true;
   /** Open top-level tool calls by tool_use id: the tool's name and when it was asked for. */
   const openTools = new Map<string, OpenTool>();
@@ -1328,6 +1344,8 @@ export function registerChat(init: {
           emitAssistantText(e.sessionId, text, { cliOwn, limit: refusal !== null, limitResetsAtMs: refusal?.resetsAtMs ?? null });
           const own = cliOwn || refusal !== null ? '' : stripReplyMark(text).trim();
           if (own) { e.textTurn = turn; turnTexts.set(e.sessionId, own.slice(0, THOUGHT_CHARS)); }
+          const marks = cliOwn ? [] : replyMarkRefs(text);
+          if (marks.length) e.turnMarks = [...new Set([...(e.turnMarks ?? []), ...marks])];
           // The Super's reply mark (`<!-- re:<ref> -->`) is for the window, never a last line.
           e.lastAssistantText.push(cap(stripReplyMark(text)));
           if (e.lastAssistantText.length > TEXT_RING) e.lastAssistantText.splice(0, e.lastAssistantText.length - TEXT_RING);
@@ -1351,8 +1369,12 @@ export function registerChat(init: {
           ...(wrote ? { wrote: true as const } : {}),
           ...(frame.is_error === true ? { isError: true } : {}),
           ...(promptedTurn ? { prompted: true as const } : {}),
+          ...(!written && e.lastTurn ? { woken: true as const } : {}),
           ...(limitAsked ? { limited: true } : {}),
+          ...(e.turnMarks ? { marks: e.turnMarks } : {}),
         };
+        delete e.turnMarks;
+        if (!isLocalCommandFrame(frame)) { written = writtenMidTurn; writtenMidTurn = false; }
         if (promptedTurn) e.promptedEndedAt = e.lastTurn.endedAt;
         if (!isLocalCommandFrame(frame)) promptedTurn = false;
         interruptAsked = false;
@@ -1369,7 +1391,7 @@ export function registerChat(init: {
       if (e.status !== 'working' && e.status !== 'asking') { interruptAsked = false; limitAsked = false; }
       // A slash message (`/goal-skill ...`) is a message too: it starts a model turn that answers it. A
       // local command's own result never ends a turn (`isLocalCommandFrame`), so it holds nothing.
-      if (text.trim()) { if (sentOnce || e.lastTurn) promptedTurn = true; sentOnce = true; }
+      if (text.trim()) { written = true; if (e.status === 'working' || e.status === 'asking') writtenMidTurn = true; if (sentOnce || e.lastTurn) promptedTurn = true; sentOnce = true; }
       if (!e.title && text.trim()) e.title = messageLine(text, 80);
       if (text.trim() && !text.trimStart().startsWith('/')) messagesOwed += 1;
       // A send the server noted for an agent (`super send`, an agent's `window send` into the
@@ -1429,6 +1451,7 @@ export function registerChat(init: {
       openTools.clear();
       syncTools();
       e.lastTurn = { endedAt: new Date().toISOString(), interrupted: true, resultSeq: ++resultSeq };
+      delete e.turnMarks;
       promptedTurn = false;
       limitAsked = false;
       setStatus(e, 'idle');
