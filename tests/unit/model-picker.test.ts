@@ -182,7 +182,7 @@ describe('settings mode (the Settings window chip)', () => {
   it('the job\'s own efforts replace the tool\'s', () => {
     // The effort chip reads the job's list: Sleep has no xhigh even where Claude does.
     const src = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'components', 'sleepy', 'chat', 'model-picker', 'ModelPicker.tsx'), 'utf-8');
-    expect(src).toMatch(/const ownEfforts = p\.target\?\.efforts \?\? \(own \? effortsFor\(own, p\.model\) : \[\]\);/);
+    expect(src).toMatch(/const ownEfforts = \(own\?\.openRouter && p\.target\?\.efforts \? \[\] : p\.target\?\.efforts \?\? \(own \? effortsFor\(own, p\.model\) : \[\]\)\)/);
     expect(src).toMatch(/\{ownEfforts\.map\(\(lvl\) =>/);
     expect(html({ target: { efforts: [] } })).not.toContain('Effort</span>');
     expect(html({ target: { efforts: ['low', 'medium', 'high'] } })).toContain('Effort</span>');
