@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest';
 import {
   sleepScore, sleepBands, unreviewedEvents, reviewMarkEvent, markedReviewedEids,
   previousCoordinator, macsThatSleptToday, shouldStartAutoSleep,
-  sessionCounts, brainDiffLinesSince, reviewedEventSet, cycleSourceOf,
+  sessionCounts, brainDiffLinesSince, reviewedEventSet, cycleSourceOf, reviewSignals,
   SCORE_W_SESSION_NO_WRITE, SCORE_W_SESSION_WROTE, SCORE_W_OWNER_WORDS_LINE, SCORE_W_BRAIN_DIFF_KLINES,
   SCORE_W_DUE_CHECK, type SleepCheck,
 } from '../../src/lib/auto-sleep.js';
@@ -132,6 +132,35 @@ describe('brainDiffLinesSince (D8): lines not in the reviewed commit tree', () =
       writeFileSync(join(root, 'tmp', 'scratch.md'), 'not memory\n');
       expect(brainDiffLinesSince(root, commit)).toBe(5);
       expect(brainDiffLinesSince(root, 'not-a-commit')).toBe(0);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('a backup (*.bak) counts nothing, dropped or added; a sleep\'s own output counts once, not at the next score', () => {
+    const root = mkdtempSync(join(tmpdir(), 'w2s-diff-'));
+    try {
+      const git = (...a: string[]) => execFileSync('git', a, { cwd: root, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
+      git('init', '-q');
+      git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
+      mkdirSync(join(root, 'core'));
+      writeFileSync(join(root, 'core', 'RULES.json.bak'), 'x\n'.repeat(3000));
+      writeFileSync(join(root, 'core', 'records.jsonl'), '{"a":1}\n');
+      git('add', '-A'); git('commit', '-qm', 'base');
+      const commit = git('rev-parse', 'HEAD').trim();
+      rmSync(join(root, 'core', 'RULES.json.bak')); // a migration drops the backup
+      writeFileSync(join(root, 'core', 'people.json.bak'), 'y\n'.repeat(50)); // a new untracked backup
+      expect(brainDiffLinesSince(root, commit)).toBe(0);
+
+      // The sleep writes its output (4 lines), then closes: the mark keeps that as its base.
+      writeFileSync(join(root, 'core', 'CHANGELOG.json'), 'a\nb\nc\nd\n');
+      const base = brainDiffLinesSince(root, commit);
+      expect(base).toBe(4);
+      const mark = reviewMarkEvent({ fold: EMPTY, commit, at: NOW.toISOString(), epoch: null, eid: 'm', atCommit: null, diffBase: base }) as RecordEvent;
+      const fold = foldRecords([mark]);
+      expect(fold.reviewed?.diffBase).toBe(4);
+      git('add', '-A'); git('commit', '-qm', 'sleep output'); // committing it changes nothing
+      expect(reviewSignals(root, fold, state()).brainDiffLines).toBe(0);
+      writeFileSync(join(root, 'core', 'notes.md'), 'new\nwork\n'); // a later chat's 2 lines
+      expect(reviewSignals(root, fold, state()).brainDiffLines).toBe(2);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

@@ -44,6 +44,7 @@ import {
   sleepBands,
   isCheckDue,
   eidsAtCommit,
+  brainDiffLinesSince,
   parseCheckedSpec,
   checkedEvents,
   checkAlertId,
@@ -709,7 +710,11 @@ export async function writeSleepRecords(root: string, o: {
   const before = previousCoordinator(fold);
   const after = loadFold(root).fold;
   const atCommit = commit === 'none' ? null : eidsAtCommit(root, commit);
-  appendRecordEvents(root, [reviewMarkEvent({ fold: after, commit, at, epoch: o.epoch, eid: newEid(), ...(o.run ? { run: o.run } : {}), atCommit, shown: view?.shown ?? null, coordinator: { ...ident, mac } }) as RecordEvent]);
+  // The sleep's own output is in the diff against `commit`: the mark keeps that size (+1, the mark's
+  // own line) so the next score counts only what came after the close.
+  let diffBase = 0;
+  try { diffBase = commit === 'none' ? 0 : brainDiffLinesSince(root, commit) + 1; } catch { diffBase = 0; }
+  appendRecordEvents(root, [reviewMarkEvent({ fold: after, commit, at, epoch: o.epoch, eid: newEid(), ...(o.run ? { run: o.run } : {}), atCommit, shown: view?.shown ?? null, diffBase, coordinator: { ...ident, mac } }) as RecordEvent]);
   lines.push(`Review mark: brain commit ${commit.slice(0, 12)}.`);
   if (view?.capped) lines.push('The packet listed only part of the unreviewed events: the rest stay for the next sleep.');
   if (before && ((before.sha && ident.sha && before.sha !== ident.sha) || (before.model && ident.model && before.model !== ident.model))) {
