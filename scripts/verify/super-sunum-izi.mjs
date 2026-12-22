@@ -77,7 +77,7 @@ const MAIN = `
   const head = text.lastIndexOf('<owner-msg') >= 0 ? text.slice(0, text.lastIndexOf('<owner-msg')) : text;
   const said = head.trim().split('\\n').pop() || '';
   if (/planı göster/i.test(said)) {
-    const page = await call(['super', 'open', 'web', 'reports/plan.html']);
+    const page = await call(['super', 'open', 'web', '--as-is', 'reports/plan.html']);
     ids.web = page && page.container && page.container.id;
     const pics = await call(['super', 'open', 'image', 'shots/one.png', 'shots/two.png']);
     ids.group = pics && pics.group && pics.group.id;

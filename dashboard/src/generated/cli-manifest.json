@@ -4491,6 +4491,29 @@
       ]
     },
     {
+      "path": "report",
+      "desc": "The page you show the owner (a result, a finding, a plan): start it from the one template, check it before it opens",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "report check",
+      "desc": "Check a page the way the app does before it opens it for the owner: the template, codes and tables in the main part, and the drawn page at phone and panel width. Exit 1 when something is to be fixed",
+      "args": [
+        "<file>"
+      ]
+    },
+    {
+      "path": "report new",
+      "desc": "Write a new report page (_dream_context/tmp/super/<topic>.html) from the template, every part filled with a sample and a note on when to drop it; then fill it and open it",
+      "args": [
+        "<topic>"
+      ],
+      "valueFlags": [
+        "--title"
+      ]
+    },
+    {
       "path": "roadmap",
       "desc": "PO-authored objective board: rollups, dependency cascade, target vs forecast",
       "args": [],

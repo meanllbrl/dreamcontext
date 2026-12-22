@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
+import { GATE_SOCKET_MS, gatePages, type PageCheckSummary } from '../report-gate.js';
 import { openAgentTab, panelBrowserOp } from '../panel-browser.js';
 import { claudeConversationExists, isCrossSiteRequest, isLoopback, isSameOriginStrict, mintPrompt, requireLocalDesktop } from './agent-spawn-shared.js';
 import { superConversationTool } from '../../lib/super/start-tool.js';
@@ -2526,6 +2527,17 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
     const t = oneLine(String(rawTitles[i] ?? '')).slice(0, MAX_TITLE).trim();
     if (t && !titles.has(r.ref)) titles.set(r.ref, t);
   }
+  if (b.asIs !== undefined && typeof b.asIs !== 'boolean') { refuse(res, 400, 'invalid_args', 'asIs is true or false'); return; }
+  // An agent's page is looked at before the owner sees it (report-gate.ts); his own open never is.
+  let checked: PageCheckSummary | undefined;
+  if (kind === 'web' && door === AGENT_DOOR && b.asIs !== true) {
+    if (typeof res.setTimeout === 'function') res.setTimeout(GATE_SOCKET_MS);
+    const gate = await gatePages(c.who.contextRoot, refs);
+    if (!gate.ok) { sendJson(res, 409, gate.body); return; }
+    checked = gate.check;
+    // `present` asks first when its pages go with other files: nothing of the set opens on a refusal.
+    if (b.checkOnly === true) { ok(res, { ...(checked ? { check: checked } : {}) }); return; }
+  }
   const title = refs.length === 1 && str(b.title) ? oneLine(str(b.title) as string).slice(0, MAX_TITLE) : undefined;
   const titleOf = (ref: string): string | undefined => title ?? titles.get(ref);
   const groupName = str(b.group) ? cleanGroupName(b.group) : '';
@@ -2719,6 +2731,7 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
     ...(presentNow && presented.shown && state.view.mode === 'present' ? { presented: { cards: state.view.cards, ...(state.view.layout ? { layout: state.view.layout } : {}), ...(layoutKept ? { kept: 'owner_layout', note: OWNER_LAYOUT_NOTE } : {}) } } : {}),
     ...(presentNow ? queuedPart(presented, ids, phoneWatching(state)) : {}),
     ...(isPageKind(kind as ContainerKind) && !groupId && !presentNow ? { where: pageWhere(state.view, ids[0], pageWaits, phoneWatching(state)) } : {}),
+    ...(checked ? { check: checked } : {}),
     ...(note ? { kind, note } : {}) }, state);
 }
 

@@ -678,8 +678,8 @@ unseen), and the text never says that a question waits. Every card comes after i
 that turn's text, an event turn too: 2-4 plain sentences of what happened, who wants what, what
 each way changes, never the question or its options again (no text first: refused). What a yes SENDS rides whole
 in \`--body\` (phone: no stage). Information he must READ never rides
-in a question: it is a report card on his stage. Write it as a page (\`_dream_context/tmp/super/<topic>.html\`,
-the \`dc-\` kit), \`super open web <that path> --title "<name>"\`, and ask with \`--show <its card>\`:
+in a question: it is a report card on his stage. \`dreamcontext report new <topic> --title "<claim>"\` writes
+the page: fill it, \`super open web <that path> --title "<name>"\`, and ask with \`--show <its card>\`:
 the question is the decision in one short line; the report stays after his answer. A yes that is his on a plan or on work: that report
 carries what he says yes to (the problem in one sentence, 3-6 short bullets of what will be done,
 his decisions, cost or risk in money, never time), and neither your text nor the card repeats it,

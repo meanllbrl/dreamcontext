@@ -35,6 +35,7 @@ export const PRODUCT_MKDTEMP_PREFIXES: readonly string[] = [
   'dc-preview-shot-',
   'dc-publish-idx-',
   'dc-quick-',
+  'dc-report-check-',
   'dc-room-voice-',
   'dc-voice-',
   'dc-sign-',

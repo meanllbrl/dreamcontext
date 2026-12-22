@@ -39,7 +39,7 @@ const C = 'Threads widget çizim ve plan';
 const MAIN = `
   let seen = ''; try { seen = readFileSync(${JSON.stringify(REPORTS)}, 'utf-8'); } catch {}
   if (/OPENREPORT/.test(text) && !seen.includes('"kind":"open"')) {
-    const o = cli('super', 'open', 'web', 'reports/durum.html', '--title', 'Durum raporu');
+    const o = cli('super', 'open', 'web', '--as-is', 'reports/durum.html', '--title', 'Durum raporu');
     report({ kind: 'open', status: o.status, out: o.out.slice(0, 300) });
     return 'Raporu açtım.';
   }

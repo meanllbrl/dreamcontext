@@ -56,31 +56,34 @@ export function findChromium(env: NodeJS.ProcessEnv = process.env, home = homedi
   return out.find((p) => { try { return statSync(p).isFile(); } catch { return false; } }) ?? null;
 }
 
-export function runChromium(bin: string, args: string[], timeoutMs: number): Promise<boolean> {
+/** `stop` ends the browser once the caller has what it came for; it goes with `shotArgs`' real-time
+ *  form, whose debugging pipe (fds 3 and 4, never spoken to) only keeps the page open. */
+export function runChromium(bin: string, args: string[], timeoutMs: number, stop?: AbortSignal): Promise<boolean> {
   return new Promise((done) => {
     let settled = false;
     const finish = (ok: boolean) => { if (!settled) { settled = true; clearTimeout(t); done(ok); } };
-    const child = spawn(bin, args, { stdio: 'ignore', detached: process.platform !== 'win32' });
-    const t = setTimeout(() => {
-      try { if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* gone */ }
-      finish(false);
-    }, timeoutMs);
+    const child = spawn(bin, args, { stdio: stop ? ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] : 'ignore', detached: process.platform !== 'win32' });
+    for (const s of child.stdio) s?.on('error', () => { /* it closes with the browser */ });
+    const kill = () => { try { if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* gone */ } };
+    const t = setTimeout(() => { kill(); finish(false); }, timeoutMs);
+    if (stop?.aborted) kill(); else stop?.addEventListener('abort', kill, { once: true });
     child.on('error', () => finish(false));
     child.on('exit', (code) => finish(code === 0));
   });
 }
 
-/** The page-PDF flags minus printing: no network, throwaway profile, the one loopback port. */
-export function shotArgs(dir: string, pageUrl: string, width: number, height: number, out: string | null, scale = 2): string[] {
+/** The page-PDF flags minus printing: no network, throwaway profile, the one loopback port.
+ *  `live`: the page runs in real time and stays open until the caller stops it. */
+export function shotArgs(dir: string, pageUrl: string, width: number, height: number, out: string | null, scale = 2, live = false): string[] {
   const port = new URL(pageUrl).port;
   return [
     '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-default-apps',
     '--mute-audio', '--hide-scrollbars', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', `--user-data-dir=${join(dir, 'profile')}`,
     '--proxy-server=http://127.0.0.1:9', `--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`, '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
-    '--run-all-compositor-stages-before-draw', '--virtual-time-budget=3000', `--force-device-scale-factor=${scale}`,
+    ...(live ? ['--remote-debugging-pipe'] : ['--run-all-compositor-stages-before-draw', '--virtual-time-budget=3000']), `--force-device-scale-factor=${scale}`,
     `--window-size=${width},${height}`,
-    ...(out ? [`--screenshot=${out}`] : ['--dump-dom']),
+    ...(out ? [`--screenshot=${out}`] : live ? [] : ['--dump-dom']),
     pageUrl,
   ];
 }

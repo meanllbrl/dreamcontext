@@ -60,7 +60,7 @@ function superTurn(text) {
   if (text.includes('[super handover]')) return 'Merhaba, buradayım.';
   if (/Super Agent event|\\[super event/i.test(text)) return 'tamam';
   if (/^\\s*GO-SHOW\\s*$/m.test(text)) {
-    const r = bash('super', 'open', 'web', 'site/odeme.html');
+    const r = bash('super', 'open', 'web', '--as-is', 'site/odeme.html');
     let id = '';
     try { id = JSON.parse(r.out.slice(r.out.indexOf('{'))).container.id; } catch {}
     writeFileSync(${JSON.stringify(IDS)}, JSON.stringify([id]));

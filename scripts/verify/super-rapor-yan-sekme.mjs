@@ -65,7 +65,7 @@ const MAIN = `
     return 'Ayarlar ekranının görüntüsünü sahneye koydum.';
   }
   if (/finans/i.test(said)) {
-    const r = await call(['super', 'open', 'web', 'reports/finans.html', '--title', 'Finans: bugün ↔ yeni tasarım'], ${JSON.stringify(GREP)});
+    const r = await call(['super', 'open', 'web', '--as-is', 'reports/finans.html', '--title', 'Finans: bugün ↔ yeni tasarım'], ${JSON.stringify(GREP)});
     const where = r && r.where;
     if (!where) return 'Finans karşılaştırması bitti, rapor ekranında açık.';
     return where.tab === 'waiting'
@@ -73,7 +73,7 @@ const MAIN = `
       : 'Finans karşılaştırması bitti; rapor yanda kendi sekmesinde, bir tıkla açılır.';
   }
   if (/kurum/i.test(said)) {
-    const r = await call(['super', 'open', 'web', 'reports/kurum.html', '--title', 'Kurum kârı raporu'], ${JSON.stringify(GREP)});
+    const r = await call(['super', 'open', 'web', '--as-is', 'reports/kurum.html', '--title', 'Kurum kârı raporu'], ${JSON.stringify(GREP)});
     const where = r && r.where;
     if (!where) return 'Kurum raporu hazır, rapor ekranında açık.';
     return where.tab === 'waiting'

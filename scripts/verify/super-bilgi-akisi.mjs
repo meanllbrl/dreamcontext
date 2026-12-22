@@ -379,7 +379,7 @@ async function reportCardStep(page) {
   mkdirSync(dir, { recursive: true });
   for (const [f, body] of [['sprint-4-plan.html', REPORT], ['bare.html', BARE], ['own.html', OWN], ['scripted.html', SCRIPTED], ['prepended.html', PREPENDED], ['deep.html', DEEP]]) writeFileSync(join(dir, f), body);
   const open = async (f, title) => {
-    await superVerb(page, `open web _dream_context/tmp/super/${f} --title ${title}`);
+    await superVerb(page, `open web --as-is _dream_context/tmp/super/${f} --title ${title}`);
     await superVerb(page, 'half --off');
     await settle(page);
     return record().containers.filter((c) => c.kind === 'web').at(-1);
@@ -577,7 +577,7 @@ async function flow(pw, base) {
   console.log('\n── B: a report card and a one-line question');
   mkdirSync(join(PROJ, '_dream_context', 'tmp', 'super'), { recursive: true });
   writeFileSync(join(PROJ, '_dream_context', 'tmp', 'super', 'sprint-4-plan.html'), REPORT);
-  const o = await superVerb(page, 'open web _dream_context/tmp/super/sprint-4-plan.html --title Sprint-4-plan');
+  const o = await superVerb(page, 'open web --as-is _dream_context/tmp/super/sprint-4-plan.html --title Sprint-4-plan');
   const web = record().containers.find((c) => c.kind === 'web');
   ok('B: the report card is open', o.status === 0 && !!web, o.out?.slice(0, 300));
   await superVerb(page, 'half --off');

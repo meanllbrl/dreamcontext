@@ -72,11 +72,11 @@ function superTurn(text) {
   if (text.includes('OPEN-KINDS')) {
     const steps = [
       cli('super', 'open', 'pdf', ${PDFS.map((r) => JSON.stringify(r)).join(', ')}),
-      cli('super', 'open', 'web', ${FILES.map((r) => JSON.stringify(r)).join(', ')}, '--group', 'Ledger files'),
+      cli('super', 'open', 'web', '--as-is', ${FILES.map((r) => JSON.stringify(r)).join(', ')}, '--group', 'Ledger files'),
       cli('super', 'open', 'task', ${TASKS.map((r) => JSON.stringify(r)).join(', ')}, '--group', 'Ledger tasks'),
       cli('super', 'open', 'image', ${JSON.stringify(MIXED.image)}, '--no-group'),
       cli('super', 'open', 'pdf', ${JSON.stringify(MIXED.pdf)}, '--no-group'),
-      cli('super', 'open', 'web', ${JSON.stringify(MIXED.web)}),
+      cli('super', 'open', 'web', '--as-is', ${JSON.stringify(MIXED.web)}),
       cli('super', 'open', 'task', ${JSON.stringify(MIXED.task)}),
     ];
     const rec = JSON.parse(readFileSync(${JSON.stringify(RECORD)}, 'utf-8'));

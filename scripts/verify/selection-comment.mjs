@@ -87,7 +87,7 @@ async function superTurn(text, parts) {
   if (/^KART/.test(text)) {
     mk(process.cwd() + '/_dream_context/tmp/super', { recursive: true });
     writeFileSync(process.cwd() + '/_dream_context/tmp/super/plan.html', '<!doctype html><h1 id="b">Tek ekip önerisi</h1><p id="k">Karttaki rapor cümlesi burada duruyor ve yorum bekliyor.</p>');
-    const r = cli('super', 'open', 'web', '_dream_context/tmp/super/plan.html', '--title', 'Tek ekip önerisi');
+    const r = cli('super', 'open', 'web', '--as-is', '_dream_context/tmp/super/plan.html', '--title', 'Tek ekip önerisi');
     report({ kind: 'card', out: (r.stdout || '') + (r.stderr || '') });
     return 'Kartı açtım.';
   }

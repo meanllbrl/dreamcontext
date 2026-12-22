@@ -2,8 +2,13 @@
  * Plan yeniden-indirme-kok C2/C7: the kinds of one scope are disjoint file sets and none reaches
  * `tmp/`. Checked on the declared sets themselves, so a new member that overlaps fails here.
  */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { GLOBAL_KIND_FILES, GLOBAL_KINDS, GLOBAL_PER_VAULT, VAULT_KIND_FILES, VAULT_KINDS, type StampRoot } from '../../src/lib/live-data/change-stamps.js';
+import { GLOBAL_KIND_FILES, GLOBAL_KINDS, GLOBAL_PER_VAULT, VAULT_KIND_FILES, VAULT_KINDS, vaultKindRev, type StampRoot } from '../../src/lib/live-data/change-stamps.js';
+import { endpointKinds } from '../../src/lib/live-data/endpoint-kinds.js';
+import { markSeen, noteReply, readReadMarks, unseenReplies } from '../../src/lib/super/read-marks.js';
 
 /** Does a path of `a`'s set fall into `b`'s set (prefix rules, the match and skip filters)? */
 function overlaps(a: StampRoot, b: StampRoot): boolean {
@@ -54,5 +59,31 @@ describe('change kinds (C2)', () => {
     expect(overlaps({ base: 'context', path: 'state', match: /^[^.].*\.md$/ }, { base: 'context', path: 'state/a.md' })).toBe(true);
     expect(overlaps({ base: 'context', path: 'state', match: /^[^.].*\.md$/ }, { base: 'context', path: 'state/.super-agent.json' })).toBe(false);
     expect(overlaps({ base: 'context', path: 'automations', deep: true }, { base: 'context', path: 'automations/posts', deep: true })).toBe(true);
+  });
+});
+
+describe('the drawer\'s unread count needs no timer (release 0.50.8 load gate)', () => {
+  it('a counted reply, and the look that clears it, each move the `super` kind the summary reads', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'dc-unread-kind-'));
+    try {
+      const root = join(home, 'acme-storefront', '_dream_context');
+      mkdirSync(join(root, 'state'), { recursive: true });
+      expect(endpointKinds('/agent/sessions')?.vault).toContain('super');
+      const rev = () => vaultKindRev(root, 'super', { home });
+      const before = await rev();
+      await noteReply(root, 'main', 1000, false);
+      expect(unseenReplies(await readReadMarks(root))).toBe(1);
+      const counted = await rev();
+      expect(counted).not.toBe(before);
+      await markSeen(root, 'main', 2000);
+      expect(unseenReplies(await readReadMarks(root))).toBe(0);
+      expect(await rev()).not.toBe(counted);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it('the drawer bridge re-reads on that move and keeps no tick of its own', () => {
+    const bridge = readFileSync(join(__dirname, '../../dashboard/src/components/layout/newshell/DrawerFactsBridge.tsx'), 'utf-8');
+    expect(bridge).toMatch(/onKindsMoved\(DRAWER_KINDS, vault, \(\) => \{ p\.poke\(\);/);
+    expect(bridge).toMatch(/\}\),\s*(?:\/\/[^\n]*\n\s*)*\(\) => null,\s*\);/);
   });
 });

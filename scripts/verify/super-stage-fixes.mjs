@@ -330,7 +330,7 @@ try {
   ok('the site draws in its frame', await until(page, async () => (await card(page, ids.site).locator('iframe').count()) > 0, 10000));
   await shot(page, '1-site-shown');
 
-  const s2 = await agent(page, 'super open web mockups/share-sheet.html');
+  const s2 = await agent(page, 'super open web --as-is mockups/share-sheet.html');
   ok('`super open web <project page>` succeeded', s2 && s2.status === 0, JSON.stringify(s2));
   ids.html = idOf('mockups/share-sheet.html');
   console.log(`  · view after the second page: ${JSON.stringify(record().view)}`);
@@ -348,7 +348,7 @@ try {
 
   console.log('\n── the owner\'s size is his: small stays small when the agent opens it again');
   await pickSize(page, ids.html, html2.size === 'small' ? 'medium' : 'small');
-  const s3 = await agent(page, 'super open web mockups/share-sheet.html');
+  const s3 = await agent(page, 'super open web --as-is mockups/share-sheet.html');
   ok('re-opened by the agent', s3 && s3.status === 0, JSON.stringify(s3));
   const rec3 = record().containers.find((c) => c.id === ids.html);
   ok('…his size is kept', rec3?.sizeBy === 'owner' && (html2.size === 'small' ? rec3?.size === 'medium' : !rec3?.size), JSON.stringify(rec3));
