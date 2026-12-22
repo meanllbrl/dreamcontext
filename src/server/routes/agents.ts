@@ -49,6 +49,7 @@ import { cadenceLabel, getRunTarget, listAutomations, parsePattern, resolveMembe
 import { readThread } from '../../lib/automations/threads.js';
 import { listInboxRows, type InboxRow } from '../../lib/owner-inbox.js';
 import { findTaskHead, readTaskJobs } from '../../lib/agents/task-jobs.js';
+import { warmTaskHeads } from '../warm-task-heads.js';
 import { latestStageSession, readStageHomeSession } from '../../lib/local-store.js';
 import { lastTalkAt } from '../../lib/agents/history.js';
 import { listAgentHistory } from '../../lib/agents/history.js';
@@ -398,6 +399,7 @@ export async function handleAgentsList(
   contextRoot: string,
 ): Promise<void> {
   try {
+    await warmTaskHeads(contextRoot);
     sendJson(res, 200, { agents: listAgentSummaries(contextRoot) });
   } catch (err) {
     console.error('[agents] list failed', err);

@@ -28,6 +28,7 @@ import {
 } from '../../lib/agents/task-starter.js';
 import { endTaskJobIfClosed, startDueTaskJobs, taskIdOfRow } from '../../lib/agents/task-starter.js';
 import { findTaskHead } from '../../lib/agents/task-jobs.js';
+import { warmTaskHeads } from '../warm-task-heads.js';
 import { foreignOwner, NotOwnerError } from '../../lib/agents/owner.js';
 import { loadStatuses } from '../../lib/overrides.js';
 import { checkCloseGate } from '../../lib/sleep-eval/report.js';
@@ -101,6 +102,7 @@ export async function handleAgentsInbox(
   contextRoot: string,
 ): Promise<void> {
   try {
+    await warmTaskHeads(contextRoot);
     scanOutsideAssignments(contextRoot);
     reconcileTaskRows(contextRoot);
     sendJson(res, 200, { rows: listInboxRows(dirname(contextRoot)) });
