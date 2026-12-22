@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { CODE_REVIEW_RULES } from '../../lib/code-review-rules.js';
+import { toldLeftOutLines } from '../../lib/handoff-readiness.js';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { repoToplevel } from '../../lib/builder-tools.js';
 import {
@@ -158,7 +159,11 @@ export async function reviewOpen(deps: ReviewDeps, task: string, loop: string, o
   else if (opts.goal !== undefined) criteria = opts.goal.trim() ? `- [ ] ${opts.goal.trim()}` : '';
   else {
     try {
-      criteria = ((await deps.brain().backend.get(task))?.acceptance_criteria ?? '').trim();
+      const t = await deps.brain().backend.get(task);
+      criteria = (t?.acceptance_criteria ?? '').trim();
+      // What the owner was told is left out rides with the criteria: the packet is all a reviewer reads.
+      const told = toldLeftOutLines(t?.technical_details);
+      if (criteria && told.length > 0) criteria += `\n\n${told.join('\n')}`;
     } catch { /* no brain reachable from here: --criteria-file says it */ }
   }
   if (!criteria) throw new PlanRefusal(`No criteria for "${task}" could be read here (no brain in ${deps.repo}, no such task, or a task with no criteria). Small work needs no task: pass --goal "<what the fix must do>" (the loop's name can be the branch's, without its prefix). Otherwise write the criteria to a file and pass --criteria-file <file>.`);
@@ -450,7 +455,7 @@ export function registerReviewLoopCommands(builder: Command): void {
   common(review.command('open').argument('<task>', 'The task slug, or for small work with no task any a-z0-9- name (e.g. the branch\'s, without its prefix)'))
     .requiredOption('--lenses <list>', `The end review's reviewers: reviewer, or the team review-pick names (${CODE_LENSES.join(', ')})`)
     .requiredOption('--start <tree>', 'The run\'s START tree')
-    .option('--criteria-file <path>', 'The task\'s criteria, when no brain is reachable from here')
+    .option('--criteria-file <path>', 'The task\'s criteria and its "Owner told left out:" line, when no brain is reachable from here')
     .option('--goal <text>', 'Small work with no task: what the fix must do, the reviewer\'s one criterion')
     .description('Open the review loop of a run (its ledger beside the run, in tmp/develop/<task>/review/)')
     .action((task: string, o: Common & { lenses: string; start: string; criteriaFile?: string; goal?: string }) => run(() => reviewOpen(depsFor(o.repo), task, o.loop, o)));

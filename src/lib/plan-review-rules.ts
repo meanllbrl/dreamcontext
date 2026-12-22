@@ -24,9 +24,17 @@ export const PLAN_REVIEW_RULES = `## Plan review rules
 - Review the WHOLE plan snapshot the packet names, not only its Changes. Verify each claim
   against the code at the base the plan's Environment names, and read every file it cites.
 - Read every lens's raw reviews from the previous round and the plan's Changes. A decision
-  under the plan's Decisions is the owner's: never a finding (a Critical against it is an
-  owner question, said as one). Do not invent problems; confidence over coverage.
+  the plan attributes to the owner is never a finding (a Critical against it is an owner
+  question, said as one). Every other decision and Out of scope line is the planner's: check
+  its reason against the code; a wrong reason is a finding. Do not invent problems; confidence
+  over coverage.
 - First line exactly \`SOLID\` or \`NEEDS_WORK\` (the pragmatist: \`PROPOSALS\`).
+- The critic's second line, when the plan adds a thing beside existing ones (a tool, a model, a
+  screen, a row): open the closest one's code and write \`siblings: <it, file:line> | <every
+  control and value it gives the user> | <those the new one lacks>\`. Each one lacking that
+  could work on the new one is a Major (kind: criteria) unless the summary the owner reads or
+  the \`Owner told left out:\` line names it, with a true reason; Out of scope alone does not
+  tell them.
 - Then the FULL current list of blocking findings. Re-state every one of YOUR open ids that is
   still open with its id; a new finding gets \`new\`. One line each, then its evidence:
   \`<k>. [Critical|Major] id: <id|new> | class: <name> | kind: <premise|contract|security|criteria|map> | <the invariant violated>\`
@@ -56,7 +64,8 @@ export const PLAN_REVISION_RECIPE = `## Revise by class, not by finding
 2. Sweep every place in the plan where that invariant applies, not only the spot named.
 3. Fix it at the one layer that covers all of them (one gate, one contract), never a patch per site.
 4. A reviewer's Suggestion is a hypothesis: verify it against the code before adopting it.
-5. Read every file the revision newly cites.
+5. Read every file the revision newly cites. A decision whose reason a review or a measurement
+   proved wrong is decided again, never kept with the reason dropped.
 6. Rewrite plan.md WHOLE: no amendment layers, superseded text deleted.
 7. Replace \`## Changes in this revision\` with what changed and why (and any \`redesign:\` or
    \`split:\` line the status asks for). Minors go to Build notes, never into reviewed text.`;
@@ -70,10 +79,11 @@ export const PLAN_SETTLE_RECIPE = `## Settle at the round ceiling: decide, write
 
 1. For each open id (Majors only: an open Critical stops the plan for the owner instead),
    decide what the plan does about it: fix it in the plan, cut the part that carries it (name
-   it under Out of scope as a follow-up), or keep the plan as is and say why the risk is
-   acceptable.
-2. Rewrite plan.md whole with the decisions in the body, and add a \`## Settled after review\`
-   section: one line per open id, \`settled: <id> | <what the plan now does and why>\`.
+   it under Out of scope as a follow-up; one the owner would see missing is told to them first, then
+   joins \`Owner told left out:\`), or keep the plan as is and say why the risk is acceptable.
+2. Rewrite plan.md whole with the decisions in the body (one whose reason proved wrong is
+   decided again), and add a \`## Settled after review\` section: one line per open id,
+   \`settled: <id> | <what the plan now does and why>\`.
 3. Run \`dreamcontext plan settle <plan>\`: it checks every open id has a filled line (a
    pasted placeholder does not count) and ends the
    review loop. The settled revision is what \`plan link\` writes into the task, marked as

@@ -104,9 +104,10 @@ The orchestrator passes you ONE lens in the dispatch prompt. Review primarily th
   or ungrounded steps? Read the files the plan cites and confirm they say what it claims.
   Then the owner's first look: **what will the owner notice in the first 30 seconds of
   opening the result, and which criterion covers it?** Judge what is MISSING, not only
-  whether the stated criteria are testable. A web port with no responsive criterion, a new
-  screen with no "opens without console errors" criterion, or a goal the owner opens whose
-  last criterion is not OBSERVED (opened in the real app or a headless browser at a phone
+  whether the stated criteria are testable. A new thing beside existing ones is compared
+  with its closest sibling (the packet's `siblings:` line). A web port with no responsive
+  criterion, a new screen with no "opens without console errors" criterion, or a goal the owner
+  opens whose last criterion is not OBSERVED (opened in the real app or a headless browser at a phone
   and a desktop width, screenshots) is a Major.
 - **security** — Auth, secrets, money, injection, data exposure, outbound messages, unsafe
   defaults (dispatched when the plan touches those surfaces). Every finding passes the
