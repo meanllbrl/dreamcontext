@@ -96,6 +96,20 @@ describe('the judge prompt and parser', () => {
     expect(r.outcome).toBe('timeout');
     expect(Date.now() - t0).toBeLessThan(3000);
   });
+
+  it.skipIf(process.platform === 'win32')('the prompt judge runs at low effort; a caller that names its model keeps the default', async () => {
+    const bin = join(dir, 'argv-judge.sh');
+    writeFileSync(bin, `#!/bin/sh\necho "$@" >> "${dir}/argv"\necho '{"type":"result","is_error":false,"result":"{}","total_cost_usd":0}'\n`);
+    chmodSync(bin, 0o755);
+    vi.stubEnv('DREAMCONTEXT_RECALL_JUDGE_BIN', bin);
+    try {
+      await runJudge('p', Date.now() + 10_000, { cwd: dir });
+      await runJudge('p', Date.now() + 10_000, { cwd: dir, model: 'claude-haiku-5-5' });
+    } finally { vi.unstubAllEnvs(); }
+    const [own, named] = readFileSync(join(dir, 'argv'), 'utf-8').trim().split('\n');
+    expect(own).toContain('--effort low');
+    expect(named).not.toContain('--effort');
+  });
 });
 
 describe('judged recall', () => {
