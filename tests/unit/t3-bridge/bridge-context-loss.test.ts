@@ -62,6 +62,16 @@ describe('lost context is said, once', () => {
     expect(b.takeNotice()).toContain('Memory recall did not run');
     await b.prompt('y', 't');
     expect(b.takeNotice()).toBeNull();
+    // Past its time with something printed: that arrives, and a missing recall block is still told.
+    const late = (text: string) => new BrainContext({ cwd: vault(), env: {}, run: async (name, _i, o) => { if (name === 'session-start') return codexAnswer('SessionStart', SNAP); o.onLate?.(); return codexAnswer('UserPromptSubmit', text); } });
+    const cut = late('CARRIED');
+    await cut.session('startup', 't');
+    expect((await cut.prompt('x', 't')).map((c) => c.text)).toContain('CARRIED');
+    expect(cut.takeNotice()).toContain('Memory recall did not run');
+    const whole = late('— Memory recall (BM25, top 1) —');
+    await whole.session('startup', 't');
+    await whole.prompt('x', 't');
+    expect(whole.takeNotice()).toBeNull();
   });
 
   it('the real runner tells a hook that did not finish from one that printed nothing', async () => {

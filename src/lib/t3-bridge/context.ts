@@ -35,10 +35,16 @@ import type { AppContext } from './stdio.js';
 export type HookName = 'session-start' | 'user-prompt-submit' | 'stop' | 'post-tool-use' | 'pre-compact';
 
 /** Runs one hook, returns its stdout; null = it did not finish (timed out, or failed printing nothing). Injectable for tests. */
-export type HookRunner = (name: HookName, input: Record<string, unknown>, o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<string | null>;
+export type HookRunner = (name: HookName, input: Record<string, unknown>, o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal; /** The hook ran past `timeoutMs`; what it had printed still comes back. */ onLate?: () => void }) => Promise<string | null>;
 
 /** A hook that would block the owner's turn longer than this is skipped for that turn. */
 export const PROMPT_HOOK_TIMEOUT_MS = 15_000;
+/**
+ * A Gemini chat waits longer (owner's pick, 2026-12-22): its recall judge alone takes 16-18 s (~4 s to unpack
+ * the agent, the rest the model's answer), so under 15 s it never answered.
+ */
+export const GEMINI_PROMPT_HOOK_TIMEOUT_MS = 30_000;
+export const promptHookTimeoutMs = (tool?: string): number => (tool === 'antigravity' ? GEMINI_PROMPT_HOOK_TIMEOUT_MS : PROMPT_HOOK_TIMEOUT_MS);
 export const SESSION_HOOK_TIMEOUT_MS = 15_000;
 export const STOP_HOOK_TIMEOUT_MS = 45_000;
 
@@ -122,6 +128,9 @@ export function stopBlockReason(stdout: string | null): string | null {
   return null;
 }
 
+/** How long a hook past its time has between SIGTERM and SIGKILL. */
+const HOOK_END_GRACE_MS = 1_000;
+
 /** The real runner: `<node> <cli> hook <name> --format codex`, JSON on stdin, no shell. */
 export function cliHookRunner(node: string, cli: string): HookRunner {
   return (name, input, o) => new Promise((resolve) => {
@@ -135,7 +144,14 @@ export function cliHookRunner(node: string, cli: string): HookRunner {
       finish(null);
       return;
     }
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } finish(null); }, o.timeoutMs);
+    // Past its time it is asked to end first, so what it has reaches the turn; then it is killed.
+    let timer = setTimeout(() => {
+      o.onLate?.();
+      try { child.kill('SIGTERM'); } catch { /* gone */ }
+      timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } finish(out || null); }, HOOK_END_GRACE_MS);
+    }, o.timeoutMs);
+    // The owner pressed Stop: SIGTERM, so the hook asks its judge to stop, prints what it has and ends.
+    o.signal?.addEventListener('abort', () => { try { child.kill('SIGTERM'); } catch { /* gone */ } }, { once: true });
     child.stdout.on('data', (c: Buffer) => { if (out.length < 400_000) out += c.toString('utf-8'); });
     child.on('error', () => { clearTimeout(timer); finish(null); });
     child.on('close', (code) => { clearTimeout(timer); finish(code === 0 || out ? out : null); });
@@ -190,6 +206,10 @@ function brainRoot(cwd: string): string | null {
 export interface BrainContextOptions {
   readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
+  /** The chat's tool. The hooks run as `--format codex` for each, so the prompt hook is told: it picks the recall judge. */
+  readonly tool?: string;
+  /** The chat's account (absent = the primary): its recall judge runs on the same one. */
+  readonly account?: string;
   readonly run?: HookRunner;
   /** The CLI entry and node the real runner uses (default: this process's). */
   readonly cli?: string;
@@ -251,13 +271,15 @@ export class BrainContext {
     else if (!this.brain && root) this.tell('snapshot', `This chat is running without the project's brain: the snapshot ${out === null ? 'did not finish' : 'came back empty'}. It is read again after /clear or in a new chat.`);
   }
 
-  /** The app context one owner turn carries: the snapshot, plus what the prompt hook printed for it. */
-  async prompt(text: string, threadId: string): Promise<AppContext[]> {
+  /** The app context one owner turn carries: the snapshot, plus what the prompt hook printed for it. `signal`: the owner stopped the turn; then only what the hook printed by its end, for the next one. */
+  async prompt(text: string, threadId: string, signal?: AbortSignal): Promise<AppContext[]> {
     const out: AppContext[] = [];
     if (this.brain) out.push({ key: 'dreamcontext-brain', text: this.brain });
     if (!this.run) return out;
-    const printed = await this.run('user-prompt-submit', { hook_event_name: 'UserPromptSubmit', prompt: text, session_id: threadId, cwd: this.o.cwd }, { cwd: this.o.cwd, env: this.env, timeoutMs: PROMPT_HOOK_TIMEOUT_MS });
-    if (printed === null) this.tell('prompt', 'Memory recall did not run for this message: the prompt hook did not finish. This note is not repeated if it happens again in this chat.');
+    let late = false;
+    const printed = await this.run('user-prompt-submit', { hook_event_name: 'UserPromptSubmit', prompt: text, session_id: threadId, cwd: this.o.cwd, ...(this.o.tool ? { dc_tool: this.o.tool } : {}), ...(this.o.account ? { dc_account: this.o.account } : {}) }, { cwd: this.o.cwd, env: this.env, timeoutMs: promptHookTimeoutMs(this.o.tool), onLate: () => { late = true; }, ...(signal ? { signal } : {}) });
+    if (signal?.aborted) { const left = hookContext(printed); return left ? [{ key: 'dreamcontext-prompt', text: left }] : []; }
+    if (printed === null || (late && !printed.includes('Memory recall ('))) this.tell('prompt', 'Memory recall did not run for this message: the prompt hook did not finish. This note is not repeated if it happens again in this chat.');
     const ctx = hookContext(printed);
     if (ctx) out.push({ key: 'dreamcontext-prompt', text: ctx });
     const checks = this.takeChecks();

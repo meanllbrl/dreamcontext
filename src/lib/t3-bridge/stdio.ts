@@ -251,6 +251,8 @@ export interface StdioArgs {
    * whatever `surface` says (`t3-run` names every run's policy for its env only).
    */
   readonly policyStart?: boolean;
+  /** Codex: start a thread that is never stored (a run that leaves no session behind). */
+  readonly ephemeral?: boolean;
 }
 
 export interface StdioDeps {
@@ -332,6 +334,8 @@ const MCP_LIST_LIMIT_MS = 15_000;
 /** Run until stdin ends. Resolves with the exit code. */
 /** How long a Stop's ack waits for the agent before it goes out anyway (the server kills at 5 s). */
 const ACK_STOP_MS = 1_000;
+/** How long a stopped message waits for its hook to print what it has; later than this, it still reaches the next turn. */
+const STOPPED_HOOK_MS = 2_000;
 
 /**
  * One Codex server's `mcp_status` row from the tools its live thread shows. Tools = connected;
@@ -431,7 +435,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     const req = (f.request ?? f.response) as { subtype?: unknown; request_id?: unknown } | undefined;
     try { appendFileSync(debugFile, `${new Date().toISOString()} ${dir} ${String(f.type)}${f.subtype ? `/${String(f.subtype)}` : ''}${req?.subtype ? ` ${String(req.subtype)}` : ''}${req?.request_id ? ` ${String(req.request_id).slice(-12)}` : ''}\n`); } catch { /* best effort */ }
   };
-  const keepsThread = isInstanceTool(args.tool);
+  const keepsThread = isInstanceTool(args.tool) && !args.ephemeral;
   const titler = new TabTitler(deps.tabWantsTitle ?? (() => false));
   /** A turn just ended with the tab unnamed: ask once, out of sight, then send only the name. */
   const nameTab = async (): Promise<void> => {
@@ -775,7 +779,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     void session.close().finally(() => { relay?.stop(); rmSync(privateTmp, { recursive: true, force: true }); process.exit(0); });
   };
   if (deps.handleSignals) { process.once('SIGTERM', onSignal); process.once('SIGINT', onSignal); }
-  const agentEnv = withPolicyMarker({ ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson, ...(relayDir ? { [HOST_RELAY_ENV]: relayDir } : {}) }, codexPolicyStart);
+  const agentEnv = withPolicyMarker({ ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool, DREAMCONTEXT_AGENT_ACCOUNT: orId ? '' : args.account ?? '' } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson, ...(relayDir ? { [HOST_RELAY_ENV]: relayDir } : {}) }, codexPolicyStart);
   /** The host relay, once started: it stops wherever the private temp goes. */
   let relay: { stop: () => void } | null = null;
   const relayCli = deps.env.DREAMCONTEXT_CLI || process.argv[1] || '';
@@ -822,6 +826,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       privateTmp,
       ...(deps.claudeKit ? { claudeKit: deps.claudeKit } : {}),
       ...(deps.clientFactory ? { clientFactory: deps.clientFactory } : {}),
+      ...(args.ephemeral ? { ephemeral: true } : {}),
       ...(codexKit?.skillRoots.length ? { skillRoots: codexKit.skillRoots } : {}),
       ...(deps.runtimePolicyOverride ? { runtimePolicyOverride: deps.runtimePolicyOverride } : {}),
       onFatal: (message) => {
@@ -920,12 +925,33 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   let chain: Promise<void> = deps.brain
     ? deps.brain.session(args.resume ? 'resume' : 'startup', session.nativeThreadId).catch(() => undefined)
     : Promise.resolve();
-  const handle = async (frame: Record<string, unknown>): Promise<void> => {
+  /**
+   * A Stop before a message reached the agent (it waits for a hook: the session's, or its own with a recall
+   * judge of up to 30 s) is answered beside the queue. `arrived` numbers the frames, `unsent` holds the
+   * messages on their way to the agent, and every one up to `stoppedUpTo` ends without reaching it.
+   */
+  let hookWait: AbortController | null = null;
+  let arrived = 0;
+  let stoppedUpTo = 0;
+  const unsent = new Set<number>();
+  /** What stopped messages leave for the next turn: their words, and what their hook had printed (it prints some blocks once). One entry, as Codex keeps one per key. */
+  let stopped: string[] = [];
+  const oweStopped = (text: string): void => {
+    if (isInjectedUserText(text)) return;
+    if (keepsThread) recordThreadTurn(session.nativeThreadId, args.cwd, 'user', text, home, args.account);
+    stopped.push(`This message arrived, then the owner pressed Stop before you saw it. Do not act on it unless they ask:\n${expandSlash(text, args.cwd, home) ?? text}`);
+  };
+  /** `/effort`, `/compact` and `/clear` are answered here, never by the agent: a Stop does not undo them. */
+  const isBridgeCommand = (text: string): boolean => /^\/(?:effort\s+[a-z]{1,16}|compact|clear)$/.test(text.trim());
+  const handle = async (frame: Record<string, unknown>, seq = Infinity): Promise<void> => {
     trace('in ', frame);
+    const words = frame.type === 'user' ? userText(frame) : '';
+    const isStopped = (): boolean => seq <= stoppedUpTo && !isBridgeCommand(words);
+    if (words && isStopped()) { oweStopped(words); return; }
     // The owner came back while a hidden turn runs: it gives way, nothing they send waits on it.
     if (frame.type === 'user' || frame.type === 'control_request') await session.cancelHidden();
     if (frame.type === 'user') {
-      const text = userText(frame);
+      const text = words;
       if (!text) return;
       // The composer's live effort switch arrives as `/effort <level>`, a CLI-local command that
       // Claude answers itself: so does the bridge, without a Codex turn (the server opened one).
@@ -960,6 +986,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       if (text.trim() === '/clear') {
         const id = await session.newThread();
         brainSent = false;
+        stopped = [];
         session.wire.takeCompacted();
         owe(briefingOwed());
         owe(deps.onRotated?.(id));
@@ -983,7 +1010,21 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // The agent's own commands (`/plan`, `/usage`, `/logout`) must arrive alone to be commands.
       const nativeCommand = !expanded && isInstanceTool(args.tool) && /^\/[a-z]+$/.test(text.trim());
       // A steer joins the running turn as Claude's mid-turn message does: no hook, no context.
-      const brain = session.busy || nativeCommand || !deps.brain ? [] : await deps.brain.prompt(text, session.nativeThreadId).catch(() => []);
+      if (isStopped()) { oweStopped(text); return; }
+      let brain: AppContext[] = [];
+      if (!session.busy && !nativeCommand && deps.brain) {
+        const waiting = new AbortController();
+        hookWait = waiting;
+        const hook = deps.brain.prompt(text, session.nativeThreadId, waiting.signal).catch((): AppContext[] => []);
+        const ended = new Promise<null>((r) => { waiting.signal.addEventListener('abort', () => { setTimeout(() => r(null), STOPPED_HOOK_MS).unref(); }, { once: true }); });
+        // This thread's list: a hook that ends after a `/clear` writes to the old one.
+        const left = stopped;
+        const printed = hook.then((ctx) => { if (waiting.signal.aborted) left.push(...ctx.map((c) => c.text)); return ctx; });
+        brain = await Promise.race([printed, ended]) ?? [];
+        if (hookWait === waiting) hookWait = null;
+        if (waiting.signal.aborted) { oweStopped(text); return; }
+      }
+      unsent.delete(seq);
       // Lost context is said, once, in the owner's own chat: `<synthetic>` keeps the pane's books as they are.
       const notice = [deps.brain?.takeNotice?.(), skillsLoss, gateNotice, serversNotice].filter(Boolean).join('\n\n');
       skillsLoss = null;
@@ -992,7 +1033,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       if (notice) emit({ type: 'assistant', message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: notice }] }, parent_tool_use_id: null, session_id: session.nativeThreadId });
       // A hidden turn the server wrote (a skipped card told back, card-feedback.ts) is no owner text.
       if (keepsThread && !isInjectedUserText(text)) recordThreadTurn(session.nativeThreadId, args.cwd, 'user', text, home, args.account);
-      const context = session.busy || nativeCommand ? [] : [...titler.nudge(), ...pending.splice(0), ...onceAThread(brain)];
+      const context = session.busy || nativeCommand ? [] : [...titler.nudge(), ...pending.splice(0), ...(stopped.length ? [{ key: 'dreamcontext-stopped', text: stopped.splice(0).join('\n\n') }] : []), ...onceAThread(brain)];
       // A new owner turn (never a steer into a running one) is what the ladder repeats on capacity.
       // A rung a capacity refusal took stays only while the refused model's 15-minute mark is live
       // (the picker's footer says so); once it has expired this turn goes on the owner's own choice
@@ -1094,9 +1135,27 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
         try { obj = JSON.parse(line); } catch { continue; }
         if (!obj || typeof obj !== 'object') continue;
         if (isMcpStatusAsk(obj)) { const ask = answerMcpStatus(obj).catch(() => undefined); asides = asides.then(() => ask); continue; }
-        chain = chain.then(() => handle(obj as Record<string, unknown>)).catch((err) => {
+        const seq = ++arrived;
+        // In the queue this Stop would wait for a hook past the server's 5 s watchdog, which then ends the whole
+        // chat. With a turn running it goes through the queue: it stops that turn.
+        const f = obj as { type?: unknown; request_id?: unknown; request?: { subtype?: unknown } };
+        if (f.type === 'control_request' && f.request?.subtype === 'interrupt' && (hookWait || (unsent.size > 0 && !session.busy))) {
+          trace('in ', obj as Record<string, unknown>);
+          stoppedUpTo = seq;
+          unsent.clear();
+          hookWait?.abort();
+          hookWait = null;
+          ladder.ownerStopped();
+          ack(f.request_id);
+          // The same end a Stop gives a running turn (to-wire.ts); the agent ran nothing.
+          emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted', terminal_reason: 'aborted', num_turns: 0, total_cost_usd: 0, usage: {}, session_id: session.nativeThreadId, dc_tool: args.tool });
+          continue;
+        }
+        const words = f.type === 'user' ? userText(obj as Record<string, unknown>) : '';
+        if (words && !isBridgeCommand(words)) unsent.add(seq);
+        chain = chain.then(() => handle(obj as Record<string, unknown>, seq)).catch((err) => {
           emit({ type: 'system', subtype: 'bridge_error', message: String(err).slice(0, 400), dc_tool: args.tool });
-        });
+        }).finally(() => { unsent.delete(seq); });
       }
     });
     endInput = () => { fatal = true; resolve(); };

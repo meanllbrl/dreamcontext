@@ -221,6 +221,8 @@ export interface CodexRunArgs {
   readonly model?: string | null;
   readonly effort?: string | null;
   readonly account?: string | null;
+  /** The run removes its own session when it ends. */
+  readonly ephemeral?: boolean;
   /** A native thread to continue. */
   readonly resume?: string | null;
   readonly extraRoots?: readonly string[];
@@ -236,6 +238,7 @@ export function codexRunArgs(a: CodexRunArgs): string[] {
   if (a.model) out.push('--model', a.model);
   if (a.effort) out.push('--effort', a.effort);
   if (a.account) out.push('--account', a.account);
+  if (a.ephemeral) out.push('--ephemeral');
   if (a.resume) out.push('--resume', a.resume);
   // Last: `--extra-root` takes every value after it.
   if (a.extraRoots?.length) out.push('--extra-root', ...a.extraRoots);

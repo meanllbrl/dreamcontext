@@ -22,6 +22,11 @@ export function sessionTool(env: NodeJS.ProcessEnv = process.env): 'codex' | 'an
   return t === 'codex' || t === 'antigravity' ? t : null;
 }
 
+/** The account of the bridge chat this command runs under (stdio.ts), or null: the tool's primary, Claude, a terminal. */
+export function sessionToolAccount(env: NodeJS.ProcessEnv = process.env): string | null {
+  return sessionTool(env) ? safe(env.DREAMCONTEXT_AGENT_ACCOUNT) : null;
+}
+
 /**
  * The tool a NEW job started from this command inherits when none is named: a Codex chat's new
  * standalone automations (b4a10d27f) stay on Codex (Super jobs: {@link delegateJobTool}); every other
