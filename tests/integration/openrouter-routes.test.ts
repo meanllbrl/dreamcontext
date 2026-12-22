@@ -24,7 +24,7 @@ function seedCatalog(): void {
     { id: 'deepseek/deepseek-r9-distill-1214', name: 'R9 Distill 1214', contextLength: 65536, priceIn: 0.1, priceOut: 0.2, created: 1797100000, tools: false },
   ];
   // A fresh cache: no request leaves the test.
-  writeFileSync(join(home, '.dreamcontext', 'openrouter-catalog.json'), JSON.stringify({ version: 1, fetchedAt: new Date().toISOString(), models }));
+  writeFileSync(join(home, '.dreamcontext', 'openrouter-catalog.json'), JSON.stringify({ version: 2, fetchedAt: new Date().toISOString(), models }));
 }
 
 beforeAll(() => {

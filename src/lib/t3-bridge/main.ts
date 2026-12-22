@@ -53,6 +53,7 @@ export async function runBridgeChat(o: T3ChatOptions, claudeKit?: ClaudeKit): Pr
       // No model asked for: the account's own default, else the first model Codex cached for it.
       model: o.model || (o.tool === 'antigravity' ? '' : o.tool === 'claude' ? 'sonnet' : codexStartModel()),
       ...(o.effort ? { effort: o.effort } : {}),
+      sendDefaultEffort: true,
       mode: o.mode,
       paneId: o.pane ?? '',
       ...(o.resume ? { resume: o.resume } : {}),

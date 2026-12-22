@@ -20,7 +20,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { sendError, sendJson } from '../middleware.js';
 import { codexHealth } from '../../lib/codex-bin.js';
-import { connectedModels } from '../../lib/openrouter/catalog.js';
+import { connectedModels, refreshConnectedEfforts } from '../../lib/openrouter/catalog.js';
 import { openRouterKey } from '../../lib/openrouter/key.js';
 import { isOpenRouterEngine } from '../../lib/model-id.js';
 import { isAgentHost, isAgentRequest, isDesktop } from '../desktop.js';
@@ -49,9 +49,13 @@ export interface RuntimeToolWire {
 export interface OpenRouterProviderWire {
   ready: boolean;
   blocker: '' | 'no-key' | 'needs-codex';
-  models: Array<{ id: string; name: string; contextLength: number | null; priceIn: number | null; priceOut: number | null; created: number | null }>;
+  models: Array<{ id: string; name: string; contextLength: number | null; priceIn: number | null; priceOut: number | null; created: number | null; efforts?: string[]; defaultEffort?: string | null }>;
 }
 export interface RuntimeToolsResponse { tools: RuntimeToolWire[] }
+
+/** How long the list waits for OpenRouter's levels of a model that has none yet; after it the
+ *  answer lands in the file and the next read shows it. */
+const LEVELS_LIMIT_MS = 2_500;
 
 /** How long one adapter may take to list its accounts or models before it is reported not ready. */
 const ADAPTER_LIMIT_MS = 4_000;
@@ -152,7 +156,12 @@ export function openRouterProvider(home?: string): OpenRouterProviderWire {
 export async function buildRuntimeTools(adapters: readonly AgentAdapter[] = listAdapters(), o: BuildOptions = {}): Promise<RuntimeToolsResponse> {
   const tools = await Promise.all(adapters.map(async (a) => {
     try {
-      if (isOpenRouterEngine(a.id)) return { ...(await toolWire(a, o)), providers: { openrouter: openRouterProvider() } };
+      if (isOpenRouterEngine(a.id)) {
+        const levels = refreshConnectedEfforts(o.home ? { home: o.home } : {}).catch(() => undefined);
+        // Known levels never wait on the network; only a row with none yet does, briefly.
+        const [row] = await Promise.all([toolWire(a, o), connectedModels(o.home).some((m) => !m.efforts) ? withLimit(levels, LEVELS_LIMIT_MS).catch(() => undefined) : undefined]);
+        return { ...row, providers: { openrouter: openRouterProvider(o.home) } };
+      }
       return await toolWire(a, o);
     } catch (e) {
       return {

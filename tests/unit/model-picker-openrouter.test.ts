@@ -16,7 +16,7 @@ import {
 } from '../../dashboard/src/components/sleepy/chat/model-picker/pickerModel';
 import type { ModelConfig } from '../../dashboard/src/lib/agentComposer';
 import {
-  OPENROUTER_RAIL, isOpenRouterModel, railOf, toolLabel, wireToolOfRail,
+  OPENROUTER_RAIL, isOpenRouterModel, openRouterEffort, railOf, toolLabel, wireToolOfRail,
   type OpenRouterProvider, type RuntimeTool,
 } from '../../dashboard/src/lib/runtimeTools';
 
@@ -69,7 +69,7 @@ describe('OpenRouter rail: data', () => {
     expect(withOpenRouter(once, runtime(provider()))).toBe(once);
   });
 
-  it('lists connected models by name, no effort, no legacy', () => {
+  it('lists connected models by name, no legacy, no level for a model that has none', () => {
     const s = openRouterState(provider());
     expect(s.current.map((m) => [m.id, m.label])).toEqual([[OR_ID, 'DeepSeek V4.1 Flash 1214']]);
     expect(s.efforts).toEqual([]);
@@ -104,6 +104,26 @@ describe('OpenRouter rail: data', () => {
     expect(openRouterRowLine({ created, contextLength: 1_000_000, priceIn: 0.03, priceOut: 0.6 }))
       .toBe('Dec 14 · 1M context · $0.03 in · $0.60 out per 1M tokens');
     expect(openRouterRowLine({ created: null, contextLength: 131_072, priceIn: 0, priceOut: 0 })).toBe('131K context · Free');
+  });
+});
+
+describe('OpenRouter effort', () => {
+  const thinking = provider({ models: [{ ...provider().models[0]!, efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' }] });
+
+  it('the picker offers the model\'s own levels on its rail, beside the key line', () => {
+    const out = html({ tools: tools(thinking), effort: 'max' });
+    expect(out).toContain('<span class="mp-chip-label">Effort</span> Max');
+    expect(out).toContain('Pay per use on your key');
+    // A setting with its own levels (Sleep) sends this model none: none is offered.
+    expect(html({ tools: tools(thinking), target: { efforts: ['low', 'high'] } })).not.toContain('>Effort<');
+    expect(html({ tools: tools(provider({ models: [{ ...provider().models[0]!, efforts: [], defaultEffort: null }] })) })).not.toContain('>Effort<');
+  });
+
+  it('the chip names the level that runs: the pick, else the model\'s default, never Codex\'s; none for a model without', () => {
+    const rt = runtime(thinking);
+    expect(['', 'max', 'medium'].map((e) => openRouterEffort(OR_ID, e, rt))).toEqual(['high', 'max', 'low']);
+    const bare = runtime(provider({ models: [{ ...provider().models[0]!, efforts: [], defaultEffort: null }] }));
+    expect(openRouterEffort(OR_ID, 'high', bare)).toBe('');
   });
 });
 

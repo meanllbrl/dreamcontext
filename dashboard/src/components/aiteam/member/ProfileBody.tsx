@@ -9,6 +9,7 @@ import { TelegramMemberSection } from '../../telegram/TelegramMemberSection';
 import { SlackMemberSection, useSlackMemberValue } from '../../slack/SlackMemberSection';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { ModelChip } from '../../settings/window/ModelChip';
+import { CHAT_DEFAULT_EFFORT_LEVELS } from '../../../lib/agentSettings';
 import { PlaceInTeam } from '../PlaceInTeam';
 import { TeamApproval } from '../TeamApproval';
 import { pendingApprovals } from '../teamModel';
@@ -188,6 +189,8 @@ function MemberModelChip({ agent, name, readOnly, onToast }: { agent: AgentSumma
     <ModelChip value={{ tool, model: agent.model ?? '', effort: agent.effort ?? '' }}
       surface="chat"
       openRouter="pick"
+      // The levels a member's file stores (the server refuses any other).
+      target={{ keeps: CHAT_DEFAULT_EFFORT_LEVELS }}
       fallback={{ model: '', effort: '', text: t('agents.profile.modelDefault') }}
       label={t('memberProfile.modelOf').replace('{name}', name)}
       head={t('memberProfile.modelHead').replace('{name}', name)}

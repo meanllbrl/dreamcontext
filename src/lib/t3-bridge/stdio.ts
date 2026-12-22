@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { codexChildEnv, codexCommand } from '../codex-bin.js';
 import { BridgeOpenTimeout, BridgeSession, toolLabel, type BridgeSessionOptions } from './session.js';
 import { isOpenRouterId } from '../model-id.js';
-import { openRouterModel } from '../openrouter/catalog.js';
+import { openRouterEffort, openRouterModel } from '../openrouter/catalog.js';
 import { OPENROUTER_KEY_ENV, openRouterKey } from '../openrouter/key.js';
 import { NO_KEY_LINE, OWNER_EXCLUDE_UNREAD_LINE, isModelMetadataNotice, isOpenRouterLine, notConnectedLine, openRouterErrorLine, openRouterLaunch, ownerShellExclude, statusInError, toolLabelFor } from '../openrouter/launch.js';
 import { syncAntigravitySkills } from '../antigravity-skills.js';
@@ -222,6 +222,8 @@ export interface StdioArgs {
   readonly cwd: string;
   readonly model: string;
   readonly effort?: string;
+  /** A chat: with no `effort`, an OpenRouter model's own default is sent, as the chat's chip shows. */
+  readonly sendDefaultEffort?: boolean;
   readonly mode: string;
   readonly paneId: string;
   readonly resume?: string;
@@ -518,6 +520,9 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     rmSync(privateTmp, { recursive: true, force: true });
     return 1;
   }
+  // An OpenRouter model runs at a level it lists. With none asked, only a chat sends the model's own
+  // default (its chip shows it); a headless run (sleep, an eval) names none and sends none.
+  const startEffort = orRow && (args.effort || args.sendDefaultEffort) ? openRouterEffort(orRow, args.effort) : args.effort;
   // His own excludes are carried over (the override replaces Codex's array); excludes this reader
   // cannot read refuse the start: a third party's shell never sees what he chose to hide.
   const own = orRow ? ownerShellExclude(home) : null;
@@ -790,7 +795,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       tool: args.tool,
       cwd: args.cwd,
       model: args.model,
-      ...(args.effort ? { effort: args.effort } : {}),
+      ...(startEffort ? { effort: startEffort } : {}),
       mode: startMode,
       paneId: args.paneId || randomUUID(),
       ...(args.resume ? { resumeNativeThreadId: args.resume } : {}),
@@ -936,8 +941,10 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           answerLocally(`${shownTool} has no effort setting: each of its models names how hard it thinks. Pick one in the model picker.`);
           return;
         }
-        session.setEffort(effort[1]!);
-        answerLocally(`Set effort level to ${effort[1]}`);
+        const level = orRow ? openRouterEffort(orRow, effort[1]) : effort[1]!;
+        if (!level) { answerLocally(`${orRow!.name} has no effort setting.`); return; }
+        session.setEffort(level);
+        answerLocally(`Set effort level to ${level}`);
         return;
       }
       if (text.trim() === '/compact') {
