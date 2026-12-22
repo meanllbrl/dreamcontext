@@ -97,10 +97,11 @@ describe('the judge prompt and parser', () => {
     expect(Date.now() - t0).toBeLessThan(3000);
   });
 
-  it('runJudge answers on the whole result line, not on the exit, and tells the judge to end', async () => {
+  // The fake judges below are /bin/sh scripts.
+  it.skipIf(process.platform === 'win32')('runJudge answers on the whole result line, not on the exit, and tells the judge to end', async () => {
     const bin = join(dir, 'lingering-judge.sh');
     // Two writes (half a line is no answer), then a slow shutdown.
-    writeFileSync(bin, `#!/bin/sh\ntrap 'touch "${dir}/ended"; exit 0' TERM\nprintf '{"type":"result","is_error":false,'\nsleep 0.3\nprintf '"result":"{}","total_cost_usd":0.004}\\n'\nsleep 6 &\nwait\n`);
+    writeFileSync(bin, `#!/bin/sh\ntrap 'touch "${dir}/ended"; exit 0' TERM\nprintf '{"type":"result","is_error":false,'\nsleep 0.3\nprintf '"result":"{}","total_cost_usd":0.004}\\n'\ni=0; while [ $i -lt 60 ]; do sleep 0.1; i=$((i+1)); done\n`);
     chmodSync(bin, 0o755);
     const t0 = Date.now();
     const r = await runJudge('p', Date.now() + 10_000, { commandFor: (p) => ({ file: bin, args: [], stdin: p }), cwd: dir });
@@ -109,7 +110,7 @@ describe('the judge prompt and parser', () => {
     await vi.waitFor(() => expect(existsSync(join(dir, 'ended'))).toBe(true), 3000);
   });
 
-  it('an error result, or a caller with its own parser, still waits for the exit', async () => {
+  it.skipIf(process.platform === 'win32')('an error result, or a caller with its own parser, still waits for the exit', async () => {
     const bin = join(dir, 'failing-judge.sh');
     writeFileSync(bin, '#!/bin/sh\necho \'{"type":"result","is_error":true,"result":"sorry"}\'\nsleep 0.4\necho "usage limit reached" >&2\nexit 3\n');
     chmodSync(bin, 0o755);
