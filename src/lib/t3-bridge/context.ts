@@ -198,6 +198,8 @@ export interface BrainContextOptions {
   readonly env: NodeJS.ProcessEnv;
   /** The chat's tool. The hooks run as `--format codex` for each, so the prompt hook is told: it picks the recall judge. */
   readonly tool?: string;
+  /** The chat's account (absent = the primary): its recall judge runs on the same one. */
+  readonly account?: string;
   readonly run?: HookRunner;
   /** The CLI entry and node the real runner uses (default: this process's). */
   readonly cli?: string;
@@ -264,7 +266,7 @@ export class BrainContext {
     const out: AppContext[] = [];
     if (this.brain) out.push({ key: 'dreamcontext-brain', text: this.brain });
     if (!this.run) return out;
-    const printed = await this.run('user-prompt-submit', { hook_event_name: 'UserPromptSubmit', prompt: text, session_id: threadId, cwd: this.o.cwd, ...(this.o.tool ? { dc_tool: this.o.tool } : {}) }, { cwd: this.o.cwd, env: this.env, timeoutMs: promptHookTimeoutMs(this.o.tool) });
+    const printed = await this.run('user-prompt-submit', { hook_event_name: 'UserPromptSubmit', prompt: text, session_id: threadId, cwd: this.o.cwd, ...(this.o.tool ? { dc_tool: this.o.tool } : {}), ...(this.o.account ? { dc_account: this.o.account } : {}) }, { cwd: this.o.cwd, env: this.env, timeoutMs: promptHookTimeoutMs(this.o.tool) });
     if (printed === null) this.tell('prompt', 'Memory recall did not run for this message: the prompt hook did not finish. This note is not repeated if it happens again in this chat.');
     const ctx = hookContext(printed);
     if (ctx) out.push({ key: 'dreamcontext-prompt', text: ctx });

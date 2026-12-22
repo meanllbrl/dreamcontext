@@ -45,7 +45,7 @@ export async function runBridgeChat(o: T3ChatOptions, claudeKit?: ClaudeKit): Pr
   const eco = ecoJoins(o.cwd, process.env, { tool: o.tool, ...(o.account ? { accountId: o.account } : {}) });
   // The brain reaches Codex through our own hooks (context.ts). The T3 Claude engine (closed,
   // T3_CLAUDE_ENGINE_OPEN) would get it from Claude's own settings, so it gets none here.
-  const brain = o.tool !== 'claude' ? new BrainContext({ cwd: o.cwd, env: process.env, tool: o.tool }) : null;
+  const brain = o.tool !== 'claude' ? new BrainContext({ cwd: o.cwd, env: process.env, tool: o.tool, account: o.account }) : null;
   return runBridgeStdio(
     {
       tool: o.tool,

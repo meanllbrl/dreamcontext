@@ -22,12 +22,14 @@
  * stderr as `{"dc_receipt":"<id>"}` the moment it is known (D12's start receipt).
  */
 import { PassThrough } from 'node:stream';
-import { realpathSync } from 'node:fs';
+import { realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { estimateGptCostUsd } from '../model-facts.js';
+import { forgetProbe } from '../antigravity-mcp.js';
 import { BrainContext } from './context.js';
 import { findCodexRollout } from './codex-threads.js';
+import { forgetThreadRecord } from './instance-threads.js';
 import { NO_ENV_GATE, codexEnvGateReady } from './env-gate.js';
 import { HEADLESS_ENVELOPES, envelopeMode, envelopeRefusal, isPlainReadCommand, type HeadlessSurface, type HeadlessTool } from './headless-envelope.js';
 import { writeGeminiTranscript as writeAntigravityTranscript } from '../agent-runtime/adapters/gemini/history.js';
@@ -45,6 +47,8 @@ export interface T3RunOptions {
   model?: string;
   effort?: string;
   account?: string;
+  /** Remove the session this run created as the process ends, a stopped one's too. Ignored with `resume`. */
+  ephemeral?: boolean;
   resume?: string;
   extraRoot?: string[];
   /**
@@ -52,6 +56,16 @@ export interface T3RunOptions {
    * When set it is the run's policy as it is, never widened; absent = derived from the flags.
    */
   policy?: SurfacePolicy;
+}
+
+/** Remove one thread's stored session (Codex: its rollout; Antigravity: its conversation files). Best effort. */
+export function forgetThread(tool: HeadlessTool, thread: string, account?: string, home: string = homedir()): void {
+  if (!thread) return;
+  try {
+    if (tool === 'antigravity') { forgetThreadRecord(thread, home); forgetProbe(thread, account || 'primary', home); return; }
+    const rollout = findCodexRollout(thread, join(home, '.codex'));
+    if (rollout) rmSync(rollout, { force: true });
+  } catch { /* left for the tool's own upkeep */ }
 }
 
 const DECLINED = 'This run has nobody to approve that. Finish without it, and say what you could not do.';
@@ -294,6 +308,9 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
   const denials: unknown[] = [];
   /** Tool calls the turn made, by name, for the ladder's "ran a tool" rule (D6). */
   const ranTools: string[] = [];
+  // On exit, not after the turn: a SIGTERM ends the process from inside the bridge (stdio.ts `onSignal`),
+  // and by then the agent has closed its files.
+  if (o.ephemeral && !o.resume) process.once('exit', () => forgetThread(tool, thread, o.account, deps.home));
   let result = null as WireFrame | null;
   let bridgeError = '';
   let thread = '';
@@ -372,7 +389,7 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
   };
 
   input.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: o.prompt }] } }) + '\n');
-  const brain = deps.brain !== undefined ? deps.brain : envelope.brain ? new BrainContext({ cwd: o.cwd, env, tool }) : null;
+  const brain = deps.brain !== undefined ? deps.brain : envelope.brain ? new BrainContext({ cwd: o.cwd, env, tool, account: o.account }) : null;
   const transcriptOf = deps.transcriptOf ?? ((thread: string) => tool === 'antigravity'
     ? writeAntigravityTranscript(thread, o.account || 'primary', { ...(deps.home ? { home: deps.home } : {}), cwd: o.cwd })
     : findCodexRollout(thread, deps.home ? join(deps.home, '.codex') : undefined));

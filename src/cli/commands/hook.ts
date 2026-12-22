@@ -763,6 +763,8 @@ export async function judgedPromptRecall(
     now?: Date;
     /** Stop waiting for the judge after `afterMs` and leave it running (recall-late.ts). */
     handOff?: { afterMs: number; dir: string };
+    /** A tool judge's account: the chat's own. */
+    account?: string | null;
     /** Plan hafiza-yeni-yon C5: the event served last and the session core's record ids. */
     lastEvent?: string | null;
     coreIds?: ReadonlySet<string>;
@@ -791,7 +793,7 @@ export async function judgedPromptRecall(
     home: o.home, now, ...(questions ? { questions } : {}),
     inContext: o.seen?.inContext, passedOver: o.seen?.passedOver,
     whenLines: whenLinesLookup(root, o.home),
-    ...(judge === 'claude' ? {} : { judge: await toolJudgeOpts(judge), deadlineAt: toolJudgeDeadline(judge) }),
+    ...(judge === 'claude' ? {} : { judge: await toolJudgeOpts(judge, o.account), deadlineAt: toolJudgeDeadline(judge) }),
     about: o.about ?? null,
     turn: true,
     ...(remote ? { shortlist: remote.shortlist } : {}),
@@ -3236,6 +3238,7 @@ export function registerHookCommand(program: Command): void {
               const prevLate = handOffOk ? takeLateRecall(recallSid, { dropPending: true }) : { status: 'none' as const };
               if (judge !== null) {
                 judged = await judgedPromptRecall(recallTurnNow.words, prevOwner, root, recallMode, judge, {
+                  ...(typeof (input as Record<string, unknown>).dc_account === 'string' ? { account: (input as Record<string, unknown>).dc_account as string } : {}),
                   seen, about: recallTurnNow.about, teamQuery: teamRoute ? teamFitQuery(teamPrompt) : null,
                   // Plan hafiza-yeni-yon C5: what this session was guided on last, and what its core holds.
                   ...(promptV2 ? {

@@ -4,7 +4,7 @@
  * approval card names each tool's reach, a bridge chat is an agent for the owner guard, a Codex or
  * Antigravity prompt hook never calls Claude for recall, and its transcripts count in usage.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -15,7 +15,11 @@ import { agentGuardRefuses, isAgentSession } from '../../src/lib/owner-guard-cli
 import { agentSessionId, inAgentSession } from '../../src/lib/session-id.js';
 import { setHookTool } from '../../src/lib/hook-tool.js';
 import { judgeFor } from '../../src/cli/commands/hook.js';
-import { TOOL_HOOK_RESERVE_MS, judgeMissed, promptTool, toolJudgeDeadline, toolJudgeOpts } from '../../src/lib/recall-tool-judge.js';
+import { runJudge } from '../../src/lib/recall-judge.js';
+import { forgetThread } from '../../src/lib/t3-bridge/run.js';
+import { recordThreadTurn } from '../../src/lib/t3-bridge/instance-threads.js';
+import { sessionToolAccount } from '../../src/lib/session-id.js';
+import { TOOL_HOOK_RESERVE_MS, judgeMissed, promptTool, toolJudgeCause, toolJudgeDeadline, toolJudgeOpts } from '../../src/lib/recall-tool-judge.js';
 import { BrainContext } from '../../src/lib/t3-bridge/context.js';
 import { ledgerRoots } from '../../src/lib/usage-ledger.js';
 import { codexRunArgs } from '../../src/lib/t3-bridge/headless-envelope.js';
@@ -111,12 +115,12 @@ describe('recall under another tool', () => {
   it('the bridge names its tool to the prompt hook', async () => {
     const seen: Record<string, unknown>[] = [];
     const waits: number[] = [];
-    const brain = new BrainContext({ cwd: home, env: {}, tool: 'antigravity', run: async (_n, input, o) => { seen.push(input); waits.push(o.timeoutMs); return ''; } });
+    const brain = new BrainContext({ cwd: home, env: {}, tool: 'antigravity', account: 'acct-2', run: async (_n, input, o) => { seen.push(input); waits.push(o.timeoutMs); return ''; } });
     await brain.prompt('hello', 't1');
     await new BrainContext({ cwd: home, env: {}, tool: 'codex', run: async (_n, _i, o) => { waits.push(o.timeoutMs); return ''; } }).prompt('hello', 't2');
     // Only Gemini's hook may wait longer than 15 s: its judge needs it.
     expect(waits).toEqual([30_000, 15_000]);
-    expect(seen[0]).toMatchObject({ hook_event_name: 'UserPromptSubmit', dc_tool: 'antigravity' });
+    expect(seen[0]).toMatchObject({ hook_event_name: 'UserPromptSubmit', dc_tool: 'antigravity', dc_account: 'acct-2' });
   });
 
   it('both tools take one path: the read-only ask on their own model, never claude', async () => {
@@ -129,9 +133,13 @@ describe('recall under another tool', () => {
         expect(c.file).not.toMatch(/claude/);
         expect(c.args.join(' ')).toContain('--surface ask --prompt=PROMPT');
         expect(c.args[c.args.indexOf('--model') + 1]).toBe(model);
+        expect(c.args).toContain('--ephemeral');
+        expect(c.args).not.toContain('--account');
+        const second = (await toolJudgeOpts(tool, 'acct-2')).commandFor!('P').args;
+        expect(second[second.indexOf('--account') + 1]).toBe('acct-2');
         expect(c.args.includes('antigravity')).toBe(tool === 'antigravity');
         expect(o.parse!('{"result":"{}","is_error":false}')).toMatchObject({ ok: true, text: '{}' });
-        expect(o.parse!('{"result":"x","is_error":true,"dc_limit":{}}')).toMatchObject({ ok: false, error: 'usage limit' });
+        expect(o.parse!('{"result":"x","is_error":true,"dc_limit":{}}')).toMatchObject({ ok: false, error: 'rate limited' });
         expect(o.parse!('nothing')).toMatchObject({ ok: false, sawResult: false });
       }
     } finally {
@@ -142,6 +150,62 @@ describe('recall under another tool', () => {
   it('the judge stops before the bridge kills the hook, counted from the hook start', () => {
     expect(toolJudgeDeadline('codex', 100_000, 2_000)).toBe(98_000 + 15_000 - TOOL_HOOK_RESERVE_MS);
     expect(toolJudgeDeadline('antigravity', 100_000, 2_000)).toBe(98_000 + 30_000 - TOOL_HOOK_RESERVE_MS);
+  });
+
+  it('a command in a bridge chat knows its account; anywhere else there is none', () => {
+    expect(sessionToolAccount({ DREAMCONTEXT_AGENT_TOOL: 'codex', DREAMCONTEXT_AGENT_ACCOUNT: 'acct-2' })).toBe('acct-2');
+    expect(sessionToolAccount({ DREAMCONTEXT_AGENT_TOOL: 'codex', DREAMCONTEXT_AGENT_ACCOUNT: '' })).toBeNull();
+    expect(sessionToolAccount({ DREAMCONTEXT_AGENT_ACCOUNT: 'acct-2' })).toBeNull();
+  });
+
+  it('a refusal the run states keeps its reason', () => {
+    expect(toolJudgeCause('{}', 'Antigravity is signed out. Sign in from the model picker')).toBe('not signed in');
+    expect(toolJudgeCause('{"dc_capacity":{}}', 'x')).toBe('rate limited');
+    expect(toolJudgeCause('{}', 'Run `dreamcontext install --tool codex --global` once')).toMatch(/^could not start: run `dreamcontext install/);
+    expect(toolJudgeCause('{}', '')).toBe('no result');
+  });
+
+  // The judge as a real child: it prints its answer, then takes its time to close and clean up.
+  const child = (js: string) => ({ graceful: true, cwd: home, commandFor: () => ({ file: process.execPath, args: ['-e', js], stdin: '' }), parse: (s: string) => ({ ok: s.includes('ANSWER'), text: s.trim(), costUsd: 0, sawResult: s.includes('ANSWER') || s.includes('NO'), isError: false, ...(s.includes('NO') ? { error: 'not signed in' } : {}) }) });
+
+  it.skipIf(process.platform === 'win32')('an answer counts when printed, and the child still cleans up after it', async () => {
+    const mark = join(home, 'cleaned');
+    const t = Date.now();
+    const r = await runJudge('p', Date.now() + 20_000, child(`console.log('ANSWER'); setTimeout(() => { require('fs').writeFileSync(${JSON.stringify(mark)}, ''); }, 1500)`));
+    expect(r).toMatchObject({ outcome: 'answered', text: 'ANSWER' });
+    expect(existsSync(mark)).toBe(false);
+    while (!existsSync(mark) && Date.now() - t < 15_000) await new Promise((x) => setTimeout(x, 50));
+    expect(existsSync(mark)).toBe(true);
+  }, 30_000);
+
+  it.skipIf(process.platform === 'win32')('a late judge is asked to stop, so it cleans up; a stated refusal keeps its cause', async () => {
+    const mark = join(home, 'stopped');
+    const t = Date.now();
+    const r = await runJudge('p', Date.now() + 3_000, child(`process.on('SIGTERM', () => { require('fs').writeFileSync(${JSON.stringify(mark)}, ''); process.exit(0); }); setInterval(() => {}, 1000)`));
+    expect(r.outcome).toBe('timeout');
+    while (!existsSync(mark) && Date.now() - t < 15_000) await new Promise((x) => setTimeout(x, 50));
+    expect(existsSync(mark)).toBe(true);
+    expect(await runJudge('p', Date.now() + 20_000, child(`console.log('NO'); process.exitCode = 1`))).toMatchObject({ outcome: 'failed', cause: 'not signed in' });
+  }, 40_000);
+
+  it('an ephemeral run removes its own stored session and no other', () => {
+    const id = '01a29c00-a3ad-7032-a9e5-c819d25c1916';
+    const day = join(home, '.codex', 'sessions', '2026', '12', '22');
+    mkdirSync(day, { recursive: true });
+    const mine = join(day, `rollout-2026-12-22T07-00-00-${id}.jsonl`);
+    const other = join(day, 'rollout-2026-12-22T07-00-00-01a29c01-299b-7873-a6ca-4bec99981026.jsonl');
+    writeFileSync(mine, '{}'); writeFileSync(other, '{}');
+    forgetThread('codex', id, undefined, home);
+    expect([existsSync(mine), existsSync(other)]).toEqual([false, true]);
+
+    const conv = join(antigravityProfileDir('acct-2', home), 'antigravity-acp', 'conversations');
+    mkdirSync(conv, { recursive: true });
+    for (const f of [`${id}.db`, `${id}.db-wal`, 'other.db']) writeFileSync(join(conv, f), '');
+    recordThreadTurn(id, home, 'user', 'words', home, 'acct-2');
+    const record = join(home, '.dreamcontext', 't3', 'threads', `${id}.jsonl`);
+    expect(existsSync(record)).toBe(true);
+    forgetThread('antigravity', id, 'acct-2', home);
+    expect([existsSync(join(conv, `${id}.db`)), existsSync(join(conv, `${id}.db-wal`)), existsSync(join(conv, 'other.db')), existsSync(record)]).toEqual([false, false, true, false]);
   });
 
   it('the header names the judge that gave no answer and why', () => {

@@ -354,6 +354,24 @@ export interface RunJudgeOpts {
    * hook of the session (recall-late.ts).
    */
   handOff?: { at: number; dir: string };
+  /**
+   * The program ends and cleans up by itself (`t3-run --ephemeral`, another tool's judge): its answer counts the
+   * moment it is printed, and a late one is asked to stop (SIGTERM) and killed only {@link JUDGE_STOP_GRACE_MS}
+   * later. Its failure keeps the reason `parse` read. Not combined with `handOff`.
+   */
+  graceful?: boolean;
+}
+
+/** How long a `graceful` program has between SIGTERM and SIGKILL. */
+export const JUDGE_STOP_GRACE_MS = 8_000;
+
+/** SIGTERM to the group now; a detached shell kills what is left of it after the grace (this process may be gone). */
+function stopGracefully(pid: number): void {
+  try { process.kill(-pid, 'SIGTERM'); } catch { return; }
+  if (process.platform === 'win32') return;
+  try {
+    spawn('/bin/sh', ['-c', 'sleep "$1"; kill -9 -"$2" 2>/dev/null', 'dreamcontext-judge-stop', String(JUDGE_STOP_GRACE_MS / 1000), String(pid)], { detached: true, stdio: 'ignore' }).unref();
+  } catch { /* no shell: the program ends on its own */ }
 }
 
 /** Process groups of judges still running in this process: killed on exit, SIGTERM and SIGINT. */
@@ -491,6 +509,13 @@ export function runJudge(prompt: string, deadlineAt: number, o: RunJudgeOpts = {
     if (child.pid !== undefined) liveGroups.add(child.pid);
     const timer = setTimeout(() => {
       timedOut = true;
+      if (o.graceful && child.pid !== undefined) {
+        liveGroups.delete(child.pid);
+        stopGracefully(child.pid);
+        letGo();
+        finish({ outcome: 'timeout', text: '', usd: 0, ms: now() - t0 });
+        return;
+      }
       if (child.pid !== undefined) {
         try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ }
         liveGroups.delete(child.pid);
@@ -512,12 +537,28 @@ export function runJudge(prompt: string, deadlineAt: number, o: RunJudgeOpts = {
     }
     child.stdout?.setEncoding('utf-8');
     child.stderr?.setEncoding('utf-8');
-    child.stdout?.on('data', (c: string) => { out += c; });
+    /** This process no longer waits for a `graceful` child: it closes on its own. */
+    function letGo(): void {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+    }
+    child.stdout?.on('data', (c: string) => {
+      out += c;
+      if (!o.graceful || settled) return;
+      const r = parse(out);
+      if (!r.sawResult) return;
+      if (child.pid !== undefined) liveGroups.delete(child.pid);
+      finish(r.ok
+        ? { outcome: 'answered', text: r.text, usd: r.costUsd, ms: now() - t0 }
+        : { outcome: 'failed', text: r.text, usd: r.costUsd, ms: now() - t0, cause: r.error || 'no result' });
+      letGo();
+    });
     child.stderr?.on('data', (c: string) => { err = (err + c).slice(-4000); });
     child.stdin?.on('error', () => { /* a child that died early is reported by close / error */ });
     child.on('error', (e) => finish({ outcome: 'failed', text: '', usd: 0, ms: now() - t0, cause: causeOf(e.message, err, '', true, null) }));
     child.on('close', (code) => {
-      if (timedOut || handedOff) return;
+      if (settled || timedOut || handedOff) return;
       if (files) {
         out = readSmall(files.out);
         err = readSmall(files.err).slice(-4000);

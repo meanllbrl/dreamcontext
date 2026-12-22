@@ -5,7 +5,7 @@
  * the T3 state root. Tool cards are not kept.
  */
 import { isUnattendedRun } from '../transcript-sessions.js';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { rmSync, appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ChatHistoryItem } from '../transcript-history.js';
@@ -20,6 +20,12 @@ export const MAX_CARRY = 16_000;
 export const threadsDir = (home: string): string => join(home, '.dreamcontext', 't3', 'threads');
 const fileOf = (id: string, home: string): string | null => (THREAD_RE.test(id) ? join(threadsDir(home), `${id}.jsonl`) : null);
 const real = (p: string): string | null => { try { return realPath(p); } catch { return null; } };
+
+/** Remove one thread's record (a run that leaves no session behind). */
+export function forgetThreadRecord(id: string, home: string = homedir()): void {
+  const file = fileOf(id, home);
+  if (file) rmSync(file, { force: true });
+}
 
 export function recordThreadTurn(id: string, cwd: string, role: Turn['role'], text: string, home: string = homedir(), account = '', from = ''): void {
   const file = fileOf(id, home);

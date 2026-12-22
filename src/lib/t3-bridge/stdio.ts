@@ -734,7 +734,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     void session.close().finally(() => { relay?.stop(); rmSync(privateTmp, { recursive: true, force: true }); process.exit(0); });
   };
   if (deps.handleSignals) { process.once('SIGTERM', onSignal); process.once('SIGINT', onSignal); }
-  const agentEnv = withPolicyMarker({ ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson, ...(relayDir ? { [HOST_RELAY_ENV]: relayDir } : {}) }, codexPolicyStart);
+  const agentEnv = withPolicyMarker({ ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool, DREAMCONTEXT_AGENT_ACCOUNT: args.account ?? '' } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson, ...(relayDir ? { [HOST_RELAY_ENV]: relayDir } : {}) }, codexPolicyStart);
   /** The host relay, once started: it stops wherever the private temp goes. */
   let relay: { stop: () => void } | null = null;
   const relayCli = deps.env.DREAMCONTEXT_CLI || process.argv[1] || '';

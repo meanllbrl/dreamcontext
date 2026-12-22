@@ -149,10 +149,11 @@ export function registerT3ChatCommand(program: Command): void {
     .option('--model <model>', 'model id')
     .option('--effort <effort>', 'reasoning effort')
     .option('--account <id>', 'a Codex account other than #0')
+    .option('--ephemeral', 'remove the session this run created when it ends (never with --resume)')
     .option('--resume <threadId>', 'a native thread to continue')
     .option('--surface-spec <spec>', "the run's surface spec (base64url JSON); the policy is computed from it here")
     .option('--extra-root <path...>', 'another folder the sandboxed run may write (a linked repo)')
-    .action(async (o: { surface: string; prompt?: string; promptFile?: string; tool: string; model?: string; effort?: string; account?: string; resume?: string; extraRoot?: string[]; surfaceSpec?: string }) => {
+    .action(async (o: { surface: string; prompt?: string; promptFile?: string; tool: string; model?: string; effort?: string; account?: string; ephemeral?: boolean; resume?: string; extraRoot?: string[]; surfaceSpec?: string }) => {
       o.tool = bridgeToolOf(o.tool);
       let prompt = o.prompt;
       if (o.promptFile) {

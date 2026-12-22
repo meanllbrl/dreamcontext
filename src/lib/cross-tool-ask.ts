@@ -56,6 +56,10 @@ export interface AskInput {
   readonly model?: string | null;
   /** Codex only (a Gemini id carries its effort). */
   readonly effort?: string | null;
+  /** The tool's account; absent = its primary. */
+  readonly account?: string | null;
+  /** Leave no session behind (a judge call, never a chat's). */
+  readonly ephemeral?: boolean;
   readonly agent?: string | null;
   readonly timeoutMs?: number;
 }
@@ -140,7 +144,7 @@ export function askCommand(i: AskInput, prompt: string, o: { node?: string | nul
   const runTool = adapter ? (adapter.storedIds[0] ?? adapter.id) as HeadlessTool : null;
   return {
     file: node,
-    args: [cli, ...codexRunArgs({ surface: i.write ? 'ask-write' : 'ask', prompt, ...(runTool ? { tool: runTool } : {}), model: codexModelOf(i.model), ...(i.effort ? { effort: i.effort } : {}) })],
+    args: [cli, ...codexRunArgs({ surface: i.write ? 'ask-write' : 'ask', prompt, ...(runTool ? { tool: runTool } : {}), model: codexModelOf(i.model), ...(i.effort ? { effort: i.effort } : {}), ...(i.account ? { account: i.account } : {}), ...(i.ephemeral ? { ephemeral: true } : {}) })],
   };
 }
 

@@ -4,7 +4,7 @@
  * that tool's back. Both take one path: the same judge prompt, the existing `ask` run (read-only, no
  * brain, no MCP) and the same reading of its answer; a row of {@link TOOL_JUDGES} is all that differs.
  */
-import { callDir, claudeEnv, type RunJudgeOpts } from './recall-judge.js';
+import { callDir, claudeEnv, runJudge, type RunJudgeOpts } from './recall-judge.js';
 import { SPAWNED_ENV } from './session-origin.js';
 import { promptHookTimeoutMs } from './t3-bridge/context.js';
 
@@ -46,28 +46,45 @@ export function toolJudgeDeadline(judge: ToolJudge, now: number = Date.now(), up
   return now - uptimeMs + promptHookTimeoutMs(judge) - TOOL_HOOK_RESERVE_MS;
 }
 
+/** A judge's working folder: its own (the Gemini agent writes its hook files into it), never the Claude judge's empty one. */
+const TOOL_JUDGE_DIR = 'dreamcontext-tool-judge-calls';
+
+/** What a refused or failed run said, as a short cause; the first three are lasting (hook.ts: the model-free rule answers). */
+export function toolJudgeCause(stdout: string, text: string): string {
+  if (/"dc_(limit|capacity)"/.test(stdout)) return 'rate limited';
+  if (/signed out|not signed in|sign in/i.test(text)) return 'not signed in';
+  if (/install --tool codex --global/.test(text)) return 'could not start: run `dreamcontext install --tool codex --global` once';
+  if (/needs Node|could not load|did not start/i.test(text)) return `could not start: ${text.slice(0, 40)}`;
+  return text.trim().slice(0, 60) || 'no result';
+}
+
 /**
- * How `runJudge` calls this tool's judge and reads its answer. The ask path loads the adapter registry
+ * How `runJudge` calls this tool's judge and reads its answer: one read-only run on `account` (the chat's own;
+ * absent = the tool's primary) that leaves no session behind. The ask path loads the adapter registry
  * (~470 modules), so it is imported here and not at the top: every hook imports this file.
  */
-export async function toolJudgeOpts(judge: ToolJudge): Promise<RunJudgeOpts> {
+export async function toolJudgeOpts(judge: ToolJudge, account?: string | null): Promise<RunJudgeOpts & { run: typeof runJudge }> {
   const { askCommand, readAskOutput } = await import('./cross-tool-ask.js');
   const { model, effort } = TOOL_JUDGES[judge];
-  const cwd = callDir();
+  let cwd: string | undefined;
+  try { cwd = callDir(TOOL_JUDGE_DIR); } catch { /* no temp folder: runJudge reports the failed start */ }
   return {
-    cwd,
+    // Named, so a memory V1 brain's judge (memory-v1/recall-judge.ts) runs it through this same runner.
+    run: runJudge,
+    graceful: true,
+    ...(cwd ? { cwd } : {}),
     // The run is a session of its own, never one of the owner's.
     env: { ...claudeEnv(), [SPAWNED_ENV]: 'other' },
     commandFor: (prompt) => {
-      const c = askCommand({ tool: judge, write: false, model, ...(effort ? { effort } : {}), cwd, prompt }, prompt);
+      const c = askCommand({ tool: judge, write: false, model, ...(effort ? { effort } : {}), ...(account ? { account } : {}), ephemeral: true, cwd: cwd ?? '', prompt }, prompt);
       if ('error' in c) throw new Error(c.error);
       return { ...c, stdin: '' };
     },
     parse: (stdout) => {
       const d = readAskOutput(stdout);
       if (!d) return { ok: false, text: '', costUsd: 0, sawResult: false, isError: false, error: 'no_result' };
-      const limited = d.isError && /"dc_(limit|capacity)"/.test(stdout);
-      return { ok: !d.isError && !!d.text, text: d.text, costUsd: 0, sawResult: true, isError: d.isError, ...(limited ? { error: 'usage limit' } : {}) };
+      const ok = !d.isError && !!d.text;
+      return { ok, text: d.text, costUsd: 0, sawResult: true, isError: d.isError, ...(ok ? {} : { error: toolJudgeCause(stdout, d.text) }) };
     },
   };
 }
@@ -77,6 +94,6 @@ export function judgeMissed(judge: JudgeTool, outcome: string, cause?: string): 
   const why = outcome === 'judge_timeout' || outcome === 'judge_no_time' || outcome === 'judge_late' ? 'too slow'
     : outcome === 'judge_unusable' ? 'unreadable answer'
       // The runner words its causes for claude; under another tool the program is that tool's.
-      : (cause ?? 'failed').replace(/\bclaude\b/g, judge).replace(/[(),]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+      : (cause ?? 'failed').replace(/\bclaude\b/g, judge).replace(/[(),]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
   return `${judgeName(judge)}: ${why}`;
 }
