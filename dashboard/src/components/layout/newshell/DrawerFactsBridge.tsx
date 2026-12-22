@@ -5,7 +5,7 @@ import { useAgentFeed, useAutomations } from '../../../hooks/useAutomations';
 import { identitiesOf, membersOf } from '../../../hooks/useDrawerProjects';
 import { AGENT_SURFACE_EXPANDED_EVENT } from '../../../lib/agentSettings';
 import { DRAWER_SURFACE_EVENT, type DrawerSurfaceState } from '../../../lib/drawerIntents';
-import { getWindowActivity, onWindowActivity } from '../../../lib/windowActivity';
+import { onWindowActivity } from '../../../lib/windowActivity';
 import { startPulsedPoll, type PulsedPoll } from '../../../lib/pulsedPoll';
 import { buildRoster, ekipPulseKey, type EkipSummary, type TeamAgent } from '../../aiteam/teamModel';
 import { useVaultSuperRecords } from '../../sleepy/super/superRecordStore';
@@ -25,7 +25,8 @@ const DRAWER_KINDS = kindsOfEndpoints('/agent/sessions', '/agents', '/automation
  * The Ekip row (plan-r10 1d) reads `GET /agent/sessions?summary=1` `members` (owner and routine
  * work only, counted on the server) and the agents' names and faces. The headless roster
  * (`buildRoster`) is kept only for in-flight headless `team` jobs and a routine's question.
- * While the drawer is on screen the reads poll every 15 s. Renders nothing.
+ * While the drawer is on screen a move of the kinds it reads re-reads them (the change hub; the
+ * 15 s cadence only while the hub is absent or failing). Renders nothing.
  */
 export function DrawerFactsBridge({ vault, drawerVisible, onFacts }: {
   vault: string;
@@ -47,7 +48,7 @@ export function DrawerFactsBridge({ vault, drawerVisible, onFacts }: {
   const identities = useMemo(() => identitiesOf(agentsQ.data ?? []), [agentsQ.data]);
   const [members, setMembers] = useState<EkipSummary[] | undefined>(undefined);
   // The set of agents: a member made or deleted re-reads the summary at once, so a deleted member
-  // leaves the Team list with the delete, not at the next 15 s read.
+  // leaves the Team list with the delete, not at the next change answer.
   const agentSet = useMemo(() => (agentsQ.data ?? []).map((a) => a.slug).sort().join('\n'), [agentsQ.data]);
   // The project's Super records as pushed live: an owner answer closes its item (and main's
   // mirror) there first, and the summary is re-read at once, never at the next poll.
@@ -62,9 +63,9 @@ export function DrawerFactsBridge({ vault, drawerVisible, onFacts }: {
         // Main Super's count, the server's one rule (okunmadi-sayisi C8); absent from an older server.
         publishServerUnread(vault, typeof summary?.mainUnread === 'number' ? summary.mainUnread : null);
       }),
-      // While the drawer is on screen and the window in front (the drawer's own light-mode policy) the rows tick: main's count of a project whose pane is not
-      // mounted has no other event to rise at (a counted reply moves no record kind it watches).
-      () => (drawerVisible && getWindowActivity().focused ? DRAWER_POLL_MS : null),
+      // No timer: a counted reply is written to the Super's read marks (`state/.super`), so it moves
+      // the `super` kind and `offMoves` below re-reads, whether or not the project's pane is mounted.
+      () => null,
     );
     poller.current = p;
     // While the drawer shows, a move of what the rows read re-reads them (this tab may be hidden,
