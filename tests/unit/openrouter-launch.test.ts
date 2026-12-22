@@ -9,12 +9,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   NO_KEY_LINE, isModelMetadataNotice, notConnectedLine, openRouterErrorLine, openRouterLaunch, ownerShellExclude, readShellExclude, statusInError, toolLabelFor,
 } from '../../src/lib/openrouter/launch.js';
 import { OPENROUTER_KEY_ENV } from '../../src/lib/openrouter/key.js';
 import { runT3Headless } from '../../src/lib/t3-bridge/run.js';
+import { runBridgeStdio } from '../../src/lib/t3-bridge/stdio.js';
 import { loadFixture, policyFor, replayFactory } from './t3-bridge/replay-harness.js';
 
 const OR_ID = 'deepseek/deepseek-v4.1-flash-1214';
@@ -112,7 +114,7 @@ describe('C2: the bridge puts the key only in the app-server env', () => {
   const connect = () => writeFileSync(join(home, '.dreamcontext', 'openrouter-models.json'), JSON.stringify({ version: 1, models: [{ id: OR_ID, name: 'DeepSeek V4.1 Flash 1214', contextLength: 1048576, priceIn: 0.034, priceOut: 0.6, created: 1797206400, addedAt: '2026-12-20T00:00:00Z' }] }));
   const withKey = () => writeFileSync(join(home, '.dreamcontext', 'voice.json'), JSON.stringify({ openRouterKey: KEY }));
 
-  const run = async (model: string): Promise<Array<Record<string, unknown>>> => {
+  const run = async (model: string, takesCatalog?: (file: string) => boolean): Promise<Array<Record<string, unknown>>> => {
     const f = loadFixture('tool_call_read_only_on_request');
     const inner = replayFactory(f.transcript);
     const frames: Array<Record<string, unknown>> = [];
@@ -121,7 +123,7 @@ describe('C2: the bridge puts the key only in the app-server env', () => {
       { cwd: f.workspace, prompt: f.prompt, surface: 'automation', model },
       {
         write: (line: string) => { for (const l of line.split('\n').filter(Boolean)) { try { frames.push(JSON.parse(l)); } catch { /* not a frame */ } } },
-        env, home, brain: null, envGate: true, listMcp: () => [],
+        env, home, brain: null, envGate: true, listMcp: () => [], ...(takesCatalog ? { takesCatalog } : {}),
         clientFactory: { open: (o: { settings: unknown; environment: NodeJS.ProcessEnv }) => { opened.push({ settings: o.settings as Record<string, unknown>, environment: { ...o.environment } }); return inner.open(o as never); } } as never,
         runtimePolicyOverride: policyFor(f),
       },
@@ -142,6 +144,17 @@ describe('C2: the bridge puts the key only in the app-server env', () => {
     expect(args).not.toContain(KEY);
     expect(JSON.stringify(frames)).not.toContain(KEY);
     expect(JSON.stringify(frames)).not.toContain('Codex');
+  }, 40_000);
+
+  it('the run gets a model list of its own with the real window, only when this Codex reads it', async () => {
+    connect(); withKey();
+    let row: Record<string, unknown> = {};
+    await run(OR_ID, (file) => { row = JSON.parse(readFileSync(file, 'utf-8')).models[0]; return true; });
+    expect(row).toMatchObject({ slug: OR_ID, context_window: 1048576, max_context_window: 1048576 });
+    expect(String(opened[0]!.settings.launchArgs)).toContain('model_catalog_json=');
+    await run(OR_ID, () => false);
+    expect(String(opened[1]!.settings.launchArgs)).not.toContain('model_catalog_json');
+    expect(String(opened[1]!.settings.launchArgs)).toContain('model_context_window=1048576');
   }, 40_000);
 
   it('a ChatGPT Codex start carries no OpenRouter pair and no key', async () => {
@@ -211,5 +224,64 @@ describe('D10 in the bridge: a fake 401 from OpenRouter reads in our words, neve
     expect(all).not.toContain('upstreamleak');
     expect(all).not.toContain('No auth credentials');
     expect(all).not.toContain(KEY);
+  }, 40_000);
+});
+
+describe('with no level asked: a chat sends the model\'s own default, a headless run sends none', () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'dc-or-effort-'));
+    mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+    writeFileSync(join(home, '.dreamcontext', 'openrouter-models.json'), JSON.stringify({ version: 1, models: [{ id: OR_ID, name: 'DeepSeek V4.1 Flash 1214', contextLength: 1048576, priceIn: 0.034, priceOut: 0.6, created: 1797206400, addedAt: '2026-12-20T00:00:00Z', efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' }] }));
+    writeFileSync(join(home, '.dreamcontext', 'voice.json'), JSON.stringify({ openRouterKey: KEY }));
+  });
+  afterEach(() => { rmSync(home, { recursive: true, force: true }); });
+
+  /** The recorded simple turn on the OpenRouter id; the replay refuses a `turn/start` that differs. */
+  function recorded() {
+    const f = loadFixture('simple');
+    const entries = f.transcript.entries.map((e) => JSON.parse(JSON.stringify(e).split(f.model).join(OR_ID)) as typeof e);
+    return { f, transcript: { ...f.transcript, entries } as typeof f.transcript };
+  }
+  const withEffort = (t: ReturnType<typeof recorded>['transcript'], effort: string) => ({
+    ...t,
+    entries: t.entries.map((e) => {
+      const x = e as { type: string; label?: string; frame: { params: Record<string, unknown> } };
+      if (x.type !== 'expect_outbound' || x.label !== 'turn/start') return e;
+      const c = x.frame.params.collaborationMode as { settings: Record<string, unknown> };
+      return { ...x, frame: { ...x.frame, params: { ...x.frame.params, effort, collaborationMode: { ...c, settings: { ...c.settings, reasoning_effort: effort } } } } };
+    }),
+  }) as typeof t;
+
+  it('headless (sleep, an eval): the turn matches the recorded one, which has no effort', async () => {
+    const { f, transcript } = recorded();
+    const lines: string[] = [];
+    await runT3Headless(
+      { cwd: f.workspace, prompt: f.prompt, surface: 'automation', model: OR_ID },
+      { write: (l) => lines.push(l), env: { PATH: process.env.PATH }, home, brain: null, envGate: true, listMcp: () => [], takesCatalog: () => false, clientFactory: replayFactory(transcript), runtimePolicyOverride: policyFor(f) },
+    );
+    expect(JSON.parse(lines[0]!)).toMatchObject({ is_error: false, result: expect.stringContaining('fixture simple ok') });
+  }, 40_000);
+
+  it('a chat: the turn carries the default', async () => {
+    const { f, transcript } = recorded();
+    const input = new PassThrough();
+    const out: Array<Record<string, unknown>> = [];
+    let buf = '';
+    const done = runBridgeStdio(
+      { tool: 'codex', cwd: f.workspace, model: OR_ID, sendDefaultEffort: true, mode: 'bypassPermissions', paneId: 'pane-or-effort' },
+      {
+        input, env: { PATH: process.env.PATH }, home, listMcp: () => [], takesCatalog: () => false,
+        clientFactory: replayFactory(withEffort(transcript, 'high')), runtimePolicyOverride: policyFor(f),
+        write: (l) => { buf += l; let n; while ((n = buf.indexOf('\n')) >= 0) { out.push(JSON.parse(buf.slice(0, n))); buf = buf.slice(n + 1); } },
+      },
+    );
+    const wait = async (p: () => boolean) => { const e = Date.now() + 15_000; while (!p()) { if (Date.now() > e) throw new Error(`timeout: ${JSON.stringify(out).slice(-400)}`); await new Promise((r) => setTimeout(r, 20)); } };
+    await wait(() => out.some((x) => x.dc_ready));
+    input.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: f.prompt }] } }) + '\n');
+    await wait(() => out.some((x) => x.type === 'result'));
+    expect(out.find((x) => x.type === 'result')).toMatchObject({ is_error: false });
+    input.end();
+    await done;
   }, 40_000);
 });

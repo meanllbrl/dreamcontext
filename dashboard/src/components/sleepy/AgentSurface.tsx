@@ -72,7 +72,7 @@ import { quotePath, FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { CHAT_MODE_ROWS, DEFAULT_CHAT_MODE, type ChatMode } from '../../lib/chatModes';
 import { bindChatAgent, chatAgentFor } from '../../lib/chatAgentBinding';
 import { bindChatTool, chatToolFor, noteSuperCannotLead, OPEN_TOOL_CHAT_EVENT, type ChatTool, type OpenToolChatDetail } from '../../lib/chatToolBinding';
-import { OPENROUTER_RAIL, defaultToolId, findRuntimeTool, isDefaultTool, isOpenRouterModel, railOf, sameTool as sameRuntimeTool, toolLabel } from '../../lib/runtimeTools';
+import { OPENROUTER_RAIL, defaultToolId, findRuntimeTool, isDefaultTool, isOpenRouterModel, openRouterEffort, railOf, sameTool as sameRuntimeTool, toolLabel } from '../../lib/runtimeTools';
 import { useAgents, findAgent } from '../../hooks/useAgents';
 import { useWhiteboardList } from '../../hooks/useWhiteboards';
 import { preparePrompt, promptFitsInline, developKickoffPrompt, trainKickoffPrompt, initializerKickoffPrompt } from '../../lib/agentPrompt';
@@ -831,6 +831,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // defect in `resumeChatSession`, fixed by using them).
   const modelForSession = useCallback((s: ChatSession) => sessionModel[s.id] || s.model, [sessionModel]);
   const effortForSession = useCallback((s: ChatSession) => sessionEffort[s.id] || s.effort, [sessionEffort]);
+  // For a restart that waits for the turn's end: the level picked by then, not when it was queued.
+  const effortForSessionRef = useRef(effortForSession);
+  effortForSessionRef.current = effortForSession;
 
   // ── Agent screen (Settings → Agents): Chat (the default) vs Terminal (legacy) — a SWAP,
   // not a superset. `chatView` picks which surface a Claude session opens as, and the chosen
@@ -3990,7 +3993,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       const chat = live;
       noteChatModelPick(chat.claudeId, id);
       setSessionModel((prev) => ({ ...prev, [sid]: id }));
-      const go = () => { resumeChatRef.current?.(chat, undefined, undefined, [], { model: id, effort: '' }); };
+      // The level he picked comes along when the new model has it, else the nearest it has.
+      const go = () => { resumeChatRef.current?.(chat, undefined, undefined, [], { model: id, effort: openRouterEffort(id, effortForSessionRef.current(chat)) }); };
       if (restartWaits(chat)) {
         const off = chat.subscribe(() => {
           if (sessions.current.get(chat.id) !== chat) { off(); return; }

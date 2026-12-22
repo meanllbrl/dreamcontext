@@ -59,7 +59,8 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
   // silently, and the chip would name a level that model does not run.
   const changeModel = (id: string): void => {
     const own = pick.tools.find((t) => t.tool === ownRail);
-    const levels = own ? effortsFor(own, id) : [];
+    // An OpenRouter model's switch restarts the chat, which settles its level (AgentSurface).
+    const levels = own && !own.openRouter ? effortsFor(own, id) : [];
     if (levels.length > 0 && !levels.includes(effort)) onEffortChange(levels.includes('high') ? 'high' : levels[levels.length - 1]!);
     onModelChange(id);
   };

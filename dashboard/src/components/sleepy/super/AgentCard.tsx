@@ -9,7 +9,7 @@ import { useLiveSession } from './liveSession';
 import { AccountLimitRing } from '../chat/UsageRings';
 import { chatAccountOf, modelNameFromId } from '../../../lib/agentComposer';
 import { usePickerTools } from '../../../hooks/usePickerTools';
-import { defaultToolId, isDefaultTool, isOpenRouterModel, sameTool, toolLabel } from '../../../lib/runtimeTools';
+import { defaultToolId, isDefaultTool, isOpenRouterModel, openRouterEffort, sameTool, toolLabel } from '../../../lib/runtimeTools';
 import { ToolMark } from '../chat/model-picker/ModelPicker';
 import { activeRow, variantOf, type PickerToolState } from '../chat/model-picker/pickerModel';
 import { backgroundOf, doingOf, elapsedLabel, lastLineOf, lastLinesOf, chipFromPickerLabel, modelChip, toneOfStatus, type DoingLine } from './superHandover';
@@ -222,7 +222,8 @@ export function childChipParts(catalog: PickerToolState[], session: ChatSession 
   const tool = childTool(session, child);
   const model = (session?.model || child?.model || '').trim();
   if (!model) return null;
-  const effort = session?.model ? session.effort || child?.effort : child?.effort;
+  const asked = session?.model ? session.effort || child?.effort : child?.effort;
+  const effort = isOpenRouterModel(model) ? openRouterEffort(model, asked) : asked;
   // An OpenRouter model is in OpenRouter's rail, never Codex's (plan openrouter-modeller D7).
   const own = catalog.find((x) => (isOpenRouterModel(model) ? x.openRouter : sameTool(x.tool, tool)));
   const row = own ? activeRow(own, model) : null;

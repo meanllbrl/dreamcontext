@@ -38,6 +38,8 @@ export interface ToWireOptions {
    * step: it goes under that sub-agent's card, never into the chat. Absent = one thread (tests).
    */
   readonly threadId?: string;
+  /** The window of `model` before its run reported one (context-window.ts). Absent = unknown. */
+  readonly windowOf?: (model: string) => number | null;
   /** The tool started compacting the chat's thread (Codex announces it; the PreCompact hook runs). */
   readonly onCompacting?: () => void;
   /** A sub-agent step, for its drill-in (`subagent-log.ts`). The frame is what the card replays. */
@@ -314,6 +316,14 @@ export class ToWire {
   private turnUsage: { input: number; cached: number; output: number } | null = null;
   /** The model context in use, from `provider_thread.updated` (`contextUsage.usedTokens`). */
   contextTokens = 0;
+  /** The window the running model reported (`contextUsage.maxTokens`). */
+  private reportedWindow: number | null = null;
+  /** The model the latest turn started on; null before the first. A pick made mid-turn is the next turn's. */
+  private turnModel: string | null = null;
+  /** The running model's window: what its run reported, else what is known of the model, else null. */
+  get contextWindow(): number | null {
+    return this.reportedWindow ?? this.opts.windowOf?.(this.opts.model) ?? null;
+  }
   /** The tool compacted since {@link takeCompacted} last asked: what we sent may be gone. */
   private compacted = false;
   /** The most context seen since the last compaction. */
@@ -367,7 +377,11 @@ export class ToWire {
     };
   }
 
-  setModel(model: string): void {
+  /** `running`: the tool says the turn itself runs on it, not that the next one will. */
+  setModel(model: string, running = false): void {
+    // Another model's window is not this one's.
+    if (model !== this.opts.model) this.reportedWindow = null;
+    if (running && this.turnModel !== null) this.turnModel = model;
     (this.opts as { model: string }).model = model;
   }
 
@@ -390,6 +404,13 @@ export class ToWire {
     } else if (used > this.peakTokens) this.peakTokens = used;
   }
 
+  /** Codex sends it with every usage update; an ACP agent only when it knows its window. */
+  private noteWindow(max: number | null | undefined): void {
+    // A turn begun before a model pick still reports the old model's window.
+    if (this.turnModel !== null && this.turnModel !== this.opts.model) return;
+    if (typeof max === 'number' && max > 0) this.reportedWindow = max;
+  }
+
   /** A fresh thread: nothing measured yet. */
   resetContext(): void {
     this.contextTokens = 0;
@@ -407,6 +428,7 @@ export class ToWire {
   beginTurn(now: number = Date.now()): WireFrame[] {
     if (this.turnOpen) return [];
     this.turnOpen = true;
+    this.turnModel = this.opts.model;
     this.turnStartedAt = now;
     // Calls a turn left open that never reached the roster (it was stopped or failed) are not this turn's.
     this.mainOpen.clear();
@@ -424,6 +446,7 @@ export class ToWire {
         if (this.isChildThread(event.providerThread.appThreadId)) return [];
         const used = event.providerThread.contextUsage?.usedTokens;
         if (typeof used === 'number' && used > 0) this.noteUsed(used);
+        this.noteWindow(event.providerThread.contextUsage?.maxTokens);
         const native = event.providerThread.nativeThreadRef?.nativeId;
         if (native && !this.sessionId) this.sessionId = native;
         return [];
@@ -433,14 +456,16 @@ export class ToWire {
         if (this.isChildThread(event.threadId)) return [];
         // Codex reports the context of its last request per turn (`last.totalTokens`); T3's
         // orchestrator copies it onto the thread's `contextUsage`, which we read above too.
+        const opened = event.providerTurn.status === 'running' ? this.beginTurn(now) : [];
         const usage = event.providerTurn.tokenUsage;
         const used = usage?.usedTokens;
         if (typeof used === 'number' && used > 0) this.noteUsed(used);
+        this.noteWindow(usage?.maxTokens);
         // What a headless run's cost estimate reads (run.ts). A chat never looks at it.
         if (usage && (usage.inputTokens !== undefined || usage.outputTokens !== undefined)) {
           this.turnUsage = { input: usage.inputTokens ?? 0, cached: usage.cachedInputTokens ?? 0, output: usage.outputTokens ?? 0 };
         }
-        return event.providerTurn.status === 'running' ? this.beginTurn(now) : [];
+        return opened;
       }
       case 'subagent.updated': {
         const t = event.subagent;
@@ -810,6 +835,8 @@ export class ToWire {
             // the same way they read Claude's (`contextTokensFromUsage`).
             usage: { input_tokens: this.contextTokens, output_tokens: 0 },
           },
+          // The window that context sits in; null = nobody knows (the ring then shows no percent).
+          dc_context_window: this.contextWindow,
           parent_tool_use_id: null,
           session_id: this.sessionId,
         });
@@ -961,6 +988,7 @@ export class ToWire {
       duration_ms: this.turnStartedAt ? now - this.turnStartedAt : 0,
       total_cost_usd: 0,
       usage: { input_tokens: this.contextTokens, output_tokens: 0 },
+      dc_context_window: this.contextWindow,
       session_id: this.sessionId,
       dc_tool: this.opts.tool,
       ...(this.turnUsage ? { dc_turn_usage: this.turnUsage } : {}),

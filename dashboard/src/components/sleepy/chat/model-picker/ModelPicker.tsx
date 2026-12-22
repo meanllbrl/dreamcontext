@@ -41,8 +41,11 @@ export function accountsTarget(tool: PickerTool): SettingsTarget {
 export interface PickerTarget {
   /** Tools this job cannot run on, with the one-line reason shown in their place. */
   lockedTools?: Partial<Record<PickerTool, string>>;
-  /** The job's own effort levels (Sleep takes low, medium, high). */
+  /** The job's own effort levels (Sleep takes low, medium, high). Such a job sends no level to an
+   *  OpenRouter model, so none is offered there. */
   efforts?: string[];
+  /** The levels this job's setting can store: a model's other levels are not offered. */
+  keeps?: readonly string[];
 }
 
 export interface ModelPickerProps {
@@ -166,7 +169,8 @@ export function ModelPicker(p: ModelPickerProps) {
   useEffect(() => { listRef.current?.querySelector('.mp-row.is-active')?.scrollIntoView({ block: 'nearest' }); }, []);
   // Settings mode: a tool this job cannot run on says why; the job may carry its own effort levels.
   const toolLockedWhy = (t: PickerTool): string | undefined => p.target?.lockedTools?.[t] ?? p.unavailable?.[t];
-  const ownEfforts = p.target?.efforts ?? (own ? effortsFor(own, p.model) : []);
+  const ownEfforts = (own?.openRouter && p.target?.efforts ? [] : p.target?.efforts ?? (own ? effortsFor(own, p.model) : []))
+    .filter((lvl) => !p.target?.keeps || p.target.keeps.includes(lvl));
 
   // A grouped row (one per model, its efforts as chips) sends the id of the chip picked; the chat's
   // effort is the one its current id carries.
@@ -246,6 +250,12 @@ export function ModelPicker(p: ModelPickerProps) {
       </div>
     );
   };
+
+  const effortChip = ownEfforts.length > 0 ? (
+    <button type="button" className={`mp-chip${panel === 'effort' ? ' is-on' : ''}`} aria-expanded={panel === 'effort'} onClick={() => setPanel((x) => (x === 'effort' ? '' : 'effort'))}>
+      <span className="mp-chip-label">Effort</span> {effortLabel(p.effort)}
+    </button>
+  ) : null;
 
   return (
     <div className="chat-cmp-modelmenu mp" role="menu" aria-label="Model and reasoning effort" onKeyDown={onKey} data-testid="model-picker">
@@ -389,18 +399,16 @@ export function ModelPicker(p: ModelPickerProps) {
           {panel === 'key' && tool?.openRouter && <OpenRouterKeyField replace />}
           {tool?.openRouter && !searching ? (
             <div className="mp-chips mp-or-chips">
-              <span className="mp-or-line">Pay per use on your OpenRouter key</span>
+              {rail === cur && effortChip}
+              {/* Beside the effort chip the line is the short one: the row stays one line high. */}
+              <span className="mp-or-line">{rail === cur && effortChip ? 'Pay per use on your key' : 'Pay per use on your OpenRouter key'}</span>
               {!phone && tool.blocker !== 'no-key' && (
                 <button type="button" className="mp-link mp-link--quiet" aria-expanded={panel === 'key'} onClick={() => setPanel((x) => (x === 'key' ? '' : 'key'))}>Key ›</button>
               )}
             </div>
           ) : (
           <div className="mp-chips">
-            {ownEfforts.length > 0 && !own?.openRouter ? (
-              <button type="button" className={`mp-chip${panel === 'effort' ? ' is-on' : ''}`} aria-expanded={panel === 'effort'} onClick={() => setPanel((x) => (x === 'effort' ? '' : 'effort'))}>
-                <span className="mp-chip-label">Effort</span> {effortLabel(p.effort)}
-              </button>
-            ) : <span />}
+            {effortChip ?? <span />}
             {active && !p.target && !(ownChip && own?.openRouter) && (
               <button type="button" className={`mp-chip${panel === 'account' ? ' is-on' : ''}`} aria-expanded={panel === 'account'} onClick={() => setPanel((x) => (x === 'account' ? '' : 'account'))} data-testid="model-picker-account-chip">
                 <span className={`mp-dot${active.state === 'ok' ? '' : ' is-warn'}`} title={tx(active.state === 'ok' ? 'chat.modelPicker.signedIn' : 'chat.modelPicker.needsSignIn')} />

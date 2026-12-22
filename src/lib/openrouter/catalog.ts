@@ -27,6 +27,11 @@ export interface OpenRouterModel {
   /** Unix seconds OpenRouter lists the model as created; null = unknown. */
   created: number | null;
   tools: boolean;
+  /** The reasoning levels OpenRouter lists for the model, lowest first; [] = it takes none.
+   *  Absent = not read yet (a row stored before efforts were kept). */
+  efforts?: string[];
+  /** The level the model runs at when nobody picks one; null = OpenRouter names none. */
+  defaultEffort?: string | null;
 }
 
 export interface ConnectedModel extends Omit<OpenRouterModel, 'tools'> { addedAt: string }
@@ -68,6 +73,47 @@ export function displayName(raw: string, id: string): string {
   return n || id;
 }
 
+/** Reasoning levels, lowest first: the order the picker draws. An unknown word goes last. */
+const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const EFFORT_WORD = /^[a-z]{1,16}$/;
+const effortRank = (e: string): number => { const at = EFFORT_ORDER.indexOf(e); return at < 0 ? EFFORT_ORDER.length : at; };
+
+function cleanEfforts(v: unknown): string[] {
+  const list = Array.isArray(v) ? v.filter((e): e is string => typeof e === 'string' && EFFORT_WORD.test(e)) : [];
+  return [...new Set(list)].slice(0, 16).sort((a, b) => effortRank(a) - effortRank(b));
+}
+
+/** The model's levels from OpenRouter's own `reasoning` block (never a list of ours). A model that
+ *  does not reason unless asked (`default_enabled: false`) starts at `none`. */
+function effortsOf(raw: unknown): { efforts: string[]; defaultEffort: string | null } {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const efforts = cleanEfforts(r.supported_efforts);
+  const def = r.default_enabled === false && efforts.includes('none') ? 'none' : r.default_effort;
+  return { efforts, defaultEffort: typeof def === 'string' && efforts.includes(def) ? def : null };
+}
+
+/** The same two fields as a file of ours stores them; nothing when the row holds none yet. */
+function storedEfforts(r: Record<string, unknown>): Pick<OpenRouterModel, 'efforts' | 'defaultEffort'> {
+  if (!Array.isArray(r.efforts)) return {};
+  const efforts = cleanEfforts(r.efforts);
+  return { efforts, defaultEffort: typeof r.defaultEffort === 'string' && efforts.includes(r.defaultEffort) ? r.defaultEffort : null };
+}
+
+/**
+ * The level a run on this model really takes for `asked`: itself when listed; nothing asked = the
+ * model's own default; a level it lacks = the nearest one below, else above (never `none`, which
+ * would turn its thinking off). '' = send none. Levels not read yet: `asked` as it is.
+ * MIRRORED in `dashboard/src/lib/runtimeTools.ts` (`openRouterEffort`), so the chip says what runs.
+ */
+export function openRouterEffort(m: Pick<OpenRouterModel, 'efforts' | 'defaultEffort'>, asked: string | null | undefined): string {
+  if (!m.efforts) return asked || '';
+  if (asked && m.efforts.includes(asked)) return asked;
+  if (!asked || !EFFORT_ORDER.includes(asked)) return m.defaultEffort ?? '';
+  const real = m.efforts.filter((e) => e !== 'none');
+  const below = real.filter((e) => effortRank(e) < effortRank(asked));
+  return below[below.length - 1] ?? real[0] ?? m.defaultEffort ?? '';
+}
+
 /** One row of OpenRouter's `/models` answer, cleaned; null = not a usable model row. */
 export function cleanApiModel(raw: unknown): OpenRouterModel | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -85,6 +131,7 @@ export function cleanApiModel(raw: unknown): OpenRouterModel | null {
     priceOut: perTok(pricing.completion),
     created: num(r.created),
     tools: params.includes('tools'),
+    ...effortsOf(r.reasoning),
   };
 }
 
@@ -100,6 +147,7 @@ function cleanConnected(raw: unknown): ConnectedModel | null {
     priceIn: num(r.priceIn),
     priceOut: num(r.priceOut),
     created: num(r.created),
+    ...storedEfforts(r),
     addedAt: text(r.addedAt, 40),
   };
 }
@@ -186,12 +234,46 @@ export function disconnectModel(id: string, home: string = homedir()): boolean {
   return writeConnected(next, home);
 }
 
+const LEVELS_CHECK_MS = 60 * 60 * 1000;
+const LEVELS_RETRY_MS = 60 * 1000;
+const levelsCheckedAt = new Map<string, number>();
+
+/**
+ * Keep each connected model's levels as OpenRouter lists them now: fills a row connected before
+ * levels were kept, and follows a later change. Asked at most hourly (every minute while a row has
+ * none). No answer changes nothing.
+ */
+export async function refreshConnectedEfforts(opts: { home?: string; fetchImpl?: typeof fetch; now?: () => Date } = {}): Promise<void> {
+  const home = opts.home ?? homedir();
+  const rows = connectedModels(home);
+  if (!rows.length) return;
+  const now = (opts.now?.() ?? new Date()).getTime();
+  const wait = rows.some((m) => !m.efforts) ? LEVELS_RETRY_MS : LEVELS_CHECK_MS;
+  if (now - (levelsCheckedAt.get(home) ?? 0) < wait) return;
+  levelsCheckedAt.set(home, now);
+  const cat = await openRouterCatalog({ home, fetchImpl: opts.fetchImpl, now: opts.now });
+  if (cat.stale) return;
+  const byId = new Map(cat.models.map((m) => [m.id, m]));
+  let changed = false;
+  // Read again: a model may have been connected or disconnected while the list was fetched.
+  const next = connectedModels(home).map((m) => {
+    const live = byId.get(m.id);
+    if (!live?.efforts || (m.efforts?.join() === live.efforts.join() && m.defaultEffort === live.defaultEffort)) return m;
+    changed = true;
+    return { ...m, efforts: live.efforts, defaultEffort: live.defaultEffort ?? null };
+  });
+  if (changed) writeConnected(next, home);
+}
+
 // ─── OpenRouter's list (D4) ───────────────────────────────────────────────────────────────
 
 export interface CatalogRead { models: OpenRouterModel[]; fetchedAt: string | null; stale: boolean }
 
-function readCache(home: string): { models: OpenRouterModel[]; fetchedAt: string | null } {
-  const raw = readJson(catalogCachePath(home)) as { fetchedAt?: unknown; models?: unknown } | null;
+/** 2 = rows carry their reasoning levels; an older file is fetched again, and still serves offline. */
+const CACHE_VERSION = 2;
+
+function readCache(home: string): { models: OpenRouterModel[]; fetchedAt: string | null; current: boolean } {
+  const raw = readJson(catalogCachePath(home)) as { version?: unknown; fetchedAt?: unknown; models?: unknown } | null;
   const models = Array.isArray(raw?.models)
     ? (raw!.models as unknown[]).map((m) => {
       if (!m || typeof m !== 'object') return null;
@@ -199,11 +281,11 @@ function readCache(home: string): { models: OpenRouterModel[]; fetchedAt: string
       const id = asOpenRouterId(r.id);
       return id ? {
         id, name: text(r.name, 120) || id, contextLength: num(r.contextLength), priceIn: num(r.priceIn),
-        priceOut: num(r.priceOut), created: num(r.created), tools: r.tools === true,
+        priceOut: num(r.priceOut), created: num(r.created), tools: r.tools === true, ...storedEfforts(r),
       } satisfies OpenRouterModel : null;
     }).filter((m): m is OpenRouterModel => m !== null)
     : [];
-  return { models, fetchedAt: typeof raw?.fetchedAt === 'string' ? raw.fetchedAt : null };
+  return { models, fetchedAt: typeof raw?.fetchedAt === 'string' ? raw.fetchedAt : null, current: raw?.version === CACHE_VERSION };
 }
 
 let inFlight: Promise<CatalogRead> | null = null;
@@ -212,9 +294,9 @@ let inFlight: Promise<CatalogRead> | null = null;
 export async function openRouterCatalog(opts: { home?: string; fetchImpl?: typeof fetch; now?: () => Date; force?: boolean } = {}): Promise<CatalogRead> {
   const home = opts.home ?? homedir();
   const now = (opts.now?.() ?? new Date()).getTime();
-  const cached = readCache(home);
+  const { current, ...cached } = readCache(home);
   const age = cached.fetchedAt ? now - Date.parse(cached.fetchedAt) : Infinity;
-  if (!opts.force && cached.models.length && age < CATALOG_TTL_MS) return { ...cached, stale: false };
+  if (!opts.force && current && cached.models.length && age < CATALOG_TTL_MS) return { ...cached, stale: false };
   if (inFlight && !opts.fetchImpl) return inFlight;
   const run = (async (): Promise<CatalogRead> => {
     try {
@@ -225,7 +307,7 @@ export async function openRouterCatalog(opts: { home?: string; fetchImpl?: typeo
       const models = (Array.isArray(body.data) ? body.data : []).map(cleanApiModel).filter((m): m is OpenRouterModel => m !== null);
       if (!models.length) throw new Error('empty list');
       const fetchedAt = new Date(now).toISOString();
-      writeJson(catalogCachePath(home), { version: 1, fetchedAt, models });
+      writeJson(catalogCachePath(home), { version: CACHE_VERSION, fetchedAt, models });
       return { models, fetchedAt, stale: false };
     } catch {
       return { ...cached, stale: true };

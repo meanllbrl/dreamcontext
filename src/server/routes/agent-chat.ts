@@ -5144,6 +5144,8 @@ export function startChatSession(
 
   /** The model this Super's argv resolved from its saved source, then what a switch set. */
   let superRunModel = spawnModel;
+  /** The model this chat runs on now (a live switch moves it): a level is gated by ITS own list. */
+  let liveModel = spawnModel;
   /**
    * Eco Plus turned on or off while this Super runs (plan eco-plus D4, K5): before a turn, when
    * nothing is in flight, the saved model is resolved again and a changed result is sent as a
@@ -5158,6 +5160,7 @@ export function startChatSession(
     if (!want.model || want.model === superRunModel) return;
     if (!writeStdin({ type: 'control_request', request_id: randomUUID(), request: { subtype: 'set_model', model: want.model } })) return;
     superRunModel = want.model;
+    liveModel = want.model;
     if (want.lowered) appendLowered({ site: opts.agent ? 'member-super' : 'super', session: chatRegistryId, from: baseModel, to: want.model });
   };
 
@@ -7662,6 +7665,7 @@ export function startChatSession(
       const model = sanitizeModel(msg.model);
       const requestId = sanitizeControlId(msg.requestId) || randomUUID();
       if (model) {
+        liveModel = model;
         writeStdin({ type: 'control_request', request_id: requestId, request: { subtype: 'set_model', model } });
       }
       return;
@@ -7705,7 +7709,7 @@ export function startChatSession(
     // on 2.1.218; the slash command is handled locally by the CLI, which replies with a
     // synthetic "Set effort level to <level>" assistant frame — also empirically verified).
     if (msg.type === 'setEffort' && typeof msg.effort === 'string') {
-      const effort = sanitizeEffort(msg.effort);
+      const effort = sanitizeEffort(msg.effort, { tool: bridgeTool ?? 'claude', model: liveModel });
       if (effort) {
         // Delivered as a USER frame (there is no effort control request on 2.1.218), so it
         // starts a turn — the CLI answers with a synthetic assistant bubble and a `result`.

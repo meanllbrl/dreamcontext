@@ -178,3 +178,4 @@
 }
 .mp-or-chips { align-items: center; justify-content: space-between; font-size: 12.5px; }
 .mp-or-chips .mp-or-line { font-size: 12.5px; }
+.mp-or-chips .mp-link { flex: 0 0 auto; white-space: nowrap; }

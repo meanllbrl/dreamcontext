@@ -9,9 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  CATALOG_TTL_MS, catalogCachePath, cleanApiModel, connectModel, connectedModels, connectedPath, disconnectModel, displayName,
+  CATALOG_TTL_MS, catalogCachePath, cleanApiModel, connectModel, connectedModels, connectedPath, disconnectModel, displayName, openRouterEffort, refreshConnectedEfforts,
   openRouterCatalog, openRouterModel, openRouterTurnCost, resolveQuery, searchModels, searchRuns, wordsNameModel,
 } from '../../src/lib/openrouter/catalog.js';
+import { effortsAnyAccount } from '../../src/lib/model-catalog.js';
 import { ownToolHere, ownToolOf } from '../../src/lib/super/model-route.js';
 
 const D1214 = 'deepseek/deepseek-v4.1-flash-1214';
@@ -19,7 +20,7 @@ const D1214 = 'deepseek/deepseek-v4.1-flash-1214';
 /** OpenRouter's `/models` rows, in its own shape (prices per token as strings). */
 const API = [
   { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek: DeepSeek V4.1 Flash', created: 1795000000, context_length: 1048576, pricing: { prompt: '0.00000003', completion: '0.0000005' }, supported_parameters: ['tools', 'temperature'] },
-  { id: D1214, name: 'DeepSeek: DeepSeek V4.1 Flash 1214', created: 1797206400, context_length: 1048576, pricing: { prompt: '0.000000034', completion: '0.0000006' }, supported_parameters: ['tools', 'tool_choice'] },
+  { id: D1214, name: 'DeepSeek: DeepSeek V4.1 Flash 1214', created: 1797206400, context_length: 1048576, pricing: { prompt: '0.000000034', completion: '0.0000006' }, supported_parameters: ['tools', 'tool_choice'], reasoning: { mandatory: false, default_enabled: true, supported_efforts: ['max', 'high', 'low', 'none'], default_effort: 'high' } },
   { id: `${D1214}:tee`, name: 'DeepSeek: DeepSeek V4.1 Flash 1214 (TEE)', created: 1797206401, context_length: 1048576, pricing: { prompt: '0.00000005', completion: '0.0000008' }, supported_parameters: ['tools'] },
   { id: `${D1214}:batch`, name: 'DeepSeek: DeepSeek V4.1 Flash 1214 (batch)', created: 1797206402, context_length: 1048576, pricing: { prompt: '0.00000001', completion: '0.0000003' }, supported_parameters: ['tools'] },
   { id: 'deepseek/deepseek-r9-distill-1214', name: 'DeepSeek: R9 Distill 1214', created: 1797100000, context_length: 65536, pricing: { prompt: '0.0000001', completion: '0.0000002' }, supported_parameters: ['temperature'] },
@@ -69,6 +70,43 @@ describe('the list and the search (D4)', () => {
     expect(late.stale).toBe(true);
     expect(late.models.length).toBe(6);
     expect(late.fetchedAt).toBe(T0.toISOString());
+  });
+});
+
+describe('reasoning levels (OpenRouter\'s own list per model)', () => {
+  it('reads each model\'s levels lowest first with its default; none listed = none', () => {
+    const levels = (reasoning: unknown) => { const m = cleanApiModel({ id: 'a/b', name: 'x', reasoning })!; return [m.efforts, m.defaultEffort]; };
+    expect(levels({ supported_efforts: ['max', 'high', 'low', 'none'], default_effort: 'high' })).toEqual([['none', 'low', 'high', 'max'], 'high']);
+    expect(levels({ mandatory: false, default_enabled: true })).toEqual([[], null]);
+    expect(levels(undefined)).toEqual([[], null]);
+    expect(levels({ supported_efforts: ['high; rm', 7, 'low'], default_effort: 'max' })).toEqual([['low'], null]);
+    // A model that does not think unless asked starts at none, whatever its default level is.
+    expect(levels({ default_enabled: false, supported_efforts: ['high', 'none'], default_effort: 'high' })).toEqual([['none', 'high'], 'none']);
+  });
+
+  it('a run takes the asked level when listed, the default when none is asked, else the nearest', () => {
+    const m = { efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' };
+    expect(['max', 'none', '', undefined, 'medium', 'xhigh', 'minimal', 'ultra'].map((e) => openRouterEffort(m, e)))
+      .toEqual(['max', 'none', 'high', 'high', 'low', 'high', 'low', 'high']);
+    expect(openRouterEffort({ efforts: [], defaultEffort: null }, 'high')).toBe('');
+    expect(openRouterEffort({}, 'high')).toBe('high'); // not read yet: his pick goes as it is
+  });
+
+  it('fills a model connected before levels were kept, past a fresh cache of the old shape; offline changes nothing', async () => {
+    mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+    const old = { id: D1214, name: 'DeepSeek V4.1 Flash 1214', contextLength: 1048576, priceIn: 0.034, priceOut: 0.6, created: 1797206400 };
+    writeFileSync(connectedPath(home), JSON.stringify({ version: 1, models: [{ ...old, addedAt: 'x' }] }));
+    writeFileSync(catalogCachePath(home), JSON.stringify({ version: 1, fetchedAt: T0.toISOString(), models: [{ ...old, tools: true }] }));
+    expect(openRouterModel(D1214, home)!.efforts).toBeUndefined();
+    await refreshConnectedEfforts({ home, fetchImpl: downFetch, now: () => T0 });
+    expect(openRouterModel(D1214, home)!.efforts).toBeUndefined();
+    await refreshConnectedEfforts({ home, fetchImpl: okFetch, now: () => T0 }); // asked again within the minute: no call
+    expect(calls).toBe(1);
+    await refreshConnectedEfforts({ home, fetchImpl: okFetch, now: () => new Date(T0.getTime() + 61_000) });
+    expect(openRouterModel(D1214, home)).toMatchObject({ efforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high', addedAt: 'x', priceOut: 0.6 });
+    // The chat's effort gate reads the same row, so `none` reaches the run, on Codex only.
+    expect(effortsAnyAccount('codex', D1214, home)).toEqual(['none', 'low', 'high', 'max']);
+    expect(effortsAnyAccount('claude', D1214, home)).toEqual([]);
   });
 });
 

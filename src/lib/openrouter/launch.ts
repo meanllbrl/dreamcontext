@@ -18,8 +18,9 @@ export interface ConfigPair { key: string; value: string }
 
 const toml = (s: string): string => JSON.stringify(s);
 
-/** The `-c` pairs of an OpenRouter run. `ownerExclude` = his own `shell_environment_policy.exclude`. */
-export function openRouterLaunch(o: { model: string; contextLength?: number | null; ownerExclude?: readonly string[] }): ConfigPair[] {
+/** The `-c` pairs of an OpenRouter run. `ownerExclude` = his own `shell_environment_policy.exclude`;
+ *  `catalogFile` = the run's own model list (`codex-catalog.ts`), without which Codex caps the window at 272,000. */
+export function openRouterLaunch(o: { model: string; contextLength?: number | null; ownerExclude?: readonly string[]; catalogFile?: string | null }): ConfigPair[] {
   const headers = Object.entries(OPENROUTER_HEADERS).map(([k, v]) => `${toml(k)}=${toml(v)}`).join(',');
   const exclude = [...new Set([...(o.ownerExclude ?? []), OPENROUTER_KEY_ENV])];
   const pairs: ConfigPair[] = [
@@ -33,6 +34,7 @@ export function openRouterLaunch(o: { model: string; contextLength?: number | nu
   if (o.contextLength && Number.isInteger(o.contextLength) && o.contextLength > 0) {
     pairs.push({ key: 'model_context_window', value: String(o.contextLength) });
   }
+  if (o.catalogFile) pairs.push({ key: 'model_catalog_json', value: toml(o.catalogFile) });
   pairs.push({ key: 'shell_environment_policy.exclude', value: `[${exclude.map(toml).join(',')}]` });
   return pairs;
 }

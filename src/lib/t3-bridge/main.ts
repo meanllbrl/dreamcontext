@@ -53,6 +53,7 @@ export async function runBridgeChat(o: T3ChatOptions, claudeKit?: ClaudeKit): Pr
       // No model asked for: the account's own default, else the first model Codex cached for it.
       model: o.model || (o.tool === 'antigravity' ? '' : o.tool === 'claude' ? 'sonnet' : codexStartModel()),
       ...(o.effort ? { effort: o.effort } : {}),
+      sendDefaultEffort: true,
       mode: o.mode,
       paneId: o.pane ?? '',
       ...(o.resume ? { resume: o.resume } : {}),
@@ -83,7 +84,7 @@ export async function runBridgeChat(o: T3ChatOptions, claudeKit?: ClaudeKit): Pr
         // Only a turn that finished may be sent on by its checks: never one the owner stopped.
         const canContinue = frame.is_error !== true && !frame.dc_limit && frame.terminal_reason !== 'aborted';
         brain?.turnEnded(session.nativeThreadId, transcript, typeof frame.result === 'string' ? frame.result : '', { canContinue });
-        return eco.onResult(session.nativeThreadId, session.wire.contextTokens);
+        return eco.onResult(session.nativeThreadId, session.wire.contextTokens, session.wire.contextWindow);
       },
       ...(brain ? { brain } : {}),
       transcriptFor: (id) => (o.tool === 'codex' ? findCodexRollout(id) : o.tool === 'antigravity' ? writeAntigravityTranscript(id, o.account || 'primary') : null),

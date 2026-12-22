@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { runsSurface, usePickerTools } from '../../../hooks/usePickerTools';
 import { useRuntimeTools } from '../../../hooks/useAgentCapabilities';
 import { effortLabel } from '../../../lib/agentComposer';
-import { isDefaultTool, railOf, sameTool, wireToolOfRail } from '../../../lib/runtimeTools';
+import { isDefaultTool, isOpenRouterModel, openRouterEffort, railOf, sameTool, wireToolOfRail } from '../../../lib/runtimeTools';
 import { ModelPicker, ToolMark, type PickerTarget, type SettingsTarget } from '../../sleepy/chat/model-picker/ModelPicker';
 import { rowLabelFor, type PickerTool, type PickerToolState } from '../../sleepy/chat/model-picker/pickerModel';
 import './ModelChip.css';
@@ -76,7 +76,11 @@ export function ModelChip<T extends string = PickerTool>({ value, fallback, inhe
     : target ?? {};
 
   const shownModel = value.model || fallback?.model || '';
-  const shownEffort = value.effort || fallback?.effort || '';
+  // An OpenRouter model shows its own level, never the fallback's (Codex's). A job with its own
+  // levels (Sleep) sends that model none, so it shows none.
+  const shownEffort = isOpenRouterModel(shownModel)
+    ? (target?.efforts ? '' : openRouterEffort(shownModel, value.effort, runtime))
+    : value.effort || fallback?.effort || '';
   const dim = inherited || (!value.model && !value.effort);
   // A Codex value on an OpenRouter model is OpenRouter's: its mark and its connected name.
   const rail = railOf(value.tool, shownModel);

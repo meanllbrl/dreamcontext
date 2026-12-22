@@ -79,6 +79,8 @@ export interface BridgeSessionOptions {
   readonly tool: 'codex' | 'claude' | InstanceTool;
   readonly cwd: string;
   readonly model: string;
+  /** The window of a model before its run reported one (context-window.ts). */
+  readonly windowOf?: (model: string) => number | null;
   readonly effort?: string;
   readonly mode: string;
   /** The pane's stable id: T3's app thread id, so every T3 id stays scoped to this pane. */
@@ -493,7 +495,7 @@ export class BridgeSession {
     this.mode = opts.mode;
     this.model = opts.model;
     this.effort = opts.effort ?? '';
-    this.wire = new ToWire({ tool: opts.tool, model: opts.model, cwd: opts.cwd, permissionMode: opts.mode, threadId: opts.paneId, ...(opts.onSidechain ? { onSidechain: opts.onSidechain } : {}), ...(opts.onCompacting ? { onCompacting: opts.onCompacting } : {}) });
+    this.wire = new ToWire({ tool: opts.tool, model: opts.model, cwd: opts.cwd, permissionMode: opts.mode, threadId: opts.paneId, ...(opts.windowOf ? { windowOf: opts.windowOf } : {}), ...(opts.onSidechain ? { onSidechain: opts.onSidechain } : {}), ...(opts.onCompacting ? { onCompacting: opts.onCompacting } : {}) });
   }
 
   static async open(opts: BridgeSessionOptions): Promise<BridgeSession> {
@@ -587,7 +589,7 @@ export class BridgeSession {
     // What the agent really runs on, its own default included (Antigravity with no model asked):
     // every later `system/init` names it, so the chat's composer and its Super card show it. The
     // selection we send stays as asked, so an account default keeps following the account.
-    const runsOn = (model: string): void => { if (/^[A-Za-z0-9._[\]-]{1,80}$/.test(model) || isOpenRouterId(model)) this.wire.setModel(model); };
+    const runsOn = (model: string): void => { if (/^[A-Za-z0-9._[\]-]{1,80}$/.test(model) || isOpenRouterId(model)) this.wire.setModel(model, true); };
     const open = Effect.gen(function* () {
       const kit = opts.tool === 'claude' ? opts.claudeKit : undefined;
       const adapter = instanceKit ? (yield* instanceKit.createInstance({
