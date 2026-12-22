@@ -220,7 +220,7 @@ body {
 .dc-grid--2:has(> .dc-card), .dc-grid--2:has(> .dc-option),
 .dc-grid--3:has(.dc-p), .dc-grid--3:has(.dc-list),
 .dc-grid--3:has(> .dc-card), .dc-grid--3:has(> .dc-option) {
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
 }
 /* The same floor for a cell holding a picture, a stack or a box the page drew itself (a
    mockup, a phone, a screenshot): half of a 700px pane cut two app mockups down the middle
@@ -636,7 +636,7 @@ body {
    pane (~48 characters each) and stacks everywhere narrower, where one column reads at 67.
    An option that is a title and three short bullets loses nothing by stacking; an option
    that is a paragraph gains everything. The briefing asks for the short kind. */
-.dc-compare { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); align-items: stretch; }
+.dc-compare { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); align-items: stretch; }
 .dc-option {
   padding: 14px 16px;
   border: 1px solid var(--color-border);
@@ -910,6 +910,170 @@ html[data-dc-mode="full"] { font-size: calc(var(--chat-text, 14px) * 1.07); }
 }
 @container (max-width: 340px) {
   .dc-grid--2, .dc-grid--3, .dc-grid--4 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ═══ Report — ONE finished page, not loose parts (owner 2026-12-22, look A "plain") ═══
+
+   A page an agent opens for the owner: what came out and the decision wanted at the top, one
+   claim and one picture per finding, file names and wide tables in a closed end. It is written
+   by `dreamcontext report new` (src/lib/report/template.ts) and checked before it opens
+   (src/lib/report/check.ts), so its class names are a contract with both.
+
+     <article class="dc-report">
+       <header class="dc-report-top"> kicker · h1 · lede · ask </header>
+       <section class="dc-report-section"> h2 · dc-report-say · dc-report-figure </section>
+       <section class="dc-report-section dc-report-finding"> dc-report-finding-no + a div </section>
+       <footer class="dc-report-end"><details>…</details></footer>
+     </article>
+
+   Colour has two meanings and lives on marks, never on words: accent = the proposal or the
+   value now, warning = the problem. It is its own container, so a phone and a narrow panel
+   lay out alike. Sizes are rem like the rest of the kit (14px root: 0.929 = 13, 1.215 = 17). */
+.dc-report {
+  --dc-report-fix: var(--color-accent);
+  --dc-report-problem: var(--color-warning);
+  --dc-report-rest: color-mix(in srgb, var(--color-text) 14%, var(--color-bg));
+  container-type: inline-size;
+  max-width: 880px;
+  margin-inline: auto;
+  font-size: 1.215rem;
+  line-height: 1.6;
+  color: var(--color-text);
+  overflow-wrap: break-word;
+}
+.dc-report :where(h1, h2, h3, p, figure, dl, dd) { margin: 0; }
+.dc-report :where(h1, h2, h3) { font-family: var(--font-family-display); letter-spacing: -0.022em; text-wrap: balance; }
+.dc-report :where(h2) { font-size: clamp(1.715rem, 3.7cqi, 2.215rem); line-height: 1.2; font-weight: 700; max-width: 26ch; }
+.dc-report :where(h3) { font-size: 1.215rem; line-height: 1.3; font-weight: 650; }
+.dc-report :where(small) { font-size: 1rem; }
+
+.dc-report-top { padding: 8px 0 40px; }
+.dc-report-top h1 { font-size: clamp(2.143rem, 5.6cqi, 3.286rem); line-height: 1.12; font-weight: 750; margin-top: 12px; max-width: 19ch; }
+.dc-report-kicker { font-size: 1rem; font-weight: 600; color: var(--color-text-secondary); }
+.dc-report-lede { font-size: 1.358rem; line-height: 1.5; color: var(--color-text-secondary); margin-top: 16px; max-width: 56ch; }
+.dc-report-ask {
+  margin-top: 28px;
+  padding: 20px 24px;
+  border-radius: var(--radius-xl);
+  border: 1px solid color-mix(in srgb, var(--dc-report-fix) 45%, var(--color-border));
+  background: color-mix(in srgb, var(--dc-report-fix) 14%, var(--color-bg));
+}
+.dc-report-ask > b { display: block; font-size: 1rem; font-weight: 650; color: var(--color-text-secondary); }
+.dc-report-ask > p { font-family: var(--font-family-display); font-size: 1.5rem; line-height: 1.35; font-weight: 650; letter-spacing: -0.01em; margin-top: 4px; }
+
+.dc-report-section { padding: 44px 0; border-top: 1px solid var(--color-border); }
+.dc-report-say { margin-top: 10px; color: var(--color-text-secondary); max-width: 60ch; }
+.dc-report-figure { margin-top: 28px; }
+/* A finding: its number hangs in the margin on a wide page and sits on top on a phone. */
+.dc-report-finding { display: grid; grid-template-columns: 56px minmax(0, 1fr); }
+.dc-report-finding-no { font-family: var(--font-family-display); font-size: 2.215rem; line-height: 1.2; font-weight: 700; color: var(--dc-report-fix); }
+
+/* Now / next: both drawings visible, never behind a tab. Without panes: any pair side by side. */
+.dc-report-duo { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dc-report-pane { min-width: 0; padding: 20px; border: 1px solid var(--color-border); border-radius: var(--radius-xl); background: var(--color-bg-secondary); }
+.dc-report-pane--next { border-color: color-mix(in srgb, var(--dc-report-fix) 55%, var(--color-border)); }
+.dc-report-pane > h3 { font-size: 1.286rem; font-weight: 700; }
+.dc-report-pane > p { font-size: 1.072rem; line-height: 1.45; color: var(--color-text-secondary); margin-top: 4px; }
+.dc-report-pane .dc-graph { margin: 16px auto 0; max-width: 440px; }
+
+/* A few outcomes side by side: a big word or number, a small one under it (<small>). A tile is
+   never narrower than its longest word: the row wraps first ("12.400" lost its last digit under
+   the next tile), and only a word wider than the whole row breaks. */
+.dc-report-tiles { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.dc-report-tile {
+  flex: 1 1 0;
+  min-width: auto;
+  max-width: 100%;
+  box-sizing: border-box;
+  min-height: 84px;
+  padding: 8px 6px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  font-family: var(--font-family-display);
+  font-size: 2rem;
+  line-height: 1.1;
+  font-weight: 700;
+  background: var(--dc-report-rest);
+}
+.dc-report-tile > small { font-family: var(--font-family); font-size: 0.929rem; font-weight: 500; }
+.dc-report-tile--good { background: color-mix(in srgb, var(--dc-report-fix) 24%, var(--color-bg)); }
+.dc-report-tile--late { background: color-mix(in srgb, var(--dc-report-problem) 24%, var(--color-bg)); }
+.dc-report-tile--none { background: transparent; border: 2px dashed var(--dc-report-problem); font-size: 1.429rem; }
+
+/* A bar against its target: `<div class="dc-report-goal" style="--dc-now:58%;--dc-target:80%">
+   <span>name</span><strong>58%</strong><i></i></div>`. No target written = no mark. */
+.dc-report-goal { --dc-now: 0%; --dc-target: 0%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 16px; font-size: 1.143rem; font-weight: 550; line-height: 1.4; }
+.dc-report-goal + .dc-report-goal { margin-top: 22px; }
+.dc-report-goal > span { min-width: 0; }
+.dc-report-goal > strong { font-family: var(--font-family-display); font-size: 1.572rem; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dc-report-goal > i { grid-column: 1 / -1; position: relative; height: 18px; margin-top: 8px; border-radius: 9px; background: var(--dc-report-rest); }
+.dc-report-goal > i::before { content: ""; position: absolute; inset: 0 auto 0 0; width: min(var(--dc-now), 100%); border-radius: 9px; background: var(--dc-report-fix); }
+.dc-report-goal--problem > i::before { background: var(--dc-report-problem); }
+.dc-report-goal[style*="--dc-target"] > i::after { content: ""; position: absolute; top: -5px; bottom: -5px; left: min(var(--dc-target), 100% - 3px); width: 3px; border-radius: 2px; background: var(--color-text); }
+
+/* So many of so many: one cell each, `<i>` plain, the problem (--on) or the right fit (--fit). */
+.dc-report-cells { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; }
+.dc-report-cells + h3 { margin-top: 18px; }
+.dc-report-figure:not(.dc-report-duo) > div:has(> .dc-report-cells) + div:has(> .dc-report-cells) { margin-top: 18px; }
+.dc-report-cells > i { height: 44px; border-radius: 10px; background: var(--dc-report-rest); }
+.dc-report-cells > .dc-report-cell--on, .dc-report-key .dc-report-cell--on { background: var(--dc-report-problem); }
+.dc-report-cells > .dc-report-cell--fit, .dc-report-key .dc-report-cell--fit { background: var(--dc-report-fix); }
+
+.dc-report-key { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 16px; font-size: 1rem; line-height: 1.45; color: var(--color-text-secondary); }
+.dc-report-key > span { display: inline-flex; align-items: center; gap: 8px; }
+.dc-report-key i { flex: none; width: 14px; height: 14px; border-radius: 4px; background: var(--dc-report-rest); }
+.dc-report-key .dc-report-key-target { width: 3px; height: 18px; border-radius: 2px; background: var(--color-text); }
+
+.dc-report-steps { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.dc-report-step { min-width: 0; padding: 20px; border: 1px solid var(--color-border); border-radius: var(--radius-xl); background: var(--color-bg-secondary); }
+.dc-report-step > h3 { font-size: 1.286rem; font-weight: 700; }
+.dc-report-step > p { font-size: 1.072rem; line-height: 1.5; color: var(--color-text-secondary); margin-top: 8px; }
+
+/* The quiet end: closed by default, the only home for paths, codes and wide tables. */
+.dc-report-end { padding: 32px 0 16px; border-top: 1px solid var(--color-border); font-size: 1.072rem; overflow-wrap: anywhere; }
+.dc-report-end summary { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; font-weight: 600; color: var(--color-text-secondary); list-style: none; }
+.dc-report-end summary::-webkit-details-marker { display: none; }
+.dc-report-end summary::before { content: "+"; width: 20px; font-size: 1.429rem; }
+.dc-report-end details[open] > summary::before { content: "\2212"; }
+.dc-report-end summary:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.dc-report-end details > * + * { margin-top: 14px; }
+.dc-report-end dt { font-weight: 600; }
+.dc-report-end dd + dt { margin-top: 14px; }
+.dc-report-end dd { margin-top: 2px; color: var(--color-text-secondary); }
+
+/* The older kit parts were sized for a block inside a chat; in a report nothing is under 13px
+   and supporting text is 14px. SVG text is viewBox units: max() keeps it off the rem scale. */
+.dc-report :is(.dc-chip, .dc-label, .dc-divider-label, .dc-table th, .dc-edge-label, .dc-step::before,
+  .dc-axis-row, .dc-bar-value, .dc-funnel-bar, span.dc-tip, div.dc-tip) { font-size: 0.929rem; }
+.dc-report .dc-step::before { font-size: 0.929rem; }
+.dc-report :is(.dc-muted, .dc-caption, .dc-figcaption, .dc-stat-label, .dc-stat-note, .dc-card-sub, .dc-tl-when,
+  .dc-legend, .dc-funnel-step, .dc-funnel-drop, .dc-table, .dc-kv, .dc-bar, .dc-delta, .dc-pros, .dc-cons, .dc-btn, .dc-tab,
+  .dc-code, .dc-pre, .dc-empty, .dc-callout, .dc-node, .dc-flow-node) { font-size: 1rem; }
+.dc-report :is(.dc-axis-text, .dc-tip-text) { font-size: max(13px, 0.929rem); }
+/* Colour stays on the mark, the words keep the page's ink: a warn chip measured 2.3:1 on light. */
+.dc-report :is(.dc-chip--accent, .dc-chip--good, .dc-chip--bad, .dc-chip--warn, .dc-delta--up, .dc-delta--down) { color: var(--color-text); }
+/* The bar's own ground as its ink: white on the dark theme's light violet measured 2.7:1. */
+.dc-report .dc-funnel-bar { color: var(--color-bg); box-sizing: border-box; min-width: max-content; }
+/* A name is read whole: it wraps where a chat's narrow block would cut it. */
+.dc-report .dc-bar-label { white-space: normal; overflow: visible; }
+.dc-report .dc-low-sample { opacity: 0.75; }
+
+@container (max-width: 780px) {
+  .dc-report-duo:has(> .dc-report-pane) { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 620px) {
+  .dc-report-duo, .dc-report-steps, .dc-report-finding { grid-template-columns: minmax(0, 1fr); }
+  .dc-report-duo:not(:has(> .dc-report-pane)) { gap: 24px; }
+  .dc-report-finding-no { font-size: 1.572rem; margin-bottom: 4px; }
+  .dc-report-section { padding: 36px 0; }
+  .dc-report-lede { font-size: 1.286rem; }
+  .dc-report-ask { padding: 18px 20px; }
+  .dc-report-ask > p { font-size: 1.358rem; }
+  /* A chain that runs downwards stays narrow and centred, so its words stay at reading size. */
+  .dc-report-chain { max-width: 210px; margin-inline: auto; }
 }
 
 /* ═══ THE DOCUMENT RHYTHM — deliberately the LAST thing in this stylesheet ═══

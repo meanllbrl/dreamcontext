@@ -55,7 +55,7 @@ function superTurn(text) {
     const steps = [
       cli('super', 'open', 'task', 'ship-the-share-sheet'),
       cli('super', 'open', 'image', 'pics/release-diagram.png', '--size', 'large'),
-      cli('super', 'open', 'web', 'mockups/share-sheet-before-after.html'),
+      cli('super', 'open', 'web', '--as-is', 'mockups/share-sheet-before-after.html'),
       cli('super', 'open', 'whiteboard', 'share-flow'),
       // A page opens side by side since 0.34.0 (an automatic half); the cards-at-their-sizes proof needs the floating stage.
       cli('super', 'half', '--off'),

@@ -53,7 +53,7 @@ function fill(tag) {
   const steps = [
     cli('super', 'open', 'image', 'shots/' + tag + '-a.png', 'shots/' + tag + '-b.png', '--group', 'Ledger shots ' + tag),
     cli('super', 'open', 'image', 'shots/' + tag + '-c.png', '--no-group'),
-    cli('super', 'open', 'web', 'docs/' + tag + '.html', '--no-group'),
+    cli('super', 'open', 'web', '--as-is', 'docs/' + tag + '.html', '--no-group'),
     cli('super', 'open', 'pdf', 'docs/' + tag + '.pdf', '--no-group'),
     cli('super', 'delegate', '--prompt', 'CHILD ' + tag, '--brief', 'Ledger export ' + tag),
   ];

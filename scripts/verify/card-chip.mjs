@@ -74,7 +74,7 @@ async function superTurn(text) {
   if (text.startsWith('[super handover]')) {
     mk(process.cwd() + '/_dream_context/tmp/super', { recursive: true });
     writeFileSync(process.cwd() + '/_dream_context/tmp/super/plan.html', '<!doctype html><body style="font:16px system-ui;padding:16px"><h1>Tek ekip önerisi</h1><p>Karttaki rapor.</p></body>');
-    const a = cli('super', 'open', 'web', '_dream_context/tmp/super/plan.html', '--title', 'Tek ekip önerisi');
+    const a = cli('super', 'open', 'web', '--as-is', '_dream_context/tmp/super/plan.html', '--title', 'Tek ekip önerisi');
     const b = cli('super', 'open', 'image', '_dream_context/tmp/super/odeme.png', '--title', 'Ödeme ekranı taslağı');
     let ids = [];
     for (const r of [a, b]) { try { ids.push(JSON.parse(r.stdout).container.id); } catch {} }

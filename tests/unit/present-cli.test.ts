@@ -65,9 +65,15 @@ describe('present() routes by the server\'s answer', () => {
     superChat = true;
     const r = await present({ refs: ['a.png', 'b.png', 'docs/page.html'] }, env());
     expect(r.status).toBe(200);
-    expect(seen.map((s) => s.path)).toEqual(['/api/panel/v/present', '/api/super/v/open', '/api/super/v/open']);
-    expect(seen[1].body).toEqual({ kind: 'image', refs: ['a.png', 'b.png'], present: true });
-    expect(seen[2].body).toEqual({ kind: 'web', ref: 'docs/page.html' });
+    expect(seen.map((s) => s.path)).toEqual(['/api/panel/v/present', '/api/super/v/open', '/api/super/v/open', '/api/super/v/open']);
+    // The page is looked at before the pictures open: a refusal never leaves half a set.
+    expect(seen[1].body).toEqual({ kind: 'web', refs: ['docs/page.html'], checkOnly: true });
+    expect(seen[2].body).toEqual({ kind: 'image', refs: ['a.png', 'b.png'], present: true });
+    expect(seen[3].body).toEqual({ kind: 'web', ref: 'docs/page.html' });
+
+    seen.length = 0;
+    await present({ refs: ['a.png', 'docs/page.html'], asIs: true }, env());
+    expect(seen.slice(1).map((s) => s.body)).toEqual([{ kind: 'image', ref: 'a.png', present: true }, { kind: 'web', ref: 'docs/page.html', asIs: true }]);
   });
 
   it('outside a chat: refused without a call', async () => {

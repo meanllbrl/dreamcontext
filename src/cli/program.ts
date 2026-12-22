@@ -44,6 +44,7 @@ import { registerAppCommand } from './commands/app.js';
 import { registerAssistantCommand } from './commands/assistant.js';
 import { registerWindowCommand } from './commands/window.js';
 import { registerPresentCommand } from './commands/present.js';
+import { registerReportCommand } from './commands/report.js';
 import { registerVoiceCommand } from './commands/voice.js';
 import { registerSuperCommand } from './commands/super.js';
 import { registerThreadsCommand } from './commands/threads.js';
@@ -114,6 +115,7 @@ export function createProgram(): Command {
   registerAssistantCommand(program);
   registerWindowCommand(program);
   registerPresentCommand(program);
+  registerReportCommand(program);
   registerVoiceCommand(program);
   registerSuperCommand(program);
   registerThreadsCommand(program);

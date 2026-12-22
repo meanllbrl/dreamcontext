@@ -71,9 +71,9 @@ const MAIN = `
   const head = text.lastIndexOf('<owner-msg') >= 0 ? text.slice(0, text.lastIndexOf('<owner-msg')) : text;
   const said = head.trim().split('\\n').pop() || '';
   if (/planı göster/i.test(said)) {
-    await call(['super', 'open', 'web', 'reports/plan.html']);
+    await call(['super', 'open', 'web', '--as-is', 'reports/plan.html']);
     await call(['super', 'open', 'image', 'shots/one.png', 'shots/two.png']);
-    await call(['super', 'open', 'web', 'reports/long.html', '--title', ${JSON.stringify(LONG_TITLE)}]);
+    await call(['super', 'open', 'web', '--as-is', 'reports/long.html', '--title', ${JSON.stringify(LONG_TITLE)}]);
     return 'Plan hazır: rapor, iki ekran görüntüsü ve uzun inceleme sahnede.';
   }
   if (/yeni resmi göster/i.test(said)) {

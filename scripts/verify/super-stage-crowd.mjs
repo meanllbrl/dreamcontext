@@ -219,7 +219,7 @@ try {
   ok('the Super is up', await until(async () => existsSync(TOKEN_FILE), 60000));
   superCli('open', 'agenda', '--size', 'large');
   for (const [sec, text] of [['waiting', 'Pick the receipt currency'], ['waiting', 'Approve the coupon copy'], ['now', 'Eight jobs are running'], ['now', 'Export check after the CSV job']]) superCli('note', 'add', sec, text);
-  const w = superCli('open', 'web', 'pages/missed.html', '--size', 'large', '--title', 'Pocket Ledger: missed topics');
+  const w = superCli('open', 'web', '--as-is', 'pages/missed.html', '--size', 'large', '--title', 'Pocket Ledger: missed topics');
   const webId = () => record().containers.find((c) => c.kind === 'web')?.id;
   ok('the web card opened', await until(async () => !!webId(), 20000), w.out);
   superCli('float', webId());

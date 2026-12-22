@@ -39,7 +39,7 @@ const SAMPLE_MS = Number(process.env.VERIFY_SAMPLE_MS || 3000);
 const PAGE = '_dream_context/tmp/kit/plan.html';
 
 const MAIN = `
-  if (text.startsWith('[super handover]')) { report({ kind: 'verb', steps: [cli('super', 'open', 'web', ${JSON.stringify(PAGE)})] }); return 'arranged'; }
+  if (text.startsWith('[super handover]')) { report({ kind: 'verb', steps: [cli('super', 'open', 'web', '--as-is', ${JSON.stringify(PAGE)})] }); return 'arranged'; }
   const busy = text.match(/GO-BUSY\\s+(\\d+)/);
   if (busy) {
     for (let i = 1; i <= Number(busy[1]); i++) {

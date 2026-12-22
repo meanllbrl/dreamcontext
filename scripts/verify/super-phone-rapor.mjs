@@ -72,7 +72,7 @@ process.stdin.on('data', (c) => {
     row({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
     let said = 'Tamam.';
     if (text.startsWith('RAPOR')) {
-      const r = cli('super', 'open', 'web', 'tmp/paket-detay/rapor.html', '--card');
+      const r = cli('super', 'open', 'web', '--as-is', 'tmp/paket-detay/rapor.html', '--card');
       tool('toolu_open' + (++n), 'dreamcontext super open web tmp/paket-detay/rapor.html --card', (r.stdout || '') + (r.stderr || ''));
       said = ${JSON.stringify(ANSWER)};
     }

@@ -10,26 +10,27 @@ description: >-
 # draw
 
 One engine (`scripts/build_excalidraw.js`, ~45 builders) draws Excalidraw files and whiteboards:
-you pass data, it emits a valid board and audits it. This page routes; the references hold depth.
+you pass data, it emits a valid board and audits it. The references hold depth.
 
 ## 1. Which part
 
 - **A whiteboard** (`_dream_context/whiteboards/`, any `dreamcontext whiteboard` command): the loop
   below; `dreamcontext whiteboard kit` for the types; `kit --topic <name>` for one section of
-  [references/whiteboards.md](references/whiteboards.md) (placing, widgets, agent cards, recipes).
+  [whiteboards.md](references/whiteboards.md) (placing, widgets, agent cards, recipes).
 - **A standalone file** (`.excalidraw.md`, Obsidian, a knowledge diagram, a wireframe):
-  [references/excalidraw.md](references/excalidraw.md); [references/format.md](references/format.md).
-- **A drawing that is only part of a Chat answer** ("sync akışını çiz"): a `dream-html` `dc-graph` in
-  the reply, [references/chat-html.md](references/chat-html.md). Kept ("kaydet", a board) = above.
+  [excalidraw.md](references/excalidraw.md); [format.md](references/format.md).
+- **A drawing that is only part of a Chat answer**: a `dream-html` `dc-graph` in
+  the reply, [chat-html.md](references/chat-html.md). Kept ("kaydet", a board) = above.
+- **A report page he opens**: `dreamcontext report new`, [report-page.md](references/report-page.md).
 
 A number (MRR, signups, a trend) is a live `insight` widget (`whiteboard add <board> insight --ref
 <slug>`), never a chart of today's values; a note is a caption.
 
 ## 2. The board loop (read a piece, never the whole board)
 
-1. `whiteboard show <board>`: a small board whole, a big one as an outline of sections.
+1. `whiteboard show <board>`: a small board whole, a big one as an outline.
 2. `show <board> --section <id>` for the part you work on; the owner's selection comes as a board
-   reference, or `whiteboard focus <board> --ids <a,b>`. `--all` only when you truly need everything.
+   reference, or `whiteboard focus <board> --ids <a,b>`. `--all` only when you need everything.
 3. Write: `draw --spec` (`--replace <section>` redraws it in place), `add`, `update <id>`
    (`--image new.png` swaps a picture).
 4. Screens: `whiteboard mockup <board> a.html b.html --section <tag>` shoots and places them and

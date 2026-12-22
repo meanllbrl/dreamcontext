@@ -66,7 +66,7 @@ function superTurn(text) {
   if (text.includes('[super handover]')) {
     const ids = [];
     for (const [slug] of ${JSON.stringify(PAGES)}) {
-      const r = bash('super', 'open', 'web', 'site/' + slug + '.html');
+      const r = bash('super', 'open', 'web', '--as-is', 'site/' + slug + '.html');
       try { ids.push(JSON.parse(r.out.slice(r.out.indexOf('{'))).container.id); } catch { ids.push(''); }
     }
     writeFileSync(${JSON.stringify(IDS)}, JSON.stringify(ids));

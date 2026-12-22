@@ -52,7 +52,7 @@ export function superKindOf(ref: string): 'image' | 'pdf' | 'video' | 'web' | 'b
   return 'web';
 }
 
-export interface PresentBody { refs: string[]; title?: string; titles?: string[]; layout?: string }
+export interface PresentBody { refs: string[]; title?: string; titles?: string[]; layout?: string; asIs?: boolean }
 
 /** The Super's calls for one `present`: one `open` per kind, in the refs' order. */
 export function superOpenCalls(b: PresentBody): Array<Record<string, unknown>> {
@@ -65,7 +65,7 @@ export function superOpenCalls(b: PresentBody): Array<Record<string, unknown>> {
     groups.set(kind, g);
   });
   return [...groups].map(([kind, g]) => {
-    const present = kind === 'image' || kind === 'pdf' || kind === 'video' ? { present: true } : {};
+    const present = kind === 'image' || kind === 'pdf' || kind === 'video' ? { present: true } : kind === 'web' && b.asIs ? { asIs: true } : {};
     const titled = g.titles.some(Boolean);
     return g.refs.length === 1
       ? { kind, ref: g.refs[0], ...present, ...(b.title || g.titles[0] ? { title: b.title ?? g.titles[0] } : {}) }
@@ -78,7 +78,14 @@ export async function present(b: PresentBody, env: NodeJS.ProcessEnv = process.e
   const r = await callPanel('present', { ...b }, env);
   if (r.status !== 409 || r.body.error !== 'super_chat') return r;
   const out: Record<string, unknown>[] = [];
-  for (const call of superOpenCalls(b)) {
+  const calls = superOpenCalls(b);
+  // Pages among other files are looked at before anything opens: a refusal never leaves half a set.
+  const pages = b.refs.filter((x) => panelKindOf(x) === 'html' && !isWebRef(x));
+  if (calls.length > 1 && pages.length && !b.asIs) {
+    const s = await callSuper('open', { kind: 'web', refs: pages, checkOnly: true }, env);
+    if (s.status >= 400 || s.status === 0 || s.body.ok === false) return s;
+  }
+  for (const call of calls) {
     const s = await callSuper('open', call, env);
     if (s.status >= 400 || s.status === 0 || s.body.ok === false) return s;
     out.push((s.body.result ?? s.body) as Record<string, unknown>);
@@ -103,13 +110,15 @@ export function registerPresentCommand(program: Command): void {
     .option('--title <text>', 'The tab\'s name')
     .option('--titles <a|b|c>', 'One label per file, in order, separated by |')
     .option('--layout <name>', 'spotlight | compare | filmstrip (unnamed, 2+ pictures open as a filmstrip)')
-    .action((refs: string[], o: { title?: string; titles?: string; layout?: string }) => {
+    .option('--as-is', 'Show an HTML page without the look the app takes first (`dreamcontext report check`); a refusal (report_not_ready) names what to fix')
+    .action((refs: string[], o: { title?: string; titles?: string; layout?: string; asIs?: boolean }) => {
       if (!refs.length) { print({ status: 400, body: { ok: false, error: 'invalid_args', message: 'name at least one file or a web address' } }); return; }
       const body: PresentBody = {
         refs,
         ...(o.title ? { title: o.title } : {}),
         ...(o.titles ? { titles: o.titles.split('|').map((t) => t.trim()) } : {}),
         ...(o.layout ? { layout: o.layout } : {}),
+        ...(o.asIs ? { asIs: true } : {}),
       };
       return present(body).then(print);
     });

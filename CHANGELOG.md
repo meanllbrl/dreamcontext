@@ -2,6 +2,11 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [Unreleased]
+
+- **Reports you can read.** Every agent (Claude, Codex, Gemini) starts a report from one template with `dreamcontext report new`: result and decision first, one picture per finding, technical detail closed at the end. The app looks at a page at phone and panel width before it opens for you; one that is not ready goes back to the agent with what to fix (`--as-is` opens it anyway).
+- **Fixed:** a diagram in a tab no longer turns into plain boxes after you leave the tab and come back.
+
 ## [0.50.7] - 2026-12-21
 
 Stable release: everything from the 0.50.1-0.50.6 betas except Memory V2, plus the fixes since.

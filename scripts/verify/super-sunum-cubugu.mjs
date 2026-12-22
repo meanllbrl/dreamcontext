@@ -62,7 +62,7 @@ const report = (o) => appendFileSync(${JSON.stringify(REPORTS)}, JSON.stringify(
 function superTurn(text) {
   if (text.includes('[super handover]')) {
     const r = bash('super', 'open', 'image', 'tmp/a.png', 'tmp/b.png', 'tmp/c.png', 'tmp/d.png', '--group', 'Koyu ve açık tema, üstüne gelince ve normal hâlleri yan yana', '--titles', 'Koyu: normal|Koyu: üstüne gelince|Açık: normal|Açık: üstüne gelince', '--present');
-    const q = bash('super', 'open', 'web', 'site/odeme.html', '--title', 'Ödeme ekranı');
+    const q = bash('super', 'open', 'web', '--as-is', 'site/odeme.html', '--title', 'Ödeme ekranı');
     let id = '';
     try { id = JSON.parse(q.out.slice(q.out.indexOf('{'))).container.id; } catch {}
     const p = bash('super', 'present', id);

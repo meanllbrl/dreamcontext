@@ -404,6 +404,8 @@ describe('the kit diagram engine', () => {
     expect(KIT_GRAPH).toContain('if (!g.dcBox) { layout(g); return; }');
     // The observer routes through the debounce, never straight to layout().
     expect(KIT_GRAPH).toContain("!== g.getAttribute('data-laid-width')) resized(g);");
+    // …so a graph cleared in a hidden tab must drop that width, or it comes back as plain boxes.
+    expect(KIT_GRAPH).toMatch(/g\.style\.height = '';[\s\S]{0,400}g\.removeAttribute\('data-laid-width'\);/);
   });
 
   it('breaks cycles instead of looping, and draws the back edge dashed', () => {

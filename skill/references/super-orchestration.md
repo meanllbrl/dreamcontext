@@ -164,8 +164,9 @@ LAST act of the turn, no text after it (a later line lands above the card and pu
 line before it that a question waits. `reached: false`: one short line is fine.
 
 **Information he must read is a report card, never a question** (2026-10-30: a 7-item plan in a
-preview was cut off, "okuyamıyorum"). Write it as a page
-(`_dream_context/tmp/super/<topic>.html`, the `dc-` kit, no `<style>`: the card adds margins), `super open web <path> --title "<name>"`.
+preview was cut off, "okuyamıyorum"). `dreamcontext report new <topic> --title "<claim>"` writes the
+page: fill it, `super open web <path> --title "<name>"`. The app looks at it first;
+`report_not_ready` names what to fix (`--as-is` opens it anyway).
 He reads it on a 390 px phone as on the Mac: text, lists and tables stay fluid (no fixed
 `width:<px>`, only `max-width`); a desktop mockup keeps its real width in ONE block, which the viewer
 scales down like a picture (never squeeze it into a fluid width, never split it into side-by-side

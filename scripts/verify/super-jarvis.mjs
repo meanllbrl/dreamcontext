@@ -65,8 +65,8 @@ async function superTurn(text) {
   const [, verb, a, b] = m;
   const steps = [];
   if (verb === 'DELEGATE') steps.push(cli('super', 'delegate', '--prompt', a + ' ' + b, '--brief', 'Site ' + b));
-  if (verb === 'OPENOWN') steps.push(cli('super', 'open', 'web', 'http://127.0.0.1:' + a));
-  if (verb === 'OPENWEB') steps.push(cli('super', 'open', 'web', a));
+  if (verb === 'OPENOWN') steps.push(cli('super', 'open', 'web', '--as-is', 'http://127.0.0.1:' + a));
+  if (verb === 'OPENWEB') steps.push(cli('super', 'open', 'web', '--as-is', a));
   if (verb === 'CLOSE') steps.push(cli('super', 'close', a));
   if (verb === 'FLOAT') steps.push(cli('super', 'half', '--off'));
   report({ kind: 'owner-' + verb.toLowerCase(), steps });

@@ -53,10 +53,11 @@ describe('/api/panel/v/:verb — a chat presents on its own panel only', () => {
     ctx = join(project, '_dream_context');
     mkdirSync(join(ctx, 'state'), { recursive: true });
     mkdirSync(join(project, 'docs'), { recursive: true });
-    writeFileSync(join(project, 'docs', 'page.html'), '<p>hi</p>');
+    writeFileSync(join(project, 'docs', 'page.html'), '<meta name="dc-page" content="mockup"><p>hi</p>');
     for (const n of ['a', 'b', 'c']) writeFileSync(join(project, 'docs', `${n}.png`), 'png');
     writeFileSync(join(dir, 'secret.png'), 'outside');
     symlinkSync(join(dir, 'secret.png'), join(project, 'docs', 'link.png'));
+    process.env.DREAMCONTEXT_CHROMIUM = join(dir, 'no-chromium'); // the look itself: report-gate.test.ts
     resetWindowControl();
     resetChatPanelsForTests();
     framesA.length = 0;
@@ -65,6 +66,7 @@ describe('/api/panel/v/:verb — a chat presents on its own panel only', () => {
     superToken = mintWindowToken({ send: () => true, vault: 'Orbit', contextRoot: ctx, sessionId: 'sup-1', mode: 'super' }).token;
   });
   afterEach(() => {
+    delete process.env.DREAMCONTEXT_CHROMIUM;
     resetWindowControl();
     resetChatPanelsForTests();
     rmSync(dir, { recursive: true, force: true });
