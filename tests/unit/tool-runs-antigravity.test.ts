@@ -16,7 +16,7 @@ import { agentGuardRefuses, isAgentSession } from '../../src/lib/owner-guard-cli
 import { agentSessionId, inAgentSession } from '../../src/lib/session-id.js';
 import { setHookTool } from '../../src/lib/hook-tool.js';
 import { judgeFor } from '../../src/cli/commands/hook.js';
-import { runJudge } from '../../src/lib/recall-judge.js';
+import { killLiveJudges, liveJudgeCount, runJudge } from '../../src/lib/recall-judge.js';
 import { forgetThread } from '../../src/lib/t3-bridge/run.js';
 import { withEphemeralThreads, type ClientFactory } from '../../src/lib/t3-bridge/session.js';
 import { recordThreadTurn } from '../../src/lib/t3-bridge/instance-threads.js';
@@ -133,7 +133,9 @@ describe('recall under another tool', () => {
         const o = await toolJudgeOpts(tool);
         const c = o.commandFor!('PROMPT');
         expect(c.file).not.toMatch(/claude/);
-        expect(c.args.join(' ')).toContain('--surface ask --prompt=PROMPT');
+        expect(c.args.join(' ')).toContain('--surface ask --prompt-file=-');
+        expect(c.args.join(' ')).not.toContain('PROMPT');
+        expect(c.stdin).toBe('PROMPT');
         expect(c.args[c.args.indexOf('--model') + 1]).toBe(model);
         expect(c.args).toContain('--ephemeral');
         expect(c.args).not.toContain('--account');
@@ -150,8 +152,8 @@ describe('recall under another tool', () => {
   });
 
   it('the judge stops before the bridge kills the hook, counted from the hook start', () => {
-    expect(toolJudgeDeadline('codex', 100_000, 2_000)).toBe(98_000 + 15_000 - TOOL_HOOK_RESERVE_MS);
-    expect(toolJudgeDeadline('antigravity', 100_000, 2_000)).toBe(98_000 + 30_000 - TOOL_HOOK_RESERVE_MS);
+    expect(toolJudgeDeadline('codex', 100_000, 2_000)).toBe(98_000 + 15_000 - TOOL_HOOK_RESERVE_MS.codex);
+    expect(toolJudgeDeadline('antigravity', 100_000, 2_000)).toBe(98_000 + 30_000 - TOOL_HOOK_RESERVE_MS.antigravity);
   });
 
   it('a command in a bridge chat knows its account; anywhere else there is none', () => {
@@ -162,6 +164,7 @@ describe('recall under another tool', () => {
 
   it('a refusal the run states keeps its reason', () => {
     expect(toolJudgeCause('{}', 'Antigravity is signed out. Sign in from the model picker')).toBe('not signed in');
+    expect(toolJudgeCause('{}', 'unexpected status 401 Unauthorized: Missing bearer')).toBe('not signed in');
     expect(toolJudgeCause('{"dc_capacity":{}}', 'x')).toBe('rate limited');
     expect(toolJudgeCause('{}', 'Run `dreamcontext install --tool codex --global` once')).toMatch(/^could not start: run `dreamcontext install/);
     expect(toolJudgeCause('{}', '')).toBe('no result');
@@ -188,6 +191,19 @@ describe('recall under another tool', () => {
     while (!existsSync(mark) && Date.now() - t < 15_000) await new Promise((x) => setTimeout(x, 50));
     expect(existsSync(mark)).toBe(true);
     expect(await runJudge('p', Date.now() + 20_000, child(`console.log('NO'); process.exitCode = 1`))).toMatchObject({ outcome: 'failed', cause: 'not signed in' });
+  }, 40_000);
+
+  it.skipIf(process.platform === 'win32')('a caller that ends early asks its tool judge to stop, so it still cleans up', async () => {
+    const mark = join(home, 'cut');
+    const up = join(home, 'up');
+    const run = runJudge('p', Date.now() + 20_000, child(`process.on('SIGTERM', () => { require('fs').writeFileSync(${JSON.stringify(mark)}, ''); process.exit(0); }); require('fs').writeFileSync(${JSON.stringify(up)}, ''); setInterval(() => {}, 1000)`));
+    const until = async (f: string) => { const t = Date.now(); while (!existsSync(f) && Date.now() - t < 15_000) await new Promise((x) => setTimeout(x, 50)); };
+    await until(up);
+    killLiveJudges();
+    expect(liveJudgeCount()).toBe(0);
+    await until(mark);
+    expect(existsSync(mark)).toBe(true);
+    await run;
   }, 40_000);
 
   it('an ephemeral Codex run asks for a thread that is never stored, and changes no other request', async () => {

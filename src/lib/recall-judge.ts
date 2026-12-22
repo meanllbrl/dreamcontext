@@ -376,14 +376,18 @@ function stopGracefully(pid: number): void {
 
 /** Process groups of judges still running in this process: killed on exit, SIGTERM and SIGINT. */
 const liveGroups = new Set<number>();
+/** Those of them that clean up by themselves (`graceful`): asked to stop, never killed outright. */
+const gracefulGroups = new Set<number>();
 let exitHooked = false;
 
 export function killLiveJudges(): void {
   for (const pid of liveGroups) {
+    if (gracefulGroups.has(pid)) { stopGracefully(pid); continue; }
     try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
     try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
   }
   liveGroups.clear();
+  gracefulGroups.clear();
 }
 
 function hookProcessExit(): void {
@@ -506,7 +510,7 @@ export function runJudge(prompt: string, deadlineAt: number, o: RunJudgeOpts = {
       resolveP({ outcome: 'failed', text: '', usd: 0, ms: now() - t0, cause: causeOf((e as Error).message, '', '', true, null) });
       return;
     }
-    if (child.pid !== undefined) liveGroups.add(child.pid);
+    if (child.pid !== undefined) { liveGroups.add(child.pid); if (o.graceful) gracefulGroups.add(child.pid); }
     const timer = setTimeout(() => {
       timedOut = true;
       if (o.graceful && child.pid !== undefined) {

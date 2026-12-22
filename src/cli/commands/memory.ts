@@ -2,7 +2,7 @@ import { AGENT_CHAT_ENV, FIRST_READ_ENV } from '../../lib/automations/types.js';
 import { QUICK_RECALL_SCOPE, QUICK_RECALL_SCOPE_ENV, quickReadable } from '../../lib/whiteboards/quick-readable.js';
 import { Command } from 'commander';
 import { judgeFor } from './hook.js';
-import { judgeName, toolJudgeOpts } from '../../lib/recall-tool-judge.js';
+import { judgeCause, judgeName, toolJudgeOpts } from '../../lib/recall-tool-judge.js';
 import { sessionTool, sessionToolAccount } from '../../lib/session-id.js';
 import { agentJudgedRecall, type AgentJudged } from '../../lib/recall-agent-judged.js';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, statSync, writeFileSync, unlinkSync } from 'node:fs';
@@ -335,7 +335,7 @@ async function printJudgedRecall(
   const { whenLinesLookup } = await import('../../lib/when-lines.js');
   const r = await agentJudgedRecall(root, query, { ...(types ? { types } : {}), ...(minLevel ? { minLevel } : {}), whenLines: whenLinesLookup(root), ...(judge === 'claude' ? {} : { judge: await toolJudgeOpts(judge, sessionToolAccount()) }) });
   if (r.outcome !== 'picked') {
-    console.error(chalk.dim(`  (--judge: ${r.outcome.replace(/_/g, ' ')}${r.cause ? ` (${r.cause})` : ''}; plain search below)`));
+    console.error(chalk.dim(`  (--judge: ${r.outcome.replace(/_/g, ' ')}${r.cause ? ` (${judgeCause(judge, r.cause)})` : ''}; plain search below)`));
     return false;
   }
   // A judge that picked nothing at "must" or "helps" is no answer: the ranked list had hits (the judge

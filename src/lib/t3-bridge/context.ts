@@ -35,7 +35,7 @@ import type { AppContext } from './stdio.js';
 export type HookName = 'session-start' | 'user-prompt-submit' | 'stop' | 'post-tool-use' | 'pre-compact';
 
 /** Runs one hook, returns its stdout; null = it did not finish (timed out, or failed printing nothing). Injectable for tests. */
-export type HookRunner = (name: HookName, input: Record<string, unknown>, o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<string | null>;
+export type HookRunner = (name: HookName, input: Record<string, unknown>, o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal }) => Promise<string | null>;
 
 /** A hook that would block the owner's turn longer than this is skipped for that turn. */
 export const PROMPT_HOOK_TIMEOUT_MS = 15_000;
@@ -142,6 +142,8 @@ export function cliHookRunner(node: string, cli: string): HookRunner {
       return;
     }
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } finish(null); }, o.timeoutMs);
+    // The owner pressed Stop: SIGTERM, so the hook asks its judge to stop and clean up; nobody waits for that.
+    o.signal?.addEventListener('abort', () => { clearTimeout(timer); try { child.kill('SIGTERM'); } catch { /* gone */ } finish(null); }, { once: true });
     child.stdout.on('data', (c: Buffer) => { if (out.length < 400_000) out += c.toString('utf-8'); });
     child.on('error', () => { clearTimeout(timer); finish(null); });
     child.on('close', (code) => { clearTimeout(timer); finish(code === 0 || out ? out : null); });
@@ -261,12 +263,13 @@ export class BrainContext {
     else if (!this.brain && root) this.tell('snapshot', `This chat is running without the project's brain: the snapshot ${out === null ? 'did not finish' : 'came back empty'}. It is read again after /clear or in a new chat.`);
   }
 
-  /** The app context one owner turn carries: the snapshot, plus what the prompt hook printed for it. */
-  async prompt(text: string, threadId: string): Promise<AppContext[]> {
+  /** The app context one owner turn carries: the snapshot, plus what the prompt hook printed for it. `signal`: the owner stopped the turn. */
+  async prompt(text: string, threadId: string, signal?: AbortSignal): Promise<AppContext[]> {
     const out: AppContext[] = [];
     if (this.brain) out.push({ key: 'dreamcontext-brain', text: this.brain });
     if (!this.run) return out;
-    const printed = await this.run('user-prompt-submit', { hook_event_name: 'UserPromptSubmit', prompt: text, session_id: threadId, cwd: this.o.cwd, ...(this.o.tool ? { dc_tool: this.o.tool } : {}), ...(this.o.account ? { dc_account: this.o.account } : {}) }, { cwd: this.o.cwd, env: this.env, timeoutMs: promptHookTimeoutMs(this.o.tool) });
+    const printed = await this.run('user-prompt-submit', { hook_event_name: 'UserPromptSubmit', prompt: text, session_id: threadId, cwd: this.o.cwd, ...(this.o.tool ? { dc_tool: this.o.tool } : {}), ...(this.o.account ? { dc_account: this.o.account } : {}) }, { cwd: this.o.cwd, env: this.env, timeoutMs: promptHookTimeoutMs(this.o.tool), ...(signal ? { signal } : {}) });
+    if (signal?.aborted) return out;
     if (printed === null) this.tell('prompt', 'Memory recall did not run for this message: the prompt hook did not finish. This note is not repeated if it happens again in this chat.');
     const ctx = hookContext(printed);
     if (ctx) out.push({ key: 'dreamcontext-prompt', text: ctx });

@@ -35,15 +35,18 @@ export function promptTool(format: string | null, input: Record<string, unknown>
   return format === 'antigravity' || input.dc_tool === 'antigravity' ? 'antigravity' : 'codex';
 }
 
-/** Kept back from the bridge's hook timeout for what the hook still does after its judge (the BM25 fallback, printing). */
-export const TOOL_HOOK_RESERVE_MS = 3_000;
+/**
+ * Kept back from the bridge's hook timeout for what the hook still does after its judge (the BM25 fallback,
+ * printing). Measured under load: up to 2.5 s. Codex answers near its limit, so it keeps the smaller one.
+ */
+export const TOOL_HOOK_RESERVE_MS: Readonly<Record<ToolJudge, number>> = { codex: 3_000, antigravity: 4_000 };
 
 /**
  * Epoch ms a tool's judge must finish by. The bridge kills a prompt hook at {@link promptHookTimeoutMs}
  * and the turn then loses everything the hook would have printed, so the judge stops before that.
  */
 export function toolJudgeDeadline(judge: ToolJudge, now: number = Date.now(), uptimeMs: number = process.uptime() * 1000): number {
-  return now - uptimeMs + promptHookTimeoutMs(judge) - TOOL_HOOK_RESERVE_MS;
+  return now - uptimeMs + promptHookTimeoutMs(judge) - TOOL_HOOK_RESERVE_MS[judge];
 }
 
 /** A judge's working folder: its own (the Gemini agent writes its hook files into it), never the Claude judge's empty one. */
@@ -52,7 +55,7 @@ const TOOL_JUDGE_DIR = 'dreamcontext-tool-judge-calls';
 /** What a refused or failed run said, as a short cause; the first three are lasting (hook.ts: the model-free rule answers). */
 export function toolJudgeCause(stdout: string, text: string): string {
   if (/"dc_(limit|capacity)"/.test(stdout)) return 'rate limited';
-  if (/signed out|not signed in|sign in/i.test(text)) return 'not signed in';
+  if (/signed out|not (signed|logged) in|sign in|401 unauthori[sz]ed/i.test(text)) return 'not signed in';
   if (/install --tool codex --global/.test(text)) return 'could not start: run `dreamcontext install --tool codex --global` once';
   if (/needs Node|could not load|did not start/i.test(text)) return `could not start: ${text.slice(0, 40)}`;
   return text.trim().slice(0, 60) || 'no result';
@@ -76,9 +79,9 @@ export async function toolJudgeOpts(judge: ToolJudge, account?: string | null): 
     // The run is a session of its own, never one of the owner's.
     env: { ...claudeEnv(), [SPAWNED_ENV]: 'other' },
     commandFor: (prompt) => {
-      const c = askCommand({ tool: judge, write: false, model, ...(effort ? { effort } : {}), ...(account ? { account } : {}), ephemeral: true, cwd: cwd ?? '', prompt }, prompt);
+      const c = askCommand({ tool: judge, write: false, model, ...(effort ? { effort } : {}), ...(account ? { account } : {}), ephemeral: true, promptOnStdin: true, cwd: cwd ?? '', prompt }, prompt);
       if ('error' in c) throw new Error(c.error);
-      return { ...c, stdin: '' };
+      return { ...c, stdin: prompt };
     },
     parse: (stdout) => {
       const d = readAskOutput(stdout);
@@ -89,11 +92,13 @@ export async function toolJudgeOpts(judge: ToolJudge, account?: string | null): 
   };
 }
 
+/** The runner words its causes for claude; under another tool the program is that tool's. */
+export const judgeCause = (judge: JudgeTool, cause: string): string => cause.replace(/\bclaude\b/g, judge);
+
 /** Why a turn's judge gave no answer, for the header (no parentheses or commas: hook-latency.ts parses it). */
 export function judgeMissed(judge: JudgeTool, outcome: string, cause?: string): string {
   const why = outcome === 'judge_timeout' || outcome === 'judge_no_time' || outcome === 'judge_late' ? 'too slow'
     : outcome === 'judge_unusable' ? 'unreadable answer'
-      // The runner words its causes for claude; under another tool the program is that tool's.
-      : (cause ?? 'failed').replace(/\bclaude\b/g, judge).replace(/[(),]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
+      : judgeCause(judge, cause ?? 'failed').replace(/[(),]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
   return `${judgeName(judge)}: ${why}`;
 }

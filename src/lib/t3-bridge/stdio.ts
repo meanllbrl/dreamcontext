@@ -424,7 +424,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     const req = (f.request ?? f.response) as { subtype?: unknown; request_id?: unknown } | undefined;
     try { appendFileSync(debugFile, `${new Date().toISOString()} ${dir} ${String(f.type)}${f.subtype ? `/${String(f.subtype)}` : ''}${req?.subtype ? ` ${String(req.subtype)}` : ''}${req?.request_id ? ` ${String(req.request_id).slice(-12)}` : ''}\n`); } catch { /* best effort */ }
   };
-  const keepsThread = isInstanceTool(args.tool);
+  const keepsThread = isInstanceTool(args.tool) && !args.ephemeral;
   const titler = new TabTitler(deps.tabWantsTitle ?? (() => false));
   /** A turn just ended with the tab unnamed: ask once, out of sight, then send only the name. */
   const nameTab = async (): Promise<void> => {
@@ -881,8 +881,16 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   let chain: Promise<void> = deps.brain
     ? deps.brain.session(args.resume ? 'resume' : 'startup', session.nativeThreadId).catch(() => undefined)
     : Promise.resolve();
-  const handle = async (frame: Record<string, unknown>): Promise<void> => {
+  /** Set while an owner message waits for its prompt hook (a tool's recall judge takes up to 30 s): a Stop ends it. */
+  let hookWait: AbortController | null = null;
+  /** Owner messages up to this arrival number were stopped with it, the ones queued behind it too. */
+  let arrived = 0;
+  let stoppedUpTo = 0;
+  /** A stopped message never reached the thread, so the next turn names it: the agent knows what was asked. */
+  const oweStopped = (text: string): void => owe([{ key: 'dreamcontext-stopped-message', text: `The owner sent this message, then pressed Stop before you saw it. Do not act on it unless they ask:\n${text}` }]);
+  const handle = async (frame: Record<string, unknown>, seq = Infinity): Promise<void> => {
     trace('in ', frame);
+    if (frame.type === 'user' && seq <= stoppedUpTo) { const t = userText(frame); if (t && !isInjectedUserText(t)) oweStopped(t); return; }
     // The owner came back while a hidden turn runs: it gives way, nothing they send waits on it.
     if (frame.type === 'user' || frame.type === 'control_request') await session.cancelHidden();
     if (frame.type === 'user') {
@@ -944,7 +952,19 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // The agent's own commands (`/plan`, `/usage`, `/logout`) must arrive alone to be commands.
       const nativeCommand = !expanded && isInstanceTool(args.tool) && /^\/[a-z]+$/.test(text.trim());
       // A steer joins the running turn as Claude's mid-turn message does: no hook, no context.
-      const brain = session.busy || nativeCommand || !deps.brain ? [] : await deps.brain.prompt(text, session.nativeThreadId).catch(() => []);
+      const waiting = new AbortController();
+      let brain: AppContext[] = [];
+      if (!session.busy && !nativeCommand && deps.brain) {
+        hookWait = waiting;
+        brain = await deps.brain.prompt(text, session.nativeThreadId, waiting.signal).catch(() => []);
+        hookWait = null;
+      }
+      if (waiting.signal.aborted) {
+        if (!isInjectedUserText(text)) oweStopped(expanded ?? text);
+        // The same end a Stop gives a running turn (to-wire.ts); the agent ran nothing.
+        emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted', terminal_reason: 'aborted', num_turns: 0, total_cost_usd: 0, usage: {}, session_id: session.nativeThreadId, dc_tool: args.tool });
+        return;
+      }
       // Lost context is said, once, in the owner's own chat: `<synthetic>` keeps the pane's books as they are.
       const notice = [deps.brain?.takeNotice?.(), skillsLoss, gateNotice, serversNotice].filter(Boolean).join('\n\n');
       skillsLoss = null;
@@ -1053,7 +1073,18 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
         try { obj = JSON.parse(line); } catch { continue; }
         if (!obj || typeof obj !== 'object') continue;
         if (isMcpStatusAsk(obj)) { const ask = answerMcpStatus(obj).catch(() => undefined); asides = asides.then(() => ask); continue; }
-        chain = chain.then(() => handle(obj as Record<string, unknown>)).catch((err) => {
+        const seq = ++arrived;
+        // A Stop during the prompt hook is answered beside the queue: in it, it would wait for the hook past the
+        // server's 5 s watchdog, which then ends the whole chat.
+        const f = obj as { type?: unknown; request_id?: unknown; request?: { subtype?: unknown } };
+        if (hookWait && f.type === 'control_request' && f.request?.subtype === 'interrupt') {
+          trace('in ', obj as Record<string, unknown>);
+          stoppedUpTo = seq;
+          hookWait.abort();
+          ack(f.request_id);
+          continue;
+        }
+        chain = chain.then(() => handle(obj as Record<string, unknown>, seq)).catch((err) => {
           emit({ type: 'system', subtype: 'bridge_error', message: String(err).slice(0, 400), dc_tool: args.tool });
         });
       }

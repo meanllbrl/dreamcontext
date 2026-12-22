@@ -60,6 +60,8 @@ export interface AskInput {
   readonly account?: string | null;
   /** Leave no session behind (a judge call, never a chat's). */
   readonly ephemeral?: boolean;
+  /** Codex and Gemini: the caller writes the prompt to the run's stdin instead of argv. */
+  readonly promptOnStdin?: boolean;
   readonly agent?: string | null;
   readonly timeoutMs?: number;
 }
@@ -144,7 +146,7 @@ export function askCommand(i: AskInput, prompt: string, o: { node?: string | nul
   const runTool = adapter ? (adapter.storedIds[0] ?? adapter.id) as HeadlessTool : null;
   return {
     file: node,
-    args: [cli, ...codexRunArgs({ surface: i.write ? 'ask-write' : 'ask', prompt, ...(runTool ? { tool: runTool } : {}), model: codexModelOf(i.model), ...(i.effort ? { effort: i.effort } : {}), ...(i.account ? { account: i.account } : {}), ...(i.ephemeral ? { ephemeral: true } : {}) })],
+    args: [cli, ...codexRunArgs({ surface: i.write ? 'ask-write' : 'ask', prompt, ...(i.promptOnStdin ? { promptFile: '-' } : {}), ...(runTool ? { tool: runTool } : {}), model: codexModelOf(i.model), ...(i.effort ? { effort: i.effort } : {}), ...(i.account ? { account: i.account } : {}), ...(i.ephemeral ? { ephemeral: true } : {}) })],
   };
 }
 
