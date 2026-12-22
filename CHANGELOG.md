@@ -2,6 +2,20 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.9] - 2026-12-22
+
+Stable release.
+
+- **OpenRouter models.** Save an OpenRouter key and a chat, a new pane or the sleep can run on a connected model (it runs through Codex, which must be installed). The Super opens one only when you name it; one common word never opens a paid model.
+- **Memory for Codex and Gemini chats.** Their messages now get judged memory: a small Claude model (Haiku) picks when Claude is installed and signed in, otherwise the tool's own small model. A slow judge falls back to keyword matches and says why.
+- **Memory while the brain sleeps.** Chats no longer lose memory on every message for as long as a sleep is running.
+- **Stop works while memory is being picked.** It is answered at once and your stopped words ride the next message.
+- **Slack tags people.** An agent's @Name and mentions now reach Slack as real tags; a name that matches no member tags no one.
+- **Large web pages open.** A page over 8 MB opens in the stage, the inline reader and full screen.
+- **Finished jobs stop waiting.** A job with a green browser check no longer queues for a second look at the same code, and a job cannot hold the whole Mac with a hidden full test run.
+- **Codex Super in Bypass** no longer asks you to approve its own app tools, and server blocks no longer show in your chat bubble.
+- **Plans name what they leave out.** What a new thing lacks beside similar ones is built or told to you.
+
 ## [0.50.8] - 2026-12-22
 
 Stable release: 0.50.7 was tagged but never published, so this version carries it too.
