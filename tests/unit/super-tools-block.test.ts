@@ -145,7 +145,7 @@ describe('the record keeps the tool a child runs on', () => {
     const patch = readFileSync(join(__dirname, '../../src/vendor/t3/patches/02-acp-bridge-mcp-servers.patch'), 'utf-8');
     expect(patch).toContain('+          if (runsOn) bridgeOnModel?.(runsOn);');
     const session = readFileSync(join(__dirname, '../../src/lib/t3-bridge/session.ts'), 'utf-8');
-    expect(session).toMatch(/const runsOn = \(model: string\): void => \{[^\n]*this\.wire\.setModel\(model\)/);
+    expect(session).toMatch(/const runsOn = \(model: string\): void => \{[^\n]*this\.wire\.setModel\(model(, true)?\)/);
     expect(session).toContain('onModel: runsOn,');
   });
 });

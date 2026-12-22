@@ -638,6 +638,10 @@ export async function selectPromptRecall(prompt: string, root: string, recallMod
   const { keywordQuestionField } = await import('../../lib/when-lines.js');
   const field = keywordQuestionField(root);
   const kw = field ? { questions: field } : {};
+  // A tool chat without its judge: the header says why no judge read these, as in 0.50.8.
+  if (recallMode === 'haiku' && hookTool() !== null && process.env[TOOL_JUDGE_ENV] !== '1') {
+    return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true, ...kw }), label: 'BM25 · Haiku is Claude only', haiku: false };
+  }
   if (recallMode === 'haiku') {
     // The model-free side of the default mode: the judge's fallback when it is off or cannot run
     // (judgedPromptRecall is the default path; the old single-call index extractor is retired from the hook).
@@ -655,12 +659,20 @@ export async function selectPromptRecall(prompt: string, root: string, recallMod
 export const JUDGE_FALLBACK: 'nothing' | 'search' = 'nothing';
 
 /**
- * Whose judge this prompt gets, or null: the model-free rule answers (raw, off). In a Codex or Gemini chat
- * Haiku judges first and the tool's own small model where Claude is not signed in (recall-tool-judge.ts).
+ * A Codex or Gemini chat's judge is off unless this is `1` (0.50.9: it brought the right file no more often
+ * than plain search and made every message 5 to 12 s slower).
+ */
+export const TOOL_JUDGE_ENV = 'DREAMCONTEXT_RECALL_TOOL_JUDGE';
+
+/**
+ * Whose judge this prompt gets, or null: the model-free rule answers (raw, off, a Codex or Gemini chat). With
+ * {@link TOOL_JUDGE_ENV} on, such a chat gets Haiku first and the tool's own small model where Claude is not
+ * signed in (recall-tool-judge.ts).
  */
 export function judgeFor(recallMode: RecallMode, env: NodeJS.ProcessEnv = process.env, tool: ToolJudge | null = promptTool(hookTool(), {})): JudgeTool | null {
   if (recallMode !== 'haiku' || env.DREAMCONTEXT_RECALL_JUDGE === 'off') return null;
-  return tool ?? 'claude';
+  if (tool === null) return 'claude';
+  return env[TOOL_JUDGE_ENV] === '1' ? tool : null;
 }
 
 export interface JudgedPromptRecall {

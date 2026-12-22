@@ -9,9 +9,7 @@ Stable release.
 - **OpenRouter models.** Save an OpenRouter key and a chat, a new pane or the sleep can run on a connected model (it runs through Codex, which must be installed). The Super opens one only when you name it; one common word never opens a paid model.
 - **Effort for OpenRouter models.** Choose the reasoning effort beside the model; the levels come from OpenRouter, and a model without levels shows no choice.
 - **The context ring is right.** It follows the running model's real window instead of assuming 1M, and OpenRouter models get their full window (a 1M model no longer runs at 258k). An unknown size shows used tokens with no percentage.
-- **Memory for Codex and Gemini chats.** Their messages now get judged memory: a small Claude model (Haiku) picks when Claude is installed and signed in, otherwise the tool's own small model. A slow judge falls back to keyword matches and says why.
 - **Memory while the brain sleeps.** Chats no longer lose memory on every message for as long as a sleep is running.
-- **Stop works while memory is being picked.** It is answered at once and your stopped words ride the next message.
 - **Slack tags people.** An agent's @Name and mentions now reach Slack as real tags; a name that matches no member tags no one.
 - **Large web pages open.** A page over 8 MB opens in the stage, the inline reader and full screen.
 - **Finished jobs stop waiting.** A job with a green browser check no longer queues for a second look at the same code, and a job cannot hold the whole Mac with a hidden full test run.

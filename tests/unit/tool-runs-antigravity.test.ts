@@ -16,7 +16,7 @@ import { runAccountIdOk, toolFieldsOf } from '../../src/lib/automations/store.js
 import { agentGuardRefuses, isAgentSession } from '../../src/lib/owner-guard-cli.js';
 import { agentSessionId, inAgentSession } from '../../src/lib/session-id.js';
 import { setHookTool } from '../../src/lib/hook-tool.js';
-import { judgeFor } from '../../src/cli/commands/hook.js';
+import { TOOL_JUDGE_ENV, judgeFor } from '../../src/cli/commands/hook.js';
 import { killLiveJudges, liveJudgeCount, runJudge, type JudgeCall } from '../../src/lib/recall-judge.js';
 import { forgetThread } from '../../src/lib/t3-bridge/run.js';
 import { withEphemeralThreads, type ClientFactory } from '../../src/lib/t3-bridge/session.js';
@@ -88,11 +88,13 @@ describe('the session a command runs in', () => {
 });
 
 describe('recall under another tool', () => {
-  it('a chat of each tool is judged, with no flag', () => {
-    setHookTool('codex');
-    expect(judgeFor('haiku', {})).toBe('codex');
-    setHookTool('antigravity');
-    expect(judgeFor('haiku', {})).toBe('antigravity');
+  it('a Codex or Gemini chat has no judge by default; a Claude chat keeps Haiku', () => {
+    for (const tool of ['codex', 'antigravity'] as const) {
+      setHookTool(tool);
+      expect(judgeFor('haiku', {})).toBeNull();
+      expect(judgeFor('haiku', { [TOOL_JUDGE_ENV]: '0' })).toBeNull();
+      expect(judgeFor('haiku', { [TOOL_JUDGE_ENV]: '1' })).toBe(tool);
+    }
     setHookTool(null);
     expect(judgeFor('haiku', {})).toBe('claude');
   });
