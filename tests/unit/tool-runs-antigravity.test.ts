@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as Effect from 'effect/Effect';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { antigravityProfileDir } from '../../src/lib/antigravity-accounts.js';
 import { pickToolRunAccount, toolRunAccountArg } from '../../src/lib/automations/codex-account.js';
@@ -17,6 +18,7 @@ import { setHookTool } from '../../src/lib/hook-tool.js';
 import { judgeFor } from '../../src/cli/commands/hook.js';
 import { runJudge } from '../../src/lib/recall-judge.js';
 import { forgetThread } from '../../src/lib/t3-bridge/run.js';
+import { withEphemeralThreads, type ClientFactory } from '../../src/lib/t3-bridge/session.js';
 import { recordThreadTurn } from '../../src/lib/t3-bridge/instance-threads.js';
 import { sessionToolAccount } from '../../src/lib/session-id.js';
 import { TOOL_HOOK_RESERVE_MS, judgeMissed, promptTool, toolJudgeCause, toolJudgeDeadline, toolJudgeOpts } from '../../src/lib/recall-tool-judge.js';
@@ -188,23 +190,25 @@ describe('recall under another tool', () => {
     expect(await runJudge('p', Date.now() + 20_000, child(`console.log('NO'); process.exitCode = 1`))).toMatchObject({ outcome: 'failed', cause: 'not signed in' });
   }, 40_000);
 
-  it('an ephemeral run removes its own stored session and no other', () => {
-    const id = '01a29c00-a3ad-7032-a9e5-c819d25c1916';
-    const day = join(home, '.codex', 'sessions', '2026', '12', '22');
-    mkdirSync(day, { recursive: true });
-    const mine = join(day, `rollout-2026-12-22T07-00-00-${id}.jsonl`);
-    const other = join(day, 'rollout-2026-12-22T07-00-00-01a29c01-299b-7873-a6ca-4bec99981026.jsonl');
-    writeFileSync(mine, '{}'); writeFileSync(other, '{}');
-    forgetThread('codex', id, undefined, home);
-    expect([existsSync(mine), existsSync(other)]).toEqual([false, true]);
+  it('an ephemeral Codex run asks for a thread that is never stored, and changes no other request', async () => {
+    const sent: unknown[] = [];
+    const client = { request: (m: string, p: unknown) => { sent.push([m, p]); return Effect.succeed({}); }, raw: 'raw' };
+    const c = await Effect.runPromise(withEphemeralThreads({ open: () => Effect.succeed(client) } as unknown as ClientFactory).open({} as never) as Effect.Effect<typeof client>);
+    c.request('thread/start', { model: 'm' });
+    c.request('turn/start', { threadId: 't' });
+    expect(sent).toEqual([['thread/start', { model: 'm', ephemeral: true }], ['turn/start', { threadId: 't' }]]);
+    expect(c.raw).toBe('raw');
+  });
 
+  it('an ephemeral Gemini run removes its own stored session and no other', () => {
+    const id = '01a29c00-a3ad-7032-a9e5-c819d25c1916';
     const conv = join(antigravityProfileDir('acct-2', home), 'antigravity-acp', 'conversations');
     mkdirSync(conv, { recursive: true });
     for (const f of [`${id}.db`, `${id}.db-wal`, 'other.db']) writeFileSync(join(conv, f), '');
     recordThreadTurn(id, home, 'user', 'words', home, 'acct-2');
     const record = join(home, '.dreamcontext', 't3', 'threads', `${id}.jsonl`);
     expect(existsSync(record)).toBe(true);
-    forgetThread('antigravity', id, 'acct-2', home);
+    forgetThread(id, 'acct-2', home);
     expect([existsSync(join(conv, `${id}.db`)), existsSync(join(conv, `${id}.db-wal`)), existsSync(join(conv, 'other.db')), existsSync(record)]).toEqual([false, false, true, false]);
   });
 

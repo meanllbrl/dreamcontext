@@ -121,6 +121,8 @@ export interface BridgeSessionOptions {
   readonly clientFactory?: ClientFactory;
   /** Folders Codex lists skills from, beside its own (codex-skills.ts): set once, right after `initialized`. */
   readonly skillRoots?: readonly string[];
+  /** Codex: the thread this session starts is never stored ({@link withEphemeralThreads}). */
+  readonly ephemeral?: boolean;
   readonly emit: (frame: WireFrame) => void;
   /** A sub-agent's step, for its card's drill-in (subagent-log.ts). */
   readonly onSidechain?: (taskId: string, frame: WireFrame) => void;
@@ -386,7 +388,22 @@ export function withSkillRoots(inner: ClientFactory, roots: readonly string[]): 
   };
 }
 
-function bridgeLayer(clientFactory: ClientFactory | undefined, kit: ClaudeKit | undefined, instance?: { kit: InstanceKit; config: ServerConfig.ServerConfig['Service'] }, skillRoots: readonly string[] = []) {
+/**
+ * The factory's client, whose `thread/start` asks for an ephemeral thread: Codex then writes neither a
+ * rollout nor a row (with the whole prompt) in its state database. Deleting the rollout later left the row.
+ */
+export function withEphemeralThreads(inner: ClientFactory): ClientFactory {
+  return {
+    open: (input) => Effect.map(inner.open(input), (client) => ({
+      ...client,
+      request: ((method: string, payload: unknown) => (client.request as (m: string, p: unknown) => unknown)(
+        method, method === 'thread/start' ? { ...(payload as object), ephemeral: true } : payload,
+      )) as typeof client.request,
+    })),
+  };
+}
+
+function bridgeLayer(clientFactory: ClientFactory | undefined, kit: ClaudeKit | undefined, instance?: { kit: InstanceKit; config: ServerConfig.ServerConfig['Service'] }, skillRoots: readonly string[] = [], ephemeral = false) {
   const base = Layer.mergeAll(
     NodeServices.layer,
     IdAllocator.layer,
@@ -397,10 +414,10 @@ function bridgeLayer(clientFactory: ClientFactory | undefined, kit: ClaudeKit | 
   const inner = clientFactory
     ? Layer.succeed(CodexAdapterV2.CodexAppServerClientFactory, CodexAdapterV2.CodexAppServerClientFactory.of(clientFactory))
     : CodexAdapterV2.layerAppServerClientFactory.pipe(Layer.provide(base));
-  const factory = skillRoots.length
+  const factory = skillRoots.length || ephemeral
     ? Layer.effect(CodexAdapterV2.CodexAppServerClientFactory, Effect.gen(function* () {
       const f = yield* CodexAdapterV2.CodexAppServerClientFactory;
-      return CodexAdapterV2.CodexAppServerClientFactory.of(withSkillRoots(f, skillRoots));
+      return CodexAdapterV2.CodexAppServerClientFactory.of(withSkillRoots(ephemeral ? withEphemeralThreads(f) : f, skillRoots));
     })).pipe(Layer.provide(inner))
     : inner;
   const layer = Layer.mergeAll(base, McpProviderSessions.layer, factory);
@@ -544,7 +561,7 @@ export class BridgeSession {
     this.attachmentsDir = serverConfig.attachmentsDir;
     // Loaded only for these tools: their driver reaches `node:sqlite`, which a Codex pane never needs.
     const instanceKit = isInstanceTool(opts.tool) ? await import('./instances.js') : null;
-    this.runtime = ManagedRuntime.make(bridgeLayer(opts.clientFactory, opts.claudeKit, instanceKit ? { kit: instanceKit, config: serverConfig } : undefined, opts.tool === 'codex' ? opts.skillRoots : [])) as unknown as Runtime;
+    this.runtime = ManagedRuntime.make(bridgeLayer(opts.clientFactory, opts.claudeKit, instanceKit ? { kit: instanceKit, config: serverConfig } : undefined, opts.tool === 'codex' ? opts.skillRoots : [], opts.tool === 'codex' && opts.ephemeral === true)) as unknown as Runtime;
     const scope = await this.runtime.runPromise(Scope.make());
     this.scope = scope;
     // A Claude engine pane reaches Claude through the vendored SDK adapter, which reads a

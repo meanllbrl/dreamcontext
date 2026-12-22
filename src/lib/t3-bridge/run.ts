@@ -22,7 +22,7 @@
  * stderr as `{"dc_receipt":"<id>"}` the moment it is known (D12's start receipt).
  */
 import { PassThrough } from 'node:stream';
-import { realpathSync, rmSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { estimateGptCostUsd } from '../model-facts.js';
@@ -47,7 +47,7 @@ export interface T3RunOptions {
   model?: string;
   effort?: string;
   account?: string;
-  /** Remove the session this run created as the process ends, a stopped one's too. Ignored with `resume`. */
+  /** Leave no stored session behind, a stopped run's neither. Ignored with `resume`. */
   ephemeral?: boolean;
   resume?: string;
   extraRoot?: string[];
@@ -58,14 +58,10 @@ export interface T3RunOptions {
   policy?: SurfacePolicy;
 }
 
-/** Remove one thread's stored session (Codex: its rollout; Antigravity: its conversation files). Best effort. */
-export function forgetThread(tool: HeadlessTool, thread: string, account?: string, home: string = homedir()): void {
+/** Remove one Antigravity thread's stored session: its conversation files and our record. Best effort. */
+export function forgetThread(thread: string, account?: string, home: string = homedir()): void {
   if (!thread) return;
-  try {
-    if (tool === 'antigravity') { forgetThreadRecord(thread, home); forgetProbe(thread, account || 'primary', home); return; }
-    const rollout = findCodexRollout(thread, join(home, '.codex'));
-    if (rollout) rmSync(rollout, { force: true });
-  } catch { /* left for the tool's own upkeep */ }
+  try { forgetThreadRecord(thread, home); forgetProbe(thread, account || 'primary', home); } catch { /* left for the tool's own upkeep */ }
 }
 
 const DECLINED = 'This run has nobody to approve that. Finish without it, and say what you could not do.';
@@ -308,9 +304,10 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
   const denials: unknown[] = [];
   /** Tool calls the turn made, by name, for the ladder's "ran a tool" rule (D6). */
   const ranTools: string[] = [];
-  // On exit, not after the turn: a SIGTERM ends the process from inside the bridge (stdio.ts `onSignal`),
-  // and by then the agent has closed its files.
-  if (o.ephemeral && !o.resume) process.once('exit', () => forgetThread(tool, thread, o.account, deps.home));
+  // Codex stores nothing for an ephemeral thread; Antigravity has no such start, so its files are removed. On exit,
+  // not after the turn: a SIGTERM ends the process from inside the bridge (stdio.ts `onSignal`), the agent closed by then.
+  const ephemeral = !!o.ephemeral && !o.resume;
+  if (ephemeral && tool === 'antigravity') process.once('exit', () => forgetThread(thread, o.account, deps.home));
   let result = null as WireFrame | null;
   let bridgeError = '';
   let thread = '';
@@ -410,6 +407,7 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
       // The bridge writes it into the agent's env, overwriting anything inherited.
       surface: policy,
       ...(policyStart ? { policyStart: true } : {}),
+      ...(ephemeral ? { ephemeral: true } : {}),
     },
     {
       input,

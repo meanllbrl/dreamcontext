@@ -246,6 +246,8 @@ export interface StdioArgs {
    * whatever `surface` says (`t3-run` names every run's policy for its env only).
    */
   readonly policyStart?: boolean;
+  /** Codex: start a thread that is never stored (a run that leaves no session behind). */
+  readonly ephemeral?: boolean;
 }
 
 export interface StdioDeps {
@@ -780,6 +782,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       privateTmp,
       ...(deps.claudeKit ? { claudeKit: deps.claudeKit } : {}),
       ...(deps.clientFactory ? { clientFactory: deps.clientFactory } : {}),
+      ...(args.ephemeral ? { ephemeral: true } : {}),
       ...(codexKit?.skillRoots.length ? { skillRoots: codexKit.skillRoots } : {}),
       ...(deps.runtimePolicyOverride ? { runtimePolicyOverride: deps.runtimePolicyOverride } : {}),
       onFatal: (message) => {
