@@ -142,7 +142,7 @@ interface Waits {
   toPhone?: boolean;
 }
 
-interface Held extends Waits { payload: PushPayload; at: number }
+interface Held extends Waits { payload: PushPayload; at: number; tries?: number; notBefore?: number }
 
 /** Where one notice goes: iOS notifications, and devices whose app is in front (in-app). */
 interface Targets {
@@ -157,6 +157,8 @@ export const PER_DEVICE_PER_MIN = 30;
 export const HELD_CHECK_MS = 10_000;
 /** A held notice older than this is old news (the notch's own limit). */
 export const HELD_TTL_MS = 12 * 60 * 60_000;
+/** The longest wait between two tries when a held notice could not be delivered (a Mac waking with no network). */
+export const HELD_RETRY_MAX_MS = 5 * 60_000;
 const DEDUP_KEEP = 500;
 const BODY_CAP = 140;
 
@@ -456,14 +458,28 @@ export class PushNotifier {
       try { if (h.seen?.(h.at, input)) return false; } catch { /* unknown: unseen */ }
       return true;
     });
-    this.held = mac?.atMac ? waiting : [];
-    return mac?.atMac ? 0 : this.release(waiting);
+    if (mac?.atMac) { this.held = waiting; return 0; }
+    const due = waiting.filter((h) => (h.notBefore ?? 0) <= this.now());
+    this.held = waiting.filter((h) => !due.includes(h));
+    return this.release(due);
   }
 
-  private release(waiting: Held[]): Promise<number> {
+  /** Nothing landed: with a phone still subscribed it is tried again later, else it goes the other way. */
+  private undelivered(items: Held[]): void {
+    if (this.d.store().entries().length === 0) { for (const h of items) h.instead?.(); return; }
+    for (const h of items) {
+      // A newer reply of the same chat, held meanwhile, stands for this one.
+      if (h.payload.kind === 'turn' && this.held.some((x) => x.payload.kind === 'turn' && x.sessionId === h.sessionId)) continue;
+      const tries = (h.tries ?? 0) + 1;
+      this.held.push({ ...h, tries, notBefore: this.now() + Math.min(HELD_CHECK_MS * 2 ** (tries - 1), HELD_RETRY_MAX_MS) });
+    }
+    this.arm();
+  }
+
+  private async release(waiting: Held[]): Promise<number> {
     const reachable = waiting.filter((h) => this.reaches(h.payload.vault));
     for (const h of waiting) if (!reachable.includes(h)) h.instead?.();
-    if (reachable.length === 0) return Promise.resolve(0);
+    if (reachable.length === 0) return 0;
     // What waits on his answer leads, then the newest: the tap opens that one.
     const asks = (h: Held) => (h.payload.kind === 'question' || h.payload.kind === 'permission' ? 1 : 0);
     const [first, ...rest] = reachable.sort((a, b) => asks(b) - asks(a) || b.at - a.at);
@@ -474,8 +490,10 @@ export class PushNotifier {
       payload = { ...payload, kind: 'notice', title: WORDS[lang ?? 'English'].several(reachable.length), body: clip([first, ...rest].map((h) => `${h.payload.title}: ${h.payload.body}`).join(' · ')) };
     }
     const targets = this.targetsFor(rest.length ? OWNER_NOTICE_SESSION : first.sessionId, payload.vault, false);
-    if (targets.push.length + targets.inApp.length === 0) { for (const h of reachable) h.instead?.(); return Promise.resolve(0); }
-    return this.dispatch(targets, payload, { key: '', sessionId: first.sessionId, toPhone: true });
+    let landed = 0;
+    try { landed = await this.dispatch(targets, payload, { key: '', sessionId: first.sessionId, toPhone: true }); } catch (err) { console.warn('[handsfree-push] held notices failed:', (err as Error)?.message ?? err); }
+    if (landed === 0 && targets.inApp.length === 0) this.undelivered(reachable);
+    return landed;
   }
 
   /**

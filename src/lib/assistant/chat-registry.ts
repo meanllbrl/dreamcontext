@@ -576,7 +576,7 @@ export function openBackground(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroun
 /** Did this chat only take note of one background step ending while others still run? Its turn is a
  *  step of a job, not its end: the last one is (field 2026-12-22: 31 of 77 "turn finished" were wakes). */
 export function isBackgroundStep(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'>): boolean {
-  return e.lastTurn?.woken === true && openBackground(e).length > 0;
+  return e.lastTurn?.woken === true && !e.lastTurn.prompted && openBackground(e).length > 0;
 }
 
 /** The count park reads (AC7): {@link openBackground}'s, plus a server still up (parking would
@@ -1068,6 +1068,8 @@ export function registerChat(init: {
   let promptedTurn = false;
   /** Was anything written into the chat since its last model `result`? */
   let written = false;
+  /** ...while a turn was already running: the CLI may answer it in a turn of its own, after that one's `result`. */
+  let writtenMidTurn = false;
   let sentOnce = init.resumed === true;
   /** Open top-level tool calls by tool_use id: the tool's name and when it was asked for. */
   const openTools = new Map<string, OpenTool>();
@@ -1364,7 +1366,7 @@ export function registerChat(init: {
           ...(!written && e.lastTurn ? { woken: true as const } : {}),
           ...(limitAsked ? { limited: true } : {}),
         };
-        if (!isLocalCommandFrame(frame)) written = false;
+        if (!isLocalCommandFrame(frame)) { written = writtenMidTurn; writtenMidTurn = false; }
         if (promptedTurn) e.promptedEndedAt = e.lastTurn.endedAt;
         if (!isLocalCommandFrame(frame)) promptedTurn = false;
         interruptAsked = false;
@@ -1381,7 +1383,7 @@ export function registerChat(init: {
       if (e.status !== 'working' && e.status !== 'asking') { interruptAsked = false; limitAsked = false; }
       // A slash message (`/goal-skill ...`) is a message too: it starts a model turn that answers it. A
       // local command's own result never ends a turn (`isLocalCommandFrame`), so it holds nothing.
-      if (text.trim()) { written = true; if (sentOnce || e.lastTurn) promptedTurn = true; sentOnce = true; }
+      if (text.trim()) { written = true; if (e.status === 'working' || e.status === 'asking') writtenMidTurn = true; if (sentOnce || e.lastTurn) promptedTurn = true; sentOnce = true; }
       if (!e.title && text.trim()) e.title = messageLine(text, 80);
       if (text.trim() && !text.trimStart().startsWith('/')) messagesOwed += 1;
       // A send the server noted for an agent (`super send`, an agent's `window send` into the

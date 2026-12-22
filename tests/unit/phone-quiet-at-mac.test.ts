@@ -21,6 +21,7 @@ const PHONE = 'a'.repeat(64);
 let dir: string;
 let store: PushStore;
 let sent: PushPayload[];
+let service: 'ok' | 'down' | 'gone';
 let front: PhoneFront;
 let expire: Array<() => void>;
 let n: PushNotifier;
@@ -56,6 +57,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'push-atmac-'));
   store = new PushStore({ dir });
   store.put(PHONE, { endpoint: 'https://web.push.apple.com/phone', keys: KEYS });
+  service = 'ok';
   sent = []; pending = []; expire = [];
   // Each test a minute later: what an earlier one looked at is before its notices.
   clock = Date.now() + ++minute * 60_000;
@@ -69,7 +71,9 @@ beforeEach(() => {
     answersPhone: (sid) => chatAnswersPhone(sid, null),
     setTimer: () => ({ unref() {} }) as unknown as ReturnType<typeof setTimeout>,
     now: () => clock,
-    send: async (_s, p) => { sent.push(p); return { ok: true, status: 201, gone: false }; },
+    send: async (_s, p) => {
+      if (service !== 'ok') return { ok: false, status: service === 'gone' ? 410 : null, gone: service === 'gone' };
+      sent.push(p); return { ok: true, status: 201, gone: false }; },
   });
   stop = onChatChange((c) => { pending.push(n.onChange(c)); });
 });
@@ -213,6 +217,35 @@ describe('2. he leaves: what is open and unseen goes, once', () => {
   });
 });
 
+describe('a held notice is dropped only once it landed', () => {
+  it('no network at release (a Mac just woken): tried again until it lands, and once', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    chat().finish();
+    chat().ask('q9');
+    await settle();
+    gone(); service = 'down';
+    expect(await n.checkHeld()).toBe(0);
+    service = 'ok';
+    expect(await n.checkHeld()).toBe(0); // too soon
+    clock += 10_000;
+    expect(await n.checkHeld()).toBe(1);
+    clock += 600_000;
+    await n.checkHeld();
+    expect(sent.map((p) => p.title)).toEqual(['2 things are waiting for you']);
+  });
+
+  it('the phone subscription is dead: notify --owner goes the other way', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const instead = vi.fn();
+    n.pushOwnerNotice({ vault: 'proj', conversationId: null, title: 'Rapor', body: '', instead });
+    gone(); service = 'gone';
+    await n.checkHeld();
+    clock += 600_000;
+    await n.checkHeld();
+    expect(instead).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('3. he is away: as before', () => {
   it('every notice goes at once', async () => {
     gone();
@@ -303,6 +336,29 @@ describe('6. reading the Mac', () => {
 
 describe('a background step is not a finished job', () => {
   const bg = (...ids: string[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: ids.map((id) => ({ task_id: id, task_type: 'local_agent', description: id })) });
+  it('a turn that answers him is never a step, jobs running or not', () => {
+    // He answered a question the woken turn asked.
+    const a = chat();
+    a.h.userSent('run both');
+    a.h.observe(bg('one', 'two'));
+    a.h.observe({ type: 'result', subtype: 'success' });
+    a.h.observe(bg('two'));
+    a.h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'one is done' }] } });
+    a.h.observe({ type: 'control_request', request_id: 'w1', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Go on?', options: [{ label: 'A' }, { label: 'B' }] }] } } });
+    a.h.answered('w1');
+    a.h.observe({ type: 'result', subtype: 'success' });
+    expect(isBackgroundStep(getChat(a.sessionId)!)).toBe(false);
+    // He wrote just as a turn was ending: the CLI answers in a turn of its own.
+    const b = chat();
+    b.h.userSent('run it');
+    b.h.observe(bg('one'));
+    b.h.userSent('and tell me the time');
+    b.h.observe({ type: 'result', subtype: 'success' });
+    b.h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'it is noon' }] } });
+    b.h.observe({ type: 'result', subtype: 'success' });
+    expect(isBackgroundStep(getChat(b.sessionId)!)).toBe(false);
+  });
+
   it('a wake with other jobs still running is a step; the last one is the end', () => {
     const c = chat();
     c.h.userSent('run both');
