@@ -12,7 +12,7 @@ import { sandboxHasIdentity } from './claude-account-sandbox.js';
 import { claudeSignedIn } from './claude-signed-in.js';
 import { callDir, claudeEnv, JUDGE_MIN_MS, runJudge, type RunJudgeOpts } from './recall-judge.js';
 import { SPAWNED_ENV } from './session-origin.js';
-import { promptHookTimeoutMs } from './t3-bridge/context.js';
+import { promptHookTimeoutMs } from './t3-bridge/hook-timeouts.js';
 
 export type ToolJudge = 'codex' | 'antigravity';
 /** Whose turn is judged, and who judged it: `claude` is Haiku, the others are that tool's own small model. */

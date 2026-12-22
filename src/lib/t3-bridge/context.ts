@@ -30,6 +30,7 @@
 import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
 import { resolveContextRoot } from '../context-path.js';
+import { GEMINI_PROMPT_HOOK_TIMEOUT_MS, PROMPT_HOOK_TIMEOUT_MS, promptHookTimeoutMs } from './hook-timeouts.js';
 import type { AppContext } from './stdio.js';
 
 export type HookName = 'session-start' | 'user-prompt-submit' | 'stop' | 'post-tool-use' | 'pre-compact';
@@ -37,14 +38,7 @@ export type HookName = 'session-start' | 'user-prompt-submit' | 'stop' | 'post-t
 /** Runs one hook, returns its stdout; null = it did not finish (timed out, or failed printing nothing). Injectable for tests. */
 export type HookRunner = (name: HookName, input: Record<string, unknown>, o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal; /** The hook ran past `timeoutMs`; what it had printed still comes back. */ onLate?: () => void }) => Promise<string | null>;
 
-/** A hook that would block the owner's turn longer than this is skipped for that turn. */
-export const PROMPT_HOOK_TIMEOUT_MS = 15_000;
-/**
- * A Gemini chat waits longer (owner's pick, 2026-12-22): its recall judge alone takes 16-18 s (~4 s to unpack
- * the agent, the rest the model's answer), so under 15 s it never answered.
- */
-export const GEMINI_PROMPT_HOOK_TIMEOUT_MS = 30_000;
-export const promptHookTimeoutMs = (tool?: string): number => (tool === 'antigravity' ? GEMINI_PROMPT_HOOK_TIMEOUT_MS : PROMPT_HOOK_TIMEOUT_MS);
+export { GEMINI_PROMPT_HOOK_TIMEOUT_MS, PROMPT_HOOK_TIMEOUT_MS, promptHookTimeoutMs };
 export const SESSION_HOOK_TIMEOUT_MS = 15_000;
 export const STOP_HOOK_TIMEOUT_MS = 45_000;
 
