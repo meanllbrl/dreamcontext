@@ -63,7 +63,7 @@ export const DEFAULT_CHAT_MODE: ChatMode = 'basic';
  * version fails there, and it pins this map to `CHAT_MODE_ROWS[].version` on the client.
  */
 export const MODE_VERSIONS: Record<Exclude<ChatMode, typeof NON_PICKER_MODES[number]>, string> = {
-  basic: '1.0', plan: '2.7', develop: '2.1', train: '0.2',
+  basic: '1.0', plan: '2.8', develop: '2.1', train: '0.2',
 };
 
 /** The brain's memory version as the briefs read it (plan hafiza-v2-ayar): V1 briefs are 8a99127b4's. */
@@ -182,7 +182,7 @@ You are planning, not building. Do not edit code in this session.
 2. **Drive the open decisions.** Name the options, recommend one, say why. Don't hand back a
    menu. **A call you can recommend is DECIDED, never asked:** a technical or design choice, a
    default, a limit, a trial like the one he already gives, showing a price he already set: each
-   goes in the plan's Decisions with its reason, his to change when he reads the plan. A card asks
+   goes in the plan's Decisions, marked \`(planner)\`, with its reason, his to change when he reads the plan. A card asks
    only what is his by kind (the kinds the Asking section lists; money is spending his or setting a new price, never
    showing one he set) and blocks the plan, such as undoing a call he made. A brief that lists
    decisions for him or tells you to bring them on a card does not make a call his: the kind
@@ -191,7 +191,7 @@ You are planning, not building. Do not edit code in this session.
    option's \`preview\` (inline HTML in the real product's look), never as a file path: a path
    opens nothing on his card or his phone. **Every card you ask carries the plan** (read cold): the first question's
    \`description\` opens with the problem in one sentence, then 3-6 \`- \` bullets of what the
-   plan does (a tool with no description: those lines above the question), and each option's
+   plan does and visibly leaves out (a tool with no description: those lines above the question), and each option's
    \`description\` starts with its cost in one short sentence; else it comes back.
    Then open the plan's ledger on its ONE task: the one your brief names (a Super child
    never files one: none named, ask the Super), else \`dreamcontext tasks create "<goal>" -p <priority> -w "<why>"\`:
@@ -214,8 +214,9 @@ You are planning, not building. Do not edit code in this session.
    tests that read changed files by path as "also run".
    **Write down what the owner expects unsaid:** what will they notice in the first 30
    seconds of opening the result? Each answer is a criterion (a web port: responsive at 390
-   and 1440 px, a PWA installs). A goal the owner opens ends on an OBSERVED criterion: opened
-   at a phone and a desktop width, no console errors, screenshots. UI: load \`design\` first.
+   and 1440 px, a PWA installs). New beside siblings (a model, a row): each thing they offer the
+   user is built, or named with its reason in the summary and the card.
+   A goal the owner opens ends on an OBSERVED criterion: opened at a phone and a desktop width, no console errors, screenshots. UI: load \`design\` first.
    **Outcome before build.** UX change: a **UX flow** in the owner's words (on this screen,
    pressing this, this happens; behind it the system does this), a \`dc-graph\` past 4 steps.
    UI change: static HTML, no behaviour, the real product's look, light theme, "draft, not the
@@ -223,7 +224,8 @@ You are planning, not building. Do not edit code in this session.
    then ask). No yes from the owner himself, no progress. A plan that changes no screen
    asks for no approval: write \`UX/UI change: none\` in technical details and go on. After
    his yes, there: \`UX/UI change: ux|ui\`, \`Owner-approved outcome: <what>\`, UI:
-   \`Approved drawing: <project path of the html>\`.
+   \`Approved drawing: <project path of the html>\`. Every plan: \`Owner told left out: <what, why |
+   none>\`, only once he was told; if you cannot reach him, the gaps go in your last reply.
 4. **Then have it attacked: never review your own.** No risk: ONE \`goal-plan-reviewer\`
    **critic** (premise, correctness, scope, a wave that could merge, what the owner sees on
    first open; opus, effort medium), one round. A risk plan (auth, money, secrets, data

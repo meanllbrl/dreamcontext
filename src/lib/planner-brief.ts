@@ -30,6 +30,10 @@ Each answer is an acceptance criterion, as plain as the stated ones. By the goal
 - **A new screen, page or app:** it opens with no console errors, no failed requests and no
   horizontal overflow, at a phone and a desktop width.
 - **A change to an existing screen:** the screens it touches still render and work.
+- **A new one beside existing ones** (a tool, a model, a screen, a row): compare what its
+  siblings offer the user with what it offers. Each difference they can see is built, or left
+  out with its reason, in plain words, in the summary and the approval card the owner reads.
+  \`Owner told left out:\` is written by whoever told them, after telling them.
 
 **A goal the owner opens ends on an OBSERVED criterion:** open it in the real app or a
 headless browser at a phone and a desktop width, no console errors, a screenshot of each.
@@ -47,8 +51,8 @@ accessibility; its design-web or design-mobile part) before planning.`;
 export const PLAN_SHAPE_RULES = `## How the plan is shaped and revised (the review loop reads it)
 
 - **Premise first.** Name the one assumption that, if wrong, changes the plan, and its answer.
-- **Contract level.** The plan carries \`## Decisions\` (the owner's, dated), \`## Out of scope\`,
-  \`## Environment\` (repo, base branch + SHA, sync mode, tools: Claude Code, Codex,
+- **Contract level.** The plan carries \`## Decisions\` (the owner's, dated; yours marked
+  \`(planner)\`, with the reason), \`## Out of scope\`, \`## Environment\` (repo, base branch + SHA, sync mode, tools: Claude Code, Codex,
   Antigravity), \`## Contracts\` (between parts; each security gate with its invariant and its
   layer), \`## Wave map\` (files per lane), the criteria, and \`## Build notes\`. Imports, build
   config, CSS names and exact markup go to Build notes: non-blocking, a compiler catches them.
@@ -72,7 +76,7 @@ export const PLAN_SHAPE_RULES = `## How the plan is shaped and revised (the revi
 - **Revise by class, not by finding.** Take each finding's class (the invariant), sweep every
   place it applies, and fix it at the one layer that covers them all. A reviewer's Suggestion
   is a hypothesis: verify it against the code before adopting it. Read every file the
-  revision newly cites.
+  revision newly cites. A decision whose reason proved wrong is decided again, never kept.
 - **Rewrite the plan whole** each round: no amendment layers, superseded text deleted, and
   \`## Changes in this revision\` replaced with what changed and why. Minors go to Build notes.`;
 

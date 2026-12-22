@@ -167,7 +167,7 @@ stops are the CLI's, never your memory or a prompt you write:
 Dispatch each reviewer with only "Read <the packet path> and follow it.", save its reply
 verbatim to a file, then \`dreamcontext builder review record "$S" --lens <reviewer> --file
 <it>\`; \`dreamcontext builder review status "$S"\` prints the ONE next action. No brain in this
-checkout: \`open\` takes \`--criteria-file <the task's criteria>\`.
+checkout: \`open\` takes \`--criteria-file <the task's criteria and its "Owner told left out" line>\`.
 
 A FAIL is fixed by CLASS, never by the finding's sentence: search every sibling path of the
 class (each entry point, field, caller), fix it in ONE place, and read and verify any code a
