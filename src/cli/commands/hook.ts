@@ -2972,7 +2972,7 @@ export function registerHookCommand(program: Command): void {
       } catch { /* a missing board degrades to the message alone */ }
 
       // Standing sub-agent authorization (see SUBAGENT_DISPATCH_AUTHORIZATION).
-      // Emitted BEFORE the consolidation-lock early return below, deliberately: a
+      // Emitted BEFORE the sleep cycle's early return below, deliberately: a
       // prompt sent mid-sleep is exactly when the orchestrator is deciding whether
       // to dispatch the next specialist, and that is the turn that must not lose it.
       // Every tool: Codex dispatches with `spawn_agent` (our agents are its roles), Antigravity with
@@ -3044,15 +3044,14 @@ export function registerHookCommand(program: Command): void {
         state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), (promptV2 ? readAutoSleepNagState : readAutoSleepNagStateV1)(root),
         { spawned: selfSpawn !== null || inAppChat() },
       );
-      // A non-stale lock means a sleep is genuinely mid-cycle — short-circuit the
-      // rest of the handler (initializer/recall gates) just like the reminder does.
-      // A stale lock (crashed sleep) must NOT keep suppressing these forever.
-      const lock = inspectSleepLock(state, Date.now());
-      if (lock.locked && !lock.stale) {
-        if (reminder) console.log(reminder);
-        return;
-      }
       if (reminder) console.log(reminder);
+      // A sleep runs in the background for many minutes while every other chat goes on: those chats keep
+      // recall, patterns, skills and the rest (until 2026-12-22 this returned for all of them, so no chat
+      // on any tool got memory while the brain slept). Only the cycle's own prompts stop here; the offers
+      // that would write into a sleeping brain check `sleeping`. A stale lock (crashed sleep) is no sleep.
+      const lock = inspectSleepLock(state, Date.now());
+      const sleeping = lock.locked && !lock.stale;
+      if (sleeping && isBackgroundAutoSleep()) return;
 
       // ── The opt-in context-handoff nudge ──────────────────────────────────
       // AFTER the debt line, deliberately: sleep debt is about the BRAIN's health
@@ -3072,10 +3071,10 @@ export function registerHookCommand(program: Command): void {
       // external source to INGEST into this already-initialized brain. Requires
       // both intent and an existing on-disk source, so normal prompts stay silent.
       // Own try/catch — must never break recall, the skills gate, or the rest of
-      // this handler. Suppressed during sleep by the early return above; honor the
+      // this handler. Suppressed during sleep (`sleeping`); honor the
       // env opt-out for parity with the other gates.
       // The owner's text with its paths (the folder he names is the source); none on a machine turn.
-      if (process.env.DREAMCONTEXT_INITIALIZER_HOOK !== '0' && ownerText !== null && ownerText.length >= RECALL_QUERY_MIN_CHARS) {
+      if (!sleeping && process.env.DREAMCONTEXT_INITIALIZER_HOOK !== '0' && ownerText !== null && ownerText.length >= RECALL_QUERY_MIN_CHARS) {
         try {
           const trigger = detectPromptTrigger(ownerText,{ cwd: process.cwd(), root });
           if (trigger) console.log(renderOffer(trigger));
@@ -3086,8 +3085,8 @@ export function registerHookCommand(program: Command): void {
 
       // Drawing request: one line naming the `draw` skill, on every tool (the desktop bridge runs
       // this same hook per message). In the Chat view a passing sketch is a dc-graph in the reply,
-      // a drawing that is kept is `draw` (owner decision 2026-11-08). Suppressed during sleep by
-      // the early return above; `DREAMCONTEXT_DRAW_HOOK=0` turns it off.
+      // a drawing that is kept is `draw` (owner decision 2026-11-08). `DREAMCONTEXT_DRAW_HOOK=0`
+      // turns it off.
       if (process.env.DREAMCONTEXT_DRAW_HOOK !== '0' && ownerText !== null && ownerText.length >= RECALL_QUERY_MIN_CHARS) {
         try {
           const prompt = ownerText;
@@ -3144,7 +3143,8 @@ export function registerHookCommand(program: Command): void {
       // best-effort and must not affect hook reliability. Honor opt-out env var.
       // NOTE: root = _dream_context/ dir; readVersionCache / refreshVersionCache
       // expect project root (parent of _dream_context/), hence dirname(root).
-      if (process.env.DREAMCONTEXT_VERSION_CHECK !== '0') {
+      // Not during a sleep: an upgrade would replace the CLI the cycle is running.
+      if (!sleeping && process.env.DREAMCONTEXT_VERSION_CHECK !== '0') {
         try {
           const projectRoot = dirname(root);
           let vcache = readVersionCache(projectRoot);
@@ -3557,8 +3557,7 @@ export function registerHookCommand(program: Command): void {
       // Instead we cheaply check whether ANY installed skill plausibly relates to
       // the prompt; if so, the gate below tells the agent to review the FULL list
       // itself and invoke whatever fits. alwaysApply skills are excluded by
-      // loadSkillDocs (they're always loaded — no point flagging them). The
-      // `sleep_started_at` early-return above suppresses this during sleep.
+      // loadSkillDocs (they're always loaded — no point flagging them).
       // Own try/catch so it can never throw out of the action.
       if (process.env.DREAMCONTEXT_SKILLS_HOOK !== '0') {
         try {
