@@ -140,7 +140,7 @@ describe('a Codex turn carries the brain as untrusted app context (T3 replay)', 
     const out: Record<string, unknown>[] = [];
     let buf = '';
     const done = runBridgeStdio(
-      { tool: 'codex', cwd: f.workspace, model: f.model, mode: 'bypassPermissions', paneId: 'pane-codex-ctx' },
+      { tool: 'codex', cwd: f.workspace, model: f.model, mode: 'default', paneId: 'pane-codex-ctx' },
       {
         input, env: {}, home: mkdtempSync(join(tmpdir(), 'dc-codex-ctx-home-')), brain,
         clientFactory: replayFactory(f.transcript), runtimePolicyOverride: policyFor(f),
