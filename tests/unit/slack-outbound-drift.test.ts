@@ -71,7 +71,7 @@ describe('SlackWeb.send', () => {
       const body = new URLSearchParams(String(init.body ?? ''));
       if (method === 'conversations.members') return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ ok: true, members: ['U01', 'U02', 'U03'] }) };
       if (method === 'users.list') return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ ok: true, members: [
-        { id: 'U01', name: 'mehmet', real_name: 'Mehmet Nuraydın', profile: { display_name: 'Mehmet' } },
+        { id: 'U01', name: 'mehmet', real_name: 'Mehmet Aslan', profile: { display_name: 'Mehmet' } },
         { id: 'U02', name: 'can.a', real_name: 'Can Ak' },
         { id: 'U03', name: 'can.b', real_name: 'Can Bal' }, // "Can" is two people: never guessed
         { id: 'U09', name: 'deniz', real_name: 'Deniz Kanal Dışı' }, // not in the channel
@@ -82,7 +82,7 @@ describe('SlackWeb.send', () => {
     const web = new SlackWeb({ fetch, home: '/Users/deniz' });
     expect(await web.send('room-say', BOT, 'C0URUN', '<@U087FJ9FV5H> <!here> @Mehmet @Can @Can Bal @Deniz')).toBe(true);
     expect(calls).toContain('text:<@U087FJ9FV5H> <!here> <@U01> @Can <@U03> @Deniz');
-    expect(await web.send('routine-post', BOT, 'C0URUN', '@mehmet nuraydın')).toBe(true);
+    expect(await web.send('routine-post', BOT, 'C0URUN', '@mehmet aslan')).toBe(true);
     expect(calls).toContain('text:<@U01>');
     expect(await web.send('routine-post', BOT, 'C0URUN', '<!channel> <@U01>')).toBe(true);
     expect(calls).toContain('text:&lt;!channel&gt; <@U01>'); // a routine never pings the whole channel
@@ -99,7 +99,7 @@ describe('SlackWeb.send', () => {
         const body = new URLSearchParams(String(init.body ?? ''));
         const json = (j: unknown) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => j });
         if (method === 'conversations.members') return json({ ok: true, members: ['U01', 'U05', 'U06'] });
-        if (method === 'users.list') return json({ ok: true, members: [{ id: 'U01', name: 'mehmet', real_name: 'Mehmet Nuraydın' }, { id: 'U06', name: 'zeynep', real_name: 'Zeynep Ak' }] });
+        if (method === 'users.list') return json({ ok: true, members: [{ id: 'U01', name: 'mehmet', real_name: 'Mehmet Aslan' }, { id: 'U06', name: 'zeynep', real_name: 'Zeynep Ak' }] });
         if (method === 'users.info') return info === 'ok' ? json({ ok: true, user: { name: 'mkaya', real_name: 'Mehmet Kaya' } }) : json({ ok: false, error: 'user_not_found' });
         texts.push(String(body.get('text')));
         return json({ ok: true, ts: '1733222333.000100' });

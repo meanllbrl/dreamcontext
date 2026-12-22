@@ -98,8 +98,9 @@ describe('ApiClient request deadline', () => {
   it('every server file that lifts the 30 s cut is one the held list accounts for', () => {
     // A route the server keeps open longer (holdOpen, or a socket time of its own) and the
     // dashboard calls must be exempt in HELD_ROUTE, or its long work reports a false timeout.
-    // super.ts's delegate socket is the CLI's (`super delegate`), never the dashboard's.
-    const known = ['agent-tool-accounts.ts', 'apps-requests.ts', 'apps-share.ts', 'apps.ts', 'assistant.ts', 'handsfree-mac.ts', 'lab.ts', 'super.ts'];
+    // super.ts's delegate socket is the CLI's (`super delegate`), never the dashboard's; panel.ts's
+    // is the CLI's too (`present`, checking a page before it opens).
+    const known = ['agent-tool-accounts.ts', 'apps-requests.ts', 'apps-share.ts', 'apps.ts', 'assistant.ts', 'handsfree-mac.ts', 'lab.ts', 'panel.ts', 'super.ts'];
     const dir = resolve(__dirname, '../../src/server/routes');
     const lifts = readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
       .filter((f) => /\bholdOpen\(req\)|\b(req|res)\.setTimeout\(/.test(readFileSync(join(dir, f), 'utf-8')))

@@ -284,7 +284,7 @@ export class SlackWeb {
 
   /**
    * A channel's members by name (lower-cased → user id): display name, real name, handle, and the
-   * first word of each, so `@Mehmet` finds Mehmet Nuraydın. A name two members share is dropped
+   * first word of each, so `@Mehmet` finds Mehmet Aslan. A name two members share is dropped
    * (never the wrong person). Slack not answering = no names: `@Name` then stays plain text.
    */
   async channelNames(botToken: string, channel: string): Promise<Map<string, string>> {
