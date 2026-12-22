@@ -4,10 +4,9 @@
  * that tool's back. Both take one path: the same judge prompt, the existing `ask` run (read-only, no
  * brain, no MCP) and the same reading of its answer; a row of {@link TOOL_JUDGES} is all that differs.
  */
-import { askCommand, readAskOutput } from './cross-tool-ask.js';
 import { callDir, claudeEnv, type RunJudgeOpts } from './recall-judge.js';
 import { SPAWNED_ENV } from './session-origin.js';
-import { PROMPT_HOOK_TIMEOUT_MS } from './t3-bridge/context.js';
+import { promptHookTimeoutMs } from './t3-bridge/context.js';
 
 export type ToolJudge = 'codex' | 'antigravity';
 /** Who judges a turn: Haiku on Claude, else the tool's own small model. */
@@ -40,15 +39,19 @@ export function promptTool(format: string | null, input: Record<string, unknown>
 export const TOOL_HOOK_RESERVE_MS = 3_000;
 
 /**
- * Epoch ms a tool's judge must finish by. The bridge kills a prompt hook at {@link PROMPT_HOOK_TIMEOUT_MS}
+ * Epoch ms a tool's judge must finish by. The bridge kills a prompt hook at {@link promptHookTimeoutMs}
  * and the turn then loses everything the hook would have printed, so the judge stops before that.
  */
-export function toolJudgeDeadline(now: number = Date.now(), uptimeMs: number = process.uptime() * 1000): number {
-  return now - uptimeMs + PROMPT_HOOK_TIMEOUT_MS - TOOL_HOOK_RESERVE_MS;
+export function toolJudgeDeadline(judge: ToolJudge, now: number = Date.now(), uptimeMs: number = process.uptime() * 1000): number {
+  return now - uptimeMs + promptHookTimeoutMs(judge) - TOOL_HOOK_RESERVE_MS;
 }
 
-/** How `runJudge` calls this tool's judge and reads its answer. */
-export function toolJudgeOpts(judge: ToolJudge): RunJudgeOpts {
+/**
+ * How `runJudge` calls this tool's judge and reads its answer. The ask path loads the adapter registry
+ * (~470 modules), so it is imported here and not at the top: every hook imports this file.
+ */
+export async function toolJudgeOpts(judge: ToolJudge): Promise<RunJudgeOpts> {
+  const { askCommand, readAskOutput } = await import('./cross-tool-ask.js');
   const { model, effort } = TOOL_JUDGES[judge];
   const cwd = callDir();
   return {

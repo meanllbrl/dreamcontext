@@ -39,6 +39,12 @@ export type HookRunner = (name: HookName, input: Record<string, unknown>, o: { c
 
 /** A hook that would block the owner's turn longer than this is skipped for that turn. */
 export const PROMPT_HOOK_TIMEOUT_MS = 15_000;
+/**
+ * A Gemini chat waits longer (owner's pick, 2026-12-22): its recall judge alone takes 16-18 s (~4 s to unpack
+ * the agent, the rest the model's answer), so under 15 s it never answered.
+ */
+export const GEMINI_PROMPT_HOOK_TIMEOUT_MS = 30_000;
+export const promptHookTimeoutMs = (tool?: string): number => (tool === 'antigravity' ? GEMINI_PROMPT_HOOK_TIMEOUT_MS : PROMPT_HOOK_TIMEOUT_MS);
 export const SESSION_HOOK_TIMEOUT_MS = 15_000;
 export const STOP_HOOK_TIMEOUT_MS = 45_000;
 
@@ -258,7 +264,7 @@ export class BrainContext {
     const out: AppContext[] = [];
     if (this.brain) out.push({ key: 'dreamcontext-brain', text: this.brain });
     if (!this.run) return out;
-    const printed = await this.run('user-prompt-submit', { hook_event_name: 'UserPromptSubmit', prompt: text, session_id: threadId, cwd: this.o.cwd, ...(this.o.tool ? { dc_tool: this.o.tool } : {}) }, { cwd: this.o.cwd, env: this.env, timeoutMs: PROMPT_HOOK_TIMEOUT_MS });
+    const printed = await this.run('user-prompt-submit', { hook_event_name: 'UserPromptSubmit', prompt: text, session_id: threadId, cwd: this.o.cwd, ...(this.o.tool ? { dc_tool: this.o.tool } : {}) }, { cwd: this.o.cwd, env: this.env, timeoutMs: promptHookTimeoutMs(this.o.tool) });
     if (printed === null) this.tell('prompt', 'Memory recall did not run for this message: the prompt hook did not finish. This note is not repeated if it happens again in this chat.');
     const ctx = hookContext(printed);
     if (ctx) out.push({ key: 'dreamcontext-prompt', text: ctx });

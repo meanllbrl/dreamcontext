@@ -333,7 +333,7 @@ async function printJudgedRecall(
     return false;
   }
   const { whenLinesLookup } = await import('../../lib/when-lines.js');
-  const r = await agentJudgedRecall(root, query, { ...(types ? { types } : {}), ...(minLevel ? { minLevel } : {}), whenLines: whenLinesLookup(root), ...(judge === 'claude' ? {} : { judge: toolJudgeOpts(judge) }) });
+  const r = await agentJudgedRecall(root, query, { ...(types ? { types } : {}), ...(minLevel ? { minLevel } : {}), whenLines: whenLinesLookup(root), ...(judge === 'claude' ? {} : { judge: await toolJudgeOpts(judge) }) });
   if (r.outcome !== 'picked') {
     console.error(chalk.dim(`  (--judge: ${r.outcome.replace(/_/g, ' ')}${r.cause ? ` (${r.cause})` : ''}; plain search below)`));
     return false;

@@ -16,7 +16,7 @@ import { agentSessionId, inAgentSession } from '../../src/lib/session-id.js';
 import { setHookTool } from '../../src/lib/hook-tool.js';
 import { judgeFor } from '../../src/cli/commands/hook.js';
 import { TOOL_HOOK_RESERVE_MS, judgeMissed, promptTool, toolJudgeDeadline, toolJudgeOpts } from '../../src/lib/recall-tool-judge.js';
-import { BrainContext, PROMPT_HOOK_TIMEOUT_MS } from '../../src/lib/t3-bridge/context.js';
+import { BrainContext } from '../../src/lib/t3-bridge/context.js';
 import { ledgerRoots } from '../../src/lib/usage-ledger.js';
 import { codexRunArgs } from '../../src/lib/t3-bridge/headless-envelope.js';
 
@@ -110,17 +110,21 @@ describe('recall under another tool', () => {
 
   it('the bridge names its tool to the prompt hook', async () => {
     const seen: Record<string, unknown>[] = [];
-    const brain = new BrainContext({ cwd: home, env: {}, tool: 'antigravity', run: async (_n, input) => { seen.push(input); return ''; } });
+    const waits: number[] = [];
+    const brain = new BrainContext({ cwd: home, env: {}, tool: 'antigravity', run: async (_n, input, o) => { seen.push(input); waits.push(o.timeoutMs); return ''; } });
     await brain.prompt('hello', 't1');
+    await new BrainContext({ cwd: home, env: {}, tool: 'codex', run: async (_n, _i, o) => { waits.push(o.timeoutMs); return ''; } }).prompt('hello', 't2');
+    // Only Gemini's hook may wait longer than 15 s: its judge needs it.
+    expect(waits).toEqual([30_000, 15_000]);
     expect(seen[0]).toMatchObject({ hook_event_name: 'UserPromptSubmit', dc_tool: 'antigravity' });
   });
 
-  it('both tools take one path: the read-only ask on their own model, never claude', () => {
+  it('both tools take one path: the read-only ask on their own model, never claude', async () => {
     const before = process.env.DREAMCONTEXT_CLI;
     process.env.DREAMCONTEXT_CLI = '/x/dreamcontext.js';
     try {
       for (const [tool, model] of [['codex', 'gpt-6-luna'], ['antigravity', 'gemini-helium-low']] as const) {
-        const o = toolJudgeOpts(tool);
+        const o = await toolJudgeOpts(tool);
         const c = o.commandFor!('PROMPT');
         expect(c.file).not.toMatch(/claude/);
         expect(c.args.join(' ')).toContain('--surface ask --prompt=PROMPT');
@@ -136,7 +140,8 @@ describe('recall under another tool', () => {
   });
 
   it('the judge stops before the bridge kills the hook, counted from the hook start', () => {
-    expect(toolJudgeDeadline(100_000, 2_000)).toBe(98_000 + PROMPT_HOOK_TIMEOUT_MS - TOOL_HOOK_RESERVE_MS);
+    expect(toolJudgeDeadline('codex', 100_000, 2_000)).toBe(98_000 + 15_000 - TOOL_HOOK_RESERVE_MS);
+    expect(toolJudgeDeadline('antigravity', 100_000, 2_000)).toBe(98_000 + 30_000 - TOOL_HOOK_RESERVE_MS);
   });
 
   it('the header names the judge that gave no answer and why', () => {

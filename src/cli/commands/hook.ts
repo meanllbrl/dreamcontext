@@ -791,7 +791,7 @@ export async function judgedPromptRecall(
     home: o.home, now, ...(questions ? { questions } : {}),
     inContext: o.seen?.inContext, passedOver: o.seen?.passedOver,
     whenLines: whenLinesLookup(root, o.home),
-    ...(judge === 'claude' ? {} : { judge: toolJudgeOpts(judge), deadlineAt: toolJudgeDeadline() }),
+    ...(judge === 'claude' ? {} : { judge: await toolJudgeOpts(judge), deadlineAt: toolJudgeDeadline(judge) }),
     about: o.about ?? null,
     turn: true,
     ...(remote ? { shortlist: remote.shortlist } : {}),
