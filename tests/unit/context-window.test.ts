@@ -141,6 +141,36 @@ describe('the reading on the wire', () => {
     report(w, 1_048_576);
     expect(w.contextWindow).toBe(1_048_576);
   });
+  it('an ACP turn that opens by repeating the old model\'s usage does not bring its window back', () => {
+    const report = (w: ToWire, used: number, max: number) => w.translate({ type: 'provider_thread.updated', providerThread: { contextUsage: { usedTokens: used, maxTokens: max } } } as never);
+    const w = new ToWire({ tool: 'antigravity', model: 'gemini-a', cwd: '/', permissionMode: 'default' });
+    w.beginTurn();
+    report(w, 90_000, 1_048_576);
+    w.setModel('gemini-b');
+    w.runStarts();
+    report(w, 90_000, 1_048_576);
+    expect(w.contextWindow).toBeNull();
+    report(w, 95_000, 200_000);
+    expect(w.contextWindow).toBe(200_000);
+  });
+  it('a model picked while a question holds the turn open: the run that goes on reports its own window', () => {
+    const report = (w: ToWire, used: number, max: number) => w.translate({ type: 'provider_thread.updated', providerThread: { contextUsage: { usedTokens: used, maxTokens: max } } } as never);
+    const w = new ToWire({ tool: 'codex', model: 'gpt-6.2-sol', cwd: '/', permissionMode: 'default' });
+    w.beginTurn();
+    report(w, 200_000, 475_000);
+    w.setModel('gpt-new');
+    // The wire turn is still open, so beginTurn opens nothing.
+    w.runStarts();
+    expect(w.beginTurn()).toEqual([]);
+    report(w, 201_000, 258_400);
+    expect(w.contextWindow).toBe(258_400);
+  });
+  it('a held result names the window of the model picked while it waited', () => {
+    const w = new ToWire({ tool: 'codex', model: 'gpt-6.2-sol', cwd: '/', permissionMode: 'default', windowOf: (m) => (m === 'gpt-6.3-astra' ? 258_400 : 475_000) });
+    (w as unknown as { heldResult: unknown }).heldResult = { type: 'result', dc_context_window: 475_000 };
+    w.setModel('gpt-6.3-astra');
+    expect(w.endHeld().at(-1)).toMatchObject({ type: 'result', dc_context_window: 258_400 });
+  });
   it('Gemini with no size reported is unknown', () => {
     expect(run({ tool: 'antigravity', model: 'gemini-helium-high', used: 90_000 }).contextWindow).toBeNull();
   });

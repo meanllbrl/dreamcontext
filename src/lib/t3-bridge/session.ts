@@ -1023,6 +1023,7 @@ export class BridgeSession {
     const providerThread = this.providerThread!;
     // The turn held on async questions goes on in this run: cards still open are no longer asked.
     if (this.wire.holding && !this.hidden) for (const frame of this.wire.dropAsyncAsks()) this.opts.emit(frame);
+    this.wire.runStarts();
     const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     this.runOrdinal += 1;
     const runId = RunId.make(`run-${stamp}`);
