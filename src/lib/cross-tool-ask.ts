@@ -54,6 +54,8 @@ export interface AskInput {
   readonly cwd: string;
   readonly write?: boolean;
   readonly model?: string | null;
+  /** Codex only (a Gemini id carries its effort). */
+  readonly effort?: string | null;
   readonly agent?: string | null;
   readonly timeoutMs?: number;
 }
@@ -138,7 +140,7 @@ export function askCommand(i: AskInput, prompt: string, o: { node?: string | nul
   const runTool = adapter ? (adapter.storedIds[0] ?? adapter.id) as HeadlessTool : null;
   return {
     file: node,
-    args: [cli, ...codexRunArgs({ surface: i.write ? 'ask-write' : 'ask', prompt, ...(runTool ? { tool: runTool } : {}), model: codexModelOf(i.model) })],
+    args: [cli, ...codexRunArgs({ surface: i.write ? 'ask-write' : 'ask', prompt, ...(runTool ? { tool: runTool } : {}), model: codexModelOf(i.model), ...(i.effort ? { effort: i.effort } : {}) })],
   };
 }
 

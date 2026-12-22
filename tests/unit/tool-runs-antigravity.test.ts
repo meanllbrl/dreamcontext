@@ -14,7 +14,9 @@ import { runAccountIdOk, toolFieldsOf } from '../../src/lib/automations/store.js
 import { agentGuardRefuses, isAgentSession } from '../../src/lib/owner-guard-cli.js';
 import { agentSessionId, inAgentSession } from '../../src/lib/session-id.js';
 import { setHookTool } from '../../src/lib/hook-tool.js';
-import { CODEX_JUDGE_ENV, judgeFor, selectPromptRecall } from '../../src/cli/commands/hook.js';
+import { judgeFor } from '../../src/cli/commands/hook.js';
+import { TOOL_HOOK_RESERVE_MS, judgeMissed, promptTool, toolJudgeDeadline, toolJudgeOpts } from '../../src/lib/recall-tool-judge.js';
+import { BrainContext, PROMPT_HOOK_TIMEOUT_MS } from '../../src/lib/t3-bridge/context.js';
 import { ledgerRoots } from '../../src/lib/usage-ledger.js';
 import { codexRunArgs } from '../../src/lib/t3-bridge/headless-envelope.js';
 
@@ -79,25 +81,68 @@ describe('the session a command runs in', () => {
 });
 
 describe('recall under another tool', () => {
-  it('a Codex or Antigravity prompt hook never gets the Haiku judge (the Codex judge only behind its flag)', async () => {
-    const root = join(home, 'proj', '_dream_context');
-    mkdirSync(root, { recursive: true });
-    for (const tool of ['codex', 'antigravity'] as const) {
-      setHookTool(tool);
-      expect(judgeFor('haiku', {})).toBeNull();
-      const r = await selectPromptRecall('how does checkout work', root, 'haiku');
-      expect(r.label).toBe('BM25 · Haiku is Claude only');
-    }
+  it('each tool is judged by its own model, with no flag; Haiku only on Claude', () => {
     setHookTool('codex');
-    expect(judgeFor('haiku', { [CODEX_JUDGE_ENV]: '1' })).toBe('codex');
+    expect(judgeFor('haiku', {})).toBe('codex');
     setHookTool('antigravity');
-    expect(judgeFor('haiku', { [CODEX_JUDGE_ENV]: '1' })).toBeNull();
+    expect(judgeFor('haiku', {})).toBe('antigravity');
     setHookTool(null);
     expect(judgeFor('haiku', {})).toBe('claude');
-    // Only haiku is judged: raw and off never are.
-    expect(judgeFor('raw', {})).toBeNull();
-    expect(judgeFor('off', {})).toBeNull();
-    expect(judgeFor('haiku', { DREAMCONTEXT_RECALL_JUDGE: 'off' })).toBeNull();
+  });
+
+  it('only the haiku mode is judged, and DREAMCONTEXT_RECALL_JUDGE=off turns every judge off', () => {
+    for (const tool of ['codex', 'antigravity', null] as const) {
+      setHookTool(tool);
+      expect(judgeFor('raw', {})).toBeNull();
+      expect(judgeFor('off', {})).toBeNull();
+      expect(judgeFor('haiku', { DREAMCONTEXT_RECALL_JUDGE: 'off' })).toBeNull();
+    }
+    setHookTool(null);
+  });
+
+  it("the bridge's `--format codex` hook of a Gemini chat is Gemini's, never Codex's", () => {
+    expect(promptTool('codex', { dc_tool: 'antigravity' })).toBe('antigravity');
+    expect(promptTool('codex', { dc_tool: 'codex' })).toBe('codex');
+    expect(promptTool('codex', {})).toBe('codex');
+    expect(promptTool('antigravity', {})).toBe('antigravity');
+    expect(promptTool(null, { dc_tool: 'codex' })).toBeNull();
+  });
+
+  it('the bridge names its tool to the prompt hook', async () => {
+    const seen: Record<string, unknown>[] = [];
+    const brain = new BrainContext({ cwd: home, env: {}, tool: 'antigravity', run: async (_n, input) => { seen.push(input); return ''; } });
+    await brain.prompt('hello', 't1');
+    expect(seen[0]).toMatchObject({ hook_event_name: 'UserPromptSubmit', dc_tool: 'antigravity' });
+  });
+
+  it('both tools take one path: the read-only ask on their own model, never claude', () => {
+    const before = process.env.DREAMCONTEXT_CLI;
+    process.env.DREAMCONTEXT_CLI = '/x/dreamcontext.js';
+    try {
+      for (const [tool, model] of [['codex', 'gpt-6-luna'], ['antigravity', 'gemini-helium-low']] as const) {
+        const o = toolJudgeOpts(tool);
+        const c = o.commandFor!('PROMPT');
+        expect(c.file).not.toMatch(/claude/);
+        expect(c.args.join(' ')).toContain('--surface ask --prompt=PROMPT');
+        expect(c.args[c.args.indexOf('--model') + 1]).toBe(model);
+        expect(c.args.includes('antigravity')).toBe(tool === 'antigravity');
+        expect(o.parse!('{"result":"{}","is_error":false}')).toMatchObject({ ok: true, text: '{}' });
+        expect(o.parse!('{"result":"x","is_error":true,"dc_limit":{}}')).toMatchObject({ ok: false, error: 'usage limit' });
+        expect(o.parse!('nothing')).toMatchObject({ ok: false, sawResult: false });
+      }
+    } finally {
+      if (before === undefined) delete process.env.DREAMCONTEXT_CLI; else process.env.DREAMCONTEXT_CLI = before;
+    }
+  });
+
+  it('the judge stops before the bridge kills the hook, counted from the hook start', () => {
+    expect(toolJudgeDeadline(100_000, 2_000)).toBe(98_000 + PROMPT_HOOK_TIMEOUT_MS - TOOL_HOOK_RESERVE_MS);
+  });
+
+  it('the header names the judge that gave no answer and why', () => {
+    expect(judgeMissed('antigravity', 'judge_timeout')).toBe('Gemini judge: too slow');
+    expect(judgeMissed('codex', 'judge_failed', 'claude exited 1')).toBe('Codex judge: codex exited 1');
+    expect(judgeMissed('codex', 'judge_failed', 'a (b), c')).not.toMatch(/[(),]/);
   });
 });
 

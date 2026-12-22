@@ -931,7 +931,6 @@ What it serves and hides: only a session whose folder is this project, one of it
 | `DREAMCONTEXT_MEMORY_HOOK=0` | Disable auto-injected recall on prompts. |
 | `DREAMCONTEXT_RECALL_MODE=haiku\|raw\|off` | Override recall mode for the session (else uses `recall` setting; default `haiku`). |
 | `DREAMCONTEXT_RECALL_JUDGE=off` | The prompt hook's recall judge stays off: the model-free rule answers (the test suite sets it). |
-| `DREAMCONTEXT_RECALL_CODEX_JUDGE=1` | Under Codex, the judged recall with Codex's small model as judge. Off by default until measured. |
 | `DREAMCONTEXT_AUTO_DASHBOARD=0` | Don't auto-open the dashboard on session start. |
 | `DREAMCONTEXT_DASHBOARD_PORT` | Default dashboard port (else 4173). |
 | `DREAMCONTEXT_AUTO_UPGRADE=0` | Disable automatic CLI self-upgrade. |

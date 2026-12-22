@@ -372,7 +372,7 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
   };
 
   input.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: o.prompt }] } }) + '\n');
-  const brain = deps.brain !== undefined ? deps.brain : envelope.brain ? new BrainContext({ cwd: o.cwd, env }) : null;
+  const brain = deps.brain !== undefined ? deps.brain : envelope.brain ? new BrainContext({ cwd: o.cwd, env, tool }) : null;
   const transcriptOf = deps.transcriptOf ?? ((thread: string) => tool === 'antigravity'
     ? writeAntigravityTranscript(thread, o.account || 'primary', { ...(deps.home ? { home: deps.home } : {}), cwd: o.cwd })
     : findCodexRollout(thread, deps.home ? join(deps.home, '.codex') : undefined));
