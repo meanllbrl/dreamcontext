@@ -31,7 +31,7 @@ export const MAX_PREVIEW_TEXT = 200;
 
 const textOf = (html: string) => html.replace(/<[^<>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim();
 
-const REPORT_HOW = 'write the summary as a page (the problem in one sentence, what will be done in 3-6 short bullets, the decisions that are his, cost or risk in money), `super open web <that .html> --title "<name>"`, then ask the decision in one short line with `--show <its card>`';
+const REPORT_HOW = 'write the summary as a page (`dreamcontext report new <topic> --title "<claim>"`, then fill it: the problem in one sentence, what will be done in 3-6 short bullets, the decisions that are his, cost or risk in money), `super open web <that .html> --title "<name>"`, then ask the decision in one short line with `--show <its card>`';
 
 /** Said with every start/approve card: most of them should not have been a card. */
 export const NO_START_CARD = `Work he asked for or approved starts and goes on without a card, and a plan that changes no screen is built without his yes: start it and tell him in your text. Only a yes that is his by kind is asked (${ASK_HIS_KINDS}).`;

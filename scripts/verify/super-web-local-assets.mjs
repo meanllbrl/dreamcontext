@@ -62,7 +62,7 @@ const report = (o) => appendFileSync(${JSON.stringify(REPORTS)}, JSON.stringify(
 function superTurn(text) {
   if (text.startsWith('[super handover]')) {
     const steps = [
-      cli('super', 'open', 'web', '_dream_context/tmp/share-sheet-v6/akis.html'),
+      cli('super', 'open', 'web', '--as-is', '_dream_context/tmp/share-sheet-v6/akis.html'),
     ];
     report({ kind: 'handover', steps });
     return 'arranged';
@@ -342,7 +342,7 @@ try {
   await until(page, async () => (await page.locator('.image-viewer').count()) === 0, 5000);
 
   console.log('\n── the owner\'s report: pictures only, in a sibling folder');
-  const rs = await agent(page, 'super open web _dream_context/tmp/super/ilk-acilis-ekran3/rapor.html');
+  const rs = await agent(page, 'super open web --as-is _dream_context/tmp/super/ilk-acilis-ekran3/rapor.html');
   ok('`super open web` on rapor.html succeeded', rs && rs.status === 0, JSON.stringify(rs));
   const rid = idOf('_dream_context/tmp/super/ilk-acilis-ekran3/rapor.html');
   ok('rapor.html is drawn in its frame', await until(page, async () => (await card(page, rid).locator('iframe.doc-reader-html-frame').count()) > 0, 20000));
@@ -357,7 +357,7 @@ try {
 
   if (PAGE_DIR) {
     console.log(`\n── the owner's draft (${PAGE_DIR})`);
-    const s = await agent(page, `super open web ${OWNER}/akis.html`);
+    const s = await agent(page, `super open web --as-is ${OWNER}/akis.html`);
     ok('`super open web` on the draft succeeded', s && s.status === 0, JSON.stringify(s));
     const oid = idOf(`${OWNER}/akis.html`);
     ok('the draft is drawn in its frame', await until(page, async () => (await card(page, oid).locator('iframe.doc-reader-html-frame').count()) > 0, 20000));

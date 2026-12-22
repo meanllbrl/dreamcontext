@@ -153,7 +153,7 @@ describe('super open on a stage full of live jobs', () => {
     const containers = [agenda, ...liveChats(14, (i) => (i === 0 ? { pos: { x: 0.4, y: 0.6 } } : {}))];
     write({ containers, children: liveKids(14) });
     writeFileSync(join(dir, 'acme', 'report.html'), '<h1>plan</h1>');
-    const r = await verb('open', { kind: 'web', ref: 'report.html', title: 'Plan' });
+    const r = await verb('open', { kind: 'web', ref: 'report.html', title: 'Plan', asIs: true });
     expect(r.status).toBe(200);
     const s = await readSuperState(root);
     expect(s.containers.some((c) => c.kind === 'web')).toBe(true);

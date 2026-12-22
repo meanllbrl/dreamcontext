@@ -84,7 +84,7 @@ function res(): ServerResponse & { status: number; json: Record<string, unknown>
 }
 async function openReport(): Promise<Record<string, unknown>> {
   const r = res();
-  await handleSuperVerb(req({ kind: 'web', refs: [REPORT], title: 'Finans: bugün ↔ yeni tasarım' }, { 'x-dreamcontext-window-token': token }), r, { verb: 'open' });
+  await handleSuperVerb(req({ kind: 'web', refs: [REPORT], asIs: true, title: 'Finans: bugün ↔ yeni tasarım' }, { 'x-dreamcontext-window-token': token }), r, { verb: 'open' });
   expect(r.status).toBe(200);
   return (r.json.result ?? r.json) as Record<string, unknown>;
 }

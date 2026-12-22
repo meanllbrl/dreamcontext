@@ -58,6 +58,9 @@ Sandboxed with NO network: everything inline, any data you show is in your marku
 (a `dc-tablist` of `dc-tab` buttons over a `dc-panels`: tab N opens panel N). Two views of
 one thing = the reader switches; don't stack both.
 
+**A report for the owner starts from `dreamcontext report new`** ([report-page.md](report-page.md)),
+never from a blank page.
+
 **A page file** (an `.html` the side panel or the stage opens) is drawn the same way: the app
 adds the CURRENT kit to it. Never paste the kit's CSS into the file: the app drops a copy, and a
 copy it cannot recognise freezes old rules. A deck that shows one slide at a time: hide the

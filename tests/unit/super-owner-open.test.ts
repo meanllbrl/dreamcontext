@@ -56,7 +56,8 @@ function vault(name: string, extra: Partial<SuperState>): string {
 async function agentOpen(root: string, body: Body): Promise<Reply> {
   const r = res();
   const caller = { token: 't', who: { contextRoot: root }, state: await readSuperState(root) } as unknown as SuperCaller;
-  await SUPER_VERB_HANDLERS.open(caller, body, r);
+  // The look an agent's page gets first is report-gate.test.ts's; his own clicks never get it.
+  await SUPER_VERB_HANDLERS.open(caller, body.kind === 'web' ? { ...body, asIs: true } : body, r);
   return r;
 }
 

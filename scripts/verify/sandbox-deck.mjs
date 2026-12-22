@@ -39,7 +39,7 @@ const DECK = process.env.VERIFY_DECK || '';
 const PAGE = '_dream_context/tmp/kit/deck.html';
 
 const MAIN = `
-  if (text.startsWith('[super handover]')) { report({ kind: 'verb', steps: [cli('super', 'open', 'web', ${JSON.stringify(PAGE)})] }); return 'arranged'; }
+  if (text.startsWith('[super handover]')) { report({ kind: 'verb', steps: [cli('super', 'open', 'web', '--as-is', ${JSON.stringify(PAGE)})] }); return 'arranged'; }
   return 'ok';`;
 
 /** The kit as an older release shipped it: its fullscreen slide rule set `display: flex` at 0,2,1. */

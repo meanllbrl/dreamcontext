@@ -46,7 +46,7 @@ const report = (o) => appendFileSync(${JSON.stringify(REPORTS)}, JSON.stringify(
 function superTurn(text) {
   if (text.startsWith('[super handover]')) {
     const steps = [
-      cli('super', 'open', 'web', '_dream_context/tmp/report-v1/report.html'),
+      cli('super', 'open', 'web', '--as-is', '_dream_context/tmp/report-v1/report.html'),
     ];
     report({ kind: 'handover', steps });
     return 'arranged';

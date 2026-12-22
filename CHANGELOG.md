@@ -2,6 +2,16 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.8] - 2026-12-22
+
+Stable release: 0.50.7 was tagged but never published, so this version carries it too.
+
+- **Reports you can read.** Every agent (Claude, Codex, Gemini) starts a report from one template with `dreamcontext report new`: result and decision first, one picture per finding, technical detail closed at the end. The app looks at a page at phone and panel width before it opens for you; one that is not ready goes back to the agent with what to fix (`--as-is` opens it anyway).
+- **Fixed:** a diagram in a tab no longer turns into plain boxes after you leave the tab and come back.
+- **Sleep score.** What a sleep writes itself, and a dropped `.bak` backup, no longer count as new brain work.
+- **Quieter when idle.** The side menu's unread count refreshes when something changes, not every 15 seconds.
+- **No pause on open.** The first time the agents list opens in a project with many tasks, the rest of the app no longer waits for it.
+
 ## [0.50.7] - 2026-12-21
 
 Stable release: everything from the 0.50.1-0.50.6 betas except Memory V2, plus the fixes since.

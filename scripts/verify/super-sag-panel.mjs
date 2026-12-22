@@ -76,7 +76,7 @@ const MAIN = `
     return 'Tahtayı açtım.';
   }
   if (/^TWO/.test(t) && !seen.includes('"kind":"two"')) {
-    const o = cli('super', 'open', 'web', 'site/uzun-bir-sayfa-adi-ile-gelen-rapor.html');
+    const o = cli('super', 'open', 'web', '--as-is', 'site/uzun-bir-sayfa-adi-ile-gelen-rapor.html');
     const p = cli('super', 'present', o.json?.container?.id ?? '');
     report({ kind: 'two', present: p.out.slice(0, 200) });
     return 'Raporu da açtım.';

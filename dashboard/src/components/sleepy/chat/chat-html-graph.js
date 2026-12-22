@@ -89,6 +89,7 @@
   var MAXZ = 4;     // in far enough to read a shrunk label
   var MINFIT = 0.6; // a drawing wider than its pane shrinks to fit rather than being cut
   var MAXFIT = 1.9; // …and a small one grows, but never into a poster
+  var REPORTFIT = 1.25; // …in a report, so a node's name stays near the size of the text around it
   var HMIN = 480;   // the shortest a block is allowed to be while growing the drawing
   var HMAX = 900;   // …and the tallest, so one diagram cannot own the whole transcript
   var PAD = 16;     // air between the grown drawing and the block's own edges
@@ -649,7 +650,7 @@
     var fitW = W / b.w;
     if (fitW > 1) fitW = Math.max(1, (W - PAD * 2) / b.w);
     var s = Math.min(fitW, Math.max(1, budget(g) / b.h));
-    return Math.max(MINFIT, Math.min(MAXFIT, s));
+    return Math.max(MINFIT, Math.min(g.closest('.dc-report') ? REPORTFIT : MAXFIT, s));
   }
 
   /** However hard it is dragged, KEEP px of the drawing stay inside the block. */
@@ -849,6 +850,10 @@
     g.classList.remove(FOCUSED);
     g.classList.remove(ZOOMED);
     g.style.height = '';
+    // No drawing, no laid width: a graph cleared while its tab was hidden (width 0) kept its old
+    // mark, so shown again at that same width it never drew itself back (owner 2026-12-22, a
+    // report's second tab came back as a row of chips).
+    g.removeAttribute('data-laid-width');
     g.dcFocus = null;
     g.dcMap = null;
     g.dcBox = null;
@@ -1015,7 +1020,8 @@
     var gs = refitting;
     refitting = [];
     gs.forEach(function (g) {
-      if (!g.dcBox) return;
+      // Its tab was left: a fit to no width would still be there when he comes back at once.
+      if (!g.dcBox || !g.clientWidth) return;
       g.style.height = Math.round(g.dcBox.h * fitScale(g, g.dcBox)) + 'px';
       fit(g);
     });

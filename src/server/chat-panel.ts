@@ -6,6 +6,7 @@ import { validateSuperWebUrl } from '../lib/super/web-url.js';
 import { isWebRef, panelKindOf, type PanelCardKind } from '../lib/panel-ref.js';
 import { ownedLoopbackPorts } from './owned-ports.js';
 import type { BrowserMirror } from './browser-mirror.js';
+import type { GateAnswer, PageCheckSummary } from './report-gate.js';
 import type { BrowserIdentity } from '../lib/browser-profiles.js';
 import { captureOf, cdpOf, checkInput, panelHref, panelScale } from './panel-browser.js';
 import { inspectOnPage } from './browser-inspect.js';
@@ -145,7 +146,8 @@ export interface PresentArgs {
 }
 
 export type PresentResult =
-  | { ok: true; presented?: { id: string; title: string; count: number; kinds: PanelCardKind[]; paths: string[] }; browser?: { url: string }; window: 'sent' | 'none' }
+  | { ok: true; presented?: { id: string; title: string; count: number; kinds: PanelCardKind[]; paths: string[] }; browser?: { url: string }; check?: PageCheckSummary; window: 'sent' | 'none' }
+  | { ok: false; refusal: Extract<GateAnswer, { ok: false }>['body'] }
   | { ok: false; status: number; error: string; message: string; todo?: string };
 
 const LAYOUTS: readonly PanelLayout[] = ['spotlight', 'compare', 'filmstrip'];
@@ -155,7 +157,7 @@ const LAYOUTS: readonly PanelLayout[] = ['spotlight', 'compare', 'filmstrip'];
  * pictures in one call are one tab, the Super's rule); a web address goes to this chat's Browser
  * tab, never a card (C3). All or nothing: one bad ref refuses the call.
  */
-export async function presentToChat(pinId: string, projectRoot: string, args: PresentArgs, deps: { navigate?: (url: string) => Promise<boolean> } = {}): Promise<PresentResult> {
+export async function presentToChat(pinId: string, projectRoot: string, args: PresentArgs, deps: { navigate?: (url: string) => Promise<boolean>; look?: (pages: string[]) => Promise<GateAnswer> } = {}): Promise<PresentResult> {
   const raw = Array.isArray(args.refs) ? args.refs : [];
   if (!raw.length || raw.length > MAX_PANEL_REFS || raw.some((r) => typeof r !== 'string' || !r.trim())) {
     return { ok: false, status: 400, error: 'invalid_args', message: `name 1 to ${MAX_PANEL_REFS} files or one web address` };
@@ -201,13 +203,17 @@ export async function presentToChat(pinId: string, projectRoot: string, args: Pr
   const layout = typeof args.layout === 'string' && (LAYOUTS as readonly string[]).includes(args.layout) ? args.layout as PanelLayout : undefined;
   if (args.layout !== undefined && !layout) return { ok: false, status: 400, error: 'invalid_args', message: `layout is one of ${LAYOUTS.join(' | ')}` };
   const title = typeof args.title === 'string' && oneLine(args.title) ? oneLine(args.title).slice(0, MAX_TITLE) : undefined;
+  // An agent's page is looked at before the owner sees it (report-gate.ts), the whole set at once.
+  const pages = cards.filter((c) => c.kind === 'html').map((c) => c.path);
+  const gate = pages.length && deps.look ? await deps.look(pages) : null;
+  if (gate && !gate.ok) return { ok: false, refusal: gate.body };
   const e = entryOf(pinId, projectRoot);
   const p: PanelPresentation = { id: `p-${randomBytes(5).toString('hex')}`, title: presentationTitle(cards, title), cards, ...(layout ? { layout } : {}), at: Date.now() };
   // The same set presented again replaces its older self (one tab per presentation).
   const key = (x: PanelPresentation) => x.cards.map((c) => c.path).sort().join('\n');
   e.stage.presentations = [...e.stage.presentations.filter((x) => key(x) !== key(p)), p].slice(-MAX_PANEL_PRESENTATIONS);
   const sent = pushChatStage(pinId);
-  return { ok: true, presented: { id: p.id, title: p.title, count: cards.length, kinds: cards.map((c) => c.kind), paths: cards.map((c) => c.path) }, window: sent ? 'sent' : 'none' };
+  return { ok: true, presented: { id: p.id, title: p.title, count: cards.length, kinds: cards.map((c) => c.kind), paths: cards.map((c) => c.path) }, ...(gate?.check ? { check: gate.check } : {}), window: sent ? 'sent' : 'none' };
 }
 
 /** `dreamcontext present close [id|all]`: the agent takes a presentation (or all) off its panel. */

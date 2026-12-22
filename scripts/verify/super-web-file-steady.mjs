@@ -467,7 +467,7 @@ async function reloadMatrix(page, a, b) {
     await page.keyboard.press('Control+a'); await page.waitForTimeout(2500);
   });
   await step('another page takes the half, then this one comes back', async () => {
-    await agent(page, `super open web ${PAGE_B} --titles Backup`); await page.waitForTimeout(2500);
+    await agent(page, `super open web --as-is ${PAGE_B} --titles Backup`); await page.waitForTimeout(2500);
     console.log(`  · this card holds a frame while the other is shown: ${(await card(page, a).locator('iframe').count()) > 0}`);
     await agent(page, `super half ${a}`); await page.waitForTimeout(2500);
   });
@@ -555,7 +555,7 @@ try {
   ok('the super agent took the hand-over', await until(page, async () => readNd(REPORTS).some((r) => r.kind === 'handover'), 60000));
   await until(page, async () => (await superComposer(page).count()) > 0, 20000);
   await settle(page);
-  const open = await agent(page, `super open web ${PAGE_A} ${PAGE_B} --titles Sync:_what_changes|Backup:_what_changes`);
+  const open = await agent(page, `super open web --as-is ${PAGE_A} ${PAGE_B} --titles Sync:_what_changes|Backup:_what_changes`);
   ok('`super open web a b --titles` succeeded', open && open.status === 0, JSON.stringify(open));
   const a = idOf(PAGE_A);
   const b = idOf(PAGE_B);

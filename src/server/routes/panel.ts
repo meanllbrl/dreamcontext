@@ -5,12 +5,13 @@ import { isLoopback } from './agent-spawn-shared.js';
 import { WINDOW_TOKEN_HEADER, channelFor, identityOf } from '../../lib/window-control.js';
 import { chatBrowserOp, chatStage, chatStageRoot, closeInChat, navigateChatBrowser, presentToChat } from '../chat-panel.js';
 import { findLiveChat } from './agent-chat-live.js';
+import { GATE_SOCKET_MS, gatePages } from '../report-gate.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 
 /**
  * A normal chat's right panel (plan C2): the agent's verbs and the owner window's two doors.
  *
- *  - `POST /api/panel/v/:verb` (`present`, `close`, `state`): `dreamcontext present` from a chat.
+ *  - `POST /api/panel/v/:verb` (`present`, `close`, `state`, `root`): `dreamcontext present` from a chat.
  *    Loopback only, with the chat's own per-spawn window token, compared in constant time. The
  *    stage is the token's chat, never a body field, so a chat reaches only its own panel. A Super
  *    chat's token is sent to its own verbs (`super open … --present`): 409 `super_chat`.
@@ -21,7 +22,7 @@ import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 
 type Params = Record<string, string>;
 
-export const PANEL_VERBS = ['present', 'close', 'state'] as const;
+export const PANEL_VERBS = ['present', 'close', 'state', 'root'] as const;
 const CHAT_RE = /^[A-Za-z0-9_-]{1,80}$/;
 
 export const SUPER_CHAT_MESSAGE = 'this is a Super Agent chat: present with `dreamcontext super open <kind> <refs…> --present`';
@@ -34,6 +35,8 @@ export async function handlePanelVerb(req: IncomingMessage, res: ServerResponse,
   if (!token || !who) { sendError(res, 401, 'not_a_chat', 'only an agent running in a dreamcontext chat can present in its panel (or that chat has ended)'); return; }
   const verb = params.verb;
   if (!(PANEL_VERBS as readonly string[]).includes(verb)) { sendError(res, 404, 'unknown_verb', `No panel verb "${verb}". Verbs: ${PANEL_VERBS.join(', ')}.`); return; }
+  // Where this chat's reports live (`dreamcontext report new`): any chat may ask, a Super's too.
+  if (verb === 'root') { sendJson(res, 200, { ok: true, result: { contextRoot: who.contextRoot } }); return; }
   if (who.mode === 'super') { sendJson(res, 409, { ok: false, error: 'super_chat', message: SUPER_CHAT_MESSAGE }); return; }
   const body = ((await parseJsonBody(req)) ?? {}) as Record<string, unknown>;
   const projectRoot = dirname(who.contextRoot);
@@ -47,7 +50,9 @@ export async function handlePanelVerb(req: IncomingMessage, res: ServerResponse,
   }
   const r = await presentToChat(pin, projectRoot, { refs: body.refs, title: body.title, titles: body.titles, layout: body.layout }, {
     navigate: (url) => navigateChatBrowser(pin, url),
+    ...(body.asIs === true ? {} : { look: (paths: string[]) => { if (typeof res.setTimeout === 'function') res.setTimeout(GATE_SOCKET_MS); return gatePages(who.contextRoot, paths); } }),
   });
+  if (!r.ok && 'refusal' in r) { sendJson(res, 409, r.refusal); return; }
   if (!r.ok) { sendJson(res, r.status, { ok: false, error: r.error, message: r.message, ...(r.todo ? { todo: r.todo } : {}) }); return; }
   const { ok: _ok, ...result } = r;
   sendJson(res, 200, {
