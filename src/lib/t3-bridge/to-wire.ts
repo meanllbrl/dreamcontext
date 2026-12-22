@@ -320,6 +320,8 @@ export class ToWire {
   private reportedWindow: number | null = null;
   /** The model the latest turn started on; null before the first. A pick made mid-turn is the next turn's. */
   private turnModel: string | null = null;
+  /** The last usage reported with a window, and the model whose turn reported it. */
+  private lastUsage: { used: number; max: number; model: string } | null = null;
   /** The running model's window: what its run reported, else what is known of the model, else null. */
   get contextWindow(): number | null {
     return this.reportedWindow ?? this.opts.windowOf?.(this.opts.model) ?? null;
@@ -405,10 +407,14 @@ export class ToWire {
   }
 
   /** Codex sends it with every usage update; an ACP agent only when it knows its window. */
-  private noteWindow(max: number | null | undefined): void {
-    // A turn begun before a model pick still reports the old model's window.
-    if (this.turnModel !== null && this.turnModel !== this.opts.model) return;
-    if (typeof max === 'number' && max > 0) this.reportedWindow = max;
+  private noteWindow(used: number | null | undefined, max: number | null | undefined): void {
+    if (typeof max !== 'number' || max <= 0) return;
+    // An ACP agent opens a turn by repeating the last usage it had: still the model's that reported it.
+    if (this.lastUsage?.used !== (used ?? 0) || this.lastUsage.max !== max) {
+      this.lastUsage = { used: used ?? 0, max, model: this.turnModel ?? this.opts.model };
+    }
+    // A turn begun before a model pick reports the old model's window, not the picked one's.
+    if (this.lastUsage.model === this.opts.model) this.reportedWindow = max;
   }
 
   /** A fresh thread: nothing measured yet. */
@@ -422,6 +428,11 @@ export class ToWire {
     const was = this.compacted;
     this.compacted = false;
     return was;
+  }
+
+  /** A run starts on the model picked now, also when it goes on in a turn a question held open. */
+  runStarts(): void {
+    this.turnModel = this.opts.model;
   }
 
   /** A turn is starting: open it with `system/init` (once). */
@@ -446,7 +457,7 @@ export class ToWire {
         if (this.isChildThread(event.providerThread.appThreadId)) return [];
         const used = event.providerThread.contextUsage?.usedTokens;
         if (typeof used === 'number' && used > 0) this.noteUsed(used);
-        this.noteWindow(event.providerThread.contextUsage?.maxTokens);
+        this.noteWindow(used, event.providerThread.contextUsage?.maxTokens);
         const native = event.providerThread.nativeThreadRef?.nativeId;
         if (native && !this.sessionId) this.sessionId = native;
         return [];
@@ -460,7 +471,7 @@ export class ToWire {
         const usage = event.providerTurn.tokenUsage;
         const used = usage?.usedTokens;
         if (typeof used === 'number' && used > 0) this.noteUsed(used);
-        this.noteWindow(usage?.maxTokens);
+        this.noteWindow(used, usage?.maxTokens);
         // What a headless run's cost estimate reads (run.ts). A chat never looks at it.
         if (usage && (usage.inputTokens !== undefined || usage.outputTokens !== undefined)) {
           this.turnUsage = { input: usage.inputTokens ?? 0, cached: usage.cachedInputTokens ?? 0, output: usage.outputTokens ?? 0 };
@@ -1070,7 +1081,8 @@ export class ToWire {
     const result = this.heldResult;
     const out = this.dropAsyncAsks();
     if (!result) return out;
-    out.push(result);
+    // The model may have been picked while the question waited.
+    out.push({ ...result, dc_context_window: this.contextWindow });
     this.turnOpen = false;
     return out;
   }
