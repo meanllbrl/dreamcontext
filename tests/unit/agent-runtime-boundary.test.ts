@@ -122,7 +122,7 @@ export const ALLOWLIST: Readonly<Record<string, string>> = {
   'src/lib/super/store.ts': 'light module: the registry loads every launch site (would load ~470 modules into hooks, the test setup and hot reads)',
   'src/lib/super/tools-block.ts': 'light module: the registry loads every launch site (would load ~470 modules into hooks, the test setup and hot reads)',
   'src/lib/t3-bridge/codex-history-route.ts': "the adapters' private library (D1)",
-  'src/lib/t3-bridge/context.ts': "the adapters' private library (D1)",
+  'src/lib/t3-bridge/hook-timeouts.ts': "the adapters' private library (D1)",
   'src/lib/t3-bridge/eco.ts': "the adapters' private library (D1)",
   'src/lib/t3-bridge/headless-envelope.ts': "the adapters' private library (D1)",
   'src/lib/t3-bridge/main.ts': "the adapters' private library (D1)",
