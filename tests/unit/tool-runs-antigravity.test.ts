@@ -2,7 +2,7 @@
  * Row 17, 18, 21, 29, 30, 34, 36: what runs without a chat knows Antigravity, under a fake HOME.
  * An Antigravity account is picked from its own store, a manifest keeps `tool: antigravity`, the
  * approval card names each tool's reach, a bridge chat is an agent for the owner guard, a Codex or
- * Antigravity prompt hook never calls Claude for recall, and its transcripts count in usage.
+ * Antigravity prompt is judged by Haiku first and by the tool's own model without Claude, and its transcripts count in usage.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,18 +10,19 @@ import { join } from 'node:path';
 import * as Effect from 'effect/Effect';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { antigravityProfileDir } from '../../src/lib/antigravity-accounts.js';
+import { sandboxDirFor, writeClaudeAccounts } from '../../src/lib/claude-accounts.js';
 import { pickToolRunAccount, toolRunAccountArg } from '../../src/lib/automations/codex-account.js';
 import { runAccountIdOk, toolFieldsOf } from '../../src/lib/automations/store.js';
 import { agentGuardRefuses, isAgentSession } from '../../src/lib/owner-guard-cli.js';
 import { agentSessionId, inAgentSession } from '../../src/lib/session-id.js';
 import { setHookTool } from '../../src/lib/hook-tool.js';
 import { judgeFor } from '../../src/cli/commands/hook.js';
-import { killLiveJudges, liveJudgeCount, runJudge } from '../../src/lib/recall-judge.js';
+import { killLiveJudges, liveJudgeCount, runJudge, type JudgeCall } from '../../src/lib/recall-judge.js';
 import { forgetThread } from '../../src/lib/t3-bridge/run.js';
 import { withEphemeralThreads, type ClientFactory } from '../../src/lib/t3-bridge/session.js';
 import { recordThreadTurn } from '../../src/lib/t3-bridge/instance-threads.js';
 import { sessionToolAccount } from '../../src/lib/session-id.js';
-import { TOOL_HOOK_RESERVE_MS, judgeMissed, promptTool, toolJudgeCause, toolJudgeDeadline, toolJudgeOpts } from '../../src/lib/recall-tool-judge.js';
+import { TOOL_HOOK_RESERVE_MS, haikuEnv, judgeMissed, ownJudgeOpts, promptTool, toolJudgeCause, toolJudgeDeadline, toolJudgeOpts } from '../../src/lib/recall-tool-judge.js';
 import { BrainContext } from '../../src/lib/t3-bridge/context.js';
 import { ledgerRoots } from '../../src/lib/usage-ledger.js';
 import { codexRunArgs } from '../../src/lib/t3-bridge/headless-envelope.js';
@@ -87,7 +88,7 @@ describe('the session a command runs in', () => {
 });
 
 describe('recall under another tool', () => {
-  it('each tool is judged by its own model, with no flag; Haiku only on Claude', () => {
+  it('a chat of each tool is judged, with no flag', () => {
     setHookTool('codex');
     expect(judgeFor('haiku', {})).toBe('codex');
     setHookTool('antigravity');
@@ -125,12 +126,12 @@ describe('recall under another tool', () => {
     expect(seen[0]).toMatchObject({ hook_event_name: 'UserPromptSubmit', dc_tool: 'antigravity', dc_account: 'acct-2' });
   });
 
-  it('both tools take one path: the read-only ask on their own model, never claude', async () => {
+  it('both tools take one path: the read-only ask on their own model', async () => {
     const before = process.env.DREAMCONTEXT_CLI;
     process.env.DREAMCONTEXT_CLI = '/x/dreamcontext.js';
     try {
       for (const [tool, model] of [['codex', 'gpt-6-luna'], ['antigravity', 'gemini-helium-low']] as const) {
-        const o = await toolJudgeOpts(tool);
+        const o = await ownJudgeOpts(tool);
         const c = o.commandFor!('PROMPT');
         expect(c.file).not.toMatch(/claude/);
         expect(c.args.join(' ')).toContain('--surface ask --prompt-file=-');
@@ -139,12 +140,13 @@ describe('recall under another tool', () => {
         expect(c.args[c.args.indexOf('--model') + 1]).toBe(model);
         expect(c.args).toContain('--ephemeral');
         expect(c.args).not.toContain('--account');
-        const second = (await toolJudgeOpts(tool, 'acct-2')).commandFor!('P').args;
+        const second = (await ownJudgeOpts(tool, 'acct-2')).commandFor!('P').args;
         expect(second[second.indexOf('--account') + 1]).toBe('acct-2');
         expect(c.args.includes('antigravity')).toBe(tool === 'antigravity');
         expect(o.parse!('{"result":"{}","is_error":false}')).toMatchObject({ ok: true, text: '{}' });
         expect(o.parse!('{"result":"x","is_error":true,"dc_limit":{}}')).toMatchObject({ ok: false, error: 'rate limited' });
         expect(o.parse!('nothing')).toMatchObject({ ok: false, sawResult: false });
+        expect(o.parse!('{"usage":{"input_tokens":1}')).toMatchObject({ sawResult: false });
       }
     } finally {
       if (before === undefined) delete process.env.DREAMCONTEXT_CLI; else process.env.DREAMCONTEXT_CLI = before;
@@ -226,6 +228,59 @@ describe('recall under another tool', () => {
     expect(existsSync(record)).toBe(true);
     forgetThread(id, 'acct-2', home);
     expect([existsSync(join(conv, `${id}.db`)), existsSync(join(conv, `${id}.db-wal`)), existsSync(join(conv, 'other.db')), existsSync(record)]).toEqual([false, false, true, false]);
+  });
+
+  it("Haiku judges first; the tool's own model where Claude is not here or Haiku failed, never after a timeout", async () => {
+    const turn = async (haiku: Partial<JudgeCall> | null, own: Partial<JudgeCall> = {}, left = 10_000) => {
+      const ran: string[] = [];
+      const j = toolJudgeOpts('codex', 'acct-2', {
+        haiku: () => (haiku ? { MARK: 'haiku' } : null),
+        own: async (_t, account) => { expect(account).toBe('acct-2'); return { model: 'own' }; },
+        call: async (_p, _d, o) => {
+          const isHaiku = o?.env?.MARK === 'haiku';
+          ran.push(isHaiku ? 'haiku' : 'own');
+          return { outcome: 'answered', text: '{}', usd: 0, ms: 1, ...(isHaiku ? haiku : own) } as JudgeCall;
+        },
+      });
+      const r = await j.run('p', Date.now() + left);
+      return { ran, by: j.ranBy(), outcome: r.outcome, cause: r.cause, j };
+    };
+    expect(await turn({})).toMatchObject({ ran: ['haiku'], by: 'claude', outcome: 'answered' });
+    expect(await turn(null)).toMatchObject({ ran: ['own'], by: 'codex', outcome: 'answered' });
+    for (const cause of ['claude not found on PATH', 'claude not signed in', 'rate limited', 'claude exited 1']) {
+      expect(await turn({ outcome: 'failed', cause })).toMatchObject({ ran: ['haiku', 'own'], by: 'codex', outcome: 'answered' });
+    }
+    expect(await turn({ outcome: 'timeout' })).toMatchObject({ ran: ['haiku'], by: 'claude', outcome: 'timeout' });
+    expect(await turn({ outcome: 'failed', cause: 'rate limited' }, {}, 500)).toMatchObject({ ran: ['haiku'], by: 'claude', cause: 'rate limited' });
+    // Neither can run: the own model's cause stands, so the model-free rule answers.
+    expect(await turn({ outcome: 'failed', cause: 'rate limited' }, { outcome: 'failed', cause: 'not signed in' }))
+      .toMatchObject({ ran: ['haiku', 'own'], by: 'codex', outcome: 'failed', cause: 'not signed in' });
+    // A retry in the same turn (an unreadable answer) stays with the judge that ran.
+    const again = await turn({ outcome: 'failed', cause: 'x' });
+    await again.j.run('p', Date.now() + 10_000);
+    expect(again.ran).toEqual(['haiku', 'own', 'own']);
+  });
+
+  it("Haiku runs on the chat's Claude account, else on the start account, never on an owner-only one", () => {
+    const h = mkdtempSync(join(tmpdir(), 'dc-haiku-env-'));
+    try {
+      expect(haikuEnv({ PATH: '/bin' }, h)).toBeNull();
+      expect(haikuEnv({ PATH: '/bin', ANTHROPIC_API_KEY: 'k' }, h)).toMatchObject({ ANTHROPIC_API_KEY: 'k' });
+      expect(haikuEnv({ CLAUDE_CONFIG_DIR: '/chat', DREAMCONTEXT_X: '1' }, h)).toMatchObject({ CLAUDE_CONFIG_DIR: '/chat' });
+      const acct = (id: string, more: object) => ({ id, accountUuid: id, email: `${id}@x.y`, organizationUuid: 'o', organizationName: 'o', tier: 'max', configDir: sandboxDirFor(id, h), preferred: false, ...more });
+      const signIn = (id: string) => { mkdirSync(sandboxDirFor(id, h), { recursive: true }); writeFileSync(join(sandboxDirFor(id, h), '.claude.json'), '{"oauthAccount":{"accountUuid":"u"}}'); };
+      signIn('one'); signIn('two');
+      writeClaudeAccounts([acct('two', {}), acct('one', { preferred: true })], h);
+      expect(haikuEnv({}, h)?.CLAUDE_CONFIG_DIR).toBe(sandboxDirFor('one', h));
+      writeClaudeAccounts([acct('two', {}), acct('one', { preferred: true, ownerOnly: true })], h);
+      expect(haikuEnv({}, h)?.CLAUDE_CONFIG_DIR).toBe(sandboxDirFor('two', h));
+      writeClaudeAccounts([acct('one', { preferred: true, ownerOnly: true })], h);
+      expect(haikuEnv({}, h)).toBeNull();
+      writeClaudeAccounts([acct('gone', { preferred: true })], h);
+      expect(haikuEnv({}, h)).toBeNull();
+    } finally {
+      rmSync(h, { recursive: true, force: true });
+    }
   });
 
   it('the header names the judge that gave no answer and why', () => {

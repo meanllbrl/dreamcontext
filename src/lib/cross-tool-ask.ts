@@ -156,7 +156,8 @@ export function readAskOutput(stdout: string): { text: string; isError: boolean;
   for (let i = t.indexOf('{'); i !== -1; i = t.indexOf('{', i + 1)) {
     try {
       const d = JSON.parse(t.slice(i)) as { result?: unknown; is_error?: unknown; session_id?: unknown };
-      if (d && typeof d === 'object') return { text: typeof d.result === 'string' ? d.result.trim() : '', isError: d.is_error === true, sessionId: typeof d.session_id === 'string' ? d.session_id : null };
+      // The result document only: a stream read midway can end right after an object nested in it.
+      if (d && typeof d === 'object' && ('result' in d || 'is_error' in d)) return { text: typeof d.result === 'string' ? d.result.trim() : '', isError: d.is_error === true, sessionId: typeof d.session_id === 'string' ? d.session_id : null };
     } catch { /* not the start of the document */ }
   }
   return null;

@@ -222,6 +222,8 @@ export function beginCodexHookFormat(name: string): void {
   setHookTool('codex');
   const lines: string[] = [];
   console.log = (...args: unknown[]) => { lines.push(formatArgs(...args)); };
+  // A Stop ends the prompt hook (context.ts): what it already took once (a carried chat, a first-time block) still prints.
+  if (name === 'user-prompt-submit') process.once('SIGTERM', () => process.exit(143));
   process.once('exit', () => {
     const out = withCodexNotice(codexHookAnswer(event, lines.join('\n')), codexHookNotice);
     if (out) writeStdoutSync(out);

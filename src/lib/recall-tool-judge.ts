@@ -1,15 +1,21 @@
 /**
- * The recall judge under a tool that is not Claude: Codex's and Gemini's (Antigravity) own small model,
- * on that tool's own account. Haiku never runs there: it would spend the owner's Claude account behind
- * that tool's back. Both take one path: the same judge prompt, the existing `ask` run (read-only, no
- * brain, no MCP) and the same reading of its answer; a row of {@link TOOL_JUDGES} is all that differs.
+ * The recall judge of a Codex or Gemini (Antigravity) chat. Haiku judges first wherever Claude is installed
+ * and signed in; the tool's own small model, on that tool's own account, judges where Haiku cannot
+ * (owner, 2026-12-22). Measured that day on his Mac at a load of 14 to 43, 6 prompts each: Haiku answered inside
+ * Codex's 15 s limit 5 times and Gemini's 30 s limit 6 times, Codex's own model 2 times and Gemini's 2 times.
+ * Both tools take one path: the same judge prompt, the existing `ask` run (read-only, no brain, no MCP) and
+ * the same reading of its answer; a row of {@link TOOL_JUDGES} is all that differs.
  */
-import { callDir, claudeEnv, runJudge, type RunJudgeOpts } from './recall-judge.js';
+import { homedir } from 'node:os';
+import { accountEnvFor, listClaudeAccounts, resolveConfigDir } from './claude-accounts.js';
+import { sandboxHasIdentity } from './claude-account-sandbox.js';
+import { claudeSignedIn } from './claude-signed-in.js';
+import { callDir, claudeEnv, JUDGE_MIN_MS, runJudge, type RunJudgeOpts } from './recall-judge.js';
 import { SPAWNED_ENV } from './session-origin.js';
 import { promptHookTimeoutMs } from './t3-bridge/context.js';
 
 export type ToolJudge = 'codex' | 'antigravity';
-/** Who judges a turn: Haiku on Claude, else the tool's own small model. */
+/** Whose turn is judged, and who judged it: `claude` is Haiku, the others are that tool's own small model. */
 export type JudgeTool = 'claude' | ToolJudge;
 
 /**
@@ -43,7 +49,7 @@ export const TOOL_HOOK_RESERVE_MS: Readonly<Record<ToolJudge, number>> = { codex
 
 /**
  * Epoch ms a tool's judge must finish by. The bridge kills a prompt hook at {@link promptHookTimeoutMs}
- * and the turn then loses everything the hook would have printed, so the judge stops before that.
+ * and the turn then loses what the hook had not printed yet, so the judge stops before that.
  */
 export function toolJudgeDeadline(judge: ToolJudge, now: number = Date.now(), uptimeMs: number = process.uptime() * 1000): number {
   return now - uptimeMs + promptHookTimeoutMs(judge) - TOOL_HOOK_RESERVE_MS[judge];
@@ -61,19 +67,74 @@ export function toolJudgeCause(stdout: string, text: string): string {
   return text.trim().slice(0, 60) || 'no result';
 }
 
+/** The causes of a judge that cannot run at all here (as opposed to one that failed this once). */
+export const JUDGE_CANNOT_RUN = /not found|not signed in|rate limited|could not start/;
+
+/** A tool chat's judge for `decide`; `ranBy` names the judge that really ran (read after the decision). */
+export interface ToolJudgeOpts {
+  run: typeof runJudge;
+  ranBy: () => JudgeTool;
+}
+
 /**
- * How `runJudge` calls this tool's judge and reads its answer: one read-only run on `account` (the chat's own;
- * absent = the tool's primary) that leaves no session behind. The ask path loads the adapter registry
- * (~470 modules), so it is imported here and not at the top: every hook imports this file.
+ * The env Haiku runs with in a tool's chat, or null when Claude is not signed in here. The chat's own Claude
+ * account when its env names one; else the register's start account (`claude` alone would take the machine's
+ * default login, which may be signed out). The register's pick skips an account kept for the owner alone: a routine runs here too.
  */
-export async function toolJudgeOpts(judge: ToolJudge, account?: string | null): Promise<RunJudgeOpts & { run: typeof runJudge }> {
+export function haikuEnv(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): NodeJS.ProcessEnv | null {
+  if (env.CLAUDE_CONFIG_DIR) return claudeEnv(env);
+  try {
+    const all = listClaudeAccounts(home);
+    if (all.length === 0) return claudeSignedIn(home, env) ? claudeEnv(env) : null;
+    const open = all.filter((a) => !a.ownerOnly);
+    const pick = open.find((a) => a.preferred) ?? open[0];
+    if (!pick) return null;
+    const dir = resolveConfigDir(pick.id, home);
+    return sandboxHasIdentity(dir, home) ? { ...claudeEnv(env), ...accountEnvFor(dir, home) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Haiku first; when it is not here or fails, the tool's own model judges the same prompt inside the same
+ * deadline. Never after a timeout: no time is left. When neither answers, the caller falls to keyword matches.
+ */
+export function toolJudgeOpts(
+  judge: ToolJudge, account?: string | null,
+  deps: { call?: typeof runJudge; haiku?: () => NodeJS.ProcessEnv | null; own?: typeof ownJudgeOpts } = {},
+): ToolJudgeOpts {
+  const call = deps.call ?? runJudge;
+  const ownRun = async (prompt: string, deadlineAt: number) => call(prompt, deadlineAt, await (deps.own ?? ownJudgeOpts)(judge, account));
+  let by: JudgeTool | null = null;
+  return {
+    ranBy: () => by ?? judge,
+    run: async (prompt, deadlineAt) => {
+      // A second try in the same turn (an unreadable answer) stays with the judge that ran.
+      if (by === judge) return ownRun(prompt, deadlineAt);
+      const env = (deps.haiku ?? haikuEnv)();
+      if (env) {
+        by = 'claude';
+        const r = await call(prompt, deadlineAt, { env });
+        if (r.outcome !== 'failed' || deadlineAt - Date.now() < JUDGE_MIN_MS) return r;
+      }
+      by = judge;
+      return ownRun(prompt, deadlineAt);
+    },
+  };
+}
+
+/**
+ * How `runJudge` calls this tool's own model and reads its answer: one read-only run on `account` (the chat's own;
+ * absent = the tool's primary) that leaves no session behind. The ask path loads the adapter registry
+ * (~470 modules), so it is imported here, only when that model really judges.
+ */
+export async function ownJudgeOpts(judge: ToolJudge, account?: string | null): Promise<RunJudgeOpts> {
   const { askCommand, readAskOutput } = await import('./cross-tool-ask.js');
   const { model, effort } = TOOL_JUDGES[judge];
   let cwd: string | undefined;
   try { cwd = callDir(TOOL_JUDGE_DIR); } catch { /* no temp folder: runJudge reports the failed start */ }
   return {
-    // Named, so a memory V1 brain's judge (memory-v1/recall-judge.ts) runs it through this same runner.
-    run: runJudge,
     graceful: true,
     ...(cwd ? { cwd } : {}),
     // The run is a session of its own, never one of the owner's.

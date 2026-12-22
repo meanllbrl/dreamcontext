@@ -69,14 +69,14 @@ describe('sub-agent dispatch authorization', () => {
       expect(SUBAGENT_DISPATCH_AUTHORIZATION).toMatch(/does not authorize ad-hoc/i);
     });
 
-    it('is emitted before the consolidation-lock early return', () => {
+    it('is emitted before the sleep cycle early return', () => {
       // A prompt sent mid-sleep is exactly when the orchestrator decides whether to
       // dispatch the next specialist; if the lock return swallowed the line, the
       // turn that most needs it is the one that loses it.
       const src = read('src/cli/commands/hook.ts');
-      // Versioned since plan hafiza-v2-ayar C2 (a V1 brain gets 8a99127b4's line); both sit before the lock return.
+      // Versioned since plan hafiza-v2-ayar C2 (a V1 brain gets 8a99127b4's line); both sit before the return.
       const emitted = src.indexOf('? (v2Lines ? SUBAGENT_DISPATCH_AUTHORIZATION : SUBAGENT_DISPATCH_AUTHORIZATION_V1)');
-      const lockReturn = src.indexOf('if (lock.locked && !lock.stale) {', emitted);
+      const lockReturn = src.indexOf('if (sleeping && isBackgroundAutoSleep()) return;', emitted);
       expect(emitted).toBeGreaterThan(-1);
       expect(lockReturn).toBeGreaterThan(emitted);
     });

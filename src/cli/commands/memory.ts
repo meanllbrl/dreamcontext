@@ -326,16 +326,18 @@ async function printJudgedRecall(
   pictures: PictureHit[], opts: { json?: boolean; plain?: boolean },
 ): Promise<boolean> {
   const mode = resolveRecallMode(root);
-  // The chat this command runs in decides the judge: Haiku never answers for a Codex or Gemini chat.
+  // The chat this command runs in decides the judge: in a Codex or Gemini chat Haiku first, its own model where Claude is not signed in.
   const judge = judgeFor(mode, process.env, sessionTool());
   if (judge === null) {
     console.error(chalk.dim(`  (--judge: no judge in this tool or recall mode "${mode}"; plain search below)`));
     return false;
   }
   const { whenLinesLookup } = await import('../../lib/when-lines.js');
-  const r = await agentJudgedRecall(root, query, { ...(types ? { types } : {}), ...(minLevel ? { minLevel } : {}), whenLines: whenLinesLookup(root), ...(judge === 'claude' ? {} : { judge: await toolJudgeOpts(judge, sessionToolAccount()) }) });
+  const toolJudge = judge === 'claude' ? null : toolJudgeOpts(judge, sessionToolAccount());
+  const r = await agentJudgedRecall(root, query, { ...(types ? { types } : {}), ...(minLevel ? { minLevel } : {}), whenLines: whenLinesLookup(root), ...(toolJudge ? { judge: toolJudge } : {}) });
+  const ranBy = toolJudge?.ranBy() ?? judge;
   if (r.outcome !== 'picked') {
-    console.error(chalk.dim(`  (--judge: ${r.outcome.replace(/_/g, ' ')}${r.cause ? ` (${judgeCause(judge, r.cause)})` : ''}; plain search below)`));
+    console.error(chalk.dim(`  (--judge: ${r.outcome.replace(/_/g, ' ')}${r.cause ? ` (${judgeCause(ranBy, r.cause)})` : ''}; plain search below)`));
     return false;
   }
   // A judge that picked nothing at "must" or "helps" is no answer: the ranked list had hits (the judge
@@ -358,7 +360,7 @@ async function printJudgedRecall(
     return true;
   }
   const c = (f: (s: string) => string, s: string): string => (opts.plain ? s : f(s));
-  console.log(c(header, `Recall (judged · ${judgeName(judge)} · ${where}): "${query}"`) + c(chalk.dim, `  ${r.picks.length} of ${r.candidates} candidates`));
+  console.log(c(header, `Recall (judged · ${judgeName(ranBy)} · ${where}): "${query}"`) + c(chalk.dim, `  ${r.picks.length} of ${r.candidates} candidates`));
   for (const h of r.picks) {
     console.log(`  [${PICK_LABEL[h.level]}] ${c(chalk.magentaBright, h.doc.relPath)}  ${h.doc.title}`);
     if (h.reason) console.log(`    why: ${h.reason}`);

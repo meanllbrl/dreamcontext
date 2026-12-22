@@ -38,7 +38,7 @@ import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
 import { promptPictures } from '../../lib/media/prompt.js';
 import { captionAllowed, spawnCaptionRun } from '../../lib/media/caption.js';
 import { callDir as judgeCallDir } from '../../lib/recall-judge.js';
-import { judgeMissed, judgeName, promptTool, toolJudgeDeadline, toolJudgeOpts, type JudgeTool, type ToolJudge } from '../../lib/recall-tool-judge.js';
+import { JUDGE_CANNOT_RUN, judgeMissed, judgeName, promptTool, toolJudgeDeadline, toolJudgeOpts, type JudgeTool, type ToolJudge } from '../../lib/recall-tool-judge.js';
 import { judgeBudgetMs, takeLateRecall, writeLateRecall } from '../../lib/recall-late.js';
 import type { SleepState, Bookmark, SessionRecord } from './sleep.js';
 import { markMigrationNoticesShown, readSleepState, writeSleepState, resolveRecallMode, recallQuestionsOn, recallQuestionsWeight, type RecallMode } from './sleep.js';
@@ -655,8 +655,8 @@ export async function selectPromptRecall(prompt: string, root: string, recallMod
 export const JUDGE_FALLBACK: 'nothing' | 'search' = 'nothing';
 
 /**
- * Which judge this prompt may use, or null: the model-free rule answers (raw, off). Each tool is judged by
- * its own small model on its own account (recall-tool-judge.ts); Haiku never runs under Codex or Antigravity.
+ * Whose judge this prompt gets, or null: the model-free rule answers (raw, off). In a Codex or Gemini chat
+ * Haiku judges first and the tool's own small model where Claude is not signed in (recall-tool-judge.ts).
  */
 export function judgeFor(recallMode: RecallMode, env: NodeJS.ProcessEnv = process.env, tool: ToolJudge | null = promptTool(hookTool(), {})): JudgeTool | null {
   if (recallMode !== 'haiku' || env.DREAMCONTEXT_RECALL_JUDGE === 'off') return null;
@@ -666,6 +666,8 @@ export function judgeFor(recallMode: RecallMode, env: NodeJS.ProcessEnv = proces
 export interface JudgedPromptRecall {
   result: JudgedRecall;
   label: string;
+  /** The judge that really ran: Haiku, or the tool's own model where Haiku could not. */
+  ranBy: JudgeTool;
   /** The AI Team match the server ran with the shortlist (`teamQuery` given and the server answered), else absent. */
   teamHits?: TeamHit[];
 }
@@ -789,11 +791,12 @@ export async function judgedPromptRecall(
   const questions = recallQuestionsOn(root, env)
     ? questionField(searchLinesForContent(root, o.home), recallQuestionsWeight(env, QUESTION_WEIGHT))
     : undefined;
+  const toolJudge = judge === 'claude' ? null : { judge: toolJudgeOpts(judge, o.account), deadlineAt: toolJudgeDeadline(judge) };
   const result = await judgedRecall(prompt, prev, corpus, root, {
     home: o.home, now, ...(questions ? { questions } : {}),
     inContext: o.seen?.inContext, passedOver: o.seen?.passedOver,
     whenLines: whenLinesLookup(root, o.home),
-    ...(judge === 'claude' ? {} : { judge: await toolJudgeOpts(judge, o.account), deadlineAt: toolJudgeDeadline(judge) }),
+    ...(toolJudge ?? {}),
     about: o.about ?? null,
     turn: true,
     ...(remote ? { shortlist: remote.shortlist } : {}),
@@ -805,8 +808,9 @@ export async function judgedPromptRecall(
   // e5's state rides on the label (plan anlamca-arama-geri C2): a broken e5 is never silent, and a server
   // that predates the field says so (its answer is still used: the warm path stays fast).
   const e5Note = result.e5 === 'broken' ? ' · e5 broken' : remote && result.e5 === undefined ? ' · server out of date' : '';
-  const label = `${judgeName(judge)} · ${where}${e5Note}`;
-  return remote?.teamHits ? { result, label, teamHits: remote.teamHits } : { result, label };
+  const ranBy = toolJudge?.judge.ranBy() ?? judge;
+  const label = `${judgeName(ranBy)} · ${where}${e5Note}`;
+  return { result, label, ranBy, ...(remote?.teamHits ? { teamHits: remote.teamHits } : {}) };
 }
 
 /**
@@ -3257,8 +3261,8 @@ export function registerHookCommand(program: Command): void {
                 // that cannot run at all (no claude, signed out, out of quota) makes this a no-model machine:
                 // the model-free rule answers, as it does for every user without a model.
                 const failed = r.outcome === 'judge_failed' || r.outcome === 'judge_timeout' || r.outcome === 'judge_unusable' || r.outcome === 'judge_no_time';
-                if (failed && judge !== 'claude') missed = judgeMissed(judge, r.outcome, r.cause);
-                const lasting = r.outcome === 'judge_failed' && /not found|not signed in|rate limited|could not start/.test(r.cause ?? '');
+                if (failed && judge !== 'claude') missed = judgeMissed(judged.ranBy, r.outcome, r.cause);
+                const lasting = r.outcome === 'judge_failed' && JUDGE_CANNOT_RUN.test(r.cause ?? '');
                 // Nothing was judged (the judge was late or failed this once): a file the turn
                 // matches strongly still prints, one line each, marked as not judged (step I2).
                 const unjudged = r.hits.length === 0 && UNJUDGED_OUTCOMES.has(r.outcome) && !lasting
