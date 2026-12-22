@@ -256,6 +256,19 @@ export function contentTree(toplevel: string): string | null {
   }
 }
 
+/** What no page can show: test files, the verify scripts, the brain and the root's own notes. Anything else, a Markdown page included, may be on screen, so it is product. */
+const NOT_PRODUCT = /^(?:tests|scripts\/verify|_dream_context)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|^(?:CHANGELOG|README)\.md$/;
+
+/** The product code of a {@link contentTree}, as one hash. null when git cannot list it. */
+export function productTree(toplevel: string, tree: string): string | null {
+  try {
+    const rows = git(toplevel, ['ls-tree', '-r', '-z', tree]).split('\0').filter((r) => r && !NOT_PRODUCT.test(r.slice(r.indexOf('\t') + 1)));
+    return sha(rows.join('\0'));
+  } catch {
+    return null;
+  }
+}
+
 /** What the package managers write into node_modules about what they installed. */
 const DEPS_RECORDS = ['.package-lock.json', '.modules.yaml', '.yarn-state.yml', '.yarn-integrity'];
 

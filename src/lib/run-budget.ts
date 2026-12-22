@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { heavyRepoDir } from './builder-tools.js';
 import type { LanePick } from './run-lane.js';
 import { inAgentSession } from './session-id.js';
+import { realPath } from './real-path.js';
 
 /**
  * The repeat limit on the slowest proof steps, enforced by `dreamcontext builder heavy`.
@@ -146,7 +147,7 @@ const WRAPPER = /^(?:(?:sudo|time|command|exec|nice|npx\s+--yes|timeout(?:\s+(?:
  * 11-08): every direct run the strict `node scripts/verify/x.mjs` shape missed was one of these.
  * `node --check` only parses the file, so it runs nothing.
  */
-const VERIFY_RUN = /^(?:npx\s+(?:--yes\s+)?|(?:pnpm|yarn)\s+(?:exec\s+|dlx\s+)?|bunx\s+)?(?:node|tsx|ts-node|bun)\s+((?:-\S+(?:\s+[^-\s'"/.]\S*)?\s+)*)(\S*?)(scripts\/verify\/\S+?\.(?:m?[jt]s|c[jt]s))(?=$|[\s)'"])/;
+const VERIFY_RUN = /^(?:npx\s+(?:--yes\s+)?|(?:pnpm|yarn)\s+(?:exec\s+|dlx\s+)?|bunx\s+)?(?:node|tsx|ts-node|vite-node|bun)\s+((?:-\S+(?:\s+[^-\s'"/.]\S*)?\s+)*)(\S*?)(scripts\/verify\/\S+?\.(?:m?[jt]s|c[jt]s))(?=$|[\s)'"])/;
 const REDIRECT = /\s+(?:(?:\d|&)?>>?&?\s*\S+|<\s*\S+)/g;
 
 /** `-t foo` is a filter and names tests; these take a value that names none. */
@@ -214,7 +215,7 @@ export function wholeSuiteArgs(args: string): string | null {
 export const BROWSER_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)['"](?:playwright(?:-core)?|@playwright\/test|puppeteer(?:-core)?)(?:\/[^'"]*)?['"]/;
 const MAX_SCRIPT_READ_BYTES = 256 * 1024;
 /** `node|tsx|bun <file>`: the file a runtime is asked to run, after its flags. */
-const SCRIPT_RUN = /^(?:npx\s+(?:--yes\s+)?|(?:pnpm|yarn)\s+(?:exec\s+|dlx\s+)?|bunx\s+)?(?:node|tsx|ts-node|bun)\s+((?:-\S+\s+)*)(['"]?)([^\s'"]+\.(?:m?[jt]s|c[jt]s|[jt]sx))\2(?=$|\s)/;
+const SCRIPT_RUN = /^(?:npx\s+(?:--yes\s+)?|(?:pnpm|yarn)\s+(?:exec\s+|dlx\s+)?|bunx\s+)?(?:node|tsx|ts-node|vite-node|bun)\s+((?:-\S+\s+)*)(['"]?)([^\s'"]+\.(?:m?[jt]s|c[jt]s|[jt]sx))\2(?=$|\s)/;
 /** A runtime fed inline code: `node -e`, `--eval`, `--input-type`, stdin or a heredoc. */
 const INLINE_RUN = /(?:^|[\s;&|(])(?:node|tsx|bun)\s+(?:[^\n]*\s)?(?:-e|-p|--eval|--print|--input-type(?:=\S+)?|-)(?=\s|$)|(?:^|[\s;&|(])(?:node|tsx|bun)\b[^\n]*<</;
 
@@ -621,6 +622,8 @@ export interface BudgetFile {
    * base and reads its lane from the default branch, as before simple jobs existed.
    */
   bases?: Record<string, { base: string; at: string }>;
+  /** Each run's green browser proof, by `<branch> <run>`: the product code it ran on and what ran ({@link extraProof}). */
+  proofs?: Record<string, { product: string; commands: string[]; at: string }>;
 }
 
 /** How long a run's recorded base outlives its last mark: a stop card answered days later. */
@@ -638,7 +641,7 @@ export function readBudget(path: string): BudgetFile {
   try {
     if (!existsSync(path)) return empty();
     const v = JSON.parse(readFileSync(path, 'utf-8')) as Partial<BudgetFile>;
-    return { version: 1, buckets: v.buckets ?? {}, phases: v.phases ?? {}, overruns: v.overruns ?? [], bases: v.bases ?? {} };
+    return { version: 1, buckets: v.buckets ?? {}, phases: v.phases ?? {}, overruns: v.overruns ?? [], bases: v.bases ?? {}, proofs: v.proofs ?? {} };
   } catch {
     return empty();
   }
@@ -654,6 +657,9 @@ function writeBudget(path: string, file: BudgetFile, nowMs: number): void {
   file.overruns = file.overruns.slice(-MAX_OVERRUNS);
   for (const [key, b] of Object.entries(file.bases ?? {})) {
     if (nowMs - Date.parse(b.at) > RUN_BASE_MAX_AGE_MS) delete file.bases![key];
+  }
+  for (const [key, p] of Object.entries(file.proofs ?? {})) {
+    if (nowMs - Date.parse(p.at) > BUDGET_BUCKET_MAX_AGE_MS) delete file.proofs![key];
   }
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
@@ -730,6 +736,54 @@ export const PROOF_DEFERRED_NEXT = 'Your green type-checks and the tests of your
  */
 export function simpleProofNoWait(kind: BudgetKind | null, pick: { simple?: boolean } | undefined, owner: unknown, because: string | undefined): boolean {
   return (kind === 'build' || kind === 'browser') && pick?.simple === true && !owner && because === undefined;
+}
+
+/** What a run does when an EXTRA look found no free slot: its proof is already there. */
+export const EXTRA_PROOF_NEXT = 'The proof you have stands: go on (commit, install, close) and name what this extra look would have shown under Unchecked. Never retry it in a loop or wait for a slot. A criterion truly needs it? The same command with --because "<which criterion>" stands in line.';
+
+const proofKey = (s: Pick<BudgetScope, 'branch' | 'run'>): string => `${s.branch} ${s.run}`;
+
+/** One spelling of a command: what ran, its arguments and its env (which build, which page), the `VERIFY_*` / `DC_VERIFY_*` set outside the command line included. */
+const proofCommand = (command: string, env: NodeJS.ProcessEnv = process.env): string =>
+  [...Object.keys(env).filter((k) => /^(?:DC_)?VERIFY_/.test(k)).sort().map((k) => `${k}=${env[k]}`), command.replace(/\s+/g, ' ').trim()].join(' ');
+
+/** A browser run of an open run ended: a green one is its proof, a red one on the same product code takes every proof back. Never throws. */
+export function recordProof(path: string, scope: Pick<BudgetScope, 'branch' | 'run'>, product: string, command: string, green: boolean, nowMs: number): void {
+  try {
+    const file = readBudget(path);
+    const old = file.proofs?.[proofKey(scope)];
+    const proofs = { ...file.proofs };
+    if (!green) delete proofs[proofKey(scope)];
+    else {
+      const commands = old?.product === product && Array.isArray(old.commands) ? old.commands.filter((c) => c !== proofCommand(command)) : [];
+      proofs[proofKey(scope)] = { product, commands: [...commands, proofCommand(command)], at: new Date(nowMs).toISOString() };
+    }
+    file.proofs = proofs;
+    writeBudget(path, file, nowMs);
+  } catch { /* the budget never fails a check */ }
+}
+
+/**
+ * Is this browser run only an EXTRA look? Yes when the run's newest browser result on this product
+ * code (check-receipt.ts productTree) is green and this is the very same command again, or one
+ * throwaway script from outside the repo. It then takes a slot that is free now and never stands
+ * in line. Measured 2026-12-22: a job was green at 08:53, then waited 25 min for a second pass of
+ * the command that had just passed, for one more screenshot. Another script, page, build or chain
+ * is new proof and keeps its place, and so is anything that cannot be told. Returns when it was
+ * proved, or null. Never throws.
+ */
+export function extraProof(file: BudgetFile, scope: Pick<BudgetScope, 'branch' | 'run'>, product: string, command: string, target: string, o: { cwd: string; top: string; nowMs: number }): string | null {
+  const p = file.proofs?.[proofKey(scope)];
+  if (!p || p.product !== product || o.nowMs - Date.parse(p.at) > BUDGET_BUCKET_MAX_AGE_MS) return null;
+  if (Array.isArray(p.commands) && p.commands.includes(proofCommand(command))) return p.at;
+  // A repo's verify script is named from its root, never from here: it is no throwaway.
+  if (target.startsWith('scripts/verify/') || !/\.(?:[mc]?[jt]s|[jt]sx)$/.test(target) || shellSegments(command).length !== 1) return null;
+  try {
+    const rel = relative(realPath(o.top), realPath(resolve(o.cwd, target)));
+    return rel.startsWith('..') || isAbsolute(rel) ? p.at : null;
+  } catch {
+    return null;
+  }
 }
 
 /** What a simple job runs instead of a full suite: the tests of its own diff. */

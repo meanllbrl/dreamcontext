@@ -288,7 +288,7 @@ export async function reviewPacket(deps: ReviewDeps, task: string, loop: string,
     // (task loops once took a second `--loop final` to get past this). Without them it is the
     // ordinary done: record review-end, then the final check.
     const afterFinalCheck = state.done;
-    if (afterFinalCheck && !opts.tree) throw new PlanRefusal(`Review loop ${loop} of ${task} is done (every reviewer PASS, nothing open). Next: record review-end, then the final check. A red final check: fix it, write changes.md, take the FIX snapshot, then \`${loopCommand(ledger, 'packet', `--lens ${lens} --tree <FIX> --paths <files the fix changed>`)}\` opens round ${state.round + 1} in this loop.`);
+    if (afterFinalCheck && !opts.tree) throw new PlanRefusal(`Review loop ${loop} of ${task} is done (every reviewer PASS, nothing open). Next: record review-end, then the final check. A red final check: fix it, write changes.md with its \`after-pass: <what went red>\` line, take the FIX snapshot, then \`${loopCommand(ledger, 'packet', `--lens ${lens} --tree <FIX> --paths <files the fix changed>`)}\` opens round ${state.round + 1} in this loop.`);
     const now = deps.now().toISOString();
     let round = latestRound(ledger);
     let opened = false;
@@ -321,6 +321,11 @@ export async function reviewPacket(deps: ReviewDeps, task: string, loop: string,
         if (!existsSync(notePath)) throw new PlanRefusal(`Write the fix note first: ${notePath}\n\n${renderNextAction(ledger, state)}`);
         changes = readSafe(deps.repo, notePath);
         if (sha(changes) === round.snapshotSha) throw new PlanRefusal(`changes.md is unchanged since round ${round.n}: write it whole for this fix.`);
+        // A PASS stands. Measured 2026-12-22: 4 Minors fixed after a PASS cost a third round and
+        // found nothing blocking. Only a red final check, or his own ask, opens another one.
+        if (afterFinalCheck && noteLines(changes, 'after-pass', 1).length === 0) {
+          throw new PlanRefusal(`Round ${round.n} passed, and a PASS stands: Minors and Nits are not fixed after it. Undo those edits and list them in your last reply. A red final check, or a change the owner asked for since? Say so in changes.md:\n  after-pass: <the check that went red and what it showed, or what the owner asked>`);
+        }
         const resolve = classResolver(ledger.events);
         const swept = new Set(noteLines(changes, 'sweep', 3).map((p) => resolve(p[0])));
         const openClasses = [...new Set(state.open.map((f) => f.cls))];
