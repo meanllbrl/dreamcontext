@@ -545,7 +545,8 @@ body[data-phone-glass] .pg-avatar .pg-avatar-badge svg { width: 68%; height: 68%
 body[data-phone-glass] .pg-avatar .pg-avatar-badge svg path { stroke-width: 2; }
 
 /* ─── PhoneChatRow (chat-row) ─── */
-body[data-phone-glass] .pg-chat-row-wrap { position: relative; overflow: hidden; }
+/* Never shrinks: `overflow: hidden` lets a bounded flex list crush it to half a line; the list scrolls. */
+body[data-phone-glass] .pg-chat-row-wrap { position: relative; overflow: hidden; flex: none; }
 body[data-phone-glass] .pg-chat-row-close {
   position: absolute;
   top: 0;

@@ -5,7 +5,8 @@
  *
  * Grouping (D7): a Super post goes to its project's Super row; a member's or a global agent's post
  * to that agent; a routine run that calls an agent (`author.agent`) to that agent; a run that calls
- * none to its project's Super (the Super set it up). His own channel message goes to the first agent
+ * none to its project's Super (the Super set it up), and so does anything whose agent is not real
+ * (`noAgent`, told by the server: a scheduled job that names only itself, a deleted agent). His own channel message goes to the first agent
  * he tagged in it (it is his side of that conversation); one that reached no one has no row.
  */
 import { initials, isHidden, tintSlot, type FeedAuthor, type FeedPost, type FeedReply } from './threadsModel';
@@ -49,7 +50,7 @@ export function authorKey(a: FeedAuthor, project: string, globals?: ReadonlySet<
   const agentKey = (slug: string, global: boolean): ConversationKey => (global
     ? { id: `global:${slug}`, kind: 'global', vault: project, slug }
     : { id: `member:${slug}@${project}`, kind: 'member', vault: project, slug });
-  if (a.kind === 'super') return { id: `super@${project}`, kind: 'super', vault: project, slug: null };
+  if (a.kind === 'super' || (a.noAgent && a.kind !== 'owner')) return { id: `super@${project}`, kind: 'super', vault: project, slug: null };
   if (a.kind === 'global') return agentKey(a.slug, true);
   if (a.kind === 'member') return agentKey(a.slug, false);
   if (a.kind === 'run') {
@@ -69,6 +70,7 @@ export function conversationOf(post: FeedPost, globals?: ReadonlySet<string>): C
     if (isHidden(h)) continue;
     const t = h.target;
     if (t.startsWith('super:')) { const p = t.slice(6); return { id: `super@${p}`, kind: 'super', vault: p, slug: null }; }
+    if (h.noAgent) { const p = (t.startsWith('member:') && t.slice(7).split('/').slice(0, -1).join('/')) || post.project; return { id: `super@${p}`, kind: 'super', vault: p, slug: null }; }
     if (t.startsWith('global:')) { const s = t.slice(7); return { id: `global:${s}`, kind: 'global', vault: post.project, slug: s }; }
     if (t.startsWith('member:')) {
       const rest = t.slice(7);
@@ -126,7 +128,7 @@ function nameOf(kind: ThreadsAgentKind, vault: string, posts: readonly FeedPost[
 function faceOf(kind: ThreadsAgentKind, agentPosts: readonly FeedPost[], newest: FeedPost, fallback: string): FeedAuthor {
   for (let i = agentPosts.length - 1; i >= 0; i--) {
     const a = agentPosts[i].author;
-    if (kind === 'super' ? a.kind === 'super' : !!(a.photo || a.face)) return a;
+    if (kind === 'super' ? a.kind === 'super' || a.logo !== undefined : !!(a.photo || a.face)) return a;
   }
   return newest.author.kind === 'owner' ? { kind, slug: kind === 'super' ? '_super' : fallback, name: fallback } : newest.author;
 }
@@ -135,6 +137,7 @@ function faceOf(kind: ThreadsAgentKind, agentPosts: readonly FeedPost[], newest:
 export function globalSlugs(posts: readonly FeedPost[]): Set<string> {
   const out = new Set<string>();
   for (const p of posts) {
+    if (p.author.noAgent) continue;
     if (p.author.kind === 'global') out.add(p.author.slug);
     else if (p.author.kind === 'run' && p.author.agent && p.author.agentGlobal) out.add(p.author.agent);
   }
@@ -144,8 +147,10 @@ export function globalSlugs(posts: readonly FeedPost[]): Set<string> {
 /**
  * The phone list (D7, D8): one row per agent; a row waiting on his yes first, then the newest
  * activity. `total` is the unread posts on the same feed, the Threads tab's own count.
+ * With a `channel`: only the agents with posts in it, each row made of those posts alone (its name
+ * and face still come from everything the agent wrote).
  */
-export function threadsByAgent(posts: readonly FeedPost[]): { rows: ThreadsAgentRow[]; total: number } {
+export function threadsByAgent(posts: readonly FeedPost[], channel: string | null = null): { rows: ThreadsAgentRow[]; total: number } {
   const groups = new Map<string, { key: ConversationKey; posts: FeedPost[] }>();
   const globals = globalSlugs(posts);
   let total = 0;
@@ -158,8 +163,11 @@ export function threadsByAgent(posts: readonly FeedPost[]): { rows: ThreadsAgent
     else groups.set(key.id, { key, posts: [p] });
   }
   const rows: ThreadsAgentRow[] = [];
-  for (const { key, posts: list } of groups.values()) {
-    list.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  for (const { key, posts: every } of groups.values()) {
+    every.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    const list = channel === null ? every : every.filter((p) => p.channel === channel);
+    if (!list.length) continue;
+    const everyAgent = every.filter((p) => p.author.kind !== 'owner');
     // The row's words and face: its newest post an agent wrote (his own messages are his side).
     const agentPosts = list.filter((p) => p.author.kind !== 'owner');
     const newest = agentPosts[agentPosts.length - 1] ?? list[list.length - 1];
@@ -170,8 +178,8 @@ export function threadsByAgent(posts: readonly FeedPost[]): { rows: ThreadsAgent
       kind: key.kind,
       vault,
       slug: key.slug,
-      name: nameOf(key.kind, vault, agentPosts, key.slug),
-      face: faceOf(key.kind, agentPosts, newest, key.slug ?? vault),
+      name: nameOf(key.kind, vault, everyAgent, key.slug),
+      face: faceOf(key.kind, everyAgent, newest, key.slug ?? vault),
       last: { title, snippet, at: newest.at, ...(newest.files?.length ? { file: true as const } : {}) },
       unread: list.filter((p) => p.unread).length,
       asking: list.some(waitsOnHim),
@@ -183,12 +191,11 @@ export function threadsByAgent(posts: readonly FeedPost[]): { rows: ThreadsAgent
   return { rows, total };
 }
 
-/** The strip's project filter (D12) and the search over name, title and body (pure). */
-export function filterRows(rows: readonly ThreadsAgentRow[], project: string | null, words: readonly string[]): ThreadsAgentRow[] {
+/** The search over name, project, title and body (pure). */
+export function filterRows(rows: readonly ThreadsAgentRow[], words: readonly string[]): ThreadsAgentRow[] {
   return rows.filter((r) => {
-    if (project && r.vault !== project && !r.posts.some((p) => p.project === project)) return false;
     if (!words.length) return true;
-    const hay = [r.name, ...r.posts.map((p) => `${p.title} ${p.body}`)].join(' ').toLocaleLowerCase();
+    const hay = [r.name, r.vault, ...r.posts.map((p) => `${p.project} ${p.title} ${p.body}`)].join(' ').toLocaleLowerCase();
     return words.every((w) => hay.includes(w.toLocaleLowerCase()));
   });
 }
@@ -293,6 +300,13 @@ export function isOtherSpeaker(row: Pick<ThreadsAgentRow, 'id'>, author: FeedAut
 export function replyTarget(posts: readonly FeedPost[]): FeedPost | null {
   for (let i = posts.length - 1; i >= 0; i--) if (posts[i].author.kind !== 'owner') return posts[i];
   return posts.length ? posts[posts.length - 1] : null;
+}
+
+/** Who answers what he writes under a post with no real agent behind it: its project's Super, named
+ *  outright (the finished job or the deleted agent could not). Undefined: the post's own author,
+ *  a run that still waits for his answer included. */
+export function superInstead(post: Pick<FeedPost, 'author' | 'project' | 'runWaits'>): string | undefined {
+  return post.author.noAgent && !post.runWaits ? `super:${post.project}` : undefined;
 }
 
 /** A face for a row with no photo: its initials on a stable tint (the Threads face rule). */
