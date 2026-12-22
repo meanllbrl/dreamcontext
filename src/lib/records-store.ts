@@ -72,6 +72,8 @@ export interface RecordEvent {
   targetText?: string;
   /** `reviewed`: the events the sleep's packet showed that the commit does not hold. */
   reviewedEids?: string[];
+  /** `reviewed`: the brain-diff lines against `commit` at the close: the sleep's own output, never counted again. */
+  diffBase?: number;
 }
 
 export type RecordStatus = 'live' | 'superseded' | 'open' | 'resolved';
@@ -115,7 +117,7 @@ export interface LiveRecord {
 /** A pair the fold settled by itself (same key, or two successors of one record): the next sleep reviews it. */
 export interface FoldPair { kept: string; dropped: string; why: 'same-key' | 'fork'; keptAt: string; droppedAt: string }
 
-export interface ReviewMark { commit: string; at: string; eid: string; by: string; run?: string; reviewedEids?: string[] }
+export interface ReviewMark { commit: string; at: string; eid: string; by: string; run?: string; reviewedEids?: string[]; diffBase?: number }
 
 export interface Fold {
   records: Map<string, LiveRecord>;
@@ -388,7 +390,7 @@ export function foldRecords(input: readonly RecordEvent[]): Fold {
       }
       case 'reviewed':
         if (e.commit) {
-          reviewed = { commit: e.commit, at: e.at, eid: e.eid, by: e.by, ...(e.run ? { run: e.run } : {}), ...(Array.isArray(e.reviewedEids) ? { reviewedEids: e.reviewedEids.filter((x) => typeof x === 'string') } : {}) };
+          reviewed = { commit: e.commit, at: e.at, eid: e.eid, by: e.by, ...(e.run ? { run: e.run } : {}), ...(Array.isArray(e.reviewedEids) ? { reviewedEids: e.reviewedEids.filter((x) => typeof x === 'string') } : {}), ...(typeof e.diffBase === 'number' && Number.isFinite(e.diffBase) && e.diffBase > 0 ? { diffBase: e.diffBase } : {}) };
           reviews.push(reviewed);
         }
         break;
