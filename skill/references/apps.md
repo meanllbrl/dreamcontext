@@ -60,10 +60,97 @@ then `## What it does`, `## Screenshots` (at most 3 images in `store/`) and `## 
 | Check an installed app for an update | `dreamcontext apps update <slug>` |
 | See or close live links (an app or a board handed to a guest over a tunnel) | `dreamcontext shares list`, `dreamcontext shares close <id|all>` (opening one is the owner's **Canlı link** click; nothing prints the link) |
 
-**Live link is not Share.** Share puts a copy on GitHub; **Canlı link** opens a temporary door to the
-app running on this Mac, over its own Cloudflare tunnel, until the owner closes it or dreamcontext
-quits. The guest uses the app, never the brain; while it is shared the app's agent paths answer
-`shared_live` unless the owner turned the share's AI switch on. Full rules: [cli-reference.md](cli-reference.md#live-links-shares).
+**Live link is not Share.** Share puts a copy on GitHub; **Canlı link** opens a door to the app
+running on this Mac. On a Mac with a fixed address the link is the app's own and never changes,
+`https://<slug>-<key>.dreamcontext.app/k/<token>` (chip **Kalıcı**): close, reopen, restart or sleep
+keep it, only **Linki yenile** makes a new one. A guest types the password once and can add the app to
+the phone's Home Screen; the owner opens his own apps on the phone with **Telefonda aç**, no password.
+Without a fixed address the link is a quick one that ends at close or quit. The guest uses the app,
+never the brain; while it is shared the app's agent paths answer `shared_live` unless the owner
+turned the share's AI switch on. Full rules: [cli-reference.md](cli-reference.md#live-links-shares).
+
+**Writing an app that may live on a fixed address.** The fixed host is the app's own origin, and a
+few things hold there that a local window does not need:
+- **Same-origin only.** Another site cannot call the app's backend (no CORS: every
+  `Access-Control-Allow-*` header the backend sends is removed) and cannot frame it.
+- **No service worker of its own.** The only worker the host allows is dreamcontext's off page
+  (`/__share/sw.js`); the app's own registration fails. Do not depend on one for offline use.
+- **No `Cross-Origin-Opener-Policy` of its own**, so `crossOriginIsolated` is false there
+  (no `SharedArrayBuffer`). The header is removed from the app's answers.
+- **A GET never changes data.** A link tapped on another site arrives with the session, so a
+  GET that writes could be triggered from outside. Writes go through POST, PUT or DELETE.
+- **Reserved paths:** `/k/`, `/__share/` and `/__widget/` belong to dreamcontext on that host;
+  the app never serves them and its backend never sees a request or a `Referer` for them.
+- The gateway renames the backend's cookies there with a `__Host-` prefix and forces
+  `Secure; Path=/` (a cookie's own Domain or Path is dropped). Nothing is cached by Cloudflare:
+  every answer leaves `private, no-store` unless the app sent `private` itself.
+- **A restore from the trash gets a new link.** Uninstalling retires the app's host; the old
+  link and every installed icon stay dead, and the restored app gets a new address.
+- The phone widget rides the same fixed address (`/__widget/summary.json`) once the app's host is
+  live; a widget QR made while it is live never changes address again.
+
+## Phone widgets
+
+An app gives the owner's iPhone home screen one or more widgets (Scriptable). Declare them in
+`dreamcontext-app.json`:
+
+```json
+"widgets": [
+  { "id": "bugun", "title": "Bugün", "tool": "widget", "params": { "gorunum": "bugun" }, "every": 15, "sizes": ["medium", "large"] },
+  { "id": "kilo", "tool": "widget", "params": { "gorunum": "kilo" } }
+]
+```
+
+- `id`: a-z, 0-9 and - (at most 24, not `summary`, `install`, `img`): the phone's **Parameter**.
+  `tool`: one of the app's own GET tools; `params`: its declared inputs (checked like `apps do`,
+  sent as the query). `every` 5-360 minutes (15); `sizes` of `small|medium|large` (all). No count
+  limit. The old `"widget": {"tool", "every"}` still works as one widget `main`; never both.
+- The tool answers a **WidgetDoc**: `{ "v": 1, "title", "status": {text, tone}, "big": {value,
+  label, sub, tone}, "rows": [{label, value, tone}], "icon": "<SF Symbol>", "theme":
+  "auto|light|dark|neon", "accent": ["#hex", "#hex"], "blocks": [...] }`. Tones: `ok warn bad muted
+  accent accent2`. Blocks: `{"type":"ring"|"bar", value, max, label, unit, tone}`,
+  `{"type":"dots", items:[{label, on, tone}] (3-14), label}`, `{"type":"spark", points:[7-30
+  numbers], tone, label}`, `{"type":"image", url:"/app/relative.jpg", alt}`.
+- **Limits** (all in `WIDGET_LIMITS`, `src/lib/apps/widget/doc.ts`): title 24, status 28, big value
+  14, labels 22-24, row value 16, 6 rows, one image, 4 KB. **Cut, drop, warn:** a long text is cut,
+  extra rows or points are dropped, a bad block is dropped, each with a warning the owner sees
+  under the widget and in `dreamcontext apps widget <slug> status`; only a non-object, not JSON or
+  nothing drawable is refused. Send `big`/`rows` too when you can: blocks-only docs get a text
+  fallback for old phones.
+- **Sizes draw differently**: small 2 rows and one visual, medium 3 rows (ring or image left),
+  large 6 rows, ring + bars + spark + image. A widget put in a size it does not list says so.
+- **Image**: an app-relative GET path that only READS (a change tool's path is refused). The Mac
+  fetches it (PNG, JPEG, WebP, HEIC, at most 5 MB), makes a JPEG of at most 480 px and 50 KB and
+  serves it only with the phone's key. Small-only widgets fetch no image.
+- **The owner sends each widget to the phone** (App card → Telefon widget'ları: a preview, then
+  **Telefona gönder**). A widget whose tool, method, path or params change waits for his new
+  consent; the phone shows "Mac'te onay bekliyor". Moving an app from the old `widget` to
+  `widgets[]` also needs one Telefona gönder in the sheet.
+- **One script per app**: the phone installs it once from the QR's page; each home-screen widget
+  picks its widget with Parameter = the id (empty = the first one). New widgets need no reinstall;
+  a phone that has the pre-multi-widget script reinstalls once (the sheet says when).
+- Turning off is open to anyone: `dreamcontext apps widget <slug> off [--id <widget>]`.
+- **On the phone app** the owner has a **Widgets** tab (Chats · Widgets · Apps · Threads): one
+  board with dreamcontext's own widgets (**Waiting on you** and **Now**, the Agenda's rows of a
+  project's Super) and the App widgets he added, in his order. **+** opens Add widget (an App
+  widget's Add is the same consent as Telefona gönder); a **long press** gives Size, **Put on
+  iPhone Home Screen** (the same one-time Scriptable page, no QR; dreamcontext's own widgets only
+  while the Mac is on its fixed address) and Remove; keep holding and drag to move it. Tapping
+  Waiting on you opens the Agenda, an App widget opens the App. An agent never adds, orders or
+  installs a widget for him: these are his taps.
+- **Threads widget**: one for all projects, the agents' faces with their unread counts (Priority
+  orange), large adds the three newest posts. Tapping a face opens that agent's newest unread post;
+  its Home Screen copy (Scriptable **Parameter** `threads`) opens Safari at the fixed address on
+  that post, after sign-in if needed.
+- **Insight widgets**: Add widget → **Insight** → a project → one of its **Lab insights** (search on
+  top) puts that insight on the board at medium; any number, each its own project and insight. It
+  shows the Lab's synced cache (the same number as the Lab card), never a live query; while
+  dreamcontext runs the Mac keeps the board's insights synced at their TTL (a `refresh.auto: false`
+  insight only on a press). Its **↻** asks the Mac to sync that one insight now (`POST
+  /api/lab/sync`, force `user`): amber when the value is stale, failing or never synced. A tap
+  opens the Lab card in a sheet. On the iPhone Home Screen copy (no Parameter) the ↻ opens Safari
+  at the fixed address on that insight with `/yenile`, which runs the same refresh. To get a metric
+  there, make it a Lab insight first (`dreamcontext lab`); the widget follows it.
 
 **Shared apps.** An app installed from someone else lives in `<project>-apps/installed/<slug>/` and
 runs like the owner's own apps; the install screen says who wrote it. Its settings are on this Mac

@@ -8,9 +8,11 @@ import { acquireBrowserSlot, acquireHeavy, heavySlotDir, HEAVY_LOCK_BUSY_EXIT } 
 import { contentTree, gitToplevel } from '../../lib/check-receipt.js';
 import { resolveContextRoot } from '../../lib/context-path.js';
 import { laneHere, opsRootFromIntent } from '../../lib/lane-intent.js';
-import { credentialOriginOk, readOpsCard, safeUrl, type OpsCard } from '../../lib/ops-card.js';
+import { credentialsFor, readOpsCard, safeUrl, type OpsCard } from '../../lib/ops-card.js';
+
+export { credentialsFor };
 import {
-  FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, becauseSpent, budgetPath, currentScope, fastBrowserScope, intentScope, readBudget,
+  FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, PROOF_DEFERRED_NEXT, SIMPLE_PROOF_WAIT_S, simpleProofNoWait, becauseSpent, browserBudgetScope, budgetPath, currentScope, readBudget,
   recordRed, recordStart, refusal, validReason, type BudgetScope,
 } from '../../lib/run-budget.js';
 
@@ -62,18 +64,6 @@ const DEFAULT_DEPS: ShotsDeps = {
   slotDir: () => heavySlotDir(),
   findPlaywright: findPlaywrightPackage,
 };
-
-/** The login the card names for this URL, or null: only its own staging/preview origin, https or loopback. */
-export function credentialsFor(url: URL, card: OpsCard | null, env: NodeJS.ProcessEnv): { username: string; password: string; origin: string } | null {
-  if (!card?.auth_env || !credentialOriginOk(url)) return null;
-  const origins = [card.staging_url, card.preview_url].filter((u): u is string => !!u).map((u) => new URL(u).origin);
-  if (!origins.includes(url.origin)) return null;
-  const user = card.auth_env.find((n) => /_(?:USER|USERNAME|LOGIN)$/.test(n));
-  const pass = card.auth_env.find((n) => /_(?:PASS|PASSWORD)$/.test(n));
-  const username = user ? env[user] : undefined;
-  const password = pass ? env[pass] : undefined;
-  return username && password ? { username, password, origin: url.origin } : null;
-}
 
 /** The env a card's script runs with: PATH, HOME, and the card's login names only for its own origin. */
 export function scriptEnv(url: URL, card: OpsCard | null, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -154,16 +144,14 @@ export async function runShots(deps: ShotsDeps, rawUrl: string, opts: ShotsOptio
   }
 
   // The same limit `builder heavy` applies to a browser run, asked before any slot.
-  const { pick, intent } = laneHere(cwd);
+  const open = currentScope(cwd);
+  const { pick, intent } = laneHere(cwd, open?.base);
   const top = gitToplevel(cwd);
   const tree = top ? contentTree(top) : null;
-  const open = currentScope(cwd);
-  const fast = pick.lane === 'fast' && intent?.base && top;
-  const target = fast ? FAST_BROWSER_TARGET : `shots ${opts.script ?? url.origin}`;
-  const scope: BudgetScope | null = fast ? fastBrowserScope(top!, intent!.base!)
-    : open ? { ...open, tree } : intent?.base && top ? intentScope(top, intent.base, tree) : null;
+  const own = `shots ${opts.script ?? url.origin}`;
+  const { scope, target } = browserBudgetScope({ pick, intentBase: intent?.base ?? null, top, open, tree, target: own });
   const budget = budgetPath(cwd);
-  const over = scope ? refusal(readBudget(budget), scope, 'browser', target, Date.now(), pick) : null;
+  const over = scope ? refusal(readBudget(budget), scope, 'browser', target, Date.now(), pick, own) : null;
   if (over && opts.because === undefined) {
     deps.printErr(`shots: REFUSED, ${over}. NOTHING ran. Read the screenshot you have; a fix that changed the look truly needs one more? shots --because "<why>" ${rawUrl}`);
     return HEAVY_OVER_BUDGET_EXIT;
@@ -173,11 +161,19 @@ export async function runShots(deps: ShotsDeps, rawUrl: string, opts: ShotsOptio
     return HEAVY_OVER_BUDGET_EXIT;
   }
 
-  const waitMs = (opts.maxWait !== undefined && /^\d+$/.test(opts.maxWait) ? Number(opts.maxWait) : 300) * 1000;
+  // A simple (or fast) job's screenshot never stands in the heavy line (owner 2026-12-13): one
+  // short try, then PROOF DEFERRED, the same rule as `builder heavy` (run-budget.ts simpleProofNoWait).
+  const noWait = simpleProofNoWait('browser', pick, null, opts.because);
+  const waitMs = noWait ? SIMPLE_PROOF_WAIT_S * 1000 : (opts.maxWait !== undefined && /^\d+$/.test(opts.maxWait) ? Number(opts.maxWait) : 300) * 1000;
+  const deferred = (what: string): number => {
+    deps.printErr(`shots: PROOF DEFERRED, this is a simple job and ${what}. NOTHING ran, and it does not wait in line.`);
+    deps.printErr(`  ${PROOF_DEFERRED_NEXT}`);
+    return HEAVY_OVER_BUDGET_EXIT;
+  };
   const heavy = await acquireHeavy(cwd, { waitMs, slotDir: deps.slotDir(), noRepoLock: true });
-  if (!heavy) { deps.printErr('shots: every heavy slot of this machine stayed busy; NOTHING ran. Run the same command again.'); return HEAVY_LOCK_BUSY_EXIT; }
+  if (!heavy) { if (noWait) return deferred('every heavy slot of this machine is busy'); deps.printErr('shots: every heavy slot of this machine stayed busy; NOTHING ran. Run the same command again.'); return HEAVY_LOCK_BUSY_EXIT; }
   const browserFree = await acquireBrowserSlot({ slotDir: deps.slotDir(), waitMs });
-  if (!browserFree) { heavy.release(); deps.printErr('shots: both browser slots of this machine stayed busy; NOTHING ran. Run the same command again.'); return HEAVY_LOCK_BUSY_EXIT; }
+  if (!browserFree) { heavy.release(); if (noWait) return deferred('both browser slots of this machine are busy'); deps.printErr('shots: both browser slots of this machine stayed busy; NOTHING ran. Run the same command again.'); return HEAVY_LOCK_BUSY_EXIT; }
   try {
     if (scope) recordStart(budget, scope, 'browser', target, Date.now(), over ? { command: `shots ${rawUrl}`, reason: opts.because! } : undefined);
     const outDir = resolve(cwd, opts.out ?? join(top ?? cwd, 'tmp', 'shots'));

@@ -30,6 +30,18 @@ describe('pageOwnsPalette: a page is fully themed or fully its own', () => {
     expect(pageOwnsPalette('<div class="dc-doc"><div style="width:40%;background:#7b68ee"></div></div>')).toBe(false);
   });
 
+  it("a kit page's stylesheet that only paints its own mockups stays themed (owner 2026-12-08)", () => {
+    const mock = '<style>.mk { background:#14171f; color:#f5f6fa } .mk-tab.on { color:#a99bff } .tk-ph .wk i { background:#fff }\n@media (max-width: 500px) { .mk-side { background:#171a23 } }</style>';
+    expect(pageOwnsPalette(`${mock}<div class="dc-doc"><div class="mk">x</div></div>`)).toBe(false);
+    // A colour on a bare element, body or a dc- class still colours the report itself.
+    expect(pageOwnsPalette(`${mock}<style>h2 { color:#111 }</style><div class="dc-doc">x</div>`)).toBe(true);
+    expect(pageOwnsPalette(`${mock}<style>.dc-card, .mk { background:#fff }</style><div class="dc-doc">x</div>`)).toBe(true);
+    expect(pageOwnsPalette('<style>body { background:#fafafa }</style><div class="dc-doc">x</div>')).toBe(true);
+    expect(pageOwnsPalette(`${mock}<body style="background:#fafafa"><div class="dc-doc">x</div></body>`)).toBe(true);
+    // Not a kit page: its own classes are its palette, as before.
+    expect(pageOwnsPalette(`${mock}<div class="mk">x</div>`)).toBe(true);
+  });
+
   it('colour on <html>/<body> or legacy colour attributes count', () => {
     expect(pageOwnsPalette('<body style="color:#111"><p>x</p></body>')).toBe(true);
     expect(pageOwnsPalette('<table bgcolor="#ffffff"><tr><td>x</td></tr></table>')).toBe(true);

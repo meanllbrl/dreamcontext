@@ -26,12 +26,18 @@ function emit(next: MacStatus | null): void {
 }
 
 export async function refreshMacStatus(): Promise<MacStatus | null> {
+  return (await readMacStatusFresh()) ?? state;
+}
+
+/** The server's answer now, or null when the read failed (never the store's last value): for a
+ *  decision that must not rest on a stale phase. */
+export async function readMacStatusFresh(): Promise<MacStatus | null> {
   try {
     const s = await api.get<MacStatus>('/handsfree/mac/status');
     emit(s);
     return s;
   } catch {
-    return state;
+    return null;
   }
 }
 

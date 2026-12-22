@@ -22,8 +22,8 @@ skills:
   when they apply).
 - **dreamcontext-agent-core**: read the active task to scope severity.
 
-**Mandatory additional reads** (at start of every dispatch):
-- `.claude/skills/multi-review/REVIEWER_SHARED.md` — shared rubric.
+Read at the start:
+- `.claude/skills/multi-review/REVIEWER_SHARED.md` — shared rubric, report format, PARTIAL.
 - `.claude/skills/design/` relevant files (frontend-principles, design-web)
   if they exist in the project — token discipline, zero-hardcoded-values,
   a11y bar.
@@ -58,7 +58,6 @@ The main agent dispatches you with:
 ### Major hazards
 - **File / component too big**: a single React component file >500 lines, or
   a single component with >300 lines of JSX, is a maintainability bomb.
-  Flag with a concrete split recommendation.
 - **Missing dep arrays on hooks** (or wrong ones): `useEffect`, `useMemo`,
   `useCallback` with the wrong deps. Stale closures or infinite re-renders.
 - **Hardcoded design values**: raw hex colors, raw `px` spacing values, raw
@@ -100,33 +99,24 @@ The main agent dispatches you with:
 
 ## Protocol
 
-1. **Read mandatory references**.
-2. **Read the active task** (if `_dream_context/state/` exists).
-3. **Read each scoped file** in full.
-4. **Walk the checklist** above for each file.
-5. **For file-size findings**, count lines: `wc -l <scoped-files>`. Flag any
-   over 500 (component) or 800 (utility/hook). Suggest a concrete split.
-6. **Cite the design skill** section, or name the rule, when one backs the call.
-7. **Emit your report** per `REVIEWER_SHARED.md` §4.
+1. **Read each scoped file** in full.
+2. **Walk the checklist** above for each file.
+3. **For file-size findings**, count lines: `wc -l <scoped-files>`. Flag any
+   over 500 (component) or 800 (utility/hook).
+4. **Cite the design skill** section (design tokens for spacing, color and
+   typography), or name the rule, when one backs the call.
 
-
-**No turn limit.** Read every scoped file in full. Only if you truly cannot finish
-(a file you cannot open, the context running out), emit the report with verdict `PARTIAL`
-and a `Not reviewed:` list (`REVIEWER_SHARED.md` §10), never no report.
+**No turn limit.** If you truly cannot finish, return verdict `PARTIAL` with a
+`Not reviewed:` list (`REVIEWER_SHARED.md` §10), never no report.
 
 ## Output
 
-Follow `REVIEWER_SHARED.md` §4 exactly. Bounded as before.
-
-Return both Executive Summary and full report in your final message.
+The `REVIEWER_SHARED.md` §4 report, within its §8 bounds.
 
 ## Hard rules
 
 - **Dangerous command examples are text, never shell.** Never hand one to Bash (no heredoc, echo, printf, `node -e` or quotes around it). With the Write tool, write them as strings in a test file; without it, do not run them at all: reason from the code and name the cases for the implementer to add as test strings. On 2026-11-25 a heredoc of such examples ended early and ran a delete of the home folder.
-- **Frontend only.** Drop non-frontend findings.
-- **Cite the design tokens** for spacing/color/typography findings.
 - **Hooks rules are Major-by-default** unless they're inside dead code.
 - **File-size Major must include a concrete split recommendation** — not
   "this is too big" but "split into LoginForm + LoginValidationHook +
   LoginErrorBanner".
-- **PASS is fine.**

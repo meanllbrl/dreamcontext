@@ -92,8 +92,9 @@ describe('GET /agent/sessions?summary=1', () => {
     expect(status).toBe(200);
     const json = JSON.parse(body);
     // plan-r10 1: each AI Team member's owner-facing facts ride along, and every session a member
-    // Super holds (field 2026-11-18); this project has none.
-    expect(json).toEqual({ windows: 1, tabs: 2, superOn: false, superWorking: 0, superAsking: false, superWaiting: 0, perWindow: [{ id: 'main', name: 'Chat', tabs: 2 }], members: [], memberHeld: [] });
+    // Super holds (field 2026-11-18); this project has none. mainUnread (okunmadi-sayisi C8,
+    // dd02fa3ba): main Super's unread count for the drawer, rail and tabs; 0 with the Super off.
+    expect(json).toEqual({ windows: 1, tabs: 2, superOn: false, superWorking: 0, superAsking: false, superWaiting: 0, perWindow: [{ id: 'main', name: 'Chat', tabs: 2 }], members: [], memberHeld: [], mainUnread: 0 });
     expect(body).not.toContain('Secret plan');
     expect(body).not.toContain('private draft');
   });

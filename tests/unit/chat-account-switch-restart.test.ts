@@ -114,11 +114,12 @@ describe('auto-switch restart', () => {
 describe('every chat respawn carries what was waiting to be sent', () => {
   const surface = code(read(SURFACE));
   const resume = callbackBody(surface, 'resumeChatSession');
-  const carry = surface.slice(surface.indexOf('function carryQueueInto'), surface.indexOf('function carryQueueInto') + 400);
+  const carryAt = surface.indexOf('function carryQueueInto');
+  const carry = surface.slice(carryAt, surface.indexOf('\n}\n', carryAt) + 2);
 
   it('reads the outgoing queue BEFORE dispose', () => {
     const readAt = resume.indexOf('cs.getModel().queued');
-    const disposeAt = resume.indexOf('cs.dispose()');
+    const disposeAt = resume.indexOf('cs.dispose({ respawn: true })');
     expect(readAt).toBeGreaterThan(-1);
     expect(readAt).toBeLessThan(disposeAt);
   });
@@ -131,7 +132,7 @@ describe('every chat respawn carries what was waiting to be sent', () => {
 
   it('enqueues the held turns AHEAD of the old queue, and never sends', () => {
     const heldAt = carry.indexOf('for (const text of held) next.enqueue(text, { resubmit: true })');
-    const queuedAt = carry.indexOf('for (const text of queued.texts) next.enqueue(text)');
+    const queuedAt = carry.indexOf('for (const r of queued.rows) next.enqueue(r.text');
     expect(heldAt).toBeGreaterThan(-1);
     expect(queuedAt).toBeGreaterThan(heldAt);
     expect(carry.includes('.send('), 'send() cannot reach a CONNECTING socket').toBe(false);
@@ -298,7 +299,7 @@ describe('a respawn\'s held, already-sent text (resubmit rows)', () => {
     const { visibleQueued, queueAutoDrainable } = await import('../../dashboard/src/components/sleepy/chat/chatQueue');
     const conv = s.getModel();
     return visibleQueued(conv.queued, {
-      autoDrainable: queueAutoDrainable({ paused: conv.queuePaused, ended: !!conv.exited || !!conv.authRequired, takenOver: s.takenOver, status: s.status }),
+      autoDrainable: queueAutoDrainable({ paused: conv.queuePaused, ended: !!conv.exited || !!conv.authRequired, status: s.status }),
     }).map((q) => q.text);
   }
 
@@ -310,6 +311,21 @@ describe('a respawn\'s held, already-sent text (resubmit rows)', () => {
     expect(s.getModel().draft).toContain('a long message');
     s.send('a long message');
     expect(s.getModel().draft).toBe('');
+    s.dispose();
+  });
+
+  it('a queued message leaving by itself keeps the draft he is writing (user report 2026-12-21)', async () => {
+    const { createChatSession } = await import('../../dashboard/src/components/sleepy/chatSession');
+    const s = createChatSession('demo', false, () => {}, '6f1c2e9a-a001-4a5b-8c9d-0123456789ac', false, '', '', '', '', false, 'basic', '', '', null, '');
+    last().open();
+    s.send('first turn');
+    s.enqueue('the queued one');
+    const long = Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join('\n');
+    s.syncDraft(long);   // what the composer mirrors on every keystroke
+    last().frame({ type: 'result', subtype: 'success', is_error: false, result: 'ok', num_turns: 1 });
+    expect(userFrames().map((f) => f.text)).toContain('the queued one');
+    // A ↩ quote builds the box from this mirror: clearing it here replaced the draft with the quote.
+    expect(s.getModel().draft).toBe(long);
     s.dispose();
   });
 
@@ -349,7 +365,7 @@ describe('a respawn\'s held, already-sent text (resubmit rows)', () => {
     s.dispose();
   });
 
-  it('signed out (authRequired), ended, or taken over (4409): the row is visible', async () => {
+  it('signed out (authRequired) or ended: the row is visible; a 4409 just reconnects and sends it', async () => {
     const b = await respawnWithHeld('held b');
     last().frame({ type: 'assistant', error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } });
     expect(b.getModel().authRequired).toBeTruthy();
@@ -362,7 +378,7 @@ describe('a respawn\'s held, already-sent text (resubmit rows)', () => {
     c.dispose();
     const d = await respawnWithHeld('held d');
     last().drop(4409);
-    expect(await visible(d)).toEqual(['held d']);
+    expect(await visible(d)).toEqual([]);
     d.dispose();
   });
 

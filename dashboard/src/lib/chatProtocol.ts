@@ -19,6 +19,7 @@
  * well-formed JSON object — an unrecognized shape degrades to `{kind:'ignored'}` rather than
  * crashing the relay or the UI's event loop.
  */
+import { narrationText } from './narration';
 
 // ─── Typed events ────────────────────────────────────────────────────────────────
 
@@ -276,7 +277,7 @@ export type ChatEvent =
    *  block (observed empirically — "pong" arrived only in the assistant frame), so the echo
    *  is the AUTHORITATIVE full text that upgrades (or, for synthetic local-command replies
    *  like "Set effort level to low", creates) the transcript item. */
-  | { kind: 'assistant-text'; text: string; synthetic: boolean; parentToolUseId?: string; turnUsage?: TurnUsage }
+  | { kind: 'assistant-text'; text: string; synthetic: boolean; parentToolUseId?: string; turnUsage?: TurnUsage; narration?: boolean }
   | { kind: 'assistant-thinking'; text: string; turnUsage?: TurnUsage }
   /** The CLI is compacting the conversation (`system/status` with `status:'compacting'`). A big
    *  window takes minutes to summarise, so the transcript says so instead of looking stuck. */
@@ -988,6 +989,9 @@ function fromAssistant(obj: Record<string, unknown>): ChatEvent {
       turnUsage,
     };
   }
+  // A narration is words to the owner in a `thinking` block (lib/narration.ts): drawn as text.
+  const narration = narrationText(block);
+  if (narration) return { kind: 'assistant-text', text: narration, synthetic: false, parentToolUseId, turnUsage, narration: true };
   if (blockType === 'thinking' && typeof block.thinking === 'string' && block.thinking) {
     return { kind: 'assistant-thinking', text: block.thinking, turnUsage };
   }

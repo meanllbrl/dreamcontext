@@ -88,7 +88,8 @@ pain, `mint` result, `gray` muted.
 
 | The idea is | Type | Fields |
 |---|---|---|
-| a process, a pipeline, a request's path | `flow` | `steps` (strings or `{text, color, note, label}`; `label` names the arrow into the step), `direction` `right`/`down`, `w`, `h` |
+| a process, a pipeline, a request's path | `flow` | `steps` (strings or `{text, color, note, label, shape, branch, yes, no}`; `label` names the arrow into the step), `direction` `right`/`down`, `w`, `h`; a decision and step shapes: see Pieces below |
+| a ready-made part (a database, a robot, a person, a speech bubble, a file icon, a wireframe alert) | `piece` | `name`, `label`, `caption`, `w` / `h` / `scale`, `color`; see Pieces below |
 | things that belong together | `panel` | `title`, `color`, `items` (child specs), `direction` `down`/`right` |
 | one centre and its parts | `hub` | `label`, `spokes` (strings or `{label, color}`), `radius` |
 | a list of options, risks or benefits | `column` | `items` (strings or `{text, color}`), `color`, `w`, `h` |
@@ -171,6 +172,60 @@ A desktop app window (`"kind": "browser"` with a `url` for a web page):
   { "type": "button", "text": "Gönder", "w": 140 }
 ] } ] }
 ```
+
+## Pieces
+
+Ready-made parts from public Excalidraw libraries. A `piece` is one, placed by name: never redraw a
+database, a stick figure or a file icon from rectangles. `dreamcontext whiteboard kit --pieces`
+lists every name with its library. `label` fills the piece's own text (inside a shape, a bubble,
+a C4 box) or, on a piece with none, goes under it; `caption` always goes under it; `note`, `kind`,
+`yes`, `no` fill those texts where the piece has them. Size: `w` and/or `h` (both stretch), or
+`scale`. `color` (a palette name) recolours its lines and fills; `fill: true` fills an outline too.
+
+| Group | When | Names (some) |
+|---|---|---|
+| `flow/` | a step's KIND, read from its outline | `start-end`, `process`, `decision`, `document`, `documents`, `database`, `input`, `manual-input`, `predefined`, `delay` |
+| `decision/` | a lone yes/no fork, outside a `flow` | `sideways`, `down`, `fork-down`, `fork-right` (`label`, `yes`, `no`) |
+| `ia/` | a page map: pages, files, conditional areas | `page`, `page-stack`, `file`, `decision-point`, `conditional-branch`, `area`, `conditional-area` |
+| `arch/`, `c4/` | a system: who, which app, which server, which store | arch `user`, `users`, `device`, `server`, `servers`, `database`, `relational-db`, `queue`, `load-balancer`, `cloud`, `dns`, `web-app`, `vpc`; c4 `person`, `system`, `container`, `component`, `database`, `external-system`, `boundary` |
+| `comms/` | a bot's channel: where a message goes | `slack`, `discord`, `email` (and `-box` variants with a name) |
+| `figure/`, `scene/`, `bubble/` | a story with people and agents | `figure/robot`, `robot-thinking`, `robot-cheer`, `robot-worried`, `person`, `person-happy`, `person-sad`, `person-shrug`; `scene/conversation`, `presentation`, `ideation`; `bubble/speech-left`, `speech-right`, `thought` |
+| `wire/` | a wireframe part the screen kit lacks | `alert-info`, `alert-success`, `alert-error`, `badge`, `badge-success`, `tags`, `card`, `table`, `tabs`, `breadcrumbs`, `progress-bar`, `progress-ring`, `calendar`, `dialog`, `checkbox-on` |
+| `icon/`, `stamp/` | a file's type or a step's outcome, at a glance | `icon/pdf`, `doc`, `xls`, `sql`, `zip`, `upload`, `download`, `folder`, `warning`, `info`, `target`; `stamp/yes`, `no`, `what`, `attention` |
+
+A `flow` step takes `shape`, a flow-chart symbol (`start`, `end`, `decision`, `document`,
+`database`, `input` …): the step name sits inside it. Any other piece is its own `piece`, never a step. A step with `branch` is a
+decision: its branch steps leave at a right angle under a `no` arrow, the main line goes on under
+`yes` (rename them with `yes` / `no`, e.g. `"evet"`, `"hayır"`):
+
+```json
+{ "type": "flow", "steps": [
+  { "text": "Opens the app", "shape": "start", "color": "mint" },
+  { "text": "Signed in?", "branch": { "text": "Sign-in screen", "shape": "input" }, "color": "yellow" },
+  { "text": "Orders", "shape": "database", "color": "purple" },
+  { "text": "Home", "shape": "end", "color": "mint" }
+] }
+```
+
+An architecture line is a `row` of pieces, each named by its `label`; a person or an agent is a
+`stack` of a bubble over a figure:
+
+```json
+{ "type": "stack", "gap": 32, "items": [
+  { "type": "row", "gap": 40, "valign": "bottom", "items": [
+    { "type": "piece", "name": "c4/person", "h": 90, "label": "Teacher" }, { "type": "piece", "name": "arch/server", "h": 90, "label": "API" },
+    { "type": "piece", "name": "arch/queue", "h": 90, "label": "Jobs" }, { "type": "piece", "name": "arch/database", "h": 90, "label": "Postgres" }
+  ] },
+  { "type": "stack", "align": "center", "width": 200, "items": [
+    { "type": "piece", "name": "bubble/thought", "w": 190, "label": "Collecting the data" },
+    { "type": "piece", "name": "figure/robot-thinking", "h": 90, "caption": "Agent" }
+  ] }
+] }
+```
+
+Each library's source, authors and licence (MIT) are in its file under
+`scripts/lib/pieces/`. The `scene/` drawings come from Freepik artwork: a picture that uses one
+and leaves the app (an export, a post, a deck) credits "Illustration: Freepik".
 
 ## Writing for a board
 

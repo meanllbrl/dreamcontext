@@ -16,8 +16,12 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { docKey, type CorpusDoc } from './recall.js';
+import { docKey, QUESTION_WEIGHT, type CorpusDoc } from './recall.js';
 import { JUDGE_MODEL, callDir, runJudge } from './recall-judge.js';
+import {
+  keywordBatchesOf, keywordDocHash, keywordEstimateUsdOf, keywordPromptOf, keywordsByDoc, keywordTermsByDoc, keywordsPath, parseKeywordAnswer, readKeywords, writtenKeys,
+  type KeywordDoc, type KeywordRecord, type KeywordTerms,
+} from './search-keywords.js';
 
 export const WHEN_PROMPT = `You index the memory files of a software project for an AI coding agent.
 For each file below, write 3 to 8 short lines, each one a concrete situation, request or question in which an agent
@@ -116,6 +120,49 @@ export function whenLinesForContent(root: string, home?: string): (doc: CorpusDo
   return (doc) => byKeyHash.get(`${docKey(doc)}\u0000${docHash(doc)}`) ?? null;
 }
 
+/**
+ * Bilingual search keywords are OFF by default (stable cut 2026-12-21: they change everyone's recall
+ * and their measurement on real brains is not done); `DREAMCONTEXT_RECALL_KEYWORDS=on` (or `1`) turns them on.
+ */
+export function keywordsOff(env: NodeJS.ProcessEnv): boolean {
+  const v = env.DREAMCONTEXT_RECALL_KEYWORDS;
+  return v !== '1' && v !== 'on';
+}
+
+/**
+ * This vault's bilingual search keywords (search-keywords.ts) for a doc (its newest, by docKey), or null when the
+ * vault has none or `DREAMCONTEXT_RECALL_KEYWORDS` is not `on`/`1` (off by default).
+ */
+export function keywordsOfVault(root: string, home?: string, env: NodeJS.ProcessEnv = process.env): ((doc: KeywordDoc) => string[] | null) | null {
+  if (keywordsOff(env)) return null;
+  try { return keywordsByDoc(vaultIdOf(root), home ?? homedir()); } catch { return null; }
+}
+
+/**
+ * The keywords as the keyword search's question field (tokenized once per store version), or null as above.
+ * Off by default (`DREAMCONTEXT_RECALL_KEYWORDS=on` turns it on); when on, every keyword search of a turn (the hook, the dashboard's shortlist, the recall worker) and an
+ * agent's `memory recall` read it. Typed for either memory version's doc (both tokenize alike).
+ */
+export function keywordQuestionField(root: string, home?: string, env: NodeJS.ProcessEnv = process.env): { of: (doc: KeywordDoc) => KeywordTerms | null; weight: number } | null {
+  if (keywordsOff(env)) return null;
+  try {
+    const of = keywordTermsByDoc(vaultIdOf(root), home ?? homedir());
+    return of ? { of, weight: QUESTION_WEIGHT } : null;
+  } catch { return null; }
+}
+
+/** The question field's lookup when `recall_questions` is on: the "needed when" lines and the keywords together. */
+export function searchLinesForContent(root: string, home?: string): (doc: CorpusDoc) => string[] | null {
+  const lines = whenLinesForContent(root, home);
+  const kw = keywordsOfVault(root, home);
+  if (!kw) return lines;
+  return (doc) => {
+    const a = lines(doc);
+    const b = kw(doc);
+    return a && b ? [...a, ...b] : a ?? b;
+  };
+}
+
 /** The files the writer covers: this vault's curated docs (never patterns, digests, changelog, automations, agents, apps, boards). */
 export function curatedDocs(corpus: readonly CorpusDoc[]): CorpusDoc[] {
   return corpus.filter((d) => {
@@ -130,6 +177,12 @@ export function curatedDocs(corpus: readonly CorpusDoc[]): CorpusDoc[] {
 export function pendingDocs(corpus: readonly CorpusDoc[], records: readonly WhenLineRecord[]): CorpusDoc[] {
   const idx = indexStore(records);
   return curatedDocs(corpus).filter((d) => !idx.get(docKey(d))?.byHash.has(docHash(d)));
+}
+
+/** The files whose bilingual search keywords (search-keywords.ts) are still to write for their current version. */
+export function pendingKeywordDocs(corpus: readonly CorpusDoc[], records: readonly KeywordRecord[]): CorpusDoc[] {
+  const done = writtenKeys(records);
+  return curatedDocs(corpus).filter((d) => !done.has(`${docKey(d)}\u0000${keywordDocHash(d)}`));
 }
 
 export interface WhenBatchFile { doc: CorpusDoc; text: string }
@@ -275,19 +328,23 @@ export async function writeWhenLines(root: string, o: WriteWhenLinesOpts = {}): 
     if (whenLockLive(vaultId, home)) return { started: false, estimateUsd: 0, reason: 'running' };
     const corpus = o.corpus ?? (await import('./recall-corpus-cache.js')).buildCorpusCached(root);
     const todo = pendingDocs(corpus, readWhenLines(vaultId, home));
-    if (todo.length === 0) return { started: false, estimateUsd: 0, files: 0, reason: 'up_to_date' };
-    const estimateUsd = batchesOf(todo).reduce((s, b) => s + estimateUsdOf(promptOf(b), b.length), 0);
-    if (spentToday(vaultId, home) >= WHEN_LINES_MAX_USD_PER_DAY) return { started: false, estimateUsd, files: todo.length, reason: 'daily_cap' };
+    // Keywords off (the default; `DREAMCONTEXT_RECALL_KEYWORDS=on` turns them on): none are written either.
+    const kwTodo = keywordsOff(process.env) ? [] : pendingKeywordDocs(corpus, readKeywords(vaultId, home));
+    if (todo.length === 0 && kwTodo.length === 0) return { started: false, estimateUsd: 0, files: 0, reason: 'up_to_date' };
+    const estimateUsd = batchesOf(todo).reduce((s, b) => s + estimateUsdOf(promptOf(b), b.length), 0)
+      + keywordBatchesOf(kwTodo).reduce((s, b) => s + keywordEstimateUsdOf(keywordPromptOf(b), b.length), 0);
+    const files = new Set([...todo, ...kwTodo].map(docKey)).size;
+    if (spentToday(vaultId, home) >= WHEN_LINES_MAX_USD_PER_DAY) return { started: false, estimateUsd, files, reason: 'daily_cap' };
     const args = ['hook', 'when-lines-writer', root];
     if (o.launch) o.launch(args);
     else {
-      if (process.env.VITEST) return { started: false, estimateUsd, files: todo.length, reason: 'test' };
+      if (process.env.VITEST) return { started: false, estimateUsd, files, reason: 'test' };
       const entry = process.argv[1];
-      if (!entry) return { started: false, estimateUsd, files: todo.length, reason: 'no_cli' };
+      if (!entry) return { started: false, estimateUsd, files, reason: 'no_cli' };
       const child = spawn(process.execPath, [entry, ...args], { detached: true, stdio: 'ignore', cwd: dirname(root) });
       child.unref();
     }
-    return { started: true, estimateUsd, files: todo.length };
+    return { started: true, estimateUsd, files };
   } catch (err) {
     return { started: false, estimateUsd: 0, reason: (err as Error).message.slice(0, 80) };
   }
@@ -304,10 +361,52 @@ export interface WriterOpts {
 
 export interface WriterReport {
   written: number;
+  /** Files whose bilingual search keywords were written (search-keywords.ts). */
+  keywordsWritten: number;
   batches: number;
   failedBatches: number;
   usd: number;
   stopped: null | 'locked' | 'daily_cap';
+}
+
+/** Keyword batches in flight at once: a whole brain's first pass is ~100 calls. */
+export const KEYWORD_CALLS_AT_ONCE = 4;
+
+/**
+ * The writer's second phase: the bilingual search keywords of every curated file still without them for
+ * its current version, a few batches at once, under the same lock and daily ceiling as the lines.
+ */
+async function writeKeywordPhase(
+  corpus: readonly CorpusDoc[], vaultId: string, home: string, cap: number,
+  call: (prompt: string) => Promise<{ ok: boolean; text: string; costUsd: number }>,
+  lock: { touch: () => void }, report: WriterReport, log: (line: string) => void,
+): Promise<void> {
+  const queue = keywordBatchesOf(pendingKeywordDocs(corpus, readKeywords(vaultId, home)));
+  let calls = 0;
+  let usd = 0;
+  const worker = async (): Promise<void> => {
+    for (let b = queue.shift(); b; b = queue.shift()) {
+      if (spentToday(vaultId, home) >= cap) { report.stopped = 'daily_cap'; queue.length = 0; return; }
+      lock.touch();
+      const r = await call(keywordPromptOf(b));
+      calls++;
+      usd += r.costUsd;
+      report.batches++;
+      report.usd += r.costUsd;
+      recordSpend(vaultId, home, r.costUsd);
+      const kws = r.ok ? parseKeywordAnswer(firstJsonObject(r.text), b.length) : null;
+      const answered = (kws ?? []).flatMap((kw, j) => (kw === null ? [] : [{ doc: b[j]!.doc, kw }]));
+      if (answered.length === 0) { report.failedBatches++; continue; }
+      mkdirSync(whenLinesDir(home), { recursive: true, mode: 0o700 });
+      const at = new Date().toISOString();
+      // One appendFileSync per batch: each line lands whole even with batches finishing together.
+      appendFileSync(keywordsPath(vaultId, home), answered.map(({ doc, kw }) =>
+        `${JSON.stringify({ docKey: docKey(doc), hash: keywordDocHash(doc), kw, at } satisfies KeywordRecord)}\n`).join(''), { mode: 0o600 });
+      report.keywordsWritten += answered.length;
+    }
+  };
+  await Promise.all(Array.from({ length: KEYWORD_CALLS_AT_ONCE }, worker));
+  if (calls > 0) log(`search keywords: ${report.keywordsWritten} files written in ${calls} calls ($${usd.toFixed(2)})${report.stopped ? `, stopped: ${report.stopped}` : ''}`);
 }
 
 /** The default batch call: the judge's hardened `claude -p` (no hooks, no tools, temp cwd). */
@@ -323,7 +422,7 @@ async function defaultWriterCall(prompt: string): Promise<{ ok: boolean; text: s
 export async function runWhenLinesWriter(root: string, o: WriterOpts = {}): Promise<WriterReport> {
   const home = o.home ?? homedir();
   const log = o.log ?? (() => undefined);
-  const report: WriterReport = { written: 0, batches: 0, failedBatches: 0, usd: 0, stopped: null };
+  const report: WriterReport = { written: 0, keywordsWritten: 0, batches: 0, failedBatches: 0, usd: 0, stopped: null };
   const vaultId = vaultIdOf(root);
   const lock = acquireWhenLock(vaultId, home);
   if (!lock) { report.stopped = 'locked'; return report; }
@@ -349,6 +448,7 @@ export async function runWhenLinesWriter(root: string, o: WriterOpts = {}): Prom
       report.written += answered.length;
     }
     log(`when-lines: ${report.written} files written in ${report.batches} calls ($${report.usd.toFixed(2)})${report.stopped ? `, stopped: ${report.stopped}` : ''}`);
+    if (!report.stopped && !keywordsOff(process.env)) await writeKeywordPhase(corpus, vaultId, home, cap, call, lock, report, log);
     return report;
   } finally {
     lock.release();

@@ -20,6 +20,7 @@ import type { DrawerChatFact, DrawerWindowFact } from '../../../lib/drawerIntent
 import type { LiveChatWire, LiveChatsWire } from '../../handsfree/macContract';
 import { type OpenRow } from '../../sleepy/phoneList';
 import { homeRows, type HomeRow } from '../../sleepy/phoneHome';
+import { superAgentName } from '../../../lib/agentName';
 
 /** Team members the drawer lists by name: the ones with work. Everyone else is on AI Team. */
 export const LISTED_TEAM: ReadonlySet<TeamStatus> = new Set<TeamStatus>(['working', 'needs', 'approval']);
@@ -279,6 +280,10 @@ export interface DeviceChats {
   hiddenIds: ReadonlySet<string>;
   /** Each project's members (`live-chats` `members`), for the phone's Ekip rows. */
   members?: Array<{ vault: string; members: EkipSummary[] }>;
+  /** Super conversations the Mac parked (taken back): a phone mirror of one closes (`mirrorSweep`). */
+  parked?: ReadonlySet<string>;
+  /** `live-chats` `logos`: the projects that have a logo, by stamp (the phone's Super avatar). */
+  logos?: Record<string, number>;
 }
 
 export const NO_DEVICE_CHATS: DeviceChats = { rows: [], liveAnswered: true, hiddenIds: new Set() };
@@ -293,14 +298,22 @@ export function deviceChatsOf(o: {
   tunnel: boolean;
   liveAnswered: boolean;
   closed?: readonly string[];
+  /** A conversation this phone opened as a Super's mirror (`isSuperMirrorId`): its tab is that
+   *  Super's chat, never a row of its own. */
+  isMirror?: (conversationId: string) => boolean;
 }): DeviceChats {
   const closed = new Set(o.closed ?? []);
+  const members = liveMembersOf(o.live);
+  // Every AI Team member's Super conversation: a tab holding one is that member's chat (its member
+  // row), never a second row beside it (owner 2026-12-07: "duplike mesaj oluşuyor").
+  const memberSessions = new Set(members.flatMap((e) => e.members.map((m) => m.session).filter((x): x is string => typeof x === 'string' && !!x)));
+  const superHeld = (id: string) => memberSessions.has(id) || !!o.isMirror?.(id);
   const live = o.live ? { ...o.live, chats: o.live.chats.filter((c) => !closed.has(c.conversationId)) } : undefined;
   const otherTabs: Record<string, readonly DrawerChatFact[] | undefined> = {};
   for (const [v, tabs] of Object.entries(o.tabsByVault)) if (v !== o.activeVault) otherTabs[v] = tabs;
   const rows = homeRows({
     vault: o.activeVault, tabs: o.tabsByVault[o.activeVault] ?? [], otherTabs,
-    projects: o.projects.length ? o.projects : [o.activeVault], live,
+    projects: o.projects.length ? o.projects : [o.activeVault], live, superHeld,
   });
   const hiddenIds = new Set<string>([
     ...(o.live?.chats ?? []).map((c) => c.conversationId),
@@ -308,9 +321,18 @@ export function deviceChatsOf(o: {
     ...(o.live?.supers ?? []).flatMap((x) => [x.conversationId, ...x.childIds]),
     ...(o.live?.parked ?? []),
     ...closed,
+    ...memberSessions,
   ]);
-  const members = liveMembersOf(o.live);
-  return { rows, liveAnswered: o.tunnel ? o.liveAnswered : true, hiddenIds, ...(members.length ? { members } : {}) };
+  const logos = liveLogosOf(o.live);
+  return { rows, liveAnswered: o.tunnel ? o.liveAnswered : true, hiddenIds, ...(members.length ? { members } : {}), ...(logos ? { logos } : {}), ...(o.live?.parked?.length ? { parked: new Set(o.live.parked) } : {}) };
+}
+
+/** `live-chats` `logos`, each entry checked (it came over the wire). */
+export function liveLogosOf(live: unknown): Record<string, number> | undefined {
+  const raw = (live as { logos?: unknown } | null | undefined)?.logos;
+  if (!raw || typeof raw !== 'object') return undefined;
+  const ok = Object.entries(raw).filter((e): e is [string, number] => typeof e[1] === 'number');
+  return ok.length ? Object.fromEntries(ok) : undefined;
 }
 
 /** `live-chats` `members` on a phone (plan-r10 2.4), each entry checked: it is another
@@ -336,8 +358,8 @@ function deviceChildren(vault: string, d: DeviceDrawerInput, sel: { onChat: bool
     if (row.kind === 'super') {
       const sup = row.row;
       out.unshift({
-        // The product's name, the same in every language (`handsfree.super.title`).
-        kind: 'chat', id: `super:${vault}`, vault, title: 'Super Agent',
+        // A project's main agent is the project (owner 2026-12-13, `lib/agentName.ts`).
+        kind: 'chat', id: `super:${vault}`, vault, title: superAgentName(vault),
         state: sup.live ? (sup.state === 'asking' ? 'asking' : sup.state === 'working' ? 'working' : 'idle') : 'idle',
         flagged: false, selected: false, closable: false, row, ...(sup.live ? {} : { offline: true }),
       });
@@ -366,7 +388,7 @@ function chatChild(vault: string, r: OpenRow, o: { selected: boolean; windowId?:
 }
 
 /** A name folded for search: the language's own case rules (Turkish İ/ı), no diacritics, and the
- *  dotless ı read as i, so "tilki", "TİLKİ" and "Tılkı" are one name. */
+ *  dotless ı read as i, so "kırık", "KİRİK" and "Kirik" are one name. */
 export function foldProjectName(name: string, locale = 'tr'): string {
   return name.toLocaleLowerCase(locale).normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i').trim();
 }
@@ -532,6 +554,15 @@ export function historyPickRefused(live: Pick<LiveChatsWire, 'supers' | 'drainin
   if ((live.parked ?? []).includes(conversationId)) return true;
   if ((live.supers ?? []).some((x) => x.conversationId === conversationId || x.childIds.includes(conversationId))) return true;
   return (live.draining ?? []).includes(conversationId);
+}
+
+/**
+ * A Super child the Mac's fresh answer names as ended (a child, not running): the phone never
+ * resumes it, from any open (a Stage job, a notification tap). A resume would start the ended job
+ * again on the Mac and list it as a loose chat. Pure.
+ */
+export function endedSuperChild(live: Pick<LiveChatsWire, 'supers'> | null | undefined, conversationId: string): boolean {
+  return (live?.supers ?? []).some((x) => x.childIds.includes(conversationId) && !x.runningIds.includes(conversationId));
 }
 
 /** A drawer intent a device shell's surface refuses: only the hand-over (the Super Agent button
@@ -732,7 +763,8 @@ export type SidebarMode = 'chat' | 'boards' | 'knowledge' | 'projects';
 /** Knowledge (knowledge-jakob S1): the open project's pages under its row, like Whiteboards. */
 export function sidebarMode(o: { onChat: boolean; page: string | null | undefined }): SidebarMode {
   if (o.onChat) return 'chat';
-  if (o.page === 'whiteboards') return 'boards';
+  // Studio (the Design tab) uses the same project accordion: its tree sits under the open project.
+  if (o.page === 'whiteboards' || o.page === 'design') return 'boards';
   return o.page === 'knowledge' ? 'knowledge' : 'projects';
 }
 

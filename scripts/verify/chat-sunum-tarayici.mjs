@@ -190,6 +190,11 @@ async function setupScratch(chromium) {
     ['c-pricing.png', variant('One plan, every story', '#2a9d8f', '<div style="display:flex;gap:16px;margin-top:24px"><div style="width:300px;height:160px;border:3px solid #6d5cf6;border-radius:12px"></div><div style="width:300px;height:160px;border:1px solid #ccc;border-radius:12px"></div></div>')],
   ];
   for (const [name, html] of pics) { await p.setContent(html); await p.screenshot({ path: join(PROJ, name) }); }
+  // The second is a SMALL file (300x200 px): a presented picture fills its slide whatever its
+  // pixels (owner 2026-12-03, a 90x200 phone screen stayed 90x200 in a presentation).
+  await p.setViewportSize({ width: 300, height: 200 });
+  await p.setContent(pics[1][1].replace('<body style="', '<body style="zoom:0.25;'));
+  await p.screenshot({ path: join(PROJ, pics[1][0]) });
   await b.close();
 
   const bin = join(HOME, '.local', 'bin', 'claude');
@@ -331,9 +336,22 @@ async function main() {
     ok('…1 / 3 with ‹ › and a strip of three', await until(async () => (await vis('[data-testid="present-pos"]').innerText()).replace(/\s/g, '') === '1/3' && (await vis('[data-testid="present-thumb"]').count()) === 3));
     await vis('[data-testid="present-next"]').first().click();
     ok('› steps to the second picture', await until(async () => (await vis('[data-testid="present-pos"]').innerText()).replace(/\s/g, '') === '2/3' && (await vis('[data-testid="chat-panel-slide"][data-path="b-proof.png"]').count()) === 1));
+    // A picture's drawn size against its slide (object-fit contain letterboxes inside the element).
+    const fills = () => vis('[data-testid="chat-panel-slide"] img.viewer-media').evaluateAll((els) => els.map((img) => {
+      const r = img.getBoundingClientRect();
+      const box = img.closest('[data-testid="chat-panel-slide"]').getBoundingClientRect();
+      const k = getComputedStyle(img).objectFit === 'contain' ? Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight) : r.width / img.naturalWidth;
+      const w = img.naturalWidth * k;
+      const h = img.naturalHeight * k;
+      return { natural: `${img.naturalWidth}x${img.naturalHeight}`, fill: Math.max(w / box.width, h / box.height), inside: w <= box.width + 1 && h <= box.height + 1 };
+    }));
+    let small = [];
+    ok('…the small 300x200 picture fills its slide, whole', await until(async () => { small = await fills(); return small.length === 1 && small[0].natural === '300x200' && small[0].fill > 0.97 && small[0].inside; }), JSON.stringify(small));
     await vis('[data-testid="present-prev"]').first().click();
     await vis('[data-testid="present-pair"]').first().click();
     ok('Side by side shows two', await until(async () => (await vis('[data-testid="chat-panel-slide"]').count()) === 2));
+    let two = [];
+    ok('…both pictures fill their halves, whole', await until(async () => { two = await fills(); return two.length === 2 && two.every((d) => d.fill > 0.97 && d.inside); }), JSON.stringify(two));
     await vis('[data-testid="present-single"]').first().click();
     ok('the row reads 3 images · shown on the right', await until(async () => /Homepage variants.*3 images.*shown on the right/.test((await vis('[data-testid="chat-present-row"]').nth(1).innerText()).replace(/\s+/g, ' '))));
     await until(async () => (await paneText()).includes('PRESENTED-THREE'));

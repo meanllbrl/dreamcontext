@@ -1,5 +1,5 @@
-/** D1 helpers: the clock, rate windows, nonces, alert counters and the day salt. */
-import { NONCE_TTL_S } from './contract.js';
+/** D1 helpers: the clock, rate windows, nonces, alert counters, the day salt and the pool config. */
+import { LIMITS, NONCE_TTL_S } from './contract.js';
 import { bytesToB64url, randomBytes, sha256Hex } from './crypto.js';
 import type { Env } from './env.js';
 
@@ -76,6 +76,35 @@ export function netOf(ip: string, kind: 'lease' | 'register'): string {
 /** The day-salted hash of a client value (what every IP-keyed row stores instead of the IP). */
 export async function hashClient(env: Env, value: string): Promise<string> {
   return (await sha256Hex(`${await daySalt(env)}|${value}`)).slice(0, 32);
+}
+
+/** The D11 pools and App host ceilings in force: the wrangler.toml vars, else the contract's LIMITS. */
+export interface PoolLimits { liveLeasesFull: number; appHostsFull: number; appHostsPerSlug: number; appHostsPerNet: number; hostUpdatesPerSlugDay: number }
+
+const POOL_VARS = {
+  liveLeasesFull: 'LIVE_LEASES_FULL',
+  appHostsFull: 'APP_HOSTS_FULL',
+  appHostsPerSlug: 'APP_HOSTS_PER_SLUG',
+  appHostsPerNet: 'APP_HOSTS_PER_NET',
+  hostUpdatesPerSlugDay: 'HOST_UPDATES_PER_SLUG_DAY',
+} as const satisfies Record<keyof PoolLimits, keyof Env>;
+
+/**
+ * Unset = the default. A var that is set but not a positive integer is a deploy mistake: it
+ * throws (the request answers 500) instead of silently running on a default. `appHostsPerSlug`
+ * never exceeds the contract's, which the Mac cuts its set at.
+ */
+export function poolLimits(env: Env): PoolLimits {
+  const out = {} as PoolLimits;
+  for (const [k, name] of Object.entries(POOL_VARS) as Array<[keyof PoolLimits, keyof Env]>) {
+    const raw = env[name];
+    if (raw === undefined || raw === '') { out[k] = LIMITS[k]; continue; }
+    const n = Number(raw);
+    if (typeof raw !== 'string' || !/^\d{1,6}$/.test(raw) || n < 1) throw new Error(`edge config: ${name} must be a positive integer`);
+    out[k] = n;
+  }
+  out.appHostsPerSlug = Math.min(out.appHostsPerSlug, LIMITS.appHostsPerSlug);
+  return out;
 }
 
 /** Housekeeping (the cron): expired nonces, rate windows, old salts. */

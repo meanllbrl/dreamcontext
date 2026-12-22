@@ -2,8 +2,12 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { today } from './id.js';
+import { readTranscriptText } from './codex-rollout.js';
+import { findCodexRollout } from './t3-bridge/codex-threads.js';
+import { sessionTranscriptRef } from './session-id.js';
 import { isSafeSessionId } from './transcript-locate.js';
 import { humanTurnText, isInjectedUserRecord } from './transcript-records.js';
+import { cleanTurn, queuedCommandText } from './owner-turn-text.js';
 import type { FilingActor } from './task-filing-bar.js';
 import { latestWaveMap, waveMapParts } from './task-parent.js';
 
@@ -142,7 +146,7 @@ export type SearchIn = 'owner' | 'tools';
 export function transcriptContains(path: string, needle: string, where: SearchIn): boolean {
   let raw: string;
   try {
-    raw = readFileSync(path, 'utf-8');
+    raw = readTranscriptText(path, { toolResults: where === 'tools' });
   } catch {
     return false;
   }
@@ -157,7 +161,9 @@ export function transcriptContains(path: string, needle: string, where: SearchIn
     if (!rec || typeof rec !== 'object') continue;
     let text: string | null;
     if (where === 'owner') {
-      text = humanTurnText(rec);
+      const typed = humanTurnText(rec) ?? queuedCommandText(rec);
+      const clean = typed && cleanTurn(typed);
+      text = clean && 'text' in clean ? clean.text : null;
     } else {
       text = isInjectedUserRecord(rec) ? null : toolResultText(rec);
     }
@@ -186,9 +192,17 @@ export function cycleSessions(contextRoot: string): Array<{ id: string; transcri
   return out;
 }
 
-/** The awake caller's own transcript (`CLAUDE_CODE_SESSION_ID`), under the active config dir. */
+/** The awake caller's own transcript under the active tool's home. */
 export function currentSessionTranscript(env: NodeJS.ProcessEnv = process.env): { id: string; transcript: string } | null {
-  const id = env.CLAUDE_CODE_SESSION_ID;
+  // Which store and id: session-id.ts, beside the session's tool.
+  const ref = sessionTranscriptRef(env);
+  if (!ref) return null;
+  if (ref.store === 'codex-rollout') {
+    const id = ref.id;
+    const transcript = findCodexRollout(id, env.CODEX_HOME || join(env.HOME || homedir(), '.codex'));
+    return transcript ? { id, transcript } : null;
+  }
+  const id = ref.id;
   if (!isSafeSessionId(id)) return null;
   const roots = [env.CLAUDE_CONFIG_DIR, join(env.HOME || homedir(), '.claude')].filter((r): r is string => !!r);
   for (const root of roots) {

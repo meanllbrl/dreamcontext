@@ -29,6 +29,7 @@ import { defaultToolId, getAdapter, listAdapters, resolveToolId } from '../agent
 import { isCodexRollout, readTranscriptText } from '../codex-rollout.js';
 import { globalAgentHome, memberScope, type MemberScope } from './scope.js';
 import { isSafeAutomationSlug } from './slot.js';
+import { narrationText } from '../narration.js';
 
 // ─── Shape (D2) ─────────────────────────────────────────────────────────────
 
@@ -307,7 +308,10 @@ function assistantBlocks(rec: Rec): { text: string; tool: boolean; any: boolean 
   for (const b of content) {
     if (!b || typeof b !== 'object') continue;
     const block = b as { type?: unknown; text?: unknown; thinking?: unknown };
+    const narration = narrationText(block);
     if (block.type === 'text' && typeof block.text === 'string') { text += `${block.text}\n`; if (block.text.trim()) any = true; }
+    // Words to him kept as `thinking` on disk (narration.ts): a reply like any text.
+    else if (narration) { text += `${narration}\n`; any = true; }
     else if (block.type === 'tool_use') { tool = true; any = true; }
     else if (block.type === 'thinking' || block.type === 'redacted_thinking') any = true;
   }
@@ -1063,7 +1067,8 @@ export function buildRunTrace(input: RunTraceInput): WorkTrace | null {
   return {
     v: 1, id: traceId(key), key, kind: 'run', at: input.fireIso, project: projectRef(input.projectRoot),
     asks: [{ by: input.ask.by, text: capText(input.ask.text, ASK_MAX_CHARS) }], did, files: boundedFiles,
-    status: input.status === 'ok' ? 'ok' : input.status === 'timeout' ? 'interrupted' : 'failed',
+    // `unclear` did its work and published it; whether the job worked is unknown, never a failure.
+    status: input.status === 'ok' || input.status === 'unclear' ? 'ok' : input.status === 'timeout' ? 'interrupted' : 'failed',
     through: input.finishedAt.getTime(),
     ...(input.document && !refused ? { document: headTail(input.document, DID_MAX_CHARS) } : {}),
     runKey: key,

@@ -119,8 +119,11 @@ describe('a Telegram turn that only asked (owner report 2026-11-09)', () => {
     await writeState({ queue: [item] });
     announceOwnerHead(() => vault, await readSuperState(root), item as never);
     say('Raf için seçimini bekliyorum. Hepsi tek kartta.');
-    await vi.waitFor(() => expect(buttonMsg('Büyük rakam')).toBeTruthy());
+    // The card waits for the turn's text to be final (owner 2026-12-01): its end lets it out.
+    await new Promise((r) => setTimeout(r, 80));
+    expect(buttonMsg('Büyük rakam')).toBeFalsy();
     h.observe({ type: 'result', subtype: 'success', is_error: false, result: '' });
+    await vi.waitFor(() => expect(buttonMsg('Büyük rakam')).toBeTruthy());
     await new Promise((r) => setTimeout(r, 150));
     expect(tg.delivered.some((t) => t.includes('üç seçenek çizdim'))).toBe(true);
     expect(tg.delivered.some((t) => t.includes('seçimini bekliyorum'))).toBe(false);
@@ -135,6 +138,101 @@ describe('a Telegram turn that only asked (owner report 2026-11-09)', () => {
     // A short unmarked text waits for its turn's end (hub.ts `tails`): the turn ends.
     h.observe({ type: 'result', subtype: 'success', is_error: false, result: '' });
     await vi.waitFor(() => expect(tg.delivered.some((t) => t.includes('Kitap detayı beyaz kaldı'))).toBe(true), { timeout: 3000 });
+  });
+
+  it('the explanation written AFTER the super ask call reaches the phone before the question (kitUP, owner 2026-12-01)', async () => {
+    const item = { id: 'ask-p', kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 0, ownerText: 'Podcast?', ask: { questions: [{ question: 'Dış podcastler nasıl dursun?', options: [{ label: 'Ücretsiz katman' }, { label: 'Premium' }] }] } };
+    await writeState({});
+    const sent: string[] = [];
+    const h = reg.registerChat({ sessionId: SID, conversationId: null, vault, mode: 'super' });
+    reg.registerChatInjector(SID, { sessionId: SID, chatRegistryId: SID, sendOwnerText: async (t) => { sent.push(t); h.userSent(t, { source: 'telegram-text' }); return { ok: true }; }, interrupt: () => {} });
+    tg.push(TOKEN, textUpdate(OWNER, 'podcast araştırması ne oldu?'));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'dreamcontext super ask' } }] } });
+    item.createdAt = Date.now();
+    await writeState({ queue: [item] });
+    announceOwnerHead(() => vault, await readSuperState(root), item as never);
+    const prose = 'Podcast araştırması bitti, rapor sahnede. Podcast Index ticari kullanıma açık, ücret ne atıf istiyor. Ama sesin hakkı yayıncıda. '
+      + 'Sorun olmayan kısım: ses kendi sunucumuza kopyalanmıyor. Asıl risk: ücretsiz içeriği premium duvarının arkasına koymamız. '
+      + 'Öneri: dış podcastler ücretsiz katmanda, yayıncı adıyla çalsın. Podcast kararı için bir kart seni bekliyor.';
+    h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: prose }] } });
+    h.observe({ type: 'result', subtype: 'success', is_error: false, result: '' });
+    await vi.waitFor(() => expect(buttonMsg('Premium')).toBeTruthy(), { timeout: 3000 });
+    const order = tg.sent().filter((c) => c.method === 'sendMessage').map((c) => String(c.params.text));
+    const proseAt = order.findIndex((t) => t.includes('Podcast araştırması bitti'));
+    const cardAt = order.findIndex((t) => t.includes('Dış podcastler nasıl dursun?'));
+    expect(proseAt).toBeGreaterThanOrEqual(0);
+    expect(proseAt).toBeLessThan(cardAt);
+  });
+
+  it('a card asked while the Super keeps working still goes once that turn ends, under its text', async () => {
+    const item = { id: 'ask-m', kind: 'ask', sessionId: SID, state: 'escalated', createdAt: 0, ownerText: 'Renk?', ask: { questions: [{ question: 'Hangi renk kalsın?', options: [{ label: 'Mor' }, { label: 'Yeşil' }] }] } };
+    await writeState({});
+    const sent: string[] = [];
+    const h = reg.registerChat({ sessionId: SID, conversationId: null, vault, mode: 'super' });
+    reg.registerChatInjector(SID, { sessionId: SID, chatRegistryId: SID, sendOwnerText: async (t) => { sent.push(t); h.userSent(t, { source: 'telegram-text' }); return { ok: true }; }, interrupt: () => {} });
+    tg.push(TOKEN, textUpdate(OWNER, 'temayı bitir'));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'dreamcontext super ask' } }] } });
+    item.createdAt = Date.now();
+    await writeState({ queue: [item] });
+    announceOwnerHead(() => vault, await readSuperState(root), item as never);
+    // It keeps working: more tool calls, then its report.
+    h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'tu2', name: 'Bash', input: { command: 'dreamcontext super status' } }] } });
+    const report = 'Tema iki ekranda bitti, üçüncüsü sürüyor; renk kararı kartta. '.repeat(6);
+    h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: report }] } });
+    h.observe({ type: 'result', subtype: 'success', is_error: false, result: '' });
+    await vi.waitFor(() => expect(buttonMsg('Yeşil')).toBeTruthy(), { timeout: 3000 });
+    const order = tg.sent().filter((c) => c.method === 'sendMessage').map((c) => String(c.params.text));
+    expect(order.findIndex((t) => t.includes('Tema iki ekranda bitti'))).toBeLessThan(order.findIndex((t) => t.includes('Hangi renk kalsın?')));
+  });
+
+  it('a child\'s question it escalates in this turn (queue ask) carries the finding written just before inside its message (owner 2026-12-02)', async () => {
+    await writeState({});
+    const sent: string[] = [];
+    const h = reg.registerChat({ sessionId: SID, conversationId: null, vault, mode: 'super' });
+    reg.registerChatInjector(SID, { sessionId: SID, chatRegistryId: SID, sendOwnerText: async (t) => { sent.push(t); h.userSent(t, { source: 'telegram-text' }); return { ok: true }; }, interrupt: () => {} });
+    const child = reg.registerChat({ sessionId: CHILD, conversationId: null, vault, mode: 'basic' });
+    child.observe({
+      type: 'control_request', request_id: 'req-price',
+      request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Paketi düşürelim mi?', options: [{ label: 'Düşür' }, { label: 'Önce sor' }] }] } },
+    });
+    const say = (text: string) => h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text }] } });
+    tg.push(TOKEN, textUpdate(OWNER, 'durum ne?'));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    say('Özlem Hoca Ali Berke\'nin paketini 4.000₺\'ye çekmek istiyor.');
+    h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'dreamcontext super queue ask' } }] } });
+    const item = { id: 'q-price', kind: 'question', sessionId: CHILD, requestId: 'req-price', state: 'escalated', createdAt: 1, superAsked: true, superAskedAt: Date.now(), ownerText: 'Paketi düşürelim mi?' };
+    await writeState({ queue: [item] });
+    announceOwnerHead(() => vault, await readSuperState(root), item as never);
+    await vi.waitFor(() => expect(buttonMsg('Önce sor')).toBeTruthy());
+    h.observe({ type: 'result', subtype: 'success', is_error: false, result: '' });
+    await new Promise((r) => setTimeout(r, 150));
+    // The finding is inside the card's one message, never a bubble after it.
+    expect(String(buttonMsg('Önce sor').params.text)).toContain('Özlem Hoca');
+    expect(tg.delivered.filter((t) => t.includes('Özlem Hoca'))).toHaveLength(1);
+  });
+
+  it('a child\'s question escalated in an EARLIER turn never takes this turn\'s short line', async () => {
+    await writeState({});
+    const sent: string[] = [];
+    const h = reg.registerChat({ sessionId: SID, conversationId: null, vault, mode: 'super' });
+    reg.registerChatInjector(SID, { sessionId: SID, chatRegistryId: SID, sendOwnerText: async (t) => { sent.push(t); h.userSent(t, { source: 'telegram-text' }); return { ok: true }; }, interrupt: () => {} });
+    const child = reg.registerChat({ sessionId: CHILD, conversationId: null, vault, mode: 'basic' });
+    child.observe({
+      type: 'control_request', request_id: 'req-old',
+      request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Eski soru?', options: [{ label: 'Evet' }, { label: 'Hayır' }] }] } },
+    });
+    tg.push(TOKEN, textUpdate(OWNER, 'durum ne?'));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'İki iş bitti, biri sürüyor.' }] } });
+    const item = { id: 'q-old', kind: 'question', sessionId: CHILD, requestId: 'req-old', state: 'escalated', createdAt: 1, superAsked: true, superAskedAt: 1, ownerText: 'Eski soru?' };
+    await writeState({ queue: [item] });
+    announceOwnerHead(() => vault, await readSuperState(root), item as never);
+    await vi.waitFor(() => expect(buttonMsg('Hayır')).toBeTruthy());
+    expect(String(buttonMsg('Hayır').params.text)).not.toContain('İki iş bitti');
+    h.observe({ type: 'result', subtype: 'success', is_error: false, result: '' });
+    await vi.waitFor(() => expect(tg.delivered.some((t) => t.includes('İki iş bitti'))).toBe(true), { timeout: 3000 });
   });
 
   it('an ask an earlier turn wrote, offered again mid-turn, never swallows this turn\'s short answer', async () => {

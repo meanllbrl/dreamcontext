@@ -3,7 +3,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pushOptInState, resyncPush, type PushEnv } from '../../dashboard/src/components/handsfree/phone/PushOptIn.js';
+import { createHash } from 'node:crypto';
+import { ensurePush, needsHandover, pushAskVisible, pushOptInState, PUSH_ASK_LATER_MS, type PushEnv } from '../../dashboard/src/components/handsfree/phone/PushOptIn.js';
 
 const DASH = join(__dirname, '..', '..', 'dashboard');
 
@@ -42,7 +43,7 @@ describe('the manifest and index.html (AC10)', () => {
     expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" />');
     expect(html).toMatch(/<link rel="apple-touch-icon" sizes="180x180" href="\/icons\/apple-touch-icon-180.png" \/>/);
     expect(pngSize(join(DASH, 'public', 'icons', 'apple-touch-icon-180.png'))).toEqual([180, 180]);
-    expect(html).toContain('<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />');
+    expect(html).toContain('<meta name="apple-mobile-web-app-status-bar-style" content="default" />');
     expect(existsSync(join(DASH, 'public', 'icons', 'icon-192.png'))).toBe(true);
   });
 });
@@ -90,68 +91,124 @@ describe('the drawer\'s notification step (AC10)', () => {
   });
 });
 
-// The Mac drops a device's subscription on Return, logout, a revoke and a new sign-in (a new device
-// id), and a new VAPID pair kills the old one: "on" must mean the Mac holds THIS device's copy.
-describe('resyncPush: the app hands its subscription back to the Mac on every start', () => {
+// The Mac drops a device's subscription on Return, logout, a revoke, an expired session and a new
+// sign-in (a new device id), and a new VAPID pair kills the old one: "on" must mean the Mac holds
+// THIS device's current copy. Owner 2026-12-12: a Super question found no device to push to.
+describe('ensurePush: on every open the app makes sure the Mac holds its subscription, silently', () => {
   const KEY = Uint8Array.from({ length: 65 }, (_, i) => (i === 0 ? 4 : i));
   const b64u = (b: Uint8Array) => Buffer.from(b).toString('base64url');
   const OLD = Uint8Array.from({ length: 65 }, (_, i) => (i === 0 ? 4 : 200 - i));
+  const tag = (endpoint: string) => createHash('sha256').update(endpoint).digest('hex').slice(0, 16);
 
-  function stand(opts: { permission?: string; sub?: Uint8Array | null; putStatus?: number; keyStatus?: number }) {
+  function stand(opts: { permission?: string; sub?: Uint8Array | null; putStatus?: number; statusCode?: number; macEndpoint?: string | null; subscribeThrows?: boolean }) {
     const calls: Array<{ url: string; method: string; body?: string }> = [];
-    const mk = (key: Uint8Array, tag: string) => ({
-      options: { applicationServerKey: key.buffer.slice(0) },
-      unsubscribe: vi.fn(async () => { current = null; return true; }),
-      toJSON: () => ({ endpoint: `https://web.push.apple.com/${tag}`, keys: { p256dh: 'p', auth: 'a' } }),
-    });
+    const mk = (key: Uint8Array, name: string) => {
+      const endpoint = `https://web.push.apple.com/${name}`;
+      return {
+        endpoint,
+        options: { applicationServerKey: key.buffer.slice(0) },
+        unsubscribe: vi.fn(async () => { current = null; return true; }),
+        toJSON: () => ({ endpoint, keys: { p256dh: 'p', auth: 'a' } }),
+      };
+    };
     let current: ReturnType<typeof mk> | null = opts.sub ? mk(opts.sub, opts.sub === OLD ? 'old' : 'cur') : null;
-    const subscribe = vi.fn(async (o: { applicationServerKey: Uint8Array }) => { current = mk(new Uint8Array(o.applicationServerKey), 'new'); return current; });
+    const subscribe = vi.fn(async (o: { applicationServerKey: Uint8Array }) => {
+      if (opts.subscribeThrows) throw new Error('NotAllowedError');
+      current = mk(new Uint8Array(o.applicationServerKey), 'new');
+      return current;
+    });
     const reg = { pushManager: { getSubscription: async () => current, subscribe } };
     vi.stubGlobal('window', { PushManager: {}, Notification: {} });
     vi.stubGlobal('Notification', { permission: opts.permission ?? 'granted' });
     vi.stubGlobal('navigator', { serviceWorker: { getRegistration: async () => reg } });
+    const macEndpoint = opts.macEndpoint === undefined ? null : opts.macEndpoint;
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
-      calls.push({ url, method: init?.method ?? 'GET', body: init?.body });
-      if (url.endsWith('/push/key')) return { ok: (opts.keyStatus ?? 200) === 200, json: async () => ({ publicKey: b64u(KEY) }) };
+      const method = init?.method ?? 'GET';
+      calls.push({ url, method, body: init?.body });
+      if (method === 'GET') {
+        return { ok: (opts.statusCode ?? 200) === 200, json: async () => ({ publicKey: b64u(KEY), subscribed: macEndpoint !== null, endpointTag: macEndpoint ? tag(macEndpoint) : null }) };
+      }
       return { ok: (opts.putStatus ?? 200) === 200 };
     }));
     return { calls, subscribe, sub: () => current };
   }
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('already subscribed for the current key: PUTs that same subscription, and says on', async () => {
-    const s = stand({ sub: KEY });
-    expect(await resyncPush()).toBe(true);
+  it('the Mac lost it (a new sign-in): hands the same subscription over, no prompt, no new subscription', async () => {
+    const s = stand({ sub: KEY, macEndpoint: null });
+    expect(await ensurePush()).toBe(true);
     const put = s.calls.find((c) => c.method === 'PUT');
     expect(put?.url).toBe('/api/handsfree/push/subscription');
     expect(JSON.parse(put!.body!).endpoint).toBe('https://web.push.apple.com/cur');
     expect(s.subscribe).not.toHaveBeenCalled();
   });
 
+  it('the Mac already holds this very subscription: one GET, nothing sent', async () => {
+    const s = stand({ sub: KEY, macEndpoint: 'https://web.push.apple.com/cur' });
+    expect(await ensurePush()).toBe(true);
+    expect(s.calls.map((c) => c.method)).toEqual(['GET']);
+    // The endpoint (a bearer capability) never rides in the ask's URL.
+    expect(s.calls[0].url).toBe('/api/handsfree/push/subscription');
+  });
+
+  it('the Mac holds ANOTHER subscription for this phone (an old install): the current one replaces it', async () => {
+    const s = stand({ sub: KEY, macEndpoint: 'https://web.push.apple.com/stale' });
+    expect(await ensurePush()).toBe(true);
+    expect(JSON.parse(s.calls.find((c) => c.method === 'PUT')!.body!).endpoint).toBe('https://web.push.apple.com/cur');
+  });
+
+  it('permission stands but iOS dropped the browser subscription: it subscribes again silently and hands it over', async () => {
+    const s = stand({ sub: null, macEndpoint: null });
+    expect(await ensurePush()).toBe(true);
+    expect(s.subscribe).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(s.calls.find((c) => c.method === 'PUT')!.body!).endpoint).toBe('https://web.push.apple.com/new');
+  });
+
   it('a subscription made for an older key is replaced, and the NEW one goes to the Mac', async () => {
-    const s = stand({ sub: OLD });
-    expect(await resyncPush()).toBe(true);
+    const s = stand({ sub: OLD, macEndpoint: 'https://web.push.apple.com/old' });
+    expect(await ensurePush()).toBe(true);
     expect(s.subscribe).toHaveBeenCalledTimes(1);
     expect(Array.from(new Uint8Array(s.subscribe.mock.calls[0][0].applicationServerKey))).toEqual(Array.from(KEY));
     expect(JSON.parse(s.calls.find((c) => c.method === 'PUT')!.body!).endpoint).toBe('https://web.push.apple.com/new');
   });
 
-  it('the Mac refusing the copy, or no key, says off (the row offers the button again)', async () => {
+  it('the Mac refusing the copy, not answering, or the browser refusing to subscribe says off (the row offers the button)', async () => {
     stand({ sub: KEY, putStatus: 500 });
-    expect(await resyncPush()).toBe(false);
+    expect(await ensurePush()).toBe(false);
     vi.unstubAllGlobals();
-    stand({ sub: KEY, keyStatus: 404 });
-    expect(await resyncPush()).toBe(false);
+    stand({ sub: KEY, statusCode: 404 });
+    expect(await ensurePush()).toBe(false);
+    vi.unstubAllGlobals();
+    stand({ sub: null, subscribeThrows: true });
+    expect(await ensurePush()).toBe(false);
   });
 
-  it('never subscribes on its own: no browser subscription, or no permission, is off with no request', async () => {
-    let s = stand({ sub: null });
-    expect(await resyncPush()).toBe(false);
+  it('without the permission it never asks anything (only a tap may raise the prompt)', async () => {
+    const s = stand({ sub: KEY, permission: 'default' });
+    expect(await ensurePush()).toBe(false);
     expect(s.calls).toEqual([]);
     expect(s.subscribe).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
-    s = stand({ sub: KEY, permission: 'default' });
-    expect(await resyncPush()).toBe(false);
-    expect(s.calls).toEqual([]);
+  });
+});
+
+describe('needsHandover and the one-tap card', () => {
+  it('hands over when the Mac has none, another one, or the local tag is unknown', () => {
+    expect(needsHandover({ subscribed: false, endpointTag: null }, 'abc')).toBe(true);
+    expect(needsHandover({ subscribed: true, endpointTag: 'abc' }, 'abd')).toBe(true);
+    expect(needsHandover({ subscribed: true, endpointTag: 'abc' }, null)).toBe(true);
+    expect(needsHandover({ subscribed: true, endpointTag: 'abc' }, 'abc')).toBe(false);
+  });
+
+  it('the card shows only after the first check, while off and never asked, and not right after Not now', () => {
+    const base = { state: 'off' as const, askable: true, checked: true, laterAt: null, now: 1_000_000_000 };
+    expect(pushAskVisible(base)).toBe(true);
+    expect(pushAskVisible({ ...base, checked: false })).toBe(false);
+    expect(pushAskVisible({ ...base, state: 'on' })).toBe(false);
+    expect(pushAskVisible({ ...base, state: 'blocked', askable: false })).toBe(false);
+    // Permission granted but the Mac could not take it: the keeper retries, no prompt card.
+    expect(pushAskVisible({ ...base, askable: false })).toBe(false);
+    expect(pushAskVisible({ ...base, state: 'quick' })).toBe(false);
+    expect(pushAskVisible({ ...base, laterAt: base.now - 1000 })).toBe(false);
+    expect(pushAskVisible({ ...base, laterAt: base.now - PUSH_ASK_LATER_MS })).toBe(true);
   });
 });

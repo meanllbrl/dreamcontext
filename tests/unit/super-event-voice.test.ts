@@ -1,8 +1,9 @@
 /**
  * The right event at the right time, in the right voice (Tilki field, 2026-10-21):
  *  - a child whose turn ended while its CLI still runs background work (a `run_in_background`
- *    shell, a Monitor, a background agent: the `background_tasks_changed` roster) is still
- *    working: no `done` until that work ends too, then exactly one;
+ *    shell, a Monitor, a background agent: the `background_tasks_changed` roster) is done at the
+ *    turn's end and its done says `background=N` (owner 2026-12-03); a turn that work wakes later
+ *    ends in a done of its own;
  *  - a job the Super Agent started in the owner's own turn is one he waits on (`awaited`): its
  *    `done` tells the super to give him the result, and the turn renders in full (ownerBatches);
  *    a job started in an event turn stays silent; the mark lasts until the child is gone, and the
@@ -30,7 +31,7 @@ import { STALE_MS, _resetChatRegistry, getChat, registerChat, type ChatHandle } 
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { DONE_SETTLE_MS, STALE_SWEEP_MS, emptySuperState, type SuperState } from '../../src/lib/super/types.js';
 import {
-  AWAITED_LINE, BACKGROUND_QUIET_MS, BATCH_LAST_LINE, OWNER_VOICE, _resetSuperInbox, _superInboxDrained, attachSuperInbox, markSuperEventTurn,
+  AWAITED_LINE, BATCH_LAST_LINE, OWNER_VOICE, _resetSuperInbox, _superInboxDrained, attachSuperInbox, markSuperEventTurn,
   startSuperInbox, superBatchText, superEventText, superTurnEnded, type SuperEventFrame, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { resetCapacityForTests } from '../../src/lib/super/capacity.js';
@@ -116,42 +117,34 @@ describe('background work keeps a child working (field: 6 done events in 18 minu
     expect(getChat('c1')?.backgroundTasks).toBe(0);
   });
 
-  it('turn ends while a Monitor runs open no done and no super turn; the job is done once its work ends', async () => {
+  it('a turn that ends while a Monitor runs is done at once and says background=1; the turn the Monitor wakes is a second done', async () => {
     const { hs, delivered } = await boot({ c1: {} });
     const h = hs[0];
     roster(h, 1);
-    // Six check-ins over 18 minutes, as the field child did: each turn ends, the Monitor runs on.
-    for (let i = 0; i < 6; i += 1) {
-      h.observe({ type: 'result' });
-      await advance(3 * 60_000);
-      const s = await readSuperState(root);
-      expect(s.children.c1.row).toBe('working');
-      expect(s.children.c1.settling).toBeUndefined();
-      h.observe({ type: 'system', subtype: 'init', session_id: 'conv-1' });
-      h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: `still running ${i}` }] } });
-    }
-    expect(await items('done', 'c1')).toHaveLength(0);
-    expect(delivered).toHaveLength(0);
-    // The last check-in ends; then the Monitor ends and the CLI opens its notification turn, which
-    // ends. (A roster that shrinks DURING a turn still owes a turn after it: super-owner-wait.)
+    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'deploy running, watching it' }] } });
     h.observe({ type: 'result' });
-    roster(h, 0);
-    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'deploy finished' }] } });
-    h.observe({ type: 'result' });
-    await advance(DONE_SETTLE_MS - 5_000);
-    expect(await items('done', 'c1')).toHaveLength(0);
-    await advance(10_000);
+    await advance(DONE_SETTLE_MS + 5_000);
     expect(await items('done', 'c1')).toHaveLength(1);
     expect((await readSuperState(root)).children.c1.row).toBe('done');
     expect(delivered).toHaveLength(1);
+    expect(delivered[0].text).toMatch(/child=c1 event=done[^\n]*background=1/);
+    // The Monitor ends and the CLI opens its notification turn, which ends: a new done.
+    roster(h, 0);
+    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'deploy finished' }] } });
+    h.observe({ type: 'result' });
+    await advance(DONE_SETTLE_MS + 5_000);
+    expect(await items('done', 'c1')).toHaveLength(2);
+    expect(delivered).toHaveLength(2);
+    expect(delivered[1].text).toMatch(/child=c1 event=done/);
+    expect(delivered[1].text).not.toMatch(/background=/);
   });
 
-  it('background work that ends with no new turn: done 30 s after it ended, found by the sweep', async () => {
+  it('background work that ends with no new turn adds nothing: the done went at the turn end', async () => {
     const { hs, delivered } = await boot({ c1: {} });
     roster(hs[0], 1);
     hs[0].observe({ type: 'result' });
     await advance(5 * 60_000);
-    expect(await items('done', 'c1')).toHaveLength(0);
+    expect(await items('done', 'c1')).toHaveLength(1);
     roster(hs[0], 0);
     await advance(STALE_SWEEP_MS + DONE_SETTLE_MS + 5_000);
     expect(await items('done', 'c1')).toHaveLength(1);
@@ -175,18 +168,15 @@ describe('background work that never ends (a dev server, a follow)', { timeout: 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('holds the row only until BACKGROUND_QUIET_MS of silence; then the job is done (and an awaited one tells him)', async () => {
+  it('a server left running is no background work: done at the short window (and an awaited one tells him)', async () => {
     const { hs, delivered } = await boot({ dev: { awaited: true } });
-    // A server left running (a job with an end holds the row longer: super-owner-wait.test.ts).
     roster(hs[0], 1, 'Start the dev server');
     hs[0].observe({ type: 'result' });
-    await advance(BACKGROUND_QUIET_MS - 60_000, 30_000);
-    expect(await items('done', 'dev')).toHaveLength(0);
-    expect((await readSuperState(root)).children.dev.row).toBe('working');
-    await advance(60_000 + STALE_SWEEP_MS + 5_000, 30_000);
+    await advance(DONE_SETTLE_MS + 5_000);
     expect(await items('done', 'dev')).toHaveLength(1);
     expect(delivered).toHaveLength(1);
     expect(delivered[0].text).toMatch(/child=dev event=done awaited=owner/);
+    expect(delivered[0].text).not.toMatch(/background=/);
   });
 });
 

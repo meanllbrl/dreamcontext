@@ -99,7 +99,10 @@ button.sc-star:focus-visible { outline: 2px solid var(--color-border-focus); out
   .sc-goal-src { align-items: flex-start; text-align: left; }
 }
 .sc-goal-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
-.sc-field { display: flex; flex-direction: column; gap: var(--space-1); }
+.sc-goal-lede { flex-basis: 100%; margin: 0; font-size: 12px; }
+.sc-field { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; max-width: 100%; }
+/* A long Lab card title never pushes the select past its card (a narrow panel, the watch card). */
+.sc-field select { max-width: 100%; text-overflow: ellipsis; }
 .sc-field select, .sc-field input, .sc-crit-add input, .sc-note-form textarea {
   padding: var(--space-1) var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
   background: var(--color-bg); color: var(--color-text); font: inherit; font-size: var(--font-size-sm);
@@ -191,7 +194,9 @@ button.sc-chip { cursor: pointer; }
 .sc-runstars { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-1); font-size: var(--font-size-sm); }
 .sc-runstars-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .sc-runstars-note { color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.sc-runstars-words { font-size: var(--font-size-xs); color: var(--color-text-tertiary, var(--color-text-secondary)); overflow-wrap: anywhere; }
 .sc-runstars-clear { align-self: flex-start; }
+.sc-runstars--reply { margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px dashed var(--color-border); }
 
 /* W3: a job the Super handed the member, his words the Super noted, past-window runs. */
 .sc-run-chip { display: inline-block; align-self: flex-start; margin-left: 0; padding: 0 var(--space-1); border-radius: var(--radius-sm); font-size: var(--font-size-xs); color: var(--color-accent-ink); background: color-mix(in srgb, var(--color-accent) 12%, var(--color-bg)); white-space: nowrap; }
@@ -256,6 +261,8 @@ button.sc-chip { cursor: pointer; }
 
 /* The Rate button and window (plan serbest-puan: App Store "Write a Review", made simpler) */
 .sc-rate-anchor { position: relative; align-self: flex-start; }
+/* The glass phone head's Rate: a round glass button on the head row's centre line (kesim F). */
+.sc-rate-anchor--glass { align-self: center; flex: none; display: inline-flex; }
 .sc-rate-btn {
   display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-3);
   border: 1px solid var(--color-border); border-radius: var(--radius-md); background: transparent;
@@ -296,3 +303,8 @@ button.sc-chip { cursor: pointer; }
 .sc-ratings-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .sc-ratings-note { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 .sc-ratings-meta { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+/* The free Rate entry on a member's Overview and Learned tab (RateRow; not the run rows' .member-rate-row). */
+.sc-free-rate { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: var(--space-2) var(--space-2) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.sc-free-rate-ask { min-width: 0; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.sc-free-rate .sc-rate-anchor { flex: none; align-self: center; }
+.ml .sc-free-rate { margin: 0 0 var(--space-3); }

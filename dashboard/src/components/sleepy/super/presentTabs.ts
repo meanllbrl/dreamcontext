@@ -227,12 +227,28 @@ export function presentName(titles: readonly string[], group?: string): string {
   return first;
 }
 
+/** `title` starts with `name` as a whole word: "Paket" heads "Paket · bugün", never "Paketlerim · bugün". */
+const headsWith = (title: string, name: string) => !!name && title.startsWith(name) && (title.length === name.length || /[\s:·—–|-]/.test(title.charAt(name.length)));
+
 /** A picture's short label inside its presentation: its title after the shared name ("Önce"). */
 export function slideLabel(title: string, name: string): string {
   let rest = title;
-  if (name && title.startsWith(name) && title.length > name.length) rest = title.slice(name.length).replace(/^\s*[:·—–|-]\s*/, '');
+  if (headsWith(title, name) && title.length > name.length) rest = title.slice(name.length).replace(/^\s*[:·—–|-]\s*/, '');
   const t = rest.trim() || title;
-  return t.charAt(0).toLocaleUpperCase('tr') + t.slice(1);
+  // A word cased on purpose ("iPhone") keeps its case; any other first letter goes up ("bugün" → "Bugün").
+  return /^\p{Ll}\p{Lu}/u.test(t) ? t : t.charAt(0).toLocaleUpperCase('tr') + t.slice(1);
+}
+
+/**
+ * Every picture's label inside its presentation (the strip, the window), each by what tells it
+ * apart: the head the titles share drops off even when the tab shows its group's name
+ * ("Images 2" over "Paketlerim · bugün", "Paketlerim · öneri: liste" → "Bugün", "Öneri: liste";
+ * owner 2026-12-10, the strip read "Paketlerim · b…" three times). A group name the titles do
+ * start with drops off instead.
+ */
+export function slideLabels(titles: readonly string[], group?: string): string[] {
+  const name = group && titles.every((t) => headsWith(t, group)) ? group : presentName(titles);
+  return titles.map((t) => slideLabel(t, name));
 }
 
 const BEFORE = /^(önce|before|eski|old|şimdi|current|bugün|today)\b/i;

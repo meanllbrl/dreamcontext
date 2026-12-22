@@ -28,6 +28,8 @@ const ACTION_GLYPH: Record<ChatActionKind, string> = {
   develop: '⇥',
   // An app to install: opens the Apps page, which asks before anything is installed.
   'app-install': '⊕',
+  // A Studio asset: opens it on the Design page.
+  studio: '▣',
 };
 
 /** These open a page of the main app, or hand a task to a new session: links, in an app's frame. */

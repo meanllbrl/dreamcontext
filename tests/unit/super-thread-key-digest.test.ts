@@ -22,7 +22,7 @@ vi.mock('../../dashboard/src/context/VaultContext.js', () => ({ useApi: () => ({
 
 const H = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
 const G = await import('../../dashboard/src/components/sleepy/super/agendaGroups.js');
-const { digestToNotepadInput } = await import('../../dashboard/src/components/sleepy/super/PhoneAgenda.js');
+const { digestToNotepadInput } = await import('../../dashboard/src/components/sleepy/super/phoneDigest.js');
 
 const SUPER = 'sup-1';
 const C1 = 'child-orbit';

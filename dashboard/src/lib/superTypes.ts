@@ -13,7 +13,7 @@ import type { ChecklistViewSpec, McpViewSpec, RunViewSpec, SecretViewSpec } from
 
 export const SUPER_STATE_VERSION = 1 as const;
 
-export const CONTAINER_KINDS = ['chat', 'insight', 'task', 'knowledge', 'whiteboard', 'board', 'web', 'image', 'pdf', 'video', 'browser', 'team', 'agenda', 'member'] as const;
+export const CONTAINER_KINDS = ['chat', 'insight', 'task', 'knowledge', 'whiteboard', 'board', 'web', 'image', 'pdf', 'video', 'browser', 'team', 'agenda', 'member', 'studio'] as const;
 export type ContainerKind = typeof CONTAINER_KINDS[number];
 /** A member stage's own cards (plan r4 K1, MIRROR of src/lib/super/types.ts): the owner's, pinned. */
 export const MEMBER_CARD_REFS = ['routines', 'instructions', 'settings', 'scorecard'] as const;
@@ -84,6 +84,9 @@ export const MEMBER_CARD_DEFAULTS: Readonly<Record<MemberCardRef, { size: Contai
   scorecard: { size: 'medium', place: 'float' },
 };
 
+/** MAIN's one member card (MIRROR of the server's `MAIN_MEMBER_CARD_REF`): the Super's Scorecard. */
+export const MAIN_MEMBER_CARD_REF: MemberCardRef = 'scorecard';
+
 /** Each member card's container id (MIRROR: `containerIdFor('member', ref)` on the server). */
 export const MEMBER_CARD_IDS: Readonly<Record<MemberCardRef, string>> = {
   routines: 'member-82c37c372770',
@@ -101,14 +104,15 @@ export function floatCount(state: { containers: readonly SuperContainer[]; group
 
 /** The member cards a stage lacks, at their defaults (MIRROR of the server's `missingMemberCards`):
  *  drawn by the window, never saved. Present cards are never touched. */
-export function missingMemberCards(state: { containers: readonly SuperContainer[]; groups?: readonly SuperGroup[] }): SuperContainer[] {
+export function missingMemberCards(state: { containers: readonly SuperContainer[]; groups?: readonly SuperGroup[] }, main = false): SuperContainer[] {
   const out: SuperContainer[] = [];
   const have = new Set(state.containers.filter((c) => c.kind === 'member').map((c) => c.ref));
   let floating = floatCount({ containers: state.containers, groups: state.groups ?? [] });
-  for (const ref of MEMBER_CARD_REFS) {
+  // Main's stage: the Super's Scorecard alone, in Others (his head chip brings it out).
+  for (const ref of main ? [MAIN_MEMBER_CARD_REF] : MEMBER_CARD_REFS) {
     if (have.has(ref)) continue;
     const d = MEMBER_CARD_DEFAULTS[ref];
-    const place: ContainerPlace = d.place === 'float' && floating >= MAX_FLOAT ? 'others' : d.place;
+    const place: ContainerPlace = main ? 'others' : d.place === 'float' && floating >= MAX_FLOAT ? 'others' : d.place;
     if (place === 'float') floating++;
     out.push({ id: MEMBER_CARD_IDS[ref], kind: 'member', ref, shape: 'square', ...(d.size !== 'small' ? { size: d.size } : {}), place });
   }
@@ -422,7 +426,7 @@ export type StuckReason = typeof STUCK_REASONS[number];
  *  An OWN item (`own`) is a question, permission or owner wait of the record's own session
  *  (MIRROR of src/lib/super/types.ts, uye-bildirim K1/K6/K7). `progress`: the server's note that
  *  the owner waits on jobs he has heard nothing about (super-sessiz-kalmaz), the Super's own. */
-export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration'] as const;
+export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result', 'start-failed'] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
 
 export const QUEUE_STATES = ['pending', 'delivered', 'escalated', 'done'] as const;
@@ -443,6 +447,9 @@ export interface SuperQueueItem {
   /** An `ask` in AskUserQuestion's own shape (server `cleanAskSpec`): drawn with the same card a
    *  normal agent's question gets. An older record has only `ownerText`/`options`. */
   ask?: SuperAskSpec;
+  /** An `ask` opened with `--step` (K4): the exact command its first option approves, and his
+   *  answer as the server recorded it. Its card answers through the owner-answer route. */
+  step?: { command: string; label: string; ok?: { at: number; by: 'tap' | 'words'; ref?: string }; no?: true; used?: number };
   /** An `ended` item's last brief of the child. */
   brief?: string;
   /** An `approval` item's AI Team member (agent slug). */
@@ -662,6 +669,9 @@ export interface SuperMemberSummary {
   pending: number;
   /** The Team list row's line: an open question's first line, else the newest reply's last line. */
   lastLine?: string;
+  /** The member's Super conversation (its record's `session`), absent before it was ever born:
+   *  the phone opens its chat on it at once and never lists a tab holding it as a chat of his. */
+  session?: string;
 }
 
 /** A Super verb the window runs, as its frame names it (MIRROR of src/lib/window-control.ts):
@@ -681,7 +691,8 @@ export type OwnerWaitKind = typeof OWNER_WAIT_KINDS[number];
 /** `super ask` in AskUserQuestion's shape (MIRROR of src/lib/super/types.ts). */
 export interface SuperAskOption { label: string; description?: string; preview?: string }
 export interface SuperAskQuestion { question: string; header?: string; description?: string; multiSelect?: boolean; options: SuperAskOption[] }
-export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string }
+/** `body`: what the answer is about (a draft a yes would send, the finding), drawn inside the card. */
+export interface SuperAskSpec { title?: string; questions: SuperAskQuestion[]; source?: string; body?: string }
 
 /** One event that arrived while a question was open with the owner, held for the super agent
  *  and told with his answer (MIRROR of src/lib/super/types.ts `SuperHeldEvent`). The ajanda's
@@ -866,6 +877,9 @@ export interface SuperState {
   member?: string;
   /** A member Super's main-origin turns (the owner's unread skips them). Absent = none. */
   mainBatches?: string[];
+  /** Event turns whose verdict raised his unread count (server notice.ts, okunmadi-sayisi C4):
+   *  the pane's Unread line counts an event turn only when it is here. Absent = none. */
+  countBatches?: string[];
   /** What the Super still owes the owner (server owed.ts): open debts and the newest closed. */
   owed?: SuperOwed[];
   /** The stage's presentation queue (server types.ts `PresentQueue`). Absent = none. */
@@ -914,7 +928,11 @@ function readPresentQueue(v: unknown): PresentQueue | undefined {
  *  (super-types-mirror.test.ts): the agenda's "Cevaplanmadı" rows read it. */
 export interface SuperOwed {
   id: string;
-  kind: 'msg' | 'result';
+  kind: 'msg' | 'result' | 'step';
+  target?: 'draft' | 'test' | 'live' | 'device';
+  where?: 'draft' | 'test' | 'live' | 'device' | 'unknown';
+  unchecked?: string;
+  card?: string;
   ref: string;
   parts?: string[];
   seq: number;
@@ -927,7 +945,7 @@ export interface SuperOwed {
   nudges: number;
   parked?: 'stop' | 'limit';
   parkedAt?: number;
-  closed?: { at: number; by: 'mark' | 'owner' | 'takeback' };
+  closed?: { at: number; by: 'mark' | 'owner' | 'takeback' | 'done' };
 }
 /** Mirrors OWED_NUDGES and OWED_PARK_MS (server types.ts). */
 export const OWED_NUDGES = 2;
@@ -955,12 +973,20 @@ export function readOwed(raw: unknown, max = 200): SuperOwed[] {
   const out: SuperOwed[] = [];
   for (const d of raw) {
     if (out.length >= max) break;
-    if (!isRecord(d) || typeof d.id !== 'string' || (d.kind !== 'msg' && d.kind !== 'result') || typeof d.ref !== 'string') continue;
+    if (!isRecord(d) || typeof d.id !== 'string' || (d.kind !== 'msg' && d.kind !== 'result' && d.kind !== 'step') || typeof d.ref !== 'string') continue;
     if (typeof d.seq !== 'number' || typeof d.at !== 'number' || typeof d.gist !== 'string' || typeof d.nudges !== 'number') continue;
     const o: SuperOwed = { id: d.id, kind: d.kind, ref: d.ref, seq: d.seq, at: d.at, gist: d.gist, nudges: d.nudges };
     if (d.parked === 'stop' || d.parked === 'limit') { o.parked = d.parked; if (typeof d.parkedAt === 'number') o.parkedAt = d.parkedAt; }
     if (Array.isArray(d.sent)) o.sent = d.sent.filter((x): x is string => typeof x === 'string');
-    if (isRecord(d.closed) && typeof d.closed.at === 'number' && (d.closed.by === 'mark' || d.closed.by === 'owner' || d.closed.by === 'takeback')) o.closed = { at: d.closed.at, by: d.closed.by };
+    if (isRecord(d.closed) && typeof d.closed.at === 'number' && (d.closed.by === 'mark' || d.closed.by === 'owner' || d.closed.by === 'takeback' || d.closed.by === 'done')) o.closed = { at: d.closed.at, by: d.closed.by };
+    // A last-step debt's place (K2), as the server sanitized it.
+    if (d.kind === 'step') {
+      const place = (v: unknown): v is NonNullable<SuperOwed['target']> => v === 'draft' || v === 'test' || v === 'live' || v === 'device';
+      if (place(d.target)) o.target = d.target;
+      if (place(d.where) || d.where === 'unknown') o.where = d.where;
+      if (typeof d.unchecked === 'string') o.unchecked = d.unchecked;
+      if (typeof d.card === 'string') o.card = d.card;
+    }
     if (typeof d.item === 'string') o.item = d.item;
     if (typeof d.child === 'string') o.child = d.child;
     out.push(o);
@@ -1103,13 +1129,17 @@ export function partRefs(text: string, baseRef?: string): string[] {
  * About/Reply heads at the start still match. A reference to what he looked at, never an
  * instruction. MIRRORED from the server, src/lib/super/types.ts (super-types-mirror.test.ts).
  */
-export const PAGE_CONTEXT_RE = /\n\n\[On page ([a-z][a-z-]{0,31})(?: view="([^"\]\n]{1,60})")?(?: filters=([0-9]{1,3}))?(?: board=([a-z0-9][a-z0-9-]{0,63}))?(?: insight=([a-z0-9][a-z0-9-]{0,63}))?(?: sel=([1-9][0-9]{0,3}) box=(-?[0-9]{1,7}),(-?[0-9]{1,7}),([0-9]{1,7}),([0-9]{1,7}) ids=([A-Za-z0-9_-]{1,64}(?:,[A-Za-z0-9_-]{1,64}){0,11}))?(?: area=(-?[0-9]{1,7}),(-?[0-9]{1,7}),([0-9]{1,7}),([0-9]{1,7}))?\]$/;
-export const MAX_PAGE_VIEW = 60;
+export const PAGE_CONTEXT_RE = /\n\n\[On page ([a-z][a-z-]{0,31})(?: view="([^"\]\n]{1,200})")?(?: filters=([0-9]{1,3}))?(?: board=([a-z0-9][a-z0-9-]{0,63}))?(?: insight=([a-z0-9][a-z0-9-]{0,63}))?(?: sel=([1-9][0-9]{0,3}) box=(-?[0-9]{1,7}),(-?[0-9]{1,7}),([0-9]{1,7}),([0-9]{1,7}) ids=([A-Za-z0-9_-]{1,64}(?:,[A-Za-z0-9_-]{1,64}){0,11}))?(?: area=(-?[0-9]{1,7}),(-?[0-9]{1,7}),([0-9]{1,7}),([0-9]{1,7}))?(?: place="([^"\]\n]{1,240})")?\]$/;
+/** 200, not 60 (blocker 6, 9 Dec): a Studio asset slug reaches 121 characters. */
+export const MAX_PAGE_VIEW = 200;
+/** The owner's place on the page (Studio: `asset=<slug> v=<n> t=<s> region=x,y,w,h`; design:
+ *  `screen=<flow/key> size=<device>`): plain key=value words, quoted like `view`. */
+export const MAX_PAGE_PLACE = 240;
 /** A whiteboard selection the owner had when he wrote (board writing field, 2026-11-11): `n` the
  *  true count of selected units, `box` their scene bounds [x, y, w, h], `ids` topmost first. */
 export interface PageSelection { n: number; box: [number, number, number, number]; ids: string[] }
 /** `area`: an EMPTY board region the owner dragged out ("put it exactly here"), scene [x, y, w, h]. */
-export interface PageContextRef { page: string; view?: string; filters?: number; board?: string; insight?: string; sel?: PageSelection; area?: [number, number, number, number] }
+export interface PageContextRef { page: string; view?: string; filters?: number; board?: string; insight?: string; sel?: PageSelection; area?: [number, number, number, number]; place?: string }
 /** At most this many element ids ride a page block; `n` and `box` carry the rest. */
 export const MAX_PAGE_SEL_IDS = 12;
 const PAGE_SEL_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -1147,6 +1177,8 @@ export function pageContextBlock(ctx: PageContextRef | null | undefined): string
   if (typeof ctx.insight === 'string' && PAGE_SLUG_RE.test(ctx.insight)) out += ` insight=${ctx.insight}`;
   out += pageSelectionTail(ctx.sel);
   out += pageAreaTail(ctx.area);
+  const place = typeof ctx.place === 'string' ? ctx.place.replace(/[\u0000-\u001f\u007f"\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_PAGE_PLACE).trim() : '';
+  if (place) out += ` place="${place}"`;
   return `${out}]`;
 }
 /** A message's words and the page block it ends with (null: none, the text is unchanged). */
@@ -1161,6 +1193,7 @@ export function splitPageContext(text: string): { text: string; page: PageContex
   if (m[5]) page.insight = m[5];
   if (m[6]) page.sel = { n: Number(m[6]), box: [Number(m[7]), Number(m[8]), Number(m[9]), Number(m[10])], ids: m[11].split(',') };
   if (m[12]) page.area = [Number(m[12]), Number(m[13]), Number(m[14]), Number(m[15])];
+  if (m[16]) page.place = m[16];
   return { text: raw.slice(0, m.index), page };
 }
 /** The super's mark on an answer's first line, `<!-- re:<ref> -->` (lib/replyMark.ts parses it). */
@@ -1185,6 +1218,9 @@ export interface SuperStateView extends SuperState {
   rotating?: boolean;
   /** Events have waited undelivered for a few minutes: why, and since when (ms). Absent: no. */
   blocked?: { reason: string; since: number };
+  /** The tool this super's own conversation lives in (D12): '' = the default tool. Absent: no
+   *  conversation yet. */
+  tool?: string;
 }
 
 export const SUPER_WINDOW_VERBS = ['delegate', 'answer', 'resume', 'allow'] as const;
@@ -1384,6 +1420,7 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     isRecord(p) && typeof p.id === 'string' && typeof p.title === 'string' && typeof p.createdAt === 'number') : [];
   const ownerBatches = Array.isArray(v.ownerBatches) ? v.ownerBatches.filter((b): b is string => typeof b === 'string') : [];
   const mainBatches = Array.isArray(v.mainBatches) ? v.mainBatches.filter((b): b is string => typeof b === 'string') : [];
+  const countBatches = Array.isArray(v.countBatches) ? v.countBatches.filter((b): b is string => typeof b === 'string') : [];
   const held = Array.isArray(v.held) ? v.held.filter((h): h is SuperHeldEvent => isRecord(h) && typeof h.item === 'string'
     && typeof h.child === 'string' && typeof h.at === 'number' && (h.kind === 'question' || h.kind === 'done' || h.kind === 'stuck' || h.kind === 'gone')) : [];
   // The agenda notepad: a known section, a string line, a number time (absent in an older push).
@@ -1410,6 +1447,7 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     ...(Array.isArray(v.released) ? { released: v.released.filter((x): x is string => typeof x === 'string') } : {}),
     ownerBatches,
     ...(mainBatches.length ? { mainBatches } : {}),
+    ...(countBatches.length ? { countBatches } : {}),
     ...(typeof v.member === 'string' && v.member ? { member: v.member } : {}),
     ...(held.length ? { held } : {}),
     ...(pad.length ? { pad } : {}),
@@ -1425,6 +1463,8 @@ export function readSuperStateView(v: unknown): SuperStateView | null {
     // Events waiting undelivered for minutes: why and since when. Any other shape = absent.
     ...(isRecord(v.blocked) && typeof v.blocked.reason === 'string' && typeof v.blocked.since === 'number'
       ? { blocked: { reason: v.blocked.reason, since: v.blocked.since } } : {}),
+    // D12: the tool its own conversation lives in ('' = the default tool); absent = none yet.
+    ...(typeof v.tool === 'string' ? { tool: v.tool } : {}),
   };
 }
 
@@ -1513,6 +1553,10 @@ export function readSuperDigest(v: unknown): SuperDigestWire | null {
         id: p.id, section: p.section, text: p.text, at: p.at,
         ...(typeof p.for === 'string' && p.for ? { for: p.for } : {}),
         ...(p.by === 'auto' || p.by === 'owner' ? { by: p.by } : {}),
+        // The five statuses and the day (phone agenda B): a Now line's stage, its birth day, his own line.
+        ...(typeof p.bornAt === 'number' && Number.isFinite(p.bornAt) ? { bornAt: p.bornAt } : {}),
+        ...(oneOf(PAD_STAGES, p.stage) ? { stage: p.stage } : {}),
+        ...(p.author === 'owner' ? { author: 'owner' as const } : {}),
         ...(refs ? { refs } : {}),
       };
     }),

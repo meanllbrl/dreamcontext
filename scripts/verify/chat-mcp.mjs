@@ -279,7 +279,7 @@ async function run(chromium, base, where, viewport) {
   // Opened with no probe reading at all (removed before navigating): Settings checks every
   // account in the background on its own, then the owner's click checks again.
   check(where, 'opened with no reading, it starts checking every account by itself', await until(async () => (await page.getByRole('button', { name: /Checking every account/ }).count()) > 0, 5000));
-  const columns = await vis('.mcpm-table thead .mcpm-acc').allInnerTexts();
+  const columns = await page.locator('.mcpm-table tr.mcpm-row').first().locator('td.mcpm-cell[data-acc]').evaluateAll((els) => els.map((e) => e.getAttribute('data-acc')));
   check(where, 'a column per registered account', JSON.stringify(columns) === JSON.stringify(['me@personal.test', 'work@acme.test']), JSON.stringify(columns));
   await until(async () => (await page.getByRole('button', { name: 'Check all accounts' }).count()) > 0, 60000);
   await page.getByRole('button', { name: 'Check all accounts' }).click();
@@ -293,7 +293,7 @@ async function run(chromium, base, where, viewport) {
   check(where, 'grouped by where servers live', groups.some((g) => /This computer/i.test(g)) && groups.some((g) => /claude\.ai/i.test(g)), JSON.stringify(groups));
   const scroll = vis('.mcpm-scroll').first();
   const overflow = await scroll.evaluate((el) => el.scrollWidth > el.clientWidth).catch(() => false);
-  if (viewport.width < 600) check(where, 'the matrix scrolls sideways on a narrow window', overflow);
+  if (viewport.width < 600) check(where, 'the matrix fits a narrow window without scrolling sideways', !overflow);
   const bodyOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   check(where, 'the page itself does not overflow', !bodyOverflow);
   await shot('05-settings-matrix', vis('#settings-mcp').first());

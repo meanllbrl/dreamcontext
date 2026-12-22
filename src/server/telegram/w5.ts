@@ -16,6 +16,7 @@ import { wirePresenter, type PhoneLink, type PresenterDeps } from './present.js'
 import { richQuestionsOf, wireRichAsks } from './rich-asks.js';
 import { insightRenderer } from './insight-render.js';
 import { NextTextCapture } from './capture.js';
+import { boardPhonePictures } from '../../lib/whiteboards/board-export.js';
 import type { PagePdfRenderer } from './page-pdf.js';
 import { pageThumbJpeg, shootPreviewPng, type PageThumber, type PreviewShooter } from './page-shot.js';
 
@@ -37,6 +38,8 @@ export interface W5Deps {
   renderPdf?: PagePdfRenderer;
   session?: () => W5Session | null;
   renderInsight?: PresenterDeps['renderInsight'];
+  /** A whiteboard card's phone pictures; none = `boardPhonePictures` (headless Chromium). */
+  renderWhiteboard?: PresenterDeps['renderWhiteboard'];
   settleMs?: number;
   commands?: CommandsDeps;
   isGitIgnored?: PresenterDeps['isGitIgnored'];
@@ -44,6 +47,7 @@ export interface W5Deps {
 
 export function wireTelegramW5(hub: TelegramHub, deps: W5Deps = {}): () => void {
   const snapshot = deps.snapshot ?? snapshotPage;
+  const renderWhiteboard = deps.renderWhiteboard ?? boardPhonePictures;
   const liveUrl = (): URL | null => {
     const s = deps.session?.();
     if (!s?.isOn()) return null;
@@ -61,11 +65,11 @@ export function wireTelegramW5(hub: TelegramHub, deps: W5Deps = {}): () => void 
     return { why: 'other' };
   };
 
-  const offPresenter = wirePresenter(hub, { snapshot, phoneLink, tunnelHost, settleMs: deps.settleMs, renderInsight: deps.renderInsight ?? insightRenderer(snapshot, { rootOf: (ab) => hub.rootOf(ab) }), isGitIgnored: deps.isGitIgnored });
+  const offPresenter = wirePresenter(hub, { snapshot, phoneLink, tunnelHost, settleMs: deps.settleMs, renderInsight: deps.renderInsight ?? insightRenderer(snapshot, { rootOf: (ab) => hub.rootOf(ab) }), renderWhiteboard, isGitIgnored: deps.isGitIgnored });
   // ONE next-text capture per bot for Yaz and Not ekle (capture.ts).
   const capture = new NextTextCapture(() => hub.now());
   const offCommands = wireCommands(hub, { ...deps.commands, capture });
-  const rich = wireRichAsks(hub, { snapshot, capture, shoot: deps.shoot ?? shootPreviewPng, thumb: deps.thumb ?? pageThumbJpeg, ...(deps.renderPdf ? { renderPdf: deps.renderPdf } : {}) });
+  const rich = wireRichAsks(hub, { snapshot, capture, shoot: deps.shoot ?? shootPreviewPng, thumb: deps.thumb ?? pageThumbJpeg, ...(deps.renderPdf ? { renderPdf: deps.renderPdf } : {}), renderWhiteboard });
   setRichAsks(rich);
 
   const prevExtras = hub.answerExtras;

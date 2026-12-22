@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, sym
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  consumeToolHandoffSeed, fenceSeed, handoffMessages, seedDir, seedOutputPath, writeRawHandoff,
+  appendSeedNote, checkoutNote, consumeToolHandoffSeed, fenceSeed, handoffMessages, seedDir, seedOutputPath, writeRawHandoff,
 } from '../../src/lib/t3-bridge/tool-handoff.js';
 import { renderHandoff } from '../../src/lib/t3-bridge/account-cli.js';
 import { replaceSession } from '../../src/lib/t3-bridge/replace-session.js';
@@ -71,6 +71,16 @@ describe('tool handoff seed', () => {
     expect(readFileSync(secret, 'utf-8')).toBe('do not read');
     expect(consumeToolHandoffSeed(root, '../../etc/passwd')).toBeNull();
     expect(writeRawHandoff(root, '../x', raw(1))).toBeNull();
+  });
+
+  it('says where the carried work lives, after the fence, and only on a seed that exists', () => {
+    expect(appendSeedNote(root, PANE, 'x')).toBe(false);
+    writeRawHandoff(root, PANE, raw(1));
+    writeFileSync(seedOutputPath(root, PANE)!, fenceSeed('hi', 'Codex'), { mode: 0o600 });
+    expect(appendSeedNote(root, PANE, checkoutNote('/w/codex-sleep', 'fix/codex-sleep-input'))).toBe(true);
+    const seed = consumeToolHandoffSeed(root, PANE)!;
+    expect(seed.indexOf('</dreamcontext-history>')).toBeLessThan(seed.indexOf('/w/codex-sleep (branch fix/codex-sleep-input)'));
+    expect(checkoutNote('/w', null)).toContain('checkout /w.');
   });
 
   it('a seed nobody consumed dies at the next handoff', () => {

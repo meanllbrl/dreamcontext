@@ -4,7 +4,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import path, { posix, type PlatformPath } from 'node:path';
-import { FAST_SLOTS } from './builder-tools.js';
+import { FAST_SLOTS, heavyRepoDir } from './builder-tools.js';
 import { heavyStep, shellSegments, type HeavyStep } from './run-budget.js';
 
 /**
@@ -31,6 +31,9 @@ import { heavyStep, shellSegments, type HeavyStep } from './run-budget.js';
 
 export type QueueLine = 'fast' | 'heavy';
 
+/** The exit of a step stopped with `builder heavy --cancel` (its own call, and `--wait` on it). */
+export const HEAVY_CANCELLED_EXIT = 79;
+
 export const FAST_TEST_FILES = 8;
 export { FAST_SLOTS };
 export const QUEUE_AGE_MS = 10 * 60 * 1000;
@@ -38,10 +41,9 @@ export const QUEUE_AGE_MS = 10 * 60 * 1000;
 export const QUEUE_KEEP_MS = 15 * 60 * 1000;
 const HEARTBEAT_MS = 20_000;
 
-/** Machine-wide, every repo together: two when the Mac is calm, one when load passes the cores. 0 = none: very hot means one step machine-wide, whatever its size. */
-export function fastSlotLimit(heatLimit: number, machineBusy: boolean): number {
-  if (heatLimit <= 1) return 0;
-  return machineBusy ? 1 : FAST_SLOTS;
+/** Machine-wide, every repo together: the fast line's own {@link FAST_SLOTS} at any load. 0 = none at a hard stop (serious heat, critical memory): one step machine-wide, whatever its size. */
+export function fastSlotLimit(hardStop: boolean): number {
+  return hardStop ? 0 : FAST_SLOTS;
 }
 
 /** `shared`: only tests and type-checks, which need no turn on the checkout (the fast line never took one). */
@@ -51,6 +53,14 @@ const SIZE = { check: 1, look: 2, unknown: 3, build: 3, browser: 4, suite: 5 } a
 
 /** Shell glue that runs nothing long around a real step. */
 const GLUE = /^(?:cd\s|export\s|true$|echo\s|tail\b|head\b|grep\b|tee\b|wc\b|cat$)/;
+
+/**
+ * A dependency install into this checkout (`npm ci`, `npm install` with no package named): a new
+ * worktree's first step. It is short (539 packages in 15 s, 2026-12-20) and touches nothing
+ * shared, yet as "not a known check" it stood in the heavy line: a 4-file phone fix waited 16 min
+ * behind another job's 38-min suite to run it. It takes the fast line.
+ */
+const DEPS_INSTALL = /^npm\s+(?:ci|install|i)(?:\s+(?:--?[a-z][\w-]*(?:=\S+)?|\d?>&\d|\d?>\s*\/dev\/null))*\s*$/;
 
 /** A test run that names no plain files (`vitest run tests/unit`) can be the whole suite. */
 const unbounded = (step: HeavyStep): boolean =>
@@ -132,6 +142,42 @@ export function countRelatedTests(cwd: string, sources: readonly string[], cap: 
 }
 
 /**
+ * The test files (repo-relative, sorted) that import one of `sources` DIRECTLY, by a relative
+ * specifier: what a central file's own tests are when its whole import graph is nearly the suite.
+ * Null when git cannot list the files.
+ */
+export function directTestImporters(cwd: string, sources: readonly string[]): string[] | null {
+  try {
+    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.ts', '*.tsx', '*.mts', '*.js', '*.mjs'], { cwd: root, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean);
+    const noExt = (p: string) => p.replace(/\.[cm]?[jt]sx?$/, '');
+    const want = new Set(sources.map((s) => repoRelativeSource(root, cwd, s)).filter((s): s is string => s !== null).flatMap((s) => [noExt(s), noExt(s).replace(/\/index$/, '')]));
+    const out: string[] = [];
+    for (const f of files) {
+      if (!TEST_FILE.test(f)) continue;
+      let text: string;
+      try { text = readFileSync(join(root, f), 'utf-8'); } catch { continue; }
+      for (const m of text.matchAll(IMPORT)) {
+        if (want.has(noExt(posix.resolve('/', posix.dirname(f), m[1]).slice(1)))) { out.push(f); break; }
+      }
+    }
+    return out.sort();
+  } catch {
+    return null;
+  }
+}
+
+/** How many test files the package at `cwd` tracks: the denominator of a --related file's share. */
+export function countTestFiles(cwd: string): number {
+  try {
+    const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.ts', '*.tsx', '*.mts', '*.js', '*.mjs'], { cwd, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.split('\0').filter((f) => f && TEST_FILE.test(f)).length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
  * What a waiter may show of its command: words from this fixed list and nothing of the command.
  * A label lands in another repo's transcript and in the ledger for good, and any part of a shell
  * line can be a secret (three reviews, three more forms), so none of it is copied.
@@ -153,11 +199,14 @@ export function safeLabel(command: string, scripts: Record<string, string> = {})
 export function queueOf(command: string, scripts: Record<string, string> = {}, countRelated?: RelatedCount): QueuePick {
   const steps: HeavyStep[] = [];
   let unknown = false;
+  let deps = false;
   for (const s of shellSegments(command)) {
     const step = heavyStep(s, scripts);
     if (step) steps.push(step);
+    else if (DEPS_INSTALL.test(s.trim()) && !/\s(?:-g|--global)\b/.test(s)) deps = true;
     else if (!GLUE.test(s)) unknown = true;
   }
+  if (!unknown && deps && steps.length === 0) return { line: 'fast', size: SIZE.check, why: 'dependency install', shared: false };
   const size = Math.max(steps.length === 0 || unknown ? SIZE.unknown : 0, ...steps.map(stepSize));
   if (unknown || steps.length === 0) return { line: 'heavy', size, why: 'not a known short check', shared: false };
   // What cannot touch a build's output: a type-check that writes nothing, or tests named by file.
@@ -172,6 +221,12 @@ export function queueOf(command: string, scripts: Record<string, string> = {}, c
 /** The same command from the same checkout is the same job: that is what keeps its place. */
 export const jobKey = (cwd: string, command: string): string =>
   createHash('sha256').update(`${cwd}\0${command}`).digest('hex').slice(0, 16);
+
+const idOf = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 12);
+/** The project a check belongs to: its repo's common git dir, so every worktree of one repo is one project. */
+export const projectId = (cwd: string): string => idOf(heavyRepoDir(cwd));
+/** The checkout a check comes from: its own heavy lock (one per worktree). */
+export const checkoutId = (lockPath: string): string => idOf(lockPath);
 
 export interface Ticket {
   key: string;
@@ -188,6 +243,10 @@ export interface Ticket {
   parked?: boolean;
   /** It cannot run right now (a browser step with both browser slots busy): it stands in the line but holds nobody back, unless it is starving. */
   blocked?: boolean;
+  /** The project it belongs to (a hash of its repo's common git dir): the unit of a fair turn. */
+  project?: string;
+  /** The checkout it came from (a hash of its heavy lock path): what `builder heavy --cancel mine` drops. */
+  checkout?: string;
 }
 
 function alive(pid: number): boolean {
@@ -235,14 +294,50 @@ function readKept(dir: string, now: number): Ticket[] {
   return out;
 }
 
-/** Who goes next: the starving by age, then the smallest, then the first to ask. */
-export function ordered(tickets: readonly Ticket[], now: number): Ticket[] {
+/** Inside one project: the starving by age, then the smallest, then the first to ask. */
+function byNeed(now: number): (a: Ticket, b: Ticket) => number {
   const aged = (t: Ticket) => now - t.at >= QUEUE_AGE_MS;
-  return [...tickets].sort((a, b) => {
+  return (a, b) => {
     if (aged(a) !== aged(b)) return aged(a) ? -1 : 1;
     if (aged(a)) return a.at - b.at;
     return a.size - b.size || a.at - b.at || a.key.localeCompare(b.key);
-  });
+  };
+}
+
+/** Steps each project runs now, by {@link Ticket.project}: what a fair turn is counted from. */
+export type Running = Readonly<Record<string, number>>;
+
+/**
+ * Who goes next. The line is shared by every project on the Mac (owner, 2026-12-13: a Acme
+ * one-screen job waited behind another project's builds), so turns go round the projects: the
+ * next place goes to the project running and already placed the fewest, its own most needy job
+ * first (the starving by age, then the smallest, then the first to ask); a tie goes to the
+ * neediest of those heads. A small job therefore waits behind at most one job of each other
+ * project, never behind a whole line of one, and nobody starves: every placed job raises its
+ * project's count. A ticket with no project (an older CLI) is a project of its own.
+ */
+export function ordered(tickets: readonly Ticket[], now: number, running: Running = {}): Ticket[] {
+  const need = byNeed(now);
+  const groups = new Map<string, Ticket[]>();
+  for (const t of tickets) {
+    const g = t.project ?? `?${t.key}`;
+    groups.set(g, [...(groups.get(g) ?? []), t]);
+  }
+  for (const list of groups.values()) list.sort(need);
+  const share = new Map<string, number>([...groups.keys()].map((g) => [g, running[g] ?? 0]));
+  const out: Ticket[] = [];
+  while (out.length < tickets.length) {
+    let pick: string | null = null;
+    for (const [g, list] of groups) {
+      if (list.length === 0) continue;
+      if (pick === null) { pick = g; continue; }
+      const d = share.get(g)! - share.get(pick)!;
+      if (d < 0 || (d === 0 && need(list[0], groups.get(pick)![0]) < 0)) pick = g;
+    }
+    out.push(groups.get(pick!)!.shift()!);
+    share.set(pick!, share.get(pick!)! + 1);
+  }
+  return out;
 }
 
 export interface QueueSpot { position: number; ahead: Ticket[] }
@@ -251,14 +346,18 @@ export interface QueueSpot { position: number; ahead: Ticket[] }
 export class QueuePlace {
   private lastBeat = 0;
   private blocked = false;
-  private constructor(private readonly dir: string, private readonly key: string) {}
+  private constructor(private readonly dir: string, private readonly key: string, private readonly running: () => Running) {}
 
-  /** Take a place, or the one this job already has. Never throws. */
-  static enter(dir: string, job: { key: string; size: number; label: string }, now: number): QueuePlace {
-    const place = new QueuePlace(dir, job.key);
+  /** Take a place, or the one this job already has. Never throws. `running`: each project's steps
+   *  running now on what this line hands out, for the fair turn (none: every project at zero). */
+  static enter(dir: string, job: { key: string; size: number; label: string; project?: string; checkout?: string }, now: number, running: () => Running = () => ({})): QueuePlace {
+    const place = new QueuePlace(dir, job.key, running);
     try {
       const old = readKept(dir, now).find((t) => t.key === job.key);
-      write(dir, { key: job.key, pid: process.pid, host: hostname(), at: old?.at ?? now, seen: now, size: job.size, label: job.label.slice(0, 120) });
+      write(dir, {
+        key: job.key, pid: process.pid, host: hostname(), at: old?.at ?? now, seen: now, size: job.size, label: job.label.slice(0, 120),
+        ...(job.project ? { project: job.project } : {}), ...(job.checkout ? { checkout: job.checkout } : {}),
+      });
       place.lastBeat = now;
     } catch { /* no ticket: spot() reads as first in line */ }
     return place;
@@ -270,7 +369,9 @@ export class QueuePlace {
     if (!all.some((t) => t.key === this.key)) return { position: 1, ahead: [] };
     // A blocked step cannot use a slot now, so it does not hold the place of one that can; a
     // starving one (past QUEUE_AGE_MS) still outranks everybody, which is what protects it.
-    const line = ordered(all.filter((t) => t.key === this.key || (isLive(t, now) && (!t.blocked || now - t.at >= QUEUE_AGE_MS))), now);
+    let running: Running = {};
+    try { running = this.running(); } catch { /* a fair turn is a courtesy: no count reads as all at zero */ }
+    const line = ordered(all.filter((t) => t.key === this.key || (isLive(t, now) && (!t.blocked || now - t.at >= QUEUE_AGE_MS))), now, running);
     const i = line.findIndex((t) => t.key === this.key);
     return { position: i + 1, ahead: line.slice(0, i) };
   }
@@ -312,6 +413,21 @@ export class QueuePlace {
       if (me) write(this.dir, { ...me, seen: now, parked: true });
     } catch { /* the place is a courtesy */ }
   }
+}
+
+/**
+ * Drop every kept ticket `which` picks, in each line folder: a cancelled job gives its place back.
+ * Only call it once the waiter is gone, or its own park writes the ticket back. Never throws.
+ */
+export function dropTickets(dirs: readonly string[], which: (t: Ticket) => boolean, now: number): Ticket[] {
+  const out: Ticket[] = [];
+  for (const dir of dirs) {
+    for (const t of readKept(dir, now)) {
+      if (!which(t)) continue;
+      try { rmSync(join(dir, `${t.key}.json`), { force: true }); out.push(t); } catch { /* raced */ }
+    }
+  }
+  return out;
 }
 
 /** One readable row: `#2 tsc (first asked 40s ago)`. */

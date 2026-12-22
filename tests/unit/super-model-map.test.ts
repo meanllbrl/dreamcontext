@@ -6,38 +6,40 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { modeBriefing } from '../../src/server/chat-modes.js';
+import { cellFor, cellText, ROW_WORDS } from '../../src/lib/model-pick.js';
 
 const guide = readFileSync('skill/references/super-orchestration.md', 'utf8');
 const section3 = guide.slice(guide.indexOf('## 3. Models and effort'), guide.indexOf('## 4. Flow map'));
 
-describe('super model map: briefing and §3 agree', () => {
+describe('super model map: the briefing points at the Model table, §3 and the picker agree (plan model-bilgisi D4)', () => {
   const brief = modeBriefing('super', { worktreeAllowed: true });
 
-  it('decides the model for every job, cheapest that fits, never by habit or handoff', () => {
-    expect(brief).toContain('decided for EVERY job before you delegate, the cheapest that fits');
+  it('decides the tool and model for every job from the Model table, never by habit or handoff', () => {
+    expect(brief).toContain('Tool and model, decided for EVERY job before you delegate');
     expect(brief).toContain('a habit or a handoff line never sets');
+    expect(brief).toContain('`Model table` in `## Tools on this Mac`');
+    expect(brief).not.toContain('[usage]');
   });
 
-  it('the sonnet and haiku rows name the same work in both', () => {
-    expect(brief).toMatch(/small clear fix \(1-3 files[^)]*\), merge, build,\s+install, chores `sonnet` `medium`/);
+  it('the picker\'s claude column is §3\'s rows', () => {
+    const claude = ['opus', 'sonnet', 'haiku', 'fable'];
+    expect(cellText(cellFor('find', 'claude', claude))).toBe('haiku low');
+    expect(cellText(cellFor('write', 'claude', claude))).toBe('sonnet medium');
+    expect(cellText(cellFor('code', 'claude', claude))).toBe('opus medium');
+    expect(cellText(cellFor('plan', 'claude', claude))).toBe('opus high');
     expect(section3).toMatch(/merge, build, install, brain chores, a small clear fix \(1-3 files\)[\s\S]*`sonnet` \/ `medium`/);
     expect(section3).toContain('long research that changes nothing');
     expect(section3).toMatch(/`haiku` \/ `low` child;\s+haiku never writes or edits anything/);
     expect(section3).toMatch(/anything that writes or edits, even a mechanical edit with an exact spec, a rename or formatting/);
     expect(section3).not.toMatch(/mechanical edit with an exact spec[^\n]*`haiku`/);
-    expect(brief).toMatch(/haiku\s+`low` child ONLY for long multi-source research that changes nothing/);
-    expect(brief).toMatch(/any job that writes or edits,\s+even a mechanical edit with an exact spec/);
+    expect(section3).toContain('is the source for every tool');
   });
 
   it('a short lookup is a haiku sub-agent, never a child (owner, 2026-11-22)', () => {
-    expect(brief).toMatch(/a short lookup \(a path, a line, a status\) is no child: your own `haiku` sub-agent that only locates/);
+    expect(brief).toMatch(/A\s+short lookup is no child: your own `haiku` sub-agent that only locates/);
     expect(section3).toMatch(/a short lookup \(find a file, a line, a status\) is NOT a child/);
     expect(section3).toMatch(/`model: haiku`[\s\S]*only\s+LOCATES/);
     expect(section3).toContain('a running child does the same for its own lookups');
-  });
-
-  it('other tools get the same rows in their own small/mid/large model', () => {
-    expect(brief).toContain("that tool's small, mid, large model (small: read-only research only)");
   });
 
   it('the handoff never records a fixed model per job kind', () => {
@@ -62,9 +64,9 @@ describe('§3 has one row per kind of work (super-cocuk-tasarruf D4)', () => {
     }
   });
 
-  it('the briefing agrees: a diagnosis or recommendation is opus medium', () => {
-    expect(brief).toContain('a diagnosis or recommendation `opus` `medium`');
-    expect(brief).not.toMatch(/analysis `opus` `medium`/);
+  it('the code row names a diagnosis; §3 puts it on opus medium', () => {
+    expect(ROW_WORDS.code).toContain('diagnosis');
+    expect(section3).toMatch(/a diagnosis, comparison or recommendation[\s\S]*`opus` \/ `medium`/);
   });
 
   it('the guide says when to use --keep and what a HANDOFF: reply means', () => {

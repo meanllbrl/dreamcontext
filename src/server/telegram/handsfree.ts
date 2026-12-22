@@ -54,7 +54,7 @@ const REASONS: Record<string, string> = {
 export const HF_LINES = {
   offer: 'Hands-free nasıl açılsın?',
   macOn: "Hands-free Mac'ten açık, cevaplar Telegram'a gelmiyor; Telegram'a almak için önce Mac'te kapatıp /handsfree yaz.",
-  phoneOn: "Hands-free telefondaki uygulamadan açıldı; Mac'te bir mesaj yazınca kendiliğinden kapanır.",
+  phoneOn: "Hands-free telefondaki uygulamadan açıldı; kapatmak için Mac'te Dönüş'e bas.",
   notSetup: "Hands-free için önce Mac'te bir kez kurulum gerekli; Mac'te hands-free ayarlarını aç.",
   telegramOn: "Hands-free açık: Mac kapağı kapalıyken de çalışır, bütün cevaplar buraya gelir.",
   linkOn: (origin: string) => `Hands-free açık, cevaplar buraya da gelir. Telefon linki: ${origin} (şifreni yalnız bu adrese yaz).`,

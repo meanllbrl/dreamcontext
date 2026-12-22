@@ -162,4 +162,33 @@ describe('Eco on a bridge pane', () => {
     expect(nudge).toBeTruthy();
     expect(ecoJoins(project, env).onResult('01a0d5eb-2222-7000-8000-000000000002', 400_000)[0]?.key).toBe('dreamcontext-context');
   });
+
+  // Owner 2026-12-20 (phone, a Codex chat's twenty-minute first turn): until the pane was mapped
+  // at the turn's END, every other screen asked the pane id and read an empty chat.
+  it('maps the pane to its thread mid-turn, once Codex has written the rollout', () => {
+    const contextRoot = join(project, '_dream_context');
+    const codexHome = join(home, '.codex');
+    const thread = '01a0d5eb-3333-7000-8000-000000000003';
+    const eco = ecoJoins(project, { DREAMCONTEXT_TAB_SESSION: PANE }, { tool: 'codex', codexHome });
+    eco.onProgress(thread);
+    expect(resolveAgentSession(contextRoot, PANE)).toBe('');
+    const day = join(codexHome, 'sessions', '2026', '12', '20');
+    mkdirSync(day, { recursive: true });
+    writeFileSync(join(day, `rollout-2026-12-20T14-13-13-${thread}.jsonl`), '{"type":"session_meta"}\n');
+    // Looked for again only after a pause: a turn's deltas never each scan the sessions folder.
+    eco.onProgress(thread);
+    expect(resolveAgentSession(contextRoot, PANE)).toBe('');
+    const later = Date.now() + 1500;
+    const real = Date.now;
+    Date.now = () => later;
+    try { eco.onProgress(thread); } finally { Date.now = real; }
+    expect(resolveAgentSession(contextRoot, PANE)).toBe(thread);
+  });
+
+  it('maps an Antigravity pane at its first agent frame', () => {
+    const contextRoot = join(project, '_dream_context');
+    const thread = '01a0d5eb-4444-7000-8000-000000000004';
+    ecoJoins(project, { DREAMCONTEXT_TAB_SESSION: PANE }, { tool: 'antigravity', accountId: 'primary' }).onProgress(thread);
+    expect(resolveAgentSession(contextRoot, PANE)).toBe(thread);
+  });
 });

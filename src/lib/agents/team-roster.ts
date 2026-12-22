@@ -59,7 +59,7 @@ export interface MemberCall {
 
 /**
  * The member's call state, judged on the SLOT `super team ask` judges (`getAutomation(slug)`: a
- * same-slug automation wins over the agent, as Tilki's `doctor`), never the composed target:
+ * same-slug automation wins over the agent, as Acme's `doctor`), never the composed target:
  * missing, then turned off, then the RUN approval (a foreign owner first). Throws what
  * `getAutomation` throws; `sayToAgent` turns that into its `say_refused`.
  */
@@ -204,8 +204,8 @@ export function superSpawnTeamBlock(contextRoot: string, vault: string, home?: s
  * An ordinary Chat tab's `--agents` and roster (`routing: true`: the routing rule), or today's
  * sub-agent wording byte for byte (`routing: false`: a Super child, an agent's own tab).
  */
-export function chatSpawnRoster(contextRoot: string, opts: { exclude?: string; home?: string; routing: boolean }): ChatSubagents | null {
-  return chatSubagents(contextRoot, { exclude: opts.exclude, home: opts.home, routing: opts.routing });
+export function chatSpawnRoster(contextRoot: string, opts: { exclude?: string; home?: string; routing: boolean; ruleOnly?: boolean }): ChatSubagents | null {
+  return chatSubagents(contextRoot, { exclude: opts.exclude, home: opts.home, routing: opts.routing, ...(opts.ruleOnly ? { ruleOnly: true } : {}) });
 }
 
 // ─── A resumed or compacted Super: the block on an owner message ──────────────────────
@@ -541,14 +541,17 @@ export function trimQuote(quote: string): string {
 export const RECALL_QUERY_MIN_CHARS = 8;
 
 /** Lines the server writes into a child's first message (super.ts DEV_SERVER_LINE, worktreePreamble, outwardLine). */
-const SERVER_LINE_RE = /If you start a dev server, pin its url \(a `dream-view` pin\) so the owner sees the site\.|You work in your own git worktree: [^\n]{0,600}?(?:Never push and never merge into another branch\.|Never merge into another branch; push only as the next line says\.|Never merge locally; merge only as the next line says\.)|The server checked that (?:ref [0-9a-z]{6} is the owner's own message; the Super|rule [a-z0-9]{4,24} is his active standing rule; staging only, never production, release, publish or merge\. The Super) passed on this outward step[^\n]{0,1800}?say so in your report\.|The standing rule this step came from is no longer active: do not run it; ask the Super\.|This project delivers on board [a-z0-9-]{1,80}: a job that deploys ends with [^\n]{0,400}?`Board: not updated \(<why>\)`\.|Reference pictures from his messages \(match them exactly unless his words say otherwise\):[^\n]*|End with result screenshots at the reference's width, `result-<n>\.png` beside `ref\/`, and list the pairs in your report\.|^\d+ pictures? (?:was|were) no longer there\.$/gm;
+const SERVER_LINE_RE = /If you start a dev server, pin its url \(a `dream-view` pin\) so the owner sees the site\.|You work in your own git worktree: [^\n]{0,600}?(?:Never push and never merge into another branch\.|Never merge into another branch; push only as the next line says\.|Never merge locally; merge only as the next line says\.)|The server checked that (?:ref [0-9a-z]{6} is the owner's own message; the Super|rule [a-z0-9]{4,24} is his active standing rule; staging only, never production, release, publish or merge\. The Super) passed on this outward step[^\n]{0,2400}?say so in your report\.|The standing rule this step came from is no longer active: do not run it; ask the Super\.|This project delivers on board [a-z0-9-]{1,80}: a job that deploys ends with [^\n]{0,400}?`Board: not updated \(<why>\)`\.|Reference pictures from his messages \(match them exactly unless his words say otherwise\):[^\n]*|End with result screenshots at the reference's width, `result-<n>\.png` beside `ref\/`, and list the pairs in your report\.|^\d+ pictures? (?:was|were) no longer there\.$/gm;
 /**
  * Blocks a harness or the app writes into a turn: a finished background task, a dictation tag, and
  * a sub-agent's or teammate's message (`<agent-message>`, its lead line and the harness note after
- * it). Searching on a sub-agent's report sent several KB of model text to the judge: those turns ran
+ * it), the harness's "[SYSTEM NOTIFICATION - NOT USER INPUT]" preamble before a task notification (2026-12:
+ * read as his words, every background-task turn got an owner turn's rules and a recall on that preamble),
+ * and the rules block the app appends to a child's first prompt or a dispatch
+ * (`<dreamcontext-owner-rules>`, rules-delivery.ts DISPATCH_RULES_OPEN: never his words). Searching on a sub-agent's report sent several KB of model text to the judge: those turns ran
  * p50 5 s, p90 35 s, and some hit the hook's 120 s cutoff with nothing delivered.
  */
-const MACHINE_BLOCK_RE = /<task-notification>[\s\S]*?(?:<\/task-notification>|$)|<voice-take\b[^>\n]{0,300}>|<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)|(?:Another Claude session sent a message:\s*)?<agent-message\b[\s\S]*?(?:<\/agent-message>|$)|That "other Claude session" is an agent[^\n]*/g;
+const MACHINE_BLOCK_RE = /\[SYSTEM NOTIFICATION - NOT USER INPUT\][^\n]*(?:\n(?!\s*\n)(?!<task-notification>)[^\n]*)*|<task-notification>[\s\S]*?(?:<\/task-notification>|$)|<voice-take\b[^>\n]{0,300}>|<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)|(?:Another Claude session sent a message:\s*)?<agent-message\b[\s\S]*?(?:<\/agent-message>|$)|That "other Claude session" is an agent[^\n]*|<dreamcontext-owner-rules>[\s\S]*?(?:<\/dreamcontext-owner-rules>|$)/g;
 /**
  * The labels Telegram's inbound text gives the message he replied to or quoted (telegram/inbound.ts
  * `inboundTurnText`, MIRRORED there, drift test in prompt-hook-diet.test.ts). That text is the
@@ -558,6 +561,10 @@ const MACHINE_BLOCK_RE = /<task-notification>[\s\S]*?(?:<\/task-notification>|$)
  */
 export const TELEGRAM_QUOTED_LABELS = ['Yanıtlanan mesaj', 'Alıntı', 'Başka sohbetten yanıt'] as const;
 const TELEGRAM_QUOTED_RE = new RegExp(`(^|\\n)(?:${TELEGRAM_QUOTED_LABELS.join('|')}): "(?:[^"\\\\\\n]|\\\\.)*"`, 'g');
+/** Text minus the Telegram quoted blocks above (what he replied to is not what he said). */
+export function withoutTelegramQuotes(text: string): string {
+  return text.replace(TELEGRAM_QUOTED_RE, '$1').trim();
+}
 /** The dock's page header (`[On page tasks view="…"]`): where he stood, not what he asked. */
 const PAGE_HEADER_RE = /\[On page [^\]\n]*\]/g;
 /** An absolute or home path: a file name the turn carries, not a word he searched for. */

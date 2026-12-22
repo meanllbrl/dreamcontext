@@ -45,8 +45,14 @@ describe('identityFor / clip', () => {
     expect(displayNameFor({ ...bot(), target: 'nobody' }, home)).toBe('nobody');
   });
 
-  it('the Super keeps "Super · <project>"', () => {
-    expect(identityFor({ ...bot(), target: 'super' }, home)!.name).toBe('Super · acme');
+  it('the project\'s main agent IS the project: its name and its logo, never "Super" (owner 2026-12-13)', () => {
+    const none = identityFor({ ...bot(), target: 'super' }, home)!;
+    expect(none.name).toBe('acme');
+    expect(none.photo).toBeNull();
+    expect(JSON.stringify(none)).not.toMatch(/super/i);
+    mkdirSync(join(root, 'assets'), { recursive: true });
+    writeFileSync(join(root, 'assets', 'logo.png'), PNG);
+    expect(identityFor({ ...bot(), target: 'super' }, home)!.photo).toBe(join(root, 'assets', 'logo.png'));
   });
 
   it('a long title is cut cleanly at a word, within Telegram\'s 64', () => {

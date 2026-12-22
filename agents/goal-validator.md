@@ -37,7 +37,7 @@ Execute the **validation method recorded in the task** and return a verdict with
   reruns the red files a full run left, exits 0 with "nothing open" when the record is closed
   green on this code, and that closed green record (red tree, green tree, both logs) is the
   evidence. Report exact command and the pass/fail summary. Pre-existing
-  unrelated failures: identify them explicitly (e.g. by stashing or by file), and judge
+  unrelated failures: identify them explicitly (by file, or by running the check in a scratch worktree at the base commit; never `git stash`, whose stack every worktree shares), and judge
   the goal's criteria — don't let unrelated noise mask a real regression you caused.
 - **Manual checklist**: walk each checklist item, perform the observable check, and report
   per-item PASS/FAIL with what you observed.
@@ -50,10 +50,12 @@ Execute the **validation method recorded in the task** and return a verdict with
 
 - **Dangerous command examples are text, never shell.** Never hand one to Bash (no heredoc, echo, printf, `node -e` or quotes around it). With the Write tool, write them as strings in a test file; without it, do not run them at all: reason from the code and name the cases for the implementer to add as test strings. On 2026-11-25 a heredoc of such examples ended early and ran a delete of the home folder.
 - **Run the real validation. Do not reason about whether it "would" pass.**
-- **A flaky, skipped, or unrun check is a FAIL.** No exceptions.
+- **A flaky, skipped, or unrun check is a FAIL.**
 - **A browser verify script is run once, at the end.** Behaviour is proven by unit tests first.
   After a fix for a red it found, run it once more; a red re-runs only the failing step, not the
   whole chain. The same script red 3 times in a row → report FAIL with the three outputs and stop.
+  A page's look at a phone and a desktop width, with its console errors: `dreamcontext shots <url>`
+  (a flow: `--script` with the ops card's `shots_script`), never a browser script of your own.
 - **Never mark PASS without evidence** — the exact command and its output must be in your report.
 - **You do not fix code.** On FAIL, report precisely what failed and where, so the
   orchestrator can route it back to the implementer.

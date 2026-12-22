@@ -37,7 +37,7 @@ function liveSpawn() {
     children.push({
       args,
       pid: child.pid,
-      finish: (session, result = 'done', code = 0) => {
+      finish: (session, result = 'done\n\nRUN OK', code = 0) => {
         stdout.emit('data', Buffer.from(JSON.stringify({ session_id: session, result, is_error: code !== 0, permission_denials: [] }), 'utf-8'));
         child.emit('close', code);
       },
@@ -149,7 +149,7 @@ describe('three asks of one member at once', () => {
     await until(() => children.length === 2);
     children[1].finish('sess-a', 'mine');
     expect((await beside).result).toBe('mine');
-    children[0].finish('sess-b', 'fire');
+    children[0].finish('sess-b', 'fire\n\nRUN OK');
     expect((await fire).status).toBe('ok');
   });
 });

@@ -20,7 +20,7 @@ export const TODAY_GROUPS: readonly AgendaGroup[] = ['waiting', 'super', 'later'
 /** A past day's two lists (C4). */
 export type DayGroup = 'dayDone' | 'dayOpen';
 
-export type EntryKind = 'line' | 'question' | 'owed' | 'approval' | 'task' | 'recall' | 'sync' | 'team';
+export type EntryKind = 'line' | 'question' | 'owed' | 'approval' | 'task' | 'sync' | 'team';
 
 /** One row of the agenda, of any kind, with the time it sorts by. */
 export interface AgendaEntry {
@@ -134,7 +134,6 @@ export interface TodayInput {
   routeDone?: readonly SuperPadItem[] | null;
   approvals?: readonly SuperApproval[];
   taskRows?: readonly OwnerInboxRow[];
-  recallRows?: readonly OwnerInboxRow[];
   syncRows?: readonly OwnerInboxRow[];
   children?: Parameters<typeof agendaUpdatedAt>[1];
   now: number;
@@ -178,7 +177,6 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
     out.earlier.push({ key: r.key, kind: 'line', group: 'earlier', at: time(r), row: r, live: true, fromDay: localDay(r.bornAt ?? r.at) });
   }
   for (const a of input.approvals ?? []) out.waiting.push({ key: a.key, kind: 'approval', group: 'waiting', at: null, approval: a, live: false });
-  for (const r of input.recallRows ?? []) out.waiting.push({ key: r.id, kind: 'recall', group: 'waiting', at: inboxAt(r), inbox: r, live: false });
   for (const r of input.syncRows ?? []) out.waiting.push({ key: r.id, kind: 'sync', group: 'waiting', at: inboxAt(r), inbox: r, live: false });
   for (const r of input.taskRows ?? []) out.waiting.push({ key: r.id, kind: 'task', group: 'waiting', at: inboxAt(r), inbox: r, live: false });
   for (const { item, live } of mergeTodayDone(input.pad, input.routeDone, today)) {
@@ -379,7 +377,8 @@ export function rowActions(entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'> & P
   // every other row keeps today's press.
   const threaded = !!entry.row?.thread && (entry.kind === 'line' || entry.kind === 'question' || entry.kind === 'owed');
   let out = threaded ? { ...base, press: 'thread' as const } : base;
-  // Later (D3, D7): only main's own Today offers it, never the phone or a member's page.
+  // Later (D3, D7): main's own Today offers it, and main's phone sheet (owner approved the drawing
+  // with Later in its long-press menu, 12 Dec, telefon-ajanda-duzen C6); never a member's page.
   if (!opts.readOnly && opts.later && entry.group !== undefined && entry.key !== undefined) {
     const e = { ...entry, group: entry.group, key: entry.key };
     if (e.group === 'later') out = { ...out, hover: ['bringBack', ...out.hover.filter((a) => a === 'ask')] };
@@ -390,6 +389,31 @@ export function rowActions(entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'> & P
   if (entry.kind === 'line' && out.detail !== 'none' && (opts.size === 'column' || opts.size === 'wide' || opts.size === 'full')) {
     out = { ...out, hover: [...out.hover, 'more'] };
   }
+  return out;
+}
+
+/** One item of a phone agenda row's long-press menu (telefon-ajanda-duzen C3). */
+export type PhoneRowItem = 'ask' | 'done' | 'later' | 'bringBack' | 'notNeeded' | 'openChat';
+
+/**
+ * What a phone agenda row's long press offers (C3): exactly what that row can run there, in one
+ * order: Write about it, Done, Later (or Bring back), Not needed. Read off `rowActions`, so the phone
+ * never offers what the Mac's row would not: Done only on a live line with a status (its pad note),
+ * Later only where `rowActions` put it (the host passed Later), Not needed only on a row that owes
+ * it. A job row offers Open its chat when its chat can open. `can` says which handlers the host has. Pure.
+ */
+export function phoneRowMenu(
+  row: { entry: Pick<AgendaEntry, 'kind' | 'live' | 'row'>; actions: RowActions } | { job: { canOpen: boolean } },
+  can: { ask?: boolean; done?: boolean; notNeeded?: boolean } = {},
+): PhoneRowItem[] {
+  if ('job' in row) return row.job.canOpen ? ['openChat'] : [];
+  const { entry: e, actions: a } = row;
+  const out: PhoneRowItem[] = [];
+  if (can.ask && a.hover.includes('ask')) out.push('ask');
+  if (can.done && a.menu && e.kind === 'line' && e.live && !!e.row?.note && !!e.row.status && e.row.section !== 'done') out.push('done');
+  if (a.hover.includes('later')) out.push('later');
+  if (a.hover.includes('bringBack')) out.push('bringBack');
+  if (can.notNeeded && a.hover.includes('notNeeded') && !!e.row?.owed) out.push('notNeeded');
   return out;
 }
 

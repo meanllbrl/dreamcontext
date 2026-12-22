@@ -71,7 +71,8 @@ describe('a strong keyword match prints when the judge delivered nothing', () =>
 
   it('only a judge that decided nothing hands over: never picked, nothing_new or no_candidates', () => {
     // A judge that saw the files and chose none decided: printing them as "not judged" would be false.
-    expect([...UNJUDGED_OUTCOMES].sort()).toEqual(['judge_failed', 'judge_no_time', 'judge_timeout', 'judge_unusable']);
+    // A late judge (past its budget, still running) has decided nothing yet either: the local result prints now.
+    expect([...UNJUDGED_OUTCOMES].sort()).toEqual(['judge_failed', 'judge_late', 'judge_no_time', 'judge_timeout', 'judge_unusable']);
   });
 
   it('a pattern and a file an earlier judge passed over never print, as with the judge own candidates', () => {

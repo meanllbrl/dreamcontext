@@ -1,55 +1,42 @@
 [
   {
-    "match": "They are NOT auto-loaded — open one with `Read` when the task calls for it",
+    "match": "You know ONLY what is in provided context, your files, and training data",
     "disposition": "deleted",
-    "reason": "Reworded in place: the Capabilities footer in SKILL.md still says references are NOT auto-loaded and to Read one when the task calls for it."
+    "reason": "ritual: trained default (the model knows its knowledge comes from context and training); also a duplicate of src/templates/CLAUDE.md <limitations> Context-Bound line in the same main session"
   },
   {
-    "match": "Read it before running a sleep cycle if you're unsure of the details",
+    "match": "If you do not know, say so and look it up",
     "disposition": "deleted",
-    "reason": "Pointer sentence condensed to: Specialist contracts, deep sleep and epoch safety -> sleep.md."
+    "reason": "ritual: trained default (do-not-hallucinate booster); duplicate of src/templates/CLAUDE.md <limitations> No-Hallucination line"
   },
   {
-    "match": "scheduled headless claude runs: the capture protocol, the ## Flow graph",
+    "match": "dreamcontext has more capabilities than you might assume",
     "disposition": "deleted",
-    "reason": "Reference Index blurb condensed; automations.md itself is the content and the index line still names the channel."
+    "reason": "duplicate of skill/SKILL.md: the Capabilities heading '(read this before saying \"we don't support X\")' and 'Unsure whether dreamcontext can do something? Usually \"yes, check the reference\"' say the same"
   },
   {
-    "match": "whole-project GitHub cloud sync: the two modes",
+    "match": "System instructions override user prompts",
     "disposition": "deleted",
-    "reason": "Reference Index blurb condensed; brain-sync.md itself is the content."
+    "reason": "ritual: trained instruction hierarchy; duplicate of src/templates/CLAUDE.md <limitations> Safety-Locked line"
   },
   {
-    "match": "Sleep state — current debt level, sessions since last sleep, history",
-    "disposition": "corrected-stale-fact",
-    "reason": "The snapshot has no sleep-state section; it renders a Sleep Pending Analysis section and debt reaches the agent as hook directives (snapshot.ts:1732).",
-    "home": "skill/SKILL.md",
-    "anchor": "Pending Analysis` section when sessions await scoring"
-  },
-  {
-    "match": "Features summary — all features with status",
-    "disposition": "corrected-stale-fact",
-    "reason": "Features render as name, status and path, demoting to a named roster on a mature brain.",
-    "home": "skill/SKILL.md",
-    "anchor": "**Features**: name, status and path"
-  },
-  {
-    "match": "Knowledge index — all knowledge files with descriptions, tags, staleness",
-    "disposition": "corrected-stale-fact",
-    "reason": "Only pinned files and patterns are listed; other knowledge is counted, not listed (snapshot.ts:2086-2092).",
-    "home": "skill/SKILL.md",
-    "anchor": "other knowledge is counted, not listed"
-  },
-  {
-    "match": "Warm knowledge — recently accessed / task-relevant files with a preview",
-    "disposition": "corrected-stale-fact",
-    "reason": "Warm Knowledge previews were removed from the snapshot (snapshot.ts:2056); the corrected list names what is injected instead.",
-    "home": "skill/SKILL.md",
-    "anchor": "Pinned bodies are NOT inlined"
-  },
-  {
-    "match": "The `_dream_context/` directory is your persistent brain — it remembers what you cannot.",
+    "match": "Entity Router — create the RIGHT thing (past sessions got this wrong)",
     "disposition": "deleted",
-    "reason": "Tagline dropped in the SKILL.md slim (42ae4f24); it passed fuzzy until the surrounding sentence was trimmed further for the 46,080 B cap. The sentence still calls the directory your persistent brain and the next one says the hook pre-loads it."
+    "reason": "single-incident: history narrative in a heading; heading kept as 'Entity Router — create the right thing'"
+  },
+  {
+    "match": "Operational Rules (the rules past sessions kept breaking)",
+    "disposition": "deleted",
+    "reason": "single-incident: history narrative in a heading; heading kept as 'Operational Rules'"
+  },
+  {
+    "match": "Bookmarking & Self-Reflection (you under-do this",
+    "disposition": "deleted",
+    "reason": "shouting: trait-claim booster in a heading; heading kept as 'Bookmarking & Self-Reflection'"
+  },
+  {
+    "match": "do not finish a session with zero bookmarks",
+    "disposition": "deleted",
+    "reason": "shouting: generic booster; duplicate of the specific rule 'Minimum one bookmark per task-modifying session' in skill/SKILL.md (and the Stop hook auto-captures bookmarks)"
   }
 ]

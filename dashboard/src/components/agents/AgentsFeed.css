@@ -233,6 +233,7 @@
   color: var(--color-error);
 }
 
+.agent-msg-status--unclear,
 .agent-msg-status--needs-you {
   color: var(--color-warning-ink);
   font-weight: var(--font-weight-semibold);

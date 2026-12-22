@@ -137,10 +137,13 @@ describe('compactUnigramTrie', () => {
     ['▁ç', -3], ['▁çö', -4], ['ğü', -4], ['ş', -5], ['🙂', -7], ['▁🙂x', -8], ['x', -6], ['a', -6],
   ];
   const make = () => new Unigram({ type: 'Unigram', vocab, unk_id: 0 } as never) as unknown as {
-    trie: { common_prefix_search(t: string): Iterable<string> };
+    trie: { common_prefix_search(t: string | readonly string[], start?: number): Iterable<string> };
     _call(tokens: string[]): string[];
   };
   const inputs = ['▁abc', '▁abcbc', '▁çöğüş', '▁🙂x🙂', 'xyz', '▁', '', 'bcabc', '▁a▁ab'];
+  // What the library's own trie answers on the path tokenization takes: the lattice's code points (4.3,
+  // tokenizers 0.2) — a plain string there walks UTF-16 units, which no tokenization ever passes.
+  const truth = (plain: ReturnType<typeof make>, text: string, start = 0): string[] => [...plain.trie.common_prefix_search([...text], start)];
 
   it('answers every prefix search and tokenizes exactly as the character trie did', () => {
     const plain = make();
@@ -148,9 +151,34 @@ describe('compactUnigramTrie', () => {
     expect(compactUnigramTrie({ _tokenizer: { model: lean } })).toBe(true);
     expect(lean.trie.constructor.name).not.toBe(plain.trie.constructor.name);
     for (const text of inputs) {
-      expect([...lean.trie.common_prefix_search(text)]).toEqual([...plain.trie.common_prefix_search(text)]);
+      expect([...lean.trie.common_prefix_search(text)]).toEqual(truth(plain, text));
       expect(lean._call([text])).toEqual(plain._call([text]));
     }
+  });
+
+  it('answers the 4.3 call shape (the lattice characters and a start) as the trie answers the sliced string', () => {
+    const plain = make();
+    const lean = make();
+    expect(compactUnigramTrie({ _tokenizer: { model: lean } })).toBe(true);
+    const search = lean.trie.common_prefix_search as unknown as (t: readonly string[], start: number) => Iterable<string>;
+    for (const text of inputs) {
+      const chars = [...text];
+      for (let start = 0; start <= chars.length; start++) {
+        expect([...search.call(lean.trie, chars, start)]).toEqual(truth(plain, text, start));
+      }
+    }
+  });
+
+  it('keeps the trie of a model that would tokenize differently with the compact lookup', () => {
+    // A Unigram that asks its trie something the compact lookup does not answer (a future library shape).
+    const leaf = (children: Array<[string, unknown]> = []) => ({ is_leaf: true, children: new Map(children) });
+    const trie = { root: { is_leaf: false, children: new Map([['a', leaf()]]) }, lookup: (t: string) => [t] };
+    const model: { trie: unknown; tokenize(t: string): unknown } = {
+      trie,
+      tokenize(t: string) { return (this.trie as typeof trie).lookup(t); },
+    };
+    expect(compactUnigramTrie({ _tokenizer: { model } })).toBe(false);
+    expect(model.trie).toBe(trie);
   });
 
   it('leaves a tokenizer without a character trie alone', () => {

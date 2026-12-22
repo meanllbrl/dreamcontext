@@ -14,6 +14,8 @@ import {
 import {
   AUTOMATIONS_GITIGNORE_ENTRIES,
   AUTOMATIONS_GITIGNORE_ENTRIES_ROOT,
+  AUTOMATIONS_POSTS_GITIGNORE_ENTRIES,
+  AUTOMATIONS_POSTS_GITIGNORE_ENTRIES_ROOT,
   AutomationError,
   negationIsEffective,
   sharedSlugNegations,
@@ -225,6 +227,45 @@ export function migrateThreadIgnoreBlocks(contextRoot: string): { path: string; 
     ),
   ];
   return results.filter((r): r is { path: string; added: string[] } => r !== null);
+}
+
+const POSTS_COMMENT = 'dreamcontext threads — the owner\'s posts stay on this Mac (never commit)';
+
+/**
+ * Threads (plan threads C1, settled r3-critic-1): `automations/posts/*\/*` in BOTH governing
+ * `.gitignore` files (brain-relative and project-root-relative), whether or not the vault has an
+ * automations block. Never a negation: posts are not shared in phase 1, so the entry has no
+ * ordering to keep and a plain idempotent append is the whole job. Returns the lines written.
+ * Never throws (a `.gitignore` that is not a regular file is left alone and reported as nothing).
+ */
+export function ensurePostsIgnore(contextRoot: string): { path: string; added: string[] }[] {
+  const out: { path: string; added: string[] }[] = [];
+  const roots: [string, readonly string[]][] = [
+    [contextRoot, AUTOMATIONS_POSTS_GITIGNORE_ENTRIES],
+    [dirname(contextRoot), AUTOMATIONS_POSTS_GITIGNORE_ENTRIES_ROOT],
+  ];
+  for (const [root, entries] of roots) {
+    try {
+      const added = ensureGitignoreEntries(root, [...entries], { comment: POSTS_COMMENT });
+      if (added.length > 0) out.push({ path: join(root, '.gitignore'), added });
+    } catch { /* not a regular file: never written through */ }
+  }
+  return out;
+}
+
+/**
+ * The upgrade step for installs from before Threads, the same ordered repair lane as
+ * {@link migrateThreadIgnoreBlocks} (this module owns HOW; a migration owns WHEN). A vault with an
+ * automations block, or one that already holds a posts folder, gains the posts entry in both
+ * files; a vault with neither gains it on its first post (`appendPostEntry`). Idempotent.
+ */
+export function migratePostsIgnoreBlocks(contextRoot: string): { path: string; added: string[] }[] {
+  const brainLines = meaningfulLines(readGitignoreText(contextRoot));
+  const rootLines = meaningfulLines(readGitignoreText(dirname(contextRoot)));
+  const hasBlock = brainLines.includes('automations/*.md') || rootLines.includes('_dream_context/automations/*.md');
+  const hasPosts = existsSync(join(contextRoot, 'automations', 'posts'));
+  if (!hasBlock && !hasPosts) return [];
+  return ensurePostsIgnore(contextRoot);
 }
 
 /**

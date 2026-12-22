@@ -1,14 +1,16 @@
 import { execFile } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, normalize } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import { resolveLinkedRepos } from '../linked-repos.js';
 import { worktreeIsolationAllowed } from '../worktree-gate.js';
 import { safeChildPath } from '../../server/safe-path.js';
-import { seedWorktreeDeps } from '../worktree-deps.js';
+import { seedWorktreeDeps, seedWorktreeDepsLocked } from '../worktree-deps.js';
+import { keepSpotlightOff } from '../worktree-noindex.js';
 import { acceptableWorktree, superWorktreeRoot } from './store.js';
 import { SUPER_BRANCH_RE, SUPER_SLUG_RE, validBase } from './types.js';
 import type { SuperChild } from './types.js';
+import { installedCutSha } from '../installed-cut.js';
 
 export { validBase };
 
@@ -247,11 +249,34 @@ export async function seedChildDeps(repoPath: string, worktreePath: string, bran
   await seedQuietly(repoPath, worktreePath, `refs/heads/${branch}`);
 }
 
-async function seedQuietly(sourcePath: string, worktreePath: string, sha: string): Promise<void> {
+async function seedQuietly(sourcePath: string, worktreePath: string, sha: string, locked = false): Promise<void> {
+  // Spotlight never indexes a worktree (or its node_modules): ignored by git, never committed.
+  await keepSpotlightOff(worktreePath, dirname(worktreePath));
   try {
-    const rows = await seedWorktreeDeps(sourcePath, worktreePath, sha);
+    const rows = await (locked ? seedWorktreeDepsLocked : seedWorktreeDeps)(sourcePath, worktreePath, sha);
     if (rows.length) process.stderr.write(`[super] node_modules for ${worktreePath}: ${rows.map((r) => `${r.dir || '.'} ${r.state === 'cloned' ? 'cloned' : `not cloned (${r.why})`}`).join('; ')}\n`);
   } catch { /* a nicety */ }
+}
+
+/** Background seeds still running, by worktree path (plan delegate-hiz). */
+const seeding = new Map<string, Promise<void>>();
+
+/**
+ * The seed WITHOUT waiting for it (plan delegate-hiz: measured 12 s + 15 s of APFS clones on this
+ * repo, minutes on a loaded Mac, all of it inside the Super's `delegate` call). The child starts at
+ * once; the seed holds the dep-repair lock, so a heavy step the child runs meanwhile waits for it
+ * (`ensureWorktreeDeps`), and `discardFreshWorktree` waits for it before removing the folder.
+ */
+export function seedInBackground(sourcePath: string, worktreePath: string, sha: string): Promise<void> {
+  const p = seedQuietly(sourcePath, worktreePath, sha, true).finally(() => { if (seeding.get(worktreePath) === p) seeding.delete(worktreePath); });
+  seeding.set(worktreePath, p);
+  return p;
+}
+
+/** A resumed child's deps, seeded in the background (its resume never waits on the clone). */
+export function seedChildDepsInBackground(repoPath: string, worktreePath: string, branch: string): void {
+  if (!SUPER_BRANCH_RE.test(branch)) return;
+  void seedInBackground(repoPath, worktreePath, `refs/heads/${branch}`);
 }
 
 // ─── Create ─────────────────────────────────────────────────────────────────────
@@ -278,11 +303,17 @@ export async function createChildWorktree(o: {
   /** A task job's worktree: made with `--no-checkout`, the caller fills it (agents/raw-checkout.ts),
    *  so the host never runs a conversion the repo's config names. */
   noCheckout?: boolean;
+  /** Seed node_modules in the background instead of waiting for it (a delegate's worktree). */
+  seedLater?: boolean;
+  /** Tests only: the installed cut, instead of the running build's stamp. */
+  installedCut?: (repoPath: string) => string | null;
 }): Promise<CreatedWorktree> {
   const home = o.home ?? homedir();
   const repo = resolveWorktreeRepo(o.projectRoot, o.repo, o.home);
   if (!validSlug(o.slug)) throw new WorktreeRefused('invalid_slug', 'slug must be a-z, 0-9 and -, starting with a letter or digit, at most 60 characters');
-  const base = o.base === undefined || o.base === null || o.base === '' ? 'HEAD' : o.base;
+  // No base named: the installed cut (lib/installed-cut.ts), which every job ships into, never the
+  // code checkout's HEAD (2026-12-20: a 19 Nov fix branch, 2,735 commits behind what was installed).
+  const base = o.base === undefined || o.base === null || o.base === '' ? ((o.installedCut ?? installedCutSha)(repo.path) ?? 'HEAD') : o.base;
   if (!validBase(base)) throw new WorktreeRefused('invalid_base', 'base must be a branch, tag or commit (letters, digits, . _ / -), never an option');
   const branch = `super/${o.slug}`;
   if (!SUPER_BRANCH_RE.test(branch)) throw new WorktreeRefused('invalid_slug', 'the branch name would be invalid');
@@ -304,7 +335,8 @@ export async function createChildWorktree(o: {
   catch (err) { if (err instanceof WorktreeRefused) throw err; }
   await fsp.mkdir(root, { recursive: true });
   await gitOk(repo.path, [...lazy, 'worktree', 'add', ...(o.noCheckout ? ['--no-checkout'] : []), '-b', branch, path, sha], 'git worktree add');
-  await seedQuietly(repo.path, path, sha);
+  if (o.seedLater && !o.noCheckout) void seedInBackground(repo.path, path, sha);
+  else await seedQuietly(repo.path, path, sha);
   return { path, branch, repo: repo.name, repoPath: repo.path, base: sha, ...(baseNote ? { baseNote } : {}) };
 }
 
@@ -366,6 +398,8 @@ export async function attachChildWorktree(o: {
  *  refused, or the frame never left). Never forced: a dirty worktree or a branch that moved past
  *  its base is left where it is. Best effort. */
 export async function discardFreshWorktree(w: CreatedWorktree): Promise<void> {
+  // A background seed still writing into it would make the folder look touched (its `.dc-new`).
+  await seeding.get(w.path)?.catch(() => undefined);
   const tip = (await git(w.repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${w.branch}`])).stdout.trim();
   if (tip !== w.base) return;
   const removed = await git(w.repoPath, ['worktree', 'remove', w.path]);
@@ -628,6 +662,8 @@ export function childWorktreePath(repoName: string, branch: string, home?: strin
  */
 export async function reattachChildWorktree(o: {
   projectRoot: string; child: SuperChild; home?: string; removing?: ReadonlySet<string>; waitMs?: number;
+  /** Seed node_modules in the background (a resume never waits on the clone). */
+  seedLater?: boolean;
 }): Promise<{ worktree: string; branch: string; repo: string } | { why: string }> {
   const co = await childCheckout(o.projectRoot, o.child, { removing: o.removing, home: o.home });
   if (co.worktree && co.branch) return { worktree: co.worktree, branch: co.branch, repo: co.repo!.name };
@@ -635,7 +671,14 @@ export async function reattachChildWorktree(o: {
   if (co.elsewhere) return { why: co.elsewhere.message };
   const branch = co.branch;
   if (!branch || !SUPER_BRANCH_RE.test(branch)) return { why: 'the child has no super/* branch' };
-  if (!(await branchExists(co.repo.path, branch))) return { why: `${branch} does not exist in ${co.repo.name}` };
+  // The automatic clean bundles an old unmerged branch before deleting it (branch-prune.ts): the
+  // resume brings it back from that bundle.
+  if (!(await branchExists(co.repo.path, branch))) {
+    const { restoreBranchFromBundle } = await import('./branch-prune.js');
+    if (!(await restoreBranchFromBundle(co.repo.path, branch, o.home ?? homedir()).catch(() => false)) || !(await branchExists(co.repo.path, branch))) {
+      return { why: `${branch} does not exist in ${co.repo.name}` };
+    }
+  }
   const hint = o.child.worktree && acceptableWorktree(o.child.worktree, { home: o.home }) ? o.child.worktree : null;
   const path = hint ?? childWorktreePath(co.repo.name, o.child.branch ?? branch, o.home);
   if (!path) return { why: 'the worktree path would leave ~/.claude-worktrees' };
@@ -651,6 +694,7 @@ export async function reattachChildWorktree(o: {
   await fsp.mkdir(superWorktreeRoot(o.home ?? homedir()), { recursive: true });
   const r = await git(co.repo.path, ['worktree', 'add', path, branch]);
   if (r.code !== 0) return { why: `git worktree add: ${r.stderr.trim().slice(0, 300) || `exit ${r.code}`}` };
-  await seedQuietly(co.repo.path, path, `refs/heads/${branch}`);
+  if (o.seedLater) void seedInBackground(co.repo.path, path, `refs/heads/${branch}`);
+  else await seedQuietly(co.repo.path, path, `refs/heads/${branch}`);
   return { worktree: path, branch, repo: co.repo.name };
 }

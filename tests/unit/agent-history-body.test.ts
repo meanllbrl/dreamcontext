@@ -86,12 +86,32 @@ describe('the total rule: one row for a run with no post', () => {
   it('ok on an old run: the document\'s head, the line a banner shows, frontmatter skipped', () => {
     sys('started', 'Run started.', RUN);
     sys('ok', 'Finished in 1m 16s.', LATER);
-    recordRun(contextRoot, 'line-watch', row({ outputPath: doc('---\ntitle: x\n---\n\n# Report\n\nThe **line** is quiet.\n') }));
+    recordRun(contextRoot, 'line-watch', row({ outputPath: doc('---\ntitle: x\n---\n\n# Report\n\nThe **line** is quiet.\n\n## Detail\n\n- 0 alerts\n') }));
     const s = session();
     expect(s.hasDocument).toBe(true);
     // The tile the member's page draws: brain-relative path, name, the opening sentence.
     expect(s.document).toEqual({ path: 'automations/output/line-watch/run.md', name: 'run.md', head: 'The line is quiet.' });
     expect(s.rows).toMatchObject([{ origin: 'answer', text: 'The line is quiet.' }]);
+  });
+
+  it('ok with a document that is only its answer line: the answer row, and no file tile', () => {
+    sys('started', 'Run started.', RUN);
+    sys('ok', 'Finished in 1m 16s.', LATER, { result: 'Selam! 👋 Micheal burada.' });
+    recordRun(contextRoot, 'line-watch', row({ outputPath: doc('Selam! 👋 Micheal burada.\n') }));
+    const s = session();
+    expect(s.hasDocument).toBe(false);
+    expect(s.document).toBeUndefined();
+    expect(s.rows).toMatchObject([{ origin: 'answer', text: 'Selam! 👋 Micheal burada.' }]);
+  });
+
+  it('a run that posted draws no answer row: its one-line document stays its tile, the only place its result shows', () => {
+    sys('started', 'Run started.', RUN);
+    appendThreadEntry(contextRoot, 'line-watch', { runId: RUN, kind: 'agent', text: 'Checking three sources.', via: 'cli', now: new Date('2026-10-30T09:00:30.000Z') });
+    sys('ok', 'Finished in 1m 16s.', LATER, { result: 'All three are up.' });
+    recordRun(contextRoot, 'line-watch', row({ outputPath: doc('All three are up.\n') }));
+    const s = session();
+    expect(s.rows.some((r) => r.origin === 'answer')).toBe(false);
+    expect(s.document).toMatchObject({ name: 'run.md', head: 'All three are up.' });
   });
 
   it('ok with an empty document, or none: the terminal entry\'s own words, as a note', () => {
@@ -272,7 +292,7 @@ describe('the terminal entry carries the published line', () => {
     approveAutomation(projectRoot, manifest, NOW, home);
     const child = Object.assign(new EventEmitter(), { pid: 7, stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => {} });
     const done = runAutomation(contextRoot, 'digest', { now: () => NOW, home, spawnImpl: vi.fn(() => child) as unknown as SpawnImpl, killImpl: vi.fn(), notify: () => {} });
-    child.stdout.emit('data', Buffer.from(JSON.stringify({ session_id: 's', result: '# Digest\n\nWAU is down 4%.\n', is_error: false, permission_denials: [], subtype: 'success' })));
+    child.stdout.emit('data', Buffer.from(JSON.stringify({ session_id: 's', result: '# Digest\n\nWAU is down 4%.\n\nRUN OK\n', is_error: false, permission_denials: [], subtype: 'success' })));
     child.emit('close', 0);
     await done;
     expect(readThread(contextRoot, 'digest').find((e) => e.event === 'ok')?.result).toBe('WAU is down 4%.');

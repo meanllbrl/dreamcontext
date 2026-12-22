@@ -10,6 +10,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SAME_TEXT, TextLedger, newTurn, sameText, textMarks, textWords } from '../../src/server/telegram/sent-once.js';
 import { TelegramHub, type ActiveBinding } from '../../src/server/telegram/hub.js';
+import { noteOwnerChannelKey, resetOwnerChannels } from '../../src/lib/owner-channel.js';
+import { beforeEach as beforeEachChannel } from 'vitest';
+beforeEachChannel(() => resetOwnerChannels());
 
 const FIRST = `**Evet, daha mantıklı. A'nın özü zaten bu; sürükleme kısmı gerekmiyor.**
 
@@ -128,7 +131,7 @@ describe('the hub sends the re-worded repeat once (text, card, text)', () => {
     } as unknown as ActiveBinding;
     hub.active.set(ab.key, ab);
     (hub as unknown as { superSessions: Map<string, string> }).superSessions.set(sid, ab.key);
-    (hub as unknown as { presence: Map<string, unknown> }).presence.set(ab.key, { via: 'telegram', at: Date.now() });
+    noteOwnerChannelKey(hub.agentKeyOf(ab), 'telegram');
     return { hub, sent };
   }
 

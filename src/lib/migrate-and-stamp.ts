@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { readSleepState, writeSleepState } from '../cli/commands/sleep.js';
+import { withSleepStateLock } from './sleep-state-lock.js';
 import { info, warn } from './format.js';
 import { dreamcontextVersion } from './manifest.js';
 import { compareVersions } from './version-check.js';
@@ -90,12 +91,16 @@ export function migrateThenStampSetupVersion(
     // Queue notices into .sleep.json so the next SessionStart snapshot surfaces
     // "Migrations applied since last session".
     const codeNotices = codeApplied.map((e) => `${e.version} ${e.step}: ${e.summary}`);
-    const sleepState = readSleepState(ctxRoot);
-    sleepState.pendingMigrationNotices = [
-      ...sleepState.pendingMigrationNotices,
-      ...codeNotices,
-    ];
-    writeSleepState(ctxRoot, sleepState);
+    // Under the sleep-state lock: a SessionStart stamp or a sleep start writing in between is not lost.
+    withSleepStateLock(ctxRoot, () => {
+      const sleepState = readSleepState(ctxRoot);
+      sleepState.pendingMigrationNotices = [
+        ...sleepState.pendingMigrationNotices,
+        ...codeNotices,
+      ];
+      sleepState.pendingMigrationNoticesAt = new Date().toISOString();
+      writeSleepState(ctxRoot, sleepState);
+    });
   }
 
   // Persist setupVersion ONLY on a fully-clean migration run. A partial failure

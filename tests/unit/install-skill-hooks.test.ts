@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import {
-  ensureClaudeHooks, hookCommand, legacyHookCommand, HOOK_SPECS, MCP_TOOL_MATCHER, RETIRED_READ_TASK_GUARD_FILE,
+  ensureClaudeHooks, hookCommand, legacyHookCommand, HOOK_SPECS, MCP_TOOL_MATCHER, PRE_TOOL_USE_TIMEOUT_S, RETIRED_READ_TASK_GUARD_FILE,
 } from '../../src/cli/commands/install-skill.js';
 
 interface Handler { type: string; command: string; timeout?: number }
@@ -113,15 +113,18 @@ describe('ensureClaudeHooks: legacy npx handlers are rewritten in place', () => 
   it('the four PreToolUse gates (same command, different matchers) all survive', () => {
     writeSettings(legacySettings());
     ensureClaudeHooks(dir);
-    const pre = readHooks().PreToolUse;
+    const pre = readHooks().PreToolUse.filter((g) => g.matcher !== 'Read');
     expect(pre.map((g) => g.matcher).sort()).toEqual(['Agent', 'Bash', 'Edit|Write|MultiEdit', MCP_TOOL_MATCHER]);
-    for (const g of pre) expect(g.hooks).toEqual([{ type: 'command', command: hookCommand('pre-tool-use'), timeout: 5 }]);
+    // The fifth entry is the Read note (plan baslik-okuma), its own command, never a gate.
+    expect(readHooks().PreToolUse.filter((g) => g.matcher === 'Read').map((g) => g.hooks[0]!.command)).toEqual([hookCommand('read-note')]);
+    for (const g of pre) expect(g.hooks).toEqual([{ type: 'command', command: hookCommand('pre-tool-use'), timeout: PRE_TOOL_USE_TIMEOUT_S }]);
   });
 
-  it('a project installed with the three older gates gains the MCP gate on update, the others untouched', () => {
+  it('a project installed with the three older gates gains the MCP gate on update, the others kept in place', () => {
     // Without it an owner's grant on a refused MCP call is never seen by the hook (uye-bildirim K3).
-    const gate = (matcher: string): Group => ({ matcher, hooks: [{ type: 'command', command: hookCommand('pre-tool-use'), timeout: 5 }] });
-    writeSettings({ hooks: { PreToolUse: [gate('Agent'), gate('Edit|Write|MultiEdit'), gate('Bash')] } });
+    // The older installer wrote 5 s; update reconciles every gate to the current timeout.
+    const gate = (matcher: string, timeout = PRE_TOOL_USE_TIMEOUT_S): Group => ({ matcher, hooks: [{ type: 'command', command: hookCommand('pre-tool-use'), timeout }] });
+    writeSettings({ hooks: { PreToolUse: [gate('Agent', 5), gate('Edit|Write|MultiEdit', 5), gate('Bash', 5)] } });
     const result = ensureClaudeHooks(dir);
     expect(result.added.length).toBeGreaterThan(0);
     const pre = readHooks().PreToolUse;

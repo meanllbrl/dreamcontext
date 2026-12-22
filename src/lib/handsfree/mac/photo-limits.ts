@@ -1,25 +1,23 @@
 /**
- * The hands-free phone's photo upload caps (task hands-free-phone-shows-every-picture…, D5).
+ * The hands-free phone's upload caps (task hands-free-phone-shows-every-picture…, D5).
  *
- * `POST /api/agent/drop` takes a photo from the phone over a public tunnel, so it gets caps of its
- * own, kept per DEVICE (`deviceIdHash`) rather than per socket — a phone that reconnects does not
- * start a fresh allowance:
+ * `POST /api/agent/drop` takes a photo or file from the phone over a public tunnel, so it gets caps
+ * of its own, kept per DEVICE (`deviceIdHash`) rather than per socket — a phone that reconnects
+ * does not start a fresh allowance:
  *   • a photo of at most {@link PHONE_MAX_PHOTO_BYTES} (the phone re-encodes to a 2560 px JPEG,
- *     typically 0.4-1.5 MB, so this is room, not a target), any other file of at most
- *     {@link PHONE_MAX_FILE_BYTES};
- *   • two uploads in flight and thirty a minute per device (six photos per message, sent at once);
- *   • at most {@link PHONE_DROPS_MAX_BYTES} of phone photos in one project's drop folder.
+ *     typically 0.4-1.5 MB, so this is room, not a target); any other file of ANY size (owner,
+ *     2026-12-06), sent in parts of one request each (agent-drop.ts);
+ *   • two requests in flight and thirty a minute per device (the client waits and retries a 429);
+ *   • at most {@link PHONE_DROPS_MAX_BYTES} of phone uploads in one project's drop folder (pruned
+ *     after a week), and never past the Mac's free-disk floor.
  * The gate is taken BEFORE the body is read, so a burst is refused without buffering it.
  */
 
 import { VoiceGate, type GateVerdict } from '../../voice/limits.js';
 
 export const PHONE_MAX_PHOTO_BYTES = 10 * 1024 * 1024;
-/** Any other file from the phone (a zip, a PDF, a text file): stored as its bytes, never opened
- *  or extracted, at most this big — the desktop drop's own 25 MB. Mirrored in the dashboard
- *  (`PHONE_MAX_FILE_BYTES`, lib/phoneAttach.ts); tests/unit/phone-attach.test.ts holds them equal. */
-export const PHONE_MAX_FILE_BYTES = 25 * 1024 * 1024;
-export const PHONE_DROPS_MAX_BYTES = 500 * 1024 * 1024;
+/** The project's ceiling of phone uploads waiting in the drop folder: room for several long videos. */
+export const PHONE_DROPS_MAX_BYTES = 20 * 1024 * 1024 * 1024;
 export const PHONE_PHOTO_LIMITS = { concurrency: 2, perWindow: 30, windowMs: 60_000 } as const;
 /** The file-name prefix every phone photo carries in the drop folder (counted by the cap). */
 export const PHONE_PHOTO_PREFIX = 'phone-';

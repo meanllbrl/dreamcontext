@@ -13,12 +13,16 @@ import { SUPER_QUESTION_EVENT, type SuperQuestionDetail } from './superUnread';
  * of children, so there is no row to point at). Module state in this window only; no request,
  * no timer. The stage listens while it is mounted; with none nothing happens.
  */
-type Listener = (row: string) => void;
+/** A stage's answer: true when it showed what the row names (the child is one of its cards). */
+type Listener = (row: string) => boolean | void;
 const listeners = new Set<Listener>();
 
-/** Show what `row` names (`c:<child session id>`). */
-export function openJobRow(row: string): void {
-  for (const fn of [...listeners]) fn(row);
+/** Show what `row` names (`c:<child session id>`). False when no stage on screen could show it
+ *  (no stage mounted, or the child's card is no longer on any), so the press says so out loud. */
+export function openJobRow(row: string): boolean {
+  let shown = false;
+  for (const fn of [...listeners]) if (fn(row) === true) shown = true;
+  return shown;
 }
 
 /** The stage's subscription; returns the unsubscribe. */
@@ -34,6 +38,8 @@ export interface SuperEventContext {
   ownerBatches: readonly string[];
   /** A member Super's turns for main Super (plan-r10 1): marked "Super için", never unread. */
   mainBatches?: readonly string[];
+  /** Event turns that raised his unread count (server notice.ts): only these draw an Unread unit. */
+  countBatches?: readonly string[];
   /** A member Super's open and recent `request`/`reply` items by id, with main's text: its live
    *  delivery chip carries no text, so its framed block reads it here (plan-r10 1). */
   requests?: Readonly<Record<string, { kind: 'request' | 'reply'; text: string }>>;
@@ -76,6 +82,9 @@ export function useSuperEventContext(sessionId: string | null): SuperEventContex
  *  the stage is up; null = no live record (taken back): the cards are static. */
 export interface SuperQuestionView {
   open: readonly SuperQueueItem[];
+  /** The record these items live in (`recordOf`: a member's slug, else main's), for an answer
+   *  that goes through the owner-answer route (a step card, K4). Absent = main's. */
+  record?: string;
   /** MAIN's chat only: AI Team members waiting on the owner (`member` mirrors), each drawn as a
    *  card that opens that member (`openMemberMirrors`). */
   members?: readonly SuperQueueItem[];
@@ -97,6 +106,9 @@ export interface SuperQuestionView {
   titleFor?: (claudeId: string) => string;
   /** A child parked to save memory (its tab kept dormant): the "Paused" chip. */
   pausedFor?: (claudeId: string) => boolean;
+  /** The questions held behind the one open with him (`heldBehind`), each with its job's name:
+   *  the open card says "1 more decision waiting" under itself (bekleyen-soru-gorunur). */
+  behind?: readonly { id: string; name: string }[];
 }
 
 /** An owner item that stands for a card the slot draws (K7): a crew child's card wait. */

@@ -14,6 +14,9 @@ import { CardFeedbackTracker, CARD_FEEDBACK_TAG } from '../../src/server/card-fe
 import { isOwnerProse } from '../../src/lib/super/inbox.js';
 import { TelegramHub, type ActiveBinding } from '../../src/server/telegram/hub.js';
 import type { SpeakSummaryResult } from '../../src/server/voice-speak.js';
+import { noteOwnerChannelKey, resetOwnerChannels } from '../../src/lib/owner-channel.js';
+import { beforeEach as beforeEachChannel } from 'vitest';
+beforeEachChannel(() => resetOwnerChannels());
 
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'undelivered-')); _resetUndelivered(); });
@@ -34,7 +37,7 @@ function hubWith(speak: () => Promise<SpeakSummaryResult>, failText = false) {
   } as unknown as ActiveBinding;
   hub.active.set(ab.key, ab);
   (hub as unknown as { superSessions: Map<string, string> }).superSessions.set('s', ab.key);
-  (hub as unknown as { presence: Map<string, unknown> }).presence.set(ab.key, { via: 'telegram', at: Date.now() });
+  noteOwnerChannelKey(hub.agentKeyOf(ab), 'telegram');
   return hub;
 }
 const VOICE = '<!-- re:abc123 -->\nÖzet:\n\n```dream-voice Haftalık özet\nDört iş bitti, biri bekliyor.\n```';

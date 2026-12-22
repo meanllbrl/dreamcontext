@@ -49,6 +49,18 @@ export function questionResponse(req: OpenRequest, choices: readonly string[], t
   return { behavior: 'allow', updatedInput: buildQuestionAnswer(questions, picks.picked, { input: req.input, notes: picks.notes }) as Record<string, unknown> };
 }
 
+/** The OWNER's answer to an AskUserQuestion from a surface without the child's socket (the phone,
+ *  Telegram, the agenda: `answerChildQuestion`), exactly as the window's `answer` verb builds it:
+ *  "unclear" denies with his words, else his picks and notes keyed by the child's question texts.
+ *  The caller has already checked the keys against the child's own questions. Never a permission. */
+export function ownerQuestionResponse(req: OpenRequest, picked: Record<string, string>, notes?: Record<string, string>, unclear?: string | null): RequestResponse | null {
+  if (req.toolName !== 'AskUserQuestion' || !Array.isArray(req.input.questions)) return null;
+  if (typeof unclear === 'string') return { behavior: 'deny', message: unclear || 'Unclear — please ask again.' };
+  const questions = (req.input.questions as unknown[]).filter(isQuestionLike);
+  if (questions.length !== req.input.questions.length || !Object.keys(picked).length) return null;
+  return { behavior: 'allow', updatedInput: buildQuestionAnswer(questions, picked, { input: req.input, ...(notes && Object.keys(notes).length ? { notes } : {}) }) as Record<string, unknown> };
+}
+
 function isQuestionLike(q: unknown): q is QuestionLike {
   const x = q as QuestionLike | null;
   return !!x && typeof x.question === 'string' && Array.isArray(x.options) && x.options.every((o) => !!o && typeof o.label === 'string');

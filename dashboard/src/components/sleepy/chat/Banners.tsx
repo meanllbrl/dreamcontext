@@ -8,6 +8,7 @@ import { useClaudeAccounts, useRuntimeTools, type ClaudeAccountWire } from '../.
 import { fallbackLine, type FallbackWire } from '../../../lib/runtimeTools';
 import { useToolRule } from '../../../lib/toolRules';
 import { useApi } from '../../../context/VaultContext';
+import { setMirrorWake, useMirrorWake } from '../superWake';
 import { fmtTokens } from '../../../lib/agentComposer';
 import type { HandoffProgress } from '../../../lib/chatProtocol';
 import {
@@ -646,6 +647,37 @@ export { RECONNECT_CHIP_DELAY_MS, reconnectChipDue } from './reconnectChip';
 /** Floats over the transcript (`.chat-transcript` is its positioning context) and takes no
  *  layout: as a flex child above the transcript it shrank the viewport by its own height on
  *  every drop, and the chat jumped with each reconnect (2026-10-23). */
+/**
+ * The phone's Super mirror while it is not connected (owner 2026-12-05): the Super is starting or
+ * coming back, said at once and in its own words, never "Reconnecting…" nor the empty Chat page.
+ * A start the Mac refused says why, with a tap that asks again. Gone once the mirror is open.
+ */
+export function MirrorStartLine({ connecting, claudeId, fallback }: { connecting: boolean; claudeId: string; fallback: ReactNode }) {
+  const { t } = useI18n();
+  const wake = useMirrorWake(claudeId);
+  useEffect(() => { if (!connecting && wake) setMirrorWake(claudeId, null); }, [connecting, wake, claudeId]);
+  if (!connecting) return null;
+  // Starting is said only while a start is under way; with none recorded, the ordinary reconnect chip.
+  if (!wake) return <>{fallback}</>;
+  if (wake.state !== 'starting') {
+    const line = wake.state === 'off' ? 'super.mirror.off' : wake.state === 'closed' ? 'super.mirror.closed' : 'super.mirror.failed';
+    return (
+      <div className="chat-banner-reconnecting chat-banner-mirror-refused" role="status" data-testid="mirror-start-refused" data-state={wake.state}>
+        <span>{t(line)}</span>
+        {wake.retry && wake.state !== 'off' && (
+          <button type="button" className="chat-banner-mirror-retry" data-testid="mirror-start-retry" onClick={wake.retry}>{t(wake.state === 'closed' ? 'super.mirror.start' : 'super.mirror.retry')}</button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="chat-banner-reconnecting chat-banner-mirror-starting" role="status" data-testid="mirror-starting">
+      <span className="chat-banner-reconnecting-dot" aria-hidden />
+      {t('super.mirror.starting')}
+    </div>
+  );
+}
+
 export function ReconnectingChip() {
   return (
     <div className="chat-banner-reconnecting" role="status">
@@ -731,30 +763,6 @@ export function SignInBanner({ canSignInInApp, command, accountId, onSignIn, onR
 }
 
 /**
- * Hands-free Mac mode: another screen holds this live chat (the server closed this socket 4409).
- * Nothing ended — the same process keeps running there — so this is not "Session ended": it
- * offers "Buraya al", the one explicit open that takes the chat back.
- */
-export function TakenOverBanner({ onPhone, onTakeBack, writeTakes = false }: {
-  onPhone: boolean;
-  onTakeBack: () => void;
-  /** A remote screen's tab with its composer kept (hands-free sekmeler W2): writing takes it. */
-  writeTakes?: boolean;
-}) {
-  const { t } = useI18n();
-  return (
-    <Notice
-      slim
-      className={`chat-banner-taken${writeTakes ? ' chat-banner-taken--write' : ' is-dock'}`}
-      icon={<Glyph.moon />}
-      title={<span className="chat-banner-taken-title">{t(writeTakes ? 'handsfree.mac.takenWrite' : onPhone ? 'handsfree.mac.takenPhone' : 'handsfree.mac.takenDesktop')}</span>}
-      detail={t('handsfree.mac.takenDetail')}
-      actions={<NoticeButton primary onClick={onTakeBack}>{t('handsfree.mac.takeBack')}</NoticeButton>}
-    />
-  );
-}
-
-/**
  * Hands-free: this chat is a Super Agent child of a handed-over project (the server closed this
  * socket 4403, or joined it as a watch-only mirror). A remote screen only watches it; writing to
  * it and answering it go through the Super Agent. No "Buraya al": that would reopen into 4403.
@@ -783,6 +791,24 @@ export function SessionEndedBanner({ onResume }: { onResume: () => void }) {
       meta={<NoticeChip><Glyph.check />saved</NoticeChip>}
       actions={<NoticeButton primary onClick={onResume}>Resume session</NoticeButton>}
     />
+  );
+}
+
+/**
+ * The grey line of a Super whose tool cannot lead one (plan codex-her-yerde D12): it started on
+ * Claude. The same quiet line as the fallback below, never a card.
+ */
+/** `member`: a member's Super (its own tool could not lead); else the main Super (its saved tool could not). */
+export function SuperToolLine({ member }: { member: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div className="chat-fallback-line" role="note" data-testid="chat-super-tool-line">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M3.5 8a4.5 4.5 0 1 0 1.4-3.3" />
+        <path d="M3.2 2.6v2.6h2.6" />
+      </svg>
+      <span>{t(member ? 'chat.superTool.cannotLead' : 'chat.superTool.mainCannotLead')}</span>
+    </div>
   );
 }
 

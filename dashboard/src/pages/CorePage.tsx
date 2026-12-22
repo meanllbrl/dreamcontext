@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../context/VaultContext';
 import { useFocusTarget, type FocusTarget } from '../hooks/useFocusTarget';
@@ -6,6 +6,9 @@ import { useI18n } from '../context/I18nContext';
 import { SqlPreview } from '../components/core/SqlPreview';
 import { JsonPreview } from '../components/core/JsonPreview';
 import { MarkdownPreview } from '../components/core/MarkdownPreview';
+import { useMemoryVersionNumber } from '../memory-v1/version';
+import { CoreExplorer } from '../components/memory/explore/CoreExplorer';
+import type { Page } from '../components/layout/Sidebar';
 import './CorePage.css';
 
 interface CoreFile {
@@ -70,9 +73,21 @@ function stripFrontmatter(raw: string): string {
 
 interface CorePageProps {
   focus?: FocusTarget;
+  /** Opens a document in Knowledge or a task in Tasks from the explorer's reader. */
+  onNavigate?: (page: Page, id?: string) => void;
 }
 
-export function CorePage({ focus }: CorePageProps = {}) {
+/**
+ * Core. A V2 brain gets the one-screen memory explorer (plan core-tek-ekran); a V1 brain keeps the
+ * core files and people page as it was.
+ */
+export function CorePage({ focus, onNavigate }: CorePageProps = {}) {
+  const memoryV2 = useMemoryVersionNumber() === 2;
+  if (memoryV2) return <CoreExplorer focus={focus} onNavigate={onNavigate ? (page, id) => onNavigate(page, id) : undefined} />;
+  return <CorePageV1 focus={focus} />;
+}
+
+function CorePageV1({ focus }: { focus?: FocusTarget }) {
   const { t } = useI18n();
   const api = useApi();
   const queryClient = useQueryClient();
@@ -158,10 +173,16 @@ export function CorePage({ focus }: CorePageProps = {}) {
     else if (activeFile) saveFile.mutate({ filename: activeFile, content: editContent });
   };
 
+  // Stacked (a window of 1024 px or less) the pane sits under the whole list: a pick brings it up
+  // to the top of the frame, or the tap would seem to do nothing.
+  const detailRef = useRef<HTMLDivElement>(null);
   const select = (next: Selection) => {
     setSelected(next);
     setIsEditing(false);
     setViewTab('preview');
+    if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 1024px)').matches) {
+      requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    }
   };
 
   if (isLoading) return <div className="loading">{t('common.loading')}</div>;
@@ -200,6 +221,43 @@ export function CorePage({ focus }: CorePageProps = {}) {
       </pre>
     );
   };
+
+  const viewer = (
+    <>
+      {active && hasDetail && !isEditing && (
+        <div className="core-viewer">
+          <div className="core-viewer-header">
+            <h2 className="core-viewer-title">{title}</h2>
+            <div className="core-viewer-actions">
+              {(activePerson || (activeFile && hasPreview(activeFile))) && (
+                <div className="core-tabs">
+                  <button className={`core-tab ${viewTab === 'file' ? 'core-tab--active' : ''}`} onClick={() => setViewTab('file')}>File</button>
+                  <button className={`core-tab ${viewTab === 'preview' ? 'core-tab--active' : ''}`} onClick={() => setViewTab('preview')}>Preview</button>
+                </div>
+              )}
+              {canEdit && <button className="btn btn--ghost" onClick={handleEdit}>Edit</button>}
+            </div>
+          </div>
+          {renderContent()}
+        </div>
+      )}
+      {active && isEditing && (
+        <div className="core-editor">
+          <div className="core-editor-header">
+            <h2 className="core-viewer-title">Editing: {title}</h2>
+            <div className="core-editor-actions">
+              <button className="btn btn--ghost" onClick={() => setIsEditing(false)}>Cancel</button>
+              <button className="btn btn--primary" onClick={handleSave} disabled={isSaving}>{isSaving ? 'Saving...' : 'Save'}</button>
+            </div>
+          </div>
+          <div className="core-editor-split">
+            <textarea className="core-editor-textarea" value={editContent ?? ''} onChange={e => setEditContent(e.target.value)} />
+            <pre className="core-editor-preview">{editContent}</pre>
+          </div>
+        </div>
+      )}
+    </>
+  );
 
   return (
     <div className="core-page">
@@ -249,56 +307,7 @@ export function CorePage({ focus }: CorePageProps = {}) {
           {!active && (
             <div className="core-empty">Select a file to view.</div>
           )}
-          {active && hasDetail && !isEditing && (
-            <div className="core-viewer">
-              <div className="core-viewer-header">
-                <h2 className="core-viewer-title">{title}</h2>
-                <div className="core-viewer-actions">
-                  {(activePerson || (activeFile && hasPreview(activeFile))) && (
-                    <div className="core-tabs">
-                      <button
-                        className={`core-tab ${viewTab === 'file' ? 'core-tab--active' : ''}`}
-                        onClick={() => setViewTab('file')}
-                      >
-                        File
-                      </button>
-                      <button
-                        className={`core-tab ${viewTab === 'preview' ? 'core-tab--active' : ''}`}
-                        onClick={() => setViewTab('preview')}
-                      >
-                        Preview
-                      </button>
-                    </div>
-                  )}
-                  {canEdit && (
-                    <button className="btn btn--ghost" onClick={handleEdit}>Edit</button>
-                  )}
-                </div>
-              </div>
-              {renderContent()}
-            </div>
-          )}
-          {active && isEditing && (
-            <div className="core-editor">
-              <div className="core-editor-header">
-                <h2 className="core-viewer-title">Editing: {title}</h2>
-                <div className="core-editor-actions">
-                  <button className="btn btn--ghost" onClick={() => setIsEditing(false)}>Cancel</button>
-                  <button className="btn btn--primary" onClick={handleSave} disabled={isSaving}>
-                    {isSaving ? 'Saving...' : 'Save'}
-                  </button>
-                </div>
-              </div>
-              <div className="core-editor-split">
-                <textarea
-                  className="core-editor-textarea"
-                  value={editContent ?? ''}
-                  onChange={e => setEditContent(e.target.value)}
-                />
-                <pre className="core-editor-preview">{editContent}</pre>
-              </div>
-            </div>
-          )}
+          {viewer}
         </div>
       </div>
     </div>

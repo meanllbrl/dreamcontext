@@ -545,6 +545,12 @@ function walk(toplevel: string, rel: string, out: string[]): void {
   }
 }
 
+/** The files of `files` (repo-relative) that the suite target's config includes. */
+export function inSuite(toplevel: string, files: string[], config?: string): string[] {
+  const globs = includeGlobs(toplevel, config).map(globRe);
+  return files.filter((f) => globs.some((re) => re.test(f)));
+}
+
 /**
  * Test files (inside the target's include set) that run the built CLI: a path to `dist/index.js`
  * in the test, or in a test helper it imports. These read

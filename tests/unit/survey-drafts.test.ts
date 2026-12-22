@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   SURVEY_DRAFT_CAP, clearSurveyDraftsForTests, dropSettledSurveyDrafts, dropSurveyDraft, dropSurveyDraftsFor,
-  markSurveyDraftSent, readSurveyDraft, surveyDraftKey, surveyDraftOwner, writeSurveyDraft,
+  markSurveyDraftSent, readSurveyDraft, superItemDraftKey, surveyDraftKey, surveyDraftOwner, writeSurveyDraft,
 } from '../../dashboard/src/components/sleepy/chat/surveyDrafts';
 
 const Q = ['Which colour?', 'Which size?', 'Anything else?'];
@@ -14,6 +14,17 @@ const pick = (chosen: string[], text = '') => ({ chosen, text });
 beforeEach(() => clearSurveyDraftsForTests());
 
 describe('survey drafts', () => {
+  it('a Super queue card\'s draft outlives every settle of the Super chat (review 2026-12-13: a refused send came back empty)', () => {
+    const k = superItemDraftKey('q-ask-1');
+    writeSurveyDraft(k, { 'Which colour?': pick(['Blue']) }, 0);
+    // The headless Super ends a turn (`result`), lists its open requests, or the tab closes.
+    dropSettledSurveyDrafts('sess-super', []);
+    dropSettledSurveyDrafts('', []);
+    dropSurveyDraftsFor('sess-super');
+    // The send was refused: the card remounts from its draft, the pick still there.
+    expect(readSurveyDraft(k, Q)).toEqual({ picks: { 'Which colour?': pick(['Blue']) }, page: 0 });
+  });
+
   it('write, read, drop', () => {
     const k = surveyDraftKey('conv-1', 'req-1');
     expect(readSurveyDraft(k, Q)).toBeNull();

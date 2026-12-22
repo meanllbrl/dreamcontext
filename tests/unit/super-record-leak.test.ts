@@ -17,7 +17,9 @@ import { REGISTRY } from '../../src/migrations/index.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, updateSuperState } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 import { readMachineIdentity } from '../../src/lib/machine-id.js';
-import { resetBindingCache } from '../../src/lib/super/record-binding.js';
+import { _setHomeBorrowedForTests, resetBindingCache, setAsideForeignRecords } from '../../src/lib/super/record-binding.js';
+import { SuperStoreRefused } from '../../src/lib/super/store.js';
+import { resetFileCacheForTests } from '../../src/lib/live-data/file-cache.js';
 import { superHandoffContext } from '../../src/lib/super/handoff-task.js';
 import { superStagePass } from '../../src/lib/super/pull-guard.js';
 import { claudeAccountsFilePath, sandboxDirFor } from '../../src/lib/claude-accounts.js';
@@ -43,6 +45,8 @@ const OLD_GITIGNORE = ['state/.secrets.json', 'state/.sleep.json', 'state/.agent
 beforeEach(() => {
   resetSuperIndex();
   resetBindingCache();
+  // Every test runs under a temp HOME: it is this Mac's own unless a test says otherwise.
+  _setHomeBorrowedForTests(false);
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'super-leak-')));
   home = join(dir, 'home');
   mkdirSync(home, { recursive: true });
@@ -57,6 +61,7 @@ beforeEach(() => {
   git(['config', 'commit.gpgsign', 'false']);
 });
 afterEach(() => {
+  _setHomeBorrowedForTests(null);
   process.env.HOME = prevHome;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -294,5 +299,60 @@ describe('review round 2: the stage pass keeps the evidence', () => {
     resetBindingCache();
     expect(existsSync(join(root, SUPER_STATE_REL))).toBe(true);
     expect((await readSuperState(root)).session).toBe(SESSION);
+  });
+});
+
+describe('a borrowed HOME never wipes the owner\'s live record (super-sonuc-kaybi, 2026-12-09)', () => {
+  const KID = '6a3f1d6e-b857-4dac-8e45-6fecab0e790f';
+  const NEXT = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+  const recordFile = () => join(root, SUPER_STATE_REL);
+  const asides = () => readdirSync(join(root, 'state')).filter((f) => f.startsWith('.super-agent.json.foreign-'));
+  /** Another process: a fresh HOME (so a fresh machine.json) and none of this one's caches. */
+  const asProcess = (h: string, borrowed: boolean) => {
+    mkdirSync(h, { recursive: true });
+    process.env.HOME = h;
+    _setHomeBorrowedForTests(borrowed);
+    resetSuperIndex();
+    resetBindingCache();
+    resetFileCacheForTests();
+  };
+
+  it('replays the incident: a scratch server under HOME=/tmp/x cannot set the record aside; the awaited scan child survives and the next Super session still has it', async () => {
+    // 22:32: the owner's Super delegates the scan he asked for (awaited=owner).
+    await updateSuperState(root, (d) => {
+      d.session = SESSION; d.enabled = true;
+      d.children[KID] = { sessionId: KID, brief: 'scan', adopted: false, startedAt: Date.now(), row: 'working', rowAt: Date.now(), awaited: true, delegatedBy: [SESSION] };
+    });
+    const before = readFileSync(recordFile(), 'utf-8');
+    // 22:34:34: a develop child runs `HOME=$H dashboard` in the brain.
+    asProcess(join(dir, 'scratch-home'), true);
+    expect((await readSuperState(root)).session).toBeNull();
+    const err = await updateSuperState(root, (d) => { d.view = { mode: 'float' }; }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SuperStoreRefused);
+    expect((err as SuperStoreRefused).reason).toBe('borrowed_home');
+    expect(setAsideForeignRecords(root)).toEqual([]);
+    expect(asides()).toEqual([]);
+    expect(readFileSync(recordFile(), 'utf-8')).toBe(before);
+    // 22:37: back in the owner's app, the Super hands off to a new session right after.
+    asProcess(home, false);
+    await updateSuperState(root, (d) => { d.session = NEXT; });
+    // 23:04: the scan's result comes in: its child is still the new session's, still awaited.
+    const s = await readSuperState(root);
+    expect(s.session).toBe(NEXT);
+    expect(s.children[KID]).toMatchObject({ awaited: true, row: 'working' });
+  });
+
+  it('under a borrowed HOME an EMPTY record of another machine id is still replaced (nothing to lose)', async () => {
+    writeRecord({ ...emptySuperState(), bound: { machine: 'aaaaaaaaaaaa', root: realpathSync(root) } });
+    asProcess(join(dir, 'scratch-home'), true);
+    await updateSuperState(root, (d) => { d.view = { mode: 'float' }; });
+    expect(asides()).toHaveLength(1);
+  });
+
+  it('the owner\'s real HOME still sets aside what a scratch HOME wrote', async () => {
+    writeRecord(record({ bound: { machine: 'bbbbbbbbbbbb', root: realpathSync(root) } }));
+    expect((await readSuperState(root)).session).toBeNull();
+    await updateSuperState(root, (d) => { d.view = { mode: 'float' }; });
+    expect(asides()).toHaveLength(1);
   });
 });

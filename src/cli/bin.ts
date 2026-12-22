@@ -11,12 +11,14 @@
 //    runs stale code; a cache that cannot be written leaves the start as it was. Its folder is the
 //    user's own cache folder, never a temp folder (compile-cache-dir.ts says why).
 //
-// Nothing here prints, reads argv or sets an environment variable (Node 22.16 leaves
-// NODE_COMPILE_CACHE unset): `dist/cli.js` sees the same process.argv (argv[1] stays this file)
-// and runs exactly as before.
+// Nothing here prints or sets an environment variable (Node 22.16 leaves NODE_COMPILE_CACHE
+// unset), and argv is only read to pick the bundle: `dist/cli.js` (or `dist/gate.js`) sees the
+// same process.argv (argv[1] stays this file) and runs exactly as before.
 import './inspector-guard.js';
 import nodeModule from 'node:module';
+import { existsSync } from 'node:fs';
 import { compileCacheDir } from './compile-cache-dir.js';
+import { gateStart } from './gate-args.js';
 
 type WithCompileCache = { enableCompileCache?: (dir: string) => unknown };
 try {
@@ -26,5 +28,20 @@ try {
   // A cache is a speed-up only; the start goes on without it.
 }
 
-// A computed specifier, so the bundler leaves `cli.js` a file of its own instead of inlining it.
-await import(new URL('./cli.js', import.meta.url).href);
+// The PreToolUse gate loads its own small bundle (`gate.js`, src/cli/gate.ts says why): it runs
+// before every tool call, and a gate past the hook's timeout lets the call through unchecked.
+// A dist without it (a copy made before it existed) runs the gate through the full CLI, as before.
+// Computed specifiers, so the bundler leaves `cli.js` and `gate.js` files of their own.
+const argv = process.argv.slice(2);
+// The Read hook (plan baslik-okuma) loads its own tiny bundle too: it runs before every Read.
+if (argv[0] === 'hook' && argv[1] === 'read-note' && argv.length === 2) {
+  const note = new URL('./read-note.js', import.meta.url);
+  if (existsSync(note)) await import(note.href);
+  else await import(new URL('./cli.js', import.meta.url).href);
+} else if (gateStart(process.argv.slice(2))) {
+  const gate = new URL('./gate.js', import.meta.url);
+  if (existsSync(gate)) await import(gate.href);
+  else await import(new URL('./cli.js', import.meta.url).href);
+} else {
+  await import(new URL('./cli.js', import.meta.url).href);
+}

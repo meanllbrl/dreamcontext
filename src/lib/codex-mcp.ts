@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { computerStorePath, mcpStoreFiles, projectStorePath, readScope, type McpDefinition } from './mcp-store.js';
 import { adoptConnect, secretLiterals, type ConnectTicket, type SpawnFn } from './mcp-live.js';
 import { codexConfigArg, tomlString } from './t3-bridge/launch.js';
+import { serverToolTimeoutSec } from './mcp-timeout.js';
 import type { CodexMcpAuth, CodexMcpLeft, McpLiveStatus } from './mcp-wire.js';
 
 /**
@@ -82,6 +83,10 @@ export function codexStorePlan(o: { home?: string; projectRoot: string | null; n
     if (!PLAIN_NAME.test(name)) { plan.left.push({ name, why: 'name' }); continue; }
     if (usesVariable(def)) { plan.left.push({ name, why: 'variable' }); continue; }
     const at = (field: string): string => `mcp_servers.${name}.${field}`;
+    // The server's own per-call limit, the same field Claude Code reads (mcp-timeout.ts); with
+    // none, Codex keeps its own 60 s default.
+    const toolTimeout = serverToolTimeoutSec(def);
+    const pushToolTimeout = (): void => { if (toolTimeout !== null) plan.pairs.push([at('tool_timeout_sec'), String(toolTimeout)]); };
     if (typeof def.url === 'string') {
       if (def.type !== undefined && def.type !== 'http') { plan.left.push({ name, why: 'transport' }); continue; }
       const hasHeaders = !!def.headers && typeof def.headers === 'object' && Object.keys(def.headers).length > 0;
@@ -94,11 +99,13 @@ export function codexStorePlan(o: { home?: string; projectRoot: string | null; n
         plan.routes.push({ name, via: 'url', url: def.url });
       }
       plan.pairs.push([at('startup_timeout_sec'), String(STARTUP_TIMEOUT_SEC)]);
+      pushToolTimeout();
       plan.reached.push({ name, transport: 'http' });
     } else if (typeof def.command === 'string') {
       plan.pairs.push([at('command'), tomlString(o.node)]);
       plan.pairs.push([at('args'), arr([o.cli, 'mcp', 'lean-exec', file, name])]);
       plan.pairs.push([at('startup_timeout_sec'), String(STARTUP_TIMEOUT_SEC)]);
+      pushToolTimeout();
       plan.reached.push({ name, transport: 'stdio' });
       plan.routes.push({ name, via: 'lean-exec', file });
     } else {

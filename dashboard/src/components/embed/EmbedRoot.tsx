@@ -5,6 +5,7 @@ import { I18nProvider, useI18n } from '../../context/I18nContext';
 import { VaultProvider } from '../../context/VaultContext';
 import { ShellModeContext } from '../../lib/uxMode';
 import { createInstanceQueryClient } from '../../lib/instanceQueryClient';
+import { useChangeFeed } from '../../hooks/useChangeFeed';
 import { AiTeamPage } from '../../pages/AiTeamPage';
 import { TasksPage } from '../../pages/TasksPage';
 import { RoadmapPage } from '../../pages/RoadmapPage';
@@ -45,6 +46,8 @@ function EmbedView({ grant }: { grant: EmbedGrant }) {
 /** The window root of an embedded screen (`?embed=`), after the frame check let it draw. */
 export function EmbedRoot({ grant }: { grant: EmbedGrant }) {
   const client = useMemo(() => createInstanceQueryClient(), []);
+  // An embedded screen is its own document, so it holds its own hub (C4).
+  useChangeFeed(client, grant.vault ?? 'global');
   // The model picker's Settings links and a sign-in have no surface in a frame: the main app opens them.
   useLayoutEffect(() => {
     const open = (e: Event) => {

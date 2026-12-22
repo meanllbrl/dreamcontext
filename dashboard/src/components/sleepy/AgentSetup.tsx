@@ -1,5 +1,6 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
-import { ACCENT, type ConfirmRequest } from './agentSession';
+import { BrandMark } from '../brand/BrandMark';
+import { type ConfirmRequest } from './agentSession';
 
 /**
  * The non-terminal chrome of the Agent surface: the destructive-action confirmation
@@ -105,11 +106,8 @@ export function Centered({ children }: { children: React.ReactNode }) {
 }
 
 export function BotMark() {
-  return (
-    <div style={{ width: '76px', height: '76px', borderRadius: '20px', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '18px', background: 'linear-gradient(150deg, rgba(139,123,255,0.18), rgba(111,92,224,0.08))', border: '1px solid rgba(139,123,255,0.3)', color: ACCENT, fontFamily: 'var(--font-mono)', fontSize: '30px' }}>
-      &gt;_
-    </div>
-  );
+  // The dreamcontext gem, never a terminal glyph: this is the empty state of every chat.
+  return <BrandMark size={76} glow className="chat-banner-empty-mark" title="" />;
 }
 
 // ── Shared inline styles (exported where the surface's intro states reuse them) ──

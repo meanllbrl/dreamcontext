@@ -18,6 +18,9 @@
  * without the owner key is refused. Board link levels (wb-paylasim-yetki W1): lib/shares-edit.mjs
  * (the owner's sheet, guests editing at 390 and 1440, deletion, race, lowering, undo rounds, a
  * close right after a drawing, the top row's undo).
+ *
+ * REAL TUNNEL: the scratch HOME opens none unless run with DREAMCONTEXT_VERIFY_REAL_TUNNEL=1.
+ * The scratch project is reachable from the internet while it runs.
  */
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -57,6 +60,8 @@ if (mine && existsSync(mine)) {
 const KEY = randomBytes(32).toString('base64url');
 const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:CLAUDE|DREAMCONTEXT_|CODEX_)/.test(k)));
 const baseEnv = { ...clean, HOME: home, PATH: `${bin}:${process.env.PATH}`, npm_config_cache: join(process.env.HOME ?? home, '.npm'), DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_AUTO_DASHBOARD: '0', GIT_CONFIG_GLOBAL: '/dev/null' };
+// The scratch HOME opens no tunnel unless whoever runs this says so (see the header).
+if (process.env.DREAMCONTEXT_VERIFY_REAL_TUNNEL === '1') baseEnv.DREAMCONTEXT_VERIFY_REAL_TUNNEL = '1';
 const TSX = ['npx', ['--yes', 'tsx', join(REPO, 'src', 'cli', 'index.ts')]];
 const dc = (...args) => {
   const r = spawnSync(TSX[0], [...TSX[1], ...args], { cwd: proj, env: baseEnv, encoding: 'utf-8' });

@@ -6,7 +6,8 @@
 import { describe, expect, it } from 'vitest';
 import { PAGE, openCard, panelBounds, panelWidth, planPage } from '../../dashboard/src/components/sleepy/super/superPage.js';
 import { jobProgress, todosOf } from '../../dashboard/src/components/sleepy/super/jobSteps.js';
-import type { StageItem } from '../../dashboard/src/components/sleepy/super/superLayout.js';
+import { stageItems, type StageItem } from '../../dashboard/src/components/sleepy/super/superLayout.js';
+import type { SuperContainer, SuperGroup } from '../../dashboard/src/lib/superTypes.js';
 import type { ChatItem } from '../../dashboard/src/components/sleepy/chatSession.js';
 
 const card = (id: string): StageItem => ({ id, kind: 'task', place: 'float', shape: 'square' } as StageItem);
@@ -135,6 +136,29 @@ describe('planPage', () => {
     expect(openCard(['a', 'b'], { tab: 'x', selected: 'b' })).toBe('b');
     expect(openCard(['a', 'b'], {})).toBe('a');
     expect(openCard([], {})).toBeNull();
+  });
+
+  // Owner 12 Dec recording: a job's tab was selected while the panel drew Today's list under it,
+  // because the job's card sat in the server's Running group and the stage's items skip a
+  // grouped card. The tab and the body come from the same card: the card the window shows is
+  // drawn even inside its group, so the panel opens on it.
+  it('a job tab whose card sits in a group shows that card, never Today under its tab', () => {
+    const chat = (id: string) => ({ id, kind: 'chat', ref: `s-${id}`, shape: 'tall', place: 'float' }) as SuperContainer;
+    const containers = [chat('a'), chat('b'), chat('c')];
+    const groups = [{ id: 'grp-running-x', name: 'Running', cards: ['a', 'c'], place: 'float' }] as SuperGroup[];
+    const tabs = { cards: ['a', 'b'], show: ['a'] };
+    // Before: the grouped card is not an item, so nothing is open and the body is Today.
+    const before = planPage(stageItems(containers, groups, { mode: 'float' }), { mode: 'float' }, S, { tabs });
+    expect(before.page.open).toBeNull();
+    // The window's shown tab is drawn: the panel opens on it, the group keeps its other card.
+    const items = stageItems(containers, groups, { mode: 'float' }, undefined, undefined, undefined, tabs.show);
+    const p = planPage(items, { mode: 'float' }, S, { tabs });
+    expect(p.page.open).toBe('a');
+    expect(p.cards.a.where).toBe('present');
+    expect(p.cards.b.where).toBe('tab');
+    expect(items.some((i) => i.id === 'grp-running-x')).toBe(true);
+    // Not shown any more: the card is back inside its group only.
+    expect(stageItems(containers, groups, { mode: 'float' }, undefined, undefined, undefined, []).some((i) => i.id === 'a')).toBe(false);
   });
 });
 

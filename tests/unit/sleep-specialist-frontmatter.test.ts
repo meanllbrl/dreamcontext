@@ -17,11 +17,11 @@ import {
  */
 
 const REAL_AGENT = readFileSync(
-  join(__dirname, '..', '..', 'agents', 'sleep-tasks.md'), 'utf8',
+  join(__dirname, '..', '..', 'agents', 'sleep-coordinator.md'), 'utf8',
 );
 
 const MINIMAL = `---
-name: sleep-state
+name: sleep-coordinator
 description: does things
 tools: Read, Write
 model: claude-sonnet-4-5-20250929
@@ -47,7 +47,7 @@ describe('applySpecialistFrontmatter', () => {
   it('inserts effort: when the file has none, right after name:', () => {
     const out = applySpecialistFrontmatter(MINIMAL, { effort: 'low' });
     const lines = out.split('\n');
-    expect(lines[1]).toBe('name: sleep-state');
+    expect(lines[1]).toBe('name: sleep-coordinator');
     expect(lines[2]).toBe('effort: low');
   });
 
@@ -106,14 +106,14 @@ describe('isCustomizedAgent', () => {
   it('re-ordered frontmatter keys are not a customization', () => {
     const reordered = `---
 description: does things
-name: sleep-state
+name: sleep-coordinator
 tools: Read, Write
 ---
 
 # Body
 `;
     const original = `---
-name: sleep-state
+name: sleep-coordinator
 tools: Read, Write
 description: does things
 ---
@@ -124,7 +124,7 @@ description: does things
   });
 
   it('a body edit IS a customization', () => {
-    const edited = REAL_AGENT.replace('# Sleep — Tasks Specialist', '# Sleep — MY Tasks Specialist');
+    const edited = REAL_AGENT.replace('# Sleep Coordinator', '# MY Sleep Coordinator');
     expect(edited).not.toBe(REAL_AGENT);
     expect(isCustomizedAgent(edited, baseline)).toBe(true);
   });

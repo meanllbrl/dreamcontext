@@ -4,10 +4,9 @@
 //
 //   • --allowedTools 'Bash(dreamcontext assistant:*)' only on the Assistant, only under auto;
 //   • autonomy auto → ask respawns a live Assistant in place, without --allowedTools;
-//   • recall env: hybrid/raw for the Assistant and its haiku-vault delegations, else untouched;
+//   • recall env: raw for the Assistant and its haiku-vault delegations, else untouched;
 //   • --effort: the Assistant's own (default medium); a delegated basic chat defaults to medium;
-//   • the delegation marker survives a respawn of the same conversation, and dies with the entry;
-//   • the Assistant's index is built in the background, once, never with the model absent.
+//   • the delegation marker survives a respawn of the same conversation, and dies with the entry.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
@@ -29,11 +28,8 @@ const fakeHome = vi.hoisted(() => {
 });
 
 const state = vi.hoisted(() => ({
-  modelOnDisk: false,
-  vaultMode: 'haiku' as 'haiku' | 'raw' | 'hybrid' | 'off',
+  vaultMode: 'haiku' as 'haiku' | 'raw' | 'off',
   transcripts: new Set<string>(),
-  embedCalls: 0,
-  releaseEmbed: null as null | (() => void),
   /** When set, auto-switch runs a (blind) usage probe that waits on this promise — a message
    *  then sits in the switch gate for as long as the test wants. */
   slowProbe: null as null | Promise<void>,
@@ -101,20 +97,6 @@ vi.mock('node:child_process', async (importOriginal) => {
   };
 });
 
-vi.mock('../../src/lib/embeddings/embedder.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../src/lib/embeddings/embedder.js')>();
-  return {
-    ...real,
-    isEmbedModelDownloaded: () => state.modelOnDisk,
-    // A slow fake model: the build stays `building` until the test releases it.
-    embedPassages: vi.fn(async (texts: string[]) => {
-      state.embedCalls += 1;
-      await new Promise<void>((r) => { state.releaseEmbed = r; });
-      return texts.map(() => new Float32Array([1, 0, 0]));
-    }),
-  };
-});
-
 vi.mock('../../src/server/routes/agent-spawn-shared.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/server/routes/agent-spawn-shared.js')>();
   return { ...real, claudeConversationExists: (id: string) => state.transcripts.has(id) };
@@ -136,7 +118,6 @@ const {
   writeAssistantConfig, assistantProjectRoot, sanitizeConfigPatch, DEFAULT_ASSISTANT_CONFIG,
 } = await import('../../src/lib/assistant/home.js');
 const { setAutoSwitchEnabled } = await import('../../src/lib/claude-accounts.js');
-const { _resetIndexRuns } = await import('../../src/server/routes/embeddings.js');
 
 class FakeWs extends EventEmitter {
   OPEN = 1;
@@ -191,14 +172,10 @@ function makeAssistantVault(autonomy: 'ask' | 'auto' | 'bypass', extra: Record<s
 
 beforeEach(() => {
   spawned.length = 0;
-  state.modelOnDisk = false;
   state.vaultMode = 'haiku';
   state.transcripts.clear();
-  state.embedCalls = 0;
-  state.releaseEmbed = null;
   state.slowProbe = null;
   _resetChatRegistry();
-  _resetIndexRuns();
   projectRoot = mkdtempSync(join(tmpdir(), 'dc-assistant-latency-proj-'));
   mkdirSync(join(projectRoot, '_dream_context'), { recursive: true });
   // No usage probe (it would spawn): report-only auto-switch.
@@ -209,7 +186,6 @@ afterEach(() => {
   // Every child exits, so no conversation stays held in the route's live set.
   // (A handed-off child's exit starts a successor — closed by the same loop.)
   while (spawned.length) spawned.shift()!.emit('close', 0);
-  state.releaseEmbed?.();
   rmSync(projectRoot, { recursive: true, force: true });
   rmSync(join(fakeHome, '.dreamcontext', 'assistant'), { recursive: true, force: true });
 });
@@ -476,38 +452,28 @@ describe('autonomy auto → ask while the Assistant lives', () => {
 
 // ─── Recall env ─────────────────────────────────────────────────────────────────────
 
-describe('recallEnvFor — 4 modes × model present/absent × delegated/ordinary', () => {
-  for (const vaultRecallMode of ['haiku', 'raw', 'hybrid', 'off'] as const) {
-    for (const modelOnDisk of [true, false]) {
-      for (const delegated of [true, false]) {
-        const expected = delegated && vaultRecallMode === 'haiku'
-          ? { DREAMCONTEXT_RECALL_MODE: modelOnDisk ? 'hybrid' : 'raw' }
-          : {};
-        it(`${vaultRecallMode} vault, model ${modelOnDisk ? 'present' : 'absent'}, ${delegated ? 'delegated' : 'ordinary'} → ${JSON.stringify(expected)}`, () => {
-          expect(recallEnvFor({ isAssistant: false, delegated, vaultRecallMode, modelOnDisk })).toEqual(expected);
-        });
-      }
+describe('recallEnvFor — 3 modes × delegated/ordinary', () => {
+  for (const vaultRecallMode of ['haiku', 'raw', 'off'] as const) {
+    for (const delegated of [true, false]) {
+      const expected = delegated && vaultRecallMode === 'haiku' ? { DREAMCONTEXT_RECALL_MODE: 'raw' } : {};
+      it(`${vaultRecallMode} vault, ${delegated ? 'delegated' : 'ordinary'} → ${JSON.stringify(expected)}`, () => {
+        expect(recallEnvFor({ isAssistant: false, delegated, vaultRecallMode })).toEqual(expected);
+      });
     }
   }
 
-  it('the Assistant is hybrid with the model on disk, else raw — never haiku', () => {
-    expect(recallEnvFor({ isAssistant: true, delegated: false, vaultRecallMode: null, modelOnDisk: true }))
-      .toEqual({ DREAMCONTEXT_RECALL_MODE: 'hybrid' });
-    expect(recallEnvFor({ isAssistant: true, delegated: false, vaultRecallMode: null, modelOnDisk: false }))
-      .toEqual({ DREAMCONTEXT_RECALL_MODE: 'raw' });
+  it('the Assistant is raw — never haiku', () => {
+    expect(recallEnvFor({ isAssistant: true, delegated: false, vaultRecallMode: null })).toEqual({ DREAMCONTEXT_RECALL_MODE: 'raw' });
+    expect(recallEnvFor({ isAssistant: true, delegated: false, vaultRecallMode: 'haiku' })).toEqual({ DREAMCONTEXT_RECALL_MODE: 'raw' });
   });
 
   it('at the spawn: the Assistant env carries it; a delegated haiku-vault chat does; an owner chat does not', () => {
     makeAssistantVault('ask');
-    state.modelOnDisk = true;
-    expect(spawnChat({ mode: 'assistant' }).child.env.DREAMCONTEXT_RECALL_MODE).toBe('hybrid');
-    state.modelOnDisk = false;
     expect(spawnChat({ mode: 'assistant' }).child.env.DREAMCONTEXT_RECALL_MODE).toBe('raw');
 
     const inherited = process.env.DREAMCONTEXT_RECALL_MODE;
     state.vaultMode = 'haiku';
-    state.modelOnDisk = true;
-    expect(spawnChat({ fromAssistant: true }).child.env.DREAMCONTEXT_RECALL_MODE).toBe('hybrid');
+    expect(spawnChat({ fromAssistant: true }).child.env.DREAMCONTEXT_RECALL_MODE).toBe('raw');
     expect(spawnChat({ fromAssistant: false }).child.env.DREAMCONTEXT_RECALL_MODE).toBe(inherited);
     state.vaultMode = 'raw';
     expect(spawnChat({ fromAssistant: true }).child.env.DREAMCONTEXT_RECALL_MODE).toBe(inherited);
@@ -535,20 +501,18 @@ describe('the delegation marker', () => {
 
   it('a --resume spawn of a delegated conversation inherits it (recall env + effort), with no URL flag', () => {
     state.transcripts.add(CONV);
-    state.modelOnDisk = true;
     const first = spawnChat({ resumeId: CONV, fromAssistant: true });
-    expect(first.child.env.DREAMCONTEXT_RECALL_MODE).toBe('hybrid');
+    expect(first.child.env.DREAMCONTEXT_RECALL_MODE).toBe('raw');
     first.child.emit('close', 0); // close …
 
     const again = spawnChat({ resumeId: CONV }); // … + resume the same id, no origin
     expect(flagValue(again.child, '--resume')).toBe(CONV);
-    expect(again.child.env.DREAMCONTEXT_RECALL_MODE).toBe('hybrid');
+    expect(again.child.env.DREAMCONTEXT_RECALL_MODE).toBe('raw');
     expect(flagValue(again.child, '--effort')).toBe('medium');
   });
 
   it('after the entry is deleted a resume is an ordinary chat again', () => {
     state.transcripts.add(CONV);
-    state.modelOnDisk = true;
     const first = spawnChat({ resumeId: CONV, fromAssistant: true });
     first.child.emit('close', 0);
     _resetChatRegistry(); // the entry's death
@@ -599,27 +563,5 @@ describe('effort', () => {
     expect(argvOf(spawnChat({ fromAssistant: true, mode: 'plan' }).child)).not.toContain('--effort');
     expect(argvOf(spawnChat({ fromAssistant: true, mode: 'develop' }).child)).not.toContain('--effort');
     expect(argvOf(spawnChat({}).child)).not.toContain('--effort');
-  });
-});
-
-// ─── The Assistant's index ──────────────────────────────────────────────────────────
-
-describe("the Assistant's embedding index", () => {
-  it('two spawns during one build start one build', async () => {
-    makeAssistantVault('ask');
-    state.modelOnDisk = true;
-    spawnChat({ mode: 'assistant' });
-    await vi.waitFor(() => expect(state.embedCalls).toBe(1));
-    spawnChat({ mode: 'assistant' });
-    await new Promise((r) => setTimeout(r, 20));
-    expect(state.embedCalls).toBe(1);
-  });
-
-  it('never builds with the model absent (and so never triggers the download)', async () => {
-    makeAssistantVault('ask');
-    state.modelOnDisk = false;
-    spawnChat({ mode: 'assistant' });
-    await new Promise((r) => setTimeout(r, 20));
-    expect(state.embedCalls).toBe(0);
   });
 });

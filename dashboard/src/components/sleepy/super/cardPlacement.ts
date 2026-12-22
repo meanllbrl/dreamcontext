@@ -117,15 +117,27 @@ export function itemTime(it: ChatItem): number {
  * "Show earlier messages") has no place on screen: it is left out of the map (a waiting one falls
  * back to the tail, a settled one is not drawn). Returns anchor item id -> the cards under it,
  * oldest first.
+ *
+ * `turnEnd`: the ids of the Super's OWN questions (`placedByTime(...).questions`). The Super asked
+ * each inside one of its turns, and that turn's text explains it, whether the text came before
+ * the `super ask` call or after it (owner 2026-12-01, kitUP: the card sat above "Podcast araştırması
+ * bitti..." because the text was written after the call, so by time it fell under the event line).
+ * Such a card goes after the LAST drawn item of the turn it was asked in (up to the next user
+ * item), the same place a drawn call's card takes (superQuestions.ts `placeQuestionCards`).
  */
-export function anchorOwnerCards(drawn: readonly ChatItem[], cards: readonly SuperQueueItem[]): Map<string, SuperQueueItem[]> {
+export function anchorOwnerCards(drawn: readonly ChatItem[], cards: readonly SuperQueueItem[], turnEnd: ReadonlySet<string> = new Set()): Map<string, SuperQueueItem[]> {
   const out = new Map<string, SuperQueueItem[]>();
   if (!cards.length || !drawn.length) return out;
   for (const q of cards) {
     let anchor: string | null = null;
+    let at = -1;
     // An undated row (0: no time, never the epoch) places nothing.
-    for (const it of drawn) { const at = itemTime(it); if (at > 0 && at <= q.createdAt) anchor = it.id; }
+    for (let i = 0; i < drawn.length; i += 1) { const t = itemTime(drawn[i]); if (t > 0 && t <= q.createdAt) { anchor = drawn[i].id; at = i; } }
     if (!anchor) continue;
+    if (turnEnd.has(q.id)) {
+      while (at + 1 < drawn.length && drawn[at + 1].kind !== 'user') at += 1;
+      anchor = drawn[at].id;
+    }
     const list = out.get(anchor) ?? [];
     list.push(q);
     out.set(anchor, list);

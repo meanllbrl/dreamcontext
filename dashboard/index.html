@@ -9,14 +9,127 @@
     <meta name="description" content="dreamcontext is the persistent brain for your AI agents. Ask Sleepy anything about your project — grounded, local, no tokens." />
     <link rel="icon" type="image/png" href="/logo.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#ffffff" />
+    <!-- The first paint already knows the scheme (owner 2026-12-12: a black strip under the
+         clock): `color-scheme` is what WebKit reads for the canvas, the form controls and the
+         ^ v check pill above the keyboard, `theme-color` per scheme for the status bar. Both
+         are then pinned to the app's own resolved theme by ThemeContext (`applyTheme`).
+         NOT the keys: WebKit never sets a keyboard appearance, so the keyboard follows the
+         iPhone's own Light/Dark setting whatever this page declares (measured 13 Dec, iOS 26.5,
+         Safari tab and Home Screen app: meta, root, field and manifest all dark, iPhone Light,
+         light keys on every open). A page cannot pick the keyboard's colour. -->
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#14171f" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="dreamcontext" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!-- `default`, never `black-translucent`: that one draws the page under the clock, where iOS
+         blurs the chat header, and cuts the screen short at the bottom (owner, 2026-12-05). -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon-180.png" />
+    <!-- The phone app's launch images (src/lib/handsfree/mac/splash-images.ts, drawn by scripts/gen-phone-splash.ts): the static frame iOS shows before any script runs. -->
+<link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/splash/launch-dark-1320x2868.png">
+<link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/splash/launch-dark-1206x2622.png">
+<link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/splash/launch-dark-1290x2796.png">
+<link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/splash/launch-dark-1179x2556.png">
+<link rel="apple-touch-startup-image" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/splash/launch-dark-1284x2778.png">
+<link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/splash/launch-dark-1170x2532.png">
+<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/splash/launch-dark-1242x2688.png">
+<link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/splash/launch-dark-1125x2436.png">
+<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/splash/launch-dark-828x1792.png">
+<link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/splash/launch-light-1320x2868.png">
+<link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/splash/launch-light-1206x2622.png">
+<link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/splash/launch-light-1290x2796.png">
+<link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/splash/launch-light-1179x2556.png">
+<link rel="apple-touch-startup-image" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/splash/launch-light-1284x2778.png">
+<link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/splash/launch-light-1170x2532.png">
+<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/splash/launch-light-1242x2688.png">
+<link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/splash/launch-light-1125x2436.png">
+<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: light)" href="/splash/launch-light-828x1792.png">
+
+    <!-- The phone app's opening animation (the Mac app's own clip, /splash/splash*.mp4). It exists
+         ONLY on a cold start of the home-screen app on the phone surface: standalone display, the
+         surface marker the phone listener injects, and a fresh navigation with no referrer (a
+         reload, a back/forward return or a link inside the app shows nothing; a return from
+         background is no load at all, and a relaunch after iOS ended the process is a return:
+         see the next comment). Owner 2026-12-12 "açılış animasyonu kesinlikle gelmedi":
+         it used to end two frames after the first render (~250 ms, the clip never got to play)
+         and hung on a sessionStorage mark iOS keeps across a home-screen app's relaunch. Now it
+         plays the clip to its end once the first screen is drawn (main.tsx -> __dcSplashDone);
+         a clip that has not started within 1.5 s (a slow tunnel) is not waited for, and
+         4.5 s is the fail-open cap. Backdrop = SPLASH_BACKDROP in
+         src/lib/handsfree/mac/splash-images.ts, the same field the launch images are drawn on. -->
+    <style>
+      #dc-splash{position:fixed;inset:0;z-index:2147483647;display:none;overflow:hidden;opacity:1;transition:opacity 220ms ease-out;background:radial-gradient(ellipse 105vw 66.9vw at 50% 50%, #1b1530 0%, #110e1c 52%, #09080f 100%)}
+      html.dc-splash-on #dc-splash{display:block}
+      #dc-splash.out{opacity:0;pointer-events:none}
+      #dc-splash .stage{position:absolute;left:-20vw;width:140vw;aspect-ratio:16/9;top:50%;transform:translateY(-50%);-webkit-mask-image:linear-gradient(transparent,#000 24%,#000 76%,transparent);mask-image:linear-gradient(transparent,#000 24%,#000 76%,transparent)}
+      #dc-splash video,#dc-splash img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+      @media (prefers-color-scheme: light){#dc-splash{background:radial-gradient(ellipse 105vw 66.9vw at 50% 50%, #ffffff 0%, #f6f4fd 50%, #e9e5f6 100%)}}
+      @media (prefers-reduced-motion: reduce){#dc-splash{transition-duration:120ms}}
+    </style>
+    <!-- A RETURN is not an open (owner 2026-12-13 "tekrar giriş animasyonu geliyor ... 5 dakika
+         sonra tekrar"): iOS ends a backgrounded Home Screen app's process within seconds when it
+         wants the memory and starts it fresh on the next tap. The page stamps when it was last on
+         screen (localStorage `dc-phone-seen`, kept across that relaunch); a fresh load less than
+         30 minutes after the stamp is a `relaunch` and draws no animation. The kind goes to
+         window.__dcLaunch for the connection log. Same rule as launchKind() in
+         src/lib/phoneLaunch.ts (PHONE_SEEN_KEY, PHONE_RESUME_MS); tests run this script. -->
+    <script>(function(){try{
+      var d=document.documentElement;
+      var phone=document.querySelector('meta[name="dreamcontext-surface"][content="mac"]');
+      if(!phone)return;
+      var KEY='dc-phone-seen',RESUME_MS=1800000,now=Date.now(),seen=null;
+      try{var s=Number(localStorage.getItem(KEY));if(s>0&&s<=now)seen=s}catch(e){}
+      var nav=performance.getEntriesByType&&performance.getEntriesByType('navigation')[0];
+      var type=nav&&nav.type?String(nav.type):null;
+      var away=seen===null?null:Math.min(9999,Math.round((now-seen)/1000));
+      var kind=type==='back_forward'?'back':((type!==null&&type!=='navigate')||document.referrer)?'reload':(seen!==null&&now-seen<RESUME_MS)?'relaunch':'open';
+      window.__dcLaunch={kind:kind,awaySec:away};
+      var stamp=function(){try{localStorage.setItem(KEY,String(Date.now()))}catch(e){}};
+      stamp();
+      document.addEventListener('visibilitychange',stamp);
+      addEventListener('pagehide',stamp);
+      setInterval(function(){if(document.visibilityState==='visible')stamp()},15000);
+      var standalone=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
+      if(!standalone||kind!=='open')return;
+      d.classList.add('dc-splash-on');
+      var ready=false,clip=false,gone=false;
+      var close=function(){
+        if(gone)return;gone=true;
+        var el=document.getElementById('dc-splash');
+        if(!el)return;
+        el.classList.add('out');
+        setTimeout(function(){d.classList.remove('dc-splash-on');el.remove()},260);
+      };
+      var tryClose=function(){if(ready&&clip)close()};
+      /* The clip (or the reduced-motion still) says it is done: ended, failed, or never started. */
+      window.__dcSplashClip=function(){clip=true;tryClose()};
+      window.__dcSplashDone=function(){ready=true;tryClose()};
+      setTimeout(close,4500);
+    }catch(e){}})();</script>
   </head>
   <body>
+    <div id="dc-splash" aria-hidden="true"><div class="stage" id="dc-splash-stage"></div></div>
+    <script>(function(){try{
+      if(!document.documentElement.classList.contains('dc-splash-on'))return;
+      var light=matchMedia('(prefers-color-scheme: light)').matches,sfx=light?'-light':'';
+      var stage=document.getElementById('dc-splash-stage');
+      if(matchMedia('(prefers-reduced-motion: reduce)').matches){
+        var im=new Image();im.alt='';im.src='/splash/splash-still'+sfx+'.jpg';stage.appendChild(im);
+        setTimeout(window.__dcSplashClip,700);return;
+      }
+      var done=function(){window.__dcSplashClip()};
+      var v=document.createElement('video');
+      v.muted=true;v.defaultMuted=true;v.playsInline=true;v.autoplay=true;v.preload='auto';
+      v.setAttribute('muted','');v.setAttribute('playsinline','');
+      v.addEventListener('ended',done);v.addEventListener('error',done);
+      v.src='/splash/splash'+sfx+'.mp4';
+      stage.appendChild(v);
+      var p=v.play();if(p&&p.catch)p.catch(done);
+      /* Not playing within 1.5 s (a slow tunnel, a refused autoplay): the app goes on. */
+      setTimeout(function(){if(!(v.currentTime>0))done()},1500);
+    }catch(e){}})();</script>
     <div id="root"></div>
     <script>try{var z=localStorage.getItem('dreamcontext-zoom');if(z)document.documentElement.style.setProperty('--zoom',z)}catch(e){}</script>
     <script type="module" src="/src/main.tsx"></script>

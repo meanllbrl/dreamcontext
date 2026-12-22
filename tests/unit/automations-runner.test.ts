@@ -61,7 +61,8 @@ function makeFakeChild(pid: number | undefined): {
 
 const CLAUDE_JSON_OK = JSON.stringify({
   session_id: 'sess_abc123',
-  result: '# Daily digest\n\nAll good.\n',
+  // A scheduled run closes with its verdict line (otomasyon-durum); the runner strips it.
+  result: '# Daily digest\n\nAll good.\n\nRUN OK\n',
   is_error: false,
   permission_denials: [],
   total_cost_usd: 0.0123,
@@ -112,7 +113,7 @@ describe('parseClaudeJson', () => {
   it('parses a valid JSON result with full telemetry', () => {
     const r = parseClaudeJson(CLAUDE_JSON_OK);
     expect(r.parsed).toBe(true);
-    expect(r.result).toBe('# Daily digest\n\nAll good.\n');
+    expect(r.result).toBe('# Daily digest\n\nAll good.\n\nRUN OK\n');
     expect(r.isError).toBe(false);
     expect(r.sessionId).toBe('sess_abc123');
     expect(r.costUsd).toBe(0.0123);
@@ -498,6 +499,45 @@ describe('runAutomation — completion notifications', () => {
     expect(target).toMatch(/\.md$/);
   });
 
+  it('a run that never said whether its job worked is UNCLEAR, never ok: published, but the list, banner and sound say so', async () => {
+    // Field 2026-12-20: the run's script exited 1 and its report said "failed" in prose; the list read `last: ok`.
+    const notify = vi.fn();
+    const manifest = createApproved('no-verdict');
+    const { child, emitClose, emitStdout } = makeFakeChild(4322);
+    const runPromise = runAutomation(contextRoot, manifest.slug, { now: () => NOW, home, spawnImpl: makeSpawnImpl(child), notify });
+    emitStdout(JSON.stringify({ ...JSON.parse(CLAUDE_JSON_OK), result: 'Paddle refresh failed: the script exited 1.\n\n## Result\n- nothing updated\n' }));
+    emitClose(0);
+    const outcome = await runPromise;
+    expect(outcome.status).toBe('unclear');
+    expect(outcome.error).toMatch(/RUN OK/);
+    expect(readAutomationCache(contextRoot, manifest.slug)?.status).toBe('unclear');
+    expect(readAutomationCache(contextRoot, manifest.slug)?.lastFireAt).toBe(NOW.toISOString());
+    expect(existsSync(outcome.outputPath!)).toBe(true);
+    const [title, body, sound] = notify.mock.calls[0];
+    expect(title).toMatch(/result unclear/);
+    expect(body).toBe('Paddle refresh failed: the script exited 1.');
+    expect(sound).toBe(NOTIFY_SOUND_FAILED);
+  });
+
+  it('a closing RUN FAILED line fails the run, and nothing publishes', async () => {
+    const notify = vi.fn();
+    const manifest = createApproved('closing-failed');
+    const { child, emitClose, emitStdout } = makeFakeChild(4323);
+    const runPromise = runAutomation(contextRoot, manifest.slug, { now: () => NOW, home, spawnImpl: makeSpawnImpl(child), notify });
+    emitStdout(JSON.stringify({ ...JSON.parse(CLAUDE_JSON_OK), result: 'Paddle refresh failed.\n\n## Result\n- a\n- b\n- c\n- d\n\nRUN FAILED: refresh-paddle.sh exited 1\n' }));
+    emitClose(0);
+    const outcome = await runPromise;
+    expect(outcome.status).toBe('failed');
+    expect(outcome.error).toBe('refresh-paddle.sh exited 1');
+    expect(outcome.outputPath).toBeNull();
+  });
+
+  it('the RUN OK line is the scheduler\'s: the saved document and the banner never show it', async () => {
+    const notify = vi.fn();
+    const outcome = await runToSuccess('ok-line-stripped', notify);
+    expect(readFileSync(outcome.outputPath as string, 'utf-8')).not.toContain('RUN OK');
+  });
+
   /** Register this test's project in the injected home's vault registry, by its REAL path —
    *  the runner resolves the non-realpath'd tmp contextRoot, so this also pins realpath matching. */
   const registerVault = (name: string): void => {
@@ -594,7 +634,7 @@ describe('runAutomation — completion notifications', () => {
     // A document that is nothing but a heading and a table — the exact shape
     // that used to notify "| a | b |" when the extractor was naive.
     emitStdout(JSON.stringify({
-      session_id: 'sess_nosum', result: '# Report\n\n| a | b |\n| - | - |\n', is_error: false,
+      session_id: 'sess_nosum', result: '# Report\n\n| a | b |\n| - | - |\n\nRUN OK\n', is_error: false,
       permission_denials: [], total_cost_usd: 0.01, num_turns: 2, duration_ms: 100, subtype: 'success',
     }));
     emitClose(0);
@@ -1191,7 +1231,7 @@ describe('approval: a CHANGED manifest with its approved text kept runs on that 
     createApproved('digest', { prompt: 'Say hello.' });
     const path = join(contextRoot, 'automations', 'digest.md');
     writeFileSync(path, readFileSync(path, 'utf-8').replace('Say hello.', 'Say hello, and also email everyone.'), 'utf-8');
-    const { impl, calls } = capturingSpawn(JSON.stringify({ session_id: 's', result: '# ok\n', is_error: false }));
+    const { impl, calls } = capturingSpawn(JSON.stringify({ session_id: 's', result: '# ok\n\nRUN OK\n', is_error: false }));
     const outcome = await runAutomation(contextRoot, 'digest', { home, spawnImpl: impl, now: () => NOW, fireAt: NOW, notify: () => {} });
     expect(outcome.status).toBe('ok');
     expect(calls).toHaveLength(1);

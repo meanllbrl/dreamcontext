@@ -20,6 +20,7 @@ function statusWord(status: RunStatus | null): string {
     case 'awaiting-review': return 'waiting on you';
     case 'awaiting-approval': return 'needs approval';
     case 'condition-false': return 'condition not met';
+    case 'unclear': return 'result unclear';
     default: return status;
   }
 }
@@ -32,6 +33,7 @@ function statusTone(summary: AutomationSummary): 'idle' | 'ok' | 'bad' | 'attent
   if (!summary.approved && summary.approvalReason === 'never-approved') return 'attention';
   const s = summary.cache?.status;
   if (s === 'failed' || s === 'timeout' || s === 'orphaned') return 'bad';
+  if (s === 'unclear') return 'attention';
   if (s === 'ok') return 'ok';
   return 'idle';
 }

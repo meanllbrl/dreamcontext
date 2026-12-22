@@ -1,0 +1,155 @@
+/* The Super Agent's Agenda and Stage on the phone (direction A, owner 2026-12-07): one Agenda
+   button in the glass header, one bottom sheet with an Agenda | Stage switch. */
+
+/* ─── The header's button: a glass button (GlassButton) with the pink count on its corner ─── */
+body[data-phone-glass] .pg-super-door { position: relative; flex: none; }
+body[data-phone-glass] .pg-super-door-n {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: var(--radius-full);
+  background: var(--pg-waiting);
+  color: #fff;
+  font: 700 11px/18px var(--font-family-text);
+  text-align: center;
+}
+body[data-phone-glass] .pg-super-door .pg-super-door-n {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  box-shadow: 0 0 0 2px var(--color-bg);
+}
+
+/* ─── The sheet ─── */
+/* One height for both tabs, so the switch never makes the sheet jump. */
+body[data-phone-glass] .phone-agenda-sheet.pg-super-sheet { height: 82vh; height: 82dvh; }
+/* The head (telefon-ajanda-duzen D4): the title, then search and ✕ as 36 pt round buttons in a 44 pt
+   target; the switch runs the full width under it. */
+body[data-phone-glass] .pg-super-sheet .phone-agenda-grip { padding-right: 16px; }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head { position: relative; gap: 0; min-height: 44px; }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-title { font: 700 22px/28px var(--font-family-text); letter-spacing: -0.01em; }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-close,
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head .agenda-find-cap { color: var(--pg-ink); }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-close {
+  border-radius: var(--radius-full);
+  background: radial-gradient(circle closest-side, var(--pg-fill) calc(100% - 4.5px), transparent calc(100% - 4px));
+  margin-right: -4px;
+}
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head .agenda-find { width: 44px; height: 44px; --find-h: 36px; }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head .agenda-find-cap { right: 4px; background: var(--pg-fill); }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head .agenda-find[data-state='open'] .agenda-find-cap { padding: 0 10px 0 12px; }
+body[data-phone-glass] .pg-super-sheet .phone-agenda-head .agenda-find-input { font-size: 17px; }
+body[data-phone-glass] .pg-super-seg { display: flex; margin: 8px 0 12px; }
+body[data-phone-glass] .pg-super-seg .pg-seg-b {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 600;
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-super-seg .pg-seg-b:focus-visible { outline: 2px solid var(--pg-primary); outline-offset: -2px; }
+body[data-phone-glass] .pg-super-seg-n { font-size: 13px; font-weight: 500; color: var(--pg-ink-muted); }
+/* Each tab is plain content in the sheet's one scroller (PhoneSheet's `.phone-sheet-body`) under
+   the fixed head and switch: no scroller of its own, so the list runs to the sheet's bottom edge. */
+body[data-phone-glass] :is(.pg-super-agenda, .pg-super-stage) { padding: 0 16px 24px; }
+/* The agenda's rows run edge to edge and pad themselves (TodayColumn.css, the touch rows). */
+body[data-phone-glass] .pg-super-agenda { padding: 0 0 24px; }
+/* The notepad is the Mac's widget, which scrolls inside its own box; in the sheet it lays out at
+   its full height and the sheet scrolls it (a scroller inside a scroller stole the bottom strip). */
+body[data-phone-glass] .pg-super-agenda :is(.super-agenda, .agenda-col, .agenda-scroll) {
+  height: auto;
+  min-height: 0;
+  flex: none;
+  overflow: visible;
+}
+body[data-phone-glass] .pg-super-empty { margin: 32px 0; text-align: center; color: var(--pg-ink-muted); font-size: 15px; }
+
+/* ─── Stage rows ─── */
+body[data-phone-glass] .pg-super-stage-h {
+  margin: 16px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pg-ink-muted);
+}
+body[data-phone-glass] .pg-super-stage-h span { font-weight: 400; margin-left: 4px; }
+body[data-phone-glass] .pg-super-stage-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--pg-line);
+  background: none;
+  color: var(--pg-ink);
+  text-align: left;
+  font-family: var(--font-family-text);
+  cursor: pointer;
+}
+body[data-phone-glass] .pg-super-stage-row:disabled { cursor: default; }
+body[data-phone-glass] .pg-super-stage-row:disabled .pg-super-stage-tx b { color: var(--pg-ink-muted); }
+body[data-phone-glass] .pg-super-stage-thumb {
+  position: relative;
+  width: 76px;
+  height: 56px;
+  flex: none;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--pg-fill);
+}
+body[data-phone-glass] .pg-super-stage-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+body[data-phone-glass] .pg-super-stage-thumb em {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  font-style: normal;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+}
+body[data-phone-glass] .pg-super-stage-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+body[data-phone-glass] .pg-super-stage-tx b {
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body[data-phone-glass] .pg-super-stage-tx small { font-size: 13px; color: var(--pg-ink-muted); }
+body[data-phone-glass] .pg-super-stage-chev { color: var(--pg-ink-faint); flex: none; }
+
+/* The Super's Scorecard in the Stage tab (plan super-yildiz D9): its row's star tile, and the
+   card itself with a back row to the list. */
+body[data-phone-glass] .pg-super-stage-thumb[data-what="scorecard"] { display: grid; place-items: center; }
+body[data-phone-glass] .pg-super-stage-thumb[data-what="scorecard"] em {
+  position: static;
+  background: none;
+  color: var(--color-accent, var(--pg-ink));
+  font-size: 24px;
+  line-height: 1;
+}
+body[data-phone-glass] .pg-super-score { display: flex; flex-direction: column; gap: 8px; }
+body[data-phone-glass] .pg-super-score-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 4px 0 0;
+  border: 0;
+  background: none;
+  color: var(--pg-ink);
+  font-family: var(--font-family-text);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}

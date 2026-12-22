@@ -29,7 +29,7 @@
 import { noteUndelivered } from '../../lib/super/undelivered.js';
 import { randomBytes } from 'node:crypto';
 import { getChat } from '../../lib/assistant/chat-registry.js';
-import { answerChildQuestion, superAnswerText, superLateAnswerText, superUnclearText, superAlreadyText, unclearMessage, ALREADY_ANSWERED_MESSAGE } from '../../lib/super/answer.js';
+import { answerChildQuestion, recordStepAnswer, superAnswerText, superLateAnswerText, superUnclearText, superAlreadyText, unclearMessage, ALREADY_ANSWERED_MESSAGE } from '../../lib/super/answer.js';
 import { readSuperState } from '../../lib/super/store.js';
 import { isReadKind, type SuperQueueItem } from '../../lib/super/types.js';
 import { buildQuestionPicks, type AnswerPending } from '../../lib/telegram/contract.js';
@@ -39,7 +39,7 @@ import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import { dreamHtmlPage, fitDrawing } from '../../lib/telegram/render.js';
 import { cleanTitle } from '../../lib/telegram/urls.js';
 import { sendHubCommand, superTokenOfSession, tokenOfSession } from '../../lib/window-control.js';
-import { NOT_SENT, cardOut, fileMedia, notSentLine, pageWithOwnAssets, readProjectFile } from './cards.js';
+import { NOT_SENT, cardOut, fileMedia, notSentLine, pageWithOwnAssets, readProjectFile, type CardContext } from './cards.js';
 import { loneMedia } from '../../lib/telegram/preview-media.js';
 import { REFUSAL_WHY } from '../../lib/telegram/files.js';
 import { answerMemberPick } from './member-picks.js';
@@ -118,6 +118,8 @@ export interface RichAsksDeps {
   thumb?: PageThumber;
   /** A report page printed to PDF (cards.ts `reportPdf`); none = headless Chromium. Tests pass a fake. */
   renderPdf?: PagePdfRenderer;
+  /** A whiteboard card's phone pictures (cards.ts); none = its text line. */
+  renderWhiteboard?: CardContext['renderWhiteboard'];
 }
 
 /** The head an ask's first question carries. */
@@ -236,7 +238,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       if (!c) continue;
       if (items.length >= 10) { if (report) counts.reportMissed++; continue; }
       const t0 = Date.now();
-      const out = await cardOut({ contextRoot: ab.contextRoot, sessionId, pictures: true, snapshot: deps.snapshot, ...(deps.renderPdf ? { renderPdf: deps.renderPdf } : {}), mediaRoots: roots ??= await superMediaRoots(ab.contextRoot) }, c);
+      const out = await cardOut({ contextRoot: ab.contextRoot, sessionId, pictures: true, snapshot: deps.snapshot, ...(deps.renderPdf ? { renderPdf: deps.renderPdf } : {}), ...(deps.renderWhiteboard ? { renderWhiteboard: deps.renderWhiteboard } : {}), mediaRoots: roots ??= await superMediaRoots(ab.contextRoot) }, c);
       const made = Date.now() - t0;
       if (out.kind !== 'media') { await hub.reply(ab, out.line); continue; }
       // A file that just reached the chat (the same card on the stage, a retry of this ask) is
@@ -376,7 +378,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     // pictures only in a live Telegram turn or streaming (N3); its option drawings always (they
     // are part of the question); nothing while a secret is pending.
     const secret = secretPending(opts.sessionId);
-    const live = !!(hub.telegramTurnOf(opts.sessionId) || hub.deps.handsfree?.streamsTo(ab.scope, ab.target)) && !secret;
+    const live = !!(hub.telegramTurnOf(opts.sessionId) || hub.streams(ab)) && !secret;
     const misses: string[] = [];
     const fail = (err: unknown) => { misses.push(`pictures failed: ${redactSecrets(String((err as Error)?.message ?? err)).slice(0, 120)}`); };
     let shown = { reportReached: 0, reportMissed: 0 };
@@ -472,6 +474,12 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       if (!s.enabled || !s.session) return LINES.stale;
       if (!item) return late(t.item, s.session);
       const text = already ? superAlreadyText(item) : unclear ? superUnclearText(item, unclearMessage(typed)) : superAnswerText(item, a.questions, picked, notes);
+      // A step card (K4): his authorised answer is recorded on the card by the server before its
+      // text goes; a note beside his pick is a condition, so it never approves.
+      if (item.kind === 'ask' && item.step && !unclear) {
+        const answers = Object.fromEntries(a.questions.map((q) => [q.question, [picked[q.question], notes[q.question]].filter(Boolean).join(' - ')]));
+        await recordStepAnswer(ab.contextRoot, 'main', item.id, { kind: 'question', answers });
+      }
       const ok = await hub.injectText(ab, hub.syntheticUpdateId(), text, s.session);
       return ok ? (already ? '↺ Zaten cevaplandı' : unclear ? '↺ Tekrar sorulacak' : '✓ Gönderildi') : null;
     }

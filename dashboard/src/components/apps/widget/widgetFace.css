@@ -1,0 +1,24 @@
+/* A widget's face (WidgetFace.tsx): the Mac sheet's preview and the phone's Widgets tab. */
+.widget-prev { flex: 0 1 224px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--color-bg-elevated); border: 1px solid var(--color-border); font-size: var(--font-size-xs); color: var(--color-text); }
+.widget-prev__title { font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); }
+.widget-prev__big { font-size: var(--font-size-xl); font-weight: var(--font-weight-semibold); }
+.widget-prev__row { display: flex; justify-content: space-between; gap: var(--space-3); }
+.widget-prev__row > span:first-child { color: var(--color-text-secondary); }
+.widget-prev__ring { display: flex; align-items: center; gap: var(--space-2); }
+.widget-prev__bar { display: flex; flex-direction: column; gap: var(--space-1); }
+.widget-prev__barhead { display: flex; justify-content: space-between; gap: var(--space-2); }
+.widget-prev__track { height: 6px; border-radius: 3px; background: color-mix(in srgb, currentColor 18%, transparent); overflow: hidden; }
+.widget-prev__track > span { display: block; height: 100%; border-radius: 3px; background: currentColor; }
+.widget-prev__spark { margin: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.widget-prev__spark svg { width: 100%; height: 36px; display: block; }
+.widget-prev__spark figcaption { margin: 0; }
+.widget-prev__dots { display: flex; flex-direction: column; gap: var(--space-1); }
+.widget-prev__dotrow { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.widget-prev__dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; }
+.widget-prev__dot--on { background: currentColor; }
+.widget-prev__img { width: 100%; max-height: 96px; object-fit: cover; border-radius: var(--radius-md); }
+.widget-tone--ok { color: var(--color-success-ink); }
+.widget-tone--warn { color: var(--color-warning-ink); }
+.widget-tone--bad { color: var(--color-error-ink); }
+.widget-tone--accent { color: var(--color-accent-ink); }
+.widget-tone--muted { color: var(--color-text-secondary); }

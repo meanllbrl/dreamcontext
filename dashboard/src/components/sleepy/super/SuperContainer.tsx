@@ -23,6 +23,7 @@ import { deriveSessionStatus, type SessionStatusInfo } from '../agentStatus';
 import type { ChatSession } from '../chatSession';
 import { AgentCard, ChatTile, type AsksOwner } from './AgentCard';
 import { InsightCard } from './InsightCard';
+import { StudioCard } from './StudioCard';
 import { backgroundOf, toneOfStatus } from './superHandover';
 import { KindTile, ResolvedTitle, TaskPageHead } from './SuperTiles';
 import { LAYOUT } from './handoverMotion';
@@ -69,6 +70,7 @@ export function fullscreenOf(c: Container, title: string, allowedHref: string | 
 }
 
 import { KIND_GLYPH } from '../../../lib/cardMention';
+import { cardFileOf, revealKey } from './panelActions';
 import { AgendaCardActionsProvider, type AgendaCardAction } from './agendaCardActions';
 
 export { KIND_GLYPH };
@@ -153,7 +155,7 @@ export interface SuperCardActions {
   onKeepRunning: (id: string) => void;
   onMinimize: (id: string) => void;
   onLoadWeb: (id: string) => void;
-  onOpenPage: (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards', id: string) => void;
+  onOpenPage: (page: 'tasks' | 'knowledge' | 'core' | 'whiteboards' | 'design', id: string) => void;
   /** The owner sizes a card (the size menu). */
   onSize: (id: string, size: ContainerSize) => void;
   /** Inspect picked an element in a web card's page: it goes to the Super Agent's composer. */
@@ -218,6 +220,9 @@ export interface SuperContainerProps extends SuperCardActions {
   team?: TeamCard;
   /** A floating card's side of the stage: its corner handle sits on the outer corner. */
   side?: 'left' | 'right';
+  /** Show a card's project file in the file manager; resolves false when it did not go. The
+   *  host asks: a card frame makes no request of its own. */
+  onReveal?: (path: string) => Promise<boolean>;
   /** Whether a size can be drawn for this card now (the menu disables one that cannot). */
   canFit?: (size: ContainerSize) => boolean;
   /** The corner handle pressed (useStageDrag). */
@@ -305,6 +310,14 @@ export function SuperContainer(props: SuperContainerProps) {
   // The size menu (and, on a small tile, the "more" menu that holds it). A card parked off the
   // stage closes it (a hidden menu would keep the window's arrow keys and Esc).
   const [menu, setMenu] = useState<null | 'size' | 'more'>(null);
+  // The project file behind this card ("Show in Finder" in its menu), and why it did not go.
+  const filePath = c.kind === 'whiteboard' ? whiteboardPath(c.ref) : cardFileOf(c);
+  const [revealNote, setRevealNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!revealNote) return undefined;
+    const timer = window.setTimeout(() => setRevealNote(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [revealNote]);
   useEffect(() => { if (props.parked) setMenu(null); }, [props.parked]);
   const drawnSize: ContainerSize = plan.size ?? sizeOf(c);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -464,6 +477,7 @@ export function SuperContainer(props: SuperContainerProps) {
           </>
         )}
       </div>}
+      {revealNote && <div className="super-page-note" role="status">{revealNote}</div>}
       {floating && !props.parked && menu && (
         <SizeMenu
           current={sizeOf(c)}
@@ -479,6 +493,12 @@ export function SuperContainer(props: SuperContainerProps) {
           } : undefined}
           onToOthers={menu === 'more' && !props.remote ? () => { setMenu(null); props.onToOthers(c.id); } : undefined}
           onSideBySide={menu === 'more' && c.kind === 'agenda' ? () => { setMenu(null); props.onSideBySide(c.id); } : undefined}
+          onReveal={!props.remote && filePath && props.onReveal ? () => {
+            // Focus goes back to the menu's own button, not to <body> with the item.
+            frameRef.current?.querySelector<HTMLElement>('[data-testid="super-card-more"], [data-testid="super-card-size-btn"]')?.focus();
+            setMenu(null);
+            void props.onReveal!(filePath).then((went) => { if (!went) setRevealNote(t('super.card.revealFailed')); });
+          } : undefined}
           onClose={() => setMenu(null)}
         />
       )}
@@ -736,9 +756,10 @@ function FloatBody(p: BodyProps): ReactNode {
  * that cannot be drawn on this stage now is disabled and says why. Arrow keys move, Enter picks,
  * Esc closes. On a small tile it is the "more" menu and also holds Full screen.
  */
-function SizeMenu({ current, drawn, canFit, onPick, onFullscreen, onToOthers, onSideBySide, onClose }: {
+function SizeMenu({ current, drawn, canFit, onPick, onFullscreen, onToOthers, onSideBySide, onReveal, onClose }: {
   current: ContainerSize; drawn: ContainerSize; canFit: (size: ContainerSize) => boolean;
-  onPick: (size: ContainerSize) => void; onFullscreen?: () => void; onToOthers?: () => void; onSideBySide?: () => void; onClose: () => void;
+  onPick: (size: ContainerSize) => void; onFullscreen?: () => void; onToOthers?: () => void; onSideBySide?: () => void;
+  onReveal?: () => void; onClose: () => void;
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement | null>(null);
@@ -777,6 +798,11 @@ function SizeMenu({ current, drawn, canFit, onPick, onFullscreen, onToOthers, on
         })}
       </div>
       {!fits(current, drawn) && <p className="super-size-menu-note">{t('super.size.drawnSmaller')}</p>}
+      {onReveal && (
+        <button type="button" role="menuitem" className="super-size-menu-item" data-testid="super-card-reveal" onClick={onReveal}>
+          {t(revealKey())}
+        </button>
+      )}
       {onFullscreen && (
         <button type="button" role="menuitem" className="super-size-menu-item" data-testid="super-card-fullscreen" onClick={onFullscreen}>
           {t('super.card.fullscreen')}
@@ -988,6 +1014,13 @@ function viewFor(p: BodyProps, thumb?: number): ReactNode {
       // MediaEmbed (controls, never autoplay). Off the stage the card is not drawn, so a clip
       // stops with it; a floating card's body is inert, so it plays once shown side by side.
       return <div className={`super-card-view super-card-view--${c.kind}`}><DocumentReader path={c.ref} onOpen={() => { /* read-only: links stay closed */ }} embedded /></div>;
+    case 'studio':
+      // The Studio viewer itself (owner 9 Dec #4); beside the Super already, no side-by-side button.
+      return (
+        <StudioCard slug={c.ref} narrow={p.plan.rect.width < 560}
+          onOpenStudio={() => p.onOpenPage('design', `asset:${c.ref}`)}
+          onSideBySide={p.plan.where === 'float' ? () => p.onSideBySide(c.id) : undefined} />
+      );
     case 'browser':
       return <div className="super-card-view super-card-view--browser"><BrowserCard sessionId={p.browserSessionId} live={!!p.browserLive} large who={p.browserWho} job={p.browserJob} /></div>;
     case 'team':

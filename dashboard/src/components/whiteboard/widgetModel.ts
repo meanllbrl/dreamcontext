@@ -182,11 +182,12 @@ function isSlugLike(name: string, slug: string): boolean {
  * `name` when it is a real name, the file's first `# ` heading, else the slug humanised. Never
  * the raw slug.
  */
-export function knowledgeTitle(entry: { slug: string; name?: string; content?: string; title?: unknown }): string {
+export function knowledgeTitle(entry: { slug: string; name?: string; content?: string; excerpt?: string; title?: unknown }): string {
   if (typeof entry.title === 'string' && entry.title.trim()) return entry.title.trim();
   const name = entry.name?.trim() ?? '';
   if (name && !isSlugLike(name, entry.slug)) return name;
-  const h1 = /^#[ \t]+(.+?)[ \t#]*$/m.exec(entry.content ?? '')?.[1]?.trim();
+  // The list carries a 200-character excerpt, not the body (C3): a heading sits at its top.
+  const h1 = /^#[ \t]+(.+?)[ \t#]*$/m.exec(entry.content ?? entry.excerpt ?? '')?.[1]?.trim();
   if (h1) return h1;
   return humaniseSlug(entry.slug);
 }

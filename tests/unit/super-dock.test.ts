@@ -101,8 +101,10 @@ describe('the gate and the slot', () => {
     expect(src).toMatch(/\}, \[shownPanes, expanded, handedOver, superSid, superShownSid, superSlotEpoch, dockOpen, dockSlotEpoch\]\);/);
     // homedSessions is unchanged (the dock never changes what is homed, only where).
     expect(read('dashboard/src/components/sleepy/super/superHandover.ts')).toMatch(/if \(!opts\.handedOver\) return new Set\(opts\.paneActives\.filter\(Boolean\)\);\n  return new Set\(\[opts\.superSid, opts\.shownSid\]/);
-    // The page chip is ONE effect, cleared by its own cleanup.
-    expect(src.match(/setPageContext\(/g)?.length).toBe(2);
+    // The page chip is ONE effect per chat, each cleared by its own cleanup: the dock's, and the
+    // focused chat's Studio place chip (2704c8bf4, blocker 6 of 9 Dec).
+    expect(src.match(/setPageContext\(/g)?.length).toBe(4);
+    expect(src).toMatch(/setPageContext\(focusedConvId, \{ id: nextAttachmentId\(\), kind: 'page', name, text \}\);\s*return \(\) => setPageContext\(focusedConvId, null\);\s*\}, \[focusedConvId, superConvId, pageKey, locale\]\);/);
     expect(src).toMatch(/setPageContext\(superConvId, \{ id: nextAttachmentId\(\), kind: 'page', name, text \}\);\s*return \(\) => setPageContext\(superConvId, null\);\s*\}, \[dockOpen, superConvId, pageKey, locale\]\);/);
     // `t` is never a dependency there: a new `t` per provider render brought a ✕'d chip back.
     expect(src).toMatch(/tRef\.current\(PAGE_LABEL_KEY\[p as Page\]\)/);
@@ -269,7 +271,7 @@ describe('the wiring', () => {
     // The stage's band, and the page's (Yön 2: in the chat's flow), both give way to the dock.
     expect(surface).toMatch(/\{!props\.queueElsewhere && (!props\.page && )?<JobBar/);
     expect(surface).toMatch(/\{props\.page && !props\.queueElsewhere && \(\s*<JobBar/);
-    expect(surface).toMatch(/if \(props\.stageShowChild\) props\.stageShowChild\.current = \{ show: showChild, showCard: actions\.onSideBySide, ready: plan\.width > 0 && props\.visible \};/);
+    expect(surface).toMatch(/if \(props\.stageShowChild && !props\.warm\) props\.stageShowChild\.current = \{ show: showChild, showCard: actions\.onSideBySide, ready: plan\.width > 0 && props\.visible \};/);
   });
 
   it('Büyüt opens the Chat screen in one click; the band\'s child waits for the stage (1.5 s, the newest click wins)', () => {

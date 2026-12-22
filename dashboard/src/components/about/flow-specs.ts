@@ -14,7 +14,7 @@ export function vCurve(x1: number, y1: number, x2: number, y2: number): string {
 // ───────────────────────────────────────────────────────────────────────────
 // 1. HOW IT WORKS — the SessionStart loop
 //    A hook preloads 8 context categories (2 rows of 4) with zero tool calls →
-//    the agent works with the whole picture → RemSleep specialists consolidate
+//    the agent works with the whole picture → the RemSleep agent consolidates
 //    and feed back into the band. The loop is the product.
 // ───────────────────────────────────────────────────────────────────────────
 
@@ -102,7 +102,7 @@ const hiwConvergeEdges: FlowEdge[] = CATEGORIES.map((c, i) => {
 export const HOW_IT_WORKS_SPEC: FlowSpec = {
   viewBox: '0 0 1200 780',
   ariaLabel:
-    'How dreamcontext works: a SessionStart hook preloads eight context categories — identity, episodic, semantic, procedural, working, schema, capabilities and workers — with zero tool calls. The agent then works with the whole picture, and RemSleep parallel specialists consolidate the session and feed the distilled knowledge back into the context categories. The loop is the product.',
+    'How dreamcontext works: a SessionStart hook preloads eight context categories — identity, episodic, semantic, procedural, working, schema, capabilities and workers — with zero tool calls. The agent then works with the whole picture, and the RemSleep agent consolidates the session and feed the distilled knowledge back into the context categories. The loop is the product.',
   nodes: [
     {
       id: 'hook',
@@ -131,8 +131,8 @@ export const HOW_IT_WORKS_SPEC: FlowSpec = {
       y: REM_TOP,
       w: 400,
       h: 78,
-      title: 'RemSleep — parallel specialists',
-      sub: 'multi-agent consolidation',
+      title: 'RemSleep: one sleep agent',
+      sub: 'background consolidation',
       variant: 'rem',
     },
   ],
@@ -161,9 +161,9 @@ export const HOW_IT_WORKS_SPEC: FlowSpec = {
 };
 
 // ───────────────────────────────────────────────────────────────────────────
-// 2. SLEEP FLOW — debt → sleep start → 3 parallel specialists → sleep done
-//    Mirrors the real fan-out architecture: sleep-tasks + sleep-state always
-//    fire; sleep-product is conditional.
+// 2. SLEEP FLOW — score → sleep start → the coordinator's three sections → sleep done
+//    One sleep agent (D10) reviews the packet; Tasks and State always run,
+//    Product only when the packet shows a signal for it.
 // ───────────────────────────────────────────────────────────────────────────
 
 const SLEEP_CX = 550; // viewBox 0 0 1100 680
@@ -192,13 +192,13 @@ interface Specialist {
 }
 
 const SPECIALISTS: Specialist[] = [
-  { id: 'sleep-tasks', title: 'sleep-tasks', sub: 'state/*.md tasks' },
+  { id: 'sleep-tasks', title: 'Tasks', sub: 'state/*.md tasks' },
   {
     id: 'sleep-state',
-    title: 'sleep-state',
-    sub: 'soul · user · memory · core 3-6 · data-structures · changelog · releases',
+    title: 'State',
+    sub: 'records · soul · memory · core 3-6 · changelog · releases',
   },
-  { id: 'sleep-product', title: 'sleep-product', sub: 'knowledge/ + features/ · conditional' },
+  { id: 'sleep-product', title: 'Product', sub: 'knowledge/ + features/ · when there is a signal' },
 ];
 
 const sleepSpecialistNodes: FlowNode[] = SPECIALISTS.map((s, col) => ({
@@ -233,7 +233,7 @@ const sleepConvergeEdges: FlowEdge[] = SPECIALISTS.map((s, col) => ({
 export const SLEEP_FLOW_SPEC: FlowSpec = {
   viewBox: '0 0 1100 680',
   ariaLabel:
-    'Sleep consolidation: sessions accumulate sleep debt; running sleep start fans out to three parallel specialists — sleep-tasks updates task files, sleep-state updates core files, changelog and releases, and sleep-product conditionally updates knowledge and feature docs. Their reports converge into updated system knowledge, then sleep done resets the debt.',
+    'Sleep consolidation: new work raises the sleep score; at the trigger, sleep start writes a packet and one sleep agent reviews it in three sections: Tasks updates task files, State updates records, core files, changelog and releases, and Product updates knowledge and feature docs when there is a signal. sleep done writes the review mark and resets the meter.',
   nodes: [
     {
       id: 'debt',
@@ -241,8 +241,8 @@ export const SLEEP_FLOW_SPEC: FlowSpec = {
       y: 36,
       w: 460,
       h: 76,
-      title: 'Sessions accumulate → sleep debt',
-      sub: 'Alert · Drowsy · Sleepy · Must Sleep',
+      title: 'New work → sleep score',
+      sub: 'starts a sleep at the trigger',
       variant: 'accent',
     },
     {
@@ -252,7 +252,7 @@ export const SLEEP_FLOW_SPEC: FlowSpec = {
       w: 260,
       h: 64,
       title: 'sleep start',
-      sub: 'pins the epoch',
+      sub: 'writes the packet',
       variant: 'hook',
     },
     ...sleepSpecialistNodes,
@@ -263,7 +263,7 @@ export const SLEEP_FLOW_SPEC: FlowSpec = {
       w: 440,
       h: 70,
       title: 'system knowledge updated',
-      sub: 'reports stitched into one summary',
+      sub: 'one agent, no questions',
       variant: 'agent',
     },
     {
@@ -273,7 +273,7 @@ export const SLEEP_FLOW_SPEC: FlowSpec = {
       w: 260,
       h: 64,
       title: 'sleep done',
-      sub: 'debt reset',
+      sub: 'review mark · meter reset',
       variant: 'rem',
     },
   ],
@@ -296,6 +296,48 @@ export const SLEEP_FLOW_SPEC: FlowSpec = {
     },
   ],
 };
+
+// ───────────────────────────────────────────────────────────────────────────
+// Memory V1 (plan hafiza-v2-ayar): a V1 project's About shows 8a99127b4's text on the same
+// drawing: debt → sleep start → 3 parallel specialists → sleep done. Only the words differ
+// (same nodes, positions and edges), so each V1 spec is the V2 one with 8a99127b4's text laid on.
+// ───────────────────────────────────────────────────────────────────────────
+
+type NodeText = Partial<Pick<FlowNode, 'title' | 'sub'>>;
+
+function withText(spec: FlowSpec, ariaLabel: string, text: Record<string, NodeText>): FlowSpec {
+  return { ...spec, ariaLabel, nodes: spec.nodes.map((n) => (text[n.id] ? { ...n, ...text[n.id] } : n)) };
+}
+
+export const HOW_IT_WORKS_SPEC_V1: FlowSpec = withText(
+  HOW_IT_WORKS_SPEC,
+  'How dreamcontext works: a SessionStart hook preloads eight context categories — identity, episodic, semantic, procedural, working, schema, capabilities and workers — with zero tool calls. The agent then works with the whole picture, and RemSleep parallel specialists consolidate the session and feed the distilled knowledge back into the context categories. The loop is the product.',
+  { rem: { title: 'RemSleep — parallel specialists', sub: 'multi-agent consolidation' } },
+);
+
+export const SLEEP_FLOW_SPEC_V1: FlowSpec = withText(
+  SLEEP_FLOW_SPEC,
+  'Sleep consolidation: sessions accumulate sleep debt; running sleep start fans out to three parallel specialists — sleep-tasks updates task files, sleep-state updates core files, changelog and releases, and sleep-product conditionally updates knowledge and feature docs. Their reports converge into updated system knowledge, then sleep done resets the debt.',
+  {
+    debt: { title: 'Sessions accumulate → sleep debt', sub: 'Alert · Drowsy · Sleepy · Must Sleep' },
+    'sleep-start': { sub: 'pins the epoch' },
+    'sleep-tasks': { title: 'sleep-tasks', sub: 'state/*.md tasks' },
+    'sleep-state': { title: 'sleep-state', sub: 'soul · user · memory · core 3-6 · data-structures · changelog · releases' },
+    'sleep-product': { title: 'sleep-product', sub: 'knowledge/ + features/ · conditional' },
+    converge: { sub: 'reports stitched into one summary' },
+    'sleep-done': { sub: 'debt reset' },
+  },
+);
+
+/** The How-it-works drawing for a project on memory `version`. */
+export function howItWorksSpec(version: 1 | 2): FlowSpec {
+  return version === 2 ? HOW_IT_WORKS_SPEC : HOW_IT_WORKS_SPEC_V1;
+}
+
+/** The sleep-flow drawing for a project on memory `version`. */
+export function sleepFlowSpec(version: 1 | 2): FlowSpec {
+  return version === 2 ? SLEEP_FLOW_SPEC : SLEEP_FLOW_SPEC_V1;
+}
 
 // ───────────────────────────────────────────────────────────────────────────
 // 3. RECALL FLOW — the read pipeline, left → right

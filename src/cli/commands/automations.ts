@@ -1,6 +1,7 @@
 import { isTaskStepRunOf } from '../../lib/agents/task-delivery.js';
+import { inheritedJobTool } from '../../lib/session-id.js';
 import { Command } from 'commander';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { getApp } from '../../lib/apps/registry.js';
@@ -33,6 +34,7 @@ import {
   THREAD_SUMMARY_MAX_ROWS,
   createNeedsOwner,
   needsOwnerConsent,
+  ROUTINE_POST_RE,
 } from '../../lib/automations/types.js';
 import {
   listAutomations,
@@ -42,6 +44,8 @@ import {
   readRunSidecar,
   createAutomation,
   approveMadeHere,
+  approvedAsItStands,
+  readManifestParts,
   getRunTarget,
   setAutomationEnabled,
   setAutomationShared,
@@ -56,6 +60,7 @@ import {
   updateAutomation,
   writeFlowSection,
   reviewMismatch,
+  readToolChoice,
   type ShareState,
 } from '../../lib/automations/store.js';
 import { resolveRunSession, readSessionDigest, toolCallLabel } from '../../lib/automations/session.js';
@@ -68,6 +73,7 @@ import {
   threadUnread,
 } from '../../lib/automations/threads.js';
 import { RUN_POST_STAMP_ENV, runPostStamp } from '../../lib/telegram/member-forward.js';
+import { resolvePostChannel } from '../../lib/threads/channels.js';
 import { approvalQuestionTarget, proposeFromRun, resumeWithAnswer } from '../../lib/automations/verdict.js';
 import { approvalCardBlock, nextFireIso, staleApprovalBlock } from '../../lib/automations/approval-card.js';
 import { checkRoutineCreate, ownerInTurn, recordRoutineCreated } from '../../lib/automations/routine-gate.js';
@@ -76,6 +82,7 @@ import { logAssignmentResult } from '../../lib/agents/task-assignment.js';
 import { getAgent, setAgentShared, setAppTools, widenViewOf } from '../../lib/agents/store.js';
 import { createRisks, traceMemberCreate } from '../../lib/agents/amendments.js';
 import { localWriteStamps, memberActorFromEnv, widensAuthority } from '../../lib/agents/instruction-fields.js';
+import { assertOwnMember } from '../../lib/agents/amendments.js';
 import {
   allPendingQuestions,
   claimQuestion,
@@ -115,6 +122,8 @@ import {
   readDispatcherHeartbeat,
   type ConditionWitness,
 } from '../../lib/automations/registry.js';
+import { postSuperRoutineResult } from '../../lib/automations/post-grants.js';
+import { noteUndelivered } from '../../lib/automations/routine-posts.js';
 import { CONDITION_HELP, conditionEnv, runCondition, visibleScript, conditionWakes } from '../../lib/automations/condition.js';
 import { withConditionValidity } from '../../lib/agents/compose.js';
 import { agentDriven } from '../../lib/agent-filing-guard.js';
@@ -182,6 +191,23 @@ function collectFile(value: string, previous: string[]): string[] {
   return [...previous, value];
 }
 
+/** The `--post` help, one text for `create` and `edit`. */
+const POST_FLAG_HELP = 'Where the ok result is ALSO posted, through the routine member\'s OWN bot (never your Slack account): slack:<channel id> (a channel its Slack app is in) or tg-group:<chat id>; repeatable; `none` clears it. The routine waits for the owner\'s approval card in the app before it posts anywhere';
+
+/** `--post` values as stored, or a refusal naming the right shape. `none` alone = clear ([]). */
+export function parsePostFlags(values: readonly string[]): string[] {
+  const list = values.map((v) => v.trim()).filter(Boolean);
+  if (list.length === 1 && list[0]!.toLowerCase() === 'none') return [];
+  const out: string[] = [];
+  for (const v of list) {
+    if (!ROUTINE_POST_RE.test(v)) {
+      throw new AutomationError(`--post ${v}: give slack:<channel id> (like slack:C0123ABCD, not the #name) or tg-group:<chat id>, or none.`);
+    }
+    if (!out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
 /**
  * Commander's repeatable-option collector for `post --kv key=value`.
  *
@@ -200,6 +226,42 @@ function collectKv(value: string, previous: ThreadSummaryRow[]): ThreadSummaryRo
   const key = at === -1 ? value.trim() : value.slice(0, at).trim();
   const val = at === -1 ? '' : value.slice(at + 1).trim();
   return [...previous, { key, value: val }];
+}
+
+/** Threads (plan threads, C1): the post kinds and the title cap a run's first post may carry. */
+const THREADS_POST_KINDS = ['report', 'announcement', 'needs-yes', 'routine'] as const;
+type ThreadsPostKind = typeof THREADS_POST_KINDS[number];
+const THREADS_TITLE_MAX = 140;
+
+/**
+ * `post --title --kind --channel` as the entry fields `title`, `postKind`, `channel`, or a refusal.
+ * An unknown or archived channel is not a refusal: the post goes without one (All) and `notice`
+ * says so once (C9, Decision 4).
+ */
+export function threadsPostFields(
+  opts: { title?: string; kind?: string; channel?: string },
+  home?: string,
+): { fields: { title?: string; postKind?: ThreadsPostKind; channel?: string }; notice?: string } | { error: string } {
+  const fields: { title?: string; postKind?: ThreadsPostKind; channel?: string } = {};
+  if (opts.title !== undefined) {
+    const title = opts.title.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!title) return { error: 'A --title needs some words.' };
+    if (title.length > THREADS_TITLE_MAX) return { error: `A --title is at most ${THREADS_TITLE_MAX} characters — yours has ${title.length}.` };
+    fields.title = title;
+  }
+  if (opts.kind !== undefined) {
+    if (!(THREADS_POST_KINDS as readonly string[]).includes(opts.kind)) {
+      return { error: `Unknown --kind "${opts.kind}": one of ${THREADS_POST_KINDS.join(', ')}.` };
+    }
+    fields.postKind = opts.kind as ThreadsPostKind;
+  }
+  let notice: string | undefined;
+  if (opts.channel !== undefined && opts.channel.trim()) {
+    const resolved = resolvePostChannel(opts.channel.trim(), home);
+    if (resolved.channel) fields.channel = resolved.channel;
+    if (resolved.notice) notice = resolved.notice;
+  }
+  return notice !== undefined ? { fields, notice } : { fields };
 }
 
 /** Commander's repeatable-option collector for `propose --choice`. */
@@ -313,7 +375,7 @@ function createBoundFromFlags(
   stamp: boolean,
   opts: { title: string; slot: string[]; days?: string; at?: string; mode?: string; timeout?: string; catchup?: string;
     disabled?: boolean; shared?: boolean; notify?: boolean; review?: string; agent?: string; job?: string; app?: string; appTools?: string;
-    condition?: string | false; wakeWhen?: string },
+    condition?: string | false; wakeWhen?: string; model?: string; effort?: string; post?: string[] },
 ): AutomationManifest | null {
   try {
     const agentSlug = (opts.agent ?? '').trim();
@@ -338,6 +400,12 @@ function createBoundFromFlags(
     // Made on this Mac, so approved as written (`localWriteStamps`, owner 2026-11-07): only a risky
     // job from a process that never talks to the owner (an agent run, the Super Agent's crew) waits.
     const risks = stamp ? [] : jobRisks(opts.job ?? '');
+    // The routine's own model and effort (a cheap model for one small job): stored and used on every
+    // run, never dropped. Checked before anything is written.
+    const effort = parseEffortFlag(opts.effort);
+    const model = opts.model?.trim() || null;
+    if (model?.toLowerCase() === 'member') throw new AutomationError('--model member: leave --model out and the routine runs on its member\'s model.');
+    const post = parsePostFlags(opts.post ?? []);
     const actor = memberActorFromEnv().actor === 'agent' ? 'agent' as const : 'session' as const;
     const approveNow = stamp || localWriteStamps(actor, risks);
     registerProject(projectRoot);
@@ -356,6 +424,9 @@ function createBoundFromFlags(
       shared: !!opts.shared,
       notify: opts.notify,
       review: opts.review as ReviewMode | undefined,
+      model,
+      effort,
+      ...(post.length ? { post } : {}),
       ...appOption(root, opts.app),
       ...appToolsOption(opts.appTools),
       ...createConditionInput(opts),
@@ -370,8 +441,9 @@ function createBoundFromFlags(
         member: agentSlug, routine: manifest.slug, by: actor, risks, widened: onCall ? (opts.shared ? ['shared'] : []) : opts.shared ? ['mode', 'shared'] : ['mode'], waits: !approveNow,
       });
     }
+    if (manifest.model || manifest.effort) console.log(chalk.dim(`  Runs on ${manifest.model ?? 'its member\'s model'}${manifest.effort ? ` (${manifest.effort})` : ''}.`));
     if (!approveNow) printOwnerApprovalCard(manifest.slug, risks);
-    else if (!stampedNow) printConditionState(root, manifest);
+    else if (!stampedNow) printPostWait(root, manifest) || printConditionState(root, manifest);
     if (opts.shared) printPublishedPaths(manifest.slug, shareWithAgent(root, manifest.slug, agentSlug));
     return manifest;
   } catch (err) {
@@ -410,6 +482,52 @@ function editCondition(root: string, slug: string, cond: { condition?: string | 
     : `"${slug}" has no condition now: every scheduled fire wakes its agent${approvedNow ? ' (approved on this machine)' : ''}.`);
   if (!approvedNow) {
     warn('  The change waits for the owner: he approves it on its card. Until then its schedule does not fire; Run now still runs its last approved version.');
+    console.log(approvalCardBlock(slug));
+  }
+}
+
+/**
+ * `edit --model|--effort|--post`: a routine's own model and effort, and where its result is ALSO
+ * posted (through its member's own bot). Written in place, never by delete and recreate. Re-stamped
+ * only when it was approved before, nothing but this patch moved, and it posts nowhere new: a post
+ * place waits for the owner's own approval in the app (`needsOwnerConsent`), as the app's own save.
+ */
+function editEnvelope(root: string, slug: string, opts: { model?: string; effort?: string; post?: string[] }): void {
+  const projectRoot = projectRootFor(root);
+  const before = getAutomation(root, slug);
+  if (!before) throw new AutomationError(`No such automation: ${slug}`);
+  if (before.runKind === 'agent') {
+    throw new AutomationError(`"${slug}" is a member, not a routine: change its model with \`dreamcontext agents edit ${slug} --model …\`.`);
+  }
+  // A member's routine (its own file names the member) keeps its own model; a legacy file is its own member.
+  const parts = readManifestParts(before.path);
+  const member = parts.kind === 'bound' ? getAgent(root, parts.job.agent) : null;
+  // A process of one member edits that member's routines only, as `agents edit`.
+  assertOwnMember(memberActorFromEnv().self, member?.slug ?? before.agent ?? slug);
+  const toMember = (v: string | undefined): boolean => v !== undefined && v.trim().toLowerCase() === 'member';
+  if (!member && (toMember(opts.model) || toMember(opts.effort))) {
+    throw new AutomationError(`"${slug}" is its own member: "member" means nothing here. Give a model, or "" for the default.`);
+  }
+  const model = opts.model === undefined ? undefined : toMember(opts.model) ? null : opts.model.trim() || null;
+  const effort = opts.effort === undefined ? undefined : toMember(opts.effort) || !opts.effort.trim() ? null : parseEffortFlag(opts.effort);
+  const post = opts.post?.length ? parsePostFlags(opts.post) : undefined;
+  const wasApproved = checkApproval(projectRoot, before, undefined, 'run').approved;
+  const expected: AutomationManifest = {
+    ...before,
+    ...(model !== undefined ? { model: model ?? member?.model ?? null } : {}),
+    ...(effort !== undefined ? { effort: effort ?? member?.effort ?? null } : {}),
+    ...(post !== undefined ? { post: post.length ? post : undefined } : {}),
+  };
+  const after = updateAutomation(root, slug, member
+    ? { ...(model !== undefined ? { ownModel: model } : {}), ...(effort !== undefined ? { ownEffort: effort } : {}), ...(post !== undefined ? { post } : {}) }
+    : { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(post !== undefined ? { post } : {}) });
+  const restamp = wasApproved && !needsOwnerConsent(after) && manifestHash(expected) === manifestHash(after);
+  if (restamp) approveMadeHere(root, after, new Date());
+  const approvedNow = checkApproval(projectRoot, after, undefined, 'run').approved;
+  const runsOn = `${after.model ?? 'the default model'}${after.effort ? ` (${after.effort})` : ''}`;
+  success(`"${slug}" runs on ${runsOn}${after.post?.length ? `, and posts its result to ${after.post.join(', ')}` : ''}${approvedNow ? ' (approved on this machine)' : ''}.`);
+  if (!approvedNow && !printPostWait(root, after)) {
+    warn('  The change waits for the owner: he approves it on its card. Until then its schedule does not fire.');
     console.log(approvalCardBlock(slug));
   }
 }
@@ -727,6 +845,10 @@ function printRunOutcome(outcome: RunOutcome): void {
   if (outcome.status === 'ok') {
     success(label);
     if (outcome.outputPath) console.log(chalk.dim(`  output: ${outcome.outputPath}`));
+  } else if (outcome.status === 'unclear') {
+    // It ran and published, but never said whether its job worked: not a success to report.
+    warn(`${label}${suffix}`);
+    if (outcome.outputPath) console.log(chalk.dim(`  output: ${outcome.outputPath}`));
   } else if (outcome.status === 'condition-false') {
     // Its condition answered this fire: nothing ran, and that is no failure.
     console.log(`${outcome.slug}: condition not met — no agent ran`);
@@ -760,6 +882,19 @@ function terminalWitness(): ConditionWitness | undefined {
 }
 
 /** What a write says about a condition: approved here, or waiting for the owner's card. */
+/**
+ * A routine that posts its result to a group or channel (`post`) waits for the owner's own approval
+ * in the app (`needsOwnerConsent`): said plainly, with his card, so nobody thinks it already posts.
+ * True when it printed.
+ */
+function printPostWait(root: string, m: AutomationManifest): boolean {
+  if (!m.post?.length) return false;
+  if (checkApproval(projectRootFor(root), m, undefined, 'run').approved) return false;
+  warn(`  It posts its result to ${m.post.join(', ')} through ${m.agent ? `the member's own bot` : 'its own bot'} once the owner approves it on its card (AI Team page). Until then it does not run on its schedule.`);
+  console.log(approvalCardBlock(m.slug));
+  return true;
+}
+
 function printConditionState(root: string, m: AutomationManifest): void {
   if (!m.condition) return;
   if (checkApproval(projectRootFor(root), m, undefined, 'run').approved) return;
@@ -1090,10 +1225,22 @@ function printInstallCheck(check: InstallCheck): void {
   }
 }
 
+/** Only newly created standalone jobs inherit the Codex chat. Bound jobs use their member. */
+export function newAutomationTool(
+  opts: { tool?: string; account?: string },
+  env: NodeJS.ProcessEnv = process.env,
+): { tool?: string; account?: string } {
+  const requested = opts.tool ?? inheritedJobTool(env);
+  if (requested === '' || opts.account === '') throw new AutomationError('Tool and account names cannot be empty.');
+  const { tool, account } = readToolChoice({ tool: requested, account: opts.account });
+  if (account && !tool) throw new AutomationError('--account requires --tool codex or --tool gemini.');
+  return tool ? { tool, ...(account ? { account } : {}) } : {};
+}
+
 export function registerAutomationsCommand(program: Command): void {
   const automations = program
     .command('automations')
-    .description('Scheduled headless claude runs — user-authored, ships fully disabled until installed and approved');
+    .description('Scheduled and on-call agent runs');
 
   automations
     .command('create')
@@ -1115,8 +1262,11 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--at <HH:MM>', 'One-slot shorthand: time, 24h local (e.g. 18:00) (with --days)')
     .option('--mode <sched|call>', 'sched = runs on its schedule (default); call = no schedule, runs only when you call it')
     .option('--photo <path>', `Agent photo, brain-relative under ${AUTOMATION_PHOTOS_DIR}/ (default: initials)`)
-    .option('--model <model>', 'Model override (default: let claude pick; the list: dreamcontext models)')
-    .option('--effort <level>', `Reasoning effort: ${EFFORT_LEVELS.join('|')} (default: let claude pick)`)
+    .option('--tool <tool>', 'For a new agent: claude, codex or gemini. Defaults to Codex in Codex chats, otherwise Claude.')
+    .option('--account <id>', 'Pin the selected tool to an account instead of choosing at run time')
+    .option('--model <model>', 'Model override (see dreamcontext models); with --agent, this routine\'s own model (its member keeps its own)')
+    .option('--effort <level>', `Reasoning effort: ${EFFORT_LEVELS.join('|')}; with --agent, this routine's own`)
+    .option('--post <place>', POST_FLAG_HELP, collectFile, [])
     .option('--timeout <minutes>', `Timeout in minutes, 1-${MAX_TIMEOUT_MINUTES} (default ${DEFAULT_TIMEOUT_MINUTES})`)
     .option('--catchup <hours>', `Catch-up window in hours, 1-${MAX_CATCHUP_HOURS} (default ${DEFAULT_CATCHUP_HOURS})`)
     .option('--prompt-file <path>', 'Read the ## Prompt body from this file instead of the scaffold stub')
@@ -1143,10 +1293,11 @@ export function registerAutomationsCommand(program: Command): void {
     )
     .action((slug: string, opts: {
       title: string; slot: string[]; days?: string; at?: string; mode?: string; photo?: string; model?: string;
+      tool?: string; account?: string;
       effort?: string; timeout?: string;
       catchup?: string; promptFile?: string; disabled?: boolean; shared?: boolean; notify?: boolean;
       learning?: boolean; review?: string; whiteboard?: string; boardOnly?: boolean; agent?: string; job?: string; answer?: string; app?: string; appTools?: string;
-      condition?: string | false; wakeWhen?: string; newMember?: boolean;
+      condition?: string | false; wakeWhen?: string; newMember?: boolean; post?: string[];
     }) => {
       const root = ensureContextRoot();
       if (opts.agent === undefined && refuseUnmeantMember(root, slug, opts)) return;
@@ -1162,6 +1313,11 @@ export function registerAutomationsCommand(program: Command): void {
       // agent run or the Super Agent's crew creates is judged on what was written (`judgeAgentCreate`,
       // `jobRisks`): made on this Mac, so it stamps unless a background process wrote risky text.
       const stamp = !createNeedsOwner() || gate.question !== null;
+      if (opts.agent !== undefined && (opts.tool !== undefined || opts.account !== undefined)) {
+        error('A routine uses its existing agent’s tool and account (its own --model and --effort are fine). Drop --tool and --account.');
+        process.exitCode = 1;
+        return;
+      }
       if (opts.agent !== undefined) {
         const created = createBoundFromFlags(root, slug, stamp, opts);
         if (created) recordRoutineCreated(root, gate, created);
@@ -1196,6 +1352,7 @@ export function registerAutomationsCommand(program: Command): void {
         const slots = mode !== 'call' && slotSpecs.length > 0 ? parseSlotFlags(slotSpecs, new Date()) : undefined;
         const days = parseDaysFlag(opts.days ?? 'daily');
         const effort = parseEffortFlag(opts.effort);
+        const post = parsePostFlags(opts.post ?? []);
         let prompt: string | undefined;
         if (opts.promptFile) {
           if (!existsSync(opts.promptFile)) {
@@ -1203,7 +1360,10 @@ export function registerAutomationsCommand(program: Command): void {
           }
           prompt = readFileSync(opts.promptFile, 'utf-8');
         }
+        const choice = newAutomationTool(opts);
+        if (choice.tool && whiteboard) throw new AutomationError('Whiteboard agents require --tool claude.');
         let manifest = createAutomation(root, {
+          ...choice,
           slug,
           title: opts.title,
           mode,
@@ -1234,6 +1394,7 @@ export function registerAutomationsCommand(program: Command): void {
           ...(opts.boardOnly ? { boardOnly: true } : {}),
           ...appOption(root, opts.app),
           ...appToolsOption(opts.appTools),
+          ...(post.length ? { post } : {}),
           ...createConditionInput(opts),
         });
 
@@ -1256,11 +1417,13 @@ export function registerAutomationsCommand(program: Command): void {
         const judged = stamp || !createNeedsOwner() ? null : judgeAgentCreate(projectRoot, manifest);
         const wantsStamp = stamp || (judged?.ok ?? false);
         // A condition stamps only with the owner's own terminal as its witness (C2); else it waits.
-        const stamped = wantsStamp && approveMadeHere(root, manifest, new Date(), undefined, undefined, terminalWitness());
+        // What the registry now holds: a routine that posts (consent) or a condition nobody witnessed waits.
+        const stamped = wantsStamp && approveMadeHere(root, manifest, new Date(), undefined, undefined, terminalWitness())
+          && approvedAsItStands(root, manifest);
 
         success(`Automation created: automations/${manifest.slug}.md${stamped ? ' (approved on this machine)' : ''}.`);
         if (!wantsStamp) printOwnerApprovalCard(manifest.slug, judged?.risks ?? []);
-        else if (!stamped) printConditionState(root, manifest);
+        else if (!stamped) printPostWait(root, manifest) || printConditionState(root, manifest);
         if (manifest.whiteboard) {
           console.log(chalk.dim(`  Home board: ${manifest.whiteboard}. Every run is scoped to that board.`));
         }
@@ -1410,6 +1573,7 @@ export function registerAutomationsCommand(program: Command): void {
             : chalk.red(' · board not found, runs are refused')}`,
         );
       }
+      console.log(`  tool: ${manifest.tool ?? 'claude'}${manifest.account ? ' · ' + manifest.account : ''}`);
       console.log(`  model: ${manifest.model ?? '(default)'}`);
       console.log(`  effort: ${manifest.effort ?? '(default)'}`);
       console.log(`  timeout: ${manifest.timeoutMinutes}m · catchup: ${manifest.catchupHours}h`);
@@ -1744,10 +1908,13 @@ export function registerAutomationsCommand(program: Command): void {
     .argument('<slug>', 'Automation slug')
     .argument('<text>', 'What is IMPORTANT about this run, in skimmable markdown (one list item per line)')
     .description('Post to this automation\'s channel (a run calls this about itself)')
-    .option('--file <path>', 'Brain-relative path to attach (repeatable, max 4)', collectFile, [])
+    .option('--file <path>', 'Brain-relative path to attach (repeatable, max 4): it also goes to the routine\'s places (Slack, Telegram) with the text, so put the text and every file in ONE post; a file that does not go is named with why', collectFile, [])
     .option('--kv <pair>', `A key=value summary row (repeatable, max ${THREAD_SUMMARY_MAX_ROWS})`, collectKv, [])
     .option('--run <id>', 'The run this belongs to (default: this run, from the environment)')
-    .action((slug: string, text: string, opts: { file: string[]; kv: ThreadSummaryRow[]; run?: string }) => {
+    .option('--title <text>', `Threads: the post's title, plain text (at most ${THREADS_TITLE_MAX} characters; the run's first post only)`)
+    .option('--kind <kind>', `Threads: what it is, ${THREADS_POST_KINDS.join('|')} (the run's first post only)`)
+    .option('--channel <id>', 'Threads: the channel it belongs to (`dreamcontext threads channels`); none fits: leave it out (All)')
+    .action(async (slug: string, text: string, opts: { file: string[]; kv: ThreadSummaryRow[]; run?: string; title?: string; kind?: string; channel?: string }) => {
       if (refuseOtherAgent(slug, 'post')) return;
       const root = ensureContextRoot();
       try {
@@ -1776,6 +1943,14 @@ export function registerAutomationsCommand(program: Command): void {
           process.exitCode = 1;
           return;
         }
+        // A file that is not there is refused before anything is written: a post that lists it
+        // would read as sent, in the thread and in every place the result goes.
+        const missing = opts.file.map((f) => f.trim()).filter((f) => f && !existsSync(resolve(root, f)));
+        if (missing.length) {
+          error(`No such file: ${missing.join(', ')} (a --file path is relative to the brain folder, _dream_context/).`);
+          process.exitCode = 1;
+          return;
+        }
         // Resolution order: what you were told, then what your environment
         // knows, then the newest run already in the channel. The env vars are
         // HINTS — the slug is still a required positional and is still
@@ -1792,6 +1967,22 @@ export function registerAutomationsCommand(program: Command): void {
           process.exitCode = 1;
           return;
         }
+        // Threads (plan threads, C3): --title/--kind/--channel ride the run's FIRST agent entry,
+        // which is what the feed reads as the post. Refused before anything is written.
+        // A follow-up drops these fields anyway, so only the first agent entry can be refused
+        // for a bad --title or --kind.
+        const wantsThreadFields = opts.title !== undefined || opts.kind !== undefined
+          || (opts.channel !== undefined && opts.channel.trim() !== '');
+        const firstAgentEntry = wantsThreadFields
+          && !readThread(root, slug, { runId }).some((e) => e.kind === 'agent');
+        const threadFields: ReturnType<typeof threadsPostFields> = firstAgentEntry
+          ? threadsPostFields(opts)
+          : { fields: {} };
+        if ('error' in threadFields) {
+          error(threadFields.error);
+          process.exitCode = 1;
+          return;
+        }
         // A post from the run's own child is stamped with the run's key (plan Y3, AA3): only the
         // parent runner, which minted the key, can verify it; nothing else forwards.
         const stampKey = process.env[RUN_POST_STAMP_ENV];
@@ -1803,9 +1994,15 @@ export function registerAutomationsCommand(program: Command): void {
           files: opts.file,
           ...(opts.kv.length > 0 ? { summary: opts.kv } : {}),
           via: 'cli',
+          ...(firstAgentEntry ? threadFields.fields : {}),
           ...(ownRun ? { runStamp: (id: string, hash: string) => runPostStamp(stampKey!, id, hash) } : {}),
         });
         success(`Posted to "${slug}".`);
+        if (wantsThreadFields && !firstAgentEntry) {
+          console.log(chalk.dim('  --title, --kind and --channel apply to the run\'s first post only: this one is a follow-up in its thread.'));
+        } else if (firstAgentEntry && threadFields.notice) {
+          console.error(threadFields.notice);
+        }
         console.log(chalk.dim(`  run ${runId} · entry ${entry.id}`));
         if (entry.files?.length) console.log(chalk.dim(`  files: ${entry.files.join(', ')}`));
         if (entry.summary?.length) {
@@ -1816,6 +2013,23 @@ export function registerAutomationsCommand(program: Command): void {
         // indistinguishable from one that was never written to.
         const pruned = pruneThreads(root, slug);
         if (pruned > 0) console.log(chalk.dim(`  pruned ${pruned} day file${pruned === 1 ? '' : 's'} past retention.`));
+        // slack-uye-botlari C5: a Super routine's handed-over fire also reaches its places, once,
+        // with the post's files. What did not land is said here AND in the thread, never only "sent".
+        const outward = await postSuperRoutineResult(root, manifest, text, { ...(entry.files?.length ? { files: entry.files } : {}) });
+        if (outward.outcome === 'sent') {
+          const missed = noteUndelivered(root, slug, runId, outward.report, 'cli');
+          for (const r of outward.report) {
+            if (r.text && !r.notSent.length) console.log(chalk.dim(`  also sent to ${r.place}${r.sent.length ? ` with ${r.sent.join(', ')}` : ''}.`));
+          }
+          for (const line of missed) console.error(chalk.yellow(`  ${line}`));
+          if (missed.length) process.exitCode = 1;
+        } else if (outward.outcome === 'spent') {
+          console.error(chalk.yellow("  not sent to this routine's places: this run's result already went out with an earlier post (one post per run). Put the text and every --file in ONE post."));
+          if (entry.files?.length) process.exitCode = 1;
+        } else if (outward.outcome === 'failed') {
+          console.error(chalk.yellow(`  not sent to this routine's places: ${outward.why ?? 'no cause was reported'}`));
+          process.exitCode = 1;
+        }
       } catch (err) {
         handleAutomationsError(err);
       }
@@ -1966,7 +2180,7 @@ export function registerAutomationsCommand(program: Command): void {
   automations
     .command('session')
     .argument('<slug>', 'Automation slug')
-    .description('Show the claude session a run actually had — its turns, tool calls, and errors')
+    .description('Show the session for a run, including turns, tool calls and errors')
     .option('--run <n>', 'Which run, newest first (default: the most recent one that has a session)')
     .option('--path', 'Print only the transcript path')
     .option('--json', 'Emit the parsed session as JSON')
@@ -1983,7 +2197,7 @@ export function registerAutomationsCommand(program: Command): void {
         process.exitCode = 1;
         return;
       }
-      const resolved = resolveRunSession(cache, { runNumber });
+      const resolved = resolveRunSession(cache, { runNumber, slug, projectRoot: dirname(root) });
       if (!resolved) {
         if (runNumber !== undefined) {
           // An explicitly-named run that does not exist is a user error, and
@@ -2021,7 +2235,7 @@ export function registerAutomationsCommand(program: Command): void {
       console.log(header(`Session: ${slug} · run #${resolved.runNumber}`));
       console.log(`  fired: ${ev.firedAt} · status: ${ev.status}`);
       if (ev.error) console.log(chalk.red(`  error: ${ev.error}`));
-      console.log(`  session: ${resolved.sessionId ?? chalk.dim('(none recorded — the run never reached a claude session)')}`);
+      console.log(`  session: ${resolved.sessionId ?? chalk.dim('(no session recorded)')}`);
       if (ev.costUsd !== null || ev.numTurns !== null) {
         const bits = [
           ev.numTurns !== null ? `${ev.numTurns} turns` : null,
@@ -2035,7 +2249,7 @@ export function registerAutomationsCommand(program: Command): void {
         // A missing transcript is normal, not a fault: `claude` writes one only
         // once a session has produced a turn, and nothing in dreamcontext owns
         // that file's lifetime.
-        console.log(chalk.dim('  transcript: not on disk (never written, or pruned by claude).'));
+        console.log(chalk.dim('  transcript: unavailable on this Mac.'));
         if (ev.outputPath) console.log(chalk.dim(`  output document: ${ev.outputPath}`));
         return;
       }
@@ -2307,20 +2521,25 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--agent <member>', 'Make this automation a routine of an existing member, in place: schedule, history and thread stay; its prompt becomes the job. It waits for the owner\'s card unless he approved it before and this is his own chat or terminal')
     .option('--no-agent', 'Detach a routine from its member: it becomes its own AI Team member (an agent session adds --new-member)')
     .option('--new-member', 'With --no-agent: yes, it becomes a new AI Team member')
-    .action((slug: string, opts: { appTools?: string; condition?: string | false; wakeWhen?: string; agent?: string | false; newMember?: boolean }) => {
+    .option('--model <model>', 'A routine\'s own model (a cheap one for a small job); "member" runs it on its member\'s model again. Edit in place: never delete and recreate a routine to change it')
+    .option('--effort <level>', `A routine's own reasoning effort: ${EFFORT_LEVELS.join('|')}, or "member"`)
+    .option('--post <place>', POST_FLAG_HELP, collectFile, [])
+    .action((slug: string, opts: { appTools?: string; condition?: string | false; wakeWhen?: string; agent?: string | false; newMember?: boolean; model?: string; effort?: string; post?: string[] }) => {
       const root = ensureContextRoot();
       try {
         const cond = conditionFlags(opts);
+        const envelope = opts.model !== undefined || opts.effort !== undefined || (opts.post?.length ?? 0) > 0;
         if (opts.agent !== undefined) {
-          if (opts.appTools !== undefined || cond.condition !== undefined || cond.conditionWake !== undefined) {
-            throw new AutomationError('--agent / --no-agent is an edit of its own: change the condition or app tools in a second edit.');
+          if (opts.appTools !== undefined || cond.condition !== undefined || cond.conditionWake !== undefined || envelope) {
+            throw new AutomationError('--agent / --no-agent is an edit of its own: change the rest in a second edit.');
           }
           editMember(root, slug, opts.agent, !!opts.newMember);
           return;
         }
-        if (opts.appTools === undefined && cond.condition === undefined && cond.conditionWake === undefined) {
-          throw new AutomationError('Nothing to change: pass --agent, --no-agent, --app-tools, --condition, --no-condition or --wake-when.');
+        if (opts.appTools === undefined && cond.condition === undefined && cond.conditionWake === undefined && !envelope) {
+          throw new AutomationError('Nothing to change: pass --model, --effort, --post, --agent, --no-agent, --app-tools, --condition, --no-condition or --wake-when.');
         }
+        if (envelope) editEnvelope(root, slug, opts);
         if (opts.appTools !== undefined) {
           const list = String(opts.appTools ?? '').split(',').map((x) => x.trim()).filter(Boolean);
           const out = setAppTools(root, slug, list);
@@ -2492,7 +2711,7 @@ export function registerAutomationsCommand(program: Command): void {
         // A Super turn or a Telegram outflow is approved only on his AI Team page or by his own
         // Super's `super schedule` (super-rutin C2): a terminal cannot prove who is typing.
         if (needsOwnerConsent(manifest)) {
-          error(`"${slug}" sends its work to the Super or to Telegram: approve it on the AI Team page in the app.`);
+          error(`"${slug}" sends its work to the Super, to Telegram, or to a group or Slack channel (post): approve it on the AI Team page in the app.`);
           process.exitCode = 1;
           return;
         }

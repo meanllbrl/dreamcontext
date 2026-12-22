@@ -404,6 +404,13 @@ describe('`super delegate` arguments', () => {
     expect(delegateArgs({ prompt: 'go' })).not.toHaveProperty('childId');
   });
 
+  it('keeps the pinned account only beside another tool, and only a safe id (model-bilgisi)', () => {
+    expect(delegateArgs({ prompt: 'go', tool: 'codex', account: 'acct-1a2b3c' })).toMatchObject({ ok: true, account: 'acct-1a2b3c' });
+    expect(delegateArgs({ prompt: 'go', account: 'primary' })).not.toHaveProperty('account');
+    expect(delegateArgs({ prompt: 'go', tool: 'codex', account: '../x' })).not.toHaveProperty('account');
+    expect(delegateArgs({ prompt: 'go', tool: 'codex', account: 'a b' })).not.toHaveProperty('account');
+  });
+
   it('needs a prompt; an agent may only start basic, plan or develop; titles are one clean line', () => {
     expect(delegateArgs({})).toEqual({ ok: false, error: 'no_prompt' });
     expect(delegateArgs({ prompt: 'go', mode: 'super' })).toMatchObject({ ok: true, mode: 'basic' });

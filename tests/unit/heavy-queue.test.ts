@@ -118,10 +118,9 @@ describe('countRelatedTests', () => {
 });
 
 describe('fastSlotLimit', () => {
-  it('stays bounded, narrows under load, and gives way to the heat rule', () => {
-    expect(fastSlotLimit(2, false)).toBe(2);
-    expect(fastSlotLimit(2, true)).toBe(1);
-    expect(fastSlotLimit(1, false)).toBe(0);
+  it('keeps its own two slots at any load, and gives way only to a hard stop', () => {
+    expect(fastSlotLimit(false)).toBe(2);
+    expect(fastSlotLimit(true)).toBe(0);
   });
 });
 
@@ -225,7 +224,7 @@ describe('builder heavy in two lines', () => {
   let limit: number;
   const deps = (): BuilderDeps => ({
     cwd: () => root, print: () => {}, printErr: (l) => err.push(l), ps: () => '', kill: () => {},
-    heavySlotDir: () => slots, heavyLimit: async () => limit, machineBusy: () => false,
+    heavySlotDir: () => slots, heavyLimit: async () => limit,
   });
   const lock = () => heavyLockPath(root);
 

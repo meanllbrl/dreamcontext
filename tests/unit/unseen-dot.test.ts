@@ -82,6 +82,9 @@ describe('a chat session finishing a turn', () => {
     s.minimized = minimized;
     const ws = FakeWebSocket.all[FakeWebSocket.all.length - 1];
     ws.open();
+    // A prompt he typed opens the turn: since okunmadi-sayisi C10 (dd02fa3ba) only its answer
+    // raises the dot; a turn the server or the app opened by itself does not.
+    expect(s.send('is it done?')).toBe(true);
     ws.frame(result);
     return s.attention;
   }

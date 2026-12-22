@@ -12,7 +12,10 @@ import { groupSuperEventTurns, superEventOf } from './superHandover';
  */
 
 export interface ReadMark { key: string; ts: number }
-export interface ReadMarks { since: number; read: readonly ReadMark[] }
+/** `seenAt` (2026-12-11): the chat's ONE read line, shared by every device. He saw the bottom of
+ *  the chat (here, on the phone, on the Mac) or wrote in it at that time: everything older is read.
+ *  The phone list's count reads the same line on the server (`unseenReplies`). */
+export interface ReadMarks { since: number; read: readonly ReadMark[]; seenAt?: number }
 
 export interface UnreadUnit {
   key: string;
@@ -76,25 +79,33 @@ export function unreadUnits(
     /** A member Super's turns for main Super (plan-r10 1, `mainBatches`): main-handed work is never
      *  the owner's to read, so nothing under such a batch (its event line, its prose) is a unit. */
     mainBatches?: readonly string[];
+    /** Where a new conversation opens after a handoff (groupSuperEventTurns `breaks`). */
+    breaks?: ReadonlySet<string>;
+    /** The event turns whose verdict raised his count on the server (notice.ts, okunmadi-sayisi
+     *  C4/D7). Given: an event turn is a unit only when its batch is here, nothing under a silent
+     *  one is, and a turn's prose is ONE unit (its last block), as the server counts one reply per
+     *  turn. Absent (an older server, a phone mirror): every event turn and every block, as before. */
+    countBatches?: readonly string[];
   },
 ): UnreadUnit[] {
   const folded = new Set<string>();
   const anchors = new Map<string, string>();
   /** Items under a main batch: the event turn itself and every item up to the next user item. */
   const forMain = new Set<string>();
+  if (opts.countBatches) return countedUnits(items, { ...opts, countBatches: opts.countBatches });
   if (opts.mainBatches?.length) {
     const main = new Set(opts.mainBatches);
-    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(items.map((it) => it.id)) });
+    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(items.map((it) => it.id)), breaks: opts.breaks });
     let open: string | null = null;
     for (const it of items) {
       const g = groups.get(it.id);
       if (g) { open = g.batch !== null && main.has(g.batch) ? g.anchor : null; if (open) forMain.add(it.id); continue; }
-      if (it.kind === 'user') open = null;
+      if (it.kind === 'user' || opts.breaks?.has(it.id)) open = null;
       if (open) forMain.add(it.id);
     }
   }
   if (opts.fold) {
-    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set() });
+    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(), breaks: opts.breaks });
     const textIds = new Set(items.filter((it) => it.kind === 'text' && it.done && it.text?.trim()).map((it) => it.id));
     const textOf = new Map(items.map((it) => [it.id, it.text ?? '']));
     for (const g of groups.values()) {
@@ -116,6 +127,59 @@ export function unreadUnits(
     const anchor = anchors.get(it.id);
     if (anchor) units.push({ key: anchor, ts, itemId: it.id, question: null });
     else if (it.kind === 'text' && it.done && it.text?.trim() && !folded.has(it.id)) units.push({ key: `t:${keyOf(it)}`, ts, itemId: it.id, question: null });
+  }
+  for (const q of opts.openQuestions) units.push({ key: `q:${q.id}`, ts: q.createdAt, itemId: null, question: q.id });
+  return units.sort((a, b) => a.ts - b.ts);
+}
+
+/**
+ * The units under the server's verdict (okunmadi-sayisi C4, D7): ONE unit per turn that raised his
+ * count, as the server counts it. A turn he opened (his message) is its last finished prose block.
+ * A server-opened turn (an event, an owed answer) is a unit only when its batch is in
+ * `countBatches`: on its event line when the pane folds (the line it is folded under, when a
+ * repeat folded it into an earlier one), else its last prose block. Nothing under a silent or a
+ * main-work turn is a unit. Open questions are units as always.
+ */
+function countedUnits(
+  items: readonly UnreadItem[],
+  opts: { fold: boolean; ownerBatches: readonly string[]; openQuestions: ReadonlyArray<{ id: string; createdAt: number }>; mainBatches?: readonly string[]; breaks?: ReadonlySet<string>; countBatches: readonly string[] },
+): UnreadUnit[] {
+  const counting = new Set(opts.countBatches);
+  const main = new Set(opts.mainBatches ?? []);
+  // Every server turn on its own (nothing folded), to know where each one starts.
+  const { groups: turns } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(items.map((it) => it.id)), breaks: opts.breaks });
+  // The line each item is drawn under when the pane folds (a repeat folds into an earlier line).
+  const lineOf = new Map<string, { anchor: string; full: boolean }>();
+  if (opts.fold) {
+    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(), breaks: opts.breaks });
+    for (const g of groups.values()) for (const id of [g.anchor, ...g.folded]) lineOf.set(id, { anchor: g.anchor, full: g.full });
+  }
+  const units: UnreadUnit[] = [];
+  let opened = false;
+  /** The running turn: does it count, and where its prose unit sits in `units` (-1 = none yet). */
+  let counts = false;
+  let prose = -1;
+  for (const it of items) {
+    const turn = turns.get(it.id);
+    if (turn) {
+      opened = true;
+      counts = turn.batch !== null && counting.has(turn.batch) && !main.has(turn.batch);
+      prose = -1;
+      const line = lineOf.get(it.id);
+      if (counts && line && !line.full) {
+        // Drawn as a line: the line is the unit, its prose stays behind it.
+        units.push({ key: `e:${msgRef(`b|${turn.batch}`)}`, ts: it.ts ?? 0, itemId: line.anchor, question: null });
+        counts = false;
+      }
+      continue;
+    }
+    if (it.kind === 'user') { opened = true; counts = true; prose = -1; continue; }
+    if (opts.breaks?.has(it.id)) { counts = false; prose = -1; }
+    if (!opened || !counts) continue;
+    if (it.kind !== 'text' || !it.done || !it.text?.trim()) continue;
+    const unit: UnreadUnit = { key: `t:${keyOf(it)}`, ts: it.ts ?? 0, itemId: it.id, question: null };
+    if (prose >= 0) units[prose] = unit;
+    else { units.push(unit); prose = units.length - 1; }
   }
   for (const q of opts.openQuestions) units.push({ key: `q:${q.id}`, ts: q.createdAt, itemId: null, question: q.id });
   return units.sort((a, b) => a.ts - b.ts);
@@ -171,15 +235,16 @@ export const SAME_MESSAGE_MS = 3 * 60_000;
 
 /** What is still unread. Null marks (not loaded yet) flag nothing: no flash of false dots. A
  *  unit with no time cannot be placed against the record, so it is never flagged. */
-export function unreadOf(units: readonly UnreadUnit[], marks: ReadMarks | null): UnreadUnit[] {
+export function unreadOf(units: readonly UnreadUnit[], marks: ReadMarks | null, ownerAt = 0): UnreadUnit[] {
   if (!marks) return [];
+  const floor = readFloor(marks, ownerAt);
   const times = new Map<string, number[]>();
   for (const m of marks.read) {
     const held = times.get(m.key);
     if (held) held.push(m.ts); else times.set(m.key, [m.ts]);
   }
   return units.filter((u) => {
-    if (u.ts <= marks.since) return false;
+    if (u.ts <= floor) return false;
     return !times.get(u.key)?.some((t) => Math.abs(u.ts - t) <= SAME_MESSAGE_MS);
   });
 }
@@ -216,21 +281,114 @@ export function firstMountedRow(units: readonly Pick<UnreadUnit, 'itemId'>[], mo
   return units.findIndex((u, i) => mounted[i] && u.itemId);
 }
 
+/**
+ * The chat's read line (2026-12-11, owner: "Selam 21:37" he had long answered sat under the
+ * Unread line): the record's start, the newest time he saw the chat's bottom on any device
+ * (`seenAt`), and his own newest message here (`ownerAt`: writing is reading what came before).
+ * A message at or before it is read whatever the per-message marks say.
+ */
+export function readFloor(marks: Pick<ReadMarks, 'since' | 'seenAt'>, ownerAt = 0): number {
+  return Math.max(marks.since, marks.seenAt ?? 0, ownerAt);
+}
+
+/**
+ * How long the chat's bottom must stay on screen before everything up to it is read (owner
+ * 2026-12-13: "Ben mesaj attıysam ve en aşağıya bir kere kaydıysam öncekilerin hepsini
+ * okumuşumdur"; he had sent a message, was at the bottom, left, and came back to an old Unread
+ * line far above). `arrived`: the view reached the bottom by a scroll (his finger, the jump
+ * button, his own send landing): read at once. Waiting the dwell there lost the read whenever he
+ * left within a second of getting to the bottom, and the next opening landed on the first of
+ * everything he had just scrolled past. `resting`: the bottom is simply still on screen when
+ * something else changed (a message arrived, the window came back): the dwell, as for a message.
+ */
+export function bottomReadDelay(how: 'arrived' | 'resting'): number {
+  return how === 'arrived' ? 0 : DWELL_MS;
+}
+
+/**
+ * His own message just sent in this pane moves the chat's ONE read line on the server too, not
+ * only this pane's: writing is reading what came before, on every device and after a reload.
+ * Never for the message found when the pane opened (`before` 0 = nothing known yet): moving the
+ * line to now for an old message would read the replies that came after it.
+ */
+export function ownSendMovesLine(before: number, now: number): boolean {
+  return before > 0 && now > before;
+}
+
+/** The openings of every user turn the server or the app writes by itself (a limit-reset
+ *  continue, a restart note, an interrupt, a run report, a card receipt). MIRRORED from the
+ *  server's `isServerContinuationText` (src/lib/usage-readers.ts), pinned by
+ *  tests/unit/chat-row-state.test.ts: nobody typed these, so they read nothing. */
+export const SERVER_WRITTEN_OPENINGS = [
+  '[Request interrupted', '[ran in chat]', '[delegated-session event]', 'The previous turn ', 'Your previous turn was stopped',
+  'The "Go to development" hand-off', '[dreamcontext server] ',
+  'The usage limit that stopped this chat has reset.', '[dreamcontext] The app was restarted while you were', '[server] ',
+  '[secret submitted', 'Checklist: ', 'MCP connected: ', 'MCP skipped: ', 'Stop hook feedback:', '[super answer]', '[super owed]',
+  '[super recap]', '[super handover]', '[super fresh]', '<dreamcontext-card-feedback>', '<super-undelivered>',
+  // A rotated pane's fresh session (context-watch.ts `handoffContinuePrompt`): an order to the agent.
+  'Handoff: ',
+] as const;
+
+/** A user turn nobody typed (a super event or a server-written turn). */
+export function serverWrote(text: string): boolean {
+  const words = text.trimStart();
+  return !!superEventOf(words) || SERVER_WRITTEN_OPENINGS.some((p) => words.startsWith(p));
+}
+
+/** Did the turn that just ended start with a prompt the owner typed? Its opening is the newest
+ *  user item; a server-written one, or none, is not his (okunmadi-sayisi C10). */
+export function turnAnswersOwner(items: ReadonlyArray<{ kind: string; text?: string; superEvent?: unknown; serverPrompt?: unknown }>): boolean {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind !== 'user') continue;
+    return !it.superEvent && !it.serverPrompt && !serverWrote(it.text ?? '');
+  }
+  return false;
+}
+
+/**
+ * How the chat draws a user turn the server or the app wrote by itself, other than a `[super …]`
+ * event (its own chip, ChatPane) and a card answer (its receipt): `fresh`, the handoff of a rotated
+ * pane, is one quiet "New session" line; every other one is drawn as nothing. Null: a turn someone
+ * typed, drawn as his bubble. Owner 2026-12-12 (phone screenshot): the handoff prompt, English and
+ * meant for the agent, sat at the top of his Super chat as if he had written it. The agent still
+ * receives every one of these; only the drawing changes.
+ */
+export function injectedTurnOf(text: string): 'fresh' | 'hidden' | null {
+  const words = text.trimStart();
+  if (superEventOf(words) || words.startsWith('[super answer]')) return null;
+  if (!SERVER_WRITTEN_OPENINGS.some((p) => words.startsWith(p))) return null;
+  return words.startsWith('Handoff: ') ? 'fresh' : 'hidden';
+}
+
+/** When the owner last wrote in the chat: his newest own message (never a turn nobody typed). */
+export function ownerWroteAt(items: readonly UnreadItem[]): number {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind !== 'user' || !(typeof it.ts === 'number' && it.ts > 0)) continue;
+    if (serverWrote(it.text ?? '')) continue;
+    return it.ts;
+  }
+  return 0;
+}
+
 /** Add-only, like the server's merge, so a slow answer cannot bring a dot back. */
 export function withRead(marks: ReadMarks, read: readonly ReadMark[]): ReadMarks {
-  return { since: marks.since, read: [...marks.read, ...read] };
+  return { ...marks, read: [...marks.read, ...read] };
 }
 
 export function mergeMarks(a: ReadMarks, b: ReadMarks): ReadMarks {
   const byId = new Map([...a.read, ...b.read].map((m) => [`${m.key}|${m.ts}`, m]));
-  return { since: Math.max(a.since, b.since), read: [...byId.values()] };
+  const seenAt = Math.max(a.seenAt ?? -1, b.seenAt ?? -1);
+  return { since: Math.max(a.since, b.since), read: [...byId.values()], ...(seenAt >= 0 ? { seenAt } : {}) };
 }
 
 /** A body of the marks or null, read off the wire. */
 export function readMarksOf(raw: unknown): ReadMarks | null {
   const o = raw as Partial<ReadMarks> | null;
   if (!o || typeof o !== 'object' || typeof o.since !== 'number' || !Array.isArray(o.read)) return null;
-  return { since: o.since, read: o.read.filter((m) => m && typeof m.key === 'string' && typeof m.ts === 'number') };
+  const seenAt = typeof o.seenAt === 'number' && Number.isFinite(o.seenAt) && o.seenAt >= 0 ? o.seenAt : null;
+  return { since: o.since, read: o.read.filter((m) => m && typeof m.key === 'string' && typeof m.ts === 'number'), ...(seenAt !== null ? { seenAt } : {}) };
 }
 
 // ─── The jump ────────────────────────────────────────────────────────────────────

@@ -13,7 +13,7 @@ import type {
 import { isCardColor, type CardColor, type WidgetPayload, type WidgetSize } from '../../lib/whiteboardWidgets';
 import { readWidgetPayload } from './widgetModel';
 import { designPresetBox } from './boardDesign';
-import type { DesignElementLike } from '../../lib/whiteboardDesign';
+import type { BoardDesign, DesignElementLike } from '../../lib/whiteboardDesign';
 import { isPresetBox, placeSizePicker, resizeInPlace, snapAfterGesture, widgetSizeOf, type WidgetGeometry } from './widgetSize';
 
 export interface SizePickerState {
@@ -204,11 +204,12 @@ function patchWidget(
 }
 
 /** The size control (A17): S / M / L / XL on the selected widget. */
-export function setWidgetSize(api: ExcalidrawImperativeAPI, elementId: string, size: WidgetSize): void {
+export function setWidgetSize(api: ExcalidrawImperativeAPI, elementId: string, size: WidgetSize, design?: BoardDesign | null): void {
   patchWidget(api, elementId, (cur, payload) => {
     const { size: _size, ...box } = resizeInPlace(cur, size);
-    // A screen or frame design card keeps its design's aspect at every preset width.
-    const aspect = designPresetBox(api.getSceneElements() as unknown as readonly DesignElementLike[], elementId, box.width);
+    // A screen or frame design card keeps its design's aspect at every preset width (a library
+    // instance's from its library master, through the board's design).
+    const aspect = designPresetBox(api.getSceneElements() as unknown as readonly DesignElementLike[], elementId, box.width, design);
     return { ...box, ...(aspect ?? {}), customData: { ...(cur.customData ?? {}), dc: { ...payload, size } } };
   });
 }

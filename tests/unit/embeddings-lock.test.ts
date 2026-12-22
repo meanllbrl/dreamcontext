@@ -1,12 +1,11 @@
 // Embedding-cache writes are serialized per vault (HYBRID DELTA a/b, task: the notch Assistant
 // answers without the plumbing). Several processes refresh ONE cache — a hook per prompt, the
-// server's index build, sleep, `embed refresh` — and a plain load → modify → save let the later
+// sleep, `embed refresh` — and a plain load → modify → save let the later
 // save drop the earlier one's vectors. These pin the fix:
 //   • two concurrent refreshes both land their chunks (no lost vectors);
 //   • a held lock makes the hook path (waitForLock:false) return at once, writing nothing;
 //   • a waiting writer gives up after its bounded spin, throws, and writes nothing;
-//   • a prune never evicts a vector another writer added mid-refresh;
-//   • a failed index build is not re-fired inside the 30-minute cooldown.
+//   • a prune never evicts a vector another writer added mid-refresh.
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -17,9 +16,6 @@ import {
   refreshEmbeddings, embeddingCacheLockPath, EmbeddingLockBusyError,
 } from '../../src/lib/embeddings/store.js';
 import { acquireFileLock, releaseFileLock } from '../../src/lib/file-lock.js';
-import {
-  startIndexBuild, ensureIndexBuilt, _resetIndexRuns, INDEX_BUILD_ERROR_COOLDOWN_MS,
-} from '../../src/server/routes/embeddings.js';
 import { readE5 } from './_shard-fixture.js';
 
 let root: string;
@@ -47,7 +43,6 @@ function gatedEmbedder() {
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'dc-embed-lock-'));
-  _resetIndexRuns();
 });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
@@ -134,56 +129,5 @@ describe('refreshEmbeddings — per-vault write lock', () => {
     const res = await refreshEmbeddings(root, [a], embed, {});
     expect(Object.keys(cacheOnDisk().docs)).toEqual(['knowledge/alpha']);
     expect(res?.stats.evicted).toBeGreaterThan(0);
-  });
-});
-
-describe('startIndexBuild — single flight + error cooldown', () => {
-  it('a failed build is not re-fired inside the cooldown (injected failing embedder)', async () => {
-    doc('alpha', '# Alpha\n\nApples.\n');
-    let calls = 0;
-    const failing = async (): Promise<Float32Array[] | null> => { calls += 1; throw new Error('model exploded'); };
-    let t = 1_000_000;
-    const now = () => t;
-
-    const first = startIndexBuild(root, { embed: failing, now });
-    expect(first.started).toBe(true);
-    await first.done;
-    expect(first.run.state).toBe('error');
-
-    t += 60_000; // a second spawn, a minute later
-    const second = startIndexBuild(root, { embed: failing, now });
-    expect(second.started).toBe(false);
-    expect(calls).toBe(1);
-
-    // The explicit Build button is never held back by it.
-    const explicit = startIndexBuild(root, { embed: failing, now, ignoreCooldown: true });
-    expect(explicit.started).toBe(true);
-    await explicit.done;
-
-    t += INDEX_BUILD_ERROR_COOLDOWN_MS + 1; // past the cooldown → retried
-    const later = startIndexBuild(root, { embed: failing, now });
-    expect(later.started).toBe(true);
-    await later.done;
-    expect(calls).toBe(3);
-  });
-
-  it('two starts during one build start one build', async () => {
-    doc('alpha', '# Alpha\n\nApples.\n');
-    const g = gatedEmbedder();
-    const a = startIndexBuild(root, { embed: g.embed });
-    const b = startIndexBuild(root, { embed: g.embed });
-    expect(a.started).toBe(true);
-    expect(b.started).toBe(false);
-    g.release();
-    await a.done;
-    expect(a.run.state).toBe('ready');
-  });
-
-  it('ensureIndexBuilt: only with the model on disk and an unusable cache', async () => {
-    doc('alpha', '# Alpha\n\nApples.\n');
-    const embed = async (t: string[]) => t.map(vec);
-    expect(ensureIndexBuilt(root, { modelOnDisk: () => false, usable: () => false, embed })).toBe(false);
-    expect(ensureIndexBuilt(root, { modelOnDisk: () => true, usable: () => true, embed })).toBe(false);
-    expect(ensureIndexBuilt(root, { modelOnDisk: () => true, usable: () => false, embed })).toBe(true);
   });
 });

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readUpdateChannel, setUpdateChannel, updateChannelPath } from '../../src/lib/update-channel.js';
+import { betaFeaturesOn, readUpdateChannel, setUpdateChannel, updateChannelPath } from '../../src/lib/update-channel.js';
 
 /**
  * The update channel record (plan npmsiz-beta C10): one writer, a strict reader that matches the
@@ -80,5 +80,18 @@ describe('setUpdateChannel', () => {
   it('refuses a folder at the record\'s path', () => {
     mkdirSync(updateChannelPath(home), { recursive: true });
     expect(() => setUpdateChannel('beta', home)).toThrow(/not a plain file/);
+  });
+});
+
+describe('betaFeaturesOn (stable cut 2026-12-21)', () => {
+  it('on only when the record says beta: no record and stable are off', () => {
+    const home = mkdtempSync(join(tmpdir(), 'beta-features-'));
+    try {
+      expect(betaFeaturesOn(home)).toBe(false);
+      setUpdateChannel('stable', home);
+      expect(betaFeaturesOn(home)).toBe(false);
+      setUpdateChannel('beta', home);
+      expect(betaFeaturesOn(home)).toBe(true);
+    } finally { rmSync(home, { recursive: true, force: true }); }
   });
 });

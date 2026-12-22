@@ -48,6 +48,10 @@ export const RUN_STATUSES = [
   // A scheduled fire whose condition script said "do not wake" (kosullu-otomasyon): no model
   // turn, no notify, never a failure, never the cache's face. Consecutive rows fold into one.
   'condition-false',
+  // A scheduled run that ended cleanly but never said whether its job worked (no `RUN OK` /
+  // `RUN FAILED:` line, runner.ts `declaredRunOutcome`): its document publishes, but it is not
+  // `ok`. Advances the watermark like `ok` (the child ran); notifies and forwards as its own word.
+  'unclear',
 ] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
@@ -567,6 +571,13 @@ export interface AutomationManifest {
    */
   reply?: AutomationReply;
   /**
+   * `post:` (slack-izin-profili D13, C5): where the `ok` summary is ALSO posted besides the owner:
+   * `tg-group:<chatId>` (a group bound to the routine's own bot) and/or `slack:<channelId>` (a
+   * channel the routine agent's own Slack app is in, slack-uye-botlari). Failures, questions and approvals stay private.
+   * Approval-hashed, OMITTED when absent or empty and LAST; consent as `reply: telegram`.
+   */
+  post?: string[];
+  /**
    * The routine's CONDITION (`## Condition`, one fenced `sh` block; kosullu-otomasyon plan C1): a
    * shell script a scheduled fire runs first, with no model. It lives in the file that holds the
    * schedule (a split routine's job file, never the agent file). Normalized (CRLF→LF, trimmed).
@@ -637,6 +648,13 @@ export interface AutomationJob {
   condition?: string;
   /** `condition_wake: false`, absent otherwise. See `AutomationManifest.conditionWake`. */
   conditionWake?: false;
+  /** `post:`, absent when empty. Hashed, see `AutomationManifest.post`. */
+  post?: string[];
+  /** This routine's own `model:` (a cheap model for one small job), absent = the member's. It wins
+   *  over the member's in `composeRun`, so it is hashed as the composed `model` already is. */
+  model?: string;
+  /** This routine's own `effort:`, absent = the member's. Same as `model`. */
+  effort?: EffortLevel;
   /** Why the job's own condition section is invalid, absent otherwise. */
   conditionError?: string;
   /** Its creator's login (`owner:`), unhashed; null before the migration stamps it. */
@@ -675,7 +693,31 @@ export type ThreadEntryKind = 'system' | 'agent' | 'user';
  *  `routine` is NOT terminal: a conversation turn set up a scheduled automation for its agent
  *  (`automations create --answer`, after the owner pressed the proposal's first choice). The
  *  text names it and when it runs. */
-export type ThreadSystemEvent = 'started' | 'ok' | 'failed' | 'timeout' | 'asked' | 'replied' | 'skipped' | 'routine';
+export type ThreadSystemEvent = 'started' | 'ok' | 'unclear' | 'failed' | 'timeout' | 'asked' | 'replied' | 'skipped' | 'routine' | ThreadHandoffEvent;
+
+/** Threads (plan threads C1): a hand-off's state, a `system` entry in a POST's record only. The
+ *  owner's act on his own machine, written by the server, never by an agent. `text` is its line. */
+export type ThreadHandoffEvent = 'queued' | 'on-it' | 'answered' | 'refused';
+export const THREAD_HANDOFF_EVENTS: readonly ThreadHandoffEvent[] = ['queued', 'on-it', 'answered', 'refused'];
+
+/** Threads (C1): what a post is. */
+export type ThreadPostKind = 'report' | 'announcement' | 'needs-yes' | 'routine';
+export const THREAD_POST_KINDS: readonly ThreadPostKind[] = ['report', 'announcement', 'needs-yes', 'routine'];
+export type ThreadPostPriority = 'normal' | 'priority';
+/** Threads (C1): a post's title, plain text. */
+export const THREAD_POST_TITLE_MAX_CHARS = 140;
+/** Threads (C1): a post body over this is refused, never cut. */
+export const THREAD_POST_BODY_MAX_CHARS = 2000;
+export const THREAD_POST_LONG_REPORT = 'Long report: attach it with --file';
+
+/** Threads (C1): one hand-off the owner made in a `user` entry under a post. */
+export interface ThreadHandoff {
+  /** Unique per hand-off; the `system` state entries and the queue item carry it. */
+  id: string;
+  /** `super:<vault>`, `member:<vault>/<slug>` or `global:<slug>`. */
+  target: string;
+  intent: 'job' | 'fyi';
+}
 
 /** Where an entry came from. Provenance, for the same reason `ReviewChannel`
  *  exists: "the agent said this" and "the runner said this on the agent's
@@ -725,6 +767,23 @@ export interface ThreadEntry {
   /** A run post's stamp (plan Y3, Z3, AA3): HMAC(per-run key, id + content hash), written by
    *  `automations post` from the run's own child. Only the parent runner can verify it. */
   stamp?: string;
+  // ── Threads (plan threads C1). The post fields ride a post's FIRST entry (or a run's first
+  //    agent entry from `automations post`); every one is optional and DATA, never an instruction.
+  /** Plain text, at most {@link THREAD_POST_TITLE_MAX_CHARS}. */
+  title?: string;
+  priority?: ThreadPostPriority;
+  postKind?: ThreadPostKind;
+  /** A channel id (C9). Unknown or archived reads as none. */
+  channel?: string;
+  /** A reply post: the ref (`<vault>:<author>:<postId>`) of the post it answers. */
+  replyTo?: string;
+  /** The hand-off this entry belongs to (a reply post answering it, a `system` state line). */
+  handoff?: string;
+  /** A `user` entry under a post: the hand-offs the owner made with it. */
+  handoffs?: ThreadHandoff[];
+  /** Phone view only, never stored: how many of this entry's hand-offs went to a project not on the
+   *  phone (left out of `handoffs`). They reached their target; the phone just cannot show where. */
+  handedAway?: number;
 }
 
 /** One run's thread, as a channel list renders it. */
@@ -1077,6 +1136,16 @@ export const AUTOMATIONS_REVIEW_GITIGNORE_ENTRIES_ROOT = ['_dream_context/automa
  * repair pass that `shareAutomation` already performs, not a wildcard appended
  * here.
  */
+/**
+ * Threads (plan threads C1, settled r3-critic-1): the owner's posts never leave this Mac in
+ * phase 1, shared members included. Its own entry, OUTSIDE the private-by-default block on
+ * purpose: no negation for it is ever written, so it has no ordering to keep, and it is written on
+ * a vault's first post even when the vault has no automations block. Two segments below
+ * `automations/posts` (every author folder's day files), the same shape as the threads entry.
+ */
+export const AUTOMATIONS_POSTS_GITIGNORE_ENTRIES = ['automations/posts/*/*'];
+export const AUTOMATIONS_POSTS_GITIGNORE_ENTRIES_ROOT = ['_dream_context/automations/posts/*/*'];
+
 export const AUTOMATIONS_PHOTO_GITIGNORE_ENTRIES = ['automations/photos/'];
 export const AUTOMATIONS_PHOTO_GITIGNORE_ENTRIES_ROOT = ['_dream_context/automations/photos/'];
 
@@ -1211,6 +1280,8 @@ export interface ApprovalPayloadFields {
   condition: string;
   /** Hashed beside a condition: which answer wakes the agent ('true' or 'false'). '' when none. */
   conditionWake: string;
+  /** Hashed: the groups and channels the result is posted to (outflow). '' when none. */
+  post: string;
 }
 
 /** Env var naming a home-board agent's board for its spawned child; the CLI's
@@ -1236,6 +1307,10 @@ export const MEMBER_SUPER_ENV = 'DREAMCONTEXT_MEMBER_SUPER';
  *  for them, so no owner-only verb runs there, and their permission mode never exceeds the member's. */
 export const MEMBER_CREW_ENV = 'DREAMCONTEXT_MEMBER_CREW';
 
+/** Env var on a project's FIRST READ (plan ilk-acilis Next work): `insideAgentRun` is true there, so no
+ *  owner-only verb runs, and `memory recall` stays in this vault. */
+export const FIRST_READ_ENV = 'DREAMCONTEXT_FIRST_READ';
+
 /** True when a create must leave its approval to the owner: an agent's run or conversation, or the
  *  Super Agent's crew. The owner's own Chat keeps "the human who wrote it approved it". */
 export function createNeedsOwner(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -1246,7 +1321,7 @@ export function createNeedsOwner(env: NodeJS.ProcessEnv = process.env): boolean 
  *  with it. The ONE predicate every owner-only CLI verb asks (autonomy, filing approval, assign). */
 export function insideAgentRun(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[AGENT_SELF_ENV] !== undefined || env.DREAMCONTEXT_AUTOMATION_RUN !== undefined || env[AGENT_CHAT_ENV] !== undefined
-    || !!env[MEMBER_CREW_ENV];
+    || !!env[MEMBER_CREW_ENV] || env[FIRST_READ_ENV] === '1';
 }
 
 /**
@@ -1334,8 +1409,19 @@ export type AutomationTarget = 'super';
 export const AUTOMATION_REPLIES = ['telegram', 'mac', 'auto'] as const;
 export type AutomationReply = (typeof AUTOMATION_REPLIES)[number];
 /** True when the manifest carries a field only the owner (or his own Super) may approve. */
-export function needsOwnerConsent(m: { target?: string; reply?: string }): boolean {
-  return m.target === 'super' || m.reply === 'telegram' || m.reply === 'auto';
+export function needsOwnerConsent(m: { target?: string; reply?: string; post?: readonly string[] }): boolean {
+  return m.target === 'super' || m.reply === 'telegram' || m.reply === 'auto' || (m.post?.length ?? 0) > 0;
+}
+
+/** One `post:` entry: a bound Telegram group (`tg-group:<negative chat id>`) or a Slack channel. */
+export const ROUTINE_POST_RE = /^(?:tg-group:-\d{1,20}|slack:[CG][A-Z0-9]{2,30})$/;
+
+/** `post:` as stored: valid entries only, each once, in the order written (unknown ones are dropped). */
+export function postOf(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const e of v) if (typeof e === 'string' && ROUTINE_POST_RE.test(e.trim()) && !out.includes(e.trim())) out.push(e.trim());
+  return out;
 }
 /** Where the result really goes. A Super automation defaults to `auto` (Telegram while he is
  *  away), so its file and its hash always carry the value: a deleted `reply: mac` line must move
@@ -1375,6 +1461,8 @@ export const APPROVAL_DIFF_FIELDS = [
   'reply',
   'condition',
   'conditionWake',
+  // slack-izin-profili C5: appended LAST, omitted when empty: every existing approval keeps its hash.
+  'post',
 ] as const;
 
 // ─── Pattern caps ────────────────────────────────────────────────────────────

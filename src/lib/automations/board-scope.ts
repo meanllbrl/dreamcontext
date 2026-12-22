@@ -133,6 +133,8 @@ export const BOARD_AGENT_READ_VERBS = [
   'knowledge index',
   'lab list',
   'lab show',
+  // Read-only: what the member watches, re-read (plan uye-insight-izleme D8).
+  'agents insights list',
   'whiteboard list',
   'whiteboard show',
   // What the owner pointed at (ids, a box, an area): read-only, records no `show`.
@@ -147,6 +149,8 @@ export const BOARD_AGENT_READ_VERBS = [
   'whiteboard design list',
   'whiteboard design show',
   'whiteboard design pick',
+  // Libraries (tasarim-kutuphane D10): who uses a board as a library; reads every board's cached refs.
+  'whiteboard design users',
   'automations list',
   'automations show',
   'automations thread',
@@ -183,6 +187,14 @@ export const BOARD_AGENT_BOARD_VERBS = [
   'whiteboard design token',
   'whiteboard design master',
   'whiteboard design use',
+  // Libraries (D15): writes this board and the library; the CLI asserts both are in scope.
+  'whiteboard design relink',
+  // Theme source (T1): writes this board; the CLI asserts the source board is in scope too.
+  'whiteboard design theme-source',
+  // master-tekrar: folds repeated masters; the CLI asserts every board it writes (archive included) is in scope.
+  'whiteboard design merge',
+  'whiteboard design archive',
+  'whiteboard design fit',
 ] as const;
 
 /** Verbs that act as the agent itself; its own slug is part of each rule. */

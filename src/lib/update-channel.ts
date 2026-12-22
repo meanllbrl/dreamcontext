@@ -53,6 +53,32 @@ export function readUpdateChannel(home: string = homedir()): UpdateChannel {
   }
 }
 
+/** True when `~/.dreamcontext/update-channel.json` exists as a plain file: the owner chose. */
+export function hasUpdateChannelRecord(home: string = homedir()): boolean {
+  const dir = lstatOrNull(join(home, '.dreamcontext'));
+  if (!dir || dir.isSymbolicLink() || !dir.isDirectory()) return false;
+  const st = lstatOrNull(updateChannelPath(home));
+  return !!st && st.isFile();
+}
+
+/**
+ * The channel an update check follows. A record the owner wrote wins. With none, a Mac whose app
+ * is ahead of stable (a beta from the DMG, or a local build made past it) follows beta: on stable
+ * it would sit on that build until stable passes it, and a newer beta would never reach it. A
+ * Mac with no record and an app at or behind stable stays on stable, as before. The Rust updater
+ * (desktop/src-tauri/src/updater.rs `check_and_install`) applies the same rule.
+ */
+export function effectiveUpdateChannel(
+  recorded: UpdateChannel | null,
+  appVersion: string | null,
+  stableVersion: string | null,
+  compare: (a: string, b: string) => number,
+): UpdateChannel {
+  if (recorded) return recorded;
+  if (appVersion && stableVersion && compare(appVersion, stableVersion) > 0) return 'beta';
+  return 'stable';
+}
+
 /**
  * Write the channel: temp file + rename in `~/.dreamcontext`, refusing a symlinked folder or a
  * non-file at the record's path. Any value but `stable` / `beta` is refused. Returns the
@@ -80,4 +106,13 @@ export function setUpdateChannel(channel: UpdateChannel, home: string = homedir(
     throw e;
   }
   return readUpdateChannel(home);
+}
+
+/**
+ * Beta-only features (owner, 2026-12-21 stable cut): on only on a Mac whose owner chose the Beta
+ * channel (`~/.dreamcontext/update-channel.json` says `beta`); a stable Mac, no record or a
+ * malformed one, keeps them off. The one switch every beta-only surface reads.
+ */
+export function betaFeaturesOn(home: string = homedir()): boolean {
+  return readUpdateChannel(home) === 'beta';
 }

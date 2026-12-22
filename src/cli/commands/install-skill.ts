@@ -48,6 +48,15 @@ const SESSION_START_HOOK = hookCommand('session-start');
 const STOP_HOOK = hookCommand('stop');
 const SUBAGENT_START_HOOK = hookCommand('subagent-start');
 const PRE_TOOL_USE_HOOK = hookCommand('pre-tool-use');
+/**
+ * 10 s, not 5: Claude Code runs a call whose PreToolUse hook passed its timeout with NO check (the
+ * wipe guard, the heavy-step lock, the protected files). On one busy Mac the gate was cut 1,055
+ * times in 14 days (5 Dec 2026). The gate now starts from its own small bundle (src/cli/gate.ts,
+ * ~0.1 s); the timeout only matters on a machine so loaded that even that start is slow, and there
+ * a few seconds of waiting beats an unchecked call. A cut that still happens is reported to the
+ * agent by the next gate run (lib/gate-cut.ts).
+ */
+export const PRE_TOOL_USE_TIMEOUT_S = 10;
 const USER_PROMPT_SUBMIT_HOOK = hookCommand('user-prompt-submit');
 const POST_TOOL_USE_HOOK = hookCommand('post-tool-use');
 const PRE_COMPACT_HOOK = hookCommand('pre-compact');
@@ -112,20 +121,23 @@ export const HOOK_SPECS: readonly HookSpec[] = [
   { event: 'Stop', name: 'stop', command: STOP_HOOK, timeout: 45 },
   // 10 s, not 5: under load a hook killed by its timeout left the sub-agent with no briefing at all.
   { event: 'SubagentStart', name: 'subagent-start', command: SUBAGENT_START_HOOK, timeout: 10 },
-  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: 5, matcher: 'Agent' },
+  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: PRE_TOOL_USE_TIMEOUT_S, matcher: 'Agent' },
   // Second PreToolUse entry: gates direct writes to protected files (e.g. marketing/.env).
   // The hook.ts action already branches on tool_name, so the same command serves both gates.
-  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: 5, matcher: 'Edit|Write|MultiEdit' },
+  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: PRE_TOOL_USE_TIMEOUT_S, matcher: 'Edit|Write|MultiEdit' },
   // Third: the same gate for a shell write. A member's file (`agents/*.md`, `automations/*.md`) was
   // once appended to from a heredoc, which dropped its approval (`member-file-guard.ts`).
   // (Also) a heavy shell step goes through `builder heavy` (lock + repeat limit, lib/run-budget.ts).
-  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: 5, matcher: 'Bash' },
+  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: PRE_TOOL_USE_TIMEOUT_S, matcher: 'Bash' },
   // Fourth: MCP tools, only so the grant gate (hook.ts `allow()`, uye-bildirim K3) can see them. The
   // owner's "Allow once" or "For this job" on a refused MCP call is written to the grant store, and
   // without this matcher the hook never ran for that call, so the grant could never be used. No
   // deny gate reads an MCP tool name: the call falls through to `allow()`, and an unbound session
   // pays one failed binding lookup. The narrowest matcher that covers every `mcp__<server>__<tool>`.
-  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: 5, matcher: MCP_TOOL_MATCHER },
+  { event: 'PreToolUse', name: 'pre-tool-use', command: PRE_TOOL_USE_HOOK, timeout: PRE_TOOL_USE_TIMEOUT_S, matcher: MCP_TOOL_MATCHER },
+  // Fifth (plan baslik-okuma): a whole Read of a long brain file gets its heading list as context, never a
+  // block. Its own tiny bundle (`dist/read-note.js`), not the gate: it runs before every Read.
+  { event: 'PreToolUse', name: 'read-note', command: hookCommand('read-note'), timeout: 5, matcher: 'Read' },
   { event: 'UserPromptSubmit', name: 'user-prompt-submit', command: USER_PROMPT_SUBMIT_HOOK, timeout: 120 },
   { event: 'PostToolUse', name: 'post-tool-use', command: POST_TOOL_USE_HOOK, timeout: 30, matcher: 'Edit|Write' },
   { event: 'PreCompact', name: 'pre-compact', command: PRE_COMPACT_HOOK, timeout: 5 },
@@ -140,7 +152,8 @@ export const HOOK_SPECS: readonly HookSpec[] = [
  *  carries: a filter over {@link HOOK_SPECS}, never a second table. The Global team's home is ready
  *  only while it carries all of them (`lib/global-team/home.ts` `globalHomeReady`). */
 export const PRE_TOOL_USE_ENTRIES: ReadonlyArray<{ matcher: string; command: string }> = HOOK_SPECS
-  .filter((s) => s.event === 'PreToolUse')
+  // Gates only: the Read note (`read-note`) adds context and guards nothing, so a home without it is still safe.
+  .filter((s) => s.event === 'PreToolUse' && s.name === 'pre-tool-use')
   .map((s) => ({ matcher: s.matcher ?? '', command: s.command }));
 
 // ─── Catalog Types ──────────────────────────────────────────────────────────
@@ -425,7 +438,8 @@ export function ensureClaudeHooks(projectRoot: string): { added: string[]; updat
 /** The `claudeMdExcludes` entry that keeps app data's CLAUDE.md files out of every session. */
 export const APP_DATA_CLAUDE_MD_EXCLUDE = '**/_dream_context/apps/**';
 
-import { findPackageDir, platformSkillRoot, AGENT_CORE_SKILL } from '../../lib/catalog.js';
+import { findPackageDir, platformSkillRoot, AGENT_CORE_SKILL, memoryTextSource, memoryV1OverlayFile, projectMemoryVersion } from '../../lib/catalog.js';
+import { SLEEP_COORDINATOR_AGENT } from '../../lib/memory-local-half.js';
 import { readFrontmatter } from '../../lib/frontmatter.js';
 import { isCustomizedAgent } from '../../lib/sleep-specialist-frontmatter.js';
 import { DRAW_SKILL, GUARDED_SKILLS, guardedFileSha, installGuardedSpec, type GuardedInstallResult } from '../../lib/core-guarded-skill.js';
@@ -481,6 +495,9 @@ function recordIfManifest(
  * session of its own (the Super's Taşıma child, or `dreamcontext migrations pending`), never at sleep.
  */
 export const RETIRED_CORE_AGENTS = ['sleep-federation', 'review-coordinator', 'sleep-migration'] as const;
+// Plan hafiza-v2-ayar D8: the four sleep specialists (sleep-tasks, sleep-state, sleep-product,
+// sleep-learn) are NOT retired this release. A V2 install keeps them beside sleep-coordinator, because
+// a teammate's 0.50.x sleep still dispatches them; they are pruned in a later release.
 
 /**
  * Delete the installed copy of every retired core agent that is still exactly
@@ -542,6 +559,29 @@ export function pruneRetiredCoreAgents(projectRoot: string, manifest?: Manifest)
 }
 
 /**
+ * Plan hafiza-v2-ayar D8: a V1 install removes the V2-only `sleep-coordinator` agent, so the project's
+ * install equals 8a99127b4's and no longer shows the V2 sign the local-half check reads. Unlike the
+ * retired-agent prune it removes an edited copy too (a kept one would read as V2 on every session
+ * start); a symlink is never followed and is left alone.
+ */
+export function removeSleepCoordinator(projectRoot: string, manifest?: Manifest): string[] {
+  const rel = `.claude/agents/${SLEEP_COORDINATOR_AGENT}.md`;
+  const abs = join(projectRoot, rel);
+  let st;
+  try {
+    st = lstatSync(abs);
+  } catch {
+    return []; // not installed
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    return [chalk.dim(`Left ${rel} alone: it is a symlink or not a file, never followed.`)];
+  }
+  rmSync(abs, { force: true });
+  if (manifest) delete manifest.files[rel];
+  return [`Removed ${rel}: this project runs memory V1, which has no sleep coordinator.`];
+}
+
+/**
  * An agent that shipped in an optional pack until 2026-11-11 and ships from `agents/` since
  * (reviewer, review-*, goal-*, council-*) now lands in every project, including ones that never
  * installed the pack and may hold their own file by that name. Written over only when it is ours:
@@ -584,10 +624,16 @@ export async function installCoreForPlatform(
   platform: PlatformId,
   projectRoot: string,
   manifest?: Manifest,
+  /** Plan hafiza-v2-ayar C3: the memory version whose texts to install; omitted = the project's own. */
+  opts: { memoryVersion?: 1 | 2 } = {},
 ): Promise<{ installed: string[]; notes: string[]; draw: { skillRootRel: string; result: GuardedInstallResult } | null }> {
   const installed: string[] = [];
   const notes: string[] = [];
   let drawInstall: { skillRootRel: string; result: GuardedInstallResult } | null = null;
+  // Plan hafiza-v2-ayar D4/D8: every text V2 changed is taken in the project's memory version. V1 reads
+  // the overlay `assets/memory-v1/<path>` (8a99127b4's bytes) where it has the file, else the main tree.
+  const memVersion = opts.memoryVersion ?? projectMemoryVersion(projectRoot);
+  const src = (relPath: string, main: string): string => memoryTextSource(relPath, main, memVersion);
 
   const skillSource = findPackageFile('skill', 'SKILL.md');
   if (!skillSource) {
@@ -614,7 +660,7 @@ export async function installCoreForPlatform(
   const skillDestDir = join(skillRoot, 'dreamcontext');
   const skillRootRel = relPosix(projectRoot, skillRoot);
   mkdirSync(skillDestDir, { recursive: true });
-  writeFileSync(join(skillDestDir, 'SKILL.md'), readFileSync(skillSource, 'utf-8'), 'utf-8');
+  writeFileSync(join(skillDestDir, 'SKILL.md'), readFileSync(src('skill/SKILL.md', skillSource), 'utf-8'), 'utf-8');
   const coreSkillRel = `${skillRootRel}/dreamcontext/SKILL.md`;
   recordIfManifest(manifest, coreSkillRel, 'core');
   installed.push(platformPrefixed(platform, coreSkillRel));
@@ -631,6 +677,13 @@ export async function installCoreForPlatform(
     const refsDestDir = join(skillDestDir, 'references');
     cpSync(refsSourceDir, refsDestDir, { recursive: true });
     const refFiles = readdirSync(refsSourceDir).filter((f) => f.endsWith('.md'));
+    if (memVersion === 1) {
+      // The overlay's references replace the main tree's copies one by one (same names in both trees).
+      for (const rf of refFiles) {
+        const overlay = memoryV1OverlayFile(`skill/references/${rf}`);
+        if (overlay) writeFileSync(join(refsDestDir, rf), readFileSync(overlay, 'utf-8'), 'utf-8');
+      }
+    }
     for (const rf of refFiles) {
       const refRel = `${skillRootRel}/dreamcontext/references/${rf}`;
       recordIfManifest(manifest, refRel, 'core');
@@ -651,7 +704,7 @@ export async function installCoreForPlatform(
   if (initSkillSource) {
     const initDestDir = join(skillRoot, 'initializer');
     mkdirSync(initDestDir, { recursive: true });
-    writeFileSync(join(initDestDir, 'SKILL.md'), readFileSync(initSkillSource, 'utf-8'), 'utf-8');
+    writeFileSync(join(initDestDir, 'SKILL.md'), readFileSync(src('skill-initializer/SKILL.md', initSkillSource), 'utf-8'), 'utf-8');
     const initSkillRel = `${skillRootRel}/initializer/SKILL.md`;
     recordIfManifest(manifest, initSkillRel, 'core');
     installed.push(platformPrefixed(platform, initSkillRel));
@@ -670,7 +723,7 @@ export async function installCoreForPlatform(
   if (curatorSkillSource) {
     const curatorDestDir = join(skillRoot, 'curator');
     mkdirSync(curatorDestDir, { recursive: true });
-    writeFileSync(join(curatorDestDir, 'SKILL.md'), readFileSync(curatorSkillSource, 'utf-8'), 'utf-8');
+    writeFileSync(join(curatorDestDir, 'SKILL.md'), readFileSync(src('skill-curator/SKILL.md', curatorSkillSource), 'utf-8'), 'utf-8');
     const curatorSkillRel = `${skillRootRel}/curator/SKILL.md`;
     recordIfManifest(manifest, curatorSkillRel, 'core');
     installed.push(platformPrefixed(platform, curatorSkillRel));
@@ -733,7 +786,10 @@ export async function installCoreForPlatform(
     const { name } = spec;
     const skillMd = findPackageFile(spec.source, 'SKILL.md');
     if (!skillMd) continue;
-    const res = installGuardedSpec(spec, dirname(skillMd), projectRoot, skillRootRel, readManifest(projectRoot));
+    const sourceDir = dirname(skillMd);
+    // A V1 brain gets 8a99127b4's copy of every guarded-skill text V2 changed (the overlay's `skill-<name>/`).
+    const sourceOf = (rel: string): string => src(`${spec.source}/${rel}`, join(sourceDir, ...rel.split('/')));
+    const res = installGuardedSpec(spec, sourceDir, projectRoot, skillRootRel, readManifest(projectRoot), sourceOf);
     if (name === DRAW_SKILL) drawInstall = { skillRootRel, result: res };
     for (const w of res.written) recordIfManifest(manifest, w.rel, 'core', { baselineSha: w.baselineSha });
     for (const k of res.kept) {
@@ -816,7 +872,7 @@ export async function installCoreForPlatform(
   if (agentCoreSkillSource) {
     const agentCoreDestDir = join(skillRoot, AGENT_CORE_SKILL);
     mkdirSync(agentCoreDestDir, { recursive: true });
-    writeFileSync(join(agentCoreDestDir, 'SKILL.md'), readFileSync(agentCoreSkillSource, 'utf-8'), 'utf-8');
+    writeFileSync(join(agentCoreDestDir, 'SKILL.md'), readFileSync(src('skill-agent-core/SKILL.md', agentCoreSkillSource), 'utf-8'), 'utf-8');
     const agentCoreSkillRel = `${skillRootRel}/${AGENT_CORE_SKILL}/SKILL.md`;
     recordIfManifest(manifest, agentCoreSkillRel, 'core');
     installed.push(platformPrefixed(platform, agentCoreSkillRel));
@@ -825,10 +881,14 @@ export async function installCoreForPlatform(
   // Required, like SKILL.md above. A missing `agents/` used to be skipped silently, and `update`
   // reads "in the old manifest, not in this install" as "retired" and DELETES the project's
   // core agents (reproduced with the desktop app's resources layout, which shipped no `agents/`).
-  const agentFiles = readdirSync(agentsSourceDir).filter((f) => f.endsWith('.md'));
+  // V1 never installs sleep-coordinator (8a99127b4 had no such agent); V2 installs it beside the four
+  // sleep specialists (D8).
+  const agentFiles = readdirSync(agentsSourceDir)
+    .filter((f) => f.endsWith('.md'))
+    .filter((f) => memVersion === 2 || f !== `${SLEEP_COORDINATOR_AGENT}.md`);
   const recordedAgents = readManifest(projectRoot);
   for (const file of agentFiles) {
-    const source = join(agentsSourceDir, file);
+    const source = src(`agents/${file}`, join(agentsSourceDir, file));
     const refusal = adoptedAgentRefusal(projectRoot, file, recordedAgents);
     if (refusal) {
       notes.push(chalk.dim(refusal));
@@ -843,6 +903,7 @@ export async function installCoreForPlatform(
   }
 
   notes.push(...pruneRetiredCoreAgents(projectRoot, manifest));
+  if (memVersion === 1) notes.push(...removeSleepCoordinator(projectRoot, manifest));
 
   // Per-peer envoy agents. Unlike everything above these are GENERATED, not
   // copied from the package: one per active federation connection, carrying that

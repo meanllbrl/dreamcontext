@@ -85,8 +85,7 @@ describe('recall under another tool', () => {
     for (const tool of ['codex', 'antigravity'] as const) {
       setHookTool(tool);
       expect(judgeFor('haiku', {})).toBeNull();
-      expect(judgeFor('hybrid', {})).toBeNull();
-      const r = await selectPromptRecall('how does checkout work', root, 'haiku', { home });
+      const r = await selectPromptRecall('how does checkout work', root, 'haiku');
       expect(r.label).toBe('BM25 · Haiku is Claude only');
     }
     setHookTool('codex');
@@ -95,8 +94,9 @@ describe('recall under another tool', () => {
     expect(judgeFor('haiku', { [CODEX_JUDGE_ENV]: '1' })).toBeNull();
     setHookTool(null);
     expect(judgeFor('haiku', {})).toBe('claude');
-    expect(judgeFor('hybrid', {})).toBe('claude');
+    // Only haiku is judged: raw and off never are.
     expect(judgeFor('raw', {})).toBeNull();
+    expect(judgeFor('off', {})).toBeNull();
     expect(judgeFor('haiku', { DREAMCONTEXT_RECALL_JUDGE: 'off' })).toBeNull();
   });
 });

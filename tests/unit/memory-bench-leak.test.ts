@@ -1,8 +1,9 @@
 /**
  * SG1: no owner data enters the code repo (plan hafiza-en-iyi D14, SG1; acceptance criteria 13, 24).
  *
- * Invariant: against the base `main/dev`, no file gains an occurrence of a denylisted token, and no
- * commit message on the branch (`git log main/dev..HEAD`) contains one.
+ * Invariant: against the newest published branch HEAD builds on ({@link publishedBase}: a remote's
+ * dev, beta or main), no file gains an occurrence of a denylisted token, and no commit message on the
+ * branch (`git log <base>..HEAD`) contains one.
  *
  * The denylist is read at RUN TIME from this machine and is never written into the repo:
  *   - the names in ~/.dreamcontext/vaults.json, except the product's own (`dreamcontext…`);
@@ -14,17 +15,17 @@
  *     The case file is read raw here, NOT through schema.ts readCases: this is a denylist scan, not a
  *     measurement; it scores nothing and so does not enter the held-read log.
  *
- * Counting: for every file that differs between the merge base of main/dev and HEAD (the WORKING
+ * Counting: for every file that differs between the merge base of that branch and HEAD (the WORKING
  * TREE, so an uncommitted edit counts) and every untracked, not-ignored file, the denylisted tokens
  * are counted in the base version and in the working tree; a file whose count of any token goes up
  * fails. A file that does not differ cannot gain anything, so it is not read.
  *
- * Self-skips where the machine has no vault registry or the repo has no `main/dev` ref (CI, a fresh
+ * Self-skips where the machine has no vault registry or the repo has no published branch ref (CI, a fresh
  * clone). The scanner itself is proven on a temp git repo with a fictional denylist: it fails on a
  * planted token in a file and in a commit message and passes without them.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -40,10 +41,19 @@ export interface Denylist {
   lines: string[];
   /** Patterns (Turkish mobile numbers). */
   patterns: RegExp[];
+  /**
+   * Case lines (a subset of `lines`) that rode into {@link FRAME_SESSIONS}+ sessions: most likely text the
+   * product injects. They stay denylisted; {@link scanLeaks} lets one through only in a product-text
+   * file or when another tracked file holds it too (a pasted private block line is neither).
+   */
+  frames?: string[];
 }
 
-/** A Turkish mobile number with its country or trunk prefix: +90 5xx xxx xx xx, 05xxxxxxxxx, 0090 … */
-export const TR_MOBILE = /(?<!\d)(?:\+90|0090|90|0)[\s.-]?\(?5\d{2}\)?[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}(?!\d)/g;
+/**
+ * A Turkish mobile number with its country or trunk prefix: +90 5xx xxx xx xx, 05xxxxxxxxx, 0090 …
+ * Never inside a hex run (a sha or hash holds 11-digit runs starting with 05 that are no number).
+ */
+export const TR_MOBILE = /(?<![0-9A-Fa-f])(?:\+90|0090|90|0)[\s.-]?\(?5\d{2}\)?[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}(?![0-9A-Fa-f])/g;
 
 /** Names shorter than this are too common to scan for (and no vault or person is named so). */
 const MIN_WORD = 4;
@@ -72,8 +82,9 @@ function readJson(path: string): unknown {
   try { return JSON.parse(readFileSync(path, 'utf-8')); } catch { return null; }
 }
 
-function gitConfig(repo: string, key: string): string {
-  const r = spawnSync('git', ['-C', repo, 'config', '--get', key], { encoding: 'utf-8', env: gitEnv() });
+/** Read as the owner of `home` sees it: the suite runs with a scratch HOME of its own (tests/setup/run-tmp.ts). */
+function gitConfig(repo: string, key: string, home: string): string {
+  const r = spawnSync('git', ['-C', repo, 'config', '--get', key], { encoding: 'utf-8', env: { ...gitEnv(), HOME: home } });
   return (r.stdout ?? '').trim();
 }
 
@@ -84,7 +95,7 @@ function gitEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-/** `baseRef`: the tree whose tracked files count as already public (main/dev); without it no line is dropped for it. */
+/** `baseRef`: the tree whose tracked files count as already public (the published base); without it no line is dropped for it. */
 export function buildDenylist(o: { home: string; repo: string; store?: string; baseRef?: string }): Denylist {
   const words = new Set<string>();
   const addWord = (w: unknown): void => {
@@ -109,29 +120,51 @@ export function buildDenylist(o: { home: string; repo: string; store?: string; b
     addWord(basename(url.replace(/\.git$/, '').replace(/\/+$/, '')));
     if (typeof path === 'string') addWord(basename(path));
   }
-  addWord(gitConfig(o.repo, 'user.name'));
-  addWord(gitConfig(o.repo, 'user.email'));
+  addWord(gitConfig(o.repo, 'user.name', o.home));
+  addWord(gitConfig(o.repo, 'user.email', o.home));
 
   const lines = new Set<string>();
+  const frames = new Set<string>();
   if (o.store && existsSync(join(o.store, 'set.json'))) {
     const casesFile = join(o.store, 'cases.jsonl');
     const raw = existsSync(casesFile) ? readFileSync(casesFile, 'utf-8') : '';
+    const sessionsOf = new Map<string, Set<string>>();
     for (const row of raw.split('\n')) {
       if (!row.trim()) continue;
-      let c: { raw?: unknown; prior?: Array<{ text?: unknown }> };
+      let c: { id?: unknown; session?: unknown; raw?: unknown; prior?: Array<{ text?: unknown }> };
       try { c = JSON.parse(row); } catch { continue; }
+      const session = String(c.session ?? c.id ?? '');
       const texts = [c.raw, ...(Array.isArray(c.prior) ? c.prior.map((p) => p?.text) : [])];
       for (const t of texts) {
         if (typeof t !== 'string') continue;
-        for (const l of t.split('\n')) { const s = l.trim(); if (s.length >= MIN_LINE && isOwnWords(s)) lines.add(s); }
+        for (const l of t.split('\n')) {
+          const s = l.trim();
+          if (s.length < MIN_LINE || !isOwnWords(s)) continue;
+          lines.add(s);
+          let set = sessionsOf.get(s);
+          if (!set) { set = new Set(); sessionsOf.set(s, set); }
+          set.add(session);
+        }
       }
     }
+    // A line that rides into FRAME_SESSIONS or more different sessions may be text the product injects
+    // into every turn (the Super briefing), but the same lines also carry private data the server
+    // pastes into every turn (child replies, the roster), so it is only MARKED here, never dropped.
+    // His learned rules are never a frame: injected into every session, yet his words (`[<id>]`).
+    for (const [l, set] of sessionsOf) if (set.size >= FRAME_SESSIONS && !RULE_MARK.test(l)) frames.add(l);
     // A line the base tree already holds is public product text (a task-notification frame, a
     // pasted hook line), not his words.
     if (o.baseRef && lines.size) for (const l of publicLines(o.repo, o.baseRef, [...lines])) lines.delete(l);
   }
-  return { words: [...words], lines: [...lines], patterns: [TR_MOBILE] };
+  return { words: [...words], lines: [...lines], patterns: [TR_MOBILE], frames: [...frames].filter((l) => lines.has(l)) };
 }
+
+/** A case line seen in this many different sessions may be injected product text (a frame). */
+const FRAME_SESSIONS = 3;
+/** Files that ARE the product's own prompt text: a frame line may sit in them without a second copy. */
+const PRODUCT_TEXT_FILES = /^(?:skill\/|tests\/fixtures\/super-briefing)/;
+/** A learned-rule line as the snapshot injects it ends in its id: `… [ldhaczm4ik]` (also `[id, said again]`). */
+const RULE_MARK = /\[[a-z0-9]{10}(?:,[^\]]*)?\]\s*$|\[[a-z0-9]{10}[,\]…]/;
 
 /** At least this many natural-language words (letters only, 3+ letters) for a line to be his words. */
 const MIN_NATURAL_WORDS = 4;
@@ -173,6 +206,8 @@ function publicLines(repo: string, baseRef: string, candidates: readonly string[
 
 // ─── counting ───────────────────────────────────────────────────────────────
 
+/** Letters and digits only: the same sentence re-wrapped, re-quoted or split into string pieces still matches. */
+const flatten = (s: string): string => s.replace(/[^\p{L}\p{N}]+/gu, '');
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const wordRes = new Map<string, RegExp>();
 function wordRe(w: string): RegExp {
@@ -227,7 +262,51 @@ export interface LeakReport {
 /** Labels that are safe to print: a word or a pattern index; a case line is shown only by its length. */
 const shown = (label: string): string => (label.startsWith('line:') ? `a case line (${label.length - 5} chars)` : label);
 
-export function scanLeaks(o: { repo: string; base: string; range: string; deny: Denylist }): LeakReport {
+/**
+ * `publicRef`: a case line that the tree of this ref already holds anywhere inside a file is public
+ * product text, not his words, even when it is no whole line there (a prompt the product writes as
+ * quoted string pieces: the owner's session carries it assembled, line by line). buildDenylist drops
+ * the exact-line matches cheaply; this catches the rest, checked only for a line that would fail.
+ * In a commit MESSAGE a name the published tree already shows is no new owner data either (the
+ * message is published with that tree; a branch named after an already public project said nothing
+ * new). A FILE still may not gain one: the per-file count is how a name stops spreading.
+ */
+export function scanLeaks(o: { repo: string; base: string; range: string; deny: Denylist; publicRef?: string }): LeakReport {
+  let dump: string | null = null;
+  let flat: string | null = null;
+  const publicText = (): string => {
+    if (dump === null) {
+      const r = spawnSync('git', ['-C', o.repo, 'grep', '-h', '-I', '--no-color', '-e', '', o.publicRef!, '--'], { encoding: 'utf-8', maxBuffer: 1 << 30, env: gitEnv() });
+      dump = r.stdout ?? '';
+    }
+    return dump;
+  };
+  let treeFlat: string | null = null;
+  /** A frame line another tracked file of the working tree holds as well (a second copy, counted flattened). */
+  const heldElsewhere = (line: string, file: string): boolean => {
+    if (treeFlat === null) {
+      const r = spawnSync('git', ['-C', o.repo, 'grep', '-h', '-I', '--no-color', '-e', '', '--'], { encoding: 'utf-8', maxBuffer: 1 << 30, env: gitEnv() });
+      treeFlat = flatten(r.stdout ?? '');
+    }
+    const needle = flatten(line);
+    const abs = join(o.repo, file);
+    const own = existsSync(abs) ? countSub(flatten(textOf(readFileSync(abs))), needle) : 0;
+    return countSub(treeFlat, needle) - own > 0;
+  };
+  const isFrame = (line: string, file?: string): boolean => {
+    if (!file || !o.deny.frames?.includes(line)) return false;
+    return PRODUCT_TEXT_FILES.test(file) || heldElsewhere(line, file);
+  };
+  const isPublic = (token: string, inMessage = false, file?: string): boolean => {
+    if (token.startsWith('line:') && isFrame(token.slice(5), file)) return true;
+    if (!o.publicRef) return false;
+    if (token.startsWith('line:')) {
+      const line = token.slice(5);
+      return publicText().includes(line) || (flat !== null || (flat = flatten(publicText())), flat.includes(flatten(line)));
+    }
+    if (inMessage && token.startsWith('word:')) return wordRe(token.slice(5)).test(publicText());
+    return false;
+  };
   const changed = git(o.repo, ['diff', '--name-only', '-z', o.base]).split('\0').filter(Boolean);
   const untracked = git(o.repo, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean);
   const gains: LeakReport['gains'] = [];
@@ -238,7 +317,7 @@ export function scanLeaks(o: { repo: string; base: string; range: string; deny: 
     const before = countTokens(baseText(o.repo, o.base, file), o.deny);
     for (const [token, n] of head) {
       const b = before.get(token) ?? 0;
-      if (n > b) gains.push({ file, token: shown(token), base: b, head: n });
+      if (n > b && !isPublic(token, false, file)) gains.push({ file, token: shown(token), base: b, head: n });
     }
   }
   const messages: LeakReport['messages'] = [];
@@ -247,30 +326,72 @@ export function scanLeaks(o: { repo: string; base: string; range: string; deny: 
     const at = rec.indexOf('\0');
     if (at < 0) continue;
     const commit = rec.slice(0, at).trim();
-    for (const token of countTokens(rec.slice(at + 1), o.deny).keys()) messages.push({ commit, token: shown(token) });
+    for (const token of countTokens(rec.slice(at + 1), o.deny).keys()) if (!isPublic(token, true)) messages.push({ commit, token: shown(token) });
   }
   return { gains, messages };
 }
 
+/**
+ * The newest published state HEAD builds on: of every remote's `dev`, `beta` and `main` branch
+ * (the remote's name flips between `origin` and `main` on the owner's Mac), the one with the fewest
+ * commits between it and HEAD. Pinned to `main/dev` before 2026-12-17, the scan grew with every
+ * commit published through beta after dev's last push (1,207 commits, 80 "gains" and commit
+ * messages that were already public and can never be rewritten). Null when there is none.
+ */
+export function publishedBase(repo: string): string | null {
+  const r = spawnSync('git', ['-C', repo, 'for-each-ref', '--format=%(refname:short)', 'refs/remotes'], { encoding: 'utf-8', env: gitEnv() });
+  let best: { ref: string; ahead: number } | null = null;
+  for (const ref of (r.stdout ?? '').split('\n').map((l) => l.trim()).filter((l) => /^[^/]+\/(dev|beta|main)$/.test(l))) {
+    const c = spawnSync('git', ['-C', repo, 'rev-list', '--count', `${ref}..HEAD`], { encoding: 'utf-8', env: gitEnv() });
+    const ahead = Number((c.stdout ?? '').trim());
+    if (c.status !== 0 || !Number.isFinite(ahead)) continue;
+    if (!best || ahead < best.ahead) best = { ref, ahead };
+  }
+  return best?.ref ?? null;
+}
+
 // ─── the real check ─────────────────────────────────────────────────────────
 
-const HOME = homedir();
+/** The tracked files the package ships as code or prompt text: src, dashboard/src, agents, `skill` and every `skill-*` folder. */
+export function shippedFiles(repo: string): string[] {
+  const roots = ['src', 'dashboard/src', 'agents', 'skill', ...readdirSync(repo).filter((n) => n.startsWith('skill-'))];
+  return git(repo, ['ls-files', '-z', '--', ...roots]).split('\0').filter((f) => f && existsSync(join(repo, f)));
+}
+
+// The developer's real home: the run itself has an empty one (tests/setup/run-tmp.ts), and this
+// scan is about what is on THIS machine.
+const HOME = process.env.DREAMCONTEXT_TEST_REAL_HOME ?? homedir();
 const HAS_REGISTRY = existsSync(join(HOME, '.dreamcontext', 'vaults.json'));
-const HAS_BASE = spawnSync('git', ['-C', ROOT, 'rev-parse', '--verify', '--quiet', 'main/dev'], { encoding: 'utf-8', env: gitEnv() }).status === 0;
+const BASE_REF = publishedBase(ROOT);
 
 describe('SG1: no owner data in the repo', () => {
-  it.skipIf(!HAS_REGISTRY || !HAS_BASE)('no file gains a denylisted token against main/dev, and no branch commit message holds one', () => {
-    const base = git(ROOT, ['merge-base', 'main/dev', 'HEAD']).trim();
-    const deny = buildDenylist({ home: HOME, repo: ROOT, store: join(HOME, '.dreamcontext', 'eval-frozen', 'bench-202611'), baseRef: 'main/dev' });
-    const r = scanLeaks({ repo: ROOT, base, range: 'main/dev..HEAD', deny });
-    expect(r.gains, 'files that gained a denylisted token').toEqual([]);
-    expect(r.messages, 'commit messages that hold a denylisted token').toEqual([]);
+  it.skipIf(!HAS_REGISTRY || !BASE_REF)('no file gains a denylisted token against the newest published branch, and no branch commit message holds one', () => {
+    const ref = BASE_REF!;
+    const base = git(ROOT, ['merge-base', ref, 'HEAD']).trim();
+    const deny = buildDenylist({ home: HOME, repo: ROOT, store: join(HOME, '.dreamcontext', 'eval-frozen', 'bench-202611'), baseRef: ref });
+    const r = scanLeaks({ repo: ROOT, base, range: `${ref}..HEAD`, deny, publicRef: ref });
+    expect(r.gains, `files that gained a denylisted token against ${ref}`).toEqual([]);
+    expect(r.messages, `commit messages in ${ref}..HEAD that hold a denylisted token`).toEqual([]);
   }, 120_000);
 
-  if (!HAS_REGISTRY || !HAS_BASE) {
+  // The gains check above only sees a file that CHANGED, so a name that was already in shipped source
+  // stayed for good (a connected project's name sat in code comments after it was spread by them).
+  // This one reads every shipped file whole: the app code, the dashboard, the agent definitions and
+  // every skill folder the package ships. Names only: case lines are the owner's words in sessions,
+  // which a fixture or a product prompt may legitimately hold.
+  it.skipIf(!HAS_REGISTRY)('no shipped source file (src, dashboard/src, agents, skill folders) holds a denylisted name', () => {
+    const deny = buildDenylist({ home: HOME, repo: ROOT });
+    const hits = shippedFiles(ROOT).flatMap((file) => {
+      const text = textOf(readFileSync(join(ROOT, file)));
+      return [...countTokens(text, { ...deny, lines: [], patterns: [] }).keys()].map((token) => ({ file, token }));
+    });
+    expect(hits, 'shipped files that name a denylisted word: use a synthetic name (knowledge/patterns/synthetic-fixtures-for-published-artifacts.md)').toEqual([]);
+  }, 120_000);
+
+  if (!HAS_REGISTRY || !BASE_REF) {
     it('says why the real check was skipped', () => {
       // eslint-disable-next-line no-console
-      console.warn(`[memory-bench-leak] skipped the real scan: ${!HAS_REGISTRY ? 'no ~/.dreamcontext/vaults.json on this machine' : 'no main/dev ref in this checkout'}`);
+      console.warn(`[memory-bench-leak] skipped the real scan: ${!HAS_REGISTRY ? 'no ~/.dreamcontext/vaults.json on this machine' : 'no published dev, beta or main branch of a remote in this checkout'}`);
       expect(true).toBe(true);
     });
   }
@@ -313,6 +434,14 @@ describe('SG1 scanner proof', () => {
     expect(r).toEqual({ gains: [], messages: [] });
   });
 
+  it('a phone number counts, a digit run inside a sha does not', () => {
+    // Built from parts so this test file itself never holds a number of that shape.
+    const local = ['0', '532 ', '123 ', '45 ', '67'].join('');
+    expect(`call ${local} today`.match(TR_MOBILE)).toHaveLength(1);
+    expect(['+', '90 ', '532 ', '123 ', '45 ', '67'].join('').match(TR_MOBILE)).toHaveLength(1);
+    expect("'e7641fb6b05206882783f265f4ead04a'".match(TR_MOBILE)).toBeNull();
+  });
+
   it('fails on a planted name in a file, committed or only in the working tree', () => {
     const b = base();
     writeFileSync(join(repo, 'clean.md'), 'Ask zorbaville about it.\n');
@@ -333,6 +462,27 @@ describe('SG1 scanner proof', () => {
     const b = base();
     writeFileSync(join(repo, 'clean.md'), 'Zorbavilleish is another word.\n');
     expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny }).gains).toEqual([]);
+  });
+
+  it('with publicRef: a message naming a name the published tree shows passes, a file still may not gain it, a private name still fails', () => {
+    const b = base();
+    writeFileSync(join(repo, 'clean.md'), 'A neutral change.\n');
+    commit('merge the zorbaville branch');
+    const deny2: Denylist = { ...deny, words: ['Zorbaville', 'Quillbury'] };
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: deny2, publicRef: b }).messages).toEqual([]);
+    writeFileSync(join(repo, 'clean.md'), 'Another neutral change.\n');
+    const sha = commit('ask quillbury');
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: deny2, publicRef: b }).messages).toEqual([{ commit: sha, token: 'word:Quillbury' }]);
+    writeFileSync(join(repo, 'clean.md'), 'Ask Zorbaville.\n');
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: deny2, publicRef: b }).gains).toEqual([{ file: 'clean.md', token: 'word:Zorbaville', base: 0, head: 1 }]);
+  });
+
+  it('with publicRef: a case line the published tree holds inside a quoted string is no gain', () => {
+    writeFileSync(join(repo, 'prompt.ts'), "export const P = 'the parcel for the blue warehouse never came' + ' twice';\n");
+    const b = commit('product prompt');
+    writeFileSync(join(repo, 'copy.ts'), "const Q = 'the parcel for the blue warehouse never came';\n");
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny, publicRef: b }).gains).toEqual([]);
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny }).gains.map((g) => g.token)).toEqual(['a case line (44 chars)']);
   });
 
   it('fails on a planted name in a commit message', () => {
@@ -403,6 +553,49 @@ describe('SG1 scanner proof', () => {
     expect(isOwnWords('<status>completed</status>')).toBe(false);
     expect(isOwnWords('const rows = readJsonl(join(store, "cases.jsonl")).filter((r) => r.half === "train");')).toBe(false);
     expect(isOwnWords('hediye paketi ödeme adımında görünmüyor, yarın sabaha kadar düzelt')).toBe(true);
+  });
+
+  it('a line seen in three or more sessions is marked a frame and stays denylisted; a learned-rule line is never a frame', () => {
+    const store = join(dir, 'store');
+    mkdirSync(store, { recursive: true });
+    writeFileSync(join(store, 'set.json'), '{}');
+    const frame = 'The briefing says every child question waits behind an open card';
+    const rule = '- The blue gift paper must ship before friday or the launch slips [abcde12345]';
+    const twice = 'kerem pasted this same long sentence into two different sessions once';
+    const rows = ['s1', 's2', 's3', 's4'].map((session, i) => ({
+      id: `c${i}`, session, raw: `${frame}\n${rule}\n${i < 2 ? twice : 'something else entirely different here today'}`, prior: [],
+    }));
+    writeFileSync(join(store, 'cases.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    const d = buildDenylist({ home, repo, store });
+    expect(d.lines).toEqual(expect.arrayContaining([frame, rule, twice]));
+    expect(d.frames).toEqual([frame]);
+  });
+
+  it('a frame line passes in a product-text file or when another tracked file holds it; pasted into an ordinary file it is a gain', () => {
+    const frame = 'The briefing says every child question waits behind an open card';
+    const d: Denylist = { words: [], lines: [frame], patterns: [], frames: [frame] };
+    writeFileSync(join(repo, 'start.md'), 'start\n');
+    const b = commit('start');
+    mkdirSync(join(repo, 'skill', 'references'), { recursive: true });
+    writeFileSync(join(repo, 'skill', 'references', 'guide.md'), `${frame}\n`);
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: d }).gains).toEqual([]);
+    rmSync(join(repo, 'skill'), { recursive: true });
+    writeFileSync(join(repo, 'note.md'), `${frame}\n`);
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: d }).gains.map((g) => g.file)).toEqual(['note.md']);
+    writeFileSync(join(repo, 'a.md'), `The briefing says every\n child question waits behind an open card\n`);
+    run(['add', 'a.md', 'note.md']);
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: d }).gains.map((g) => g.file)).toEqual([]);
+    run(['rm', '-q', '-f', 'a.md']);
+    // a plain (non-frame) case line gets no such pass
+    const plain: Denylist = { words: [], lines: [frame], patterns: [] };
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny: plain }).gains.map((g) => g.file)).toEqual(['note.md']);
+  });
+
+  it('with publicRef: a case line the published tree holds re-wrapped over several lines is no gain', () => {
+    writeFileSync(join(repo, 'guide.md'), 'the parcel for the blue\n  warehouse never came\n');
+    const b = commit('guide');
+    writeFileSync(join(repo, 'copy.md'), 'the parcel for the blue warehouse never came\n');
+    expect(scanLeaks({ repo, base: b, range: `${b}..HEAD`, deny, publicRef: b }).gains).toEqual([]);
   });
 
   it('reads no store lines when the store has no set.json', () => {

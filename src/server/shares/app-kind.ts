@@ -4,6 +4,9 @@
  * the backend keeps running with the owner's window closed; a guest's request and WebSocket go to
  * the app's gateway through `serveGuest` / `upgradeGuest`, never through its loopback door.
  *
+ * A FIXED App link (app-sabit-pwa) is never served here: its guests reach the App through the App
+ * host listener (app-host-listener.ts), which calls the gateway with a session's GuestContext.
+ *
  * Registered by `routes/apps.ts`, which hands in its own home and runtime factory (so this module
  * never imports the route file, and the tests' scratch home is the one used).
  */
@@ -41,6 +44,8 @@ export function registerAppShareKind(deps: AppKindDeps): void {
       return {
         name: rec.name,
         key: appShareKey(rec.hash),
+        // Its permanent host is keyed on the hash (app-sabit-pwa C3): the registry opens it fixed when it can.
+        appHash: rec.hash,
         hold: () => deps.runtime(rec).acquireShare(),
       };
     },

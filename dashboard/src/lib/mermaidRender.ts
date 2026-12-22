@@ -1,5 +1,15 @@
 import { useEffect, type RefObject } from 'react';
-import mermaid from 'mermaid';
+import type { Mermaid } from 'mermaid';
+
+/**
+ * Mermaid is ~460 KB of script that only a diagram needs: it loads the first time one renders
+ * (super/telefon-hiz), never with the app's entry script. One shared load.
+ */
+let mermaidLoad: Promise<Mermaid> | null = null;
+function loadMermaid(): Promise<Mermaid> {
+  mermaidLoad ??= import('mermaid').then((m) => m.default).catch((err) => { mermaidLoad = null; throw err; });
+  return mermaidLoad;
+}
 
 type ThemeMode = 'light' | 'dark';
 
@@ -84,10 +94,21 @@ function getMermaidConfig(theme: ThemeMode) {
   };
 }
 
+/** The theme the next render draws in (set before a render; applied once mermaid is loaded). */
+let wantedTheme: ThemeMode = 'light';
+
 export function initMermaid(theme: ThemeMode) {
-  if (lastTheme === theme) return;
-  mermaid.initialize(getMermaidConfig(theme));
-  lastTheme = theme;
+  wantedTheme = theme;
+}
+
+/** Mermaid, loaded and initialized for the theme {@link initMermaid} last asked for. */
+export async function getMermaid(): Promise<Mermaid> {
+  const mermaid = await loadMermaid();
+  if (lastTheme !== wantedTheme) {
+    mermaid.initialize(getMermaidConfig(wantedTheme));
+    lastTheme = wantedTheme;
+  }
+  return mermaid;
 }
 
 /**
@@ -178,6 +199,12 @@ export async function renderMermaidIn(root: HTMLElement, idPrefix: string) {
 
   const blocks = root.querySelectorAll<HTMLElement>('pre > code.language-mermaid');
   if (blocks.length === 0) return;
+  let mermaid: Mermaid;
+  try {
+    mermaid = await getMermaid();
+  } catch {
+    return; // The script did not load (offline): the blocks stay readable as source.
+  }
 
   let i = 0;
   for (const code of blocks) {

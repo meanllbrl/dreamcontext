@@ -430,41 +430,128 @@ export async function takeSnapshot(
 
 const ARGV_SESSION_RE = /(?:^|\s)--(?:resume|session-id)(?:=|\s+)(\S+)/g;
 
-/** Every tab or session id a live owner still carries. */
-function liveIds(snapshot: Snapshot, selfPid: number, selfEnv: NodeJS.ProcessEnv, escapedPids: Set<number>): Set<string> {
+/**
+ * Every tab or session id a live owner still carries.
+ * `owners`: for each id, the live claude-like rows that carry it (their start time decides
+ * whether they could have started a leftover). `hard`: ids kept live by something other than a
+ * claude (a dashboard server's env, this server's own env, a job host): never second-guessed.
+ */
+interface LiveIds {
+  ids: Set<string>;
+  owners: Map<string, ProcRow[]>;
+  hard: Set<string>;
+}
+
+function liveIds(snapshot: Snapshot, selfPid: number, selfEnv: NodeJS.ProcessEnv, escapedPids: Set<number>): LiveIds {
   const { rows, env, uid, gone } = snapshot;
-  const live = new Set<string>();
-  const addEnv = (pid: number, tabsOnly = false): void => {
+  const live: LiveIds = { ids: new Set(), owners: new Map(), hard: new Set() };
+  const add = (id: string, owner: ProcRow | null): void => {
+    live.ids.add(id);
+    if (!owner) { live.hard.add(id); return; }
+    const list = live.owners.get(id);
+    if (list) list.push(owner); else live.owners.set(id, [owner]);
+  };
+  const addEnv = (pid: number, owner: ProcRow | null, tabsOnly = false): void => {
     const m = env.get(pid);
     if (!m?.readable) return;
-    for (const id of m.tabIds) live.add(id);
-    if (!tabsOnly) for (const id of m.sessionIds) live.add(id);
+    for (const id of m.tabIds) add(id, owner);
+    if (!tabsOnly) for (const id of m.sessionIds) add(id, owner);
   };
 
   // a. every live claude: env ids and argv --resume / --session-id
   for (const r of rows.values()) {
     if (r.uid !== uid || gone.has(r.pid) || !isOwnerClaude(r)) continue;
-    addEnv(r.pid);
-    for (const m of r.args.matchAll(ARGV_SESSION_RE)) live.add(m[1]);
+    addEnv(r.pid, r);
+    for (const m of r.args.matchAll(ARGV_SESSION_RE)) add(m[1], r);
   }
 
   // b. every live dashboard server, except an agent's leftover one inside an escaped group
   const servers = dashboardServerRows(rows, uid, selfPid).filter((r) => !gone.has(r.pid));
   for (const r of servers) {
     if (r.pid !== selfPid && escapedPids.has(r.pid)) continue;
-    addEnv(r.pid);
+    addEnv(r.pid, null);
   }
   for (const key of ['DREAMCONTEXT_TAB_SESSION', 'CLAUDE_CODE_SESSION_ID']) {
     const v = (selfEnv[key] ?? '').trim();
-    if (v) live.add(v);
+    if (v) add(v, null);
   }
 
   // Hedge against a future claude that retitles itself: a tab-carrying direct child of a server.
   const serverPids = new Set(servers.map((r) => r.pid));
   for (const r of rows.values()) {
-    if (r.uid === uid && serverPids.has(r.ppid)) addEnv(r.pid, true);
+    if (r.uid === uid && serverPids.has(r.ppid) && !isOwnerClaude(r)) addEnv(r.pid, r, true);
   }
   return live;
+}
+
+/** `ps` lstart (`Mon Dec 14 23:13:46 2026`, local time) as epoch ms; NaN when it does not parse. */
+export function lstartMs(lstart: string): number {
+  return Date.parse(lstart.replace(/\s+/g, ' ').trim());
+}
+
+/**
+ * Is the agent that owns (tabId, sessionId), and started something at `startedMs`, gone?
+ *  - the tab has no live owner at all → gone;
+ *  - the tab is live, but every live claude carrying it started AFTER `startedMs`, and the
+ *    conversation (`sessionId`) is not one any live claude runs → gone: the claude that started
+ *    it exited and the tab moved on to another conversation (incident 2026-12-15: a Super tab's
+ *    `next dev` lived 5.5 h because the tab kept getting a fresh claude for a new session).
+ * Every doubt keeps: an unknown session, an unparsable time, a claude as old as the thing, a tab
+ * a server or a job host keeps live.
+ */
+function ownerGoneIn(live: LiveIds, tabId: string, sessionId: string | null, startedMs: number): boolean {
+  if (!live.ids.has(tabId)) return true;
+  if (live.hard.has(tabId)) return false;
+  if (!sessionId || live.ids.has(sessionId)) return false;
+  if (!Number.isFinite(startedMs)) return false;
+  const owners = live.owners.get(tabId) ?? [];
+  if (owners.length === 0) return false;
+  return owners.every((r) => {
+    const t = lstartMs(r.lstart);
+    return Number.isFinite(t) && t > startedMs;
+  });
+}
+
+/** Liveness of tab owners in one snapshot, for things outside process groups (a booted simulator). */
+export interface TabLiveness {
+  ownerGone(tabId: string, sessionId: string | null, startedMs: number): boolean;
+}
+
+function liveness(
+  snapshot: Snapshot,
+  selfPid: number,
+  selfEnv: NodeJS.ProcessEnv,
+  worktreeRoot: string | undefined,
+): { live: LiveIds; escaped: Map<number, ProcRow[]> } {
+  const { rows, env, uid } = snapshot;
+  const escaped = escapedGroups(rows, uid);
+  // A server in an escaped group loses its pin when its leader is dead, or when it is a job
+  // worktree's own build. One that leads its own group under launchd from the installed CLI is
+  // the one a hook starts (`spawnDashboard`): it keeps pinning its launcher's tab.
+  const escapedPids = new Set<number>();
+  for (const [pgid, members] of escaped) {
+    for (const r of members) if (!rows.has(pgid) || (worktreeRoot && isJobWorktreeDashboard(r, worktreeRoot))) escapedPids.add(r.pid);
+  }
+  const live = liveIds(snapshot, selfPid, selfEnv, escapedPids);
+  // A live job host (the CLI under launchd, e.g. `tasks run-job` on a Codex step: no claude
+  // carries its tab) keeps its tab live, so the job's own daemons stay too.
+  for (const [pgid, members] of escaped) {
+    const leader = rows.get(pgid);
+    if (!leader || !isLiveCliHost(leader, worktreeRoot)) continue;
+    for (const r of members) for (const t of env.get(r.pid)?.readable ? env.get(r.pid)!.tabIds : []) { live.ids.add(t); live.hard.add(t); }
+  }
+  return { live, escaped };
+}
+
+/** Who still owns what in `snapshot`: the same liveness the reap rule uses (a booted simulator's sweep). */
+export function tabLiveness(
+  snapshot: Snapshot,
+  selfPid: number,
+  selfEnv: NodeJS.ProcessEnv,
+  opts: { worktreeRoot?: string } = {},
+): TabLiveness {
+  const { live } = liveness(snapshot, selfPid, selfEnv, opts.worktreeRoot);
+  return { ownerGone: (tabId, sessionId, startedMs) => ownerGoneIn(live, tabId, sessionId, startedMs) };
 }
 
 /**
@@ -472,7 +559,8 @@ function liveIds(snapshot: Snapshot, selfPid: number, selfEnv: NodeJS.ProcessEnv
  *  1. escaped — leader dead or handed to launchd, same uid, no claude member or ancestor (escapedGroups);
  *  2. attributed to ONE tab — a member carries SERVER_PID + TAB_SESSION, no member is ambiguous,
  *     and every SERVER_PID is this server or dead;
- *  3. that tab is not live (liveIds);
+ *  3. its owner is gone (ownerGoneIn): the tab is not live, or every live claude of the tab is
+ *     younger than the group and runs another conversation;
  *  4. no member is this server, its ancestor, an ancestor of a live claude, or dashboard-looking
  *     (except a job worktree's own build: isJobWorktreeDashboard);
  *  5. a live leader held by launchd passes launchdLeaderKeeps (not a host, not the CLI).
@@ -486,23 +574,8 @@ export function classifyOrphanGroups(
   opts: { worktreeRoot?: string } = {},
 ): { candidates: OrphanGroup[]; paused: OrphanGroup[] } {
   const { rows, env, uid } = snapshot;
-  const escaped = escapedGroups(rows, uid);
   const worktreeRoot = opts.worktreeRoot;
-  // A server in an escaped group loses its pin when its leader is dead, or when it is a job
-  // worktree's own build. One that leads its own group under launchd from the installed CLI is
-  // the one a hook starts (`spawnDashboard`): it keeps pinning its launcher's tab.
-  const escapedPids = new Set<number>();
-  for (const [pgid, members] of escaped) {
-    for (const r of members) if (!rows.has(pgid) || (worktreeRoot && isJobWorktreeDashboard(r, worktreeRoot))) escapedPids.add(r.pid);
-  }
-  const live = liveIds(snapshot, selfPid, selfEnv, escapedPids);
-  // A live job host (the CLI under launchd, e.g. `tasks run-job` on a Codex step: no claude
-  // carries its tab) keeps its tab live, so the job's own daemons stay too.
-  for (const [pgid, members] of escaped) {
-    const leader = rows.get(pgid);
-    if (!leader || !isLiveCliHost(leader, opts.worktreeRoot)) continue;
-    for (const r of members) for (const t of env.get(r.pid)?.readable ? env.get(r.pid)!.tabIds : []) live.add(t);
-  }
+  const { live, escaped } = liveness(snapshot, selfPid, selfEnv, worktreeRoot);
   const protectedPids = selfAndAncestors(rows, selfPid);
   // A process that hosts a live claude (a verify dashboard serving a chat) is never reaped.
   for (const r of rows.values()) {
@@ -521,12 +594,15 @@ export function classifyOrphanGroups(
     const tabs = distinct(markers.flatMap((m) => m.tabIds));
     if (tabs.length !== 1) continue;
     const tabId = tabs[0];
-    if (live.has(tabId)) continue;
+    const sessions = distinct(markers.flatMap((m) => m.sessionIds));
+    const sessionId = sessions.length === 1 ? sessions[0] : null;
+    // The oldest member; one that does not parse makes this NaN, which keeps the group.
+    const startedMs = Math.min(...members.map((r) => lstartMs(r.lstart)));
+    if (!ownerGoneIn(live, tabId, sessionId, startedMs)) continue;
     if (members.some((r) => protectedPids.has(r.pid) || dashboardKeeps(r))) continue;
     if (launchdLeaderKeeps(rows, env, pgid, members, tabId, worktreeRoot)) continue;
 
-    const sessions = distinct(markers.flatMap((m) => m.sessionIds));
-    const group: OrphanGroup = { pgid, members, tabId, sessionId: sessions.length === 1 ? sessions[0] : null };
+    const group: OrphanGroup = { pgid, members, tabId, sessionId };
     const otherLiveServer = markers.some((m) => m.serverPids.some((p) => p !== selfPid && rows.has(p)));
     (otherLiveServer ? paused : candidates).push(group);
   }

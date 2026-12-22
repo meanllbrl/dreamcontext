@@ -1,6 +1,6 @@
 /**
- * The Super's `<super-models eco=plus|off>` turn block (plan eco-plus D5, K6). The briefing's
- * Model rows never change (no variant, no `SUPER_BRIEF_REV` move); under Eco Plus this block
+ * The Super's `<super-models eco=plus|off>` turn block (plan eco-plus D5, K6). The Model table's
+ * claude column (tools-block.ts) never changes (no variant, no `SUPER_BRIEF_REV` move); under Eco Plus this block
  * carries the Eco Plus table and says it replaces them, and turning Eco Plus off sends
  * `eco=off`, which says the briefing's rows apply again. Delivered like `<super-tools>`: in the
  * spawn's prompt, else on the next turn the Super receives (owner, Telegram or injected), once,
@@ -10,8 +10,8 @@
 export type EcoModelsState = 'plus' | 'off';
 
 const PLUS_BODY = [
-  'Eco Plus is on for this Mac (Settings → Chat → Tasarruf modu): this table REPLACES the Model rows of your briefing',
-  'until a super-models block with eco=off says otherwise. Effort rows stay as the briefing says.',
+  'Eco Plus is on for this Mac (Settings → Chat → Tasarruf modu): this table REPLACES the claude column of the Model table',
+  '(`## Tools on this Mac`) until a super-models block with eco=off says otherwise. Effort rows stay as the briefing says.',
   '- haiku `low` ONLY for research that changes nothing (read, search, summarise).',
   '- small clear fix, merge, build, install, chores: `sonnet` `medium`.',
   '- multi-file develop, a bug with a repro, analysis: `sonnet` `medium`.',
@@ -21,10 +21,10 @@ const PLUS_BODY = [
   '  `dreamcontext super update <child> --model opus`; the owner names Opus: Opus.',
   '- Sub-agents follow on their own: an Opus dispatch runs on Sonnet; reviewer, review-security and',
   '  goal-plan-reviewer stay Opus.',
-  '- On `--tool codex|antigravity`: rows that say opus take that tool\'s mid model, escalation rows its large one.',
+  '- Other tools: the Model table\'s cells.',
 ].join('\n');
 
-const OFF_BODY = 'Eco Plus is off for this Mac: the Model rows of your briefing apply again, as written there.';
+const OFF_BODY = 'Eco Plus is off for this Mac: the Model table\'s claude column applies again, as written there.';
 
 const TAG_RE = /<super-models eco=(plus|off)>/g;
 

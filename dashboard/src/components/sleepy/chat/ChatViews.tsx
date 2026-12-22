@@ -19,7 +19,6 @@ import { AppRequestCard } from './AppRequestCard';
 import { LearnedCard } from './LearnedCard';
 import { HtmlView, HtmlPending } from './HtmlView';
 import { InsightView } from './InsightView';
-import { VoiceCard } from './VoiceCard';
 import './ChatViews.css';
 
 /**
@@ -74,7 +73,15 @@ export function ChatBlockSegment({ segment, conversationId, session, report, pla
     case 'html':
       return <HtmlView html={segment.html} />;
     case 'voice':
-      return <VoiceCard title={segment.title} text={segment.text} />;
+      // Voice replies are off in the app (owner 2026-12-13): a block that still arrives (an old
+      // transcript, an agent that writes one anyway) reads as plain text, no player.
+      return (
+        <div className="chat-voice-plain" style={{ whiteSpace: 'pre-wrap' }}>
+          {segment.title ? <strong>{segment.title}</strong> : null}
+          {segment.title ? '\n' : null}
+          {segment.text}
+        </div>
+      );
     case 'view': {
       const sink = session ? (text: string) => postToSession(session, text) : report;
       return conversationId || sink
@@ -174,6 +181,9 @@ function ChatViewItem({ view, conversationId, report, session, placeKey }: {
       return null;
     // Applied to the TAB by AgentSurface (`armAgentTitle`); the tab strip is where it shows.
     case 'title':
+      return null;
+    // The `voice` switch does nothing in the app any more: it draws nothing.
+    case 'voice':
       return null;
   }
 }

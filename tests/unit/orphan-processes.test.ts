@@ -16,6 +16,8 @@ import {
   isJobWorktreeDashboard,
   takeSnapshot,
   classifyOrphanGroups,
+  tabLiveness,
+  lstartMs,
   type ProcRow,
   type RunPs,
   type Snapshot,
@@ -321,6 +323,62 @@ describe('classifyOrphanGroups', () => {
     const { result } = await snap(rows);
     expect('aborted' in result).toBe(false);
     expect(pgids(classifyOrphanGroups(result as Snapshot, SELF, {}).candidates)).toEqual([]);
+  });
+
+  describe('a live tab whose claude moved on to another conversation (2026-12-15, next dev :3031)', () => {
+    const T = id(320);
+    const OLD = id(321, 'b');
+    const NEW = id(322, 'b');
+    const group = (session: string | null = OLD): Fx[] => [
+      { pid: 77584, ppid: 1, pgid: 77523, lstart: 'Mon Dec 14 23:13:44 2026', args: 'npm exec next dev -H 0.0.0.0 -p 3031' },
+      { pid: 77733, ppid: 77584, pgid: 77523, lstart: 'Mon Dec 14 23:13:45 2026', args: 'node /Users/dev/.claude-worktrees/acme-app/app/node_modules/.bin/next dev -H 0.0.0.0 -p 3031', env: marked(T, { server: SELF, ...(session ? { session } : {}) }) },
+      { pid: 77790, ppid: 77733, pgid: 77523, lstart: 'Mon Dec 14 23:13:46 2026', args: 'next-server (v16.1.1) ' },
+    ];
+    const claude = (lstart: string, resume: string | null): Fx => ({
+      pid: 53577, ppid: SELF, pgid: 53577, lstart,
+      args: `claude -p --input-format stream-json --verbose${resume ? ` --resume ${resume}` : ''}`,
+      env: `PATH=/usr/bin DREAMCONTEXT_SERVER_PID=${SELF} DREAMCONTEXT_TAB_SESSION=${T} HOME=/Users/dev`,
+    });
+
+    it('is reaped when every claude of the tab started after it and runs another conversation', async () => {
+      const { candidates } = await classify([...BASE, claude('Tue Dec 15 01:37:49 2026', NEW), ...group()]);
+      expect(pgids(candidates)).toEqual([77523]);
+      expect(candidates[0].sessionId).toBe(OLD);
+    });
+
+    it('is kept when the new claude resumes the same conversation', async () => {
+      expect(pgids((await classify([...BASE, claude('Tue Dec 15 01:37:49 2026', OLD), ...group()])).candidates)).toEqual([]);
+    });
+
+    it('is kept when the claude is older than the group (it may have started it, then /clear)', async () => {
+      expect(pgids((await classify([...BASE, claude('Mon Dec 14 22:00:00 2026', NEW), ...group()])).candidates)).toEqual([]);
+    });
+
+    it('is kept when one claude of the tab is older, even if another is newer', async () => {
+      const older: Fx = { ...claude('Mon Dec 14 22:00:00 2026', NEW), pid: 53000, pgid: 53000 };
+      expect(pgids((await classify([...BASE, older, claude('Tue Dec 15 01:37:49 2026', NEW), ...group()])).candidates)).toEqual([]);
+    });
+
+    it('is kept when the group carries no session id', async () => {
+      expect(pgids((await classify([...BASE, claude('Tue Dec 15 01:37:49 2026', NEW), ...group(null)])).candidates)).toEqual([]);
+    });
+
+    it("is kept when the tab is live through something other than a claude (this server's env)", async () => {
+      const { result } = await snap([...BASE, claude('Tue Dec 15 01:37:49 2026', NEW), ...group()]);
+      expect(pgids(classifyOrphanGroups(result as Snapshot, SELF, { DREAMCONTEXT_TAB_SESSION: T }).candidates)).toEqual([]);
+    });
+
+    it('tabLiveness answers the same rule for a thing outside the process table (a simulator)', async () => {
+      const { result } = await snap([...BASE, claude('Tue Dec 15 01:37:49 2026', NEW)]);
+      const live = tabLiveness(result as Snapshot, SELF, {});
+      const bootedAt = lstartMs('Mon Dec 14 22:46:13 2026');
+      expect(live.ownerGone(T, OLD, bootedAt)).toBe(true);
+      expect(live.ownerGone(T, NEW, bootedAt)).toBe(false);
+      expect(live.ownerGone(T, null, bootedAt)).toBe(false);
+      expect(live.ownerGone(T, OLD, lstartMs('Tue Dec 15 02:00:00 2026'))).toBe(false);
+      expect(live.ownerGone(id(399), OLD, bootedAt)).toBe(true);
+      expect(live.ownerGone(TAB_LIVE, SESSION_ROTATED, Number.NaN)).toBe(false);
+    });
   });
 
   it('a group without a tab id (SERVER_PID + session only) is kept', async () => {

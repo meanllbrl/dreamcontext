@@ -272,6 +272,23 @@ export function ownerWaitOf(item: SuperQueueItem): 'refusal' | 'stalled' | null 
   return item.kind === 'member' && item.offer ? 'refusal' : null;
 }
 
+/**
+ * What an owner item's Open opens, one rule for the bar and the Super chat card (owner
+ * 2026-12-16: "tıkladığım zaman o buna hiçbir şey yapmıyor açmıyor ve takılı kalıyor").
+ * - `member`: a member's item mirrored into main's record: that member's stage (its chat is where
+ *   the job it left open lives).
+ * - `own`: the record's OWN session (`recordSession`), i.e. the chat already in the centre: there
+ *   is no other chat to bring. A stalled job then has nothing to open (no button); a card or a
+ *   question is answered in the centre, so its Open focuses the centre's composer.
+ * - `child`: a child of this record: brought beside the centre.
+ */
+export type OwnerOpenTarget = 'member' | 'own' | 'child';
+export function ownerOpenTarget(item: Pick<SuperQueueItem, 'kind' | 'own' | 'sessionId'>, recordSession: string | null | undefined): OwnerOpenTarget {
+  if (item.kind === 'member') return 'member';
+  if (item.own === true || (!!recordSession && item.sessionId === recordSession)) return 'own';
+  return 'child';
+}
+
 /** A permission of his, a child's or a member's (the mirror of a member's permission), or a
  *  refused command (a job stopped dead until he answers): the head of the line. */
 function isPermission(item: SuperQueueItem): boolean {
@@ -549,6 +566,12 @@ export interface SuperEventGroup {
   folded: string[];
 }
 
+/** Two event turns that say the same thing: the same kind about the same jobs, the same way. */
+function sameEvent(a: Pick<SuperEventGroup, 'kind' | 'items'>, b: Pick<SuperEventGroup, 'kind' | 'items'>): boolean {
+  if (a.kind !== b.kind || a.items.length !== b.items.length) return false;
+  return a.items.every((x, i) => x.child === b.items[i].child && x.kind === b.items[i].kind);
+}
+
 function isSuperCommand(it: EventItemLike): boolean {
   if (it.kind !== 'tool' || it.name !== 'Bash') return false;
   const cmd = (it.input && typeof it.input === 'object' ? (it.input as { command?: unknown }).command : undefined);
@@ -565,19 +588,36 @@ function isSuperCommand(it: EventItemLike): boolean {
  */
 export function groupSuperEventTurns<T extends EventItemLike>(
   items: readonly T[],
-  opts: { ownerBatches: readonly string[]; expanded: ReadonlySet<string> },
+  opts: {
+    ownerBatches: readonly string[]; expanded: ReadonlySet<string>;
+    /** Items that open a new Claude conversation (a context handoff, super-gecmis-kayip): the
+     *  previous conversation's event turn ends there, so the fresh session's steps and words are
+     *  never filed under it. Its (hidden) handoff note is what used to end it. */
+    breaks?: ReadonlySet<string>;
+  },
 ): { kept: T[]; groups: Map<string, SuperEventGroup> } {
   const groups = new Map<string, SuperEventGroup>();
   const kept: T[] = [];
   let open: SuperEventGroup | null = null;
+  // The last line drawn, while nothing else has been drawn under it: a repeat of it folds into it.
+  let last: SuperEventGroup | null = null;
   const owner = new Set(opts.ownerBatches);
   for (const it of items) {
     const ev = it.kind === 'user' && typeof it.text === 'string' ? superBatchOf(it.text) : null;
-    if (it.kind === 'user') open = null;
+    if (it.kind === 'user' || opts.breaks?.has(it.id)) open = null;
     if (ev) {
       const full = ev.kind !== 'recap' && ((ev.batch !== null && owner.has(ev.batch)) || opts.expanded.has(it.id));
+      // The same jobs saying the same thing again with nothing drawn between (a sleep child ends
+      // each of its turns with a `done`, owner 12 Dec "aynı satır iki kez"): ONE line, the repeat
+      // and its steps fold under the first, its commands counted there.
+      if (last && !full && !last.full && ev.kind !== 'recap' && sameEvent(last, ev)) {
+        open = last;
+        open.folded.push(it.id);
+        continue;
+      }
       open = { anchor: it.id, kind: ev.kind, batch: ev.batch, items: ev.items, commands: 0, full, folded: [] };
       groups.set(it.id, open);
+      last = open;
       kept.push(it);
       continue;
     }
@@ -586,6 +626,7 @@ export function groupSuperEventTurns<T extends EventItemLike>(
       // A reply to the owner never folds with the steps: it stays drawn under the line.
       if (!open.full && !(open.kind !== 'recap' && isOwnerProse(it))) { open.folded.push(it.id); continue; }
     }
+    last = null;
     kept.push(it);
   }
   return { kept, groups };
@@ -739,7 +780,7 @@ export interface AgendaRow {
   allowed?: true;
   /** An unanswered line: the debt the Super still owes him (`SuperOwed.id`), and what it is. */
   owed?: string;
-  owedKind?: 'msg' | 'result';
+  owedKind?: 'msg' | 'result' | 'step';
   at: number;
   /** A pad note's status of five (C1), who wrote it (`owner` = him), its day (`bornAt`, absent =
    *  `at`) and the job it follows (`for`). Absent on every other row. */
@@ -922,10 +963,18 @@ export function plainJobName(name: string): string {
   return name.replace(/\s+·\s+(basic|plan|develop)\b[^·]*$/i, '').trim() || name;
 }
 
-function isQuestionOpen(state: Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later'>>): boolean {
-  // A question he put in Later holds nothing (C13): no `queued` row stands behind it.
+/**
+ * The questions held behind the one open with the owner (bekleyen-soru-gorunur, owner 13 Dec:
+ * "plan bitmiş, bana niye söylemiyorsun"): a child's question that waits its turn while his card
+ * is open (the server's `noteHeld`), oldest first. Waiting on you lists each as a "Next" row with
+ * its words, and the open card counts them under itself. Empty while no question is open. Pure.
+ */
+export function heldBehind<Q extends Pick<SuperQueueItem, 'id' | 'kind' | 'state' | 'createdAt' | 'team' | 'direct'>>(state: { queue: readonly Q[]; later?: SuperState['later'] }): Q[] {
   const later = laterSet(state);
-  return state.queue.some((q) => (q.kind === 'question' || q.kind === 'ask') && q.state === 'escalated' && !later.has(`q:${q.id}`));
+  // A question he put in Later holds nothing (C13): no `queued` row stands behind it.
+  if (!state.queue.some((x) => (x.kind === 'question' || x.kind === 'ask') && x.state === 'escalated' && !later.has(`q:${x.id}`))) return [];
+  // A team job's question is the member's, asked of him in AI Team; a direct one is his own row.
+  return state.queue.filter((x) => x.kind === 'question' && x.state === 'pending' && !x.team && !x.direct).sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /**
@@ -982,12 +1031,10 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
       chip: ownerWaitOf(q) ?? chipOf(q.kind), at: q.createdAt, ...(directChildQuestion(q) ? { direct: true } : {}), ...lat(`q:${q.id}`),
     });
   }
-  if (isQuestionOpen(state)) {
-    // A team job's question is the member's, asked of him in AI Team: no child here to name.
-    // A direct one is listed already, above, as his own.
-    for (const q of state.queue.filter((x) => x.kind === 'question' && x.state === 'pending' && !x.team && !x.direct).sort((a, b) => a.createdAt - b.createdAt)) {
-      out.waiting.push({ key: `q:${q.id}`, section: 'waiting', item: q.id, sid: q.sessionId, text: nameOf(q.sessionId), line: '', chip: 'queued', at: q.createdAt });
-    }
+  // What waits behind his open card: named by its job, its words under it (a row with no words
+  // told him nothing, 13 Dec; only the question: its card's summary comes with the card; the phone's copy has its line breaks flattened), chipped "Next".
+  for (const q of heldBehind(state)) {
+    out.waiting.push({ key: `q:${q.id}`, section: 'waiting', item: q.id, sid: q.sessionId, text: nameOf(q.sessionId), line: shownQuestion((q.ownerText ?? '').split(/\s*Its card says:/)[0].trim()), chip: 'queued', at: q.createdAt, ...lat(`q:${q.id}`) });
   }
   // Mirrors src/lib/super/pad.ts (padRolledOff, padStale, ownerLine): a new day drops an earlier
   // day's Done line, his included (it is kept in its day); a line no job keeps true goes stale,
@@ -998,7 +1045,7 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
     if (p.section === 'done' && p.at < dayStart) continue;
     // Mirrors padUnconfirmed: the Super's Waiting line from an earlier day, not kept again today.
     const unconfirmed = p.author !== 'owner' && p.section === 'waiting' && p.at < dayStart;
-    const stale = unconfirmed || (p.author !== 'owner' && (!p.for || p.by === 'owner') && now - p.at >= PAD_STALE_MS && p.section === 'now');
+    const stale = unconfirmed || (p.author !== 'owner' && (!p.for || p.by === 'owner' || p.by === 'auto') && now - p.at >= PAD_STALE_MS && p.section === 'now');
     (unconfirmed ? out.unconfirmed : out[p.section]).push({
       key: `n:${p.id}`, section: p.section, text: p.text, note: p.id, at: p.at, status: padStatusOf(p),
       ...(p.author === 'owner' ? { author: 'owner' as const } : {}),
@@ -1459,7 +1506,7 @@ const CHILD_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
  *  prompt is present. `childId`: the id the server named for the child (it finds the child by it
  *  when this window's answer is lost); absent from an older server, then the window picks one. */
 export function delegateArgs(args: Record<string, unknown>): {
-  ok: true; prompt: string; mode: AgentSpawnMode; model: string; effort: string; title: string; mcp: string[]; tool?: string; childId?: string;
+  ok: true; prompt: string; mode: AgentSpawnMode; model: string; effort: string; title: string; mcp: string[]; tool?: string; childId?: string; account?: string;
 } | { ok: false; error: string } {
   const childId = typeof args.childId === 'string' && CHILD_ID_RE.test(args.childId) ? args.childId : undefined;
   const prompt = typeof args.prompt === 'string' ? args.prompt : '';
@@ -1468,7 +1515,16 @@ export function delegateArgs(args: Record<string, unknown>): {
   // eslint-disable-next-line no-control-regex
   const str = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n) : '');
   const title = str(args.title, MAX_TITLE) || str(args.brief, MAX_TITLE);
-  return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(otherToolOf(args.tool) ? { tool: args.tool as string } : {}), ...(childId ? { childId } : {}) };
+  // The tool account the server pinned (it offers the model and has room); only beside a tool.
+  const account = otherToolOf(args.tool) && typeof args.account === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(args.account) ? args.account : '';
+  return { ok: true, prompt, mode, model: str(args.model, 80), effort: str(args.effort, 20), title, mcp: mcpNames(args.mcp), ...(otherToolOf(args.tool) ? { tool: args.tool as string } : {}), ...(childId ? { childId } : {}), ...(account ? { account } : {}) };
+}
+
+/** The single-use prompt token the server minted for a delegate frame, or '' (an older server's
+ *  frame, or none): with one the window opens the child without a request of its own. */
+export function delegatePromptToken(args: Record<string, unknown>): string {
+  const t = args.promptToken;
+  return typeof t === 'string' && /^[0-9a-f-]{36}$/i.test(t) ? t : '';
 }
 
 // ─── Lean children (orchestration plan r5 D14) ──────────────────────────────────
@@ -1697,10 +1753,12 @@ export function boardPillLift(
   pillWidth: number,
   inset: number,
   gap = BOARD_PILL_GAP_PX,
+  /** The pill's right inset when an open column on the right pushes it left (`--dc-right-column`). */
+  rightInset = inset,
 ): number {
   if (!field) return 0;
-  const pillLeft = viewport.width - inset - pillWidth;
-  const pillRight = viewport.width - inset;
+  const pillLeft = viewport.width - rightInset - pillWidth;
+  const pillRight = viewport.width - rightInset;
   if (field.right + gap <= pillLeft || field.left - gap >= pillRight) return 0;
   return Math.max(0, Math.ceil(viewport.height - inset - field.top + gap));
 }

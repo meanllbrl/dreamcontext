@@ -55,6 +55,7 @@ const { startChatSession, markSocketLoopbackForTests, mcpSocketAllowed, tagDevic
 const { _resetChatRegistry } = await import('../../src/lib/assistant/chat-registry.js');
 const { setAutoSwitchEnabled } = await import('../../src/lib/claude-accounts.js');
 const { mcpHealthDir } = await import('../../src/lib/mcp-health.js');
+const { setCredentialStoreForTests } = await import('../../src/lib/mcp-signin-store.js');
 
 class FakeWs extends EventEmitter {
   OPEN = 1;
@@ -101,6 +102,9 @@ beforeEach(() => {
   projectRoot = mkdtempSync(join(tmpdir(), 'dc-mcp-socket-proj-'));
   mkdirSync(join(projectRoot, '_dream_context'), { recursive: true });
   setAutoSwitchEnabled(false, fakeHome);
+  // A Connect's follow-up spreads the sign-in to every account's store: an empty fake one, never
+  // the machine's keychain (whose `security` child the spawn mock above would leave hanging).
+  setCredentialStoreForTests({ read: async () => ({ ok: true, text: null }), write: async () => false });
   writeFileSync(join(fakeHome, '.claude.json'), JSON.stringify({
     mcpServers: { posthog: { type: 'http', url: 'https://mcp.example.test/mcp', headers: { Authorization: `Bearer ${SECRET}` } } },
   }));
@@ -108,6 +112,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  setCredentialStoreForTests(null);
   while (spawned.length) spawned.shift()!.emit('close', 0);
   rmSync(projectRoot, { recursive: true, force: true });
 });

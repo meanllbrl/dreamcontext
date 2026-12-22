@@ -59,10 +59,10 @@ const RULES_HEADER = /^Before you answer him\b.*:$/;
  * What ends a recall or peers block besides its blank line: the next block's header. A file's excerpt
  * (build A's Why lines) can hold a line at column 0, which is still inside the block.
  */
-const BLOCK_END = /^(?:— |⛔|#|\[[A-Z])/;
+const BLOCK_END = /^(?:— |⛔|If this work rests on |#|\[[A-Z])/;
 /** Another dreamcontext block's header: ends a block at once. A `#` or `[X` line ends it only once every
  * announced file has arrived, since an excerpt can hold a changelog heading (`### 2026-10-23 - …`) at column 0. */
-const HARD_BLOCK_END = /^(?:— |⛔)/;
+const HARD_BLOCK_END = /^(?:— |⛔|If this work rests on )/;
 const blockEnds = (e: string, got: number, want: number): boolean =>
   e.trim() === '' || HARD_BLOCK_END.test(e) || (got >= want && BLOCK_END.test(e));
 const ENTRY = /^ {2}\[([\w-]+)(?: · must)?\] (\S+)(?: — (.*?))?(?: {2}\([^)]*\))?$/;

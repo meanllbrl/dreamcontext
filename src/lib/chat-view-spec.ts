@@ -33,13 +33,13 @@
 // Types
 // ---------------------------------------------------------------------------------------
 
-export const VIEW_TYPES = ['insight', 'checklist', 'secret', 'run', 'mcp', 'pin', 'checkout', 'agent-thread', 'title', 'automation', 'learned', 'app-request'] as const;
+export const VIEW_TYPES = ['insight', 'checklist', 'secret', 'run', 'mcp', 'pin', 'checkout', 'agent-thread', 'title', 'automation', 'learned', 'app-request', 'voice'] as const;
 export type ChatViewType = typeof VIEW_TYPES[number];
 
 export type ChatViewSpec =
   InsightViewSpec | ChecklistViewSpec | SecretViewSpec | RunViewSpec | McpViewSpec
   | PinViewSpec | CheckoutViewSpec | AgentThreadViewSpec | TitleViewSpec
-  | AutomationViewSpec | LearnedViewSpec | AppRequestViewSpec;
+  | AutomationViewSpec | LearnedViewSpec | AppRequestViewSpec | VoiceViewSpec;
 
 /**
  * `type: "insight"` — a Lab insight drawn BY SLUG, with no markup from the agent at all.
@@ -271,6 +271,18 @@ export interface TitleViewSpec {
   text: string;
 }
 
+/**
+ * `type: "voice"` — spoken replies in THIS chat, on or off (owner 2026-12-13: "ben yazsam da sen
+ * sesli konuş diyorsam sesli konuşacaksın"). The agent sends it when he asks, in any wording, to be
+ * answered by voice (`on: true`) or in writing again (`on: false`). RETIRED (owner 2026-12-13: the
+ * in-chat voice reply is gone): still a valid view so old transcripts parse, but nothing reads it
+ * and the chat draws nothing for it.
+ */
+export interface VoiceViewSpec {
+  type: 'voice';
+  on: boolean;
+}
+
 // ---------------------------------------------------------------------------------------
 // Caps (§1.3) — every breach here degrades loudly: the excess is dropped and a notice
 // names what happened. Never a silent truncation.
@@ -297,6 +309,8 @@ export interface AutomationViewSpec {
 export interface LearnedViewSpec {
   type: 'learned';
   id: string;
+  /** The change an edit receipt names (`learn edit` prints it): the card draws old -> new. */
+  eid?: string;
 }
 
 /**
@@ -955,6 +969,8 @@ function validateAppRequest(obj: Record<string, unknown>, notices: string[]): { 
 
 /** MIRROR of `RULE_ID_RE` (`src/lib/rules-store.ts`): 10 base-32 characters. */
 const LEARNED_ID_RE = /^[a-z2-7]{10}$/;
+/** MIRROR of `newEventId` (`src/lib/rules-store.ts`): 12 base-32 characters. */
+const LEARNED_EID_RE = /^[a-z2-7]{12}$/;
 /** Keys that would mean the agent is DESCRIBING the rule instead of naming it. */
 const ASSERTED_LEARNED_KEYS = ['headline', 'text', 'title', 'quote', 'status', 'scope'] as const;
 
@@ -967,7 +983,9 @@ function validateLearned(obj: Record<string, unknown>, notices: string[]): { vie
   if (ASSERTED_LEARNED_KEYS.some((k) => obj[k] !== undefined)) {
     notices.push('A learned block described the rule itself — that was ignored. The card reads it from the rules store.');
   }
-  return { view: { type: 'learned', id }, notices };
+  const eid = typeof obj.eid === 'string' ? obj.eid.trim() : '';
+  // A malformed eid only loses the change: the rule card still draws.
+  return { view: LEARNED_EID_RE.test(eid) ? { type: 'learned', id, eid } : { type: 'learned', id }, notices };
 }
 
 /**
@@ -1032,6 +1050,16 @@ function validateTitle(obj: Record<string, unknown>, notices: string[]): { view:
   return { view: { type: 'title', text }, notices };
 }
 
+/** `type: "voice"` — `on` must be a boolean: a block that says neither did not switch anything,
+ *  and the agent should hear that. */
+function validateVoice(obj: Record<string, unknown>, notices: string[]): { view: ChatViewSpec | null; notices: string[] } {
+  if (typeof obj.on !== 'boolean') {
+    notices.push('A voice block was skipped — it needs "on": true or false.');
+    return { view: null, notices };
+  }
+  return { view: { type: 'voice', on: obj.on }, notices };
+}
+
 // ---------------------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------------------
@@ -1080,6 +1108,7 @@ export function parseViewBlock(json: string): { view: ChatViewSpec | null; notic
       case 'automation': return validateAutomation(parsed, notices);
       case 'learned': return validateLearned(parsed, notices);
       case 'app-request': return validateAppRequest(parsed, notices);
+      case 'voice': return validateVoice(parsed, notices);
       default:
         notices.push(`This answer asked for a view type this app doesn't have (${JSON.stringify(parsed.type ?? null)}).`);
         return { view: null, notices };

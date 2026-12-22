@@ -244,11 +244,14 @@ describe('writeOwnerTurn: every call names its source', () => {
     expect(codeLines(AGENT_CHAT).filter((l) => /Buffer\.from\(JSON\.stringify\(\{ type: 'user'/.test(l))).toEqual([]);
   });
 
-  it('appendOwnerTurn has two callers: writeOwnerTurn and the relay writer (D7c, a line already in the ledger); the hook, member threads and runs never write', () => {
+  it('appendOwnerTurn callers: writeOwnerTurn, the relay writer (D7c, a line already in the ledger) and the Threads channel; the hook, member threads and runs never write', () => {
     const callers = walk(join(ROOT, 'src'))
       .filter((p) => !p.endsWith(join('lib', 'owner-words.ts')))
       .flatMap((p) => codeLines(readFileSync(p, 'utf-8')).filter((l) => l.includes('appendOwnerTurn(')).map(() => p.slice(ROOT.length + 1)));
-    expect(callers.sort()).toEqual(['src/lib/super/owner-relay.ts', 'src/server/routes/agent-chat.ts']);
+    // The Threads page's own channel message (512407ada, C5) is his typed words on a third surface:
+    // its `writeLedger` helper and `sayToChannel` write `surface: 'threads'` lines.
+    expect(callers.sort()).toEqual(['src/lib/super/owner-relay.ts', 'src/lib/threads/handoff.ts', 'src/lib/threads/handoff.ts', 'src/server/routes/agent-chat.ts']);
+    expect(codeLines(readFileSync(join(ROOT, 'src/lib/threads/handoff.ts'), 'utf-8')).filter((l) => l.includes('appendOwnerTurn(')).every((l) => l.includes("surface: 'threads'"))).toBe(true);
     const at = AGENT_CHAT.indexOf('appendOwnerTurn(ownerTurnLine(');
     const def = AGENT_CHAT.indexOf('const writeOwnerTurn = (raw: string, source: OwnerTurnSource, opts');
     const next = AGENT_CHAT.indexOf('\n  };\n', def);

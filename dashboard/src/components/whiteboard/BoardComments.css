@@ -500,3 +500,67 @@
 .wbc-row-reply .wbc-avatar { width: 20px; height: 20px; font-size: 10px; }
 .wbc-row-reply-main { display: grid; min-width: 0; }
 .wbc-row-reply-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; font-size: var(--font-size-sm); }
+
+/* ── the owner's column (direction A, tahta-yorum-sutun): a fixed place, not a floating card ──
+   Docked it is the board card's right column (344 px, 1 px left line, no shadow), pushing the
+   board; on a board narrower than 900 px it floats as the panel did. One status slot, one filled
+   surface (the Send button); each comment's last reply threaded under it. */
+.wbc-dock--owner { background: var(--color-bg-primary); }
+.wbc-panel--owner { width: 344px; }
+.wbc-col-head { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-4) var(--space-3) var(--space-2) var(--space-4); }
+.wbc-col-head .wbc-panel-title { flex: 1; min-width: 0; }
+.wbc-eye[data-on] { background: var(--color-accent-subtle, color-mix(in srgb, var(--color-accent) 12%, transparent)); color: var(--color-accent-ink, var(--color-accent)); }
+.wbc-col-tabs { display: flex; gap: var(--space-5); padding: 0 var(--space-4); border-bottom: 1px solid var(--color-border); }
+.wbc-col-tabs button {
+  height: 34px; padding: 0; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-sm); cursor: pointer;
+}
+.wbc-col-tabs button[aria-selected='true'] { border-bottom-color: var(--color-text-primary); color: var(--color-text-primary); font-weight: var(--font-weight-medium); }
+.wbc-col-tabs button:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.wbc-col-n { color: var(--color-text-tertiary); font-weight: var(--font-weight-regular, 400); }
+.wbc-col-list { flex: 1; min-height: 0; overflow-y: auto; }
+.wbc-orow { border-bottom: 1px solid var(--color-border); }
+.wbc-orow[data-active] { background: color-mix(in srgb, var(--color-accent) 7%, transparent); }
+.wbc-orow-main,
+.wbc-branch-main {
+  display: grid; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.wbc-orow-main { grid-template-columns: 18px 1fr; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+.wbc-orow-main:hover { background: color-mix(in srgb, var(--color-accent) 5%, transparent); }
+.wbc-orow-main .wbc-row-pin { margin-top: 1px; border-radius: 5px; }
+.wbc-orow-main:focus-visible,
+.wbc-branch-main:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.wbc-orow-body { display: grid; gap: 2px; min-width: 0; }
+.wbc-orow-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; line-height: 1.45; }
+/* The reply's branch: 12 px in from the text, a 2 px line on its left. */
+.wbc-branch { display: grid; gap: var(--space-2); margin: calc(-1 * var(--space-1)) var(--space-4) var(--space-3) calc(var(--space-4) + 18px + var(--space-3) + 12px); padding-left: var(--space-3); border-left: 2px solid var(--color-border); }
+.wbc-branch--bare { border-left: 0; padding-left: 0; }
+.wbc-branch-main { gap: 2px; }
+.wbc-branch-main .wbc-who { display: inline-flex; align-items: center; gap: 6px; }
+.wbc-gem {
+  display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 5px;
+  background: var(--gradient-brand-strong, var(--color-accent-strong)); color: var(--color-accent-text); font-size: 10px;
+}
+.wbc-avatar--s { width: 18px; height: 18px; border-radius: 5px; font-size: 10px; }
+.wbc-branch-acts { display: flex; gap: var(--space-2); }
+.wbc-chip-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-md); background: transparent;
+  color: var(--color-text-primary); font: inherit; font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); cursor: pointer;
+}
+.wbc-chip-btn:hover { background: var(--color-bg-tertiary); }
+.wbc-chip-btn svg { width: 13px; height: 13px; }
+/* The one status slot: a 44 px quiet line (Super answering, all answered) or the Send button. */
+.wbc-status {
+  display: flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); font-size: var(--font-size-sm);
+}
+.wbc-status-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wbc-status-side { flex: none; color: var(--color-text-tertiary); font-size: var(--font-size-xs); }
+.wbc-status .wbc-cask-link { flex: none; color: var(--color-text-primary); font-size: var(--font-size-sm); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--color-border); }
+.wbc-status .wbc-cask-spin { flex: none; border-color: color-mix(in srgb, var(--color-text-secondary) 30%, transparent); border-top-color: var(--color-text-secondary); }
+.wbc-status-check { display: inline-grid; flex: none; color: var(--color-text-secondary); }
+.wbc-cask--slot { margin: 0; padding: 10px var(--space-4); border-bottom: 1px solid var(--color-border); }
+.wbc-cask--slot .wbc-cask-btn { height: 36px; }
+.wbc-cask--slot .wbc-cask-menu { top: 50px; left: var(--space-4); right: var(--space-4); }
+.wbc-cask--slot .wbc-cask-note { text-align: left; }

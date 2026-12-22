@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { mkdirSync, realpathSync, writeFileSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, statfsSync, unlinkSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { sendJson, sendError } from '../middleware.js';
@@ -13,30 +13,34 @@ import { isLoopbackPeer } from '../network-auth.js';
 import { projectRootOf } from './agent-spawn-shared.js';
 import { authFor, deviceIdHash } from '../handsfree-auth.js';
 import {
-  PHONE_DROPS_MAX_BYTES, PHONE_MAX_FILE_BYTES, PHONE_MAX_PHOTO_BYTES, PHONE_PHOTO_PREFIX, acquirePhonePhoto, releasePhonePhoto,
+  PHONE_DROPS_MAX_BYTES, PHONE_MAX_PHOTO_BYTES, PHONE_PHOTO_PREFIX, acquirePhonePhoto, releasePhonePhoto,
 } from '../../lib/handsfree/mac/photo-limits.js';
 
 /**
- * POST /api/agent/drop — receive ANY file dropped onto the embedded agent terminal,
- * write it under the vault's `_dream_context/tmp/agent-drops/`, and return its absolute
- * path so the client can inject that path into the Claude Code session under the cursor.
- * Images are magic-byte-verified (to give them a canonical extension); other files
- * (code, text, PDF, CSV, …) are saved verbatim so their PATH can be handed to Claude.
+ * POST /api/agent/drop — receive ANY file dropped, pasted or picked in the composer, write it
+ * under the vault's `_dream_context/tmp/agent-drops/`, and return its absolute path so the chat
+ * quotes it into the message (the agent reads it by path).
  *
- * Desktop-only (an interactive shell receives the path) and hardened end-to-end:
- *  - PER-CHUNK 25 MB cap during streaming — never buffers more than the limit (a naive
- *    buffer-then-check would let a hostile/huge upload OOM the Node process).
- *  - basename-only filename sanitize (no `../`, no separators, no leading dots) with a
- *    UUID fallback for an empty/fully-stripped name — so an arbitrary type only ever
- *    lands inside the gitignored vault temp dir, never outside the project.
- *  - TTL prune of old drops so the temp dir doesn't grow unbounded.
+ * NO SIZE LIMIT ON THE FILE (owner, 2026-12-06: "video size limiti mi var varsa olmasın"). One
+ * REQUEST is bounded instead ({@link DROP_CHUNK_MAX_BYTES}): a file larger than one part comes as
+ * PARTS of one upload (`X-Dreamcontext-Upload: <id>`, `-Offset`, `-Total`, `-Last: 1`), appended
+ * to `upload-<id>.part` in the drop folder and renamed to its final name on the last part. Why
+ * parts and not one stream: the phone reaches the Mac through a Cloudflare tunnel, which refuses
+ * a request body over 100 MB, and a part is also all the server ever holds in memory.
+ * What still refuses: a write that would leave the Mac's disk under {@link DROP_DISK_FLOOR_BYTES},
+ * and the phone's own ceilings (photo-limits.ts).
  *
- * The injected path is single-quoted + control-char-stripped CLIENT-SIDE before it
- * reaches the PTY (see AgentSurface). The path returned here only ever lands inside the
- * vault temp dir, so it can't point outside the project.
+ * Hardened as before: basename-only filename sanitize, images recognised by their BYTES, the
+ * gitignored temp dir, the 7-day prune (which also clears an abandoned part).
  */
 
-export const MAX_DROP_BYTES = 25 * 1024 * 1024; // 25 MB
+/** The most one REQUEST may carry (a whole small file, or one part of a large one). Under the
+ *  tunnel's 100 MB body limit; the client sends {@link DROP_CHUNK_BYTES}-sized parts. */
+export const DROP_CHUNK_MAX_BYTES = 64 * 1024 * 1024;
+/** Back-compat name: the per-request bound, no longer a file size limit. */
+export const MAX_DROP_BYTES = DROP_CHUNK_MAX_BYTES;
+/** A drop never leaves the Mac's disk with less than this free. */
+export const DROP_DISK_FLOOR_BYTES = 2 * 1024 * 1024 * 1024;
 
 /** Re-exported for back-compat with callers/tests that import from this route. */
 export type DropImageType = ImageMimeType;
@@ -70,8 +74,8 @@ function decodeFilenameHeader(h: string | string[] | undefined): string {
 function readCappedBody(
   req: IncomingMessage,
   res: ServerResponse,
-  limit: number = MAX_DROP_BYTES,
-  tooLarge = 'Dropped file exceeds the 25 MB limit.',
+  limit: number = DROP_CHUNK_MAX_BYTES,
+  tooLarge = 'One request carries at most 64 MB; a larger file is sent in parts.',
 ): Promise<Buffer | null> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
@@ -102,7 +106,7 @@ export function clampName(name: string, max = 120): string {
   return `${name.slice(0, max - ext.length)}${ext}`;
 }
 
-/** Bytes of phone photos already in the drop folder (the per-project ceiling). */
+/** Bytes of phone uploads (and their unfinished parts) already in the drop folder. */
 function phoneDropBytes(dir: string): number {
   let total = 0;
   try {
@@ -114,28 +118,165 @@ function phoneDropBytes(dir: string): number {
   return total;
 }
 
+/** Free bytes on the disk holding `dir`, or null when the platform cannot say. */
+function freeBytes(dir: string): number | null {
+  try {
+    const s = statfsSync(dir);
+    return Number(s.bavail) * Number(s.bsize);
+  } catch { return null; }
+}
+
+/** One part of a multi-part upload, read from its headers. `null`: a whole file in one request. */
+export interface DropPart { id: string; offset: number; total: number | null; last: boolean }
+
+const header = (req: IncomingMessage, name: string): string | undefined => {
+  const v = req.headers[name];
+  return Array.isArray(v) ? v[0] : v;
+};
+
+/** Parse the part headers, pure over the header map: `null` for a single-request file, `'bad'`
+ *  for a malformed one (an id that is not 16-64 hex, a negative or non-integer offset). */
+export function readDropPart(req: Pick<IncomingMessage, 'headers'>): DropPart | null | 'bad' {
+  const id = header(req as IncomingMessage, 'x-dreamcontext-upload');
+  if (id === undefined) return null;
+  if (!/^[a-f0-9]{16,64}$/.test(id)) return 'bad';
+  const offset = Number(header(req as IncomingMessage, 'x-dreamcontext-offset') ?? '0');
+  if (!Number.isSafeInteger(offset) || offset < 0) return 'bad';
+  const rawTotal = header(req as IncomingMessage, 'x-dreamcontext-total');
+  const total = rawTotal === undefined || rawTotal === '' ? null : Number(rawTotal);
+  if (total !== null && (!Number.isSafeInteger(total) || total < 0)) return 'bad';
+  return { id, offset, total, last: header(req as IncomingMessage, 'x-dreamcontext-last') === '1' };
+}
+
+/** The first bytes of a file (enough to sniff an image). */
+function headBytes(path: string): Buffer {
+  const fd = openSync(path, 'r');
+  try {
+    const b = Buffer.alloc(32);
+    const n = readSync(fd, b, 0, 32, 0);
+    return b.subarray(0, n);
+  } finally { closeSync(fd); }
+}
+
+/**
+ * Land one request's bytes: a whole file, or one part of a multi-part upload. Shared by the
+ * desktop and the phone; `phone` adds the server-chosen name, the photo cap and the project's
+ * phone ceiling. Sends the response itself.
+ */
+function landDrop(req: IncomingMessage, res: ServerResponse, contextRoot: string, buf: Buffer, phone: boolean): void {
+  const part = readDropPart(req);
+  if (part === 'bad') { sendError(res, 400, 'bad_part', 'Malformed upload part headers.'); return; }
+  if (!part && buf.length === 0) { sendError(res, 400, 'empty', 'No file data was received.'); return; }
+
+  // contextRoot is ALREADY <vault>/_dream_context — write to its tmp dir, no re-nest.
+  const dropDir = join(contextRoot, 'tmp', 'agent-drops');
+  try {
+    mkdirSync(dropDir, { recursive: true });
+    ensureTmpGitignored(contextRoot);
+    if (!part || part.offset === 0) pruneDrops(dropDir);
+  } catch (err) {
+    console.error('[agent-drop] could not prepare drop dir', err);
+    sendError(res, 500, 'mkdir_failed', 'Could not prepare the drop directory.');
+    return;
+  }
+
+  // Room is decided once, before the first byte of a file lands (its declared total when sent).
+  if (!part || part.offset === 0) {
+    const incoming = part?.total ?? buf.length;
+    if (phone && phoneDropBytes(dropDir) + incoming > PHONE_DROPS_MAX_BYTES) {
+      sendError(res, 507, 'drops_full', 'Too many phone uploads are waiting in this project; older ones are removed after a week.');
+      return;
+    }
+    const free = freeBytes(dropDir);
+    if (free !== null && free - incoming < DROP_DISK_FLOOR_BYTES) {
+      sendError(res, 507, 'disk_full', 'The Mac does not have enough free disk space for this file.');
+      return;
+    }
+  }
+
+  const rawName = decodeFilenameHeader(req.headers['x-dreamcontext-filename']);
+  const finalPathFor = (sniffed: ImageMimeType | null): string => {
+    if (!phone) return join(dropDir, `${Date.now()}-${sanitizeDropFilename(rawName, sniffed ? EXT_BY_TYPE[sniffed] : '')}`);
+    const stem = `${PHONE_PHOTO_PREFIX}${Date.now()}-${randomBytes(4).toString('hex')}`;
+    return join(dropDir, sniffed ? `${stem}${EXT_BY_TYPE[sniffed]}` : `${stem}-${clampName(sanitizeDropFilename(rawName, '.bin'))}`);
+  };
+  const photoTooLarge = (sniffed: ImageMimeType | null, size: number) => phone && sniffed !== null && size > PHONE_MAX_PHOTO_BYTES;
+
+  if (!part) {
+    // Any file type is accepted. An image is verified by magic bytes so we can give it a canonical
+    // extension; a NON-image is saved verbatim and its PATH handed to the agent.
+    const sniffed = sniffImageType(buf);
+    if (photoTooLarge(sniffed, buf.length)) { sendError(res, 413, 'too_large', 'A photo from the phone can be at most 10 MB.'); return; }
+    const finalPath = finalPathFor(sniffed);
+    try {
+      writeFileSync(finalPath, buf, { flag: phone ? 'wx' : 'w' });
+    } catch (err) {
+      console.error('[agent-drop] could not write drop', err);
+      sendError(res, 500, 'write_failed', 'Could not save the file.');
+      return;
+    }
+    sendJson(res, 200, { path: finalPath, contentType: sniffed });
+    return;
+  }
+
+  // A part: appended in order to `upload-<id>.part`; an out-of-order part answers where it stands.
+  const partPath = join(dropDir, `${phone ? PHONE_PHOTO_PREFIX : ''}upload-${part.id}.part`);
+  let have = 0;
+  try {
+    const st = lstatSync(partPath);
+    if (!st.isFile()) { sendError(res, 400, 'bad_part', 'The upload part is not a file.'); return; }
+    have = st.size;
+  } catch { /* no part yet */ }
+  if (part.offset !== have) { sendJson(res, 409, { error: 'offset', received: have }); return; }
+  try {
+    if (buf.length) writeFileSync(partPath, buf, { flag: part.offset === 0 ? 'wx' : 'a' });
+  } catch (err) {
+    console.error('[agent-drop] could not write upload part', err);
+    sendError(res, 500, 'write_failed', 'Could not save the file.');
+    return;
+  }
+  const size = have + buf.length;
+  if (!part.last) { sendJson(res, 200, { received: size }); return; }
+  if (size === 0) { try { unlinkSync(partPath); } catch { /* gone */ } sendError(res, 400, 'empty', 'No file data was received.'); return; }
+  let sniffed: ImageMimeType | null = null;
+  try { sniffed = sniffImageType(headBytes(partPath)); } catch { /* unreadable: a plain file */ }
+  if (photoTooLarge(sniffed, size)) {
+    try { unlinkSync(partPath); } catch { /* gone */ }
+    sendError(res, 413, 'too_large', 'A photo from the phone can be at most 10 MB.');
+    return;
+  }
+  const finalPath = finalPathFor(sniffed);
+  try {
+    renameSync(partPath, finalPath);
+  } catch (err) {
+    console.error('[agent-drop] could not finish upload', err);
+    sendError(res, 500, 'write_failed', 'Could not save the file.');
+    return;
+  }
+  sendJson(res, 200, { path: finalPath, contentType: sniffed });
+}
+
 /**
  * The hands-free PHONE's photo or file (task hands-free-phone-shows-every-picture…, D5; any file
- * type since the owner's 2026-10-27 report, "zip ve dosya da yükleyebilelim"): the one remote
- * caller this route takes, decided per socket (the tunnel dials from 127.0.0.1, so never by
- * address), with caps of its own (lib/handsfree/mac/photo-limits.ts):
- *   • a declared size over the file cap (25 MB) is refused before a byte is read; the stream is
- *     capped too, and a body that turns out to be an image is held to the photo cap (10 MB);
- *   • the device's gate is taken BEFORE the body (2 in flight, 30 a minute) and always released;
- *   • an image is recognised by its BYTES (PNG/JPEG/WebP/GIF) and named by the server alone;
- *     anything else keeps its sanitized basename (a zip must still read `.zip` to the agent)
- *     behind the server's own unique prefix. The client's content type is ignored;
+ * type since the owner's 2026-10-27 report, "zip ve dosya da yükleyebilelim"; any SIZE since
+ * 2026-12-06): the one remote caller this route takes, decided per socket (the tunnel dials from
+ * 127.0.0.1, so never by address), with caps of its own (lib/handsfree/mac/photo-limits.ts):
+ *   • one request at most {@link DROP_CHUNK_MAX_BYTES}; a larger file arrives in parts;
+ *   • a body that turns out to be an image is held to the photo cap (10 MB);
+ *   • the device's gate is taken BEFORE each request's body (2 in flight, a minute's budget) and
+ *     always released;
+ *   • an image is recognised by its BYTES and named by the server alone; anything else keeps its
+ *     sanitized basename behind the server's own unique prefix. The client's content type is ignored;
  *   • the bytes are written as they came: never decoded, never extracted (a zip stays a zip);
- *   • it lands only in this project's gitignored tmp, which holds at most 500 MB from the phone;
- *     the 7-day prune applies as for any drop.
+ *   • it lands only in this project's gitignored tmp, under the project's phone ceiling.
  * The answer is the absolute path the chat quotes into the message, exactly as a desktop drop's.
  */
 async function handlePhoneDrop(req: IncomingMessage, res: ServerResponse, contextRoot: string): Promise<void> {
   const device = authFor(req) ? deviceIdHash(req) : null;
   if (!device) { sendError(res, 401, 'unauthenticated', 'Sign in first.'); return; }
   const declared = Number(req.headers['content-length']);
-  if (Number.isFinite(declared) && declared > PHONE_MAX_FILE_BYTES) {
-    sendError(res, 413, 'too_large', 'A file from the phone can be at most 25 MB.');
+  if (Number.isFinite(declared) && declared > DROP_CHUNK_MAX_BYTES) {
+    sendError(res, 413, 'too_large', 'One request carries at most 64 MB; a larger file is sent in parts.');
     req.destroy();
     return;
   }
@@ -149,41 +290,9 @@ async function handlePhoneDrop(req: IncomingMessage, res: ServerResponse, contex
     return;
   }
   try {
-    const buf = await readCappedBody(req, res, PHONE_MAX_FILE_BYTES, 'A file from the phone can be at most 25 MB.');
+    const buf = await readCappedBody(req, res);
     if (!buf) return;
-    if (buf.length === 0) { sendError(res, 400, 'empty', 'No file data was received.'); return; }
-    const sniffed = sniffImageType(buf);
-    if (sniffed && buf.length > PHONE_MAX_PHOTO_BYTES) {
-      sendError(res, 413, 'too_large', 'A photo from the phone can be at most 10 MB.');
-      return;
-    }
-
-    const dropDir = join(contextRoot, 'tmp', 'agent-drops');
-    try {
-      mkdirSync(dropDir, { recursive: true });
-      ensureTmpGitignored(contextRoot);
-      pruneDrops(dropDir);
-    } catch (err) {
-      console.error('[agent-drop] could not prepare drop dir', err);
-      sendError(res, 500, 'mkdir_failed', 'Could not prepare the drop directory.');
-      return;
-    }
-    if (phoneDropBytes(dropDir) + buf.length > PHONE_DROPS_MAX_BYTES) {
-      sendError(res, 507, 'drops_full', 'Too many phone uploads are waiting in this project; older ones are removed after a week.');
-      return;
-    }
-    const stem = `${PHONE_PHOTO_PREFIX}${Date.now()}-${randomBytes(4).toString('hex')}`;
-    const finalPath = join(dropDir, sniffed
-      ? `${stem}${EXT_BY_TYPE[sniffed]}`
-      : `${stem}-${clampName(sanitizeDropFilename(decodeFilenameHeader(req.headers['x-dreamcontext-filename']), '.bin'))}`);
-    try {
-      writeFileSync(finalPath, buf, { flag: 'wx' });
-    } catch (err) {
-      console.error('[agent-drop] could not write phone upload', err);
-      sendError(res, 500, 'write_failed', 'Could not save the file.');
-      return;
-    }
-    sendJson(res, 200, { path: finalPath, contentType: sniffed });
+    landDrop(req, res, contextRoot, buf, true);
   } finally {
     releasePhonePhoto(device);
   }
@@ -201,44 +310,9 @@ export async function handleAgentDrop(
     sendError(res, 403, 'desktop_only', 'Agent file drop is only available in the desktop app.');
     return;
   }
-
   const buf = await readCappedBody(req, res);
   if (!buf) return; // 413 already sent, or read error (response left to the caller's 500 path)
-  if (buf.length === 0) {
-    sendError(res, 400, 'empty', 'No file data was received.');
-    return;
-  }
-
-  // Any file type is accepted. An image is verified by magic bytes so we can give it a
-  // canonical extension; a NON-image is saved verbatim and its PATH handed to Claude
-  // (Claude reads code/text/PDF/… by path). The 25 MB cap, basename sanitize, and
-  // gitignored temp dir all still apply, so accepting arbitrary types is not new surface.
-  const sniffed = sniffImageType(buf);
-  const rawName = decodeFilenameHeader(req.headers['x-dreamcontext-filename']);
-  const safeName = sanitizeDropFilename(rawName, sniffed ? EXT_BY_TYPE[sniffed] : '');
-
-  // contextRoot is ALREADY <vault>/_dream_context — write to its tmp dir, no re-nest.
-  const dropDir = join(contextRoot, 'tmp', 'agent-drops');
-  try {
-    mkdirSync(dropDir, { recursive: true });
-    ensureTmpGitignored(contextRoot);
-    pruneDrops(dropDir);
-  } catch (err) {
-    console.error('[agent-drop] could not prepare drop dir', err);
-    sendError(res, 500, 'mkdir_failed', 'Could not prepare the drop directory.');
-    return;
-  }
-
-  const finalPath = join(dropDir, `${Date.now()}-${safeName}`);
-  try {
-    writeFileSync(finalPath, buf);
-  } catch (err) {
-    console.error('[agent-drop] could not write drop', err);
-    sendError(res, 500, 'write_failed', 'Could not save the dropped file.');
-    return;
-  }
-
-  sendJson(res, 200, { path: finalPath, contentType: sniffed });
+  landDrop(req, res, contextRoot, buf, false);
 }
 
 /**
@@ -285,7 +359,7 @@ export async function handleAgentDropPath(
   let st: ReturnType<typeof statSync>;
   try { st = statSync(target); } catch { sendError(res, 404, 'not_found', 'File not found.'); return; }
   if (!st.isFile()) { sendError(res, 400, 'not_a_file', 'Only a file can be attached here.'); return; }
-  if (st.size > MAX_DROP_BYTES) { sendError(res, 413, 'too_large', 'The picture exceeds the 25 MB limit.'); return; }
+  if (st.size > MAX_DROP_BYTES) { sendError(res, 413, 'too_large', 'The picture is too large to copy; its own path is used.'); return; }
   let buf: Buffer;
   try { buf = await readFile(target); } catch { sendError(res, 404, 'not_found', 'File could not be read.'); return; }
   const sniffed = sniffImageType(buf);

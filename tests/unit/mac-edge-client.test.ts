@@ -58,6 +58,17 @@ describe('EdgeClient', () => {
     expect(calls[0].headers[SIG_HEADERS.sig]).toBeUndefined();
   });
 
+  it('servesAppHosts is true only when health says hosts: true (the pre-App-hosts edge answers without it)', async () => {
+    answer = () => json(200, { ok: true, v: 1 });
+    expect(await client().servesAppHosts()).toBe(false);
+    answer = () => json(200, { ok: true, v: 1, hosts: true });
+    expect(await client().servesAppHosts()).toBe(true);
+    answer = () => json(503, { ok: true, v: 1, hosts: true });
+    expect(await client().servesAppHosts()).toBe(false);
+    answer = () => { throw new Error('offline'); };
+    expect(await client().servesAppHosts()).toBe(false);
+  });
+
   it('register signs with slug "-" and sends the pub; a malformed answer is refused', async () => {
     answer = () => json(201, { slug: 'abcdefghij', hostname: 'abcdefghij.dreamcontext.app' });
     expect(await client().register(id)).toEqual({ slug: 'abcdefghij', hostname: 'abcdefghij.dreamcontext.app' });
@@ -109,7 +120,8 @@ describe('edgeOrigin (the verify seam)', () => {
   it('is the real edge unless HOME is a scratch folder and the URL is a loopback http one', () => {
     expect(edgeOrigin({}, home)).toBe(EDGE_ORIGIN);
     expect(edgeOrigin({ DREAMCONTEXT_EDGE_URL: 'http://127.0.0.1:8787' }, home)).toBe('http://127.0.0.1:8787');
-    expect(edgeOrigin({ DREAMCONTEXT_EDGE_URL: 'http://127.0.0.1:8787' }, homedir())).toBe(EDGE_ORIGIN);
+    // The developer's real home (the run itself has a scratch HOME, tests/setup/run-tmp.ts).
+    expect(edgeOrigin({ DREAMCONTEXT_EDGE_URL: 'http://127.0.0.1:8787' }, process.env.DREAMCONTEXT_TEST_REAL_HOME ?? homedir())).toBe(EDGE_ORIGIN);
     expect(edgeOrigin({ DREAMCONTEXT_EDGE_URL: 'https://evil.example.com' }, home)).toBe(EDGE_ORIGIN);
     expect(edgeOrigin({ DREAMCONTEXT_EDGE_URL: 'not a url' }, home)).toBe(EDGE_ORIGIN);
   });

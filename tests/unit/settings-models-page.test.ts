@@ -2,6 +2,10 @@
  * Settings window → Models (task settings-konuya-gore-17-menuye…, wave 3): one chip per job on
  * its existing key, sleep helpers that follow the Sleep line until pinned, one tab per tool with
  * its own accounts and limit rules, and no select anywhere.
+ *
+ * The Sleep row pinned here is V2's. A memory V1 project (plan hafiza-v2-ayar) gets 8a99127b4's
+ * Sleep line and helper chips from dashboard/src/memory-v1/JobChipV1.tsx, pinned in
+ * tests/unit/memory-v1-dashboard/sleep-settings-and-models.test.ts.
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -21,18 +25,22 @@ describe('one chip per job', () => {
     // (agentSettings.ts `chatDefaultPatch`, pinned in dashboard-tools-as-data.test.ts).
     expect(jobs).toMatch(/onPick=\{\(tool, model\) => write\(chatDefaultPatch\(tool, model\)\)\}/);
     expect(jobs).toMatch(/onEffort=\{\(effort\) => write\(chatDefaultEffortPatch\(cfg, effort\)\)\}/);
-    expect(jobs).toMatch(/write\(\{ superModel: model \}\)/);
+    // Super: its tool WITH its model, one pair (agentSettings.ts `superDefaultPatch`, end review r1).
+    expect(jobs).toMatch(/write\(superDefaultPatch\(to, model, to === saved\.tool \? undefined : ''\)\)/);
     expect(jobs).toMatch(/write\(\{ superEffort: effort \}\)/);
     expect(jobs).toMatch(/saveProfile\(patch\)/);
-    // Sleep: the line, through /api/config.
-    expect(jobs).toMatch(/update\.mutateAsync\(\{ sleep: patch \}\)/);
+    // Sleep: the one write (useConfig.ts `sleepModelPatch`), through /api/config.
+    expect(jobs).toMatch(/update\.mutateAsync\(sleepModelPatch\(field, value\)\)/);
   });
 
-  it('Super, Assistant and Sleep show Codex passive with the reason', () => {
-    // The Super chip writes no tool: every other tool is passive there too (`...others`).
-    expect(jobs).toMatch(/lockedTools: \{ codex: t\('shell\.sw\.locked\.super'\), \.\.\.others \}/);
-    expect(jobs).toMatch(/lockedTools: \{ codex: t\('shell\.sw\.locked\.assistant'\) \}/);
-    expect(jobs.match(/lockedTools: \{ codex: t\('shell\.sw\.locked\.sleep'\) \}/g)?.length).toBe(2);
+  it('Super, Assistant and Sleep show every other tool passive with the reason, from data (D14)', () => {
+    // The Super chip writes a tool the setting stores with its model; every other tool is passive (`others`, by capability).
+    expect(jobs).toMatch(/!isDefaultTool\(id, runtime\) && !savesDefault\(id\)/);
+    expect(jobs).toMatch(/lockedTools: others, \.\.\.\(saved\.tool \? \{\} : \{ efforts: \[\.\.\.SUPER_EFFORT_CHOICES\] \}\)/);
+    expect(jobs).toMatch(/lockedTools: othersLocked\(runtime, t\('shell\.sw\.locked\.assistant'\)\)/);
+    // One Sleep row (D20): one chip, never a helper row per sleep agent.
+    expect(jobs.match(/lockedTools: othersLocked\(runtime, t\('shell\.sw\.locked\.sleep'\)\)/g)?.length).toBe(1);
+    expect(jobs).not.toMatch(/\bcodex:/);
     expect(jobs).toMatch(/efforts: \[\.\.\.SLEEP_EFFORT_OPTIONS\]/);
   });
 
@@ -56,12 +64,18 @@ describe('one chip per job', () => {
   });
 });
 
-describe('sleep helpers', () => {
-  it('follow the line until pinned, and ↺ returns them', () => {
-    expect(jobs).toMatch(/model: config\?\.sleep\?\.model \?\? shipped\?\.\[name\]\?\.model \?\? ''/);
-    expect(jobs).toMatch(/inherited=\{!pinned\}/);
-    expect(jobs).toMatch(/update\.mutateAsync\(\{ sleep: \{ specialists: \{ \[name\]: patch \} \} \}\)/);
-    expect(jobs).toMatch(/onClick=\{\(\) => write\(null\)\}/);
+describe('one Sleep row (D20)', () => {
+  it('shows what the coordinator runs on and writes the line with its pin cleared', async () => {
+    expect(jobs).toMatch(/const cur = sleepModelView\(config\?\.sleep\);/);
+    expect(jobs).not.toMatch(/inherited=\{!pinned\}|sleep: \{ specialists: \{ \[name\]/);
+    const { sleepModelView, sleepModelPatch, SLEEP_AGENT } = await import('../../dashboard/src/hooks/useConfig');
+    // The coordinator's pin outranks the line; without one, the line shows.
+    expect(sleepModelView({ model: 'sonnet', specialists: { [SLEEP_AGENT]: { model: 'opus' } } } as never).model).toBe('opus');
+    expect(sleepModelView({ model: 'sonnet' } as never).model).toBe('sonnet');
+    expect(sleepModelView(undefined)).toEqual({ model: '', effort: '' });
+    // A pick sets the line and clears the pin for that field; empty returns to the installed default.
+    expect(sleepModelPatch('model', 'opus')).toEqual({ sleep: { model: 'opus', specialists: { [SLEEP_AGENT]: { model: null } } } });
+    expect(sleepModelPatch('effort', '')).toEqual({ sleep: { effort: null, specialists: { [SLEEP_AGENT]: { effort: null } } } });
   });
 });
 

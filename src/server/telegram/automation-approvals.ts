@@ -30,7 +30,7 @@
 import { dirname } from 'node:path';
 import { escapeHtml, redactSecrets, showsAsWritten, wouldRedact } from '../../lib/telegram/format.js';
 import { showHiddenChars } from '../../lib/hidden-chars.js';
-import { approvalCardFacts, type ApprovalCardFacts } from '../../lib/automations/approval-card.js';
+import { approvalCardFacts, postPlace, type ApprovalCardFacts } from '../../lib/automations/approval-card.js';
 import { ConditionNeedsWitness, manifestHash } from '../../lib/automations/registry.js';
 import { getAutomation } from '../../lib/automations/store.js';
 import { foreignOwner, isNotOwnerError } from '../../lib/agents/owner.js';
@@ -75,6 +75,12 @@ export const AUTO_LINES = {
   wakeTrue: 'Ajan yalnız bu betik 0 ile biterse uyanır.',
   wakeFalse: 'Ajan yalnız bu betik 0 ile bitmezse (1 ile biterse) uyanır.',
   shell: "Betik bu Mac'te düz bir komut olarak çalışır: sizin yetkinizle, internet açık, ajanın sınırlarının dışında.",
+  goesTo: "Sonuç nereye gider",
+  goesMac: "Mac",
+  goesTelegram: "Telegram'ınız",
+  goesAuto: "uzaktayken Telegram'ınız",
+  goesGroup: (id: string) => `Telegram grubu ${id}`,
+  goesChannel: (id: string) => `Slack kanalı ${id}`,
   conditionError: (why: string) => `Bu betik çalışamaz, bu yüzden onaylanamaz: ${why}. Ajandan düzeltmesini isteyin.`,
   scriptPart: (i: number, n: number) => `Betik (${i}/${n})`,
   footer: "Onaylarsan uygulamadaki Onayla ile aynı olur. Betik ya da istem sonradan değişirse onay düşer ve yeniden sorulur.",
@@ -114,6 +120,17 @@ export function cardOffer(f: ApprovalCardFacts, owned: boolean, shownWhole: bool
 
 const line = (label: string, value: string) => `${escapeHtml(label)}: ${escapeHtml(value)}`;
 
+/** Every place the result goes, the Mac first: the hashed `reply` and `post` the owner consents to. */
+function goesTo(f: ApprovalCardFacts): string {
+  const places: string[] = [AUTO_LINES.goesMac];
+  if (f.reply) places.push(f.reply === 'auto' ? AUTO_LINES.goesAuto : AUTO_LINES.goesTelegram);
+  for (const entry of f.post) {
+    const p = postPlace(entry);
+    places.push(p.kind === 'group' ? AUTO_LINES.goesGroup(p.id) : p.kind === 'channel' ? AUTO_LINES.goesChannel(p.id) : p.id);
+  }
+  return places.join(', ');
+}
+
 /** The facts as the head message (no script). Pure. */
 export function cardHeadHtml(f: ApprovalCardFacts): string {
   const out = [`✋ <b>${escapeHtml(AUTO_LINES.title)}</b>: ${escapeHtml(f.title || f.slug)} · ${escapeHtml(AUTO_LINES.state[stateOf(f)])}`];
@@ -126,6 +143,7 @@ export function cardHeadHtml(f: ApprovalCardFacts): string {
   out.push(line(AUTO_LINES.changes, f.reach === 'board' ? AUTO_LINES.changesBoard : AUTO_LINES.changesComputer));
   if (f.review === 'output') out.push(escapeHtml(AUTO_LINES.reviewOutput));
   if (f.review === 'agent') out.push(escapeHtml(AUTO_LINES.reviewAgent));
+  if (f.reply || f.post.length) out.push(line(AUTO_LINES.goesTo, goesTo(f)));
   if (f.conditionError) out.push('', `⚠️ ${escapeHtml(AUTO_LINES.conditionError(f.conditionError))}`);
   else if (f.condition) out.push('', `<b>${escapeHtml(AUTO_LINES.condition)}</b>: ${escapeHtml(f.conditionWake ? AUTO_LINES.wakeTrue : AUTO_LINES.wakeFalse)}`, `<i>${escapeHtml(AUTO_LINES.shell)}</i>`);
   return out.join('\n');
@@ -177,7 +195,7 @@ export function cardMessages(f: ApprovalCardFacts, note: string | null): string[
 
 /** Every text field the card draws from the manifest, raw. */
 function cardFields(f: ApprovalCardFacts): string[] {
-  return [f.title, f.slug, f.does, f.agentTitle ?? '', f.cadence, f.board ?? '', ...f.mcp, f.condition ?? '', f.conditionError ?? ''];
+  return [f.title, f.slug, f.does, f.agentTitle ?? '', f.cadence, f.board ?? '', ...f.mcp, f.condition ?? '', f.conditionError ?? '', ...f.post];
 }
 
 /** The facts with every drawn field redacted BEFORE it is escaped (as every Telegram text is):
@@ -188,6 +206,7 @@ function redactedFacts(f: ApprovalCardFacts): ApprovalCardFacts {
     ...f, title: r(f.title), slug: r(f.slug), does: r(f.does), agentTitle: f.agentTitle === null ? null : r(f.agentTitle), cadence: r(f.cadence),
     board: f.board === null ? null : r(f.board), mcp: f.mcp.map(r), condition: f.condition === null ? null : r(f.condition),
     conditionError: f.conditionError === null ? null : r(f.conditionError),
+    post: f.post.map(r),
   };
 }
 

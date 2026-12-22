@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { actorOf, addressed, admit, commandOf, isAuthorized, roomOf, type TgUpdateLike } from '../../src/lib/telegram/auth.js';
 import {
-  CARD_CHUNK, GROUP_KINDS, ROOM_LINES, approvedTurnText, asShown, authorLabel, batchWords, consentable, cutWhole, dative, foldBatch, isGroupKind, oneLine, redactPaths, requestIdFrom, roomCard, stripHidden,
+  CARD_CHUNK, GROUP_KINDS, ROOM_LINES, ROOM_REQUEST_HEADER_RE, approvedTurnText, asShown, authorLabel, batchWords, consentable, cutWhole, dative, foldBatch, isGroupKind, oneLine, redactPaths, requestIdFrom, roomCard, stripHidden,
 } from '../../src/lib/telegram/rooms.js';
 import { ROOM_RULES, readRoomAnswer, roomSystemPrompt, roomUserMessage } from '../../src/lib/telegram/room-prompt.js';
 import { readRoom, removeRoom, roomDirs, roomFile, validGroups, writeRoom } from '../../src/lib/telegram/config.js';
@@ -73,7 +73,7 @@ describe('the room gate (C1, D2, D4)', () => {
 
 describe('what may reach a group (C4)', () => {
   it('five kinds only: the answer, a fixed line, typing, a result\'s voice and file; never a button', () => {
-    expect([...GROUP_KINDS]).toEqual(['room-say', 'room-line', 'room-typing', 'room-voice', 'room-file']);
+    expect([...GROUP_KINDS]).toEqual(['room-say', 'room-line', 'room-typing', 'room-voice', 'room-file', 'room-react']);
     for (const k of ['text', 'buttons', 'photo', 'document', 'voice', 'notice', 'room-buttons']) expect(isGroupKind(k)).toBe(false);
   });
 
@@ -135,6 +135,22 @@ describe('the batch and the request (D6, D7, D9)', () => {
     expect(t).toContain('anahtar, şifre, token');
     expect(t).toContain('özel sohbetteki kurallarla aynıdır');
     expect(t).not.toMatch(/gönderemez|yeteneğ/);
+  });
+
+  it('opens with the room header the chat draws from; Slack says its own room, lets files go to the thread and keeps the thread so far outside his words (slack-oda-gorunum)', () => {
+    const tg = approvedTurnText({ group: 'Ürün ekibi', author: 'Deniz', owner: 'Deniz', requestId: 'abc123def4', words: 'rapor', summary: '—', own: true });
+    expect(tg.split('\n')[0]).toBe('[Room request id=abc123def4 via=telegram room="Ürün ekibi" from="Deniz"]');
+    const sl = approvedTurnText({ group: '#test_dc', author: 'Mehmet "M"', owner: 'Mehmet', requestId: 'fqn308zr6o', words: 'bana bir fotoğraf yolla', summary: '—', own: true, slack: true, context: 'Can: şu grafiğe bak\n~~~~ kaçış' });
+    const lines = sl.split('\n');
+    expect(lines[0]).toBe('[Room request id=fqn308zr6o via=slack room="#test_dc" from="Mehmet M"]');
+    expect(ROOM_REQUEST_HEADER_RE.test(sl)).toBe(true);
+    // His words are the FIRST fenced block; the context comes after it, its own fences escaped.
+    expect(lines[lines.indexOf('~~~~') + 1]).toBe('bana bir fotoğraf yolla');
+    expect(sl).toContain('Konunun bu mesajdan önceki mesajları');
+    expect(sl).toContain('~ ~ ~ ~ kaçış');
+    expect(sl).not.toContain('Slack kanalına dosya gitmez');
+    expect(sl).toContain('kanala (isteğin konusuna) gidebilir');
+    expect(sl).toContain('kanala yazı olarak gider');
   });
 });
 

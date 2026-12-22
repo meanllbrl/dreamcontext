@@ -2,14 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../../context/I18nContext';
 import { findAgent, useAgents, useUpdateAgentIdentity, type AgentSummary } from '../../../hooks/useAgents';
-import { useAgentFeed, useAutomations, type FeedMessage } from '../../../hooks/useAutomations';
+import { useAutomations } from '../../../hooks/useAutomations';
 import type { IdentityForm } from '../../agents/identityFields';
 import { patternView, TextBlocks, visibleLessons } from '../../agents/AgentProfilePanel';
-import { BrainFileViewer } from '../../agents/BrainFileViewer';
 import { memberRoutines, ownAutomation } from '../../sleepy/super/MemberCardBody';
 import { RoutinesSection } from './RoutinesSection';
-import { teamFiles } from '../TeamPanel';
-import { messagesOf, pendingApprovals, type TeamAutomation } from '../teamModel';
+import { pendingApprovals, type TeamAutomation } from '../teamModel';
 import type { DraftFields } from '../teamDrafts';
 import { DeleteDialog } from './DeleteDialog';
 import { ProfileBody } from './ProfileBody';
@@ -18,7 +16,6 @@ import '../../../pages/AiTeamPage.css';
 import '../ManageMembersModal.css';
 import './MemberProfile.css';
 
-const FILES_SHOWN = 5;
 const NOTE_MS = 5000;
 
 /**
@@ -28,7 +25,7 @@ const NOTE_MS = 5000;
  * Routines live on the Routines tab, what it follows on Learned. Edit is offered only once the
  * fresh read landed (`useAgent(slug, { fresh: true })`), never from the roster's preview.
  *
- * Its data is its own (the roster, the routine list, the feed), so every door that draws the
+ * Its data is its own (the roster, the routine list), so every door that draws the
  * panel (the Team list, the Super page, a notification, a link) shows the same Profile.
  */
 export function MemberProfile({ slug, place = 'project', onSelect, onDeleted }: {
@@ -43,15 +40,12 @@ export function MemberProfile({ slug, place = 'project', onSelect, onDeleted }: 
   const { t } = useI18n();
   const agentsQ = useAgents();
   const automationsQ = useAutomations();
-  const { data: feed } = useAgentFeed();
   const agent = findAgent(agentsQ.data, slug) ?? null;
   const automations = useMemo(() => (automationsQ.data ?? []) as TeamAutomation[], [automationsQ.data]);
   const routines = useMemo(() => (agent ? memberRoutines(automations, slug, agent.implicit) : []), [automations, slug, agent]);
   const pending = useMemo(() => (agent ? pendingApprovals(agent, routines) : []), [agent, routines]);
-  const messages = useMemo(() => messagesOf(slug, automations, feed?.messages ?? []), [slug, automations, feed]);
   const [note, setNote] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [openFile, setOpenFile] = useState<string | null>(null);
   useEffect(() => {
     if (!note) return undefined;
     const timer = window.setTimeout(() => setNote(null), NOTE_MS);
@@ -62,8 +56,8 @@ export function MemberProfile({ slug, place = 'project', onSelect, onDeleted }: 
   }
   return (
     <div className="mp-profile" data-testid="member-profile" data-slug={slug} data-place={place}>
-      <ProfileBody agent={agent} place={place} pending={pending} messages={messages}
-        onSelect={onSelect} onDelete={() => setDeleting(true)} onOpenFile={setOpenFile} onToast={setNote} />
+      <ProfileBody agent={agent} place={place} pending={pending}
+        onSelect={onSelect} onDelete={() => setDeleting(true)} onToast={setNote} />
       {note && <p className="mcb-note mp-note" role="status" data-testid="member-profile-note">{note}</p>}
       {deleting && createPortal(
         <div data-member-card-layer onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
@@ -72,7 +66,6 @@ export function MemberProfile({ slug, place = 'project', onSelect, onDeleted }: 
         </div>,
         document.body,
       )}
-      {openFile && createPortal(<BrainFileViewer path={openFile} onClose={() => setOpenFile(null)} onOpenPath={setOpenFile} />, document.body)}
     </div>
   );
 }
@@ -191,33 +184,6 @@ export function LearningSection({ slug, readOnly, detail, onToast }: {
           )}
         </>
       )}
-    </section>
-  );
-}
-
-export function FilesSection({ messages, onOpenFile }: { messages: readonly FeedMessage[]; onOpenFile(path: string): void }) {
-  const { t } = useI18n();
-  const [all, setAll] = useState(false);
-  const files = useMemo(() => teamFiles(messages), [messages]);
-  const shown = all ? files : files.slice(0, FILES_SHOWN);
-  return (
-    <section className="tw-sect" data-section="files" aria-label={t('aiteam.window.sectionName.files')}>
-      <div className="tw-sh">
-        <h3 className="tw-h">{t('aiteam.window.sectionName.files')}</h3>
-        <span className="tw-n">{files.length}</span>
-        {files.length > FILES_SHOWN && !all && <button type="button" className="tw-a" onClick={() => setAll(true)}>{t('aiteam.window.allFiles')}</button>}
-      </div>
-      {files.length === 0 && <p className="tw-empty">{t('aiteam.window.noFiles')}</p>}
-      <ul className="tw-files">
-        {shown.map((f) => (
-          <li key={f.path}>
-            <button type="button" className="tw-file" onClick={() => onOpenFile(f.path)} title={f.path}>
-              <span className="tw-file-t">{f.title || f.name}</span>
-              <span className="tw-file-s">{new Date(f.at).toLocaleDateString()}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }

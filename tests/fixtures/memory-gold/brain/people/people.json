@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "people": {
+    "fixture-owner": { "name": "Fixture Owner", "emails": ["owner@example.test"], "role": "owner" }
+  }
+}

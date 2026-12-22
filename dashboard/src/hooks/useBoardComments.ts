@@ -29,13 +29,18 @@ export function useBoardComments(slug: string) {
     queryKey: commentsKey(slug),
     queryFn: () => api.get<CommentsDoc>(commentsPath(slug)),
     staleTime: Infinity,
+    // An agent's reply (the CLI, another window) shows without a reload, on every surface that
+    // lists comments: the change hub re-reads it when the project's `whiteboards` kind moves (C4).
+    // No board (a vault with no system yet): nothing to read.
+    enabled: slug !== '',
   });
   const settle = useCallback(() => {
     void qc.invalidateQueries({ queryKey: commentsKey(slug), exact: true });
     // The explorer row's open count.
     void qc.invalidateQueries({ queryKey: ['whiteboards'], exact: true });
   }, [qc, slug]);
-  const add = useCallback(async (input: { text: string; x: number; y: number; elementId?: string; ox?: number; oy?: number }) => {
+  // Studio (plan studio-video C2): a region (w, h), a second (t), the version and the layer it was left on.
+  const add = useCallback(async (input: { text: string; x?: number; y?: number; elementId?: string; ox?: number; oy?: number; size?: 'phone' | 'tablet' | 'desktop'; w?: number; h?: number; t?: number; version?: number; layer?: string; scheme?: 'light' | 'dark'; token?: string }) => {
     try {
       return (await api.post<{ comment: BoardComment }>(commentsPath(slug), input)).comment;
     } finally {

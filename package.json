@@ -1,6 +1,6 @@
 {
   "name": "dreamcontext",
-  "version": "0.50.0",
+  "version": "0.50.7",
   "description": "Agents that see the big picture. The agentic OS for your projects.",
   "type": "module",
   "bin": {
@@ -23,6 +23,10 @@
     "skill-multi-review",
     "skill-goal-skill",
     "skill-video-watching",
+    "skill-video-remotion",
+    "skill-video-ffmpeg",
+    "skill-video-edit-patterns",
+    "skill-image-generation-craft",
     "agents",
     "README.md",
     "LICENSE",
@@ -43,6 +47,8 @@
     "test:t3": "vitest run -c vitest.t3.config.ts",
     "test:e2e": "playwright test",
     "verify:look": "node scripts/verify/look.mjs",
+    "verify:phone-speed": "node scripts/verify/phone-speed-nav.mjs",
+    "verify:browser-import": "node scripts/verify/browser-import.mjs",
     "verify:shares": "node scripts/verify/shares.mjs",
     "verify:people": "node scripts/verify/people-first.mjs",
     "verify:chat-steer": "node scripts/verify/chat-steer.mjs",
@@ -72,7 +78,8 @@
     "verify:file-preview": "node scripts/verify/chat-file-preview.mjs",
     "verify:claude-auth-switch": "node scripts/verify/claude-auth-switch.mjs",
     "diagrams": "node scripts/diagrams/build-all.mjs",
-    "prepublishOnly": "node scripts/check-migration-decision.mjs --release && npm run build && node scripts/check-memory-gate.mjs",
+    "prepublishOnly": "node scripts/check-migration-decision.mjs --release && npm run build && node scripts/check-memory-gate.mjs && node scripts/check-load-gate.mjs",
+    "load:gate": "node scripts/check-load-gate.mjs",
     "memory:gate": "node scripts/check-memory-gate.mjs",
     "prepack": "node scripts/shrinkwrap.mjs write",
     "postpack": "node scripts/shrinkwrap.mjs remove",
@@ -91,6 +98,7 @@
     "verify:handsfree-brand": "node scripts/verify/handsfree-brand.mjs",
     "verify:chat-html": "node scripts/verify/chat-html.mjs",
     "verify:idle-load": "node scripts/verify/idle-load.mjs",
+    "verify:refetch-load": "node scripts/verify/refetch-load.mjs",
     "verify:live-data-load": "node scripts/verify/live-data-load.mjs",
     "verify:super-jank": "node scripts/verify/super-jank.mjs",
     "verify:hook-cost": "node scripts/verify/hook-cost.mjs",
@@ -196,7 +204,7 @@
     "vitest": "^4.1.10"
   },
   "optionalDependencies": {
-    "@huggingface/transformers": "^4.2.0",
+    "@huggingface/transformers": "4.3.2",
     "node-pty": "^1.1.0"
   },
   "overrides": {

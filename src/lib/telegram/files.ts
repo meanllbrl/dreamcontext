@@ -63,13 +63,15 @@ export const MEDIA_FILE = /\.(png|jpe?g|gif|webp|mp4|m4v|mov|webm|pdf)$/i;
 /**
  * The project's own working folders, git-ignored by design (machine-local), where agents put the
  * pictures they show the owner: an app's data (`_dream_context/apps/<slug>/`, apps/data-dir.ts),
- * a task's assets (`_dream_context/state/assets/`), a child's worktree copy (`.claude/worktrees/`).
+ * a task's assets (`_dream_context/state/assets/`), a child's worktree copy (`.claude/worktrees/`),
+ * Studio's pictures and clips (`.studio/<slug>/`, STUDIO_LOCAL_DIR: every image's canonical home,
+ * owner 2026-12-14 "bana dosya ve fotoğraf gönderebilmeli").
  * Owner 2026-11-11: the kitup Super opened five screenshots from its app's data on the stage
  * and Telegram got five "(Mac'te)" lines. Only MEDIA files there; everything else in them stays
  * refused, and every other rule (symlink, hardlink, `.git`, the secret class, the size cap,
  * containment by realpath) still applies first.
  */
-export const IGNORED_MEDIA_HOMES: readonly string[] = ['_dream_context/apps/', '_dream_context/state/assets/', '.claude/worktrees/'];
+export const IGNORED_MEDIA_HOMES: readonly string[] = ['_dream_context/apps/', '_dream_context/state/assets/', '.claude/worktrees/', '.studio/'];
 
 /** A git-ignored project path that may still leave: anything under `_dream_context/tmp/`, a
  *  media file under one of `IGNORED_MEDIA_HOMES`. `rel` is the REAL path's, '/'-separated. */

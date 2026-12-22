@@ -36,7 +36,7 @@ export function useScorecard(slug: string | null) {
 }
 
 export type ScorecardWrite =
-  | { kind: 'rate'; run: string; stars: number | null; note?: string }
+  | { kind: 'rate'; run: string; stars: number | null; note?: string; reading?: { quote?: string } }
   /** A new rating of the member in general, or of one chat reply found by its text (plan serbest-puan). */
   | { kind: 'rateNew'; about: { general: true } | { chat: { sessionId: string; text: string } }; stars: number; note?: string }
   | { kind: 'move'; from: string; to: string }
@@ -47,6 +47,8 @@ export type ScorecardWrite =
   | { kind: 'use'; id: string }
   | { kind: 'goal'; insight: string; target: number; baseline?: number | null }
   | { kind: 'goalClear' }
+  /** Watch or stop watching one insight (plan uye-insight-izleme C7); `project` names another project's binding. */
+  | { kind: 'watch'; insight: string; op: 'add' | 'remove'; project?: string }
   | { kind: 'check'; run: string }
   | { kind: 'draft'; run: string; slot?: string }
   | { kind: 'fresh' };
@@ -58,7 +60,7 @@ export function useScorecardWrite(slug: string) {
   return useMutation({
     mutationFn: (w: ScorecardWrite): Promise<unknown> => {
       switch (w.kind) {
-        case 'rate': return api.post(`${base}/rate`, { run: w.run, stars: w.stars, ...(w.note !== undefined ? { note: w.note } : {}) });
+        case 'rate': return api.post(`${base}/rate`, { run: w.run, stars: w.stars, ...(w.note !== undefined ? { note: w.note } : {}), ...(w.reading ? { reading: w.reading } : {}) });
         case 'rateNew': return api.post(`${base}/rate`, { ...w.about, stars: w.stars, ...(w.note ? { note: w.note } : {}) });
         case 'move': return api.post(`${base}/move`, { from: w.from, to: w.to });
         case 'criteria': return api.post(`${base}/criteria`, w.op === 'add' ? { op: 'add', text: w.text } : { op: 'remove', id: w.id });
@@ -67,6 +69,7 @@ export function useScorecardWrite(slug: string) {
         case 'use': return api.post(`${base}/lessons/${encodeURIComponent(w.id)}/use`, {});
         case 'goal': return api.post(`${base}/goal`, { insight: w.insight, target: w.target, ...(w.baseline !== undefined && w.baseline !== null ? { baseline: w.baseline } : {}) });
         case 'goalClear': return api.post(`${base}/goal`, { clear: true });
+        case 'watch': return api.post(`${base}/watch`, { insight: w.insight, op: w.op, ...(w.project ? { project: w.project } : {}) });
         case 'check': return api.post(`${base}/check`, { run: w.run });
         case 'draft': return api.post(`${base}/draft`, { run: w.run, ...(w.slot ? { slot: w.slot } : {}) });
         case 'fresh': return api.post(`${base}/fresh`, {});

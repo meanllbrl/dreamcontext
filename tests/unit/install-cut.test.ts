@@ -4,10 +4,10 @@
  * command is stubbed: nothing is built or installed.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkReceipt, cleanNpmEnv, installCut, knownNpms, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
+import { checkReceipt, cleanNpmEnv, installCut, knownNpms, lockPrefix, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
 
 const PIN = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
@@ -131,6 +131,53 @@ describe('installCut', () => {
     expect(r.code).toBe(0);
   });
 
+  it('the path guards over what changed since the installed build run before the install; red stops it', async () => {
+    for (const red of [false, true]) {
+      const base = stubRun();
+      const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
+        if (args[1] === 'builder' && args[2] === 'guards') { base.calls.push({ cmd, args }); return { code: 0, stdout: 'tests/unit/css-motion-guard.test.ts\n', stderr: '' }; }
+        if (cmd === 'npx' && args[0] === 'vitest') { base.calls.push({ cmd, args }); return { code: red ? 1 : 0, stdout: '', stderr: '' }; }
+        return base.run(cmd, args, o);
+      };
+      const out: string[] = [];
+      const code = await installCut({ cwd, argv: [], run, log: (l: string) => out.push(l), warn: (l: string) => out.push(l), npms: ['/n/npm'] });
+      // A job's install: its related tests only (`--named`), owner 2026-12-20.
+      expect(base.calls.find((c) => c.args[2] === 'guards')!.args).toEqual(['dist/index.js', 'builder', 'guards', '--since', OLD, '--named']);
+      expect(base.calls.find((c) => c.cmd === 'npx')!.args).toContain('tests/unit/css-motion-guard.test.ts');
+      expect(code).toBe(red ? 1 : 0);
+      expect(base.calls.some((c) => c.args[0] === 'pack')).toBe(!red);
+      if (red) expect(out.join('\n')).toMatch(/path guard tests are red/);
+    }
+  });
+
+  it('a clean build of the pinned commit already in dist is not built again', async () => {
+    mkdirSync(join(cwd, 'dist'), { recursive: true });
+    writeFileSync(join(cwd, 'dist', 'build-commit.json'), JSON.stringify({ sha: PIN, branch: 'super/cut', dirty: false, builtAt: 'x' }));
+    const base = stubRun();
+    const out: string[] = [];
+    expect(await installCut({ cwd, argv: [], run: base.run, log: (l: string) => out.push(l), warn: (l: string) => out.push(l), npms: ['/n/npm'] })).toBe(0);
+    expect(base.calls.some((c) => c.cmd === 'npm' && c.args.join(' ') === 'run build')).toBe(false);
+    expect(out.join('\n')).toMatch(/already a clean build/);
+    // A dirty one is built again.
+    writeFileSync(join(cwd, 'dist', 'build-commit.json'), JSON.stringify({ sha: PIN, branch: 'super/cut', dirty: true, builtAt: 'x' }));
+    const again = stubRun();
+    expect(await installCut({ cwd, argv: [], run: again.run, log: () => {}, warn: () => {}, npms: ['/n/npm'] })).toBe(0);
+    expect(again.calls.some((c) => c.cmd === 'npm' && c.args.join(' ') === 'run build')).toBe(true);
+  });
+
+  it('a release (--release "<why>") runs every path guard, folder walkers too', async () => {
+    const base = stubRun();
+    const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
+      if (args[1] === 'builder' && args[2] === 'guards') { base.calls.push({ cmd, args }); return { code: 0, stdout: '', stderr: '' }; }
+      return base.run(cmd, args, o);
+    };
+    const out: string[] = [];
+    const code = await installCut({ cwd, argv: ['--release', 'beta 0.51.0 cut'], run, log: (l: string) => out.push(l), warn: (l: string) => out.push(l), npms: ['/n/npm'] });
+    expect(code).toBe(0);
+    expect(base.calls.find((c) => c.args[2] === 'guards')!.args).toEqual(['dist/index.js', 'builder', 'guards', '--since', OLD]);
+    expect(out.join('\n')).toMatch(/release \(beta 0\.51\.0 cut\): every path guard runs/);
+  });
+
   it('a drop stops it with every group named; --accept-drop installs and writes the why into the stamp', async () => {
     const dropping = report({ rows: [{ npm: '/n/npm', installed: OLD, source: 'stamp', groups: [{ name: 'super/telegram-fix', commits: [{ sha: 'c'.repeat(40), subject: 'fix tg cards' }] }] }] });
     let r = await go(stubRun({ returns: dropping }));
@@ -206,5 +253,98 @@ describe('cleanNpmEnv / knownNpms', () => {
     const got = knownNpms({ NVM_DIR: join(dir, 'nvm') }, 'darwin');
     expect(got).toContain(join(dir, 'nvm', 'versions', 'node', 'v20.1.0', 'bin', 'npm'));
     expect(got).toContain(join(dir, 'nvm', 'versions', 'node', 'v22.2.0', 'bin', 'npm'));
+  });
+});
+
+
+describe('install-time ancestry guard (20 Dec: two cuts overwrote each other)', () => {
+  const OTHER = 'd'.repeat(40);
+  // The stamp changes between step 3 and the install: another cut landed in the gap.
+  const racing = (o: { ancestor: boolean; unreadable?: boolean }) => {
+    const base = stubRun();
+    const stamp = join(globalRoot, 'dreamcontext', 'dist', 'build-commit.json');
+    const run = (cmd: string, args: string[], opts?: { env?: Record<string, string> }) => {
+      if (args[0] === 'pack') {
+        if (o.unreadable) writeFileSync(stamp, 'not json'); else writeFileSync(stamp, JSON.stringify({ sha: OTHER }));
+      }
+      if (cmd === 'git' && args[0] === 'merge-base') return { code: o.ancestor ? 0 : 1, stdout: '', stderr: '' };
+      if (cmd === 'git' && args[0] === 'log') return { code: 0, stdout: 'abc1234 fix sidebar\n', stderr: '' };
+      return base.run(cmd, args, opts);
+    };
+    return { run, calls: base.calls };
+  };
+
+  it('stops before npm i when what the prefix holds now is not an ancestor, naming the lost commits', async () => {
+    const r = await go(racing({ ancestor: false }));
+    expect(r.code).toBe(1);
+    expect(r.installed).toBe(false);
+    expect(r.out).toMatch(/would LOSE/);
+    expect(r.out).toMatch(/abc1234 fix sidebar/);
+    expect(r.out).toMatch(/another install landed meanwhile/);
+    expect(r.out).toMatch(/Merge the branch/);
+  });
+
+  it('--accept-drop is the explicit rollback for a build the owner saw, but never covers one that landed since', async () => {
+    let r = await go(racing({ ancestor: false }), ['--accept-drop', 'sahip: geri dön']);
+    expect(r.code).toBe(1);
+    expect(r.installed).toBe(false);
+    expect(r.out).toMatch(/does not cover a build that landed/);
+    // the stamp did not move since step 3 (the owner was shown it), only the ancestry says no
+    const base = stubRun();
+    const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => (cmd === 'git' && args[0] === 'merge-base') ? { code: 1, stdout: '', stderr: '' } : base.run(cmd, args, o);
+    r = await go({ run, calls: base.calls }, ['--accept-drop', 'sahip: geri dön']);
+    expect(r.code).toBe(0);
+    expect(r.installed).toBe(true);
+    expect(r.out).toMatch(/rolled back on the owner's word/);
+  });
+
+  it('a readable stamp naming a commit this repo does not have stops too', async () => {
+    const base = stubRun();
+    const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
+      if (args[0] === 'pack') writeFileSync(join(globalRoot, 'dreamcontext', 'dist', 'build-commit.json'), JSON.stringify({ sha: OTHER }));
+      if (cmd === 'git' && args[0] === 'cat-file' && args[2] === `${OTHER}^{commit}`) return { code: 1, stdout: '', stderr: '' };
+      return base.run(cmd, args, o);
+    };
+    const r = await go({ run, calls: base.calls });
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/not a commit of this repo/);
+    expect(r.installed).toBe(false);
+  });
+
+  it('an ancestor now (a newer installed build the cut contains) installs without a word', async () => {
+    const r = await go(racing({ ancestor: true }));
+    expect(r.code).toBe(0);
+    expect(r.installed).toBe(true);
+  });
+
+  it('an unreadable stamp at install time warns and installs', async () => {
+    const r = await go(racing({ ancestor: false, unreadable: true }));
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/unreadable at install time/);
+  });
+});
+
+describe('lockPrefix', () => {
+  it('a second install waits for the first, steals a dead owner lock, releases on unlock', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'ic-lock-'));
+    try {
+      const un1 = await lockPrefix('/p', { dir: d });
+      let slept = 0;
+      const un2 = await lockPrefix('/p', { dir: d, sleep: async () => { if (++slept === 2) un1(); }, alive: () => true });
+      expect(slept).toBe(2);
+      un2();
+      const un3 = await lockPrefix('/p', { dir: d });
+      const un4 = await lockPrefix('/p', { dir: d, alive: () => false, sleep: async () => {} });
+      un4(); un3();
+      const un5 = await lockPrefix('/p', { dir: d });
+      await expect(lockPrefix('/p', { dir: d, alive: () => true, waitMs: -1, sleep: async () => {} })).rejects.toThrow(/holds/);
+      un5();
+      // an unlock after the lock was stolen must not remove the new owner's lock
+      const old = await lockPrefix('/q', { dir: d });
+      const lockDir = readdirSync(d).find((n) => n.endsWith('.lock'))!;
+      writeFileSync(join(d, lockDir, 'pid'), '999999');
+      old();
+      expect(readdirSync(d).filter((n) => n.endsWith('.lock'))).toHaveLength(1);
+    } finally { rmSync(d, { recursive: true, force: true }); }
   });
 });

@@ -1025,7 +1025,7 @@ describe('fixture #1 — the pre-change never-evict tier now fits', () => {
       const { text } = withBudget(budget, () => measureSnapshot(vault.ctxRoot));
       const block = sectionBlock(text, '## Knowledge Index');
       expect(block, `@ ${budget}`).toContain('### Patterns (kurallar):');
-      expect(block, `@ ${budget}`).toContain("Bu pattern'lar projenin KURALLARIDIR");
+      expect(block, `@ ${budget}`).toContain("This project's rules: load the ones your work touches.");
       // The pinned pattern stays named with its path, in the pinned block.
       expect(block, `@ ${budget}`).toContain('**patterns/rule-pack-00** (_dream_context/knowledge/patterns/rule-pack-00.md)');
       // The other two are an honest count with the ways to find them.
@@ -1103,7 +1103,7 @@ describe('fixture #1 — the pre-change never-evict tier now fits', () => {
     const block = sectionBlock(text, '## Knowledge Index');
 
     const pinLines = block.split('\n').filter((l) => l.startsWith('- 📌'));
-    const bannerLine = block.split('\n').find((l) => l.startsWith('> !!!'));
+    const bannerLine = block.split('\n').find((l) => l.startsWith('> Pinned by the owner'));
     const pinnedBlockChars = (bannerLine ?? '').length + 1
       + pinLines.reduce((n, l) => n + l.length + 1, 0);
 
@@ -1368,7 +1368,7 @@ describe('pinned knowledge — all three fallback stages (v5 A4)', () => {
     for (const line of pinLines) expect(line).toMatch(/^- 📌 \*\*pinned-\d+\*\* \(_dream_context\/knowledge\/pinned-\d+\.md\)$/);
     expect(tail).not.toContain('…');
     expect(tail).toContain('dreamcontext knowledge index');
-    expect(block.split('\n').find((l) => l.startsWith('> !!!')), 'banner dropped').toBeDefined();
+    expect(block.split('\n').find((l) => l.startsWith('> Pinned by the owner')), 'banner dropped').toBeDefined();
   });
 });
 

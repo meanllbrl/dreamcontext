@@ -5,7 +5,7 @@ description: Browse and load this project's reusable engineering/design patterns
 
 # Project Patterns (live from the brain)
 
-The source of truth is `_dream_context/knowledge/patterns/*.md` — this skill carries NO
+The source of truth is `_dream_context/knowledge/patterns/*.md` — this skill carries no
 pattern content of its own; always read the live files.
 
 1. **No argument** → list: run `ls _dream_context/knowledge/patterns/` and show each
@@ -15,17 +15,17 @@ pattern content of its own; always read the live files.
    intent is unclear.
 2. **With argument** → resolve `<slug or keywords>` against the filenames/descriptions
    (recall fallback: `dreamcontext memory recall "<keywords>" --types knowledge`), then
-   Read the matched pattern IN FULL and apply/summarize it per the user's ask.
-3. When the current work is a NEW FEATURE, always surface
-   `feature-integration-pattern.md` — applying it before finishing is mandatory
-   (see the dreamcontext skill's Entity Router).
+   Read the matched pattern in full and apply/summarize it per the user's ask.
+3. When the current work is a new feature, surface
+   `feature-integration-pattern.md` and apply it before finishing
+   (the dreamcontext skill's Entity Router).
 
 Do not copy pattern text into this file; do not edit patterns from here without
 offer-and-confirm.
 
 **You are usually not the first to know.** A pattern that the user's message
 actually names is already in your context: the `UserPromptSubmit` hook runs a
-deterministic gate and prints matching patterns with a MUST-READ directive. This
+deterministic gate and prints matching patterns with a must-read directive. This
 skill is the BROWSE surface for the other cases — "what do we have", "load the X
 one". Each pattern also has its own generated `/` entry
 (`.claude/commands/pattern-<name>.md`, kept in sync by `dreamcontext patterns

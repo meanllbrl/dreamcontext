@@ -59,7 +59,7 @@ describe('a transcript-only session: a finished child read from disk', () => {
     const s = createTranscriptSession(CHILD, fakeContainer);
     s.load(TRANSCRIPT);
     // 'open', never 'closed': closed would draw "Session ended · Resume" over a read-only card.
-    expect(s).toMatchObject({ kind: 'chat', claudeId: CHILD, status: 'open', busy: false, asking: false, takenOver: false });
+    expect(s).toMatchObject({ kind: 'chat', claudeId: CHILD, status: 'open', busy: false, asking: false });
     expect(s.hasLiveWork()).toBe(false);
     expect(s.canSteer()).toBe(false);
     expect(s.steer('x')).toBe(false);
@@ -93,7 +93,7 @@ describe('the shown card: the slot for a live child, the transcript for a finish
 
   it('reads the transcript from chat-history into the existing ChatPane, read only as finished', () => {
     expect(pane).toMatch(/\/agent\/chat-history\?claudeId=/);
-    expect(pane).toMatch(/<ChatPaneHost[\s\S]*readOnly=\{foot === 'own' \? 'silent' : live \|\| parked \? true : 'finished'\}/);
+    expect(pane).toMatch(/<ChatPaneHost[\s\S]*readOnly=\{foot === 'own' \|\| held \? 'silent' : live \|\| parked \? true : 'finished'\}/);
     expect(pane).not.toMatch(/createChatSession/);
   });
 });

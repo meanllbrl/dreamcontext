@@ -222,6 +222,11 @@ export function buildRoutineForward(input: ForwardInput): (() => Promise<void>) 
         : `✋ <b>${escapeHtml(title)}</b>: onaylanmadığı için çalışmadı. ${approvalWhere(viaSuper)}`);
   } else if (failed) {
     messages.push(`⚠ <b>${escapeHtml(title)}</b>: Rutin çalışamadı: ${escapeHtml(line(input.error ?? input.status))}`);
+  } else if (input.status === 'unclear') {
+    // Like a failure, it always goes (otomasyon-durum): the run ended but never said whether its job
+    // worked, and that is the one thing he has to look at. Its headline rides under it.
+    const result = input.resultText?.trim() ? line(input.resultText, 300) : null;
+    messages.push(`❔ <b>${escapeHtml(title)}</b>: Rutin bitti ama işin yapılıp yapılmadığını bildirmedi. Raporuna Mac'te bak.${result ? `\n<i>${escapeHtml(result)}</i>` : ''}`);
   } else if (asked) {
     messages.push(formatAskQuestionHtml({ question: line(input.question!, 1500) }, { title }));
     if (viaSuper) messages.push(escapeHtml("Cevabı Mac'te, Agents sayfasında verirsin."));

@@ -11,6 +11,7 @@
  *  - the prompt hook still strips every server-written line from the owner's words.
  * Fictional words throughout; HOME is a temp dir.
  */
+import { whereBriefLine } from '../../src/lib/super/where.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.hoisted(() => {
@@ -104,7 +105,7 @@ describe('delegate --outward: his own message named the push, PR or deploy', () 
     expect(p).toContain('Never force-push');
     expect(p).toContain('never merge into the default branch');
     expect(p).toContain('leave him a `dream-view` run card with that exact command');
-    expect(p.endsWith(job.prompt)).toBe(true);
+    expect(p.endsWith(`${job.prompt}\n\n${whereBriefLine(undefined)}`)).toBe(true);
     expect((await readSuperState(root)).children['child-1']).toMatchObject({ awaited: true, origin: msgRef(ASK) });
   });
 
@@ -193,6 +194,17 @@ describe('the lines the child is born with', () => {
     const granted = worktreePreamble(w, grant);
     expect(granted).not.toContain('Never push');
     expect(granted).toContain('Never merge into another branch; push only as the next line says.');
+  });
+
+  it('the step runs in the same session after the commit, one bounded wait, live or failed with the URL (unit 7)', () => {
+    const line = outwardLine({ step: 'git push origin HEAD:staging', ref: 'abc123' });
+    expect(line).toContain('Run the step in this session right after your commit, never left for another job.');
+    expect(line).toContain('dreamcontext ci wait --url');
+    expect(line).toContain('report "live <url>" or "failed <url>"');
+    expect(line.endsWith('say so in your report.')).toBe(true);
+    // The longest line (a 300-character step, cut words, a merge) still strips whole from his words.
+    const long = outwardLine({ step: 'x'.repeat(300), ref: 'abc123', words: `${'y'.repeat(299)}…`, merge: { pr: 12, method: 'squash', deleteBranch: true } } as Parameters<typeof outwardLine>[0]);
+    expect(promptOwnerText(`${long}\n\nShip it.`)).toBe('Ship it.');
   });
 
   it('guillemets in a step or his words cannot close the quote early; cut words say they are cut', () => {

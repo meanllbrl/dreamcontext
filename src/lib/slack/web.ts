@@ -1,0 +1,348 @@
+/**
+ * Every Slack Web API call of dreamcontext (slack-uye-botlari C4 O1). The server's Slack hub, the
+ * app lifecycle (create, update, delete by manifest), the OAuth exchange and the CLI's routine
+ * sender all come here; a drift test fails on any `slack.com/api` outside this file.
+ *
+ * A token is only ever an `Authorization` header (or, for the OAuth exchange and the configuration
+ * token's rotation, a form field Slack requires): never in a URL, a log or an error message.
+ * Everything sent passes `slackText` (escaped, secrets and the home path removed) and goes only as
+ * one of `SLACK_KINDS`, with the sending agent's OWN bot token.
+ */
+import {
+  SLACK_CHANNEL_RE, SLACK_KINDS, SLACK_TS_RE, type SlackChannel, type SlackKind,
+} from './contract.js';
+import { slackText, splitSlack } from './format.js';
+import type { SlackMessageLike } from './events.js';
+import { tsAfter } from './store.js';
+
+/** At most this many pages (200 each) of one catch-up window; past it the read fails, never halves. */
+const SLACK_READ_PAGES = 50;
+
+const API = 'https://slack.com/api/';
+
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string | FormData; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; headers: { get(name: string): string | null }; json(): Promise<unknown>; arrayBuffer?(): Promise<ArrayBuffer> }>;
+
+/** Slack's own file host: the only place a file is uploaded to or downloaded from. */
+const SLACK_FILES_URL_RE = /^https:\/\/files\.slack\.com\/[^\s]*$/;
+
+/** Why a file did not go into or come from Slack: `missing_scope` = an install made before the files scopes. */
+export type SlackFileError = 'missing_scope' | 'too_large' | 'failed';
+/** A refused upload: the kind, and Slack's own code (tokens scrubbed) when it gave one. */
+export type SlackUploadResult = { ok: true } | { ok: false; error: SlackFileError; detail?: string };
+
+/** A spoken summary (a `dream-voice` block) in Slack: an audio file Slack plays in place; a bot has
+ *  no voice-note kind. A room's `room say` and a routine's result upload it under this name. */
+export const SLACK_VOICE_FILE = 'voice-summary.ogg';
+
+/** Why an upload did not land, in plain words (a room's `room say` and a routine's result read the same). */
+export function slackUploadWhy(r: Exclude<SlackUploadResult, { ok: true }>, appName: string): string {
+  if (r.error === 'missing_scope') return `the Slack app "${appName}" was added before it could post files (no files:write): the owner presses "Add to Slack again" on it in Settings › Slack, once`;
+  if (r.error === 'too_large') return 'the file is too large for Slack';
+  return `Slack refused the upload${r.detail ? ` (${r.detail})` : ''}`;
+}
+
+export interface SlackWebOptions {
+  fetch?: FetchLike;
+  /** Per call (ms). */
+  timeoutMs?: number;
+  /** The Mac's home folder, scrubbed from every text sent. */
+  home?: string;
+}
+
+export type SlackResult<T = Record<string, unknown>> = ({ ok: true } & T) | { ok: false; error: string };
+
+/** A token never shows in what we keep or show. */
+function scrubTokens(text: string): string {
+  return String(text).replace(/\bx(?:ox[baprse]|app)[.-][A-Za-z0-9.-]{6,}/g, '<token>');
+}
+
+/**
+ * Slack's error code, with the field it names when it names one: `invalid_manifest` alone says
+ * nothing, `invalid_manifest:request_url` says Slack could not verify the event address.
+ */
+export function slackErrorText(json: Record<string, unknown>): string {
+  const code = String(json.error ?? 'unknown_error');
+  const errors = Array.isArray(json.errors) ? json.errors as { pointer?: unknown }[] : [];
+  const pointer = errors.map((e) => (typeof e?.pointer === 'string' ? e.pointer : '')).find(Boolean);
+  const field = pointer ? pointer.split('/').filter(Boolean).pop()?.replace(/[^a-z_]/gi, '').slice(0, 30) : '';
+  return field ? `${code}:${field}` : code;
+}
+
+/** What `apps.manifest.create` returns that dreamcontext keeps. */
+export interface CreatedApp {
+  app_id: string;
+  credentials: { client_id: string; client_secret: string; signing_secret: string };
+}
+
+/** What the OAuth exchange returns that dreamcontext keeps. */
+export interface OAuthExchange {
+  access_token: string;
+  bot_user_id: string;
+  app_id: string;
+  team: { id: string; name?: string };
+  authed_user: { id: string };
+}
+
+export class SlackWeb {
+  private readonly fetchImpl: FetchLike;
+  private readonly timeoutMs: number;
+  readonly home: string | undefined;
+
+  constructor(o: SlackWebOptions = {}) {
+    this.fetchImpl = o.fetch ?? ((url, init) => fetch(url, init) as unknown as ReturnType<FetchLike>);
+    this.timeoutMs = o.timeoutMs ?? 15_000;
+    this.home = o.home;
+  }
+
+  /** One API method, form-encoded, the token in the header. One retry after a 429's wait (≤ 10 s). */
+  async call<T = Record<string, unknown>>(method: string, token: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<SlackResult<T>> {
+    if (!/^[a-z]+(?:\.[a-zA-Z0-9]+)+$/.test(method)) return { ok: false, error: 'bad_method' };
+    const body = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined) body.set(k, String(v));
+    const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8' };
+    // No token: a method that carries its own credentials in the form (oauth.v2.access, tooling.tokens.rotate).
+    if (token) headers.Authorization = `Bearer ${token}`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
+      try {
+        const res = await this.fetchImpl(API + method, {
+          method: 'POST',
+          headers,
+          body: body.toString(),
+          signal: ctl.signal,
+        });
+        if (res.status === 429 && attempt === 0) {
+          const wait = Math.min(10, Number(res.headers.get('retry-after') ?? '1') || 1);
+          await new Promise((r) => setTimeout(r, wait * 1000));
+          continue;
+        }
+        const json = await res.json().catch(() => null) as Record<string, unknown> | null;
+        if (!json || typeof json !== 'object') return { ok: false, error: `http_${res.status}` };
+        if (json.ok !== true) return { ok: false, error: scrubTokens(slackErrorText(json)).slice(0, 80) };
+        return json as { ok: true } & T;
+      } catch (err) {
+        return { ok: false, error: (err as Error).name === 'AbortError' ? 'timeout' : 'network' };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return { ok: false, error: 'ratelimited' };
+  }
+
+  /** A token's own ids: team, user. */
+  async authTest(token: string): Promise<SlackResult<{ team_id: string; team: string; user_id: string; user?: string }>> {
+    return this.call('auth.test', token);
+  }
+
+  /**
+   * The bot scopes this token was actually granted (Slack's `x-oauth-scopes` header on any call),
+   * or null when Slack did not answer. An app made before a scope joined SLACK_BOT_SCOPES keeps its
+   * old grant until the owner allows it again: the manifest alone never adds a scope to a token.
+   */
+  async grantedScopes(botToken: string): Promise<string[] | null> {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
+    try {
+      const res = await this.fetchImpl(API + 'auth.test', { method: 'POST', headers: { Authorization: `Bearer ${botToken}` }, body: '', signal: ctl.signal });
+      const json = await res.json().catch(() => null) as { ok?: unknown } | null;
+      const h = res.headers.get('x-oauth-scopes');
+      if (!json || json.ok !== true || h === null) return null;
+      return h.split(',').map((x) => x.trim()).filter(Boolean);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // ── The app lifecycle (the owner's configuration token) ──
+
+  /** One agent's app made from its manifest (C3 H3: no event block yet). */
+  async manifestCreate(cfgToken: string, manifest: object): Promise<SlackResult<CreatedApp>> {
+    return this.call<CreatedApp>('apps.manifest.create', cfgToken, { manifest: JSON.stringify(manifest) });
+  }
+
+  /** The app's manifest replaced (adds the event URL; re-enables events after Slack disabled them). */
+  async manifestUpdate(cfgToken: string, appId: string, manifest: object): Promise<SlackResult> {
+    return this.call('apps.manifest.update', cfgToken, { app_id: appId, manifest: JSON.stringify(manifest) });
+  }
+
+  /**
+   * The app's icon (`apps.icon.set`, the configuration token; only for an app this token's
+   * manager created). `png` is 512 to 2000 px square. Multipart, so not through `call`.
+   */
+  async iconSet(cfgToken: string, appId: string, png: Uint8Array): Promise<SlackResult> {
+    const form = new FormData();
+    form.set('app_id', appId);
+    form.set('file', new Blob([Uint8Array.from(png)], { type: 'image/png' }), 'icon.png');
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
+    try {
+      const res = await this.fetchImpl(API + 'apps.icon.set', { method: 'POST', headers: { Authorization: `Bearer ${cfgToken}` }, body: form, signal: ctl.signal });
+      const json = await res.json().catch(() => null) as Record<string, unknown> | null;
+      if (!json || typeof json !== 'object') return { ok: false, error: `http_${res.status}` };
+      if (json.ok !== true) return { ok: false, error: scrubTokens(slackErrorText(json)).slice(0, 80) };
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err as Error).name === 'AbortError' ? 'timeout' : 'network' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The app removed from the workspace (Remove from Slack, Disconnect, a deleted member). */
+  async manifestDelete(cfgToken: string, appId: string): Promise<SlackResult> {
+    return this.call('apps.manifest.delete', cfgToken, { app_id: appId });
+  }
+
+  /** A new configuration token pair for the refresh token (single flight in `config-token.ts`). */
+  async rotateConfigToken(refresh: string): Promise<SlackResult<{ token: string; refresh_token: string; exp: number; team_id?: string; user_id?: string }>> {
+    return this.call('tooling.tokens.rotate', '', { refresh_token: refresh });
+  }
+
+  /** The Allow's code exchanged for the agent's bot token (C3 I3). */
+  async oauthAccess(clientId: string, clientSecret: string, code: string, redirectUri: string): Promise<SlackResult<OAuthExchange>> {
+    return this.call<OAuthExchange>('oauth.v2.access', '', { client_id: clientId, client_secret: clientSecret, code, redirect_uri: redirectUri });
+  }
+
+  /** A user's name, workspace and whether they are a bot. */
+  async userInfo(botToken: string, user: string): Promise<SlackResult<{ user: { name?: string; real_name?: string; team_id?: string; is_bot?: boolean; profile?: { display_name?: string; real_name?: string } } }>> {
+    return this.call('users.info', botToken, { user });
+  }
+
+  /** The channels the app is in (public and private), at most 1000. */
+  async channels(botToken: string): Promise<SlackResult<{ channels: SlackChannel[] }>> {
+    const out: SlackChannel[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 5; page++) {
+      const r = await this.call<{ channels?: { id: string; name?: string; is_archived?: boolean }[]; response_metadata?: { next_cursor?: string } }>(
+        'users.conversations', botToken, { types: 'public_channel,private_channel', exclude_archived: true, limit: 200, cursor },
+      );
+      if (!r.ok) return r;
+      for (const c of r.channels ?? []) if (SLACK_CHANNEL_RE.test(c.id) && !c.is_archived) out.push({ id: c.id, name: String(c.name ?? c.id).slice(0, 80) });
+      cursor = r.response_metadata?.next_cursor || undefined;
+      if (!cursor) break;
+    }
+    return { ok: true, channels: out };
+  }
+
+  /**
+   * Every page of a window: Slack answers a page at a time, so a window is read whole or the read
+   * fails (`too_long` past SLACK_READ_PAGES); a catch-up never takes a part for the whole.
+   */
+  private async pages(method: string, botToken: string, params: Record<string, string | number | boolean | undefined>): Promise<SlackResult<{ messages: SlackMessageLike[] }>> {
+    const out: SlackMessageLike[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < SLACK_READ_PAGES; page++) {
+      const r = await this.call<{ messages?: SlackMessageLike[]; has_more?: boolean; response_metadata?: { next_cursor?: string } }>(method, botToken, { ...params, limit: 200, inclusive: false, cursor });
+      if (!r.ok) return r;
+      out.push(...(r.messages ?? []));
+      cursor = r.response_metadata?.next_cursor || undefined;
+      if (!cursor) return { ok: true, messages: out };
+    }
+    return { ok: false, error: 'too_long' };
+  }
+
+  /** A channel's messages in (`oldest`, `latest`] (thread parents only), oldest first. */
+  async history(botToken: string, channel: string, oldest: string, latest?: string): Promise<SlackResult<{ messages: SlackMessageLike[] }>> {
+    const r = await this.pages('conversations.history', botToken, { channel, oldest, latest });
+    if (!r.ok) return r;
+    return { ok: true, messages: r.messages.sort((a, b) => (tsAfter(String(a.ts), String(b.ts)) ? 1 : -1)) };
+  }
+
+  /** A thread's replies in (`oldest`, `latest`], oldest first (the parent included by Slack, filtered by the caller). */
+  async replies(botToken: string, channel: string, ts: string, oldest: string, latest?: string): Promise<SlackResult<{ messages: SlackMessageLike[] }>> {
+    const r = await this.pages('conversations.replies', botToken, { channel, ts, oldest, latest });
+    if (!r.ok) return r;
+    return { ok: true, messages: r.messages.sort((a, b) => (tsAfter(String(a.ts), String(b.ts)) ? 1 : -1)) };
+  }
+
+  /** One reaction (by its Slack name, no colons) on a channel message; false when it did not land
+   *  (an app installed before `reactions:write` gets `missing_scope`). One already there counts. */
+  async react(botToken: string, channel: string, ts: string, name: string): Promise<boolean> {
+    if (!SLACK_CHANNEL_RE.test(channel) || !SLACK_TS_RE.test(ts) || !/^[a-z0-9_+-]{1,64}$/.test(name)) return false;
+    const r = await this.call('reactions.add', botToken, { channel, timestamp: ts, name });
+    return r.ok || (!r.ok && r.error === 'already_reacted');
+  }
+
+  /**
+   * THE one way a message goes into Slack. `kind` must be one of SLACK_KINDS and goes only to a
+   * channel (C…/G…), never a DM. The text is escaped and scrubbed here, whatever the caller did.
+   * `botToken` is the sending agent's own: it posts under that agent's own app name and photo.
+   */
+  async send(kind: SlackKind, botToken: string, channel: string, text: string, o: { thread?: string } = {}): Promise<boolean> {
+    if (!(SLACK_KINDS as readonly string[]).includes(kind)) return false;
+    if (!SLACK_CHANNEL_RE.test(channel)) return false;
+    if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return false;
+    const pieces = splitSlack(slackText(text, { ...(this.home ? { home: this.home } : {}) }));
+    if (!pieces.length) return false;
+    for (const piece of pieces) {
+      const r = await this.call('chat.postMessage', botToken, {
+        channel, text: piece, thread_ts: o.thread, unfurl_links: false, unfurl_media: false,
+      });
+      if (!r.ok) return false;
+    }
+    return true;
+  }
+
+  /**
+   * A file into a channel's thread (slack-oda-gorunum), Slack's external upload: an upload URL for
+   * the name and size, the bytes posted to it, then the upload completed into `channel`/`thread`.
+   * Channels only, like `send`. Needs `files:write`; an install made before it answers
+   * `missing_scope`, which the caller turns into a plain line.
+   */
+  async uploadFile(botToken: string, channel: string, file: { name: string; data: Uint8Array; contentType?: string }, o: { thread?: string } = {}): Promise<SlackUploadResult> {
+    if (!SLACK_CHANNEL_RE.test(channel)) return { ok: false, error: 'failed' };
+    if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return { ok: false, error: 'failed' };
+    if (!file.data.length) return { ok: false, error: 'failed' };
+    const name = file.name.replace(/[\r\n/\\]/g, '_').slice(0, 120) || 'file';
+    const got = await this.call<{ upload_url?: string; file_id?: string }>('files.getUploadURLExternal', botToken, { filename: name, length: file.data.length });
+    if (!got.ok) return { ok: false, error: got.error.startsWith('missing_scope') ? 'missing_scope' : 'failed', detail: got.error };
+    if (typeof got.upload_url !== 'string' || !SLACK_FILES_URL_RE.test(got.upload_url) || typeof got.file_id !== 'string') return { ok: false, error: 'failed', detail: 'no_upload_url' };
+    const form = new FormData();
+    form.set('file', new Blob([Uint8Array.from(file.data)], { type: file.contentType ?? 'application/octet-stream' }), name);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), Math.max(this.timeoutMs, 60_000));
+    try {
+      const res = await this.fetchImpl(got.upload_url, { method: 'POST', headers: {}, body: form, signal: ctl.signal });
+      if (!res.ok) return { ok: false, error: 'failed', detail: `upload_http_${res.status}` };
+    } catch (err) {
+      return { ok: false, error: 'failed', detail: (err as Error).name === 'AbortError' ? 'upload_timeout' : 'upload_network' };
+    } finally {
+      clearTimeout(timer);
+    }
+    const done = await this.call('files.completeUploadExternal', botToken, {
+      files: JSON.stringify([{ id: got.file_id, title: name }]), channel_id: channel, thread_ts: o.thread,
+    });
+    if (!done.ok) return { ok: false, error: done.error.startsWith('missing_scope') ? 'missing_scope' : 'failed', detail: done.error };
+    return { ok: true };
+  }
+
+  /**
+   * A file someone shared in a channel, read with the agent's bot token (`files:read`). Only from
+   * Slack's file host, at most `maxBytes`. Slack answers an install without the scope with its
+   * sign-in page (HTML), never the file: that is `missing_scope`.
+   */
+  async downloadFile(botToken: string, url: string, maxBytes: number): Promise<{ ok: true; data: Buffer } | { ok: false; error: SlackFileError }> {
+    if (!SLACK_FILES_URL_RE.test(url)) return { ok: false, error: 'failed' };
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), Math.max(this.timeoutMs, 60_000));
+    try {
+      const res = await this.fetchImpl(url, { method: 'GET', headers: { Authorization: `Bearer ${botToken}` }, signal: ctl.signal });
+      if (res.status === 401 || res.status === 403) return { ok: false, error: 'missing_scope' };
+      if (!res.ok || !res.arrayBuffer) return { ok: false, error: 'failed' };
+      if (/text\/html/i.test(res.headers.get('content-type') ?? '')) return { ok: false, error: 'missing_scope' };
+      const len = Number(res.headers.get('content-length') ?? '0');
+      if (len > maxBytes) return { ok: false, error: 'too_large' };
+      const data = Buffer.from(await res.arrayBuffer());
+      if (data.length > maxBytes) return { ok: false, error: 'too_large' };
+      if (!data.length) return { ok: false, error: 'failed' };
+      return { ok: true, data };
+    } catch {
+      return { ok: false, error: 'failed' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}

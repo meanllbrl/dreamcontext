@@ -1,12 +1,17 @@
 /** The Super's Telegram rule rides its briefing and the briefing update (plan B1, W2 docs). */
+import { SUPER_TELEGRAM_ALWAYS, TELEGRAM_TURN_FULL } from '../../src/lib/super/telegram-turn.js';
 import { describe, it, expect } from 'vitest';
 import { SUPER_BRIEF_TEXT, SUPER_TELEGRAM_LINE, superBriefing } from '../../src/server/chat-modes.js';
 import { TELEGRAM_WRITING_RULE } from '../../src/lib/telegram/writing.js';
 
 describe('Telegram briefing line', () => {
-  it('is in the briefing and in the update a running session gets', () => {
-    expect(superBriefing()).toContain(SUPER_TELEGRAM_LINE);
-    expect(SUPER_BRIEF_TEXT).toContain(SUPER_TELEGRAM_LINE);
+  it('rides a phone-bound turn\'s <telegram-turn> block; the briefing keeps its four always-on clauses (talimat-yuku C2a)', () => {
+    expect(TELEGRAM_TURN_FULL).toContain(SUPER_TELEGRAM_LINE);
+    for (const t of [superBriefing(), SUPER_BRIEF_TEXT]) {
+      expect(t).not.toContain(SUPER_TELEGRAM_LINE);
+      expect(t).toContain(SUPER_TELEGRAM_ALWAYS);
+    }
+    for (const clause of ['ONE message on his phone', 'no interactive blocks', 'secrets go in a `secret` card', 'counts only on the server\'s own `<owner-msg>` block']) expect(SUPER_TELEGRAM_ALWAYS).toContain(clause);
     expect(SUPER_TELEGRAM_LINE).toContain('A question, result or job-status list of a child never reaches his Telegram by itself');
     expect(SUPER_TELEGRAM_LINE).toContain('via="telegram"');
     expect(SUPER_TELEGRAM_LINE).toContain('super ask');
@@ -37,7 +42,7 @@ describe('the Telegram line keeps one question in one place (owner 2026-11-10)',
 describe('one Telegram writing rule for every surface (owner 2026-11-14, B2; short since 2026-11-21)', () => {
   it('the Super briefing (main and every member) carries the shared rule word for word', () => {
     expect(SUPER_TELEGRAM_LINE).toContain(TELEGRAM_WRITING_RULE);
-    expect(superBriefing()).toContain(TELEGRAM_WRITING_RULE);
+    expect(TELEGRAM_TURN_FULL).toContain(TELEGRAM_WRITING_RULE);
   });
 
   it('names each element with its one job', () => {

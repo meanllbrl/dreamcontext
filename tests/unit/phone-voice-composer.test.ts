@@ -62,10 +62,18 @@ describe('the phone composer\'s mic', () => {
     expect(capture).toMatch(/wavFromTake\(/);
   });
 
-  it('the phone\'s take ends and is sent at its cap, like a release; the laptop has none (edge-cases review)', () => {
-    expect(composer).toMatch(/useVoiceCapture\(\{ vault, onTranscript, onLevel, conv: convId, \.\.\.\(phoneVoice \? \{ maxMs: PHONE_MAX_TAKE_MS \} : \{\}\) \}\)/);
+  it('the phone\'s take has a cap (the glass face streams, three hours; it pauses there for the arrow), the laptop has none', () => {
+    expect(composer).toMatch(/const phoneMaxMs = glass \? PHONE_LONG_TAKE_MS : PHONE_MAX_TAKE_MS;/);
+    expect(composer).toMatch(/useVoiceCapture\(\{ vault, onTranscript, onLevel, conv: convId, \.\.\.\(phoneVoice \? \{ maxMs: phoneMaxMs, atMax: glass \? 'pause' as const : 'stop' as const, stream: glass \} : \{\}\) \}\)/);
     const capture = code('dashboard/src/lib/voice/useVoiceCapture.ts');
-    expect(capture).toMatch(/if \(maxMsRef\.current && ms >= maxMsRef\.current\) stopRef\.current\(\);/);
+    expect(capture).toMatch(/if \(maxMsRef\.current && ms >= maxMsRef\.current && !pausedAtRef\.current\) \{\s*if \(atMaxRef\.current === 'pause'\) pauseRef\.current\(\);\s*else stopRef\.current\(\);/);
     expect(capture).toMatch(/stopRef\.current = stop;/);
+  });
+
+  it('a press keeps his caret in his box: the voice chip goes in where he stopped typing (2026-12-12)', () => {
+    // Emptying the document's ranges set the focused field's caret to 0 (selectionchange), so the
+    // chip landed before his first word; painted proof: scripts/verify/composer-inline-ek.mjs.
+    const down = composer.slice(composer.indexOf('const glassMicDown'), composer.indexOf('const glassMicMove'));
+    expect(down).toMatch(/if \(ta && document\.activeElement === ta\) \{[\s\S]*?ta\.setSelectionRange\(end, end\);\s*\} else window\.getSelection\(\)\?\.removeAllRanges\(\);/);
   });
 });

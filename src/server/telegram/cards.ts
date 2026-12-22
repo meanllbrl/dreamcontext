@@ -11,7 +11,9 @@
  *     pictures and stylesheets written in exactly as the Mac card writes them (`pageWithOwnAssets`);
  *     a picture or PDF → the
  *     file; anything else, or a page that could not be printed → "Mac'te açık".
- * Text in v1: whiteboard, board, task, knowledge, agenda, team, chat, member, app/v1 insights,
+ *   - whiteboard → its phone pictures (`whiteboard export --split tags`) when a renderer is
+ *     wired, else its text line (2026-12-01);
+ * Text in v1: board, task, knowledge, agenda, team, chat, member, app/v1 insights,
  * and web / live browser (a public https page as a link line, never a picture).
  */
 import { dirname, extname, isAbsolute, resolve } from 'node:path';
@@ -41,6 +43,9 @@ export interface CardContext {
   snapshot: Snapshotter;
   /** `render_card` for an insight container → PNG slices, or null (text). */
   renderInsight?: (containerId: string) => Promise<Buffer[] | null>;
+  /** A whiteboard → its phone pictures (`whiteboard export --split tags`), or null (text).
+   *  Unwired (tests) = the text line. */
+  renderWhiteboard?: (contextRoot: string, slug: string) => Promise<{ png: Buffer; label: string }[] | null>;
   isGitIgnored?: ClassifyOptions['isGitIgnored'];
   /** Media-only roots outside the project (`media-roots.ts` `superMediaRoots`): a picture the
    *  Super shows from a child's worktree, a linked repo or the temp folder. */
@@ -211,8 +216,18 @@ export async function cardOut(ctx: CardContext, c: SuperContainer): Promise<Card
       case 'browser':
         // The live browser's address is never read here: "Mac'te açık" (Q3/Q4 null rule).
         return text(webCardLine(null, title, null).line);
-      case 'whiteboard':
+      case 'whiteboard': {
+        // The board as its pictures (2026-12-01): a text line here is why a Super showed the
+        // owner a board's exported PNG instead of the live board, so his phone got a picture.
+        if (ctx.pictures && ctx.renderWhiteboard) {
+          const pics = await ctx.renderWhiteboard(ctx.contextRoot, c.ref);
+          if (pics?.length) {
+            const many = pics.length > 1;
+            return { kind: 'media', items: pics.map((p, i) => ({ kind: 'photo' as const, file: pngFile(`${c.ref}-${i + 1}`, p.png), title: many ? `${title} · ${p.label}` : title })), title };
+          }
+        }
         return text(whiteboardLine(ctx, c, title));
+      }
       case 'board':
         return text(`Pano: ${title} (Mac'te)`);
       default:

@@ -62,3 +62,9 @@ dashboard/.verify-harness/
 /desktop/src-tauri/resources/runtime/
 /desktop/src-tauri/resources/rt-manifest.json
 /desktop/src-tauri/resources/native/
+
+# dreamcontext: machine-local context-handoff nudge state + per-pane toggles
+_dream_context/state/.context-watch/
+
+# dreamcontext: machine-local agent tab → live Claude session map
+_dream_context/state/.agent-session-map/

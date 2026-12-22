@@ -22,6 +22,10 @@ import { runDuration, useNow } from './agentRunState';
 import {
   useAutomation, useAutomationSession, useReplyToAgentThread, type FeedMessage, type FeedStatus,
 } from '../../hooks/useAutomations';
+// The file cards' rules (`.agent-msg-file*`) live here: `AgentFiles` is drawn outside the Agents
+// feed too (a run's document tile in a member's chat), where nothing else loaded them and the card
+// fell apart into "MD2026-12-15.md" glued to its text.
+import './AgentsFeed.css';
 
 /**
  * ONE RUN, AS ONE MESSAGE — the shape this whole step exists to get approved.
@@ -43,6 +47,7 @@ import {
 const STATUS_WORD: Record<FeedStatus, string> = {
   running: 'running',
   done: 'done',
+  unclear: 'result unclear',
   failed: 'failed',
   timeout: 'timed out',
   'needs-you': 'needs you',
@@ -788,3 +793,7 @@ export function AgentMessage({
     </article>
   );
 }
+
+// ─── Threads (plan threads, W2) ─────────────────────────────────────────────────────────────
+// The Threads row moved to `components/threads/ThreadMessage.tsx`; the old export stays.
+export { ThreadPostMessage, type ThreadRowAuthor } from '../threads/ThreadMessage';

@@ -8,7 +8,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { slotRowFromSlot, slotFromRow, withCadence, newSlotRow, rowsWords } from '../../dashboard/src/lib/agentDraft.js';
 import {
   windowGroups, filterGroups, pageSections, landTeamRequest, landingSlug, rowLine, teamListFits, lastTeamKey, TEAM_LIST_W,
-  TEAM_LIST_COMPACT_W, TEAM_LIST_MAX, TEAM_LIST_MIN, teamListDragWidth, teamListLayout, teamListStep, teamListWidthOf,
+  TEAM_LIST_COMPACT_W, TEAM_LIST_MAX, TEAM_LIST_MIN, teamListDragWidth, teamListLayout, teamListStep, teamListWidthOf, teammateCount, withoutTeammates, type WindowGroups,
   startStep, unsavedSlug, draftDirty,
   sectionFields, changedSince, keptUnwritable, deleteLines, nextAfterDelete, intentCloses, placeKey, escBelongsToLayer, agoWords,
   hasModalOpen, newMemberScope, keptDraftText,
@@ -19,7 +19,7 @@ import { memberIntent } from '../../dashboard/src/lib/drawerIntents.js';
 import { readManageMembersDetail, readOpenAgentsDetail } from '../../dashboard/src/lib/openAgents.js';
 import { newSeed, newPrompt } from '../../dashboard/src/components/aiteam/NewMemberPage.js';
 import type { DraftEntry } from '../../dashboard/src/components/aiteam/teamDrafts.js';
-import { routineFields, routineChanged } from '../../dashboard/src/components/aiteam/member/RoutinesSection.js';
+import { postOfFields, routineFields, routineChanged } from '../../dashboard/src/components/aiteam/member/RoutinesSection.js';
 import type { EkipMember, TeamRow } from '../../dashboard/src/components/aiteam/teamModel.js';
 import type { DrawerIntent } from '../../dashboard/src/lib/drawerIntents.js';
 
@@ -306,6 +306,14 @@ describe('review r1: a routine Save compares the saved schedule, not the editor 
     expect(routineChanged(o, routineFields({ ...weekly, job: 'Other.' } as never, true))).toBe(true);
     expect(routineChanged(o, routineFields({ ...weekly, review: 'off' } as never, true))).toBe(true);
   });
+  it('where the result goes (slack-uye-botlari drawing d): its post list is kept and compared', () => {
+    const o = routineFields({ ...weekly, post: ['slack:C0URUN'] } as never, true);
+    expect(postOfFields(o)).toEqual(['slack:C0URUN']);
+    expect(postOfFields(routineFields(weekly as never, true))).toEqual([]);
+    expect(routineChanged(o, routineFields({ ...weekly, post: ['slack:C0URUN'] } as never, true))).toBe(false);
+    expect(routineChanged(o, routineFields({ ...weekly, post: [] } as never, true))).toBe(true);
+    expect(postOfFields({ post: 'not json' })).toEqual([]);
+  });
 });
 
 describe('review r1: one rule for a kept draft whose target can no longer be written', () => {
@@ -380,5 +388,19 @@ describe('the remaining gaps: each state says what it is', () => {
     expect(withCadence({ ...read, anchor: '2026-11-06' }, 'weeks', new Date(2026, 10, 27)).anchor).toBe('2026-11-06');
     expect(withCadence(read, 'monthdays', new Date(2026, 10, 27)).anchor).toBe('');
     expect(slotFromRow({ ...read, cadence: 'weeks', anchor: '' })).toEqual({ error: 'Pick the date of the first week it fires.' });
+  });
+});
+
+describe("hiding teammates' members (view only)", () => {
+  const m = (slug: string, readOnly: boolean) => ({ slug, readOnly }) as WindowGroups['project'][number];
+  const groups: WindowGroups = { project: [m('mine', false), m('theirs', true)], global: [m('their-global', true)] };
+
+  it('counts and leaves out only the read-only ones, in both groups', () => {
+    expect(teammateCount(groups)).toBe(2);
+    expect(withoutTeammates(groups, true)).toEqual({ project: [groups.project[0]], global: [] });
+  });
+  it('shows everything again, untouched', () => {
+    expect(withoutTeammates(groups, false)).toBe(groups);
+    expect(groups.project).toHaveLength(2);
   });
 });

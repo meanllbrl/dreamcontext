@@ -14,7 +14,9 @@
  * way its Telegram PDF already prints it. A page on the `dc-` kit alone, or with no CSS, follows
  * the theme. Inline `style=` inside the page is not counted: that is the kit's word for geometry
  * (a bar width, `var(--chart-1)`) and a mockup's self-contained frame; only `<html>`/`<body>`
- * attributes are, since they colour everything.
+ * attributes are, since they colour everything. On a kit page (`dc-doc`) the same holds for a
+ * stylesheet rule that only reaches the page's own classes (`.mk-tab`): that is a mockup's
+ * frame too, so only rules on bare elements, `body`/`:root` or `dc-` classes count there.
  *
  * No React, no CSS imports: importable by root vitest with a `.js` specifier.
  */
@@ -45,13 +47,46 @@ function namesLiteralColour(css: string): boolean {
   return false;
 }
 
+/** A page written on the `dc-` kit: its text and surfaces are the kit's, so they follow the theme. */
+const KIT_PAGE = /<[a-z][^>]*\sclass\s*=\s*["']?[^"'>]*\bdc-doc\b/i;
+
+/**
+ * A selector that only reaches the page's OWN drawing: a class or id of its own (`.mk-tab.on`,
+ * `.tk-ph .wk i`, `#mock`), not a `dc-` class. On a kit page such a rule paints a mockup that
+ * carries its own frame (a dark app screen, a light phone), whatever the theme; it does not
+ * colour the report's text. A bare element, `body`, `:root`, `*` or a `dc-` class does.
+ */
+function ownDrawingOnly(selectorList: string): boolean {
+  return selectorList.split(',').every((part) => {
+    const names = part.match(/[.#]-?[_a-z][\w-]*/gi) ?? [];
+    return names.some((n) => !n.startsWith('.dc-'));
+  });
+}
+
+/** A kit page's stylesheet minus the rules that only paint its own drawing (see above). */
+function themedRules(css: string): string {
+  const flat = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const out: string[] = [];
+  for (const m of flat.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    if (!ownDrawingOnly(m[1].replace(/^[\s\S]*;/, ''))) out.push(`{${m[2]}}`);
+  }
+  return out.join('\n');
+}
+
 /** The page's stylesheet text: every `<style>` (an inlined project stylesheet too) and the
  *  `style=` of `<html>`/`<body>`. */
 function pageCss(html: string): string {
-  const parts: string[] = [];
-  for (const m of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) parts.push(m[1]);
-  for (const m of html.matchAll(/<(?:html|body)\b[^>]*\sstyle\s*=\s*("([^"]*)"|'([^']*)')/gi)) parts.push(m[2] ?? m[3] ?? '');
-  return parts.join('\n');
+  return [styleSheets(html), rootStyles(html)].join('\n');
+}
+
+/** Every `<style>`'s text. */
+function styleSheets(html: string): string {
+  return [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)].map((m) => m[1]).join('\n');
+}
+
+/** The `style=` of `<html>`/`<body>`: it colours everything, on a kit page too. */
+function rootStyles(html: string): string {
+  return [...html.matchAll(/<(?:html|body)\b[^>]*\sstyle\s*=\s*("([^"]*)"|'([^']*)')/gi)].map((m) => m[2] ?? m[3] ?? '').join('\n');
 }
 
 /** True when the page brings its own light-only palette (see the module comment). */
@@ -59,7 +94,9 @@ export function pageOwnsPalette(html: string): boolean {
   // Legacy colour attributes colour as much as a stylesheet does.
   if (/<(?:html|body|table|tr|td|th|font)\b[^>]*\s(?:bgcolor|text|color)\s*=/i.test(html)) return !declaresDark(html);
   const css = pageCss(html);
-  if (!namesLiteralColour(css)) return false;
+  // A kit report that draws mockups in its own stylesheet stays themed (owner, 2026-12-08: a
+  // report with a dark app mockup went white under the dark app).
+  if (!namesLiteralColour(KIT_PAGE.test(html) ? `${themedRules(styleSheets(html))}\n${rootStyles(html)}` : css)) return false;
   return !declaresDark(html, css);
 }
 

@@ -341,7 +341,7 @@ export function AgentThreadPanel({
   const answerAt = useMemo(() => {
     if (!answer) return -1;
     const i = entries.findIndex((e) => e.kind === 'system'
-      && (e.event === 'ok' || e.event === 'replied' || e.event === 'failed' || e.event === 'timeout'));
+      && (e.event === 'ok' || e.event === 'unclear' || e.event === 'replied' || e.event === 'failed' || e.event === 'timeout'));
     return i >= 0 ? i : entries.length;
   }, [answer, entries]);
   // The server's count, the one the feed row prints too.
@@ -718,3 +718,7 @@ export function AgentThreadPanel({
     </aside>
   );
 }
+
+// ─── Threads (plan threads, W2) ─────────────────────────────────────────────────────────────
+// The Threads thread panel moved to `components/threads/ThreadPanel.tsx`; the old export stays.
+export { ThreadsThreadPanel } from '../threads/ThreadPanel';

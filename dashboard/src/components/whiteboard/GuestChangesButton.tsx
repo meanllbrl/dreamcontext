@@ -5,6 +5,7 @@ import { ApiClient } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { useShareT } from '../apps/Sheet';
 import { fetchGuestChanges, guestChangesKey, undoGuestRound, type GuestRound } from '../../lib/sharesApi';
+import { usePagePoll } from '../../lib/pageCovered';
 import { clock, closedRounds, connectedNames, dayOf } from '../shares/shareSheetModel';
 import '../shares/ShareSheet.css';
 
@@ -17,10 +18,12 @@ import '../shares/ShareSheet.css';
 export function GuestChangesButton({ vault, slug }: { vault: string; slug: string }) {
   const t = useShareT();
   const vapi = useMemo(() => new ApiClient(vault), [vault]);
+  const guestPoll = usePagePoll(30_000);
   const q = useQuery({
     queryKey: guestChangesKey(vault, slug),
     queryFn: () => fetchGuestChanges(vapi, slug),
-    refetchInterval: 30_000,
+    // Silent while the Chat covers the board (C6): the 30 s round check is the page's own.
+    refetchInterval: guestPoll,
     staleTime: 5_000,
   });
   const rounds = closedRounds(q.data);

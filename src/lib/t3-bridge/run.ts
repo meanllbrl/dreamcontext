@@ -240,6 +240,20 @@ export function runPolicy(o: Pick<T3RunOptions, 'surface' | 'cwd' | 'extraRoot' 
   return policyForSpec({ surface: o.surface, cwd: o.cwd, projectRoot: o.cwd, ...(o.extraRoot?.length ? { addDirs: o.extraRoot } : {}) });
 }
 
+/**
+ * Whether this run is a Codex policy start, and its mode (plan codex-her-yerde D1, D3): only a run
+ * whose spec `t3-run` read (`o.policy`) on a surface the Codex adapter opens (a task step, a
+ * builder). Its mode is the one its policy maps to, never full access (headless); a policy Codex
+ * cannot hold is refused. Every other run keeps its envelope row's mode.
+ */
+export function codexRunStart(tool: HeadlessTool, o: Pick<T3RunOptions, 'surface' | 'policy'>, policy: SurfacePolicy, rowMode: string): { policyStart: boolean; mode: string } | { refused: string } {
+  const adapter = tool === 'codex' ? getAdapter('codex') : undefined;
+  if (!adapter || !o.policy || adapter.takesPolicy?.({ surface: o.surface }) !== true) return { policyStart: false, mode: rowMode };
+  const mapped = adapter.permissions.map(policy);
+  if ('refused' in mapped) return { refused: mapped.refused };
+  return { policyStart: true, mode: mapped.mode === 'bypassPermissions' ? 'auto' : mapped.mode };
+}
+
 export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promise<number> {
   const tool: HeadlessTool = o.tool === 'antigravity' ? 'antigravity' : 'codex';
   const label = tool === 'antigravity' ? 'Antigravity' : 'Codex';
@@ -259,10 +273,15 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
   // holds: a command it allows only reads, and a read outside the read-only sandbox is the same
   // read (that sandbox already reads the whole disk). Nothing that writes or reaches the network
   // passes isPlainReadCommand, sandboxed or not.
-  const readOnly = (tool === 'antigravity' && mode === 'read') || (tool === 'codex' && mode === 'default');
-
   const env = deps.env ?? process.env;
   const policy = runPolicy(o);
+  // A Codex policy start (plan codex-her-yerde D1, D3): a run whose spec `t3-run` read (`o.policy`)
+  // on a surface that takes the policy runs in the mode its policy maps to, never full access
+  // (headless), and the bridge answers its asks under it (D4). Every other Codex run keeps its row.
+  const start = codexRunStart(tool, o, policy, mode);
+  if ('refused' in start) return say(fail(start.refused), 1);
+  const { policyStart, mode: runMode } = start;
+  const readOnly = !policyStart && ((tool === 'antigravity' && mode === 'read') || (tool === 'codex' && mode === 'default'));
   // The read set's PATH rule judges the agent's PATH against every place a session may write.
   const scope: ReadOnlyScope | undefined = tool === 'antigravity'
     ? { tool, policy, env, places: agentPlaces({ projectRoot: o.cwd, policy, env }), cwd: o.cwd }
@@ -323,6 +342,8 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
       if (!thread && tool === 'antigravity') printErr(`${JSON.stringify({ dc_receipt: frame.session_id })}\n`);
       thread = frame.session_id;
     }
+    // A request the bridge refused by the surface's policy itself (session.ts `noteDenial`).
+    if (frame.type === 'system' && frame.subtype === 'dc_denial') { denials.push({ tool_name: frame.tool_name, tool_input: frame.tool_input ?? {} }); return; }
     if (frame.type === 'control_request') {
       const req = frame.request as { subtype?: unknown; tool_name?: unknown; input?: unknown } | undefined;
       if (req?.subtype !== 'can_use_tool') return;
@@ -362,7 +383,7 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
       model,
       ...(o.effort ? { effort: o.effort } : {}),
       // Antigravity always asks; `write` is answered by the gate-proved bridge, `read` here.
-      mode: tool === 'antigravity' ? 'default' : mode,
+      mode: tool === 'antigravity' ? 'default' : runMode,
       paneId: '',
       ...(o.resume ? { resume: o.resume } : {}),
       extraRoots: o.extraRoot ?? [],
@@ -371,6 +392,7 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
       ...(tool === 'antigravity' && mode === 'write' ? { unattended: true } : {}),
       // The bridge writes it into the agent's env, overwriting anything inherited.
       surface: policy,
+      ...(policyStart ? { policyStart: true } : {}),
     },
     {
       input,

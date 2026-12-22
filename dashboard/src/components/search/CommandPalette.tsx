@@ -1,6 +1,5 @@
 import { Fragment, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useRecall, haikuRecallOnce, recallOnce, type RecallHit } from '../../hooks/useRecall';
-import { useRecallMode } from '../../hooks/useSleep';
 import { useApi, useVault } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
 import { ApiClient } from '../../api/client';
@@ -13,7 +12,7 @@ import { recallNavTarget } from '../../lib/recallNav';
 import { useOverlayId } from '../../lib/useOverlayId';
 import { CommandModal, useListKeyboardNav } from './CommandModal';
 import type { Page } from '../layout/Sidebar';
-import { useCreateKnowledge, useKnowledgeList } from '../../hooks/useKnowledge';
+import { useCreateKnowledge, useKnowledgeFullText, useKnowledgeList } from '../../hooks/useKnowledge';
 import { searchKnowledge } from '../../pages/knowledge/knowledgeSearch';
 import './CommandPalette.css';
 
@@ -99,14 +98,9 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
   const [debouncedQ, setDebouncedQ] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  // When the vault's recall mode is 'hybrid', the Normal (live) search already
-  // runs BM25 + local dense embeddings server-side — so the Haiku "Intelligent"
-  // escalation is redundant. We hide the toggle and force it off in that mode.
-  const hybridActive = useRecallMode() === 'hybrid';
-
   // Intelligent (Haiku) mode — preference persists; results are submit-driven.
   const [intelligentPref, setIntelligentPref] = useState(readIntelligentPref);
-  const intelligent = intelligentPref && !hybridActive;
+  const intelligent = intelligentPref;
   const [intelliHits, setIntelliHits] = useState<RecallHit[]>([]);
   const [intelliState, setIntelliState] = useState<'idle' | 'thinking' | 'done'>('idle');
   const [intelliQuery, setIntelliQuery] = useState('');
@@ -168,9 +162,12 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
   // Knowledge pages match at once on this device (C12: title before tags before text, a typo forgiven),
   // above the brain's ranked hits; a page found both ways shows once.
   const knowledge = useKnowledgeList();
+  // The list carries no bodies (C3): their text comes once a search is typed.
+  const fullText = useKnowledgeFullText(open && !intelligent && trimmed.length > 0);
+  const searchable = fullText.data ?? knowledge.data;
   const pageRows = useMemo<PaletteRow[]>(() => {
-    if (!open || intelligent || !trimmed || !knowledge.data) return [];
-    return searchKnowledge(knowledge.data, trimmed).map(({ page, snippet }) => ({
+    if (!open || intelligent || !trimmed || !searchable) return [];
+    return searchKnowledge(searchable, trimmed).map(({ page, snippet }) => ({
       vault: null,
       page: true,
       hit: {
@@ -179,7 +176,7 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
         body: '', level: 1, score: 0, rankScore: 0,
       },
     }));
-  }, [open, intelligent, trimmed, knowledge.data]);
+  }, [open, intelligent, trimmed, searchable]);
   const rows = useMemo<PaletteRow[]>(() => [
     ...pageRows,
     ...hits.filter((hit) => !(hit.type === 'knowledge' && pageRows.some((r) => r.hit.slug === hit.slug))).map((hit) => ({ hit, vault: null })),
@@ -330,23 +327,19 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
               {minLevel ? '★'.repeat(minLevel) : '★'}
             </span>
           </button>
-          {/* Hybrid mode already does semantic recall locally — the Haiku toggle
-              is redundant there, so it's hidden (per the recall-mode setting). */}
-          {!hybridActive && (
-            <button
-              type="button"
-              className={`cmdk-intel${intelligent ? ' cmdk-intel--on' : ''}`}
-              onClick={toggleIntelligent}
-              aria-pressed={intelligent}
-              title={intelligent
-                ? 'Intelligent search is on — reasons over your brain with Haiku (uses tokens)'
-                : 'Turn on intelligent search — intent-aware, beyond keywords'}
-            >
-              <span className="cmdk-intel-dot" aria-hidden="true" />
-              <SparkIcon size={13} color={intelligent ? '#fff' : 'currentColor'} />
-              <span className="cmdk-intel-label">Intelligent</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className={`cmdk-intel${intelligent ? ' cmdk-intel--on' : ''}`}
+            onClick={toggleIntelligent}
+            aria-pressed={intelligent}
+            title={intelligent
+              ? 'Intelligent search is on — reasons over your brain with Haiku (uses tokens)'
+              : 'Turn on intelligent search — intent-aware, beyond keywords'}
+          >
+            <span className="cmdk-intel-dot" aria-hidden="true" />
+            <SparkIcon size={13} color={intelligent ? '#fff' : 'currentColor'} />
+            <span className="cmdk-intel-label">Intelligent</span>
+          </button>
         </div>
         <kbd className="cmdk-kbd">esc</kbd>
       </div>
@@ -433,12 +426,10 @@ export function CommandPalette({ open, onClose, onNavigate }: CommandPaletteProp
         <span><kbd>↵</kbd> {intelligent && !intelliReady ? 'reason' : 'open'}</span>
         <span><kbd>esc</kbd> close</span>
         {failed.length > 0 && <span className="cmdk-foot-failed" role="status">{t('shell.nav.searchFailed').replace('{names}', () => failed.join(', '))}</span>}
-        <span className={`cmdk-foot-mode${intelligent || hybridActive ? ' cmdk-foot-mode--intel' : ''}`}>
+        <span className={`cmdk-foot-mode${intelligent ? ' cmdk-foot-mode--intel' : ''}`}>
           {intelligent
             ? (intelliReady && intelliMode === 'bm25' ? 'bm25 · fallback' : 'intelligent · haiku')
-            : hybridActive
-              ? `local · ${data?.mode ?? 'hybrid'}`
-              : 'local · bm25'}
+            : 'local · bm25'}
         </span>
       </div>
     </CommandModal>

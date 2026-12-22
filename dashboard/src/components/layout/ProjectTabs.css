@@ -11,10 +11,17 @@
 
 /* ─────────────────────────── Window chrome (the title bar) ─────────────────────────── */
 
+/* The window is the visible area, never taller (owner 2026-12-12, the board's field "kayıyor ve
+   klavye kapanınca öyle kalıyor"). In iOS Safari `100vh` is the screen with Safari's bars hidden:
+   taller than what shows by the address and tab bars (110 pt on a sideways iPhone). That made the
+   document scrollable by that much; a field's focus scrolled it to reveal the field, and when the
+   keyboard closed the scroll had somewhere to stay. `100dvh` follows the bars, so the document is
+   never taller than the screen and the scroll falls back to 0. A Mac's dvh is its vh. */
 .window-chrome {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   background: var(--color-bg);
 }
 
@@ -22,10 +29,23 @@
   flex: none;
 }
 
-/* A phone (body[data-phone], WindowChrome): the DYNAMIC viewport. On iOS Safari `vh` counts the
-   area under the collapsing URL bar, so a `100vh` window puts the composer under it. */
+/* A phone (body[data-phone], WindowChrome): the window IS the visible area, measured by
+   `useAppViewport` (`--app-h`, `--app-top`), never a CSS guess. `100vh` was right for a Home
+   Screen app added under the old `black-translucent` status bar and 62px too tall under `default`
+   (the tab bar and composer hung off the screen, owner 2026-12-06); and no CSS unit follows the
+   keyboard, so the composer floated above it. Pinned to the visual viewport, the window ends on
+   the screen edge, and on the keyboard when it is up. `100dvh` only until the first measure.
+   EVERY fixed full-screen phone layer is pinned the same way: `top: var(--app-top)` and
+   `height: var(--app-h)`, never by its bottom edge (owner 2026-12-15, Threads: "klavye açılışında
+   kompozör takibi bozuluyor"). `--app-bottom` is measured against `innerHeight`, which a Home
+   Screen app reports out of step with the box fixed layers are laid out in while the keyboard
+   comes up, so a layer pinned by `bottom` ran under the keyboard and hid its composer. */
 body[data-phone] .window-chrome {
-  height: 100dvh;
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--app-top, 0px);
+  height: var(--app-h, 100dvh);
 }
 
 .window-chrome-bar {

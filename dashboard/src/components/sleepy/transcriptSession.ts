@@ -1,4 +1,5 @@
 import { DEFAULT_CHAT_MODE } from '../../lib/chatModes';
+import { softFocus } from '../../lib/softFocus';
 import { historyChatItem, type ChatItem, type ChatSession, type ConversationModel, type HistoryEntry } from './chatSession';
 
 /**
@@ -46,15 +47,14 @@ export function createTranscriptSession(
     // 'open', not 'closed': closed draws "Session ended · Resume", and a card read only has
     // nothing to resume from here (the Super Agent does that with `super resume`).
     status: 'open',
-    takenOver: false,
     handedOver: false,
-    takeBack: () => Promise.resolve(false),
     setOnScreen: noop,
     opened: true,
     busy: false,
     asking: false,
     attention: false,
     agentsWorking: false,
+    agentWork: false,
     minimized: false,
     seen: false,
     capabilities: [],
@@ -92,7 +92,7 @@ export function createTranscriptSession(
     dismissHandoff: noop,
     dismissAccountSwitch: noop,
     noteAccountSwitch: noop,
-    focus: () => { focusTarget?.focus(); },
+    focus: () => { softFocus(focusTarget); },
     dispose: () => { subscribers.clear(); },
     subscribe: (cb) => { subscribers.add(cb); return () => { subscribers.delete(cb); }; },
     getModel: () => conv,

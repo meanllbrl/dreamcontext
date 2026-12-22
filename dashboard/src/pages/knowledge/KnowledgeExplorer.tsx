@@ -17,8 +17,8 @@ import { useDismissOnOutside } from '../../lib/useDismissOnOutside';
 import { haikuRecallOnce, type RecallHit } from '../../hooks/useRecall';
 import { recallNavTarget } from '../../lib/recallNav';
 import {
-  useKnowledgeTrash, useMoveKnowledge, usePatchKnowledge, useRestoreKnowledge, useTrashKnowledge,
-  type KnowledgeEntry,
+  useKnowledgeFullText, useKnowledgeTrash, useMoveKnowledge, usePatchKnowledge, useRestoreKnowledge, useTrashKnowledge,
+  type KnowledgeListEntry,
 } from '../../hooks/useKnowledge';
 import { ChevronRightGlyph, DotsGlyph, FolderGlyph, PinGlyph, PlusGlyph, SearchGlyph, TrashGlyph } from '../whiteboards/boardGlyphs';
 import {
@@ -35,7 +35,7 @@ type Menu = { slug: string; x: number; y: number; page: 'main' | 'move' } | null
 type Note = { text: string; action?: { label: string; run: () => void } } | null;
 
 export interface KnowledgeExplorerProps {
-  entries: KnowledgeEntry[];
+  entries: KnowledgeListEntry[];
   openSlug: string | null;
   /** A new page being composed in this folder: an "Untitled" row stands in for it. */
   draftFolder: string | null;
@@ -73,7 +73,18 @@ export function KnowledgeExplorer(p: KnowledgeExplorerProps) {
   const [meaning, setMeaning] = useState<{ q: string; state: 'thinking' | 'done'; hits: RecallHit[] } | null>(null);
 
   const query = p.query.trim();
-  const hits = useMemo(() => (query ? searchKnowledge(p.entries, query) : []), [p.entries, query]);
+  // The list carries no bodies (C3): the full text is fetched once a search is typed. Hits map
+  // back to the list's own page objects so a row is the same page the tree shows.
+  const fullText = useKnowledgeFullText(query.length > 0);
+  const hits = useMemo(() => {
+    if (!query) return [];
+    if (!fullText.data) return searchKnowledge(p.entries, query);
+    const bySlug = new Map(p.entries.map((e) => [e.slug, e]));
+    return searchKnowledge(fullText.data, query).flatMap((h) => {
+      const page = bySlug.get(h.page.slug);
+      return page ? [{ ...h, page }] : [];
+    });
+  }, [p.entries, fullText.data, query]);
   useEffect(() => { setFocused(0); if (meaning && meaning.q !== query) setMeaning(null); }, [query]); // eslint-disable-line react-hooks/exhaustive-deps
   const tree = useMemo(() => buildKnowledgeTree(p.entries), [p.entries]);
   const pinned = useMemo(() => p.entries.filter((e) => e.pinned).sort((a, b) => a.name.localeCompare(b.name)), [p.entries]);
@@ -173,7 +184,7 @@ export function KnowledgeExplorer(p: KnowledgeExplorerProps) {
     void navigator.clipboard?.writeText(`[[${slug}]]`).then(() => say(t('knowledge.linkCopied')), () => {});
   };
 
-  const row = (e: KnowledgeEntry, folder: string | null, key: string): ReactNode => {
+  const row = (e: KnowledgeListEntry, folder: string | null, key: string): ReactNode => {
     const current = p.openSlug === e.slug;
     return (
       <div key={key} className="wbx-row kx-row" data-slug={e.slug} data-current={current ? 'true' : undefined}
@@ -224,7 +235,7 @@ export function KnowledgeExplorer(p: KnowledgeExplorerProps) {
           <div className="wbx-kids">
             {n.folders.map(folderBlock)}
             {draftRow(n.path)}
-            {n.cards.map((c) => row(c as KnowledgeEntry, n.path, `${n.path}:${c.slug}`))}
+            {n.cards.map((c) => row(c as KnowledgeListEntry, n.path, `${n.path}:${c.slug}`))}
           </div>
         )}
       </div>
@@ -297,7 +308,7 @@ export function KnowledgeExplorer(p: KnowledgeExplorerProps) {
     <Section label={openFolder.label}>
       {openFolder.folders.map(phoneFolderRow)}
       {draftRow(openFolder.path)}
-      {openFolder.cards.map((c) => row(c as KnowledgeEntry, openFolder.path, `pfc:${c.slug}`))}
+      {openFolder.cards.map((c) => row(c as KnowledgeListEntry, openFolder.path, `pfc:${c.slug}`))}
     </Section>
   </>) : (<>
     {pinned.length > 0 && <Section label={t('knowledge.pinned')}>{pinned.map((e) => row(e, null, `pin:${e.slug}`))}</Section>}
@@ -314,7 +325,7 @@ export function KnowledgeExplorer(p: KnowledgeExplorerProps) {
     {tree.folders.length > 0 && <Section label={t('knowledge.folders')}>{tree.folders.map(phoneFolderRow)}</Section>}
     <Section label={t('knowledge.pages')}>
       {draftRow('')}
-      {tree.roots.map((e) => row(e as KnowledgeEntry, null, `root:${e.slug}`))}
+      {tree.roots.map((e) => row(e as KnowledgeListEntry, null, `root:${e.slug}`))}
     </Section>
     <TrashRow onRestored={(slug, name) => { p.onOpen(slug); say(t('knowledge.restored').replace('{name}', name)); }} onError={fail} />
   </>);
@@ -356,7 +367,7 @@ export function KnowledgeExplorer(p: KnowledgeExplorerProps) {
           )}
           <Section label={t('knowledge.pages')}>
             {draftRow('')}
-            {tree.roots.map((e) => row(e as KnowledgeEntry, null, `root:${e.slug}`))}
+            {tree.roots.map((e) => row(e as KnowledgeListEntry, null, `root:${e.slug}`))}
             {tree.folders.map(folderBlock)}
           </Section>
           <TrashRow onRestored={(slug, name) => { p.onOpen(slug); say(t('knowledge.restored').replace('{name}', name)); }} onError={fail} />
@@ -404,7 +415,7 @@ export function KnowledgeExplorer(p: KnowledgeExplorerProps) {
   return p.embedded && p.portalTarget ? createPortal(view, p.portalTarget) : view;
 }
 
-function HitRow({ hit, focused, current, onOpen, onHover }: { hit: SearchHit<KnowledgeEntry>; focused: boolean; current: boolean; onOpen: () => void; onHover: () => void }) {
+function HitRow({ hit, focused, current, onOpen, onHover }: { hit: SearchHit<KnowledgeListEntry>; focused: boolean; current: boolean; onOpen: () => void; onHover: () => void }) {
   const { t } = useI18n();
   const ref = useRef<HTMLButtonElement | null>(null);
   useEffect(() => { if (focused) ref.current?.scrollIntoView({ block: 'nearest' }); }, [focused]);

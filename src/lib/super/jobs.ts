@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { sanitizeModel } from '../claude-args.js';
-import { MAX_BRIEF, MAX_TITLE, SUPER_SLUG_RE, TASK_SLUG_RE, type SuperChildTool } from './types.js';
+import { MAX_BRIEF, MAX_TITLE, OWED_ID_RE, SUPER_SLUG_RE, TASK_SLUG_RE, type SuperChildTool } from './types.js';
+import { WHERE_TARGETS, isWhereTarget, type WhereTarget } from './where.js';
 import { parseMcpNames } from './lean-mcp.js';
+import { ownerBrief } from './owner-brief.js';
 
 /**
  * One job as `super delegate`, `super pool add` and `delegate --from` take it (plan r4 D9): ONE
@@ -28,12 +30,19 @@ export interface Job {
   slug?: string;
   base?: string;
   task?: string;
+  /** Where the owner wants its result (`--target`, where.ts K1). */
+  target?: WhereTarget;
+  /** The step debt it carries out (`--step <owed id>`, K2): its done at the target closes it. */
+  step?: string;
   /** The user's MCP servers the job depends on (`--mcp a,b`), for the sign-in check. Since owner
    *  2026-11-26 a delegated child starts with the project's whole set; these never narrow it
    *  (lean-mcp.ts `childMcpNarrowed`). Syntax here; existence is the route's (it needs the vault). */
   mcp?: string[];
   /** The child runs on this tool (Track T W4). Absent = Claude. */
   tool?: SuperChildTool;
+  /** The tool account the server pinned (plan model-bilgisi D6, D9): set ONLY by the server, never
+   *  parsed from a verb's body. It offers the job's model and has room. */
+  account?: string;
   /**
    * `delegate --fast|--full` (plan sirket-yavaslik D3): the lane the server writes into the
    * worktree's git folder. Only with a worktree; the code still checks the diff (run-lane.ts).
@@ -79,6 +88,10 @@ export function parseJob(b: Record<string, unknown>): { job: Job } | { error: st
   if (base && (!BASE_RE.test(base) || base.startsWith('-') || base.includes('..'))) return { error: 'base must be a branch, tag or commit' };
   const task = str(b.task);
   if (task && !TASK_SLUG_RE.test(task)) return { error: 'task is a task slug (a-z, 0-9, -)' };
+  const target = str(b.target);
+  if (target && !isWhereTarget(target)) return { error: `target must be one of ${WHERE_TARGETS.join(' | ')}` };
+  const step = str(b.step);
+  if (step && !OWED_ID_RE.test(step)) return { error: 'step is an owed id (o<n>) from a kind=step line' };
   const mcp = parseMcpNames(b.mcp);
   if ('error' in mcp) return { error: mcp.error };
   const tool = str(b.tool);
@@ -89,7 +102,8 @@ export function parseJob(b: Record<string, unknown>): { job: Job } | { error: st
   const jobKind = str(b.job);
   if (jobKind && jobKind !== 'sleep') return { error: 'job must be sleep' };
   const sleep = jobKind === 'sleep' || b.sleep === true;
-  const brief = oneLine(str(b.brief) ?? '').slice(0, MAX_BRIEF);
+  // The brief is his title for the job: never the mode, model or effort (owner-brief.ts, C4).
+  const brief = ownerBrief(oneLine(str(b.brief) ?? '')).slice(0, MAX_BRIEF);
   const title = (brief || firstLine(prompt, 60)).slice(0, MAX_TITLE);
   return {
     job: {
@@ -97,6 +111,8 @@ export function parseJob(b: Record<string, unknown>): { job: Job } | { error: st
       ...(model ? { model } : {}), ...(effort ? { effort } : {}),
       ...(worktree ? { worktree } : {}), ...(slug ? { slug } : {}), ...(base ? { base } : {}),
       ...(task ? { task } : {}),
+      ...(target && isWhereTarget(target) ? { target } : {}),
+      ...(step ? { step } : {}),
       ...(mcp.names.length ? { mcp: mcp.names } : {}),
       ...(tool === 'codex' || tool === 'antigravity' ? { tool } : {}),
       ...(laneIntent === 'fast' || laneIntent === 'full' ? { laneIntent } : {}),

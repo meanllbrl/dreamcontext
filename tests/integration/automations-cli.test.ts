@@ -487,7 +487,8 @@ describe('automations CLI (integration)', () => {
     // 16 → 17 with `appTools`, 18 with `scope: board` (merged in 0.41.5): the app tools a run may change things with unattended; omitted when none.
     // 18 → 20 with `target` and `reply` (super-rutin, 0.41.13): a Super turn or a Telegram outflow; omitted when default.
     // 20 → 22 with `condition` and `conditionWake` (kosullu-otomasyon): the script a fire runs first.
-    expect(APPROVAL_DIFF_FIELDS.length).toBe(22);
+    // 22 → 23 with `post` (slack-izin-profili C5): the groups and channels the summary is also posted to.
+    expect(APPROVAL_DIFF_FIELDS.length).toBe(23);
     for (const field of APPROVAL_DIFF_FIELDS) {
       expect(yesOut.stdout).toContain(field);
     }

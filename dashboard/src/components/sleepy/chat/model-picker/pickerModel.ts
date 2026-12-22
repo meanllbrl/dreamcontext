@@ -93,11 +93,11 @@ export function versionOf(m: { id: string; label: string }): number {
 }
 
 /**
- * An Antigravity model's line and version: the first all-number part of its id is the version and
- * the rest, effort dropped, the line (`gemini-3.8-flash-high` → `gemini-#-flash` 3.8). A size such
- * as `120b` is not a version, so `gpt-oss-120b-medium` has none. Antigravity serves several vendors.
+ * A model's line and version: the first all-number part of its id is the version and the rest,
+ * effort dropped, the line (`gemini-3.8-flash-high` → `gemini-#-flash` 3.8, `gpt-6.2-sol` →
+ * `gpt-#-sol` 6.2). A size such as `120b` is not a version, so `gpt-oss-120b-medium` has none.
  */
-export function antigravityLine(id: string): { line: string; version: number } {
+export function modelLine(id: string): { line: string; version: number } {
   const parts = id.toLowerCase().split('-');
   const at = parts.findIndex((p) => /^\d+(?:\.\d+)?$/.test(p));
   if (at < 0) return { line: id.toLowerCase(), version: NaN };
@@ -105,22 +105,15 @@ export function antigravityLine(id: string): { line: string; version: number } {
   return { line, version: Number(parts[at]) };
 }
 
-/** A list whose ids carry their effort (`gemini-3.8-flash-high`) is a catalogue of several lines,
- *  each with its own versions: it is split per line. */
-export function listsPerLine(models: { id: string }[]): boolean {
-  return models.some((m) => /-(?:minimal|low|medium|high|xhigh|max)$/.test(m.id));
-}
-
 /**
- * A tool's list split the way r29 draws it: the newest version family is current, older ones are
- * "Legacy models". A list with one family (or no versions) is all current. A catalogue of several
- * lines ({@link listsPerLine}) is split per line ({@link antigravityLine}): legacy only where a
- * newer version of the same line exists.
+ * A tool's list split into current and "Legacy models", the one rule Claude's list follows too:
+ * legacy is a version a newer one of the SAME line ({@link modelLine}) replaced. Each line's newest
+ * stays current, so `gpt-6.2-sol` is current while no `gpt-6.3-sol` exists. Codex's order is kept.
  */
-export function splitByVersion(models: { id: string; label: string; efforts?: string[] }[], tool: PickerTool, perLine: boolean = listsPerLine(models)): { current: PickerModel[]; legacy: PickerModel[] } {
+export function splitByVersion(models: { id: string; label: string; efforts?: string[] }[], tool: PickerTool): { current: PickerModel[]; legacy: PickerModel[] } {
   // A model's own levels ride on its row (D10: Codex's `ultra` only where that model lists it).
   const rows = models.map((m) => ({ tool, id: m.id, label: m.label, ...(m.efforts && m.efforts.length ? { efforts: m.efforts } : {}) }));
-  const keyed = models.map((m) => (perLine ? antigravityLine(m.id) : { line: '', version: versionOf(m) }));
+  const keyed = models.map((m) => modelLine(m.id));
   if (!keyed.some((k) => Number.isFinite(k.version))) return { current: rows, legacy: [] };
   const top = new Map<string, number>();
   for (const k of keyed) if (Number.isFinite(k.version)) top.set(k.line, Math.max(top.get(k.line) ?? -Infinity, k.version));

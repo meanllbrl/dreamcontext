@@ -8,7 +8,7 @@ import {
   effortAt, effortIndex, effortLabel, fmtClock, fmtCost, fmtResetIn, fmtTokens, modelNoteFor, splitModels,
   type ModelConfig, type ModelOption, type UsageLimit,
 } from '../../../lib/agentComposer';
-import { CHAT_MODE_ROWS, DEFAULT_CHAT_MODE, chatModeRow, type ChatMode } from '../../../lib/chatModes';
+import { DEFAULT_CHAT_MODE, chatModeRow, chatModeRows, type ChatMode } from '../../../lib/chatModes';
 import { MENU_TRIGGER_ATTR } from './useAnchoredMenu';
 import { MaturityTag } from '../../common/MaturityTag';
 import { SleepyMascot } from '../SleepyMascot';
@@ -100,8 +100,11 @@ export function Chevron() {
 /** The leading mode + permission trigger. One word (owner, 2026-11-29): the mode's name, a
  *  bolt before it while THIS session runs in bypass. The version and the permission word live
  *  in the menu and the tooltip, not on the chip. */
-export const ModeTrigger = memo(function ModeTrigger({ mode, agent, agentName, hasPhoto, permissionMode, memberLabel, open, onToggle }: {
+export const ModeTrigger = memo(function ModeTrigger({ mode, agent, agentName, hasPhoto, permissionMode, memberLabel, open, onToggle, memoryVersion = 2 }: {
   mode: ChatMode;
+  /** The project's memory (plan hafiza-v2-ayar): a V1 project names its modes' V1 brief versions.
+   *  The caller reads it (Composer); absent = V2, the current rows. */
+  memoryVersion?: 1 | 2;
   agent: string;
   agentName: string;
   hasPhoto: boolean;
@@ -112,7 +115,7 @@ export const ModeTrigger = memo(function ModeTrigger({ mode, agent, agentName, h
   open: boolean;
   onToggle: () => void;
 }) {
-  const modeRow = chatModeRow(mode);
+  const modeRow = chatModeRow(mode, memoryVersion);
   // The bolt shows THIS session's permission, never the project default, and only where the
   // switch acts on the session: not on an agent or member chat (plan C2, C3).
   const bolt = permissionMode === 'bypass' && !agent && !memberLabel;
@@ -154,9 +157,12 @@ export const ModeTrigger = memo(function ModeTrigger({ mode, agent, agentName, h
  * sub-agents.
  */
 export function ModeMenu({
-  mode, onModeChange, permission, projectPermission, onPermissionChange, bypassReloads, hidePermission = false, close,
+  mode, onModeChange, permission, projectPermission, onPermissionChange, bypassReloads, hidePermission = false, close, memoryVersion = 2,
 }: {
   mode: ChatMode;
+  /** The project's memory (plan hafiza-v2-ayar): the rows show that memory's brief versions.
+   *  The caller reads it (Composer); absent = V2, the current rows. */
+  memoryVersion?: 1 | 2;
   onModeChange: (mode: ChatMode) => void;
   /** THIS SESSION's permission mode, not the remembered vault default — see Composer.tsx's
    *  prop doc. Rendered verbatim; a security indicator that can disagree with the running
@@ -188,7 +194,7 @@ export function ModeMenu({
           says. The list scrolls on a short window; the switch below stays pinned. */}
       <div className="chat-cmp-scroll chat-cmp-modemenu-scroll">
         <div className="chat-cmp-picklist">
-          {CHAT_MODE_ROWS.map((row) => {
+          {chatModeRows(memoryVersion).map((row) => {
             const active = row.id === mode;
             return (
               <button

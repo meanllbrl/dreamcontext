@@ -1,13 +1,13 @@
 ---
 name: sleep-conditional
-description: The sleep-specialist sections that run only when a sleep-packet fact switches them on (multi-person attribution and people detection, automation output, app findings), moved verbatim out of the agent prompts.
+description: The sleep coordinator's sections that run only when a sleep-packet fact switches them on (multi-person attribution and people detection, automation output, app findings), moved verbatim out of the agent prompts.
 ---
 
-# Sleep specialists: sections a packet fact switches on
+# Sleep coordinator: sections a packet fact switches on
 
-A specialist reads a section here only when the sleep packet's **Facts** (`_dream_context/tmp/sleep/packet.md`, printed by `sleep start`) say it runs. The text is the agent prompt's own, moved here unchanged so a single-person brain with no automation output does not load it every cycle.
+The coordinator reads a section here only when the sleep packet's **Facts** (`_dream_context/tmp/sleep/packet.md`, printed by `sleep start`) say it runs. The text is the agent prompt's own, moved here unchanged so a single-person brain with no automation output does not load it every cycle.
 
-## sleep-tasks §2.5
+## Tasks section §2.5
 
 ### 2.5. Person attribution (multi-person projects only)
 
@@ -20,7 +20,7 @@ Tags are additive: never remove a previously-set `person:` tag. A slug that may 
 
 **Single-person projects (roster has 0 or 1 entry): this step is a NO-OP.** Never inject a `person:` tag; the output must stay byte-identical to today.
 
-## sleep-state Pass B.5
+## State section Pass B.5
 
 ### Pass B.5 — People detection (multi-person awareness)
 
@@ -42,7 +42,7 @@ When the gate is met:
 
 **Single-person projects (gate NOT met): this entire pass is a NO-OP.** Add nobody, invent no second constitution, pass no `--authors`; the output stays byte-identical to what the CLI produces on its own.
 
-## sleep-product B7 and B8
+## Product section B7 and B8
 
 ### B7. Automation output consumption
 

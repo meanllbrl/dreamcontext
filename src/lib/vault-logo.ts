@@ -1,5 +1,5 @@
-import { statSync } from 'node:fs';
-import { join } from 'node:path';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
 /**
  * A vault's visual identity mark — one image file, by convention, at
@@ -56,4 +56,27 @@ export function findVaultLogo(contextRoot: string): VaultLogo | null {
     }
   }
   return null;
+}
+
+/** A logo is an icon: the same ceiling the launcher's upload holds. */
+const MAX_PHONE_LOGO_BYTES = 5 * 1024 * 1024;
+
+/**
+ * The logo a Mac-mode PHONE may be sent: {@link findVaultLogo}'s candidates, but a link is never
+ * followed (the file or `assets/` itself) and the real path stays inside the vault's own
+ * `assets/`. The brain is synced content, so a `logo.svg` pointing out of it must serve nothing.
+ */
+export function findContainedVaultLogo(contextRoot: string): VaultLogo | null {
+  const found = findVaultLogo(contextRoot);
+  if (!found) return null;
+  try {
+    const assets = join(contextRoot, 'assets');
+    if (lstatSync(assets).isSymbolicLink()) return null;
+    const st = lstatSync(found.path);
+    if (!st.isFile() || st.size > MAX_PHONE_LOGO_BYTES) return null;
+    if (realpathSync(found.path) !== join(realpathSync(contextRoot), 'assets', basename(found.path))) return null;
+    return found;
+  } catch {
+    return null;
+  }
 }

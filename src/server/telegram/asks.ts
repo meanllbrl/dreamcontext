@@ -45,7 +45,7 @@ import { join } from 'node:path';
 import { getChat, onChatChange, onRequestAnswered, pendingRequest, type ChatEntry } from '../../lib/assistant/chat-registry.js';
 import { announces, noteTelegramSend, offerOwnerItemsToTelegram, setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
 import { readSuperState, superIdOfMember, updateSuperState } from '../../lib/super/store.js';
-import { answerChildQuestion, answerOwnerItem, memberMirrorTarget, superAnswerText, shownKeyOf } from '../../lib/super/answer.js';
+import { answerChildQuestion, answerOwnerItem, memberMirrorTarget, recordStepAnswer, superAnswerText, shownKeyOf } from '../../lib/super/answer.js';
 import { answerMemberPick, pickLine, sizeLine } from './member-picks.js';
 import { memberTitle, itemCall } from '../../lib/super/inbox.js';
 import { askSpecFromLegacy, isReadKind, OWNER_CARD_TELEGRAM_LINE, OWNER_CARD_TELEGRAM_RUN_MAC_LINE, type GrantOffer, type GrantSize, type RefusalFact, type SuperAskSpec, type SuperQueueItem } from '../../lib/super/types.js';
@@ -54,7 +54,7 @@ import {
   OWNER_CARD_REMIND_TITLE, type ButtonRecord,
 } from '../../lib/telegram/contract.js';
 import { formatAskCardMessages, formatAskQuestionHtml, withDrawingNotes, type AskCardQuestion, type DrawnOption } from '../../lib/telegram/ask-format.js';
-import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
+import { escapeHtml, redactSecrets, toTelegramMessages } from '../../lib/telegram/format.js';
 import { cardAbout, closedCardHtml } from '../../lib/telegram/system-lines.js';
 import { agendaItemBlock } from '../../lib/telegram/headers.js';
 import { LINES, NOT_SHOWN_WHOLE_LINE, editFailureOf, shownWhole, visibleCommand, type ActiveBinding, type EditFailure, type TelegramHub } from './hub.js';
@@ -93,6 +93,8 @@ const copies = new Map<string, Copy>();
 const COPIES_CAP = 200;
 /** The kind of each item being sent, so its copy knows whether a reply to it answers it. */
 const kindOf = new Map<string, SuperQueueItem['kind']>();
+/** The asks whose body already went to Telegram (a retry of the card never sends it twice). */
+const bodySent = new Set<string>();
 
 /**
  * The open question a Telegram reply answers: a reply to a message of a question card's copy
@@ -160,8 +162,9 @@ function failure(err: unknown): string {
   return redactSecrets(String((err as Error)?.message ?? err ?? 'unknown')).replace(/\s+/g, ' ').slice(0, 200);
 }
 
-/** One queue item to its bot, once at a time. True = taken (the outcome is reported later). */
-function offerItem(hub: TelegramHub, ab: ActiveBinding, sessionId: string, item: SuperQueueItem): boolean {
+/** One queue item to its bot, once at a time. True = taken (the outcome is reported later);
+ *  `after_turn` = taken and held until the asking turn ends (hub.ts `sendAfterTurn`). */
+function offerItem(hub: TelegramHub, ab: ActiveBinding, sessionId: string, item: SuperQueueItem): true | 'after_turn' {
   if (sentItems.has(item.id)) return true;
   sentItems.add(item.id);
   // A text after the Super's own question card that re-says its answer is not sent (sent-once.ts).
@@ -170,10 +173,17 @@ function offerItem(hub: TelegramHub, ab: ActiveBinding, sessionId: string, item:
   // in line with its texts. A child's item or an approval is not the Super's turn speaking.
   // Marked before it is queued: the turn's texts queued after it know a card came first.
   const own = item.kind === 'ask' ? hub.ownAskOffered(sessionId, item.createdAt) : null;
-  hub.queueSend(sessionId, async () => {
-    // The running turn's own card: a short line it held just before (hub.ts `tails`) is its
-    // finding, carried INSIDE the card's message (owner 2026-11-25); one the gate holds goes first.
-    if (own?.inTurn) { const f = await hub.takeTail(sessionId); if (f) findings.set(item.id, f); }
+  // A child's question the Super escalated in this turn (`queue ask`) is its card too: the finding
+  // it wrote just before rides inside it, never after it (owner 2026-12-02). Not the turn speaking.
+  const escalatedNow = item.kind === 'question' && item.superAsked === true && hub.inRunningTurn(sessionId, item.superAskedAt);
+  // The running turn's own card: a short line it held just before (hub.ts `tails`) is its
+  // finding, carried INSIDE the card's message (owner 2026-11-25); one the gate holds goes first.
+  // Read here, in line with the texts written before the call, not when the card goes.
+  // A retry in the same turn keeps the finding its first try took (never a later line instead).
+  if (own?.inTurn || escalatedNow) hub.queueSend(sessionId, async () => { if (!findings.has(item.id)) { const f = await hub.takeTail(sessionId); if (f) findings.set(item.id, f); } return false; });
+  // The card itself goes once the turn's text is final (hub.ts `sendAfterTurn`): the text that
+  // explains it, written before the call or after it, reaches the phone first (owner 2026-12-01).
+  const job = async (): Promise<boolean> => {
     let outcome: SendOutcome;
     let fresh = false;
     try {
@@ -196,7 +206,11 @@ function offerItem(hub: TelegramHub, ab: ActiveBinding, sessionId: string, item:
     if ('ok' in outcome && outcome.ok && !(await stillOpen(ab, item))) await closeCopy(hub, item.id, null);
     if (own && 'ok' in outcome && outcome.ok) own.landed = true;
     return item.kind === 'ask' && 'ok' in outcome && outcome.ok;
-  });
+  };
+  // Held: the reply to `super ask` says it goes under this turn's text (owner-question.ts
+  // `after_turn`), never waits on a send its own turn holds back.
+  if (own?.inTurn && hub.sendAfterTurn(sessionId, job)) return 'after_turn';
+  if (!own?.inTurn) hub.queueSend(sessionId, job);
   return true;
 }
 
@@ -437,7 +451,7 @@ export function ownerTalkBinding(hub: Pick<TelegramHub, 'bindingOfSuper'>, vault
 export function wireTelegramAsks(hub: TelegramHub): () => void {
   logHome = hub.home;
   setOwnerQuestionSinks({
-    // At the Mac (`hub.ownerAway()` false) the Mac card is the only one: `at_mac`, nothing taken,
+    // At the Mac (`hub.awayFor(ab)` false: he did not last write THIS agent on Telegram) the Mac card is the only one: `at_mac`, nothing taken,
     // so the turn-away flush below sends it once he is away.
     telegram: ({ vault, sessionId, item }) => {
       // Owner 2026-11-15: a child's question never goes to Telegram by itself. The Super reads it
@@ -450,7 +464,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
       if (item.kind === 'member' && item.of === 'question') return false;
       const ab = ownerTalkBinding(hub, vault, item) ?? hub.superBindingOfVault(vault);
       if (!ab) return 'no_bot';
-      if (!hub.ownerAway()) return 'at_mac';
+      if (!(item.kind === 'member' && item.member ? hub.awayForAgentOn(ab, superIdOfMember(item.member)) : hub.awayFor(ab))) return 'at_mac';
       // One at a time: not taken now, offered again by the write his answer makes.
       if (oneAtATime(item) && turnOpen(ab.projectName, item.id)) return false;
       return offerItem(hub, ab, sessionId, item);
@@ -472,7 +486,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
     // A copy kept from before a restart whose item closed meanwhile: closed now, on any bot.
     await closeKeptClosed(hub, ab).catch(() => {});
     // The main Super's queue, on the main Super's bot only (a member's bot never carries it, B2).
-    if (ab.target !== 'super' || !ab.contextRoot || !hub.ownerAway()) return;
+    if (ab.target !== 'super' || !ab.contextRoot || !hub.awayForProject(ab)) return;
     const s = await readSuperState(ab.contextRoot);
     if (!s.enabled || !s.session) return;
     offerOwnerItemsToTelegram(ab.projectName, s);
@@ -487,7 +501,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
   // item that never reached Telegram goes now as its first message, once.
   const offReturned = onLaterReturned((root) => {
     if (!hub.ownerAway()) return;
-    for (const ab of hub.active.values()) if (ab.target === 'super' && !ab.disabled && ab.contextRoot === root) void flush(ab).catch(() => {});
+    for (const ab of hub.active.values()) if (ab.target === 'super' && !ab.disabled && ab.contextRoot === root && hub.awayForProject(ab)) void flush(ab).catch(() => {});
   });
   const prev = hub.extraButton;
   hub.extraButton = async (ab, rec, idx) => rec.kind === 'owner-card'
@@ -507,7 +521,8 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
   // An agent's app request card (app-onay-karti C6): its own away rule and button kind.
   const offApps = wireTelegramAppRequests(hub);
   // "Mac'e dönünce hatırlat" (K7): his next words on the Mac name every marked card, once.
-  const offRemind = onOwnerAtMac(() => { void remindMarkedCards(hub).catch(() => {}); });
+  // "Remind me at the Mac": only words typed ON the Mac, never the phone app's.
+  const offRemind = onOwnerAtMac((_at, where) => { if (where === 'mac') void remindMarkedCards(hub).catch(() => {}); });
   return () => {
     offRemind(); offApps(); off(); offAnswered(); offReturned(); hub.awayFlushers.delete(flush);
     setOwnerQuestionSinks({ telegram: () => false, telegramClosed: () => {} });
@@ -531,6 +546,15 @@ async function plain(hub: TelegramHub, ab: ActiveBinding, htmls: string[]): Prom
   return out;
 }
 
+/** An ask's body (the draft a yes sends, the finding) goes whole right above its card, once per
+ *  card: what he decides on is in front of him, never only on the Mac (owner 2026-12-15). */
+async function sendBody(hub: TelegramHub, ab: ActiveBinding, id: string, body: string | undefined): Promise<void> {
+  if (!body || bodySent.has(id)) return;
+  for (const html of toTelegramMessages(body)) await hub.send(ab, html);
+  bodySent.add(id);
+  if (bodySent.size > COPIES_CAP) bodySent.delete(bodySent.values().next().value as string);
+}
+
 /**
  * Sends one queue item, if it is still open. Throws (or answers `ok: false`) when Telegram did
  * not take it; `skipped` when it closed before it went (owner 2026-11-09: a card arrived a minute
@@ -542,6 +566,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
   if (kindOf.size > COPIES_CAP) kindOf.delete(kindOf.keys().next().value as string);
   if (item.kind === 'ask') {
     const spec = item.ask ?? askSpecFromLegacy(item.ownerText ?? '', item.options ?? []);
+    await sendBody(hub, ab, item.id, spec.body);
     const card = simpleCard(spec, { hasShowReport: await hasShowReport(ab, item.id) });
     if (card) {
       const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: spec.title, project: ab.projectName, finding }), card.labels,
@@ -574,7 +599,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     const base = { ab, sessionId: item.sessionId, requestId: item.requestId };
     const card = simpleCard({ questions: qs as SuperAskSpec['questions'] }, { hasShowReport: await hasShowReport(ab, item.id) });
     if (card) {
-      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: pq?.title, job, project: ab.projectName }), card.labels,
+      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: pq?.title, job, project: ab.projectName, finding }), card.labels,
         { kind: 'question', requestId: item.requestId, sessionId: item.sessionId, singleUse: true },
         { queue: true, item: item.id, itemKind: 'question', question: card.question, labels: card.labels, questions: qs });
       remember(item.id, { ...base, messages: [{ ...m, question: card.question }] });
@@ -582,12 +607,12 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     }
     const target: RichTarget = { kind: 'child-question', item: item.id, requestId: item.requestId };
     const rqs = richQuestionsOf(qs);
-    const r = rich ? await rich.send(ab, target, rqs, { title: pq?.title, job, sessionId: superSession, itemId: item.id }) : false;
+    const r = rich ? await rich.send(ab, target, rqs, { title: pq?.title, job, sessionId: superSession, itemId: item.id, finding }) : false;
     if (r) {
       remember(item.id, { ...base, askId: r.askId, rich: richOf(target, rqs), messages: r.messages.map((m, i) => ({ ...m, question: qs[i]?.question })) });
       return { ok: true };
     }
-    const htmls = formatAskCardMessages(macDrawn(hub, item.id, qs), { title: pq?.title, job, project: ab.projectName, footer: escapeHtml(LINES.waitingOnMac) });
+    const htmls = formatAskCardMessages(macDrawn(hub, item.id, qs), { title: pq?.title, job, project: ab.projectName, finding, footer: escapeHtml(LINES.waitingOnMac) });
     remember(item.id, { ...base, messages: (await plain(hub, ab, htmls)).map((m, i) => ({ ...m, question: qs[i]?.question })) });
     return { ok: true };
   }
@@ -641,6 +666,7 @@ async function sendMemberItem(hub: TelegramHub, ab: ActiveBinding, superSession:
   let title: string | undefined;
   if (item.of === 'ask') {
     const spec = item.ask ?? askSpecFromLegacy(item.ownerText ?? '', []);
+    await sendBody(hub, ab, item.id, spec.body);
     questions = spec.questions;
     title = spec.title;
   } else if (item.of === 'question') {
@@ -744,14 +770,16 @@ async function sendAllowCard(hub: TelegramHub, ab: ActiveBinding, item: SuperQue
 async function onChildAsking(hub: TelegramHub, entry: ChatEntry): Promise<void> {
   const pq = entry.pendingQuestion;
   if (entry.status !== 'asking' || !pq?.isPermission) return;
-  // At the Mac: the Mac card only, nothing claimed (the turn-away flush sends it).
-  if (!hub.ownerAway()) return;
+  // Only the project's Super bot he last wrote on Telegram (owner 8 Dec 2026: per agent). Else the
+  // Mac card (and the phone's push) only, nothing claimed (the turn-away flush sends it).
+  const bots = [...hub.active.values()].filter((ab) => ab.target === 'super' && !ab.disabled && !!ab.contextRoot && entry.vault === ab.projectName && hub.awayFor(ab));
+  if (!bots.length) return;
   // Claimed before any await: two `asking` emits for one request send one message.
   const claim = `req:${entry.sessionId}:${pq.requestId}`;
   if (sentItems.has(claim)) return;
   sentItems.add(claim);
-  for (const ab of hub.active.values()) {
-    if (ab.target !== 'super' || ab.disabled || !ab.contextRoot || entry.vault !== ab.projectName) continue;
+  for (const ab of bots) {
+    if (!ab.contextRoot) continue;
     const s = await readSuperState(ab.contextRoot);
     if (!s.enabled || !s.session || !Object.prototype.hasOwnProperty.call(s.children, entry.sessionId)) continue;
     const item = s.queue.find((q) => q.kind === 'permission' && q.state !== 'done' && q.sessionId === entry.sessionId && q.requestId === pq.requestId);
@@ -825,6 +853,9 @@ async function onQueueButton(hub: TelegramHub, ab: ActiveBinding, rec: ButtonRec
   if (!item || !s.enabled || !s.session) return LINES.stale;
   const questions = Array.isArray(d.questions) ? (d.questions as { question: string }[]) : [{ question }];
   const text = superAnswerText(item, questions, { [question]: label });
+  // A step card (K4): his authorised tap is recorded on the card by the server before its text
+  // goes; the text itself never approves anything.
+  if (item.step) await recordStepAnswer(root, 'main', item.id, { kind: 'question', answers: { [question]: label } });
   const ok = await hub.injectText(ab, hub.syntheticUpdateId(), text, s.session);
   return ok ? `✓ ${label}` : null;
 }

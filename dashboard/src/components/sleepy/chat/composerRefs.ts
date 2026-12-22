@@ -10,7 +10,7 @@
  *
  *   FSI PAD <glyph> NBSP <name> PAD <id digits> PDI
  *
- * - glyph `●` for an agenda line, `↩` for a reply: the KIND (the hue, by order, is the identity);
+ * - glyph `●` for an agenda line, `↩` for a reply, `▦` for a whiteboard reference: the KIND (the hue, by order, is the identity);
  *   two EM SPACEs for a picture (owner 2026-10-27: each photo a chip with his words after it),
  *   blank in the textarea so the mirror's thumbnail behind them shows through; every other
  *   attachment (a file, a folder, a picked element, a board item) wears the same room, its
@@ -43,6 +43,8 @@ const DIGITS = ['\u2061', '\u2062', '\u2063', '\u2064'] as const;
 const DIGIT_RE = /[\u2061-\u2064]/;
 export const GLYPH_NOTE = '●';
 export const GLYPH_REPLY = '↩';
+/** A whiteboard reference's glyph: the textarea paints it as the chip's board icon. */
+export const GLYPH_BOARD = '▦';
 /** A picture's glyph: two EM SPACEs, the room its thumbnail is painted in (behind the textarea),
  *  each followed by a WORD JOINER: an EM SPACE is a break opportunity (even before the NBSP after
  *  it, UAX #14 LB12a), and a line that broke inside the room split the chip in two (and the
@@ -59,7 +61,7 @@ const DAMAGE_REACH = 40;
  *  chip's air and the id digits), the part the mirror leaves untinted. */
 export interface RefTokenSpan { start: number; end: number; glyph: string; label: string; id: string; lead: number; tail: number }
 
-const TOKEN_RE = /\u2068\u00A0?([●↩]|\u2003\u2060?\u2003\u2060?)\u00A0([^\u2068\u2069\n\u2061-\u2064]*?)\u00A0?([\u2061-\u2064]+)\u2069/g;
+const TOKEN_RE = /\u2068\u00A0?([●↩▦]|\u2003\u2060?\u2003\u2060?)\u00A0([^\u2068\u2069\n\u2061-\u2064]*?)\u00A0?([\u2061-\u2064]+)\u2069/g;
 
 const toBase4 = (n: number, width = 1): string => {
   let s = Math.max(0, Math.floor(n)).toString(4);
@@ -126,6 +128,47 @@ export function boardGroupItems(text: string): { id: string; label: string }[] |
   return out;
 }
 
+/** One `[Board …]` tag as the chip reads it: the board, the element ids it names (none for
+ *  comments) and the human name ('' for comments, whose chip says how many). */
+export interface BoardTag { kind: 'element' | 'group' | 'comments'; board: string; ids: string[]; name: string; start: number; end: number }
+
+const SLUG = '[a-z0-9][a-z0-9-]{0,63}';
+// Each tag opens a line of its own (`composeOutgoing`), so a tag quoted mid-sentence stays words.
+const BOARD_TAG_RE = new RegExp(
+  `^(?:\\[Board element ([^\\s\\]]+) on (${SLUG}): [^"\\n]*"([^"\\n]*)"\\]`
+  + `|\\[Board elements on (${SLUG}): ([^"\\n]*) "([^"\\n]*)"\\]`
+  + `|\\[Board comments board=(${SLUG}) ids=(c[0-9a-z]{6,24}(?:,c[0-9a-z]{6,24})*) · read: [^\\]\\n]*\\])`,
+  'gm',
+);
+
+/** Every board tag in a text, in order. Read-only: what is sent is never rewritten. */
+export function boardTags(text: string): BoardTag[] {
+  return [...(text ?? '').matchAll(BOARD_TAG_RE)].map((m) => {
+    const at = { start: m.index ?? 0, end: (m.index ?? 0) + m[0].length };
+    if (m[1]) return { kind: 'element', board: m[2], ids: [m[1]], name: m[3], ...at };
+    if (m[4]) return { kind: 'group', board: m[4], ids: (boardGroupItems(m[0]) ?? []).map((x) => x.id), name: m[6], ...at };
+    return { kind: 'comments', board: m[7], ids: m[8].split(','), name: '', ...at };
+  });
+}
+
+/** The element or group tag a staged chip's block is, else null. */
+export function boardRefOf(att: { text?: string; kind?: Attachment['kind'] }): BoardTag | null {
+  if (att.kind && att.kind !== 'about') return null;
+  const tag = boardTags(att.text ?? '')[0];
+  return tag && tag.start === 0 && tag.kind !== 'comments' ? tag : null;
+}
+
+/** A text with each board tag read as its name (a strip's one-line quote). */
+export function boardTagsAsWords(text: string): string {
+  let out = '';
+  let pos = 0;
+  for (const t of boardTags(text)) {
+    out += `${text.slice(pos, t.start)}${GLYPH_BOARD} ${t.name || t.board}`;
+    pos = t.end;
+  }
+  return out + (text ?? '').slice(pos);
+}
+
 /** What a ref names, for "the same target twice": `note:n7`, `item:q-1`, `reply:k3f9q0`, a chat
  *  reply's `quote:> …`. */
 export function refKey(att: Pick<Attachment, 'text'>): string | null {
@@ -160,11 +203,14 @@ function graphemes(s: string): string[] {
  * label of wide letters still fits the phone. A ref whose token is already in the box answers
  * with the name it was drawn with (`chip`), so a paste's label check matches it.
  */
-export function refLabel(att: Pick<Attachment, 'name' | 'chip'>, fits?: (label: string) => boolean): string {
+export function refLabel(att: Pick<Attachment, 'name' | 'chip'> & { text?: string }, fits?: (label: string) => boolean): string {
   if (att.chip) return att.chip;
   const flat = (att.name ?? '').replace(/[\p{Cf}\u0000-\u001f\u007f\u2028\u2029]/gu, '').replace(/\s+/g, ' ').trim();
   const g = graphemes(flat);
-  const clip = (n: number) => (g.length > n ? `${g.slice(0, n - 1).join('').trimEnd()}…` : flat).replace(/ /g, NBSP);
+  // A board reference names its board after its own name; the name is what gets clipped.
+  const board = boardRefOf(att)?.board;
+  const where = board ? `${NBSP}·${NBSP}${board.length > REF_LABEL_MAX ? `${board.slice(0, REF_LABEL_MAX - 1)}…` : board}` : '';
+  const clip = (n: number) => `${(g.length > n ? `${g.slice(0, n - 1).join('').trimEnd()}…` : flat).replace(/ /g, NBSP)}${where}`;
   let n = Math.min(g.length, REF_LABEL_MAX);
   while (fits && n > 2 && !fits(clip(n))) n -= 1;
   return clip(Math.max(n, Math.min(g.length, 2)));
@@ -174,6 +220,7 @@ export function refLabel(att: Pick<Attachment, 'name' | 'chip'>, fits?: (label: 
  *  inline attachment). */
 export function refGlyph(att: Pick<Attachment, 'text'> & { kind?: Attachment['kind'] }): string {
   if (att.kind && att.kind !== 'about') return GLYPH_IMAGE;
+  if (boardRefOf(att)) return GLYPH_BOARD;
   return REPLY_TO_RE.test(att.text ?? '') || ABOUT_CARD_RE.test(att.text ?? '') || (att.text ?? '').startsWith('> ') ? GLYPH_REPLY : GLYPH_NOTE;
 }
 
@@ -353,7 +400,7 @@ function damageEdits(text: string, from: number, to: number): Array<Edit & { ids
       while (s > from && DIGIT_RE.test(text[s - 1])) s -= 1;
       for (let j = s - 1; j >= Math.max(from, i - DAMAGE_REACH); j--) {
         if (text[j] === '\n' || text[j] === PDI || text[j] === FSI) break;
-        if ((text[j] === GLYPH_NOTE || text[j] === GLYPH_REPLY) && text[j + 1] === NBSP) { s = j; break; }
+        if ((text[j] === GLYPH_NOTE || text[j] === GLYPH_REPLY || text[j] === GLYPH_BOARD) && text[j + 1] === NBSP) { s = j; break; }
         if ((text[j] === EMSP || text[j] === '\u2060') && text[j + 1] === NBSP) {
           s = j;
           while (s > from && (text[s - 1] === EMSP || text[s - 1] === '\u2060')) s -= 1;
@@ -592,4 +639,118 @@ function cardChipsIn(
     pos = m.end;
   }
   return { draft: draft + text.slice(pos), refs };
+}
+
+// ── Copy and cut between composers ──────────────────────────────────────────────────────
+// A chip is an invisible token in the text; WHAT it is (path, block, kind) lives in the
+// conversation's scratch store. A plain-text copy carried only the token, which no other
+// conversation can read: it came back as words, or as a "not attached" chip. So a copy that
+// holds chips also writes this MIME type (the selected text plus the refs behind its tokens),
+// and a paste in another composer stages them again. `text/plain` stays readable for anywhere
+// else (Notes, Slack): the chips as their glyph and name, never invisible characters.
+
+const COPY_KINDS: readonly string[] = ['image', 'video', 'voice', 'file', 'folder', 'ref', 'element', 'about', 'card'];
+const COPY_FIELDS = ['kind', 'name', 'url', 'path', 'text', 'size', 'note', 'inline', 'chip', 'cardKind', 'comment', 'ms'] as const;
+/** Only the fields a chip is made of, whatever else the payload held. A voice chip only with its
+ *  words (its take by ref when it has one): a copy never carries a recording still on its way. */
+const pick = (src: Attachment): Attachment => {
+  const out: Record<string, unknown> = {};
+  for (const f of COPY_FIELDS) if (src[f] !== undefined) out[f] = src[f];
+  if (typeof out.comment === 'string') out.comment = (out.comment as string).slice(0, 2000);
+  const v = src.voice;
+  if (src.kind === 'voice' && v && v.state === 'done' && typeof v.words === 'string' && v.words.trim()) {
+    out.voice = { ms: typeof v.ms === 'number' && Number.isFinite(v.ms) ? v.ms : 0, state: 'done', words: v.words, ...(typeof v.ref === 'string' ? { ref: v.ref } : {}) };
+  }
+  return out as unknown as Attachment;
+};
+
+const STASH = 'dreamcontext-clip';
+/** The copy's content stays in THIS origin's storage; the clipboard carries only its one-time id. A
+ *  page of another origin can write the clipboard type but never this storage, so no chip is forged. */
+export function stashCopy(stash: string): void { try { localStorage.setItem(STASH, stash); } catch { /* storage refused: the plain words still travel */ } }
+/** The stash a clipboard payload names, or null (another origin's, an old one, none). */
+export function readStash(data: string): string | null {
+  try {
+    const id = (JSON.parse(data) as { id?: unknown })?.id;
+    const st = localStorage.getItem(STASH);
+    return typeof id === 'string' && st && (JSON.parse(st) as { id?: unknown }).id === id ? st : null;
+  } catch { return null; }
+}
+
+/** The clipboard type only a dreamcontext composer reads. */
+export const COMPOSER_CLIP_TYPE = 'application/x-dreamcontext-composer';
+
+/** What a copy of `[start, end)` puts on the clipboard; null when the range holds no chip (the
+ *  browser's own copy is then right). */
+export function copyPayload(
+  draft: string, start: number, end: number, known: readonly Attachment[],
+): { plain: string; data: string; stash: string } | null {
+  const raw = draft.slice(start, end);
+  const spans = parseRefTokens(raw);
+  if (!spans.length) return null;
+  const byId = new Map(known.filter(isTokenRef).map((a) => [refTokenId(a), a] as const));
+  const refs: Attachment[] = [];
+  let plain = '';
+  let pos = 0;
+  for (const t of spans) {
+    plain += stripStray(raw.slice(pos, t.start));
+    const att = byId.get(t.id);
+    // A picture or file carries its path in the words too: where the dreamcontext type cannot be
+    // read (another origin, another app), the agent still reaches the file.
+    // A voice note reads as what he said; a video as its glyph and name.
+    plain += !att ? asText(t)
+      : att.kind === 'voice' ? `🎙 ${(att.voice?.state === 'done' ? att.voice.words ?? '' : t.label).replace(/\s+/g, ' ')}`
+        : `${att.kind === 'video' ? '🎞' : t.glyph === GLYPH_IMAGE ? '🖼' : t.glyph} ${(att.name || t.label).replace(/\s+/g, ' ')}${att.path && att.kind !== 'about' ? ` (${att.path})` : ''}`;
+    if (att && !refs.includes(att)) refs.push(att);
+    pos = t.end;
+  }
+  plain += stripStray(raw.slice(pos));
+  // A blob: preview dies with its conversation; the path is what a paste draws from.
+  // `tid`: the token id as THIS window wrote it (the id's nonce differs per window).
+  const clean = refs.map(({ url, uploading, pending, flash, ...rest }) => ({ ...rest, tid: refTokenId(rest), ...(url && !url.startsWith('blob:') ? { url } : {}) }));
+  const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return { plain, data: JSON.stringify({ v: 2, id }), stash: JSON.stringify({ v: 2, id, raw, refs: clean }) };
+}
+
+/**
+ * A copied payload read in THIS conversation: every token this conversation does not know (staged
+ * or in `recent`) gets a new attachment under a new id, its token rewritten to match, so the paste
+ * path takes it like a chip that was cut here. A picture or file with no path (its bytes never
+ * landed) is left as it is: it reads as a "not attached" chip. Null: not a payload.
+ */
+export function adoptCopied(
+  data: string, known: readonly Attachment[], mint: () => string,
+): { text: string; adopted: Attachment[] } | null {
+  // `data` is the stash (`readStash`), never the clipboard's own bytes.
+  let p: { v?: number; raw?: unknown; refs?: unknown };
+  try { p = JSON.parse(data); } catch { return null; }
+  if (p?.v !== 2 || typeof p.raw !== 'string' || !Array.isArray(p.refs)) return null;
+  const raw = p.raw;
+  const have = new Set(known.filter(isTokenRef).map(refTokenId));
+  const srcById = new Map<string, Attachment>();
+  for (const r of p.refs as Array<Attachment & { tid?: string }>) {
+    if (r && typeof r.tid === 'string' && COPY_KINDS.includes(r.kind)) srcById.set(r.tid, r);
+  }
+  const adopted: Attachment[] = [];
+  const made = new Map<string, Attachment>();
+  let text = '';
+  let pos = 0;
+  for (const t of parseRefTokens(raw)) {
+    text += raw.slice(pos, t.start);
+    pos = t.end;
+    const src = srcById.get(t.id);
+    // A voice note goes with its words (a copy never carries a recording still on its way).
+    const usable = src && !have.has(t.id) && (src.kind === 'about' || src.kind === 'card' || !!src.path || !!src.text
+      || (src.kind === 'voice' && src.voice?.state === 'done' && !!src.voice.words?.trim()));
+    if (!usable) { text += raw.slice(t.start, t.end); continue; }
+    let att = made.get(t.id);
+    if (!att) {
+      att = { ...pick(src), id: mint(), inline: src.kind === 'about' ? src.inline : true, pending: false, chip: t.label };
+      made.set(t.id, att);
+      adopted.push(att);
+    }
+    text += refToken(att);
+  }
+  text += raw.slice(pos);
+  return { text, adopted };
 }

@@ -40,7 +40,7 @@ function spawnOnce(stdout: string): { impl: SpawnImpl; calls: Array<{ bin: strin
   return { impl, calls };
 }
 
-const ENVELOPE = JSON.stringify({ session_id: '019a0000-0000-7000-8000-000000000001', result: '# Digest\n\nDone.', is_error: false, permission_denials: [], total_cost_usd: 0.42, num_turns: 1, duration_ms: 900, subtype: 'success', dc_tool: 'codex' });
+const ENVELOPE = JSON.stringify({ session_id: '019a0000-0000-7000-8000-000000000001', result: '# Digest\n\nDone.\n\nRUN OK', is_error: false, permission_denials: [], total_cost_usd: 0.42, num_turns: 1, duration_ms: 900, subtype: 'success', dc_tool: 'codex' });
 
 function make(slug: string, tool?: 'codex'): void {
   const m = createAutomation(contextRoot, { slug, title: slug, days: 'daily', at: '09:00', prompt: 'Write the digest.', ...(tool ? { tool } : {}) });
@@ -78,7 +78,7 @@ describe('an automation on Codex', () => {
     const reqs: HeadlessRequest[] = [];
     const adapterRun = (tool: string, req: HeadlessRequest): HeadlessRun => {
       reqs.push({ ...req, spec: { ...req.spec, extra: { ...(req.spec.extra ?? {}), tool } } });
-      return { child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 'thread-c' }), result: Promise.resolve({ ok: true, sessionId: 'thread-c', text: '# Digest\n\nDone.', outcome: { kind: 'success' as const }, exitCode: 0, costUsd: 0.42 }) };
+      return { child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 'thread-c' }), result: Promise.resolve({ ok: true, sessionId: 'thread-c', text: '# Digest\n\nDone.\n\nRUN OK', outcome: { kind: 'success' as const }, exitCode: 0, costUsd: 0.42 }) };
     };
     const outcome = await runAutomation(contextRoot, 'digest', { now: () => NOW, home, spawnImpl: impl, killImpl: vi.fn(), notify: () => {}, log: () => {}, adapterRun });
     expect(outcome.status).toBe('ok');
@@ -180,7 +180,7 @@ describe('the agent pick', () => {
     make('digest', 'codex');
     const { impl, calls } = spawnOnce(ENVELOPE);
     const onCodex: string[] = [];
-    const adapterRun = (tool: string): HeadlessRun => { onCodex.push(tool); return { child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 't' }), result: Promise.resolve({ ok: true, sessionId: 't', text: 'ok', outcome: { kind: 'success' as const }, exitCode: 0 }) }; };
+    const adapterRun = (tool: string): HeadlessRun => { onCodex.push(tool); return { child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 't' }), result: Promise.resolve({ ok: true, sessionId: 't', text: 'ok\n\nRUN OK', outcome: { kind: 'success' as const }, exitCode: 0 }) }; };
     expect((await run('digest', impl, { adapterRun })).status).toBe('ok');
     expect(calls).toHaveLength(0);
     expect(onCodex).toEqual(['codex']);
@@ -199,7 +199,7 @@ describe('the agent pick', () => {
     expect(refused.calls).toHaveLength(0);
     rmSync(join(home, '.dreamcontext', 'agents.json'));
     const ran = spawnOnce(ENVELOPE);
-    const adapterRun = (): HeadlessRun => ({ child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 't' }), result: Promise.resolve({ ok: true, sessionId: 't', text: 'ok', outcome: { kind: 'success' as const }, exitCode: 0 }) });
+    const adapterRun = (): HeadlessRun => ({ child: Promise.resolve(null), stop: () => {}, receipt: Promise.resolve({ sessionId: 't' }), result: Promise.resolve({ ok: true, sessionId: 't', text: 'ok\n\nRUN OK', outcome: { kind: 'success' as const }, exitCode: 0 }) });
     expect((await run('digest', ran.impl, { adapterRun })).status).toBe('ok');
   });
 });

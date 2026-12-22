@@ -65,7 +65,47 @@ export function appsGitPrefix(projectRoot: string): string | null {
  * Tracked files under `apps/`, per slug, as data-folder-relative paths. Empty when there is no
  * git or git cannot answer (then nothing reads as a teammate's).
  */
+/** The git index file a project's repo answers `git ls-files` from, or null (walks up to `.git`). */
+function gitIndexFile(projectRoot: string): string | null {
+  let dir = projectRoot;
+  for (let i = 0; i < 64; i++) {
+    const dotGit = join(dir, '.git');
+    try {
+      const st = lstatSync(dotGit);
+      if (st.isDirectory()) return join(dotGit, 'index');
+      if (st.isFile()) {
+        const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf-8'));
+        if (!m) return null;
+        const gd = isAbsolute(m[1].trim()) ? m[1].trim() : join(dir, m[1].trim());
+        return join(gd, 'index');
+      }
+    } catch { /* not here: one folder up */ }
+    const up = join(dir, '..');
+    if (up === dir) return null;
+    dir = up;
+  }
+  return null;
+}
+
+/** `trackedAppFiles` per project, kept while its git index is unchanged (plan yeniden-indirme-kok C3:
+ *  one `git ls-files` per project per request made `/api/apps` take 1-3 s under load). */
+const trackedMemo = new Map<string, { stamp: string; value: Map<string, string[]> }>();
+
 export function trackedAppFiles(projectRoot: string): Map<string, string[]> {
+  const index = gitIndexFile(projectRoot);
+  let stamp: string | null = null;
+  if (index) { try { const st = lstatSync(index); stamp = `${index}:${st.ino}:${st.size}:${st.mtimeMs}`; } catch { stamp = null; } }
+  const had = trackedMemo.get(projectRoot);
+  if (stamp && had && had.stamp === stamp) return had.value;
+  const value = trackedAppFilesNow(projectRoot);
+  if (stamp) {
+    if (trackedMemo.size > 64) trackedMemo.clear();
+    trackedMemo.set(projectRoot, { stamp, value });
+  }
+  return value;
+}
+
+function trackedAppFilesNow(projectRoot: string): Map<string, string[]> {
   const out = new Map<string, string[]>();
   const prefix = appsGitPrefix(projectRoot);
   if (prefix === null) return out;

@@ -54,3 +54,12 @@ export class AwakeHold {
     if (c && c.exitCode === null && c.signalCode === null) { try { c.kill('SIGTERM'); } catch { /* gone */ } }
   }
 }
+
+let processHold: AwakeHold | null = null;
+
+/** The process's ONE awake hold: live shares and a phone in use (plan telefon-handsfree-ayir D8,
+ *  holder id `handsfree:phone-link`) share one caffeinate child. */
+export function processAwakeHold(): AwakeHold {
+  if (!processHold) processHold = new AwakeHold();
+  return processHold;
+}

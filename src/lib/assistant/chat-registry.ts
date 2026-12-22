@@ -34,21 +34,31 @@
  * The assistant's OWN session is never registered — it would be watching itself.
  */
 
+import { lstatSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { sentOutwards } from '../super/owed.js';
 import { isCliOwnLine, readLimitSignal } from '../claude-limit-signal.js';
 import { closeCardsById, noteAssistantCards } from '../cards/records.js';
 import { answeredBy, isOwnerCardKind, MAX_OWNER_WAITS, ownerCardsIn, refusalsOfCommand, refusalsSettledByRun, refusalWait, refusalWaitId, runReceiptCommand, supersedesCard, takeSuperSend, type OwnerCardKind, type OwnerWait, type OwnerWaitKind } from '../super/owner-wait.js';
 import { imagesInPreviews, NO_VERDICT_RE, SAFETY_CHECK_RE, stripReplyMark, type PreviewImage, type RefusalFact } from '../super/types.js';
 import { canonicalInput } from '../grants/canonical.js';
+import { narrationText, visibleBlockText } from '../narration.js';
 import { heredocOnlyWrite, heredocWriteTurnText, inProjectTmp, sameWrittenFile } from '../heredoc-write.js';
 import type { OpenRequest, RequestResponse } from '../super/request-answer.js';
 import {
   parseTelegramPrefix, telegramSideSource, TG_PENDING_REF_TTL_MS,
   type ChatInjector, type InjectedSource, type PendingTelegramRef, type PendingTelegramRefStore, type TelegramRefDropped,
 } from '../telegram/contract.js';
+import { messageLine } from '../message-preview.js';
 
 export const CHAT_STATUSES = ['starting', 'working', 'asking', 'idle', 'gone'] as const;
 export type ChatStatus = typeof CHAT_STATUSES[number];
+
+/** One open top-level tool call: the tool's name (`mcp__slack__users_search`) and since when. */
+export interface OpenTool { name: string; since: string }
+
+/** A tool name the Super's queue line may carry as is: the CLI's own names, nothing else. */
+export const OPEN_TOOL_NAME_RE = /^[A-Za-z0-9_.:-]{1,120}$/;
 
 /** What a glance reports: `status` read against the clock (see the header). */
 export const CHAT_ACTIVITIES = ['starting', 'working', 'stale', 'asking', 'idle', 'gone'] as const;
@@ -143,6 +153,10 @@ export interface ChatEntry {
   lastFrameAt: string;
   /** Top-level tool calls asked for and not yet answered by a tool_result. */
   toolsInFlight: number;
+  /** The OLDEST of those open calls: its tool's name and when it was asked for. A stale child is
+   *  reported to the Super with it (slowness audit unit 8: a hung MCP call held sessions for
+   *  hours, and "stale" alone never said on what). Absent = no call open. */
+  openTool?: OpenTool;
   /** Background work the CLI still runs for this chat (`system:background_tasks_changed`: a
    *  `run_in_background` shell, a Monitor, a background agent), and when that roster last
    *  changed. A turn can end while it runs: the turn is over, the job is not. Absent until the
@@ -153,6 +167,11 @@ export interface ChatEntry {
    *  background agent), not a server or a watch left running (`persistentBackground`). A job
    *  holds a child's row as working for as long as the CLI says it runs. Absent = 0. */
   backgroundJobs?: number;
+  /** That roster entry by entry, as far as this chat learned each one: what it runs, where the CLI
+   *  writes its output, when it showed up, and whether the child stopped it itself (TaskStop /
+   *  KillShell). What counts as background work NOW is {@link openBackground}, never the raw
+   *  roster length. Absent until the first roster frame. */
+  backgroundShells?: BackgroundShell[];
   /** When that roster last SHRANK since the latest turn began: background work ended, and its
    *  CLI owes a turn for its notification. That turn is invisible here until its first output:
    *  the CLI runs the prompt hooks and waits for the first token first (field 2026-11-08: 14-21 s
@@ -205,7 +224,18 @@ export interface ChatEntry {
     /** The API refused the turn on a usage limit and the bridge moved it to another account:
      *  never a stuck child (plan r4 D6, r2-C1). */
     limited?: boolean;
+    /** The agent wrote text of its own in this turn (a reply the owner may not have read yet). */
+    wrote?: true;
+    /** A message written into the chat started or reached this turn, or it asked a question. */
+    prompted?: true;
   };
+  /** When the newest turn marked `prompted` ended: a reader that has not read every turn since
+   *  (a wake turn ending right after it) still sees that a turn answered someone. */
+  promptedEndedAt?: string;
+  /** The turn (`lastTurn.resultSeq` while it ran, like the card waits) whose agent wrote its
+   *  newest text of its own (never a CLI-own line). Equal to the running turn's number = this turn
+   *  already said something, e.g. the finding a Super's question rests on (`wroteInTurn`). */
+  textTurn?: number;
 }
 
 export interface ChatHandle {
@@ -260,10 +290,25 @@ const MAX_OUTWARD_OPEN = 64;
 const MAX_OUTWARD_TOLD = 256;
 /** Background shell commands remembered per chat (by tool call, then by roster task id). */
 const MAX_BACKGROUND_COMMANDS = 64;
-/** The CLI's answer to a background shell call names its roster id (`... with ID: bemk19veo.`). */
-const BACKGROUND_ID = /running in background with ID:\s*([\w-]+)/;
+/** The CLI's answer to a background shell call names its roster id (`... with ID: bemk19veo.`),
+ *  a Monitor's names it too (`Monitor started (task bb4ww89wu, ...`). */
+const BACKGROUND_ID = /(?:running in background with ID:|Monitor started \(task)\s*([\w-]+)/;
+/** ...and where its output goes (`Output is being written to: /private/tmp/.../b1.output`). */
+const BACKGROUND_OUTPUT = /Output is being written to:\s*(\/\S+?)\.?(?:\s|$)/;
+/** The child's own stop of a background task, as the CLI answered it. */
+const BACKGROUND_STOPPED = /Successfully (?:stopped task|killed shell)/i;
 
 const entries = new Map<string, ChatEntry>();
+
+/**
+ * The live list's change number (plan yeniden-indirme-kok C2, the `live` kind of `/api/changes`):
+ * moves on every chat registered or gone and every status change, never on a streamed frame. A
+ * client polls the number, not the list.
+ */
+let liveRevision = 0;
+export function chatLiveRevision(): number { return liveRevision; }
+/** Move the number from outside (the session list, the parked tabs): one place keeps it. */
+export function bumpChatLiveRevision(): void { liveRevision++; }
 /** Process-wide turn counter for {@link ChatEntry.lastTurn}. */
 let resultSeq = 0;
 const waiters = new Map<string, Set<Waiter>>();
@@ -460,6 +505,84 @@ export function persistentBackground(t: { task_type?: unknown; description?: unk
   return SERVER_START.test(desc) || (!!command && SERVER_PROGRAM.test(command));
 }
 
+/** One entry of a chat's background roster (`ChatEntry.backgroundShells`). */
+export interface BackgroundShell {
+  /** The CLI's task id (`b3zlob7qb`), or `#<n>` for an entry that named none. */
+  id: string;
+  /** `local_bash`, `monitor`, `local_agent`... as the roster said. */
+  type?: string;
+  description?: string;
+  /** What it runs, from the child's own call (a `run_in_background` shell or a Monitor). */
+  command?: string;
+  /** The file the CLI writes its output to (from its answer to the call): its mtime is the
+   *  shell's last output. */
+  output?: string;
+  /** When this chat first saw it in the roster (ISO). */
+  since: string;
+  /** The child stopped it itself (TaskStop / KillShell answered it stopped). */
+  stopped?: true;
+}
+
+/** A background shell that wrote no output for this long is no longer background work (owner
+ *  2026-12-03, Acme e387893b: a `tail -f` Monitor over a job that had ended held a finished child
+ *  as `background` and `super end` refused it). The same bar as the Super's BACKGROUND_QUIET_MS:
+ *  ten minutes is past any pause a running build or test run leaves between two lines of output,
+ *  and a watch that has nothing to say for that long is not what the child waits on. */
+export const BACKGROUND_SILENT_MS = 10 * 60_000;
+
+/** The silence bar; a verify run shortens it (`DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS`). */
+function backgroundSilentMs(): number {
+  const n = Number(process.env.DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS);
+  return Number.isFinite(n) && n > 0 ? n : BACKGROUND_SILENT_MS;
+}
+
+/** An output file's mtime (ms), or NaN. Only a stat, never a read, and never through a symlink. */
+function outputMtime(path: string): number {
+  if (!isAbsolute(path)) return Number.NaN;
+  try {
+    const st = lstatSync(path);
+    return st.isFile() ? st.mtimeMs : Number.NaN;
+  } catch { return Number.NaN; }
+}
+
+/**
+ * The background work a chat still runs and still waits on, now: the CLI's roster minus
+ *  - what the child stopped itself (TaskStop / KillShell),
+ *  - a server or a follow left running (`persistentBackground`): it has no result to wait for,
+ *  - a shell silent for {@link BACKGROUND_SILENT_MS}: its output file untouched that long, or,
+ *    when the CLI named no file (a Monitor), no turn since (a Monitor's event wakes a turn).
+ * A background AGENT always counts: it is no shell, and it answers with a turn when it ends.
+ * Every reader of "background" (the done event's count, `super state`, park, `super end`) reads
+ * this, so they never disagree.
+ */
+export function openBackground(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'>, now = Date.now(), mtime: (path: string) => number = outputMtime): BackgroundShell[] {
+  const all = e.backgroundShells;
+  if (!all) return [];
+  const silentMs = backgroundSilentMs();
+  const turnEnd = e.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
+  return all.filter((b) => {
+    if (b.stopped) return false;
+    if (/agent/i.test(b.type ?? '')) return true;
+    if (persistentBackground({ task_type: b.type, description: b.description, command: b.command })) return false;
+    const seen = Date.parse(b.since);
+    const wrote = b.output ? mtime(b.output) : turnEnd;
+    const last = Math.max(Number.isFinite(seen) ? seen : -Infinity, Number.isFinite(wrote) ? wrote : -Infinity);
+    return now - last < silentMs;
+  });
+}
+
+/** The count park reads (AC7): {@link openBackground}'s, plus a server still up (parking would
+ *  take down the page the owner may be looking at; it was never parked over before). A stopped
+ *  shell, a silent job and a follow (`tail -f`, a Monitor) keep nothing alive. The CLI's raw
+ *  roster length when the registry holds no shells for this chat. */
+export function parkBackgroundCount(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'> | null | undefined, raw: number, now = Date.now(), mtime?: (path: string) => number): number {
+  if (!e?.backgroundShells) return raw;
+  const servers = e.backgroundShells.filter((b) => !b.stopped && !/agent|monitor/i.test(b.type ?? '')
+    && !/\btail\s+-[fF]\b/.test(b.command ?? '')
+    && persistentBackground({ task_type: b.type, description: b.description, command: b.command })).length;
+  return openBackground(e, now, mtime).length + servers;
+}
+
 /** A command segment (start, or after `&&`, `;`, `|`, `nohup`/`exec`, env assignments) whose
  *  program is a server or a follow. */
 const SERVER_PROGRAM = /(?:^|[;&|(]\s*|\b(?:nohup|exec)\s+)\s*(?:[A-Za-z_][\w]*=\S*\s+)*(?:python3?\s+-m\s+http\.server\b|(?:npx\s+)?(?:http-server|serve|live-server)(?:\s|$)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)(?=\s|$|[;&|)])|(?:npx\s+)?vite(?:\s+(?:dev|preview|serve)\b|\s+--|\s*(?:$|[;&|]))|(?:npx\s+)?next\s+(?:dev|start)\b|tail\s+-[fF]\b|ngrok\b|cloudflared\s+tunnel\b)/;
@@ -491,6 +614,7 @@ function answerMap(raw: unknown): Record<string, string> | null {
 }
 
 function emit(e: ChatEntry, from: ChatStatus): void {
+  liveRevision++;
   for (const fn of [...listeners]) {
     try { fn({ entry: clone(e), from }); } catch { /* a listener's failure is its own */ }
   }
@@ -508,6 +632,7 @@ const clone = (e: ChatEntry): ChatEntry => ({
   ...(e.earlierPending ? { earlierPending: e.earlierPending.map(clonePending) } : {}),
   ...(e.ownerWaits ? { ownerWaits: e.ownerWaits.map(cloneWait) } : {}),
   ...(e.ownerAnswered ? { ownerAnswered: [...e.ownerAnswered] } : {}),
+  ...(e.backgroundShells ? { backgroundShells: e.backgroundShells.map((b) => ({ ...b })) } : {}),
 });
 
 const cloneWait = (w: OwnerWait): OwnerWait => ({ ...w, ...(w.refusal ? { refusal: { ...w.refusal } } : {}) });
@@ -562,6 +687,18 @@ export function clearOwnerAllowed(sessionId: string, ids: readonly string[]): vo
 export function ownerWaitAnswered(sessionId: string, kind: string, id: string): boolean {
   return !!entries.get(sessionId)?.ownerAnswered?.includes(`${kind}:${id}`);
 }
+
+/** The newest thinking a chat's turn wrote (`turn` as in `textTurn`), head only. Never on the
+ *  entry: `getChat` clones go to windows, and thinking is never drawn. Field 2026-12-03 (Super
+ *  845e04d2, 17:55): the finding a card rests on went into thinking twice, the gate refused
+ *  rightly, and the agent, sure it had written it, asked again three times (`thoughtInTurn`). */
+const turnThoughts = new Map<string, { turn: number; text: string }>();
+const THOUGHT_CHARS = 160;
+/** The head of a chat's newest text of its own (the turn `textTurn` names), for the same
+ *  refusal. Field 2026-12-04 (Super 554b59b6, 21:28): its last text was a reply section of an
+ *  EARLIER turn, 18 minutes before the event turn that asked; sure that text counted, it retried
+ *  four times. Off the entry like the thinking: only the gate reads it (`earlierTextHead`). */
+const turnTexts = new Map<string, string>();
 
 /** His messages to a chat that arrived while it held no wait (head of each, when, newest last). */
 const unheard = new Map<string, Array<{ text: string; at: number }>>();
@@ -687,13 +824,44 @@ function settle(sessionId: string, w: Waiter, r: WatchResult): void {
   w.resolve(r);
 }
 
-/** Pull the plain text out of an `assistant` frame's content blocks. */
-export function assistantText(frame: Record<string, unknown>): string {
+type ThinkingBlock = { type: 'thinking'; thinking: string; signature?: unknown };
+const isThinkingBlock = (b: unknown): b is ThinkingBlock =>
+  !!b && typeof b === 'object' && (b as { type?: unknown }).type === 'thinking' && typeof (b as { thinking?: unknown }).thinking === 'string';
+
+/**
+ * A `thinking` block that is really the model's words TO the reader: under Claude Code's
+ * `updates` thinking display the model's progress narration between tool calls comes as a
+ * `thinking` block whose signature names the kind `narration` (a real one names `thinking`, and
+ * its words are redacted to ''). The CLI shows it as an update, so it is said, never thought.
+ * Field 2026-12-05 (Super c0155629, 16:32): every finding written before `super ask` came this
+ * way and the finding gate refused four cards as "thinking only" (and on 2026-12-04 the same).
+ */
+export function isNarrationBlock(b: unknown): boolean {
+  // One reading of the signature for every surface (narration.ts): the live gate and the replay agree.
+  return narrationText(b) !== null;
+}
+
+/** The thinking an `assistant` frame carries (its `thinking` blocks, never a narration one),
+ *  trimmed; '' when none or redacted (the CLI may send an empty thinking with only a signature). */
+export function assistantThinking(frame: Record<string, unknown>): string {
   const msg = frame.message as { content?: unknown } | undefined;
   if (!msg || !Array.isArray(msg.content)) return '';
   return msg.content
-    .filter((b): b is { type: string; text: string } => !!b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string')
-    .map((b) => b.text)
+    .filter((b): b is ThinkingBlock => isThinkingBlock(b) && !isNarrationBlock(b))
+    .map((b) => b.thinking)
+    .join('\n')
+    .trim();
+}
+
+/** Pull the plain text out of an `assistant` frame's content blocks: its `text` blocks and its
+ *  narration (`isNarrationBlock`), in order: both are words the reader sees. */
+export function assistantText(frame: Record<string, unknown>): string {
+  const msg = frame.message as { content?: unknown } | undefined;
+  if (!msg || !Array.isArray(msg.content)) return '';
+  // A narration (words to him in a `thinking` block, narration.ts) is said like any text.
+  return msg.content
+    .map((b) => visibleBlockText(b))
+    .filter((t): t is string => t !== null)
     .join('\n')
     .trim();
 }
@@ -721,6 +889,21 @@ function blockIds(frame: Record<string, unknown>, type: 'tool_use' | 'tool_resul
     .filter((b): b is Record<string, unknown> => !!b && typeof b === 'object' && (b as { type?: unknown }).type === type)
     .map((b) => b[key])
     .filter((id): id is string => typeof id === 'string');
+}
+
+/** The tool_use blocks of an assistant frame: id and tool name (a name the CLI would not give
+ *  reads as `tool`). */
+function toolUseBlocks(frame: Record<string, unknown>): Array<{ id: string; name: string }> {
+  const msg = frame.message as { content?: unknown } | undefined;
+  if (!msg || !Array.isArray(msg.content)) return [];
+  const out: Array<{ id: string; name: string }> = [];
+  for (const b of msg.content) {
+    if (!b || typeof b !== 'object' || (b as { type?: unknown }).type !== 'tool_use') continue;
+    const { id, name } = b as { id?: unknown; name?: unknown };
+    if (typeof id !== 'string') continue;
+    out.push({ id, name: typeof name === 'string' && OPEN_TOOL_NAME_RE.test(name) ? name : 'tool' });
+  }
+  return out;
 }
 
 /** What a glance should say about a chat right now — see the header for the rules. */
@@ -820,7 +1003,7 @@ export function superDecidesPermission(entry: Pick<ChatEntry, 'bypass'> | null |
  *  text, else ''. Whitespace collapsed, clipped to `max` with a trailing `…`. */
 export function chatTopic(e: Pick<ChatEntry, 'title' | 'lastAssistantText'>, max = 100): string {
   const newest = e.lastAssistantText[e.lastAssistantText.length - 1] ?? '';
-  const raw = e.title.trim() || newest.split('\n').find((l) => l.trim()) || '';
+  const raw = messageLine(e.title, 400) || newest.split('\n').find((l) => l.trim()) || '';
   const flat = raw.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
@@ -830,6 +1013,10 @@ export function chatTopic(e: Pick<ChatEntry, 'title' | 'lastAssistantText'>, max
  *  from disk); it sets title and texts only — never status or updatedAt. */
 export function registerChat(init: {
   sessionId: string; conversationId: string | null; vault: string; mode: string; origin?: 'assistant'; bypass?: boolean;
+  /** The process goes on with an existing conversation (a `--resume`, a mapped bridge pane): its
+   *  brief came long ago, so its first message is a prompt like any other. A fresh chat carries a
+   *  `conversationId` too (`--session-id`), so that never tells. */
+  resumed?: boolean;
   seed?: { title?: string; lastAssistantText?: string[] };
   /** Told by the server (W4 field): the process's permission mode, and whether it is Super crew. */
   permissionMode?: string; crew?: boolean;
@@ -841,7 +1028,7 @@ export function registerChat(init: {
     conversationId: init.conversationId,
     vault: init.vault,
     mode: init.mode,
-    title: init.seed?.title?.trim() ? cap(init.seed.title.trim().replace(/\s+/g, ' '), 80) : '',
+    title: messageLine(init.seed?.title, 80),
     status: 'starting',
     lastAssistantText: (init.seed?.lastAssistantText ?? []).filter((t) => typeof t === 'string' && t).map((t) => cap(t)).slice(-TEXT_RING),
     pendingQuestion: null,
@@ -856,6 +1043,7 @@ export function registerChat(init: {
   const before = entries.get(init.sessionId);
   if (before && before.status !== 'gone') displaced.set(init.sessionId, [...(displaced.get(init.sessionId) ?? []).filter((x) => x !== before), before]);
   entries.set(init.sessionId, e);
+  liveRevision++;
   unheard.delete(init.sessionId);
   let dead = false;
   let interruptAsked = false;
@@ -865,7 +1053,14 @@ export function registerChat(init: {
    *  turn's end (field 2026-11-08: `super update --effort` then `super send` gave a false `done`
    *  whose last reply was the effort echo, while the child had just started on the message). */
   let messagesOwed = 0;
-  const openTools = new Set<string>();
+  /** Did this turn start from, or take in, a message written into the chat (an owner text, `super
+   *  send`, `super answer`, a server turn), or ask a question? Stamped on its `lastTurn` as `prompted`:
+   *  such a turn answers someone and is never held as a mere wait (inbox.ts `waitsOnBackground`).
+   *  The chat's very first message (its brief) is no prompt. */
+  let promptedTurn = false;
+  let sentOnce = init.resumed === true;
+  /** Open top-level tool calls by tool_use id: the tool's name and when it was asked for. */
+  const openTools = new Map<string, OpenTool>();
   const outwardOpen = new Map<string, string[]>();
   const outwardTold = new Set<string>();
   /** Every assistant frame (top level and a sub-agent's): an outward call is remembered; every
@@ -894,9 +1089,14 @@ export function registerChat(init: {
     }
   };
   /** A background shell's command, so its roster entry is judged by what it runs: tool call id ->
-   *  command from the call, then roster task id -> command from the CLI's answer or `task_started`. */
+   *  command from the call, then roster task id -> command from the CLI's answer or `task_started`.
+   *  The same for the file the CLI writes its output to, and the tasks the child stopped itself. */
   const bgByCall = new Map<string, string>();
   const bgByTask = new Map<string, string>();
+  const outByTask = new Map<string, string>();
+  /** Stop calls asked (tool call id -> task id), then the task ids the CLI said it stopped. */
+  const stopByCall = new Map<string, string>();
+  const stoppedTasks = new Map<string, string>();
   const remember = (m: Map<string, string>, k: string, v: string): void => {
     m.set(k, v);
     if (m.size > MAX_BACKGROUND_COMMANDS) m.delete(m.keys().next().value as string);
@@ -906,13 +1106,33 @@ export function registerChat(init: {
   let roster: unknown[] | null = null;
   const countJobs = (): void => {
     if (!roster) return;
-    const jobs = roster.filter((t) => {
+    const prior = new Map((e.backgroundShells ?? []).map((b) => [b.id, b]));
+    const now = new Date().toISOString();
+    const shells: BackgroundShell[] = roster.map((t, i) => {
+      const r = t && typeof t === 'object' ? t as Record<string, unknown> : {};
+      const id = typeof r.task_id === 'string' && r.task_id ? r.task_id : typeof r.id === 'string' && r.id ? r.id : `#${i}`;
+      const command = bgByTask.get(id) ?? (typeof r.command === 'string' ? r.command : undefined);
+      const output = outByTask.get(id);
+      return {
+        id,
+        ...(typeof r.task_type === 'string' ? { type: r.task_type } : {}),
+        ...(typeof r.description === 'string' ? { description: r.description } : {}),
+        ...(command ? { command } : {}),
+        ...(output ? { output } : {}),
+        since: prior.get(id)?.since ?? now,
+        ...(stoppedTasks.has(id) ? { stopped: true as const } : {}),
+      };
+    });
+    e.backgroundShells = shells;
+    const jobs = roster.filter((t, i) => {
       if (!t || typeof t !== 'object') return true;
       const r = t as Record<string, unknown>;
-      return !persistentBackground({ ...r, command: typeof r.task_id === 'string' ? bgByTask.get(r.task_id) : undefined });
+      if (shells[i]?.stopped) return false;
+      return !persistentBackground({ ...r, command: shells[i]?.command });
     }).length;
     if (jobs > 0) e.backgroundJobs = jobs; else delete e.backgroundJobs;
   };
+  const resultText = (raw: unknown): string => typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((x) => (x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' ? (x as { text: string }).text : '')).join('\n') : '';
   const noteBackgroundCommand = (frame: Record<string, unknown>): void => {
     if (frame.type === 'system' && frame.subtype === 'task_started') {
       const cmd = typeof frame.tool_use_id === 'string' ? bgByCall.get(frame.tool_use_id) : undefined;
@@ -925,21 +1145,39 @@ export function registerChat(init: {
       if (!b || typeof b !== 'object') continue;
       const blk = b as Record<string, unknown>;
       const input = blk.input as Record<string, unknown> | undefined;
-      if (frame.type === 'assistant' && blk.type === 'tool_use' && typeof blk.id === 'string'
-        && input && input.run_in_background === true && typeof input.command === 'string') {
-        remember(bgByCall, blk.id, input.command);
+      if (frame.type === 'assistant' && blk.type === 'tool_use' && typeof blk.id === 'string' && input) {
+        // A background shell, or a Monitor (it runs its command in the background too).
+        if (typeof input.command === 'string' && (input.run_in_background === true || blk.name === 'Monitor')) remember(bgByCall, blk.id, input.command);
+        // The child stopping a background task of its own.
+        const stopId = blk.name === 'TaskStop' || blk.name === 'KillShell' || blk.name === 'KillBash'
+          ? (typeof input.task_id === 'string' ? input.task_id : typeof input.shell_id === 'string' ? input.shell_id : null) : null;
+        if (stopId) remember(stopByCall, blk.id, stopId);
       } else if (frame.type === 'user' && blk.type === 'tool_result' && typeof blk.tool_use_id === 'string') {
+        const stopId = stopByCall.get(blk.tool_use_id);
+        if (stopId) {
+          stopByCall.delete(blk.tool_use_id);
+          if (blk.is_error !== true && BACKGROUND_STOPPED.test(resultText(blk.content))) { remember(stoppedTasks, stopId, '1'); countJobs(); }
+          continue;
+        }
         const cmd = bgByCall.get(blk.tool_use_id);
         if (!cmd) continue;
-        const raw = blk.content;
-        const text = typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((x) => (x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' ? (x as { text: string }).text : '')).join('\n') : '';
+        const text = resultText(blk.content);
         const id = BACKGROUND_ID.exec(text)?.[1];
-        if (id) { remember(bgByTask, id, cmd); countJobs(); }
+        if (!id) continue;
+        remember(bgByTask, id, cmd);
+        const out = BACKGROUND_OUTPUT.exec(text)?.[1];
+        if (out) remember(outByTask, id, out);
+        countJobs();
       }
     }
   };
   const alive = () => { e.lastFrameAt = new Date().toISOString(); };
-  const syncTools = () => { e.toolsInFlight = openTools.size; };
+  const syncTools = () => {
+    e.toolsInFlight = openTools.size;
+    // A Map keeps insertion order: the first entry is the oldest open call.
+    const oldest = openTools.values().next().value as OpenTool | undefined;
+    if (oldest) e.openTool = oldest; else delete e.openTool;
+  };
   const refusals = newTurnRefusals();
 
   /** A request left (answered or cancelled). Others still waiting: the chat keeps asking and the
@@ -978,7 +1216,10 @@ export function registerChat(init: {
         roster = tasks;
         if (n !== (e.backgroundTasks ?? 0) || e.backgroundAt === undefined) {
           const at = new Date().toISOString();
-          if (n < (e.backgroundTasks ?? 0)) e.wakeOwedAt = at;
+          // Work that ENDED owes its notification turn; a task the child stopped itself owes none.
+          const ids = new Set(tasks.map((t) => (t && typeof t === 'object' ? (t as { task_id?: unknown }).task_id : undefined)));
+          const left = (e.backgroundShells ?? []).filter((b) => !ids.has(b.id));
+          if (n < (e.backgroundTasks ?? 0) && (!left.length || left.some((b) => !b.stopped && !stoppedTasks.has(b.id)))) e.wakeOwedAt = at;
           e.backgroundTasks = n;
           e.backgroundAt = at;
         }
@@ -1000,6 +1241,7 @@ export function registerChat(init: {
         if (e.pendingQuestion && prevRequestId !== q.requestId) {
           e.earlierPending = [...(e.earlierPending ?? []).filter((p) => p.requestId !== q.requestId), e.pendingQuestion].slice(-MAX_EARLIER_PENDING);
         }
+        if (!q.isPermission) promptedTurn = true;
         e.pendingQuestion = q;
         setStatus(e, 'asking');
         // Still asking, but about something new: the owner has a different question to see.
@@ -1042,8 +1284,11 @@ export function registerChat(init: {
         syncTools();
       }
       if (frame.type === 'assistant' && topLevel) {
-        for (const id of blockIds(frame, 'tool_use')) openTools.add(id);
+        const at = new Date().toISOString();
+        for (const t of toolUseBlocks(frame)) if (!openTools.has(t.id)) openTools.set(t.id, { name: t.name, since: at });
         syncTools();
+        const thought = assistantThinking(frame);
+        if (thought) turnThoughts.set(e.sessionId, { turn: e.lastTurn?.resultSeq ?? 0, text: thought.slice(0, THOUGHT_CHARS) });
         const text = assistantText(frame);
         if (text) {
           // The server's own run/secret card records (plan H1): keyed by this message's uuid.
@@ -1079,7 +1324,10 @@ export function registerChat(init: {
           }
           // The whole text, marks included, to whoever routes answers (the Telegram hub, W2).
           const refusal = readLimitSignal(frame);
-          emitAssistantText(e.sessionId, text, { cliOwn: isCliOwnLine(frame), limit: refusal !== null, limitResetsAtMs: refusal?.resetsAtMs ?? null });
+          const cliOwn = isCliOwnLine(frame);
+          emitAssistantText(e.sessionId, text, { cliOwn, limit: refusal !== null, limitResetsAtMs: refusal?.resetsAtMs ?? null });
+          const own = cliOwn || refusal !== null ? '' : stripReplyMark(text).trim();
+          if (own) { e.textTurn = turn; turnTexts.set(e.sessionId, own.slice(0, THOUGHT_CHARS)); }
           // The Super's reply mark (`<!-- re:<ref> -->`) is for the window, never a last line.
           e.lastAssistantText.push(cap(stripReplyMark(text)));
           if (e.lastAssistantText.length > TEXT_RING) e.lastAssistantText.splice(0, e.lastAssistantText.length - TEXT_RING);
@@ -1097,11 +1345,16 @@ export function registerChat(init: {
         delete e.earlierPending;
         openTools.clear();
         syncTools();
+        const wrote = e.textTurn !== undefined && e.textTurn === (e.lastTurn?.resultSeq ?? 0);
         e.lastTurn = {
           endedAt: new Date().toISOString(), interrupted: interruptAsked, resultSeq: ++resultSeq,
+          ...(wrote ? { wrote: true as const } : {}),
           ...(frame.is_error === true ? { isError: true } : {}),
+          ...(promptedTurn ? { prompted: true as const } : {}),
           ...(limitAsked ? { limited: true } : {}),
         };
+        if (promptedTurn) e.promptedEndedAt = e.lastTurn.endedAt;
+        if (!isLocalCommandFrame(frame)) promptedTurn = false;
         interruptAsked = false;
         limitAsked = false;
         // A model's `result` answers every frame written before it (the CLI folds them).
@@ -1114,7 +1367,10 @@ export function registerChat(init: {
       alive();
       // A new turn: an interrupt asked for while nothing ran belongs to no turn.
       if (e.status !== 'working' && e.status !== 'asking') { interruptAsked = false; limitAsked = false; }
-      if (!e.title && text.trim()) e.title = cap(text.trim().replace(/\s+/g, ' '), 80);
+      // A slash message (`/goal-skill ...`) is a message too: it starts a model turn that answers it. A
+      // local command's own result never ends a turn (`isLocalCommandFrame`), so it holds nothing.
+      if (text.trim()) { if (sentOnce || e.lastTurn) promptedTurn = true; sentOnce = true; }
+      if (!e.title && text.trim()) e.title = messageLine(text, 80);
       if (text.trim() && !text.trimStart().startsWith('/')) messagesOwed += 1;
       // A send the server noted for an agent (`super send`, an agent's `window send` into the
       // Super) is never his words: it answers no wait and ends no Telegram presence.
@@ -1173,6 +1429,7 @@ export function registerChat(init: {
       openTools.clear();
       syncTools();
       e.lastTurn = { endedAt: new Date().toISOString(), interrupted: true, resultSeq: ++resultSeq };
+      promptedTurn = false;
       limitAsked = false;
       setStatus(e, 'idle');
     },
@@ -1208,7 +1465,8 @@ export function registerChat(init: {
         // Only THIS entry's death drops its refs: an old child exiting after its successor
         // registered under the same id never deletes the successor's (F5).
         if (entries.get(init.sessionId) === e) {
-          entries.delete(init.sessionId); unheard.delete(init.sessionId); dropAllRefs(init.sessionId);
+          liveRevision++;
+          entries.delete(init.sessionId); unheard.delete(init.sessionId); turnThoughts.delete(init.sessionId); turnTexts.delete(init.sessionId); dropAllRefs(init.sessionId);
           for (const k of [...waitOrigins.keys()]) if (k.startsWith(`${init.sessionId}\n`)) waitOrigins.delete(k);
         }
       }, GONE_TTL_MS);
@@ -1238,6 +1496,40 @@ export function isDelegatedConversation(conversationId: string): boolean {
     if (e.origin === 'assistant' && e.conversationId === conversationId) return true;
   }
   return false;
+}
+
+/**
+ * Did this chat's running turn write text of its own yet? Null = this process does not hold the
+ * chat (nothing to judge: callers fail open). The Super's owner question is refused without it
+ * (owner 2026-12-02, "önce soru sorma sonra açıklama"): the finding comes first, in the turn.
+ */
+export function wroteInTurn(sessionId: string): boolean | null {
+  const e = entries.get(sessionId);
+  if (!e) return null;
+  return e.textTurn !== undefined && e.textTurn === (e.lastTurn?.resultSeq ?? 0);
+}
+
+/**
+ * The head of the thinking this chat's running turn wrote, or null (none, or not held here).
+ * Lets the finding-first refusal say WHERE the finding went: a model sure it wrote it, when it
+ * only thought it, otherwise retries the same card (field 2026-12-03, three refusals in a row).
+ */
+export function thoughtInTurn(sessionId: string): string | null {
+  const e = entries.get(sessionId);
+  const t = turnThoughts.get(sessionId);
+  if (!e || !t || t.turn !== (e.lastTurn?.resultSeq ?? 0)) return null;
+  return t.text;
+}
+
+/**
+ * The head of this chat's newest text when it was written in an EARLIER turn than the running
+ * one, else null (this turn wrote text, none ever, or not held here). An event message opens a
+ * new turn, so a reply section written before it is not the finding of the card asked after it.
+ */
+export function earlierTextHead(sessionId: string): string | null {
+  const e = entries.get(sessionId);
+  if (!e || e.textTurn === undefined || e.textTurn === (e.lastTurn?.resultSeq ?? 0)) return null;
+  return turnTexts.get(sessionId) ?? null;
 }
 
 export function getChat(sessionId: string): ChatEntry | null {
@@ -1660,12 +1952,6 @@ export interface CrewHandle {
    *  channel (sahip-karti-yerinde K6): resolves true once the registry has seen that frame (the
    *  wait closed by its card id), false when it could not go in. Only the server calls it. */
   sendOwnerReceipt?(text: string, mark: OwnerReceiptMark): Promise<boolean>;
-  /** Answer a request the process holds open right now, the way the window's card does:
-   *  `respond` builds the answer from the request (request-answer.ts) or refuses it (null).
-   *  False when that request is not open here or `respond` refused. For `super allow` and
-   *  `super answer` when the window does not answer (field 2026-11-13: an app in the background
-   *  held a Bypass child's permission for minutes). Only the server. */
-  answerRequest?(requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean;
   /** The PATH the process really runs with (its login shell's, read once at spawn), or null while
    *  unknown: a grant resolves its interpreter with it, the way the session's hook will. */
   sessionPath?(): string | null;
@@ -1681,6 +1967,29 @@ export function registerCrewHandle(sessionId: string, handle: CrewHandle): () =>
 /** The crew handle of the chat with pin id `sessionId`, or null. Server-internal. */
 export function crewHandle(sessionId: string): CrewHandle | null {
   return crewHandles.get(sessionId) ?? null;
+}
+
+// ─── Request answerers: the server answers a request a chat holds open ──────
+//
+// Answer a request the process holds open right now, the way the window's card does: `respond`
+// builds the answer from the request (request-answer.ts) or refuses it (null). False when that
+// request is not open here or `respond` refused. Every registry chat has one, crew or not: a chat
+// the Super ADOPTED by a hand-over was spawned before it was crew, and with the window closed the
+// owner's answer from the phone had no other way in (owner 2026-12-13, every answer a 409). For
+// `super allow`/`super answer` and every owner answer when no window answers (field 2026-11-13).
+// Registered by agent-chat.ts at spawn, unregistered at exit. Only the server.
+export type RequestAnswerer = (requestId: string, respond: (req: OpenRequest) => RequestResponse | null) => boolean;
+const requestAnswerers = new Map<string, RequestAnswerer>();
+
+/** Returns the unregister, which removes only this answerer (a successor's stays). */
+export function registerRequestAnswerer(sessionId: string, answer: RequestAnswerer): () => void {
+  requestAnswerers.set(sessionId, answer);
+  return () => { if (requestAnswerers.get(sessionId) === answer) requestAnswerers.delete(sessionId); };
+}
+
+/** The live process of chat `sessionId` answers its open request `requestId`; false when it cannot. */
+export function answerOpenRequest(sessionId: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
+  return requestAnswerers.get(sessionId)?.(requestId, respond) === true;
 }
 
 // ─── Chat injectors (plan "Injector", B1, D1) ───────────────────────────────

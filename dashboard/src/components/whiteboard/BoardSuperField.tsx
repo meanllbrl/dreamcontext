@@ -12,11 +12,11 @@
  * (useBoardChatRunner.ts) holds the one-message slot, and a message written while one runs waits
  * in the box's own queue row.
  */
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { publishFieldBox, useSuperPresence } from '../../lib/superPageBridge';
 import { selectionUnitIds, type DropElement, type SelectionRef } from './agentDrop';
-import { composeFieldMessage, fieldLayout, selectionSendable, type CanvasBox } from './superFieldLogic';
+import { composeFieldMessage, fieldLayout, PILL_BESIDE_PX, selectionSendable, type CanvasBox } from './superFieldLogic';
 import {
   effectiveMode, quickReady, readFieldMember, readFieldMode, readQuickModel, writeFieldMember, writeFieldMode,
   writeQuickModel, type FieldMode, type QuickModel, type QuickTool, type Region,
@@ -60,10 +60,13 @@ const storage = (): Storage | null => { try { return window.localStorage; } catc
 /** Shown in a queued row: each element block as its label, the words as written. */
 const heldDisplay = askLabel;
 
-export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, region, canvasApi, seed, runner, chatConv, ownWindow = false }: {
+export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, region, canvasApi, seed, runner, chatConv, ownWindow = false, besideColumn = false }: {
   bus: EventTarget;
   /** The board runs in its own window (PresentWindow): members are reached from the main window only. */
   ownWindow?: boolean;
+  /** The comments column is open on the canvas's right (direction A): the Super pill sits beside
+   *  the field in the bottom row, so the field leaves it room. */
+  besideColumn?: boolean;
   /** The canvas's measured box (the page measures it once for its controls and this field). */
   canvas: CanvasBox | null;
   board: string;
@@ -151,7 +154,7 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
     requestAnimationFrame(() => focusRef.current?.focus());
   }, [seed?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // Where the box sits: one rule for every canvas width, with the dock window open or not.
-  const layout = fieldLayout(canvas, !!presence?.dockOpen);
+  const layout = fieldLayout(canvas, !!presence?.dockOpen, besideColumn && presence?.on ? PILL_BESIDE_PX : 0);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   // Excalidraw's "Scroll back to content" button sits bottom-centre too: lifted above the box.
   useEffect(() => {
@@ -435,6 +438,7 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
       memberSlug={mode === 'member' ? pickedMember : null}
       onPickMember={pickMember}
       onOpenMember={(slug) => requestOpenAgents({ slug })}
+      onAddMember={() => requestOpenAgents({ create: true })}
     />
   );
   const modelSlot = mode === 'quick' ? (
@@ -532,7 +536,7 @@ export function BoardSuperField({ bus, board, selection, sceneTick = 0, canvas, 
 
 /** The leading trigger, in the Chat's mode-trigger dress: Quick, Super or an AI Team member
  *  (plan tahta-uye-sohbet M4), with a small menu. */
-function ModePick({ mode, quickOk, superOn, onPick, t, members, membersOn, ownWindow, member, memberSlug, onPickMember, onOpenMember }: {
+function ModePick({ mode, quickOk, superOn, onPick, t, members, membersOn, ownWindow, member, memberSlug, onPickMember, onOpenMember, onAddMember }: {
   mode: FieldMode; quickOk: boolean; superOn: boolean; onPick: (m: FieldMode) => void; t: (key: string) => string;
   /** The roster's rows; undefined while it loads. */
   members: readonly MemberRow[] | undefined;
@@ -543,9 +547,21 @@ function ModePick({ mode, quickOk, superOn, onPick, t, members, membersOn, ownWi
   memberSlug: string | null;
   onPickMember: (slug: string) => void;
   onOpenMember: (slug: string) => void;
+  /** The empty roster's way in: the create step. */
+  onAddMember: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  /** The menu's step: the modes, or (after the AI Team row) the members, in the same dropdown. A
+   *  drill-in rather than a side flyout, so one pattern holds on a 390 px phone too. */
+  const [step, setStep] = useState<'modes' | 'team'>('modes');
   const ref = useRef<HTMLSpanElement | null>(null);
+  const menuRef = useRef<HTMLSpanElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  /** Where the next render's focus goes: the step's checked or first row, the AI Team row, or (a
+   *  mouse press) the menu itself, so arrows still work and no row wears a focus ring. */
+  const focusNext = useRef<'step' | 'teamrow' | 'menu' | null>(null);
+  const close = (refocus = false) => { setOpen(false); if (refocus) triggerRef.current?.focus(); };
+  const goTo = (next: 'modes' | 'team', byKey: boolean) => { focusNext.current = !byKey ? 'menu' : next === 'team' ? 'step' : 'teamrow'; setStep(next); };
   useEffect(() => {
     if (!open) return undefined;
     // The open menu reaches the window's corner on a phone (the AI Team rows): the Super's corner
@@ -558,6 +574,35 @@ function ModePick({ mode, quickOk, superOn, onPick, t, members, membersOn, ownWi
     window.addEventListener('keydown', esc);
     return () => { delete root.dataset.boardMenu; window.removeEventListener('pointerdown', off, true); window.removeEventListener('keydown', esc); };
   }, [open]);
+  useEffect(() => {
+    const want = focusNext.current;
+    const menu = menuRef.current;
+    if (!open || !want || !menu) return;
+    focusNext.current = null;
+    const first = (sel: string) => menu.querySelector<HTMLElement>(sel);
+    const target = want === 'menu' ? menu : want === 'teamrow'
+      ? first('[data-testid="board-mode-team"]')
+      : first('button[aria-checked="true"]:not(:disabled), button[data-picked="true"]') ?? first('button[role^="menuitem"]:not(:disabled)') ?? first('button:not(:disabled)');
+    target?.focus();
+  }, [open, step, members]);
+  /** Arrows walk the rows, Right opens the AI Team step, Left or Escape comes back. Read here: the
+   *  box stops its keys from reaching the window (Excalidraw's shortcuts). */
+  const onMenuKey = (e: ReactKeyboardEvent) => {
+    const rows = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
+    const at = rows.indexOf(document.activeElement as HTMLButtonElement);
+    const move = (i: number) => rows[(i + rows.length) % rows.length]?.focus();
+    if (e.key === 'ArrowDown') move(at + 1);
+    else if (e.key === 'ArrowUp') move(at < 0 ? -1 : at - 1);
+    else if (e.key === 'Home') move(0);
+    else if (e.key === 'End') move(-1);
+    else if (e.key === 'ArrowRight' && step === 'modes' && rows[at]?.dataset.testid === 'board-mode-team') goTo('team', true);
+    else if (e.key === 'ArrowLeft' && step === 'team') goTo('modes', true);
+    else if (e.key === 'Escape') { if (step === 'team') goTo('modes', true); else close(true); }
+    else if (e.key === 'Tab') { close(true); return; }
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
   const item = (m: FieldMode, label: string, hint: string, ok: boolean, off: string) => (
     <button
       type="button"
@@ -567,22 +612,34 @@ function ModePick({ mode, quickOk, superOn, onPick, t, members, membersOn, ownWi
       disabled={!ok}
       title={ok ? undefined : off}
       data-testid={`board-mode-${m}`}
-      onClick={() => { onPick(m); setOpen(false); }}
+      onClick={() => { onPick(m); close(true); }}
     >
       <span className="bsf-modemenu-label">{m === 'quick' ? <BoltGlyph /> : <GemGlyph />}{label}</span>
       <span className="bsf-modemenu-hint">{ok ? hint : off}</span>
     </button>
   );
+  const offLine = t(ownWindow ? 'board.members.ownWindow' : 'board.members.needSuper');
+  const count = members?.length ?? 0;
+  const teamHint = !membersOn ? offLine
+    : members === undefined ? t('board.members.loading')
+      : member ? member.name
+        : count === 0 ? t('board.members.none')
+          : count === 1 ? t('board.members.countOne') : t('board.members.count').replace('{n}', String(count));
+  const face = (row: MemberRow, size: number) => (
+    <AgentAvatar key={row.slug} of="agent" slug={row.slug} title={row.title} hasPhoto={row.hasPhoto} size={size} face={(row.face ?? null) as AgentFace | null} />
+  );
   return (
     <span className="bsf-modepick" ref={ref} data-testid="board-field-modes">
       <button
+        ref={triggerRef}
         type="button"
         className="chat-cmp-modeltrigger chat-cmp-modetrigger bsf-modetrigger"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t('whiteboard.quick.modes')}
         data-testid="board-mode-trigger"
-        onClick={() => setOpen((o) => !o)}
+        // A key press clicks with no pointer count (`detail` 0).
+        onClick={(e) => { if (!open) { setStep('modes'); focusNext.current = e.detail === 0 ? 'step' : 'menu'; } setOpen(!open); }}
       >
         {mode === 'member' && memberSlug ? (
           <>
@@ -593,17 +650,51 @@ function ModePick({ mode, quickOk, superOn, onPick, t, members, membersOn, ownWi
         <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m4 6 4 4 4-4" /></svg>
       </button>
       {open && (
-        <span className="bsf-modemenu" role="menu">
-          {item('quick', t('whiteboard.quick.modeQuick'), t('whiteboard.quick.modeQuickHint'), quickOk, t('whiteboard.quick.noClaude'))}
-          {item('super', t('whiteboard.quick.modeSuper'), t('whiteboard.quick.modeSuperHint'), superOn, t('whiteboard.quick.superOff'))}
-          {(membersOn ? (members?.length ?? 0) > 0 : true) && (
-            <span className="bsf-modemenu-team" role="group" aria-label={t('board.members.team')} data-testid="board-mode-members">
-              <span className="bsf-modemenu-teamhead" aria-hidden="true">{t('board.members.team')}</span>
-              {!membersOn ? (
-                <span className="bsf-modemenu-off" role="menuitem" aria-disabled="true" data-testid="board-mode-members-off">
-                  {t(ownWindow ? 'board.members.ownWindow' : 'board.members.needSuper')}
+        <span className="bsf-modemenu" role="menu" ref={menuRef} tabIndex={-1} onKeyDown={onMenuKey}>
+          {step === 'modes' ? (
+            <>
+              {item('quick', t('whiteboard.quick.modeQuick'), t('whiteboard.quick.modeQuickHint'), quickOk, t('whiteboard.quick.noClaude'))}
+              {item('super', t('whiteboard.quick.modeSuper'), t('whiteboard.quick.modeSuperHint'), superOn, t('whiteboard.quick.superOff'))}
+              <button
+                type="button"
+                role="menuitem"
+                aria-haspopup="menu"
+                aria-expanded={false}
+                className="bsf-modemenu-item bsf-modemenu-teamrow"
+                data-testid="board-mode-team"
+                data-picked={member ? 'true' : undefined}
+                onClick={(e) => goTo('team', e.detail === 0)}
+              >
+                {membersOn && count > 0 && (
+                  <span className="bsf-modemenu-faces" aria-hidden="true">
+                    {(member ? [member] : (members ?? []).slice(0, 3)).map((row) => face(row, 22))}
+                  </span>
+                )}
+                <span className="bsf-modemenu-membertext">
+                  <span className="bsf-modemenu-label">{t('board.members.team')}</span>
+                  <span className="bsf-modemenu-hint">{teamHint}</span>
                 </span>
-              ) : (members ?? []).map((row) => {
+                <span className="bsf-modemenu-chevron" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m6 4 4 4-4 4" /></svg></span>
+              </button>
+            </>
+          ) : (
+            <span className="bsf-modemenu-team" role="group" aria-label={t('board.members.team')} data-testid="board-mode-members">
+              <button type="button" className="bsf-modemenu-back" aria-label={`${t('board.members.back')}: ${t('board.members.team')}`} data-testid="board-mode-back" onClick={(e) => goTo('modes', e.detail === 0)}>
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m10 4-4 4 4 4" /></svg>
+                {t('board.members.team')}
+              </button>
+              {!membersOn ? (
+                <span className="bsf-modemenu-off" role="menuitem" aria-disabled="true" data-testid="board-mode-members-off">{offLine}</span>
+              ) : members === undefined ? (
+                <span className="bsf-modemenu-off" role="status">{t('board.members.loading')}</span>
+              ) : count === 0 ? (
+                <>
+                  <span className="bsf-modemenu-off">{t('board.members.none')}</span>
+                  <button type="button" role="menuitem" className="bsf-modemenu-item" data-testid="board-mode-add-member" onClick={() => { close(); onAddMember(); }}>
+                    <span className="bsf-modemenu-label">+ {t('board.members.add')}</span>
+                  </button>
+                </>
+              ) : members.map((row) => {
                 const ready = row.state === 'ready';
                 const checked = mode === 'member' && memberSlug === row.slug;
                 return (
@@ -616,15 +707,15 @@ function ModePick({ mode, quickOk, superOn, onPick, t, members, membersOn, ownWi
                     data-testid={`board-mode-member-${row.slug}`}
                     data-state={row.state}
                     onClick={() => {
-                      setOpen(false);
+                      close(ready);
                       // Off or waiting for its card: its own stage, where it is turned on or approved.
                       if (ready) onPickMember(row.slug); else onOpenMember(row.slug);
                     }}
                   >
-                    <AgentAvatar of="agent" slug={row.slug} title={row.title} hasPhoto={row.hasPhoto} size={22} face={(row.face ?? null) as AgentFace | null} />
+                    {face(row, 22)}
                     <span className="bsf-modemenu-membertext">
                       <span className="bsf-modemenu-label">
-                        <span className="bsf-modemenu-membername">{row.title}</span>
+                        <span className="bsf-modemenu-membername">{row.name}</span>
                         {row.scope === 'global' && <span className="bsf-modemenu-global">{t('board.members.allProjects')}</span>}
                         {!ready && <span className="bsf-modemenu-state">{t(row.state === 'off' ? 'board.members.off' : 'board.members.waiting')}</span>}
                       </span>

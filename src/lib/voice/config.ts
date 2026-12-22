@@ -97,6 +97,19 @@ export interface VoiceConfig {
   dictationEngine?: DictationEngine;
   /** The local model size the owner picked (`small`, `large-v3-turbo`, …). */
   dictationModel?: WhisperModelId;
+  /**
+   * Which model reads answers aloud (2026-12-12). Absent or `auto`: the free Fish S3 Pro, then
+   * MAI Voice 2.1 Flash, then the chat model. `legacy` (or `openai/gpt-audio-mini`): the chat
+   * model path as it was before. Any other `/audio/speech` model id: that one first. See
+   * `openrouter.ts` `directChain`.
+   */
+  ttsModel?: string;
+  /**
+   * The voice each read-aloud model speaks with, by model id (2026-12-12), e.g.
+   * `{ "fish-audio/s3-pro:free": "<Fish voice id>" }`. Absent: the pinned male voices in
+   * `openrouter.ts` `DIRECT_VOICES`. Hand-edited only; Settings never writes it.
+   */
+  ttsVoices?: Record<string, string>;
 }
 
 /** The default voice. A deep one — the closest this provider gets to the character. */
@@ -200,6 +213,14 @@ export function readVoiceConfig(home: string = homedir()): VoiceConfig {
     if (typeof raw.musicDuck === 'number') out.musicDuck = clampMusicDuck(raw.musicDuck);
     if (raw.dictationEngine === 'local' || raw.dictationEngine === 'cloud') out.dictationEngine = raw.dictationEngine;
     if (isWhisperModelId(raw.dictationModel)) out.dictationModel = raw.dictationModel;
+    if (typeof raw.ttsModel === 'string' && raw.ttsModel.trim()) out.ttsModel = raw.ttsModel.trim();
+    if (raw.ttsVoices && typeof raw.ttsVoices === 'object' && !Array.isArray(raw.ttsVoices)) {
+      const voices: Record<string, string> = {};
+      for (const [model, v] of Object.entries(raw.ttsVoices as Record<string, unknown>)) {
+        if (typeof v === 'string' && v.trim() && v.length <= 200 && model.length <= 100) voices[model] = v.trim();
+      }
+      if (Object.keys(voices).length) out.ttsVoices = voices;
+    }
     return out;
   } catch {
     return {};
@@ -274,6 +295,8 @@ export interface VoiceStatus {
    *  speaker floor still works but nothing can be paused. Reported so Settings can say why
    *  the rows are inert instead of showing switches that do nothing. */
   musicControl: boolean;
+  /** The `ttsModel` setting as stored, `auto` when unset. */
+  ttsModel: string;
 }
 
 export function voiceStatus(home: string = homedir()): VoiceStatus {
@@ -301,5 +324,6 @@ export function voiceStatus(home: string = homedir()): VoiceStatus {
     // Reported rather than inferred client-side: the dashboard cannot know what platform the
     // SERVER is on, and that is the side that owns the AppleScript.
     musicControl: process.platform === 'darwin',
+    ttsModel: cfg.ttsModel || 'auto',
   };
 }

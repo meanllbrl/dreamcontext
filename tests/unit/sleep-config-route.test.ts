@@ -1,3 +1,12 @@
+import { mkdirSync as mkdirForMark } from 'node:fs';
+import { join as joinForMark } from 'node:path';
+import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+
+/** This suite expects the new memory (plan hafiza-v2-ayar): its brain carries the V2 mark. */
+function markMemoryV2(contextRoot: string): void {
+  mkdirForMark(joinForMark(contextRoot, 'core'), { recursive: true });
+  writeMemoryV2Mark(contextRoot, { by: 'test' });
+}
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -40,6 +49,7 @@ beforeEach(() => {
   tmpDir = join(tmpdir(), `sleep-cfg-rt-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   contextRoot = join(tmpDir, '_dream_context');
   mkdirSync(join(contextRoot, 'state'), { recursive: true });
+  markMemoryV2(contextRoot);
   writeSetupConfig(tmpDir, {
     platforms: ['claude'], packs: [], multiProduct: false, setupVersion: '1.0.0', disableNativeMemory: true,
   });
@@ -77,10 +87,10 @@ describe('PATCH /api/config — sleep block', () => {
 
   it('MERGES rather than replaces — an untouched field survives another PATCH', async () => {
     await patch({ sleep: { maxNewTasksPerCycle: 2 } });
-    await patch({ sleep: { specialists: { 'sleep-tasks': { model: 'claude-opus-5' } } } });
+    await patch({ sleep: { specialists: { 'sleep-coordinator': { model: 'claude-opus-5' } } } });
     const sleep = readSetupConfig(tmpDir)?.sleep;
     expect(sleep?.maxNewTasksPerCycle).toBe(2);
-    expect(sleep?.specialists?.['sleep-tasks']?.model).toBe('claude-opus-5');
+    expect(sleep?.specialists?.['sleep-coordinator']?.model).toBe('claude-opus-5');
   });
 
   it('null resets a field back to the default', async () => {
@@ -96,8 +106,8 @@ describe('PATCH /api/config — sleep block', () => {
   it('refuses an unknown specialist, an unknown model and a bad effort', async () => {
     for (const [body, needle] of [
       [{ specialists: { 'sleep-nonsense': { effort: 'low' } } }, 'Unknown specialist'],
-      [{ specialists: { 'sleep-tasks': { model: 'claude-opus-9' } } }, 'not a model this build knows'],
-      [{ specialists: { 'sleep-tasks': { effort: 'xhigh' } } }, 'effort must be one of'],
+      [{ specialists: { 'sleep-coordinator': { model: 'claude-opus-9' } } }, 'not a model this build knows'],
+      [{ specialists: { 'sleep-coordinator': { effort: 'xhigh' } } }, 'effort must be one of'],
     ] as const) {
       const r = await patch({ sleep: body });
       expect(r.status()).toBe(400);
@@ -107,7 +117,7 @@ describe('PATCH /api/config — sleep block', () => {
   });
 
   it('refuses a shell-unsafe model over HTTP', async () => {
-    const r = await patch({ sleep: { specialists: { 'sleep-tasks': { model: 'opus; rm -rf /' } } } });
+    const r = await patch({ sleep: { specialists: { 'sleep-coordinator': { model: 'opus; rm -rf /' } } } });
     expect(r.status()).toBe(400);
     expect(readSetupConfig(tmpDir)?.sleep).toBeUndefined();
   });

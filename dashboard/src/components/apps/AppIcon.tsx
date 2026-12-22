@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type SyntheticEvent } from 'react';
+import './appIcon.css';
 
 /**
  * One icon, one mask, every size (app-paylasim-magaza r2 section 3). The picture fills the square

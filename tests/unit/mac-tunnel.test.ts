@@ -1,6 +1,8 @@
 // Mac mode's tunnel manager (AC3 binary + URL, AC12 watchdog, AC16 fixed address + env isolation).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import http from 'node:http';
+import https from 'node:https';
+import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,6 +13,7 @@ import { gzipSync } from 'node:zlib';
 import {
   ArchiveRefused, HostnameInUseError, QUICK_DNS_GRACE_MS, TunnelSupervisor, probeReachable, resolveFreshName, zoneServers, cloudflaredEnv, ensureCloudflared, fixedConfigYaml, readCloudflaredFromTgz, setupFixedTunnel,
   startTunnel, startWatchdog, watchdogScript, writeFixedConfig, loadCloudflaredPins, type CloudflaredPins, type CommandRunner, type RunningTunnel,
+  APP_PROBE_PATH, leaseProbeTarget, getWithFreshDns,
 } from '../../src/lib/handsfree/mac/tunnel.js';
 import { DownloadError } from '../../src/lib/onboarding/download.js';
 
@@ -400,6 +403,42 @@ describe('supervisor', () => {
     expect(gaveUp).toBe('restart_budget');
     await sup.stop();
   });
+
+  it('running: true while up and while a restart is in flight, false once gone for good or stopped', async () => {
+    const { EventEmitter } = await import('node:events');
+    type Kid = InstanceType<typeof EventEmitter> & { pid: number; exitCode: number | null; signalCode: null; kill: () => void };
+    const kids: Kid[] = [];
+    let release: (() => void) | null = null;
+    let fail = false;
+    const startImpl = async () => {
+      if (kids.length === 1) await new Promise<void>((r) => { release = r; });
+      if (fail) throw new Error('quick_failed');
+      const c: Kid = Object.assign(new EventEmitter(), { pid: 2000 + kids.length, exitCode: null as number | null, signalCode: null, kill: () => { c.exitCode = 0; c.emit('exit', 0); } });
+      kids.push(c);
+      return { child: c as unknown as ChildProcess, url: `https://r${kids.length}.trycloudflare.com`, mode: 'quick' as const };
+    };
+    const sup = new TunnelSupervisor(
+      { bin: '/x', macDir: dir, phonePort: 1, serverPid: process.pid, startImpl, watchdogImpl: () => ({ kill() {}, pid: 1 }) as unknown as ChildProcess, now: () => 0 },
+      { onUrl: () => {}, onGiveUp: () => {} },
+    );
+    await sup.start();
+    expect(sup.running).toBe(true);
+    kids[0].exitCode = 1;
+    kids[0].emit('exit', 1);
+    // The restart waits on its new cloudflared: still running, never "gone".
+    expect(sup.running).toBe(true);
+    release!();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(sup.running).toBe(true);
+    // A restart that fails is a give-up: not running.
+    fail = true;
+    kids[1].exitCode = 1;
+    kids[1].emit('exit', 1);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(sup.running).toBe(false);
+    await sup.stop();
+    expect(sup.running).toBe(false);
+  });
 });
 
 describe('reachability probe: never cache the name\'s absence (AC3)', () => {
@@ -476,5 +515,78 @@ describe('fresh-name resolution: each stage on its own timer, the system resolve
       stageMs: 30, zone: async () => ['192.0.2.1'], at: async () => ['104.16.0.1'], system: async () => '0.0.0.0',
     });
     expect(ip).toBe('104.16.0.1');
+  });
+});
+
+describe('a lease\'s ingress and probe target (C2, C4)', () => {
+  const rec = { hostname: 'abcdefghij.dreamcontext.app', tunnelId: '11111111-2222-3333-4444-555555555555', name: 'lease-x' };
+
+  it('base rule only with a phone port, the quoted "*.dreamcontext.app" rule to the App listener, then 404', () => {
+    const both = fixedConfigYaml(rec, '/c', 41234, { appPort: 45000 });
+    expect(both).toContain('ingress:\n  - hostname: abcdefghij.dreamcontext.app\n    service: http://127.0.0.1:41234\n  - hostname: "*.dreamcontext.app"\n    service: http://127.0.0.1:45000\n  - service: http_status:404\n');
+    const appsOnly = fixedConfigYaml(rec, '/c', null, { appPort: 45000 });
+    expect(appsOnly).toContain('ingress:\n  - hostname: "*.dreamcontext.app"\n    service: http://127.0.0.1:45000\n  - service: http_status:404\n');
+    expect(appsOnly).not.toContain('hostname: abcdefghij.dreamcontext.app');
+    expect(fixedConfigYaml(rec, '/c', 41234)).not.toContain('*.dreamcontext.app');
+    expect(() => fixedConfigYaml(rec, '/c', null, { appPort: null })).toThrow('no ingress rule');
+    // The standby's held base: 503 before the App rule, so it never reaches the App listener.
+    const off = fixedConfigYaml(rec, '/c', null, { appPort: 45000, baseOff: true });
+    expect(off).toContain('ingress:\n  - hostname: abcdefghij.dreamcontext.app\n    service: http_status:503\n  - hostname: "*.dreamcontext.app"\n    service: http://127.0.0.1:45000\n  - service: http_status:404\n');
+    expect(fixedConfigYaml(rec, '/c', null, { baseOff: true })).toContain('ingress:\n  - hostname: abcdefghij.dreamcontext.app\n    service: http_status:503\n  - service: http_status:404\n');
+    // A phone port wins over baseOff.
+    expect(fixedConfigYaml(rec, '/c', 41234, { baseOff: true })).not.toContain('http_status:503');
+    expect(() => fixedConfigYaml(rec, '/c', null, { appPort: 70000 })).toThrow('invalid port');
+  });
+
+  it('probes the phone listener while the base is live and wanted, else the App listener\'s /__share/probe', () => {
+    const base = 'abcdefghij.dreamcontext.app';
+    const app = 'abcdefghij-abcd2345.dreamcontext.app';
+    const phone = { nonce: 'p', header: 'X-Dreamcontext-Mac-Probe' };
+    const apps = { nonce: 'a', header: 'X-App-Probe' };
+    expect(leaseProbeTarget({ hosts: [base, app], baseHostname: base, phone, apps })).toEqual({ url: `https://${base}`, path: '/api/health', header: phone.header, nonce: 'p' });
+    expect(leaseProbeTarget({ hosts: [app], baseHostname: base, phone, apps })).toEqual({ url: `https://${app}`, path: APP_PROBE_PATH, header: 'X-App-Probe', nonce: 'a' });
+    expect(leaseProbeTarget({ hosts: [base, app], baseHostname: base, phone: null, apps })).toMatchObject({ url: `https://${app}`, path: '/__share/probe' });
+    expect(leaseProbeTarget({ hosts: [base], baseHostname: base, phone: null, apps })).toBeNull();
+  });
+
+  it('the Slack host: an exact rule BEFORE the App wildcard, 503 while it has no listener (slack-uye-botlari H1)', () => {
+    const host = 'slackhst.dreamcontext.app';
+    const y = fixedConfigYaml(rec, '/c', null, { appPort: 45000, slack: { host, port: 47000 } });
+    expect(y).toContain(`ingress:\n  - hostname: ${host}\n    service: http://127.0.0.1:47000\n  - hostname: "*.dreamcontext.app"\n    service: http://127.0.0.1:45000\n  - service: http_status:404\n`);
+    const down = fixedConfigYaml(rec, '/c', null, { appPort: 45000, slack: { host, port: null } });
+    expect(down).toContain(`  - hostname: ${host}\n    service: http_status:503\n  - hostname: "*.dreamcontext.app"`);
+    expect(fixedConfigYaml(rec, '/c', null, { slack: { host, port: 47000 } })).toContain(`  - hostname: ${host}\n    service: http://127.0.0.1:47000\n  - service: http_status:404\n`);
+    expect(() => fixedConfigYaml(rec, '/c', null, { slack: { host: 'bad host', port: 1 } })).toThrow('invalid slack rule');
+    expect(() => fixedConfigYaml(rec, '/c', null, { slack: { host, port: 70000 } })).toThrow('invalid slack rule');
+  });
+
+  it('the Slack host is never probed as an App host; a Slack-only lease asks /slack/probe', () => {
+    const base = 'abcdefghij.dreamcontext.app';
+    const host = 'slackhst.dreamcontext.app';
+    const apps = { nonce: 'a', header: 'X-App-Probe' };
+    const slack = { host, nonce: 's', header: 'X-Dreamcontext-Mac-Probe' };
+    expect(leaseProbeTarget({ hosts: [host], baseHostname: base, phone: null, apps, slack })).toEqual({ url: `https://${host}`, path: '/slack/probe', header: slack.header, nonce: 's' });
+    expect(leaseProbeTarget({ hosts: [host, 'abcdefghij-abcd2345.dreamcontext.app'], baseHostname: base, phone: null, apps, slack })).toMatchObject({ path: APP_PROBE_PATH });
+    expect(leaseProbeTarget({ hosts: [base], baseHostname: base, phone: null, apps, slack })).toBeNull();
+  });
+});
+
+describe('getWithFreshDns opens its own connection per ask (owner report 2026-12-13)', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('never rides the shared keep-alive agent: a socket opened before the tunnel connected is never reused', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    vi.spyOn(https, 'request').mockImplementation(((opts: Record<string, unknown>) => {
+      seen.push(opts);
+      const req = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void };
+      req.end = () => { queueMicrotask(() => req.emit('error', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }))); };
+      req.destroy = () => {};
+      return req;
+    }) as never);
+    const st = { zone: async () => null, at: async () => 'ETIMEOUT', system: async () => '203.0.113.7', stageMs: 5 };
+    await expect(getWithFreshDns('https://abcdefghij.dreamcontext.app/api/health', 'x-probe', 1000, st)).rejects.toThrow('refused');
+    expect(seen).toHaveLength(1);
+    expect(seen[0].agent).toBe(false);
+    expect(seen[0].servername).toBe('abcdefghij.dreamcontext.app');
   });
 });

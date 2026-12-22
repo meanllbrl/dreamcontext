@@ -12,7 +12,7 @@
  * `/tmp` are excluded, network is off (so the dashboard port is unreachable), and anything under
  * `~/.dreamcontext` is refused as a root even when it was asked for.
  */
-import { realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import nodePath, { isAbsolute, join } from 'node:path';
 import { linkedWritableRoots, ownWorktrees } from './roots.js';
@@ -20,7 +20,8 @@ import { memberFileWriteTarget, ownerStoreWriteTarget } from '../agents/member-f
 import { movesGuardedPlace } from '../agent-runtime/adapters/gemini/gate.js';
 import { isMarketingEnvPath } from '../marketing/path-guards.js';
 import type { SurfacePolicy } from '../agent-runtime/contract.js';
-import { isCodeConfigPath, isGeminiRead, pathValuesOf, readDeniedPath, callRunFoldersInScope, treeHoldsDenied, writeAllowForms } from '../agent-runtime/core/surface-policy.js';
+import { isGeminiRead } from '../agent-runtime/core/surface-policy.js';
+import { bridgeVerdict, type BridgeVerdict, type BridgeVerdictCtx } from '../agent-runtime/core/policy-verdict.js';
 import { plainCommands } from './headless-envelope.js';
 
 export type ChatPermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
@@ -96,104 +97,12 @@ export function geminiWriteRoots(
     .map((r) => realOrSelf(r));
 }
 
-/** What the bridge does with one Gemini call. `owner`: admitted, but a gate the owner holds names it. */
-export type BridgeVerdict =
-  | { kind: 'allow' }
-  | { kind: 'refuse'; why: string }
-  | { kind: 'owner'; why: string }
-  | { kind: 'unlisted'; why: string };
-
-export interface BridgeVerdictCtx {
-  /** The session's working folder. */
-  readonly cwd: string;
-  /** D10's roots ({@link geminiWriteRoots}), absolute and realpath'd. */
-  readonly roots: readonly string[];
-  /** The env the agent's commands run with (its `PATH` decides R2). */
-  readonly env: NodeJS.ProcessEnv;
-  /** Every place an agent session may write (`agentPlaces`), for R2. */
-  readonly places: readonly string[];
-  readonly home?: string;
-}
-
-const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
-const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS']);
-const NETWORK_TOOLS = new Set(['WebFetch', 'WebSearch']);
-const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
+// The bridge's verdict lives in core (plan codex-her-yerde K2); its names stay reachable here.
+export type { BridgeVerdict, BridgeVerdictCtx } from '../agent-runtime/core/policy-verdict.js';
+export { absGlobMatch, wireCallPaths as callPaths } from '../agent-runtime/core/policy-verdict.js';
 
 function realOrSelf(p: string): string {
   try { return realpathSync.native(p); } catch { return nodePath.resolve(p); }
-}
-
-/** The real path of `p`, or of its nearest existing ancestor with the rest joined on. */
-function nearestRealPath(p: string): string {
-  let cur = nodePath.resolve(p);
-  const rest: string[] = [];
-  for (;;) {
-    try { return join(realpathSync.native(cur), ...rest.reverse()); } catch { /* go up */ }
-    const parent = nodePath.dirname(cur);
-    if (parent === cur) return nodePath.resolve(p);
-    rest.push(nodePath.basename(cur));
-    cur = parent;
-  }
-}
-
-const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent.endsWith(nodePath.sep) ? parent : parent + nodePath.sep);
-
-/** An absolute glob (`/out/**`, `/out/report.md`) matched against an absolute path. */
-export function absGlobMatch(glob: string, path: string): boolean {
-  if (!isAbsolute(glob) || !isAbsolute(path)) return false;
-  let re = '';
-  for (let i = 0; i < glob.length; i += 1) {
-    const ch = glob[i]!;
-    if (ch === '*' && glob[i + 1] === '*') { re += '.*'; i += 1; continue; }
-    if (ch === '*') { re += '[^/]*'; continue; }
-    if (ch === '?') { re += '[^/]'; continue; }
-    re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  }
-  return new RegExp(`^${re}$`).test(path);
-}
-
-/** The file a write call names, absolute against `cwd`, or '' when it names none. */
-function writePath(input: Record<string, unknown>, cwd: string): string {
-  const raw = typeof input.file_path === 'string' ? input.file_path.trim() : typeof input.notebook_path === 'string' ? input.notebook_path.trim() : '';
-  if (!raw) return '';
-  return isAbsolute(raw) ? raw : join(cwd, raw);
-}
-
-/** The wire's content keys: what an edit writes or describes, never where. */
-const WIRE_CONTENT_KEYS = new Set(['old_string', 'new_string', 'content', 'patch', 'new_source', 'description', 'edits']);
-
-/** One path value (`pathValuesOf`'s shapes: absolute, `~`, `./`, `../`, a `file://` URI) made absolute against `cwd`. */
-function absPathValue(v: string, cwd: string, home: string = homedir()): string {
-  let p = v.trim();
-  if (/^file:\/\//i.test(p)) { p = p.replace(/^file:\/\//i, ''); try { p = decodeURIComponent(p); } catch { /* as written */ } }
-  if (p === '~') return home;
-  if (p.startsWith('~/')) return join(home, p.slice(2));
-  return isAbsolute(p) ? p : join(cwd, p);
-}
-
-/**
- * P3: every path a call touches, absolute: the canonical `file_path` (a relative one too, which
- * `pathValuesOf` would not take as a path) and every path value under any key at any depth.
- */
-export function callPaths(input: unknown, cwd: string, home?: string): string[] {
-  const rec = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
-  const out: string[] = [];
-  const first = writePath(rec, cwd);
-  if (first) out.push(first);
-  // A search's own folder key, relative or not (Claude's Grep/Glob/LS shape).
-  if (typeof rec.path === 'string' && rec.path.trim()) { const p = absPathValue(rec.path, cwd, home); if (!out.includes(p)) out.push(p); }
-  // The canonical (Claude-shaped) content keys the wire carries are text, never a target: the
-  // core helper skips Gemini's own content keys, these are the wire's (to-wire.ts canonicalTool).
-  const targets: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rec)) if (!WIRE_CONTENT_KEYS.has(k)) targets[k] = v;
-  let values: string[] = [];
-  try { values = pathValuesOf(targets); } catch { values = []; }
-  for (const v of values) {
-    const abs = absPathValue(v, cwd, home);
-    if (!out.includes(abs)) out.push(abs);
-  }
-  return out;
 }
 
 /**
@@ -217,92 +126,11 @@ export function shellAllowMatch(command: string, allow: readonly string[], env: 
 }
 
 /**
- * D10's order for one call the Gemini agent asks the bridge about, under `policy`:
- *  1. a hard deny (`denied`, `readDeny`) refuses;
- *  2. a call a field admits is allowed, unless a gate the owner holds names it (`bypassNeedsOwner`:
- *     the profile's hooks file, the owner's stores, member files, marketing tokens) → `owner`;
- *  3. everything else follows `unlisted` (the caller reads it by the run kind).
- * Every edit is judged by its real path; `roots` and `write.allow` never admit `~/.dreamcontext`
- * or a `CODE_CONFIG` path, and a write with no path that can be judged is not admitted.
+ * The Gemini answerer: core's {@link bridgeVerdict} (plan codex-her-yerde K2), kept under its
+ * old name for its callers and tests.
  */
 export function geminiBridgeVerdict(policy: SurfacePolicy, tool: string, input: unknown, ctx: BridgeVerdictCtx): BridgeVerdict {
-  const rec = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
-  const denied = (k: SurfacePolicy['denied'][number]): boolean => policy.denied.includes(k);
-  const admitted = (): BridgeVerdict => (bypassNeedsOwner(tool, input, ctx.cwd)
-    ? { kind: 'owner', why: 'This needs the owner: it touches a file only he may change.' }
-    : { kind: 'allow' });
-  const unlisted = (why: string): BridgeVerdict => ({ kind: 'unlisted', why });
-
-  if (WRITE_TOOLS.has(tool)) {
-    if (denied('write')) return { kind: 'refuse', why: 'Edits are not allowed on this run.' };
-    if (policy.write.scope === 'any') return admitted();
-    // P3: an edit is admitted only when EVERY path it names is (a move's target, a second file).
-    const paths = callPaths(input, ctx.cwd, ctx.home);
-    if (!paths.length) return unlisted('This edit names no file that can be judged.');
-    for (const path of paths) {
-      const real = nearestRealPath(path);
-      if (isUnderDreamcontextHome(real, ctx.home) || isUnderDreamcontextHome(path, ctx.home)) return unlisted('An edit inside ~/.dreamcontext is never automatic.');
-      if (isCodeConfigPath(real) || isCodeConfigPath(path)) return unlisted('An edit of a repository\'s config (.git, .gitattributes, .gitmodules, the agent\'s own config) is never automatic.');
-      const inRoots = policy.write.scope === 'roots' && ctx.roots.some((r) => inside(real, r));
-      // Where the edit really lands, as `inRoots`: a link under an allowed folder that points
-      // outside it never admits the write (end review r1, path judged by its spelling).
-      const inAllow = policy.write.allow.some((g) => writeAllowForms(g).some((form) => absGlobMatch(form, real)));
-      if (!inRoots && !inAllow) return unlisted('This edit is outside the folders this session may change on its own.');
-    }
-    return admitted();
-  }
-  if (tool === 'Bash') {
-    if (denied('shell')) return { kind: 'refuse', why: 'Commands are not allowed on this run.' };
-    const command = typeof rec.command === 'string' ? rec.command : '';
-    if (policy.shell.base === 'all') return admitted();
-    if (command && policy.shell.base === 'reads' && isGeminiRead(command, ctx.env, ctx.places)) return admitted();
-    // S6: a prefix rule admits the command only where it runs inside the session's folders (the
-    // CLI it starts finds its vault from that folder): any other `cwd` follows `unlisted`.
-    if (command && shellAllowMatch(command, policy.shell.allow, ctx.env, ctx.places) && callRunFoldersInScope(rec, ctx.cwd, ctx.roots)) return admitted();
-    return unlisted('This command is not one this session runs on its own (git included, on Gemini).');
-  }
-  if (NETWORK_TOOLS.has(tool)) {
-    if (denied('network') || !policy.network) return denied('network') ? { kind: 'refuse', why: 'The web is not allowed on this run.' } : unlisted('The web is off at this level; Bypass allows it.');
-    return admitted();
-  }
-  if (tool.startsWith('mcp__')) {
-    if (denied('mcp')) return { kind: 'refuse', why: 'Tool servers (MCP) are not allowed on this run.' };
-    return policy.mcp ? admitted() : unlisted('Tool servers (MCP) are off at this level; Bypass allows them.');
-  }
-  if (SUBAGENT_TOOLS.has(tool)) {
-    if (denied('subagents')) return { kind: 'refuse', why: 'Sub-agents are not allowed on this run.' };
-    return policy.subagents ? admitted() : unlisted('Sub-agents are off on this run.');
-  }
-  if (READ_TOOLS.has(tool)) {
-    // P3: every path value is judged; a search or listing with none is never judged as the workspace.
-    const search = tool !== 'Read';
-    const spelledPaths = callPaths(input, ctx.cwd, ctx.home);
-    if (!spelledPaths.length) {
-      if (search) return { kind: 'refuse', why: 'This search names no folder that can be judged: name one.' };
-      return unlisted('This read names no file that can be judged.');
-    }
-    const d = policy.readDeny;
-    const reach = [realOrSelf(ctx.cwd), ...policy.extraRoots.map(realOrSelf)];
-    for (const spelled of spelledPaths) {
-      const path = nearestRealPath(spelled);
-      // Core's one rule (`readDeniedPath`): the spelled path AND its real place, each against the
-      // deny list's spelled and real forms (a `~/.aws` linked elsewhere is still `~/.aws`).
-      if (d && readDeniedPath(spelled, d)) {
-        return { kind: 'refuse', why: 'This file holds credentials: it is never read on this run.' };
-      }
-      if (search && d) {
-        const tree = treeHoldsDenied(spelled, d, ctx.home ? { home: ctx.home } : {});
-        if (tree === 'denied') return { kind: 'refuse', why: 'This folder holds credentials: it is never searched on this run.' };
-        if (tree === 'too-big') return { kind: 'refuse', why: 'This folder is too big to check: search a narrower folder.' };
-      }
-      if (policy.read !== 'anywhere' && !reach.some((r) => inside(path, r))) return unlisted('This read is outside the working folder.');
-    }
-    return admitted();
-  }
-  // An unknown tool (or the bridge's `Permission` stand-in): refused on a policy that takes
-  // something away, else left to `unlisted` (S9).
-  if (policy.denied.length) return { kind: 'refuse', why: `${tool || 'This tool'} is not allowed on this run.` };
-  return unlisted(`${tool || 'This tool'} is not one this session runs on its own.`);
+  return bridgeVerdict(policy, tool, input, ctx);
 }
 
 /**
@@ -410,4 +238,74 @@ export function codexRuntimePolicy(input: PolicyInput): CodexRuntimePolicy {
     default:
       return { runtimeMode: 'approval-required', interactionMode: 'default', cwd };
   }
+}
+
+// ─── Codex policy starts (plan codex-her-yerde K1, D3, S-C8) ─────────────────────
+
+/** The commit folders of a linked worktree's git common dir: never `config`, `hooks` or `info`. */
+const COMMIT_DIRS = ['objects', 'refs', 'logs'] as const;
+
+/**
+ * When `cwd` is a linked git worktree (`.git` is a file naming `<common>/worktrees/<name>`), the
+ * folders a commit there writes: `<common>/objects`, `refs`, `logs` and `worktrees/<name>`.
+ * Anything else (a plain repo, no repo, an unreadable `.git`) adds nothing.
+ */
+export function linkedWorktreeCommitRoots(cwd: string): string[] {
+  let text = '';
+  try {
+    const dotGit = join(cwd, '.git');
+    if (!lstatSync(dotGit).isFile()) return [];
+    text = readFileSync(dotGit, 'utf-8');
+  } catch { return []; }
+  const m = /^gitdir:\s*(.+)$/m.exec(text);
+  if (!m) return [];
+  const gitdir = realOrSelf(nodePath.resolve(cwd, m[1]!.trim()));
+  const parent = nodePath.dirname(gitdir);
+  if (nodePath.basename(parent) !== 'worktrees') return [];
+  const common = nodePath.dirname(parent);
+  return [...COMMIT_DIRS.map((d) => join(common, d)), gitdir];
+}
+
+/** Is `p` a brain folder (`_dream_context`, or inside one)? Never a sandbox root (K1). */
+const isBrainPath = (p: string): boolean => /(?:^|[\\/])_dream_context(?:[\\/]|$)/.test(p);
+
+/**
+ * K1, S-C8: the sandbox roots of a Codex policy start. The policy's write roots only
+ * ({@link geminiWriteRoots}: cwd, its `--add-dir` roots, the private temp, linked repos on the
+ * Super crew surfaces) when it writes inside roots; the folders of its `write.allow` globs when it
+ * writes only there; none when it writes nothing. Never a brain folder; in a linked worktree the
+ * four commit folders of its git common dir are added so a step can commit.
+ */
+export function codexPolicyRoots(
+  policy: SurfacePolicy,
+  o: { cwd: string; privateTmp?: string | null; home?: string; linked?: (projectRoot: string) => string[] },
+): string[] {
+  if (policy.denied.includes('write')) return [];
+  const base = policy.write.scope === 'roots' || policy.write.scope === 'any'
+    ? geminiWriteRoots(policy, o)
+    : policy.write.allow.map((g) => { const cut = g.search(/[*?[\]{}]/); return cut < 0 ? nodePath.dirname(g) : nodePath.dirname(g.slice(0, cut) + 'x'); })
+      .filter((d) => isAbsolute(d));
+  if (!base.length) return [];
+  const extra = policy.write.scope === 'none' ? [] : linkedWorktreeCommitRoots(o.cwd);
+  return writableRoots({ mode: 'auto', cwd: base[0]!, extraRoots: [...base.slice(1), ...extra], ...(o.home ? { home: o.home } : {}) })
+    .filter((r) => !isBrainPath(r));
+}
+
+/**
+ * D3: the runtime policy of a Codex policy start, from the mode `codexModeFor` chose. `auto` is
+ * Codex Auto on K1's roots (asks only to escalate); `default` is Codex's ask-every-command shape
+ * (`untrusted`), writing only inside `write.allow`'s folders, read-only when it has none;
+ * `bypassPermissions` (interactive only, `codexModeFor`) is full access.
+ */
+export function codexPolicyRuntime(input: { mode: string; cwd: string; policy: SurfacePolicy; privateTmp?: string | null; home?: string }): CodexRuntimePolicy {
+  const mode = normalizeMode(input.mode);
+  const cwd = input.cwd || null;
+  const roots = codexPolicyRoots(input.policy, { cwd: input.cwd, privateTmp: input.privateTmp ?? null, ...(input.home ? { home: input.home } : {}) });
+  const sandbox = roots.length
+    ? { type: 'workspaceWrite', writableRoots: roots, networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true }
+    : { type: 'readOnly' };
+  if (mode === 'bypassPermissions' && input.policy.run === 'interactive') return { runtimeMode: 'full-access', interactionMode: 'default', cwd };
+  if (mode === 'plan') return { runtimeMode: 'approval-required', interactionMode: 'plan', cwd, approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } };
+  if (mode === 'auto' && roots.length) return { runtimeMode: 'auto-accept-edits', interactionMode: 'default', cwd, approvalPolicy: 'on-request', sandboxPolicy: sandbox };
+  return { runtimeMode: 'approval-required', interactionMode: 'default', cwd, approvalPolicy: 'untrusted', sandboxPolicy: sandbox };
 }

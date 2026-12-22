@@ -8,6 +8,8 @@ import { isConditionUnseen, useApproveAutomation } from '../../../hooks/useAutom
 import { ConditionScript, conditionView } from '../../automations/ConditionScript';
 import type { AutomationViewSpec } from '../../../lib/chatViewSpec';
 import type { ChatSession } from '../chatSession';
+import { useRoutineTargets } from '../../../api/slack';
+import { postPlaceName } from '../../../lib/routinePlaces';
 
 /** MIRROR of `ApprovalCardFacts` (src/lib/automations/approval-card.ts): the dashboard bundle
  *  cannot import that module (it reads the filesystem). `automation-approval-card.test.ts` pins
@@ -16,6 +18,7 @@ export interface ApprovalCardFacts {
   slug: string;
   title: string;
   agentTitle: string | null;
+  agent: string | null;
   does: string;
   cadence: string;
   mode: 'sched' | 'call';
@@ -36,6 +39,10 @@ export interface ApprovalCardFacts {
   conditionWake: boolean;
   /** Why the condition cannot run: no approve is offered then. */
   conditionError: string | null;
+  /** Where the result also goes besides the Mac (hashed, owner consent): Telegram, Telegram while away, or null. */
+  reply: 'telegram' | 'auto' | null;
+  /** The groups (`tg-group:<id>`) and channels (`slack:<id>`) the ok summary is also posted to (hashed, owner consent). */
+  post: string[];
   /** The hash of what these facts show: Approve sends it back (a moved disk answers 409). */
   manifestHash: string;
 }
@@ -99,6 +106,8 @@ export function AutomationApprovalCard({ spec, session, report }: {
   const [phase, setPhase] = useState<Phase>('idle');
   const [decided, setDecided] = useState<'approved' | 'rejected' | null>(null);
   const approveRoutine = useApproveAutomation();
+  // The live names of the groups and channels it posts to; ids until (or unless) the read is in.
+  const places = useRoutineTargets((q.data?.card.post?.length ?? 0) > 0, q.data?.card.agent || 'super');
 
   const decide = useCallback(async (decision: 'approved' | 'rejected') => {
     const f = q.data?.card;
@@ -145,6 +154,10 @@ export function AutomationApprovalCard({ spec, session, report }: {
   const scheduled = f.mode === 'sched';
   const canAct = owned && scheduled && (state !== 'approved' || !f.enabled) && !f.conditionError;
   const approveLabel = t(f.enabled ? 'chat.autocard.approve' : 'chat.autocard.approveOn');
+  const words = {
+    group: t('chat.autocard.goes.group'), groupId: t('chat.autocard.goes.groupId'),
+    channel: t('chat.autocard.goes.channel'), channelId: t('chat.autocard.goes.channelId'),
+  };
 
   return (
     <div className="chat-viewcard chat-autocard" data-view-kind="automation" data-state={state}>
@@ -168,6 +181,18 @@ export function AutomationApprovalCard({ spec, session, report }: {
             : t(f.reach === 'project' ? 'chat.autocard.reach.project' : 'chat.autocard.reach.computer')}
           {f.mcp.length > 0 && <span className="chat-autocard-sub">{SLOT(t('chat.autocard.reach.mcp'), { list: f.mcp.join(', ') })}</span>}
         </dd>
+        {(f.reply || (f.post?.length ?? 0) > 0) && (
+          <>
+            <dt>{t('chat.autocard.goes')}</dt>
+            <dd data-autocard-goes>
+              {[
+                t('chat.autocard.goes.mac'),
+                ...(f.reply ? [t(f.reply === 'auto' ? 'chat.autocard.goes.auto' : 'chat.autocard.goes.telegram')] : []),
+                ...(f.post ?? []).map((entry) => postPlaceName(entry, places.isSuccess ? places.data : undefined, words)),
+              ].join(', ')}
+            </dd>
+          </>
+        )}
         <dt>{t('chat.autocard.changes')}</dt>
         <dd>
           {t(f.reach === 'board' ? 'chat.autocard.changes.board' : 'chat.autocard.changes.computer')}

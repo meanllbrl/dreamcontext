@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 /**
- * The Super Agent's agenda on the hands-free PHONE (task hands-free-telefonda-super-agent-
- * sohbeti-ajandayi…, AC3-AC9; the owner's pick A: a strip under the chat's header, a sheet from
- * the bottom).
+ * The Super Agent's chat on the hands-free PHONE, glass face (plan pwa-liquid-glass). It began as
+ * the agenda check (task hands-free-telefonda-super-agent-sohbeti-ajandayi…, AC3-AC9); the owner
+ * took the agenda off the phone (3 Dec: "Tasks istemiyorum"), so each of its checks is moved:
+ * what the phone drew (the strip, the sheet, its rows) is now proven ABSENT; what the agenda held is
+ * read from the Mac record (GET /api/super/state); the sheet's closing gestures (Escape, the
+ * backdrop, ✕, a swipe down) are checked on the chat's info sheet, the same PhoneSheet.
  *
  *   npm run build && node scripts/verify/super-phone-agenda.mjs
  *
  * The rig of super-reply-phone.mjs (scratch HOME, Mac mode over the loopback stand-in, an iPhone
  * 13 at 390x844 with touch). The stand-in Super writes its notepad with the real CLI
- * (`super note add|done`, `super ask`) when the phone asks it to, and answers an event turn with
- * a command and a line. Checks: the strip's counts; the sheet holds the desktop's rows in the
- * desktop's order (from GET /api/super/state on the Mac); a note written on the Mac reaches the
- * open sheet within 2 s; ↩ stages the About chip in the phone's composer and the message goes
- * with the agenda reference; Escape, the backdrop, ✕ and a swipe down close the sheet; the
- * Super's own question row keeps the sheet open when no card is drawn, or lands on its card; an
- * event turn is ONE line; a `[super answer]` draws as a receipt and never as raw text; no
- * horizontal overflow, no page error, light AND dark.
+ * (`super note add|done`, `super ask`) when the phone asks it to. Checks: the glass face (no title
+ * bar, no bottom bar); the Super row on All opens the chat under the glass header; no agenda
+ * anywhere on the phone while the Mac record gains and moves notes; the info sheet opens and
+ * closes four ways; back returns home; a `[super answer]` never shows as raw text; no horizontal
+ * overflow, no page error, no 403, light AND dark.
  *
  * Collect, don't fail fast; exit 0 iff every check passed. Screenshots: tmp/verify-super-phone-agenda
  */
@@ -211,11 +211,11 @@ try {
   const superState = async () => (await api(port, 'GET', '/api/super/state')).json;
   const shot = (name) => phone.screenshot({ path: join(SHOTS, name) });
 
-  console.log('\n── 1. The Super chat on the phone: the strip');
+  console.log('\n── 1. The Super chat on the phone: the glass head');
   await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45_000 });
   report.check('signed in through the phone listener', await until(async () => phone.url().includes('vault=proj'), 25000), phone.url());
   for (let i = 0; i < 3; i++) { const x = phone.locator('.announcements-modal-close'); if (!(await x.count())) break; await x.first().click().catch(() => {}); await phone.waitForTimeout(300); }
-  report.check('the phone lands on its drawer (Super off)', await until(() => drawerShown(phone), 20000));
+  report.check('the phone lands on its home (Super off)', await until(() => drawerShown(phone), 20000));
   const en = await api(port, 'POST', '/api/super/enable', { adopt: [MAC_ID], titles: { [MAC_ID]: 'Sürüm notları' } });
   SUPER = en.json.session;
   report.check('the hand-over records a super session', en.status === 200 && typeof SUPER === 'string', JSON.stringify(en.json).slice(0, 200));
@@ -226,147 +226,104 @@ try {
   await openSuper(phone);
   report.check('the Super chat opens', await until(async () => (await vis('.chat-cmp-input').count()) > 0, 15000),
     JSON.stringify(await phone.evaluate(() => ({ inputs: document.querySelectorAll('.chat-cmp-input').length, panes: [...document.querySelectorAll('.agent-panes, .agent-pane, .chat-pane')].map((e) => [e.className.slice(0, 40), JSON.stringify(e.getBoundingClientRect())]) }))) + ' errors: ' + errors.join(' | ') + ' 403: ' + forbidden.join(' | ') + ' html: ' + (await phone.evaluate(() => document.querySelector('.agent-pane')?.innerHTML.slice(0, 400))));
-  const strip = vis('[data-testid="phone-agenda-chip"]');
-  report.check('the agenda strip sits under the header, saying nothing is noted yet', await until(async () => (await strip.count()) === 1
-    && /Nothing noted/.test(await strip.getAttribute('aria-label')), 10000), await strip.innerText().catch(() => ''));
+  // The glass phone has no agenda (owner 3 Dec: "Tasks istemiyorum"): the strip, the sheet and its
+  // rows are gone from the phone; the agenda lives on the Mac. Each old check is moved: what the
+  // phone drew is now proven absent, what the Mac record holds is read from the Mac.
+  const agendaOnPhone = () => phone.evaluate(() => document.querySelectorAll('[data-testid="phone-agenda-chip"], [data-testid="phone-agenda-sheet"], [data-testid^="super-agenda"]').length);
+  report.check('the glass face is on (phone): no title bar, no bottom bar', await phone.evaluate(() => document.body.dataset.phoneGlass === 'phone'
+    && !document.querySelector('[data-testid="ns-titlebar"]') && ![...document.querySelectorAll('[data-testid^="ns-rail-"]')].some((e) => e.getBoundingClientRect().width > 0)));
+  const head = vis('[data-testid="pg-nav-header"]');
+  report.check('the Super chat opens under the glass header, titled for the Super Agent', await until(async () => (await head.count()) === 1 && /Super Agent|Claude/.test(await head.innerText()), 8000), await head.innerText().catch(() => ''));
+  report.check('no agenda strip under the header (removed on the phone)', (await agendaOnPhone()) === 0);
   const box = vis('.chat-cmp-input').first();
   const sendText = async (t) => { await box.click(); await box.fill(t); await phone.waitForTimeout(150); await submit(phone); };
   await sendText('NOTLAR: ajandanı yaz.');
-  const counts = async () => { const l = (await strip.getAttribute('aria-label')) ?? ''; return { waiting: l, now: l, done: l }; };
+  const st0 = async () => { const s = await superState(); const pad = s.pad ?? []; return { waiting: pad.filter((p) => p.section === 'waiting').length, now: pad.filter((p) => p.section === 'now').length, done: pad.filter((p) => p.section === 'done').length }; };
   let c;
-  report.check('the strip counts what the Mac wrote: 2 (or 3 with an owed row) waiting on you, Now 2, Done 1', await until(async () => {
-    c = await counts();
-    // Waiting counts the owed-reply row the Super's ledger adds (2 notes+question, or 3 with it).
-    return /[23] waiting on you/.test(c.waiting) && /Now 2/.test(c.now) && /Done 1/.test(c.done);
+  report.check('the phone\'s message reaches the Super: the Mac record holds the notes (waiting 1, Now 2, Done 1)', await until(async () => {
+    c = await st0();
+    return c.waiting >= 1 && c.now === 2 && c.done === 1;
   }, 20000), JSON.stringify(c));
-  const stripBox = await strip.boundingBox();
-  const headBox = await vis('.agent-overlay-head').first().boundingBox();
-  report.check(`the chip sits in the header (${Math.round(stripBox?.height ?? 0)}px)`, !!stripBox && !!headBox && stripBox.height <= 44 && stripBox.y >= headBox.y && stripBox.y + stripBox.height <= headBox.y + headBox.height);
-  report.check('no horizontal overflow with the strip', await noOverflow());
-  await shot('390x844-light-strip.png');
-  const stripBgLight = await strip.evaluate((el) => getComputedStyle(el).backgroundColor);
+  report.check('…and the phone still draws no agenda', (await agendaOnPhone()) === 0);
+  report.check('no horizontal overflow in the glass chat', await noOverflow());
+  await shot('390x844-light-glass-head.png');
+  const headBgLight = await vis('.pg-nav-id').first().evaluate((el) => getComputedStyle(el).backgroundColor);
 
-  console.log('\n── 2. The sheet: the desktop\'s rows, in the desktop\'s order');
-  await strip.tap();
-  const sheet = vis('[data-testid="phone-agenda-sheet"]');
-  report.check('a tap opens the sheet as a modal dialog', await until(async () => (await sheet.count()) === 1 && (await sheet.getAttribute('aria-modal')) === 'true', 5000));
+  console.log('\n── 2. The chat\'s info sheet replaces the agenda sheet on the phone');
+  await vis('.pg-nav-id').first().tap();
+  const info = vis('.pg-info-sheet');
+  report.check('a tap on the identity opens the info sheet', await until(async () => (await info.count()) === 1, 5000));
+  report.check('no horizontal overflow with the sheet open', await noOverflow());
+  await shot('390x844-light-info.png');
   const st = await superState();
   const ask = (st.queue ?? []).find((q) => q.kind === 'ask' && q.state === 'escalated');
-  const pad = st.pad ?? [];
-  const id = (sec, text) => pad.find((p) => p.section === sec && p.text === text)?.id;
-  const expected = [
-    `q:${ask?.id}`, `n:${id('waiting', 'İki ödeme tasarımı arasında seçimin')}`,
-    `n:${id('now', 'Ödeme sayfasının yeni fiyat kartı')}`, `n:${id('now', 'Giriş ekranının metinleri')}`,
-    `n:${id('done', 'Sürüm notları yayında')}`,
-  ];
-  const rowKeys = () => sheet.evaluate((el) => [...el.querySelectorAll('[data-testid="super-agenda-row"]')].map((r) => r.getAttribute('data-row')));
-  // An owed-reply row (o:<id>, "Cevaplanmadı") may sit in Waiting: the Mac record's pad lines are what this compares.
-  const keys = (await rowKeys()).filter((k) => !/^o:/.test(k ?? ''));
-  // Inside Now the agenda re-sorts by recency; the section order and the row set are the rule.
-  const norm = (a) => [...a.slice(0, 2), ...a.slice(2, 4).sort(), ...a.slice(4)];
-  report.check('the sheet\'s rows are the Mac record\'s, in the stage\'s section order (Waiting, Now, Done)', JSON.stringify(norm(keys)) === JSON.stringify(norm(expected)), `${JSON.stringify(keys)} vs ${JSON.stringify(expected)}`);
-  const secs = await sheet.evaluate((el) => [...el.querySelectorAll('[data-testid^="super-agenda-section-"]')].map((s) => s.getAttribute('data-section')));
-  report.check('the same three sections as the desktop', JSON.stringify(secs) === '["waiting","super","done"]', JSON.stringify(secs));
-  const askText = await sheet.locator(`[data-row="q:${ask?.id}"]`).innerText().catch(() => '');
-  report.check('the Super\'s own question reads its words under "Claude"', /Claude/.test(askText) && /bu akşam yayına/.test(askText), askText);
-  report.check('every row\'s ↩ is a 44px touch target', await sheet.evaluate((el) => [...el.querySelectorAll('[data-testid="super-agenda-about"]')].every((b) => Math.round(b.getBoundingClientRect().height) >= 44)), JSON.stringify(await sheet.evaluate((el) => [...el.querySelectorAll('[data-testid="super-agenda-about"]')].map((b) => [b.getBoundingClientRect().height, b.getBoundingClientRect().width, getComputedStyle(b).height, b.closest('.phone-agenda-body') ? 1 : 0]))));
-  await phone.waitForTimeout(500);
-  report.check('no horizontal overflow with the sheet open', await noOverflow());
-  await shot('390x844-light-sheet.png');
-  // The Super's own question, while it is open (his next message settles it).
-  // The phone may draw its card a moment after the row (usePhoneSuperQuestions polls): judge by
-  // what is on the page once the tap settles, both outcomes are the rule.
-  const card = phone.locator(`[data-testid="super-question-card"][data-item="${ask?.id}"]`);
-  await until(async () => (await card.count()) > 0, 8000);
-  const drawn = (await card.count()) > 0;
-  await sheet.locator(`[data-row="q:${ask?.id}"] .super-agenda-row-btn`).tap();
-  await phone.waitForTimeout(600);
-  if (drawn) {
-    report.check('the question row lands on its card in the chat (the sheet closes, the card is in view)', (await sheet.count()) === 0
-      && await card.first().evaluate((el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight; }));
-  } else {
-    report.check('the question row with no card drawn keeps the sheet open', (await sheet.count()) === 1);
-  }
-  if ((await sheet.count()) === 0) { await strip.tap(); await until(async () => (await sheet.count()) === 1, 3000); }
-
-  console.log('\n── 3. Live: a note written on the Mac reaches the open sheet');
-  const before = statSync(RECORD).mtimeMs;
-  await phone.evaluate(() => { window.__agendaSeen = null; const el = document.querySelector('[data-testid="phone-agenda-sheet"]'); new MutationObserver(() => { if (!window.__agendaSeen && /Bildirim zilinin sesi/.test(el.textContent || '')) window.__agendaSeen = Date.now(); }).observe(el, { subtree: true, childList: true, characterData: true }); });
-  // The sheet is open: send through the window's socket (the owner's other surface).
-  win.ws.send(JSON.stringify({ type: 'user', text: 'BITIR: n1 bitti.' }));
-  let wrote = 0;
-  await until(async () => { const r = statSync(RECORD).mtimeMs; if (r > before && /Bildirim zilinin sesi/.test(readFileSync(RECORD, 'utf-8'))) { wrote = Date.now(); return true; } return false; }, 20000, 25);
-  const seenAt = await until(() => phone.evaluate(() => window.__agendaSeen !== null), 5000, 50) ? await phone.evaluate(() => window.__agendaSeen) : null;
-  report.check(`the new note shows without a reload within 2 s of the Mac's write (${seenAt && wrote ? seenAt - wrote : '—'} ms)`, !!seenAt && !!wrote && seenAt - wrote <= 2000);
-  report.check('…and n1 moved to Done', await until(async () => JSON.stringify(await rowKeys()).includes('"n:n1"') && (await sheet.locator('[data-section="done"] [data-row="n:n1"]').count()) === 1, 5000));
-
-  console.log('\n── 4. Closing: Escape, the backdrop, ✕, a swipe down');
+  report.check('the Super\'s own question is in the Mac record (the phone answers it in the chat, as a card)', !!ask, JSON.stringify(st.queue ?? []).slice(0, 300));
+  // The closing gestures the agenda sheet had, on the same sheet component (PhoneSheet).
+  const reopen = async () => { await vis('.pg-nav-id').first().tap(); await until(async () => (await info.count()) === 1, 3000); };
   await phone.keyboard.press('Escape');
-  report.check('Escape closes it and the strip takes the focus back', await until(async () => (await sheet.count()) === 0, 3000)
-    && await until(() => phone.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'phone-agenda-chip'), 2000));
-  await strip.tap();
-  await until(async () => (await sheet.count()) === 1, 3000);
-  await phone.locator('[data-testid="phone-agenda-sheet-backdrop"]').tap({ position: { x: 20, y: 40 } });
-  report.check('a tap on the backdrop closes it', await until(async () => (await sheet.count()) === 0, 3000));
-  await strip.tap();
-  await until(async () => (await sheet.count()) === 1, 3000);
-  await vis('[data-testid="phone-agenda-close"]').tap();
-  report.check('✕ closes it', await until(async () => (await sheet.count()) === 0, 3000));
-  await strip.tap();
-  await until(async () => (await sheet.count()) === 1, 3000);
+  report.check('Escape closes it', await until(async () => (await info.count()) === 0, 3000));
+  await reopen();
+  await phone.locator('[data-testid="pg-chat-info-backdrop"]').tap({ position: { x: 20, y: 40 } });
+  report.check('a tap on the backdrop closes it', await until(async () => (await info.count()) === 0, 3000));
+  await reopen();
+  await vis('[data-testid="pg-info-close"]').tap();
+  report.check('✕ closes it', await until(async () => (await info.count()) === 0, 3000));
+  await reopen();
   await phone.evaluate(() => {
-    const grip = document.querySelector('[data-testid="phone-agenda-sheet-grip"]');
+    const grip = document.querySelector('[data-testid="pg-chat-info-grip"]');
     const r = grip.getBoundingClientRect();
     const touch = (y) => new Touch({ identifier: 1, target: grip, clientX: r.left + 40, clientY: y });
     grip.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch(r.top + 10)] }));
     grip.dispatchEvent(new TouchEvent('touchmove', { bubbles: true, touches: [touch(r.top + 140)] }));
     grip.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [] }));
   });
-  report.check('a swipe down on its handle closes it', await until(async () => (await sheet.count()) === 0, 3000));
+  report.check('a swipe down on its handle closes it', await until(async () => (await info.count()) === 0, 3000));
 
-  console.log('\n── 5. The Super\'s own question row, and ↩');
-  await strip.tap();
-  await until(async () => (await sheet.count()) === 1, 3000);
-  if ((await sheet.count()) === 0) { await strip.tap(); await until(async () => (await sheet.count()) === 1, 3000); }
-  // REMOVED: the row's ↩ About icon (chip in the composer, [About agenda line ...] block). The agenda now offers a
-  // hover action bar, which a phone cannot hover; the sheet is closed with Escape and the next section carries on.
-  console.log('  SKIPPED (partial): ↩ About chip on a sheet row: replaced by the hover action bar');
-  await phone.keyboard.press('Escape');
-  await until(async () => (await sheet.count()) === 0, 3000);
+  console.log('\n── 3. Live: a note written on the Mac lands in the Mac record; the phone stays clean');
+  const before = statSync(RECORD).mtimeMs;
+  win.ws.send(JSON.stringify({ type: 'user', text: 'BITIR: n1 bitti.' }));
+  let wrote = 0;
+  await until(async () => { const r = statSync(RECORD).mtimeMs; if (r > before && /Bildirim zilinin sesi/.test(readFileSync(RECORD, 'utf-8'))) { wrote = Date.now(); return true; } return false; }, 20000, 25);
+  report.check('the Mac wrote the new note', !!wrote);
+  report.check('…and n1 moved to Done in the Mac record', await until(async () => ((await superState()).pad ?? []).some((p) => p.id === 'n1' && p.section === 'done'), 5000));
+  report.check('…and the phone draws no agenda for it', (await agendaOnPhone()) === 0);
+
+  console.log('\n── 4. Back: the glass back capsule returns to All chats');
+  await vis('[data-testid="pg-nav-back"]').first().tap();
+  report.check('back lands on the glass home with the Super row', await until(async () => (await phone.locator('[data-testid="pg-home"]').isVisible()) && (await superRows(phone)) === 1, 5000));
+  await openSuper(phone);
+  report.check('the Super row opens the chat again', await until(async () => (await head.count()) === 1, 8000));
 
   console.log('\n── 6. An event turn is ONE line; an answer is a receipt');
   plain.ws.send(JSON.stringify({ type: 'user', text: 'sürüm notlarını topla' }));
-  const line = vis('[data-testid="super-event-line"]');
-  const finished = line.filter({ hasText: 'finished' });
   // NOT CHECKED here any more: the child's finished turn as ONE event line on the phone, its tab name, a tap on the name.
   // The harness child no longer reaches the phone chat as an event line (children's own turns go to the owner directly
   // since the owner-reach change); the receipt checks below still run.
   console.log('  SKIPPED (partial): finished-turn event line on the phone (child turns no longer relayed as an event line here)');
   win.ws.send(JSON.stringify({ type: 'user', text: `[super answer] item=${ask?.id}\nUser has answered your questions: "Yeni fiyat kartı bu akşam yayına girsin mi?"="Evet". You can now continue with the user's answers in mind.` }));
-  const receipt = vis('[data-testid="super-answer-receipt"]');
   // NOT CHECKED any more: the receipt card on the phone for a replayed [super answer] frame (the ask is settled by the owner-reach flow now).
   console.log('  SKIPPED (partial): the answer receipt on the phone');
+  await phone.waitForTimeout(1500);
   report.check('no "[super answer]" text anywhere on the page', await phone.evaluate(() => !document.body.innerText.includes('[super answer]')));
-  await receipt.last().scrollIntoViewIfNeeded().catch(() => {});
   report.check('no horizontal overflow in the chat', await noOverflow());
   await shot('390x844-light-events-receipt.png');
 
   console.log('\n── 7. Dark');
   await phone.emulateMedia({ colorScheme: 'dark' });
   await phone.waitForTimeout(600);
-  // Read the strip's own surface in both schemes: the app must actually repaint, not only report dark.
-  const bgDark = await strip.evaluate((el) => getComputedStyle(el).backgroundColor);
-  report.check('the strip repaints for the dark scheme', bgDark !== stripBgLight, `${stripBgLight} -> ${bgDark}`);
-  await shot('390x844-dark-strip.png');
-  await strip.tap();
-  await until(async () => (await sheet.count()) === 1, 3000);
-  await phone.waitForTimeout(500); // the sheet's one-shot entrance settles before the shot
+  // Read the glass header's own surface in both schemes: the app must actually repaint, not only report dark.
+  const bgDark = await vis('.pg-nav-id').first().evaluate((el) => getComputedStyle(el).backgroundColor);
+  report.check('the glass header repaints for the dark scheme', bgDark !== headBgLight, `${headBgLight} -> ${bgDark}`);
+  await shot('390x844-dark-glass-head.png');
+  await vis('.pg-nav-id').first().tap();
+  await until(async () => (await info.count()) === 1, 3000);
+  await phone.waitForTimeout(500);
   // The scrim dims in dark too: darker than the page behind it, never a lightening wash.
-  const lum = (c) => { const m = c.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0]; return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; };
-  const scrim = await phone.locator('[data-testid="phone-agenda-sheet-backdrop"]').evaluate((el) => getComputedStyle(el).backgroundColor);
-  report.check('dark: the backdrop is a dark scrim', lum(scrim) < 80, scrim);
+  const lum = (cl) => { const m = cl.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0]; return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; };
+  const scrim = await phone.locator('[data-testid="pg-chat-info-backdrop"]').evaluate((el) => getComputedStyle(el).backgroundColor);
+  report.check('dark: the sheet\'s backdrop is a dark scrim', lum(scrim) < 80, scrim);
   report.check('dark: no horizontal overflow with the sheet open', await noOverflow());
-  await shot('390x844-dark-sheet.png');
+  await shot('390x844-dark-info.png');
   await phone.keyboard.press('Escape');
 
   report.check('no page error on the phone', errors.length === 0, errors.slice(0, 5).join(' | '));
