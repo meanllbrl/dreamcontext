@@ -136,7 +136,7 @@ describe('runNotifyOwner: one call, every channel, each one reported', () => {
     const phone = vi.fn(async () => ({ push: 1, pushed: 1, inApp: 0, why: null }));
     const d = deps({ phone });
     const r = await runNotifyOwner('Spor', 'Bugün sporunu yapmadın', {}, d);
-    expect(phone).toHaveBeenCalledWith({ vault: 'Kalori', title: 'Spor', body: 'Bugün sporunu yapmadın', member: null });
+    expect(phone).toHaveBeenCalledWith({ vault: 'Kalori', title: 'Spor', body: 'Bugün sporunu yapmadın', member: null, telegramLater: true });
     expect(r.channels.map((c) => [c.channel, c.reached])).toEqual([['phone', true], ['telegram', true], ['mac', true]]);
     expect(r.exitCode).toBe(0);
   });
@@ -146,6 +146,19 @@ describe('runNotifyOwner: one call, every channel, each one reported', () => {
     const r = await runNotifyOwner('Spor', '', {}, d);
     expect(d.telegram).not.toHaveBeenCalled();
     expect(r.channels.find((c) => c.channel === 'telegram')).toMatchObject({ reached: false, detail: expect.stringMatching(/skipped/) });
+  });
+
+  it('he is at the Mac: the banner only; the app holds the phone and Telegram until he leaves', async () => {
+    const held = async () => ({ push: 0, pushed: 0, inApp: 0, inAppCovered: false, held: true, why: null });
+    const d = deps({ phone: held });
+    const r = await runNotifyOwner('Spor', '', {}, d);
+    expect(d.telegram).not.toHaveBeenCalled();
+    expect(r.exitCode).toBe(0);
+    expect(r.channels.map((c) => [c.channel, c.reached])).toEqual([['phone', false], ['telegram', false], ['mac', true]]);
+    // No banner on his screen: Telegram goes now.
+    const none = deps({ phone: held, post: vi.fn(() => false) });
+    await runNotifyOwner('Spor', '', {}, none);
+    expect(none.telegram).toHaveBeenCalled();
   });
 
   it('an open app with no push to fall back on: Telegram still goes', async () => {

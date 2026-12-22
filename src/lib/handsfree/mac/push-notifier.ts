@@ -1,8 +1,9 @@
-import { superDecidesPermission, type ChatChange, type ChatEntry } from '../../assistant/chat-registry.js';
+import { getChat, pendingRequest, superDecidesPermission, type ChatChange, type ChatEntry } from '../../assistant/chat-registry.js';
 import { buildAppLink } from '../../app-link.js';
 import type { PushStore } from './push-store.js';
 import type { SendOutcome, PushSubscriptionLike } from './push.js';
 import type { PhoneFront } from './phone-front.js';
+import type { MacActivity } from './at-mac.js';
 import { messageLine } from '../../message-preview.js';
 
 /**
@@ -28,6 +29,12 @@ import { messageLine } from '../../message-preview.js';
  * or not a run is on. The iOS notification is NOT hands-free's either (owner 2026-12-17): the
  * app in front gets the notch in-app, the app in the background or closed gets the iOS
  * notification, for every project the phone carries (`phonePushVaults`).
+ *
+ * WHILE HE IS AT THE MAC THE PHONE STAYS QUIET (owner 2026-12-22, `at-mac.ts`): the Mac's own
+ * notice shows it, and the iOS notification is HELD here. When he leaves (locked, asleep, no input
+ * for a while) what is still open and unseen goes out once, as one notification when there are
+ * several; what he answered or saw meanwhile never does. Not held: the answer to a message he wrote
+ * from the phone, the banner of an app in front, and anything while the Mac's activity is unknown.
  *
  * Nothing else pushes. Only the projects the phone carries (or a run exposes), never
  * twice for one requestId or one turn, at most {@link PER_DEVICE_PER_MIN} a minute per device,
@@ -108,16 +115,48 @@ export interface PushNotifierDeps {
   /** The owner's language for this project (its Super's), so the notice reads as the notch does.
    *  Absent / null = English. */
   ownerLanguage?: (vault: string) => NoticeLanguage | null;
+  /** Is he at the Mac now (`at-mac.ts`)? Null = unknown: send. Absent = never held. */
+  macActivity?: () => MacActivity | null;
+  /** The same, off the main thread: read every {@link HELD_CHECK_MS} while something is held. */
+  pollMacActivity?: () => Promise<MacActivity | null>;
+  /** Does what this chat says now answer a message he wrote from the phone? Then the phone gets it
+   *  wherever he is (rule gywoxi334c). */
+  answersPhone?: (sessionId: string) => boolean;
+  /** Has he looked at this chat (or, with no session, at this project) on the Mac since `since`? */
+  seenOnMac?: (where: { sessionId: string | null; vault: string }, since: number, lastInputAt: number | null) => boolean;
+  setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   now?: () => number;
 }
+
+/** What a notice needs while it waits for him to leave the Mac. */
+interface Waits {
+  key: string;
+  sessionId: string;
+  /** Is it still unanswered? Absent = only being seen ends it. */
+  open?: () => boolean;
+  /** Has he seen it? */
+  seen?: (since: number, lastInputAt: number | null) => boolean;
+  /** Sends it another way when he left and no phone can take it. */
+  instead?: () => void;
+  /** The answer to a message he wrote from the phone: never held. */
+  toPhone?: boolean;
+}
+
+interface Held extends Waits { payload: PushPayload; at: number }
 
 /** Where one notice goes: iOS notifications, and devices whose app is in front (in-app). */
 interface Targets {
   push: Array<[string, PushSubscriptionLike]>;
   inApp: Array<[string, PushSubscriptionLike | null]>;
+  /** Phones that would have got the notification, were he not at the Mac. */
+  held: number;
 }
 
 export const PER_DEVICE_PER_MIN = 30;
+/** How often a held notice looks whether he left (or answered, or saw it). */
+export const HELD_CHECK_MS = 10_000;
+/** A held notice older than this is old news (the notch's own limit). */
+export const HELD_TTL_MS = 12 * 60 * 60_000;
 const DEDUP_KEEP = 500;
 const BODY_CAP = 140;
 
@@ -140,8 +179,8 @@ export function pushUrl(vault: string, conversationId: string | null): string {
 /** The words of a notice in the owner's language (the notch speaks his language too). Unknown =
  *  English, as before. */
 const WORDS = {
-  English: { permission: 'Permission needed', wantsTool: (t: string) => `Claude wants to use ${t}`, asking: 'Claude is asking', question: 'Claude has a question for you.', finished: 'Turn finished', answered: 'Answered', onPhone: 'allow or deny it on your phone' },
-  Turkish: { permission: 'İzin gerekiyor', wantsTool: (t: string) => `Claude ${t} kullanmak istiyor`, asking: 'Claude soruyor', question: 'Claude sana bir şey soruyor.', finished: 'İşini bitirdi', answered: 'Cevap verdi', onPhone: 'telefondan izin ver ya da reddet' },
+  English: { permission: 'Permission needed', wantsTool: (t: string) => `Claude wants to use ${t}`, asking: 'Claude is asking', question: 'Claude has a question for you.', finished: 'Turn finished', answered: 'Answered', onPhone: 'allow or deny it on your phone', several: (n: number) => `${n} things are waiting for you` },
+  Turkish: { permission: 'İzin gerekiyor', wantsTool: (t: string) => `Claude ${t} kullanmak istiyor`, asking: 'Claude soruyor', question: 'Claude sana bir şey soruyor.', finished: 'İşini bitirdi', answered: 'Cevap verdi', onPhone: 'telefondan izin ver ya da reddet', several: (n: number) => `${n} bildirim seni bekliyor` },
 } as const;
 export type NoticeLanguage = keyof typeof WORDS;
 
@@ -198,11 +237,19 @@ function logPushMiss(kind: string, out: { status: number | null; gone: boolean; 
   console.warn(`[handsfree-push] ${kind} not delivered: ${out.status ?? out.error ?? 'error'}${out.gone ? ' (subscription dropped)' : ''} host=${host} device=${device.slice(0, 8)}`);
 }
 
+/** One line per notification sent or held: its kind and project, never its words. The answer to
+ *  "what reached my phone today" is a count of these lines. */
+function logPush(what: 'sent' | 'held', p: PushPayload): void {
+  console.log(`[handsfree-push] ${new Date().toISOString()} ${what} ${p.kind} vault=${p.vault}`);
+}
+
 export class PushNotifier {
   private readonly sent = new Set<string>();
   private readonly order: string[] = [];
   private readonly recent = new Map<string, number[]>();
   private readonly now: () => number;
+  private held: Held[] = [];
+  private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly d: PushNotifierDeps) {
     this.now = d.now ?? Date.now;
@@ -237,7 +284,7 @@ export class PushNotifier {
       // The Super that OWNS this child decides (main, or a member that started it): when he last
       // wrote that Super on Telegram, its bot carries the permission; else the phone does (end review r3).
       if (onTgChild(change.entry.sessionId) || onTgChild(change.entry.conversationId)) return 0;
-      return this.deliver(p.key, change.entry.sessionId, { ...p.payload, conversationId: target, body: clip(`${p.payload.body} · ${WORDS[lang ?? 'English'].onPhone}`) }).done;
+      return this.deliver({ key: p.key, sessionId: change.entry.sessionId, ...this.waitsOf(change.entry, p.payload.kind) }, { ...p.payload, conversationId: target, body: clip(`${p.payload.body} · ${WORDS[lang ?? 'English'].onPhone}`) }).done;
     }
     // Only the turns the notch shows reach the phone (an Assistant run, a hand-off: never).
     if (p.payload.kind === 'turn' && this.d.turnIsNews) {
@@ -245,7 +292,33 @@ export class PushNotifier {
     }
     // This chat's agent answers him on Telegram: its bot carries the turn and the prompt.
     if (onTg(change.entry.sessionId) || onTg(change.entry.conversationId)) return 0;
-    return this.deliver(p.key, change.entry.sessionId, p.payload).done;
+    return this.deliver({ key: p.key, sessionId: change.entry.sessionId, ...this.waitsOf(change.entry, p.payload.kind) }, p.payload).done;
+  }
+
+  /** When a chat's own notice stops being worth a phone: a prompt once it is answered (seeing it is
+   *  not answering it: the agent still waits), a reply once he looked at that chat. */
+  private waitsOf(e: ChatEntry, kind: PushKind): Pick<Waits, 'open' | 'seen' | 'toPhone'> {
+    const sid = e.sessionId;
+    const requestId = e.pendingQuestion?.requestId;
+    return {
+      toPhone: this.toPhone(sid),
+      ...(kind === 'turn'
+        ? { seen: (since, input) => this.d.showingDevice(sid) !== null || this.seenOnMac({ sessionId: sid, vault: e.vault }, since, input) }
+        : { open: () => !!pendingRequest(getChat(sid), requestId) }),
+    };
+  }
+
+  private toPhone(sessionId: string): boolean {
+    try { return this.d.answersPhone?.(sessionId) === true; } catch { return false; }
+  }
+
+  private seenOnMac(where: { sessionId: string | null; vault: string }, since: number, lastInputAt: number | null): boolean {
+    try { return this.d.seenOnMac?.(where, since, lastInputAt) === true; } catch { return false; }
+  }
+
+  /** Is he at the Mac? Unknown is no: the notice goes out as before. */
+  private atMac(): boolean {
+    try { return this.d.macActivity?.()?.atMac === true; } catch { return false; }
   }
 
   /**
@@ -255,30 +328,31 @@ export class PushNotifier {
    */
   pushPhoneResult(r: { vault: string; sessionId: string; conversationId: string | null; ref: string; title: string; who?: 'super' | 'member' }): { targeted: number; done: Promise<number> } {
     if (!this.reaches(r.vault)) return { targeted: 0, done: Promise.resolve(0) };
-    return this.deliver(`origin:${r.sessionId}:${r.ref}`, r.sessionId, { kind: 'turn', vault: r.vault, conversationId: r.conversationId, title: clip(r.title || 'Claude', 80), body: 'Cevap verdi', ...(r.who ? { who: r.who } : {}) });
+    return this.deliver({ key: `origin:${r.sessionId}:${r.ref}`, sessionId: r.sessionId, toPhone: true }, { kind: 'turn', vault: r.vault, conversationId: r.conversationId, title: clip(r.title || 'Claude', 80), body: 'Cevap verdi', ...(r.who ? { who: r.who } : {}) });
   }
 
   /**
    * A question the Super Agent put to the owner (`super queue ask`, `super ask`: no registry
    * edge of its own, `lib/super/owner-question.ts`). A `question` push into the super chat, once
-   * per key. `targeted` = the devices it goes to, known before any send.
+   * per key. `targeted` = the devices it goes to now, known before any send (0 while he is at the
+   * Mac and it is held). `open` = is it still unanswered?
    */
-  pushOwnerQuestion(q: { vault: string; sessionId: string; key: string; title: string; body: string; who?: 'super' | 'member' }): { targeted: number; done: Promise<number> } {
+  pushOwnerQuestion(q: { vault: string; sessionId: string; key: string; title: string; body: string; who?: 'super' | 'member'; open?: () => boolean }): { targeted: number; done: Promise<number> } {
     if (!this.reaches(q.vault)) return { targeted: 0, done: Promise.resolve(0) };
-    return this.deliver(q.key, q.sessionId, { kind: 'question', vault: q.vault, conversationId: q.sessionId, title: clip(q.title, 80), body: clip(q.body), ...(q.who ? { who: q.who } : {}) });
+    return this.deliver({ key: q.key, sessionId: q.sessionId, toPhone: this.toPhone(q.sessionId), ...(q.open ? { open: q.open } : {}) }, { kind: 'question', vault: q.vault, conversationId: q.sessionId, title: clip(q.title, 80), body: clip(q.body), ...(q.who ? { who: q.who } : {}) });
   }
 
   /**
    * The Mac got very hot (macOS serious/critical) during this run: one push to the project page,
    * never a path, command or chat text. Same filter as every push (signed-in device, rate limit,
    * pruning); the key is spent only when a device was targeted, so a reading before any phone
-   * subscribed is retried at the next one.
+   * subscribed, or while he is at the Mac, is retried at the next one.
    */
   pushMacHeat(h: { key: string; title: string; body: string }): { targeted: number; done: Promise<number> } {
     const vault = this.d.exposed()[0];
-    if (!vault || this.sent.has(h.key)) return { targeted: 0, done: Promise.resolve(0) };
+    if (!vault || this.sent.has(h.key) || this.atMac()) return { targeted: 0, done: Promise.resolve(0) };
     const payload: PushPayload = { kind: 'mac', vault, conversationId: null, title: clip(h.title, 80), body: clip(h.body), url: pushUrl(vault, null) };
-    const targets = this.targetsFor(MAC_HEAT_SESSION, vault);
+    const targets = this.targetsFor(MAC_HEAT_SESSION, vault, false);
     const targeted = targets.push.length + targets.inApp.length;
     if (targeted === 0) return { targeted: 0, done: Promise.resolve(0) };
     this.remember(h.key);
@@ -288,12 +362,13 @@ export class PushNotifier {
   /**
    * A Priority post in Threads (plan threads C8), written through this Mac's server: one push that
    * names the author and says "Priority", never the post's title or body. Only an exposed project's
-   * post pushes; the same device filter as every push. `key` is the post's own ref when known.
+   * post pushes; the same device filter as every push. `key` is the post's own ref when known,
+   * `seen` whether he opened the post.
    */
-  pushThreadPriority(p: { vault: string; author: string; key?: string }): { targeted: number; done: Promise<number> } {
+  pushThreadPriority(p: { vault: string; author: string; key?: string; seen?: () => boolean }): { targeted: number; done: Promise<number> } {
     if (!this.reaches(p.vault)) return { targeted: 0, done: Promise.resolve(0) };
     const key = `thread:${p.key ?? `${p.vault}:${p.author}:${this.now()}`}`;
-    return this.deliver(key, THREAD_PRIORITY_SESSION, { kind: 'thread', vault: p.vault, conversationId: null, title: clip(p.author || 'Threads', 80), body: 'Priority' });
+    return this.deliver({ key, sessionId: THREAD_PRIORITY_SESSION, ...(p.seen ? { seen: p.seen } : {}) }, { kind: 'thread', vault: p.vault, conversationId: null, title: clip(p.author || 'Threads', 80), body: 'Priority' });
   }
 
   /**
@@ -301,21 +376,34 @@ export class PushNotifier {
    * a report has to reach him wherever he is). One `notice` to every signed-in phone: in-app on an
    * app in front, an iOS notification otherwise. Never suppressed by the chat a phone shows (its own
    * session id), never deduplicated (each call is its own notice). `why` says why nothing went.
+   *
+   * `held`: he is at the Mac, so nothing went and it waits here until he leaves; opening the project
+   * on the Mac counts as seeing it. `instead` sends it when he left and no phone can take it.
    */
-  pushOwnerNotice(n: { vault: string; conversationId: string | null; title: string; body: string; who?: 'super' | 'member' }): { push: number; inApp: number; inAppCovered: boolean; why: string | null; done: Promise<number> } {
-    const none = (why: string) => ({ push: 0, inApp: 0, inAppCovered: false, why, done: Promise.resolve(0) });
-    if (!this.reaches(n.vault)) return none('the phone app does not carry this project');
-    const targets = this.targetsFor(OWNER_NOTICE_SESSION, n.vault);
+  pushOwnerNotice(n: { vault: string; conversationId: string | null; title: string; body: string; who?: 'super' | 'member'; instead?: () => void }): { push: number; inApp: number; inAppCovered: boolean; held: boolean; why: string | null; done: Promise<number> } {
+    const none = (why: string | null, held = false) => ({ push: 0, inApp: 0, inAppCovered: false, held, why, done: Promise.resolve(0) });
+    const payload: PushPayload = { kind: 'notice', vault: n.vault, conversationId: n.conversationId, title: clip(n.title, 80), body: clip(n.body), url: pushUrl(n.vault, n.conversationId), ...(n.who ? { who: n.who } : {}) };
+    const waits: Waits = {
+      key: '', sessionId: OWNER_NOTICE_SESSION, ...(n.instead ? { instead: n.instead } : {}),
+      seen: (since, input) => this.seenOnMac({ sessionId: null, vault: n.vault }, since, input),
+    };
+    const atMac = this.atMac();
+    const reaches = this.reaches(n.vault);
+    if (!reaches && !(atMac && n.instead)) return none('the phone app does not carry this project');
+    const targets: Targets = reaches ? this.targetsFor(OWNER_NOTICE_SESSION, n.vault, atMac) : { push: [], inApp: [], held: 0 };
+    if (atMac && targets.inApp.length === 0 && (targets.held > 0 || n.instead)) {
+      this.hold(waits, payload, this.now());
+      return none(null, true);
+    }
     // Read after targetsFor, which drops a signed-out device's subscription.
     const subscribed = this.d.store().entries().length > 0;
     if (targets.push.length + targets.inApp.length === 0) {
       return none(subscribed ? 'the phone got too many notices this minute; try again shortly' : 'no signed-in phone has notifications on');
     }
-    const payload: PushPayload = { kind: 'notice', vault: n.vault, conversationId: n.conversationId, title: clip(n.title, 80), body: clip(n.body), url: pushUrl(n.vault, n.conversationId), ...(n.who ? { who: n.who } : {}) };
     // In-app is covered only when every app in front falls back to its own push if it goes away
     // before taking the notice; one with no subscription could lose it, so Telegram still goes.
     const inAppCovered = targets.inApp.length > 0 && targets.inApp.every(([, sub]) => !!sub);
-    return { push: targets.push.length, inApp: targets.inApp.length, inAppCovered, why: null, done: this.dispatch(targets, payload) };
+    return { push: targets.push.length, inApp: targets.inApp.length, inAppCovered, held: false, why: null, done: this.dispatch(targets, payload, waits) };
   }
 
   /** Can a notice of this project reach a phone at all: an iOS notification (`exposed`
@@ -326,12 +414,68 @@ export class PushNotifier {
     return !!this.d.front?.frontDevices().length && !!this.d.inAppVaults?.().includes(vault);
   }
 
-  private deliver(key: string, sessionId: string, base: Omit<PushPayload, 'url'>): { targeted: number; done: Promise<number> } {
-    if (this.sent.has(key)) return { targeted: 0, done: Promise.resolve(0) };
-    this.remember(key);
+  private deliver(w: Waits, base: Omit<PushPayload, 'url'>): { targeted: number; done: Promise<number> } {
+    if (this.sent.has(w.key)) return { targeted: 0, done: Promise.resolve(0) };
+    this.remember(w.key);
     const payload: PushPayload = { ...base, url: pushUrl(base.vault, base.conversationId) };
-    const targets = this.targetsFor(sessionId, base.vault);
-    return { targeted: targets.push.length + targets.inApp.length, done: this.dispatch(targets, payload) };
+    const targets = this.targetsFor(w.sessionId, base.vault, !w.toPhone && this.atMac());
+    // An app in front draws it now; its own miss brings it back here (`dispatch`).
+    if (targets.held > 0 && targets.inApp.length === 0) this.hold(w, payload, this.now());
+    return { targeted: targets.push.length + targets.inApp.length, done: this.dispatch(targets, payload, w) };
+  }
+
+  // ─── Held while he is at the Mac ────────────────────────────────────────────
+
+  private hold(w: Waits, payload: PushPayload, at: number): void {
+    // A chat's newer reply stands for its older one.
+    if (payload.kind === 'turn') this.held = this.held.filter((h) => h.payload.kind !== 'turn' || h.sessionId !== w.sessionId);
+    this.held.push({ ...w, payload, at });
+    logPush('held', payload);
+    this.arm();
+  }
+
+  private arm(): void {
+    if (this.timer || this.held.length === 0) return;
+    this.timer = (this.d.setTimer ?? setTimeout)(() => {
+      this.timer = null;
+      void this.checkHeld().catch((err) => { console.warn('[handsfree-push] held notices failed:', (err as Error)?.message ?? err); }).finally(() => this.arm());
+    }, HELD_CHECK_MS);
+    this.timer.unref?.();
+  }
+
+  /** One look at what is held: drop what he answered or saw; if he left (or it cannot be told),
+   *  send the rest, once. Resolves to the pushes that landed. */
+  async checkHeld(): Promise<number> {
+    let mac: MacActivity | null = null;
+    try { mac = this.d.pollMacActivity ? await this.d.pollMacActivity() : this.d.macActivity?.() ?? null; } catch { /* unknown: send */ }
+    const input = mac?.lastInputAt ?? null;
+    // A doubt keeps it: better twice than never.
+    const waiting = this.held.filter((h) => {
+      if (this.now() - h.at > HELD_TTL_MS) return false;
+      try { if (h.open && !h.open()) return false; } catch { /* unknown: still open */ }
+      try { if (h.seen?.(h.at, input)) return false; } catch { /* unknown: unseen */ }
+      return true;
+    });
+    this.held = mac?.atMac ? waiting : [];
+    return mac?.atMac ? 0 : this.release(waiting);
+  }
+
+  private release(waiting: Held[]): Promise<number> {
+    const reachable = waiting.filter((h) => this.reaches(h.payload.vault));
+    for (const h of waiting) if (!reachable.includes(h)) h.instead?.();
+    if (reachable.length === 0) return Promise.resolve(0);
+    // What waits on his answer leads, then the newest: the tap opens that one.
+    const asks = (h: Held) => (h.payload.kind === 'question' || h.payload.kind === 'permission' ? 1 : 0);
+    const [first, ...rest] = reachable.sort((a, b) => asks(b) - asks(a) || b.at - a.at);
+    let payload = first.payload;
+    if (rest.length) {
+      let lang: NoticeLanguage | null = null;
+      try { lang = this.d.ownerLanguage?.(payload.vault) ?? null; } catch { /* English */ }
+      payload = { ...payload, kind: 'notice', title: WORDS[lang ?? 'English'].several(reachable.length), body: clip([first, ...rest].map((h) => `${h.payload.title}: ${h.payload.body}`).join(' · ')) };
+    }
+    const targets = this.targetsFor(rest.length ? OWNER_NOTICE_SESSION : first.sessionId, payload.vault, false);
+    if (targets.push.length + targets.inApp.length === 0) { for (const h of reachable) h.instead?.(); return Promise.resolve(0); }
+    return this.dispatch(targets, payload, { key: '', sessionId: first.sessionId, toPhone: true });
   }
 
   /**
@@ -339,9 +483,10 @@ export class PushNotifier {
    * device whose app is in front gets it in-app (no iOS notification on top of the app he is
    * in, owner 2026-12-11), subscribed or not; any other subscribed device gets the push, under
    * the rate limit. A project outside `exposed` reaches the apps in front only, with
-   * no push to fall back to.
+   * no push to fall back to. `atMac`: the pushes are only counted (`held`), the apps in front
+   * still get theirs.
    */
-  private targetsFor(sessionId: string, vault: string): Targets {
+  private targetsFor(sessionId: string, vault: string, atMac: boolean): Targets {
     const pushes = this.d.exposed().includes(vault);
     const store = this.d.store();
     const showing = this.d.showingDevice(sessionId);
@@ -351,20 +496,24 @@ export class PushNotifier {
       if (!this.d.deviceValid(device) || device === showing) continue;
       front.add(device);
     }
-    const out: Targets = { push: [], inApp: [...front].map((d) => [d, (pushes ? subs.get(d) : null) ?? null]) };
+    const out: Targets = { push: [], held: 0, inApp: [...front].map((d) => [d, (pushes ? subs.get(d) : null) ?? null]) };
     for (const [device, sub] of subs) {
       if (!this.d.deviceValid(device)) { store.remove(device); continue; }
       if (!pushes || showing === device || front.has(device)) continue;
-      if (this.allow(device)) out.push.push([device, sub]);
+      if (atMac) out.held++;
+      else if (this.allow(device)) out.push.push([device, sub]);
     }
     return out;
   }
 
   /** Push to the away devices; queue in-app for the ones in front, falling back to their push
    *  when the app does not take it (it went away first). Resolves to the pushes that landed. */
-  private dispatch(t: Targets, payload: PushPayload): Promise<number> {
+  private dispatch(t: Targets, payload: PushPayload, w: Waits | null = null): Promise<number> {
+    const at = this.now();
     for (const [device, sub] of t.inApp) {
       this.d.front!.queue(device, payload, () => {
+        // The app closed before drawing it while he is at the Mac: it waits like any other.
+        if (w && !w.toPhone && sub && this.atMac()) { this.hold(w, payload, at); return; }
         if (!sub) { this.d.inAppMissed?.(); return; }
         if (!this.allow(device)) return;
         void this.sendTo([[device, sub]], payload).catch((err) => { console.warn('[handsfree-push] in-app fallback push failed:', (err as Error)?.message ?? err); });
@@ -380,7 +529,7 @@ export class PushNotifier {
       const out = await this.d.send(sub, payload);
       if (!out.ok) logPushMiss(payload.kind, out, sub.endpoint, device);
       if (out.gone) store.remove(device);
-      else if (out.ok) pushed++;
+      else if (out.ok) { pushed++; logPush('sent', payload); }
     })).then(() => pushed);
   }
 

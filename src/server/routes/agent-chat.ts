@@ -173,7 +173,7 @@ import { memberSummaries, memberSuperSessions, phoneMemberRow } from '../../lib/
 import { memberPhotoStamp, projectLogoStamp } from '../../lib/super/phone-pictures.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { consumeCrewTicket, consumeFirstReadTicket, firstReadLockHeld, membersDelegating } from '../../lib/super/delegating.js';
-import { noteOwnerChannel, noteRefChannel } from '../../lib/owner-channel.js';
+import { noteChatChannel, noteOwnerChannel, noteRefChannel } from '../../lib/owner-channel.js';
 import { isOwnerWords, noteOwnerOnPhone } from '../../lib/telegram/back-at-mac.js';
 import { isFirstReadChild, isSleepChild, isSuperChild, superFirstReadRunning } from '../../lib/super/store.js';
 import { crewBridgeMode, crewToolRefusal, narrowestMode } from '../../lib/super/member-crew.js';
@@ -7653,6 +7653,7 @@ export function startChatSession(
       // His words from the phone app, in ANY chat: the automatic Telegram part ends, as when he
       // types on the Mac (owner 2026-12-11). Proven by the classifier only (his phone's mark).
       if (source.writes && source.via === 'phone' && isOwnerWords(text)) noteOwnerOnPhone();
+      if (source.writes) noteChatChannel(chatRegistryId, source.via === 'phone' || source.via === 'telegram' ? source.via : 'mac');
       admitOwnerFrame(raw, text, source, { fromMirror });
       return;
     }

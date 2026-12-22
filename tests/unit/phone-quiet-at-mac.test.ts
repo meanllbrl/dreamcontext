@@ -1,0 +1,322 @@
+// Owner 2026-12-22: "I work entirely on the computer and everything still arrives on my phone".
+// While he is at the Mac the phone gets no iOS notification; what is still open and unseen follows
+// him, once, when he leaves. Real chat registry, real PushNotifier, real phone-front; a fake push
+// service, a fake clock and a fake "is he at the Mac".
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { getChat, isBackgroundStep, onChatChange, registerChat } from '../../src/lib/assistant/chat-registry.js';
+import { AT_MAC_IDLE_MS, parseMacActivity, type MacActivity } from '../../src/lib/handsfree/mac/at-mac.js';
+import { PushNotifier, type PushPayload } from '../../src/lib/handsfree/mac/push-notifier.js';
+import { PushStore } from '../../src/lib/handsfree/mac/push-store.js';
+import { PhoneFront } from '../../src/lib/handsfree/mac/phone-front.js';
+import { lookedAtSince, setPresence } from '../../src/lib/assistant/notch-inbox.js';
+import { chatAnswersPhone, noteChatChannel, noteRefChannel, resetOwnerChannels } from '../../src/lib/owner-channel.js';
+import { announceOwnerHead, setOwnerQuestionSinks, type OwnerQuestionPush } from '../../src/lib/super/owner-question.js';
+
+const KEYS = { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' };
+const PHONE = 'a'.repeat(64);
+
+let dir: string;
+let store: PushStore;
+let sent: PushPayload[];
+let front: PhoneFront;
+let expire: Array<() => void>;
+let n: PushNotifier;
+let stop: () => void;
+let pending: Promise<unknown>[];
+let mac: MacActivity | null;
+let clock: number;
+let seq = 0;
+let minute = 0;
+
+const here = (): void => { mac = { atMac: true, lastInputAt: clock }; };
+const gone = (): void => { mac = { atMac: false, lastInputAt: clock - AT_MAC_IDLE_MS }; };
+const settle = async () => { await Promise.all(pending); pending = []; };
+const kinds = () => sent.map((p) => p.kind);
+
+function chat(vault = 'proj') {
+  const sessionId = `s-atmac-${++seq}`;
+  const h = registerChat({ sessionId, conversationId: `c-${seq}`, vault, mode: 'basic' });
+  return {
+    sessionId,
+    finish: () => { h.userSent('go'); h.observe({ type: 'result', subtype: 'success' }); },
+    ask: (id: string, tool = 'AskUserQuestion') => {
+      h.userSent('go');
+      h.observe({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: tool, input: tool === 'AskUserQuestion' ? { questions: [{ question: 'Which one?', options: [{ label: 'A' }, { label: 'B' }] }] } : { command: 'ls' } } });
+    },
+    answer: (id: string) => h.answered(id),
+    h,
+  };
+}
+
+beforeEach(() => {
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  dir = mkdtempSync(join(tmpdir(), 'push-atmac-'));
+  store = new PushStore({ dir });
+  store.put(PHONE, { endpoint: 'https://web.push.apple.com/phone', keys: KEYS });
+  sent = []; pending = []; expire = [];
+  // Each test a minute later: what an earlier one looked at is before its notices.
+  clock = Date.now() + ++minute * 60_000;
+  here();
+  front = new PhoneFront({ setTimer: (fn) => { expire.push(fn); return 0 as unknown as ReturnType<typeof setTimeout>; }, clearTimer: () => {} });
+  n = new PushNotifier({
+    exposed: () => ['proj', 'other'], inAppVaults: () => ['proj', 'other'], store: () => store,
+    deviceValid: (h) => h === PHONE, showingDevice: () => null, front,
+    macActivity: () => mac, pollMacActivity: async () => mac,
+    seenOnMac: (w, since, input) => lookedAtSince(w, since, input, clock),
+    answersPhone: (sid) => chatAnswersPhone(sid, null),
+    setTimer: () => ({ unref() {} }) as unknown as ReturnType<typeof setTimeout>,
+    now: () => clock,
+    send: async (_s, p) => { sent.push(p); return { ok: true, status: 201, gone: false }; },
+  });
+  stop = onChatChange((c) => { pending.push(n.onChange(c)); });
+});
+afterEach(() => {
+  stop(); setPresence('w', null); resetOwnerChannels(); vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe('1. he is at the Mac: no iOS notification, whatever the kind', () => {
+  it('turn, question, permission, Threads priority, an agent question and notify --owner all wait', async () => {
+    chat().finish();
+    chat().ask('q1');
+    chat().ask('p1', 'Bash');
+    await settle();
+    expect(n.pushThreadPriority({ vault: 'proj', author: 'Scout', key: 'r1' }).targeted).toBe(0);
+    expect(n.pushOwnerQuestion({ vault: 'proj', sessionId: 'sup', key: 'super-ask:1', title: 'proj', body: '?', open: () => true }).targeted).toBe(0);
+    expect(n.pushOwnerNotice({ vault: 'proj', conversationId: null, title: 'Rapor', body: 'Hazır' })).toMatchObject({ push: 0, inApp: 0, held: true, why: null });
+    await n.checkHeld();
+    expect(sent).toEqual([]);
+  });
+
+  it('a hot Mac keeps its one push for when he is away', () => {
+    const heat = { key: 'heat:1', title: 'Mac is very hot', body: '' };
+    expect(n.pushMacHeat(heat).targeted).toBe(0);
+    gone();
+    expect(n.pushMacHeat(heat).targeted).toBe(1);
+  });
+});
+
+describe('2. he leaves: what is open and unseen goes, once', () => {
+  it('one waiting notice goes as itself, and only once', async () => {
+    chat().finish();
+    await settle();
+    gone();
+    await n.checkHeld();
+    await n.checkHeld();
+    expect(kinds()).toEqual(['turn']);
+  });
+
+  it('several go as one, led by what waits on his answer', async () => {
+    chat('other').finish();
+    const c = chat();
+    c.ask('q2');
+    chat('other').finish();
+    await settle();
+    gone();
+    await n.checkHeld();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ kind: 'notice', vault: 'proj', title: '3 things are waiting for you' });
+    expect(sent[0].conversationId).toBe(getChat(c.sessionId)!.conversationId);
+  });
+
+  it('an answered question and permission never go; an unanswered one does, even if he saw it', async () => {
+    const a = chat(); a.ask('q3');
+    const b = chat(); b.ask('p3', 'Bash');
+    const c = chat(); c.ask('q4');
+    await settle();
+    clock += 1_000;
+    setPresence('w', 'proj', c.sessionId, clock);
+    a.answer('q3'); b.answer('p3');
+    gone();
+    await n.checkHeld();
+    expect(kinds()).toEqual(['question']);
+  });
+
+  it('a reply he turned to never goes', async () => {
+    const c = chat(); c.finish();
+    await settle();
+    clock += 1_000;
+    setPresence('w', 'proj', c.sessionId, clock);
+    gone();
+    await n.checkHeld();
+    expect(sent).toEqual([]);
+  });
+
+  it('a reply that arrived in the chat in front of him is seen only if he touched the Mac after it', async () => {
+    const c = chat();
+    setPresence('w', 'proj', c.sessionId, clock - 5_000);
+    c.finish();
+    await settle();
+    // He had walked off with the window open: no input since.
+    mac = { atMac: false, lastInputAt: clock - 1_000 };
+    await n.checkHeld();
+    expect(kinds()).toEqual(['turn']);
+
+    sent = []; here();
+    setPresence('w', 'proj', c.sessionId, clock);
+    c.finish();
+    await settle();
+    clock += 1_000;
+    here();
+    await n.checkHeld();
+    gone();
+    await n.checkHeld();
+    expect(sent).toEqual([]);
+  });
+
+  it('a chat replying twice while he works is one notice', async () => {
+    const c = chat(); c.finish(); c.finish();
+    await settle();
+    gone();
+    await n.checkHeld();
+    expect(kinds()).toEqual(['turn']);
+  });
+
+  it('a read Threads post and an opened project end their notices', async () => {
+    let read = false;
+    n.pushThreadPriority({ vault: 'other', author: 'Scout', key: 'r2', seen: () => read });
+    n.pushOwnerNotice({ vault: 'proj', conversationId: null, title: 'Rapor', body: 'Hazır' });
+    read = true;
+    clock += 1_000;
+    setPresence('w', 'proj', null, clock);
+    gone();
+    await n.checkHeld();
+    expect(sent).toEqual([]);
+  });
+
+  it("the agent's own question is dropped once its record closes it, across a fresh session", () => {
+    const got: OwnerQuestionPush[] = [];
+    setOwnerQuestionSinks({ push: (q) => { got.push(q); return 0; } });
+    const item = { id: 'ask-atmac', kind: 'ask', state: 'escalated', sessionId: 'sup', createdAt: 1, ownerText: 'Ship it?' } as never;
+    announceOwnerHead(() => 'proj', { enabled: true, session: 'sup', queue: [item] }, item);
+    expect(got).toHaveLength(1);
+    expect(got[0].open?.()).toBe(true);
+    announceOwnerHead(() => 'other', { enabled: true, session: 'x', queue: [] }, null);
+    expect(got[0].open?.()).toBe(true);
+    announceOwnerHead(() => 'proj', { enabled: true, session: 'sup-2', queue: [] }, null);
+    expect(got[0].open?.()).toBe(false);
+    setOwnerQuestionSinks({ push: () => 0 });
+  });
+
+  it('notify --owner with no phone goes another way when he leaves, not before', async () => {
+    store.remove(PHONE);
+    const instead = vi.fn();
+    expect(n.pushOwnerNotice({ vault: 'proj', conversationId: null, title: 'Rapor', body: '', instead }).held).toBe(true);
+    await n.checkHeld();
+    expect(instead).not.toHaveBeenCalled();
+    gone();
+    await n.checkHeld();
+    expect(instead).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('3. he is away: as before', () => {
+  it('every notice goes at once', async () => {
+    gone();
+    chat().finish();
+    chat().ask('q5');
+    await settle();
+    expect(n.pushOwnerNotice({ vault: 'proj', conversationId: null, title: 'Rapor', body: 'Hazır' })).toMatchObject({ push: 1, held: false });
+    expect(kinds()).toEqual(['turn', 'question', 'notice']);
+  });
+});
+
+describe('4. the phone he writes from is answered there', () => {
+  it('a message written from the phone rings the phone while the Mac is in use', async () => {
+    const c = chat();
+    noteChatChannel(c.sessionId, 'phone');
+    c.finish();
+    await settle();
+    expect(kinds()).toEqual(['turn']);
+    // His next words from the Mac end that.
+    noteChatChannel(c.sessionId, 'mac');
+    c.finish();
+    await settle();
+    expect(kinds()).toEqual(['turn']);
+  });
+
+  it("a Super's turn follows the messages it answers, not his newest one", () => {
+    noteRefChannel('ph0001', 'phone');
+    noteRefChannel('mac001', 'mac');
+    noteChatChannel('sup', 'mac');
+    expect(chatAnswersPhone('sup', ['ph0001'])).toBe(true);
+    expect(chatAnswersPhone('sup', ['mac001'])).toBe(false);
+    noteChatChannel('sup', 'phone');
+    // An event turn answers nobody.
+    expect(chatAnswersPhone('sup', [])).toBe(false);
+  });
+
+  it('a result owed to a phone message is never held', () => {
+    expect(n.pushPhoneResult({ vault: 'proj', sessionId: 's', conversationId: null, ref: 'r', title: 'proj' }).targeted).toBe(1);
+  });
+
+  it('the app in front gets it in-app; closed undrawn while he is at the Mac, it waits', async () => {
+    front.beat(PHONE);
+    chat().finish();
+    await settle();
+    expect(front.beat(PHONE)).toHaveLength(1);
+    front.away(PHONE);
+    expect(sent).toEqual([]);
+    gone();
+    await n.checkHeld();
+    expect(kinds()).toEqual(['turn']);
+  });
+});
+
+describe('5. the Mac cannot be read: send', () => {
+  it('unknown at the notice, and unknown while one waits', async () => {
+    mac = null;
+    chat().finish();
+    await settle();
+    expect(kinds()).toEqual(['turn']);
+    here();
+    chat().finish();
+    await settle();
+    mac = null;
+    await n.checkHeld();
+    expect(kinds()).toEqual(['turn', 'turn']);
+  });
+});
+
+describe('6. reading the Mac', () => {
+  const session = (o: { locked?: boolean; onConsole?: boolean; uid?: number }) => `  "IOConsoleLocked" = ${o.locked ? 'Yes' : 'No'}\n  "IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=${o.onConsole === false ? 'No' : 'Yes'},"kCGSSessionUserNameKey"="me","kCGSSessionUserIDKey"=${o.uid ?? 501}})\n`;
+  const input = (ms: number) => `  |   "HIDIdleTime" = ${ms * 1e6}\n`;
+  const now = 1_000_000_000;
+
+  it('unlocked with recent input is at the Mac', () => {
+    expect(parseMacActivity(session({}), input(5_000), 501, now)).toEqual({ atMac: true, lastInputAt: now - 5_000 });
+  });
+  it('locked, idle, or another person on the screen is not', () => {
+    expect(parseMacActivity(session({ locked: true }), input(5_000), 501, now)?.atMac).toBe(false);
+    expect(parseMacActivity(session({}), input(AT_MAC_IDLE_MS), 501, now)?.atMac).toBe(false);
+    expect(parseMacActivity(session({ onConsole: false }), input(5_000), 501, now)?.atMac).toBe(false);
+    expect(parseMacActivity(session({ uid: 5010 }), input(5_000), 501, now)?.atMac).toBe(false);
+  });
+  it('anything unexpected is unknown', () => {
+    expect(parseMacActivity('', input(1), 501, now)).toBeNull();
+    expect(parseMacActivity(session({}), 'nothing', 501, now)).toBeNull();
+  });
+});
+
+describe('a background step is not a finished job', () => {
+  const bg = (...ids: string[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: ids.map((id) => ({ task_id: id, task_type: 'local_agent', description: id })) });
+  it('a wake with other jobs still running is a step; the last one is the end', () => {
+    const c = chat();
+    c.h.userSent('run both');
+    c.h.observe(bg('one', 'two'));
+    c.h.observe({ type: 'result', subtype: 'success' });
+    // His own message was answered: news, jobs running or not.
+    expect(isBackgroundStep(getChat(c.sessionId)!)).toBe(false);
+    c.h.observe(bg('two'));
+    c.h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'one is done' }] } });
+    c.h.observe({ type: 'result', subtype: 'success' });
+    expect(isBackgroundStep(getChat(c.sessionId)!)).toBe(true);
+    c.h.observe(bg());
+    c.h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'both done' }] } });
+    c.h.observe({ type: 'result', subtype: 'success' });
+    expect(isBackgroundStep(getChat(c.sessionId)!)).toBe(false);
+  });
+});

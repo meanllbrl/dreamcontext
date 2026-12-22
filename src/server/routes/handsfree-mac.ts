@@ -23,8 +23,8 @@ import { EdgeClient, edgeOrigin } from '../../lib/handsfree/mac/edge-client.js';
 import { setMacPhoneSource } from '../handsfree-login.js';
 import { phoneDeviceShowing, releasePhoneSessions } from './agent-chat.js';
 import { landPhoneRosterOnDesktop } from './agent-sessions.js';
-import { getChat, onChatChange } from '../../lib/assistant/chat-registry.js';
-import { channelIs, setPhoneResultSink } from '../../lib/owner-channel.js';
+import { getChat, isBackgroundStep, onChatChange } from '../../lib/assistant/chat-registry.js';
+import { channelIs, chatAnswersPhone, setPhoneResultSink } from '../../lib/owner-channel.js';
 import { telegramHub } from '../telegram/hub.js';
 import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
 import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree/mac/push.js';
@@ -34,8 +34,11 @@ import { phoneFront, phoneInFront, setPhoneCarries } from '../../lib/handsfree/m
 import { setPhoneCarriesAgent } from '../../lib/telegram/back-at-mac.js';
 import { setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
 import { setThreadPrioritySink } from '../../lib/threads/notify.js';
-import { isMainWork, memberTurnOrigin, superKnownLanguage } from '../../lib/super/inbox.js';
-import { finishIsOwnerNews } from '../../lib/assistant/notch-inbox.js';
+import { isMainWork, memberTurnOrigin, superKnownLanguage, superTurnRefs } from '../../lib/super/inbox.js';
+import { finishIsOwnerNews, lookedAtSince } from '../../lib/assistant/notch-inbox.js';
+import { macActivity, pollMacActivity, type MacActivity } from '../../lib/handsfree/mac/at-mac.js';
+import { postReadMark } from '../../lib/threads/read.js';
+import { sendOwnerNotice } from '../../lib/telegram/owner-notice.js';
 import { sessionSpeaker } from '../../lib/agent-identity.js';
 import { MacModeError, MacSession, type MacSessionDeps } from '../../lib/handsfree/mac/session.js';
 import { isValidHostname } from '../../lib/handsfree/mac/tunnel.js';
@@ -110,6 +113,8 @@ function notify(title: string, body: string): void {
 function verifyPushSeam(): void {
   const origin = process.env.DREAMCONTEXT_MAC_VERIFY_PUSH_ORIGIN;
   if (!origin || !isScratchHome()) return;
+  // A verify runs at a Mac somebody is using: his keyboard must not hold its pushes.
+  activityOverride ??= () => null;
   try { if (/^http:\/\/127\.0\.0\.1:\d+$/.test(new URL(origin).origin)) setVerifyPushOrigin(new URL(origin).origin); } catch { /* not a URL */ }
 }
 
@@ -432,9 +437,15 @@ export const handsfreeMacRoutes = {
     try { conversationId = superEntry(join(vault.path, '_dream_context'), member ? `m:${member}` : 'main').session ?? null; } catch { /* the project page */ }
     const r = armPushNotifier().pushOwnerNotice({
       vault: vault.name, conversationId, title: b.title, body: typeof b.body === 'string' ? b.body : '', who: member ? 'member' : 'super',
+      // Held while he is at the Mac, and no phone to take it once he leaves: his bot does.
+      ...(b.telegramLater === true ? { instead: () => {
+        void sendOwnerNotice({ contextRoot: join(vault.path, '_dream_context'), member, title: b.title as string, body: typeof b.body === 'string' ? b.body : '' })
+          .then((t) => { if (!t.sent) console.warn(`[handsfree-push] a held notice reached no channel: ${t.why}`); })
+          .catch((err) => { console.warn('[handsfree-push] a held notice failed on Telegram:', (err as Error)?.message ?? err); });
+      } } : {}),
     });
     const pushed = await r.done;
-    sendJson(res, 200, { push: r.push, pushed, inApp: r.inApp, inAppCovered: r.inAppCovered, why: r.why });
+    sendJson(res, 200, { push: r.push, pushed, inApp: r.inApp, inAppCovered: r.inAppCovered, held: r.held, why: r.why });
   }),
   fixedSetup: guarded(async (req, res) => {
     const b = await parseJsonBody(req);
@@ -462,6 +473,8 @@ export const handsfreeMacRoutes = {
 let pushStore: PushStore | null = null;
 let vapid: VapidKeys | null = null;
 let pushSendOverride: PushNotifierDeps['send'] | null = null;
+/** Tests and the verify seam only: the owner's real keyboard must not decide them. */
+let activityOverride: (() => MacActivity | null) | null = null;
 
 /** The phones' subscriptions (`~/.dreamcontext/handsfree-mac/push.json`, 0600). */
 export function macPushStore(): PushStore {
@@ -475,10 +488,11 @@ function macVapid(): VapidKeys {
 }
 
 /** Tests only: a store over a scratch dir, and a fake push service. */
-export function setPushForTests(next: { store?: PushStore | null; vapid?: VapidKeys | null; send?: PushNotifierDeps['send'] | null }): void {
+export function setPushForTests(next: { store?: PushStore | null; vapid?: VapidKeys | null; send?: PushNotifierDeps['send'] | null; activity?: (() => MacActivity | null) | null }): void {
   if (next.store !== undefined) pushStore = next.store;
   if (next.vapid !== undefined) vapid = next.vapid;
   if (next.send !== undefined) pushSendOverride = next.send;
+  if (next.activity !== undefined) activityOverride = next.activity;
 }
 
 let notifier: PushNotifier | null = null;
@@ -552,7 +566,13 @@ export function armPushNotifier(): PushNotifier {
       // (`super-questions`, main's record), as before; a member's own chat only when main has none.
       return ref ? { session: superEntry(ref.root, 'main').session ?? superEntry(ref.root, ref.superId).session } : null;
     },
-    turnIsNews: (e) => finishIsOwnerNews(e),
+    // A step of background work ending is not the job's end: the notch keeps one row for it, the
+    // phone must not ring for each (owner 2026-12-22).
+    turnIsNews: (e) => finishIsOwnerNews(e) && !isBackgroundStep(e),
+    macActivity: () => (activityOverride ?? macActivity)(),
+    pollMacActivity: async () => (activityOverride ? activityOverride() : pollMacActivity()),
+    seenOnMac: (where, since, input) => lookedAtSince(where, since, input),
+    answersPhone: (sid) => chatAnswersPhone(sid, superTurnRefs(sid)),
     // Who a Super session speaks as (agent-identity.ts): a member by its name, the project's
     // main agent by the project's name (owner 2026-12-13: never "Super" on the phone).
     memberOf: (sid) => {
@@ -589,7 +609,8 @@ export function armPushNotifier(): PushNotifier {
   });
   // A Threads Priority post (plan threads C8): the server's post write is the one caller.
   setThreadPrioritySink((p) => {
-    const r = n.pushThreadPriority(p);
+    const { ref } = p;
+    const r = n.pushThreadPriority({ vault: p.vault, author: p.author, ...(ref ? { key: ref, seen: () => postReadMark(ref) !== null } : {}) });
     void r.done.catch((err) => { console.warn('[handsfree-push] thread priority failed:', (err as Error)?.message ?? err); });
     return r.targeted;
   });

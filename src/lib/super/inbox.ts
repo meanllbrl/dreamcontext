@@ -5097,6 +5097,14 @@ function noticeFactsOf(sessionId: string): { key: string; origin: NoticeOrigin; 
   };
 }
 
+/** The owner messages the Super's current (or just-ended) turn answers; null = not a Super session.
+ *  An event turn answers none. */
+export function superTurnRefs(sessionId: string): readonly string[] | null {
+  const f = noticeFactsOf(sessionId);
+  if (!f) return null;
+  return f.origin === 'event' ? [] : f.refs;
+}
+
 /** Does the running turn count so far (Telegram's sound, decided at emit time, C7)? */
 export function superTurnCountsSoFar(sessionId: string): boolean {
   const f = noticeFactsOf(sessionId);
