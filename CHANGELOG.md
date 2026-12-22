@@ -13,6 +13,7 @@ Stable release.
 - **Slack tags people.** An agent's @Name and mentions now reach Slack as real tags; a name that matches no member tags no one.
 - **Large web pages open.** A page over 8 MB opens in the stage, the inline reader and full screen.
 - **A quiet phone while you work at the Mac.** When you leave, only what is still open arrives, once; an answer to something you wrote from the phone still goes to the phone.
+- **Threads on the phone.** Rows keep their full height, scheduled jobs without an agent sit under the project's own row, and the strip lists channels and "+" instead of projects.
 - **Finished jobs stop waiting.** A job with a green browser check no longer queues for a second look at the same code, and a job cannot hold the whole Mac with a hidden full test run.
 - **Codex Super in Bypass** no longer asks you to approve its own app tools, and server blocks no longer show in your chat bubble.
 - **Plans name what they leave out.** What a new thing lacks beside similar ones is built or told to you.
