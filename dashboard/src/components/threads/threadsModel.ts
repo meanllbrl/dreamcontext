@@ -204,11 +204,12 @@ export function targetsPath(ref: string): string {
 
 export type Translate = (key: string) => string;
 
-/** The one kind a post names under it: "Needs your yes" (it asks him something). "Report",
+/** The one kind a post names under it: "Needs your yes" (it asks him something) while it is open;
+ *  once closed, how it closed ("You answered", "Closed by your newer answer"). "Report",
  *  "Announcement" and "Routine" say nothing he can act on: no label (owner review, 16 Dec). */
-export function kindLabel(kind: ThreadPostKind | null, t: Translate): string | null {
+export function kindLabel(kind: ThreadPostKind | null, t: Translate, state: QuestionState = 'open'): string | null {
   if (kind !== 'needs-yes') return null;
-  return t(`threads.kind.${kind}`);
+  return t(state === 'open' ? 'threads.kind.needs-yes' : `threads.question.${state}`);
 }
 
 /** The author's "from" words beside the name: the project, "<project> team" for a member, and
@@ -776,19 +777,55 @@ export function phoneChannelChips(summary: UnreadSummary | undefined, allLabel: 
   ];
 }
 
+/** Where a question to him stands. `answered`: he said something under it. `passed`: he answered a
+ *  newer question of the same routine agent, so this one is not asked again. */
+export type QuestionState = 'open' | 'answered' | 'passed';
+
 /**
- * The post the phone's "Needs your yes" card asks about (telefon A + C's card): the newest
- * needs-yes post in the shown feed that an agent wrote, in an open channel, that he has not said
- * anything under yet (`answered` holds the ones he just answered from the card, before the feed
- * catches up). Null: no card.
+ * Every needs-yes post an agent wrote, with where it stands: THE one rule the card, the mark on the
+ * post and the mark on the agent's row all read, on the phone and the Mac, so an answer closes a
+ * question everywhere at once.
+ *
+ * Which older questions a newer answer closes (owner 23 Dec): only a ROUTINE's (a scheduled run's),
+ * and only of the same agent in the same project (`fromId`: Doc's night and morning runs are one
+ * Doc). A routine asks again with fresh facts, so his newest word is the one that holds. A post an
+ * agent wrote from a session (a Super's, a member's own) is a question of its own: it stays open
+ * until he answers that one. A newer question he has NOT answered closes nothing. A closed question
+ * stays readable on its post, which says how it closed.
+ *
+ * `posts` must be the whole feed, not a filtered slice (the newer answer may be outside it).
+ * `answered`: the ones he just answered, before the feed catches up.
  */
-export function pendingYes(posts: readonly FeedPost[], answered: ReadonlySet<string> = new Set()): FeedPost | null {
-  let best: FeedPost | null = null;
-  for (const p of posts) {
-    if (p.postKind !== 'needs-yes' || p.author.kind === 'owner' || p.channelArchived || answered.has(p.ref)) continue;
-    if ((p.said ?? []).some((s) => s.kind === 'owner')) continue;
-    if (!best || p.at > best.at) best = p;
+export function questionStates(posts: readonly FeedPost[], answered: ReadonlySet<string> = new Set()): Map<string, QuestionState> {
+  const out = new Map<string, QuestionState>();
+  const asks = posts.filter((p) => p.postKind === 'needs-yes' && p.author.kind !== 'owner');
+  const latest = new Map<string, string>();
+  for (const p of asks) {
+    const his = answered.has(p.ref) || (p.said ?? []).some((s) => s.kind === 'owner')
+      || p.replies.some((r) => !isHidden(r) && r.author.kind === 'owner');
+    out.set(p.ref, his ? 'answered' : 'open');
+    if (!his || p.source !== 'run') continue;
+    const who = fromId(p).id;
+    if (p.at > (latest.get(who) ?? '')) latest.set(who, p.at);
   }
+  for (const p of asks) {
+    if (out.get(p.ref) === 'open' && p.source === 'run' && p.at < (latest.get(fromId(p).id) ?? '')) out.set(p.ref, 'passed');
+  }
+  return out;
+}
+
+/** Does this post still wait on him (an archived channel's never asks)? */
+export function stillAsks(post: FeedPost, states: ReadonlyMap<string, QuestionState>): boolean {
+  return !post.channelArchived && states.get(post.ref) === 'open';
+}
+
+/**
+ * The post the phone's "Needs your yes" card asks about (telefon A + C's card): the newest open
+ * question among `posts`. `states` come from the whole feed ({@link questionStates}). Null: no card.
+ */
+export function pendingYes(posts: readonly FeedPost[], states: ReadonlyMap<string, QuestionState> = questionStates(posts)): FeedPost | null {
+  let best: FeedPost | null = null;
+  for (const p of posts) if (stillAsks(p, states) && (!best || p.at > best.at)) best = p;
   return best;
 }
 

@@ -1,5 +1,5 @@
 import { useI18n } from '../../context/I18nContext';
-import { channelDisplay, postChannel, type ChannelSummary, type FeedPost } from './threadsModel';
+import { channelDisplay, dayLabel, postChannel, type ChannelSummary, type FeedPost } from './threadsModel';
 
 /** What he answered from the card. */
 export type YesWord = 'yes' | 'no';
@@ -14,7 +14,8 @@ export type YesWord = 'yes' | 'no';
  * `ThreadsInstance`, so leaving the feed (a thread, a channel) never forgets an answer and a card
  * drawn again for an answered post never asks again. After an answer it says what went ("Yes
  * sent") with Open and OK; OK sits where Open was, never under the finger that pressed Yes, and
- * only OK brings the next waiting post.
+ * only OK brings the next waiting post. It says whose question it is and from which day, so an
+ * older one is never taken for the one he just answered.
  */
 export function NeedsYesCard({ post, channels, sent, pending, error, onAnswer, onOpen, onDone }: {
   post: FeedPost;
@@ -29,7 +30,7 @@ export function NeedsYesCard({ post, channels, sent, pending, error, onAnswer, o
   /** OK after an answer: the next waiting post may show. */
   onDone(): void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const channel = postChannel(post, channels);
   return (
     <section className={`th-yes${sent ? ' is-sent' : ''}`} data-testid="threads-needs-yes" data-sent={sent ?? undefined} aria-label={t('threads.kind.needs-yes')}>
@@ -37,6 +38,7 @@ export function NeedsYesCard({ post, channels, sent, pending, error, onAnswer, o
         {sent ? t(sent === 'yes' ? 'threads.yes.sentYes' : 'threads.yes.sentNo') : t('threads.kind.needs-yes')}
         {channel && <> · #{channelDisplay(channel.name)}</>}
       </small>
+      <small className="th-yes-who" data-testid="threads-yes-who">{post.author.name} · {dayLabel(post.at, new Date(), t, locale)}</small>
       <b className="th-yes-t">{post.title}</b>
       <div className="th-yes-row">
         {sent ? (

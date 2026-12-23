@@ -11,7 +11,7 @@ import { ThreadSendBox } from './ThreadSendBox';
 import { conversationBoxId } from './threadQuote';
 import { NeedsYesCard, type YesWord } from './NeedsYesCard';
 import { ThreadContent } from './ThreadMessage';
-import { dayLabel, hhmm, kindLabel, replyFoot, unreadSignature, type ChannelSummary, type FeedPost } from './threadsModel';
+import { dayLabel, hhmm, kindLabel, replyFoot, unreadSignature, type ChannelSummary, type FeedPost, type QuestionState } from './threadsModel';
 import { conversationItems, globalSlugs, isOtherSpeaker, replyName, replyTarget, superInstead, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
 import { threadsRowAvatar } from './PhoneThreadsList';
 
@@ -24,7 +24,7 @@ import { threadsRowAvatar } from './PhoneThreadsList';
  * thread's own send path); "N replies ›" opens that post's thread; the header's chat button opens
  * the agent's own chat. A post waiting on his yes keeps its Yes / No card.
  */
-export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watching, yes }: {
+export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watching, yes, questions }: {
   row: ThreadsAgentRow;
   channels: readonly ChannelSummary[];
   onBack(): void;
@@ -32,6 +32,8 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
   onSeen(items: SeenItem[]): Promise<unknown> | void;
   /** The conversation is in front of him (not under a thread, Threads not in the background). */
   watching: boolean;
+  /** Where each question stands (`questionStates`). */
+  questions: ReadonlyMap<string, QuestionState>;
   /** The Yes / No card's state, held by the window (it outlives this screen). */
   yes: {
     post: FeedPost | null;
@@ -120,7 +122,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
                 );
               }
               const p = it.post;
-              const kind = kindLabel(p.postKind, t);
+              const kind = kindLabel(p.postKind, t, questions.get(p.ref));
               const foot = replyFoot(p);
               return (
                 <article key={it.key} className={`th-pcard${p.unread ? ' is-unread' : ''}${p.priority === 'priority' ? ' is-priority' : ''}`}

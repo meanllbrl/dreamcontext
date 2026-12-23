@@ -24,7 +24,7 @@ import { useThreadPanelEdge } from './useThreadPanelEdge';
 import { quoteIntoThread } from './threadQuote';
 import { superInstead, threadsByAgent, type ThreadsAgentRow } from './phoneThreadsModel';
 import {
-  EMPTY_FILTERS, THREAD_OVERLAY_PX, feedInFront, isNewView, localDay, pendingYes, phoneBack, phoneChannelChips, sayErrorKey, selectionGone,
+  EMPTY_FILTERS, THREAD_OVERLAY_PX, feedInFront, isNewView, localDay, pendingYes, phoneBack, questionStates, phoneChannelChips, sayErrorKey, selectionGone,
   type ChannelSel, type FeedFilterState, type FeedPost, type PhoneStep, type ThreadsTarget,
 } from './threadsModel';
 import '../sleepy/ChatPane.css';
@@ -163,10 +163,15 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const retryFeed = useRetryThreadsFeed();
   const posts = useMemo(() => feedQ.data?.posts ?? [], [feedQ.data]);
   const failed = feedQ.data?.failed ?? [];
-  const agentRows = useMemo(() => (list ? threadsByAgent(posts).rows : []), [list, posts]);
+  // Where each question to him stands, read from the WHOLE feed (a filtered one may not hold the
+  // newer answer that closed an older question); the same query as the feed when nothing filters it.
+  const wholeQ = useThreadsFeed('all', EMPTY_FILTERS);
+  const whole = wholeQ.data?.posts ?? posts;
+  const questions = useMemo(() => questionStates(whole, answered), [whole, answered]);
+  const agentRows = useMemo(() => (list ? threadsByAgent(posts, null, questions).rows : []), [list, posts, questions]);
   // The strip narrows the list to one open channel; a conversation still opens whole.
   const listSel: ChannelSel = channel && !channel.archived ? channel.id : 'all';
-  const listRows = useMemo(() => (list && listSel !== 'all' ? threadsByAgent(posts, listSel).rows : agentRows), [list, listSel, posts, agentRows]);
+  const listRows = useMemo(() => (list && listSel !== 'all' ? threadsByAgent(posts, listSel, questions).rows : agentRows), [list, listSel, posts, agentRows, questions]);
   // The open conversation; kept as last seen when a refresh no longer lists it (never torn away).
   const lastChat = useRef<ThreadsAgentRow | null>(null);
   const chatRow = chatId ? agentRows.find((r) => r.id === chatId) ?? (lastChat.current?.id === chatId ? lastChat.current : null) : null;
@@ -235,7 +240,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   );
   // A tab's feed stays mounted under a thread: the card stays too, so the way back finds the feed
   // exactly as it was left (no card coming back on top and shifting the list).
-  const waiting = phone && (step === 'feed' || tab) ? held?.post ?? pendingYes(posts, answered) : null;
+  const waiting = phone && (step === 'feed' || tab) ? held?.post ?? pendingYes(posts, questions) : null;
   const answerYes = (post: FeedPost, word: YesWord) => {
     setYesError(null);
     const to = superInstead(post);
@@ -297,6 +302,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         ownsComposer={!phone}
         sentRef={sentRef}
         onComment={(ref, who, at, selected) => { open(ref); quoteIntoThread(ref, who, at, selected); }}
+        questions={questions}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
         composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} project={project} onSent={setSentRef} />}
       />
@@ -321,12 +327,12 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
             <div className="th-layer th-layer--chat" ref={chatLayerRef} data-shown={step === 'feed' ? 'true' : 'false'}
               inert={step !== 'feed' || undefined} aria-hidden={step !== 'feed' || undefined}>
               <PhoneThreadsChat key={chatRow.id} row={chatRow} channels={channels} onBack={back} onThread={open}
-                onSeen={markSeen.mutateAsync} watching={shown && step === 'feed'}
+                onSeen={markSeen.mutateAsync} watching={shown && step === 'feed'} questions={questions}
                 yes={{
-                  post: held?.post ?? pendingYes(chatRow.posts, answered),
+                  post: held?.post ?? pendingYes(chatRow.posts, questions),
                   sent: held ? held.word : null,
                   pending: yesSay.isPending,
-                  error: yesError && yesError.ref === (held?.post ?? pendingYes(chatRow.posts, answered))?.ref ? yesError.text : null,
+                  error: yesError && yesError.ref === (held?.post ?? pendingYes(chatRow.posts, questions))?.ref ? yesError.text : null,
                   onAnswer: answerYes,
                   onDone: () => setHeld(null),
                 }} />

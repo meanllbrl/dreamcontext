@@ -4,7 +4,7 @@
  * `/api/threads/say` records what was sent (`window.__said`). `?theme=dark|light`.
  * The microphone: WebKit has no fake device, so `getUserMedia` answers a quiet oscillator.
  */
-import { addUnread, detailFor, feedFor, markRead, unread } from './feed';
+import { addUnread, detailFor, feedFor, markRead, say, unreadNow } from './feed';
 
 const w = window as unknown as Record<string, unknown>;
 const params = new URLSearchParams(location.search);
@@ -29,9 +29,11 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (!path.startsWith('/api/')) return realFetch(input, init);
   if (path.startsWith('/api/agent/capabilities')) return json({ dictation: true });
   if (path.startsWith('/api/threads/targets')) return json({ targets });
-  if (path.startsWith('/api/threads/say')) { said.push(JSON.parse(String(init?.body ?? 'null'))); return json({ ok: true, handoffs: [] }, 202); }
+  // `window.__failSay = true`: the send does not reach the server.
+  if (path.startsWith('/api/threads/say') && w.__failSay) return json({ error: 'write_failed' }, 500);
+  if (path.startsWith('/api/threads/say')) { const b = JSON.parse(String(init?.body ?? 'null')); said.push(b); say(b); return json({ ok: true, handoffs: [] }, 202); }
   // `?view=window` (telefon A): the whole Threads window over a sample feed.
-  if (path.startsWith('/api/threads/unread')) return json(unread);
+  if (path.startsWith('/api/threads/unread')) return json(unreadNow());
   if (path.startsWith('/api/threads/read')) {
     ((window as unknown as { __seen?: string[] }).__seen ??= []).push(String(init?.body ?? ''));
     // `?slowread=1`: the server answers 1.5 s later (a slow tunnel), so a mark that waits for it shows.

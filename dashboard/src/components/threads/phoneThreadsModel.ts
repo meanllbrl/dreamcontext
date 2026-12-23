@@ -9,7 +9,7 @@
  * (`noAgent`, told by the server: a scheduled job that names only itself, a deleted agent). His own channel message goes to the first agent
  * he tagged in it (it is his side of that conversation); one that reached no one has no row.
  */
-import { initials, isHidden, tintSlot, type FeedAuthor, type FeedPost, type FeedReply } from './threadsModel';
+import { initials, isHidden, questionStates, stillAsks, tintSlot, type FeedAuthor, type FeedPost, type FeedReply, type QuestionState } from './threadsModel';
 
 export type ThreadsAgentKind = 'super' | 'member' | 'global';
 
@@ -28,7 +28,7 @@ export interface ThreadsAgentRow {
   last: { title: string; snippet: string; at: string; file?: true };
   /** Unread posts in this conversation. */
   unread: number;
-  /** A post here waits on his yes (unread, or nothing said by him under it yet). */
+  /** A post here still waits on his yes (`questionStates`). */
   asking: boolean;
   /** Newest activity in the conversation (posts and what was said under them). */
   at: string;
@@ -107,11 +107,6 @@ export function snippetOf(post: FeedPost): { title: string; snippet: string } {
   return { title, snippet };
 }
 
-function waitsOnHim(post: FeedPost): boolean {
-  if (post.postKind !== 'needs-yes' || post.author.kind === 'owner' || post.channelArchived) return false;
-  return !(post.said ?? []).some((s) => s.kind === 'owner');
-}
-
 /** A name for the row: the project for its Super (the Chats list's way), else the agent's own. */
 function nameOf(kind: ThreadsAgentKind, vault: string, posts: readonly FeedPost[], slug: string | null): string {
   if (kind === 'super') return vault;
@@ -150,7 +145,7 @@ export function globalSlugs(posts: readonly FeedPost[]): Set<string> {
  * With a `channel`: only the agents with posts in it, each row made of those posts alone (its name
  * and face still come from everything the agent wrote).
  */
-export function threadsByAgent(posts: readonly FeedPost[], channel: string | null = null): { rows: ThreadsAgentRow[]; total: number } {
+export function threadsByAgent(posts: readonly FeedPost[], channel: string | null = null, states: ReadonlyMap<string, QuestionState> = questionStates(posts)): { rows: ThreadsAgentRow[]; total: number } {
   const groups = new Map<string, { key: ConversationKey; posts: FeedPost[] }>();
   const globals = globalSlugs(posts);
   let total = 0;
@@ -182,7 +177,7 @@ export function threadsByAgent(posts: readonly FeedPost[], channel: string | nul
       face: faceOf(key.kind, everyAgent, newest, key.slug ?? vault),
       last: { title, snippet, at: newest.at, ...(newest.files?.length ? { file: true as const } : {}) },
       unread: list.filter((p) => p.unread).length,
-      asking: list.some(waitsOnHim),
+      asking: list.some((p) => stillAsks(p, states)),
       at: list.reduce((m, p) => { const a = postActivity(p); return a > m ? a : m; }, ''),
       posts: list,
     });

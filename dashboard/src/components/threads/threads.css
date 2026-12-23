@@ -348,6 +348,7 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
   border: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent); background: var(--color-warning-subtle);
 }
 .threads-window[data-phone] .th-yes-k { display: block; margin-bottom: 4px; font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); color: var(--color-warning-ink); }
+.threads-window[data-phone] .th-yes-who { display: block; margin-bottom: 4px; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
 .threads-window[data-phone] .th-yes-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-bottom: 10px; font-size: var(--font-size-base); line-height: 1.3; color: var(--color-text); }
 .threads-window[data-phone] .th-yes-row { display: flex; gap: 8px; }
 .threads-window[data-phone] .th-yes-row .pg-filter-chip { flex: 1; height: 44px; justify-content: center; font-size: var(--font-size-base); }
