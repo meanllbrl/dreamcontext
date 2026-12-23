@@ -9,7 +9,7 @@ import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, L
 import { bubbleOnTakeEvent, dropPendingVoice, heldState, nextVoiceToSend, patchHeld, publishPendingVoice, readPendingVoice, stopPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
 import { clockOf, deleteMacTake, settleMacTakes, takeAudioUrl } from '../../../lib/voice/liveTake';
 import {
-  NO_TAKE, takeReducer, takeFace, sendIsDoubleClick, lockKeyOf, escCancelsHeld,
+  NO_TAKE, takeReducer, takeFace, edgeFace, latchAct, sendIsDoubleClick, lockKeyOf, escCancelsHeld,
   type TakeAction, type TakeBy, type TakeFace, type TakeHold, type TakeState,
 } from '../../../lib/voice/takeState';
 import { cancelNativeTake } from '../../../lib/voice/nativeMic';
@@ -2652,8 +2652,6 @@ export function Composer({
    *  inside a real gesture handler. */
   /** The next `idle` is the thrown away take's, not the one just begun. */
   const freshPressRef = useRef(false);
-  /** Thrown away before the microphone had opened: done once it has. */
-  const dropPendingRef = useRef(false);
   /** False: nothing began. `hotkey`: the shell opened this take at the hotkey's press. */
   const startTake = useCallback((hotkey = false): boolean => {
     const again = recRef.current.dropped !== null;
@@ -2663,7 +2661,6 @@ export function Composer({
     if (micPressAction(micStepsRef.current, { dictationFixable: micSettingsRef.current }) === 'open-menu') { setMicMenuOpen(true); return false; }
     // The one he threw away a moment ago goes for good: this press is the next.
     if (again) { voice.cancel(); freshPressRef.current = true; }
-    dropPendingRef.current = false;
     setVoiceNotice('');
     draftAtTakeRef.current = liveRef.current.draft;
     session.bargeInSpeech?.();
@@ -2690,7 +2687,8 @@ export function Composer({
 
   const endTake = useCallback(() => {
     if (!voiceEnabled) return;
-    act({ type: 'finish' });
+    // A release is heard by every composer: one with no take has nothing to finish.
+    if (recRef.current !== NO_TAKE || faceRef.current !== 'none') act({ type: 'finish' });
     voice.stop();
   }, [voiceEnabled, voice, act]);
 
@@ -2764,27 +2762,30 @@ export function Composer({
   // ── The desktop's recorder (owner 2026-12-23): the same gestures, in the toolbar's row ──────
   // A click records hands free, a second click in the same place is Send. A hold records while
   // held; up locks, left throws away, and letting go anywhere else ends it, as it always did.
-  const beginTake = useCallback((by: TakeBy, locked: boolean, at: { x: number; y: number; id: number } = { x: 0, y: 0, id: -1 }) => {
-    if (!startTake(by === 'global')) return;
+  const beginTake = useCallback((by: TakeBy, locked: boolean, at: { x: number; y: number; id: number } = { x: 0, y: 0, id: -1 }): boolean => {
+    if (!startTake(by === 'global')) return false;
     act({ type: 'press', hold: { by, locked, ...at, at: Date.now() } });
+    return true;
   }, [startTake, act]);
   const lockTake = useCallback(() => act({ type: 'lock', now: Date.now() }), [act]);
-  /** The face a chord's edge is read against. A lock counts from the key itself: the release can
-   *  come before the next render, or while the microphone is still opening. */
-  const faceForEdge = useCallback((edge: 'pressed' | 'released'): TakeFace => (
-    edge === 'released' && recRef.current.take?.locked ? 'locked' : faceRef.current), []);
-  /** Cancel never loses a take at once: it is paused, and Undo stands for a few seconds. */
-  const dropTake = useCallback(() => {
+  // A take that paused under his hand (he left the chat, a press elsewhere, the limit) is held by
+  // nobody from there on: it goes on hands free, with the row's buttons, whoever lets go of what.
+  useLayoutEffect(() => { if (macRec && voice.paused) lockTake(); }, [macRec, voice.paused, lockTake]);
+  const faceForEdge = useCallback((edge: 'pressed' | 'released'): TakeFace => edgeFace(recRef.current, faceRef.current, edge), []);
+  /** Cancel never loses a take at once: it is paused, and Undo stands for a few seconds. Only where
+   *  he can see that Undo. False: this chat is not on screen, and its take stays. */
+  const dropTake = useCallback((): boolean => {
+    if (!onScreen(rootRef.current)) return false;
     haptic('medium');
-    if (voice.state !== 'recording') { dropPendingRef.current = true; act({ type: 'end' }); return; }
+    if (voice.state !== 'recording') { act({ type: 'dropOnOpen' }); return true; }
     voice.pause();
     act({ type: 'drop', now: Date.now() });
+    return true;
   }, [voice, act]);
+  // The microphone opened for a take thrown away meanwhile. If he left the chat too, it stays.
   useEffect(() => {
-    if (voice.state !== 'recording' || !dropPendingRef.current) return;
-    dropPendingRef.current = false;
-    dropTake();
-  }, [voice.state, dropTake]);
+    if (voice.state === 'recording' && recRef.current.dropping && !dropTake()) act({ type: 'end' });
+  }, [voice.state, dropTake, act]);
   const cancelVoiceRef = useRef(voice.cancel);
   cancelVoiceRef.current = voice.cancel;
   const droppedUntil = rec.dropped?.until ?? 0;
@@ -2908,22 +2909,24 @@ export function Composer({
     const mode = effectiveMode(pushToTalk, pushToTalkMode);
     const latch = isLatchKey(chord.code);
 
-    const apply = (edge: 'pressed' | 'released') => {
+    /** True when a take began. */
+    const apply = (edge: 'pressed' | 'released'): boolean => {
       const what = pushToTalkAction({ edge, mode, summon: true }, edge === 'released' || ownsPushToTalk(rootRef.current), faceForEdge(edge));
       if (what === 'stop') endTake();
-      else if (what) beginTake('chord', mode === 'toggle');
+      return !!what && what !== 'stop' && beginTake('chord', mode === 'toggle');
     };
     /** Toggle: start if idle, end if recording — ignoring anything inside the debounce. */
-    const flip = () => {
+    const flip = (e: KeyboardEvent) => {
       const now = Date.now();
       if (now - lastFlipRef.current < 250) return;
       lastFlipRef.current = now;
-      const running = faceRef.current !== 'none' && faceRef.current !== 'dropped';
-      if (latch && latchLitRef.current) {
-        latchLitRef.current = false;
-        if (!running) return;
-      } else if (latch && !running) latchLitRef.current = true;
-      apply('pressed');
+      if (!latch) { apply('pressed'); return; }
+      const f = faceForEdge('released');
+      const what = latchAct({
+        down: e.type === 'keydown', light: e.getModifierState('CapsLock'), lit: latchLitRef.current, running: f !== 'none' && f !== 'dropped',
+      });
+      if (what === 'end') endTake();
+      latchLitRef.current = what === 'press' && apply('pressed');
     };
 
     const down = (e: KeyboardEvent) => {
@@ -2944,7 +2947,7 @@ export function Composer({
       if (!ownsPushToTalk(rootRef.current)) return;
       e.preventDefault();
       chordClaimedRef.current = true;
-      if (mode === 'toggle') flip();
+      if (mode === 'toggle') flip(e);
       else if (phoneVoice) startTake();
       else apply('pressed');
     };
@@ -2958,7 +2961,7 @@ export function Composer({
       if (mode === 'toggle') {
         // The latch's "off" press IS a keyup. Any other key's keyup ends nothing in toggle
         // mode — that is the entire difference from hold.
-        if (latch && e.code === chord.code) flip();
+        if (latch && e.code === chord.code) flip(e);
         return;
       }
       // Released on the base key or on ANY of the chord's modifiers — letting go of ⌥ first
@@ -3013,10 +3016,10 @@ export function Composer({
       const isHeld = !!r && !r.locked && faceRef.current !== 'paused';
       if (!isHeld && (menuUpRef.current || !rootRef.current?.contains(takeCardForKey()))) return;
       if (e.key === 'Escape') {
+        if (!dropTake()) return;
         e.preventDefault();
         e.stopImmediatePropagation();
         holdEsc();
-        dropTake();
         return;
       }
       // Return: from the box, or with the focus nowhere. A focused button keeps its own.
@@ -3046,10 +3049,12 @@ export function Composer({
       return what !== null;
     });
   }, [voiceEnabled, beginTake, endTake, faceForEdge]);
-  // The notch's keys and buttons. `recRef` answers for the take, not the last render.
+  // The notch's keys and buttons. `recRef` answers for the take, not the last render. A chat behind
+  // another tab hears none of them: its take is paused there, and an Esc is the notch's.
   useEffect(() => {
     if (!macRec) return undefined;
     return onTakeCommand((c) => {
+      if (!onScreen(rootRef.current)) return false;
       const { take, dropped: gone, ending } = recRef.current;
       const live = faceRef.current === 'holding' || faceRef.current === 'locked' || faceRef.current === 'paused';
       if (gone || ending || (!take && !live)) return false;

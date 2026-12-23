@@ -48,13 +48,13 @@ const check = (name, got, want) => {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`}`);
 };
 
-async function open(theme, width) {
+async function open(theme, width, chord = 'Shift%2BKeyV') {
   const ctx = await browser.newContext({ viewport: { width, height: 420 }, permissions: ['microphone'] });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto(`${base}?mode=chat&theme=${theme}&lang=en&chord=Shift%2BKeyV`);
+  await page.goto(`${base}?mode=chat&theme=${theme}&lang=en&chord=${chord}`);
   await page.waitForSelector('.chat-cmp-mic', { timeout: 20_000 });
   await page.waitForTimeout(400);
   const face = () => page.evaluate(() => document.querySelector('.chat-cmp-card').dataset.take ?? null);
@@ -167,8 +167,38 @@ async function gestures() {
   await ctx.close();
 }
 
+/** Caps Lock as macOS sends it: a keydown when the light goes on, a keyup when it goes off. */
+async function capsLock() {
+  const { ctx, page, until, face } = await open('light', 1440, 'CapsLock');
+  const light = async (on) => {
+    await page.evaluate((lit) => window.dispatchEvent(new KeyboardEvent(lit ? 'keydown' : 'keyup', { key: 'CapsLock', code: 'CapsLock', modifierCapsLock: lit, bubbles: true, cancelable: true })), on);
+    await page.waitForTimeout(400);
+  };
+  const shown = (on) => page.evaluate((x) => { document.querySelector('.chat-cmp').parentElement.style.display = x ? '' : 'none'; }, on);
+  await shown(false);
+  await light(false);
+  await shown(true);
+  await light(true);
+  check('caps: a light that went off elsewhere does not swallow the next press', await until('locked'), 'locked');
+  await page.waitForTimeout(500);
+  await light(false);
+  check('caps: the light off ends it', await until(null), null);
+  await page.reload();
+  await page.waitForSelector('.chat-cmp-mic');
+  await page.waitForTimeout(400);
+  await light(true);
+  await until('locked');
+  await page.keyboard.press('Escape');
+  await until(null);
+  await light(false);
+  check('caps: after Esc the light going off starts nothing', await face(), null);
+  await light(true);
+  check('caps: and the next light on does', await until('locked'), 'locked');
+  await ctx.close();
+}
+
 try {
-  await Promise.all([gestures(), ...['light', 'dark'].flatMap((t) => [390, 460, 1440].map((w) => flow(t, w)))]);
+  await Promise.all([gestures(), capsLock(),...['light', 'dark'].flatMap((t) => [390, 460, 1440].map((w) => flow(t, w)))]);
 } catch (err) {
   check(`the run itself: ${err}`, false, true);
 } finally {

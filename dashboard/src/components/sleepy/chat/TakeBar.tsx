@@ -71,7 +71,7 @@ export function TakeActions({ paused, atLimit, adds, wide, focusSend, onCancel, 
   useEffect(() => { if (focusSend) sendRef.current?.focus(); }, [focusSend]);
   return (
     <div className="chat-cmp-take-acts">
-      <button type="button" className="chat-cmp-take-ghost is-cancel" onClick={onCancel} aria-label={t('voice.take.cancel')} data-testid="take-cancel">
+      <button type="button" className="chat-cmp-take-ghost is-cancel" onClick={onCancel} aria-label={t('voice.take.cancel')} title={t('voice.take.cancel')} data-testid="take-cancel">
         <TrashIcon /><span>{t('voice.take.cancel')}</span><kbd aria-hidden>esc</kbd>
       </button>
       {!paused ? (
@@ -82,7 +82,7 @@ export function TakeActions({ paused, atLimit, adds, wide, focusSend, onCancel, 
         // At the length limit there is nothing more to record: said, instead of a dead button.
         <span className="chat-cmp-take-cap" data-testid="take-cap">{t('phone.rec.cap')}</span>
       ) : (
-        <button type="button" className="chat-cmp-take-ghost" onClick={onResume} aria-label={t('phone.rec.more')} data-testid="take-more">
+        <button type="button" className="chat-cmp-take-ghost" onClick={onResume} aria-label={t('phone.rec.more')} title={t('phone.rec.more')} data-testid="take-more">
           <MicIcon /><span>{t('phone.rec.more')}</span>
         </button>
       )}

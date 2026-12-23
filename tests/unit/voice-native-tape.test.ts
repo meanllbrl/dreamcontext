@@ -127,6 +127,25 @@ function world() {
 }
 
 describe('the tape', () => {
+  it('an input that gave nothing and was re-opened at another rate is heard at the rate of its first sample', async () => {
+    const { shell, store, tape, clock, speak } = world();
+    shell.rate = RATE;
+    const t = tape();
+    await t.begin();
+    // Read before any sample: the shell already names the first input's rate.
+    clock.now += 1000;
+    t.poll();
+    await settle();
+    shell.reopen(48_000);
+    await speak(t, 0, 3, 48_000);
+    await t.end();
+    await settle();
+    expect(t.samples()!.rate).toBe(48_000);
+    expect(Math.round(t.facts.capturedMs)).toBe(3000);
+    expect(readLongRecord(t.ref!)!.bytes).toBe(3 * SECOND);
+    expect(store.down).toBe(false);
+  });
+
   it('twenty minutes arrive whole and in order, and the shell holds only what the store has not confirmed', async () => {
     const w = world();
     const t = w.tape();

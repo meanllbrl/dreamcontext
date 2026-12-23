@@ -163,6 +163,23 @@ describe('the rest file is the release', () => {
     expect(readLongRecord(linked)!.bytes).toBe(SECOND);
   });
 
+  it('a record that cannot be read keeps its rest, and a sound that cannot be read is set aside', () => {
+    const ref = open(); fill(ref, 1);
+    const path = rest(ref, SECOND, tone(1));
+    const json = readLongRecord(ref)!.jsonPath;
+    const whole = readFileSync(json);
+    writeFileSync(json, '{"ref": "vt_');
+    takeInRest();
+    expect(existsSync(path)).toBe(true);
+    writeFileSync(json, whole);
+    expect(offered()).toEqual([ref]);
+    expect(readLongRecord(ref)!.bytes).toBe(2 * SECOND);
+    const odd = open('odd'); fill(odd, 1);
+    const bad = rest(odd, SECOND, tone(1), 7);
+    expect(offered('odd')).toEqual([odd]);
+    expect([existsSync(bad), existsSync(`${bad}.unread`)]).toEqual([false, true]);
+  });
+
   it('a rest folder that is itself a link is not followed', () => {
     const ref = open(); fill(ref, 1);
     const path = rest(ref, SECOND, tone(1));

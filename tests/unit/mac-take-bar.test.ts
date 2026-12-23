@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  NO_TAKE, SEND_GUARD_MS, UNDO_MS, escCancelsHeld, lockKeyOf, sendIsDoubleClick, takeFace, takeReducer,
+  NO_TAKE, SEND_GUARD_MS, UNDO_MS, edgeFace, latchAct, escCancelsHeld, lockKeyOf, sendIsDoubleClick, takeFace, takeReducer,
   type TakeAction, type TakeHold, type TakeState,
 } from '../../dashboard/src/lib/voice/takeState.js';
 import { pushToTalkAction, type PushToTalkSignal } from '../../dashboard/src/lib/voice/externalPushToTalk.js';
@@ -86,6 +86,38 @@ describe('the chord on a take (one table for the window and the notch)', () => {
     expect(pushToTalkAction(sig('released'), false, 'none')).toBe('stop');
     expect(pushToTalkAction(sig('pressed'), true, 'none')).toBe('start');
     expect(pushToTalkAction(sig('pressed', 'toggle', false), true, 'none')).toBeNull();
+  });
+
+  it('thrown away or locked: the release of its chord sends nothing, whatever the last render said', () => {
+    const release = (s: TakeState, rendered: 'none' | 'holding') => pushToTalkAction(sig('released'), true, edgeFace(s, rendered, 'released'));
+    const held = run({ type: 'press', hold: hold({ by: 'chord' }) });
+    expect(release(held, 'holding')).toBe('stop');
+    expect(release(held, 'none')).toBe('stop');
+    // Esc and the release in one frame, and Esc while the microphone was still opening.
+    expect(release(takeReducer(held, { type: 'drop', now: 1 }), 'holding')).toBeNull();
+    const early = takeReducer(held, { type: 'dropOnOpen' });
+    expect(release(early, 'none')).toBeNull();
+    expect(release(early, 'holding')).toBeNull();
+    // …and no face flashes up when it does open.
+    expect(face(early)).toBe('none');
+    expect(release(takeReducer(held, { type: 'lock', now: 1 }), 'holding')).toBeNull();
+    // The next press is a take of its own.
+    expect(takeReducer(early, { type: 'press', hold: hold() }).dropping).toBe(false);
+  });
+
+  it('Caps Lock: the light going on begins a take, going off only ever ends one', () => {
+    const on = { down: true, light: true, lit: false, running: false };
+    const off = { down: false, light: false, lit: false, running: false };
+    expect(latchAct(on)).toBe('press');
+    expect(latchAct({ ...off, lit: true, running: true })).toBe('end');
+    // Heard by a chat with no take, by one whose take he sent or threw away: nothing.
+    expect(latchAct(off)).toBeNull();
+    expect(latchAct({ ...off, lit: true })).toBeNull();
+    // The light went off where nobody heard it: the next light is still a press.
+    expect(latchAct({ ...on, lit: true })).toBe('press');
+    // An engine that sends a keydown for every press: the one that puts the light out starts nothing.
+    expect(latchAct({ ...on, light: false, lit: true })).toBeNull();
+    expect(latchAct({ ...on, light: false, lit: true, running: true })).toBe('press');
   });
 
   it('the lock key is up, or L where macOS owns Control with the arrows', () => {

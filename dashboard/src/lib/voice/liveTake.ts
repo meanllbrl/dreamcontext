@@ -418,20 +418,27 @@ async function ask(path: string, vault: string | null, init: RequestInit, net: N
   } catch { return null; } finally { clearTimeout(t); }
 }
 
-/** Drop the store's copy of a take. One already written out is kept as a file and offered no more.
- *  Tried a few times: a copy left behind would come back as a recording he threw away. */
-export async function deleteMacTake(ref: string, vault: string | null, net: Net = {}): Promise<void> {
+/** Tell the store what became of a take, a few times: one it did not hear about would come back as
+ *  a recording he already sent, or threw away. The status it settled on, or null. */
+async function settleTake(path: string, method: string, vault: string | null, net: Net): Promise<number | null> {
   for (let n = 1; n <= 4; n++) {
-    const res = await ask(`/api/agent/voice/take/${ref}`, vault, { method: 'DELETE' }, net);
-    if (res?.status === 409) { await deliveredMacTake(ref, vault, net); return; }
-    if (res && (res.ok || res.status === 404 || res.status === 403)) { sentClaims.delete(ref); return; }
+    const res = await ask(path, vault, { method }, net);
+    if (res && (res.ok || [403, 404, 409].includes(res.status))) return res.status;
     await (net.sleep ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); })))(backoffMs(n));
   }
+  return null;
 }
-/** Its words reached a message (or it had none): never offered again, the file stays. */
+/** Drop the store's copy of a take. One already written out is kept as a file and offered no more. */
+export async function deleteMacTake(ref: string, vault: string | null, net: Net = {}): Promise<void> {
+  const status = await settleTake(`/api/agent/voice/take/${ref}`, 'DELETE', vault, net);
+  if (status === 409) await deliveredMacTake(ref, vault, net);
+  else if (status !== null) sentClaims.delete(ref);
+}
+/** Its words reached a message (or it had none): never offered again, the file stays. This page
+ *  stops offering it at once, before the store has answered: a second Send would send it twice. */
 export async function deliveredMacTake(ref: string, vault: string | null, net: Net = {}): Promise<void> {
-  await ask(`/api/agent/voice/take/${ref}/delivered`, vault, { method: 'POST' }, net);
   sentClaims.delete(ref);
+  await settleTake(`/api/agent/voice/take/${ref}/delivered`, 'POST', vault, net);
 }
 
 /** Takes this page claimed with Send or Delete and has not settled yet: the store calls them held,

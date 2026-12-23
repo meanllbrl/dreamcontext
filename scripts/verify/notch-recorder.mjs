@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { macMicShell } from './lib/mac-mic-shell.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLI = join(REPO, 'dist', 'index.js');
@@ -63,85 +64,6 @@ const freePort = () => new Promise((resolve, reject) => {
   srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
 });
 
-/** The notch's Tauri bus and a microphone with mic.rs's rules: one open take, claimed or not. */
-const shell = () => {
-  const handlers = new Map();
-  let seq = 0;
-  const RATE = 48_000;
-  const m = { calls: [], seatDelayMs: 0, next: 1, open: null, takes: new Map(), gum: 0 };
-  window.__mic = m;
-  const gum = navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices);
-  if (gum) navigator.mediaDevices.getUserMedia = (c) => { m.gum += 1; return gum(c); };
-  const start = (claimed) => { const t = { id: m.next++, at: Date.now(), claimed, recording: true, total: 0, gone: 0 }; m.takes.set(t.id, t); m.open = t; return t; };
-  const now = (t) => { if (t.recording) { t.wall = Date.now() - t.at; t.total = Math.round((t.wall / 1000) * RATE); } return t.total; };
-  const end = (t) => { now(t); t.recording = false; if (m.open === t) m.open = null; };
-  const wave = (i) => (i < RATE * 0.3 ? 0.0003 * Math.sin(i * 12.9898) : 0.03 * Math.sin((2 * Math.PI * 220 * i) / RATE));
-  const find = (id) => { const t = m.takes.get(id); if (!t) throw new Error('no such take'); return t; };
-  const samples = (v, at, from, n) => { for (let i = 0; i < n; i++) v.setFloat32(at + i * 4, wave(from + i), true); };
-  const drop = (event, id) => { handlers.get(event)?.delete(id); };
-  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: drop };
-  window.__TAURI_INTERNALS__ = {
-    metadata: { currentWindow: { label: 'assistant' }, currentWebview: { windowLabel: 'assistant', label: 'assistant' } },
-    transformCallback: (cb) => { const id = ++seq; window[`_${id}`] = cb; return id; },
-    invoke: async (cmd, a) => {
-      if (cmd === 'plugin:event|listen') {
-        if (!handlers.has(a.event)) handlers.set(a.event, new Set());
-        handlers.get(a.event).add(a.handler);
-        return a.handler;
-      }
-      if (cmd === 'plugin:event|unlisten') { drop(a.event, a.eventId); return null; }
-      if (cmd.startsWith('mic_take_') && cmd !== 'mic_take_read') m.calls.push(cmd.slice(9));
-      if (cmd === 'mic_page_loaded') return null;
-      if (cmd === 'mic_take_begin') {
-        const t = m.open ?? start(true);
-        t.claimed = true;
-        return { id: t.id, sinceMs: Date.now() - t.at };
-      }
-      if (cmd === 'mic_take_cancel') {
-        if (a?.id == null) { if (m.open && !m.open.claimed) { m.takes.delete(m.open.id); m.open = null; } return null; }
-        const t = m.takes.get(a.id);
-        if (t) { end(t); m.takes.delete(a.id); }
-        return null;
-      }
-      if (cmd === 'mic_take_keep') { end(find(a.id)); m.takes.delete(a.id); return null; }
-      if (cmd === 'mic_take_read') {
-        const t = find(a.id);
-        if (a.stop) end(t);
-        if (a.takeRef) t.gone = Math.max(t.gone, a.ack);
-        const from = Math.max(a.from, t.gone);
-        const n = Math.max(0, Math.min(now(t) - from, RATE * 10));
-        const v = new DataView(new ArrayBuffer(32 + n * 4));
-        [RATE, 30, 45, t.wall, t.recording ? 0 : 1, 0, from, 0].forEach((x, i) => v.setUint32(i * 4, x, true));
-        samples(v, 32, from, n);
-        return v.buffer;
-      }
-      if (cmd === 'mic_take_end') {
-        const t = find(a.id);
-        end(t);
-        m.takes.delete(a.id);
-        const v = new DataView(new ArrayBuffer(16 + t.total * 4));
-        [RATE, 30, 45, t.wall].forEach((x, i) => v.setUint32(i * 4, x, true));
-        samples(v, 16, 0, t.total);
-        return v.buffer;
-      }
-      if (cmd === 'plugin:window|is_visible' && m.seatDelayMs) await new Promise((r) => setTimeout(r, m.seatDelayMs));
-      if (cmd === 'plugin:window|outer_position') return { x: 0, y: 0 };
-      if (cmd === 'plugin:window|scale_factor') return 1;
-      return null;
-    },
-  };
-  window.__fire = (event, payload) => {
-    for (const id of [...(handlers.get(event) ?? [])]) window[`_${id}`]?.({ event, id: 0, payload });
-  };
-  // The Carbon edge, in the shell's order: the microphone, the keys, then the page.
-  window.__chord = (state, keys = { lock: '\u2191', cancel: true }) => {
-    if (state === 'pressed') { if (!m.open) start(false); }
-    window.__fire('assistant://hotkey', { state });
-    window.__fire('assistant://take-keys', state === 'pressed' ? keys : { lock: null, cancel: false });
-  };
-  setInterval(() => { if (m.open) window.__fire('mic://level', 0.02 + 0.03 * Math.abs(Math.sin(Date.now() / 90))); }, 60);
-};
-
 let srv;
 let browser;
 async function main() {
@@ -172,7 +94,7 @@ async function main() {
   const page = await browser.newPage({ viewport: { width: 580, height: 560 }, deviceScaleFactor: 2 });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.addInitScript(shell);
+  await page.addInitScript(macMicShell, 'assistant');
   const stt = [];
   await page.route('**/api/agent/voice/stt', (route) => {
     stt.push(route.request().postDataBuffer()?.length ?? 0);
@@ -327,6 +249,42 @@ async function main() {
   s = await state();
   ok('Esc before the notch has opened: no take, no microphone', s.face === null && !s.recording && stt.length === sent, s);
   await page.evaluate(() => { window.__mic.seatDelayMs = 0; });
+
+  // ── thrown away while the microphone was still opening ──
+  await page.evaluate(() => { window.__mic.beginDelayMs = 500; });
+  await chord('pressed');
+  await wait(150);
+  await key('cancel');
+  await chord('released');
+  await wait(1500);
+  s = await state();
+  ok('Esc and the release before the microphone opened: nothing is sent, Undo stands', stt.length === sent && !s.recording && s.deleted, { ...s, sent: stt.length - sent });
+  await page.evaluate(() => { window.__mic.beginDelayMs = 0; });
+
+  // ── the chat left for another tab ──
+  const tab = (name) => page.locator('.dc-notch__tab').filter({ hasText: name }).first();
+  await chord('pressed');
+  await until((x) => x.face === 'holding');
+  await wait(900);
+  await tab('Now').click({ force: true });
+  s = await until((x) => !x.recording, 3000);
+  await chord('released');
+  await wait(300);
+  ok('the chat left under a held chord: the microphone is off, nothing is sent', !s.recording && stt.length === sent, s);
+  await shot('hidden');
+  await fire('assistant://escape');
+  s = await until((x) => !x.open);
+  ok('Esc there folds the notch and leaves the take alone', !s.open && s.face === 'paused' && await page.evaluate(() => window.__mic.takes.size) === 1, s);
+  await page.locator('.dc-notch__pill').click();
+  await until((x) => x.open);
+  await tab('Chat').click();
+  await page.locator('.dc-notch__chat [data-testid="take-more"]').click();
+  s = await until((x) => x.face === 'locked' && !!x.overlay);
+  ok('Record more goes on hands free, with its buttons', s.recording && s.face === 'locked' && /Cancel.*Send/.test(s.overlay ?? ''), s);
+  await btn('take-cancel').click();
+  await until((x) => x.deleted);
+  await fire('assistant://escape');
+  await until((x) => !x.open);
 
   // ── a shell that took no keys draws no hint; the plain hold is what it was ──
   await chord('pressed', { lock: null, cancel: false });

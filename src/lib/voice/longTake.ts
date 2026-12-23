@@ -24,7 +24,7 @@
  */
 
 import {
-  closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync,
+  closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync,
   writeFileSync, writeSync, chmodSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -183,8 +183,11 @@ export function readLongRecord(ref: unknown, home?: string): (LongRecord & { wav
   }
 }
 
+/** Written beside and renamed: a crash or a full disk in the middle leaves the last whole record. */
 function writeRecord(path: string, rec: LongRecord): void {
-  writeFileSync(path, JSON.stringify(rec, null, 2), { mode: 0o600 });
+  const next = `${path}.next`;
+  writeFileSync(next, JSON.stringify(rec, null, 2), { mode: 0o600 });
+  renameSync(next, path);
 }
 
 /** Merge a patch into a stored record (re-read first, so a concurrent bind is never lost). */
@@ -349,14 +352,20 @@ export function takeInRest(only: string | null = null, home?: string): Set<strin
     const drop = () => { for (const f of files) rmSync(f.path, { force: true }); };
     try {
       const rec = readLongRecord(ref, home);
-      // Deleted by the owner, or already in a message: the end of it is wanted by nobody.
+      // Deleted by the owner, or already in a message: the end of it is wanted by nobody. A record
+      // that is there and cannot be read is neither.
+      if (!rec && longTakePaths(ref, home)) { waiting.add(ref); continue; }
       if (!rec || rec.delivered) { drop(); continue; }
       // A paused take that went on leaves two: the earlier one first.
       files.sort((a, b) => a.at - b.at);
       let whole = true;
       for (const f of files) {
         const pcm = restPcm(f.path);
-        if (!pcm) { rmSync(f.path, { force: true }); continue; }
+        // A sound that cannot be read is set aside, never thrown away.
+        if (!pcm) {
+          if (lstatSync(f.path).isFile()) renameSync(f.path, `${f.path}.unread`); else rmSync(f.path, { force: true });
+          continue;
+        }
         if (!appendRest(ref, f.at, pcm, rec.contextRoot, home)) { whole = false; break; }
       }
       if (!whole) { waiting.add(ref); continue; }

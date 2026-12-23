@@ -271,8 +271,8 @@ describe('the composer honours both ways of pressing it', () => {
   const composer = readFileSync(join(ROOT, 'dashboard/src/components/sleepy/chat/Composer.tsx'), 'utf-8');
 
   it('ends a HELD take on the release, and a TOGGLED one only on the next press', () => {
-    expect(composer).toMatch(/if \(mode === 'toggle'\) flip\(\);\s*\n\s*else if \(phoneVoice\) startTake\(\);\s*\n\s*else apply\('pressed'\);/);
-    expect(composer).toMatch(/if \(latch && e\.code === chord\.code\) flip\(\);/);
+    expect(composer).toMatch(/if \(mode === 'toggle'\) flip\(e\);\s*\n\s*else if \(phoneVoice\) startTake\(\);\s*\n\s*else apply\('pressed'\);/);
+    expect(composer).toMatch(/if \(latch && e\.code === chord\.code\) flip\(e\);/);
     expect(composer).toMatch(/if \(releasesHotkey\(e, chord\)\) \{\s*if \(phoneVoice\) endTake\(\); else apply\('released'\);/);
   });
 
@@ -288,7 +288,7 @@ describe('the composer honours both ways of pressing it', () => {
   });
 
   it('reads the capture state from a REF, so the listener is not rebuilt mid-take', () => {
-    expect(composer).toMatch(/faceRef\.current = face;[\s\S]*?const running = faceRef\.current !== 'none'/);
+    expect(composer).toMatch(/faceRef\.current = face;[\s\S]*?const f = faceForEdge\('released'\);/);
   });
 });
 

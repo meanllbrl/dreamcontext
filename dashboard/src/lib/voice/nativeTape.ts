@@ -270,7 +270,8 @@ export class NativeTape implements TakeCopy {
   private async readAll(s: Segment, stop: boolean): Promise<boolean> {
     for (let first = true; ; first = false) {
       const r = await this.o.shell.read(s.id, s.got, this.place(s), stop && first);
-      if (r.rate > 0 && !s.rate) s.rate = r.rate;
+      // Open until the first sample: an input that gave nothing can be re-opened at another rate.
+      if (r.rate > 0 && s.got === 0) s.rate = r.rate;
       s.openedMs = r.openedMs;
       s.firstSampleMs = r.firstSampleMs;
       s.wallMs = r.wallMs;

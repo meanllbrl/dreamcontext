@@ -1693,6 +1693,7 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
       const take = takeRef.current;
       void tape.begin(nativeTapeReady() ? {} : { pressedAt: Date.now() }).then((begun) => {
         if (!begun || takeRef.current !== take || tapeRef.current !== tape) return;
+        setError('');
         pausedAtRef.current = 0;
         setPaused(false);
         setLink(null);

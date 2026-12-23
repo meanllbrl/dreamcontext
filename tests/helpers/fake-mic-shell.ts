@@ -66,6 +66,9 @@ export class FakeShell implements TapeShell {
     if (this.open === t) this.open = null;
   }
 
+  /** The input gave nothing and was opened again at another rate (`set_rate` in mic.rs). */
+  reopen(rate: number): void { if (this.open && this.open.total === 0) this.open.rate = rate; }
+
   /** The device delivered this much. */
   feed(samples: Float32Array): void {
     const t = this.open;
