@@ -387,7 +387,13 @@ async function main() {
 main().catch((e) => { failed++; console.error(e); }).finally(async () => {
   await browser?.close();
   await stopServer();
-  rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  // A child of the server may still write there for a moment; what stays never hides the result.
+  for (let i = 0; i < 10; i++) {
+    try { rmSync(SCRATCH, { recursive: true, force: true }); break; } catch (e) {
+      if (i === 9) console.log(`left behind: ${SCRATCH} (${e.code})`);
+      await new Promise((r) => { setTimeout(r, 500); });
+    }
+  }
   console.log(`\n${passed} passed, ${failed} failed · ${OUT}`);
   process.exit(failed ? 1 : 0);
 });
