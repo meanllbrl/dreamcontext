@@ -1,6 +1,6 @@
 import { promises as fsp } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { git } from './worktrees.js';
 
 /**
@@ -213,7 +213,7 @@ export async function readBundleIndex(home: string = homedir()): Promise<BundleE
 export async function pruneHomeBundles(home: string = homedir()): Promise<number> {
   let n = 0;
   for (const e of await readBundleIndex(home)) {
-    if (!e.file.startsWith(branchBackupDir(home) + '/')) continue;
+    if (!e.file.startsWith(branchBackupDir(home) + sep)) continue;
     try { if (!(await fsp.lstat(e.file)).isFile()) continue; } catch { continue; }
     const homes = await localHomeBranches(e.repo).catch(() => []);
     let inHome = false;

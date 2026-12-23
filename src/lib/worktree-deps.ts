@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { superWorktreeRoot } from './super/store.js';
 
 /**
@@ -222,7 +222,7 @@ export async function sourceCheckoutOf(top: string): Promise<string | null> {
   const r = await git(top, ['rev-parse', '--git-common-dir']);
   if (r.code !== 0) return null;
   const common = r.stdout.trim();
-  const abs = isAbsolute(common) ? common : resolve(top, common);
+  const abs = resolve(top, common); // git prints `/` on Windows too: the native spelling
   return basename(abs) === '.git' ? dirname(abs) : null;
 }
 

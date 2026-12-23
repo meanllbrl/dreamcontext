@@ -205,12 +205,15 @@ export function realResolver(env: NodeJS.ProcessEnv = process.env): Resolver {
       if (!name || name.includes('/')) return null;
       for (const dir of (env.PATH ?? '').split(delimiter)) {
         if (!dir || !isAbsolute(dir)) continue;
-        const p = join(dir, name);
-        try {
-          if (!statSync(p).isFile()) continue;
-          accessSync(p, constants.X_OK);
-          return p;
-        } catch { /* not here */ }
+        // Windows: the shell's `node` is `node.exe`.
+        for (const file of process.platform === 'win32' ? [name, `${name}.exe`] : [name]) {
+          const p = join(dir, file);
+          try {
+            if (!statSync(p).isFile()) continue;
+            accessSync(p, constants.X_OK);
+            return p;
+          } catch { /* not here */ }
+        }
       }
       return null;
     },

@@ -788,9 +788,9 @@ export function cleanRefusal(raw: unknown): RefusalFact | undefined {
   const scriptSha = typeof raw.scriptSha === 'string' && /^[0-9a-f]{64}$/.test(raw.scriptSha) ? raw.scriptSha : undefined;
   const it = isRecord(raw.interpreter) ? raw.interpreter : undefined;
   const interpreter = it && typeof it.name === 'string' && REFUSAL_WORD_RE.test(it.name) && !it.name.includes('/')
-    && typeof it.path === 'string' && it.path.startsWith('/') && it.path.length <= 4096 && !/[\u0000-\u001f]/.test(it.path)
+    && typeof it.path === 'string' && isAbsolute(it.path) && it.path.length <= 4096 && !/[\u0000-\u001f]/.test(it.path)
     ? { name: it.name, path: it.path } : undefined;
-  const cwd = typeof raw.cwd === 'string' && raw.cwd.startsWith('/') && raw.cwd.length <= 4096 && !/[\u0000-\u001f]/.test(raw.cwd) ? raw.cwd : undefined;
+  const cwd = typeof raw.cwd === 'string' && isAbsolute(raw.cwd) && raw.cwd.length <= 4096 && !/[\u0000-\u001f]/.test(raw.cwd) ? raw.cwd : undefined;
   return {
     tool: raw.tool,
     input: cut ? raw.input.slice(0, MAX_REFUSAL_INPUT) : raw.input,
@@ -1171,7 +1171,7 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
       if (said.length) out.said = said;
     }
     if (d.kind === 'msg' && Array.isArray(d.pictures)) {
-      const pics = [...new Set(d.pictures.filter((x: unknown): x is string => typeof x === 'string' && x.startsWith('/') && x.length <= 1024 && !/[\u0000-\u001f]/.test(x) && x.includes('/tmp/agent-drops/')))].slice(0, 8);
+      const pics = [...new Set(d.pictures.filter((x: unknown): x is string => typeof x === 'string' && isAbsolute(x) && x.length <= 1024 && !/[\u0000-\u001f]/.test(x) && x.includes(join(sep, 'tmp', 'agent-drops', sep))))].slice(0, 8);
       if (pics.length) out.pictures = pics;
     }
     if (d.kind === 'msg' && Array.isArray(d.asks)) {
@@ -2126,7 +2126,7 @@ export function sanitizeJobContext(raw: unknown): JobContext | undefined {
     if (at !== undefined) out.origin = { ref: raw.origin.ref, at, words: clean(raw.origin.words, 300) };
   }
   if (Array.isArray(raw.pictures)) {
-    out.pictures = [...new Set(raw.pictures.filter((x: unknown): x is string => typeof x === 'string' && x.startsWith('/') && x.length <= 1024 && !/[\u0000-\u001f]/.test(x) && x.includes('/tmp/agent-drops/')))].slice(0, 8);
+    out.pictures = [...new Set(raw.pictures.filter((x: unknown): x is string => typeof x === 'string' && isAbsolute(x) && x.length <= 1024 && !/[\u0000-\u001f]/.test(x) && x.includes(join(sep, 'tmp', 'agent-drops', sep))))].slice(0, 8);
   }
   const pol = raw.policy;
   if (isRecord(pol) && typeof pol.model === 'string' && typeof pol.effort === 'string'

@@ -58,7 +58,7 @@ export function pictureAttachments(text: string, cwd: string, attachmentsDir: st
 }
 
 /** A bare path line (a Telegram drop, a pasted drop path) or an element chip's `picture: <path>`. */
-const BARE_LINE = /^(?:picture:\s*)?(\/[^\n]+?)\s*$/gim;
+const BARE_LINE = /^(?:picture:\s*)?((?:\/|[A-Za-z]:[\\/])[^\n]+?)\s*$/gim;
 
 /**
  * S3 (plan iyilesme-360): is `abs` a picture he sent that may ride to a child? A regular file (no

@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync, type BigIntStats } from 'node:fs';
 import { open, lstat, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { stampDev } from '../file-identity.js';
 
 /**
  * The server's live-data layer, part one: a file is read and parsed again only when it CHANGED
@@ -55,7 +56,7 @@ let reads = 0;
 const freezeAll = (): boolean => process.env.DC_FILE_CACHE_FREEZE === '1';
 
 function fileStamp(st: BigIntStats): string {
-  return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  return `${stampDev(st)}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
 }
 
 function dirStamp(st: BigIntStats): string {

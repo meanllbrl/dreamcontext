@@ -622,7 +622,10 @@ function addAllExcept(cwd: string, positive: string[], excludes: string[]): void
 /** Is this `git add` failure ONLY the "paths are ignored" report, about the excluded folders? */
 function onlyIgnoredReportOf(err: unknown, excludes: string[]): boolean {
   const text = String((err as GitSyncError).stderr ?? '').trim();
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  // With `core.autocrlf` on (Git for Windows' default) git also warns once per file whose line
+  // ends it will convert, before or after the report: a notice, never the failure.
+  const lines = text.split('\n').map((l) => l.trim())
+    .filter((l) => l && !/^warning: (?:in the working copy of '.*', )?(?:LF|CRLF) will be replaced by (?:LF|CRLF)\b/.test(l));
   if (!lines.length || !/^The following paths are ignored by one of your \.gitignore files:$/.test(lines[0])) return false;
   const listed = lines.slice(1).filter((l) => !/^hint:/i.test(l));
   if (!listed.length) return false;

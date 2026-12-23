@@ -46,6 +46,16 @@ function project(at: string): { root: string; ctx: string; data: string } {
 }
 
 describe('the general stage (K5: never touches apps/)', () => {
+  it('with core.autocrlf on (the Git for Windows default) the line-end warnings never read as a failed add', () => {
+    const p = project(join(base, 'crlf'));
+    git(p.root, 'config', 'core.autocrlf', 'true');
+    writeFileSync(join(p.ctx, 'knowledge', 'a.md'), '# a\nmore\n');
+    gitLib.stageAll(p.root, [appsExcludeSpec(p.root, p.ctx)!]);
+    const staged = git(p.root, 'diff', '--cached', '--name-only');
+    expect(staged).toContain('_dream_context/knowledge/a.md');
+    expect(staged).not.toContain('apps/');
+  });
+
   it('`git add -A` never takes app data, and the exclusion keeps a force-added entry exactly as it was', () => {
     const p = project(join(base, 'p'));
     const ex = appsExcludeSpec(p.root, p.ctx)!;

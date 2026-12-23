@@ -11,6 +11,7 @@
 import { execFileSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
+import { sameFile } from '../file-identity.js';
 import { SAFE_TO_GITIGNORE } from '../secret-files.js';
 import { TG_UPLOAD_MAX_BYTES } from './contract.js';
 import { realPath } from '../real-path.js';
@@ -132,7 +133,7 @@ export function readOutbound(path: string, opts: ClassifyOptions): { ok: true; f
   try { fd = openSync(c.real, constants.O_RDONLY | constants.O_NOFOLLOW); } catch { return { ok: false, reason: 'symlink' }; }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile() || st.nlink > 1 || st.dev !== c.dev || st.ino !== c.ino) return { ok: false, reason: 'changed' };
+    if (!st.isFile() || st.nlink > 1 || !sameFile(st, c)) return { ok: false, reason: 'changed' };
     const max = opts.maxBytes ?? TG_UPLOAD_MAX_BYTES;
     if (st.size > max) return { ok: false, reason: 'too_large' };
     const data = Buffer.alloc(st.size);

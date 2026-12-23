@@ -417,8 +417,8 @@ export const CONTENT_KEYS: readonly string[] = Object.freeze([
   'CodeContent', 'ReplacementContent', 'ReplacementChunks', 'Content', 'Query', 'Instruction', 'Description', 'CommandLine',
 ]);
 
-/** A value spelled like a path: absolute, `~`, `./`, `../`, or a `file://` URI. */
-const PATH_LIKE = /^(?:\/|~(?:\/|$)|\.\.?(?:\/|$)|file:\/\/)/i;
+/** A value spelled like a path: absolute (`/…`, `C:\…`), `~`, `./`, `../`, or a `file://` URI. */
+const PATH_LIKE = /^(?:\/|[a-z]:[\\/]|~(?:\/|$)|\.\.?(?:\/|$)|file:\/\/)/i;
 
 /** `file:///a%20b` → `/a b`; anything unreadable as a URI is kept as written (and judged so). */
 function decodeFileUri(v: string): string {
