@@ -29,6 +29,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { staleDist } from './verify/lib/preflight.mjs';
 
 const SHA_RE = /^[0-9a-f]{40,64}$/;
 // About 1000 files in ONE 20-minute process never finished on a loaded Mac (2026-12-22).
@@ -212,8 +213,12 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   // 2. Build; its stamp must be the pinned commit. A clean build of this very commit is already
   // there when the job just built it (`npm run build && npm run install:cut`): building it again
   // cost a 4-file phone fix two more minutes per try on a loaded Mac (2026-12-20).
+  // The stamp alone is not proof: `build:cli` copies whatever `dashboard/dist` holds and stamps HEAD,
+  // so a UI older than its sources would be installed under this commit (2026-12-23).
   const had = readStamp(cwd);
-  if (had && had.sha === pinned && had.dirty === false) log(`install:cut: dist is already a clean build of ${pinned.slice(0, 12)}; not building it again`);
+  const stale = existsSync(join(cwd, 'dashboard', 'index.html')) ? staleDist(cwd) : null;
+  if (stale) log(`install:cut: building again: ${stale.why}`);
+  if (!stale && had && had.sha === pinned && had.dirty === false) log(`install:cut: dist is already a clean build of ${pinned.slice(0, 12)}; not building it again`);
   else if (run('npm', ['run', 'build'], { cwd, inherit: true }).code !== 0) return stop('npm run build failed');
   const built = readStamp(cwd);
   if (!built || built.sha !== pinned) return stop(`dist/build-commit.json is ${built?.sha ? built.sha.slice(0, 12) : 'missing'}, not the pinned ${pinned.slice(0, 12)}`);

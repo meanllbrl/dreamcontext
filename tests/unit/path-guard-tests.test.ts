@@ -64,6 +64,13 @@ describe('path guard index', () => {
     expect(guardTestsFor(idx, ['tests/unit/imports.test.ts'], { keepChanged: true })).toEqual([]);
   });
 
+  it('a test that walks a skill folder is picked for a changed file in it, in a named run too', () => {
+    put('skill-design/studio.md', 'x');
+    put('tests/unit/skill-hash.test.ts', "import { readdirSync } from 'node:fs';\nconst dir = join(ROOT, 'skill-design');\nreaddirSync(dir);\n");
+    const idx = buildGuardIndex(root);
+    for (const named of [false, true]) expect(guardTestsFor(idx, ['skill-design/studio.md'], { named })).toEqual(['tests/unit/skill-hash.test.ts']);
+  });
+
   it('addPathGuards puts them on the root package\'s explicit list', () => {
     const plan = { tsc: [], tests: [] as { pkg: string; runner: 'vitest' | 'jest'; related: string[]; explicit: string[] }[] };
     expect(addPathGuards(root, plan, ['skill/references/super-briefing.md'])).toEqual(['tests/unit/briefing.test.ts']);
