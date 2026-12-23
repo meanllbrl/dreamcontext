@@ -10,6 +10,7 @@ Stable release: files in Slack.
 - **HTML reports open.** An attached web page was reported as "no permission for the file". It now opens like any other file, and a file that cannot be read says the real reason and what to do.
 - **Agents can fetch a Slack file by its id** with `dreamcontext super room file`. It uses the agent's own Slack app, never shows a key, and for another person's request opens only the files of that request and its thread.
 - **Pictures the agent made can be posted.** A picture, video or PDF from the agent's working folder now goes to a Slack channel or Telegram group, also from a test project inside that folder. Private pages stay closed, and a refusal says which rule applies and what to do instead.
+- **Dictation follows the Mac's microphone.** After a Bluetooth headset connects or goes away, or the Mac wakes, a microphone that opens but delivers nothing is replaced by the current one during the recording, and a headset that never finishes closing no longer blocks the next recording until the app is restarted.
 
 ## [0.50.9] - 2026-12-22
 

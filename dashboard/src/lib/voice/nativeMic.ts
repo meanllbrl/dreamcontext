@@ -70,7 +70,7 @@ export async function probeNativeMic(): Promise<boolean> {
 
 /**
  * How long a shell call may take before the take is given up. Opening is a thread spawn and
- * ending is a join plus the samples, so both are normally milliseconds; a call that never
+ * ending waits at most two seconds for the device (`mic.rs`), so both are normally milliseconds; a call that never
  * answers (a CoreAudio device that vanished mid-close) would otherwise hold the composer's
  * busy guard for good, and every later press would be refused without a word until a restart.
  */
