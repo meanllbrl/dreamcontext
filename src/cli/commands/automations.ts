@@ -62,6 +62,7 @@ import {
   reviewMismatch,
   readToolChoice,
   type ShareState,
+  type UpdateAutomationInput,
 } from '../../lib/automations/store.js';
 import { resolveRunSession, readSessionDigest, toolCallLabel } from '../../lib/automations/session.js';
 import {
@@ -322,12 +323,15 @@ function refuseMemberSlotForAgent(root: string, slug: string, what: string): boo
  *  manifest's `## Output instructions` starts with. A drift only makes an agent's create wait. */
 const OUTPUT_PLACEHOLDER = '(Optional — extra guidance for how the output should be formatted or where else it should go.)';
 
+/** A `## ` line: in a prompt or a job it would open another section of the manifest. */
+const SECTION_LINE_RE = /^\s*##(?:\s|$)/m;
+
 export function judgeAgentCreate(projectRoot: string, m: AutomationManifest, env: NodeJS.ProcessEnv = process.env): { ok: boolean; risks: string[] } {
   const actor = memberActorFromEnv(env).actor === 'agent' ? 'agent' as const : 'session' as const;
   const risks = createRisks(m.prompt, [typeof m.soul === 'string' ? m.soul : '', typeof m.job === 'string' ? m.job : ''].join('\n'));
   // A `## ` line in the prompt file opens another section of the manifest (output instructions, a
   // flow): text an agent may not author unseen.
-  if (/^\s*##(?:\s|$)/m.test(m.prompt)) risks.push('a section heading in the prompt');
+  if (SECTION_LINE_RE.test(m.prompt)) risks.push('a section heading in the prompt');
   const { flow: _flow, ...view } = widenViewOf(m);
   // The scaffold's own placeholder is no destination: it is what every new manifest starts with.
   if (typeof view.outputInstructions === 'string' && view.outputInstructions.trim() === OUTPUT_PLACEHOLDER) view.outputInstructions = '';
@@ -341,7 +345,7 @@ export function judgeAgentCreate(projectRoot: string, m: AutomationManifest, env
 /** The risk filter over a routine's `## Job` an agent wrote at create: everything in it is new. */
 function jobRisks(job: string): string[] {
   const risks = createRisks(job, '');
-  if (/^\s*##(?:\s|$)/m.test(job)) risks.push('a section heading in the job');
+  if (SECTION_LINE_RE.test(job)) risks.push('a section heading in the job');
   return risks;
 }
 
@@ -391,9 +395,7 @@ function createBoundFromFlags(
     if (onCall && (slotSpecs.length > 0 || opts.days || opts.at)) {
       throw new AutomationError('An on-call routine has no schedule: drop --slot/--days/--at, or drop --mode call.');
     }
-    if (slotSpecs.length > 0 && (opts.days || opts.at)) {
-      throw new AutomationError('--slot and --days/--at both set the schedule — use --slot for every time, or --days/--at for one.');
-    }
+    assertOneScheduleForm(slotSpecs, opts);
     if (!onCall && slotSpecs.length === 0 && (!opts.days || !opts.at)) {
       throw new AutomationError('A routine needs --slot (repeatable) or --days and --at, or --mode call for one that runs only when called.');
     }
@@ -486,18 +488,100 @@ function editCondition(root: string, slug: string, cond: { condition?: string | 
   }
 }
 
+/** What `edit` changes on a routine in one write. */
+interface RoutineEditFlags {
+  title?: string; job?: string; prompt?: string; promptFile?: string;
+  slot?: string[]; days?: string; at?: string; mode?: string;
+  model?: string; effort?: string; post?: string[];
+}
+
+const hasRoutineEdit = (o: RoutineEditFlags): boolean =>
+  [o.title, o.job, o.prompt, o.promptFile, o.days, o.at, o.mode, o.model, o.effort].some((v) => v !== undefined)
+  || !!o.slot?.length || !!o.post?.length;
+
+/** `edit`'s schedule and mode flags as store input, refused with what to type instead. */
+function scheduleEditOf(slug: string, before: AutomationManifest, o: RoutineEditFlags): Pick<UpdateAutomationInput, 'mode' | 'slots'> {
+  const specs = o.slot ?? [];
+  assertOneScheduleForm(specs, o);
+  if ((o.days === undefined) !== (o.at === undefined)) throw new AutomationError('--days and --at go together.');
+  const mode = o.mode === undefined ? undefined : parseModeFlag(o.mode);
+  const slots: ScheduleSlot[] | undefined = specs.length > 0
+    ? parseSlotFlags(specs, new Date())
+    : o.days !== undefined ? [{ kind: 'weekly', days: parseDaysFlag(o.days), at: o.at ?? '' }] : undefined;
+  if (slots) scheduleFromInput({ slots });
+  if (mode === 'call' && slots) throw new AutomationError('An on-call routine has no schedule: drop --slot/--days/--at, or drop --mode call.');
+  if (mode === 'call' && before.condition) {
+    throw new AutomationError(`"${slug}" has a condition, and a routine you only call has no scheduled fire to check it on: remove it first with --no-condition.`);
+  }
+  if (slots && !mode && before.mode === 'call') throw new AutomationError(`"${slug}" runs only when you call it: add --mode sched to put it on this schedule.`);
+  if (mode === 'sched' && !slots && !before.schedule) throw new AutomationError('--mode sched needs --slot (repeatable) or --days and --at.');
+  return { ...(mode ? { mode } : {}), ...(slots ? { slots } : {}) };
+}
+
+/** `--job`, `--prompt` and `--prompt-file` as store input. A routine of a member has a job, never a
+ *  prompt of its own: the prompt is the member's, for every routine it has. */
+function textEditOf(slug: string, member: string | null, o: RoutineEditFlags): Pick<UpdateAutomationInput, 'job' | 'prompt'> {
+  if (o.prompt !== undefined && o.promptFile !== undefined) throw new AutomationError('--prompt and --prompt-file are the same field: pass one.');
+  const prompt = o.promptFile !== undefined ? readPromptFile(o.promptFile) : o.prompt;
+  if (member !== null && prompt !== undefined) {
+    throw new AutomationError(`"${slug}" is a routine of "${member}", and the prompt is that member's, for every routine it has. Change what this routine asks with --job "…"; the member itself with \`dreamcontext agents edit ${member} --prompt "…"\`.`);
+  }
+  if (member === null && o.job !== undefined) {
+    throw new AutomationError(`"${slug}" is its own member, so it has a prompt and no separate job: use --prompt "…" or --prompt-file <path>.`);
+  }
+  if (prompt !== undefined && !prompt.trim()) throw new AutomationError('The prompt cannot be empty: it is what the run does.');
+  for (const [name, text] of [['prompt', prompt], ['job', o.job]] as const) {
+    if (text !== undefined && SECTION_LINE_RE.test(text)) {
+      throw new AutomationError(`The new ${name} has a line that starts with "## ", which would start another section of the file. Use "### " instead.`);
+    }
+  }
+  return { ...(prompt !== undefined ? { prompt } : {}), ...(o.job !== undefined ? { job: o.job } : {}) };
+}
+
+/** Before and after of what an edit moved. A text shows only its lines that differ, never cut. */
+function printRoutineChanges(before: AutomationManifest, after: AutomationManifest): void {
+  const row = (label: string, a: string, b: string): void => {
+    if (a !== b) console.log(`  ${label}: ${a} → ${b}`);
+  };
+  const text = (label: string, a: string, b: string): void => {
+    if (a.trim() === b.trim()) return;
+    const x = a.trim().split('\n');
+    const y = b.trim().split('\n');
+    let head = 0;
+    while (head < x.length && head < y.length && x[head] === y[head]) head += 1;
+    let tail = 0;
+    while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) tail += 1;
+    console.log(`  ${label}:`);
+    for (const [name, lines] of [['before', x], ['after', y]] as const) {
+      const part = lines.slice(head, lines.length - tail).join('\n').trim();
+      console.log(`    ${name}: ${part ? part.replace(/\n/g, '\n      ') : '(none)'}`);
+    }
+  };
+  row('title', before.title, after.title);
+  row('schedule', cadenceLabel(before), cadenceLabel(after));
+  row('model', before.model ?? 'default', after.model ?? 'default');
+  row('effort', before.effort ?? 'default', after.effort ?? 'default');
+  row('posts to', before.post?.join(', ') || 'nowhere', after.post?.join(', ') || 'nowhere');
+  text('prompt', before.prompt, after.prompt);
+  text('job', before.job ?? '', after.job ?? '');
+}
+
 /**
- * `edit --model|--effort|--post`: a routine's own model and effort, and where its result is ALSO
- * posted (through its member's own bot). Written in place, never by delete and recreate. Re-stamped
- * only when it was approved before, nothing but this patch moved, and it posts nowhere new: a post
- * place waits for the owner's own approval in the app (`needsOwnerConsent`), as the app's own save.
+ * `edit --title|--job|--prompt|--slot|--days/--at|--mode|--model|--effort|--post`: a routine changed
+ * in place, in one write, never by delete and recreate (its history and thread stay).
+ *
+ * What it does, when it may run alone (`mode`), and nothing else here, is judged like the app's own
+ * save: only the owner's own hand stamps it. So a new job, prompt or mode written while an agent
+ * drives this process waits for his card, whatever other flag rides along. A model or effort change
+ * stays stamped as before, and a schedule or title was never part of the approval. Re-stamped only
+ * when it was approved before, nothing but this patch moved, and it posts nowhere (`needsOwnerConsent`).
  */
-function editEnvelope(root: string, slug: string, opts: { model?: string; effort?: string; post?: string[] }): void {
+function editRoutine(root: string, slug: string, opts: RoutineEditFlags): void {
   const projectRoot = projectRootFor(root);
   const before = getAutomation(root, slug);
   if (!before) throw new AutomationError(`No such automation: ${slug}`);
   if (before.runKind === 'agent') {
-    throw new AutomationError(`"${slug}" is a member, not a routine: change its model with \`dreamcontext agents edit ${slug} --model …\`.`);
+    throw new AutomationError(`"${slug}" is a member, not a routine: change it with \`dreamcontext agents edit ${slug} …\`.`);
   }
   // A member's routine (its own file names the member) keeps its own model; a legacy file is its own member.
   const parts = readManifestParts(before.path);
@@ -511,21 +595,35 @@ function editEnvelope(root: string, slug: string, opts: { model?: string; effort
   const model = opts.model === undefined ? undefined : toMember(opts.model) ? null : opts.model.trim() || null;
   const effort = opts.effort === undefined ? undefined : toMember(opts.effort) || !opts.effort.trim() ? null : parseEffortFlag(opts.effort);
   const post = opts.post?.length ? parsePostFlags(opts.post) : undefined;
+  const text = textEditOf(slug, parts.kind === 'bound' ? parts.job.agent : null, opts);
+  const when = scheduleEditOf(slug, before, opts);
   const wasApproved = checkApproval(projectRoot, before, undefined, 'run').approved;
   const expected: AutomationManifest = {
     ...before,
     ...(model !== undefined ? { model: model ?? member?.model ?? null } : {}),
     ...(effort !== undefined ? { effort: effort ?? member?.effort ?? null } : {}),
     ...(post !== undefined ? { post: post.length ? post : undefined } : {}),
+    ...(text.prompt !== undefined ? { prompt: text.prompt } : {}),
+    ...(typeof text.job === 'string' ? { job: text.job } : {}),
+    ...(when.mode ? { mode: when.mode } : {}),
   };
-  const after = updateAutomation(root, slug, member
-    ? { ...(model !== undefined ? { ownModel: model } : {}), ...(effort !== undefined ? { ownEffort: effort } : {}), ...(post !== undefined ? { post } : {}) }
-    : { ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(post !== undefined ? { post } : {}) });
-  const restamp = wasApproved && !needsOwnerConsent(after) && manifestHash(expected) === manifestHash(after);
+  const after = updateAutomation(root, slug, {
+    ...(opts.title !== undefined ? { title: opts.title } : {}),
+    ...text,
+    ...when,
+    ...(post !== undefined ? { post } : {}),
+    ...(model !== undefined ? (member ? { ownModel: model } : { model }) : {}),
+    ...(effort !== undefined ? (member ? { ownEffort: effort } : { effort }) : {}),
+  });
+  // Compared on what was hashed, so a flag that repeats the current value asks for nothing.
+  const instructionMoved = manifestHash({ ...before, prompt: after.prompt, job: after.job, mode: after.mode }) !== manifestHash(before);
+  const restamp = wasApproved && !needsOwnerConsent(after) && manifestHash(expected) === manifestHash(after)
+    && !(instructionMoved && agentDriven());
   if (restamp) approveMadeHere(root, after, new Date());
   const approvedNow = checkApproval(projectRoot, after, undefined, 'run').approved;
   const runsOn = `${after.model ?? 'the default model'}${after.effort ? ` (${after.effort})` : ''}`;
-  success(`"${slug}" runs on ${runsOn}${after.post?.length ? `, and posts its result to ${after.post.join(', ')}` : ''}${approvedNow ? ' (approved on this machine)' : ''}.`);
+  success(`"${slug}" saved: runs on ${runsOn}${after.post?.length ? `, and posts its result to ${after.post.join(', ')}` : ''}${approvedNow ? ' (approved on this machine)' : ''}.`);
+  printRoutineChanges(before, after);
   if (!approvedNow && !printPostWait(root, after)) {
     warn('  The change waits for the owner: he approves it on its card. Until then its schedule does not fire.');
     console.log(approvalCardBlock(slug));
@@ -714,6 +812,19 @@ function parseSlotFlags(specs: string[], now: Date): ScheduleSlot[] {
     if ('error' in r) throw new AutomationError(`--slot ${specs.length > 1 ? `#${i + 1} ` : ''}${r.error}`);
     return r.slot;
   });
+}
+
+/** `--slot` and `--days`/`--at` both set the schedule: one form at a time (create and edit). */
+function assertOneScheduleForm(slotSpecs: readonly string[], o: { days?: string; at?: string }): void {
+  if (slotSpecs.length > 0 && (o.days || o.at)) {
+    throw new AutomationError('--slot and --days/--at both set the schedule — use --slot for every time, or --days/--at for one.');
+  }
+}
+
+/** `--prompt-file` (create and edit). */
+function readPromptFile(path: string): string {
+  if (!existsSync(path)) throw new AutomationError(`--prompt-file not found: ${path}`);
+  return readFileSync(path, 'utf-8');
 }
 
 /** "next: Mon 2026-09-28 16:30" for an enabled scheduled agent, else null. */
@@ -1341,9 +1452,7 @@ export function registerAutomationsCommand(program: Command): void {
         }
         const mode = parseModeFlag(opts.mode);
         const slotSpecs = opts.slot ?? [];
-        if (slotSpecs.length > 0 && (opts.days || opts.at)) {
-          throw new AutomationError('--slot and --days/--at both set the schedule — use --slot for every time, or --days/--at for one.');
-        }
+        assertOneScheduleForm(slotSpecs, opts);
         if (mode !== 'call' && slotSpecs.length === 0 && (!opts.days || !opts.at)) {
           throw new AutomationError(
             'A scheduled agent needs --slot (repeatable) or --days and --at. Pass --mode call for an agent that runs only when you call it.',
@@ -1355,10 +1464,7 @@ export function registerAutomationsCommand(program: Command): void {
         const post = parsePostFlags(opts.post ?? []);
         let prompt: string | undefined;
         if (opts.promptFile) {
-          if (!existsSync(opts.promptFile)) {
-            throw new AutomationError(`--prompt-file not found: ${opts.promptFile}`);
-          }
-          prompt = readFileSync(opts.promptFile, 'utf-8');
+          prompt = readPromptFile(opts.promptFile);
         }
         const choice = newAutomationTool(opts);
         if (choice.tool && whiteboard) throw new AutomationError('Whiteboard agents require --tool claude.');
@@ -2437,7 +2543,7 @@ export function registerAutomationsCommand(program: Command): void {
 
         let updated = manifest;
         if (editing && manifest.mode === 'call') {
-          throw new AutomationError(`"${slug}" is on-call — it has no schedule to edit. Recreate it with a schedule, or switch its mode in the dashboard.`);
+          throw new AutomationError(`"${slug}" is on-call — it has no schedule to edit. Put it on one with \`dreamcontext automations edit ${slug} --mode sched --slot "mon-fri@09:00"\`.`);
         }
         if (editingSlots) {
           if ((opts.days || opts.at) && (opts.slot.length > 0 || opts.add.length > 0 || opts.remove.length > 0)) {
@@ -2513,7 +2619,15 @@ export function registerAutomationsCommand(program: Command): void {
   automations
     .command('edit')
     .argument('<slug>', 'Automation or AI Team member slug')
-    .description("Change a routine's condition, or what a job or a member may run through an app while nobody watches; the owner's approval card asks again when an agent changes it")
+    .description("Change a routine in place (its history and thread stay): title, job or prompt, schedule, mode, model, condition, app tools. The owner's approval card asks again when an agent changes what it does")
+    .option('--title <text>', 'Its new title')
+    .option('--job <text>', "A member's routine: what it asks of the member (replaces the whole job)")
+    .option('--prompt <text>', 'An automation that is its own member: its whole new prompt')
+    .option('--prompt-file <path>', 'The same, read from a file')
+    .option('--slot <spec>', 'Replace every slot with these (repeatable): mon-fri@16:30, 2w:mon@10:00, month:last@09:00, cron:…', collectSlot, [])
+    .option('--days <daily|mon,wed>', 'One-slot shorthand, with --at: replace the schedule with one weekly slot')
+    .option('--at <HH:MM>', 'One-slot shorthand, with --days')
+    .option('--mode <sched|call>', 'sched = runs on its schedule (needs one); call = no schedule, runs only when you call it')
     .option('--app-tools <refs>', 'The full list, comma-separated <app>/<tool> ("" clears it). A member keeps it in its call settings (what dc.team.ask and super team ask may run)')
     .option('--condition <script>', `Set the routine's condition script. ${CONDITION_HELP}`)
     .option('--no-condition', 'Remove the condition: every scheduled fire wakes the agent again')
@@ -2524,22 +2638,22 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--model <model>', 'A routine\'s own model (a cheap one for a small job); "member" runs it on its member\'s model again. Edit in place: never delete and recreate a routine to change it')
     .option('--effort <level>', `A routine's own reasoning effort: ${EFFORT_LEVELS.join('|')}, or "member"`)
     .option('--post <place>', POST_FLAG_HELP, collectFile, [])
-    .action((slug: string, opts: { appTools?: string; condition?: string | false; wakeWhen?: string; agent?: string | false; newMember?: boolean; model?: string; effort?: string; post?: string[] }) => {
+    .action((slug: string, opts: RoutineEditFlags & { appTools?: string; condition?: string | false; wakeWhen?: string; agent?: string | false; newMember?: boolean }) => {
       const root = ensureContextRoot();
       try {
         const cond = conditionFlags(opts);
-        const envelope = opts.model !== undefined || opts.effort !== undefined || (opts.post?.length ?? 0) > 0;
+        const routine = hasRoutineEdit(opts);
         if (opts.agent !== undefined) {
-          if (opts.appTools !== undefined || cond.condition !== undefined || cond.conditionWake !== undefined || envelope) {
+          if (opts.appTools !== undefined || cond.condition !== undefined || cond.conditionWake !== undefined || routine) {
             throw new AutomationError('--agent / --no-agent is an edit of its own: change the rest in a second edit.');
           }
           editMember(root, slug, opts.agent, !!opts.newMember);
           return;
         }
-        if (opts.appTools === undefined && cond.condition === undefined && cond.conditionWake === undefined && !envelope) {
-          throw new AutomationError('Nothing to change: pass --model, --effort, --post, --agent, --no-agent, --app-tools, --condition, --no-condition or --wake-when.');
+        if (opts.appTools === undefined && cond.condition === undefined && cond.conditionWake === undefined && !routine) {
+          throw new AutomationError('Nothing to change: pass --title, --job, --prompt, --prompt-file, --slot, --days/--at, --mode, --model, --effort, --post, --agent, --no-agent, --app-tools, --condition, --no-condition or --wake-when.');
         }
-        if (envelope) editEnvelope(root, slug, opts);
+        if (routine) editRoutine(root, slug, opts);
         if (opts.appTools !== undefined) {
           const list = String(opts.appTools ?? '').split(',').map((x) => x.trim()).filter(Boolean);
           const out = setAppTools(root, slug, list);

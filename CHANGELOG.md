@@ -10,6 +10,8 @@ Stable release: files in Slack.
 - **HTML reports open.** An attached web page was reported as "no permission for the file". It now opens like any other file, and a file that cannot be read says the real reason and what to do.
 - **Agents can fetch a Slack file by its id** with `dreamcontext super room file`. It uses the agent's own Slack app, never shows a key, and for another person's request opens only the files of that request and its thread.
 - **Pictures the agent made can be posted.** A picture, video or PDF from the agent's working folder now goes to a Slack channel or Telegram group, also from a test project inside that folder. Private pages stay closed, and a refusal says which rule applies and what to do instead.
+- **Change a routine in place.** `dreamcontext automations edit` now takes a new title, job or prompt, schedule and mode, and shows before and after. History and thread stay, so a routine no longer has to be deleted and made again. When an agent changes what a routine does, it still waits for your approval.
+- **Routines are set up with more care.** Before an agent creates one, it picks a fitting model, says when a run stops and what it does without asking, and asks whether paid tools may be used.
 
 ## [0.50.9] - 2026-12-22
 
