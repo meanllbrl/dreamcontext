@@ -11,9 +11,13 @@ import { markBoot } from '../lib/bootMarks';
 import { PART_NAMES, loadPart } from '../lib/parts';
 import { installAppLinkListener } from '../lib/appLink';
 import { boot } from '../boot';
+import { announcePage } from '../lib/voice/nativeMic';
 
 export function start(): Promise<void> {
   markBoot('dc:boot');
+
+  // A recording the page before this one left running is closed and kept, whatever screen this is.
+  void announcePage();
 
   // `dreamcontext://` links (a clicked banner). Only the launcher and project windows act on
   // them — the installer checks the label — and it takes whatever the shell parked on a cold

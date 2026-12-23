@@ -29,6 +29,22 @@
 /** What the take is resampled to before upload. */
 export const TARGET_SAMPLE_RATE = 16_000;
 
+/** Root-mean-square of one frame of samples, in 0..1. */
+export function rmsOf(samples: Float32Array): number {
+  if (samples.length === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+  return Math.sqrt(sum / samples.length);
+}
+
+/** The ScriptProcessor's buffer size for `rate` — a power of two, ~85 ms, within the range
+ *  the spec allows (256…16384). */
+export function frameSizeFor(rate: number): number {
+  const wanted = rate * 0.085;
+  const pow = Math.pow(2, Math.round(Math.log2(wanted)));
+  return Math.min(16384, Math.max(256, pow));
+}
+
 /** Join the frames collected during a take into one buffer. */
 export function mergeChunks(chunks: Float32Array[]): Float32Array {
   let total = 0;

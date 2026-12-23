@@ -64,7 +64,7 @@ describe('the phone composer\'s mic', () => {
 
   it('the phone\'s take has a cap (the glass face streams, three hours; it pauses there for the arrow), the laptop has none', () => {
     expect(composer).toMatch(/const phoneMaxMs = glass \? PHONE_LONG_TAKE_MS : PHONE_MAX_TAKE_MS;/);
-    expect(composer).toMatch(/useVoiceCapture\(\{ vault, onTranscript, onLevel, conv: convId, \.\.\.\(phoneVoice \? \{ maxMs: phoneMaxMs, atMax: glass \? 'pause' as const : 'stop' as const, stream: glass \} : \{\}\) \}\)/);
+    expect(composer).toMatch(/useVoiceCapture\(\{ vault, onTranscript, onLevel, conv: convId, \.\.\.\(phoneVoice \? \{ phone: true, maxMs: phoneMaxMs, atMax: glass \? 'pause' as const : 'stop' as const, stream: glass \} : \{\}\) \}\)/);
     const capture = code('dashboard/src/lib/voice/useVoiceCapture.ts');
     expect(capture).toMatch(/if \(maxMsRef\.current && ms >= maxMsRef\.current && !pausedAtRef\.current\) \{\s*if \(atMaxRef\.current === 'pause'\) pauseRef\.current\(\);\s*else stopRef\.current\(\);/);
     expect(capture).toMatch(/stopRef\.current = stop;/);

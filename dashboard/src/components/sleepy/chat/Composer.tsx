@@ -2143,7 +2143,7 @@ export function Composer({
   // The glass face streams its take to the Mac while it is recorded (owner 2026-12-05, rule
   // isme3ydlzb: "15 20 dk konuşuyorum", never lost): no practical length cap.
   const phoneMaxMs = glass ? PHONE_LONG_TAKE_MS : PHONE_MAX_TAKE_MS;
-  const voice = useVoiceCapture({ vault, onTranscript, onLevel, conv: convId, ...(phoneVoice ? { maxMs: phoneMaxMs, atMax: glass ? 'pause' as const : 'stop' as const, stream: glass } : {}) });
+  const voice = useVoiceCapture({ vault, onTranscript, onLevel, conv: convId, ...(phoneVoice ? { phone: true, maxMs: phoneMaxMs, atMax: glass ? 'pause' as const : 'stop' as const, stream: glass } : {}) });
 
   // SENT FIRST (owner 2026-12-07). A take spoken into an empty box, to be sent, is a voice message:
   // its bubble lands in the chat the moment it is sent and is written out there. A take that adds

@@ -99,7 +99,7 @@ describe('the capture hook and the cue', () => {
   it('start() unlocks the cue BEFORE the native path returns early (both paths)', () => {
     const start = src.slice(src.indexOf('const start = useCallback'));
     const unlockAt = start.indexOf('unlockCue();');
-    const nativeReturn = start.indexOf('startNativeTake(take);');
+    const nativeReturn = start.indexOf('startNativeTake(take, ');
     expect(unlockAt).toBeGreaterThan(0);
     expect(nativeReturn).toBeGreaterThan(unlockAt);
   });

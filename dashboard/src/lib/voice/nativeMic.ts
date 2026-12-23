@@ -29,6 +29,15 @@ const NOT_YET = 0xffffffff;
 /** Unknown until the first call answers; false once the shell said it has no such command. */
 let supported: boolean | null = null;
 
+/** Can the shell hand a take over WHILE it is recorded (`mic_take_read`)? An older one cannot. */
+let readable: boolean | null = null;
+
+/** This page load. The shell lets go of the takes of the page before it (`mic_page_loaded`). */
+export const PAGE_ID = randomId();
+export function randomId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /** How many `mic_take_begin` calls this page has sent. A begin that answers after its deadline
  *  cancels its take only if it is still the LAST one sent: the shell hands the SAME id to every
  *  claim of an open take, so a later press may already own it (found in review, 2026-11-13). */
@@ -65,7 +74,34 @@ export async function probeNativeMic(): Promise<boolean> {
   } catch (err) {
     supported = !unsupported(err);
   }
+  if (supported) {
+    try {
+      await invoke('mic_take_read', { id: Number.MAX_SAFE_INTEGER, from: 0, ack: 0 });
+      readable = true;
+    } catch (err) {
+      // "no such take" is the command answering.
+      readable = !unsupported(err);
+    }
+  }
   return supported;
+}
+
+/** True once the shell has proven it hands a take over while it is recorded. */
+export function nativeTapeReady(): boolean {
+  return nativeMicReady() && readable === true;
+}
+
+let pageSaid: Promise<void> | null = null;
+/**
+ * Tell the shell a page loaded in this window: it lets go of the takes of the page before it, and
+ * answers once what they still held is on disk. Sent once, at the page's start (a screen with no
+ * composer must not leave a microphone open), and awaited before the store is asked for
+ * unfinished recordings. Never throws: an older shell has no such command.
+ */
+export function announcePage(): Promise<void> {
+  if (!isDesktop()) return Promise.resolve();
+  pageSaid ??= withDeadline(invoke<void>('mic_page_loaded', { page: PAGE_ID }), END_DEADLINE_MS).catch(() => {});
+  return pageSaid;
 }
 
 /**
@@ -115,12 +151,12 @@ export function nativeMicReady(): boolean {
 
 /** Claim the take the hotkey opened, or open one. Null when this shell cannot record natively
  *  (the caller falls back to WebKit); throws on a real failure to open the microphone. */
-export async function beginNativeTake(): Promise<{ id: number; sinceMs: number } | null> {
+export async function beginNativeTake(by: { owner?: string; takeRef?: string; at?: number } = {}): Promise<{ id: number; sinceMs: number } | null> {
   if (!nativeMicAvailable()) return null;
   try {
     const mine = ++beginsSent;
     const r = await withDeadline(
-      invoke<{ id: number; sinceMs: number }>('mic_take_begin'),
+      invoke<{ id: number; sinceMs: number }>('mic_take_begin', { page: PAGE_ID, ...by }),
       BEGIN_DEADLINE_MS,
       (late) => { if (lateBeginMayCancel(mine, beginsSent)) void invoke('mic_take_cancel', { id: late.id }).catch(() => {}); },
     );
@@ -148,6 +184,50 @@ export function decodeNativeTake(buf: ArrayBuffer): NativeTake {
     firstSampleMs: first === NOT_YET ? null : first,
     wallMs: u32(12),
   };
+}
+
+/** One answer of `mic_take_read`. */
+export interface NativeRead extends NativeTake {
+  /** The take records no more. */
+  ended: boolean;
+  /** Which sample of the take `samples[0]` is. */
+  from: number;
+}
+
+/** Decode `mic_take_read`'s body: six u32s, one u64, then f32 samples. Pure, for tests. */
+export function decodeNativeRead(buf: ArrayBuffer): NativeRead {
+  const view = new DataView(buf);
+  const u32 = (at: number) => view.getUint32(at, true);
+  const samples = new Float32Array((buf.byteLength - 32) / 4);
+  for (let i = 0; i < samples.length; i++) samples[i] = view.getFloat32(32 + i * 4, true);
+  return {
+    rate: u32(0),
+    openedMs: u32(4) === NOT_YET ? null : u32(4),
+    firstSampleMs: u32(8) === NOT_YET ? null : u32(8),
+    wallMs: u32(12),
+    ended: u32(16) !== 0,
+    from: u32(24) + u32(28) * 2 ** 32,
+    samples,
+  };
+}
+
+/** What the store holds of a take: everything before sample `ack`, which belongs at byte `at`. */
+export interface TapePlace { ack: number; takeRef?: string; at?: number }
+
+export async function readNativeTake(id: number, from: number, place: TapePlace, stop = false): Promise<NativeRead> {
+  const body = await withDeadline(
+    invoke<ArrayBuffer | number[]>('mic_take_read', { id, from, ...place, ...(stop ? { stop: true } : {}) }), END_DEADLINE_MS);
+  return decodeNativeRead(body instanceof ArrayBuffer ? body : new Uint8Array(body).buffer);
+}
+
+/** The shell knows this take no more (it let go of it by itself, or it was ended elsewhere). */
+export function takeIsGone(err: unknown): boolean {
+  return /no such take/i.test(String((err as { message?: string })?.message ?? err));
+}
+
+/** The composer goes away: the shell writes what the store does not hold and lets go of the take. */
+export async function keepNativeTake(id: number, place: TapePlace): Promise<void> {
+  await withDeadline(invoke<void>('mic_take_keep', { id, ...place }), END_DEADLINE_MS);
 }
 
 export async function endNativeTake(id: number): Promise<NativeTake> {

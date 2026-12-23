@@ -157,7 +157,7 @@ export class LiveTakeUpload {
   /** Bytes the Mac confirmed it holds. */
   confirmed = 0;
   private pieces: Array<{ at: number; data: Uint8Array }> = [];
-  private draining = false;
+  private draining: Promise<void> | null = null;
   private closed = false;
   /** Stopped waiting (the page went away): nothing deleted, the next launch picks it up. */
   private halted = false;
@@ -169,7 +169,25 @@ export class LiveTakeUpload {
   /** Called whenever the Mac confirms more, or a send fails (the composer's one-line state). */
   onState: ((s: { confirmed: number; queued: number; offline: boolean }) => void) | null = null;
 
-  constructor(private readonly o: { vault: string | null; conv: string | null; ui?: string; fetchImpl?: FetchLike; sleep?: (ms: number) => Promise<void> }) {}
+  /**
+   * `mac`: the desktop app's own take. Nothing of it is kept in the page (its origin changes every
+   * launch, so it would never be found again): the shell keeps what the store has not confirmed
+   * (`nativeTape.ts`), and `box` is the chat it is offered to again.
+   */
+  constructor(private readonly o: {
+    vault: string | null; conv: string | null; ui?: string; mac?: { box: string; fresh: boolean };
+    fetchImpl?: FetchLike; sleep?: (ms: number) => Promise<void>;
+  }) {}
+
+  /** A Mac take already in the store ("Unfinished recording"), to be written out as it stands. */
+  static stored(ref: string, bytes: number, o: { vault: string | null; box: string; fetchImpl?: FetchLike; sleep?: (ms: number) => Promise<void> }): LiveTakeUpload {
+    const { box, ...rest } = o;
+    const u = new LiveTakeUpload({ ...rest, conv: null, mac: { box, fresh: false } });
+    u.ref = ref;
+    u.queued = u.confirmed = bytes;
+    return u;
+  }
+  private forget(ref: string | null): void { if (!this.o.mac) forgetLive(ref); }
 
   /** Every request of the take, with a time limit: a request the tunnel swallowed (no answer,
    *  no error) used to hold the send loop for good, so a message sat on "Sending the last 0:04…"
@@ -201,7 +219,7 @@ export class LiveTakeUpload {
     if (!this.ref) return null;
     try {
       const res = await this.f(`/api/agent/voice/take/${this.ref}`, { headers: headers(this.o.vault) });
-      if (res.status === 404) { forgetLive(this.ref); return 'gone'; }
+      if (res.status === 404) { this.forget(this.ref); return 'gone'; }
       return res.ok ? await res.json() as LiveTakeStatus : null;
     } catch { return null; }
   }
@@ -226,11 +244,12 @@ export class LiveTakeUpload {
         try {
           const res = await this.f('/api/agent/voice/take', {
             method: 'POST', headers: headers(this.o.vault, true),
-            body: JSON.stringify({ ...(this.o.conv ? { conv: this.o.conv } : {}), ...(this.o.ui ? { ui: this.o.ui } : {}) }),
+            body: JSON.stringify({ ...(this.o.conv ? { conv: this.o.conv } : {}), ...(this.o.ui ? { ui: this.o.ui } : {}), ...(this.o.mac ? { mac: true, ...this.o.mac } : {}) }),
           });
           const body = await res.json().catch(() => ({})) as { ref?: string };
           if (res.ok && typeof body.ref === 'string') {
             this.ref = body.ref;
+            if (this.o.mac) return body.ref;
             rememberLive({ ref: body.ref, vault: this.o.vault, conv: this.o.conv, at: Date.now() });
             // This page records it: never offered here as an unfinished take of another chat.
             claimed.add(body.ref);
@@ -247,12 +266,15 @@ export class LiveTakeUpload {
     return this.opening;
   }
 
+  /** Open the take in the store now, before its first piece. The ref, or null once given up. */
+  begin(): Promise<string | null> { return this.open(); }
+
   push(data: Uint8Array): void {
     if (this.closed || this.left || data.length === 0) return;
     const piece = { at: this.queued, data };
     this.queued += data.length;
     this.pieces.push(piece);
-    if (this.ref) void savePiece(this.ref, piece.at, piece.data);
+    if (this.ref && !this.o.mac) void savePiece(this.ref, piece.at, piece.data);
     void this.drain();
   }
 
@@ -260,9 +282,11 @@ export class LiveTakeUpload {
     this.onState?.({ confirmed: this.confirmed, queued: this.queued, offline });
   }
 
-  private async drain(): Promise<void> {
-    if (this.draining) return;
-    this.draining = true;
+  private drain(): Promise<void> {
+    this.draining ??= this.sendAll();
+    return this.draining;
+  }
+  private async sendAll(): Promise<void> {
     try {
       const ref = await this.open();
       while (ref && !this.closed && this.pieces.length) {
@@ -285,7 +309,7 @@ export class LiveTakeUpload {
         if (ok) {
           this.pieces.shift();
           this.fails = 0;
-          void dropPiece(ref, piece.at);
+          if (!this.o.mac) void dropPiece(ref, piece.at);
           this.report(false);
         } else {
           this.fails += 1;
@@ -294,7 +318,8 @@ export class LiveTakeUpload {
         }
       }
     } finally {
-      this.draining = false;
+      // In the same tick the loop ends: a piece pushed right after starts a new one.
+      this.draining = null;
     }
   }
 
@@ -310,6 +335,8 @@ export class LiveTakeUpload {
       if (this.halted) return null;
       if (this.closed) break;
       onProgress?.({ state: 'uploading', confirmed: this.confirmed, queued: this.queued });
+      // The Mac's store is on this machine: the last piece is there in a moment, not in 800 ms.
+      if (this.o.mac) { await this.drain(); continue; }
       void this.drain();
       await this.sleep(Math.min(1500, backoffMs(n)));
     }
@@ -323,7 +350,7 @@ export class LiveTakeUpload {
         const res = n === 1 || (status?.state === 'transcribing' && status.running === false)
           ? await this.f(`/api/agent/voice/take/${ref}/finish`, { method: 'POST', headers: headers(this.o.vault) })
           : await this.f(`/api/agent/voice/take/${ref}`, { headers: headers(this.o.vault) });
-        if (res.status === 404) { forgetLive(ref); return null; }
+        if (res.status === 404) { this.forget(ref); return null; }
         if (res.ok) {
           status = await res.json() as LiveTakeStatus;
           onProgress?.(status);
@@ -332,7 +359,7 @@ export class LiveTakeUpload {
       } catch { /* offline: the Mac goes on transcribing; ask again */ }
       await this.sleep(n === 1 ? 1000 : 2000);
     }
-    forgetLive(ref);
+    this.forget(ref);
     return status;
   }
 
@@ -366,12 +393,70 @@ export class LiveTakeUpload {
     this.closed = true;
     this.wake?.();
     const ref = this.ref ?? (this.opening ? await this.opening : null);
-    forgetLive(ref);
-    for (const p of this.pieces) if (ref) void dropPiece(ref, p.at);
+    this.forget(ref);
+    if (!this.o.mac) for (const p of this.pieces) if (ref) void dropPiece(ref, p.at);
     this.pieces = [];
     if (!ref) return;
+    if (this.o.mac) { await deleteMacTake(ref, this.o.vault, this.o); return; }
     try { await this.f(`/api/agent/voice/take/${ref}`, { method: 'DELETE', headers: headers(this.o.vault) }); } catch { /* the Mac keeps an unsent live take; harmless */ }
   }
+}
+
+// ─── The desktop app's unfinished recordings, in the store ("Unfinished recording") ──────
+
+/** What the store offers a chat: a take its page lost, whole, held by nobody. */
+export interface MacTake { ref: string; ms: number; state: LiveTakeStatus['state'] }
+/** Said on `window` when a take of this page was let go: every chat asks the store again. */
+export const MAC_TAKE_KEPT = 'dc:mac-take-kept';
+
+type Net = { fetchImpl?: FetchLike; sleep?: (ms: number) => Promise<void> };
+async function ask(path: string, vault: string | null, init: RequestInit, net: Net): Promise<Response | null> {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), LIVE_REQUEST_TIMEOUT_MS);
+  try {
+    return await (net.fetchImpl ?? fetch)(path, { ...init, headers: headers(vault, !!init.body), signal: c.signal });
+  } catch { return null; } finally { clearTimeout(t); }
+}
+
+/** Drop the store's copy of a take. One already written out is kept as a file and offered no more.
+ *  Tried a few times: a copy left behind would come back as a recording he threw away. */
+export async function deleteMacTake(ref: string, vault: string | null, net: Net = {}): Promise<void> {
+  for (let n = 1; n <= 4; n++) {
+    const res = await ask(`/api/agent/voice/take/${ref}`, vault, { method: 'DELETE' }, net);
+    if (res?.status === 409) { await deliveredMacTake(ref, vault, net); return; }
+    if (res && (res.ok || res.status === 404 || res.status === 403)) { sentClaims.delete(ref); return; }
+    await (net.sleep ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); })))(backoffMs(n));
+  }
+}
+/** Its words reached a message (or it had none): never offered again, the file stays. */
+export async function deliveredMacTake(ref: string, vault: string | null, net: Net = {}): Promise<void> {
+  await ask(`/api/agent/voice/take/${ref}/delivered`, vault, { method: 'POST' }, net);
+  sentClaims.delete(ref);
+}
+
+/** Takes this page claimed with Send or Delete and has not settled yet: the store calls them held,
+ *  so only this page can offer them again (its chat was closed, or the send failed). */
+const sentClaims = new Map<string, MacTake & { vault: string | null; box: string }>();
+
+/** The unfinished recordings of chat `box`, oldest first. `fresh`: a chat with no message yet. */
+export async function listMacTakes(vault: string | null, box: string, fresh: boolean, net: Net = {}): Promise<MacTake[]> {
+  const mine = [...sentClaims.values()].filter((c) => c.vault === vault && c.box === box);
+  const res = await ask(`/api/agent/voice/takes?box=${encodeURIComponent(box)}${fresh ? '&fresh=1' : ''}`, vault, {}, net);
+  const body = res?.ok ? await res.json().catch(() => null) as { takes?: MacTake[] } | null : null;
+  const free = Array.isArray(body?.takes) ? body.takes : [];
+  return [...mine.filter((m) => !free.some((f) => f.ref === m.ref)), ...free];
+}
+/** Take it for Send or Delete. False: another window was first. Null: the store did not answer. */
+export async function claimMacTake(take: MacTake, vault: string | null, box: string, net: Net = {}): Promise<boolean | null> {
+  if (sentClaims.has(take.ref)) return true;
+  const res = await ask(`/api/agent/voice/take/${take.ref}/claim`, vault, { method: 'POST' }, net);
+  if (!res) return null;
+  if (res.ok) { sentClaims.set(take.ref, { ...take, vault, box }); return true; }
+  return res.status === 409 || res.status === 404 ? false : null;
+}
+/** The chat got its first message: only it may offer its takes from here on. */
+export function settleMacTakes(vault: string | null, box: string): void {
+  void ask('/api/agent/voice/takes/settle', vault, { method: 'POST', body: JSON.stringify({ box }) }, {});
 }
 
 /** Where the Mac serves a take's audio (the phone's `<audio>`; cookie auth, `?vault=`). */
