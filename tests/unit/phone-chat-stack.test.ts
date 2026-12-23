@@ -101,7 +101,8 @@ describe('the phone\'s rows are fed honestly (AC19-AC20)', () => {
   });
 
   it('the wire carries lastLine from the registry', () => {
-    expect(server).toMatch(/lastLine: vault \? liveChatLastLine\(entries\) : null/);
+    expect(server).toMatch(/\.\.\.liveRowLine\(e, entries, vault \? /);
+    expect(server).toMatch(/const lastLine = contextRoot \? liveChatLastLine\(entries\) : null/);
   });
 
   it('a Mac chat held by any roster tab (dormant too) is not listed again: claudeId from the roster', () => {

@@ -154,7 +154,14 @@ export interface LiveChatsWire {
   parked?: string[];
   /** Each project's own logo as a stamp (its mtime); absent = it has none. */
   logos?: Record<string, number>;
+  /** The open tabs of the phone's own roster the Mac does not run now, by conversation: the row's
+   *  last line and time. Both null = nothing was ever said there; a chat it may not
+   *  or cannot read has no entry. The field itself is absent only from an older server. */
+  tails?: Record<string, ChatTailWire>;
 }
+
+/** An open chat's newest reply: its last line (as `LiveChatWire.lastLine`) and when, epoch ms. */
+export interface ChatTailWire { lastLine: string | null; updatedAt: number | null }
 
 /** The Super Agent row of a handed-over project; `live` false = the Mac runs no super chat now. */
 /** The work a Super Agent gave out, as the phone is told it: a name (the Mac's job card title, never

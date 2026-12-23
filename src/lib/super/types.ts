@@ -1679,6 +1679,9 @@ export interface SuperMemberSummary {
   /** The Team list row's line (ekip-penceresi-v2 C8): an open owner-facing question's first line,
    *  else its newest reply's last line in this place. Absent = none known. */
   lastLine?: string;
+  /** Its routines' newest finished run, sent to the phone only when it has no `lastLine`: the row
+   *  of a member he never talked to says that its routine ran. */
+  lastRun?: { at: number; ok: boolean };
   /** Its Super conversation (the record's `session`), absent before it was ever born. The phone
    *  opens the member's chat on it at once (its history loads while the member is woken) and
    *  never lists a tab holding it as one of the owner's chats. */

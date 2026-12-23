@@ -38,19 +38,33 @@ export function superRowFacts(state: FactsState, runsNow: (sid: string) => boole
   return { working, asking, waiting };
 }
 
+/** A chat's newest reply as its transcript has it: its last line and when it was written. Both null
+ *  = nothing was said there; `unknown` = there are words, but none a list may or can show. */
+export interface RowTail { line: string | null; at: number | null; unknown?: true }
+const NO_TAIL: RowTail = { line: null, at: null };
+
 /**
- * A chat row's last line when nothing live or stored has one (2026-12-11: Doc's row was blank, its
- * replies predate the stored line): its transcript's newest reply, read ONCE per session for the
- * server's life (hit or miss), never on every list read.
+ * A chat row's last line and time when nothing live or stored has one, for EVERY row kind: a chat
+ * the Mac runs, an open tab it does not run (2026-12-23: a phone row with a name and nothing
+ * else), a Super, a member (2026-12-11: Doc's row was blank). Read ONCE per `stamp` (the
+ * transcript's path, time and size), hit or miss: a list read costs a stat, never the file, and a
+ * chat that moved on is read again.
  */
-const seeded = new Map<string, string | null>();
-export function seededLastLine(contextRoot: string, sessionId: string | null | undefined, read: (contextRoot: string, sessionId: string) => string | null): string | null {
-  if (!sessionId) return null;
+const seeded = new Map<string, { stamp: string; tail: RowTail }>();
+export function seededTail(
+  contextRoot: string, sessionId: string | null | undefined,
+  read: (contextRoot: string, sessionId: string) => RowTail,
+  stampOf: (contextRoot: string, sessionId: string) => string = () => '',
+): RowTail {
+  if (!sessionId) return NO_TAIL;
   const key = `${contextRoot}\u0000${sessionId}`;
-  if (seeded.has(key)) return seeded.get(key) ?? null;
-  let line: string | null = null;
-  try { line = read(contextRoot, sessionId); } catch { line = null; }
+  let stamp = '';
+  try { stamp = stampOf(contextRoot, sessionId); } catch { stamp = ''; }
+  const hit = seeded.get(key);
+  if (hit && hit.stamp === stamp) return hit.tail;
+  let tail = NO_TAIL;
+  try { tail = read(contextRoot, sessionId); } catch { tail = NO_TAIL; }
   if (seeded.size > 500) seeded.clear();
-  seeded.set(key, line);
-  return line;
+  seeded.set(key, { stamp, tail });
+  return tail;
 }

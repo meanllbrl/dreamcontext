@@ -10,8 +10,8 @@ body[data-phone-glass] .pg-home-host {
   position: fixed;
   left: 0;
   right: 0;
-  top: var(--app-top, 0px);
-  height: var(--app-h, 100dvh);
+  top: var(--phone-top);
+  height: var(--phone-h);
   z-index: 35;
   display: flex;
 }
@@ -229,8 +229,8 @@ body[data-phone-glass] .pg-opening {
   position: fixed;
   left: 0;
   right: 0;
-  top: var(--app-top, 0px);
-  height: var(--app-h, 100dvh);
+  top: var(--phone-top);
+  height: var(--phone-h);
   z-index: 34;
   display: flex;
   flex-direction: column;
@@ -396,7 +396,7 @@ body[data-phone-glass] .pg-shell-notice {
   position: fixed;
   left: 16px;
   right: 16px;
-  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  top: calc(var(--chrome-banners-height, 0px) + var(--phone-safe-top) + 64px);
   z-index: 45;
 }
 

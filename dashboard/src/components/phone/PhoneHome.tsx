@@ -436,6 +436,7 @@ export function PhoneHome({ chats, live, refreshState, projects, layout, readVau
               <div className="pg-home-pane">
                 <PhoneChatList
                   rows={pg.rows}
+                  live={live}
                   logos={chats.logos}
                   showProject={pg.key === STRIP_ALL}
                   loading={!chats.liveAnswered}
@@ -456,6 +457,7 @@ export function PhoneHome({ chats, live, refreshState, projects, layout, readVau
           <div className="pg-home-pane" key="chats:search">
             <PhoneChatList
               rows={shown}
+              live={live}
               logos={chats.logos}
               showProject
               loading={!chats.liveAnswered}

@@ -1,5 +1,7 @@
 import { activityOf, getChat } from '../assistant/chat-registry.js';
-import { getAgent, listAgentTargets } from '../agents/store.js';
+import { getAgent, listAgentTargets, routinesBoundTo } from '../agents/store.js';
+import { readAutomationCacheShared } from '../automations/store.js';
+import type { RunStatus } from '../automations/types.js';
 import { memberCallState } from '../agents/team-roster.js';
 import { listMemberSupers, readSuperState, superIdOfMember, type SanitizeOpts } from './store.js';
 import type { SuperMemberSummary, SuperState } from './types.js';
@@ -102,6 +104,19 @@ export function phoneMemberRow(m: SuperMemberSummary): Omit<SuperMemberSummary, 
   const { pending: _pending, ...row } = m;
   return row;
 }
+
+/** The newest run of a member's own routines that really ran (a gate that refused, a check that
+ *  found nothing or a wait for approval is no run), or null. */
+export function memberLastRun(contextRoot: string, slug: string): { at: number; ok: boolean } | null {
+  let best: { at: number; ok: boolean } | null = null;
+  for (const routine of new Set([slug, ...routinesBoundTo(contextRoot, slug)])) {
+    const run = readAutomationCacheShared(contextRoot, routine)?.history?.find((e) => RAN.has(e.status));
+    const at = run ? Date.parse(run.finishedAt || run.startedAt) : NaN;
+    if (run && at > 0 && (!best || at > best.at)) best = { at, ok: run.status !== 'failed' && run.status !== 'timeout' };
+  }
+  return best;
+}
+const RAN: ReadonlySet<RunStatus> = new Set<RunStatus>(['ok', 'unclear', 'failed', 'timeout', 'awaiting-review']);
 
 /** Every member of the project (project and global agents), its record read when it has one. */
 export async function memberSummaries(contextRoot: string, opts: SanitizeOpts & { home?: string } = {}): Promise<SuperMemberSummary[]> {

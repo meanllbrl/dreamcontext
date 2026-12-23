@@ -237,7 +237,14 @@ export interface LiveChatsWire {
   /** A parked Super session (taken back) of a chosen project: no chat a phone may open, so no
    *  list offers it. Absent when there is none. */
   parked?: string[];
+  /** The open tabs of the phone's own roster the Mac does not run now, by conversation: the row's
+   *  last line and time. Both null = nothing was ever said there; a chat it may not
+   *  or cannot read has no entry. The field itself is absent only from an older server. */
+  tails?: Record<string, ChatTailWire>;
 }
+
+/** An open chat's newest reply: its last line (as {@link LiveChatWire.lastLine}) and when, epoch ms. */
+export interface ChatTailWire { lastLine: string | null; updatedAt: number | null }
 
 /** The work a Super Agent gave out, as the phone is told it: a name (the Mac's job card title, never
  *  the prompt), a state, no prompt or path. `done`: the Super ended it. `stopped`: not ended, but

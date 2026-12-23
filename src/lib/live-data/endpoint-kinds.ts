@@ -65,7 +65,7 @@ export const ENDPOINT_KINDS: Readonly<Record<string, KindSet>> = {
 
   // Live chats, sessions and the Super's record.
   '/agent/sessions': { vault: ['live', 'super', 'automations'], global: ['agents'] },
-  '/agent/live-chats': { global: ['live', 'supers', 'agents'] },
+  '/agent/live-chats': { global: ['live', 'supers', 'agents', 'runs'] },
   '/agent/teammates': { vault: ['super', 'automations'], global: ['agents'] },
   '/agent/task-progress': { vault: ['tasks', 'live'] },
   '/agent/super-questions': { vault: ['super'], global: ['supers'] },

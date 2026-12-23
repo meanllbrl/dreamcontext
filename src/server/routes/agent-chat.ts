@@ -38,7 +38,7 @@ import { phoneMediaRoots, phoneMediaVerdict } from '../../lib/handsfree/mac/phon
 import { addPhoneFileGrant, hasPhoneFileGrant } from '../phone-file-grants.js';
 import { sniffImageType } from '../../lib/image-sniff.js';
 import { listVaults } from '../../lib/vaults.js';
-import { appPongFrame, HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
+import { appPongFrame, HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type ChatTailWire, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
 import { cutProcessGroups } from '../../lib/automations/runner.js';
 import { awaitTwinsGone } from '../orphan-chats.js';
 
@@ -142,7 +142,7 @@ import { cliAwarePath } from '../../lib/automations/cli-path.js';
 import { clearToolSignedOut, readToolRejections, recordToolRejection, recordToolSignedOut } from '../../lib/account-switch.js';
 import { isAccountTool, toolSwitchFor } from '../../lib/tool-switch.js';
 import { isInstanceTool, type InstanceTool } from '../../lib/instance-accounts.js';
-import { instanceHistory, instanceThreadAccount } from '../../lib/t3-bridge/instance-threads.js';
+import { instanceHistory, instanceThreadAccount, instanceThreadPath } from '../../lib/t3-bridge/instance-threads.js';
 import { readSubagentLog } from '../../lib/t3-bridge/subagent-log.js';
 import { planReplacement } from '../../lib/t3-bridge/replace-session.js';
 import { automationCacheDir, isSafeAutomationSlug, readAutomationCache } from '../../lib/automations/store.js';
@@ -170,7 +170,7 @@ import { attachAssistantInbox } from '../../lib/assistant/delegations.js';
 import { DEFAULT_AGENT_AUTONOMY, FIRST_READ_ENV, MEMBER_CREW_ENV, MEMBER_SUPER_ENV, SUPER_CREW_ENV } from '../../lib/automations/types.js';
 import { brainHasLink, firstReadEnvelope, firstReadPluginDir, type FirstReadEnvelope } from '../../lib/first-read.js';
 import { SUPER_VERB_ALLOWED, levelChatMode, levelPermissionArgs, narrowerMode } from '../../lib/agents/permission.js';
-import { memberSummaries, memberSuperSessions, phoneMemberRow } from '../../lib/super/member-summary.js';
+import { memberLastRun, memberSummaries, memberSuperSessions, phoneMemberRow } from '../../lib/super/member-summary.js';
 import { memberPhotoStamp, projectLogoStamp } from '../../lib/super/phone-pictures.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { consumeCrewTicket, consumeFirstReadTicket, firstReadLockHeld, membersDelegating } from '../../lib/super/delegating.js';
@@ -199,8 +199,8 @@ import { isOwnerCardKind, noteSuperSend, takeSuperSend } from '../../lib/super/o
 import type { OwnerReceiptMark } from '../../lib/assistant/chat-registry.js';
 import { listNotchEvents, lookingAt, recordAccountSwitch } from '../../lib/assistant/notch-inbox.js';
 import { buildLiveContextParts } from '../../lib/assistant/live-context.js';
-import { seedForConversation } from '../../lib/assistant/chat-seed.js';
-import { seededLastLine, superRowFacts } from '../../lib/super/row-facts.js';
+import { readTail, seedForConversation } from '../../lib/assistant/chat-seed.js';
+import { seededTail, superRowFacts, type RowTail } from '../../lib/super/row-facts.js';
 import { readReadMarks, unseenReplies } from '../../lib/super/read-marks.js';
 import { ensureComputerMcpConfig } from '../../lib/assistant/computer-mcp.js';
 import {
@@ -214,6 +214,9 @@ import {
   CUT_KILL_GRACE_MS, chatEndingHeld, detachBusyCapMs, detachIdleMs, findLiveChat, liveChatsSnapshot, markLiveChatDraining, markTurnEnded, markTurnStarted, registerLiveChat,
   signalGroup, unregisterLiveChat, wsPingMs, type LiveChatEntry,
 } from './agent-chat-live.js';
+import { scanChunk } from '../../lib/transcript-sessions.js';
+import { parseCodexRolloutHistory } from '../../lib/t3-bridge/codex-history.js';
+import { codexThreadOwnership, findCodexRollout } from '../../lib/t3-bridge/codex-threads.js';
 import { codexHistoryFor } from '../../lib/t3-bridge/codex-history-route.js';
 import { mergePaneThread, pastParts, paneThreadRev } from '../../lib/pane-thread.js';
 import type { PaneSegment } from '../../lib/agent-session-map.js';
@@ -1794,8 +1797,7 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
         conversationId: e.conversationId, vault, title: vault ? liveChatTitle(e.projectRoot, e.conversationId) : null,
         ...(e.tool ? { tool: e.tool } : {}),
         busy: e.busy, state: liveChatState(e.busy, entries.map((r) => r.status)),
-        lastLine: vault ? liveChatLastLine(entries) : null,
-        updatedAt: liveChatUpdatedAt(e, entries),
+        ...liveRowLine(e, entries, vault ? join(e.projectRoot, '_dream_context') : null),
       };
     })
     .filter((c) => visible(c.vault));
@@ -1823,11 +1825,13 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
     const marks = idx.enabled ? await readReadMarks(ctx).catch(() => null) : null;
     const facts = state ? superRowFacts(state) : null;
     const stored = marks?.lastLine ?? null;
+    // No stored line yet: its transcript gives the line AND its time, or the row sinks undated.
+    const tail = facts && !stored ? chatTail(ctx, idx.session) : null;
     records.set(name, {
       session: idx.session, enabled: idx.enabled, former: (state?.formerChildren ?? []).filter((id) => !formerAdopted.has(id)),
       ...(facts ? { facts: {
         working: facts.working, asking: facts.asking, unread: unseenReplies(marks),
-        lastLine: stored?.text ?? seededLastLine(ctx, idx.session, transcriptLastLine), lastAt: stored?.at ?? null,
+        lastLine: stored?.text ?? tail?.line ?? null, lastAt: stored?.at ?? tail?.at ?? null,
       } } : {}),
       children: Object.entries(state?.children ?? {}).filter(([id]) => !phoneReadsAsRun(ctx, [id])).map(([id, c]) => ({
         id, title: childDigestName(state!, id), startedAt: c.startedAt,
@@ -1852,8 +1856,11 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
         members: members.map((m) => {
           const photo = memberPhotoStamp(ctx, m.slug);
           // A member whose replies predate the stored line (Doc, 2026-12-11) reads its transcript once.
-          const lastLine = m.lastLine ?? seededLastLine(ctx, m.session, transcriptLastLine);
-          return { ...phoneMemberRow(m), ...(lastLine ? { lastLine } : {}), ...(photo !== undefined ? { photo } : {}) };
+          const tail = m.lastLine ? null : chatTail(ctx, m.session);
+          const lastLine = m.lastLine ?? tail?.line;
+          // Never talked to: its routine's last run speaks for it.
+          const lastRun = lastLine ? null : memberLastRun(ctx, m.slug);
+          return { ...phoneMemberRow(m), ...(lastLine ? { lastLine } : {}), ...(tail?.at ? { lastAt: Math.max(m.lastAt, tail.at) } : {}), ...(lastRun ? { lastRun } : {}), ...(photo !== undefined ? { photo } : {}) };
         }),
       });
     }
@@ -1865,8 +1872,23 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
     const stamp = projectLogoStamp(join(path, '_dream_context'));
     if (stamp !== undefined) logos[name] = stamp;
   }
+  // The phone's open tabs the Mac does not run: the same line and time, from their transcripts.
+  const running = new Set(chats.map((c) => c.conversationId));
+  const tails: Record<string, ChatTailWire> = {};
+  for (const [path, name] of byPath) {
+    if (!visible(name)) continue;
+    const ctx = join(path, '_dream_context');
+    for (const id of phoneRosterChats(ctx)) {
+      if (running.has(id)) continue;
+      // The roster is the phone's own words: an id of a project he did not choose says nothing (AC16).
+      const file = chatFileOf(ctx, id);
+      if (file?.store === 'claude' && phoneTranscriptRefused(req, ctx, file.path)) continue;
+      const tail = chatTail(ctx, id);
+      if (!tail.unknown) tails[id] = { lastLine: tail.line, updatedAt: tail.at };
+    }
+  }
   const ownChats = memberHeld.size ? view.chats.filter((c) => !memberHeld.has((c as { conversationId: string }).conversationId)) : view.chats;
-  sendJson(res, 200, { chats: ownChats, draining, ...(view.supers.length ? { supers: view.supers } : {}), ...(view.parked.length ? { parked: view.parked } : {}), ...(memberRows.length ? { members: memberRows } : {}), ...(Object.keys(logos).length ? { logos } : {}) });
+  sendJson(res, 200, { chats: ownChats, draining, tails, ...(view.supers.length ? { supers: view.supers } : {}), ...(view.parked.length ? { parked: view.parked } : {}), ...(memberRows.length ? { members: memberRows } : {}), ...(Object.keys(logos).length ? { logos } : {}) });
 }
 
 /** A live chat's registry entries. By the pin too (2026-12-11): a live chat is keyed by its pin,
@@ -1915,15 +1937,107 @@ export function liveChatLastLine(entries: readonly Pick<ChatEntry, 'status' | 'p
   return null;
 }
 
-/** A Super's or a member's newest reply line from its transcript (its pin and the session it runs
- *  now), for a row nothing else gives a line (`seededLastLine` reads it once). */
-function transcriptLastLine(contextRoot: string, sessionId: string): string | null {
-  const texts = seedForConversation(contextRoot, [sessionId, resolveAgentSession(contextRoot, sessionId)]).lastAssistantText ?? [];
-  for (let i = texts.length - 1; i >= 0; i--) {
-    const line = lastLineOf(texts[i]);
-    if (line) return line;
+/** A running chat's row line and time: what the registry says, else (a chat the app restored, no
+ *  turn yet) its transcript's newest reply, as every other row. */
+function liveRowLine(e: { conversationId: string; turnStartedAt: number | null; lastTurnEndedAt: number | null }, entries: readonly ChatEntry[], contextRoot: string | null): ChatTailWire {
+  const lastLine = contextRoot ? liveChatLastLine(entries) : null;
+  const updatedAt = liveChatUpdatedAt(e, entries);
+  if (!contextRoot || (lastLine && updatedAt)) return { lastLine, updatedAt };
+  const tail = chatTail(contextRoot, e.conversationId);
+  return { lastLine: lastLine ?? tail.line, updatedAt: updatedAt ?? tail.at };
+}
+
+/** Where a conversation's words are on this Mac: the session its pin runs now first (after a
+ *  /clear or a handoff the pin's own file is the older one), in Claude's shape, a Codex rollout or
+ *  an Antigravity thread. A list's poll asks, so a miss is the cheap `display` one. */
+interface ChatFile { path: string; id: string; store: 'claude' | 'codex' | 'instance' }
+function chatFileOf(contextRoot: string, sessionId: string): ChatFile | null {
+  const ids = [resolveAgentSession(contextRoot, sessionId), sessionId].filter(Boolean);
+  // Every store for the current session before the pin's: a chat moved to Codex or Antigravity in
+  // place keeps its old Claude transcript under the pin, days behind.
+  for (const id of ids) {
+    const path = findTranscriptBySessionId([id], homedir(), 'display');
+    if (path) return { path, id, store: 'claude' };
+    const rollout = codexRolloutOf(id);
+    if (rollout) return { path: rollout, id, store: 'codex' };
+    const thread = instanceThreadPath(id);
+    if (thread) return { path: thread, id, store: 'instance' };
   }
   return null;
+}
+
+/** `findCodexRollout` walks every day folder: a list read asks again for an id with none at most
+ *  every {@link NO_ROLLOUT_MS}, and never for one it found. */
+const NO_ROLLOUT_MS = 30_000;
+const rollouts = new Map<string, { path: string | null; until: number }>();
+function codexRolloutOf(id: string): string | null {
+  const known = rollouts.get(id);
+  if (known && (known.path || Date.now() < known.until)) return known.path;
+  const path = findCodexRollout(id, join(homedir(), '.codex'));
+  if (rollouts.size > 500) rollouts.clear();
+  rollouts.set(id, { path, until: Date.now() + NO_ROLLOUT_MS });
+  return path;
+}
+
+const NOT_SHOWN: RowTail = { line: null, at: null, unknown: true };
+
+/** The newest item with words in a Codex or Antigravity history: a reply first, else his own. */
+function tailOfItems(items: readonly ChatHistoryItem[]): RowTail | null {
+  for (const kind of ['text', 'user'] as const) {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const line = items[i].kind === kind ? lastLineOf(items[i].text) : null;
+      if (line) return { line, at: items[i].at ?? null };
+    }
+  }
+  return null;
+}
+
+/** A conversation's newest reply (line and time) from the END of its transcript; his own last
+ *  words when nothing answered yet. A run is no chat of the phone's (K4), and a thread of another
+ *  project is not this list's: neither gives anything. */
+function readChatTail(contextRoot: string, sessionId: string): RowTail {
+  const file = chatFileOf(contextRoot, sessionId);
+  if (!file) return { line: null, at: null };
+  if (phoneReadsAsRun(contextRoot, [sessionId, file.id])) return NOT_SHOWN;
+  if (file.store === 'instance') {
+    const h = instanceHistory({ thread: file.id, contextRoot });
+    return (h === 'refuse' ? null : tailOfItems(h.items)) ?? NOT_SHOWN;
+  }
+  if (file.store === 'codex') {
+    if (codexThreadOwnership(file.id, dirname(contextRoot), join(homedir(), '.codex')) !== 'owned') return NOT_SHOWN;
+    // A thread can end in a long run of tool output: the tail grows until it holds words.
+    for (let bytes = 64 * 1024; bytes <= 1024 * 1024; bytes *= 4) {
+      const tail = tailOfItems(parseCodexRolloutHistory(readTail(file.path, bytes)));
+      if (tail) return tail;
+    }
+    return NOT_SHOWN;
+  }
+  const seed = seedForConversation(contextRoot, [file.id]);
+  const texts = seed.lastAssistantText ?? [];
+  for (let i = texts.length - 1; i >= 0; i--) {
+    const line = lastLineOf(texts[i]);
+    if (line) return { line, at: seed.lastAssistantAt ?? null };
+  }
+  const line = lastLineOf(scanChunk(readTail(file.path), 2).prompts.at(-1));
+  return line ? { line, at: Math.round(statSync(file.path).mtimeMs) } : NOT_SHOWN;
+}
+
+/** {@link readChatTail}, read again only when the transcript changed (`seededTail`). */
+export function chatTail(contextRoot: string, sessionId: string | null | undefined): RowTail {
+  return seededTail(contextRoot, sessionId, readChatTail, (root, id) => {
+    const file = chatFileOf(root, id);
+    if (!file) return '';
+    const st = statSync(file.path);
+    return `${file.path}\u0000${st.mtimeMs}\u0000${st.size}`;
+  });
+}
+
+/** The conversations the phone's own roster holds open in one project (never a shell or a run). */
+function phoneRosterChats(contextRoot: string): string[] {
+  try {
+    const roster = JSON.parse(readFileSync(join(contextRoot, 'state', '.agent-sessions.phone.json'), 'utf-8')) as { sessions?: Array<{ sessionId?: unknown; kind?: unknown }> };
+    return (roster.sessions ?? []).flatMap((m) => (m && typeof m.sessionId === 'string' && m.sessionId && m.kind !== 'shell' && m.kind !== 'automation' ? [m.sessionId] : []));
+  } catch { return []; /* absent or unreadable */ }
 }
 
 /** The tab title a live conversation carries in the desktop roster (or the phone's), if any. */
@@ -7941,7 +8055,7 @@ import { parseTranscriptHistory, type ChatHistoryItem } from '../../lib/transcri
 import { handoffBackMap, handoffPredecessor, inHandoffChain } from '../../lib/handoff-chain.js';
 import { historyOfFile, type FileHistory } from '../../lib/transcript-history-file.js';
 import { titleFromOwnerMessage } from '../../lib/chat-tab-title-nudge.js';
-import { liveTranscriptPath } from '../../lib/transcript-locate.js';
+import { findTranscriptBySessionId, liveTranscriptPath } from '../../lib/transcript-locate.js';
 import { phoneReadsAsRun, phoneRunItems } from '../../lib/automations/run-chat.js';
 import { approvedRunTarget } from '../../lib/automations/approved-run-target.js';
 import { realPath } from '../../lib/real-path.js';

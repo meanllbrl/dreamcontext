@@ -328,8 +328,12 @@ function StaleServerBanner() {
       </div>
     );
   }
+  // A phone has no terminal: one plain sentence, the Mac's app quit and opened again.
+  if (isMacPhoneSurface()) {
+    return <div className="stale-server-banner" data-testid="stale-server-banner">{t('staleServer.olderServerPhone')}</div>;
+  }
   return (
-    <div className="stale-server-banner">
+    <div className="stale-server-banner" data-testid="stale-server-banner">
       ⚠ The dashboard server is running an older build (
       {health.version ?? 'unknown'} vs {__DC_VERSION__}) — some actions will fail.
       Restart it: <code>dreamcontext dashboard</code>

@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { liveChatEntries, liveChatState } from '../../src/server/routes/agent-chat.js';
 import { phoneLiveChats, superRowState, type PhoneSuperRecord } from '../../src/lib/super/phone-mirror.js';
-import { superRowFacts, seededLastLine } from '../../src/lib/super/row-facts.js';
+import { superRowFacts, seededTail } from '../../src/lib/super/row-facts.js';
 import { superRowMarks } from '../../dashboard/src/components/sleepy/super/sessionHome.js';
 import { rosterSummary } from '../../src/server/routes/agent-sessions.js';
 import { noteMemberTurnEnd, noteOwnerWrote } from '../../src/lib/super/inbox.js';
@@ -97,13 +97,18 @@ describe('the Super row: its chat raised by the record facts', () => {
     expect(superRowFacts(withQuestion, () => false).asking).toBe(true);
     expect(superRowMarks(withQuestion).asking).toBe(true);
   });
-  it('a row with no line anywhere reads its transcript once, hit or miss', () => {
+  it('a row with no line anywhere reads its transcript once per change, hit or miss', () => {
     let reads = 0;
-    const read = () => { reads += 1; return reads === 1 ? 'old reply' : 'never read again'; };
-    expect(seededLastLine('/r', 'doc-session', read)).toBe('old reply');
-    expect(seededLastLine('/r', 'doc-session', read)).toBe('old reply');
+    const read = () => { reads += 1; return { line: `reply ${reads}`, at: reads }; };
+    let stamp = 'a';
+    const tail = () => seededTail('/r', 'doc-session', read, () => stamp);
+    expect(tail()).toEqual({ line: 'reply 1', at: 1 });
+    expect(tail()).toEqual({ line: 'reply 1', at: 1 });
     expect(reads).toBe(1);
-    expect(seededLastLine('/r', null, read)).toBeNull();
+    // The chat moved on (its transcript changed): read again, never a line from days ago.
+    stamp = 'b';
+    expect(tail()).toEqual({ line: 'reply 2', at: 2 });
+    expect(seededTail('/r', null, read)).toEqual({ line: null, at: null });
   });
 });
 

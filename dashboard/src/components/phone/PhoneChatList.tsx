@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
+import type { LiveChatsWire } from '../handsfree/macContract';
 import { highlight, queryTokens } from '../sleepy/phoneList';
-import { phoneRowMark, phoneRowTitle, type PhoneRow } from '../sleepy/phoneHome';
+import { phoneRowMark, phoneRowNote, phoneRowTitle, type PhoneRow } from '../sleepy/phoneHome';
 import { PhoneAvatar, PhoneChatRow } from './glass/PhoneChatRow';
 import { memberPictureUrl, superPictureUrl } from './phonePictures';
 import { memberPictureKey, superPictureKey } from './keptPictures';
@@ -64,9 +65,11 @@ export function rowAvatar(r: PhoneRow, title: string, logos?: Record<string, num
  * searching, "Earlier chats" lists past chats under the hits.
  */
 export function PhoneChatList({
-  rows, logos, showProject, loading, query, earlier, now, opening, onOpen, onClose, onOpenSession,
+  rows, live, logos, showProject, loading, query, earlier, now, opening, onOpen, onClose, onOpenSession,
 }: {
   rows: readonly PhoneRow[];
+  /** The Mac's live read, for a row with no words (`phoneRowNote`). */
+  live?: Pick<LiveChatsWire, 'chats' | 'tails'>;
   /** Each project's logo stamp (the Super rows' pictures). */
   logos?: Record<string, number>;
   showProject: boolean;
@@ -110,6 +113,7 @@ export function PhoneChatList({
         const title = phoneRowTitle(r, untitled);
         const { state, unread } = phoneRowMark(r);
         const tab = r.kind === 'open' && r.row.kind === 'tab';
+        const note = phoneRowNote(r, live);
         return (
           <PhoneChatRow
             key={r.key}
@@ -118,7 +122,9 @@ export function PhoneChatList({
             name={<Marked text={title} words={words} />}
             {...(showProject && r.kind !== 'super' ? { project: r.vault } : {})}
             time={rowTimeLabel(r.updatedAt, now, t('phone.row.yesterday'), locale)}
-            line={<Marked text={messageLine(r.line, 300)} words={words} />}
+            line={note === 'none' ? <span className="pg-chat-row-none">{t('phone.row.none')}</span>
+              : note ? t(note === 'run-finished' ? 'phone.row.runFinished' : 'phone.row.runFailed')
+                : <Marked text={messageLine(r.line, 300)} words={words} />}
             state={state}
             stateWord={state === 'asking' ? t('phone.row.asking') : state === 'working' ? t('phone.row.working') : undefined}
             unread={unread}

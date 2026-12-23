@@ -28,6 +28,8 @@
 .window-chrome-banners {
   flex: none;
 }
+/* On a phone the banner is the top of the screen: it clears the notch itself. */
+body[data-phone] .window-chrome-banners:not(:empty) { padding-top: env(safe-area-inset-top, 0px); background: var(--color-bg); }
 
 /* A phone (body[data-phone], WindowChrome): the window IS the visible area, measured by
    `useAppViewport` (`--app-h`, `--app-top`), never a CSS guess. `100vh` was right for a Home

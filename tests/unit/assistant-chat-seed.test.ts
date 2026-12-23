@@ -95,4 +95,13 @@ describe('seedForConversation', () => {
     expect(seed.title).toBe('the very first ask');
     expect(seed.lastAssistantText).toEqual(['the final word']);
   });
+
+  it('says when the newest reply was written, and finds it behind a long run of tool output', () => {
+    const filler = Array.from({ length: 400 }, (_, i) => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `x${i}`, content: 'y'.repeat(800) }] } }));
+    const at = '2026-12-23T07:11:00.000Z';
+    transcript([user('go'), assistant('early reply'), ...filler, JSON.stringify({ ...JSON.parse(assistant('the newest reply')), timestamp: at }), ...filler.slice(0, 200)]);
+    const seed = seedForConversation(root, [ID], { home });
+    expect(seed.lastAssistantText).toEqual(['the newest reply']);
+    expect(seed.lastAssistantAt).toBe(Date.parse(at));
+  });
 });

@@ -21,6 +21,12 @@ export const threadsDir = (home: string): string => join(home, '.dreamcontext', 
 const fileOf = (id: string, home: string): string | null => (THREAD_RE.test(id) ? join(threadsDir(home), `${id}.jsonl`) : null);
 const real = (p: string): string | null => { try { return realPath(p); } catch { return null; } };
 
+/** A thread's record file, or null when there is none. */
+export function instanceThreadPath(id: string, home: string = homedir()): string | null {
+  const file = fileOf(id, home);
+  return file && existsSync(file) ? file : null;
+}
+
 /** Remove one thread's record (a run that leaves no session behind). */
 export function forgetThreadRecord(id: string, home: string = homedir()): void {
   const file = fileOf(id, home);

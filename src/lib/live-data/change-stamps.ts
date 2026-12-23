@@ -90,6 +90,8 @@ export const GLOBAL_KIND_FILES: Readonly<Record<GlobalKind, readonly StampRoot[]
   // The phone's Widgets board (widget-ekleme-2 C4): the widget store (order, size, adds), the App
   // registry (an App stopped) and the refresh counter; a vault's Super record is `supers`'s.
   widgets: [file('dc', 'widgets/apps.json'), file('dc', 'apps/registry.json')],
+  // Every project's routine runs (a global member's are under `agents`).
+  runs: [],
 };
 
 /** What `threads`, `supers` and `vaults` read in EVERY registered vault (relative to its `_dream_context`). */
@@ -101,6 +103,8 @@ export const GLOBAL_PER_VAULT: Readonly<Partial<Record<GlobalKind, readonly Stam
   // Insight widgets (insight-widget D8): a sync from anywhere (CLI, Lab page, job, the phone's refresh)
   // writes the cache, or only the freshness sidecar when upstream is unchanged; an open board re-reads.
   widgets: [tree('context', 'lab/cache'), file('context', 'state/.lab-freshness.json')],
+  // The phone list's "Last run finished": a run's record, never its lock or in-flight files.
+  runs: [tree('context', 'automations/cache', /^\./)],
 };
 
 /** Global members' per-project posts and runs, under `~/.dreamcontext/agents/<slug>/projects/<key>/`. */

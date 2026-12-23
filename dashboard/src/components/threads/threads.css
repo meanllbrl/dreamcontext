@@ -14,7 +14,7 @@
 /* ── The window ──────────────────────────────────────────────────────────────────────────── */
 .threads-instance { position: relative; min-width: 0; min-height: 0; }
 .threads-instance:not([hidden]) { display: flex; flex: 1; }
-.threads-instance--phone:not([hidden]) { position: fixed; left: 0; right: 0; top: var(--app-top, 0px); height: var(--app-h, 100dvh); z-index: 40; background: var(--color-bg); }
+.threads-instance--phone:not([hidden]) { position: fixed; left: 0; right: 0; top: var(--phone-top); height: var(--phone-h); z-index: 40; background: var(--color-bg); }
 
 .threads-window {
   flex: 1; min-width: 0; min-height: 0; display: flex; position: relative;
