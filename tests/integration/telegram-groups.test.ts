@@ -94,8 +94,9 @@ const groupTexts = () => groupSends().filter((c) => c.method === 'sendMessage').
 const reactions = () => groupSends().filter((c) => c.method === 'setMessageReaction');
 const privateTexts = () => tg.calls.filter((c) => c.method === 'sendMessage' && Number(c.params.chat_id) === OWNER).map((c) => String(c.params.text));
 
-async function superOn(): Promise<void> {
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+/** The Super is on; its owner writes Turkish (`null`: his language is not known yet). */
+async function superOn(ownerLanguage: 'Turkish' | null = 'Turkish'): Promise<void> {
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ...(ownerLanguage ? { ownerLanguage } : {}) }));
   resetSuperIndex();
   await readSuperState(root);
 }
@@ -181,6 +182,7 @@ describe('binding a group (D3, criterion 8)', () => {
   });
 
   it('the owner\'s /bagla asks the Mac; only his confirm binds, with what he was shown', async () => {
+    await superOn(null);
     tg.push(TOKEN, groupMsg(OWNER, `/bagla@${BOT}`));
     await vi.waitFor(() => expect(hub.status()[0]?.groupAsks?.length).toBe(1), { timeout: 5000 });
     expect(groupsOf()).toBeUndefined();
@@ -195,12 +197,22 @@ describe('binding a group (D3, criterion 8)', () => {
 
   it('a bot in privacy mode that is not an admin says on bind that it cannot see mentions, and tells the owner privately (owner 2026-11-19)', async () => {
     await bindGroup();
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes("can't see mentions yet"))).toBe(true));
-    expect(groupTexts().some((t) => t.includes('to ask something'))).toBe(false);
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('etiketleri henüz göremiyorum'))).toBe(true));
+    expect(groupTexts().some((t) => t.includes('Bir şey sormak için'))).toBe(false);
     await vi.waitFor(() => expect(privateTexts().some((t) => t.includes('yönetici yap'))).toBe(true));
   });
 
+  it('an owner whose language is not known reads the private lines about his group in English', async () => {
+    await superOn(null);
+    await bindGroup();
+    await vi.waitFor(() => expect(privateTexts().some((t) => t.includes('Make me an admin of that group'))).toBe(true), { timeout: 5000 });
+    expect(privateTexts().some((t) => t.includes('press «Connect» in Settings › Telegram'))).toBe(true);
+    expect(privateTexts().some((t) => t.includes('The group «Ürün ekibi» is connected.'))).toBe(true);
+    expect(privateTexts().some((t) => /grubu|Ayarlar/.test(t))).toBe(false);
+  });
+
   it('an admin bot, or one with privacy mode off, gets the plain bind line', async () => {
+    await superOn(null);
     tg.memberStatus.set(GROUP, 'administrator');
     await bindGroup();
     await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('to ask something'))).toBe(true));
@@ -212,6 +224,7 @@ describe('binding a group (D3, criterion 8)', () => {
   });
 
   it('made admin in a bound group, the group hears that mentions work now; demoted, that they stop', async () => {
+    await superOn(null);
     await bindGroup();
     const mcm = (from: string, to: string) => ({ my_chat_member: { chat: { id: GROUP, type: 'supergroup' }, from: { id: OWNER }, old_chat_member: { status: from, user: { id: 123456 } }, new_chat_member: { status: to, user: { id: 123456 } } } });
     tg.push(TOKEN, mcm('member', 'administrator'));
@@ -449,7 +462,7 @@ describe('a room turn (D4, D5, criterion 3)', () => {
     await vi.waitFor(() => expect(groupTexts()).toContain("I couldn't answer just now."), { timeout: 5000 });
     tg.push(TOKEN, groupMsg(OWNER, '', { extra: { document: { file_id: 'big', file_size: 30 * 1024 * 1024 }, reply_to_message: { message_id: 1, from: { id: 123456, is_bot: true, username: BOT } } } }));
     await vi.waitFor(() => expect(groupTexts().some((t) => t.startsWith('This file is over 20 MB'))).toBe(true), { timeout: 5000 });
-    expect(groupTexts().some((t) => /[ğışİ]/.test(t))).toBe(false);
+    expect(groupTexts().filter((t) => !t.startsWith('Bu grup bağlandı')).some((t) => /[ğışİ]/.test(t))).toBe(false);
   });
 
   it('voice notes are heard one at a time, in arrival order, inside the room\'s one turn line (r1 unbounded-member-fanout)', async () => {

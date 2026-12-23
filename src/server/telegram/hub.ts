@@ -45,7 +45,7 @@ import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
 import { ensureMemberSuper, type MemberBirth } from '../../lib/super/member-birth.js';
 import { memberScope } from '../../lib/agents/scope.js';
 import type { SuperId, SuperState } from '../../lib/super/types.js';
-import { isOwnerProse, OWNER_PROSE_MIN_CHARS, superKnownLanguage, superLanguageOf, superTurnCountsSoFar, superTurnFolds, superTurnMark, superTurnVerdict, type SuperTurnMark } from '../../lib/super/inbox.js';
+import { isOwnerProse, OWNER_PROSE_MIN_CHARS, superKnownLanguage, superTurnCountsSoFar, superTurnFolds, superTurnMark, superTurnVerdict, type SuperTurnMark } from '../../lib/super/inbox.js';
 import { telegramHold } from '../../lib/super/owner-text-gate.js';
 import { noteUndelivered } from '../../lib/super/undelivered.js';
 import type { OwnerLanguage } from '../../lib/super/owner-language.js';
@@ -67,6 +67,7 @@ import { onOwnerAtMac, type OwnerWordsAt } from '../../lib/telegram/back-at-mac.
 import { actorOf, admit, cleanLabel, commandOf, isAuthorized, mintPairingSecret, PairingBook, senderOf, StrangerCounter, type TgUpdateLike } from '../../lib/telegram/auth.js';
 import { isGroupKind, oneLine, ownerName, ROOM_LINES, ROOM_WORKING_EMOJI, type GroupKind } from '../../lib/telegram/rooms.js';
 import { roomLang, roomSays, tapLang, type RoomLang } from '../../lib/telegram/room-lines.js';
+import { knownOwnerLang, ownerLangOf } from '../rooms/owner-lang.js';
 import type { RoomRunner } from './room-agent.js';
 import { identityFor } from './identity.js';
 import { TelegramTransport, type FetchLike, type UploadFile } from '../../lib/telegram/transport.js';
@@ -205,6 +206,12 @@ export const LINES = {
   memberUnapproved: (who: string) => `${who} Mac'te onayını bekliyor; onaylayınca buradan yazabilirsin.`,
   memberNotOwner: (who: string) => `${who} bir ekip arkadaşının üyesi; buradan yazılamaz.`,
 } as const;
+
+/** The tap notices every button shares, in both languages (`tapSays`). */
+const TAP_SAYS: Readonly<Record<RoomLang, { stale: string; redrawn: string; working: string }>> = {
+  tr: { stale: LINES.stale, redrawn: LINES.redrawn, working: LINES.working },
+  en: { stale: 'This question is no longer valid.', redrawn: 'The buttons were refreshed, tap again.', working: '⏳ Working on it…' },
+};
 
 /** The Super a binding talks to: the project's main Super, or the member's own. */
 export interface BoundSuper { root: string; id: SuperId }
@@ -1227,7 +1234,7 @@ export class TelegramHub implements TelegramHubApi {
     }
     if (Array.isArray(msg.new_chat_members)) {
       const names = (msg.new_chat_members as Obj[]).filter((m) => m && m.is_bot !== true).map((m) => oneLine(String(m.first_name ?? m.username ?? ''), 40)).filter(Boolean);
-      if (bound && names.length) await this.notice(ab, 'info', ROOM_LINES.joined(bound.title, names.join(', ')));
+      if (bound && names.length) await this.notice(ab, 'info', (await this.ownerLines(ab)).joined(bound.title, names.join(', ')));
       return;
     }
     if (obj(msg.left_chat_member)) {
@@ -1273,15 +1280,19 @@ export class TelegramHub implements TelegramHubApi {
   private async unaskedLang(ab: ActiveBinding, chatId: number): Promise<RoomLang | null> {
     const known = this.knownRoomLang(ab, chatId);
     if (known) return known;
-    const b = this.superOf(ab);
-    if (!b) return null;
-    // A member's own Super he never wrote to takes main's, also when main was not read yet.
-    for (const id of b.id === 'main' ? [b.id] : [b.id, 'main' as const]) {
-      const state = await readSuperState(b.root, id).catch(() => null);
-      const lang = state && superLanguageOf(b.root, id, state);
-      if (lang) return lang === 'Turkish' ? 'tr' : 'en';
-    }
-    return null;
+    return knownOwnerLang(this.superOf(ab));
+  }
+
+  /** A tap's short notice in his language. A room's card is English when his language is not known;
+   *  every other card of this bot is still Turkish only, so its notice stays Turkish then. */
+  private async tapSays(ab: ActiveBinding, kind?: ButtonRecord['kind']): Promise<typeof TAP_SAYS['en']> {
+    const room = kind === 'access' || kind === 'room-request';
+    return TAP_SAYS[(await knownOwnerLang(this.superOf(ab))) ?? (room ? 'en' : 'tr')];
+  }
+
+  /** The fixed lines the owner reads about a group, in his language. */
+  private async ownerLines(ab: ActiveBinding): Promise<typeof ROOM_LINES['en']> {
+    return ROOM_LINES[await ownerLangOf(this.superOf(ab))];
   }
 
   private boundGroup(ab: ActiveBinding, chatId: number): { chatId: number; title: string } | null {
@@ -1291,12 +1302,13 @@ export class TelegramHub implements TelegramHubApi {
   /** D3: the owner's `/bagla` in a group opens the Mac's native confirm (Settings › Telegram). */
   private async askGroupBind(ab: ActiveBinding, chatId: number, title: string): Promise<void> {
     if (!Number.isSafeInteger(chatId) || chatId >= 0) return;
-    if (this.boundGroup(ab, chatId)) { await this.notice(ab, 'info', ROOM_LINES.alreadyBound(title)); return; }
+    if (this.boundGroup(ab, chatId)) { await this.notice(ab, 'info', (await this.ownerLines(ab)).alreadyBound(title)); return; }
     for (const [id, a] of [...this.groupAsks]) if (a.key === ab.key && a.chatId === chatId) this.groupAsks.delete(id);
     const id = mintPairingSecret();
     this.groupAsks.set(id, { id, key: ab.key, chatId, title, at: this.now() });
-    await this.notice(ab, 'info', ROOM_LINES.bindAsked(title), true);
-    this.deps.banner?.('Telegram', `«${title}» grubu bağlanmak istiyor: Ayarlar › Telegram`);
+    const say = await this.ownerLines(ab);
+    await this.notice(ab, 'info', say.bindAsked(title), true);
+    this.deps.banner?.('Telegram', say.bindBanner(title));
   }
 
   /** What Rust shows for a group bind (D3); null when the id is wrong, expired or used. */
@@ -1336,8 +1348,8 @@ export class TelegramHub implements TelegramHubApi {
     const hears = await this.hearsMentions(ab, a.chatId);
     const says = roomSays(await this.unaskedLang(ab, a.chatId));
     await this.sendRoom(ab, a.chatId, 'room-line', escapeHtml(hears === false ? says.boundDeaf : says.bound(`@${ab.binding.botUsername}`)));
-    await this.notice(ab, 'info', ROOM_LINES.groupBound(a.title));
-    if (hears === false) await this.notice(ab, 'warn', ROOM_LINES.groupDeaf(a.title), true);
+    await this.notice(ab, 'info', (await this.ownerLines(ab)).groupBound(a.title));
+    if (hears === false) await this.notice(ab, 'warn', (await this.ownerLines(ab)).groupDeaf(a.title), true);
     return 'ok';
   }
 
@@ -1362,7 +1374,7 @@ export class TelegramHub implements TelegramHubApi {
     this.rooms?.stop(ab, chatId);
     this.writeGroups(ab, (ab.binding.groups ?? []).filter((x) => x.chatId !== chatId));
     if (why !== 'left') await ab.transport.call('leaveChat', { chat_id: chatId }).catch(() => {});
-    await this.notice(ab, 'info', ROOM_LINES.groupLeft(g.title));
+    await this.notice(ab, 'info', (await this.ownerLines(ab)).groupLeft(g.title));
     return true;
   }
 
@@ -2965,13 +2977,15 @@ export class TelegramHub implements TelegramHubApi {
     if (!ok) {
       // The record is gone because the hub redrew this message's keyboard (his phone still showed
       // the old one): the question is open, so never "no longer valid".
+      const says = await this.tapSays(ab, rec?.kind);
       const redrawn = !rec && [...this.buttons.values()].some((x) => x.key === ab.key && x.hubEdited === true && x.messageId === Number(message?.message_id));
-      await ab.transport.answerCallbackQuery(id, redrawn ? LINES.redrawn : LINES.stale).catch(() => {});
+      await ab.transport.answerCallbackQuery(id, redrawn ? says.redrawn : says.stale).catch(() => {});
       return;
     }
     if (rec!.singleUse) this.buttons.delete(rec!.id);
     const started = this.now();
-    const work = this.handleButton(ab, rec!, idx).catch(() => LINES.stale as string | null);
+    const work = this.handleButton(ab, rec!, idx).catch(() => LINES.stale as string | null)
+      .then(async (answer) => (answer === LINES.stale ? (await this.tapSays(ab, rec!.kind)).stale : answer));
     const finish = async (answer: string | null, late: boolean): Promise<void> => {
       if (!late) await ab.transport.answerCallbackQuery(id, answer ?? undefined).catch(() => {});
       if (answer && rec!.singleUse) {
@@ -2990,7 +3004,7 @@ export class TelegramHub implements TelegramHubApi {
     ]);
     clearTimeout(timer);
     if (quick) { await finish(quick.answer, false); return; }
-    await ab.transport.answerCallbackQuery(id, LINES.working).catch(() => {});
+    await ab.transport.answerCallbackQuery(id, (await this.tapSays(ab, rec!.kind)).working).catch(() => {});
     const kind = rec!.kind;
     const tail = work.then(async (answer) => {
       appendAskLog(this.home, `tap ${kind} answered at once; its work took ${this.now() - started} ms`);

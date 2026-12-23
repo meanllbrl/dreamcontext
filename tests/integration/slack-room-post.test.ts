@@ -69,7 +69,7 @@ beforeEach(() => {
   project = realpathSync(mkdtempSync(join(tmpdir(), 'slk-post-')));
   root = join(project, '_dream_context');
   mkdirSync(join(root, 'state'), { recursive: true });
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerLanguage: 'Turkish' }));
   resetSuperIndex(); _resetSuperInbox(); resetWindowControl(); forgetHeldSlackHashes();
   token = mintWindowToken({ send: () => true, vault: 'acme', contextRoot: root, sessionId: SID, mode: 'super' }).token;
   writeSlackApps(scopeOfContextRoot(root), { v: 2, agents: { super: agentApp() } } as never, home);

@@ -1,7 +1,7 @@
 /**
  * The fixed lines a ROOM hears (a Telegram group, a Slack channel), in both languages, and how the
  * language of one is chosen. The one place for them: no surface keeps its own copy. Lines only the
- * owner reads (his private chat, his cards) are `ROOM_LINES` (rooms.ts).
+ * owner reads (his private chat, his cards) are `ROOM_LINES` (rooms.ts), in HIS language.
  *
  * A line speaks the language of the message it answers: Turkish for a Turkish message, else English
  * (also when nothing tells: a file with no words). A line that answers no message (the group was

@@ -27,9 +27,11 @@ export function isGroupKind(kind: unknown): kind is GroupKind {
 export const ROOM_WORKING_EMOJI = '👀';
 export const ROOM_WORKING_SLACK = 'eyes';
 
-/** The fixed lines the OWNER reads about a room, in his private chat and on his cards. What the room
- *  itself hears is `ROOM_SAYS` (room-lines.ts), in both languages. */
-export const ROOM_LINES = {
+/** The fixed lines the OWNER reads about a room, in his private chat and on his cards, in both
+ *  languages: always HIS language (`ownerLangOf`, server/rooms/owner-lang.ts), never the asker's.
+ *  What the room itself hears is `ROOM_SAYS` (room-lines.ts). The English card words are the Mac
+ *  card's own (dashboard `access.*`). */
+const OWNER_TR = {
   /** The owner's info line when a request went without a card: the person's granted domains cover
    *  it (rule 2juqp6yltw: a granted domain is never asked again; he only hears what was done). */
   grantedRequest: (person: string, room: string, domains: string, summary: string) =>
@@ -63,7 +65,57 @@ export const ROOM_LINES = {
   tooManyCards: (room: string) => `«${room}» odasında senden cevap bekleyen çok kişi var; sen bunları cevaplayana kadar yeni kişilerin mesajları düşürülüyor.`,
   /** The profiles file changed outside this app: nobody is answered until he looks. */
   accessTamper: 'Kişi izinleri dosyası bu uygulamanın dışında değişmiş; herkes yeniden sana sorulacak. Ayarlar › People & permissions.',
-} as const;
+  /** The Mac banner beside `bindAsked`. */
+  bindBanner: (title: string) => `«${title}» grubu bağlanmak istiyor: Ayarlar › Telegram`,
+  /** What a tap on a Telegram group's request card says. */
+  requestApproved: '✓ Onaylandı, iletiliyor',
+  requestAlways: (label: string) => `✓ ${label}, iletiliyor`,
+  requestRejected: '✗ Reddedildi',
+  /** Why a draft waits when no judge sentence says it: the judge failed, or gave no reason. */
+  whyUnchecked: 'Kontrol edilemedi.',
+  whyEmpty: 'kontrol edilemedi.',
+  whyFiles: 'dosya ya da resim var',
+  /** The part `notSentEcho` names when a sent draft did not land whole. */
+  draftPart: 'taslak',
+};
+
+const OWNER_EN: typeof OWNER_TR = {
+  grantedRequest: (person, room, domains, summary) =>
+    `${person} (${room}) asked; you allowed ${domains}, so I started without asking you: ${summary}`,
+  bindAsked: (title) => `To connect the group «${title}», press «Connect» in Settings › Telegram on your Mac.`,
+  alreadyBound: (title) => `«${title}» is already connected.`,
+  groupBound: (title) => `The group «${title}» is connected. Anyone who mentions me there can ask about the pages in memory; anything that changes something comes to you privately first.`,
+  groupDeaf: (title) => `I can't see mentions in «${title}» (Telegram's privacy mode). Make me an admin of that group so I can; until then only replies to my messages reach me.`,
+  groupLeft: (title) => `The group «${title}» is disconnected.`,
+  joined: (title, who) => `${who} joined «${title}».`,
+  cardHead: (author, title) => `${author} · asked in ${title}`,
+  understood: 'What I understood',
+  sayEcho: (title) => `Posted in «${title}»:`,
+  voiceAsText: (title) => `The voice message could not go to «${title}»; the same words went as text.`,
+  notSentEcho: (parts) => `Not sent: ${parts}. The request is open; only these can be sent again.`,
+  cardStale: 'This request is no longer valid.',
+  accessNew: 'first time',
+  accessDomain: 'Domain',
+  accessPublic: 'Everyone in the room sees an answer given in the channel.',
+  accessLines: (person) => `${person}'s permission`,
+  accessTyped: (person) => `You pressed «I'll write it». Write or say the rule for ${person}.`,
+  accessSaved: (line, person) => `Saved: «${line}». I'm answering ${person}.`,
+  accessTypedLate: 'The time for «I\'ll write it» ran out; the card is open again.',
+  draftHead: (person, room, carrier) => `Draft · ${person} · ${room} (${carrier})`,
+  draftWhy: (person, why) => `It may go outside ${person}'s permission: ${why}`,
+  tooManyCards: (room) => `Too many people in «${room}» are waiting for your answer; until you answer them, messages from new people are dropped.`,
+  accessTamper: 'The people and permissions file was changed outside this app; you will be asked about everyone again. Settings › People & permissions.',
+  bindBanner: (title) => `The group «${title}» wants to connect: Settings › Telegram`,
+  requestApproved: '✓ Approved, passing it on',
+  requestAlways: (label) => `✓ ${label}, passing it on`,
+  requestRejected: '✗ Declined',
+  whyUnchecked: 'It could not be checked.',
+  whyEmpty: 'it could not be checked.',
+  whyFiles: 'it has a file or a picture',
+  draftPart: 'draft',
+};
+
+export const ROOM_LINES: Readonly<Record<RoomLang, Readonly<typeof OWNER_TR>>> = { tr: OWNER_TR, en: OWNER_EN };
 
 /** Turkish genitive after a name: Can'ın, Ayşe'nin, Mehmet'in, Ali'nin. */
 export function possessive(name: string): string {
@@ -130,12 +182,12 @@ export function cutWhole(text: string, max = CARD_CHUNK): string[] {
   return out;
 }
 
-/** What a request's private card is made of: its pieces and the exact HTML of each message, the
+/** What a request's private card is made of, in the owner's language: its pieces and the exact HTML of each message, the
  *  buttons riding the last. Built ONCE here: `consentable` checks these messages and the runner
  *  sends these messages, so the check can never see a different cut than the phone. */
-export function roomCard(req: { authorLabel: string; words: string; summary: string }, groupTitle: string): { pieces: string[]; messages: string[] } {
-  const head = `<b>${escapeHtml(ROOM_LINES.cardHead(oneLine(req.authorLabel), oneLine(groupTitle)))}</b>`;
-  const tail = `<b>${escapeHtml(ROOM_LINES.understood)}:</b> ${escapeHtml(req.summary)}`;
+export function roomCard(req: { authorLabel: string; words: string; summary: string }, groupTitle: string, lang: RoomLang): { pieces: string[]; messages: string[] } {
+  const head = `<b>${escapeHtml(ROOM_LINES[lang].cardHead(oneLine(req.authorLabel), oneLine(groupTitle)))}</b>`;
+  const tail = `<b>${escapeHtml(ROOM_LINES[lang].understood)}:</b> ${escapeHtml(req.summary)}`;
   const pieces = cutWhole(req.words);
   const messages = pieces.map((p, i) => `${i === 0 ? `${head}\n` : ''}<blockquote>${escapeHtml(p)}</blockquote>${i === pieces.length - 1 ? `\n${tail}` : ''}`);
   return { pieces, messages };
@@ -146,11 +198,14 @@ export function roomCard(req: { authorLabel: string; words: string; summary: str
  * card reaches the phone exactly as built (the transport redacts each send on its own, so a cut
  * is a word boundary the whole never had) and each piece and the summary would show as written
  * in the plain-text fallback too. The turn Onayla sends quotes `req.words`, which is the pieces
- * joined: what he read, message by message, is what the Super gets.
+ * joined: what he read, message by message, is what the Super gets. Checked in both languages, so
+ * the verdict is the same at the card and at the delivery whatever his language is by then.
  */
 export function consentable(req: { authorLabel: string; words: string; summary: string }, groupTitle: string): boolean {
-  const { pieces, messages } = roomCard(req, groupTitle);
-  return messages.every((m) => redactSecrets(m) === m) && pieces.every(showsAsWritten) && showsAsWritten(req.summary);
+  return (['tr', 'en'] as const).every((lang) => {
+    const { pieces, messages } = roomCard(req, groupTitle, lang);
+    return messages.every((m) => redactSecrets(m) === m) && pieces.every(showsAsWritten);
+  }) && showsAsWritten(req.summary);
 }
 
 /** A label for one line (an author, a group title): hidden characters, newlines and brackets out. */

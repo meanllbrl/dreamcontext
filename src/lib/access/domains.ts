@@ -15,7 +15,7 @@ import type { JudgeLine, ScopeResult, ScopeVerdict } from './judge.js';
 export interface DomainDef {
   id: string;
   parent?: string;
-  en: { name: string; examples: string };
+  en: { name: string; short: string; examples: string };
   tr: { name: string; short: string; examples: string; line: string };
 }
 
@@ -25,7 +25,7 @@ const PERSONAL = 'Bir kişinin kişisel verisi (e-posta, telefon, adres, ödeme 
 export const DOMAINS = [
   {
     id: 'data',
-    en: { name: 'Data & analytics', examples: 'Prices, funnel metrics, products, markets, user counts, tests, campaign results' },
+    en: { name: 'Data & analytics', short: 'Data', examples: 'Prices, funnel metrics, products, markets, user counts, tests, campaign results' },
     tr: {
       name: 'Veri ve analitik',
       short: 'Veri',
@@ -36,7 +36,7 @@ export const DOMAINS = [
   {
     id: 'data.revenue',
     parent: 'data',
-    en: { name: 'Revenue', examples: 'Earnings, sales, subscription income, LTV, ROAS' },
+    en: { name: 'Revenue', short: 'Revenue', examples: 'Earnings, sales, subscription income, LTV, ROAS' },
     tr: {
       name: 'Gelir',
       short: 'Gelir',
@@ -47,7 +47,7 @@ export const DOMAINS = [
   {
     id: 'data.spend',
     parent: 'data',
-    en: { name: 'Spend', examples: 'Ad spend, budgets, costs, CPI and CPA' },
+    en: { name: 'Spend', short: 'Spend', examples: 'Ad spend, budgets, costs, CPI and CPA' },
     tr: {
       name: 'Harcama',
       short: 'Harcama',
@@ -57,7 +57,7 @@ export const DOMAINS = [
   },
   {
     id: 'work',
-    en: { name: 'Work & status', examples: 'Tasks, plans, progress, deadlines, releases' },
+    en: { name: 'Work & status', short: 'Work', examples: 'Tasks, plans, progress, deadlines, releases' },
     tr: {
       name: 'İş ve durum',
       short: 'İş',
@@ -67,7 +67,7 @@ export const DOMAINS = [
   },
   {
     id: 'product',
-    en: { name: 'Product & docs', examples: 'How the product works, features, decisions, docs, designs' },
+    en: { name: 'Product & docs', short: 'Product', examples: 'How the product works, features, decisions, docs, designs' },
     tr: {
       name: 'Ürün ve belgeler',
       short: 'Ürün',

@@ -38,6 +38,7 @@ const ROOM_SID = '33333333-2222-4333-8444-555555555555';
 const CH = 'C0URUN';
 const HOST = 'mac-abcdefgh.dreamcontext.app';
 
+const REAL_HOME = process.env.HOME;
 let home: string; let project: string; let root: string; let scope: string;
 let tg: FakeTelegram; let hub: TelegramHub; let rooms: RoomRunner;
 let slack: FakeSlack; let hubs: SlackHubs; let ingress: SlackIngress;
@@ -113,12 +114,14 @@ function press(card: ReturnType<typeof lastCard>, label: string): void {
   const kb = (card.params.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard.flat();
   const b = kb.find((x) => x.text.startsWith(label));
   expect(b, label).toBeDefined();
-  const text = String(card.params.text).replace(/<[^>]+>/g, '');
+  const text = String(card.params.text).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
   tg.push(TOKEN, { callback_query: { id: `cb${Math.random()}`, data: b!.callback_data, from: { id: OWNER_TG }, message: { message_id: card.result!.message_id, chat: { id: OWNER_TG, type: 'private' }, text } } });
 }
 
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'slk-home-'));
+  // The owner's language rule is read from HOME: never the real machine's.
+  process.env.HOME = home;
   project = mkdtempSync(join(tmpdir(), 'slk-proj-'));
   root = join(project, '_dream_context');
   mkdirSync(join(root, 'state'), { recursive: true });
@@ -137,7 +140,7 @@ beforeEach(async () => {
   hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300 });
   rooms = wireTelegramRooms(hub, { exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge, fileRoots: () => [project], isGitIgnored: () => false, mcpServers: () => new Map() });
   await hub.start();
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerLanguage: 'Turkish' }));
   resetSuperIndex();
   await readSuperState(root);
   createAgent(root, { slug: 'atlas', title: 'Atlas', prompt: 'You plan the business.' }, { approve: { now: new Date() } });
@@ -156,6 +159,7 @@ afterEach(async () => {
   hubs.stop();
   await ingress.stop();
   await hub.stop();
+  if (REAL_HOME === undefined) delete process.env.HOME; else process.env.HOME = REAL_HOME;
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });
 });
@@ -718,6 +722,22 @@ describe('a granted domain is never asked again (rule 2juqp6yltw, owner 2026-12-
     press(lastCard(), 'Hep yap');
     await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
     expect(personOf(scope, 'slack:T0ACME:U0CAN', home).person?.domains?.work?.state).toBe('grant');
+  });
+});
+
+describe('a Slack question\'s card on the owner\'s Telegram speaks his language', () => {
+  it('an English owner, a Turkish asker: the card is English, the words as written, the thread hears Turkish', async () => {
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerLanguage: 'English' }));
+    await pairSuperTelegram();
+    // Atlas has no bot of its own: the card rides the Super's, and its Super never heard the owner.
+    const atlas = await install('atlas', 'Atlas');
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> bu hafta DAU nasıl gidiyor?', ts(1)));
+    await vi.waitFor(() => expect(labelsOf(lastCard())).toEqual(['Always answer Data & analytics', 'Just this question', 'I\'ll write it', 'Don\'t answer']), { timeout: 5000 });
+    expect(String(lastCard().params.text)).toContain('(Slack) · first time');
+    expect(String(lastCard().params.text)).toContain('bu hafta DAU nasıl gidiyor?');
+    await vi.waitFor(() => expect(postsBy(atlas).some((p) => p.text.endsWith(' soruyorum.'))).toBe(true), { timeout: 5000 });
+    press(lastCard(), 'Don\'t answer');
+    await vi.waitFor(() => expect(postsBy(atlas).map((p) => p.text)).toContain('Sana şu an cevap veremiyorum.'), { timeout: 5000 });
   });
 });
 

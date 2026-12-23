@@ -33,6 +33,7 @@ const SID = '11111111-2222-4333-8444-555555555555';
 const ROOM_SID = '33333333-2222-4333-8444-555555555555';
 const REVENUE = 'Bu ay gelir 12.400 TL.';
 
+const REAL_HOME = process.env.HOME;
 let home: string; let project: string; let root: string; let scope: string;
 let tg: FakeTelegram; let hub: TelegramHub; let rooms: RoomRunner;
 let answers: unknown[];
@@ -111,6 +112,8 @@ function superListens(): string[] {
 
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'acc-home-'));
+  // The owner's language rule is read from HOME: never the real machine's.
+  process.env.HOME = home;
   project = mkdtempSync(join(tmpdir(), 'acc-proj-'));
   root = join(project, '_dream_context');
   mkdirSync(join(root, 'state'), { recursive: true });
@@ -129,7 +132,7 @@ beforeEach(async () => {
   hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300 });
   rooms = wireTelegramRooms(hub, { exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge, fileRoots: () => [project], isGitIgnored: () => false, mcpServers: () => mcpKnown });
   await hub.start();
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerLanguage: 'Turkish' }));
   resetSuperIndex();
   await readSuperState(root);
   const start = await hub.beginPairing({ scope, target: 'super', token: TOKEN, projectName: 'acme', contextRoot: root });
@@ -144,6 +147,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await hub.stop();
+  if (REAL_HOME === undefined) delete process.env.HOME; else process.env.HOME = REAL_HOME;
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });
 });
@@ -156,7 +160,7 @@ describe('a new person (criterion 2)', () => {
     tg.push(TOKEN, groupMsg(CAN, 'bir de retention?'));
     await quiet();
     // Only the one line in the group; no room turn; one card; the second message joined it.
-    expect(groupTexts().filter((t) => !t.startsWith('This group is connected'))).toEqual(asking());
+    expect(groupTexts().filter((t) => !t.startsWith('Bu grup bağlandı'))).toEqual(asking());
     expect(calls).toEqual([]);
     const cards = openCards(scope, home);
     expect(cards).toHaveLength(1);
@@ -301,6 +305,80 @@ describe('the four choices (criterion 3)', () => {
     const ece = personOf(scope, `tg:${ECE}`, home).person!;
     expect(ece.lines.map((l) => l.text)).toEqual(['kampanya takvimi']);
     expect(ece.domains).toBeUndefined();
+  });
+});
+
+describe('the owner\'s cards speak HIS language, the group its own', () => {
+  const ownerSpeaks = (ownerLanguage?: 'Turkish' | 'English') => writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ...(ownerLanguage ? { ownerLanguage } : {}) }));
+  const ASK = 'bu hafta DAU nasıl gidiyor?';
+  const toasts = () => tg.calls.filter((c) => c.method === 'answerCallbackQuery').map((c) => String(c.params.text ?? ''));
+  const edits = () => tg.calls.filter((c) => c.method === 'editMessageText').map((c) => String(c.params.text));
+
+  for (const [who, lang] of [['an English owner', 'English'], ['an owner whose language is not known', undefined]] as const) {
+    it(`${who}: the access card, its press and its close are English; the asker's words stay as written and the asker hears Turkish`, async () => {
+      ownerSpeaks(lang);
+      answers.push({ say: 'DAU dün 1.200.' });
+      tg.push(TOKEN, groupMsg(CAN, ASK));
+      await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+      await vi.waitFor(() => expect(asking()).toHaveLength(1), { timeout: 5000 });
+      expect(labelsOf(lastCard())).toEqual(['Always answer Data & analytics', 'Just this question', 'I\'ll write it', 'Don\'t answer']);
+      expect(String(lastCard().params.text)).toBe(`<b>Can · Ürün ekibi (Telegram) · first time</b>\n<blockquote>@${BOT} ${ASK}</blockquote>\nDomain: Data &amp; analytics\n<i>Everyone in the room sees an answer given in the channel.</i>`);
+      press(lastCard(), 'Just this question');
+      await vi.waitFor(() => expect(groupTexts()).toContain('DAU dün 1.200.'), { timeout: 5000 });
+      expect(toasts()).toContain('✓ Just this question');
+      expect(edits().some((t) => t.includes('✓ Just this question'))).toBe(true);
+      expect((asks.find((a) => a.judge === 'egress')!.ask as EgressAsk).lang).toBe('en');
+    });
+  }
+
+  it('an English owner: "I\'ll write it" prompts, cancels and saves in English', async () => {
+    ownerSpeaks('English');
+    tg.push(TOKEN, groupMsg(CAN, ASK));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    press(lastCard(), 'I\'ll write it');
+    await vi.waitFor(() => expect(edits().some((t) => t.includes('You pressed «I\'ll write it». Write or say the rule for Can.'))).toBe(true), { timeout: 5000 });
+    tg.push(TOKEN, textUpdate(OWNER, 'DAU ve WAU, gelir hariç', { date: sentAt() }));
+    await vi.waitFor(() => expect(privateTexts().some((t) => t.includes('Saved: «DAU ve WAU, gelir hariç». I\'m answering Can.'))).toBe(true), { timeout: 5000 });
+  });
+
+  it('an English owner: a stopped draft says why in English', async () => {
+    ownerSpeaks('English');
+    allow(CAN, 'Can', ['uygulama metrikleri']);
+    egressSays = () => EGRESS_FAILED;
+    answers.push({ say: 'Bu ay gelir 12.400 TL.' });
+    tg.push(TOKEN, groupMsg(CAN, ASK));
+    await vi.waitFor(() => expect(openCards(scope, home, { card: 'draft' })).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(labelsOf(lastCard())).toEqual(['Send', 'Don\'t send']), { timeout: 5000 });
+    expect(String(lastCard().params.text)).toBe('<b>Draft · Can · Ürün ekibi (Telegram)</b>\n<blockquote>Bu ay gelir 12.400 TL.</blockquote>\nIt may go outside Can\'s permission: It could not be checked.');
+    press(lastCard(), 'Don\'t send');
+    await vi.waitFor(() => expect(groupTexts()).toContain('Bunu paylaşamıyorum.'), { timeout: 5000 });
+  });
+
+  it('an English owner: a request card, its press and the result\'s copy are English; the group hears Turkish', async () => {
+    const sent = superListens();
+    ownerSpeaks('English');
+    allow(CAN, 'Can', ['uygulama metrikleri']);
+    scopeSays = () => ({ kind: 'change', topic: 'görev', verdict: 'outside', domains: ['work'] });
+    tg.push(TOKEN, groupMsg(CAN, 'sprint görevlerini günceller misin?'));
+    await vi.waitFor(() => expect(labelsOf(lastCard())).toEqual(['Approve', 'Decline', 'Always do Work & status']), { timeout: 5000 });
+    expect(String(lastCard().params.text)).toContain('Can · asked in Ürün ekibi');
+    expect(String(lastCard().params.text)).toContain('sprint görevlerini günceller misin?');
+    expect(String(lastCard().params.text)).toContain('What I understood');
+    press(lastCard(), 'Always do');
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(toasts()).toContain('✓ Always do Work & status, passing it on');
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.endsWith('onayladı, iş başladı.'))).toBe(true), { timeout: 5000 });
+  });
+
+  it('a card sent in Turkish still means what it showed after his language changed: a press goes by its place', async () => {
+    tg.push(TOKEN, groupMsg(CAN, ASK));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(labelsOf(lastCard())[3]).toBe('Cevap verme'), { timeout: 5000 });
+    const old = lastCard();
+    ownerSpeaks('English');
+    press(old, 'Cevap verme');
+    await vi.waitFor(() => expect(personOf(scope, `tg:${CAN}`, home).person?.status).toBe('silent'), { timeout: 5000 });
+    expect(toasts()).toContain('✓ Don\'t answer');
   });
 });
 
