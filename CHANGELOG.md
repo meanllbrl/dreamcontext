@@ -12,6 +12,9 @@ Stable release: files in Slack.
 - **Pictures the agent made can be posted.** A picture, video or PDF from the agent's working folder now goes to a Slack channel or Telegram group, also from a test project inside that folder. Private pages stay closed, and a refusal says which rule applies and what to do instead.
 - **Ask your agent to write to another Slack channel.** Name the channel and it posts there with its own Slack app, tags people for real and gives you the link (`dreamcontext super room post`). Only your own request does this. If the app is not in the channel, nothing is sent and the agent says how to add it.
 - **No Slack message goes out in your name by accident.** An agent that has its own Slack app can no longer write through your personal Slack connection, unless you ask for it in your own name. Reading and searching stay open.
+- **Dictation follows the Mac's microphone.** After a Bluetooth headset connects or goes away, or the Mac wakes, a microphone that opens but delivers nothing is replaced by the current one during the recording, and a headset that never finishes closing no longer blocks the next recording until the app is restarted.
+- **PDFs zoom on the Mac.** Pinch, Cmd with + / - / 0, or use the buttons. A PDF opened full window now starts under the title bar, so its top is no longer hidden.
+- **Apps open on a Mac without Node.** An App of your project starts with the Node that ships inside dreamcontext when the Mac has none of its own.
 
 ## [0.50.9] - 2026-12-22
 
