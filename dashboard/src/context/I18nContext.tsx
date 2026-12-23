@@ -2976,7 +2976,7 @@ const translations: Record<string, Record<string, string>> = {
     'voice.overlay.failed': 'Couldn\'t catch that',
     'voice.overlay.closer': 'Closer to the mic',
     'voice.overlay.checkInput': 'Check Sound settings',
-    'voice.overlay.allowMic': 'Allow it in Privacy settings',
+    'voice.overlay.allowMic': 'Allow in Privacy settings',
     'voice.overlay.fromDevice': 'Input: {device}',
     'settings.agents.super_effort': 'Super Agent effort',
     'settings.agents.super_effort_hint': 'How hard it thinks before it answers. High by default: its calls are worth the wait.',
