@@ -1,0 +1,47 @@
+name: desktop-release-restart
+
+# GitHub sometimes has no free Apple Silicon machine: after about 15 minutes it drops the
+# build-macos job and the release fails with nothing built. desktop-release then dispatches
+# this workflow (a run cannot re-run itself), which waits for that run to end and re-runs its
+# failed jobs, only when the Mac job was never picked up (scripts/release-restart.mjs).
+# A dispatch made with GITHUB_TOKEN does start a run; a workflow_dispatch workflow must also
+# exist on the default branch. No secret and no environment here: only `actions: write`.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'The desktop-release run to restart'
+        required: true
+      attempt:
+        description: 'The attempt of that run whose Mac job was dropped'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-restart-${{ inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  restart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120 # the dropped run may still be building Windows, or wait behind another release
+    permissions:
+      contents: read
+      actions: write # re-run failed jobs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.16'
+
+      - name: Restart the release if GitHub never picked up its Mac job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          ATTEMPT: ${{ inputs.attempt }}
+        run: node scripts/release-restart.mjs "$RUN_ID" "$ATTEMPT"
