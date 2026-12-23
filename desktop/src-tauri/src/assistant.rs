@@ -66,6 +66,11 @@ pub const HOVER_EVENT: &str = "assistant://hover";
 pub const ESCAPE_GRAB_EVENT: &str = "assistant://escape-grab";
 /// Told to the notch webview when the grabbed Esc is pressed.
 pub const ESCAPE_EVENT: &str = "assistant://escape";
+/// Told to the notch webview when one of the two keys of a held take is pressed
+/// (`{ "key": "lock" | "cancel" }`), and which of them are taken right now
+/// (`{ "lock": label | null, "cancel": bool }`), so it never draws a hint for a key nobody hears.
+pub const TAKE_KEY_EVENT: &str = "assistant://take-key";
+pub const TAKE_KEYS_EVENT: &str = "assistant://take-keys";
 /// Taller than any collapsed pill (the camera housing is ~38 px): below this the panel is closed
 /// and a click elsewhere has nothing to dismiss, so it is not reported.
 const OPEN_MIN_H: f64 = 100.0;
@@ -184,6 +189,8 @@ pub struct HotkeyStatus {
 /// (Re)register the chord from config. Returns the honest result — a chord another app
 /// already owns fails HERE, and the wizard shows it.
 pub fn apply_hotkey<R: Runtime>(app: &AppHandle<R>) -> HotkeyStatus {
+    // The chord changes under a held key: its release will never come.
+    hold_take_keys(app, None);
     let gs = app.global_shortcut();
     if let Some(state) = app.try_state::<AssistantState>() {
         if let Ok(mut cur) = state.current.lock() {
@@ -254,6 +261,101 @@ fn set_escape_grab<R: Runtime>(app: &AppHandle<R>, on: bool) {
     }
 }
 
+// ── The keys of a held take ─────────────────────────────────────────────────────────
+// While the chord is down another app has the keyboard, so "lock" and "cancel" are hotkeys too:
+// the chord's own modifiers plus one key, taken at the press and given back at the release. They
+// are never held longer, because a hotkey takes the key from every app.
+
+/// What a held take listens for: the lock key with its label, and Esc where it can be had.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct TakeKeys {
+    lock: Shortcut,
+    label: &'static str,
+    cancel: Option<Shortcut>,
+}
+
+/// The same choice as the page's `lockKeyOf` and `escCancelsHeld` (lib/voice/takeState.ts): macOS
+/// owns Control with an arrow, and Command+Option+Esc is Force Quit.
+fn take_keys_of(chord: &Shortcut) -> TakeKeys {
+    let (code, label) = if !chord.mods.contains(Modifiers::CONTROL) {
+        (Code::ArrowUp, "\u{2191}")
+    } else if chord.key == Code::KeyL {
+        (Code::KeyK, "K")
+    } else {
+        (Code::KeyL, "L")
+    };
+    let force_quit = chord.mods.contains(Modifiers::SUPER | Modifiers::ALT);
+    TakeKeys {
+        lock: Shortcut::new(Some(chord.mods), code),
+        label,
+        cancel: (!force_quit).then(|| Shortcut::new(Some(chord.mods), Code::Escape)),
+    }
+}
+
+/// The keys taken right now (only what was really registered).
+static TAKEN: Mutex<(Option<Shortcut>, Option<Shortcut>)> = Mutex::new((None, None));
+
+fn take_key_named(id: u32) -> Option<&'static str> {
+    let taken = TAKEN.lock().ok()?;
+    let is = |s: &Option<Shortcut>| s.as_ref().is_some_and(|s| s.id() == id);
+    if is(&taken.0) {
+        Some("lock")
+    } else if is(&taken.1) {
+        Some("cancel")
+    } else {
+        None
+    }
+}
+
+/// Take the keys of this chord, or give them back (`None`). Only asks: one thread of its own does
+/// it, in order, the newest wish winning. The plugin holds its own lock while it calls the
+/// handler, so a registration from inside the handler would wait for itself.
+fn hold_take_keys<R: Runtime>(app: &AppHandle<R>, chord: Option<Shortcut>) {
+    use std::sync::mpsc::{channel, Sender};
+    static WISHES: std::sync::OnceLock<Mutex<Sender<Option<Shortcut>>>> = std::sync::OnceLock::new();
+    let wishes = WISHES.get_or_init(|| {
+        let (tx, rx) = channel::<Option<Shortcut>>();
+        let app = app.clone();
+        std::thread::spawn(move || {
+            while let Ok(mut wish) = rx.recv() {
+                while let Ok(newer) = rx.try_recv() {
+                    wish = newer;
+                }
+                swap_take_keys(&app, wish);
+            }
+        });
+        Mutex::new(tx)
+    });
+    if let Ok(tx) = wishes.lock() {
+        let _ = tx.send(chord);
+    }
+}
+
+fn swap_take_keys<R: Runtime>(app: &AppHandle<R>, chord: Option<Shortcut>) {
+    let gs = app.global_shortcut();
+    let old = TAKEN.lock().map(|t| *t).unwrap_or((None, None));
+    if chord.is_none() && old == (None, None) {
+        return;
+    }
+    for sc in [old.0, old.1].into_iter().flatten() {
+        let _ = gs.unregister(sc);
+    }
+    let want = chord.as_ref().map(take_keys_of);
+    // A key somebody else owns fails here, and is simply not offered.
+    let lock = want.and_then(|w| gs.register(w.lock).ok().map(|_| w.lock));
+    let cancel = want.and_then(|w| w.cancel).filter(|sc| gs.register(*sc).is_ok());
+    if let Ok(mut t) = TAKEN.lock() {
+        *t = (lock, cancel);
+    }
+    let label = want.filter(|_| lock.is_some()).map(|w| w.label);
+    let _ = app.emit_to(NOTCH_LABEL, TAKE_KEYS_EVENT, serde_json::json!({ "lock": label, "cancel": cancel.is_some() }));
+}
+
+/// Hold to talk (the default): only then is there a held take for the keys to be about.
+fn holds_to_talk() -> bool {
+    read_cfg().ok().flatten().and_then(|c| c.hotkey).is_some_and(|h| h.mode.as_deref() != Some("toggle"))
+}
+
 /// The global-shortcut plugin, with the Rust-side handler that forwards BOTH edges.
 pub fn shortcut_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri_plugin_global_shortcut::Builder::new()
@@ -262,6 +364,13 @@ pub fn shortcut_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             if shortcut.id() == escape_shortcut().id() {
                 if matches!(event.state(), ShortcutState::Pressed) {
                     let _ = app.emit_to(NOTCH_LABEL, ESCAPE_EVENT, serde_json::json!({}));
+                }
+                return;
+            }
+            // Before the chord's own branch: everything that reaches it opens the microphone.
+            if let Some(key) = take_key_named(shortcut.id()) {
+                if matches!(event.state(), ShortcutState::Pressed) {
+                    let _ = app.emit_to(NOTCH_LABEL, TAKE_KEY_EVENT, serde_json::json!({ "key": key }));
                 }
                 return;
             }
@@ -274,8 +383,12 @@ pub fn shortcut_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             // press, not when the panel has finished opening (src/mic.rs).
             if state == "pressed" && assistant_enabled() {
                 crate::mic::start_for_hotkey(app);
+                if holds_to_talk() {
+                    hold_take_keys(app, Some(*shortcut));
+                }
             } else if state == "released" {
                 crate::mic::hotkey_released();
+                hold_take_keys(app, None);
             }
             // Idempotent: a summon shows the notch if hidden; the webview ignores a Pressed
             // that arrives while it is already recording.
@@ -579,6 +692,7 @@ fn hide_notch<R: Runtime>(app: &AppHandle<R>) {
     write_notch_state(false);
     // A notch hidden while open never folds, so it would never let Esc go.
     set_escape_grab(app, false);
+    hold_take_keys(app, None);
 }
 
 /// Whether a close request on this window must be refused. Only the notch: tauri-nspanel
@@ -941,6 +1055,22 @@ mod tests {
     fn notch_state_is_the_shape_the_readers_parse() {
         assert_eq!(notch_state_json(true, 1_700_000_000_123), "{\"visible\":true,\"at\":1700000000123}\n");
         assert_eq!(notch_state_json(false, 5), "{\"visible\":false,\"at\":5}\n");
+    }
+
+    #[test]
+    fn the_keys_of_a_held_take_follow_the_chord() {
+        let keys = |m, c| take_keys_of(&Shortcut::new(Some(m), c));
+        let plain = keys(Modifiers::ALT, Code::Space);
+        assert_eq!(plain.lock, Shortcut::new(Some(Modifiers::ALT), Code::ArrowUp));
+        assert_eq!(plain.cancel, Some(Shortcut::new(Some(Modifiers::ALT), Code::Escape)));
+        // Control with an arrow is Mission Control's.
+        assert_eq!(keys(Modifiers::CONTROL | Modifiers::ALT, Code::Space).label, "L");
+        assert_eq!(keys(Modifiers::CONTROL, Code::KeyL).label, "K");
+        // Command+Option+Esc is Force Quit: never taken from him.
+        assert_eq!(keys(Modifiers::SUPER | Modifiers::ALT, Code::Space).cancel, None);
+        // Never the bare Esc the open notch holds, which its own branch answers.
+        assert_ne!(plain.cancel.unwrap().id(), escape_shortcut().id());
+        assert_eq!(take_key_named(plain.lock.id()), None);
     }
 
     #[test]

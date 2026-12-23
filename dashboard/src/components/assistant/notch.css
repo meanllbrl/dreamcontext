@@ -446,6 +446,7 @@ html:has(.dc-notch) #root {
 }
 .dc-listen__sub { margin: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--font-size-sm); text-align: center; padding: 0 var(--space-6); }
 .dc-listen__clock { margin: 0; color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; font-size: var(--font-size-sm); }
+.dc-listen__acts { display: flex; justify-content: center; margin-top: var(--space-2); }
 /* A tap instead of a hold: one short sideways nudge of the orb beside the one word. */
 .dc-listen[data-phase='too-short'] .dc-listen__orb { animation: dc-listen-nudge 360ms ease-in-out; }
 @keyframes dc-listen-nudge {

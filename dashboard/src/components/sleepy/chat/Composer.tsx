@@ -38,7 +38,7 @@ import { primeReplyPlayer } from '../../../lib/voice/replyPlayer';
 const SPEECH_MUTED_NOTICE = 'voice.note.muted';
 const ADDED_TO_DRAFT_NOTICE = 'voice.note.added';
 import { registerPushToTalk, ownsPushToTalk, onScreen } from '../../../lib/voice/pushToTalkScope';
-import { onExternalPushToTalk, pushToTalkAction } from '../../../lib/voice/externalPushToTalk';
+import { onExternalPushToTalk, onTakeCommand, pushToTalkAction } from '../../../lib/voice/externalPushToTalk';
 import { DEFAULT_PUSH_TO_TALK } from '../../../lib/voice/hotkeyDefaults';
 
 import { useVaultId, useInstanceEvent, emitInstance } from '../../../context/VaultContext';
@@ -2568,8 +2568,12 @@ export function Composer({
   const voicePhase = dropped ? 'idle' as const : voice.state;
   useEffect(() => {
     if (!vault) return;
-    publishVoiceActivity({ vault, phase: voicePhase, elapsed: voice.elapsed, attempt: voice.attempt, error: voice.error, device: voice.device });
-  }, [vault, voicePhase, voice.elapsed, voice.attempt, voice.error, voice.device]);
+    publishVoiceActivity({ vault, phase: voicePhase, elapsed: voice.elapsed, attempt: voice.attempt, error: voice.error, device: voice.device, face, adds: takeDictates });
+  }, [vault, voicePhase, voice.elapsed, voice.attempt, voice.error, voice.device, face, takeDictates]);
+  // A composer that is gone holds no take: nothing may go on drawing or guarding one.
+  useEffect(() => () => {
+    if (vault) publishVoiceActivity({ vault, phase: 'idle', elapsed: 0, attempt: 0, error: '', face: 'none' });
+  }, [vault]);
 
   /**
    * WHICH STATE THE CARD IS IN, as one word — the value the left rail is coloured by and the
@@ -2765,6 +2769,10 @@ export function Composer({
     act({ type: 'press', hold: { by, locked, ...at, at: Date.now() } });
   }, [startTake, act]);
   const lockTake = useCallback(() => act({ type: 'lock', now: Date.now() }), [act]);
+  /** The face a chord's edge is read against. A lock counts from the key itself: the release can
+   *  come before the next render, or while the microphone is still opening. */
+  const faceForEdge = useCallback((edge: 'pressed' | 'released'): TakeFace => (
+    edge === 'released' && recRef.current.take?.locked ? 'locked' : faceRef.current), []);
   /** Cancel never loses a take at once: it is paused, and Undo stands for a few seconds. */
   const dropTake = useCallback(() => {
     haptic('medium');
@@ -2901,7 +2909,7 @@ export function Composer({
     const latch = isLatchKey(chord.code);
 
     const apply = (edge: 'pressed' | 'released') => {
-      const what = pushToTalkAction({ edge, mode, summon: true }, edge === 'released' || ownsPushToTalk(rootRef.current), faceRef.current);
+      const what = pushToTalkAction({ edge, mode, summon: true }, edge === 'released' || ownsPushToTalk(rootRef.current), faceForEdge(edge));
       if (what === 'stop') endTake();
       else if (what) beginTake('chord', mode === 'toggle');
     };
@@ -2990,7 +2998,7 @@ export function Composer({
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', blurred);
     };
-  }, [voiceEnabled, phoneVoice, pushToTalk, pushToTalkMode, startTake, beginTake, endTake, lockTake]);
+  }, [voiceEnabled, phoneVoice, pushToTalk, pushToTalkMode, startTake, beginTake, endTake, lockTake, faceForEdge]);
 
   // Esc throws the take away and Return ends it, wherever the focus is in this composer. The
   // listener lives only while there is a take; which card a key is about, `escOwners.ts` says.
@@ -3029,7 +3037,7 @@ export function Composer({
     if (!voiceEnabled) return;
     return onExternalPushToTalk((signal) => {
       const paused = faceRef.current === 'paused';
-      const what = pushToTalkAction(signal, ownsPushToTalk(rootRef.current, { global: true }), faceRef.current);
+      const what = pushToTalkAction(signal, ownsPushToTalk(rootRef.current, { global: true }), faceForEdge(signal.edge));
       if (what === 'stop') {
         endTake();
         // The shell opened a new take at this very press; this one ends the paused one.
@@ -3037,7 +3045,21 @@ export function Composer({
       } else if (what) beginTake('global', signal.mode === 'toggle');
       return what !== null;
     });
-  }, [voiceEnabled, beginTake, endTake]);
+  }, [voiceEnabled, beginTake, endTake, faceForEdge]);
+  // The notch's keys and buttons. `recRef` answers for the take, not the last render.
+  useEffect(() => {
+    if (!macRec) return undefined;
+    return onTakeCommand((c) => {
+      const { take, dropped: gone, ending } = recRef.current;
+      const live = faceRef.current === 'holding' || faceRef.current === 'locked' || faceRef.current === 'paused';
+      if (gone || ending || (!take && !live)) return false;
+      if (c === 'lock') lockTake();
+      else if (c === 'cancel') dropTake();
+      else if (c === 'pause') voice.pause();
+      else endTake();
+      return true;
+    });
+  }, [macRec, lockTake, dropTake, endTake, voice]);
 
   /**
    * A picture or file in his text that is not attached would go out as nothing (or, once its chip

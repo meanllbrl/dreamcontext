@@ -157,7 +157,7 @@ describe('the composer listens for the CONFIGURED chord', () => {
   it('re-binds when the chord changes, without a reload', () => {
     // `pushToTalk` in the effect's deps is the whole mechanism: Settings publishes to the
     // shared cache, the composer's subscription sets state, the effect re-runs.
-    expect(composer).toMatch(/\}, \[voiceEnabled, phoneVoice, pushToTalk, pushToTalkMode, startTake, beginTake, endTake, lockTake\]\);/);
+    expect(composer).toMatch(/\}, \[voiceEnabled, phoneVoice, pushToTalk, pushToTalkMode, startTake, beginTake, endTake, lockTake, faceForEdge\]\);/);
     expect(composer).toMatch(/return onVoicePrefs\(adopt\);/);
   });
 

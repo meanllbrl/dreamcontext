@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { onVoiceActivity, onVoiceLevel, type VoiceActivity } from '../../lib/voice/voiceActivity';
 import { playMicEarcon } from '../../lib/chime';
+import { emitTakeCommand } from '../../lib/voice/externalPushToTalk';
+import { clockOf } from '../../lib/voice/liveTake';
+import { TakeActions, TakeKeys, type HeldKeys } from '../sleepy/chat/TakeBar';
 import { MIC_REFUSED_MESSAGE, STT_RETRIES } from '../../lib/voice/useVoiceCapture';
 import { useI18n } from '../../context/I18nContext';
 
@@ -18,21 +21,25 @@ import { useI18n } from '../../context/I18nContext';
  * Fed by the composer through `lib/voice/voiceActivity.ts` — the composer still owns the take;
  * this only draws it. The level never goes through React state: a ref'd element's custom
  * property is written on the animation frame (the same discipline as `VoiceMeter`).
+ *
+ * Held: the keys that lock and cancel, once the shell says it listens for them. Hands free: the
+ * composer's own Cancel, Pause and Send. Paused or thrown away it steps aside, and the composer's
+ * row underneath shows (playback, Record more, Undo): one face for each, not two.
  */
 
 const SHOWN: ReadonlySet<VoiceActivity['phase']> = new Set(['recording', 'transcribing', 'error', 'silent', 'no-signal', 'garbled', 'too-short']);
 /** How long a "did not hear that" / failure line stays before the overlay steps aside. */
 const NOTICE_MS = 2600;
 
-function mmss(s: number): string {
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
+const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
-export function ListeningOverlay({ vault, avatar, name, mode }: {
+export function ListeningOverlay({ vault, avatar, name, mode, keys }: {
   vault: string;
   avatar: string | null;
   name: string;
   mode: 'hold' | 'toggle';
+  /** The keys the shell hears right now while the chord is down; null when it hears none. */
+  keys: HeldKeys | null;
 }) {
   const { t } = useI18n();
   const [act, setAct] = useState<VoiceActivity | null>(null);
@@ -75,13 +82,14 @@ export function ListeningOverlay({ vault, avatar, name, mode }: {
     return () => { off(); cancelAnimationFrame(raf); orbRef.current?.style.setProperty('--lvl', '0'); };
   }, [listening, vault]);
 
-  if (!act || !SHOWN.has(act.phase) || (failing && !notice)) return null;
+  if (!act || !SHOWN.has(act.phase) || act.face === 'paused' || (failing && !notice)) return null;
+  const free = listening && act.face === 'locked';
 
   let title: string;
   let sub: string;
   if (act.phase === 'recording') {
     title = t('voice.note.listening');
-    sub = mode === 'toggle' ? t('voice.overlay.pressAgain') : t('voice.overlay.release');
+    sub = free ? '' : mode === 'toggle' ? t('voice.overlay.pressAgain') : t('voice.overlay.release');
   } else if (act.phase === 'transcribing') {
     title = act.attempt > 0 ? t('voice.overlay.retrying') : t('voice.overlay.gotIt');
     sub = act.attempt > 0 ? t('voice.note.retry').replace('{n}', String(act.attempt)).replace('{max}', String(STT_RETRIES)) : t('voice.overlay.writing');
@@ -119,7 +127,24 @@ export function ListeningOverlay({ vault, avatar, name, mode }: {
       </div>
       <p className="dc-listen__title">{title}</p>
       {sub && <p className="dc-listen__sub">{sub}</p>}
-      {listening && <p className="dc-listen__clock" aria-hidden>{mmss(act.elapsed)}</p>}
+      {listening && <p className="dc-listen__clock" aria-hidden>{clockOf(act.elapsed * 1000)}</p>}
+      {listening && act.face === 'holding' && keys && <TakeKeys keys={keys} />}
+      {free && (
+        // A press here is about the take, not the panel: it must not count as him taking the notch
+        // over (`engage`), or it would stay open after Send. Nor does it take the focus, so Esc and
+        // Return still reach the composer.
+        <div className="dc-listen__acts" onPointerDown={stop} onKeyDown={stop} onMouseDown={(e) => e.preventDefault()}>
+          <TakeActions
+            paused={false}
+            atLimit={false}
+            adds={!!act.adds}
+            onCancel={() => emitTakeCommand('cancel')}
+            onPause={() => emitTakeCommand('pause')}
+            onResume={() => {}}
+            onSend={() => emitTakeCommand('send')}
+          />
+        </div>
+      )}
     </div>
   );
 }

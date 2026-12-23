@@ -11,8 +11,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  emitExternalPushToTalk, onExternalPushToTalk, pushToTalkAction, summonTakeDue, type PushToTalkSignal,
+  emitExternalPushToTalk, emitTakeCommand, onExternalPushToTalk, onTakeCommand, pushToTalkAction, summonTakeDue, type PushToTalkSignal,
 } from '../../dashboard/src/lib/voice/externalPushToTalk';
+import { onVoiceActivity, publishVoiceActivity, takeStands } from '../../dashboard/src/lib/voice/voiceActivity';
 
 const sig = (edge: PushToTalkSignal['edge'], mode: PushToTalkSignal['mode'], summon = false): PushToTalkSignal => ({ edge, mode, summon });
 
@@ -66,6 +67,36 @@ describe('the notch → composer bus', () => {
     off();
     expect(emitExternalPushToTalk(sig('pressed', 'toggle', true))).toBe(false);
     expect(seen).toHaveLength(2);
+  });
+});
+
+describe('the notch and a take that is already there', () => {
+  it('a key or button says whether a take was there, so an early key can wait for one', () => {
+    expect(emitTakeCommand('lock')).toBe(false);
+    const heard: string[] = [];
+    const off = onTakeCommand((c) => { heard.push(c); return c !== 'lock'; });
+    expect(emitTakeCommand('lock')).toBe(false);
+    expect(emitTakeCommand('cancel')).toBe(true);
+    off();
+    expect(emitTakeCommand('send')).toBe(false);
+    expect(heard).toEqual(['lock', 'cancel']);
+  });
+
+  it('every face of a take keeps the notch from folding by itself, Undo included; no take does not', () => {
+    const at = (face?: 'holding' | 'locked' | 'paused' | 'dropped' | 'none') => takeStands({ vault: 'v', phase: 'idle', elapsed: 0, attempt: 0, error: '', face });
+    expect((['holding', 'locked', 'paused', 'dropped'] as const).map(at)).toEqual([true, true, true, true]);
+    expect([at('none'), at()]).toEqual([false, false]);
+  });
+
+  it('a new face alone reaches the notch', () => {
+    const seen: Array<string | undefined> = [];
+    const off = onVoiceActivity('faces', (a) => { seen.push(a.face); });
+    const a = { vault: 'faces', phase: 'recording' as const, elapsed: 1, attempt: 0, error: '' };
+    publishVoiceActivity({ ...a, face: 'holding' });
+    publishVoiceActivity({ ...a, face: 'locked' });
+    publishVoiceActivity({ ...a, face: 'locked' });
+    off();
+    expect(seen).toEqual(['holding', 'locked']);
   });
 });
 

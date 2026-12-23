@@ -40,6 +40,25 @@ export function emitExternalPushToTalk(signal: PushToTalkSignal): boolean {
   return acted;
 }
 
+/** What the notch asks of a take that is already there: the shell's two keys while the chord is
+ *  held (`assistant://take-key`), and the listening view's buttons. The composer stays the take's
+ *  only owner; this only asks. */
+export type TakeCommand = 'lock' | 'cancel' | 'pause' | 'send';
+
+const commandListeners = new Set<(c: TakeCommand) => boolean>();
+
+export function onTakeCommand(fn: (c: TakeCommand) => boolean): () => void {
+  commandListeners.add(fn);
+  return () => { commandListeners.delete(fn); };
+}
+
+/** True when some composer had a take to do it to. */
+export function emitTakeCommand(c: TakeCommand): boolean {
+  let acted = false;
+  for (const fn of commandListeners) if (fn(c)) acted = true;
+  return acted;
+}
+
 /**
  * What a composer does with one edge, given whether it owns the chord and what its take is doing.
  * One table for this window's chord and the global one. Pure, so all of it is unit-tested without

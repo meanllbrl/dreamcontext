@@ -2296,7 +2296,7 @@
 .chat-cmp-take-hint,
 .chat-cmp-take-keys { flex: none; font-size: 13px; color: var(--color-text-secondary); white-space: nowrap; }
 .chat-cmp-take-keys { display: inline-flex; align-items: center; gap: 6px; }
-.chat-cmp-toolbar kbd {
+:is(.chat-cmp-toolbar, .dc-listen) kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2373,7 +2373,7 @@
 }
 .chat-cmp-take-send.is-wide { width: 139px; }
 .chat-cmp-take-send:hover { filter: brightness(1.08); }
-.chat-cmp-toolbar :is(.chat-cmp-take-round, .chat-cmp-take-ghost, .chat-cmp-take-send, .chat-cmp-take-act):focus-visible {
+:is(.chat-cmp-toolbar, .dc-listen) :is(.chat-cmp-take-round, .chat-cmp-take-ghost, .chat-cmp-take-send, .chat-cmp-take-act):focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
