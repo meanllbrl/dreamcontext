@@ -163,6 +163,7 @@
 .std-zoom { position: absolute; right: var(--space-2); bottom: var(--space-2); z-index: 3; padding: 2px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-md); }
 
 .std-thread-status { display: inline-flex; align-items: center; gap: 4px; }
+.std-thread-status[data-state="waiting"] { color: var(--color-warning-ink); }
 .std-thread-status[data-state="done"] { color: var(--color-success, var(--color-accent-ink)); }
 
 /* ─── the agent is working on a sent comment: its pin / box glows, its row is tinted ─── */

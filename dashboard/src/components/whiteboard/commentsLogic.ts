@@ -15,6 +15,8 @@ export interface CommentReply extends CommentAuthor {
   text: string;
   /** Pictures left with it: file ids of the board. */
   pictures?: string[];
+  /** An agent's note of what the owner answered in chat. */
+  ownerAnswer?: true;
 }
 
 /** One comment as the server sends it (the owner's route and a live link's guest route alike). */
@@ -36,6 +38,7 @@ export interface BoardComment extends CommentAuthor, CommentPlace {
   scheme?: 'light' | 'dark';
   token?: string;
   resolvedAt?: string;
+  reopenedAt?: string;
   replies: CommentReply[];
 }
 

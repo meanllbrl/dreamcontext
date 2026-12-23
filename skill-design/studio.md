@@ -58,13 +58,17 @@ This file is the one source of the Studio rules: the core skill, the chat briefi
   what is inside the box.
 - Fix the SOURCE (the Remotion code, the layer, the prompt), never paint over a render. Then:
   a video, `studio render <slug>`; an image you made with a tool, `studio version add <slug> <file>
-  --from <n> --comment <id>`.
+  --from <n> --comment <id,...>`.
 - **A new version edits the previous one, never from scratch**: a video's next render is v1's
   Remotion code edited (an AI clip inside it: regenerate only that scene); an image's next version is
   an instructed edit with the version the comment is on and its region crop as references. `--from <n>`
   records "edited from vN" in the version. A from-scratch make only when he asks for a new asset.
 - **You close what you fixed**: reply "v3'te çözüldü: <what changed>" (a video `r5'te`), then
   `whiteboard comments resolve <slug> <id>`. He can reopen it.
+- **A new version settles only the comments it names** (`--comment`): every other one stays open. One
+  where you asked him something (a cost, a choice) stays open until he answers, whatever lands.
+  He answered in chat: note it in the thread before you add the version, `whiteboard comments reply
+  <slug> <id> "<his answer>" --owner-answered`.
 - A comment on an old version: fix it on the newest, and say which version carries the fix.
 - `studio comments` lists the open comments on every asset, each with its second, version and region.
   You leave one at a place with `whiteboard comments add <slug> "<text>" --x <n> --y <n> --t <sec>

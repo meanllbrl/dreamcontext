@@ -58,7 +58,9 @@ export interface VersionRow {
   prompt?: string;
   model?: string;
   usd?: number;
+  /** The comments it answers (the first alone on older versions). */
   comment?: string;
+  comments?: string[];
   region?: Region;
   size?: [number, number];
   durationMs?: number;

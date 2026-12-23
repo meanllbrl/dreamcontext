@@ -40,6 +40,8 @@ export interface CommentReply {
   text: string;
   /** Pictures left with it: file ids in the board's `files/` (comment-pictures.ts). */
   pictures?: string[];
+  /** An agent's note of what the owner answered in chat (it counts as his answer). */
+  ownerAnswer?: true;
 }
 
 export interface BoardComment {
@@ -72,6 +74,8 @@ export interface BoardComment {
   /** Pictures left with it: file ids in the board's `files/` (comment-pictures.ts). */
   pictures?: string[];
   resolvedAt?: string;
+  /** When it was last reopened (a Studio version from before it settles nothing). */
+  reopenedAt?: string;
   replies: CommentReply[];
 }
 
@@ -144,7 +148,8 @@ function readReply(raw: unknown): CommentReply | null {
   const text = cleanText(r.text);
   const at = isoOr(r.at, null);
   if (typeof r.id !== 'string' || !ID_RE.test(r.id) || text === null || at === null) return null;
-  return { id: r.id, author: cleanAuthor(r.author), by: readBy(r.by), at, text, ...withPictures(readPictureIds(r.pictures)) };
+  const by = readBy(r.by);
+  return { id: r.id, author: cleanAuthor(r.author), by, at, text, ...(r.ownerAnswer === true && by === 'agent' ? { ownerAnswer: true as const } : {}), ...withPictures(readPictureIds(r.pictures)) };
 }
 
 function readComment(raw: unknown): BoardComment | null {
@@ -166,6 +171,8 @@ function readComment(raw: unknown): BoardComment | null {
   Object.assign(out, readPlace(r), withPictures(readPictureIds(r.pictures)));
   const resolved = isoOr(r.resolvedAt, null);
   if (resolved) out.resolvedAt = resolved;
+  const reopened = isoOr(r.reopenedAt, null);
+  if (reopened) out.reopenedAt = reopened;
   const seen = new Set<string>();
   for (const rep of Array.isArray(r.replies) ? r.replies : []) {
     const clean = readReply(rep);
@@ -482,7 +489,7 @@ export async function replyToComment(
   root: string,
   slug: string,
   id: unknown,
-  raw: { text: unknown; author: string; by: CommentBy; home?: string } & CommentPicturesInput,
+  raw: { text: unknown; author: string; by: CommentBy; home?: string; ownerAnswer?: boolean } & CommentPicturesInput,
 ): Promise<BoardComment> {
   const input = outward(root, raw);
   const text = textOf(input);
@@ -491,7 +498,7 @@ export async function replyToComment(
   const pictures = keepPictures(root, slug, input);
   return mutateComments(root, slug, (list) => {
     const c = find(list, id);
-    c.replies = [...c.replies, { id: newCommentId(), author: cleanAuthor(input.author), by: input.by, at: new Date().toISOString(), text, ...pictures }];
+    c.replies = [...c.replies, { id: newCommentId(), author: cleanAuthor(input.author), by: input.by, at: new Date().toISOString(), text, ...(input.ownerAnswer && input.by === 'agent' ? { ownerAnswer: true as const } : {}), ...pictures }];
     return { list, out: c };
   });
 }
@@ -502,7 +509,7 @@ export async function setCommentResolved(root: string, slug: string, id: unknown
     const c = find(list, id);
     if (Boolean(c.resolvedAt) === resolved) return { list: null, out: c };
     if (resolved) c.resolvedAt = new Date().toISOString();
-    else delete c.resolvedAt;
+    else { delete c.resolvedAt; c.reopenedAt = new Date().toISOString(); }
     return { list, out: c };
   });
 }
@@ -581,5 +588,7 @@ function mergeOne(b: BoardComment | undefined, o: BoardComment, t: BoardComment)
   if (anchor) Object.assign(merged, anchor);
   const resolvedAt = pick(b?.resolvedAt ?? null, o.resolvedAt ?? null, t.resolvedAt ?? null);
   if (resolvedAt) merged.resolvedAt = resolvedAt;
+  const reopenedAt = pick(b?.reopenedAt ?? null, o.reopenedAt ?? null, t.reopenedAt ?? null);
+  if (reopenedAt) merged.reopenedAt = reopenedAt;
   return merged;
 }

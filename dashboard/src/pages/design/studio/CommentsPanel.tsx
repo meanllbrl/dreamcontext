@@ -17,12 +17,18 @@ import { commentsLive, commentsTrackKey, parseCommentsTrack, presenceFor, type C
 import '../../../components/whiteboard/BoardComments.css';
 import { showSend } from './commentDrafts';
 import { CommentPictures } from './SpotComments';
+import { batchProgress, commentState, type StateVersion } from '../../../../../src/lib/studio/comment-state.js';
 import { fmt } from '../designModel';
 
 /** The one comment icon of every Studio page (neutral, the text colour). */
 export function CommentGlyph() {
   return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" /></svg>;
 }
+
+export type ThreadState = 'queued' | 'working' | 'done' | 'waiting';
+
+/** An image's or video's own versions and comments: what settles a sent comment (comment-state.ts). */
+export interface Landing { landedAt: number | null; versions: readonly StateVersion[]; comments: readonly BoardComment[]; loaded: boolean }
 
 /** What the send button holds: send what is unsent, whether it is in flight, the plain result line. */
 export interface CommentsSender {
@@ -37,10 +43,10 @@ export interface CommentsSender {
   sent: string | null;
   /** The open comments not yet sent in their present state (the button's count). */
   pending: (open: readonly BoardComment[]) => BoardComment[];
-  /** The batch the Super Agent is on (the whiteboard's own track): working until the work lands, then done. */
-  work: { state: 'idle' | 'working' | 'done'; n: number };
-  /** One comment's place in that batch (null when it is not in it). */
-  of: (c: BoardComment) => 'queued' | 'working' | 'done' | null;
+  /** The batch the Super Agent is on: working (`n` left), then done (all `n`) or some (`done` of `n`). `landed`: a version came after the send. */
+  work: { state: 'idle' | 'working' | 'done' | 'some'; n: number; done: number; landed: boolean };
+  /** Where one comment stands: worked on, settled by a version that names it, waiting for the owner. */
+  of: (c: BoardComment) => ThreadState | null;
 }
 
 const keptStore = (): Storage | null => { try { return window.sessionStorage; } catch { return null; } };
@@ -54,15 +60,16 @@ const readTrack = (board: string): CommentsTrack | null => { try { return parseC
  * image or video (`asset`), else a design's screens, parts or theme; `at`: that design view's id
  * (the sent card opens it).
  */
-export function useSendComments(board: string, label: string, extra = '', fallback?: (msg: string) => Promise<boolean>, kind: StudioCommentsKind = 'design', at?: string, landedAt?: number | null, screenKeyFor?: (comment: BoardComment) => string | undefined): CommentsSender {
+export function useSendComments(board: string, label: string, extra = '', fallback?: (msg: string) => Promise<boolean>, kind: StudioCommentsKind = 'design', at?: string, landing?: Landing | null, screenKeyFor?: (comment: BoardComment) => string | undefined): CommentsSender {
   const { bus, vault } = useVault();
   const { t } = useI18n();
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const present = useSuperPresence(bus) !== null;
   const [last, setLast] = useState<SendTarget>(() => readSentTarget(board));
-  // The batch's track: the whiteboard's own (commentsAskLogic), kept per board across a reload. Here it
-  // ends when the work lands (a new version after the send), not when the replies are written.
+  // The batch's track: the whiteboard's own (commentsAskLogic), kept per board across a reload. On an
+  // image or video a comment leaves it when a version that NAMES it lands, or when it is closed or
+  // waits for the owner; any other new version settles nothing.
   const presence = useSuperPresence(bus);
   const [held$, setHeld] = useState<{ board: string; track: CommentsTrack | null }>(() => ({ board, track: readTrack(board) }));
   const track = held$.board === board ? held$.track : readTrack(board);
@@ -71,15 +78,19 @@ export function useSendComments(board: string, label: string, extra = '', fallba
     setHeld({ board, track: tr });
   }, [board]);
   const [, tick] = useState(0);
-  const landed = !!track && typeof landedAt === 'number' && landedAt > track.sentAt;
-  const live = !!track && !landed && commentsLive(track, track.ids, presenceFor({ kind: 'super' }, presence), Date.now());
+  const landed = !!track && typeof landing?.landedAt === 'number' && landing.landedAt > track.sentAt;
+  const batch = track && landing?.loaded ? batchProgress(track.ids, landing.comments, landing.versions) : null;
+  // Kept while something in it is settled (the "1 of 3 done" line), and until the comments are read.
+  const keep = !!batch && batch.done > 0;
+  const reading = !!landing && !landing.loaded;
+  const live = !!track && commentsLive(track, batch ? batch.left : track.ids, presenceFor({ kind: 'super' }, presence), Date.now());
   useEffect(() => {
     if (!track) return undefined;
-    if (!landed && !live) { keepTrack(null); return undefined; }
-    if (landed) return undefined;
+    if (reading) return undefined;
+    if (!live) { if (!keep) keepTrack(null); return undefined; }
     const id = window.setInterval(() => tick((n) => n + 1), 1000);
     return () => window.clearInterval(id);
-  }, [track, landed, live, keepTrack]);
+  }, [track, keep, live, reading, keepTrack]);
   const [, bump] = useState(0);
   const busy = useRef(false);
   // The record is the board's own: it is read again whenever the board changes (one panel can move between flows).
@@ -109,13 +120,20 @@ export function useSendComments(board: string, label: string, extra = '', fallba
     } finally { busy.current = false; setSending(false); }
   };
   const pending = (open: readonly BoardComment[]) => unsentComments(open, rec);
-  const work = { state: (live ? 'working' : landed ? 'done' : 'idle') as 'idle' | 'working' | 'done', n: track?.ids.length ?? 0 };
-  const of = (c: BoardComment): 'queued' | 'working' | 'done' | null => {
-    if (!track || !track.ids.includes(c.id)) return null;
-    if (landed) return 'done';
-    if (!live) return null;
-    // One batch, one new version: every sent comment is worked on together until it lands.
-    return 'working';
+  const work: CommentsSender['work'] = {
+    state: live ? 'working' : !batch || !keep ? 'idle' : batch.done === batch.total ? 'done' : 'some',
+    n: live && batch ? batch.left.length : batch?.total ?? track?.ids.length ?? 0,
+    done: batch?.done ?? 0,
+    landed,
+  };
+  const of = (c: BoardComment): ThreadState | null => {
+    const inBatch = !!track && track.ids.includes(c.id);
+    if (landing) {
+      const s = commentState(c, landing.versions).state;
+      if (s === 'closed') return inBatch ? 'done' : null;
+      if (s !== 'open') return s;
+    }
+    return inBatch && live ? 'working' : null;
   };
   return { send, sending, target: present ? 'super' : 'chat', lastTarget: last, sent, pending, work, of };
 }
@@ -139,11 +157,15 @@ export function SendCommentsButton({ open, send, testId, landedName }: { open: r
       </div>
     );
   }
-  if (send.work.state === 'done' && todo.length === 0) {
+  if ((send.work.state === 'done' || send.work.state === 'some') && todo.length === 0) {
+    const all = send.work.state === 'done';
+    const line = fmt(t(all ? 'studio.doneAll' : 'studio.doneSome'), { d: send.work.done, n: send.work.n });
+    const ready = send.work.landed ? ` · ${fmt(t('studio.versionReady'), { v: landedName ?? t('studio.newVersion') })}` : '';
     return (
-      <div className="dsn-comments-foot" data-testid={`${testId}-status`} data-state="done">
+      <div className="dsn-comments-foot" data-testid={`${testId}-status`} data-state={send.work.state}>
         <div className="wbc-cask" style={{ margin: 0 }}>
-          <div className="wbc-cask-btn wbc-cask-btn--off" role="status">✓ {fmt(t('studio.landed'), { n: send.work.n, v: landedName ?? t('studio.newVersion') })}</div>
+          <div className="wbc-cask-btn wbc-cask-btn--off" role="status">{all ? '✓ ' : ''}{line}{ready}</div>
+          {!all && <p className="wbc-cask-note">{t('studio.restOpen')}</p>}
         </div>
       </div>
     );
@@ -159,11 +181,11 @@ export function SendCommentsButton({ open, send, testId, landedName }: { open: r
   );
 }
 
-/** One thread's place in the batch: queued, working or done (the whiteboard's spinner and check). */
-export function ThreadStatus({ s }: { s: 'queued' | 'working' | 'done' | null }) {
+/** One thread's place in the batch: queued, working, done, or waiting for the owner (the whiteboard's spinner and check). */
+export function ThreadStatus({ s }: { s: ThreadState | null }) {
   const { t } = useI18n();
   if (!s) return null;
-  return <span className="dsn-chip std-thread-status" data-state={s} data-testid={`std-thread-${s}`}>{s === 'done' ? <span aria-hidden>✓</span> : <span className="wbc-cask-spin" aria-hidden />}{t(`studio.thread.${s}`)}</span>;
+  return <span className="dsn-chip std-thread-status" data-state={s} data-testid={`std-thread-${s}`}>{s === 'done' ? <span aria-hidden>✓</span> : s === 'waiting' ? null : <span className="wbc-cask-spin" aria-hidden />}{t(`studio.thread.${s}`)}</span>;
 }
 
 export interface CommentsPanelProps {

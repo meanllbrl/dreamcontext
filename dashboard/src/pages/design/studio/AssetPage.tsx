@@ -285,7 +285,7 @@ function AssetBody({ a, barSlot, narrow, openAt }: { a: AssetState; barSlot: HTM
   }, [openAt, comments.comments]);
 
   const landedAt = latest?.at ? Date.parse(latest.at) : null;
-  const sender = useSendComments(slug, a.title, '', (msg) => (vault ? askAboutAsset(bus, vault, slug, a.title, msg) : Promise.resolve(false)), 'asset', undefined, Number.isFinite(landedAt) ? landedAt : null);
+  const sender = useSendComments(slug, a.title, '', (msg) => (vault ? askAboutAsset(bus, vault, slug, a.title, msg) : Promise.resolve(false)), 'asset', undefined, { landedAt: Number.isFinite(landedAt) ? landedAt : null, versions: a.versions, comments: comments.comments, loaded: comments.loaded });
 
   const render = async (kind: 'preview' | 'export' = 'preview') => {
     setError(null);
