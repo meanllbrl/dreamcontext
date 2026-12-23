@@ -1443,7 +1443,7 @@ describe('a hitl node in the graph is a real branch, not prose', () => {
     expect(outcome.status).toBe('awaiting-review');
     const q = pendingQuestion(contextRoot, 'digest')!;
     expect(q.choices).toEqual(['approve', 'reject']);
-    expect(q.question.split(/\n\s*\n/)[0]).toBe('Test — digest wrote this report. Publish it?');
+    expect(q.question.split(/\n\s*\n/)[0]).toBe('"Test — digest" wrote this report. Publish it?');
     expect(q.question).toContain('All good.');
   });
 
