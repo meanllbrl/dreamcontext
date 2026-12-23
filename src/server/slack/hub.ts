@@ -32,7 +32,7 @@ import { agentAbsent } from '../../lib/agents/store.js';
 import { memberScope } from '../../lib/agents/scope.js';
 import type { AgentLink, RoomCarrier, RoomFileGot, RoomFileSent } from '../rooms/carrier.js';
 import { deliverRoomTurn } from '../rooms/deliver.js';
-import { SLACK_FILE_WAIT, SLACK_FILE_WHY, SLACK_NO_FILES_LINE, SLACK_NO_UPLOAD_LINE, fetchSlackFile, fileNameLines, savedFileLines, threadContext, type FileWait, type GatherDeps, type LateFile } from './attachments.js';
+import { SLACK_FILE_WAIT, SLACK_FILE_WHY, SLACK_NO_FILES_LINE, SLACK_NO_UPLOAD_LINE, fetchSlackFile, fileNameLines, oneAtATime, savedFileLines, threadContext, type FileWait, type GatherDeps, type LateFile } from './attachments.js';
 import type { ActiveBinding, TelegramHub } from '../telegram/hub.js';
 
 const SEEN_MAX = 4000;
@@ -448,7 +448,7 @@ export class SlackHubs {
       web: this.web, botToken, botUserId: app.botUserId ?? '', contextRoot: root,
       ...(transcribe ? { transcribe } : {}),
       label: (user, team) => this.label(app, user, team, !!teamId && team !== teamId),
-      teamId: teamId ?? '', now: this.now, saved,
+      teamId: teamId ?? '', now: this.now, saved, downloads: oneAtATime(), hearing: oneAtATime(),
     };
   }
 

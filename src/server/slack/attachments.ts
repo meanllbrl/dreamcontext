@@ -45,12 +45,28 @@ export interface GatherDeps {
   now: () => number;
   /** Files already saved, by Slack file id (a thread read again on the next tag reuses them). */
   saved?: Map<string, { path: string; heard: string }>;
+  /** One download at a time, the message's files and the thread's together: side by side they
+   *  share the line, and several large ones all run into their own time limit. */
+  downloads: Lane;
+  /** One clip heard at a time, for the same reason. */
+  hearing: Lane;
   /** How long files are waited for (default SLACK_FILE_WAIT). */
   wait?: FileWait;
   /** When this turn stops waiting (epoch ms): one bound for the message's and the thread's files. */
   until?: number;
   /** Files still on their way when the wait ended put their lines here. */
   late?: Promise<LateFile>[];
+}
+
+/** Runs what it is given one after another, in order. */
+export type Lane = <T>(fn: () => Promise<T>) => Promise<T>;
+export function oneAtATime(): Lane {
+  let last: Promise<unknown> = Promise.resolve();
+  return (fn) => {
+    const next = last.then(fn);
+    last = next.catch(() => undefined);
+    return next;
+  };
 }
 
 /** `turnMs`: the turn waits this long for its files. `giveUpMs`: a late file is tried this long. */
@@ -100,7 +116,8 @@ async function saveOnce(d: GatherDeps, f: SlackSharedFile): Promise<Got> {
 async function heardOf(d: GatherDeps, f: SlackSharedFile, got: Extract<Got, { ok: true }>): Promise<FetchedFile> {
   let heard = got.heard ?? '';
   if (got.heard === undefined && d.transcribe && (isAudio(f) || (AUDIO_EXT.test(got.path) && /^audio\//i.test(f.mimetype)))) {
-    heard = await d.transcribe(got.path).then((t) => (t ?? '').trim()).catch(() => '');
+    const transcribe = d.transcribe;
+    heard = await d.hearing(() => transcribe(got.path)).then((t) => (t ?? '').trim()).catch(() => '');
   }
   if (d.saved) {
     d.saved.set(f.id, { path: got.path, heard });
@@ -119,7 +136,8 @@ export async function fetchSlackFile(d: GatherDeps, f: SlackSharedFile): Promise
 async function saveUntil(d: GatherDeps, f: SlackSharedFile, wait: FileWait): Promise<Got> {
   const end = Date.now() + wait.giveUpMs;
   for (let pause = wait.retryMs; ; pause = Math.min(pause * 2, 30_000)) {
-    const got = await saveOnce(d, f).catch((): Got => ({ ok: false, error: 'failed', why: SLACK_FILE_WHY.failed }));
+    // The pause below is outside the lane: a file not ready yet never holds up the next one.
+    const got = await d.downloads(() => saveOnce(d, f)).catch((): Got => ({ ok: false, error: 'failed', why: SLACK_FILE_WHY.failed }));
     if (got.ok || (got.error !== 'not_ready' && got.error !== 'failed') || Date.now() + pause > end) return got;
     await new Promise<void>((r) => { setTimeout(r, pause).unref?.(); });
   }
@@ -135,7 +153,7 @@ function linesOf(f: SlackSharedFile, r: FetchedFile): string[] {
 /**
  * Each file saved and named: its path on its own line (as a Telegram file is), an audio clip's
  * words before it (`🎙 …`), and a file that could not be read as a line with the real reason. The
- * files come side by side and the turn waits for them until `d.until`; one still on its way then
+ * files come one after another and the turn waits for them until `d.until`; one still on its way then
  * is said to be coming, and its own lines go to `d.late` (a later turn of the same request).
  */
 export async function savedFileLines(d: GatherDeps, files: readonly SlackSharedFile[]): Promise<{ lines: string[]; missingScope: boolean }> {

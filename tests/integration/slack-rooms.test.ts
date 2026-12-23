@@ -381,6 +381,34 @@ describe('a Slack room request is Slack\'s own (slack-oda-gorunum)', () => {
     expect(sent[0]).not.toContain('hâlâ iniyor');
   });
 
+  it('several files come one after another, the message\'s before the thread\'s, and one not ready holds up nobody', async () => {
+    await install('super', 'acme Super');
+    hubs['deps'].fileWait = { turnMs: 700, giveUpMs: 1500, retryMs: 300 };
+    const sent = superListens();
+    const files = [file('F0BIG0', 'bekleyen.png'), file('F0BIG1', 'bir.png'), file('F0BIG2', 'iki.png')];
+    const old = file('F0BIG3', 'eski.png');
+    slack.fileInfo.F0BIG0 = files[0];
+    for (const f of [files[1], files[2], old]) slack.fileBytes[f.url_private_download] = PNG;
+    slack.replies[`${CH}:${ts(1)}`] = [{ type: 'message', user: 'U0CAN', text: 'eski', ts: ts(1), files: [old] }];
+    const real = slack.fetch;
+    let open = 0;
+    let most = 0;
+    const order: string[] = [];
+    hubs.web['fetchImpl'] = async (url, init) => {
+      if (!url.startsWith('https://files.slack.com/')) return real(url, init);
+      order.push(url.split('/').pop()!);
+      most = Math.max(most, ++open);
+      await new Promise((r) => setTimeout(r, 40));
+      try { return await real(url, init); } finally { open--; }
+    };
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> bak', ts(2), { thread_ts: ts(1), files }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(most).toBe(1);
+    expect(order.slice(0, 4)).toEqual(['bekleyen.png', 'bir.png', 'iki.png', 'eski.png']);
+    expect(sent[0].match(/agent-drops\/slack-[^\s]+\.png/g)).toHaveLength(3);
+    expect(sent[0]).toContain('bekleyen.png · F0BIG0: hâlâ iniyor');
+  });
+
   it('files later than the wait (the message\'s and the thread\'s): the turn says they are coming, and their paths follow by themselves as ONE later turn of the same request, never as his words', async () => {
     await install('super', 'acme Super');
     hubs['deps'].fileWait = { turnMs: 60, giveUpMs: 5000, retryMs: 20 };
