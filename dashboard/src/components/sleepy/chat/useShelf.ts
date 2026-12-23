@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { parseChatActions } from './chatActions';
 import {
-  checkoutFact, foldViews, layoutShelf,
+  checkoutFact, dropClosedServers, foldViews, layoutShelf, pinsServer,
   type ShelfEntry, type ShelfFact, type ShelfLayout,
 } from '../../../lib/shelfModel';
 import { readPins, writePins } from '../../../lib/pinStore';
@@ -136,8 +136,18 @@ export function useShelf(session: ChatSession, vault: string | null): ShelfHandl
   // ── 3. Server-derived session facts ─────────────────────────────────────────────────
   // Scoped to THIS conversation, not to the vault: the session moves (EnterWorktree), and a
   // vault-wide cache entry showed every pane whichever checkout answered last.
-  const factsQuery = useSessionFacts(connected, conversationId || null, session.busy);
+  const factsQuery = useSessionFacts(connected, conversationId || null, session.busy, pinsServer(entries));
   const factsData = factsQuery.data;
+  // A dev server the app closed to free memory takes its pinned address with it.
+  const closedServers = factsData?.closedServers;
+  useEffect(() => {
+    if (!closedServers?.length) return;
+    const next = dropClosedServers(entriesRef.current, closedServers);
+    if (next === entriesRef.current) return;
+    entriesRef.current = next;
+    setEntries(next);
+    setOpenId((cur) => (cur !== null && !next.some((e) => e.id === cur) ? null : cur));
+  }, [closedServers, entries]);
   // ONE chip, not two. This used to push a branch chip AND a worktree chip, which in the
   // ordinary case printed the same word twice (`worktree-run-progress-live` beside
   // `run-progress-live`) — the owner's "iki branch gösterimi saçma", 2026-08-25. The

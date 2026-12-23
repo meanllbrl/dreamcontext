@@ -405,6 +405,8 @@ export interface SessionFacts {
    *  session whose agent never declared where its work is. The chip is MARKED with it and
    *  keeps its label: the shelf reports the disagreement, it never follows it. */
   elsewhere: { dir: string; name: string; count: number } | null;
+  /** Dev servers the app closed under this chat to free memory: their pinned address is dead. */
+  closedServers?: Array<{ port: number; at: number }>;
 }
 
 const UNKNOWN_SESSION_FACTS: SessionFacts = {
@@ -448,7 +450,7 @@ export function useTaskProgress(slug: string | null, enabled: boolean) {
  * A null `sessionId` still asks — the server answers for the project root, which is the
  * pre-move behaviour and the right answer for a pane that has not moved.
  */
-export function useSessionFacts(enabled: boolean, sessionId: string | null, busy = false) {
+export function useSessionFacts(enabled: boolean, sessionId: string | null, busy = false, serverPinned = false) {
   const api = useApi();
   const q = useQuery({
     queryKey: ['agent-session-facts', sessionId ?? ''],
@@ -457,7 +459,8 @@ export function useSessionFacts(enabled: boolean, sessionId: string | null, busy
     enabled,
     // A branch moves when the agent enters a worktree (in its turn) or a human switches it
     // (focus return re-reads it): 15 s while the turn runs, once after it.
-    refetchInterval: enabled && busy ? () => pollMs(15_000) : false,
+    // An idle pane with a dev server pinned asks once a minute: the app may close that server.
+    refetchInterval: enabled && (busy || serverPinned) ? () => pollMs(busy ? 15_000 : 60_000) : false,
     staleTime: 12_000,
     retry: false,
     placeholderData: UNKNOWN_SESSION_FACTS,

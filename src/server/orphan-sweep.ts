@@ -1,5 +1,6 @@
 // Reap the dev servers and emulators a chat tab's agent left running after the tab's claude
-// is gone, and shut down the iOS Simulators such an agent booted (lib/agent-simulators.ts). The rule (which groups) lives in src/lib/orphan-processes.ts; this file owns WHEN:
+// is gone, shut down the iOS Simulators such an agent booted (lib/agent-simulators.ts), and close
+// the dev server an OPEN chat left unused while memory is short (idle-dev-servers.ts). The rule (which groups) lives in src/lib/orphan-processes.ts; this file owns WHEN:
 // grace counted in observed time, a ledger line before every signal, and a two-phase
 // SIGTERM → SIGKILL spread across ticks so no timer can signal after the sweeper stops.
 //
@@ -25,6 +26,7 @@ import {
 } from '../lib/orphan-processes.js';
 import { superWorktreeRoot } from '../lib/super/store.js';
 import { createSimulatorSweeper, type SimulatorSweepDeps } from '../lib/agent-simulators.js';
+import { createIdleServerSweeper, type IdleServerDeps } from './idle-dev-servers.js';
 
 export const ORPHAN_SWEEP_INTERVAL_MS = 5 * 60_000;
 export const ORPHAN_GRACE_MS = 30 * 60_000;
@@ -51,6 +53,8 @@ export interface OrphanSweepDeps {
   worktreeRoot?: string;
   /** The simulators agents booted (lib/agent-simulators.ts); its home defaults to `home`. */
   simulators?: SimulatorSweepDeps;
+  /** The unused dev servers of open chats (idle-dev-servers.ts). */
+  idleServers?: IdleServerDeps;
 }
 
 interface Entry {
@@ -82,6 +86,10 @@ export function createOrphanSweeper(deps: OrphanSweepDeps = {}): OrphanSweeper {
   const intervalMs = deps.intervalMs ?? ORPHAN_SWEEP_INTERVAL_MS;
   const worktreeRoot = deps.worktreeRoot ?? superWorktreeRoot();
   const simulators = createSimulatorSweeper({ home, ...deps.simulators });
+  const idleServers = createIdleServerSweeper({
+    home, kill, stopped: () => stopped,
+    ledger: (line) => writeLedger({ at: new Date().toISOString(), kind: 'idle-dev-server', ...line }),
+  }, deps.idleServers);
 
   let entries = new Map<number, Entry>();
   let lastSuccessAt: number | null = null;
@@ -91,7 +99,7 @@ export function createOrphanSweeper(deps: OrphanSweepDeps = {}): OrphanSweeper {
 
   /** Ledger line FIRST; false = not written, so the caller must not signal. */
   function appendLedger(group: OrphanGroup, signal: NodeJS.Signals): boolean {
-    const line = {
+    return writeLedger({
       at: new Date().toISOString(),
       signal,
       pgid: group.pgid,
@@ -99,7 +107,10 @@ export function createOrphanSweeper(deps: OrphanSweepDeps = {}): OrphanSweeper {
       sessionId: group.sessionId,
       memberCount: group.members.length,
       members: group.members.slice(0, LEDGER_MEMBERS).map((r) => ({ pid: r.pid, lstart: r.lstart, program: ledgerProgram(r.args) })),
-    };
+    });
+  }
+
+  function writeLedger(line: Record<string, unknown>): boolean {
     try {
       mkdirSync(join(home, '.dreamcontext'), { recursive: true, mode: 0o700 });
       appendFileSync(orphanLedgerPath(home), JSON.stringify(line) + '\n', { mode: 0o600 });
@@ -146,6 +157,7 @@ export function createOrphanSweeper(deps: OrphanSweepDeps = {}): OrphanSweeper {
         console.log(`  [orphan-sweep] grace cleared (${entries.size} entr${entries.size === 1 ? 'y' : 'ies'}): ${gap < 0 ? 'clock moved back' : 'gap since the last successful tick'}`);
         entries = new Map();
         simulators.clear();
+        idleServers.clear();
       } else {
         observed = Math.min(gap, intervalMs + 60_000);
       }
@@ -188,6 +200,8 @@ export function createOrphanSweeper(deps: OrphanSweepDeps = {}): OrphanSweeper {
 
     // A simulator an agent booted is not in its process tree: shut down by the same owner rule.
     if (!stopped) await simulators.tick(tabLiveness(snapshot, selfPid, selfEnv, { worktreeRoot }), observed);
+    // The owner is still there but no longer uses its server. A group already on its way out above is left to it.
+    if (!stopped) await idleServers.tick(snapshot, { selfPid, now: t, maxGapMs: intervalMs + 60_000, skipPgids: new Set([...candidates, ...paused].map((g) => g.pgid)) });
   }
 
   return {

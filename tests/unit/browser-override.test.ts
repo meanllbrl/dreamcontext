@@ -242,6 +242,8 @@ describe('prepareBrowserOverride with an identity (AC3)', () => {
     expect(a.mode).toBe('profile');
     expect(b.mode).toBe('shared');
     expect(configOf(b).cfg.browser.isolated).toBe(true);
+    // Its idle time stays: left open, its page would hold the chat’s dev server for hours.
+    expect(configOf(b).cfg.timeouts.idle).toBe(BROWSER_IDLE_MS);
     expect(configOf(b).cfg.browser.userDataDir).toBeUndefined();
     b.dispose();
     // The isolated one held no claim: the profile is still the first session's.

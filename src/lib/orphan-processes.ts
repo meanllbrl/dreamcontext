@@ -397,6 +397,8 @@ export async function takeSnapshot(
   for (const r of owners) list.add(r.pid);
   for (const pid of serverPids) list.add(pid);
   for (const r of hedge) list.add(r.pid);
+  // Whose heavy step it is (idle-dev-servers.ts): a chat waiting on one keeps its dev server.
+  for (const r of rows.values()) if (r.uid === uid && /\bbuilder\s+(?:heavy|test)\b/.test(r.args)) list.add(r.pid);
   for (const [pgid, members] of escapedGroups(rows, uid)) {
     for (const r of members) list.add(r.pid);
     // A live leader's group is judged by what it hosts outside itself too (launchdLeaderKeeps).

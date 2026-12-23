@@ -370,6 +370,9 @@ export function prepareBrowserOverride(
   // Another live session already has the profile (one Chrome profile admits one process): this
   // session browses in a browser of its own, isolated, rather than waiting on or taking over the
   // other's (owner 2026-11-28: agent A on one tab, agent B on another, never each other's).
+  // It closes after the same idle time: left open, its page kept the chat's dev server in use for
+  // as long as the chat stayed open (idle-dev-servers.ts, field 2026-12-24).
+  const idleMs = profile ? BROWSER_IDLE_MS : null;
   if (profile && profileBusy(profile)) { profile = null; isolated = true; }
   // The built-in with no profile of its own would put the identity on Playwright's shared folder:
   // an ON identity whose profile was refused (G1) gets nothing, never a fallback path.
@@ -378,7 +381,7 @@ export function prepareBrowserOverride(
   const dir = join(overrideDir(), randomUUID());
   const playwrightConfig = join(dir, 'playwright.json');
   const mcpConfig = join(dir, 'mcp.json');
-  const body = mergedConfig(base, port, { marker, userDataDir: profile, idleMs: profile ? BROWSER_IDLE_MS : null });
+  const body = mergedConfig(base, port, { marker, userDataDir: profile, idleMs });
   if (isolated) body.browser = { ...(asRecord(body.browser) ?? {}), isolated: true };
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });

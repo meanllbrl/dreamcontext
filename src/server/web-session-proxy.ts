@@ -111,6 +111,12 @@ export async function openWebSession(
   return { origin: s.origin, port: s.port, upstreamPort, clearToken: s.clearToken, key: s.key };
 }
 
+/** The dev-server ports whose page a card holds open right now (a live socket to its proxy). */
+const openPorts = new Map<Session, number>();
+export function webSessionPorts(): number[] {
+  return [...openPorts].filter(([s]) => s.sockets.size > 0).map(([, port]) => port);
+}
+
 /** Close every proxy (the dashboard is shutting down, or a test is done). */
 export async function closeAllWebSessions(): Promise<void> {
   const all = [...sessions.values()];
@@ -150,6 +156,8 @@ function startSession(key: string, upstreamPort: number, upstreamHost: string, h
       s.origin = `http://127.0.0.1:${s.port}`;
       s.release = claimOwnedPort(s.port);
       server.once('close', s.release);
+      openPorts.set(s, upstreamPort);
+      server.once('close', () => openPorts.delete(s));
       resolve(s);
     });
   });

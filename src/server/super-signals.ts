@@ -24,6 +24,17 @@ export interface SuperSignalObserver {
   observe(frame: Record<string, unknown>): void;
 }
 
+/** The app closed this child's dev server: its site card leaves the stage as if the child had dropped its pin. */
+export function noteDevServerClosed(chatId: string): void {
+  const root = keyOfRef(superOfChild(chatId));
+  if (!root) return;
+  void (async () => {
+    const probe = JSON.parse(JSON.stringify(await readSuperState(root, superSanitizeOpts())));
+    if (!applySignal(probe, chatId, { kind: 'devserver-drop' }, Date.now())) return;
+    await writeSuper(root, (s) => { applySignal(s, chatId, { kind: 'devserver-drop' }, Date.now()); });
+  })().catch(() => { /* the card stays; the child drops it itself */ });
+}
+
 export function createSuperSignalObserver(chatRegistryId: string, browserServer: string | null): SuperSignalObserver {
   let lastBrowserLook = 0;
   let chain: Promise<void> = Promise.resolve();
