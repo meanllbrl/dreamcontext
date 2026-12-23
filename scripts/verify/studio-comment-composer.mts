@@ -18,6 +18,7 @@ import { placeUses, upsertMaster } from '../../src/lib/whiteboards/design-ops.js
 import { designWithLibraries } from '../../src/lib/whiteboards/design-libraries.js';
 import { createAssetBoard, readAsset, resolveAssetHome, type AssetHome, type StudioAsset } from '../../src/lib/studio/asset.js';
 import { addVersion } from '../../src/lib/studio/versions.js';
+import { replyToComment, setCommentResolved } from '../../src/lib/whiteboards/comments.js';
 import { commentsForAgent } from '../../src/lib/whiteboards/comments-ask.js';
 
 const arg = (n: string, d: string) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1]; };
@@ -98,6 +99,7 @@ const paste = async (page: Page, s = 'std-composer') => {
     el.dispatchEvent(ev);
   }, b64);
 };
+const UPLOAD = /\/api\/agent\/(upload|drop|image|paste)/;
 const settle = (page: Page, ms = 350) => page.waitForTimeout(ms);
 const openFlow = async (page: Page) => {
   await go(page, '');
@@ -320,6 +322,74 @@ if (part === 'all' || part === 'surfaces') {
     await page.keyboard.press('Enter');
     await page.locator('.dsn-thread').waitFor();
     assert.equal(stored(image)[0].pictures?.length, 1);
+  });
+  await step("the agent's question waits for him; his reply through the composer ends it", async () => {
+    await replyToComment(root, image, stored(image)[0].id, { text: 'Warm or cold?', author: 'Claude', by: 'agent' });
+    await id(page, 'std-thread-waiting').waitFor({ timeout: 20_000 });
+    await page.locator('.std-pin').first().click();
+    await id(page, 'std-thread-pop').waitFor();
+    await field(page, 'std-reply').click();
+    await page.keyboard.type('Warm, like this');
+    await paste(page, 'std-reply');
+    await settle(page, 800);
+    await page.screenshot({ path: join(out, 'waiting.png') });
+    await page.keyboard.press('Enter');
+    await id(page, 'std-thread-waiting').waitFor({ state: 'detached' });
+    assert.equal(stored(image)[0].replies[1].pictures?.length, 1);
+    await settle(page);
+    await page.screenshot({ path: join(out, 'answered.png') });
+    await page.keyboard.press('Escape');
+    await id(page, 'std-thread-pop').waitFor({ state: 'detached' });
+  });
+  await step('Enter while the picture uploads: a click elsewhere never moves it, a reopened reply never doubles it', async () => {
+    await page.route(UPLOAD, async (r) => { await new Promise((ok) => { setTimeout(ok, 2500); }); await r.continue(); });
+    const before = stored(image).length;
+    const s = await box(page, '[data-testid="std-canvas"]');
+    await page.mouse.click(s.x + s.width * 0.2, s.y + s.height * 0.75);
+    await id(page, 'std-pop').waitFor();
+    await page.keyboard.type('This corner');
+    await paste(page);
+    await settle(page, 200);
+    await page.keyboard.press('Enter');
+    await page.mouse.click(s.x + s.width * 0.8, s.y + s.height * 0.75);
+    await id(page, 'std-pop').waitFor({ state: 'detached' });
+    assert.equal(stored(image).length, before + 1);
+    const spot = stored(image)[before] as unknown as { x: number; pictures?: string[] };
+    assert(spot.x < 320, `saved where Enter was pressed: ${spot.x}`);
+    assert.equal(spot.pictures?.length, 1);
+    await page.locator('.std-pin').last().click();
+    await field(page, 'std-reply').click();
+    await page.keyboard.type('And this');
+    await paste(page, 'std-reply');
+    await settle(page, 200);
+    await page.keyboard.press('Enter');
+    await page.locator('.std-thread-pop .std-pop-x').click();
+    await page.locator('.std-pin').last().click();
+    await field(page, 'std-reply').focus().catch(() => {});
+    await page.keyboard.press('Enter');
+    await page.locator('.std-thread-pop .dsn-reply').waitFor();
+    await settle(page, 3200);
+    assert.equal(stored(image)[before].replies.length, 1);
+    assert.equal(await typed(page, 'std-reply'), '');
+    await page.unroute(UPLOAD);
+  });
+  await step('the agent resolves it while he writes: his words stay, and sending opens it again', async () => {
+    const at = stored(image).length - 1;
+    await field(page, 'std-reply').click();
+    await page.keyboard.type('Also make it warmer');
+    await setCommentResolved(root, image, stored(image)[at].id, true);
+    await page.locator('.dsn-seg-btn', { hasText: /Resolved.*1/ }).waitFor({ timeout: 20_000 });
+    assert.equal(await typed(page, 'std-reply'), 'Also make it warmer');
+    await page.screenshot({ path: join(out, 'resolved-while-writing.png') });
+    await field(page, 'std-reply').click();
+    await page.keyboard.press('Enter');
+    await page.locator('.dsn-seg-btn', { hasText: /Resolved.*0/ }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.std-thread-pop .dsn-reply').length === 2);
+    const c = stored(image)[at] as unknown as { resolvedAt?: string; replies: { text: string }[] };
+    assert.equal(c.resolvedAt, undefined);
+    assert.equal(c.replies[1].text, 'Also make it warmer');
+    await page.keyboard.press('Escape');
+    await id(page, 'std-thread-pop').waitFor({ state: 'detached' });
   });
   await step('an image zoomed: the composer keeps its size and stays on the spot', async () => {
     const s = await box(page, '[data-testid="std-canvas"]');

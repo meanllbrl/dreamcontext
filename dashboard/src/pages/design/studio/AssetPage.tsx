@@ -128,7 +128,6 @@ function AssetBody({ a, barSlot, narrow, openAt }: { a: AssetState; barSlot: HTM
 
   const open = comments.comments.filter((c) => !c.resolvedAt);
   const resolved = comments.comments.filter((c) => !!c.resolvedAt);
-  const numberOf = useMemo(() => new Map(open.map((c, i) => [c.id, i + 1])), [open]);
   const own: Size | null = shown?.size ? { w: shown.size[0], h: shown.size[1] } : natural;
   const sizeOf = useCallback((n: number | undefined): Size | undefined => {
     const v = a.versions.find((x) => x.n === n);
@@ -230,7 +229,7 @@ function AssetBody({ a, barSlot, narrow, openAt }: { a: AssetState; barSlot: HTM
 
   // The new comment (SpotComments.tsx): it stays on the version and at the second it was started on.
   const spot = useSpotComments<Place>({
-    surface: `asset:${slug}`, slug, open, act: comments.act, active: commenting && !playing, focusKey: (d) => String(d.n),
+    surface: `asset:${slug}`, slug, open, resolved, act: comments.act, active: commenting && !playing, focusKey: (d) => String(d.n),
     placeholder: (d) => t(d.box ? 'std.regionComment' : 'studio.addComment'),
     lead: (d) => typeof d.t === 'number' && <span className="dsn-chip std-cmt-time" data-testid="std-composer-time">{timeLabel(d.t, true)}</span>,
     post: (d, what) => comments.add({
@@ -355,11 +354,11 @@ function AssetBody({ a, barSlot, narrow, openAt }: { a: AssetState; barSlot: HTM
                 onLoadedMetadata={(e) => { setDuration(e.currentTarget.duration || 0); setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight }); const p = pendingSeek.current; pendingSeek.current = null; if (p !== null) seek(p); else setNow(e.currentTarget.currentTime); }}
                 onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onSeeked={(e) => setNow(e.currentTarget.currentTime)}
                 onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />}
-          <CommentOverlay commenting={commenting && !!own && !spaceDown} scale={view.scale} busy={spot.posting} onPick={onPick} onMark={(id) => { const c = open.find((x) => x.id === id); if (c) { focus(c); spot.openThread(id); } }}
+          <CommentOverlay commenting={commenting && !!own && !spaceDown} scale={view.scale} busy={spot.posting} onPick={onPick} onMark={(id) => { const c = spot.pins.find((x) => x.id === id); if (c) { focus(c); spot.openThread(id); } }}
             draftAt={placed && own ? toStage({ ...placed.pt, w: 0, h: 0 }, drawn, own) : null} draftBox={placed?.box && own ? toStage(placed.box, drawn, own) : null}
             pop={spot.pop && (spot.pop.markId || placed) ? spot.pop : null}
-            marks={own ? open.filter(onThisVersion).map((c) => {
-              const n = numberOf.get(c.id) ?? 0;
+            marks={own ? spot.pins.filter(onThisVersion).map((c) => {
+              const n = spot.pins.indexOf(c) + 1;
               const r = regionOf(c);
               const b = toStage(r ?? { x: c.x, y: c.y, w: 0, h: 0 }, drawn, own, sizeOf(c.version));
               return { id: c.id, n, x: b.x, y: b.y, ...(r ? { w: b.w, h: b.h } : {}), focus: focusId === c.id, pic: !!c.pictures, work: sender.of(c) === 'working', label: fmt(t('studio.commentN'), { n }) };

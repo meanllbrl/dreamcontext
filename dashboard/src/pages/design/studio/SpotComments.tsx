@@ -13,7 +13,7 @@ import { useIsMobile } from '../../../hooks/useIsMobile';
 import type { BoardComment, CommentAction } from '../../../hooks/useBoardComments';
 import { Lightbox } from '../../../components/sleepy/chat/Lightbox';
 import { CommentComposer, type CommentPost } from './CommentComposer';
-import { boxEmpty, escAction, readPlace, usePlace } from './commentDrafts';
+import { boxEmpty, escAction, readPlace, usePlace, useSending } from './commentDrafts';
 import { placePop, placeSheet, POP_W, visibleRect, type Rect } from './popPlace';
 import { mediaUrl } from './studioApi';
 
@@ -143,7 +143,7 @@ function ThreadPop({ slug, c, n, act, onClose }: { slug: string; c: BoardComment
       <div className="std-thread-pop-head">
         <span className="dsn-avatar">{c.author.charAt(0).toUpperCase()}<i>{n}</i></span><b>{c.author}</b>
         <time>{new Date(c.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
-        <button type="button" className="dsn-link" onClick={() => { void act(c.id, 'resolve').then(onClose, () => {}); }}>{t('studio.resolve')}</button>
+        {!c.resolvedAt && <button type="button" className="dsn-link" onClick={() => { void act(c.id, 'resolve').then(onClose, () => {}); }}>{t('studio.resolve')}</button>}
         <button type="button" className="std-pop-x" onClick={onClose} aria-label={t('common.close')} title={t('common.close')}>✕</button>
       </div>
       <div className="std-thread-pop-list" ref={list}>
@@ -154,7 +154,11 @@ function ThreadPop({ slug, c, n, act, onClose }: { slug: string; c: BoardComment
         ))}
       </div>
       <CommentComposer conv={replyConv(vault, slug, c.id)} placeholder={t('studio.reply')} testId="std-reply"
-        onPost={(p) => act(c.id, 'reply', p.text, p.pictures)} onClose={onClose} />
+        onPost={async (p) => {
+          // Resolved while he was writing: his answer opens it again, or nobody would read it.
+          if (c.resolvedAt) await act(c.id, 'reopen');
+          await act(c.id, 'reply', p.text, p.pictures);
+        }} onClose={onClose} />
     </div>
   );
 }
@@ -183,16 +187,19 @@ export interface SpotComments<P> {
   /** The bare composer for a place with no spot (a whole screen, a theme row). */
   composer: ReactNode;
   posting: boolean;
+  /** The comments with a pin: the open ones, then a resolved one his unsent reply still hangs on. */
+  pins: readonly BoardComment[];
 }
 
 /**
  * `surface` keeps one unsent comment (a flow's screens share one, so it follows him from screen to
  * screen). `post` saves it and may throw; `onPosted` hears the saved comment.
  */
-export function useSpotComments<P>({ surface, slug, open, act, active, post, onPosted, focusKey, lead, placeholder, inline }: {
+export function useSpotComments<P>({ surface, slug, open, resolved, act, active, post, onPosted, focusKey, lead, placeholder, inline }: {
   surface: string;
   slug: string;
   open: readonly BoardComment[];
+  resolved: readonly BoardComment[];
   act: ActFn;
   /** Comment mode is on: with it off, a written comment waits unseen in its place. */
   active: boolean;
@@ -209,9 +216,10 @@ export function useSpotComments<P>({ surface, slug, open, act, active, post, onP
   const conv = commentConv(vault, surface);
   const [place, setPlace] = usePlace<P>(conv);
   const [threadId, setThreadId] = useState<string | null>(null);
-  const [posting, setPosting] = useState(false);
-  const at = threadId ? open.findIndex((c) => c.id === threadId) : -1;
-  const thread = at >= 0 ? open[at] : null;
+  const posting = useSending(conv);
+  const pins = [...open, ...resolved.filter((c) => !boxEmpty(vault, replyConv(vault, slug, c.id)))];
+  const at = threadId ? pins.findIndex((c) => c.id === threadId) : -1;
+  const thread = at >= 0 ? pins[at] : null;
   useEffect(() => { setThreadId(null); }, [surface]);
   const close = () => setPlace(null);
   const closeIfEmpty = () => { if (place === null || posting || escAction(boxEmpty(vault, conv)) !== 'close') return false; close(); return true; };
@@ -223,12 +231,9 @@ export function useSpotComments<P>({ surface, slug, open, act, active, post, onP
     <CommentComposer conv={conv} placeholder={placeholder?.(place) ?? t('studio.addComment')} lead={lead?.(place)} focusKey={focusKey?.(place) ?? ''} discard
       onClose={close}
       onPost={async (what) => {
-        setPosting(true);
-        try {
-          const c = await post(place, what);
-          setPlace(null);
-          if (c) onPosted(c);
-        } finally { setPosting(false); }
+        const c = await post(place, what);
+        setPlace(null);
+        if (c) onPosted(c);
       }} />
   );
   const closeThread = () => { if (!thread || !boxEmpty(vault, replyConv(vault, slug, thread.id))) return false; setThreadId(null); return true; };
@@ -236,7 +241,7 @@ export function useSpotComments<P>({ surface, slug, open, act, active, post, onP
     ? { markId: thread.id, onOutside: closeThread, node: <ThreadPop slug={slug} c={thread} n={at + 1} act={act} onClose={() => setThreadId(null)} /> }
     : place !== null && active && !inline?.(place) ? { node: composer, onOutside: closeIfEmpty } : null;
   return {
-    place, posting, close, pop, composer,
+    place, posting, pins, close, pop, composer,
     dismiss: () => (thread ? closeThread() : closeIfEmpty()),
     refine: (change) => { const now = readPlace<P>(conv); if (now !== null) setPlace(change(now)); },
     pick: (p) => { if (posting) return; setThreadId(null); setPlace(p); },

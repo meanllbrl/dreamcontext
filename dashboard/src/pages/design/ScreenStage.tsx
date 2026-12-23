@@ -121,7 +121,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const history = useRef<{ flow: string; key: string }[]>([]);
   const rail = useRef<HTMLDivElement>(null);
   const spot = useSpotComments<Place>({
-    surface: `flow:${flow}`, slug: flow, open, act: comments.act, active: commenting,
+    surface: `flow:${flow}`, slug: flow, open, resolved, act: comments.act, active: commenting,
     inline: (p) => !!p.whole,
     focusKey: (p) => (p.whole ? 'whole' : String(p.n)),
     post: async (p, what) => {
@@ -264,7 +264,7 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     const applied = picked && layout !== item ? picked : sizeOfWidth(item.size?.[0]);
     return <ScreenDevice key={item.key} flow={flow} rev={state.rev} screen={item} card={current} size={applied} zoom={zoom} toolsHeight={tools.h}
       index={index} review={review} selected={selected} box={box} narrow={narrow} sheetPeek={sheetPeek}
-      commenting={commenting} focusId={focusId} jump={selected && jump?.elementId === current?.id ? jump : null} open={open} navigate={navigate} onSelect={() => { spot.dismiss(); select(item.key); }}
+      commenting={commenting} focusId={focusId} jump={selected && jump?.elementId === current?.id ? jump : null} open={spot.pins} navigate={navigate} onSelect={() => { spot.dismiss(); select(item.key); }}
       place={current && spot.place && !spot.place.whole && spot.place.card === current.id ? spot.place : null} pop={spot.pop} posting={spot.posting}
       onMark={id => { select(item.key); setFocusId(id); spot.openThread(id); }}
       onPress={spot.dismiss}
@@ -321,7 +321,7 @@ interface DeviceProps {
   flow: string; rev: string; screen: StateScreen; card: StateCard | null; size: DeviceSize;
   index: number; zoom: number; toolsHeight: number; selected: boolean; review: boolean; commenting: boolean; narrow: boolean;
   box: { w: number; h: number }; sheetPeek: number; focusId: string | null;
-  open: BoardComment[]; jump: BoardComment | null;
+  open: readonly BoardComment[]; jump: BoardComment | null;
   /** The comment being written, when it is on this card; what hangs on a pin or on it. */
   place: Exclude<Place, { whole: true }> | null; pop: OverlayPop | null; posting: boolean;
   onSelect: () => void; onMark: (id: string) => void; navigate: (message: ProtoMessage) => boolean;

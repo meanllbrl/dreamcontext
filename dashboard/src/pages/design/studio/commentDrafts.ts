@@ -48,6 +48,19 @@ export function commentBox(conv: string): CommentBox {
   return box;
 }
 
+/** A comment on its way: from Enter (its picture may still upload) until the server answered. It
+ *  belongs to the box, not to one drawn composer, so closing and reopening it never sends it twice. */
+export interface Sending {
+  /** Where it goes, taken at Enter: a click made while the picture uploads never moves it. */
+  post: (what: { text: string; pictures: string[] }) => Promise<void>;
+  /** The server has it. */
+  out: boolean;
+}
+const sendingKey = (conv: string): string => `${conv}#sending`;
+export const readSending = (conv: string): Sending | null => readPlace<Sending>(sendingKey(conv));
+export const putSending = (conv: string, s: Sending | null): void => putPlace(sendingKey(conv), s);
+export const useSending = (conv: string): boolean => usePlace<Sending>(sendingKey(conv))[0] !== null;
+
 /** Nothing in the box: no words, no picture (one kept from before a restart counts). */
 export function boxEmpty(vault: string | null, conv: string): boolean {
   if (stripTokens(commentBox(conv).draft).trim() || readScratch(conv).attachments.length > 0) return false;

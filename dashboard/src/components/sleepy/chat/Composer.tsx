@@ -509,7 +509,7 @@ export function Composer({
   modelMenu,
   activeAccountId = '', onAccountChange, superView = false, onRefJump,
   contextHandoff: paneHandoff, onContextHandoffChange, folded = false, onFieldTap, onQueued, onSent,
-  leadSlot, modelSlot, quietRefs = false, dictate = false,
+  leadSlot, modelSlot, quietRefs = false, dictate = false, onHold,
 }: {
   session: ComposerHost;
   /** A surface's own leading control in place of the mode trigger (the whiteboard's Quick /
@@ -524,6 +524,8 @@ export function Composer({
   /** Every take is written into the box, whatever the mic menu says (a Studio comment: words he
    *  reads before they are posted). */
   dictate?: boolean;
+  /** A send waits for its picture's upload (true), and that wait is over (false, after the send). */
+  onHold?: (held: boolean) => void;
   /** Phone: the reader has scrolled up, so an empty composer folds to one row. */
   folded?: boolean;
   /** Phone: a tap on the text field, which takes the transcript to its end. A tap and not focus:
@@ -3113,10 +3115,11 @@ export function Composer({
     // that references nothing. Loopback write of a clipboard image — milliseconds.
     sendingRef.current = true;
     setAwaitingUpload(true);
+    onHold?.(true);
     void Promise.allSettled(jobs).then(() => {
       sendingRef.current = false;
       setAwaitingUpload(false);
-      commit(mode);
+      try { commit(mode); } finally { if (!sendingRef.current) onHold?.(false); }
     });
   };
   // Kept current so the voice path can submit from an effect without `submit` having to be

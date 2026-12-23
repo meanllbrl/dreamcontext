@@ -17,7 +17,7 @@ import { persistDraft } from '../../../components/sleepy/chat/composerDrafts';
 import { parseRefTokens, refTokenId, stripTokens } from '../../../components/sleepy/chat/composerRefs';
 import { FALLBACK_MODEL_CONFIG } from '../../../lib/agentComposer';
 import { uploadAgentFile } from '../../../lib/agentDrop';
-import { boxEmpty, commentBox, escAction } from './commentDrafts';
+import { boxEmpty, commentBox, escAction, putSending, readSending, useSending } from './commentDrafts';
 import { useEscCancel } from './useEscCancel';
 import '../../../components/sleepy/chat/composer.css';
 import '../../../components/sleepy/chat/cards.css';
@@ -35,7 +35,7 @@ export function postOf(draft: string, staged: readonly Attachment[]): CommentPos
   return { text: stripTokens(draft).replace(/[ \t]+\n/g, '\n').trim(), pictures };
 }
 
-export function CommentComposer({ conv, onPost, onClose, placeholder, lead, focusKey = '', discard = false, testId = 'std-composer' }: {
+interface Props {
   /** The box's id (`commentConv`): its words and pictures live under it. */
   conv: string;
   /** Posts it; a throw keeps everything in the box and says so. */
@@ -49,16 +49,22 @@ export function CommentComposer({ conv, onPost, onClose, placeholder, lead, focu
   /** A ✕ that drops what is written and closes (a thread has its own). */
   discard?: boolean;
   testId?: string;
-}) {
+}
+
+/** One drawn composer per box: a wait begun in one box never delivers another. */
+export function CommentComposer(props: Props) {
+  return <Box key={props.conv} {...props} />;
+}
+
+function Box({ conv, onPost, onClose, placeholder, lead, focusKey = '', discard = false, testId = 'std-composer' }: Props) {
   const { t } = useI18n();
   const { vault } = useVault();
-  const [busy, setBusy] = useState(false);
+  const busy = useSending(conv);
   const [error, setError] = useState<{ line: string; detail?: string } | null>(null);
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const wrap = useRef<HTMLDivElement>(null);
   // Read from the page: the composer registers its own focus target only after the paint.
   const field = () => wrap.current?.querySelector('textarea') ?? null;
-  const posting = useRef(false);
 
   const empty = () => {
     const box = commentBox(conv);
@@ -69,21 +75,21 @@ export function CommentComposer({ conv, onPost, onClose, placeholder, lead, focu
     rerender();
   };
   const deliver = async () => {
-    if (posting.current) return;
+    const held = readSending(conv);
+    if (held?.out) return;
     const post = postOf(commentBox(conv).draft, readScratch(conv).attachments);
     if (!post) { setError({ line: t('studio.picturesOnly') }); return; }
     if (!post.text && post.pictures.length === 0) return;
-    posting.current = true;
-    setBusy(true);
+    const send = held?.post ?? onPost;
+    putSending(conv, { post: send, out: true });
     setError(null);
     try {
-      await onPost(post);
+      await send(post);
       empty();
     } catch (e) {
       setError({ line: t('studio.notSent'), detail: (e as Error).message });
     } finally {
-      posting.current = false;
-      setBusy(false);
+      putSending(conv, null);
     }
   };
   const deliverRef = useRef(deliver);
@@ -138,6 +144,11 @@ export function CommentComposer({ conv, onPost, onClose, placeholder, lead, focu
         leadSlot={lead ?? <></>}
         quietRefs
         dictate
+        onHold={(held) => {
+          const now = readSending(conv);
+          if (held && !now) putSending(conv, { post: onPost, out: false });
+          else if (!held && now && !now.out) putSending(conv, null);
+        }}
         idlePlaceholder={placeholder}
         quote={null}
         onClearQuote={() => {}}

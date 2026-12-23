@@ -89,7 +89,7 @@ function PartPage({ state, name, go, commenting, setCommenting, barSlot, narrow,
   const colW = Math.max(160, (box.w - PANE_PAD - (cols - 1) * COL_GAP) / cols - FIGURE_CHROME);
 
   const spot = useSpotComments<PartPlace>({
-    surface: `part:${system}:${name}`, slug: system, open, act: comments.act, active: commenting, focusKey: (d) => String(d.n),
+    surface: `part:${system}:${name}`, slug: system, open, resolved, act: comments.act, active: commenting, focusKey: (d) => String(d.n),
     post: async (d, what) => {
       if (!cardId) throw new Error(t('studio.notReady'));
       const region = d.region ? { w: Math.max(1, Math.round(d.region.w)), h: Math.max(1, Math.round(d.region.h)) } : {};
@@ -106,7 +106,7 @@ function PartPage({ state, name, go, commenting, setCommenting, barSlot, narrow,
     spot.pick(region ? { n, scheme, x, y, region: { x, y, w: Math.abs(to.x - from.x) / scale, h: Math.abs(to.y - from.y) / scale } } : { n, scheme, x: from.x / scale, y: from.y / scale });
   };
   // Pins numbered as the column lists the open ones.
-  const marksFor = (scheme: Scheme, scale: number): OverlayMark[] => open.flatMap((c, i) => {
+  const marksFor = (scheme: Scheme, scale: number): OverlayMark[] => spot.pins.flatMap((c, i) => {
     if ((c.scheme ?? 'light') !== scheme || c.ox === undefined || c.oy === undefined) return [];
     const region = typeof c.w === 'number' && typeof c.h === 'number' ? { w: c.w * scale, h: c.h * scale } : {};
     return [{ id: c.id, n: i + 1, x: c.ox * scale, y: c.oy * scale, ...region, focus: focusId === c.id, pic: !!c.pictures, label: fmt(t('studio.commentN'), { n: i + 1 }) }];
@@ -237,7 +237,7 @@ export function ThemePage({ state, commenting, setCommenting, barSlot, narrow }:
   // A row's bubble rides on the default theme's card (one bubble per row, as drawn).
   const defaultCard = cards[data?.defaultTheme ?? ''] ?? cards[data?.themes[0]?.name ?? ''] ?? null;
   const spot = useSpotComments<ThemePlace>({
-    surface: `theme:${system}`, slug: system, open: NO_PINS, act: comments.act, active: true, inline: () => true, focusKey: (d) => d.token ?? '',
+    surface: `theme:${system}`, slug: system, open: NO_PINS, resolved: NO_PINS, act: comments.act, active: true, inline: () => true, focusKey: (d) => d.token ?? '',
     post: async (d, what) => {
       if (!defaultCard) throw new Error(t('studio.notReady'));
       return comments.add({ ...what, elementId: defaultCard, ...(d.token ? { token: d.token } : {}) });

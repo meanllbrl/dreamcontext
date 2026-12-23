@@ -10,6 +10,7 @@ import { placePop, placeSheet, visibleRect, type Rect } from '../../dashboard/sr
 import { readProtoMessage } from '../../dashboard/src/pages/design/designModel';
 import { createWhiteboard } from '../../src/lib/whiteboards/store.js';
 import { addComment, listComments, mergeCommentsJson, PICTURE_ONLY_TEXT, replyToComment } from '../../src/lib/whiteboards/comments.js';
+import { commentState } from '../../src/lib/studio/comment-state.js';
 import { commentsForAgent, renderCommentsForAgent } from '../../src/lib/whiteboards/comments-ask.js';
 
 const view: Rect = { left: 0, top: 0, right: 1280, bottom: 800 };
@@ -103,6 +104,19 @@ describe("a comment's pictures", () => {
     expect(c.text).toBe(PICTURE_ONLY_TEXT);
     const after = await replyToComment(root, 'flow', c.id, { text: 'and this', author: 'Owner', by: 'owner', pictures: [shot], projectRoot: dir });
     expect(after.replies[0].pictures).toEqual(c.pictures);
+  });
+  it("an owner's reply with only a picture ends \"Waiting for you\"; an answer the agent noted down survives beside it", async () => {
+    const c = await addComment(root, 'flow', { x: 1, y: 1, text: 'softer', author: 'Owner', by: 'owner' });
+    const asked = await replyToComment(root, 'flow', c.id, { text: 'warm or cold?', author: 'Claude', by: 'agent' });
+    expect(commentState(asked, []).state).toBe('waiting');
+    await new Promise((r) => { setTimeout(r, 5); });
+    const answered = await replyToComment(root, 'flow', c.id, { text: '', author: 'Owner', by: 'owner', pictures: [shot], projectRoot: dir });
+    expect(commentState(answered, []).state).toBe('open');
+    await replyToComment(root, 'flow', c.id, { text: 'he said warm', author: 'Claude', by: 'agent', ownerAnswer: true });
+    const [read] = listComments(root, 'flow');
+    expect(read.replies[1].pictures).toHaveLength(1);
+    expect(read.replies[2].ownerAnswer).toBe(true);
+    expect(commentState(read, []).state).toBe('open');
   });
   it('refuses a symlink, a file outside the project and a file that is no picture; nothing is saved', async () => {
     const outside = mkdtempSync(join(tmpdir(), 'dc-outside-'));
