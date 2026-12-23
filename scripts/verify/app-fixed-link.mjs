@@ -590,7 +590,9 @@ async function main() {
   let server = await startServer(port, shim.port);
   const tun = await startPhoneStandIn(port);
   const other = await startOtherSite();
-  const chrome = await chromium.launch();
+  // A Turkish phone is Turkish in every request: a context's locale does not reach the service worker's
+  // own script fetch, the browser's language does.
+  const chrome = await chromium.launch({ args: ['--lang=tr-TR', '--accept-lang=tr-TR'] });
   const wk = await webkit.launch();
   const PHONE = { ...devices['iPhone 13'], locale: 'tr-TR', userAgent: devices['Pixel 7'].userAgent };          // Chromium "Android" phone at 390
   const IPHONE = { ...devices['iPhone 13'], locale: 'tr-TR', ignoreHTTPSErrors: true };                                                   // WebKit iPhone (Safari's own UA)
@@ -921,6 +923,14 @@ async function main() {
     await doorIsolated(guest, 'after a paused /k/<token>');
     await sheetShots(chrome, base, APP_A, 'open');
     // Owner Stop / Start.
+    // The worker carries its off page in the language of the phone that fetches it: each gets its own, never the other.
+    const offOf = async (al) => (await (await fetch(`${sA.origin}/__share/sw.js`, { headers: { 'accept-language': al } })).text());
+    const OFF_EN = 'This app cannot be opened right now';
+    const OFF_TR = 'Bu app şu an açılamıyor';
+    const swEn = await offOf('en-US,en;q=0.9');
+    const swTr = await offOf('tr-TR,tr;q=0.9');
+    report.check('6 an English phone\'s worker has the English off page, not the Turkish', swEn.includes(OFF_EN) && !swEn.includes(OFF_TR), swEn.slice(0, 200));
+    report.check('6 a Turkish phone\'s worker has the Turkish off page, not the English', swTr.includes(OFF_TR) && !swTr.includes(OFF_EN), swTr.slice(0, 200));
     await api(port, 'POST', `/api/apps/${APP_A.slug}/stop?vault=proj`, {});
     const stopped = await ownerAppCtx.newPage();
     watch(stopped, 'owner-stopped');
