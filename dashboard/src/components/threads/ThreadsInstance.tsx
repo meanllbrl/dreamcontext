@@ -291,6 +291,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         onSeen={markSeen.mutateAsync}
         watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow || !!panelEdge?.over })}
         viewEpoch={viewEpoch}
+        ownsComposer={!phone}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
         composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} project={project} />}
       />

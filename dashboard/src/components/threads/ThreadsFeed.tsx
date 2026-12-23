@@ -84,7 +84,7 @@ function OwnerSent({ post }: { post: FeedPost }) {
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0 }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, ownsComposer = false }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -108,6 +108,8 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   watching?: boolean;
   /** Bumped each time Threads is opened again: this view's own state starts fresh. */
   viewEpoch?: number;
+  /** The computer's column: the box under the list may grow to half of it. */
+  ownsComposer?: boolean;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -145,7 +147,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   // if he was at the bottom (the one opening, shared with the phone conversation).
   const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch });
   return (
-    <div className="th-main-body">
+    <div className="th-main-body" data-composer-pane={ownsComposer ? '' : undefined}>
       <div className="th-stream" ref={scrollRef} onScroll={onScroll} data-testid="threads-feed">
         <div className="th-stream-inner">
           {error && (

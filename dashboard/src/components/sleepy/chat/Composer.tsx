@@ -61,7 +61,7 @@ import { savedDefaultReceipt } from './defaultReceipt';
 import { MemberAutonomy } from '../../aiteam/AutonomyChip';
 import { useAgents, findAgent } from '../../../hooks/useAgents';
 import {
-  composerBodyHeight, composerHeightBounds, draftOnlyGrew, fieldContentHeight, keepFieldTextChildless, measureBodyChrome, readFieldMetrics,
+  composerBodyHeight, composerHeightBounds, composerPane, draftOnlyGrew, fieldContentHeight, keepFieldTextChildless, measureBodyChrome, readFieldMetrics,
   type FieldMetrics,
 } from './composerHeight';
 import {
@@ -1467,7 +1467,7 @@ export function Composer({
    *  surface's detached garage measures 0, which is not a ceiling — it is "unknown yet". */
   const paneHeight = () => {
     if (paneHRef.current > 0) return paneHRef.current;
-    const paneEl = rootRef.current?.closest('.chat-pane') as HTMLElement | null;
+    const paneEl = composerPane(rootRef.current);
     const h = paneEl?.getBoundingClientRect().height || 0;
     if (h > 0) paneHRef.current = h;
     return h || window.innerHeight;
@@ -1576,7 +1576,7 @@ export function Composer({
   // actually changing, so the height we ourselves just applied can't feed a second pass back
   // through the observer.
   useEffect(() => {
-    const el = (rootRef.current?.closest('.chat-pane') as HTMLElement | null) ?? rootRef.current;
+    const el = composerPane(rootRef.current) ?? rootRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     let last = { w: 0, h: 0 };
     const ro = new ResizeObserver(([entry]) => {

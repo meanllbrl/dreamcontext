@@ -62,6 +62,14 @@ export interface ComposerHeightInput {
   minLines?: number;
 }
 
+/** The element whose half-height is the box's ceiling: the column a host marks with
+ *  `data-composer-pane`, else the `.chat-pane`. A host that puts `.chat-pane` on the box's own
+ *  wrapper (for its reading tokens) must mark the column: a wrapper grows with the box, so its
+ *  half is never more than the box already has. */
+export function composerPane(root: Element | null | undefined): HTMLElement | null {
+  return (root?.closest('[data-composer-pane]') ?? root?.closest('.chat-pane') ?? null) as HTMLElement | null;
+}
+
 /** The two bounds every caller needs alongside the applied height (the drag handle clamps
  *  its own live feedback to them). */
 export function composerHeightBounds(

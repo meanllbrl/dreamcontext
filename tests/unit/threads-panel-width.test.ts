@@ -43,3 +43,12 @@ describe('the thread panel width', () => {
     expect(read('components/threads/ThreadsInstance.tsx')).toMatch(/useThreadPanelEdge\(windowRef, !phone && !overlayNarrow\)/);
   });
 });
+
+describe('the reply and feed boxes follow their height handle', () => {
+  it('measure their ceiling on the column, not on their own wrapper', () => {
+    expect(read('components/sleepy/chat/composerHeight.ts')).toMatch(/closest\('\[data-composer-pane\]'\) \?\? root\?\.closest\('\.chat-pane'\)/);
+    expect(read('components/sleepy/chat/Composer.tsx')).not.toMatch(/closest\('\.chat-pane'\) as HTMLElement/);
+    expect(read('components/threads/ThreadsFeed.tsx')).toMatch(/data-composer-pane=\{ownsComposer \? '' : undefined\}/);
+    expect(read('components/threads/ThreadPanel.tsx')).toMatch(/data-composer-pane=\{phone \? undefined : ''\}/);
+  });
+});

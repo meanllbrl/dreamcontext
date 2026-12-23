@@ -67,7 +67,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   const owner = ownerAuthor(post, t);
 
   return (
-    <aside className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')} style={width ? { width } : undefined} data-over={over ? 'true' : undefined}>
+    <aside className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')} style={width ? { width } : undefined} data-over={over ? 'true' : undefined} data-composer-pane={phone ? undefined : ''}>
       {edge}
       {phone ? (
         <PhoneNavHeader
