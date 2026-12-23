@@ -3661,7 +3661,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       }
       setExpanded(true);
     };
-    const prompt = trainKickoffPrompt(detail.slug, detail.automationTitle);
+    const prompt = trainKickoffPrompt(detail.slug);
     if (promptFitsInline(prompt)) {
       open(prompt, '');
       return true;
