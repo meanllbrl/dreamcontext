@@ -28,7 +28,7 @@ export function ChannelHeader({ channel, onDetails, children }: {
         </>
       ) : (
         <>
-          <span className="th-head-name th-head-name--all"><AllGlyph size={18} />{t('threads.all')}</span>
+          <span className="th-head-name th-head-name--all"><AllGlyph size={16} />{t('threads.all')}</span>
           <span className="th-head-topic">{t('threads.allPurpose')}</span>
         </>
       )}

@@ -47,7 +47,7 @@ import { superMediaRoots } from '../telegram/media-roots.js';
 import { quickReadable } from '../../lib/whiteboards/quick-readable.js';
 import { resultLine } from '../../lib/whiteboards/quick-edit.js';
 import {
-  ROOM_REQUEST_ID_RE, readRoom, removeRoom, roomDirs, telegramBase, writeJsonUnder, writeRoom, type RoomFile, type RoomKey, type RoomRequest,
+  ROOM_REQUEST_ID_RE, readRoom, removeRoom, roomDirs, roomRecordHolds, scopeOfContextRoot, telegramBase, writeJsonUnder, writeRoom, type RoomFile, type RoomKey, type RoomRequest,
 } from '../../lib/telegram/config.js';
 import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import type { UploadFile } from '../../lib/telegram/transport.js';
@@ -60,11 +60,14 @@ import { ROOM_SCHEMA, readRoomAnswer, roomSystemPrompt, roomUserMessage, type Ro
 import {
   ROOM_LINES, approvedTurnText, asShown, authorLabel, batchWords, consentable, foldBatch, lateFilesTurnText, oneLine, redactPaths, requestIdFrom, roomCard, stripHidden, type RoomLine,
 } from '../../lib/telegram/rooms.js';
+import { batchLang, keptLang, roomLang, roomSays, type RoomLang } from '../../lib/telegram/room-lines.js';
 import { type ButtonRecord } from '../../lib/telegram/contract.js';
 import { roomIdentity } from '../telegram/identity.js';
 import { appChatRefusal } from '../../lib/apps/chat-store.js';
 import { telegramOwnText, type ActiveBinding, type TelegramHub } from '../telegram/hub.js';
 import type { SuperId } from '../../lib/super/types.js';
+import { memberOfSuperId } from '../../lib/super/store.js';
+import type { RoomRequestState } from '../../lib/super/inbox.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
 import { ACCESS_SCOPE_RE, personOf, readAccess, writeAccess, type AccessLine } from '../../lib/access/profiles.js';
 import { coveredByGrants, domainNames, gateVerdict, isDomainId, judgeLines, missingDomains, scopeLines, type DomainId, type DomainMap, type MessageDomain } from '../../lib/access/domains.js';
@@ -212,7 +215,7 @@ interface RequestGrant { domains: readonly MessageDomain[]; pressed: boolean }
 /** A waiting item of a room, in arrival order: a person's text, their voice note (heard in the
  *  drain), or work an owner's card answer queued behind the room's running turn. */
 type Who = { authorId: number; author: string; personId: string; thread?: string };
-type Pending = (Who & { text: string; context?: string; files?: RoomLine['files'] }) | (Who & { voice: VoiceNote }) | { job: () => Promise<void> };
+type Pending = (Who & { text: string; context?: string; files?: RoomLine['files']; lang?: RoomLang | null }) | (Who & { voice: VoiceNote }) | { job: () => Promise<void> };
 
 interface RoomState {
   pending: Pending[];
@@ -332,17 +335,32 @@ export class RoomRunner {
     // A member's voice note (a reply to the bot) is heard into the turn (D4); never kept anywhere.
     if (!text.trim() && voice?.file_id) { this.queue(c, { ...who, voice }); return; }
     if (!text.trim()) return;
-    this.queue(c, { ...who, text: text.trim() });
+    const lang = roomLang(text);
+    this.noteLang(c, lang);
+    this.queue(c, { ...who, text: text.trim(), lang });
+  }
+
+  /** The room's language as its last message that told it: what the hub's lines that answer no
+   *  message are written in. Telegram only: Slack has no such line. */
+  private noteLang(c: RoomCarrier, lang: RoomLang | null): void {
+    if (!lang || !c.live()) return;
+    try {
+      const record = readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home);
+      if (record.lang === lang) return;
+      record.lang = lang;
+      writeRoom(c.agent.scope, c.agent.target, record, this.hub.home);
+    } catch { /* the language is a nicety: the message itself goes on */ }
   }
 
   /**
    * One addressed message of any carrier (the Slack hub's way in). The owner's own message goes
    * to his Super as written; anyone else's waits in the room's queue as that person's.
    */
-  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number; msgId?: string; context?: string; own?: string; files?: RoomLine['files']; late?: Promise<string> }): void {
+  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number; msgId?: string; context?: string; own?: string; files?: RoomLine['files']; late?: Promise<string>; lang?: RoomLang | null }): void {
     const text = m.text.trim();
     if (!text) return;
-    const context = { ...(m.context?.trim() ? { context: m.context.trim() } : {}), ...(m.files?.length ? { files: m.files } : {}) };
+    const lang = m.lang !== undefined ? m.lang : roomLang(m.own ?? m.text);
+    const context = { lang, ...(m.context?.trim() ? { context: m.context.trim() } : {}), ...(m.files?.length ? { files: m.files } : {}) };
     if (c.isOwner(m.personId)) { this.ownText(c, { authorId: m.authorId ?? 0, author: m.author, text, personId: m.personId, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}), ...(m.own?.trim() ? { own: m.own.trim() } : {}), ...(m.late ? { late: m.late } : {}), ...context }); return; }
     this.queue(c, { authorId: m.authorId ?? 0, author: m.author, personId: m.personId, text, ...(m.thread ? { thread: m.thread } : {}), ...context });
   }
@@ -360,31 +378,35 @@ export class RoomRunner {
     const ab = c.ab;
     const key = this.keyOf(c);
     const arrivedAt = this.hub.now();
+    let lang = roomLang([msg.text, msg.caption].filter((t) => typeof t === 'string').join('\n'));
+    this.noteLang(c, lang);
     const next = (this.ownLine.get(key) ?? Promise.resolve()).then(async () => {
       const root = c.agent.root();
-      if (!root) { await c.line(ROOM_LINES.cannotAnswer); return; }
+      if (!root) { await c.line(roomSays(lang).cannotAnswer); return; }
       const paths: string[] = [];
       let spoken: string | null = null;
       const media = pickInboundMedia(msg);
       if (media && (media.kind === 'voice' || media.kind === 'audio')) {
         const voice = { file_id: media.fileId, file_size: media.fileSize, duration: (msg[media.kind] as VoiceNote | undefined)?.duration };
-        if ((voice.duration ?? 0) > VOICE_MAX_S || (voice.file_size ?? 0) > VOICE_MAX_BYTES) { await c.line(ROOM_LINES.voiceTooLong); return; }
+        if ((voice.duration ?? 0) > VOICE_MAX_S || (voice.file_size ?? 0) > VOICE_MAX_BYTES) { await c.line(roomSays(lang).voiceTooLong); return; }
         c.typing();
         spoken = await this.hear(ab, voice);
-        if (!spoken && !msg.text && !msg.caption) { await c.line(ROOM_LINES.cannotAnswer); return; }
+        lang = roomLang(spoken) ?? lang;
+        this.noteLang(c, lang);
+        if (!spoken && !msg.text && !msg.caption) { await c.line(roomSays(lang).cannotAnswer); return; }
       } else if (media) {
-        const saved = await saveInbound({ transport: ab.transport, contextRoot: root, media, now: this.hub.now() });
+        const saved = await saveInbound({ transport: ab.transport, contextRoot: root, media, now: this.hub.now(), lang: lang ?? 'en' });
         if (saved.ok) paths.push(saved.path);
         else { await c.line(saved.line); if (!msg.text && !msg.caption) return; }
       }
       let text = inboundTurnText(msg, paths);
       if (spoken) text = `${spoken}${text ? `\n\n${text}` : ''}`;
-      if (!text.trim()) { await c.line(ROOM_LINES.cannotAnswer); return; }
+      if (!text.trim()) { await c.line(roomSays(lang).cannotAnswer); return; }
       if (!c.live()) return;
       const mid = typeof msg.message_id === 'number' ? { msgId: String(msg.message_id) } : {};
       const ownTyped = telegramOwnText(msg, spoken);
-      await this.newRequest(c, [{ authorId: from.id, author: authorLabel(from), text, personId: tgPerson(from.id), ...mid, ...(ownTyped ? { own: ownTyped } : {}) }], '', arrivedAt);
-    }).catch(() => c.line(ROOM_LINES.cannotAnswer).then(() => undefined));
+      await this.newRequest(c, [{ authorId: from.id, author: authorLabel(from), text, personId: tgPerson(from.id), lang, ...mid, ...(ownTyped ? { own: ownTyped } : {}) }], '', arrivedAt);
+    }).catch(() => c.line(roomSays(lang).cannotAnswer).then(() => undefined));
     this.ownLine.set(key, next);
     void next.finally(() => { if (this.ownLine.get(key) === next) this.ownLine.delete(key); });
   }
@@ -397,7 +419,7 @@ export class RoomRunner {
     const next = (this.ownLine.get(key) ?? Promise.resolve()).then(async () => {
       if (!c.live()) return;
       await this.newRequest(c, [line], '', arrivedAt);
-    }).catch(() => c.line(ROOM_LINES.cannotAnswer, line.thread).then(() => undefined));
+    }).catch(() => c.line(roomSays(line.lang).cannotAnswer, line.thread).then(() => undefined));
     this.ownLine.set(key, next);
     void next.finally(() => { if (this.ownLine.get(key) === next) this.ownLine.delete(key); });
   }
@@ -441,13 +463,16 @@ export class RoomRunner {
       if (!('voice' in p)) { lines.push(p); continue; }
       if (st.stopped) return { lines, rest: [] };
       // Too long on its own: never heard, and the member is told.
-      if ((p.voice.duration ?? 0) > VOICE_MAX_S || (p.voice.file_size ?? 0) > VOICE_MAX_BYTES) { await c.line(ROOM_LINES.voiceTooLong, p.thread); continue; }
+      if ((p.voice.duration ?? 0) > VOICE_MAX_S || (p.voice.file_size ?? 0) > VOICE_MAX_BYTES) { await c.line(roomSays(batchLang(lines)).voiceTooLong, p.thread); continue; }
       const d = p.voice.duration ?? VOICE_MAX_S;
       // Past this turn's audio: it and everything after it wait for the next turn, in order.
       if (audio > 0 && audio + d > VOICE_MAX_S) return { lines, rest: items.slice(i) };
       audio += d;
       const heard = c.ab ? await this.hear(c.ab, p.voice) : null;
-      if (heard) lines.push({ authorId: p.authorId, author: p.author, text: heard, personId: p.personId, ...(p.thread ? { thread: p.thread } : {}) });
+      if (!heard) continue;
+      const lang = roomLang(heard);
+      this.noteLang(c, lang);
+      lines.push({ authorId: p.authorId, author: p.author, text: heard, lang, personId: p.personId, ...(p.thread ? { thread: p.thread } : {}) });
     }
     return { lines, rest: [] };
   }
@@ -475,7 +500,7 @@ export class RoomRunner {
         if (rest.length) st.pending.unshift(...rest);
         if (!lines.length || st.stopped || !c.live()) continue;
         const batch = foldBatch(lines);
-        await this.personTurn(c, pid, batch, st).catch(() => c.line(ROOM_LINES.cannotAnswer, batch[batch.length - 1]?.thread));
+        await this.personTurn(c, pid, batch, st).catch(() => c.line(roomSays(batchLang(batch)).cannotAnswer, batch[batch.length - 1]?.thread));
       }
     } finally {
       st.running = false;
@@ -513,25 +538,26 @@ export class RoomRunner {
   private async personTurn(c: RoomCarrier, personId: string, batch: RoomLine[], st: RoomState): Promise<void> {
     const last = batch[batch.length - 1];
     const thread = last.thread;
+    const lang = batchLang(batch);
     const scope = c.agent.scope;
     // The person as seen (a new `asked` record, a fresher label): never a line or a status.
     try { writeAccess(scope, { op: 'seen', person: personId, label: last.author, carrier: c.kind, where: c.title() ?? '', agent: c.agent.target }, { owner: false, via: 'observed' }, this.hub.home); } catch { /* the gate reads them `asked` */ }
     const p = await this.personNow(c, personId);
-    if (p.status === 'silent') { await this.silentOnce(c, personId, thread); return; }
+    if (p.status === 'silent') { await this.silentOnce(c, personId, lang, thread); return; }
     const words = asShown(batchWords(batch));
     // Their earlier message already waits on a card: these words join it.
     const waiting = openCards(scope, this.hub.home, { bot: c.agent.key, room: c.key, person: personId, card: 'access' })[0];
-    if (waiting) { updateCard(scope, waiting.id, (x) => { x.words = [...x.words, words]; }, this.hub.home); return; }
+    if (waiting) { updateCard(scope, waiting.id, (x) => { x.words = [...x.words, words]; if (lang) x.lang = lang; }, this.hub.home); return; }
     // Slack (slack-uye-botlari D7): ONE access card per person per project, whichever agents they
     // mention; another room's words do not open a second card, the room hears the owner is asked.
     // These words are not kept (the card answers its own room), so the room promises nothing: it
     // says the owner is being asked about them and to write here again once he has answered.
     if (c.kind === 'slack' && openCards(scope, this.hub.home, { person: personId, card: 'access' }).length) {
-      await c.line(ROOM_LINES.askedElsewhere(await c.agent.ownerName()), thread);
+      await c.line(roomSays(lang).askedElsewhere(await c.agent.ownerName()), thread);
       return;
     }
     const verdict = await this.scopeOf(last.author, p, words);
-    if (p.status === 'asked') { await this.openAccessCard(c, personId, last.author, [words], verdict, p, true, thread); return; }
+    if (p.status === 'asked') { await this.openAccessCard(c, personId, last.author, [words], verdict, p, true, lang, thread); return; }
     await this.dispatch(c, personId, batch, p, verdict, st);
   }
 
@@ -554,21 +580,21 @@ export class RoomRunner {
     // such a request keeps its card, as before.
     const grant: RequestGrant = verdict.verdict === 'refused' ? { domains: [], pressed: false } : { domains: verdict.domains ?? [], pressed };
     if (verdict.kind === 'change') { await this.newRequest(c, batch, verdict.topic, undefined, grant); return; }
-    if (verdict.verdict === 'refused') { await c.line(ROOM_LINES.cannotShare, last.thread); return; }
+    if (verdict.verdict === 'refused') { await c.line(roomSays(batchLang(batch)).cannotShare, last.thread); return; }
     if (verdict.verdict !== 'inside' && once === undefined) {
-      await this.openAccessCard(c, personId, last.author, [asShown(batchWords(batch))], verdict, p, false, last.thread);
+      await this.openAccessCard(c, personId, last.author, [asShown(batchWords(batch))], verdict, p, false, batchLang(batch), last.thread);
       return;
     }
     await this.answerTurn(c, personId, batch, p, st, once, grant);
   }
 
   /** A silenced person hears the fixed line once per room, then nothing. */
-  private async silentOnce(c: RoomCarrier, personId: string, thread?: string): Promise<void> {
+  private async silentOnce(c: RoomCarrier, personId: string, lang: RoomLang | null, thread?: string): Promise<void> {
     const record = readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home);
     if ((record.silentTold ?? []).includes(personId)) return;
     record.silentTold = [...(record.silentTold ?? []), personId];
     writeRoom(c.agent.scope, c.agent.target, record, this.hub.home);
-    await c.line(ROOM_LINES.silent, thread);
+    await c.line(roomSays(lang).silent, thread);
   }
 
   /** The tools the owner ticked for answering people, those whose server he still has, and the
@@ -594,11 +620,12 @@ export class RoomRunner {
     const ab = c.agent;
     const last = batch[batch.length - 1];
     const thread = last.thread;
+    const lang = batchLang(batch);
     const root = ab.root();
     const brainReal = root ? (this.deps.brain ?? quickBrainRoot)(root) : null;
     const title = c.title();
     // No brain a rule can hold: refused, never a wider envelope or a run in the brain.
-    if (!root || !brainReal || title === null) { await c.line(ROOM_LINES.cannotAnswer, thread); return; }
+    if (!root || !brainReal || title === null) { await c.line(roomSays(lang).cannotAnswer, thread); return; }
     const typing = setInterval(() => { c.typing(); }, TYPING_EVERY_MS);
     typing.unref?.();
     c.typing();
@@ -627,15 +654,15 @@ export class RoomRunner {
       if (state.stopped || !c.live()) return;
       record = readRoom(ab.scope, ab.target, c.key, this.hub.home);
       if (run.sessionId) { record.sessions = { ...(record.sessions ?? {}), [personId]: run.sessionId }; writeRoom(ab.scope, ab.target, record, this.hub.home); }
-      if (!run.answer) { await c.line(ROOM_LINES.cannotAnswer, thread); return; }
+      if (!run.answer) { await c.line(roomSays(lang).cannotAnswer, thread); return; }
       const paths = this.privatePaths(root, brainReal);
       if (run.answer.request) {
         await this.newRequest(c, batch, redactPaths(run.answer.request.summary, paths), undefined, grant);
         return;
       }
       const say = redactPaths(run.answer.say, paths).trim();
-      if (!say) { await c.line(ROOM_LINES.cannotAnswer, thread); return; }
-      await this.releaseToPerson(c, { personId, label: last.author, words: asShown(batchWords(batch)), person: p, say, ...(once ? { once } : {}), ...(thread ? { thread } : {}) });
+      if (!say) { await c.line(roomSays(lang).cannotAnswer, thread); return; }
+      await this.releaseToPerson(c, { personId, label: last.author, words: asShown(batchWords(batch)), person: p, say, lang, ...(once ? { once } : {}), ...(thread ? { thread } : {}) });
     } finally {
       clearInterval(typing);
     }
@@ -646,11 +673,11 @@ export class RoomRunner {
    * sent only when the egress judge passes it against that person's lines (plus the one-time line
    * of "Yalnız bu soruya"); anything else (a fail, a timeout, garbage) opens a draft card.
    */
-  private async releaseToPerson(c: RoomCarrier, o: { personId: string; label: string; words: string; person: PersonNow; say: string; once?: string; thread?: string }): Promise<void> {
+  private async releaseToPerson(c: RoomCarrier, o: { personId: string; label: string; words: string; person: PersonNow; say: string; lang: RoomLang | null; once?: string; thread?: string }): Promise<void> {
     const v = await judged(this.judge().egress({ person: o.label, lines: judgeLines(o.person), words: o.words, draft: o.say, ...(o.once ? { once: o.once } : {}) }), EGRESS_FAILED);
     if (v.pass) { await this.sendLong(c, o.say, o.thread); return; }
-    await this.openDraft(c, { personId: o.personId, label: o.label, words: [o.words], draft: o.say, why: v.why, ...(o.once ? { once: o.once } : {}), ...(o.thread ? { thread: o.thread } : {}) });
-    await c.line(ROOM_LINES.askingOwner(await c.agent.ownerName()), o.thread);
+    await this.openDraft(c, { personId: o.personId, label: o.label, words: [o.words], draft: o.say, why: v.why, lang: o.lang, ...(o.once ? { once: o.once } : {}), ...(o.thread ? { thread: o.thread } : {}) });
+    await c.line(roomSays(o.lang).askingOwner(await c.agent.ownerName()), o.thread);
   }
 
   private async spawn(
@@ -701,7 +728,7 @@ export class RoomRunner {
 
   // ── The owner's access and draft cards (slack-izin-profili C4, D11) ──
 
-  private async openAccessCard(c: RoomCarrier, personId: string, label: string, words: string[], verdict: ScopeResult, p: PersonNow, isNew: boolean, thread?: string): Promise<void> {
+  private async openAccessCard(c: RoomCarrier, personId: string, label: string, words: string[], verdict: ScopeResult, p: PersonNow, isNew: boolean, lang: RoomLang | null, thread?: string): Promise<void> {
     const scope = c.agent.scope;
     const title = c.title() ?? '';
     // D15: at most this many unanswered people per room; past it, new messages are dropped.
@@ -715,12 +742,12 @@ export class RoomRunner {
     const card: AccessCard = {
       id: newCardId(), card: 'access', bot: c.agent.key, target: c.agent.target, room: c.key, roomTitle: title, carrier: c.kind,
       person: personId, personLabel: label, isNew, firstInRoom: first, words, topic: verdict.topic, kind: verdict.kind,
-      domains: missingDomains(verdict.domains, p),
+      domains: missingDomains(verdict.domains, p), lang: lang ?? 'en',
       ...(thread ? { thread } : {}), at: this.hub.now(),
     };
     putCard(scope, card, this.hub.home);
     await this.sendAccessCopy(c.agent, card);
-    await c.line(ROOM_LINES.askingOwner(await c.agent.ownerName()), thread);
+    await c.line(roomSays(lang).askingOwner(await c.agent.ownerName()), thread);
   }
 
   /**
@@ -747,12 +774,12 @@ export class RoomRunner {
     await this.sendCopy(agent, card, html, rows, choices);
   }
 
-  private async openDraft(c: RoomCarrier, d: { personId: string; label: string; words: string[]; draft: string; why: string; once?: string; thread?: string; requestId?: string; files?: string[]; voice?: { title: string; text: string } | null }): Promise<AccessCard> {
+  private async openDraft(c: RoomCarrier, d: { personId: string; label: string; words: string[]; draft: string; why: string; lang: RoomLang | null; once?: string; thread?: string; requestId?: string; files?: string[]; voice?: { title: string; text: string } | null }): Promise<AccessCard> {
     const scope = c.agent.scope;
     const card: AccessCard = {
       id: newCardId(), card: 'draft', bot: c.agent.key, target: c.agent.target, room: c.key, roomTitle: c.title() ?? '', carrier: c.kind,
       person: d.personId, personLabel: d.label, isNew: false, firstInRoom: false, words: d.words, topic: '', kind: 'info',
-      draft: d.draft, why: d.why, ...(d.once ? { once: d.once } : {}), ...(d.thread ? { thread: d.thread } : {}),
+      draft: d.draft, why: d.why, lang: d.lang ?? 'en', ...(d.once ? { once: d.once } : {}), ...(d.thread ? { thread: d.thread } : {}),
       ...(d.requestId ? { requestId: d.requestId } : {}), ...(d.files?.length ? { files: d.files } : {}), ...(d.voice?.text ? { voice: d.voice } : {}),
       at: this.hub.now(),
     };
@@ -888,16 +915,17 @@ export class RoomRunner {
   private async afterAnswer(c: RoomCarrier, card: AccessCard, choice: CardChoice): Promise<void> {
     if (!c.live()) return;
     const authorId = c.kind === 'telegram' && /^tg:\d+$/.test(card.person) ? Number(card.person.slice(3)) : 0;
-    const batch: RoomLine[] = card.words.map((w) => ({ authorId, author: card.personLabel, text: w, personId: card.person, ...(card.thread ? { thread: card.thread } : {}) }));
+    const lang = keptLang(card);
+    const batch: RoomLine[] = card.words.map((w) => ({ authorId, author: card.personLabel, text: w, personId: card.person, lang, ...(card.thread ? { thread: card.thread } : {}) }));
     if (card.card === 'draft') {
       if (choice === 'send') await this.sendDraft(c, card);
-      else await c.line(ROOM_LINES.cannotShare, card.thread);
+      else await c.line(roomSays(lang).cannotShare, card.thread);
       return;
     }
     if (!batch.length) return;
     if (choice === 'deny') {
-      if (card.isNew) await this.silentOnce(c, card.person, card.thread);
-      else await c.line(ROOM_LINES.cannotShare, card.thread);
+      if (card.isNew) await this.silentOnce(c, card.person, lang, card.thread);
+      else await c.line(roomSays(lang).cannotShare, card.thread);
       return;
     }
     const p = await this.personNow(c, card.person);
@@ -923,14 +951,14 @@ export class RoomRunner {
   private async sendDraft(c: RoomCarrier, card: AccessCard): Promise<void> {
     const parts: boolean[] = [];
     if (card.draft) parts.push(await this.sendLong(c, card.draft, card.thread));
-    if (card.voice?.text) parts.push(!!await this.speakTo(c, card.voice, card.thread));
+    if (card.voice?.text) parts.push(!!await this.speakTo(c, card.voice, keptLang(card), card.thread));
     if (card.files?.length) {
       const root = c.agent.root();
       if (root) {
         const brainReal = (this.deps.brain ?? quickBrainRoot)(root) ?? root;
         const mediaRoots = await Promise.resolve((this.deps.fileRoots ?? ((r: string) => superMediaRoots(r, this.hub.home)))(root)).catch(() => [] as string[]);
         const files = readRoomFiles(card.files, { projectRoot: dirname(root), mediaRoots, brain: brainReal, ...(this.deps.isGitIgnored ? { isGitIgnored: this.deps.isGitIgnored } : {}) });
-        if (files.ok) for (const f of files.files) parts.push((await this.fileTo(c, f, card.thread)).ok);
+        if (files.ok) for (const f of files.files) parts.push((await this.fileTo(c, f, keptLang(card), card.thread)).ok);
       }
     }
     if (card.requestId) {
@@ -943,10 +971,10 @@ export class RoomRunner {
   }
 
   /** A file into a room; a carrier that takes none sends it to the owner privately (D4 Slack). */
-  private async fileTo(c: RoomCarrier, f: { file: UploadFile; photo: boolean }, thread?: string): Promise<RoomFileSent> {
-    if (c.files) return c.file(f, thread).catch(() => ({ ok: false as const }));
+  private async fileTo(c: RoomCarrier, f: { file: UploadFile; photo: boolean }, lang: RoomLang | null, thread?: string): Promise<RoomFileSent> {
+    if (c.files) return c.file(f, thread, lang).catch(() => ({ ok: false as const }));
     const sent = await c.agent.sendPrivateFile(f.file, f.photo).catch(() => false);
-    if (sent) await c.line(ROOM_LINES.fileToOwner(await c.agent.ownerName()), thread);
+    if (sent) await c.line(roomSays(lang).fileToOwner(await c.agent.ownerName()), thread);
     return { ok: sent };
   }
 
@@ -963,8 +991,9 @@ export class RoomRunner {
     const ab = c.agent;
     const last = batch[batch.length - 1];
     const thread = last.thread;
+    const lang = batchLang(batch);
     const sup = ab.superRef();
-    if (!sup) { await c.line(ROOM_LINES.cannotAnswer, thread); return; }
+    if (!sup) { await c.line(roomSays(lang).cannotAnswer, thread); return; }
     const owner = await ab.ownerName();
     // The owner's own words (every line of the batch from his bound carrier account, by id): his
     // message IS the approval. No card, no "özelden sordum": the turn goes to his Super now, never
@@ -988,6 +1017,7 @@ export class RoomRunner {
       words: own ? batchWords(batch) : asShown(batchWords(batch)),
       summary: asShown(summary) || '—',
       at: arrivedAt ?? this.hub.now(),
+      lang: lang ?? 'en',
     };
     if (own) req.own = true;
     // His own typed or said words only (never a quote, a forward or a shared message): his word.
@@ -1030,14 +1060,14 @@ export class RoomRunner {
       return;
     }
     if (held) {
-      await c.line(ROOM_LINES.heldBehind, thread);
+      await c.line(roomSays(lang).heldBehind, thread);
       // The one ahead may have lost its card (a restart, a failed send): it is offered again.
       await this.reofferHead(c);
       return;
     }
     const r = await this.offer(c, req);
-    if (r === 'sent') await c.line(ROOM_LINES.askedOwner(owner), thread);
-    else if (r === 'failed') await c.line(ROOM_LINES.notDelivered, thread);
+    if (r === 'sent') await c.line(roomSays(lang).askedOwner(owner), thread);
+    else if (r === 'failed') await c.line(roomSays(lang).notDelivered, thread);
   }
 
   /**
@@ -1050,10 +1080,11 @@ export class RoomRunner {
   private async offer(c: RoomCarrier, req: RoomRequest): Promise<'sent' | 'already' | 'refused' | 'failed'> {
     if (this.offered(c, req.id)) return 'already';
     if (!consentable(req, c.title() ?? '')) {
+      const lang = keptLang(req);
       const record = readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home);
       const q = record.requests.find((x) => x.id === req.id);
       if (q) { q.status = 'refused'; q.words = ''; delete q.context; writeRoom(c.agent.scope, c.agent.target, record, this.hub.home); }
-      await c.line(ROOM_LINES.unshowable, req.thread);
+      await c.line(roomSays(lang).unshowable, req.thread);
       await this.promoteHeld(c);
       return 'refused';
     }
@@ -1148,10 +1179,11 @@ export class RoomRunner {
     if (via === 'mac' && copyAb && card.tg) await this.hub.closeAnswered(copyAb, card.tg.messageId, closedCardHtml(`✓ ${label} (Mac)`, cardAbout(`${card.personLabel} · ${card.roomTitle}`))).catch(() => false);
     const owner = await c.agent.ownerName();
     if (choice === 'reject') {
+      const lang = keptLang(req);
       req.status = 'refused';
       req.words = ''; delete req.context;
       writeRoom(scope, c.agent.target, record, this.hub.home);
-      await c.line(ROOM_LINES.refused(owner), req.thread);
+      await c.line(roomSays(lang).refused(owner), req.thread);
       await this.promoteHeld(c);
       return { ok: true, label };
     }
@@ -1201,11 +1233,12 @@ export class RoomRunner {
       if (!req || req.status !== 'open') return ROOM_LINES.cardStale;
       const title = c.title() ?? '';
       if (idx === 1) {
+        const lang = keptLang(req);
         req.status = 'refused';
         req.words = ''; delete req.context;
         writeRoom(ab.scope, ab.target, record, this.hub.home);
         this.inFlight.delete(id);
-        await c.line(ROOM_LINES.refused(owner), req.thread);
+        await c.line(roomSays(lang).refused(owner), req.thread);
         await this.promoteHeld(c);
         return '✗ Reddedildi';
       }
@@ -1235,10 +1268,11 @@ export class RoomRunner {
     if (!req || req.status !== 'open' || !c.live()) return;
     // G0: a non-owner's words reach a Super only after his press on the card that showed them.
     if (!req.own && !req.pressed) return;
+    const lang = keptLang(req);
     // Consent matches display for a CARD; his own message had none, and goes as he wrote it.
     if (!req.own && !consentable(req, title)) {
       req.status = 'refused'; req.words = ''; delete req.context; writeRoom(ab.scope, ab.target, record, this.hub.home);
-      await c.line(ROOM_LINES.unshowable, req.thread);
+      await c.line(roomSays(lang).unshowable, req.thread);
       this.inFlight.delete(requestId);
       await this.promoteHeld(c);
       return;
@@ -1263,14 +1297,14 @@ export class RoomRunner {
       // His own request never becomes a card for him: it is dropped, and he writes again.
       cur.status = 'refused'; cur.words = ''; delete cur.context; delete cur.ownWords;
       writeRoom(ab.scope, ab.target, now, this.hub.home);
-      await c.line(ROOM_LINES.ownNotDelivered, cur.thread);
+      await c.line(roomSays(lang).ownNotDelivered, cur.thread);
       return;
     }
     if (!ok) {
       // D7's failure path: the request stays open, its card is offered again, the room is told.
       delete cur.pressed;
       writeRoom(ab.scope, ab.target, now, this.hub.home);
-      await c.line(ROOM_LINES.notDelivered, cur.thread);
+      await c.line(roomSays(lang).notDelivered, cur.thread);
       this.inFlight.delete(requestId);
       if (c.live()) await this.offer(c, cur);
       return;
@@ -1285,9 +1319,9 @@ export class RoomRunner {
     writeRoom(ab.scope, ab.target, now, this.hub.home);
     // His own: a reaction on his message says it started; only when it does not land is it said in words.
     // A request his granted domains covered had no card: the room hears it started, not a press.
-    if (!cur.own) await c.line(cur.pressed?.via === 'grant' ? ROOM_LINES.started : ROOM_LINES.approved(owner), cur.thread);
-    else if (!(cur.msgId && await c.react(cur.msgId).catch(() => false))) await c.line(ROOM_LINES.started, cur.thread);
-    if (notice) await c.line(ROOM_LINES.ownVisible, cur.thread);
+    if (!cur.own) await c.line(cur.pressed?.via === 'grant' ? roomSays(lang).started : roomSays(lang).approved(owner), cur.thread);
+    else if (!(cur.msgId && await c.react(cur.msgId).catch(() => false))) await c.line(roomSays(lang).started, cur.thread);
+    if (notice) await c.line(roomSays(lang).ownVisible, cur.thread);
     this.inFlight.delete(requestId);
     // Answered: the next waiting request is asked now (D9), never left behind a later one.
     await this.promoteHeld(c);
@@ -1302,7 +1336,7 @@ export class RoomRunner {
     const session = await ab.session();
     const text = lateFilesTurnText({ group: c.title() ?? '', author: req.authorLabel, requestId, files, slack: c.kind === 'slack' });
     const ok = session ? await ab.deliver(session, text, requestId, { arrivedAt: this.hub.now() }, wrote ? '' : undefined) : false;
-    if (!ok) await c.line(ROOM_LINES.ownNotDelivered, req.thread);
+    if (!ok) await c.line(roomSays(req.lang).ownNotDelivered, req.thread);
   }
 
   /** The request a Super names, when it is that Super's own and its room still answers. */
@@ -1316,6 +1350,18 @@ export class RoomRunner {
     if (!sup || resolve(sup.root) !== resolve(caller.root) || !c.agent.usable()) return unknown;
     if (req.superId !== caller.superId) return { ok: false, status: 403, error: 'not_your_request', message: 'this group request went to another Super' };
     return { ok: true, c, req };
+  }
+
+  /** Can `say` still write to this request, for the Super that owes its channel a result? The same
+   *  checks as `say`, read only. A room that is only not connected right now is `wait`. */
+  requestState(root: string, superId: SuperId, requestId: string): RoomRequestState {
+    const found = this.registry.findRequest(requestId, this.hub.home);
+    if (!found) return roomRecordHolds(scopeOfContextRoot(root), memberOfSuperId(superId) ?? 'super', requestId, this.hub.home) ? 'wait' : 'gone';
+    const { carrier: c, req } = found;
+    if (req.superId !== superId || req.status === 'refused') return 'gone';
+    if (this.hub.now() - req.at > FOLLOW_UP_KEEP_MS || c.title() === null) return 'gone';
+    // `open` / `held`: its turn is being delivered this moment, or it waits on his press.
+    return (req.status === 'approved' || req.status === 'done') && c.live() && this.requestOf({ root, superId }, requestId).ok ? 'open' : 'wait';
   }
 
   /**
@@ -1384,7 +1430,7 @@ export class RoomRunner {
           : await judged(this.judge().egress({ person: req.authorLabel, lines: judgeLines(p), words: req.words, draft }), EGRESS_FAILED);
         if (!v.pass) {
           await this.openDraft(c, {
-            personId: personId || 'tg:0', label: req.authorLabel, words: [req.words], draft: say, why: v.why, requestId,
+            personId: personId || 'tg:0', label: req.authorLabel, words: [req.words], draft: say, why: v.why, lang: keptLang(req), requestId,
             files: files.files.map((f) => f.path), voice: spoken, ...(req.thread ? { thread: req.thread } : {}),
           });
           const now = readRoom(ab.scope, ab.target, c.key, this.hub.home);
@@ -1415,7 +1461,7 @@ export class RoomRunner {
       if (spoken?.text) {
         if (before.has('voice')) skipped.push('voice');
         else {
-          const how = await this.speakTo(c, spoken, req.thread);
+          const how = await this.speakTo(c, spoken, keptLang(req), req.thread);
           if (how) {
             landed.push(`${how.how === 'voice' ? '🔊' : '🔊✎'} ${spoken.text}`); sent.push('voice');
             if (how.how === 'text') voiceAsText = how.why;
@@ -1425,7 +1471,7 @@ export class RoomRunner {
       }
       for (const f of files.files) {
         if (before.has(f.file.name)) { skipped.push(f.file.name); continue; }
-        const r = await this.fileTo(c, f, req.thread);
+        const r = await this.fileTo(c, f, keptLang(req), req.thread);
         if (r.ok) { landed.push(`📎 ${f.file.name}`); sent.push(f.file.name); }
         else { notSent.push(f.file.name); why[f.file.name] = (!r.ok && r.why) || `${carrierName(c.kind)} did not take the file`; }
       }
@@ -1556,7 +1602,7 @@ export class RoomRunner {
         else if (notSent.length) miss('voice', WAITS);
         else {
           // Tried once: a voice Slack did not take whole may still be there, and it has no text to look for.
-          const how = r.voiceTried ? false : await this.speakTo(place.room, spoken);
+          const how = r.voiceTried ? false : await this.speakTo(place.room, spoken, roomLang(spoken.text));
           r.voiceTried = true;
           if (how) { r.landed.add('voice'); sent.push('voice'); if (how.how === 'text') voiceAsText = how.why; } else miss('voice', `Slack did not take the voice, and it is not tried again: the owner checks ${place.title}`);
         }
@@ -1605,7 +1651,7 @@ export class RoomRunner {
    * chat hears), sent as a voice message. Anything that stops the voice sends its words as text
    * instead, and the owner hears why privately: a voice asked for never ends in silence.
    */
-  private async speakTo(c: RoomCarrier, v: { title: string; text: string }, thread?: string): Promise<{ how: 'voice' } | { how: 'text'; why: string } | false> {
+  private async speakTo(c: RoomCarrier, v: { title: string; text: string }, lang: RoomLang | null, thread?: string): Promise<{ how: 'voice' } | { how: 'text'; why: string } | false> {
     let r: SpeakSummaryResult = { ok: false, reason: 'failed' };
     // Why its words went as text instead, for the agent that said it (owner 2026-12-18).
     let why = `${carrierName(c.kind)} rooms take no voice here`;
@@ -1615,7 +1661,7 @@ export class RoomRunner {
         const speak = this.deps.speak ?? this.hub.deps.speakSummary ?? ((t: string) => speakSummary(t, { home: this.hub.home, signal: AbortSignal.timeout(VOICE_DEADLINE_MS) }));
         r = await speak(v.text);
       } catch (e) { r = { ok: false, reason: 'failed', why: [causeFromError(e, { what: 'the voice' })] }; }
-      if (r.ok && await c.voice({ caption: voiceCaptionHtml(v), ogg: r.ogg, seconds: r.seconds }, thread)) return { how: 'voice' };
+      if (r.ok && await c.voice({ caption: voiceCaptionHtml(v), ogg: r.ogg, seconds: r.seconds }, thread, lang)) return { how: 'voice' };
       why = r.ok ? `the voice was made but ${carrierName(c.kind)} did not take the audio` : voiceFailureWhy(r);
     }
     const asText = await this.sendLong(c, v.title ? `${v.title}\n${v.text}` : v.text, thread);

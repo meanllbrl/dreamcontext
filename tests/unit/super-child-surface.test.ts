@@ -45,7 +45,9 @@ describe('size: the point of the lean text', () => {
     // design, never a Studio image, +120 in both texts.
     // → 8250 (2026-12-14, kural-yeri, actual 8,190): the learn line names the layers (person, person-global)
     // and the required --paths roots; `learn` refuses a new rule without them.
-    expect(LEAN.length).toBeLessThan(8300);
+    // 8300 → 8400 (2026-12-23, panel-resim-kalitesi, actual 8,355): +82, pictures for him are taken at 2x
+    // (1x files blurred on his Retina panel; most of those pictures are made by a child).
+    expect(LEAN.length).toBeLessThan(8400);
     expect(LEAN.length).toBeLessThan(CHAT_SURFACE_BRIEFING.length / 2);
     expect(LEAN).toContain(REF);
   });

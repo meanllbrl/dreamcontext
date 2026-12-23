@@ -70,7 +70,7 @@ import { machineInfo, recommendModel } from '../../lib/voice/whisperModels.js';
 import { buildVoiceLexicon } from '../../lib/voice/lexicon.js';
 import { hold, release, hookExitRestore } from '../../lib/voice/audioFocus.js';
 import {
-  logVoiceEvent, parseTakeMeta, parseTurnTrace, parseSpeechReport, keepTake,
+  logVoiceEvent, parseTakeMeta, parseTurnTrace, parseSpeechReport, parseCaptureReport, keepTake,
   contextTakes, findTake, latestTakeOf, TAKE_REF_RE,
 } from '../../lib/voice/voiceLog.js';
 import { readAssistantConfig, DEFAULT_ASSISTANT_CONFIG } from '../../lib/assistant/home.js';
@@ -1189,6 +1189,18 @@ export async function handleVoiceLog(req: IncomingMessage, res: ServerResponse):
       return;
     }
     logVoiceEvent(chunk);
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+  if (body?.kind === 'capture') {
+    // A take that heard nothing, and why: the line the next "the mic is dead" is answered from.
+    const capture = parseCaptureReport(body);
+    if (!capture) {
+      sendError(res, 400, 'bad_request', 'Unknown capture record.');
+      return;
+    }
+    const app = process.env.DREAMCONTEXT_APP_VERSION;
+    logVoiceEvent({ ...capture, ...(app ? { app } : {}) });
     sendJson(res, 200, { ok: true });
     return;
   }

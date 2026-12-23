@@ -43,6 +43,8 @@ function productTmpHeads(): { mkdtemp: string[]; other: string[] } {
     }
   };
   const scanRs = (s: string) => {
+    // A Rust test module's folders are the tests', not the product's.
+    s = s.split(/#\[cfg\(test\)\]\s*mod /)[0];
     for (const m of s.matchAll(/temp_dir\(\)\s*\.join\(\s*format!\(\s*"([^"{]*)/g)) other.add(m[1]);
     for (const m of s.matchAll(/temp_dir\(\)\s*\.join\(\s*"([^"]+)"/g)) other.add(m[1]);
   };

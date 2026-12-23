@@ -11,14 +11,14 @@ import { openAgentTab, panelBrowserOp } from '../panel-browser.js';
 import { claudeConversationExists, isCrossSiteRequest, isLoopback, isSameOriginStrict, mintPrompt, requireLocalDesktop } from './agent-spawn-shared.js';
 import { superConversationTool } from '../../lib/super/start-tool.js';
 import {
-  WINDOW_TOKEN_HEADER, channelFor, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, windowHolds, type WindowIdentity, type WindowResult,
+  WINDOW_TOKEN_HEADER, channelFor, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, windowHasNoTab, windowHolds, windowLacksChild, type WindowIdentity, type WindowResult,
 } from '../../lib/window-control.js';
-import { PhoneHeldError, SuperStoreRefused, isReservedId, keyOfRef, memberOfSuperId, memberTeamCardId, okMember, parseSuperId, parseSuperKey, phoneHeld, readSuperState, superIdOfMember, superKey, superRecordPath, superOfChild, superOfEnded, superOfSession, superWorktreeRoot } from '../../lib/super/store.js';
+import { PhoneHeldError, SuperStoreRefused, isReservedId, keyOfRef, memberOfSuperId, memberTeamCardId, okMember, parseSuperId, parseSuperKey, phoneHeld, readSuperState, superIdOfMember, superKey, superRecordPath, superHoldingChild, superOfChild, superOfEnded, superOfSession, superWorktreeRoot } from '../../lib/super/store.js';
 import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receipts.js';
 import { JOB_RISKS, MAIN_MEMBER_CARD_REF, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
-import { ownerCardLiveEdge, setBootChildReopener, setCutChildResumer, setSuperToolResolver } from '../../lib/super/inbox.js';
+import { forgetChildParking, noteChildParking, ownerCardLiveEdge, setBootChildReopener, setCutChildResumer, setSuperToolResolver } from '../../lib/super/inbox.js';
 import { ownerBrief } from '../../lib/super/owner-brief.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
 import { firstReadLockHeld, mintCrewTicket, mintFirstReadTicket, noteDelegating, releaseFirstReadLock, takeFirstReadLock, vaultDelegating } from '../../lib/super/delegating.js';
@@ -75,7 +75,7 @@ import { getAgent } from '../../lib/agents/store.js';
 import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import type { OwnerAnswerRequest, OwnerAnswerResult } from '../../lib/super/types.js';
 import { superLanguageOf, superPushMark, superPushedSince } from '../../lib/super/inbox.js';
-import { dropOwed, freshInFlight, isMainWork, isSuperEventTurn, noteMemberOff, memberTurnOrigin, noteMemberToMain, noteRequestDone, openRequests, retireMemberSuper, setMemberTitleSource, superOwnerMsgAt, superOwnerMsgEntry, superOwnerMsgRef, superOwnerMsgWords, superTurnOrigin, sweepOrphanFresh } from '../../lib/super/inbox.js';
+import { dropOwed, freshInFlight, isMainWork, isSuperEventTurn, noteMemberOff, memberTurnOrigin, noteMemberToMain, noteRequestDone, openRequests, retireMemberSuper, setMemberTitleSource, superOwnerMsgAt, superOwnerMsgEntry, superOwnerMsgRef, superOwnerMsgWords, superRoomSaid, superTurnOrigin, sweepOrphanFresh } from '../../lib/super/inbox.js';
 import { linkStepCard, owedClock, ownerMessageGist, settleAsks } from '../../lib/super/owed.js';
 import { WHERE_TARGETS, isWhereTarget, whereBriefLine, type WhereTarget } from '../../lib/super/where.js';
 import { taskDecisionsBlock } from '../../lib/super/task-decisions.js';
@@ -130,7 +130,7 @@ import { DEFAULT_READ_BYTES, readLastReply, readTail, renderNeutralRead, renderT
 import { capability, codexStartModel, defaultToolId, getAdapter, readSession, resolveToolId } from '../../lib/agent-runtime/index.js';
 import { resolveAgentSession } from '../../lib/agent-session-map.js';
 import { knownSecretValues } from '../../cli/commands/history.js';
-import { expandChildRefs } from '../../lib/super/child-ref.js';
+import { MIN_CHILD_PREFIX, expandChildRefs } from '../../lib/super/child-ref.js';
 import { validateSuperWebUrl } from '../../lib/super/web-url.js';
 import { IMAGE_EXT_RE, PDF_EXT_RE, VIDEO_EXT_RE, ownerFileTarget } from '../../lib/super/owner-file.js';
 import { ownedLoopbackPorts } from '../owned-ports.js';
@@ -445,6 +445,18 @@ function heldByAnotherSuper(c: { superId?: SuperId; who: { contextRoot: string }
   return !!holder && holder.root === resolve(c.who.contextRoot) && holder.superId !== callerSuper(c);
 }
 
+/** Whose child `id` (whole, or its first 8+ characters) is when another Super holds it, in words
+ *  for the refusal; null when no other Super's record names it. */
+function otherHolder(c: { superId?: SuperId; who: { contextRoot: string } }, id: string): string | null {
+  const holder = superHoldingChild(id, MIN_CHILD_PREFIX);
+  if (!holder) return null;
+  if (holder.root !== resolve(c.who.contextRoot)) return 'a Super Agent of another project';
+  if (holder.superId === callerSuper(c)) return null;
+  const member = memberOfSuperId(holder.superId);
+  return member === null ? 'the project\'s own Super Agent' : `AI Team member "${member}"'s Super`;
+}
+const otherSuperText = (whose: string): string => `that chat belongs to ${whose}; only that Super can reach it (yours: \`dreamcontext super state\`)`;
+
 /** How `openCards` speaks: the one thing that differs between the agent's door and the owner's. */
 export interface OpenDoor {
   full(res: ServerResponse, s: Pick<SuperState, 'containers' | 'groups'>, limit: 'stage' | 'record'): void;
@@ -615,6 +627,8 @@ export function neutralChildRead(root: string, child: string, reply: boolean, o:
 function childArg(c: SuperCaller, b: Record<string, unknown>, res: ServerResponse): string | null {
   const child = str(b.child);
   if (!child || !SESSION_ID_RE.test(child) || !hasChild(c.state, child)) {
+    const whose = child ? otherHolder(c, child) : null;
+    if (whose) { refuse(res, 409, 'other_super', otherSuperText(whose)); return null; }
     refuse(res, 404, 'unknown_child', 'name one of your children (`dreamcontext super state` lists them)');
     return null;
   }
@@ -2205,8 +2219,6 @@ function fenceQueueItem(vault: string, q: SuperState['queue'][number]): SuperSta
   };
 }
 
-/** What the window answers for a tab that has no running process (windowVerbs.ts). */
-const WINDOW_NOT_RUNNING = /^that chat is not running/;
 const WAKE_TRIES = 24;
 let wakePollMs = 500;
 /** Test seam: how long `send` waits between asks while a woken child comes up. */
@@ -3904,7 +3916,8 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!requireHandedOver(c, res)) return;
     const child = str(b.child);
     if (!child || !SESSION_ID_RE.test(child) || !hasChild(c.state, child)) {
-      refuse(res, 403, 'not_your_child', 'only a permission of one of your own children (`dreamcontext super state` lists them)');
+      const whose = child ? otherHolder(c, child) : null;
+      refuse(res, 403, 'not_your_child', whose ? otherSuperText(whose) : 'only a permission of one of your own children (`dreamcontext super state` lists them)');
       return;
     }
     const given = str(b.requestId);
@@ -3963,7 +3976,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const child = childArg(c, b, res);
     if (!child) return;
     // A child another super now holds is never this one's to write to (plan-r10 1).
-    if (heldByAnotherSuper(c, superOfChild(child))) { refuse(res, 409, 'other_super', 'that chat belongs to another Super; send only to your own children'); return; }
+    if (heldByAnotherSuper(c, superOfChild(child))) { refuse(res, 409, 'other_super', otherSuperText(otherHolder(c, child) ?? 'another Super')); return; }
     if (c.state.children[child].endedAt !== undefined && !isLiveChat(child)) {
       refuse(res, 409, 'ended', 'that child was ended; `dreamcontext super resume <child>` reopens the same conversation');
       return;
@@ -4001,7 +4014,8 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // A child the SERVER runs is never woken for it (field 2026-12-16: a hidden window drew a
     // working child's tab as not running and every send was refused): its words go in from the
     // server below, as when no window answers.
-    for (let i = 0; !r.ok && WINDOW_NOT_RUNNING.test(r.error) && !(isLiveChat(child) && !woke) && i < WAKE_TRIES; i++) {
+    // Nor is a woken one waited for once it runs and the window has no tab for it at all.
+    for (let i = 0; !r.ok && windowLacksChild(r.error) && !(isLiveChat(child) && (!woke || windowHasNoTab(r.error))) && i < WAKE_TRIES; i++) {
       if (!woke) {
         const w = await wakeChild(c, child);
         if (!w.ok) { refuse(res, w.status, w.error, w.message); return; }
@@ -4016,10 +4030,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // words straight from the server, as the server's own turn, never the owner's.
     // The lead rides here only when the registry reads the child idle at this moment (a new turn).
     let serverLead = false;
-    // A window that says "not running" about a child this server runs has a stale tab: the
-    // server's registry is the truth about processes, so the server delivers it as well.
-    const staleTab = !r.ok && WINDOW_NOT_RUNNING.test(r.error) && isLiveChat(child);
-    const byServer = serverDelivers(staleTab ? { ok: false, error: 'child_not_open' } : r, () => {
+    // The same for a window with a stale tab of it, or none: the server's registry is the truth
+    // about processes, never the window's tabs.
+    const byServer = serverDelivers(r, () => {
       if (!isLiveChat(child)) return false;
       const e = getChat(child);
       serverLead = !!lead && !!e && activityOf(e) === 'idle';
@@ -4256,6 +4269,9 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!rooms) { refuse(res, 503, 'telegram_unavailable', 'Telegram works only in the Mac app'); return; }
     const r = await rooms.say({ root: resolve(c.who.contextRoot), superId: c.superId }, request, text, files as string[]);
     if (!r.ok) { refuse(res, r.status, r.error, r.message); return; }
+    // Said whole (or it waits on the owner's draft card, his step now): the channel's results the
+    // Super had when it ran this are told. A part that did not go keeps them owed.
+    if (!r.notSent?.length) await superRoomSaid(c.who.contextRoot, c.superId, request, c.state.owedSeq ?? 0);
     // A member's result the egress judge did not pass (slack-izin-profili G1b): nothing reached
     // the room; the owner holds it as a draft card.
     // The runner's whole answer (RoomSayResult, owner-facing only): what went, what an earlier say
@@ -4633,6 +4649,8 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!ids.length || ids.length > MAX_CONTAINERS * 2) { refuse(res, 400, 'invalid_args', 'name the children to end (or --idle)'); return; }
     for (const id of ids) {
       if (!SESSION_ID_RE.test(id) || !hasChild(c.state, id)) {
+        const whose = otherHolder(c, id);
+        if (whose) { refuse(res, 409, 'other_super', otherSuperText(whose)); return; }
         refuse(res, 404, 'unknown_child', `${id.slice(0, 80)} is not one of your children (\`dreamcontext super state\` lists them)`);
         return;
       }
@@ -4903,6 +4921,22 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     });
     for (const step of steps) {
       const r = await sendWindowCommand(c.token, step.verb, step.args);
+      // A mode is the process's launch: with no tab to restart it in, the server restarts the child
+      // here, on every setting the call names at once (an effort sent live first would start a
+      // turn, and a busy child is never restarted).
+      if (!r.ok && mode && windowHasNoTab(r.error)) {
+        if (Object.keys(applied).length) await record();
+        const why = await restartForMode(c, child, { ...b, ...(effortStep ? { effort: effortStep } : {}) }, mode);
+        if (why) { refuse(res, why.status, why.error, why.message, { child, applied }); return; }
+        for (const s of steps) applied[s.verb] ??= { via: 'server', restarted: true };
+        break;
+      }
+      // The window does not hold this running child: the server switches its process itself.
+      if (!r.ok && windowLacksChild(r.error) && step.verb !== 'mode'
+        && crewHandle(child)?.applySetting?.(step.verb === 'model' ? { model: model as string } : { effort: effortStep as string })) {
+        applied[step.verb] = { via: 'server' };
+        continue;
+      }
       if (!r.ok) {
         if (Object.keys(applied).length) await record();
         refuse(res, 409, r.error === 'no_window' ? 'no_window' : 'window_refused', r.error === 'no_window'
@@ -5668,6 +5702,39 @@ async function endChildHeld(c: SuperCaller, sid: string, force: boolean): Promis
 }
 
 /**
+ * `super update --mode` on a running child no window holds: its process stops between turns and
+ * the same conversation comes back on the new mode through `super resume`'s own core. It is a
+ * PARK, never an end: the record is not closed, so its open cards, held results and a promised
+ * reply stay its own. Null when it came back; a refusal leaves it running, or parked and resumable.
+ */
+async function restartForMode(c: SuperCaller, child: string, body: Record<string, unknown>, mode: string): Promise<{ status: number; error: string; message: string } | null> {
+  const later = (error: string, why: string) => ({ status: 409, error, message: `its mode changes only between turns: ${why}` });
+  if (!liveTranscriptPath(c.who.contextRoot, child)) return later('no_transcript', 'it has not started its first turn yet');
+  // An end closes the child's own shells; a mode change must not, so any background work waits.
+  const p = findParkable(child);
+  if (!p) return later('busy', 'it is still starting or stopping; try again in a moment');
+  if (p.backgroundTasks() > 0) return later('background', 'background work still runs in it and would die');
+  const release = holdChatEnding(child);
+  let stopped = false;
+  try {
+    noteChildParking(child);
+    const outcome = await parkChat(child, 'super-mode', { end: true }, END_PARK_CONTEXT).catch((): ParkOutcome => 'refused');
+    if (outcome !== 'parked' && outcome !== 'drained' && outcome !== 'already') return later(outcome, END_REFUSALS[outcome] ?? 'it was not stopped');
+    if (!await stopLiveChat(child, { graceMs: END_EXIT_GRACE_MS })) return later('still_running', 'its process did not stop; check `dreamcontext super state`');
+    stopped = true;
+  } finally {
+    release();
+    if (!stopped) forgetChildParking(child);
+  }
+  const back = await resumeCore(c, body);
+  if (back.json.ok === true) return null;
+  return {
+    status: back.status >= 400 ? back.status : 409, error: String(back.json.error ?? 'not_resumed'),
+    message: `it was stopped to change its mode and did not come back: ${String(back.json.message ?? '')}; run \`dreamcontext super resume ${child} --mode ${mode}\``,
+  };
+}
+
+/**
  * End the child a successor took over from (`super delegate --succeeds`). Idle: ended now, like
  * `super end`. Still busy or asking: told to stop at once (steered into its turn, or at the first
  * opening after its card), and `super state` warns until it is ended.
@@ -5678,7 +5745,8 @@ async function retirePredecessor(c: SuperCaller, sid: string): Promise<{ child: 
   // The owner's own chat, or one he is looking at, is never told to stop by the agent.
   if (!isLiveChat(sid) || r.reason === 'adopted' || r.reason === 'focused') return { child: sid, ended: false, reason: r.reason };
   noteSuperSend(sid, SUCCESSOR_STOP_TEXT);
-  const sent = await sendWindowCommand(c.token, 'send', { tab: sid, text: SUCCESSOR_STOP_TEXT }, { noted: true }).catch(() => null);
+  const sent = await sendWindowCommand(c.token, 'send', { tab: sid, text: SUCCESSOR_STOP_TEXT, deadline: windowDeadline() }, { noted: true }).catch(() => null);
+  if (sent && !sent.ok && serverDelivers(sent, () => !!crewHandle(sid)?.sendServerTurn(SUCCESSOR_STOP_TEXT))) return { child: sid, ended: false, reason: r.reason, told: 'sent' };
   const how = sent?.ok ? (sent.result as { delivered?: unknown } | undefined)?.delivered : undefined;
   return { child: sid, ended: false, reason: r.reason, told: typeof how === 'string' ? how : !!sent?.ok };
 }

@@ -808,15 +808,21 @@ function doneAnswer(contextRoot: string, s: Pick<SuperState, 'team'>, job: Super
   return answer || lastLine;
 }
 
+/** A finished team job's whole answer; null for anything but a final done, and for one that says nothing new. */
+export function teamDoneAnswer(contextRoot: string, s: Pick<SuperState, 'team'>, q: SuperQueueItem): string | null {
+  const job = s.team.find((j) => j.id === q.team);
+  if (!job || q.kind !== 'done' || q.partial) return null;
+  if (job.request) return q.text ?? '';
+  const live = liveSource ? liveSource(contextRoot, job) : null;
+  const row = teamJobStatus(contextRoot, job, live);
+  return doneAnswer(contextRoot, s, job, q, live, teamJobEnding(contextRoot, job, live), row.lastLine);
+}
+
 /** Where a finished team job's answer says its result stands (K1): its status lines, read whole.
  *  Null for anything but a final done. */
 export function teamDoneWhere(contextRoot: string, s: Pick<SuperState, 'team'>, q: SuperQueueItem): Where | null {
-  const job = s.team.find((j) => j.id === q.team);
-  if (!job || q.kind !== 'done' || q.partial) return null;
-  if (job.request) return parseWhere(q.text ?? '');
-  const live = liveSource ? liveSource(contextRoot, job) : null;
-  const row = teamJobStatus(contextRoot, job, live);
-  return parseWhere(doneAnswer(contextRoot, s, job, q, live, teamJobEnding(contextRoot, job, live), row.lastLine) ?? '');
+  if (q.kind !== 'done' || q.partial || !s.team.some((j) => j.id === q.team)) return null;
+  return parseWhere(teamDoneAnswer(contextRoot, s, q) ?? '');
 }
 
 /** The posts one item delivers: its last first, as `teamJobAnswer` reads a whole answer. */

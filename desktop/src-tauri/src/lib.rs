@@ -49,6 +49,8 @@ mod one_app;
 #[cfg(target_os = "macos")]
 mod open_panel_guard;
 mod owner_key;
+#[cfg(target_os = "macos")]
+mod running_copy;
 mod page_focus;
 mod splash;
 mod telegram_confirm;
@@ -237,6 +239,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(home) = node_runtime::home_dir() {
                 app_manifest::record_launch(&home);
+                running_copy::sweep_on_launch(&home);
             }
             // After app.json names this launch, so "am I the installed copy" reads it fresh.
             #[cfg(target_os = "macos")]

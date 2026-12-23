@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import chalk from 'chalk';
 import { compareVersions } from '../../lib/version-check.js';
 import { acquireFileLock, releaseFileLock } from '../../lib/file-lock.js';
+import { retireBundle } from '../../lib/running-app-copy.js';
 import { verifyMinisign } from '../../lib/minisign-pubkey.js';
 import { appendSelfUpdateLog } from '../../lib/self-update.js';
 import { writeAppUpdateCheck, type AppUpdateCheckState } from '../../lib/app-update-check.js';
@@ -553,7 +554,8 @@ export function installAppBundle(
       rmSync(staging, { recursive: true, force: true });
       throw e;
     }
-    rmSync(backup, { recursive: true, force: true });
+    // An open app still runs from it (running-app-copy.ts).
+    if (replaced) retireBundle(backup, wasRunning, home);
 
     const version = readBundleVersion(target);
     writeAppManifest(

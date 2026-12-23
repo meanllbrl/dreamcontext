@@ -909,6 +909,7 @@ export function registerWhiteboardCommand(program: Command): void {
     const on = (c.elementId ? ` on ${c.elementId}` : ` at ${Math.round(c.x)},${Math.round(c.y)}`) + commentPlace(c);
     console.log(`  ${chalk.bold(`#${c.n}`)} ${chalk.dim(c.id)} ${state}${chalk.dim(on)}  ${who(c)} ${chalk.dim(c.at)}`);
     console.log(quotedLines(c.text, '     '));
+    if (c.pictures) console.log(chalk.dim(`     ${c.pictures.length} picture(s): list --ids ${c.id} gives their paths`));
     for (const r of c.replies) console.log(`     ${chalk.dim('↳')} ${who(r)} ${chalk.dim(r.at)}:\n${quotedLines(r.text, '       ')}`);
   };
   // A Studio comment's place (blocker 8): its version, its second, its region.
@@ -989,11 +990,12 @@ export function registerWhiteboardCommand(program: Command): void {
   comments.command('reply <slug> <comment> <text>')
     .description('Reply in a comment\'s thread (the comment by id or pin number)')
     .option('--as <name>', 'The name shown on the reply', 'Claude')
+    .option('--owner-answered', 'The text notes what the owner answered in chat (your question there no longer waits)')
     .option('--json', 'Machine-readable output')
-    .action(run(async (slug: string, ref: string, text: string, opts: { as: string; json?: boolean }) => {
+    .action(run(async (slug: string, ref: string, text: string, opts: { as: string; ownerAnswered?: boolean; json?: boolean }) => {
       assertBoardInScope(slug);
       const root = ensureContextRoot();
-      const c = await replyToComment(root, slug, commentId(root, slug, ref), { text, author: opts.as, by: 'agent' });
+      const c = await replyToComment(root, slug, commentId(root, slug, ref), { text, author: opts.as, by: 'agent', ownerAnswer: opts.ownerAnswered });
       if (opts.json) { console.log(JSON.stringify(c, null, 2)); return; }
       success(`Replied on ${chalk.dim(c.id)}`);
     }));

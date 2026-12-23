@@ -329,6 +329,22 @@ export async function sendWindowCommand(
   return r;
 }
 
+/** The window has no tab for the child at all: the server started it with no window there
+ *  (headless-child.ts), or the window's copy of the record does not name it yet. */
+const WINDOW_NO_TAB = /^(child_not_open$|not_a_child$|no such child in this window|only a child of the handed-over Super Agent|no tab ")/;
+/** The window has a tab, with no running process behind it. */
+const WINDOW_STALE_TAB = /^(that chat is not running|that tab is not running the child it names)/;
+
+export const windowHasNoTab = (error: string): boolean => WINDOW_NO_TAB.test(error);
+
+/**
+ * The window refused because of ITS view of the child (superHandover.ts `superSendRefusal`,
+ * windowVerbs.ts), never because of whose child it is: the server checks that against the record
+ * before it asks. So for a child the server runs, this is no refusal (field 2026-12-23: a member
+ * Super's running child had no tab, and every `super send` answered "no such child in this window").
+ */
+export const windowLacksChild = (error: string): boolean => windowHasNoTab(error) || WINDOW_STALE_TAB.test(error);
+
 /** A Super Agent verb the WINDOW runs (`delegate`, `answer`), sent down the super chat's own
  *  socket as `super_command` — same transport, separate subtype, so a `window_command_result`
  *  can never settle it and the reverse (plan-r7 D4). */

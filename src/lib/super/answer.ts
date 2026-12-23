@@ -13,7 +13,7 @@
  */
 import { createHash } from 'node:crypto';
 import { answerOpenRequest, crewHandle, dropOwnerWait, getChat, markOwnerAllowed, pendingRequest, type PendingQuestion, type RegistryQuestion } from '../assistant/chat-registry.js';
-import { sendHubCommand, sendSuperCommand, superTokenOfSession, tokenOfSession, windowDeadline, type WindowResult } from '../window-control.js';
+import { sendHubCommand, sendSuperCommand, superTokenOfSession, tokenOfSession, windowDeadline, windowLacksChild, type WindowResult } from '../window-control.js';
 import { ownerQuestionResponse, permissionResponse, type OpenRequest, type RequestResponse } from './request-answer.js';
 import { isReservedId, okMember, readSuperState, superIdOfMember, superKey } from './store.js';
 import {
@@ -195,11 +195,11 @@ export function cleanPhoneAnswer(questions: readonly RegistryQuestion[], raw: un
  * `super allow`, the owner's answer from the phone, Telegram or the agenda). Only when the window
  * delivered nothing: none is open (`no_window`, the Super runs headless with the app closed: owner
  * 2026-12-13, every phone answer came back 409 for this), it woke past the verb's `deadline` and
- * refused (`expired`), or it does not hold the child (`child_not_open`, a headless child it has not
- * adopted). `deliver`: the server's own delivery, true when it went in.
+ * refused (`expired`), or it does not hold the child (window-control.ts `windowLacksChild`).
+ * `deliver`: the server's own delivery, true when it went in.
  */
 export function serverDelivers(r: WindowResult, deliver: () => boolean): boolean {
-  return !r.ok && (r.error === 'no_window' || r.error === 'expired' || r.error === 'child_not_open') && deliver();
+  return !r.ok && (r.error === 'no_window' || r.error === 'expired' || windowLacksChild(r.error)) && deliver();
 }
 
 /** A request the child's own process still holds open, answered by the server (`respond` builds

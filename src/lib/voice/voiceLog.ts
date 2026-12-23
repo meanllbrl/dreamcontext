@@ -434,3 +434,30 @@ export function parseTurnTrace(body: unknown): Record<string, unknown> | null {
   if (attempts !== undefined) out.sttAttempts = attempts;
   return out;
 }
+
+const CAPTURE_VERDICTS = new Set(['silent', 'no-signal', 'failed']);
+const MIC_PERMISSIONS = new Set(['granted', 'prompt', 'denied', 'restricted', 'unknown']);
+
+/**
+ * A take that ended with nothing to write out (`captureLog.ts`), reduced to known fields: which
+ * input, the permission, how loud it got. Never audio, never words. Null when it is not one.
+ */
+export function parseCaptureReport(body: unknown): Record<string, unknown> | null {
+  if (!body || typeof body !== 'object') return null;
+  const b = body as Record<string, unknown>;
+  if (b.kind !== 'capture' || typeof b.verdict !== 'string' || !CAPTURE_VERDICTS.has(b.verdict)) return null;
+  const out: Record<string, unknown> = { kind: 'capture', verdict: b.verdict };
+  if (b.source === 'native' || b.source === 'webkit') out.source = b.source;
+  if (typeof b.permission === 'string' && MIC_PERMISSIONS.has(b.permission)) out.permission = b.permission;
+  if (typeof b.device === 'string' && b.device.trim()) out.device = b.device.trim().slice(0, 80);
+  for (const k of ['rate', 'openedMs', 'firstSampleMs', 'capturedMs', 'wallMs']) {
+    const v = b[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e9) out[k] = Math.round(v);
+  }
+  // Levels are RMS in 0..1: a raw microphone's speech is around 0.02.
+  for (const k of ['peak', 'floor']) {
+    const v = b[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 2) out[k] = Number(v.toFixed(6));
+  }
+  return out;
+}

@@ -21,10 +21,28 @@ import { TelegramError, type TelegramTransport } from './transport.js';
 
 export const TELEGRAM_DROP_PREFIX = 'tg-';
 export const TELEGRAM_DROPS_TOTAL_CAP = 200 * 1024 * 1024;
-export const TOO_LARGE_LINE = "Bu dosya 20 MB'tan büyük, Telegram botlara bundan fazlasını indirtmiyor; Mac'ten gönder ya da küçült.";
-export const TIMEOUT_LINE = "Telegram'dan indirme zaman aşımına uğradı; bir kez daha denedim, yine olmadı. Biraz sonra tekrar gönder.";
-export const NO_FILE_LINE = 'Telegram bu dosyayı vermedi. Tekrar göndermeyi dene.';
-const failedLine = (code: number): string => `Dosyayı Telegram'dan indiremedim (kod ${code}). Tekrar gönder.`;
+/** Why a file did not land: Turkish in the owner's private chat, the message's language in a group. */
+const SAVE_LINES = {
+  tr: {
+    tooLarge: "Bu dosya 20 MB'tan büyük, Telegram botlara bundan fazlasını indirtmiyor; Mac'ten gönder ya da küçült.",
+    timeout: "Telegram'dan indirme zaman aşımına uğradı; bir kez daha denedim, yine olmadı. Biraz sonra tekrar gönder.",
+    noFile: 'Telegram bu dosyayı vermedi. Tekrar göndermeyi dene.',
+    failed: (code: number) => `Dosyayı Telegram'dan indiremedim (kod ${code}). Tekrar gönder.`,
+    notWritten: "Dosyayı Mac'e yazamadım; tekrar gönder.",
+    cap: (carrier: string) => `Mac'teki ${carrier} dosyaları 200 MB sınırında; eskiler silinince tekrar gönder.`,
+  },
+  en: {
+    tooLarge: 'This file is over 20 MB, more than Telegram lets a bot download; send it from the Mac or make it smaller.',
+    timeout: 'The download from Telegram timed out; I tried once more and it failed again. Send it again in a moment.',
+    noFile: 'Telegram did not hand over this file. Try sending it again.',
+    failed: (code: number) => `I couldn't download the file from Telegram (code ${code}). Send it again.`,
+    notWritten: "I couldn't save the file on the Mac; send it again.",
+    cap: (carrier: string) => `The ${carrier} files on the Mac are at their 200 MB limit; send it again once older ones are deleted.`,
+  },
+};
+export const TOO_LARGE_LINE = SAVE_LINES.tr.tooLarge;
+export const TIMEOUT_LINE = SAVE_LINES.tr.timeout;
+export const NO_FILE_LINE = SAVE_LINES.tr.noFile;
 
 export type InboundKind = 'photo' | 'video' | 'document' | 'voice' | 'audio' | 'video_note' | 'animation';
 
@@ -113,31 +131,32 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 /** Downloads one inbound file into the drop folder. */
 export async function saveInbound(
-  input: { transport: Pick<TelegramTransport, 'getFile' | 'download'>; contextRoot: string; media: InboundMedia; now?: number; retryDelayMs?: number; log?: typeof logFailure },
+  input: { transport: Pick<TelegramTransport, 'getFile' | 'download'>; contextRoot: string; media: InboundMedia; now?: number; retryDelayMs?: number; log?: typeof logFailure; lang?: 'tr' | 'en' },
 ): Promise<SaveResult> {
   const { transport, contextRoot, media } = input;
-  if ((media.fileSize ?? 0) > TG_DOWNLOAD_MAX_BYTES) return { ok: false, reason: 'too_large', line: TOO_LARGE_LINE };
+  const lines = SAVE_LINES[input.lang ?? 'tr'];
+  if ((media.fileSize ?? 0) > TG_DOWNLOAD_MAX_BYTES) return { ok: false, reason: 'too_large', line: lines.tooLarge };
   const log = input.log ?? logFailure;
   let data: Buffer | null = null;
   for (let attempt = 1; attempt <= 2 && !data; attempt++) {
     let step = 'getFile';
     try {
       const file = await transport.getFile(media.fileId);
-      if ((file.file_size ?? 0) > TG_DOWNLOAD_MAX_BYTES) return { ok: false, reason: 'too_large', line: TOO_LARGE_LINE };
+      if ((file.file_size ?? 0) > TG_DOWNLOAD_MAX_BYTES) return { ok: false, reason: 'too_large', line: lines.tooLarge };
       step = 'download';
       data = await transport.download(file, TG_DOWNLOAD_MAX_BYTES);
     } catch (err) {
       const c = classifyDownloadError(err);
       log(media, step, attempt, c, err);
-      if (c.kind === 'too_large') return { ok: false, reason: 'too_large', line: TOO_LARGE_LINE };
+      if (c.kind === 'too_large') return { ok: false, reason: 'too_large', line: lines.tooLarge };
       if (c.transient && attempt === 1) { await sleep(input.retryDelayMs ?? 700); continue; }
-      if (c.kind === 'timeout') return { ok: false, reason: 'timeout', line: TIMEOUT_LINE };
-      if (c.kind === 'no_file') return { ok: false, reason: 'no_file', line: NO_FILE_LINE };
-      return { ok: false, reason: 'download_failed', line: failedLine(c.code) };
+      if (c.kind === 'timeout') return { ok: false, reason: 'timeout', line: lines.timeout };
+      if (c.kind === 'no_file') return { ok: false, reason: 'no_file', line: lines.noFile };
+      return { ok: false, reason: 'download_failed', line: lines.failed(c.code) };
     }
   }
-  if (!data) return { ok: false, reason: 'download_failed', line: failedLine(0) };
-  const w = writeDrop(contextRoot, data, dropNameFor(media, input.now), TELEGRAM_DROP_PREFIX, 'Telegram');
+  if (!data) return { ok: false, reason: 'download_failed', line: lines.failed(0) };
+  const w = writeDrop(contextRoot, data, dropNameFor(media, input.now), TELEGRAM_DROP_PREFIX, 'Telegram', input.lang);
   return w.ok ? { ok: true, path: w.path, media } : w;
 }
 
@@ -146,7 +165,7 @@ export async function saveInbound(
  * project's `_dream_context/tmp/agent-drops/` (self-ignored, pruned), a generated `name` written
  * `wx` + O_NOFOLLOW, and a 200 MB total cap per carrier's `prefix`.
  */
-export function writeDrop(contextRoot: string, data: Buffer, name: string, prefix: string, carrier: string): { ok: true; path: string } | { ok: false; reason: 'cap' | 'write_failed'; line: string } {
+export function writeDrop(contextRoot: string, data: Buffer, name: string, prefix: string, carrier: string, lang: 'tr' | 'en' = 'tr'): { ok: true; path: string } | { ok: false; reason: 'cap' | 'write_failed'; line: string } {
   const dir = agentDropsDir(contextRoot);
   try {
     mkdirSync(dir, { recursive: true });
@@ -154,17 +173,17 @@ export function writeDrop(contextRoot: string, data: Buffer, name: string, prefi
     ensureTmpGitignored(contextRoot);
     pruneDrops(dir);
   } catch {
-    return { ok: false, reason: 'write_failed', line: "Dosyayı Mac'e yazamadım; tekrar gönder." };
+    return { ok: false, reason: 'write_failed', line: SAVE_LINES[lang].notWritten };
   }
   if (dropBytes(dir, prefix) + data.length > TELEGRAM_DROPS_TOTAL_CAP) {
-    return { ok: false, reason: 'cap', line: `Mac'teki ${carrier} dosyaları 200 MB sınırında; eskiler silinince tekrar gönder.` };
+    return { ok: false, reason: 'cap', line: SAVE_LINES[lang].cap(carrier) };
   }
   const path = join(dir, name);
   try {
     const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     try { writeSync(fd, data); } finally { closeSync(fd); }
   } catch {
-    return { ok: false, reason: 'write_failed', line: "Dosyayı Mac'e yazamadım; tekrar gönder." };
+    return { ok: false, reason: 'write_failed', line: SAVE_LINES[lang].notWritten };
   }
   return { ok: true, path };
 }

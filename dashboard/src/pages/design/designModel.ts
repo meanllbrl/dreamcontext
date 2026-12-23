@@ -369,7 +369,8 @@ export type ProtoMessage =
   | { type: 'dc-proto-ready' }
   | { type: 'dc-proto-key'; key: 'ArrowLeft' | 'ArrowRight' | 'Escape' | 'c' | 'r' }
   | { type: 'dc-proto-point'; x: number; y: number }
-  | { type: 'dc-proto-scroll'; y: number };
+  | { type: 'dc-proto-scroll'; y: number }
+  | { type: 'dc-proto-part'; n: number; x: number; y: number; w: number; h: number };
 
 const KEYS: Record<string, 'ArrowLeft' | 'ArrowRight' | 'Escape' | 'c' | 'r'> = { ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', Escape: 'Escape', c: 'c', C: 'c', r: 'r', R: 'r' };
 
@@ -388,6 +389,12 @@ export function readProtoMessage(event: { source: unknown; data: unknown }, fram
       const x = d.x; const y = d.y;
       return typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x < 20000 && y < 20000 ? { type: 'dc-proto-point', x, y } : null;
     }
+    case 'dc-proto-part': {
+      const v = [d.n, d.x, d.y, d.w, d.h];
+      if (!v.every((k): k is number => typeof k === 'number' && Number.isFinite(k))) return null;
+      const [n, x, y, w, h] = v;
+      return w > 0 && h > 0 ? { type: 'dc-proto-part', n, x, y, w, h } : null;
+    }
     default: return null;
   }
 }
@@ -396,7 +403,8 @@ export function readProtoMessage(event: { source: unknown; data: unknown }, fram
  * The frame's half: clicks on `[data-go]` go, other clicks miss, comment mode reports the
  * document point instead (design px, scroll included), ← → Esc C R reach the host even while the
  * frame has focus (never from a field), and its scroll top rides out so the host's pins move with
- * the page. The host answers with `dc-proto-mode` and `dc-proto-flash`.
+ * the page. The host answers with `dc-proto-mode` and `dc-proto-flash`, and asks `dc-proto-part`: the
+ * box of the part under a document point, which the comment layer outlines.
  */
 export const PROTO_BRIDGE = `(function () {
   var mode = 'nav';
@@ -411,11 +419,26 @@ export const PROTO_BRIDGE = `(function () {
     for (var i = 0; i < els.length; i++) { els[i].style.outline = '2px solid #7c5cff'; els[i].style.outlineOffset = '2px'; }
     setTimeout(function () { for (var j = 0; j < els.length; j++) { els[j].style.outline = ''; els[j].style.outlineOffset = ''; } }, 700);
   }
+  // The control the point is in, else the block it is in; nothing when that is about the whole view.
+  function part(x, y) {
+    var el = document.elementFromPoint(x - window.scrollX, y - window.scrollY);
+    if (!el) return null;
+    var svg = el.closest('svg'); if (svg) el = svg;
+    var room = window.innerWidth * window.innerHeight;
+    var size = function (n) { var b = n.getBoundingClientRect(); return b.width * b.height; };
+    var c = el.closest('a, button, label, [role="button"], [data-go]');
+    if (c && size(c) < room / 4) el = c;
+    while (el.parentElement && getComputedStyle(el).display === 'inline') el = el.parentElement;
+    if (el === document.body || el === document.documentElement || size(el) > room * 0.7) return null;
+    var r = el.getBoundingClientRect();
+    return { x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height };
+  }
   window.addEventListener('message', function (e) {
     if (e.source !== parent) return;
     var d = e.data || {};
     if (d.type === 'dc-proto-mode') { mode = d.mode === 'comment' ? 'comment' : 'nav'; document.documentElement.style.cursor = mode === 'comment' ? 'crosshair' : ''; }
     else if (d.type === 'dc-proto-flash') flash();
+    else if (d.type === 'dc-proto-part') { var b = part(Number(d.x) || 0, Number(d.y) || 0); if (b) post({ type: 'dc-proto-part', n: d.n, x: b.x, y: b.y, w: b.w, h: b.h }); }
     // C4 takvim: the comment layer over the frame takes the wheel and the finger; it scrolls the page through here.
     else if (d.type === 'dc-proto-scrollto') { var y = Number(d.y); if (isFinite(y)) window.scrollTo(0, Math.max(0, y)); }
     else if (d.type === 'dc-proto-scrollby') { var dy = Number(d.dy); if (isFinite(dy)) window.scrollBy(0, Math.max(-4000, Math.min(4000, dy))); }

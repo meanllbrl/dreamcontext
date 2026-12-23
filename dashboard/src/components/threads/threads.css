@@ -458,6 +458,25 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
   .threads-window[data-tab] .th-layer--chat[data-shown='false'] { animation: none; transition: none; }
 }
 
+/* ── Desktop: Threads reads as the chat does (owner 2026-12-23) ───────────────────────────────
+   The words are already the chat's (`.answer-reading`); what sat around them was heavier. Titles
+   take the reading size, names the chat's bold, the header row the Super chat's height and name,
+   and the feed and its box the chat's centred column. The phone layouts are not matched here. */
+.threads-window:not([data-phone]):not([data-tab]) .th-title,
+.threads-window:not([data-phone]):not([data-tab]) .th-intro-big { font-size: var(--chat-reading-size); font-weight: var(--font-weight-semibold); }
+.threads-window:not([data-phone]):not([data-tab]) .th-who b { font-weight: var(--font-weight-semibold); }
+.threads-window:not([data-phone]):not([data-tab]) .th-head { min-height: var(--chat-head-h); padding: var(--space-1) var(--space-4); }
+.threads-window:not([data-phone]):not([data-tab]) .th-head-topic { flex: 1 1 0; }
+.threads-window:not([data-phone]):not([data-tab]) .th-head-name,
+.threads-window:not([data-phone]):not([data-tab]) .th-head--thread b { font-size: var(--font-size-base); font-weight: var(--font-weight-bold); }
+.threads-window:not([data-phone]):not([data-tab]) :is(.th-fbtn, .th-x) { height: var(--space-7); }
+.threads-window:not([data-phone]):not([data-tab]) .th-x { width: var(--space-7); }
+.threads-window:not([data-phone]):not([data-tab]) .th-stream-inner { width: 100%; max-width: var(--chat-column); margin-inline: auto; }
+.threads-window:not([data-phone]):not([data-tab]) :is(.th-cmpwrap, .th-pending) { --th-col-pad: max(var(--space-4), calc((100% - var(--chat-column)) / 2)); }
+.threads-window:not([data-phone]):not([data-tab]) :is(.th-cmpwrap.chat-pane, .th-pending) { padding-inline: var(--th-col-pad); }
+.threads-window:not([data-phone]):not([data-tab]) .th-sendcar { right: calc(var(--th-col-pad) + var(--space-2)); }
+.threads-window:not([data-phone]):not([data-tab]) .th-sendmenu { right: var(--th-col-pad); }
+
 /* Narrow desktop: the thread takes the feed's place rather than squeezing it. */
 @media (max-width: 1100px) {
   .threads-window:not([data-phone]) .th-thread { width: 440px; }

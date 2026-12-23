@@ -133,7 +133,7 @@ export async function actOnGuestComment(
     const resolve = action === 'resolve';
     if (Boolean(c.resolvedAt) === resolve) return { list: null, out: guestCommentView(c, ctx) };
     if (resolve) c.resolvedAt = new Date().toISOString();
-    else delete c.resolvedAt;
+    else { delete c.resolvedAt; c.reopenedAt = new Date().toISOString(); }
     return { list, out: guestCommentView(c, ctx) };
   }, { maxBytes: GUEST_COMMENTS_MAX_BYTES });
 }

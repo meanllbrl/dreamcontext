@@ -12,6 +12,7 @@
 
 import { HIDDEN_CHARS } from '../hidden-chars.js';
 import { escapeHtml, redactSecrets, showsAsWritten } from './format.js';
+import type { RoomLang } from './room-lines.js';
 
 /** What may go to a group. Nothing else ever does: never a button. A voice and a file go only as
  *  an approved request's result (`super room say`), never from the room agent. */
@@ -26,36 +27,13 @@ export function isGroupKind(kind: unknown): kind is GroupKind {
 export const ROOM_WORKING_EMOJI = '👀';
 export const ROOM_WORKING_SLACK = 'eyes';
 
-/** The fixed lines a group or the owner hears about a room (one place, owner's words). */
+/** The fixed lines the OWNER reads about a room, in his private chat and on his cards. What the room
+ *  itself hears is `ROOM_SAYS` (room-lines.ts), in both languages. */
 export const ROOM_LINES = {
-  cannotAnswer: 'Şu an cevap veremedim.',
-  askedOwner: (owner: string) => `${dative(owner)} özelden sordum.`,
-  heldBehind: 'Önceki istek hâlâ onay bekliyor; bu istek ondan sonra sorulacak.',
-  approved: (owner: string) => `${owner} onayladı, iş başladı.`,
-  /** The owner's own message in the group reached his Super: nothing is asked of him. Said only
-   *  when the {@link ROOM_WORKING_EMOJI} reaction on his message did not land (an old Slack install
-   *  without `reactions:write`, a group that turned reactions off). */
-  started: 'Tamam, bakıyorum.',
-  /** Said once per group, with his first own message there: his answers here are public to it. */
-  ownVisible: 'Not: bu grupta bana yazdıklarına verdiğim cevapları gruptaki herkes görür. Gizli bir şey için bana özelden yaz.',
-  refused: (owner: string) => `${owner} onaylamadı.`,
   /** The owner's info line when a request went without a card: the person's granted domains cover
    *  it (rule 2juqp6yltw: a granted domain is never asked again; he only hears what was done). */
   grantedRequest: (person: string, room: string, domains: string, summary: string) =>
     `${person} (${room}) istedi, ${domains} izni verdiğin için sormadan başladım: ${summary}`,
-  notDelivered: 'Şu an iletemedim, tekrar soracağım.',
-  ownerOnly: (owner: string) => `Bu komutu yalnız ${owner} kullanabilir.`,
-  /** The toast a press by anyone but the owner gets (G3, ≤ 200 chars). */
-  notYourButton: (owner: string) => `Bu düğmeye yalnız ${owner} basabilir.`,
-  bound: (bot: string) => `Bu grup bağlandı. Bir şey sormak için ${bot} diye etiketleyin.`,
-  /** Bound, but Telegram's privacy mode keeps every @mention from the bot until it is an admin:
-   *  only a reply to one of its messages (or a command) reaches it. Said, never left silent. */
-  boundDeaf: 'Bu grup bağlandı, ama etiketleri henüz göremiyorum: Telegram onları bana ancak grup yöneticisiyken iletiyor. Beni yönetici yapın; o zamana kadar bir mesajıma yanıt vererek yazın.',
-  /** The bot became an admin of a bound group: mentions reach it now. */
-  nowHearing: (bot: string) => `Artık etiketleri görüyorum. Bir şey sormak için ${bot} diye etiketleyin.`,
-  /** The bot lost its admin role in a bound group: mentions stop reaching it again. */
-  deafAgain: 'Artık yönetici değilim: etiketleri göremiyorum. Bir mesajıma yanıt vererek yazın ya da beni yeniden yönetici yapın.',
-  dropped: 'Bu grubun bağlantısı kaldırıldı; bekleyen istek iptal oldu.',
   // To the owner, in his private chat:
   bindAsked: (title: string) => `«${title}» grubunu bağlamak için Mac'te Ayarlar › Telegram'da «Bağla»ya bas.`,
   alreadyBound: (title: string) => `«${title}» zaten bağlı.`,
@@ -70,24 +48,7 @@ export const ROOM_LINES = {
   voiceAsText: (title: string) => `«${title}» grubuna sesli mesaj gidemedi; aynı sözler yazı olarak gitti.`,
   /** To the owner, in his copy of a result: the parts Telegram did not take. */
   notSentEcho: (parts: string) => `Gitmeyen: ${parts}. İstek açık; yalnız bunlar yeniden gönderilebilir.`,
-  /** The owner's own request could not reach his Super: nothing is asked, he writes again. */
-  ownNotDelivered: 'Şu an iletemedim; bir daha yazın.',
   cardStale: 'Bu istek artık geçerli değil.',
-  /** A request whose text the owner's card could not show as written: never offered for a yes. */
-  unshowable: 'Bu isteği iletemedim: içinde gösterilemeyen bir parça var. Gizli bilgi olmadan yeniden yazın.',
-  /** A group voice note longer than one turn can hear. */
-  voiceTooLong: 'Bu ses kaydı çok uzun; 5 dakikadan kısa bir kayıt gönderin.',
-  // ── Person profiles (slack-izin-profili D8, D11) ──
-  /** A new person, or a question outside their profile: the owner is asked first (once per card). */
-  askingOwner: (owner: string) => `${dative(owner)} soruyorum.`,
-  /** Slack: their first card waits in another room; these words are not kept, so no promise. */
-  askedElsewhere: (owner: string) => `Seni ${dative(owner)} sordum; o cevap verince bunu burada yeniden yaz.`,
-  /** A question a refusal line covers, or a draft the owner chose not to send. */
-  cannotShare: 'Bunu paylaşamıyorum.',
-  /** A silenced person hears this once per room, then nothing. */
-  silent: 'Sana şu an cevap veremiyorum.',
-  /** A Slack room cannot take a file: it went to the owner privately. */
-  fileToOwner: (owner: string) => `Dosyayı ${dative(owner)} ilettim.`,
   // To the owner, in his private chat:
   accessNew: 'ilk kez yazıyor',
   accessDomain: 'Domain',
@@ -122,11 +83,14 @@ export function dative(name: string): string {
   return `${name}'${endsVowel ? 'y' : ''}${back ? 'a' : 'e'}`;
 }
 
+/** What {@link ownerName} answers when the owner's name is not known. */
+export const NO_OWNER_NAME = 'Sahip';
+
 /** The owner's display name a group hears ("Mehmet onayladı"): his first name from the private
  *  binding's label, else a neutral word. */
 export function ownerName(label: string | null | undefined): string {
   const n = (label ?? '').replace(/^@/, '').trim();
-  return n || 'Sahip';
+  return n || NO_OWNER_NAME;
 }
 
 /** The hidden set a member's text loses: the shared one (control, zero-width, bidi; TAB and LF
@@ -239,6 +203,8 @@ export interface RoomLine {
   /** ONLY what the writer typed or said (no forward, quote, replied-to or shared message, no file
    *  line): what the owner-words ledger may keep when the writer is the owner. */
   own?: string;
+  /** The language of the writer's own words (null: they do not tell), for the lines the room hears. */
+  lang?: RoomLang | null;
 }
 
 /** The most a folded batch carries (a quality bound, never a count, owner rule). */
@@ -282,6 +248,14 @@ export const ROOM_REQUEST_HEADER_RE = /^\[Room request id=([a-z0-9]{10}) via=(sl
 export function roomRequestHeader(h: { id: string; via: 'slack' | 'telegram'; room: string; from: string }): string {
   const q = (v: string) => oneLine(v).replace(/"/g, '');
   return `[Room request id=${h.id} via=${h.via} room="${q(h.room)}" from="${q(h.from)}"]`;
+}
+
+/** The channel request a turn is: the id the hub drew for it (`entry`, never the text's own word),
+ *  its channel's name from the server's header on the first line. Null for any other turn. */
+export function roomRequestOf(entry: { kind?: string; requestId?: string } | null, text: string): { request: string; room: string } | null {
+  if (entry?.kind !== 'room-request' || !entry.requestId) return null;
+  const h = ROOM_REQUEST_HEADER_RE.exec(text.split('\n', 1)[0]);
+  return h?.[1] === entry.requestId ? { request: h[1], room: h[3] } : null;
 }
 
 /**

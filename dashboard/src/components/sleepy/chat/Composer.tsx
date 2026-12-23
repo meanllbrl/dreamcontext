@@ -509,7 +509,7 @@ export function Composer({
   modelMenu,
   activeAccountId = '', onAccountChange, superView = false, onRefJump,
   contextHandoff: paneHandoff, onContextHandoffChange, folded = false, onFieldTap, onQueued, onSent,
-  leadSlot, modelSlot, quietRefs = false,
+  leadSlot, modelSlot, quietRefs = false, dictate = false, onHold,
 }: {
   session: ComposerHost;
   /** A surface's own leading control in place of the mode trigger (the whiteboard's Quick /
@@ -521,6 +521,11 @@ export function Composer({
   /** A ref chip staged from outside (a board element selected on the canvas) and a draft the
    *  host replaced land without moving the keyboard into the box: the canvas keeps its keys. */
   quietRefs?: boolean;
+  /** Every take is written into the box, whatever the mic menu says (a Studio comment: words he
+   *  reads before they are posted). */
+  dictate?: boolean;
+  /** A send waits for its picture's upload (true), and that wait is over (false, after the send). */
+  onHold?: (held: boolean) => void;
   /** Phone: the reader has scrolled up, so an empty composer folds to one row. */
   folded?: boolean;
   /** Phone: a tap on the text field, which takes the transcript to its end. A tap and not focus:
@@ -1578,7 +1583,8 @@ export function Composer({
       const { width: w, height: h } = entry.contentRect;
       if (w === last.w && h === last.h) return;
       last = { w, h };
-      paneHRef.current = (entry.target as HTMLElement).getBoundingClientRect().height;
+      // With no pane around it (a floating box) the window is the ceiling, never the box's own height.
+      paneHRef.current = entry.target === rootRef.current ? 0 : (entry.target as HTMLElement).getBoundingClientRect().height;
       needFullRef.current = true;
       needChromeRef.current = true;
       instantRef.current = true;
@@ -1868,7 +1874,8 @@ export function Composer({
   const micSteps = micSetupSteps({ permission: micPermission, dictationReady, phone: phoneVoice && !isDesktop() });
   const [micMenuOpen, setMicMenuOpen] = useState(false);
   /** Send a finished take, or paste it into the box (the mic menu's row; shared by every composer). */
-  const [takeModeState, setTakeModeState] = useState<TakeMode>(readTakeMode);
+  const [takeModePick, setTakeModeState] = useState<TakeMode>(readTakeMode);
+  const takeModeState: TakeMode = dictate ? 'paste' : takeModePick;
   const takeModeRef = useRef(takeModeState);
   takeModeRef.current = takeModeState;
   /** A take now would be dictated into the box, never sent (`onTranscript`): what the recorder says. */
@@ -3108,10 +3115,11 @@ export function Composer({
     // that references nothing. Loopback write of a clipboard image — milliseconds.
     sendingRef.current = true;
     setAwaitingUpload(true);
+    onHold?.(true);
     void Promise.allSettled(jobs).then(() => {
       sendingRef.current = false;
       setAwaitingUpload(false);
-      commit(mode);
+      try { commit(mode); } finally { if (!sendingRef.current) onHold?.(false); }
     });
   };
   // Kept current so the voice path can submit from an effect without `submit` having to be
@@ -3887,7 +3895,7 @@ export function Composer({
             steps={micSteps}
             permission={micPermission}
             takeMode={takeModeState}
-            takeModeAvailable={isDesktop()}
+            takeModeAvailable={isDesktop() && !dictate}
             onTakeMode={setTakeMode}
             readAloudAvailable={(mode === 'assistant' || mode === 'super') && !phoneVoice}
             readAloudOn={readAloud}

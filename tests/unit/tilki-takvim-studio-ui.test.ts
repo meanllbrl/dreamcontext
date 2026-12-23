@@ -140,8 +140,8 @@ describe('the wiring', () => {
   });
 
   it('a part comment rides on the part card with its specimen scheme; a token comment on the default theme card', () => {
-    expect(sys).toMatch(/comments\.add\(\{ text, elementId: cardId, ox: [^}]*scheme: d\.scheme/);
-    expect(sys).toMatch(/comments\.add\(\{ text, elementId: defaultCard, \.\.\.\(d\.token \? \{ token: d\.token \} : \{\}\) \}\)/);
+    expect(sys).toMatch(/comments\.add\(\{ \.\.\.what, elementId: cardId, ox: [^}]*scheme: d\.scheme/);
+    expect(sys).toMatch(/comments\.add\(\{ \.\.\.what, elementId: defaultCard, \.\.\.\(d\.token \? \{ token: d\.token \} : \{\}\) \}\)/);
   });
 
   it('screens, parts and the theme share one comment layer and one comments column', () => {

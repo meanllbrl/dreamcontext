@@ -8,6 +8,9 @@ export function isEscKey(e: Pick<KeyboardEvent, 'key' | 'code' | 'keyCode'>): bo
 
 const LAYERS = '[aria-modal="true"], [role="dialog"], [role="menu"], [data-sw-modal], .sw, .ns-drawer-menu';
 
+/** The composer, or the spot its floating box hangs on. */
+const COMPOSER = '.std-cmt, [data-pop-anchor]';
+
 /** The minimum of the page the rule reads (the real `document`, or a stub in a test). */
 export interface EscScene { querySelectorAll(sel: string): ArrayLike<{ querySelector(sel: string): unknown; closest(sel: string): unknown }> }
 
@@ -18,16 +21,15 @@ export interface EscScene { querySelectorAll(sel: string): ArrayLike<{ querySele
  */
 export function escIsForComposer(scene: EscScene): boolean {
   const layers = Array.from(scene.querySelectorAll(LAYERS));
-  return layers.every((l) => !!l.querySelector('.dsn-draft') || !!l.closest('[inert], [hidden]') || !!l.closest('.dsn-draft'));
+  return layers.every((l) => !!l.querySelector(COMPOSER) || !!l.closest('[inert], [hidden]'));
 }
 
 /**
  * Esc cancels the open comment composer wherever the focus is (its field, a button, the page behind
  * it). One window listener in the capture phase, so nothing upstream swallows the key first; it stops
- * the press only when it closed something, so the view around the composer stays open. Every Studio
- * composer uses it: the screen stage, the asset viewer, a part's or the theme's field.
+ * the press only when it did something (`onCancel` says so), so the view around the composer stays open.
  */
-export function useEscCancel(active: boolean, onCancel: () => void): void {
+export function useEscCancel(active: boolean, onCancel: () => boolean): void {
   const { isActive } = useVault();
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
@@ -35,11 +37,10 @@ export function useEscCancel(active: boolean, onCancel: () => void): void {
     // A project in the background never takes a key.
     if (!active || !isActive) return undefined;
     const on = (e: KeyboardEvent) => {
-      if (!isEscKey(e) || e.isComposing || !escIsForComposer(document)) return;
+      if (!isEscKey(e) || e.isComposing || !escIsForComposer(document) || !cancel.current()) return;
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      cancel.current();
     };
     window.addEventListener('keydown', on, true);
     return () => window.removeEventListener('keydown', on, true);

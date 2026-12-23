@@ -32,7 +32,7 @@ import { splitRef } from '../threads/ref.js';
 import { GONE_DEBOUNCE_MS } from '../assistant/delegations.js';
 import { BROWSER_IDLE_MS, settleChild as settleCards } from './proactive.js';
 import { parseWhere, reached, whereFields, type Where } from './where.js';
-import { armTeamJobWatches, awaitedTeamItem, setMemberWaitSource, setRequestSource, staleTeamItem, teamDoneWhere, teamItemLines, teamJobProgress, teamJobStatusNow, teamLiveRows, teamTodayRows, type TeamRenderPass } from './team.js';
+import { armTeamJobWatches, awaitedTeamItem, setMemberWaitSource, setRequestSource, staleTeamItem, teamDoneAnswer, teamDoneWhere, teamItemLines, teamJobProgress, teamJobStatusNow, teamLiveRows, teamTodayRows, type TeamRenderPass } from './team.js';
 import { closeAnswered, markPadTold, padNotice, settlePad } from './pad.js';
 import { AWAITED_LINE, BATCH_LAST_LINE, OWNER_VOICE, awaitedLine, batchLastLine, voiced, type EventForm } from './event-rules.js';
 export { AWAITED_LINE, BATCH_LAST_LINE, OWNER_VOICE } from './event-rules.js';
@@ -68,7 +68,7 @@ import { isServerContinuationText, isServerTurnText } from '../usage-readers.js'
 import { MAX_LEAN_MCP, MCP_NAME_RE } from './lean-mcp.js';
 import { appendRelayLine, learnedOnRelay, ownerRelayBlock, type RelayedOwnerWords } from './owner-relay.js';
 import {
-  closeByMarks, closeStepsByCard, closeStepsReached, closeStepsSent, cutGist, decideOwed, dropDebt, mergeSent, openDebts, openMessageDebt, openResultDebt, openStepDebt, owedClock, owedForMessage, owedRef, owedStillOpen, replyMarkRefs, noteSaid, saidHead, stampOwedSince,
+  closeByMarks, closeRoomDebts, closeStepsByCard, closeStepsReached, closeStepsSent, cutGist, decideOwed, dropDebt, mergeSent, openDebts, noteRoomRef, openMessageDebt, openResultDebt, openRoomDebt, openStepDebt, roomOfJob, owedClock, owedForMessage, owedRef, owedStillOpen, replyMarkRefs, noteSaid, saidHead, stampOwedSince,
   type OwedEnd,
 } from './owed.js';
 import { recordStepWords } from './step-card.js';
@@ -81,7 +81,7 @@ import {
   CHILD_ARRIVE_MS, DONE_SETTLE_MS, MAX_START_ERROR, STOPPED_SETTLE_MS, MAX_BATCH, MAX_CONTAINERS, MAX_FLOAT, MAX_WAIT_KEY, MAX_OWNER_BATCHES, OWNER_LEASE_MS, READOPT_GRACE_MS, READOPT_RESUME_GRACE_MS, STALE_SWEEP_MS, SUPER_PERMISSION_GRACE_MS,
   SUPER_FRAME_STATE, floatCount, leaveGroups, AGENDA_REF, AGENDA_SIZE, MEMBER_CARD_DEFAULTS, MEMBER_CARD_REFS, missingMemberCards,
   MEMBER_ITEM_OF, type MemberItemOf, type ChildRow, type QueueKind, type StuckReason, type SuperChild, type SuperContainer, type SuperEventKind,
-  MAX_HELD, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MSG_REF_RE, MAX_OWED_MSG_GIST, PAD_ID_RE, QUEUE_ID_RE, aboutHeads, msgRef as msgRefOf, splitPageContext, type SuperHeldEvent, type SuperOwed, type SuperId, type SuperQueueItem, type SuperState, type SuperStateView, type SuperWorkOrigin,
+  MAX_HELD, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MSG_REF_RE, MAX_OWED_MSG_GIST, PAD_ID_RE, QUEUE_ID_RE, aboutHeads, msgRef as msgRefOf, splitPageContext, type SuperHeldEvent, type SuperOwed, type SuperRoomRef, type SuperId, type SuperQueueItem, type SuperState, type SuperStateView, type SuperWorkOrigin,
   ROUTINE_FACT_RE, SAFETY_REWRITE_REASON, isSafetyRefusal, type GrantOffer, type GrantSize, type RefusalFact,
   MAX_OWNER_RESULT_TEXT, MAX_REQUEST_RESULT, MAX_REQUEST_TEXT, THREAD_HANDOFF_RE, MAX_PROGRESS_JOBS, TEAM_SAID_NOTES, type ProgressJob, type TeamJobStatus, type SuperTeamJob, type TeamSaidNote, type OwnerCardHandle, type OwnerDeliverOutcome, type OwnerDeliveryState, type OwnerReceiptEntry, type OwnerResultFact,
 } from './types.js';
@@ -2157,6 +2157,9 @@ export function superOwnerOwes(
   /** His OWN words, proven by the server (`superOwnerWordsOf`), with the questions they speak to
    *  (`superStepTargets`): only these may approve or refuse a step card (K4). Null: no proof. */
   stepWords: { targets: readonly string[]; plain: boolean } | null = null,
+  /** The channel request this turn is (the hub proved it, `telegramRefs`): its jobs' results are
+   *  owed to that channel too. */
+  room: { request: string; room: string } | null = null,
 ): Promise<void> {
   const root = superKeyOfSession(sessionId);
   if (!root || typeof text !== 'string' || !text.trim() || text.startsWith('/')) return Promise.resolve();
@@ -2171,6 +2174,7 @@ export function superOwnerOwes(
     const card = /^\[super answer\] item=(\S+)/.exec(text)?.[1];
     if (card && QUEUE_ID_RE.test(card)) closeStepsByCard(s, card, now);
     const ref = tgRef && MSG_REF_RE.test(tgRef) ? tgRef : msgRefOf(text);
+    if (room) noteRoomRef(s, { ref, ...room }, now);
     if (openDebts(s).some((d) => d.kind === 'msg' && d.ref === ref && (d.nudges === 0 || d.parked === 'limit'))) return;
     const d = openMessageDebt(s, text, now, ref);
     d.gist = ownerGist(text, languageOfKey(keyOf(root)));
@@ -2231,7 +2235,7 @@ export function superOwedBlock(sessionId: string, text: string, tgRef?: string |
   if (!s || !s.enabled || s.session !== sessionId) return null;
   // His "write about this" on a Cevaplanmadı row names that debt: it rides with its ref and gist.
   const about = aboutHeads(text).filter((h) => h.kind === 'owed').map((h) => h.id);
-  const debts = owedForMessage(s, text.startsWith('/') ? null : tgRef && MSG_REF_RE.test(tgRef) ? tgRef : msgRefOf(text), about);
+  const debts = sayable(root, owedForMessage(s, text.startsWith('/') ? null : tgRef && MSG_REF_RE.test(tgRef) ? tgRef : msgRefOf(text), about));
   if (!debts.length) return null;
   const vault = superVaultName(root);
   return [
@@ -2242,7 +2246,8 @@ export function superOwedBlock(sessionId: string, text: string, tgRef?: string |
       wrapUntrusted(vault, `${owedWhat(d)}: ${d.gist}`),
     ]),
     ...(debts.some((d) => d.kind === 'step') ? [STEP_LINE] : []),
-    'Still owed to him from before. Answer his new message first; then each of these in its own section opening `<!-- re:<ref> -->` (a result: tell it; a send: say what went out), unless a section of yours already answered it.',
+    ...(debts.some((d) => d.kind === 'room') ? [ROOM_OWED_LINE] : []),
+    debts.every((d) => d.kind === 'room') ? 'Still owed from before. Answer his new message first.' : 'Still owed to him from before. Answer his new message first; then each of these in its own section opening `<!-- re:<ref> -->` (a result: tell it; a send: say what went out), unless a section of yours already answered it.',
     '</super-owed>',
   ].join('\n');
 }
@@ -2394,13 +2399,20 @@ export const OWED_ASKS_LINE = 'A line with asks=<items> is a message of his writ
 
 /** A step debt's own fields on its owed line (K2): where he wants it, where it is, its card. */
 function stepFields(d: SuperOwed): string {
+  if (d.kind === 'room') return ` room="${d.room ?? ''}" request=${d.request}`;
   if (d.kind !== 'step') return '';
   return ` target=${d.target ?? 'unknown'} where=${d.where ?? 'unknown'}${d.unchecked ? ` unchecked="${d.unchecked}"` : ''} card=${d.card ?? 'none'}`;
 }
-const owedWhat = (d: SuperOwed): string => d.kind === 'msg' ? 'His message' : d.kind === 'step' ? 'The job short of its target' : 'The result';
+const owedWhat = (d: SuperOwed): string => d.kind === 'msg' ? 'His message' : d.kind === 'step' ? 'The job short of its target' : d.kind === 'room' ? 'The result the channel waits for' : 'The result';
 
 /** Told wherever a step debt is named (an owed turn, his message's block, the done that opened it). */
 export const STEP_LINE = `kind=step (or step=<owed id> on a done) is a job that finished SHORT of the place the owner wants it (target= against at=/where=): its last step (publish, merge, deploy, look on the real phone) is owed to him, and no text of yours closes it. Never call such a job done or correct: say in one line where it really is and what nobody checked (unchecked=). Then, in this same turn, either start that step (\`super delegate --step <owed id> --target <target> …\`, or \`super send\` it to the same child), or open ONE card for it: \`super ask --step <owed id> --body "<before/after, what goes out>" --option "Publish::…" --option "Hold::…"\`. It closes only when the job reaches its target, its merge, publish or deploy goes out, he answers that card, or he drops it on his agenda.`;
+
+/** Beside a done whose job came from a channel request. */
+export const ROOM_DONE_LINE = 'A done whose own server line says room="…" request=<id> is the result of a request written in that channel, and the people there wait for it: in this turn write it there with `dreamcontext super room say <id> "<the result>"` (short, nothing private; `--file <path>` for a picture or file). Telling the owner here never answers the channel, and the channel never replaces his own section. The server keeps it owed until that command goes through. More work for the same request: start it with `--origin <room-ref>`.';
+
+/** Told wherever a channel debt is named (an owed turn, his message's block). */
+export const ROOM_OWED_LINE = 'kind=room is a finished result the channel in room= has not heard: write it there now with `dreamcontext super room say <request> "<the result>"`. Only that command closes it: write no section for it here, and nothing you told the owner privately counts.';
 
 /** The text of a `[super owed]` turn: only the debts still open. Exported for tests. */
 export function owedTurnText(contextRoot: string, debts: readonly SuperOwed[], form: EventForm = 'full'): string {
@@ -2408,13 +2420,14 @@ export function owedTurnText(contextRoot: string, debts: readonly SuperOwed[], f
   return voiced([
     `${OWED_PREFIX} items=${debts.length}`,
     ...debts.flatMap((d) => [
-      `- owed=${d.id} kind=${d.kind} ref=${d.ref} at=${owedClock(d.at)}${stepFields(d)}${d.sent?.length ? ` sent="${d.sent.join(', ')}"` : ''} said=${d.said?.length ?? 'none'}${d.asks?.length ? ` asks=${d.asks.join(',')}${d.marked ? ' answered=yes' : ''}` : ''}`,
+      `- owed=${d.id} kind=${d.kind} ref=${d.ref} at=${owedClock(d.at)}${stepFields(d)}${d.sent?.length ? ` sent="${d.sent.join(', ')}"` : ''}${d.kind === 'room' ? '' : ` said=${d.said?.length ?? 'none'}`}${d.asks?.length ? ` asks=${d.asks.join(',')}${d.marked ? ' answered=yes' : ''}` : ''}`,
       wrapUntrusted(vault, `${owedWhat(d)}: ${d.gist}`),
       ...(d.said?.length ? [wrapUntrusted(vault, `Your texts since it opened (start of each): ${d.said.map((x) => `[${owedClock(x.at)}] ${x.head}`).join(' | ')}`)] : []),
     ]),
     ...(debts.some((d) => d.asks?.length) ? [OWED_ASKS_LINE] : []),
     ...(debts.some((d) => d.kind === 'step') ? [STEP_LINE] : []),
-    OWED_LAST_LINE,
+    ...(debts.some((d) => d.kind === 'room') ? [ROOM_OWED_LINE] : []),
+    ...(debts.every((d) => d.kind === 'room') ? ['Nothing else in this turn, and no text here.'] : [OWED_LAST_LINE]),
   ].join('\n'), form);
 }
 
@@ -2627,6 +2640,76 @@ export function settleStepDebts(s: SuperState, items: readonly SuperQueueItem[],
   return opened;
 }
 
+// ─── A result its channel waits for (kanal-sonuc-borcu) ─────────────────────────
+
+/** Can `super room say` still write to this request? `gone`: never again (expired, group removed,
+ *  another Super's); `wait`: not now (its bot is not connected yet); null: nobody can tell. */
+export type RoomRequestState = 'open' | 'gone' | 'wait' | null;
+let roomRequestProbe: ((contextRoot: string, superId: SuperId, request: string) => RoomRequestState) | null = null;
+/** The room runner answers it (runner.ts `requestState`); without one a request is taken as open. */
+export function setRoomRequestProbe(fn: typeof roomRequestProbe): void { roomRequestProbe = fn; }
+function roomRequestState(key: string, request: string | undefined): RoomRequestState {
+  if (!request || !roomRequestProbe) return null;
+  try { return roomRequestProbe(rootOf(key), idOf(key), request); } catch { return null; }
+}
+/** The debts worth naming now: a channel one only while its channel can be written to. */
+function sayable(key: string, debts: SuperOwed[]): SuperOwed[] {
+  return debts.filter((d) => { if (d.kind !== 'room') return true; const st = roomRequestState(key, d.request); return st !== 'gone' && st !== 'wait'; });
+}
+
+/** The channel request a final done's job came from, or null. */
+function itemRoom(s: SuperState, item: SuperQueueItem): SuperRoomRef | null {
+  if (item.kind !== 'done' || item.partial) return null;
+  if (item.team) return roomOfJob(s, { origin: s.team.find((j) => j.id === item.team)?.origin });
+  const ch = s.children[item.sessionId];
+  if (!ch) return null;
+  // One job across its successors (`--succeeds`): what a predecessor told the channel counts.
+  const ids = [item.sessionId];
+  for (const id of ids) for (const [sid, c] of Object.entries(s.children)) if (c.succeededBy === id && !ids.includes(sid)) ids.push(sid);
+  return roomOfJob(s, { origin: ch.origin, first: ch.context?.origin?.ref, ids });
+}
+
+/** ` room="…" request=… room-ref=…` on a done whose channel can still be written to, else ''. */
+function roomFields(key: string, s: SuperState, item: SuperQueueItem): string {
+  const r = itemRoom(s, item);
+  return r && roomRequestState(key, r.request) !== 'gone' ? ` room="${r.room}" request=${r.request} room-ref=${r.ref}` : '';
+}
+
+/** The results in this batch a channel waits for, by item: a short hash of each (read outside any
+ *  write draft). A team done that says nothing new is no result. */
+function roomResults(key: string, s: SuperState, items: readonly SuperQueueItem[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const q of items) {
+    if (!roomFields(key, s, q)) continue;
+    const last = getChat(q.sessionId)?.lastAssistantText;
+    const text = q.team ? teamDoneAnswer(rootOf(key), s, q) : last?.[last.length - 1] ?? '';
+    if (text !== null) out.set(q.id, msgRefOf(text.trim() || `item:${q.id}`));
+  }
+  return out;
+}
+
+/** Open the channel debts of a batch. Mutates `s`; returns their ids (a failed delivery undoes them). */
+function openRoomDebts(s: SuperState, items: readonly SuperQueueItem[], results: ReadonlyMap<string, string>, now: number): string[] {
+  const opened: string[] = [];
+  for (const q of items) {
+    const result = results.get(q.id);
+    const room = result ? itemRoom(s, q) : null;
+    if (!result || !room) continue;
+    const job = q.team ? s.team.find((j) => j.id === q.team) : undefined;
+    const what = job ? `${job.member}: ${job.brief}` : (s.children[q.sessionId]?.brief || chatTopicOf(q.sessionId) || 'job');
+    const d = openRoomDebt(s, { room, item: q.id, ...(q.team ? { team: q.team } : { child: q.sessionId }), gist: `${room.room} · ${what}`, result }, now);
+    if (d) opened.push(d.id);
+  }
+  return opened;
+}
+
+/** A `super room say` went through: the results of that request the Super had when it ran it
+ *  (`ceiling`, its record's `owedSeq` then) are told to the channel. Never throws: it was said. */
+export async function superRoomSaid(contextRoot: string, superId: SuperId, request: string, ceiling: number): Promise<void> {
+  await writeSuper(contextRoot, superId, (s) => { closeRoomDebts(s, request, 'done', ceiling); })
+    .catch((err) => { console.warn(`[super] a channel result was said but stays owed: ${(err as Error).message}`); });
+}
+
 /** Open one result debt per owed item (stamped `owedAt`, its child's sends moved into it).
  *  Mutates `s`; returns what it did, so a failed delivery can undo exactly that. */
 function openResultDebts(s: SuperState, items: readonly SuperQueueItem[], now: number): { debts: string[]; items: string[]; sent: Record<string, string[]> } {
@@ -2753,6 +2836,7 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
     if (lines.length && awaitedItem(s, item)) lines[0] = `${lines[0]} ref=${itemRef(s, item)}`;
     const step = itemStepDebt(s, item);
     if (lines.length && step) lines[0] = `${lines[0]} step=${step.id}`;
+    if (lines.length) lines[0] += roomFields(root, s, item);
     return lines;
   }
   if (item.kind === 'automation') return automationItemLines(root, item);
@@ -2816,6 +2900,7 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
     head += whereFields(ch?.target, parseWhere(lastFull ?? ''));
     const step = itemStepDebt(s, item);
     if (step) head += ` step=${step.id}`;
+    head += roomFields(root, s, item);
   }
   const own = item.kind === 'question' ? pendingRequest(e, item.requestId) ?? e?.pendingQuestion : null;
   const pq = own && !own.isPermission ? own : null;
@@ -2882,6 +2967,7 @@ export function superBatchText(contextRoot: string, state: SuperState, items: re
     ...(items.some((it) => it.kind === 'question' && !it.team && planQuestion(state, it.sessionId)) ? [PLAN_QUESTION_LINE] : []),
     ...(items.some((it) => it.team) ? [TEAM_LINE] : []),
     ...(items.some((it) => itemStepDebt(state, it)) ? [STEP_LINE] : []),
+    ...(items.some((it) => roomFields(contextRoot, state, it)) ? [ROOM_DONE_LINE] : []),
     ...(items.some((it) => it.kind === 'owner') ? [OWNER_WAIT_LINE] : []),
     ...(items.some((it) => it.kind === 'owner' && (it.wait?.kind === 'refusal' || it.wait?.kind === 'stalled')) ? [REFUSAL_LINE] : []),
     ...(items.some((it) => it.kind === 'routine') ? [ROUTINE_LINE] : []),
@@ -3411,6 +3497,8 @@ export function noteChildParking(sessionId: string): void {
   parkingNoted.set(sessionId, Date.now());
   while (parkingNoted.size > MAX_PARKING_NOTED) parkingNoted.delete(parkingNoted.keys().next().value as string);
 }
+/** The park did not happen: a later exit of this process is its own again. */
+export function forgetChildParking(sessionId: string): void { parkingNoted.delete(sessionId); }
 /** The server is stopping (its shutdown kills every child): each exit from now on is a park. */
 let serverStopping = false;
 export function noteServerStopping(): void { serverStopping = true; }
@@ -4774,7 +4862,14 @@ async function decideOwedNow(key: string): Promise<boolean> {
     await writeSuper(key, (s) => {
       if (!s.enabled || !s.session) return;
       const now = Date.now();
-      const ids = decideOwed(s, judged, (id) => s.queue.some((q) => q.id === id && q.state === 'pending'), now);
+      // A request nobody can write to any more owes its channel nothing.
+      const waits = new Set<string>();
+      for (const d of openDebts(s)) {
+        if (d.kind !== 'room' || !d.request) continue;
+        const st = roomRequestState(key, d.request);
+        if (st === 'gone') closeRoomDebts(s, d.request, 'gone', undefined, now); else if (st === 'wait') waits.add(d.id);
+      }
+      const ids = decideOwed(s, judged, (id) => s.queue.some((q) => q.id === id && q.state === 'pending'), now).filter((id) => !waits.has(id));
       if (ids.length) { s.queue.push({ id: newQueueId(), sessionId: s.session, kind: 'owed', state: 'pending', createdAt: now, owed: ids }); queued = true; }
     });
   } catch { /* the record could not be written: the next natural end decides */ }
@@ -4885,11 +4980,12 @@ async function pumpOnce(key: string): Promise<void> {
     // K1, K2: where each finished job stands, read before the write (a reply, a member's answer).
     const wheres = new Map<string, Where>();
     if (!solo) for (const q of items) { if (stepItem(state, q)) { const w = doneWhere(key, state, q); if (w) wheres.set(q.id, w); } }
-    if (!solo && (wheres.size || items.some((q) => owesItem(state, q)))) {
+    const heard = solo ? new Map<string, string>() : roomResults(key, state, items);
+    if (!solo && (wheres.size || heard.size || items.some((q) => owesItem(state, q)))) {
       state = await writeSuper(key, (s) => {
         const steps = settleStepDebts(s, items, wheres, Date.now());
         opened = openResultDebts(s, items, Date.now());
-        opened.debts.push(...steps);
+        opened.debts.push(...steps, ...openRoomDebts(s, items, heard, Date.now()));
       });
     }
     const batch = newBatchId();
@@ -7343,6 +7439,7 @@ export function _openEventTurnForTests(sessionId: string, batch: string, root: s
 }
 
 export function _resetSuperInbox(): void {
+  roomRequestProbe = null;
   _resetOwnerCardInbox();
   for (const m of [settleTimers, goneTimers, regraceTimers, sweeps, browserTimers, graceTimers, nudgeTimers]) { for (const t of m.values()) clearTimeout(t); m.clear(); }
   for (const f of superFirst.values()) clearTimeout(f.t);
