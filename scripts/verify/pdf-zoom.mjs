@@ -50,11 +50,14 @@ async function fixtures(browser) {
 /** The native buttons a WKWebView window floats over the page: drawn here, so a picture shows them. */
 const LIGHTS = `addEventListener('DOMContentLoaded', () => { const d = document.createElement('div'); d.id = 'mac-lights'; d.style.cssText = 'position:fixed;left:13px;top:14px;z-index:99999;display:flex;gap:8px;pointer-events:none'; for (const c of ['#ff5f57','#febc2e','#28c840']) { const s = document.createElement('i'); s.style.cssText = 'width:12px;height:12px;border-radius:50%;background:' + c; d.append(s); } document.body.append(d); });`;
 
+/** The post's PDF: the chat's chip on the Mac, a cell of its picture group on the phone. */
+const pdfFile = (page) => page.locator('[data-testid="answer-file"]:visible:has-text("status-1400.pdf"), .pg-present-preview-cell:visible:has(img[src*="status-1400.pdf"])').first();
+
 async function openPdf(page) {
   const row = page.locator('[data-testid="drawer-threads"]:visible').first();
   await until(page, async () => (await row.count()) > 0, 10000);
   await row.click();
-  const file = page.locator('[data-testid="threads-file"]:visible').filter({ hasText: 'status-1400.pdf' }).first();
+  const file = pdfFile(page);
   if (!(await until(page, async () => (await file.count()) > 0, 5000))) await page.getByText('14:00 status report').first().click();
   await until(page, async () => (await file.count()) > 0, 8000);
   await file.click();
@@ -285,7 +288,7 @@ async function main() {
         await page.screenshot({ path: join(OUT, 'after-dark-zoom.png') });
       }
       if (theme === 'light') {
-        await openPdf(page).catch(async () => { await page.locator('[data-testid="threads-file"]:visible').filter({ hasText: '.pdf' }).first().click(); });
+        await openPdf(page).catch(async () => { await pdfFile(page).click(); });
         await until(page, async () => (await page.locator('.pdf-page[data-drawn]').count()) > 0, 8000);
         await pinch(page, 300, 260, 2);
         await page.waitForTimeout(1500);

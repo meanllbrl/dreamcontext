@@ -16,6 +16,8 @@ Stable release: files in Slack.
 - **PDFs zoom on the Mac.** Pinch, Cmd with + / - / 0, or use the buttons. A PDF opened full window now starts under the title bar, so its top is no longer hidden.
 - **Apps open on a Mac without Node.** An App of your project starts with the Node that ships inside dreamcontext when the Mac has none of its own.
 - **Threads reads like the Super chat.** Posts use the same text style, pictures of one message open as one group, and sound and video play in place. On the Mac only the Threads row is selected while Threads is open, and the title bar keeps your project's name and page tabs.
+- **Change a routine in place.** `dreamcontext automations edit` now takes a new title, job or prompt, schedule and mode, and shows before and after. History and thread stay, so a routine no longer has to be deleted and made again. When an agent changes what a routine does, it still waits for your approval.
+- **Routines are set up with more care.** Before an agent creates one, it picks a fitting model, says when a run stops and what it does without asking, and asks whether paid tools may be used.
 
 ## [0.50.9] - 2026-12-22
 

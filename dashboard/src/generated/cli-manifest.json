@@ -1042,11 +1042,19 @@
     },
     {
       "path": "automations edit",
-      "desc": "Change a routine's condition, or what a job or a member may run through an app while nobody watches; the owner's approval card asks again when an agent changes it",
+      "desc": "Change a routine in place (its history and thread stay): title, job or prompt, schedule, mode, model, condition, app tools. The owner's approval card asks again when an agent changes what it does",
       "args": [
         "<slug>"
       ],
       "valueFlags": [
+        "--title",
+        "--job",
+        "--prompt",
+        "--prompt-file",
+        "--slot",
+        "--days",
+        "--at",
+        "--mode",
         "--app-tools",
         "--condition",
         "--wake-when",
