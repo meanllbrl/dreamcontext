@@ -331,7 +331,7 @@ import {
 } from './routes/agent-voice.js';
 import { handleVoiceSummary, handleVoiceSummaryAudio } from './routes/voice-summary.js';
 import { pruneTakes } from '../lib/voice/voiceLog.js';
-import { handleTakeOpen, handleTakeChunk, handleTakeStatus, handleTakeFinish, handleTakeAudio, handleTakeDelete, handleChipTakeKeep } from './routes/agent-voice-take.js';
+import { handleTakeOpen, handleTakeChunk, handleTakeStatus, handleTakeFinish, handleTakeAudio, handleTakeDelete, handleTakesList, handleTakesSettle, handleTakeClaim, handleTakeDelivered, handleChipTakeKeep } from './routes/agent-voice-take.js';
 import { handleAgentDownload } from './routes/agent-download.js';
 import { handleAgentChatOf, handleAgentSessionsGet, handleAgentSessionsPut, handleAgentWindowOrderPut } from './routes/agent-sessions.js';
 import { handleContextHandoffDefaultGet } from './routes/agent-handoff-default.js';
@@ -1050,6 +1050,11 @@ export function buildRouter(): Router {
   router.post('/api/agent/voice/take/:ref/finish', handleTakeFinish);
   router.get('/api/agent/voice/take/:ref/audio', handleTakeAudio);
   router.delete('/api/agent/voice/take/:ref', handleTakeDelete);
+  // The desktop app's own unfinished takes (offered in their chat after a quit): never the phone's.
+  router.get('/api/agent/voice/takes', handleTakesList);
+  router.post('/api/agent/voice/takes/settle', handleTakesSettle);
+  router.post('/api/agent/voice/take/:ref/claim', handleTakeClaim);
+  router.post('/api/agent/voice/take/:ref/delivered', handleTakeDelivered);
   router.post('/api/agent/voice/tts', handleVoiceTts);
   // A `dream-voice` block as a voice message (Mac and phone): made once, stored, played by ranges.
   router.post('/api/agent/voice/summary', handleVoiceSummary);

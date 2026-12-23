@@ -30,7 +30,7 @@ import {
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { wavHeader, wavFromPcm16 } from './wav.js';
+import { wavHeader, wavFromPcm16, resamplePcm16 } from './wav.js';
 import { normalizeLanguage } from './languageContext.js';
 /** A take ref (the same shape as the short-take store's `TAKE_REF_RE`, kept here so the two
  *  modules do not import each other). */
@@ -49,6 +49,11 @@ export const LONG_CHUNK_MAX_BYTES = 2 * 1024 * 1024;
 export const GARBLE_RESAY_MS = 30_000;
 
 const CONV_RE = /^[\w-]{1,64}$/;
+const BOX_MAX = 200;
+/** A composer's key as it may be stored: a thread's holds a colon, so it is no {@link CONV_RE}. */
+function boxOf(v: unknown): string | undefined {
+  return typeof v === 'string' && v.length > 0 && v.length <= BOX_MAX ? v : undefined;
+}
 const NO_CONV = '_';
 
 export type LongState = 'live' | 'transcribing' | 'done';
@@ -86,6 +91,16 @@ export interface LongRecord {
   garbled?: boolean;
   heard?: string;
   session?: string;
+  /** Recorded by the desktop app's own microphone (set from the socket, never from the body). */
+  origin?: 'mac';
+  /** The composer it was spoken in, as its draft is keyed. Data only: never part of a path. */
+  box?: string;
+  /** Its chat has no message yet, so a new empty chat may be the one that comes back for it. */
+  fresh?: boolean;
+  /** The server run whose page holds it; absent (or an earlier run) = free to be offered. */
+  held?: string;
+  /** Its words reached a message: never offered again. */
+  delivered?: boolean;
 }
 
 export function voiceNotesDir(home: string = homedir()): string {
@@ -156,6 +171,11 @@ export function readLongRecord(ref: unknown, home?: string): (LongRecord & { wav
       chars: typeof raw.chars === 'number' ? raw.chars : 0,
       ...(raw.garbled === true ? { garbled: true, heard: typeof raw.heard === 'string' ? raw.heard.slice(0, 200) : '' } : {}),
       ...(typeof raw.session === 'string' && raw.session ? { session: raw.session } : {}),
+      ...(raw.origin === 'mac' ? { origin: 'mac' as const } : {}),
+      ...(boxOf(raw.box) ? { box: boxOf(raw.box) } : {}),
+      ...(raw.fresh === true ? { fresh: true } : {}),
+      ...(typeof raw.held === 'string' && raw.held ? { held: raw.held } : {}),
+      ...(raw.delivered === true ? { delivered: true } : {}),
     };
     return { ...rec, wavPath: p.wav, jsonPath: p.json };
   } catch {
@@ -178,7 +198,7 @@ export function patchLongRecord(ref: string, patch: Partial<LongRecord>, home?: 
 }
 
 /** Open a live take: an empty WAV and its record in the chat's folder. Returns the ref. */
-export function openLongTake(o: { contextRoot: string; conv?: unknown; ui?: unknown }, home?: string, now: number = Date.now()): string {
+export function openLongTake(o: { contextRoot: string; conv?: unknown; ui?: unknown; mac?: { box?: unknown; fresh?: unknown } }, home?: string, now: number = Date.now()): string {
   const conv = typeof o.conv === 'string' && CONV_RE.test(o.conv) ? o.conv : undefined;
   const ui = normalizeLanguage(o.ui) ?? undefined;
   ensureDir(voiceNotesDir(home));
@@ -186,11 +206,15 @@ export function openLongTake(o: { contextRoot: string; conv?: unknown; ui?: unkn
   ensureDir(dir);
   const ref = `vt_${randomBytes(16).toString('hex')}`;
   writeFileSync(join(dir, `${ref}.wav`), wavHeader(0, LONG_TAKE_RATE), { mode: 0o600 });
-  writeRecord(join(dir, `${ref}.json`), {
+  const box = boxOf(o.mac?.box);
+  const rec: LongRecord = {
     ref, kind: 'long', contextRoot: o.contextRoot, ...(conv ? { conv } : {}), ...(ui ? { ui } : {}),
     openedAt: now, createdAt: now, state: 'live', bytes: 0,
     language: null, primary: null, quality: 'suspect', passes: 1, chars: 0,
-  });
+    ...(o.mac ? { origin: 'mac' as const, held: SERVER_RUN, ...(box ? { box } : {}), ...(o.mac.fresh === true ? { fresh: true } : {}) } : {}),
+  };
+  writeRecord(join(dir, `${ref}.json`), rec);
+  if (o.mac) macTakes(home).add(ref);
   return ref;
 }
 
@@ -229,11 +253,187 @@ export function appendChunk(ref: string, at: number, data: Buffer, contextRoot: 
 
 /** The owner threw the take away (the recorder's delete). Only a live one, only his vault's. */
 export function deleteLongTake(ref: string, contextRoot: string, home?: string): boolean {
+  takeInRest(ref, home);
   const rec = readLongRecord(ref, home);
   if (!rec || rec.contextRoot !== contextRoot || rec.state !== 'live') return false;
   rmSync(rec.wavPath, { force: true });
   rmSync(rec.jsonPath, { force: true });
+  macTakes(home).delete(ref);
   return true;
+}
+
+// ─── The Mac's own takes: held by a page, let go by the shell, offered whole ─────────────
+//
+// The desktop shell keeps what the store has not confirmed, and writes it to ONE file when the
+// page loses the take, however it does (`desktop/src-tauri/src/mic.rs` `let_go`). That file is
+// the release: until it is taken in here, nobody is offered the take.
+
+/** This run of the server. A take held by an earlier run is held by nobody. */
+export const SERVER_RUN = randomBytes(8).toString('hex');
+
+/** Under this a take left behind is a slip of the finger, not offered. */
+export const OFFER_MIN_MS = 1000;
+
+const REST_NAME_RE = /^(vt_[0-9a-f]{32})\.(\d{1,15})\.f32$/;
+const REST_HEADER = 16;
+/** Three hours at 192 kHz would not fit in memory; a rest is what the store had not confirmed yet. */
+const REST_MAX_BYTES = 1024 * 1024 * 1024;
+
+export function restDir(home?: string): string {
+  return join(voiceNotesDir(home), 'rest');
+}
+
+/** The refs of every Mac take on disk, read once per server run and home, then kept by open and
+ *  delete: a composer that mounts must not walk years of voice notes. */
+const macIndex = new Map<string, Set<string>>();
+function macTakes(home?: string): Set<string> {
+  const root = voiceNotesDir(home);
+  const known = macIndex.get(root);
+  if (known) return known;
+  const refs = new Set<string>();
+  let convs: string[] = [];
+  try { convs = readdirSync(root); } catch { /* no voice notes yet */ }
+  for (const c of convs) {
+    if (c === 'rest' || (c !== NO_CONV && !CONV_RE.test(c))) continue;
+    let files: string[];
+    try { files = readdirSync(join(root, c)); } catch { continue; }
+    for (const f of files) {
+      if (!f.endsWith('.json')) continue;
+      const rec = readLongRecord(f.slice(0, -5), home);
+      if (rec?.origin === 'mac' && !rec.delivered) refs.add(rec.ref);
+    }
+  }
+  macIndex.set(root, refs);
+  return refs;
+}
+
+/** A rest file's samples as 16 kHz PCM16, or null when it is no rest file. */
+function restPcm(path: string): Buffer | null {
+  const st = lstatSync(path);
+  if (!st.isFile() || st.size < REST_HEADER || st.size > REST_MAX_BYTES) return null;
+  const raw = readFileSync(path);
+  const rate = raw.readUInt32LE(0);
+  const n = Math.floor((raw.length - REST_HEADER) / 4);
+  if (n === 0) return Buffer.alloc(0);
+  if (rate < 8000 || rate > 768_000) return null;
+  const pcm = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) {
+    const v = raw.readFloatLE(REST_HEADER + i * 4);
+    const s = Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
+    pcm.writeInt16LE(Math.round(s * (s < 0 ? 0x8000 : 0x7fff)), i * 2);
+  }
+  return resamplePcm16(pcm, rate, LONG_TAKE_RATE);
+}
+
+/**
+ * Take in what the shell wrote for the takes it let go of: `ref`'s, or everybody's. Runs FIRST in
+ * list, claim, finish and delete, every time: a rest can arrive at any moment. With nothing there
+ * it costs one directory read. A rest that could not be appended stays for the next time.
+ * Returns the takes that still wait for theirs: they are not offered yet.
+ */
+export function takeInRest(only: string | null = null, home?: string): Set<string> {
+  const waiting = new Set<string>();
+  const dir = restDir(home);
+  let names: string[];
+  try {
+    if (!lstatSync(dir).isDirectory()) return waiting;
+    names = readdirSync(dir);
+  } catch { return waiting; }
+  const byRef = new Map<string, Array<{ at: number; path: string }>>();
+  for (const name of names) {
+    const m = REST_NAME_RE.exec(name);
+    if (!m || (only && m[1] !== only)) continue;
+    byRef.set(m[1], [...(byRef.get(m[1]) ?? []), { at: Number(m[2]), path: join(dir, name) }]);
+  }
+  for (const [ref, files] of byRef) {
+    const drop = () => { for (const f of files) rmSync(f.path, { force: true }); };
+    try {
+      const rec = readLongRecord(ref, home);
+      // Deleted by the owner, or already in a message: the end of it is wanted by nobody.
+      if (!rec || rec.delivered) { drop(); continue; }
+      // A paused take that went on leaves two: the earlier one first.
+      files.sort((a, b) => a.at - b.at);
+      let whole = true;
+      for (const f of files) {
+        const pcm = restPcm(f.path);
+        if (!pcm) { rmSync(f.path, { force: true }); continue; }
+        if (!appendRest(ref, f.at, pcm, rec.contextRoot, home)) { whole = false; break; }
+      }
+      if (!whole) { waiting.add(ref); continue; }
+      patchLongRecord(ref, { held: undefined }, home);
+      drop();
+    } catch { waiting.add(ref); /* the disk said no: the files stay for the next time */ }
+  }
+  return waiting;
+}
+
+/** One rest at its place. False: not now (a transcription of the take is running). */
+function appendRest(ref: string, at: number, pcm: Buffer, contextRoot: string, home?: string): boolean {
+  const cur = readLongRecord(ref, home);
+  if (!cur) return true;
+  const end = Math.min(at + pcm.length, LONG_TAKE_MAX_BYTES);
+  if (end <= cur.bytes || at % 2 !== 0) return true;
+  if (cur.state !== 'live') {
+    // Closed without its last words: it is opened again, so they are written out too.
+    if (longJobRunning(ref)) return false;
+    patchLongRecord(ref, { state: 'live', parts: undefined, text: undefined, garbled: undefined, heard: undefined }, home);
+  }
+  // A hole cannot happen (the shell forgets only what is confirmed here), but were there one, the
+  // words after it are worth more than the refusal.
+  if (at > cur.bytes && !appendChunk(ref, cur.bytes, Buffer.alloc(at - cur.bytes), contextRoot, home).ok) return false;
+  return appendChunk(ref, at, pcm.subarray(0, end - at), contextRoot, home).ok;
+}
+
+/** Nobody in this run of the server is recording or sending it. */
+function isFree(rec: LongRecord): boolean {
+  return !rec.held || rec.held !== SERVER_RUN;
+}
+
+/**
+ * The takes a composer offers ("Unfinished recording"), oldest first: this project's, spoken into
+ * this same box, whole and held by nobody. `fresh`: the asker is a chat with no message, so one
+ * from a chat that never had any may be its too (that chat may no longer exist to come back to).
+ */
+export function freeMacTakes(o: { contextRoot: string; box?: string; fresh?: boolean }, home?: string): LongRecord[] {
+  const waiting = takeInRest(null, home);
+  const out: LongRecord[] = [];
+  for (const ref of macTakes(home)) {
+    const rec = readLongRecord(ref, home);
+    if (!rec || rec.origin !== 'mac' || rec.contextRoot !== o.contextRoot) continue;
+    if (rec.delivered || rec.session || waiting.has(ref) || !isFree(rec) || msOfBytes(rec.bytes) < OFFER_MIN_MS) continue;
+    if (!(o.box && rec.box === o.box) && !(o.fresh && rec.fresh)) continue;
+    out.push(rec);
+  }
+  return out.sort((a, b) => a.openedAt - b.openedAt);
+}
+
+/** Take a free one for Send or Delete. Synchronous, so of two windows exactly one gets it. */
+export function claimMacTake(ref: string, contextRoot: string, home?: string): 'ok' | 'taken' | 'unknown' {
+  const waiting = takeInRest(ref, home);
+  const rec = readLongRecord(ref, home);
+  if (!rec || rec.origin !== 'mac' || rec.contextRoot !== contextRoot) return 'unknown';
+  if (rec.delivered || waiting.has(ref) || !isFree(rec)) return 'taken';
+  patchLongRecord(ref, { held: SERVER_RUN }, home);
+  return 'ok';
+}
+
+/** Its words are in a message (or it held none): the file stays, the offer ends. */
+export function deliveredMacTake(ref: string, contextRoot: string, home?: string): boolean {
+  const rec = readLongRecord(ref, home);
+  if (!rec || rec.origin !== 'mac' || rec.contextRoot !== contextRoot) return false;
+  patchLongRecord(ref, { delivered: true, held: undefined }, home);
+  macTakes(home).delete(ref);
+  return true;
+}
+
+/** This box's chat got its first message: from now on its takes are its own, no new chat's. */
+export function settleMacBox(box: unknown, contextRoot: string, home?: string): void {
+  const key = boxOf(box);
+  if (!key) return;
+  for (const ref of macTakes(home)) {
+    const rec = readLongRecord(ref, home);
+    if (rec?.fresh && rec.box === key && rec.contextRoot === contextRoot) patchLongRecord(ref, { fresh: undefined }, home);
+  }
 }
 
 export function msOfBytes(bytes: number): number {
@@ -428,6 +628,7 @@ export function finishLongTake(
 ): Promise<LongRecord | null> {
   const running = jobs.get(ref);
   if (running) return running;
+  takeInRest(ref, deps.home);
   const rec = readLongRecord(ref, deps.home);
   if (!rec) return Promise.resolve(null);
   if (rec.state === 'done') return Promise.resolve(rec);

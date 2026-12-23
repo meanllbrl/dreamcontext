@@ -11,6 +11,13 @@
  *   GET    /api/agent/voice/take/:ref/audio      the WAV, with byte ranges (iOS plays media only so)
  *   DELETE /api/agent/voice/take/:ref            the owner threw a live take away
  *
+ * and, for the desktop app's own microphone only (never the phone):
+ *
+ *   GET    /api/agent/voice/takes?box=&fresh=1   the unfinished takes this composer may offer
+ *   POST   /api/agent/voice/takes/settle         { box }: its chat has a message now
+ *   POST   /api/agent/voice/take/:ref/claim      take one for Send or Delete (409: another did)
+ *   POST   /api/agent/voice/take/:ref/delivered  its words are in a message: never offered again
+ *
  * POSTURE. Desktop-only like every voice route; vault-SCOPED (a take belongs to the vault it was
  * opened in and every route checks it); reached from the phone through the tunnel's route policy
  * (`route-policy.ts`). A ref is 128 random bits and never a path: `longTake.ts` validates it
@@ -27,7 +34,7 @@ import { isPhoneSocket } from '../phone-origin.js';
 import { VoiceGate, MAX_STT_BYTES, PHONE_MAX_STT_BYTES } from '../../lib/voice/limits.js';
 import {
   openLongTake, appendChunk, readLongRecord, deleteLongTake, finishLongTake, longTakeStatus,
-  longJobRunning, longTakeAudioSize, LONG_CHUNK_MAX_BYTES, type PartTranscriber,
+  longJobRunning, longTakeAudioSize, freeMacTakes, claimMacTake, deliveredMacTake, settleMacBox, msOfBytes, LONG_CHUNK_MAX_BYTES, type PartTranscriber,
 } from '../../lib/voice/longTake.js';
 import { transcribeWithRetry } from '../../lib/voice/transcribe.js';
 import { transcribeCloud } from '../../lib/voice/openrouter.js';
@@ -180,7 +187,9 @@ export async function handleTakeOpen(req: IncomingMessage, res: ServerResponse, 
   await withGate(req, res, async () => {
     const body = (await parseJsonBody(req).catch(() => null)) ?? {};
     let ref: string;
-    try { ref = openLongTake({ contextRoot, conv: body.conv, ui: body.ui }); } catch {
+    // Whose recorder it is comes from the socket: only this Mac's own page opens a Mac take.
+    const mac = !isPhoneSocket(req) && body.mac === true ? { box: body.box, fresh: body.fresh } : undefined;
+    try { ref = openLongTake({ contextRoot, conv: body.conv, ui: body.ui, ...(mac ? { mac } : {}) }); } catch {
       sendError(res, 500, 'write_failed', 'The recording could not be stored on this Mac.');
       return;
     }
@@ -248,6 +257,41 @@ export async function handleTakeDelete(req: IncomingMessage, res: ServerResponse
     logVoiceEvent({ kind: 'long-take', event: 'deleted', ref: rec.ref });
     sendJson(res, 200, { ok: true });
   });
+}
+
+/** This Mac's own page, never the phone (the tunnel's route policy says so too). */
+function macOnly(req: IncomingMessage, res: ServerResponse): boolean {
+  if (!gated(res)) return false;
+  if (isPhoneSocket(req)) { sendError(res, 403, 'mac_only', 'Only the desktop app has these recordings.'); return false; }
+  return true;
+}
+
+export async function handleTakesList(req: IncomingMessage, res: ServerResponse, _p: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!macOnly(req, res)) return;
+  const q = new URL(req.url || '/', 'http://localhost').searchParams;
+  const takes = freeMacTakes({ contextRoot, box: q.get('box') ?? undefined, fresh: q.get('fresh') === '1' });
+  sendJson(res, 200, { takes: takes.map((t) => ({ ref: t.ref, ms: msOfBytes(t.bytes), state: t.state })) });
+}
+
+export async function handleTakesSettle(req: IncomingMessage, res: ServerResponse, _p: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!macOnly(req, res)) return;
+  const body = (await parseJsonBody(req).catch(() => null)) ?? {};
+  settleMacBox(body.box, contextRoot);
+  sendJson(res, 200, { ok: true });
+}
+
+export async function handleTakeClaim(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!macOnly(req, res)) return;
+  const got = claimMacTake(params.ref, contextRoot);
+  if (got === 'unknown') { sendError(res, 404, 'unknown_take', 'No such voice recording.'); return; }
+  if (got === 'taken') { sendError(res, 409, 'taken', 'Another window has this recording.'); return; }
+  sendJson(res, 200, { ok: true });
+}
+
+export async function handleTakeDelivered(req: IncomingMessage, res: ServerResponse, params: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!macOnly(req, res)) return;
+  if (!deliveredMacTake(params.ref, contextRoot)) { sendError(res, 404, 'unknown_take', 'No such voice recording.'); return; }
+  sendJson(res, 200, { ok: true });
 }
 
 /**

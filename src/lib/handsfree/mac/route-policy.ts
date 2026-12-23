@@ -566,6 +566,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/agent/voice/take/:ref/finish': allow(`${CHAT}: close a voice message and transcribe it in parts with this Mac's chosen dictation engine`),
   'GET /api/agent/voice/take/:ref/audio': allow(`${CHAT}: play back a voice message the owner sent from this project (audio/wav, byte ranges); side-effect free`, 'media'),
   'DELETE /api/agent/voice/take/:ref': allow(`${CHAT}: throw away a voice message still being recorded (a sent one is kept)`),
+  // The desktop app's own unfinished recordings: listed, claimed and closed on this Mac only.
+  'GET /api/agent/voice/takes': deny(VOICE),
+  'POST /api/agent/voice/takes/settle': deny(VOICE),
+  'POST /api/agent/voice/take/:ref/claim': deny(VOICE),
+  'POST /api/agent/voice/take/:ref/delivered': deny(VOICE),
   'POST /api/agent/voice/tts': deny(VOICE),
   // An agent's `dream-voice` answer as a voice message on the phone too (owner 2026-12-12, "Dinleyemiyorum"):
   // the audio goes back to the requester, never to this Mac's speaker; made once per text and
