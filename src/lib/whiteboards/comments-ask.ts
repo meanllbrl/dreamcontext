@@ -1,4 +1,5 @@
 import { listComments, type BoardComment, type CommentBy } from './comments.js';
+import { commentPictureFiles } from './comment-pictures.js';
 import { boardFileRelPath } from './files.js';
 import { readWhiteboard } from './store.js';
 import { cleanName } from './text-guard.js';
@@ -57,7 +58,7 @@ export interface AskPlace {
   /** Why no frame could be made (no ffmpeg, the version is gone). */
   note?: string;
 }
-export interface AskReply { author: string; guest: boolean; by: CommentBy; at: string; text: string }
+export interface AskReply { author: string; guest: boolean; by: CommentBy; at: string; text: string; pictures?: string[] }
 export interface AskComment {
   id: string;
   n: number;
@@ -69,6 +70,8 @@ export interface AskComment {
   on: AskOn | null;
   place?: AskPlace;
   text: string;
+  /** The pictures left with it, absolute paths to open. */
+  pictures?: string[];
   replies: AskReply[];
 }
 export interface AskList { rules: string[]; comments: AskComment[]; unknown: string[]; reply: string; pointer?: string }
@@ -162,6 +165,10 @@ export function commentsForAgent(root: string, slug: string, ids: readonly strin
     }
     return on;
   };
+  const picturesOf = (ids: string[] | undefined): { pictures?: string[] } => {
+    const files = commentPictureFiles(root, slug, ids);
+    return files.length ? { pictures: files } : {};
+  };
   const comments = picked.map((c): AskComment => ({
     id: c.id,
     n: n.get(c.id)!,
@@ -173,7 +180,8 @@ export function commentsForAgent(root: string, slug: string, ids: readonly strin
     on: studio ? null : onOf(c),
     ...(studio ? { place: studio.place(c) } : {}),
     text: c.text,
-    replies: c.replies.map((r) => ({ author: cleanName(r.author) || 'Someone', guest: r.by === 'guest', by: r.by, at: r.at, text: r.text })),
+    ...picturesOf(c.pictures),
+    replies: c.replies.map((r) => ({ author: cleanName(r.author) || 'Someone', guest: r.by === 'guest', by: r.by, at: r.at, text: r.text, ...picturesOf(r.pictures) })),
   }));
   const anyGuest = comments.some((c) => c.guest || c.replies.some((r) => r.guest));
   const flow = boardDesignRole(frontmatter) === 'flow';
@@ -203,8 +211,8 @@ export function renderCommentsForAgent(list: AskList): string {
       if (c.place.layers?.length) lines.push(`   layers on screen: ${c.place.layers.join(', ')}`);
       if (c.place.note) lines.push(`   (${c.place.note})`);
     }
-    lines.push(quotedLines(c.text, '   '));
-    for (const r of c.replies) lines.push(`   ↳ ${who(r)} ${r.at}:`, quotedLines(r.text, '     '));
+    lines.push(quotedLines(c.text, '   '), ...(c.pictures ?? []).map((p) => `   picture (open it): ${p}`));
+    for (const r of c.replies) lines.push(`   ↳ ${who(r)} ${r.at}:`, quotedLines(r.text, '     '), ...(r.pictures ?? []).map((p) => `     picture (open it): ${p}`));
   }
   lines.push('', list.reply);
   return lines.join('\n');

@@ -84,11 +84,11 @@ const clickIn = async (page, sel, fx, fy) => {
   await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy);
   return b;
 };
-const post = async (page, scope, text) => {
-  const input = page.locator(`${scope} .dsn-draft input`).first();
+const post = async (page, text) => {
+  const input = page.locator('.std-cmt textarea').first();
   if (!(await input.isVisible().catch(() => false))) return false;
   await input.fill(text);
-  await page.locator(`${scope} .dsn-draft button[type="submit"]`).first().click({ timeout: 5_000 }).catch(() => {});
+  await page.locator('.std-cmt .chat-cmp-send').first().click({ timeout: 5_000 }).catch(() => {});
   return page.locator('.dsn-thread', { hasText: text }).first().waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false);
 };
 
@@ -127,13 +127,13 @@ async function steps(page, w) {
       await sleep(500);
       await clickIn(page, '.dsn-device-screen', 0.4, 0.3);
       const t1 = `takvim nokta ${tag}`;
-      if (!(await post(page, '', t1))) miss('screen point comment did not show in the panel', w);
+      if (!(await post(page, t1))) miss('screen point comment did not show in the panel', w);
       const ov = page.locator('.dsn-device-screen .std-overlay, .dsn-stage .std-overlay').first();
       const ob = await ov.boundingBox().catch(() => null);
       if (ob) { await page.mouse.move(ob.x + ob.width / 2, ob.y + ob.height / 2); await page.mouse.wheel(0, 600); await sleep(700); }
       await clickIn(page, '.dsn-device-screen', 0.5, 0.8);
       const t2 = `takvim kaydirilmis ${tag}`;
-      if (!(await post(page, '', t2))) miss('scrolled screen comment did not show in the panel', w);
+      if (!(await post(page, t2))) miss('scrolled screen comment did not show in the panel', w);
       const file = commentsOf(FLOW).filter((c) => c.text === t1 || c.text === t2);
       if (file.length !== 2) miss(`screen comments in ${FLOW}.comments.json: ${file.length} of 2`, w);
       const scrolled = file.find((c) => c.text === t2);
@@ -166,7 +166,7 @@ async function steps(page, w) {
       await sleep(400);
       await clickIn(page, '[data-testid="dsn-overlay-light"]', 0.3, 0.4);
       const p1 = `parca nokta ${tag}`;
-      if (!(await post(page, '.dsn-specimen', p1))) miss('part point comment did not show', w);
+      if (!(await post(page, p1))) miss('part point comment did not show', w);
       const ob = await page.locator('[data-testid="dsn-overlay-dark"]').boundingBox().catch(() => null);
       if (ob) {
         await page.mouse.move(ob.x + ob.width * 0.2, ob.y + ob.height * 0.2);
@@ -175,7 +175,7 @@ async function steps(page, w) {
         await page.mouse.up();
       }
       const p2 = `parca bolge ${tag}`;
-      if (!(await post(page, '.dsn-specimen', p2))) miss('part region comment did not show', w);
+      if (!(await post(page, p2))) miss('part region comment did not show', w);
       const lightMarks = await page.locator('[data-testid="dsn-overlay-light"] .std-pin, [data-testid="dsn-overlay-light"] .std-region:not(.std-region--drag)').count();
       const darkRegions = await page.locator('[data-testid="dsn-overlay-dark"] .std-region:not(.std-region--drag)').count();
       const darkPins = await page.locator('[data-testid="dsn-overlay-dark"] .std-pin').count();
@@ -203,11 +203,11 @@ async function steps(page, w) {
       const token = ((await bubble.getAttribute('data-testid').catch(() => '')) ?? '').replace('dsn-token-bubble-', '');
       await bubble.click().catch(() => miss('no token bubble', w));
       const k1 = `tema token ${tag}`;
-      if (!(await post(page, '.dsn-tokens', k1))) miss('token comment did not show', w);
+      if (!(await post(page, k1))) miss('token comment did not show', w);
       await page.locator('[data-testid="dsn-comment-toggle"]').first().click().catch(() => miss('no Comment toggle on the theme page', w));
       await sleep(400);
       const k2 = `tema butun ${tag}`;
-      if (!(await post(page, '.dsn-tokens', k2))) miss('whole-theme comment did not show', w);
+      if (!(await post(page, k2))) miss('whole-theme comment did not show', w);
       const sys = commentsOf(SYS);
       const a = sys.find((c) => c.text === k1);
       const b = sys.find((c) => c.text === k2);

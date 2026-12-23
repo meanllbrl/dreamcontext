@@ -7,6 +7,7 @@ import { safeChildPath } from '../../server/safe-path.js';
 import { realPath } from '../real-path.js';
 import { listWhiteboards, readWhiteboard, resolveWhiteboardPath, withBoardLock } from './store.js';
 import { designRoleOf } from './design.js';
+import { keepCommentPictures, readPictureIds } from './comment-pictures.js';
 import { WhiteboardNotFoundError, WhiteboardTooLargeError, WhiteboardValidationError } from './errors.js';
 
 /**
@@ -37,6 +38,8 @@ export interface CommentReply {
   by: CommentBy;
   at: string;
   text: string;
+  /** Pictures left with it: file ids in the board's `files/` (comment-pictures.ts). */
+  pictures?: string[];
 }
 
 export interface BoardComment {
@@ -66,6 +69,8 @@ export interface BoardComment {
   scheme?: CommentScheme;
   token?: string;
   text: string;
+  /** Pictures left with it: file ids in the board's `files/` (comment-pictures.ts). */
+  pictures?: string[];
   resolvedAt?: string;
   replies: CommentReply[];
 }
@@ -130,13 +135,16 @@ function readBy(raw: unknown): CommentBy {
   return raw === 'agent' || raw === 'guest' ? raw : 'owner';
 }
 
+/** The field as it is stored: absent when there is none, so an old comment's bytes never change. */
+const withPictures = (ids: string[]): { pictures?: string[] } => (ids.length ? { pictures: ids } : {});
+
 function readReply(raw: unknown): CommentReply | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   const text = cleanText(r.text);
   const at = isoOr(r.at, null);
   if (typeof r.id !== 'string' || !ID_RE.test(r.id) || text === null || at === null) return null;
-  return { id: r.id, author: cleanAuthor(r.author), by: readBy(r.by), at, text };
+  return { id: r.id, author: cleanAuthor(r.author), by: readBy(r.by), at, text, ...withPictures(readPictureIds(r.pictures)) };
 }
 
 function readComment(raw: unknown): BoardComment | null {
@@ -155,7 +163,7 @@ function readComment(raw: unknown): BoardComment | null {
   }
   const size = readSize(r.size);
   if (size) out.size = size;
-  Object.assign(out, readPlace(r));
+  Object.assign(out, readPlace(r), withPictures(readPictureIds(r.pictures)));
   const resolved = isoOr(r.resolvedAt, null);
   if (resolved) out.resolvedAt = resolved;
   const seen = new Set<string>();
@@ -293,13 +301,31 @@ function needText(raw: unknown): string {
   return t;
 }
 
+/** Pictures the owner's composer uploaded: their paths, and the project they must be inside. */
+export interface CommentPicturesInput { pictures?: unknown; projectRoot?: string }
+
+/** What a comment with only a picture says: an older version drops a comment with no words. */
+export const PICTURE_ONLY_TEXT = 'See the picture.';
+
+const picturePaths = (input: CommentPicturesInput): unknown[] => {
+  if (input.pictures === undefined || input.pictures === null || !input.projectRoot) return [];
+  if (!Array.isArray(input.pictures)) throw new WhiteboardValidationError('pictures is a list of file paths');
+  return input.pictures;
+};
+const textOf = (input: { text: unknown } & CommentPicturesInput): string =>
+  (picturePaths(input).length > 0 && cleanText(input.text) === null ? PICTURE_ONLY_TEXT : needText(input.text));
+const keepPictures = (root: string, slug: string, input: CommentPicturesInput) => {
+  const paths = picturePaths(input);
+  return withPictures(paths.length ? keepCommentPictures(root, slug, input.projectRoot!, paths) : []);
+};
+
 function find(list: BoardComment[], id: unknown): BoardComment {
   const c = typeof id === 'string' ? list.find((x) => x.id === id) : undefined;
   if (!c) throw new WhiteboardNotFoundError(`no comment '${String(id)}' on this board`);
   return c;
 }
 
-export interface AddCommentInput {
+export interface AddCommentInput extends CommentPicturesInput {
   text: unknown;
   x?: unknown;
   y?: unknown;
@@ -415,7 +441,7 @@ function studioPlace(
  */
 export async function addComment(root: string, slug: string, raw: AddCommentInput): Promise<BoardComment> {
   const input = outward(root, raw);
-  const text = needText(input.text);
+  const text = textOf(input);
   let x = num(input.x);
   let y = num(input.y);
   let anchor: Pick<BoardComment, 'elementId' | 'ox' | 'oy'> = {};
@@ -446,6 +472,7 @@ export async function addComment(root: string, slug: string, raw: AddCommentInpu
     ...(readSize(input.size) ? { size: readSize(input.size)! } : {}),
     ...place.fields,
     text,
+    ...keepPictures(root, slug, input),
     replies: [],
   };
   return mutateComments(root, slug, (list) => ({ list: [...list, comment], out: comment }));
@@ -455,13 +482,16 @@ export async function replyToComment(
   root: string,
   slug: string,
   id: unknown,
-  raw: { text: unknown; author: string; by: CommentBy; home?: string },
+  raw: { text: unknown; author: string; by: CommentBy; home?: string } & CommentPicturesInput,
 ): Promise<BoardComment> {
   const input = outward(root, raw);
-  const text = needText(input.text);
+  const text = textOf(input);
+  // No picture is copied for a comment that is not there.
+  find(listComments(root, slug), id);
+  const pictures = keepPictures(root, slug, input);
   return mutateComments(root, slug, (list) => {
     const c = find(list, id);
-    c.replies = [...c.replies, { id: newCommentId(), author: cleanAuthor(input.author), by: input.by, at: new Date().toISOString(), text }];
+    c.replies = [...c.replies, { id: newCommentId(), author: cleanAuthor(input.author), by: input.by, at: new Date().toISOString(), text, ...pictures }];
     return { list, out: c };
   });
 }
@@ -540,6 +570,7 @@ function mergeOne(b: BoardComment | undefined, o: BoardComment, t: BoardComment)
     y: pick(b?.y, o.y, t.y),
     text: pick(b?.text, o.text, t.text),
     replies,
+    ...withPictures(pick(b?.pictures ?? [], o.pictures ?? [], t.pictures ?? [])),
   };
   // The prototype size and the Studio place (C2 studio) take the side that changed them.
   const placeOf = (c: BoardComment | undefined) => (c ? { size: c.size, w: c.w, h: c.h, t: c.t, version: c.version, layer: c.layer, scheme: c.scheme, token: c.token } : null);

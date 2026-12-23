@@ -4,7 +4,7 @@
  * resolve, the replies, and one button that sends the open ones to Claude. Narrow, it is the
  * bottom sheet with a peeking head.
  */
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useVault } from '../../../context/VaultContext';
 import { useI18n } from '../../../context/I18nContext';
 import type { BoardComment } from '../../../hooks/useBoardComments';
@@ -15,8 +15,8 @@ import { studioCommentsMessage, type StudioCommentsKind } from '../../../compone
 import { commentSig, readSent, recordFor, keepSent, unsentComments, withSent, readSentTarget, keepSentTarget, sendButtonLabel, TARGET_NAME, type SendTarget, type SentRecord } from '../../../components/whiteboard/commentsSentLogic';
 import { commentsLive, commentsTrackKey, parseCommentsTrack, presenceFor, type CommentsTrack } from '../../../components/whiteboard/commentsAskLogic';
 import '../../../components/whiteboard/BoardComments.css';
-import { useEscCancel } from './useEscCancel';
-import { escAction, showSend } from './commentDrafts';
+import { showSend } from './commentDrafts';
+import { CommentPictures } from './SpotComments';
 import { fmt } from '../designModel';
 
 /** The one comment icon of every Studio page (neutral, the text colour). */
@@ -166,36 +166,10 @@ export function ThreadStatus({ s }: { s: 'queued' | 'working' | 'done' | null })
   return <span className="dsn-chip std-thread-status" data-state={s} data-testid={`std-thread-${s}`}>{s === 'done' ? <span aria-hidden>✓</span> : <span className="wbc-cask-spin" aria-hidden />}{t(`studio.thread.${s}`)}</span>;
 }
 
-/** A comment being written: its text, whether it is on its way, why the last post failed. */
-export interface DraftText { text: string; busy: boolean; error: string | null }
-
-/**
- * The one field a new comment is typed into (a part's specimen, a theme row): Enter posts, Esc
- * drops it, a failed post keeps the text and says so. `style` places it (absolute on a specimen).
- */
-export function CommentDraft({ passive = false, draft, onText, onPost, onCancel, style, testId = 'dsn-draft' }: { passive?: boolean; draft: DraftText; onText: (v: string) => void; onPost: () => void; onCancel: () => void; style?: CSSProperties; testId?: string }) {
-  const { t } = useI18n();
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (!passive) input.current?.focus(); }, [passive]);
-  const [focused, setFocused] = useState(false);
-  // Esc never drops typed text (it only leaves the field); an empty composer closes. Discard is the ✕.
-  useEscCancel(!passive ? (!draft.text.trim() || focused) : (!!draft.text && focused), () => { if (escAction(draft.text) === 'blur') input.current?.blur(); else onCancel(); });
-  return (
-    <form className="dsn-draft" style={style} data-testid={testId} data-error={draft.error ? '' : undefined} onSubmit={(e) => { e.preventDefault(); onPost(); }}>
-      <div className="dsn-draft-row">
-        <input name="t" ref={input} placeholder={t('studio.addComment')} aria-label={t('studio.comment')} value={draft.text} disabled={draft.busy}
-          onChange={(e) => onText(e.target.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-          />
-        {draft.text && !draft.busy && <button type="button" aria-label={t('studio.discard')} title={t('studio.discard')} data-testid={`${testId}-discard`} onClick={onCancel}>✕</button>}
-        <button type="submit" aria-label={t('studio.post')} disabled={draft.busy || !draft.text.trim()}>↑</button>
-      </div>
-      {draft.error && <p className="dsn-draft-error" role="alert" title={draft.error}>{t('studio.notSent')}</p>}
-    </form>
-  );
-}
-
 export interface CommentsPanelProps {
-  /** A flow keeps one composer in the panel as the selected screen changes. */
+  /** The board the comments are on (their pictures are its files). */
+  board: string;
+  /** Under the list: a flow's comment on the whole screen. */
   composer?: ReactNode;
   flowReview?: boolean;
   open: readonly BoardComment[];
@@ -214,7 +188,7 @@ export interface CommentsPanelProps {
   testId?: string;
 }
 
-export function CommentsPanel({ composer, flowReview, open, resolved, focusId, onFocus, meta, other, onResolve, send, narrow, sheetOpen, setSheetOpen, testId = 'dsn-comments' }: CommentsPanelProps) {
+export function CommentsPanel({ board, composer, flowReview, open, resolved, focusId, onFocus, meta, other, onResolve, send, narrow, sheetOpen, setSheetOpen, testId = 'dsn-comments' }: CommentsPanelProps) {
   const { t } = useI18n();
   const [filter, setFilter] = useState<'open' | 'resolved'>('open');
   // A newly focused open thread (one just posted) is shown, never hidden under Resolved.
@@ -247,11 +221,12 @@ export function CommentsPanel({ composer, flowReview, open, resolved, focusId, o
           <article key={c.id} tabIndex={0} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onFocus(c); } }} className="dsn-thread" data-work={send.of(c) ?? undefined} data-focus={focusId === c.id ? '' : undefined} data-other={other?.(c) ? '' : undefined} onClick={() => onFocus(c)}>
             <div className="dsn-thread-head"><span className="dsn-avatar">{c.author.charAt(0).toUpperCase()}<i>{i + 1}</i></span><b>{c.author}</b><time>{new Date(c.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
             <p>{c.text}</p>
+            <CommentPictures slug={board} ids={c.pictures} />
             <div className="dsn-thread-meta">{meta(c)}<ThreadStatus s={send.of(c)} />
               {!c.resolvedAt && <button type="button" className="dsn-link" onClick={(e) => { e.stopPropagation(); onResolve(c.id); }}>{t('studio.resolve')}</button>}
             </div>
             {c.replies.map((r) => (
-              <div key={r.id} className="dsn-reply"><b>{r.by === 'agent' ? 'Claude' : r.author}</b><p>{r.text}</p></div>
+              <div key={r.id} className="dsn-reply"><b>{r.by === 'agent' ? 'Claude' : r.author}</b><p>{r.text}</p><CommentPictures slug={board} ids={r.pictures} /></div>
             ))}
           </article>
         ))}

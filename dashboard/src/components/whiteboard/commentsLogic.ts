@@ -13,6 +13,8 @@ export interface CommentReply extends CommentAuthor {
   id: string;
   at: string;
   text: string;
+  /** Pictures left with it: file ids of the board. */
+  pictures?: string[];
 }
 
 /** One comment as the server sends it (the owner's route and a live link's guest route alike). */
@@ -20,6 +22,8 @@ export interface BoardComment extends CommentAuthor, CommentPlace {
   id: string;
   at: string;
   text: string;
+  /** Pictures left with it: file ids of the board. */
+  pictures?: string[];
   /** A prototype comment's device size (Design tab). */
   size?: 'phone' | 'tablet' | 'desktop';
   /** Studio assets (C2 studio): region size, the video second in ms, the version, the layer. */

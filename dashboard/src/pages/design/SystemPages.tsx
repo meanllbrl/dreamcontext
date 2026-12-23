@@ -5,17 +5,19 @@
  * specimen's scheme; on the theme a row's bubble (a token) or Comment (the whole theme). They ride
  * on the system board's cards, listed in the same comments column the screens use.
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useVault } from '../../context/VaultContext';
 import { useI18n } from '../../context/I18nContext';
 import { LoadingSkeleton } from '../../components/common/LoadingSkeleton';
 import { useBoardComments, type BoardComment } from '../../hooks/useBoardComments';
-import { DesignFrame } from './DesignFrame';
+import { DesignFrame, type DesignFrameHandle } from './DesignFrame';
 import { useBox } from './ScreenStage';
 import { useSpecimen, useThemes } from './useDesign';
 import { CommentOverlay, isRegion, type OverlayMark, type Pt } from './studio/CommentOverlay';
-import { CommentDraft, CommentGlyph, CommentsPanel, useSendComments, type DraftText } from './studio/CommentsPanel';
+import { CommentGlyph, CommentsPanel, useSendComments } from './studio/CommentsPanel';
+import { useSpotComments, type OverlayPop } from './studio/SpotComments';
+import type { Box } from './studio/assetComments';
 import { fmt, type DesignStateDto, type DesignView, type StateMaster } from './designModel';
 
 type Scheme = 'light' | 'dark';
@@ -41,14 +43,11 @@ function CommentToggle({ on, n, set, barSlot }: { on: boolean; n: number; set: (
   );
 }
 
-/** Esc steps back: the draft first, then comment mode. */
-function useEscBack(active: boolean, draft: boolean, dropDraft: () => void, commenting: boolean, setCommenting: (on: boolean) => void) {
+/** Esc leaves comment mode (an open composer takes it first: useEscCancel). */
+function useEscBack(active: boolean, commenting: boolean, setCommenting: (on: boolean) => void) {
   useEffect(() => {
-    if (!active || (!draft && !commenting)) return;
-    const on = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (draft) dropDraft(); else setCommenting(false);
-    };
+    if (!active || !commenting) return;
+    const on = (e: KeyboardEvent) => { if (e.key === 'Escape') setCommenting(false); };
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
   });
@@ -56,8 +55,9 @@ function useEscBack(active: boolean, draft: boolean, dropDraft: () => void, comm
 
 // ─── a part ──────────────────────────────────────────────────────────────────
 
-/** A part's draft: the specimen (its scheme) and the spot in that specimen's pixels. */
-interface PartDraft extends DraftText { scheme: Scheme; x: number; y: number; w?: number; h?: number }
+/** Where a part's new comment goes: the specimen (its scheme) and the spot in that specimen's
+ *  pixels; `region` a drag's box, `part` the outline of what the click was on. */
+interface PartPlace { n: number; scheme: Scheme; x: number; y: number; region?: Box; part?: Box }
 
 export function ComponentPage(props: SystemPageProps & { name: string }) {
   const { t } = useI18n();
@@ -74,12 +74,10 @@ function PartPage({ state, name, go, commenting, setCommenting, barSlot, narrow,
   const first = useSpecimen(name, themes[0] ?? null, state.rev);
   const comments = useBoardComments(system);
   const sender = useSendComments(system, name, `part=${name}`, undefined, 'design', `component:${name}`);
-  const [draft, setDraft] = useState<PartDraft | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  useEffect(() => { setDraft(null); setFocusId(null); }, [name]);
-  useEffect(() => { if (!commenting) setDraft((d) => (d?.busy ? d : null)); }, [commenting]);
-  useEscBack(isActive, !!draft, () => setDraft(null), commenting, setCommenting);
+  useEffect(() => { setFocusId(null); }, [name]);
+  useEscBack(isActive, commenting, setCommenting);
 
   const cardId = m.cardId ?? first.data?.cardId ?? null;
   const mine = cardId ? comments.comments.filter((c) => c.elementId === cardId) : [];
@@ -90,36 +88,28 @@ function PartPage({ state, name, go, commenting, setCommenting, barSlot, narrow,
   const cols = narrow ? 1 : Math.min(2, Math.max(1, themes.length));
   const colW = Math.max(160, (box.w - PANE_PAD - (cols - 1) * COL_GAP) / cols - FIGURE_CHROME);
 
-  const pick = (scheme: Scheme, from: Pt, to: Pt, scale: number) => {
+  const spot = useSpotComments<PartPlace>({
+    surface: `part:${system}:${name}`, slug: system, open, act: comments.act, active: commenting, focusKey: (d) => String(d.n),
+    post: async (d, what) => {
+      if (!cardId) throw new Error(t('studio.notReady'));
+      const region = d.region ? { w: Math.max(1, Math.round(d.region.w)), h: Math.max(1, Math.round(d.region.h)) } : {};
+      return comments.add({ ...what, elementId: cardId, ox: Math.max(0, Math.round(d.x)), oy: Math.max(0, Math.round(d.y)), scheme: d.scheme, ...region });
+    },
+    onPosted: (c) => { setFocusId(c.id); setSheetOpen(!narrow); },
+  });
+
+  const pick = (scheme: Scheme, from: Pt, to: Pt, scale: number, n: number) => {
     if (!commenting || scale <= 0) return;
     const region = isRegion(from, to);
     const x = Math.min(from.x, to.x) / scale;
     const y = Math.min(from.y, to.y) / scale;
-    const size = region ? { w: Math.abs(to.x - from.x) / scale, h: Math.abs(to.y - from.y) / scale } : {};
-    const at = region ? { x, y } : { x: from.x / scale, y: from.y / scale };
-    setDraft((d) => (d?.busy ? d : { scheme, ...at, ...size, text: d?.text ?? '', busy: false, error: null }));
-  };
-  const post = async () => {
-    const d = draft;
-    if (!d || d.busy) return;
-    const text = d.text.trim();
-    if (!text) { setDraft(null); return; }
-    if (!cardId) { setDraft({ ...d, error: t('studio.notReady') }); return; }
-    const region = typeof d.w === 'number' && typeof d.h === 'number' && d.w > 0 && d.h > 0 ? { w: Math.max(1, Math.round(d.w)), h: Math.max(1, Math.round(d.h)) } : {};
-    setDraft({ ...d, busy: true, error: null });
-    try {
-      const c = await comments.add({ text, elementId: cardId, ox: Math.max(0, Math.round(d.x)), oy: Math.max(0, Math.round(d.y)), scheme: d.scheme, ...region });
-      setDraft(null);
-      if (c) { setFocusId(c.id); setSheetOpen(true); }
-    } catch (e) {
-      setDraft((cur) => (cur ? { ...cur, busy: false, error: (e as Error).message || t('studio.notReady') } : cur));
-    }
+    spot.pick(region ? { n, scheme, x, y, region: { x, y, w: Math.abs(to.x - from.x) / scale, h: Math.abs(to.y - from.y) / scale } } : { n, scheme, x: from.x / scale, y: from.y / scale });
   };
   // Pins numbered as the column lists the open ones.
   const marksFor = (scheme: Scheme, scale: number): OverlayMark[] => open.flatMap((c, i) => {
     if ((c.scheme ?? 'light') !== scheme || c.ox === undefined || c.oy === undefined) return [];
     const region = typeof c.w === 'number' && typeof c.h === 'number' ? { w: c.w * scale, h: c.h * scale } : {};
-    return [{ id: c.id, n: i + 1, x: c.ox * scale, y: c.oy * scale, ...region, focus: focusId === c.id, label: fmt(t('studio.commentN'), { n: i + 1 }) }];
+    return [{ id: c.id, n: i + 1, x: c.ox * scale, y: c.oy * scale, ...region, focus: focusId === c.id, pic: !!c.pictures, label: fmt(t('studio.commentN'), { n: i + 1 }) }];
   });
   const showPanel = commenting || mine.length > 0;
 
@@ -132,9 +122,9 @@ function PartPage({ state, name, go, commenting, setCommenting, barSlot, narrow,
         {commenting && <p className="dsn-hint">{t('studio.hintComment')}</p>}
         <div className="dsn-specimens" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
           {themes.slice(0, 2).map((th) => (
-            <SpecimenCol key={th} name={name} theme={th} rev={state.rev} w={colW} commenting={commenting} busy={!!draft?.busy}
-              marks={marksFor} onPick={pick} onMark={(id) => { setFocusId(id); setSheetOpen(true); }}
-              draft={draft} setDraft={setDraft} onPost={() => void post()} />
+            <SpecimenCol key={th} name={name} theme={th} rev={state.rev} w={colW} commenting={commenting} busy={spot.posting}
+              marks={marksFor} onPick={pick} onMark={(id) => { setFocusId(id); spot.openThread(id); }}
+              place={commenting ? spot.place : null} pop={spot.pop} onPart={(n, part) => spot.refine((d) => (d.n === n ? { ...d, part } : d))} />
           ))}
         </div>
         {first.data && first.data.tokens.length > 0 && (
@@ -145,7 +135,7 @@ function PartPage({ state, name, go, commenting, setCommenting, barSlot, narrow,
         )}
       </div>
       {showPanel && (
-        <CommentsPanel open={open} resolved={resolved} focusId={focusId} send={sender} narrow={narrow} sheetOpen={sheetOpen} setSheetOpen={setSheetOpen}
+        <CommentsPanel board={system} open={open} resolved={resolved} focusId={focusId} send={sender} narrow={narrow} sheetOpen={sheetOpen} setSheetOpen={setSheetOpen}
           onResolve={(id) => void comments.act(id, 'resolve')}
           onFocus={(c) => setFocusId(c.id)}
           meta={(c) => <span className="dsn-chip">{c.scheme === 'dark' ? t('studio.dark') : t('studio.light')}{typeof c.w === 'number' ? ` · ${t('studio.region')}` : ''}</span>} />
@@ -174,11 +164,11 @@ function UsedInRow({ m, go }: { m: StateMaster; go: (v: DesignView) => void }) {
 interface SpecimenColProps {
   name: string; theme: string; rev: string; w: number; commenting: boolean; busy: boolean;
   marks: (scheme: Scheme, scale: number) => OverlayMark[];
-  onPick: (scheme: Scheme, from: Pt, to: Pt, scale: number) => void;
+  onPick: (scheme: Scheme, from: Pt, to: Pt, scale: number, n: number) => void;
   onMark: (id: string) => void;
-  draft: PartDraft | null;
-  setDraft: (f: (d: PartDraft | null) => PartDraft | null) => void;
-  onPost: () => void;
+  place: PartPlace | null;
+  pop: OverlayPop | null;
+  onPart: (n: number, part: Box) => void;
 }
 
 /**
@@ -192,28 +182,32 @@ const PANE_PAD = 32;
 const COL_GAP = 12;
 const FIGURE_CHROME = 26;
 
-function SpecimenCol({ name, theme, rev, w, commenting, busy, marks, onPick, onMark, draft, setDraft, onPost }: SpecimenColProps) {
+function SpecimenCol({ name, theme, rev, w, commenting, busy, marks, onPick, onMark, place, pop, onPart }: SpecimenColProps) {
   const { t } = useI18n();
   const spec = useSpecimen(name, theme, rev);
   const scheme: Scheme = spec.data?.page.scheme ?? 'light';
   const width = SPECIMEN_W;
   const scale = Math.min(1, w / width);
-  const drawnW = width * scale;
-  const here = draft && draft.scheme === scheme ? draft : null;
+  const frame = useRef<DesignFrameHandle | null>(null);
+  const here = place && place.scheme === scheme ? place : null;
+  const drawn = (b: Box | undefined) => (b ? { x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale } : null);
+  const shown = marks(scheme, scale);
   return (
     <figure className="dsn-specimen" data-scheme={spec.data?.page.scheme}>
       <figcaption>{theme}</figcaption>
       {spec.data
         ? (
           <div className="dsn-specimen-stage">
-            <DesignFrame page={spec.data.page} width={width} fitW={w} title={`${name} · ${theme}`} />
-            <CommentOverlay commenting={commenting} busy={busy} marks={marks(scheme, scale)} onMark={onMark} testId={`dsn-overlay-${scheme}`}
-              onPick={(a, b) => onPick(scheme, a, b, scale)}
-              draftBox={here && typeof here.w === 'number' && typeof here.h === 'number' ? { x: here.x * scale, y: here.y * scale, w: here.w * scale, h: here.h * scale } : null} />
-            {here && (
-              <CommentDraft draft={here} style={{ left: Math.max(4, Math.min(here.x * scale, drawnW - 236)), top: (here.y + (here.h ?? 0)) * scale + 6, width: Math.min(232, drawnW - 8) }}
-                onText={(v) => setDraft((d) => (d ? { ...d, text: v } : d))} onPost={onPost} onCancel={() => setDraft(() => null)} />
-            )}
+            <DesignFrame ref={frame} page={spec.data.page} width={width} fitW={w} title={`${name} · ${theme}`} bridge
+              onMessage={(m) => { if (m.type === 'dc-proto-part') onPart(m.n, { x: m.x, y: m.y, w: m.w, h: m.h }); }} />
+            <CommentOverlay commenting={commenting} busy={busy} marks={shown} onMark={onMark} testId={`dsn-overlay-${scheme}`}
+              onPick={(a, b) => {
+                const n = Date.now();
+                onPick(scheme, a, b, scale, n);
+                if (commenting && !isRegion(a, b)) frame.current?.post({ type: 'dc-proto-part', n, x: a.x / scale, y: a.y / scale });
+              }}
+              draftAt={here ? { x: here.x * scale, y: here.y * scale } : null} draftBox={drawn(here?.region)} part={drawn(here?.part)}
+              pop={pop && (pop.markId ? shown.some((m) => m.id === pop.markId) : !!here) ? pop : null} />
           </div>
         )
         : <LoadingSkeleton shape="list" label={t('studio.loading')} />}
@@ -223,8 +217,10 @@ function SpecimenCol({ name, theme, rev, w, commenting, busy, marks, onPick, onM
 
 // ─── the theme ───────────────────────────────────────────────────────────────
 
-/** A theme draft: about one token row, or the whole theme (token null). */
-interface ThemeDraft extends DraftText { token: string | null }
+/** Where a theme comment goes: one token's row, or the whole theme (token null). */
+interface ThemePlace { token: string | null }
+
+const NO_PINS: readonly BoardComment[] = [];
 
 export function ThemePage({ state, commenting, setCommenting, barSlot, narrow }: SystemPageProps) {
   const { t } = useI18n();
@@ -234,48 +230,44 @@ export function ThemePage({ state, commenting, setCommenting, barSlot, narrow }:
   const system = state.system?.slug ?? '';
   const comments = useBoardComments(system);
   const sender = useSendComments(system, t('studio.theme'), 'theme', undefined, 'design', 'theme');
-  const [draft, setDraft] = useState<ThemeDraft | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  useEscBack(isActive, !!draft, () => setDraft(null), commenting, setCommenting);
-  // Comment mode on the theme is the whole-theme draft (the rows' bubbles work in any mode).
+  useEscBack(isActive, commenting, setCommenting);
+  const cards = data?.cards ?? {};
+  // A row's bubble rides on the default theme's card (one bubble per row, as drawn).
+  const defaultCard = cards[data?.defaultTheme ?? ''] ?? cards[data?.themes[0]?.name ?? ''] ?? null;
+  const spot = useSpotComments<ThemePlace>({
+    surface: `theme:${system}`, slug: system, open: NO_PINS, act: comments.act, active: true, inline: () => true, focusKey: (d) => d.token ?? '',
+    post: async (d, what) => {
+      if (!defaultCard) throw new Error(t('studio.notReady'));
+      return comments.add({ ...what, elementId: defaultCard, ...(d.token ? { token: d.token } : {}) });
+    },
+    onPosted: (c) => { setFocusId(c.id); setSheetOpen(!narrow); },
+  });
+  // Comment mode on the theme is the whole-theme composer (the rows' bubbles work in any mode).
+  const whole = spot.place?.token === null;
+  const wasWhole = useRef(whole);
   useEffect(() => {
-    if (commenting) setDraft((d) => d ?? { token: null, text: '', busy: false, error: null });
-    else setDraft((d) => (d && !d.busy && d.token === null ? null : d));
+    if (commenting && !spot.place) spot.pick({ token: null });
+    else if (!commenting && whole) spot.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the mode's own change
   }, [commenting]);
+  useEffect(() => {
+    if (wasWhole.current && !spot.place) setCommenting(false);
+    wasWhole.current = whole;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- closed or posted: the mode ends with it
+  }, [spot.place]);
   if (!data) return <LoadingSkeleton shape="list" label={t('studio.loading')} />;
 
-  const cards = data.cards ?? {};
   const cardIds = new Set(Object.values(cards));
-  // A row's bubble rides on the default theme's card (one bubble per row, as drawn).
-  const defaultCard = cards[data.defaultTheme ?? ''] ?? cards[data.themes[0]?.name ?? ''] ?? null;
   const mine = comments.comments.filter((c) => c.elementId !== undefined && cardIds.has(c.elementId));
   const open = mine.filter((c) => !c.resolvedAt);
   const resolved = mine.filter((c) => c.resolvedAt);
   const groups = [...new Set(data.rows.map((r) => r.group))];
   const n = data.themes.length + 2;
 
-  const post = async () => {
-    const d = draft;
-    if (!d || d.busy) return;
-    const text = d.text.trim();
-    if (!text) { setDraft(null); if (d.token === null) setCommenting(false); return; }
-    if (!defaultCard) { setDraft({ ...d, error: t('studio.notReady') }); return; }
-    setDraft({ ...d, busy: true, error: null });
-    try {
-      const c = await comments.add({ text, elementId: defaultCard, ...(d.token ? { token: d.token } : {}) });
-      setDraft(null);
-      if (d.token === null) setCommenting(false);
-      if (c) { setFocusId(c.id); setSheetOpen(true); }
-    } catch (e) {
-      setDraft((cur) => (cur ? { ...cur, busy: false, error: (e as Error).message || t('studio.notReady') } : cur));
-    }
-  };
-  const draftRow = (token: string | null): ReactNode => draft && draft.token === token && (
-    <tr className="dsn-tokens-draft"><td colSpan={n}>
-      <CommentDraft draft={draft} onText={(v) => setDraft((d) => (d ? { ...d, text: v } : d))} onPost={() => void post()}
-        onCancel={() => { setDraft(null); if (token === null) setCommenting(false); }} testId={token ? `dsn-draft-${token}` : 'dsn-draft-theme'} />
-    </td></tr>
+  const draftRow = (token: string | null): ReactNode => spot.place?.token === token && (
+    <tr className="dsn-tokens-draft"><td colSpan={n} data-testid={token ? `dsn-draft-${token}` : 'dsn-draft-theme'}>{spot.composer}</td></tr>
   );
   const showPanel = mine.length > 0;
 
@@ -308,7 +300,7 @@ export function ThemePage({ state, commenting, setCommenting, barSlot, narrow }:
                     <td className="dsn-token-bubble">
                       <button type="button" className="dsn-icon-btn" data-n={notes.length || undefined} disabled={!defaultCard}
                         aria-label={fmt(t('studio.commentOnToken'), { token: r.key })} title={fmt(t('studio.commentOnToken'), { token: r.key })}
-                        onClick={() => setDraft((d) => (d?.busy ? d : { token: r.key, text: d?.text ?? '', busy: false, error: null }))} data-testid={`dsn-token-bubble-${r.key}`}>
+                        onClick={() => spot.pick({ token: r.key })} data-testid={`dsn-token-bubble-${r.key}`}>
                         {notes.length > 0 ? notes.length : <CommentGlyph />}
                       </button>
                     </td>
@@ -326,7 +318,7 @@ export function ThemePage({ state, commenting, setCommenting, barSlot, narrow }:
         </table>
       </div>
       {showPanel && (
-        <CommentsPanel open={open} resolved={resolved} focusId={focusId} send={sender} narrow={narrow} sheetOpen={sheetOpen} setSheetOpen={setSheetOpen}
+        <CommentsPanel board={system} open={open} resolved={resolved} focusId={focusId} send={sender} narrow={narrow} sheetOpen={sheetOpen} setSheetOpen={setSheetOpen}
           onResolve={(id) => void comments.act(id, 'resolve')}
           onFocus={(c) => setFocusId(c.id)}
           meta={(c: BoardComment) => <span className="dsn-chip">{c.token ?? t('studio.wholeTheme')}</span>} />

@@ -51,8 +51,6 @@
    prototype or player under it, its number badge still opens the note. */
 .std-overlay:not([data-commenting]) > .std-region { pointer-events: none; }
 .std-overlay:not([data-commenting]) > .std-region i { pointer-events: auto; cursor: pointer; }
-.std-draft { min-width: 240px; }
-.std-draft .dsn-meta { font-variant-numeric: tabular-nums; }
 
 .std-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-secondary); font-size: var(--font-size-sm); }
 .std-banner span { color: var(--color-text-secondary); }
@@ -159,10 +157,9 @@
 .std-stage-box[data-zoomed] { cursor: grab; }
 .std-stage-box[data-grabbing] { cursor: grabbing; }
 .std-canvas { transform-origin: center; will-change: transform; }
-/* Pins, labels and the draft keep their size while the asset zooms under them. */
+/* Pins and labels keep their size while the asset zooms under them. */
 .std-pin { transform: translate(-50%, -100%) scale(var(--zi, 1)); transform-origin: 50% 100%; }
 .std-region i { transform: scale(var(--zi, 1)); transform-origin: 0 100%; }
-.std-draft { transform: scale(var(--zi, 1)); transform-origin: 0 0; }
 .std-zoom { position: absolute; right: var(--space-2); bottom: var(--space-2); z-index: 3; padding: 2px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-md); }
 
 .std-thread-status { display: inline-flex; align-items: center; gap: 4px; }
@@ -192,3 +189,39 @@
 .std-spin { animation: var(--dc-motion-status-name, std-spin) 0.9s linear infinite; animation-play-state: var(--dc-motion-play, running); }
 @keyframes std-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .std-spin { animation: none; } }
+
+/* ─── the comment composer and what hangs on a spot (SpotComments.tsx) ─── */
+/* The part the click was on, while its comment is written; the spot itself, before it has a number. */
+.std-overlay > .std-part { position: absolute; border: 2px solid var(--color-accent); border-radius: 6px; background: color-mix(in srgb, var(--color-accent) 8%, transparent); pointer-events: none; }
+.std-overlay > .std-pin--draft { pointer-events: none; }
+/* The outline says where; the pin would hide the words he clicked. */
+.std-pin--draft[data-outlined] { opacity: 0; }
+.std-pin--draft::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+/* A comment with a picture: a small dot on its pin or number. */
+.std-pin[data-pic]::before, .std-region[data-pic] i::before { content: ''; position: absolute; right: -5px; top: -5px; width: 10px; height: 10px; box-sizing: border-box; border: 2px solid var(--color-accent-strong); border-radius: 3px; background: var(--color-bg-elevated); }
+
+/* Over the page and its full-screen view (1100), under the composer's own menus and pictures (1150 and up). */
+.std-pop { position: fixed; z-index: 1140; box-sizing: border-box; display: flex; flex-direction: column; color: var(--color-text); }
+.std-cmt { position: relative; min-width: 0; font-family: var(--font-family-text); }
+.std-cmt-x { position: absolute; z-index: 1; top: -9px; right: -9px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--color-border); border-radius: 50%; background: var(--color-bg-elevated); box-shadow: var(--shadow-sm); color: var(--color-text-secondary); font: 11px/1 system-ui; cursor: pointer; }
+.std-cmt-x:hover { color: var(--color-text); }
+.std-cmt-time { font-variant-numeric: tabular-nums; }
+.std-cmt[data-busy] { opacity: .6; }
+.std-pop .dsn-draft-error { padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: var(--color-bg-elevated); box-shadow: var(--shadow-sm); }
+@media (pointer: coarse) { .std-cmt-x { width: 32px; height: 32px; top: -14px; right: -6px; } }
+
+.std-thread-pop { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-elevated); box-shadow: var(--shadow-xl); }
+.std-thread-pop-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); font-size: var(--font-size-sm); }
+.std-thread-pop-head time { flex: 1; color: var(--color-text-tertiary); font-size: var(--font-size-xs); }
+.std-pop-x { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text-secondary); cursor: pointer; }
+.std-pop-x:hover { background: var(--color-bg-tertiary); color: var(--color-text); }
+.std-thread-pop-list { min-height: 0; max-height: 240px; padding: var(--space-3); overflow: auto; font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.std-thread-pop-list p, .dsn-thread p, .dsn-reply p { white-space: pre-wrap; }
+.std-thread-pop-list > p { margin: 0; }
+/* Inside a thread the composer is part of the card, not a card of its own. */
+.std-thread-pop .std-cmt { flex: none; margin: 0 var(--space-2) var(--space-2); }
+.std-thread-pop .std-cmt .chat-cmp-card, .dsn-review-draft .chat-cmp-card, .dsn-tokens-draft .chat-cmp-card { box-shadow: none; }
+
+.std-cmt-pics { display: flex; flex-wrap: wrap; gap: 6px; margin: var(--space-2) 0; }
+.std-cmt-pics button { width: 64px; height: 48px; padding: 0; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg-tertiary); cursor: zoom-in; }
+.std-cmt-pics img { display: block; width: 100%; height: 100%; object-fit: cover; }
