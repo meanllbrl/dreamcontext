@@ -1301,7 +1301,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       // On a page whose side panel the button drives (Whiteboards, Brain) the chat drawer is not
       // what a click would toggle, so it does not peek there.
       const page = document.querySelector('.project-instance[data-active]')?.getAttribute('data-page') ?? '';
-      if (drawerTogglePanel({ chatOpen: activeFactsOnChat, page, local: !deviceShell }) === 'page') return;
+      const windowView = globalShownRef.current || threadsShownRef.current;
+      if (!windowView && drawerTogglePanel({ chatOpen: activeFactsOnChat, page, local: !deviceShell }) === 'page') return;
       if (!docked && !(drawerFloats && floatingOpen)) setPeek(true);
       return;
     }
@@ -1579,6 +1580,14 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const threadsShownRef = useRef(false);
   threadsShownRef.current = threadsShown;
   const [threadsNonce, setThreadsNonce] = useState(0);
+  /** The sidebar button and ⌘B. The press is the page on screen's to read (`drawerToggleNonce`);
+   *  under Threads or the Global team no project instance is active, so the window takes it. */
+  const onDrawerToggleRef = useRef(onDrawerToggle);
+  onDrawerToggleRef.current = onDrawerToggle;
+  const pressSidebar = useCallback(() => {
+    if (globalShownRef.current || threadsShownRef.current) onDrawerToggleRef.current();
+    else setDrawerToggleNonce((n) => n + 1);
+  }, []);
   const openGlobalTeam = useCallback(() => {
     setFloatingOpen(false);
     setThreadsShownState(false);
@@ -2247,7 +2256,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
         e.preventDefault();
         // The sidebar button's key: like its press, never a way out of a move landing.
         stampInput();
-        setDrawerToggleNonce((n) => n + 1);
+        pressSidebar();
       } else if (key === 'n' && !inTerminal && newWindowRef.current()) {
         // ⌘N: New chat window's project picker, while the drawer is on screen; otherwise the
         // key is left alone (⌃N moves a line down in the composer).
@@ -2261,7 +2270,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [newShell, addTab, stampInput]);
+  }, [newShell, addTab, stampInput, pressSidebar]);
 
   const chips = useMemo<ProjectChip[]>(() => open.map((p) => ({
     vault: p.vault,
@@ -2335,7 +2344,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             onPickerOpen={setPickerOpen}
             onPick={(name) => { closeOverlay(); switchTo(name); }}
             notice={notice}
-            onToggleDrawer={() => setDrawerToggleNonce((n) => n + 1)}
+            onToggleDrawer={pressSidebar}
             waiting={drawerWaiting}
             touch={coarse}
             onDrawerHover={onDrawerHover}
