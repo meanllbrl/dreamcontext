@@ -25,6 +25,9 @@ name: desktop-release
 # the release. A failed Windows build does not hold the Mac release: assemble ships the Mac
 # entry alone and warns; "Re-run failed jobs" later adds Windows to the same release.
 #
+# NO MAC MACHINE: when GitHub never picks up build-macos, `restart-if-no-mac` has
+# desktop-release-restart.yml re-run the failed jobs of this same run. Cancel the run to stop.
+#
 # DRY RUN (workflow_dispatch, dry_run: true, from any branch): both platforms build without
 # the `release` environment, so no secret is readable. The Mac app is not Developer ID signed
 # or notarized, each build signs its updater payload with a throwaway key, and `assemble`
@@ -486,6 +489,24 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true # "Re-run failed jobs" uploads the same name again in this run
+
+  # GitHub drops a job no macOS arm64 machine picked up within about 15 minutes. This hands the
+  # run to desktop-release-restart, which decides from the job's annotation whether that is what
+  # happened (a failed build or a cancelled run is never restarted). No secret, no environment.
+  restart-if-no-mac:
+    needs: [build-macos]
+    if: ${{ always() && !inputs.promote && needs.build-macos.result != 'success' && needs.build-macos.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # dispatch the restart workflow
+    steps:
+      - name: Ask for a restart
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: gh workflow run desktop-release-restart.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f run_id="$RUN_ID" -f attempt="$ATTEMPT"
 
   build-windows:
     # The Windows desktop app: a per-user NSIS installer, NOT Authenticode-signed (no

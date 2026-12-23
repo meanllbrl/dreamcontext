@@ -47,6 +47,7 @@ import { closeBoardShares } from '../shares/board-kind.js';
 import { getShare } from '../shares/registry.js';
 import { elementLabel, GUEST_RECORD_KEEP_MS, listGuestRecords, undoGuestRound, writeGuestRecord, type GuestRecord } from '../../lib/whiteboards/guest-journal.js';
 import { addComment, commentsRev, deleteComment, listComments, openCommentCount, replyToComment, setCommentResolved } from '../../lib/whiteboards/comments.js';
+import { projectRootOf } from './agent-spawn-shared.js';
 import { resolveActivePerson } from '../../lib/people-resolve.js';
 import { userInfo } from 'node:os';
 import {
@@ -706,7 +707,8 @@ export async function handleWhiteboardCommentsList(
   }
 }
 
-/** POST /api/whiteboards/:slug/comments `{text, x, y, elementId?, ox?, oy?}` → `{comment}`. */
+/** POST /api/whiteboards/:slug/comments `{text, x, y, elementId?, ox?, oy?, pictures?}` → `{comment}`;
+ *  `pictures`: the paths the composer uploaded (comment-pictures.ts). */
 export async function handleWhiteboardCommentAdd(
   req: IncomingMessage,
   res: ServerResponse,
@@ -719,6 +721,7 @@ export async function handleWhiteboardCommentAdd(
     const comment = await addComment(contextRoot, params.slug, {
       text: body.text, x: body.x, y: body.y, elementId: body.elementId, ox: body.ox, oy: body.oy, size: body.size,
       w: body.w, h: body.h, t: body.t, version: body.version, layer: body.layer, scheme: body.scheme, token: body.token,
+      pictures: body.pictures, projectRoot: projectRootOf(contextRoot),
       author: ownerName(contextRoot), by: 'owner',
     });
     sendJson(res, 201, { comment });
@@ -741,7 +744,7 @@ export async function handleWhiteboardCommentAction(
   const action = body?.action;
   try {
     if (action === 'reply') {
-      sendJson(res, 200, { comment: await replyToComment(contextRoot, params.slug, params.id, { text: body!.text, author: ownerName(contextRoot), by: 'owner' }) });
+      sendJson(res, 200, { comment: await replyToComment(contextRoot, params.slug, params.id, { text: body!.text, pictures: body!.pictures, projectRoot: projectRootOf(contextRoot), author: ownerName(contextRoot), by: 'owner' }) });
     } else if (action === 'resolve' || action === 'reopen') {
       sendJson(res, 200, { comment: await setCommentResolved(contextRoot, params.slug, params.id, action === 'resolve') });
     } else if (action === 'delete') {

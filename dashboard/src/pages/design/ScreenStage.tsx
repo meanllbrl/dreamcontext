@@ -1,6 +1,6 @@
 /**
  * Screen review and Present share the same device, pins and coordinate transforms.
- * Review keeps drafts by card and a single flow-wide list. Present follows links
+ * Review keeps one unsent comment per flow and a single flow-wide list. Present follows links
  * and shows only the current screen's threads.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -13,8 +13,9 @@ import { FlowOverview } from './studio/FlowOverview';
 import { DesignFrame, type DesignFrameHandle } from './DesignFrame';
 import { EditBarHandle, ViewerChromeButtons, useViewerChrome } from './studio/Gallery';
 import { CommentOverlay, isRegion, type Pt } from './studio/CommentOverlay';
-import { loadDrafts, putDraft, watchDrafts, escAction } from './studio/commentDrafts';
-import { CommentGlyph, CommentDraft, CommentsPanel, useSendComments } from './studio/CommentsPanel';
+import { useSpotComments, type OverlayPop } from './studio/SpotComments';
+import type { Box } from './studio/assetComments';
+import { CommentGlyph, CommentsPanel, useSendComments } from './studio/CommentsPanel';
 import { useCardPage } from './useDesign';
 import { requestElementFocus } from '../../lib/boardElementFocus';
 import {
@@ -64,10 +65,14 @@ export interface StageProps {
 }
 
 /**
- * A draft comment: where it was left (design px at the drawn width, scroll included; a region's
- * corner and its size), what is typed, and why the last post failed.
+ * Where a new comment goes: a spot on one screen's card (design px at the drawn width, scroll
+ * included), with the place it is stored at; `region` a drag's box, `part` the outline of the part
+ * the click was on (`n` matches the frame's answer to the click). `whole`: the screen being looked at.
  */
-interface Draft { pin?: { ox: number; oy: number }; designWidth: number; x: number; y: number; w?: number; h?: number; text: string; busy: boolean; error: string | null }
+type Place = { whole: true } | {
+  whole?: false; n: number; card: string; size: DeviceSize; x: number; y: number; pin: { ox: number; oy: number };
+  region?: Box; /** The region as it is stored, in the card's own width. */ kept?: { w: number; h: number }; part?: Box;
+};
 
 export function ScreenStage({ state, flow, screenKey, mode, commenting, setCommenting, theme, setTheme, go, barSlot, narrow }: StageProps) {
   const { isActive, vault } = useVault();
@@ -96,11 +101,12 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const [focusId, setFocusId] = useState<string | null>(null);
   const [jump, setJump] = useState<BoardComment | null>(null);
   // The review starts folded, independently of image/video viewer preferences.
-  // Only explicit actions open it. A saved draft or a pending post never forces it open.
+  // Only explicit actions open it. An unsent comment or a pending post never forces it open.
   const [panelOpen, setPanelOpen] = useState(false);
   const toggleComment = () => {
     setCommenting(!commenting);
-    if (review) setPanelOpen(!commenting);
+    // On a phone the list would cover the screen he is about to click.
+    if (review) setPanelOpen(!commenting && !narrow);
   };
   const togglePanel = () => {
     if (panelOpen) setCommenting(false);
@@ -114,27 +120,17 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   const sheetPeek = narrow && (review || commenting) ? 60 : 0;
   const history = useRef<{ flow: string; key: string }[]>([]);
   const rail = useRef<HTMLDivElement>(null);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>(() => loadDrafts<Draft>(flow));
-  const draft = card ? drafts[card.id] : undefined;
-  // The store is the truth (a post finishing after a remount still clears its draft); the stage mirrors it.
-  useEffect(() => { setDrafts(loadDrafts<Draft>(flow)); return watchDrafts(flow, () => setDrafts(loadDrafts<Draft>(flow))); }, [flow]);
-  const changeDraft = (id: string, next: Draft | null) => putDraft(flow, id, next);
-  const cancel = () => { if (card && !draft?.busy) changeDraft(card.id, null); };
-  const leave = async () => {
-    if (!draft || !card || draft.busy) return;
-    const text = draft.text.trim();
-    if (!text) { cancel(); return; }
-    const { pin, w, h, designWidth } = draft;
-    const region = w && h && screen ? { w: Math.max(1, Math.round(w * designWidth / drawWidth(screen, size))), h: Math.max(1, Math.round(h)) } : {};
-    changeDraft(card.id, { ...draft, busy: true, error: null });
-    try {
-      const c = await comments.add({ text, elementId: card.id, ...(pin ? { ox: Math.max(0, pin.ox), oy: Math.max(0, pin.oy) } : {}), size, ...region });
-      changeDraft(card.id, null);
-      if (c) setFocusId(c.id);
-    } catch (e) {
-      changeDraft(card.id, { ...draft, busy: false, error: (e as Error).message || t('studio.notReady') });
-    }
-  };
+  const spot = useSpotComments<Place>({
+    surface: `flow:${flow}`, slug: flow, open, resolved, act: comments.act, active: commenting,
+    inline: (p) => !!p.whole,
+    focusKey: (p) => (p.whole ? 'whole' : String(p.n)),
+    post: async (p, what) => {
+      if (p.whole && !card) throw new Error(t('studio.notReady'));
+      const at = p.whole ? { elementId: card!.id, size } : { elementId: p.card, size: p.size, ox: Math.max(0, p.pin.ox), oy: Math.max(0, p.pin.oy), ...p.kept };
+      return comments.add({ ...what, ...at });
+    },
+    onPosted: (c) => { setFocusId(c.id); if (review && !narrow) setPanelOpen(true); },
+  });
   const select = (key: string) => {
     if (key !== screenKey) go({ kind: review ? 'screen' : 'proto', flow, key });
   };
@@ -202,9 +198,9 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     else if (k === 'c') toggleComment();
     else if (k === 'r' && mode === 'proto') restart();
     else if (k === 'Escape') {
-      if (draft && escAction(draft.text) === 'close') cancel();
-      // A typed draft stays in the store and never blocks leaving: Esc steps on (the draft is kept).
-      else if (review && panelOpen) togglePanel();
+      // An empty composer or thread closes first. A written one never blocks leaving: Esc steps on (it is kept).
+      if (spot.dismiss()) return;
+      if (review && panelOpen) togglePanel();
       else if (commenting) setCommenting(false);
       else if (mode === 'proto') go({ kind: 'screen', flow, key: screenKey });
       else {
@@ -257,11 +253,10 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
   if (!found || !screen) return <div className="dsn-empty-note">{t('studio.screenGone')}</div>;
   const showPanel = review ? narrow || panelOpen : commenting;
 
-  const currentDraft = draft ?? { x: 0, y: 0, designWidth: 0, text: '', busy: false, error: null };
-  const editor = (review || draft) && card && (
-    <CommentDraft key={card.id} draft={currentDraft} onPost={() => void leave()} onCancel={cancel}
-      passive={review && !draft?.pin} onText={text => changeDraft(card.id, { ...currentDraft, text })} />
-  );
+  const whole = !!spot.place?.whole;
+  const wholeScreen = card && (whole
+    ? <div className="dsn-review-draft"><b>{screenTitle(screen)}</b>{spot.composer}</div>
+    : <div className="dsn-review-draft"><button type="button" className="dsn-btn dsn-btn--block" onClick={() => spot.pick({ whole: true })} data-testid="dsn-comment-whole">{t('studio.wholeScreen')}</button></div>);
   const device = (item: StateScreen, index: number) => {
     const selected = item.key === screenKey;
     const layout = (picked && layoutAt(item, picked)) || item;
@@ -269,10 +264,12 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
     const applied = picked && layout !== item ? picked : sizeOfWidth(item.size?.[0]);
     return <ScreenDevice key={item.key} flow={flow} rev={state.rev} screen={item} card={current} size={applied} zoom={zoom} toolsHeight={tools.h}
       index={index} review={review} selected={selected} box={box} narrow={narrow} sheetPeek={sheetPeek}
-      commenting={commenting} focusId={focusId} jump={selected && jump?.elementId === current?.id ? jump : null} open={open} navigate={navigate} onSelect={() => select(item.key)}
-      draft={current ? drafts[current.id] : undefined} onMark={id => { select(item.key); setFocusId(id); setPanelOpen(true); }}
-      onDraft={(id, d) => { select(item.key); changeDraft(id, d); setPanelOpen(true); }}
-      editor={review ? null : editor} />;
+      commenting={commenting} focusId={focusId} jump={selected && jump?.elementId === current?.id ? jump : null} open={spot.pins} navigate={navigate} onSelect={() => { spot.dismiss(); select(item.key); }}
+      place={current && spot.place && !spot.place.whole && spot.place.card === current.id ? spot.place : null} pop={spot.pop} posting={spot.posting}
+      onMark={id => { select(item.key); setFocusId(id); spot.openThread(id); }}
+      onPress={spot.dismiss}
+      onPlace={p => { select(item.key); spot.pick(p); }}
+      onPart={(n, part) => spot.refine(p => (!p.whole && p.n === n ? { ...p, part } : p))} />;
   };
   const stage = (
     <div className="dsn-stage" data-commenting={commenting ? '' : undefined} data-mode={mode} data-narrow={narrow ? '' : undefined} data-full={full ? '' : undefined} data-testid={full ? 'dsn-proto-full' : undefined}>
@@ -302,9 +299,9 @@ export function ScreenStage({ state, flow, screenKey, mode, commenting, setComme
         {mode === 'proto' && !narrow && !full && <EditBarHandle c={chrome} t={t} />}
       </div>
       {showPanel && (
-        <CommentsPanel open={open} resolved={resolved} focusId={focusId} send={send} flowReview={review} narrow={narrow} sheetOpen={panelOpen} setSheetOpen={setPanelOpen}
+        <CommentsPanel board={flow} open={open} resolved={resolved} focusId={focusId} send={send} flowReview={review} narrow={narrow} sheetOpen={panelOpen} setSheetOpen={setPanelOpen}
           onResolve={(id) => void comments.act(id, 'resolve')}
-          composer={review && editor && (!narrow || panelOpen) ? <div className="dsn-review-draft"><b>{screenTitle(screen)}</b>{editor}</div> : null}
+          composer={!narrow || panelOpen ? wholeScreen : null}
           onFocus={focus}
           meta={c => {
             const to = target(c)!;
@@ -324,15 +321,22 @@ interface DeviceProps {
   flow: string; rev: string; screen: StateScreen; card: StateCard | null; size: DeviceSize;
   index: number; zoom: number; toolsHeight: number; selected: boolean; review: boolean; commenting: boolean; narrow: boolean;
   box: { w: number; h: number }; sheetPeek: number; focusId: string | null;
-  open: BoardComment[]; jump: BoardComment | null; draft?: Draft; editor: React.ReactNode;
+  open: readonly BoardComment[]; jump: BoardComment | null;
+  /** The comment being written, when it is on this card; what hangs on a pin or on it. */
+  place: Exclude<Place, { whole: true }> | null; pop: OverlayPop | null; posting: boolean;
   onSelect: () => void; onMark: (id: string) => void; navigate: (message: ProtoMessage) => boolean;
-  onDraft: (id: string, draft: Draft) => void;
+  onPlace: (place: Place) => void;
+  /** A press on the prototype itself. */
+  onPress: () => void;
+  /** The frame said which part the click was on. */
+  onPart: (n: number, part: Box) => void;
 }
 
 /** Only visible neighbours need a live document. The fixed-size shells keep the
  * scroll track stable even on a flow with hundreds of screens. */
-function ScreenDevice({ flow, rev, screen, card, size, index, zoom, toolsHeight, selected, review, commenting, narrow, box, sheetPeek, focusId, jump, open, draft, editor, onSelect, onMark, navigate, onDraft }: DeviceProps) {
+function ScreenDevice({ flow, rev, screen, card, size, index, zoom, toolsHeight, selected, review, commenting, narrow, box, sheetPeek, focusId, jump, open, place, pop, posting, onSelect, onMark, navigate, onPlace, onPart, onPress }: DeviceProps) {
   const { t } = useI18n();
+  const clicks = useRef(0);
   const slot = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
@@ -358,23 +362,16 @@ function ScreenDevice({ flow, rev, screen, card, size, index, zoom, toolsHeight,
   const drawnSize = sizeOfWidth(drawW);
   const viewH = drawnSize === 'phone' ? Math.min(designH, 844) : drawnSize === 'tablet' ? 1112 : 900;
   const scale = Math.min(1, fitW / drawW, fitH / viewH) * (review ? zoom / 100 : 1);
-  // The draft sits on the stage, outside the scaled and clipped screen: unscaled at every size,
-  // never wider than the stage, and pulled back inside it near an edge, so Post always shows.
-  const deviceRef = useRef<HTMLDivElement>(null);
-  const draftBox = (d: Draft) => {
-    const dev = deviceRef.current;
-    const w = Math.max(120, Math.min(248, box.w - 16));
-    const x = (dev?.offsetLeft ?? 0) + bezel + d.x * scale;
-    const y = (dev?.offsetTop ?? 0) + bezel + head + (d.y - scrollY) * scale;
-    const tall = d.error ? 104 : 52;
-    return { width: w, left: Math.max(8, Math.min(x, box.w - w - 8)), top: Math.max(8, Math.min(y, box.h - tall - sheetPeek)) };
-  };
   const shownPage = useMemo(() => (page.data && !page.isPlaceholderData ? { ...page.data, size: [drawW, viewH] as [number, number] } : undefined), [page.data, page.isPlaceholderData, drawW, viewH]);
 
-  const place = (x: number, y: number, region: { w?: number; h?: number } = {}) => {
-    if (!card || !shownPage || draft?.busy) return;
+  const put = (x: number, y: number, region?: Box) => {
+    if (!card || !shownPage || posting) return;
     const pin = pointToPin({ x, y }, drawW, card, page.data?.size ?? null, shownPage.hasUx);
-    onDraft(card.id, { x, y, pin, designWidth: designW, ...region, text: draft?.text ?? '', busy: false, error: null });
+    const kept = region && { w: Math.max(1, Math.round(region.w * designW / drawW)), h: Math.max(1, Math.round(region.h)) };
+    // Unique across the flow's screens, so a late answer never outlines another click's part.
+    const n = Date.now() * 100 + (++clicks.current % 100);
+    onPlace({ n, card: card.id, size, x, y, pin, region, kept });
+    if (!region) frame.current?.post({ type: 'dc-proto-part', n, x, y });
   };
   const designW = page.data?.size?.[0] ?? card?.w ?? drawW;
   const onPick = (from: Pt, to: Pt) => {
@@ -383,9 +380,7 @@ function ScreenDevice({ flow, rev, screen, card, size, index, zoom, toolsHeight,
     const region = isRegion(from, to);
     const x = Math.min(from.x, region ? to.x : from.x) / scale;
     const y = Math.min(from.y, region ? to.y : from.y) / scale + scrollY;
-    const box = region ? { w: Math.abs(to.x - from.x) / scale, h: Math.abs(to.y - from.y) / scale } : {};
-    // A new spot keeps what was typed (a failed post's text is never lost to a second gesture).
-    place(x, y, box);
+    put(x, y, region ? { x, y, w: Math.abs(to.x - from.x) / scale, h: Math.abs(to.y - from.y) / scale } : undefined);
   };
   const scrollBy = (dy: number) => { if (scale > 0) frame.current?.post({ type: 'dc-proto-scrollby', dy: dy / scale }); };
 
@@ -412,34 +407,39 @@ function ScreenDevice({ flow, rev, screen, card, size, index, zoom, toolsHeight,
     if (m.type === 'dc-proto-ready') { postMode(); reveal(); return; }
     if (m.type === 'dc-proto-key') { navigate(m); return; }
     if (m.type === 'dc-proto-point') {
-      // A new spot keeps what was typed (a failed post's text is never lost to a second click).
-      if (commenting) place(m.x, m.y);
+      if (commenting) put(m.x, m.y);
       return;
     }
+    if (m.type === 'dc-proto-part') { onPart(m.n, { x: m.x, y: m.y, w: m.w, h: m.h }); return; }
     if (m.type === 'dc-proto-scroll') { setScrollY(m.y); return; }
+    // A press inside the prototype never reaches this window: it closes an empty thread here.
+    onPress();
     if (m.type === 'dc-proto-miss') { if (!review) frame.current?.post({ type: 'dc-proto-flash' }); return; }
 
     if (!navigate(m)) frame.current?.post({ type: 'dc-proto-flash' });
   };
+  const drawn = (b: Box | undefined) => (b ? { x: b.x * scale, y: (b.y - scrollY) * scale, w: b.w * scale, h: b.h * scale } : null);
+  const marks = !mounted ? [] : open.flatMap((c, i) => {
+    const p = pinOf(c);
+    if (!p) return [];
+    const k = designW > 0 ? drawW / designW : 1;
+    const region = typeof c.w === 'number' && typeof c.h === 'number' ? { w: c.w * k * scale, h: c.h * scale } : {};
+    return [{ id: c.id, n: i + 1, x: p.x * scale, y: (p.y - scrollY) * scale, ...region, focus: focusId === c.id, pic: !!c.pictures, label: fmt(t('studio.commentN'), { n: i + 1 }) }];
+  });
+  const popHere = pop && (pop.markId ? marks.some((m) => m.id === pop.markId) : !!place) ? pop : null;
   const device = (
-    <div ref={deviceRef} className={`dsn-device dsn-device--${frameKind}`} style={{ padding: bezel }} data-testid={selected ? "dsn-device" : undefined} data-frame={frameKind}>
+    <div className={`dsn-device dsn-device--${frameKind}`} style={{ padding: bezel }} data-testid={selected ? "dsn-device" : undefined} data-frame={frameKind}>
       {frameKind === 'window' && <div className="dsn-window-bar" style={{ width: Math.round(drawW * scale) }}><i /><i /><i /></div>}
       <div className="dsn-device-screen" style={{ width: Math.round(drawW * scale), height: Math.round(viewH * scale) }}>
         {mounted && <DesignFrame ref={frame} page={shownPage} width={drawW} fitW={drawW * scale} fitH={viewH * scale} bridge interactive={!review} title={screenTitle(screen)} onMessage={onMessage} />}
-        <CommentOverlay commenting={review || commenting} busy={draft?.busy} onPick={onPick} onScrollBy={scrollBy} testId={selected ? "dsn-overlay" : "dsn-peer-overlay"}
+        <CommentOverlay commenting={review || commenting} busy={posting} onPick={onPick} onScrollBy={scrollBy} testId={selected ? "dsn-overlay" : "dsn-peer-overlay"}
           onMark={onMark}
-          draftBox={draft && typeof draft.w === 'number' && typeof draft.h === 'number' ? { x: draft.x * scale, y: (draft.y - scrollY) * scale, w: draft.w * scale, h: draft.h * scale } : null}
-          marks={!mounted ? [] : open.flatMap((c, i) => {
-            const p = pinOf(c);
-            if (!p) return [];
-            const k = designW > 0 ? drawW / designW : 1;
-            const region = typeof c.w === 'number' && typeof c.h === 'number' ? { w: c.w * k * scale, h: c.h * scale } : {};
-            return [{ id: c.id, n: i + 1, x: p.x * scale, y: (p.y - scrollY) * scale, ...region, focus: focusId === c.id, label: fmt(t('studio.commentN'), { n: i + 1 }) }];
-          })} />
+          draftAt={commenting && place ? { x: place.x * scale, y: (place.y - scrollY) * scale } : null}
+          draftBox={commenting ? drawn(place?.region) : null} part={commenting ? drawn(place?.part) : null} pop={popHere} marks={marks} />
       </div>
     </div>
   );
-  if (!review) return <>{device}{editor && draft && <div className="dsn-proto-draft" style={draftBox(draft)}>{editor}</div>}</>;
+  if (!review) return device;
   return <div className="dsn-review-screen" ref={slot} data-selected={selected ? '' : undefined} data-screen={screen.key}>
     <button className="dsn-review-name" type="button" onClick={onSelect} aria-pressed={selected}>{index + 1} · {screenTitle(screen)}</button>
     {device}

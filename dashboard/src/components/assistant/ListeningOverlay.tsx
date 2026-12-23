@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { onVoiceActivity, onVoiceLevel, type VoiceActivity } from '../../lib/voice/voiceActivity';
 import { playMicEarcon } from '../../lib/chime';
-import { STT_RETRIES } from '../../lib/voice/useVoiceCapture';
+import { MIC_REFUSED_MESSAGE, STT_RETRIES } from '../../lib/voice/useVoiceCapture';
 import { useI18n } from '../../context/I18nContext';
 
 /**
@@ -96,7 +96,8 @@ export function ListeningOverlay({ vault, avatar, name, mode }: {
     // The input delivered nothing (a device gone after sleep, a headset swap): said as such,
     // never as "closer to the mic", and WHICH input, in the visible line when the OS named it.
     title = t('voice.note.noSignal');
-    sub = act.device ? t('voice.overlay.fromDevice').replace('{device}', act.device) : t('voice.overlay.checkInput');
+    sub = act.error === MIC_REFUSED_MESSAGE ? t('voice.overlay.allowMic')
+      : act.device ? t('voice.overlay.fromDevice').replace('{device}', act.device) : t('voice.overlay.checkInput');
   } else if (act.phase === 'too-short') {
     // A tap: one word, and the orb nudges (notch.css) — not a second line telling the owner off.
     title = t('voice.note.tap');

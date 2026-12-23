@@ -12,6 +12,7 @@
  */
 import type { RoomKey, RoomFile, RoomRequest } from '../../lib/telegram/config.js';
 import { readRoom } from '../../lib/telegram/config.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 import type { NoticeKind } from '../../lib/telegram/system-lines.js';
 import type { UploadFile } from '../../lib/telegram/transport.js';
 import type { SlackSent } from '../../lib/slack/web.js';
@@ -108,10 +109,10 @@ export interface RoomCarrier {
   /** The room sees the bot working. */
   typing(action?: 'typing' | 'record_voice'): void;
   /** A file or picture into the room: `ok` false when it did not land, with the reason the owner's
-   *  `room say` reads (`why`, plain words, never a token). Never called when `files` is false. */
-  file(f: { file: UploadFile; photo: boolean }, thread?: string): Promise<RoomFileSent>;
+   *  `room say` reads (`why`, plain words, never a token). `lang`: what a line about it is written in. Never called when `files` is false. */
+  file(f: { file: UploadFile; photo: boolean }, thread?: string, lang?: RoomLang | null): Promise<RoomFileSent>;
   /** A voice note into the room; false when it did not land. Never called when `voices` is false. */
-  voice(v: { caption: string; ogg: Buffer; seconds: number }, thread?: string): Promise<boolean>;
+  voice(v: { caption: string; ogg: Buffer; seconds: number }, thread?: string, lang?: RoomLang | null): Promise<boolean>;
   /** A file of this room by its id, read with the agent's own connection (Slack). `asked`: the
    *  request it is for: the owner's own or somebody's, its thread, the files its message carried.
    *  Absent where a file always comes with its message (Telegram). */

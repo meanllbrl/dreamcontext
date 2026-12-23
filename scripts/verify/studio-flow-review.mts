@@ -46,32 +46,36 @@ try {
         : !(await id('dsn-comments').isVisible());
       assert(await folded(), 'review should start folded even with existing threads');
       await id('dsn-comment').click();
-      await id('dsn-draft').waitFor();
-      if (phone) await id('dsn-sheet-toggle').click();
+      // On a phone the list stays folded, so the screen can be clicked.
+      if (phone) assert(await folded());
       const strip = id('dsn-review');
       assert(await strip.evaluate(el => el.scrollWidth > el.clientWidth));
       const pin = async (text:string) => {
         await id('dsn-device').locator('iframe').waitFor();
         await id('dsn-overlay').click({position:{x:60,y:110}});
-        await id('dsn-draft').locator('input').fill(text);
-        await id('dsn-draft').locator('input').press('Enter');
-        await page.locator('.dsn-thread',{hasText:text}).waitFor();
-        if (phone) await id('dsn-sheet-toggle').click();
+        await id('std-composer').locator('textarea').fill(text);
+        await id('std-composer').locator('textarea').press('Enter');
+        await page.locator('.dsn-thread',{hasText:text}).waitFor({state:'attached'});
       };
       const first = phone ? 'Show the total before checkout' : 'Keep the coupon field visible';
       const second = phone ? 'Make the order number easy to copy' : 'Offer a PDF receipt';
       if (!phone) {
-        const input = id('dsn-draft').locator('input');
+        // One unsent comment per flow: it waits while the mode is off and follows him to another screen.
+        const input = id('std-composer').locator('textarea');
+        await id('dsn-overlay').click({position:{x:60,y:110}});
         await input.fill('Draft on Cart');
         await id('std-fold-side').click();
         assert(await folded());
         assert.equal(await id('dsn-comment').getAttribute('aria-pressed'), 'false');
+        assert.equal(await input.count(), 0);
         await page.keyboard.press('c');
         assert.equal(await input.inputValue(), 'Draft on Cart');
         await page.locator('[data-screen="delivery"] .dsn-review-name').click();
-        assert.equal(await input.inputValue(),'');
-        await page.locator('[data-screen="cart"] .dsn-review-name').click();
+        await page.waitForTimeout(500);
+        await id('dsn-overlay').click({position:{x:60,y:110}});
         assert.equal(await input.inputValue(),'Draft on Cart');
+        await page.locator('[data-screen="cart"] .dsn-review-name').click();
+        await page.waitForTimeout(500);
         await input.fill('');
       }
       await pin(first);
@@ -85,6 +89,10 @@ try {
       assert(await folded());
       assert.equal(await id('dsn-comment').locator('.dsn-btn-n').textContent(), phone ? '2' : '4');
       await page.locator('[data-screen="cart"] .dsn-pin[data-focus]').click();
+      await id('std-thread-pop').waitFor();
+      await page.keyboard.press('Escape');
+      await id('std-thread-pop').waitFor({state:'detached'});
+      await id(phone ? 'dsn-sheet-toggle' : 'std-fold-side').click();
       await page.locator('.dsn-thread[data-focus]', {hasText:first}).waitFor();
       assert.equal(await page.locator('.dsn-thread').count(),phone ? 2 : 4);
       await page.screenshot({path:join(process.cwd(),'tmp','review-'+w.name+'.png')});

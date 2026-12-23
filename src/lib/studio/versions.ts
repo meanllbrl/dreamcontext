@@ -27,7 +27,9 @@ export interface VersionMeta {
   prompt?: string;
   model?: string;
   usd?: number;
+  /** The comments it answers (`comment`: the first, as versions before `comments` kept it). */
   comment?: string;
+  comments?: string[];
   region?: { x: number; y: number; w: number; h: number };
   /** The version it edits (owner, 9 Dec: a new version edits the previous one, never from scratch). */
   editedFrom?: number;

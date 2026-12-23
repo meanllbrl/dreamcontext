@@ -7,14 +7,18 @@
  *
  * Over a scrolling page (a screen), the wheel and a finger's drag scroll that page through
  * `onScrollBy`; on a touch screen a long press, then a drag, draws a region.
+ *
+ * One click is enough (owner, 2026-12-22): the spot gets a pin, the part under it an outline, and the
+ * composer opens beside them (`pop`, SpotComments.tsx). A pin's thread opens at the pin the same way.
  */
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
 import { MIN_DRAG_PX, type Box } from './assetComments';
+import { AnchoredPop, type OverlayPop } from './SpotComments';
 
 export interface Pt { x: number; y: number }
 
 /** One numbered comment on the layer, in its pixels: a pin, or a box when it has w and h. */
-export interface OverlayMark { id: string; n: number; x: number; y: number; w?: number; h?: number; focus?: boolean; /** The agent is working on it: a soft pulsing ring (the batch glows together). */ work?: boolean; label: string }
+export interface OverlayMark { id: string; n: number; x: number; y: number; w?: number; h?: number; focus?: boolean; /** The agent is working on it: a soft pulsing ring (the batch glows together). */ work?: boolean; /** It carries a picture. */ pic?: boolean; label: string }
 
 export interface CommentOverlayProps {
   commenting: boolean;
@@ -24,6 +28,12 @@ export interface CommentOverlayProps {
   onPick: (from: Pt, to: Pt) => void;
   /** The region of the comment being written, drawn until it is posted. */
   draftBox?: Box | null;
+  /** The spot of the comment being written. */
+  draftAt?: Pt | null;
+  /** The part that spot is on, outlined while the comment is written. */
+  part?: Box | null;
+  /** What hangs beside the draft or a pin: the composer, a thread. */
+  pop?: OverlayPop | null;
   /** The page under the layer scrolls by this many layer pixels (a screen); absent: nothing scrolls. */
   onScrollBy?: (dy: number) => void;
   /** No new gesture starts (a post is on its way). */
@@ -46,11 +56,15 @@ export function boxOf(a: Pt, b: Pt): Box {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
 }
 
-export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, onScrollBy, busy, scale = 1, testId = 'std-overlay' }: CommentOverlayProps) {
+export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, draftAt, part, pop, onScrollBy, busy, scale = 1, testId = 'std-overlay' }: CommentOverlayProps) {
   // The gesture: where it began, the last point a scroll moved from, and whether a finger is scrolling.
   const g = useRef<{ from: Pt; last: Pt; touch: boolean; scrolling: boolean; region: boolean } | null>(null);
   const timer = useRef<number | null>(null);
   const [drag, setDrag] = useState<Box | null>(null);
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
+  const anchorOf = (m: OverlayMark) => (pop?.markId === m.id ? '' : undefined);
+  const writing = !!pop && !pop.markId;
+  const box = (b: Box) => ({ left: b.x, top: b.y, width: b.w, height: b.h });
   const clear = () => { if (timer.current !== null) { window.clearTimeout(timer.current); timer.current = null; } };
   useEffect(() => clear, []);
   useEffect(() => { if (!commenting) { g.current = null; setDrag(null); clear(); } }, [commenting]);
@@ -97,12 +111,16 @@ export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, on
   const onWheel = (e: ReactWheelEvent<HTMLDivElement>) => { if (commenting && onScrollBy) onScrollBy(e.deltaY); };
 
   return (
-    <div className="std-overlay" data-commenting={commenting ? '' : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} onWheel={onWheel} data-testid={testId}>
+    <div ref={setLayer} className="std-overlay" data-commenting={commenting ? '' : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} onWheel={onWheel} data-testid={testId}>
       {marks.map((m) => (typeof m.w === 'number' && typeof m.h === 'number' && m.w > 0 && m.h > 0
-        ? <button key={m.id} type="button" className="std-region" data-focus={m.focus ? '' : undefined} data-work={m.work ? '' : undefined} style={{ left: m.x, top: m.y, width: m.w, height: m.h }} onPointerDown={(e) => e.stopPropagation()} onClick={() => onMark(m.id)} aria-label={m.label}><i>{m.n}</i></button>
-        : <button key={m.id} type="button" className="dsn-pin std-pin" data-focus={m.focus ? '' : undefined} data-work={m.work ? '' : undefined} style={{ left: m.x, top: m.y }} onPointerDown={(e) => e.stopPropagation()} onClick={() => onMark(m.id)} aria-label={m.label}>{m.n}</button>))}
-      {drag && <div className="std-region std-region--drag" style={{ left: drag.x, top: drag.y, width: drag.w, height: drag.h }} />}
-      {draftBox && <div className="std-region std-region--drag" style={{ left: draftBox.x, top: draftBox.y, width: draftBox.w, height: draftBox.h }} />}
+        ? <button key={m.id} type="button" className="std-region" data-pop-anchor={anchorOf(m)} data-pic={m.pic ? '' : undefined} data-focus={m.focus ? '' : undefined} data-work={m.work ? '' : undefined} style={{ left: m.x, top: m.y, width: m.w, height: m.h }} onPointerDown={(e) => e.stopPropagation()} onClick={() => onMark(m.id)} aria-label={m.label}><i>{m.n}</i></button>
+        : <button key={m.id} type="button" className="dsn-pin std-pin" data-pop-anchor={anchorOf(m)} data-pic={m.pic ? '' : undefined} data-focus={m.focus ? '' : undefined} data-work={m.work ? '' : undefined} style={{ left: m.x, top: m.y }} onPointerDown={(e) => e.stopPropagation()} onClick={() => onMark(m.id)} aria-label={m.label}>{m.n}</button>))}
+      {drag && <div className="std-region std-region--drag" style={box(drag)} />}
+      {/* The largest thing first: the box beside the part, or beside the spot when the part fills the window. */}
+      {part && !draftBox && <div className="std-part" data-pop-anchor={writing ? '' : undefined} data-testid="std-part" style={box(part)} />}
+      {draftBox && <div className="std-region std-region--drag" data-pop-anchor={writing ? '' : undefined} style={box(draftBox)} />}
+      {draftAt && !draftBox && <span className="dsn-pin std-pin std-pin--draft" data-outlined={part ? '' : undefined} data-pop-anchor={writing ? '' : undefined} data-testid="std-draft-pin" style={{ left: draftAt.x, top: draftAt.y }} aria-hidden />}
+      {pop && layer && <AnchoredPop key={pop.markId ?? ''} layer={layer} onOutside={pop.onOutside}>{pop.node}</AnchoredPop>}
     </div>
   );
 }

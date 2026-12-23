@@ -610,7 +610,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       return (
         <AgendaRowView
           key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={r.text}
-          chips={<span className="super-agenda-chip" data-kind="owed">{r.owedKind === 'step' ? tr(t, 'super.agenda.owed.step', 'Last step') : tr(t, r.owedKind === 'result' ? 'super.agenda.owed.result' : 'super.agenda.owed.msg', r.owedKind === 'result' ? 'Result' : 'Your message')}</span>}
+          chips={<span className="super-agenda-chip" data-kind="owed">{r.owedKind === 'step' ? tr(t, 'super.agenda.owed.step', 'Last step') : tr(t, r.owedKind === 'result' || r.owedKind === 'room' ? 'super.agenda.owed.result' : 'super.agenda.owed.msg', r.owedKind === 'result' || r.owedKind === 'room' ? 'Result' : 'Your message')}</span>}
           time={e.at !== null ? fmtTime(e.at) : ''}
           onPress={a.press === 'thread' && onThread ? () => pressThread(e, r) : undefined}
           threadOn={threadRowKey === e.key}

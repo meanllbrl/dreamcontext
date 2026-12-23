@@ -268,7 +268,17 @@ async fn check_and_install<R: Runtime>(app: &AppHandle<R>, channel: Channel, rec
     crate::applog::log(&format!("[updater] {version} is available; downloading"));
     #[cfg(not(windows))]
     {
-        if let Err(e) = update.download_and_install(|_, _| {}, || {}).await {
+        let bytes = match update.download(|_, _| {}, || {}).await {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                crate::applog::log(&format!("[updater] {version} failed to download: {e}"));
+                return false;
+            }
+        };
+        // The app stays open on the old version: its bundle must outlive the swap.
+        #[cfg(target_os = "macos")]
+        crate::running_copy::keep_before_update();
+        if let Err(e) = update.install(bytes) {
             crate::applog::log(&format!("[updater] {version} failed to install: {e}"));
             return false;
         }

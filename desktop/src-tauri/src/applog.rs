@@ -32,9 +32,13 @@ pub(crate) fn append(home: &Path, line: &str) {
     }
 }
 
-/// Echo to stderr and append to the log under the user's home.
+/// Echo to stderr and append to the log under the user's home. Not from a test run: its fake
+/// devices would write into the log a real report is answered from.
 pub(crate) fn log(line: &str) {
     eprintln!("{line}");
+    if cfg!(test) {
+        return;
+    }
     if let Some(home) = crate::node_runtime::home_dir() {
         append(&home, line);
     }

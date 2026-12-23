@@ -13,8 +13,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decodeNativeTake } from '../../dashboard/src/lib/voice/nativeMic.js';
-import { measureTake, judgeTake, frameSizeFor } from '../../dashboard/src/lib/voice/useVoiceCapture.js';
-import { parseTakeMeta, keepTake, logVoiceEvent } from '../../src/lib/voice/voiceLog.js';
+import { measureTake, judgeTake, frameSizeFor, micRefused } from '../../dashboard/src/lib/voice/useVoiceCapture.js';
+import { parseTakeMeta, parseCaptureReport, keepTake, logVoiceEvent } from '../../src/lib/voice/voiceLog.js';
 
 /** The body `mic_take_end` returns: rate, opened ms, first-sample ms, wall ms, f32 samples. */
 function body(rate: number, opened: number, first: number, wall: number, samples: number[]): ArrayBuffer {
@@ -67,6 +67,31 @@ describe('a native take is gated like the WebKit frames', () => {
     expect(judgeTake((take.length / rate) * 1000, m.peak, m.floor)).toBe('ok');
   });
 
+  it('hears a quiet voice behind the zeros of an input that was slow or re-opened', () => {
+    // 2.3 s of zeros (not a whole number of frames), then a quiet room and a quiet voice.
+    const zeros = Math.round(rate * 2.3) + 777;
+    const room = tone(0.5, 0.0006);
+    const voice = tone(1, 0.012);
+    const take = new Float32Array(zeros + room.length + voice.length);
+    take.set(room, zeros); take.set(voice, zeros + room.length);
+    const m = measureTake(take, rate);
+    expect(m.peak).toBeLessThan(0.012);
+    expect(judgeTake((take.length / rate) * 1000, m.peak, m.floor)).toBe('ok');
+  });
+
+  it('zeros in front of room tone do not turn it into speech', () => {
+    const take = new Float32Array(rate * 3);
+    for (let i = rate + 777; i < take.length; i++) take[i] = (Math.random() * 2 - 1) * 0.004;
+    const m = measureTake(take, rate);
+    expect(m.peak).toBeGreaterThan(0.0015);
+    expect(judgeTake(3000, m.peak, m.floor)).toBe('silent');
+  });
+
+  it('knows a refused microphone from an unknown permission', () => {
+    expect(['denied', 'restricted', 'prompt'].every((p) => micRefused(p as 'denied'))).toBe(true);
+    expect(micRefused('granted') || micRefused('unknown')).toBe(false);
+  });
+
   it('still refuses room tone and a tap', () => {
     const room = Float32Array.from({ length: rate * 2 }, () => (Math.random() * 2 - 1) * 0.0004);
     const m = measureTake(room, rate);
@@ -87,6 +112,18 @@ describe('the voice log', () => {
     expect(parseTakeMeta('{not json')).toEqual({});
     expect(parseTakeMeta(JSON.stringify({ source: 'evil', rate: -1, wallMs: 'x' }))).toEqual({});
     expect(parseTakeMeta(undefined)).toEqual({});
+  });
+
+  it('keeps only known fields of a take that heard nothing', () => {
+    expect(parseCaptureReport({
+      kind: 'capture', verdict: 'no-signal', source: 'native', permission: 'granted', device: ' AirPods ',
+      rate: 48000, openedMs: null, wallMs: 3000.4, peak: 0.00000123, floor: null, text: 'words', audio: 'x',
+    })).toEqual({
+      kind: 'capture', verdict: 'no-signal', source: 'native', permission: 'granted', device: 'AirPods',
+      rate: 48000, wallMs: 3000, peak: 0.000001,
+    });
+    expect(parseCaptureReport({ kind: 'capture', verdict: 'ok' })).toBeNull();
+    expect(parseCaptureReport(null)).toBeNull();
   });
 
   it('appends one JSON line per event', () => {

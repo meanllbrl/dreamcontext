@@ -160,6 +160,7 @@ import { assistantText, getChat, parkBackgroundCount, registerChat, isDelegatedC
 import { openCrewSeat, serverTurnNotes } from './crew-binding.js';
 import { parseTelegramPrefix, withTelegramRef, type HubResult, type InjectedSource } from '../../lib/telegram/contract.js';
 import { appendOwnerTurn, newOwnerTurnId, type OwnerTurnLine, type OwnerTurnVia } from '../../lib/owner-words.js';
+import { roomRequestOf } from '../../lib/telegram/rooms.js';
 import { takeSuperReactionBlock } from '../../lib/telegram/reactions.js';
 import { resolveRecallMode, type RecallMode } from '../../cli/commands/sleep.js';
 import { assistantToken, clearTaint, markTainted, setAssistantSurface } from '../../lib/assistant/session-state.js';
@@ -4005,6 +4006,18 @@ export function startChatSession(
         onWsMessage(serverBuiltFrame({ type: 'user', text }, 'crew-server-turn'));
         return true;
       },
+      applySetting: (s) => {
+        if (!alive || stdinEnding() || handedOff) return false;
+        if ('model' in s) {
+          // Crossing OpenRouter is a restart, never a live switch (the window refuses it too).
+          if (!sanitizeModel(s.model) || isOpenRouterId(s.model) || isOpenRouterId(liveModel)) return false;
+          onWsMessage(JSON.stringify({ type: 'setModel', model: s.model }));
+          return true;
+        }
+        if (!sanitizeEffort(s.effort, { tool: bridgeTool ?? 'claude', model: liveModel })) return false;
+        onWsMessage(JSON.stringify({ type: 'setEffort', effort: s.effort }));
+        return true;
+      },
       // An owner-proven card result (sahip-karti-yerinde K6): the same path, its frame marked
       // `ownerReceipt` for the registry (only the server sets that mark), resolved once the
       // registry has seen it (the card's wait closed by its id). A window's ack is never this.
@@ -5429,7 +5442,7 @@ export function startChatSession(
     if (isSuper && wrote && !text.startsWith('/')) superOwnerSpoke(chatRegistryId, Date.now(), held?.items ?? [], abouts, midTurn, ownWords, text);
     // His message is owed an answer until a section of the Super's says it (never the server's own continue).
     // A continue the server writes after a limit, a sign-in or a reset is never his message.
-    if (isSuper && wrote && !text.startsWith('/') && !serverContinue && !serverWritten) void superOwnerOwes(chatRegistryId, text, Date.now(), tgRef, ownerPicturePaths(text, contextRoot), asksBeside, stepWords);
+    if (isSuper && wrote && !text.startsWith('/') && !serverContinue && !serverWritten) void superOwnerOwes(chatRegistryId, text, Date.now(), tgRef, ownerPicturePaths(text, contextRoot), asksBeside, stepWords, roomRequestOf(tg.entry, text));
     if (handMarks) {
       if (wrote) void superOwnerMarksCarried(handMarks.carry);
       else superOwnerMarksReturned(handMarks.carry);

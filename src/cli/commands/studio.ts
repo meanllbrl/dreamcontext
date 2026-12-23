@@ -6,7 +6,7 @@
  *   studio add <name> --kind image|video [--repo r --dir d --composition id] [--import file] [--tags]
  *   studio list | show <asset> | set <asset> …
  *   studio render <video> [--export] [--wait] [--poster <seconds>]
- *   studio version add <asset> <file> [--from <n>] [--comment <id>] | version current <asset> <n>
+ *   studio version add <asset> <file> [--from <n>] [--comment <id,...>] | version current <asset> <n>
  *   studio comments [--all]            open comments across every asset, with second, version, region
  *   studio layer set <video> <layer> <field> <value>
  *   studio folder add|rm <asset> <folder> | folder list
@@ -35,6 +35,7 @@ import { cleanFolders } from '../../lib/studio/asset.js';
 import { suggestFolder } from '../../lib/studio/family.js';
 import { MOVED_TO_RE, movedAssets, movedRefusal, movedScreen } from '../../lib/studio/moved.js';
 import { designState } from '../../lib/whiteboards/design-state.js';
+import { commentState, type CommentState } from '../../lib/studio/comment-state.js';
 import { listComments } from '../../lib/whiteboards/comments.js';
 import { resolveRecallMode } from './sleep.js';
 
@@ -84,11 +85,11 @@ export function defaultFolderOf(kind: StudioKind): string {
   return kind === 'video' ? 'Videos' : 'Images';
 }
 
-async function importVersion(root: string, slug: string, file: string, meta: { from: 'import' | 'add'; prompt?: string; tags?: string[]; comment?: string; editedFrom?: number }): Promise<string> {
+async function importVersion(root: string, slug: string, file: string, meta: { from: 'import' | 'add'; prompt?: string; tags?: string[]; comments?: string[]; editedFrom?: number }): Promise<string> {
   const { row, asset, home } = homeOrThrow(root, slug);
   const abs = checkImport(file, asset.kind);
   if (meta.editedFrom !== undefined && !listVersions(home).some((x) => x.n === meta.editedFrom)) throw new Error(`studio:${slug} has no ${home.prefix}${meta.editedFrom} to edit from`);
-  const v = await addVersion(home, abs, { from: meta.from, by: 'agent', ...(meta.prompt ? { prompt: meta.prompt } : {}), ...(meta.comment ? { comment: meta.comment } : {}), ...(meta.editedFrom ? { editedFrom: meta.editedFrom } : {}) });
+  const v = await addVersion(home, abs, { from: meta.from, by: 'agent', ...(meta.prompt ? { prompt: meta.prompt } : {}), ...(meta.comments?.length ? { comment: meta.comments[0], comments: meta.comments } : {}), ...(meta.editedFrom ? { editedFrom: meta.editedFrom } : {}) });
   // The new version is what he sees next: a pinned older current gives way to it.
   if (asset.current) await patchStudio(root, slug, { current: null });
   const tags = meta.tags?.length ? meta.tags : asset.tags;
@@ -97,7 +98,7 @@ async function importVersion(root: string, slug: string, file: string, meta: { f
   return `${asset.kind === 'video' ? 'r' : 'v'}${v.n}`;
 }
 
-interface CommentRow { asset: string; kind: string; id: string; n: number; author: string; at: string; text: string; t: number | null; version: number | null; region: { x: number; y: number; w: number; h: number } | null; resolved: boolean }
+interface CommentRow { asset: string; kind: string; id: string; n: number; author: string; at: string; text: string; t: number | null; version: number | null; region: { x: number; y: number; w: number; h: number } | null; resolved: boolean; state: CommentState['state']; settledBy: number | null }
 
 /** `studio:intro r3 at 0:04.000 box 120×40 at (10, 20)`: where a comment sits, in one line. */
 function placeOf(c: CommentRow): string {
@@ -256,7 +257,7 @@ export function registerStudioCommand(program: Command): void {
     .description('Add a file as the asset\'s next version and index it')
     .option('--prompt <text>', 'The prompt it was made with')
     .option('--tags <list>', 'What it shows, comma separated')
-    .option('--comment <id>', 'The comment it answers')
+    .option('--comment <ids>', 'The comments it answers (comma-separated ids); every other comment stays open')
     .option('--from <n>', 'The version it edits (default: the current one); recorded as "edited from vN"')
     .action(run(async (slug: string, file: string, opts: { prompt?: string; tags?: string; comment?: string; from?: string }) => {
       const root = ensureContextRoot();
@@ -270,9 +271,17 @@ export function registerStudioCommand(program: Command): void {
       } else {
         editedFrom = currentOf(asset, listVersions(home).map((x) => x.n)) ?? undefined;
       }
-      const v = await importVersion(root, slug, file, { from: 'add', prompt: opts.prompt, tags: opts.tags ? cleanTags(opts.tags) : undefined, comment: opts.comment, editedFrom });
+      const comments = [...new Set((opts.comment ?? '').split(',').map((s) => s.trim()).filter(Boolean))];
+      const known = listComments(root, slug);
+      const missing = comments.filter((id) => !known.some((c) => c.id === id));
+      if (missing.length) throw new Error(`studio:${slug} has no comment ${missing.join(', ')} (dreamcontext studio comments lists them)`);
+      const v = await importVersion(root, slug, file, { from: 'add', prompt: opts.prompt, tags: opts.tags ? cleanTags(opts.tags) : undefined, comments, editedFrom });
       console.log(`${chalk.green('✓')} studio:${slug} ${v}${editedFrom ? ` (edited from ${home.prefix}${editedFrom})` : ''}`);
-      if (opts.comment) console.log(`  reply and close it: dreamcontext whiteboard comments reply ${slug} ${opts.comment} "${v}'de çözüldü: <what changed>" && dreamcontext whiteboard comments resolve ${slug} ${opts.comment}`);
+      const asks = new Set(known.filter((c) => comments.includes(c.id) && commentState(c, []).state === 'waiting').map((c) => c.id));
+      for (const id of asks) console.log(`  ${id} still waits for the owner's answer: leave it open. He answered in chat: dreamcontext whiteboard comments reply ${slug} ${id} "<his answer>" --owner-answered`);
+      for (const id of comments.filter((x) => !asks.has(x))) console.log(`  reply and close it: dreamcontext whiteboard comments reply ${slug} ${id} "${v}'de çözüldü: <what changed>" && dreamcontext whiteboard comments resolve ${slug} ${id}`);
+      const rest = known.filter((c) => !c.resolvedAt && !comments.includes(c.id)).length;
+      if (rest) console.log(`  ${rest} comment(s) this version does not name stay open: dreamcontext studio comments`);
     }));
   version.command('current <asset> <n>')
     .description('Make a version the current one (what Studio shows first); a newer version added later takes over')
@@ -297,14 +306,17 @@ export function registerStudioCommand(program: Command): void {
       const rows: CommentRow[] = [];
       for (const r of assetBoards(root)) {
         const kind = isProblem(r.asset) ? 'image' : r.asset.kind;
+        const home = isProblem(r.asset) ? r.asset : resolveAssetHome(root, r.slug, r.asset);
+        const versions = isProblem(home) ? [] : listVersions(home).map((v) => v.meta);
         listComments(root, r.slug).forEach((c, i) => {
           if (c.resolvedAt && !opts.all) return;
-          rows.push({ asset: r.slug, kind, id: c.id, n: i + 1, author: c.author, at: c.at, text: c.text, t: typeof c.t === 'number' ? c.t : null, version: c.version ?? null, region: c.w && c.h ? { x: c.x, y: c.y, w: c.w, h: c.h } : null, resolved: Boolean(c.resolvedAt) });
+          const st = commentState(c, versions);
+          rows.push({ asset: r.slug, kind, id: c.id, n: i + 1, author: c.author, at: c.at, text: c.text, t: typeof c.t === 'number' ? c.t : null, version: c.version ?? null, region: c.w && c.h ? { x: c.x, y: c.y, w: c.w, h: c.h } : null, resolved: Boolean(c.resolvedAt), state: st.state, settledBy: st.state === 'done' ? st.by : null });
         });
       }
       if (opts.json) { console.log(JSON.stringify(rows, null, 2)); return; }
       if (rows.length === 0) { console.log(opts.all ? 'No comment on any Studio asset.' : 'No open comment on any Studio asset.'); return; }
-      for (const c of rows) console.log(`${placeOf(c)}  ${chalk.dim(c.id)}${c.resolved ? chalk.green(' resolved') : ''}  ${chalk.bold(c.author)}: ${c.text.replace(/\s+/g, ' ').slice(0, 160)}`);
+      for (const c of rows) console.log(`${placeOf(c)}  ${chalk.dim(c.id)}${c.resolved ? chalk.green(' resolved') : c.state === 'done' ? chalk.green(` done in ${c.kind === 'video' ? 'r' : 'v'}${c.settledBy}, not closed`) : c.state === 'waiting' ? chalk.yellow(" waiting for the owner's answer") : ''}  ${chalk.bold(c.author)}: ${c.text.replace(/\s+/g, ' ').slice(0, 160)}`);
       console.log(chalk.dim('  frames and crops: dreamcontext whiteboard comments list <asset> --ids <id,...>'));
     }));
 

@@ -9,6 +9,9 @@ import { studioSkills } from './skills.js';
 
 export type BriefIntent = 'new' | 'add-existing';
 
+/** A new version settles only what it names (comment-state.ts). */
+const REST_RULE = 'Every other comment stays open; one where you asked him something stays open until he answers (answered in chat: note it with `whiteboard comments reply ... --owner-answered` before the version).';
+
 const SPEND_RULE = 'A paid step (an image or a video model): say what it costs in chat first; the owner\'s "yap" / yes there is the approval, then make it with his skills (uretim-araclari). A new version EDITS the previous one, never from scratch (`--from <n>` records it); a from-scratch make only for a new asset he asked for.';
 
 /**
@@ -29,10 +32,10 @@ export function studioPointer(contextRoot: string, kind: 'image' | 'video', slug
   // A video imported with no Remotion project cannot render (`studio render` refuses it): the
   // scratch-vault run of task studio-ajan-farkindalik told the agent to fix code that was not there.
   const how = kind === 'video' && opts.project === false
-    ? `This video has no Remotion project: make the fix on the newest render with ffmpeg (the video-ffmpeg skill), then \`dreamcontext studio version add ${slug} <file>\`; if its project turns up, register it with \`dreamcontext studio set ${slug} --repo <repo|~remotion> --dir <folder> --composition <id>\` and fix it there instead. Reply "rN'de çözüldü: ..." to each comment and resolve it.`
+    ? `This video has no Remotion project: make the fix on the newest render with ffmpeg (the video-ffmpeg skill), then \`dreamcontext studio version add ${slug} <file> --comment <id,...>\` (the comments it fixes, no others); if its project turns up, register it with \`dreamcontext studio set ${slug} --repo <repo|~remotion> --dir <folder> --composition <id>\` and fix it there instead. Reply "rN'de çözüldü: ..." under each comment that render fixes and resolve only those. ${REST_RULE}`
     : kind === 'video'
-    ? `Fix a video in its Remotion code; check one frame with \`npx remotion still\`; then \`dreamcontext studio render ${slug}\` (one render at the end). Reply "rN'de çözüldü: ..." to each comment and resolve it.`
-    : `Fix an image as an instructed edit of the version the comment is on (that file and the region crop as references, the comment as the instruction), then \`dreamcontext studio version add ${slug} <file> --from <n> --comment <id>\`. Reply "vN'de çözüldü: ..." to each comment and resolve it.`;
+    ? `Fix a video in its Remotion code; check one frame with \`npx remotion still\`; then \`dreamcontext studio render ${slug}\` (one render at the end). Reply "rN'de çözüldü: ..." under each comment that render fixes and resolve only those. ${REST_RULE}`
+    : `Fix an image as an instructed edit of the version the comment is on (that file and the region crop as references, the comment as the instruction), then \`dreamcontext studio version add ${slug} <file> --from <n> --comment <id,...>\` (the comments it fixes, no others). Reply "vN'de çözüldü: ..." under those and resolve only those. ${REST_RULE}`;
   return `Studio ${kind} ${slug}: read the skills ${skills} first. ${how} ${SPEND_RULE}`;
 }
 

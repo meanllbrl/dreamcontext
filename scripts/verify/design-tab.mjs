@@ -201,11 +201,11 @@ for (dark of [false, true]) {
     const [fx, fy] = SPOTS[run++ % SPOTS.length];
     if (box) await pg.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
     await sleep(800);
-    if (!(await pg.locator('.dsn-draft input').isVisible().catch(() => false))) app.findings.push(`comment mode: a click on the screen opened no draft (${w.name})`);
-    // Post shows whole: its box lies inside the visible stage at every width.
-    const post = await pg.locator('.dsn-draft button[type="submit"]').boundingBox().catch(() => null);
-    const stage = await pg.locator('.dsn-stage-main').first().boundingBox().catch(() => null);
-    if (post && stage && (post.x < stage.x || post.x + post.width > stage.x + stage.width || post.y < stage.y || post.y + post.height > stage.y + stage.height)) app.findings.push(`comment draft: Post is cut off by the stage (${w.name})`);
+    if (!(await pg.locator('.std-cmt textarea').isVisible().catch(() => false))) app.findings.push(`comment mode: a click on the screen opened no draft (${w.name})`);
+    // Post shows whole: its box lies inside the window at every width.
+    const post = await pg.locator('.std-cmt .chat-cmp-send').boundingBox().catch(() => null);
+    const stage = { x: 0, y: 0, width: w.width, height: w.height };
+    if (post && (post.x < stage.x || post.x + post.width > stage.x + stage.width || post.y < stage.y || post.y + post.height > stage.y + stage.height)) app.findings.push(`comment draft: Post is cut off by the window (${w.name})`);
     // In comment mode the screen stays readable: the comments are a sheet, not a squeeze.
     const dev = await pg.locator('.dsn-device-screen').first().boundingBox().catch(() => null);
     if (w.name === 'phone' && (!dev || dev.width < 240)) app.findings.push(`comment mode: the phone screen shrank to ${dev ? Math.round(dev.width) : 0}px wide at 390`);
@@ -213,14 +213,14 @@ for (dark of [false, true]) {
     // The draft is posted from the UI and comes back as a thread and a pin.
     const text = `Kaydet daha belirgin olsun (${w.name}${dark ? ' koyu' : ''})`;
     const pinsBefore = await pg.locator('.dsn-pin').count();
-    await pg.locator('.dsn-draft input').fill(text).catch(() => {});
+    await pg.locator('.std-cmt textarea').fill(text).catch(() => {});
     // The first post fails (the network drops it): the draft keeps its text and says why.
     const mark = app.findings.length;
     const failOnce = (route) => (route.request().method() === 'POST' ? route.abort('failed') : route.continue());
     await pg.route('**/api/whiteboards/takvim/comments', failOnce);
-    await pg.locator('.dsn-draft button[type="submit"]').click({ timeout: 5_000 }).catch(() => {});
+    await pg.locator('.std-cmt .chat-cmp-send').click({ timeout: 5_000 }).catch(() => {});
     await pg.locator('.dsn-draft-error').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => app.findings.push(`comment draft: a failed post showed no error (${w.name})`));
-    if ((await pg.locator('.dsn-draft input').inputValue().catch(() => '')) !== text) app.findings.push(`comment draft: a failed post lost its text (${w.name})`);
+    if ((await pg.locator('.std-cmt textarea').inputValue().catch(() => '')) !== text) app.findings.push(`comment draft: a failed post lost its text (${w.name})`);
     await shot(pg, w, 'e3');
     await pg.unroute('**/api/whiteboards/takvim/comments', failOnce);
     // That drop was this check's own: its failed-request line and its one console line are not findings.
@@ -230,7 +230,7 @@ for (dark of [false, true]) {
       if (!req && /failed request: \/api\/whiteboards\/takvim\/comments$/.test(app.findings[i])) { app.findings.splice(i, 1); req = true; }
       else if (!con && /console: Failed to load resource: net::ERR_FAILED$/.test(app.findings[i])) { app.findings.splice(i, 1); con = true; }
     }
-    await pg.locator('.dsn-draft button[type="submit"]').click({ timeout: 5_000 }).catch((e) => app.findings.push(`comment draft: Post not clickable (${w.name}): ${e.message.split('\n')[0]}`));
+    await pg.locator('.std-cmt .chat-cmp-send').click({ timeout: 5_000 }).catch((e) => app.findings.push(`comment draft: Post not clickable (${w.name}): ${e.message.split('\n')[0]}`));
     await pg.locator('.dsn-thread', { hasText: text }).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => app.findings.push(`comment draft: the posted comment did not appear in the panel (${w.name})`));
     await sleep(800);
     if ((await pg.locator('.dsn-pin').count()) !== pinsBefore + 1) app.findings.push(`comment draft: pins went ${pinsBefore} -> ${await pg.locator('.dsn-pin').count()}, expected one more (${w.name})`);

@@ -53,8 +53,8 @@ export const HOST_APP_QUIT_REFUSAL = [
   'Blocked by dreamcontext: this quits or kills the dreamcontext app (or its server), and this session runs inside it.',
   'Quitting it ends this session mid-command (and every chat and the Super Agent with it), so your result reaches nobody until the owner reopens the app. Nothing ran.',
   'To install a new app build, replace the bundle WHILE the app runs, in each of /Applications and ~/Applications that holds it, copying beside it first so a failed copy never leaves it missing:',
-  '`ditto <built .app> /Applications/dreamcontext-beta.app.new && rm -rf /Applications/dreamcontext-beta.app && mv /Applications/dreamcontext-beta.app.new /Applications/dreamcontext-beta.app && xattr -dr com.apple.quarantine /Applications/dreamcontext-beta.app` (the same with ~/Applications), then `codesign --verify --deep --strict` it.',
-  'The running app keeps its old copy. Then say in your last reply: "the new version starts after you quit the app (Cmd-Q) and reopen it". The restart is the owner\'s.',
+  '`ditto <built .app> /Applications/dreamcontext-beta.app.new && mkdir -p ~/.dreamcontext/running-app && mv /Applications/dreamcontext-beta.app ~/.dreamcontext/running-app/agent-$(date +%s).bundle && mv /Applications/dreamcontext-beta.app.new /Applications/dreamcontext-beta.app && xattr -dr com.apple.quarantine /Applications/dreamcontext-beta.app` (the same with ~/Applications), then `codesign --verify --deep --strict` it.',
+  'Move the old bundle aside like that, never delete it: the running app still needs it on disk (without it macOS can refuse it the microphone), and the next launch clears it. Then say in your last reply: "the new version starts after you quit the app (Cmd-Q) and reopen it". The restart is the owner\'s.',
   'If this command only names dreamcontext and kills or quits something else, split it into two commands so the kill or quit does not name dreamcontext.',
 ].join(' ');
 

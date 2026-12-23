@@ -2658,7 +2658,7 @@ video.chat-msg-user-media-el { cursor: default; }
    answer body without it keeps its own compact size (reviewer 2026-11-26). */
 .chat-scroll,
 .answer-reading {
-  --answer-text: calc(16px * var(--zoom, 1));
+  --answer-text: var(--chat-reading-size);
   --answer-lh: 1.65;
   --answer-gap: var(--space-4);
   --answer-list-indent: 1.6em;

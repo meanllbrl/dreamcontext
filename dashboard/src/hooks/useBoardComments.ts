@@ -40,16 +40,16 @@ export function useBoardComments(slug: string) {
     void qc.invalidateQueries({ queryKey: ['whiteboards'], exact: true });
   }, [qc, slug]);
   // Studio (plan studio-video C2): a region (w, h), a second (t), the version and the layer it was left on.
-  const add = useCallback(async (input: { text: string; x?: number; y?: number; elementId?: string; ox?: number; oy?: number; size?: 'phone' | 'tablet' | 'desktop'; w?: number; h?: number; t?: number; version?: number; layer?: string; scheme?: 'light' | 'dark'; token?: string }) => {
+  const add = useCallback(async (input: { text: string; x?: number; y?: number; elementId?: string; ox?: number; oy?: number; size?: 'phone' | 'tablet' | 'desktop'; w?: number; h?: number; t?: number; version?: number; layer?: string; scheme?: 'light' | 'dark'; token?: string; /** Uploaded pictures, by path; the server keeps its own copies. */ pictures?: string[] }) => {
     try {
       return (await api.post<{ comment: BoardComment }>(commentsPath(slug), input)).comment;
     } finally {
       settle();
     }
   }, [api, slug, settle]);
-  const act = useCallback(async (id: string, action: CommentAction, text?: string) => {
+  const act = useCallback(async (id: string, action: CommentAction, text?: string, pictures?: string[]) => {
     try {
-      await api.post(`${commentsPath(slug)}/${encodeURIComponent(id)}`, text === undefined ? { action } : { action, text });
+      await api.post(`${commentsPath(slug)}/${encodeURIComponent(id)}`, text === undefined ? { action } : { action, text, ...(pictures?.length ? { pictures } : {}) });
     } finally {
       settle();
     }

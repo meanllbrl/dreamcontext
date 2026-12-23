@@ -780,7 +780,7 @@ export interface AgendaRow {
   allowed?: true;
   /** An unanswered line: the debt the Super still owes him (`SuperOwed.id`), and what it is. */
   owed?: string;
-  owedKind?: 'msg' | 'result' | 'step';
+  owedKind?: 'msg' | 'result' | 'step' | 'room';
   at: number;
   /** A pad note's status of five (C1), who wrote it (`owner` = him), its day (`bornAt`, absent =
    *  `at`) and the job it follows (`for`). Absent on every other row. */

@@ -1,7 +1,7 @@
 import {
-  MAX_OWED_CLOSED, MAX_OWED_MSG_GIST, MAX_OWED_OPEN, MAX_OWED_RESULT_GIST, MAX_OWED_SAID, MAX_OWED_SAID_HEAD, MAX_SENT, MSG_REF_RE, OWED_NUDGES, OWED_PARK_MS, SENT_RE,
+  MAX_OWED_CLOSED, MAX_OWED_MSG_GIST, MAX_OWED_OPEN, MAX_ROOM_SETTLED, MAX_OWED_RESULT_GIST, MAX_OWED_SAID, MAX_OWED_SAID_HEAD, MAX_SENT, MSG_REF_RE, OWED_NUDGES, OWED_PARK_MS, SENT_RE,
   msgRef, partRefs,
-  type SuperOwed, type SuperState,
+  type SuperOwed, type SuperRoomRef, type SuperState,
 } from './types.js';
 import { reached, type Where, type WhereTarget } from './where.js';
 
@@ -11,7 +11,8 @@ import { reached, type Where, type WhereTarget } from './where.js';
  * A debt is OPENED by the server from facts only (his message written into the Super; an item he
  * waits on, or a child's outward action, reaching the Super) and CLOSED only by evidence: a
  * line-start `<!-- re:<ref> -->` section in a Super text, one section per debt, oldest first; his
- * drop on the agenda; his take-back. The Super can never close one by command. A natural turn end
+ * drop on the agenda; his take-back; a channel's result by a `super room say` that went through.
+ * The Super can never close one by a command that only claims it. A natural turn end
  * with open debts sends one `[super owed]` turn (inbox.ts); after OWED_NUDGES of those, or a Stop
  * or a limit left it open for OWED_PARK_MS, it shows on his agenda ("Cevaplanmadı").
  *
@@ -433,8 +434,66 @@ export function stepCardOpen(s: Pick<SuperState, 'queue'>, d: Pick<SuperOwed, 'k
   return d.kind === 'step' && !!d.card && s.queue.some((q) => q.id === d.card && q.state !== 'done');
 }
 
-/** Does a section under `ref` answer this debt? A step debt: never (K2: his step, not words). */
-const answers = (d: SuperOwed, ref: string): boolean => d.kind !== 'step' && (d.ref === ref || (d.parts?.includes(ref) ?? false));
+// ─── The channel a request came from (kanal-sonuc-borcu) ────────────────────────
+
+/** A channel request reached this Super under `ref`. Mutates `s`. */
+export function noteRoomRef(s: SuperState, r: { ref: string; request: string; room: string }, now = Date.now()): void {
+  s.roomRefs = [...(s.roomRefs ?? []).filter((x) => x.ref !== r.ref), { ...r, at: now }];
+}
+
+/**
+ * The channel request a job works for: the message it answers now (`origin`), else the one it was
+ * accepted with (`first`: a pool row's, a predecessor's). A job he moved on with a message from
+ * somewhere else still owes its channel until that job's own result was told there (or dropped).
+ * `ids`: the job's id and its predecessors'.
+ */
+export function roomOfJob(s: Pick<SuperState, 'roomRefs'>, job: { origin?: string; first?: string; ids?: readonly string[] }): SuperRoomRef | null {
+  const find = (ref?: string) => (ref ? s.roomRefs?.find((x) => x.ref === ref) : undefined);
+  const now = find(job.origin);
+  if (now) return now;
+  const first = find(job.first);
+  return first && !(job.origin && s.roomRefs?.some((x) => x.request === first.request && x.settled?.some((id) => job.ids?.includes(id)))) ? first : null;
+}
+
+/** This channel debt's job is settled with its request (told there, or he dropped it). Mutates `s`. */
+function settleRoomJob(s: SuperState, d: SuperOwed): void {
+  const id = d.team ?? d.child;
+  if (d.kind !== 'room' || !id) return;
+  for (const r of s.roomRefs ?? []) if (r.request === d.request) r.settled = [...(r.settled ?? []).filter((x) => x !== id), id].slice(-MAX_ROOM_SETTLED);
+}
+
+/**
+ * A finished job's result its channel has not heard: one `room` debt, its own ref (a section under
+ * it closes nothing). The same result of the same job for the same request owes nothing twice,
+ * told or not. Mutates `s`; returns the debt, or null when it was already owed.
+ */
+export function openRoomDebt(s: SuperState, r: { room: SuperRoomRef; item: string; child?: string; team?: string; gist: string; result: string }, now = Date.now()): SuperOwed | null {
+  const known = (s.owed ?? []).some((d) => d.kind === 'room' && d.request === r.room.request && d.result === r.result
+    && (r.team ? d.team === r.team : d.child === r.child));
+  if (known) return null;
+  return openDebt(s, {
+    kind: 'room', ref: owedRef(`room:${r.item}`), at: now, item: r.item, gist: cutGist(r.gist, MAX_OWED_RESULT_GIST),
+    request: r.room.request, room: r.room.room, result: r.result,
+    ...(r.team ? { team: r.team } : r.child ? { child: r.child } : {}),
+  }, now);
+}
+
+/** Close the open channel debts of `request` at or under `ceiling`. Mutates `s`; how many closed. */
+export function closeRoomDebts(s: SuperState, request: string, by: 'done' | 'gone', ceiling = Number.POSITIVE_INFINITY, now = Date.now()): number {
+  let n = 0;
+  for (const d of openDebts(s)) {
+    if (d.kind !== 'room' || d.request !== request || d.seq > ceiling) continue;
+    d.closed = { at: now, by };
+    delete d.parked; delete d.parkedAt;
+    if (by === 'done') settleRoomJob(s, d);
+    n += 1;
+  }
+  if (n) trimClosed(s);
+  return n;
+}
+
+/** Does a section under `ref` answer this debt? A step or channel debt: never (its step, its `room say`). */
+const answers = (d: SuperOwed, ref: string): boolean => d.kind !== 'step' && d.kind !== 'room' && (d.ref === ref || (d.parts?.includes(ref) ?? false));
 
 /**
  * A Super text's sections close debts: per ref, as many open debts as it has sections, those
@@ -504,7 +563,8 @@ export function noteSaid(s: SuperState, text: unknown, now = Date.now()): boolea
   if (!head) return false;
   let noted = false;
   for (const d of openDebts(s)) {
-    if (d.at > now) continue;
+    // What he read privately says nothing about what a channel read.
+    if (d.at > now || d.kind === 'room') continue;
     d.said = [...(d.said ?? []), { at: now, head }].slice(-MAX_OWED_SAID);
     noted = true;
   }
@@ -516,6 +576,7 @@ export function dropDebt(s: SuperState, id: string, now = Date.now()): boolean {
   const d = (s.owed ?? []).find((x) => x.id === id && isOpen(x));
   if (!d) return false;
   d.closed = { at: now, by: 'owner' };
+  settleRoomJob(s, d);
   trimClosed(s);
   return true;
 }
@@ -589,7 +650,7 @@ export function owedStillOpen(s: Pick<SuperState, 'owed'>, ids: readonly string[
  */
 export function owedForMessage(s: Pick<SuperState, 'owed' | 'queue'>, exceptRef: string | null, about: readonly string[] = []): SuperOwed[] {
   const pending = (item?: string) => !!item && s.queue.some((q) => q.id === item && q.state === 'pending');
-  return openDebts(s).filter((d) => d.ref !== exceptRef && (about.includes(d.id) || (d.nudges < OWED_NUDGES && !(d.kind === 'result' && pending(d.item)))));
+  return openDebts(s).filter((d) => d.ref !== exceptRef && (about.includes(d.id) || (d.nudges < OWED_NUDGES && !((d.kind === 'result' || d.kind === 'room') && pending(d.item)))));
 }
 
 /** hh:mm of a debt, local time (the Super reads it in his day). */

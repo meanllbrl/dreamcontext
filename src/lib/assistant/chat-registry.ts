@@ -1971,6 +1971,9 @@ export function setChatPermissionMode(sessionId: string, mode: string): void {
 
 export interface CrewHandle {
   sendServerTurn(text: string): boolean;
+  /** Switch the running process's model or effort in place, as the window's own pickers do
+   *  (`super update` on a child no window holds). False when it is gone or the value is no good. */
+  applySetting?(s: { model: string } | { effort: string }): boolean;
   /** Write an owner-proven card result into the process as a user frame on the `ownerReceipt`
    *  channel (sahip-karti-yerinde K6): resolves true once the registry has seen that frame (the
    *  wait closed by its card id), false when it could not go in. Only the server calls it. */

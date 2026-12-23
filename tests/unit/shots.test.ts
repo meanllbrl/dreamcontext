@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SHOTS_USAGE_EXIT, runShots, type ShotsDeps } from '../../src/cli/commands/shots.js';
@@ -43,5 +43,22 @@ describe('runShots refuses before it opens anything', () => {
   it('no playwright anywhere: says how to install it, runs nothing', async () => {
     expect(await runShots(deps(null), 'http://localhost:5173/', {})).toBe(SHOTS_USAGE_EXIT);
     expect(err.join('\n')).toMatch(/npm i -g playwright/);
+  });
+});
+
+describe('the picture it takes', () => {
+  it.each([[900, 'device'], [12_000, 'css']])('a %i px tall page: a 2x context, saved at %s scale, through a Playwright whose chromium is only on the default export', async (tall, scale) => {
+    const log = join(dir, 'log.json');
+    const entry = join(dir, 'pw.cjs');
+    writeFileSync(entry, `
+      const seen = {};
+      const page = { on() {}, goto: async () => ({ status: () => 200 }), waitForSelector: async () => {}, waitForTimeout: async () => {}, evaluate: async () => ${tall},
+        screenshot: async (o) => { seen.shot = o; require('node:fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify(seen)); } };
+      const all = { chromium: { launch: async () => ({ newContext: async (o) => { seen.context = o; return { newPage: async () => page, close: async () => {} }; }, close: async () => {} }) } };
+      module.exports = all;`);
+    expect(await runShots(deps(entry), 'http://localhost:5173/', { width: '390', out: join(dir, 'out') })).toBe(0);
+    const seen = JSON.parse(readFileSync(log, 'utf-8'));
+    expect(seen.context).toMatchObject({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+    expect(seen.shot).toMatchObject({ fullPage: true, scale });
   });
 });

@@ -221,7 +221,7 @@ describe('16-17 Dec replay: "Yönetici yetkisiyle birleştir" on his card', () =
   it('the intake only passes his own proven words to the step card (agent-chat wiring)', () => {
     const chat = readFileSync(join(__dirname, '../../src/server/routes/agent-chat.ts'), 'utf-8');
     expect(chat).toMatch(/const stepWords = isSuper && ownWords && words !== null \? superStepTargets\(chatRegistryId, abouts\) : null;/);
-    expect(chat).toMatch(/superOwnerOwes\(chatRegistryId, text, Date\.now\(\), tgRef, ownerPicturePaths\(text, contextRoot\), asksBeside, stepWords\)/);
+    expect(chat).toMatch(/superOwnerOwes\(chatRegistryId, text, Date\.now\(\), tgRef, ownerPicturePaths\(text, contextRoot\), asksBeside, stepWords, roomRequestOf\(tg\.entry, text\)\)/);
     // A room message (Slack) is never his consent (`superOwnerWordsOf`), so `words` is null for it.
     expect(chat).toMatch(/if \(turn\.telegram === 'room-request'\) return null;/);
   });

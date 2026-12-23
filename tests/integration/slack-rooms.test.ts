@@ -249,6 +249,25 @@ describe('a new person (criterion 5)', () => {
     expect(await rooms.say({ root, superId: 'main' }, req.id, 'Rapor hazır.')).toMatchObject({ ok: true });
     expect(postsBy(appId).find((p) => p.text === 'Rapor hazır.')).toMatchObject({ thread: ts(1) });
   });
+
+  it('whether a request can still be written to (kanal-sonuc-borcu): open, another Super\'s, too old, its bot not connected yet, its record gone', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> haftalık raporu hazırla', ts(1)));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    const id = readRoom(scope, 'super', `slack-${CH}`, home).requests[0].id;
+    await vi.waitFor(() => expect(rooms.requestState(root, 'main', id)).toBe('open'), { timeout: 5000 });
+    await rooms.say({ root, superId: 'main' }, id, 'Başladım.');
+    expect(rooms.requestState(root, 'main', id)).toBe('open');
+    expect(rooms.requestState(root, 'm:atlas', id)).toBe('gone');
+    expect(rooms.requestState(root, 'main', 'zzzzz00000')).toBe('gone');
+    const find = vi.spyOn(rooms.registry, 'findRequest').mockReturnValue(null);
+    expect(rooms.requestState(root, 'main', id)).toBe('wait');
+    find.mockRestore();
+    const clock = vi.spyOn(hub as unknown as { now: () => number }, 'now').mockReturnValue(Date.now() + 4 * 24 * 3_600_000);
+    expect(rooms.requestState(root, 'main', id)).toBe('gone');
+    clock.mockRestore();
+  });
 });
 
 describe('a Slack room request is Slack\'s own (slack-oda-gorunum)', () => {
@@ -339,6 +358,20 @@ describe('a Slack room request is Slack\'s own (slack-oda-gorunum)', () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
     expect(sent[0]).toContain('gizli.png · F0NOPE: dosya izni yok');
     expect(slack.posts().some((p) => p.text.startsWith('Bu mesajdaki dosyaları açamadım'))).toBe(true);
+  });
+
+  it('the thread hears its line in the message\'s language: English for an English message and for a message with only a file', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    slack.refuse.set('files:read', 'missing_scope');
+    slack.refuse.set('reactions:write', 'missing_scope');
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> please look at this', ts(1), { files: [file('F0ENG1', 'plan.png')] }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA>', ts(2), { files: [file('F0ONLY', 'ödeme.png')] }));
+    await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 5000 });
+    const lines = slack.posts().filter((p) => p.text.startsWith("I couldn't open the files in this message"));
+    expect(lines.map((p) => p.thread)).toEqual([ts(1), ts(2)]);
+    expect(slack.posts().some((p) => /[ğışİ]/.test(p.text))).toBe(false);
   });
 
   const HTML = Buffer.from('<!doctype html><title>Plan</title><p>rapor</p>');
@@ -538,6 +571,29 @@ describe('a change request with no Telegram (criterion 6)', () => {
     await vi.waitFor(() => expect(readRoom(scope, 'super', `slack-${CH}`, home).requests[0].status).toBe('approved'), { timeout: 5000 });
     expect(await rooms.say({ root, superId: 'main' }, id, 'Rapor hazır.')).toMatchObject({ ok: true });
     expect(postsBy(appId).find((p) => p.text === 'Rapor hazır.')).toMatchObject({ thread: ts(1) });
+  });
+
+  it('an English request is followed in English to the end: asked, approved; the language is kept on the request', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['app metrics']);
+    superListens();
+    answers.push({ say: '', request: { summary: 'Prepare the weekly report.' } });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> can you prepare the weekly report?', ts(1)));
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('I asked Deniz privately.'), { timeout: 5000 });
+    expect(readRoom(scope, 'super', `slack-${CH}`, home).requests[0].lang).toBe('en');
+    expect(await rooms.answerCard(scope, openCards(scope, home, { card: 'request' })[0].id, 'approve', 'mac')).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('Deniz approved it, work has started.'), { timeout: 5000 });
+  });
+
+  it('a Turkish request keeps today\'s Turkish lines word for word', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    superListens();
+    answers.push({ say: '', request: { summary: 'Haftalık raporu hazırlamak.' } });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> haftalık raporu hazırlar mısın?', ts(1)));
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain("Deniz'e özelden sordum."), { timeout: 5000 });
+    expect(await rooms.answerCard(scope, openCards(scope, home, { card: 'request' })[0].id, 'approve', 'mac')).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('Deniz onayladı, iş başladı.'), { timeout: 5000 });
   });
 
   it('Reddet runs nothing', async () => {

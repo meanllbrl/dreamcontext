@@ -33,6 +33,7 @@ const GROUP = -1001234567;
 const SID = '11111111-2222-4333-8444-555555555555';
 const ROOM_SID = '33333333-2222-4333-8444-555555555555';
 
+const REAL_HOME = process.env.HOME;
 let home: string; let project: string; let root: string; let tg: FakeTelegram; let hub: TelegramHub; let rooms: RoomRunner;
 /** What the fake room agent answers next (in order); each call is recorded. */
 let answers: unknown[];
@@ -130,6 +131,8 @@ function press(card: ReturnType<typeof lastCard>, idx: number, from = OWNER, cha
 
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'tg-grp-home-'));
+  // The owner's language rule is read from HOME: never the real machine's.
+  process.env.HOME = home;
   project = mkdtempSync(join(tmpdir(), 'tg-grp-proj-'));
   root = join(project, '_dream_context');
   mkdirSync(join(root, 'state'), { recursive: true });
@@ -160,6 +163,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await hub.stop();
+  if (REAL_HOME === undefined) delete process.env.HOME; else process.env.HOME = REAL_HOME;
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });
 });
@@ -186,35 +190,99 @@ describe('binding a group (D3, criterion 8)', () => {
     expect(await hub.confirmGroupBind(ask.id, { botId: 123456, chatId: GROUP })).toBe('gone');
     expect(groupsOf()).toEqual([expect.objectContaining({ chatId: GROUP, title: 'Ürün ekibi' })]);
     expect(hub.status()[0].groups).toEqual([expect.objectContaining({ chatId: GROUP, title: 'Ürün ekibi' })]);
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('Bu grup bağlandı'))).toBe(true));
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('This group is connected'))).toBe(true));
   });
 
   it('a bot in privacy mode that is not an admin says on bind that it cannot see mentions, and tells the owner privately (owner 2026-11-19)', async () => {
     await bindGroup();
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('etiketleri henüz göremiyorum'))).toBe(true));
-    expect(groupTexts().some((t) => t.includes('diye etiketleyin'))).toBe(false);
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes("can't see mentions yet"))).toBe(true));
+    expect(groupTexts().some((t) => t.includes('to ask something'))).toBe(false);
     await vi.waitFor(() => expect(privateTexts().some((t) => t.includes('yönetici yap'))).toBe(true));
   });
 
   it('an admin bot, or one with privacy mode off, gets the plain bind line', async () => {
     tg.memberStatus.set(GROUP, 'administrator');
     await bindGroup();
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('diye etiketleyin'))).toBe(true));
-    expect(groupTexts().some((t) => t.includes('göremiyorum'))).toBe(false);
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('to ask something'))).toBe(true));
+    expect(groupTexts().some((t) => t.includes("can't see"))).toBe(false);
     tg.memberStatus.delete(GROUP);
     tg.readsAll.add(TOKEN);
     await bindGroup(-1009999);
-    await vi.waitFor(() => expect(tg.calls.some((c) => Number(c.params.chat_id) === -1009999 && String(c.params.text).includes('diye etiketleyin'))).toBe(true));
+    await vi.waitFor(() => expect(tg.calls.some((c) => Number(c.params.chat_id) === -1009999 && String(c.params.text).includes('to ask something'))).toBe(true));
   });
 
   it('made admin in a bound group, the group hears that mentions work now; demoted, that they stop', async () => {
     await bindGroup();
     const mcm = (from: string, to: string) => ({ my_chat_member: { chat: { id: GROUP, type: 'supergroup' }, from: { id: OWNER }, old_chat_member: { status: from, user: { id: 123456 } }, new_chat_member: { status: to, user: { id: 123456 } } } });
     tg.push(TOKEN, mcm('member', 'administrator'));
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('Artık etiketleri görüyorum'))).toBe(true));
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('I can see mentions now'))).toBe(true));
     tg.push(TOKEN, mcm('administrator', 'member'));
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('Artık yönetici değilim'))).toBe(true));
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes("I'm no longer an admin"))).toBe(true));
     expect(groupsOf()).toEqual([expect.objectContaining({ chatId: GROUP })]);
+  });
+
+  describe('a line that answers no message: the room\'s last known language, else the owner\'s, else English', () => {
+    const admin = (from: string, to: string, chatId = GROUP) => tg.push(TOKEN, { my_chat_member: { date: Math.ceil(Date.now() / 1000), chat: { id: chatId, type: 'supergroup' }, from: { id: OWNER }, old_chat_member: { status: from, user: { id: 123456 } }, new_chat_member: { status: to, user: { id: 123456 } } } });
+    const ownerSpeaks = (ownerLanguage: 'Turkish' | 'English') => writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerLanguage }));
+    const roomLangNow = (chatId = GROUP) => readRoom(scopeOfContextRoot(root), 'super', chatId, home).lang;
+    const heard = (part: string) => vi.waitFor(() => expect(groupTexts().some((t) => t.includes(part))).toBe(true), { timeout: 5000 });
+
+    it('nothing known in the room, a Turkish owner: every line is Turkish', async () => {
+      ownerSpeaks('Turkish');
+      await bindGroup();
+      await heard('Bu grup bağlandı, ama etiketleri henüz göremiyorum');
+      admin('member', 'administrator');
+      await heard('Artık etiketleri görüyorum');
+      admin('administrator', 'member');
+      await heard('Artık yönetici değilim');
+      expect(groupTexts().some((t) => /This group|I can see|no longer/.test(t))).toBe(false);
+    });
+
+    it('an admin bot is bound by a Turkish owner: the plain bind line is Turkish', async () => {
+      ownerSpeaks('Turkish');
+      tg.memberStatus.set(GROUP, 'administrator');
+      await bindGroup();
+      await heard('Bu grup bağlandı. Bir şey sormak için');
+    });
+
+    it('a Turkish room wins over an English owner, and a message that does not tell changes nothing', async () => {
+      ownerSpeaks('English');
+      await bindGroup();
+      await heard('This group is connected');
+      tg.push(TOKEN, groupMsg(CAN, 'bu haftanın raporunu gösterir misin?', { at: true }));
+      await vi.waitFor(() => expect(roomLangNow()).toBe('tr'), { timeout: 5000 });
+      tg.push(TOKEN, groupMsg(CAN, '42', { at: true }));
+      await vi.waitFor(() => expect(calls.length).toBe(2), { timeout: 5000 });
+      expect(roomLangNow()).toBe('tr');
+      admin('administrator', 'member');
+      await heard('Artık yönetici değilim');
+    });
+
+    it('an English room wins over a Turkish owner, also when the owner himself wrote it', async () => {
+      ownerSpeaks('Turkish');
+      await bindGroup();
+      tg.push(TOKEN, groupMsg(OWNER, 'please show me the report for this week', { at: true }));
+      await vi.waitFor(() => expect(roomLangNow()).toBe('en'), { timeout: 5000 });
+      admin('administrator', 'member');
+      await heard("I'm no longer an admin");
+    });
+
+    it('the room\'s language outlives a restart and a move to a supergroup', async () => {
+      const OLD = -556;
+      await bindGroup(OLD);
+      tg.push(TOKEN, groupMsg(CAN, 'bu haftanın raporunu gösterir misin?', { at: true, chatId: OLD }));
+      await vi.waitFor(() => expect(roomLangNow(OLD)).toBe('tr'), { timeout: 5000 });
+      tg.push(TOKEN, { message: { message_id: 9, date: 1, chat: { id: OLD, type: 'group', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false }, migrate_to_chat_id: GROUP } });
+      await vi.waitFor(() => expect(roomLangNow()).toBe('tr'), { timeout: 5000 });
+      await hub.stop();
+      // A new process has a new pid: the old one's token lock is stale, as after a real restart.
+      rmSync(join(home, '.dreamcontext', 'telegram', 'locks'), { recursive: true, force: true });
+      hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300 });
+      rooms = wireTelegramRooms(hub, { exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge: stubJudge });
+      await hub.start();
+      admin('administrator', 'member');
+      await heard('Artık yönetici değilim');
+    });
   });
 
   it('a kick removes the group and its room; "Gruptan çıkar" makes the bot leave; a supergroup move keeps it', async () => {
@@ -368,11 +436,20 @@ describe('a room turn (D4, D5, criterion 3)', () => {
     const commandHook = vi.fn(async (_ab: unknown, u: Record<string, unknown>) => { expect((u.message as { chat: { id: number } }).chat.id).toBe(OWNER); return true; });
     hub.commandHook = commandHook as never;
     tg.push(TOKEN, groupMsg(CAN, `/durum@${BOT}`));
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.startsWith('Bu komutu yalnız'))).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(groupTexts().some((t) => /^Only .+ can use this command\.$/.test(t))).toBe(true), { timeout: 5000 });
     expect(commandHook).not.toHaveBeenCalled();
     tg.push(TOKEN, groupMsg(OWNER, `/durum@${BOT}`));
     await vi.waitFor(() => expect(commandHook).toHaveBeenCalledTimes(1), { timeout: 5000 });
     expect(calls).toEqual([]);
+  });
+
+  it('a line answers in the message\'s language: English to an English question, a file with no words in English', async () => {
+    answers.push('garbage', 'garbage');
+    tg.push(TOKEN, groupMsg(CAN, 'what is our DAU this week?', { at: true }));
+    await vi.waitFor(() => expect(groupTexts()).toContain("I couldn't answer just now."), { timeout: 5000 });
+    tg.push(TOKEN, groupMsg(OWNER, '', { extra: { document: { file_id: 'big', file_size: 30 * 1024 * 1024 }, reply_to_message: { message_id: 1, from: { id: 123456, is_bot: true, username: BOT } } } }));
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.startsWith('This file is over 20 MB'))).toBe(true), { timeout: 5000 });
+    expect(groupTexts().some((t) => /[ğışİ]/.test(t))).toBe(false);
   });
 
   it('voice notes are heard one at a time, in arrival order, inside the room\'s one turn line (r1 unbounded-member-fanout)', async () => {
@@ -691,7 +768,7 @@ describe('the presser (G3, criterion 2)', () => {
       press(card, 0, CAN, OWNER);
       await vi.waitFor(() => expect(tg.calls.slice(before).some((c) => c.method === 'answerCallbackQuery')).toBe(true), { timeout: 5000 });
       const after = tg.calls.slice(before);
-      expect(after.find((c) => c.method === 'answerCallbackQuery')!.params.text).toMatch(/^Bu düğmeye yalnız .+ basabilir\.$/);
+      expect(after.find((c) => c.method === 'answerCallbackQuery')!.params.text).toMatch(/^Only .+ can press this button\.$/);
       expect(after.some((c) => c.method === 'editMessageText' || c.method === 'editMessageReplyMarkup')).toBe(false);
       expect(handler).not.toHaveBeenCalled();
     });

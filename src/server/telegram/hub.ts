@@ -45,7 +45,7 @@ import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
 import { ensureMemberSuper, type MemberBirth } from '../../lib/super/member-birth.js';
 import { memberScope } from '../../lib/agents/scope.js';
 import type { SuperId, SuperState } from '../../lib/super/types.js';
-import { isOwnerProse, OWNER_PROSE_MIN_CHARS, superKnownLanguage, superTurnCountsSoFar, superTurnFolds, superTurnMark, superTurnVerdict, type SuperTurnMark } from '../../lib/super/inbox.js';
+import { isOwnerProse, OWNER_PROSE_MIN_CHARS, superKnownLanguage, superLanguageOf, superTurnCountsSoFar, superTurnFolds, superTurnMark, superTurnVerdict, type SuperTurnMark } from '../../lib/super/inbox.js';
 import { telegramHold } from '../../lib/super/owner-text-gate.js';
 import { noteUndelivered } from '../../lib/super/undelivered.js';
 import type { OwnerLanguage } from '../../lib/super/owner-language.js';
@@ -60,11 +60,13 @@ import {
 import {
   bindingDir, isValidScope, isValidTarget, isValidToken, listBindings, readBinding, readPollState, readSade, readTurns,
   redactToken, removeBindingDir, scopeOfContextRoot, withKeptGroups, writeBinding, writePollState, writeSade, writeTurns,
+  readRoom, writeRoom,
 } from '../../lib/telegram/config.js';
 import { writeAwayState } from '../../lib/telegram/away-state.js';
 import { onOwnerAtMac, type OwnerWordsAt } from '../../lib/telegram/back-at-mac.js';
 import { actorOf, admit, cleanLabel, commandOf, isAuthorized, mintPairingSecret, PairingBook, senderOf, StrangerCounter, type TgUpdateLike } from '../../lib/telegram/auth.js';
 import { isGroupKind, oneLine, ownerName, ROOM_LINES, ROOM_WORKING_EMOJI, type GroupKind } from '../../lib/telegram/rooms.js';
+import { roomLang, roomSays, tapLang, type RoomLang } from '../../lib/telegram/room-lines.js';
 import type { RoomRunner } from './room-agent.js';
 import { identityFor } from './identity.js';
 import { TelegramTransport, type FetchLike, type UploadFile } from '../../lib/telegram/transport.js';
@@ -1048,7 +1050,7 @@ export class TelegramHub implements TelegramHubApi {
     if (!isAuthorized(u as unknown as TgUpdateLike, ab.binding)) {
       // G3: a press by anyone but the owner reaches no record and no handler; he sees one toast.
       const cb = obj(u.callback_query);
-      if (cb) await ab.transport.answerCallbackQuery(String(cb.id ?? ''), ROOM_LINES.notYourButton(await this.ownerNameOf(ab))).catch(() => {});
+      if (cb) await ab.transport.answerCallbackQuery(String(cb.id ?? ''), roomSays(tapLang(cb.from)).notYourButton(await this.ownerNameOf(ab))).catch(() => {});
       this.strangers.note(u as unknown as TgUpdateLike);
       return 'accepted';
     }
@@ -1193,7 +1195,8 @@ export class TelegramHub implements TelegramHubApi {
       if (isSelf && this.boundGroup(ab, chatId) && admin(was) !== admin(now) && (now === 'member' || admin(now))) {
         const me = await ab.transport.call<{ can_read_all_group_messages?: unknown }>('getMe').catch(() => null);
         if (me && typeof me === 'object' && me.can_read_all_group_messages === true) return;
-        await this.sendRoom(ab, chatId, 'room-line', escapeHtml(admin(now) ? ROOM_LINES.nowHearing(`@${ab.binding.botUsername}`) : ROOM_LINES.deafAgain));
+        const says = roomSays(await this.unaskedLang(ab, chatId));
+        await this.sendRoom(ab, chatId, 'room-line', escapeHtml(admin(now) ? says.nowHearing(`@${ab.binding.botUsername}`) : says.deafAgain));
       }
       return;
     }
@@ -1202,7 +1205,7 @@ export class TelegramHub implements TelegramHubApi {
       // No button is ever sent to a group (G4): a tap there reaches nothing.
       const presser = obj(cb.from);
       const own = Number(presser?.id) === ab.binding.userId && presser?.is_bot !== true;
-      await ab.transport.answerCallbackQuery(String(cb.id ?? ''), own ? LINES.stale : ROOM_LINES.notYourButton(await this.ownerNameOf(ab))).catch(() => {});
+      await ab.transport.answerCallbackQuery(String(cb.id ?? ''), own ? LINES.stale : roomSays(tapLang(presser)).notYourButton(await this.ownerNameOf(ab))).catch(() => {});
       return;
     }
     const msg = obj(u.message);
@@ -1214,8 +1217,11 @@ export class TelegramHub implements TelegramHubApi {
     const to = Number(msg.migrate_to_chat_id);
     if (msg.migrate_to_chat_id !== undefined) {
       if (bound && Number.isSafeInteger(to) && to < 0 && !this.boundGroup(ab, to)) {
+        const lang = this.knownRoomLang(ab, chatId);
         this.rooms?.stop(ab, chatId);
         this.writeGroups(ab, (ab.binding.groups ?? []).map((g) => (g.chatId === chatId ? { ...g, chatId: to } : g)));
+        // The same people under a new id: the language they write in moves with them.
+        if (lang) try { writeRoom(ab.scope, ab.target, { ...readRoom(ab.scope, ab.target, to, this.home), lang }, this.home); } catch { /* the next message tells it again */ }
       }
       return;
     }
@@ -1248,13 +1254,34 @@ export class TelegramHub implements TelegramHubApi {
     if (!this.intact(ab)) { await this.loseBinding(ab.key, 'tamper'); return; }
     if (c && c.bot !== null && ['dur', 'durum', 'gundem', 'handsfree', 'start'].includes(c.cmd)) {
       // D8: the owner's commands answer in his private chat; a member hears one fixed line.
-      if (actor !== 'owner') { await this.sendRoom(ab, chatId, 'room-line', escapeHtml(ROOM_LINES.ownerOnly(await this.ownerNameOf(ab)))); return; }
+      if (actor !== 'owner') { await this.sendRoom(ab, chatId, 'room-line', escapeHtml(roomSays(roomLang(text)).ownerOnly(await this.ownerNameOf(ab)))); return; }
       const priv = { ...u, message: { ...msg, chat: { id: ab.binding.chatId, type: 'private' }, text: `/${c.cmd}` } };
       if (await this.deps.handsfree?.onCommand?.(this, ab.key, priv)) return;
       if (this.commandHook && await this.commandHook(ab, priv)) return;
       return;
     }
     this.rooms?.onMessage(ab, chatId, msg);
+  }
+
+  /** The language last known in a group, from its room record, or null. */
+  private knownRoomLang(ab: ActiveBinding, chatId: number): RoomLang | null {
+    try { return readRoom(ab.scope, ab.target, chatId, this.home).lang ?? null; } catch { return null; }
+  }
+
+  /** The language of a group line that answers no message (bound, admin gained or lost): the last
+   *  one known in the group, else the owner's, else null (English). Read only: no Super is born for it. */
+  private async unaskedLang(ab: ActiveBinding, chatId: number): Promise<RoomLang | null> {
+    const known = this.knownRoomLang(ab, chatId);
+    if (known) return known;
+    const b = this.superOf(ab);
+    if (!b) return null;
+    // A member's own Super he never wrote to takes main's, also when main was not read yet.
+    for (const id of b.id === 'main' ? [b.id] : [b.id, 'main' as const]) {
+      const state = await readSuperState(b.root, id).catch(() => null);
+      const lang = state && superLanguageOf(b.root, id, state);
+      if (lang) return lang === 'Turkish' ? 'tr' : 'en';
+    }
+    return null;
   }
 
   private boundGroup(ab: ActiveBinding, chatId: number): { chatId: number; title: string } | null {
@@ -1307,7 +1334,8 @@ export class TelegramHub implements TelegramHubApi {
     // Privacy mode (every bot's default, managed ones too): a plain @mention never reaches a bot
     // that is not an admin. The group and the owner are told how to reach it, never left silent.
     const hears = await this.hearsMentions(ab, a.chatId);
-    await this.sendRoom(ab, a.chatId, 'room-line', escapeHtml(hears === false ? ROOM_LINES.boundDeaf : ROOM_LINES.bound(`@${ab.binding.botUsername}`)));
+    const says = roomSays(await this.unaskedLang(ab, a.chatId));
+    await this.sendRoom(ab, a.chatId, 'room-line', escapeHtml(hears === false ? says.boundDeaf : says.bound(`@${ab.binding.botUsername}`)));
     await this.notice(ab, 'info', ROOM_LINES.groupBound(a.title));
     if (hears === false) await this.notice(ab, 'warn', ROOM_LINES.groupDeaf(a.title), true);
     return 'ok';
@@ -2928,7 +2956,7 @@ export class TelegramHub implements TelegramHubApi {
     const presser = obj(cb.from);
     const pressChat = Number(obj(message?.chat)?.id);
     if (Number(presser?.id) !== ab.binding.userId || presser?.is_bot === true || (rec && pressChat !== rec.chatId) || pressChat !== ab.binding.chatId) {
-      await ab.transport.answerCallbackQuery(id, ROOM_LINES.notYourButton(await this.ownerNameOf(ab))).catch(() => {});
+      await ab.transport.answerCallbackQuery(id, roomSays(tapLang(presser)).notYourButton(await this.ownerNameOf(ab))).catch(() => {});
       return;
     }
     const ok = !!rec && rec.key === ab.key && rec.botId === ab.binding.botId && rec.chatId === ab.binding.chatId

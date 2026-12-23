@@ -5,6 +5,7 @@
  */
 import { RoomRunner, type RoomDeps } from '../rooms/runner.js';
 import type { TelegramHub } from './hub.js';
+import { setRoomRequestProbe } from '../../lib/super/inbox.js';
 
 export {
   RoomRunner, roomAgentArgs, roomRecallBlock, parseRoomOutput, readRoomFiles, picturesOfSay, splitEscaped,
@@ -15,6 +16,7 @@ export {
 export function wireTelegramRooms(hub: TelegramHub, deps: RoomDeps = {}): RoomRunner {
   const runner = new RoomRunner(hub, deps);
   hub.rooms = runner;
+  setRoomRequestProbe((root, superId, request) => runner.requestState(root, superId, request));
   hub.captureHook = (ab, msg) => runner.onCapture(ab, msg);
   return runner;
 }
