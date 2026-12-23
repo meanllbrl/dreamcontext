@@ -843,7 +843,6 @@ export const WINDOWS_SKIPS: readonly WindowsSkip[] = [
       'an npm install -g through PATH reaches only the recorder',
       'writes extensionless executables',
       'without a shim, claude refuses; with one, it runs the script with the argv unchanged',
-      'a run variable naming PATH is refused',
     ],
     reason: POSIX_PROGRAM,
   },
