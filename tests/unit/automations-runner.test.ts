@@ -168,10 +168,11 @@ describe('sanitizeAutomationPrompt', () => {
 });
 
 describe('composePrompt / buildPreamble', () => {
-  it('preamble names the title, project root, fire time, and output path', () => {
+  it('preamble names the slug, project root, fire time, and output path', () => {
     const manifest = createApproved('preamble-check');
     const preamble = buildPreamble(manifest, projectRoot, NOW, '/tmp/out.md');
-    expect(preamble).toContain(manifest.title);
+    expect(preamble).toContain(`automation "${manifest.slug}"`);
+    expect(preamble).not.toContain(manifest.title);
     expect(preamble).toContain(projectRoot);
     expect(preamble).toContain(NOW.toISOString());
     expect(preamble).toContain('/tmp/out.md');

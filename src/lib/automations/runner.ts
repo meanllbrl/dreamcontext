@@ -284,7 +284,9 @@ export function buildPreamble(
   channels?: readonly ThreadChannelRef[],
 ): string {
   return (
-    `${AUTOMATION_FIRE_PREFIX}${m.title}" in ${projectRoot}. ` +
+    // The slug, never the title: a title is outside the approval hash, so its text must not reach a
+    // run as instruction (an agent can change it without the owner's card).
+    `${AUTOMATION_FIRE_PREFIX}${m.slug}" in ${projectRoot}. ` +
     'NO user available: never ask, finish autonomously. ' +
     `Fire time ${fireAt.toISOString()}. ` +
     buildFireSlotLine(m, fireAt) +
@@ -2336,7 +2338,7 @@ export function buildApprovalQuestionArgs(prompt: string): string[] {
  */
 export function buildApprovalQuestionPrompt(m: AutomationManifest, review: string): string {
   return [
-    `The scheduled dreamcontext automation "${m.title}" (${m.slug}) was edited since a human last`,
+    `The scheduled dreamcontext automation "${m.slug}" was edited since a human last`,
     'approved it, so it did NOT run. Your only job is to ask whether to approve it as it now stands.',
     '',
     'Note: only the CHANGED-ness is known, not what changed — the approval record stores a hash and',
