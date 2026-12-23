@@ -20,7 +20,8 @@ const LOGIN_MARK = '__DC_LOGIN_PATH__';
 const LOGIN_TIMEOUT_MS = 5_000;
 /** A failed login-shell read is retried this much later, never on every poll. */
 const LOGIN_RETRY_MS = 5 * 60_000;
-const LOGIN_SCRIPT = `printf '\\n${LOGIN_MARK}%s\\n' "$PATH"`;
+/** Prints the login shell's PATH; read it with {@link parseLoginPath}. */
+export const LOGIN_SCRIPT = `printf '\\n${LOGIN_MARK}%s\\n' "$PATH"`;
 
 export interface ToolSearch {
   readonly home?: string;

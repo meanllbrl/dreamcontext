@@ -420,7 +420,7 @@ export async function installDispatcher(
 
   if (check.resolved.bin === null) {
     throw new AutomationError(
-      'Could not resolve `dreamcontext` through a login shell. Install it (npm i -g dreamcontext) and try again.',
+      'Could not resolve `dreamcontext` through a login shell. Open the dreamcontext app once (without the app: npm i -g dreamcontext) and try again.',
     );
   }
 

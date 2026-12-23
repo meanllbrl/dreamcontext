@@ -1,3 +1,4 @@
+import { appCliLead } from './app-cli-path.js';
 import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
 import { claudeAwarePath } from './claude-path.js';
@@ -282,7 +283,7 @@ export function runPeerHeadless(
       : process.platform === 'win32'
         ? claudeCommand('flag', ['-p', prompt, ...argv.slice(2)], { bin: 'direct' })
         : null;
-    const child = spawn(direct ? direct.file : shell, direct ? direct.args : ['-ilc', script, prompt], {
+    const child = spawn(direct ? direct.file : shell, direct ? direct.args : ['-ilc', appCliLead() + script, prompt], {
       cwd: peer.projectRoot,
       stdio: ['ignore', 'pipe', 'pipe'],
       // Marked spawned: a headless run in the peer vault adds no sleep debt there and gets

@@ -1,3 +1,4 @@
+import { onAppRuntime } from '../../lib/app-cli-path.js';
 import { Command } from 'commander';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -57,6 +58,8 @@ export interface UpgradeOpts {
   appInstalledCheck?: () => boolean;
   /** Injected desktop-app updater (testing); defaults to spawning the upgraded CLI's `app update`. */
   appUpdater?: () => { ok: boolean; error?: string };
+  /** Injected "this is the desktop app's own CLI" check (testing); defaults to {@link onAppRuntime}. */
+  appRuntime?: () => boolean;
   /** Injected "the app updates itself" check (testing); defaults to {@link appOwnsItsUpdate}. */
   appSelfUpdating?: () => boolean;
   /** Injected notifier state (testing); defaults to inspectNotifier(). MUST be
@@ -86,6 +89,7 @@ function defaultInstaller(args: string[]): void {
 
 /** The upgraded CLI running `subArgs`: itself by path when the install is known, else npx. */
 function upgradedCli(subArgs: string[]): { file: string; args: string[] } {
+  if (onAppRuntime() && process.argv[1]) return { file: process.execPath, args: [process.argv[1], ...subArgs] };
   return upgradedCliCommand(subArgs, upgradeTarget()) ?? { file: 'npx', args: ['dreamcontext', ...subArgs] };
 }
 
@@ -382,11 +386,16 @@ export async function runUpgrade(
 
   // Default: install latest. (Synchronous, before any await — existing
   // un-awaited tests assert the installer fired by this point.)
-  console.log(chalk.cyan('Installing dreamcontext@latest via npm...'));
-  // npm install -g dreamcontext@latest — trusted package published by the project owner
-  installer(['install', '-g', 'dreamcontext@latest']);
-  console.log('');
-  console.log(chalk.green('CLI upgraded.'));
+  if ((opts?.appRuntime ?? onAppRuntime)()) {
+    // The app carries its CLI and updates itself; npm's copy is older and would get in its way.
+    console.log('This dreamcontext comes with the desktop app, which updates it. Nothing is installed from npm.');
+  } else {
+    console.log(chalk.cyan('Installing dreamcontext@latest via npm...'));
+    // npm install -g dreamcontext@latest — trusted package published by the project owner
+    installer(['install', '-g', 'dreamcontext@latest']);
+    console.log('');
+    console.log(chalk.green('CLI upgraded.'));
+  }
 
   // One command brings the whole machine current: the CLI (above), the desktop
   // app (if installed), then every registered project — so the user never has to

@@ -9,7 +9,7 @@ import {
 } from '../../lib/agent-runtime/index.js';
 import type { AgentAutonomy } from '../../lib/automations/types.js';
 import { ownerPicturePaths } from '../../lib/t3-bridge/pictures.js';
-import { appRuntimePath } from '../../lib/app-cli-path.js';
+import { appCliLead, appRuntimePath } from '../../lib/app-cli-path.js';
 import { bindTake, voiceMarkerRefs, voiceTakeBlock, TAKE_TTL_MS, type TakeRecord } from '../../lib/voice/voiceLog.js';
 import type { Server } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -3776,7 +3776,7 @@ export function startChatSession(
   // POSIX: the launcher's `word` file (`claude`, resolved by the login shell's PATH) and its argv,
   // the settings path by env reference like the stores (HOME's text never enters the script).
   const launchRef = claudeCmd ? settingsByEnvRef(claudeCmd) : { argv: [], env: {} };
-  const script = bridgeScript ?? adapterChat?.script ?? `exec ${shellWord(claudeCmd!.file)} ${launchRef.argv.map((a) => `"${a}"`).join(' ')}`;
+  const script = appCliLead() + (bridgeScript ?? adapterChat?.script ?? `exec ${shellWord(claudeCmd!.file)} ${launchRef.argv.map((a) => `"${a}"`).join(' ')}`);
   // Does this process run Bypass? Read from what it is actually launched with (the bridge's
   // mode, whose `bypassPermissions` is Codex/Antigravity full access, or Claude's own
   // `--permission-mode` value), never from the pane's flag: an app, an agent level or an

@@ -19,6 +19,9 @@
 import { homedir } from 'node:os';
 import { isAppRuntimeNode } from './onboarding/platform.js';
 import { cliAwarePath, cliShimDir } from './automations/cli-path.js';
+import { dreamcontextVersion } from './manifest.js';
+import { cliPackageVersion, resolveNpmTarget } from './npm-target.js';
+import { compareVersions } from './version-check.js';
 import { CLI_RC_MARKER, ensureDirOnShellPath, type ShellPathFix } from './claude-path.js';
 
 export interface AppCliEnv {
@@ -28,9 +31,12 @@ export interface AppCliEnv {
   platform?: NodeJS.Platform;
   /** The global CLI the shell found (DREAMCONTEXT_GLOBAL_CLI); set = not a fresh machine. */
   globalCli?: string;
+  /** The app CLI's version (tests). */
+  appVersion?: string;
 }
 
-function onAppRuntime(o: AppCliEnv): boolean {
+/** Is this process the desktop app's own CLI on its own Node (Mac)? */
+export function onAppRuntime(o: AppCliEnv = {}): boolean {
   if ((o.platform ?? process.platform) === 'win32') return false;
   return isAppRuntimeNode(o.execPath ?? process.execPath, o.home ?? homedir());
 }
@@ -43,6 +49,28 @@ export function appRuntimePath(base: string, o: AppCliEnv = {}): string {
     entry: 'entry' in o ? o.entry : process.argv[1],
     ...(o.home ? { home: o.home } : {}),
   });
+}
+
+/**
+ * What a login-shell line starts with when an OLDER npm copy is the machine's `dreamcontext`: the
+ * app runs its own newer CLI, but the shell's startup files put npm's folder first again, so every
+ * hook and command of a chat ran the old one. Set inside the line, after those files ran. `''` in
+ * every other case: a linked checkout, a copy as new or newer, no global CLI, not the app runtime.
+ * Never throws.
+ */
+export function appCliLead(o: AppCliEnv = {}): string {
+  try {
+    if (!onAppRuntime(o)) return '';
+    const target = resolveNpmTarget('globalCli' in o ? o.globalCli : process.env.DREAMCONTEXT_GLOBAL_CLI);
+    const version = target && cliPackageVersion(target.entry);
+    if (!version || compareVersions(version, o.appVersion ?? dreamcontextVersion()) >= 0) return '';
+    // Base '' so the launcher is always (re)written for THIS node and entry.
+    const dir = appRuntimePath('', o).split(':')[0] ?? '';
+    if (!dir.includes('/.dreamcontext/bin/') || /["$`\\\n\r]/.test(dir)) return '';
+    return `export PATH="${dir}:$PATH"; `;
+  } catch {
+    return '';
+  }
 }
 
 /**
