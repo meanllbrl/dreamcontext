@@ -202,7 +202,7 @@ try {
   timings.k11Caffeinate = caff;
 
   step('K5 + K3: password page, the 6th wrong try, the right one, then the closed rooms');
-  const door = await fetch(app.link, { redirect: 'manual' });
+  const door = await fetch(app.link, { redirect: 'manual', headers: { 'accept-language': 'tr-TR' } });
   const doorHtml = await door.text();
   // The password page names the app (approved drawing, section 5); the app itself (its record count, its Kaydet button) stays behind it.
   check(/şifre/i.test(doorHtml) && /type="password"/.test(doorHtml) && !/Kaydet|Kayıt:/.test(doorHtml), 'the link with a password shows more than the password page');
