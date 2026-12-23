@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import matter from 'gray-matter';
 import { createProgram } from '../../src/cli/program.js';
 import { getAgent } from '../../src/lib/agents/store.js';
-import { automationPath, getAutomation } from '../../src/lib/automations/store.js';
+import { automationPath, getAutomation, updateAutomation } from '../../src/lib/automations/store.js';
 import { appendThreadEntry, readThread } from '../../src/lib/automations/threads.js';
-import { checkApproval } from '../../src/lib/automations/registry.js';
+import { approveAutomation, approvedTarget, checkApproval } from '../../src/lib/automations/registry.js';
 
 /**
  * `automations edit --title|--job|--prompt|--prompt-file|--slot|--days/--at|--mode`: a routine is
@@ -134,6 +134,30 @@ describe('an agent never skips the approval', () => {
     expect(r.out).not.toContain('approved on this machine');
   });
 
+  it('says what runs meanwhile: the last approved version, on its schedule', async () => {
+    asAgent();
+    expect((await edit('ada-lunch', '--job', 'Order salad.')).out).toMatch(/last approved version keeps running on its schedule.*automations disable ada-lunch/);
+    const view = approvedTarget(projectRoot, get('ada-lunch'), undefined, 'run');
+    expect(view.verdict.approved).toBe(true);
+    expect(view.manifest).toMatchObject({ job: 'Order soup.', mode: 'sched' });
+  });
+
+  it('a routine that posts, one that is off and a Super one are each told the truth', async () => {
+    asAgent();
+    const added = (await edit('ada-lunch', '--post', 'slack:C12345')).out;
+    expect(added).toMatch(/posts its result to slack:C12345.*last approved version keeps running on its schedule/);
+    updateAutomation(contextRoot, 'ada-lunch', { enabled: false });
+    const off = (await edit('ada-lunch', '--job', 'Order salad.')).out;
+    expect(off).toContain('It is switched off');
+    expect(off).not.toContain('keeps running');
+    writeFileSync(automationPath(contextRoot, 'solo'), raw('solo').replace(/^---\n/, '---\ntarget: super\n'));
+    approveAutomation(projectRoot, get('solo'), new Date(), undefined, 'owner-page');
+    expect(approved('solo')).toBe(true);
+    const sup = (await edit('solo', '--prompt', 'Do more.')).out;
+    expect(sup).toContain('its schedule does not fire');
+    expect(sup).not.toContain('keeps running');
+  });
+
   it('a second edit of any kind does not stamp the first', async () => {
     asAgent();
     await edit('ada-lunch', '--job', 'Order everything.');
@@ -146,7 +170,8 @@ describe('an agent never skips the approval', () => {
   it('an on-call routine put on a schedule waits', async () => {
     await edit('ada-lunch', '--mode', 'call');
     asAgent();
-    await edit('ada-lunch', '--mode', 'sched', '--slot', 'daily@03:00');
+    const r = await edit('ada-lunch', '--mode', 'sched', '--slot', 'daily@03:00');
+    expect(r.out).toContain('runs only when called');
     expect(get('ada-lunch').mode).toBe('sched');
     expect(approved('ada-lunch')).toBe(false);
   });

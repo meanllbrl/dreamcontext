@@ -483,7 +483,7 @@ function editCondition(root: string, slug: string, cond: { condition?: string | 
     ? `"${slug}" checks its condition first (${after.conditionWake === false ? 'wakes when NOT true' : 'wakes when true'})${approvedNow ? ' (approved on this machine)' : ''}.`
     : `"${slug}" has no condition now: every scheduled fire wakes its agent${approvedNow ? ' (approved on this machine)' : ''}.`);
   if (!approvedNow) {
-    warn('  The change waits for the owner: he approves it on its card. Until then its schedule does not fire; Run now still runs its last approved version.');
+    warn(`  The change waits for the owner: he approves it on its card. ${untilApproved(projectRoot, after)}`);
     console.log(approvalCardBlock(slug));
   }
 }
@@ -536,6 +536,18 @@ function textEditOf(slug: string, member: string | null, o: RoutineEditFlags): P
     }
   }
   return { ...(prompt !== undefined ? { prompt } : {}), ...(o.job !== undefined ? { job: o.job } : {}) };
+}
+
+/** What a routine does while its change waits: the runner's own answer (`approvedTarget`), so nobody
+ *  believes an old job is stopped while it still fires. */
+function untilApproved(projectRoot: string, after: AutomationManifest): string {
+  const view = approvedTarget(projectRoot, after, undefined, 'run');
+  // A Super turn never falls back to its last approved version (runner.ts).
+  if (!view.pending || after.target === 'super') return 'Until then its schedule does not fire.';
+  if (!after.enabled) return 'It is switched off, so nothing runs on its schedule meanwhile.';
+  if (after.mode === 'call' || view.manifest.mode === 'call') return 'Until then it runs only when called, on its last approved version.';
+  if (manifestConditionSha(after) !== manifestConditionSha(view.manifest)) return 'Until then its schedule does not fire; Run now runs its last approved version.';
+  return `Until then its last approved version keeps running on its schedule. To stop it now: \`dreamcontext automations disable ${after.slug}\`.`;
 }
 
 /** Before and after of what an edit moved. A text shows only its lines that differ, never cut. */
@@ -625,7 +637,7 @@ function editRoutine(root: string, slug: string, opts: RoutineEditFlags): void {
   success(`"${slug}" saved: runs on ${runsOn}${after.post?.length ? `, and posts its result to ${after.post.join(', ')}` : ''}${approvedNow ? ' (approved on this machine)' : ''}.`);
   printRoutineChanges(before, after);
   if (!approvedNow && !printPostWait(root, after)) {
-    warn('  The change waits for the owner: he approves it on its card. Until then its schedule does not fire.');
+    warn(`  The change waits for the owner: he approves it on its card. ${untilApproved(projectRoot, after)}`);
     console.log(approvalCardBlock(slug));
   }
 }
@@ -712,7 +724,7 @@ function editMember(root: string, slug: string, agent: string | false, newMember
   }
   if (!approvedNow) {
     warn(wasApproved
-      ? '  It waits for the owner: he approves it on its card. Until then its schedule does not fire.'
+      ? `  It waits for the owner: he approves it on its card. ${untilApproved(projectRoot, after)}`
       : '  It was not approved before and is not now: the owner approves it on its card.');
     console.log(approvalCardBlock(slug));
   }
@@ -1001,7 +1013,7 @@ function terminalWitness(): ConditionWitness | undefined {
 function printPostWait(root: string, m: AutomationManifest): boolean {
   if (!m.post?.length) return false;
   if (checkApproval(projectRootFor(root), m, undefined, 'run').approved) return false;
-  warn(`  It posts its result to ${m.post.join(', ')} through ${m.agent ? `the member's own bot` : 'its own bot'} once the owner approves it on its card (AI Team page). Until then it does not run on its schedule.`);
+  warn(`  It posts its result to ${m.post.join(', ')} through ${m.agent ? `the member's own bot` : 'its own bot'} once the owner approves it on its card (AI Team page). ${untilApproved(projectRootFor(root), m)}`);
   console.log(approvalCardBlock(m.slug));
   return true;
 }
