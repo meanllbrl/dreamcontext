@@ -2,6 +2,13 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.13] - 2026-12-24
+
+Local build: the Threads boxes and side menu, and more of the phone in your language.
+
+- **The Threads message and reply boxes grow when you drag their top handle.**
+- **The side menu button and Cmd-B work over Threads and the Global team.**
+- **The shared board page, widgets and the remaining phone errors follow the phone's language.** Turkish on a Turkish phone, English on any other.
 ## [0.50.12] - 2026-12-23
 
 Local build: a wider thread panel, and your language on the phone and in Telegram.
