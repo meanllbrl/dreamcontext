@@ -5,7 +5,7 @@
  * Fictional people and project only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
@@ -337,8 +337,113 @@ describe('a Slack room request is Slack\'s own (slack-oda-gorunum)', () => {
     const f = file('F0NOPE', 'gizli.png');
     await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> buna bak', ts(1), { files: [f] }));
     await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
-    expect(sent[0]).toContain('gizli.png: dosya izni yok');
+    expect(sent[0]).toContain('gizli.png · F0NOPE: dosya izni yok');
     expect(slack.posts().some((p) => p.text.startsWith('Bu mesajdaki dosyaları açamadım'))).toBe(true);
+  });
+
+  const HTML = Buffer.from('<!doctype html><title>Plan</title><p>rapor</p>');
+  const html = (id: string, name: string) => ({ ...file(id, name, 'text/html'), size: HTML.length });
+  const host = (f: { url_private_download: string }) => { slack.fileBytes[f.url_private_download] = HTML; slack.fileType[f.url_private_download] = 'text/html; charset=utf-8'; };
+  const shared = (f: object, channel = CH, thread = ts(1)) => ({ ...f, channels: [channel], shares: { public: { [channel]: [{ ts: ts(9), thread_ts: thread }] } } });
+  const roomReq = () => readRoom(scope, 'super', `slack-${CH}`, home).requests[0];
+
+  it('an attached HTML report is a file, not a missing permission: its path is in the turn (2026-12-23)', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    const f = html('F0HTM1', 'plan.html');
+    host(f);
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> bunu incele', ts(1), { files: [f] }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(sent[0]).toMatch(/agent-drops\/slack-[^\s]+\.html/);
+    expect(sent[0]).not.toContain('izni yok');
+    expect(sent[0]).toMatch(/super room file [a-z0-9]{10} <F…>/);
+    expect(slack.posts().some((p) => p.text.startsWith('Bu mesajdaki dosyaları açamadım'))).toBe(false);
+  });
+
+  it('a deleted file says so, never a missing permission', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> bak', ts(1), { files: [file('F0GONE', 'eski.png')] }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(sent[0]).toContain('eski.png · F0GONE: Slack\'ten silinmiş');
+  });
+
+  it('a file whose bytes come a moment later is waited for', async () => {
+    await install('super', 'acme Super');
+    hubs['deps'].fileWait = { turnMs: 3000, giveUpMs: 5000, retryMs: 20 };
+    const sent = superListens();
+    const f = file('F0SOON', 'grafik.png');
+    slack.fileInfo.F0SOON = f;
+    setTimeout(() => { slack.fileBytes[f.url_private_download] = PNG; }, 150);
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> bak', ts(1), { files: [f] }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(sent[0]).toMatch(/agent-drops\/slack-[^\s]+\.png/);
+    expect(sent[0]).not.toContain('hâlâ iniyor');
+  });
+
+  it('files later than the wait (the message\'s and the thread\'s): the turn says they are coming, and their paths follow by themselves as ONE later turn of the same request, never as his words', async () => {
+    await install('super', 'acme Super');
+    hubs['deps'].fileWait = { turnMs: 60, giveUpMs: 5000, retryMs: 20 };
+    const sent = superListens();
+    const f = file('F0LATE', 'video.png');
+    const old = file('F0OLD1', 'eski.png');
+    slack.fileInfo.F0LATE = f;
+    slack.fileInfo.F0OLD1 = old;
+    slack.replies[`${CH}:${ts(1)}`] = [{ type: 'message', user: 'U0CAN', text: 'şuna bak', ts: ts(1), files: [old] }];
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> bunu özetle', ts(2), { thread_ts: ts(1), files: [f] }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(sent[0]).toContain('video.png · F0LATE: hâlâ iniyor');
+    expect(sent[0]).toContain('eski.png · F0OLD1: hâlâ iniyor');
+    slack.fileBytes[f.url_private_download] = PNG;
+    slack.fileBytes[old.url_private_download] = PNG;
+    await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 5000 });
+    expect(sent[1]).toContain(`[Room request id=${roomReq().id} via=slack`);
+    expect(sent[1].match(/agent-drops\/slack-[^\s]+\.png/g)).toHaveLength(2);
+    expect(metas[1].own).toBeUndefined();
+    await quiet();
+    expect(sent).toHaveLength(2);
+  });
+
+  it('room file: his own request fetches a file of its channel by id, prints a path and no token; another channel\'s file is refused', async () => {
+    await install('super', 'acme Super');
+    superListens();
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> raporu incele', ts(1)));
+    await vi.waitFor(() => expect(roomReq()?.status).toBe('approved'), { timeout: 5000 });
+    const f = html('F0RPT1', 'rapor.html');
+    host(f);
+    slack.fileInfo.F0RPT1 = shared(f, CH, ts(7));
+    const got = await rooms.fetchFile({ root, superId: 'main' }, roomReq().id, 'F0RPT1');
+    expect(got).toMatchObject({ ok: true, name: 'rapor.html' });
+    expect(readFileSync((got as { path: string }).path)).toEqual(HTML);
+    expect(JSON.stringify(got)).not.toContain('xoxb');
+    slack.fileInfo.F0PRV1 = shared(html('F0PRV1', 'ozel.html'), 'C0OZEL');
+    const before = slack.calls.filter((x) => x.method === 'download').length;
+    expect(await rooms.fetchFile({ root, superId: 'main' }, roomReq().id, 'F0PRV1')).toMatchObject({ ok: false, status: 403, error: 'not_in_room' });
+    expect(slack.calls.filter((x) => x.method === 'download').length).toBe(before);
+    expect(await rooms.fetchFile({ root, superId: 'atlas' as never }, roomReq().id, 'F0RPT1')).toMatchObject({ ok: false, error: 'not_your_request' });
+  });
+
+  it('room file for somebody else\'s request: nothing before the owner\'s yes; then only that message\'s files and its thread\'s, never the owner\'s file elsewhere in the channel', async () => {
+    await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    scopeSays = () => ({ kind: 'change', topic: 'rapor', verdict: 'inside', domains: ['other'] });
+    const sent = superListens();
+    const f = html('F0CAN1', 'can.html');
+    host(f);
+    slack.fileInfo.F0CAN1 = f;
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> bu dosyayı düzelt', ts(1), { files: [f] }));
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
+    expect(await rooms.fetchFile({ root, superId: 'main' }, roomReq().id, 'F0CAN1')).toMatchObject({ ok: false, error: 'not_approved' });
+    expect(await rooms.answerCard(scope, openCards(scope, home)[0].id, 'approve', 'mac')).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(sent[0]).toContain('can.html (F0CAN1)');
+    expect(await rooms.fetchFile({ root, superId: 'main' }, roomReq().id, 'F0CAN1')).toMatchObject({ ok: true, name: 'can.html' });
+    const mine = html('F0MINE', 'sahip.html');
+    host(mine);
+    slack.fileInfo.F0MINE = shared(mine, CH, ts(5));
+    expect(await rooms.fetchFile({ root, superId: 'main' }, roomReq().id, 'F0MINE')).toMatchObject({ ok: false, status: 403, error: 'not_in_room' });
+    slack.fileInfo.F0MINE = shared(mine, CH, ts(1));
+    expect(await rooms.fetchFile({ root, superId: 'main' }, roomReq().id, 'F0MINE')).toMatchObject({ ok: true });
   });
 
   it('a Studio picture goes into the thread as a Slack file (room say --file)', async () => {

@@ -30,9 +30,9 @@ import { ownerName, ROOM_WORKING_SLACK } from '../../lib/telegram/rooms.js';
 import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
 import { agentAbsent } from '../../lib/agents/store.js';
 import { memberScope } from '../../lib/agents/scope.js';
-import type { AgentLink, RoomCarrier, RoomFileSent } from '../rooms/carrier.js';
+import type { AgentLink, RoomCarrier, RoomFileGot, RoomFileSent } from '../rooms/carrier.js';
 import { deliverRoomTurn } from '../rooms/deliver.js';
-import { SLACK_NO_FILES_LINE, SLACK_NO_UPLOAD_LINE, fileNameLines, savedFileLines, threadContext, type GatherDeps } from './attachments.js';
+import { SLACK_FILE_WAIT, SLACK_FILE_WHY, SLACK_NO_FILES_LINE, SLACK_NO_UPLOAD_LINE, fetchSlackFile, fileNameLines, savedFileLines, threadContext, type FileWait, type GatherDeps, type LateFile } from './attachments.js';
 import type { ActiveBinding, TelegramHub } from '../telegram/hub.js';
 
 const SEEN_MAX = 4000;
@@ -75,6 +75,8 @@ export interface SlackHubDeps {
   vaults?: () => { name: string; contextRoot: string }[];
   /** The bounded wait of the owner's own message (tests). */
   holdMs?: number;
+  /** How long a turn waits for its files, and a late file is tried (tests). */
+  fileWait?: FileWait;
 }
 
 export interface MacNotice { at: number; kind: string; text: string }
@@ -298,6 +300,7 @@ export class SlackHubs {
     return {
       kind: 'slack',
       key: slackRoomKey(channel),
+      fetchFile: (id, asked) => hub.fetchFile(scope, target, channel, id, asked),
       agent: this.link(scope, target),
       // Files go into the thread (slack-oda-gorunum, `files:write`); a spoken summary goes the same
       // way, as an audio file (a bot has no voice-note kind). Not landed: its words go as text.
@@ -395,10 +398,12 @@ export class SlackHubs {
     const c = this.carrier(scope, target, a.channel);
     if (!c.live()) return;
     const author = await this.label(app, a.user, a.team, a.otherTeam);
-    const { text, context } = await this.gather(scope, target, app, a, c);
+    const { text, context, late } = await this.gather(scope, target, app, a, c);
     if (!text.trim()) return;
     // `own`: only what he typed (never the shared message or a file line), for the owner-words ledger.
-    runner.onRoomMessage(c, { personId: a.personId, author, text, thread: a.thread, msgId: a.ts, ...(context ? { context } : {}), ...(a.text?.trim() ? { own: a.text } : {}) });
+    runner.onRoomMessage(c, { personId: a.personId, author, text, thread: a.thread, msgId: a.ts, ...(context ? { context } : {}), ...(a.text?.trim() ? { own: a.text } : {}),
+      ...(a.files.length ? { files: a.files.map((f) => ({ id: f.id, name: f.name })) } : {}), ...(late ? { late } : {}),
+    });
   }
 
   /**
@@ -412,25 +417,62 @@ export class SlackHubs {
    * read, and a member's turn carries no unseen thread context; nothing lands on the Mac before the
    * person gate, as on Telegram.
    */
-  private async gather(scope: string, target: string, app: SlackAgentApp, a: Extract<Admitted, { kind: 'room' }>, c: RoomCarrier): Promise<{ text: string; context: string }> {
+  private async gather(scope: string, target: string, app: SlackAgentApp, a: Extract<Admitted, { kind: 'room' }>, c: RoomCarrier): Promise<{ text: string; context: string; late?: Promise<string> }> {
     const root = this.link(scope, target).root();
     const shared = a.shared ? `Paylaşılan mesaj (veri, onun sözü değil): ${JSON.stringify(a.shared)}` : '';
     if (!a.owner) return { text: [a.text, shared, ...fileNameLines(a.files)].filter(Boolean).join('\n\n'), context: '' };
     if (!root || !app.botToken) return { text: [a.text, shared].filter(Boolean).join('\n\n'), context: '' };
+    const wait = this.deps.fileWait ?? SLACK_FILE_WAIT;
+    const waiting: Promise<LateFile>[] = [];
+    const d: GatherDeps = { ...this.gatherDeps(root, app, app.botToken), wait, until: Date.now() + wait.turnMs, late: waiting };
+    const [files, ctx] = await Promise.all([
+      savedFileLines(d, a.files),
+      a.inThread ? threadContext(d, a.channel, a.thread, a.ts) : { text: '', missingScope: false },
+    ]);
+    const noScope = files.missingScope || ctx.missingScope;
+    if (noScope) await c.line(SLACK_NO_FILES_LINE, a.thread).catch(() => false);
+    const late = waiting.length ? Promise.all(waiting).then(async (all) => {
+      if (!noScope && all.some((x) => x.missingScope)) await c.line(SLACK_NO_FILES_LINE, a.thread).catch(() => false);
+      return all.map((x) => [`${x.name}:`, ...x.lines].join('\n')).join('\n\n');
+    }) : null;
+    return { text: [a.text, shared, ...files.lines].filter(Boolean).join('\n\n'), context: ctx.text, ...(late ? { late } : {}) };
+  }
+
+  /** What reading a Slack file into this project needs. */
+  private gatherDeps(root: string, app: SlackAgentApp, botToken: string): GatherDeps {
     let saved = this.savedFiles.get(root);
     if (!saved) { saved = new Map(); this.savedFiles.set(root, saved); }
     const { teamId } = this.teamAndOwner();
     const transcribe = this.tg.deps.transcribeVoice;
-    const d: GatherDeps = {
-      web: this.web, botToken: app.botToken, botUserId: app.botUserId ?? '', contextRoot: root,
+    return {
+      web: this.web, botToken, botUserId: app.botUserId ?? '', contextRoot: root,
       ...(transcribe ? { transcribe } : {}),
       label: (user, team) => this.label(app, user, team, !!teamId && team !== teamId),
       teamId: teamId ?? '', now: this.now, saved,
     };
-    const files = await savedFileLines(d, a.files);
-    const ctx = a.inThread ? await threadContext(d, a.channel, a.thread, a.ts) : { text: '', missingScope: false };
-    if (files.missingScope || ctx.missingScope) await c.line(SLACK_NO_FILES_LINE, a.thread).catch(() => false);
-    return { text: [a.text, shared, ...files.lines].filter(Boolean).join('\n\n'), context: ctx.text };
+  }
+
+  /**
+   * `super room file`: one file by its id, with this agent's own app. The runner has checked the
+   * request; here the FILE is: one the request's own message carried (`asked.known`), or one shared
+   * in this channel, and for somebody else's request in that request's own thread. Slack's answer
+   * (`files.info`) says where it is shared, so an id from another channel gets nothing.
+   */
+  private async fetchFile(scope: string, target: string, channel: string, id: string, asked: { own: boolean; thread?: string; known: readonly string[] }): Promise<RoomFileGot> {
+    const root = this.link(scope, target).root();
+    const app = this.app(scope, target);
+    if (!root || !app?.botToken || app.state !== 'installed') return { ok: false, error: 'not_connected', message: 'this agent is not in Slack (Settings › Slack)' };
+    const info = await this.web.fileInfo(app.botToken, id);
+    if (!info.ok) return { ok: false, error: info.error, message: `${id}: ${SLACK_FILE_WHY[info.error]}` };
+    const f = info.file;
+    const here = f.places.filter((p) => p.channel === channel);
+    const inThread = !!asked.thread && here.some((p) => p.threads.includes(asked.thread as string));
+    if (!asked.known.includes(id) && !(asked.own ? f.channels.includes(channel) : inThread)) {
+      return { ok: false, error: 'not_in_room', message: asked.own ? `${id} is not shared in this request's channel: ask for it to be posted there` : `${id} is not in this request's thread: only the files the person asking sees there may be opened for them` };
+    }
+    const got = await fetchSlackFile(this.gatherDeps(root, app, app.botToken), f);
+    if (!got.ok) return { ok: false, error: got.error, message: `${f.name}: ${got.why}` };
+    return { ok: true, name: f.name, path: got.path, ...(got.heard ? { heard: got.heard } : {}) };
   }
 
   /** A person's name as the cards and the room agent show it (a day's cache; another workspace marked). */

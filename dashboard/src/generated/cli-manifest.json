@@ -5615,6 +5615,14 @@
       "group": true
     },
     {
+      "path": "super room file",
+      "desc": "Download a Slack file of a group request to this Mac by its id (F…, named in the request's turn) and print its local path, with your own Slack app: never a token. The file must be one the request's message carried or one shared in its channel; for somebody else's request, in that request's thread. Refused: `not_your_request`, `not_approved`, `not_in_room`, `missing_scope`, `too_large`, `gone`, `no_access`, `not_ready` (try again shortly)",
+      "args": [
+        "<request>",
+        "<file>"
+      ]
+    },
+    {
       "path": "super room say",
       "desc": "Post the result of a group request the owner approved (its id is in the turn that brought it) to that group; again later for a follow-up (3 days); the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`",
       "args": [

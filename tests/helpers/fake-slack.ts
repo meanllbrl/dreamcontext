@@ -86,6 +86,10 @@ export class FakeSlack {
 
   /** Files on Slack's file host by URL (a download with a bot token reads them; `files:read`). */
   fileBytes: Record<string, Buffer> = {};
+  /** What the file host calls a file's type, by URL (default a picture). */
+  fileType: Record<string, string> = {};
+  /** `files.info` by id. A file with bytes but no entry here answers as shared nowhere. */
+  fileInfo: Record<string, Record<string, unknown>> = {};
   /** Bytes posted to an upload URL, by that URL. */
   uploaded: Record<string, number> = {};
 
@@ -102,7 +106,7 @@ export class FakeSlack {
       const data = this.fileBytes[url];
       if (this.refuse.get('files:read') || !this.appOfToken(token)) return { ok: true, status: 200, headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? 'text/html' : null) }, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0) };
       if (!data) return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
-      return { ok: true, status: 200, headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? 'image/png' : null) }, json: async () => ({}), arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer };
+      return { ok: true, status: 200, headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? this.fileType[url] ?? 'image/png' : null) }, json: async () => ({}), arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer };
     }
     const method = url.replace('https://slack.com/api/', '');
     const token = String(init.headers.Authorization ?? '').replace(/^Bearer /, '');
@@ -203,6 +207,12 @@ export class FakeSlack {
         if (!a) return { ok: false, error: 'invalid_auth' };
         if (!a.channels.some((c) => c.id === p.channel)) return { ok: false, error: 'not_in_channel' };
         return { ok: true, ts: `${1733300000 + ++this.n}.000100` };
+      }
+      case 'files.info': {
+        if (!this.appOfToken(token)) return { ok: false, error: 'invalid_auth' };
+        if (this.refuse.get('files:read')) return { ok: false, error: 'missing_scope' };
+        const f = this.fileInfo[p.file];
+        return f ? { ok: true, file: { id: p.file, ...f } } : { ok: false, error: 'file_not_found' };
       }
       case 'files.getUploadURLExternal': {
         if (!this.appOfToken(token)) return { ok: false, error: 'invalid_auth' };

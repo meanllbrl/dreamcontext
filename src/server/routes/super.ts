@@ -178,6 +178,7 @@ import { realPath } from '../../lib/real-path.js';
 import { briefText, briefingBlock } from '../../lib/rules-delivery.js';
 import { threadPostVerb, threadReplyVerb } from '../../lib/threads/handoff.js';
 import { readAsset } from '../../lib/studio/asset.js';
+import { SLACK_FILE_ID_RE } from '../../lib/slack/web.js';
 
 /**
  * The Super Agent's routes (task chat-gets-a-super-agent-mode…, plan-r7 D4).
@@ -4261,6 +4262,16 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // the runner adds never stops here again (owner 2026-12-14: a bare notSent with no reason).
     const { ok: _ok, ...said } = r;
     ok(res, said);
+  },
+  'room-file': async (c, b, res) => {
+    const request = str(b.request);
+    const file = str(b.file);
+    if (!request || !file || !SLACK_FILE_ID_RE.test(file)) { refuse(res, 400, 'invalid_args', 'name the request and the Slack file id (F…), both are in the turn that brought it'); return; }
+    const rooms = (await import('../telegram/hub.js')).telegramHub()?.rooms;
+    if (!rooms) { refuse(res, 503, 'slack_unavailable', 'Slack works only in the Mac app'); return; }
+    const r = await rooms.fetchFile({ root: resolve(c.who.contextRoot), superId: c.superId }, request, file);
+    if (!r.ok) { refuse(res, r.status, r.error, r.message); return; }
+    ok(res, { name: r.name, path: r.path, ...(r.heard ? { heard: r.heard } : {}) });
   },
   schedule: async (c, b, res) => {
     if (c.superId !== 'main') { refuse(res, 403, 'main_only', 'only the project\'s Super Agent sets the owner\'s scheduled jobs'); return; }

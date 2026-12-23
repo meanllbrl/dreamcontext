@@ -47,7 +47,7 @@ import { superMediaRoots } from '../telegram/media-roots.js';
 import { quickReadable } from '../../lib/whiteboards/quick-readable.js';
 import { resultLine } from '../../lib/whiteboards/quick-edit.js';
 import {
-  readRoom, removeRoom, roomDirs, telegramBase, writeJsonUnder, writeRoom, type RoomFile, type RoomKey, type RoomRequest,
+  ROOM_REQUEST_ID_RE, readRoom, removeRoom, roomDirs, telegramBase, writeJsonUnder, writeRoom, type RoomFile, type RoomKey, type RoomRequest,
 } from '../../lib/telegram/config.js';
 import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import type { UploadFile } from '../../lib/telegram/transport.js';
@@ -58,7 +58,7 @@ import { causeFromError, voiceFailureWhy } from '../../lib/failure-cause.js';
 import { VOICE_DEADLINE_MS } from '../telegram/voice-reply.js';
 import { ROOM_SCHEMA, readRoomAnswer, roomSystemPrompt, roomUserMessage, type RoomAnswer } from '../../lib/telegram/room-prompt.js';
 import {
-  ROOM_LINES, approvedTurnText, asShown, authorLabel, batchWords, consentable, foldBatch, oneLine, redactPaths, requestIdFrom, roomCard, stripHidden, type RoomLine,
+  ROOM_LINES, approvedTurnText, asShown, authorLabel, batchWords, consentable, foldBatch, lateFilesTurnText, oneLine, redactPaths, requestIdFrom, roomCard, stripHidden, type RoomLine,
 } from '../../lib/telegram/rooms.js';
 import { type ButtonRecord } from '../../lib/telegram/contract.js';
 import { identityFor } from '../telegram/identity.js';
@@ -212,7 +212,7 @@ interface RequestGrant { domains: readonly MessageDomain[]; pressed: boolean }
 /** A waiting item of a room, in arrival order: a person's text, their voice note (heard in the
  *  drain), or work an owner's card answer queued behind the room's running turn. */
 type Who = { authorId: number; author: string; personId: string; thread?: string };
-type Pending = (Who & { text: string; context?: string }) | (Who & { voice: VoiceNote }) | { job: () => Promise<void> };
+type Pending = (Who & { text: string; context?: string; files?: RoomLine['files'] }) | (Who & { voice: VoiceNote }) | { job: () => Promise<void> };
 
 interface RoomState {
   pending: Pending[];
@@ -329,11 +329,11 @@ export class RoomRunner {
    * One addressed message of any carrier (the Slack hub's way in). The owner's own message goes
    * to his Super as written; anyone else's waits in the room's queue as that person's.
    */
-  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number; msgId?: string; context?: string; own?: string }): void {
+  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number; msgId?: string; context?: string; own?: string; files?: RoomLine['files']; late?: Promise<string> }): void {
     const text = m.text.trim();
     if (!text) return;
-    const context = m.context?.trim() ? { context: m.context.trim() } : {};
-    if (c.isOwner(m.personId)) { this.ownText(c, { authorId: m.authorId ?? 0, author: m.author, text, personId: m.personId, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}), ...(m.own?.trim() ? { own: m.own.trim() } : {}), ...context }); return; }
+    const context = { ...(m.context?.trim() ? { context: m.context.trim() } : {}), ...(m.files?.length ? { files: m.files } : {}) };
+    if (c.isOwner(m.personId)) { this.ownText(c, { authorId: m.authorId ?? 0, author: m.author, text, personId: m.personId, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}), ...(m.own?.trim() ? { own: m.own.trim() } : {}), ...(m.late ? { late: m.late } : {}), ...context }); return; }
     this.queue(c, { authorId: m.authorId ?? 0, author: m.author, personId: m.personId, text, ...(m.thread ? { thread: m.thread } : {}), ...context });
   }
 
@@ -988,6 +988,9 @@ export class RoomRunner {
     if (thread) req.thread = thread;
     if (own && last.msgId) req.msgId = last.msgId;
     if (last.context) req.context = last.context;
+    // The files the batch's messages carried, by id: what `super room file` may fetch for it.
+    const files = batch.flatMap((l) => l.files ?? []);
+    if (files.length) req.files = files;
     // His standing yes: written only here, by the check above, never by a judge or a room agent.
     if (byGrant) req.pressed = { via: 'grant', at: Date.now() };
     // What the card's "Hep yap" would grant: the request's grantable domains the person lacks.
@@ -1002,8 +1005,10 @@ export class RoomRunner {
     if (own) {
       // In flight from here: no re-offer sends a card for it while it is delivered.
       this.inFlight.add(req.id);
-      void ab.enqueue(() => this.deliver(c, req.id, c.title() ?? '', owner))
+      const turn = ab.enqueue(() => this.deliver(c, req.id, c.title() ?? '', owner))
         .finally(() => this.inFlight.delete(req.id));
+      // Files that were still on their way follow as a later turn of this same request.
+      if (last.late) void Promise.all([last.late, turn]).then(([files]) => ab.enqueue(() => this.deliverLate(c, req.id, files))).catch(() => undefined);
       return;
     }
     if (byGrant) {
@@ -1236,7 +1241,7 @@ export class RoomRunner {
     const text = approvedTurnText({
       group: title, author: req.authorLabel, owner, requestId: req.id, words: req.words, summary: req.summary, own: req.own === true,
       ...(asker ? { lines: judgeLines(asker) } : {}), ...(c.kind === 'slack' ? { slack: true, channel: String(c.key).slice('slack-'.length) } : {}),
-      ...(req.context ? { context: req.context } : {}),
+      ...(req.context ? { context: req.context } : {}), ...(!req.own && req.files?.length ? { files: req.files } : {}),
     });
     // His own message waits for a closed Super as his private message does (on `ab.chain`, the one
     // caller allowed to hold); a member's approved request keeps the button path's fail-fast.
@@ -1279,6 +1284,49 @@ export class RoomRunner {
     await this.promoteHeld(c);
   }
 
+  /** Files of an own request that came after its turn went: a second turn of the same request, data
+   *  only (none of it counts as his words). Skipped when the first turn never reached the Super. */
+  private async deliverLate(c: RoomCarrier, requestId: string, files: string): Promise<void> {
+    const ab = c.agent;
+    const req = readRoom(ab.scope, ab.target, c.key, this.hub.home).requests.find((q) => q.id === requestId);
+    if (!req || (req.status !== 'approved' && req.status !== 'done') || !files.trim() || !c.live()) return;
+    const session = await ab.session();
+    const text = lateFilesTurnText({ group: c.title() ?? '', author: req.authorLabel, requestId, files, slack: c.kind === 'slack' });
+    const ok = session ? await ab.deliver(session, text, requestId, { arrivedAt: this.hub.now() }) : false;
+    if (!ok) await c.line(ROOM_LINES.ownNotDelivered, req.thread);
+  }
+
+  /** The request a Super names, when it is that Super's own and its room still answers. */
+  private requestOf(caller: { root: string; superId: SuperId }, requestId: string): { ok: true; c: RoomCarrier; req: RoomRequest } | { ok: false; status: number; error: string; message: string } {
+    const unknown = { ok: false as const, status: 404, error: 'unknown_request', message: 'no such group request' };
+    if (!ROOM_REQUEST_ID_RE.test(requestId)) return unknown;
+    const found = this.registry.findRequest(requestId, this.hub.home);
+    if (!found) return unknown;
+    const { carrier: c, req } = found;
+    const sup = c.agent.superRef();
+    if (!sup || resolve(sup.root) !== resolve(caller.root) || !c.agent.usable()) return unknown;
+    if (req.superId !== caller.superId) return { ok: false, status: 403, error: 'not_your_request', message: 'this group request went to another Super' };
+    return { ok: true, c, req };
+  }
+
+  /**
+   * `super room file <requestId> <fileId>`: a file of the request's room onto the Mac, by its id,
+   * with the agent's own connection (its token never leaves the server). Held to the request as
+   * `say` is: this Super's own, approved, at most 3 days old, its room live; which file it may be
+   * is the carrier's check (`fetchFile`).
+   */
+  async fetchFile(caller: { root: string; superId: SuperId }, requestId: string, fileId: string): Promise<{ ok: true; name: string; path: string; heard?: string } | { ok: false; status: number; error: string; message: string }> {
+    const r = this.requestOf(caller, requestId);
+    if (!r.ok) return r;
+    const { c, req } = r;
+    if (req.status !== 'approved' && req.status !== 'done') return { ok: false, status: 409, error: 'not_approved', message: 'the owner has not approved this request' };
+    if (this.hub.now() - req.at > FOLLOW_UP_KEEP_MS) return { ok: false, status: 404, error: 'unknown_request', message: 'no such group request (older than 3 days)' };
+    if (!c.live()) return { ok: false, status: 410, error: 'group_gone', message: 'that group is no longer connected' };
+    if (!c.fetchFile) return { ok: false, status: 400, error: 'not_slack', message: 'only a Slack request has files to fetch: a Telegram file arrives with its message, its path is in the turn' };
+    const got = await c.fetchFile(fileId, { own: req.own === true, ...(req.thread ? { thread: req.thread } : {}), known: (req.files ?? []).map((f) => f.id) });
+    return got.ok ? got : { ok: false, status: got.error === 'not_in_room' ? 403 : 502, error: got.error, message: got.message };
+  }
+
   /**
    * `super room say <requestId> "<text>"` (G8): the approved request's own Super posts its result to
    * the request's room, once. Refused for any other Super, a request not approved (open, held,
@@ -1288,17 +1336,12 @@ export class RoomRunner {
    */
   async say(caller: { root: string; superId: SuperId }, requestId: string, text: string, filePaths: readonly string[] = []): Promise<RoomSayResult> {
     const clean = stripHidden(text).trim();
-    if (!/^[a-z0-9]{10}$/.test(requestId)) return { ok: false, status: 404, error: 'unknown_request', message: 'no such group request' };
     if (!clean && !filePaths.length) return { ok: false, status: 400, error: 'invalid_args', message: 'write what the group should read' };
-    const found = this.registry.findRequest(requestId, this.hub.home);
-    if (!found) return { ok: false, status: 404, error: 'unknown_request', message: 'no such group request' };
-    const c = found.carrier;
+    const found = this.requestOf(caller, requestId);
+    if (!found.ok) return found;
+    const { c, req } = found;
     const ab = c.agent;
-    const sup = ab.superRef();
-    if (!sup || resolve(sup.root) !== resolve(caller.root) || !ab.usable()) return { ok: false, status: 404, error: 'unknown_request', message: 'no such group request' };
-    const req = found.req;
     const title = c.title() ?? '';
-    if (req.superId !== caller.superId) return { ok: false, status: 403, error: 'not_your_request', message: 'this group request went to another Super' };
     // Being posted right now by another say: the second waits for nothing, it is refused.
     if (this.saying.has(requestId)) return { ok: false, status: 409, error: 'already_said', message: 'a result of this request is being posted right now' };
     // A request already answered takes a FOLLOW-UP ("I'll tell you when it is done", then the

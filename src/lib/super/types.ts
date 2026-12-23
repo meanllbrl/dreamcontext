@@ -2868,6 +2868,8 @@ export const SUPER_VERBS = [
   'schedule',
   // A Telegram group's approved request (tg-grup C5): the Super that got it posts the result once.
   'room-say',
+  // A file of that request's Slack thread by its id, read with the agent's own app.
+  'room-file',
   // Threads (C3): a Super (main or member) posts into its own vault's posts, or answers a post it
   // owns or holds an open thread-job for. Allowed for main and member records alike.
   'thread-post', 'thread-reply',

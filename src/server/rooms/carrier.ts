@@ -63,6 +63,9 @@ export type CarrierKind = 'telegram' | 'slack';
 /** What a file into a room came to; `why` only when it did not land and the carrier knows. */
 export type RoomFileSent = { ok: true } | { ok: false; why?: string };
 
+/** A file of the room read onto the Mac by its id (`super room file`), or why not in plain words. */
+export type RoomFileGot = { ok: true; name: string; path: string; heard?: string } | { ok: false; error: string; message: string };
+
 export interface RoomCarrier {
   readonly kind: CarrierKind;
   /** The room's key under the binding's `rooms/` folder. */
@@ -91,6 +94,10 @@ export interface RoomCarrier {
   file(f: { file: UploadFile; photo: boolean }, thread?: string): Promise<RoomFileSent>;
   /** A voice note into the room; false when it did not land. Never called when `voices` is false. */
   voice(v: { caption: string; ogg: Buffer; seconds: number }, thread?: string): Promise<boolean>;
+  /** A file of this room by its id, read with the agent's own connection (Slack). `asked`: the
+   *  request it is for: the owner's own or somebody's, its thread, the files its message carried.
+   *  Absent where a file always comes with its message (Telegram). */
+  fetchFile?(id: string, asked: { own: boolean; thread?: string; known: readonly string[] }): Promise<RoomFileGot>;
   /** The carrier sends files and voice notes (Telegram: a voice note; Slack: an audio file). */
   readonly files: boolean;
   readonly voices: boolean;
