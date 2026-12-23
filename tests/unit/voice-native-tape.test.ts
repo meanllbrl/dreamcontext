@@ -462,6 +462,25 @@ describe('the recorder over it', () => {
     expect(copies()).toHaveLength(1);
   }, 60_000);
 
+  it('at the limit it pauses by itself with the microphone off, and all of it can be sent', async () => {
+    const c = await composer();
+    c.v.start();
+    await pass();
+    expect(c.v.limit).toBe(mod.PHONE_LONG_TAKE_MS / 1000);
+    await speak(3);
+    // The clock goes to just before the limit; the twenty minute test holds the sound of a long one.
+    vi.setSystemTime(Date.now() + mod.PHONE_LONG_TAKE_MS - 5000);
+    await pass(500);
+    expect([c.v.paused, shell.listening]).toEqual([false, true]);
+    await pass(2000);
+    expect([c.v.paused, c.v.state, shell.listening]).toEqual([true, 'recording', false]);
+    expect(c.said).toHaveLength(0);
+    c.v.stop();
+    await pass();
+    expect(store.sttSizes).toEqual([44 + 3 * SECOND]);
+    expect(c.said).toHaveLength(1);
+  });
+
   it('a take with nothing on it says so, writes one log line, leaves no copy, and the next press works', async () => {
     const c = await composer();
     c.v.start();
