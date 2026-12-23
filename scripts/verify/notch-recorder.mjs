@@ -301,7 +301,12 @@ async function main() {
 
 main().catch((e) => { failed++; console.error(e); }).finally(async () => {
   await browser?.close();
-  srv?.kill();
+  // The server still writes under HOME until it is gone: wait for it, or the folder refills while it is removed.
+  if (srv) {
+    const gone = new Promise((r) => { srv.once('exit', r); });
+    srv.kill();
+    await Promise.race([gone, new Promise((r) => { setTimeout(r, 5000); })]);
+  }
   rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   console.log(`\n${passed} passed, ${failed} failed · ${OUT}`);
   process.exit(failed ? 1 : 0);

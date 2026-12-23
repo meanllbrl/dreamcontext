@@ -126,6 +126,13 @@ async function launch() {
     stt.push(r.request().postDataBuffer()?.length ?? 0);
     return r.fulfill(json({ text: `spoken take ${stt.length}` }));
   });
+  // Dictation counts as installed: without it a press on the mic opens its setup menu, by design.
+  await ctx.route('**/api/agent/voice/dictation', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    // A page that is closing cancels its asks: nobody is left to answer.
+    const real = await r.fetch().then((x) => x.json()).catch(() => ({}));
+    return r.fulfill(json({ ...real, installed: true })).catch(() => {});
+  });
   await ctx.route('**/api/agent/voice/tts', (r) => r.fulfill({ status: 204, body: '' }));
   // No transcriber on the scratch HOME: the words of a long take are given, everything else is real.
   const done = (ref) => json({ ref, state: 'done', bytes: 0, ms: 0, parts: { total: 1, done: 1 }, text: WORDS, quality: 'clean', language: 'en', failed: [] });
@@ -151,7 +158,8 @@ async function surface(page) {
   await page.waitForSelector('#root > *', { state: 'attached', timeout: 20_000 });
   await sleep(1500);
   const has = async () => (await vis(page, '.chat-cmp-input').count()) > 0;
-  for (let i = 0; i < 3 && !await has(); i++) {
+  // By the clock, not by tries: on a busy machine the page itself is slow to land.
+  for (const by = Date.now() + 60_000; Date.now() < by && !await has(); await sleep(500)) {
     await page.keyboard.press('Escape');
     for (const el of [
       page.locator('.agent-fab').first(), page.locator('.agent-overlay-head').first(),
@@ -170,8 +178,15 @@ async function surface(page) {
   }
 }
 
-const tab = (page, name) => page.locator('.agent-tab').filter({ hasText: name }).first();
-const goTab = async (page, name) => { await tab(page, name).click(); await sleep(500); };
+/** Where chats 1 and 2 stand in the strip: a tab takes its name from its first message, never its place. */
+const place = { 1: 0, 2: 1 };
+const tabs = (page) => vis(page, '.agent-tab');
+const activeTab = (page) => tabs(page).evaluateAll((els) => els.findIndex((e) => e.getAttribute('aria-selected') === 'true'));
+const goTab = async (page, n) => {
+  await tabs(page).nth(place[n]).click({ timeout: 8000 });
+  if (!await until(async () => await activeTab(page) === place[n], 5000)) throw new Error(`chat ${n} did not open`);
+  await sleep(500);
+};
 const state = (page) => page.evaluate(() => {
   const seen = (e) => !!e && e.checkVisibility({ visibilityProperty: true });
   const card = [...document.querySelectorAll('.chat-cmp-card')].find(seen);
@@ -209,6 +224,16 @@ const shot = async (page, name) => {
   ok(`${name}: nothing leaves the card`, cut.length === 0, cut);
 };
 
+/** One part of the story; one that breaks leaves its picture and lets the next ones run. */
+const part = async (name, page, fn) => {
+  try { await fn(); } catch (e) {
+    ok(name, false, String(e).slice(0, 400));
+    const p = page();
+    await p.screenshot({ path: join(OUT, `broken-${name.replace(/\W+/g, '-')}.png`) }).catch(() => {});
+    console.log('  tabs:', await tabs(p).allInnerTexts().catch(() => '?'));
+  }
+};
+
 async function main() {
   if (!existsSync(join(REPO, 'dist', 'dashboard', 'index.html'))) throw new Error('run npm run build first');
   mkdirSync(OUT, { recursive: true });
@@ -231,29 +256,37 @@ async function main() {
   let ctx = await launch();
   let page = await openChat(ctx, base);
   ok('chat 1 has a message', await say(page, 'hello one'));
+  const now = () => page;
 
   // ── 1. another tab ──
-  let s = await record(page, 1500);
+  let s;
+  await part('another tab', now, async () => {
+  s = await record(page, 1500);
   ok('a click records hands free', s.face === 'locked' && s.recording, s);
+  const had = await tabs(page).count();
   await page.locator('.agent-add-btn').first().click();
-  ok('chat 2 opens', await until(async () => (await tab(page, 'Chat 2').count()) > 0));
+  ok('chat 2 opens', await until(async () => (await tabs(page).count()) > had));
+  ok('…in the second place', await until(async () => await activeTab(page) === place[2]), await activeTab(page));
   await until(async () => !(await state(page)).recording, 4000);
   await sleep(700);
   s = await state(page);
   ok('leaving the tab turns the microphone off; chat 2 shows nothing of the take', !s.recording && s.face === null && !s.unfinished, s);
-  await goTab(page, 'Chat 1');
+  await goTab(page, 1);
   s = await face(page, 'paused');
   ok('back in chat 1: the paused row', s.face === 'paused' && s.more && s.send && !s.recording, s);
   await shot(page, 'paused-after-tab');
 
+  });
+
   // ── 2. a take in the other chat ──
-  await goTab(page, 'Chat 2');
+  await part('a take in the other chat', now, async () => {
+  await goTab(page, 2);
   ok('chat 2 has a message', await say(page, 'hello two'));
   await record(page, 1000);
   await act(page, 'take-send');
   ok('chat 2 sends its own take', await until(() => heard().includes('spoken take 1') || heard().some((h) => h.includes('spoken take 1'))), heard());
   const second = stt[0] / 32_000;
-  await goTab(page, 'Chat 1');
+  await goTab(page, 1);
   s = await face(page, 'paused');
   ok('chat 1 still holds its take, paused', s.face === 'paused', s);
   await act(page, 'take-more');
@@ -264,8 +297,15 @@ async function main() {
   const first = stt[1] / 32_000;
   ok('…both parts of it, and chat 2 had only its own', first >= 2.4 && second >= 0.9 && second < first, { first, second });
 
+  });
+
   // ── 3. Stop beside the row ──
+  await part('Stop beside the row', now, async () => {
+  // The turn before must be over: a message sent into it ends with it, and no turn is left to stop.
+  await until(async () => (await vis(page, '.chat-cmp-send.is-stop').count()) === 0);
+  await sleep(1000);
   await say(page, 'SLOW turn');
+  await until(async () => (await vis(page, '.chat-cmp-send.is-stop').count()) > 0);
   await record(page, 300);
   const stopAndSend = await page.evaluate(() => {
     const seen = (e) => e.checkVisibility({ visibilityProperty: true });
@@ -281,7 +321,10 @@ async function main() {
   await act(page, 'take-cancel');
   await until(async () => (await state(page)).face === null);
 
+  });
+
   // ── 4. the app quits mid-take ──
+  await part('the app quits mid-take', now, async () => {
   await sleep(6500); // Undo is over: nothing but the next take is open.
   const before = kept().length;
   await record(page, 2300);
@@ -294,10 +337,10 @@ async function main() {
   ok('the app is back on another port', base !== old);
   ctx = await launch();
   page = await openChat(ctx, base);
-  await goTab(page, 'Chat 2');
+  await goTab(page, 2);
   await sleep(1200);
   ok('chat 2 does not offer it', (await state(page)).unfinished === null, await state(page));
-  await goTab(page, 'Chat 1');
+  await goTab(page, 1);
   await until(async () => !!(await state(page)).unfinished);
   s = await state(page);
   ok('chat 1 offers it, with its length', /0:0[2-9]/.test(s.unfinished ?? ''), s);
@@ -306,7 +349,7 @@ async function main() {
   await shot(page, 'unfinished-dark');
   await page.emulateMedia({ colorScheme: 'light' });
   const two = await openChat(ctx, base);
-  await goTab(two, 'Chat 1');
+  await goTab(two, 1);
   await until(async () => !!(await state(two)).unfinished);
   ok('a second window of the same chat offers it too', !!(await state(two)).unfinished, await state(two));
   await Promise.all([act(page, 'take-unfinished-act'), act(two, 'take-unfinished-act')]);
@@ -317,22 +360,26 @@ async function main() {
   ok('neither window offers it any more', !(await state(page)).unfinished && !(await state(two)).unfinished);
   await two.close();
 
+  });
+
   // ── 5. Delete ──
+  await part('Delete', now, async () => {
   const had = kept();
   await record(page, 2000);
   await page.evaluate(() => window.__quit());
   await page.reload({ waitUntil: 'domcontentloaded' });
   await surface(page);
-  await goTab(page, 'Chat 1');
+  await goTab(page, 1);
   ok('after a reload the next one is offered', await until(async () => !!(await state(page)).unfinished), await state(page));
   await act(page, 'take-unfinished-delete');
   await until(() => kept().length === had.length, 6000);
   ok('Delete leaves nothing of it on disk', kept().sort().join() === had.sort().join(), { had, now: kept() });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await surface(page);
-  await goTab(page, 'Chat 1');
+  await goTab(page, 1);
   await sleep(1200);
   ok('…and it does not come back, nor does the sent one', (await state(page)).unfinished === null, await state(page));
+  });
   ok('no WebKit microphone was opened', await page.evaluate(() => window.__mic.gum) === 0);
   ok('no page errors', errors.length === 0, errors);
 }
