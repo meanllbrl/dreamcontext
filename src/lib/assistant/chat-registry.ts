@@ -1148,6 +1148,10 @@ export function registerChat(init: {
   /** ...while a turn was already running: the CLI may answer it in a turn of its own, after that one's `result`. */
   let writtenMidTurn = false;
   let sentOnce = init.resumed === true;
+  /** A resumed chat's first turn may be the CLI's own: it closes its "background work was stopped"
+   *  note with a `result` nobody answered, and only then reads the message waiting for it (field
+   *  24 Dec: four reopened jobs read done within seconds, with their OLD last reply as the result). */
+  let resumeNote = init.resumed === true;
   /** Open top-level tool calls by tool_use id: the tool's name and when it was asked for. */
   const openTools = new Map<string, OpenTool>();
   const outwardOpen = new Map<string, string[]>();
@@ -1363,6 +1367,15 @@ export function registerChat(init: {
       // rested (`super update`, a picker) leaves the chat as it was.
       if (topLevel && isLocalCommandFrame(frame)) {
         if (frame.type === 'assistant' || messagesOwed > 0 || (e.status !== 'working' && e.status !== 'asking')) return;
+      }
+      if (resumeNote && topLevel && !isLocalCommandFrame(frame)) {
+        if (frame.type === 'assistant' || frame.type === 'stream_event') resumeNote = false;
+        else if (frame.type === 'result') {
+          resumeNote = false;
+          const empty = frame.is_error !== true && !(typeof frame.result === 'string' && frame.result.trim());
+          // The message written to it is still owed its turn: this end is not that turn's.
+          if (empty && messagesOwed > 0 && !interruptAsked && !limitAsked) return;
+        }
       }
       // A tool_result for a request's tool call (top level or inside a sub-agent): the CLI is done
       // with that call, so it waits on the request no more (a stream that closed under it, say).

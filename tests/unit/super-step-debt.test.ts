@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperChild, type SuperState } from '../../src/lib/super/types.js';
-import { closeByMarks, closeStepsByCard, closeStepsReached, closeStepsSent, decideOwed, dropDebt, linkStepCard, openDebts, openStepDebt } from '../../src/lib/super/owed.js';
+import { closeByMarks, closeStepsByCard, closeStepsReached, closeStepsSent, decideOwed, dropDebt, linkStepCard, openDebts, openResultDebt, openStepDebt, owedForMessage, owedStillOpen, owedVisible, STEP_SENT_GRACE_MS } from '../../src/lib/super/owed.js';
 import {
   STEP_LINE, _resetSuperInbox, _superInboxDrained, attachSuperInbox, owedTurnText, pumpSuper, startSuperInbox, superOwnerOwes, superSaid, writeSuper, type SuperEventFrame, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
@@ -127,6 +127,78 @@ describe('the step debt\'s rules (pure)', () => {
     expect(superUnanswered({ owed: read }).map((r) => [r.owed, r.owedKind])).toEqual([[d.id, 'step']]);
     expect(dropDebt(s, d.id)).toBe(true);
     expect(openDebts(s)).toEqual([]);
+  });
+
+  describe('a step a job is already carrying out asks nothing of the Super (24 Dec: "told above", twice)', () => {
+    const END = [{ ceiling: 99, stopped: false, exited: false, limited: false }];
+    const NOW = 10_000_000;
+    const step = (children: Record<string, SuperChild>, over: Partial<SuperState> = {}) => {
+      const s = bare({ children, ...over });
+      return { s, d: openStepDebt(s, { item: 'q-1', child: 'g1', gist: 'Folder removal', target: 'test', where: { at: 'draft' } }, 5) };
+    };
+    const asked = (s: SuperState) => decideOwed(s, END, () => false, NOW);
+
+    it('its own job back at work, a child started for it, and the job it was handed to all hold the nudge', () => {
+      expect(asked(step({ g1: child('g1', { row: 'working' }) }).s)).toEqual([]);
+      const f = step({ g1: child('g1', { row: 'done' }) });
+      f.s.children.g2 = child('g2', { row: 'working', step: f.d.id });
+      expect(asked(f.s)).toEqual([]);
+      expect(asked(step({ g1: child('g1', { row: 'done', endedAt: 6, succeededBy: 'g3' }), g3: child('g3', { row: 'asking' }) }).s)).toEqual([]);
+    });
+
+    it('a follow-up just sent holds it until the row moves, never past the grace', () => {
+      const sent = (sentAt: number) => step({ g1: child('g1', { row: 'done', rowAt: 10, sentAt }) });
+      expect(asked(sent(NOW - 14_000).s)).toEqual([]);
+      const late = sent(NOW - STEP_SENT_GRACE_MS);
+      expect(asked(late.s)).toEqual([late.d.id]);
+    });
+
+    it('nothing is lost: the job done short again, stuck, gone, ended or waiting on him is asked about', () => {
+      for (const over of [{ row: 'done' }, { row: 'stuck' }, { row: 'gone' }, { row: 'waiting' }, { row: 'working', endedAt: 7 }] as Array<Partial<SuperChild>>) {
+        const { s, d } = step({ g1: child('g1', over) });
+        expect(asked(s), JSON.stringify(over)).toEqual([d.id]);
+      }
+      // Held while it worked, asked with both nudges left once it ended short.
+      const { s, d } = step({ g1: child('g1', { row: 'working' }) });
+      expect(asked(s)).toEqual([]);
+      s.children.g1.row = 'done';
+      expect(asked(s)).toEqual([d.id]);
+      expect(openDebts(s)[0].nudges).toBe(0);
+    });
+
+    it('an ending the Super has not read yet comes first', () => {
+      const { s } = step({ g1: child('g1', { row: 'done' }) });
+      s.queue.push({ id: 'q-2', sessionId: 'g1', kind: 'done', state: 'pending', createdAt: 6 });
+      expect(asked(s)).toEqual([]);
+    });
+
+    it('a queued owed turn and his next message drop it once a job took it up; "write about this" still carries it', () => {
+      const { s, d } = step({ g1: child('g1', { row: 'done' }) });
+      expect(owedStillOpen(s, [d.id]).map((x) => x.id)).toEqual([d.id]);
+      expect(owedForMessage(s, null).map((x) => x.id)).toEqual([d.id]);
+      s.children.g1.row = 'working';
+      expect(owedStillOpen(s, [d.id])).toEqual([]);
+      expect(owedForMessage(s, null)).toEqual([]);
+      expect(owedForMessage(s, null, [d.id]).map((x) => x.id)).toEqual([d.id]);
+    });
+
+    it('asked once and answered under its ref: not asked again, open and on his agenda (o1517)', () => {
+      const { s, d } = step({ g1: child('g1', { row: 'done' }) });
+      closeByMarks(s, [d.ref], 99);
+      expect(asked(s)).toEqual([d.id]);
+      d.nudges = 1;
+      expect(asked(s)).toEqual([d.id]);
+      expect(closeByMarks(s, [d.ref], 99)).toBe(0);
+      expect(asked(s)).toEqual([]);
+      expect(openDebts(s).map((x) => x.id)).toEqual([d.id]);
+      expect(owedVisible(openDebts(s)[0], NOW)).toBe(true);
+    });
+
+    it('a result never told is still asked about while its job works', () => {
+      const s = bare({ children: { g1: child('g1', { row: 'working' }) } });
+      const r = openResultDebt(s, { ref: 'abc123', item: 'q-9', child: 'g1', gist: 'The result' }, 5);
+      expect(asked(s)).toEqual([r.id]);
+    });
   });
 
   it('the owed turn names target, place and card, and says what closes it', () => {

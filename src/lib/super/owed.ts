@@ -434,6 +434,32 @@ export function stepCardOpen(s: Pick<SuperState, 'queue'>, d: Pick<SuperOwed, 'k
   return d.kind === 'step' && !!d.card && s.queue.some((q) => q.id === d.card && q.state !== 'done');
 }
 
+/** A follow-up the Super just sent counts as under way this long before the job's row moves. */
+export const STEP_SENT_GRACE_MS = 5 * 60_000;
+
+/**
+ * Is this step already being carried out (field 24 Dec 01:31 and 01:50: the job was running its
+ * tests, the server still asked twice, and the Super wrote "told above" to the owner each time)?
+ * Yes while the job that owes it, the one it handed its work to, or a child started for it
+ * (`delegate --step`) works or asks, was just sent a follow-up, or has an ending the Super has
+ * not read yet. The debt stays open: that job's done, stuck or gone starts a Super turn, and its
+ * end asks again when the step is still short and nothing carries it.
+ */
+export function stepUnderWay(s: Pick<SuperState, 'children' | 'team' | 'queue'>, d: Pick<SuperOwed, 'id' | 'kind' | 'child' | 'team'>, now = Date.now()): boolean {
+  if (d.kind !== 'step') return false;
+  if (d.team && s.team.some((j) => (j.id === d.team || j.followUpOf === d.team) && j.open === true && j.concluded === undefined)) return true;
+  const jobs = new Set(Object.entries(s.children).filter(([sid, c]) => sid === d.child || c.step === d.id).map(([sid]) => sid));
+  for (const sid of jobs) { const next = s.children[sid]?.succeededBy; if (next) jobs.add(next); }
+  return [...jobs].some((sid) => {
+    const c = s.children[sid];
+    if (!c || c.succeededBy) return false;
+    if (s.queue.some((q) => q.sessionId === sid && !q.team && q.state === 'pending' && (q.kind === 'done' || q.kind === 'stuck' || q.kind === 'gone'))) return true;
+    if (c.endedAt !== undefined) return false;
+    return c.row === 'working' || c.row === 'asking'
+      || (c.sentAt !== undefined && c.sentAt > (c.rowAt ?? 0) && now - c.sentAt < STEP_SENT_GRACE_MS);
+  });
+}
+
 // ─── The channel a request came from (kanal-sonuc-borcu) ────────────────────────
 
 /** A channel request reached this Super under `ref`. Mutates `s`. */
@@ -510,6 +536,9 @@ export function closeByMarks(s: SuperState, refs: readonly string[], ceiling: nu
   if (!refs.length || !s.owed?.length) return 0;
   let closed = 0;
   for (const ref of refs) {
+    // A last step the server asked about and the Super answered: asking again at once only makes it
+    // repeat itself to him (field 24 Dec, o1517). It stays open, and shows on his agenda from now on.
+    for (const x of openDebts(s)) if (x.kind === 'step' && x.ref === ref && x.seq <= ceiling && x.nudges > 0) x.nudges = Math.max(x.nudges, OWED_NUDGES);
     const d = openDebts(s).find((x) => x.seq <= ceiling && !x.marked && answers(x, ref));
     if (!d) continue;
     // His message had a question of his open beside it that the Super has not decided on: the
@@ -639,25 +668,28 @@ export function decideOwed(s: SuperState, ends: readonly OwedEnd[], itemPending:
   const ceiling = natural[natural.length - 1].ceiling;
   for (const d of openDebts(s)) { delete d.parked; delete d.parkedAt; }
   if (s.queue.some((q) => q.kind === 'owed' && (q.state === 'pending' || q.state === 'delivered'))) return [];
-  // A step debt whose card waits on him is his now (Waiting on you), never a nudge to the Super.
-  return openDebts(s).filter((d) => d.seq <= ceiling && d.nudges < OWED_NUDGES && !(d.kind !== 'step' && d.item && itemPending(d.item)) && !stepCardOpen(s, d)).map((d) => d.id);
+  // A step debt whose card waits on him is his now (Waiting on you), never a nudge to the Super;
+  // one a job is already carrying out waits for that job's end.
+  return openDebts(s).filter((d) => d.seq <= ceiling && d.nudges < OWED_NUDGES && !(d.kind !== 'step' && d.item && itemPending(d.item)) && !stepCardOpen(s, d) && !stepUnderWay(s, d, now)).map((d) => d.id);
 }
 
-/** The debts an `owed` item still names that are open: what its turn says (re-decided at delivery). */
-export function owedStillOpen(s: Pick<SuperState, 'owed'>, ids: readonly string[] | undefined): SuperOwed[] {
+/** The debts an `owed` item still names that are open and that no job took up since: what its turn
+ *  says (re-decided at delivery). */
+export function owedStillOpen(s: Pick<SuperState, 'owed' | 'children' | 'team' | 'queue'>, ids: readonly string[] | undefined, now = Date.now()): SuperOwed[] {
   const want = new Set(ids ?? []);
-  return openDebts(s).filter((d) => want.has(d.id));
+  return openDebts(s).filter((d) => want.has(d.id) && !stepUnderWay(s, d, now));
 }
 
 /**
  * Open debts the owner's next message carries (`<super-owed>`): not yet his to see, not this
- * message, and never a result whose item waits to be delivered again (it is told then, once).
+ * message, never a result whose item waits to be delivered again (it is told then, once), and
+ * never a last step a job is already carrying out ({@link stepUnderWay}).
  * A debt he wrote ABOUT (`[About agenda line owed=<id> …]`, his "write about this" on a
  * Cevaplanmadı row) is always carried, whatever its nudges: its ref is how the Super closes it.
  */
-export function owedForMessage(s: Pick<SuperState, 'owed' | 'queue'>, exceptRef: string | null, about: readonly string[] = []): SuperOwed[] {
+export function owedForMessage(s: Pick<SuperState, 'owed' | 'queue' | 'children' | 'team'>, exceptRef: string | null, about: readonly string[] = []): SuperOwed[] {
   const pending = (item?: string) => !!item && s.queue.some((q) => q.id === item && q.state === 'pending');
-  return openDebts(s).filter((d) => d.ref !== exceptRef && (about.includes(d.id) || (d.nudges < OWED_NUDGES && !((d.kind === 'result' || d.kind === 'room') && pending(d.item)))));
+  return openDebts(s).filter((d) => d.ref !== exceptRef && (about.includes(d.id) || (d.nudges < OWED_NUDGES && !stepUnderWay(s, d) && !((d.kind === 'result' || d.kind === 'room') && pending(d.item)))));
 }
 
 /** hh:mm of a debt, local time (the Super reads it in his day). */
