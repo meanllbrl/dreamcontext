@@ -157,7 +157,7 @@ describe('the composer listens for the CONFIGURED chord', () => {
   it('re-binds when the chord changes, without a reload', () => {
     // `pushToTalk` in the effect's deps is the whole mechanism: Settings publishes to the
     // shared cache, the composer's subscription sets state, the effect re-runs.
-    expect(composer).toMatch(/\}, \[voiceEnabled, phoneVoice, pushToTalk, pushToTalkMode, startTake, beginTake, endTake, lockTake, faceForEdge\]\);/);
+    expect(composer).toMatch(/\}, \[voiceEnabled, phoneVoice, pushToTalk, pushToTalkMode, startTake, beginTake, endTake, lockTake, keyAct\]\);/);
     expect(composer).toMatch(/return onVoicePrefs\(adopt\);/);
   });
 
@@ -287,8 +287,10 @@ describe('the composer honours both ways of pressing it', () => {
     expect(composer).toMatch(/const hit = latch \? e\.code === chord\.code : matchesHotkey\(e, chord\);/);
   });
 
-  it('reads the capture state from a REF, so the listener is not rebuilt mid-take', () => {
-    expect(composer).toMatch(/faceRef\.current = face;[\s\S]*?const f = faceForEdge\('released'\);/);
+  it('reads the take from REFS, so the listener is not rebuilt mid-take', () => {
+    expect(composer).toMatch(/status: takeStatus\(recRef\.current, liveNow\(\)\),/);
+    // One place decides for every key: nothing else in the composer asks the table.
+    expect(composer.match(/takeKeyAct\(/g)).toHaveLength(1);
   });
 });
 

@@ -204,6 +204,13 @@ async function capsLock() {
   await light(false);
   await shown(true);
   check('caps: a light that goes off in another chat leaves the paused take', await face(), 'paused');
+  await light(true);
+  await light(false);
+  check('caps: nor does the light end a paused take in its own chat', await face(), 'paused');
+  await page.click('[data-testid="take-more"]');
+  await until('locked');
+  await light(true);
+  check('caps: once it records again the key ends it', await until(null), null);
   await ctx.close();
 }
 

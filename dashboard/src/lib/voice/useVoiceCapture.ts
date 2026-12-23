@@ -87,6 +87,7 @@ import { openLiveInput, keepRunning, inputIsDead, DEAD_INPUT_MS, type LiveInput 
 import { recordPhoneEvent } from '../phoneConnLog';
 import { readPhoneMicPermission } from './phoneMicHint';
 import { registerUnsentSource } from '../unsentText';
+import type { TakeLive } from './takeState';
 
 /**
  * The constraint object: the voice-processing chain ON, one channel.
@@ -437,6 +438,8 @@ export interface VoiceCapture {
   elapsed: number;
   /** True while a take is anywhere in the pipeline — the busy guard's source of truth. */
   busy: boolean;
+  /** What the recorder does at this very moment, for a key that cannot wait for a render. Stable. */
+  now: () => TakeLive;
   /** What went wrong, in the owner's terms. Never an upstream message. */
   error: string;
   /** What whisper made of a `garbled` take — shown dimmed, as plain text, never sent. */
@@ -1980,7 +1983,12 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
     return true;
   }, [setAudio]);
 
+  const now = useCallback((): TakeLive => ({
+    phase: phaseRef.current, paused: pausedAtRef.current !== 0 || pausePendingRef.current,
+  }), []);
+
   return {
+    now,
     audio,
     retry,
     detach,

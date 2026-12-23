@@ -10,7 +10,7 @@
  * `ChatPaneHost` into the session's container, and the composer sits several layers down.
  */
 
-import type { TakeFace } from './takeState';
+import type { TakeBy, TakeStatus } from './takeState';
 
 export type PushToTalkEdge = 'pressed' | 'released';
 
@@ -59,48 +59,70 @@ export function emitTakeCommand(c: TakeCommand): boolean {
   return acted;
 }
 
+/** The three ways a key works a take: held down, pressed once and once more, or a light. */
+export type TakeKeyKind = 'hold' | 'toggle' | 'light';
+export type TakeKeyAct = 'start' | 'restart' | 'stop' | null;
+type KeyTable = Record<TakeStatus, Record<TakeKeyKind, TakeKeyAct>>;
+
+/** Pressed, or Caps Lock's light going on, in the chat that answers the key. In any other: nothing.
+ *  While the microphone opens the capture's own guard says whether a press is a new take. */
+const PRESS: KeyTable = {
+  'none':           { hold: 'start',   toggle: 'start',   light: 'start' },
+  'opening':        { hold: 'start',   toggle: 'start',   light: 'start' },
+  'opening-locked': { hold: 'start',   toggle: 'start',   light: 'start' },
+  'holding':        { hold: null,      toggle: 'stop',    light: 'stop' },
+  'locked':         { hold: 'stop',    toggle: 'stop',    light: 'stop' },
+  'paused':         { hold: 'stop',    toggle: 'stop',    light: null },
+  'dropped':        { hold: 'restart', toggle: 'restart', light: 'restart' },
+  'ended':          { hold: 'start',   toggle: 'start',   light: 'start' },
+};
+
+/** Let go of, or the light going off. It never begins a take, and never ends a paused one. */
+const RELEASE: KeyTable = {
+  'none':           { hold: null,   toggle: null, light: null },
+  'opening':        { hold: 'stop', toggle: null, light: 'stop' },
+  'opening-locked': { hold: null,   toggle: null, light: 'stop' },
+  'holding':        { hold: 'stop', toggle: null, light: 'stop' },
+  'locked':         { hold: null,   toggle: null, light: 'stop' },
+  'paused':         { hold: null,   toggle: null, light: null },
+  'dropped':        { hold: null,   toggle: null, light: null },
+  'ended':          { hold: null,   toggle: null, light: null },
+};
+
+export interface TakeKeyEdge {
+  kind: TakeKeyKind;
+  edge: PushToTalkEdge;
+  /** Whose key: this window's (`chord`, Caps Lock too) or the Assistant's hotkey (`global`). */
+  key: TakeBy;
+  /** Toggle only: this press may begin a take. The notch's second press may not: it dismisses. */
+  summon?: boolean;
+  /** Caps Lock only: the light after this event, and whether a take was begun on it here. */
+  light?: { on: boolean; mine: boolean };
+}
+
 /**
- * What a composer does with one edge of a key. THE one table: this window's chord, the global one
- * and Caps Lock's light all go through it, and nothing else lets a key begin or end a take. Pure,
- * so all of it is unit-tested without a microphone.
+ * THE one place that lets a key begin or end a take: this window's chord, Caps Lock's light and the
+ * Assistant's hotkey. Every mounted composer hears every edge, so the answer always reads the take's
+ * status and the chat together. Pure: the whole table is a test (`mac-take-bar.test.ts`).
  *
- * Every mounted composer hears every edge, so each row asks whose it is:
  * - `owns`: this chat answers the key now (it is on screen, and the one he is in). A press does
  *   nothing without it.
- * - `mine`: this very key began the take, or holds it. A release comes from a key that may have
- *   been pressed in another pane, so it is judged by the take instead: it ends its own while that
- *   still records. A paused take, or one begun another way, hears nothing from a chat he is not in.
- *
- * - hold:   pressed → start; released → stop (one still opening is cancelled by it).
- * - toggle: pressed while recording → stop; pressed on the summoning press → start; any other
- *           press → nothing (the notch reads that as "dismiss").
- * - latch:  the light going on is a toggle's press; `released` is the light going off, which ends
- *           a take and never begins one.
- * - a take that goes on without a hand, or paused: a press ends it, a release never does (typing a
- *           capital lets go of Shift too).
- * - one just thrown away: a press lets it go for good and starts the next (`restart`); the release
- *           of the chord it was held by sends nothing.
+ * - `by`: what the take was begun with. A release may come after he clicked into the pane beside,
+ *   so it is judged by the take: a held key ends only the take it holds, a light going off the one
+ *   it began, or the one in the chat he is in.
  */
-export function pushToTalkAction(
-  signal: Omit<PushToTalkSignal, 'mode'> & { mode: PushToTalkSignal['mode'] | 'latch' },
-  owns: boolean,
-  face: TakeFace,
-  mine = true,
-): 'start' | 'stop' | 'restart' | null {
-  const recording = face === 'holding' || face === 'locked';
-  if (signal.edge === 'released') {
-    // `none` too: a release while the mic is still OPENING must cancel it, and `stop` is a no-op
-    // when nothing is recording. A take that went hands free is no longer the hand's to end.
-    if (signal.mode === 'hold') return mine && (face === 'holding' || face === 'none') ? 'stop' : null;
-    if (signal.mode === 'latch') return (mine && recording) || (owns && (recording || face === 'paused')) ? 'stop' : null;
-    return null;
+export function takeKeyAct(e: TakeKeyEdge, chat: { owns: boolean; status: TakeStatus; by: TakeBy | null }): TakeKeyAct {
+  if (e.edge === 'pressed') {
+    const act = chat.owns ? PRESS[chat.status][e.kind] : null;
+    if (act !== 'start') return act;
+    if (e.kind === 'toggle' && !e.summon) return null;
+    // An engine that sends a keydown for every press puts the light out with one too: the light of
+    // a take which already ended another way begins nothing.
+    if (e.kind === 'light' && e.light && !e.light.on && e.light.mine) return null;
+    return act;
   }
-  if (!owns) return null;
-  if (face === 'dropped') return 'restart';
-  if (face === 'locked' || face === 'paused') return 'stop';
-  if (signal.mode === 'hold') return 'start';
-  if (face === 'holding') return 'stop';
-  return signal.summon ? 'start' : null;
+  const its = chat.by === e.key && (e.kind !== 'light' || e.light?.mine === true);
+  return its || (e.kind === 'light' && chat.owns) ? RELEASE[chat.status][e.kind] : null;
 }
 
 /**

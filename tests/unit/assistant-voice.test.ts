@@ -1,7 +1,7 @@
 /**
  * W3 — voice in the dreamcontext Assistant's notch.
  *
- * 1. The Rust hotkey's edges become takes through ONE pure table (`pushToTalkAction`) and a
+ * 1. The Rust hotkey's edges become takes through ONE pure table (`takeKeyAct`) and a
  *    bus the notch emits on; in toggle mode a press nobody acted on is the owner dismissing.
  * 2. The Assistant's voice lexicon carries every REGISTERED project's name (first, so the
  *    budget never drops them) — and a normal vault's lexicon never does.
@@ -11,29 +11,34 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  emitExternalPushToTalk, emitTakeCommand, onExternalPushToTalk, onTakeCommand, pushToTalkAction, summonTakeDue, type PushToTalkSignal,
+  emitExternalPushToTalk, emitTakeCommand, onExternalPushToTalk, onTakeCommand, takeKeyAct, summonTakeDue, type PushToTalkSignal,
 } from '../../dashboard/src/lib/voice/externalPushToTalk';
+import type { TakeStatus } from '../../dashboard/src/lib/voice/takeState';
 import { onVoiceActivity, publishVoiceActivity, takeStands } from '../../dashboard/src/lib/voice/voiceActivity';
 
 const sig = (edge: PushToTalkSignal['edge'], mode: PushToTalkSignal['mode'], summon = false): PushToTalkSignal => ({ edge, mode, summon });
 
-describe('hotkey edge → take (pushToTalkAction)', () => {
+/** The hotkey on this chat's take, as the composer asks (every cell: `mac-take-bar.test.ts`). */
+const hotkey = (s: PushToTalkSignal, owns: boolean, status: TakeStatus) =>
+  takeKeyAct({ kind: s.mode, edge: s.edge, key: 'global', summon: s.summon }, { owns, status, by: status === 'none' ? null : 'global' });
+
+describe('hotkey edge → take (takeKeyAct)', () => {
   it('hold: press opens the mic only for the composer that owns the chord', () => {
-    expect(pushToTalkAction(sig('pressed', 'hold', true), true, 'none')).toBe('start');
-    expect(pushToTalkAction(sig('pressed', 'hold'), true, 'none')).toBe('start');
-    expect(pushToTalkAction(sig('pressed', 'hold', true), false, 'none')).toBeNull();
+    expect(hotkey(sig('pressed', 'hold', true), true, 'none')).toBe('start');
+    expect(hotkey(sig('pressed', 'hold'), true, 'none')).toBe('start');
+    expect(hotkey(sig('pressed', 'hold', true), false, 'none')).toBeNull();
   });
 
   it('hold: release always stops — even a take still opening, even after ownership moved', () => {
-    expect(pushToTalkAction(sig('released', 'hold'), false, 'none')).toBe('stop');
-    expect(pushToTalkAction(sig('released', 'hold'), true, 'holding')).toBe('stop');
+    expect(hotkey(sig('released', 'hold'), false, 'opening')).toBe('stop');
+    expect(hotkey(sig('released', 'hold'), true, 'holding')).toBe('stop');
   });
 
   it('toggle: the summoning press starts, the next press sends, an idle press does nothing', () => {
-    expect(pushToTalkAction(sig('pressed', 'toggle', true), true, 'none')).toBe('start');
-    expect(pushToTalkAction(sig('pressed', 'toggle'), true, 'holding')).toBe('stop');
-    expect(pushToTalkAction(sig('pressed', 'toggle'), true, 'none')).toBeNull();
-    expect(pushToTalkAction(sig('released', 'toggle'), true, 'holding')).toBeNull();
+    expect(hotkey(sig('pressed', 'toggle', true), true, 'none')).toBe('start');
+    expect(hotkey(sig('pressed', 'toggle'), true, 'locked')).toBe('stop');
+    expect(hotkey(sig('pressed', 'toggle'), true, 'none')).toBeNull();
+    expect(hotkey(sig('released', 'toggle'), true, 'locked')).toBeNull();
   });
 });
 
@@ -61,7 +66,7 @@ describe('the notch → composer bus', () => {
   it('reports whether any composer acted, so an unanswered toggle press can dismiss', () => {
     expect(emitExternalPushToTalk(sig('pressed', 'toggle'))).toBe(false);
     const seen: PushToTalkSignal[] = [];
-    const off = onExternalPushToTalk((s) => { seen.push(s); return pushToTalkAction(s, true, 'none') !== null; });
+    const off = onExternalPushToTalk((s) => { seen.push(s); return hotkey(s, true, 'none') !== null; });
     expect(emitExternalPushToTalk(sig('pressed', 'toggle', true))).toBe(true);
     expect(emitExternalPushToTalk(sig('pressed', 'toggle'))).toBe(false);
     off();

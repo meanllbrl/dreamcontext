@@ -75,25 +75,22 @@ export function takeFace(s: TakeState, recording: boolean, paused: boolean): Tak
   return s.take && !s.take.locked ? 'holding' : 'locked';
 }
 
-/** The face one edge of a key is read against. `rendered` can be a render old, or say `none` while
- *  the microphone is still opening, so what the state already knows wins: a take thrown away or
- *  locked under the chord hears nothing of that chord's release. */
-export function edgeFace(s: TakeState, rendered: TakeFace, edge: 'pressed' | 'released'): TakeFace {
-  if (s.dropped) return 'dropped';
-  if (edge === 'released' && s.dropping) return 'dropped';
-  if (edge === 'released' && s.take?.locked) return 'locked';
-  return rendered;
-}
+/** What the capture itself is doing NOW, read from its own refs, never from the last render. */
+export interface TakeLive { phase: 'idle' | 'opening' | 'recording' | 'uploading'; paused: boolean }
 
-/**
- * Which edge one event of a latch key (Caps Lock) is: macOS sends a keydown when the light goes on
- * and a keyup when it goes off. `lit`: this composer began a take on the light that is on now. An
- * engine that sends a keydown for every press puts that light out with one too: with the take
- * already over it is no edge at all. What an edge does, `pushToTalkAction` says.
- */
-export function latchEdge(e: { down: boolean; light: boolean; lit: boolean; running: boolean }): 'pressed' | 'released' | null {
-  if (!e.down) return 'released';
-  return e.lit && !e.light && !e.running ? null : 'pressed';
+/** Where a take stands: who holds it and what the microphone does, as one word. */
+export type TakeStatus =
+  | 'none' | 'opening' | 'opening-locked' | 'holding' | 'locked' | 'paused' | 'dropped' | 'ended';
+
+/** The one status a key's edge is judged by. A pause comes before the lock: a paused take is
+ *  always a locked one too, and that it is paused is what counts. */
+export function takeStatus(s: TakeState, live: TakeLive): TakeStatus {
+  if (s.dropped || s.dropping) return 'dropped';
+  if (live.phase === 'idle') return 'none';
+  if (live.phase === 'uploading' || s.ending) return 'ended';
+  if (live.paused) return 'paused';
+  if (live.phase === 'opening') return s.take?.locked ? 'opening-locked' : 'opening';
+  return s.take && !s.take.locked ? 'holding' : 'locked';
 }
 
 /** Is this press of Send the tail of the click that locked the take? */

@@ -7,10 +7,10 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  NO_TAKE, SEND_GUARD_MS, UNDO_MS, edgeFace, latchEdge, escCancelsHeld, lockKeyOf, sendIsDoubleClick, takeFace, takeReducer,
-  type TakeAction, type TakeHold, type TakeState,
+  NO_TAKE, SEND_GUARD_MS, UNDO_MS, escCancelsHeld, lockKeyOf, sendIsDoubleClick, takeFace, takeReducer, takeStatus,
+  type TakeAction, type TakeBy, type TakeHold, type TakeLive, type TakeState, type TakeStatus,
 } from '../../dashboard/src/lib/voice/takeState.js';
-import { pushToTalkAction, type PushToTalkSignal } from '../../dashboard/src/lib/voice/externalPushToTalk.js';
+import { takeKeyAct, type TakeKeyAct, type TakeKeyEdge } from '../../dashboard/src/lib/voice/externalPushToTalk.js';
 import { recGesture, recRelease } from '../../dashboard/src/components/phone/recGesture.js';
 import { parseHotkey } from '../../dashboard/src/lib/voice/hotkey.js';
 
@@ -61,83 +61,89 @@ describe('the take state', () => {
   });
 });
 
-describe('the chord on a take (one table for the window and the notch)', () => {
-  const sig = (edge: 'pressed' | 'released', mode: 'hold' | 'toggle' = 'hold', summon = true): PushToTalkSignal => ({ edge, mode, summon });
+describe('every key on every take in every chat (one table)', () => {
+  // How the composer has each status: its take state, and what the capture does at that moment.
+  // Caps Lock and toggle takes are locked from the start; any desktop take is once it pauses.
+  const at = (by: TakeBy, locked: boolean, ...then: TakeAction[]) => run({ type: 'press', hold: hold({ by, locked }) }, ...then);
+  const live = (phase: TakeLive['phase'], paused = false): TakeLive => ({ phase, paused });
+  const STATUS: Record<TakeStatus, (by: TakeBy) => [TakeState, TakeLive]> = {
+    none: () => [NO_TAKE, live('idle')],
+    opening: (by) => [at(by, false), live('opening')],
+    'opening-locked': (by) => [at(by, true), live('opening')],
+    holding: (by) => [at(by, false), live('recording')],
+    locked: (by) => [at(by, true), live('recording')],
+    paused: (by) => [at(by, true), live('recording', true)],
+    dropped: (by) => [at(by, true, { type: 'drop', now: 1 }), live('recording', true)],
+    ended: (by) => [at(by, true, { type: 'finish' }), live('uploading')],
+  };
 
-  it('hands free or paused: a press ends it, a release never does', () => {
-    for (const f of ['locked', 'paused'] as const) {
-      expect(pushToTalkAction(sig('pressed'), true, f)).toBe('stop');
-      expect(pushToTalkAction(sig('released'), true, f)).toBeNull();
-      expect(pushToTalkAction(sig('pressed', 'toggle'), true, f)).toBe('stop');
-      // The chord belongs to another chat: this take is not its to send.
-      expect(pushToTalkAction(sig('pressed'), false, f)).toBeNull();
+  // One row per edge. `same`: the chat he is in. `other`: a chat he left, or the pane beside.
+  // `own`: the take was begun by this very key; `not`: with the mic, or by another key.
+  // Letters: S starts, R restarts, X ends it, . nothing. In this order of status:
+  const ORDER: TakeStatus[] = ['none', 'opening', 'opening-locked', 'holding', 'locked', 'paused', 'dropped', 'ended'];
+  type Row = [string, Omit<TakeKeyEdge, 'key'>, { same: { own: string; not: string }; other: { own: string; not: string } }];
+  const NOTHING = { own: '........', not: '........' };
+  const both = (x: string) => ({ own: x, not: x });
+  const light = (on: boolean) => ({ on, mine: false });
+  const ROWS: Row[] = [
+    //                                                                             no o ol h l p d e
+    ['hold, pressed', { kind: 'hold', edge: 'pressed' }, { same: both('SSS.XXRS'), other: NOTHING }],
+    ['hold, let go', { kind: 'hold', edge: 'released' }, { same: { own: '.X.X....', not: '........' }, other: { own: '.X.X....', not: '........' } }],
+    ['toggle, the press that may begin', { kind: 'toggle', edge: 'pressed', summon: true }, { same: both('SSSXXXRS'), other: NOTHING }],
+    ['toggle, the press that dismisses', { kind: 'toggle', edge: 'pressed', summon: false }, { same: both('...XXXR.'), other: NOTHING }],
+    ['toggle, let go', { kind: 'toggle', edge: 'released' }, { same: NOTHING, other: NOTHING }],
+    ['Caps Lock, light on', { kind: 'light', edge: 'pressed', light: light(true) }, { same: both('SSSXX.RS'), other: NOTHING }],
+    ['Caps Lock, light off', { kind: 'light', edge: 'released', light: light(false) }, { same: both('.XXXX...'), other: { own: '.XXXX...', not: '........' } }],
+    // An engine that sends a keydown for every press: the one that puts the light out.
+    ['Caps Lock, a keydown that puts the light out', { kind: 'light', edge: 'pressed', light: light(false) }, { same: { own: '...XX.R.', not: 'SSSXX.RS' }, other: NOTHING }],
+  ];
+  const LETTER: Record<string, TakeKeyAct> = { S: 'start', R: 'restart', X: 'stop', '.': null };
+  const act = (e: Omit<TakeKeyEdge, 'key'>, key: TakeBy, status: TakeStatus, owns: boolean, own: boolean) => {
+    const by: TakeBy = own ? key : 'pointer';
+    const [state, now] = STATUS[status](by);
+    expect(takeStatus(state, now)).toBe(status);
+    // As the composer asks: from the state, never from a status worked out by hand.
+    return takeKeyAct({ ...e, key, ...(e.light ? { light: { ...e.light, mine: own } } : {}) }, { owns, status: takeStatus(state, now), by: state.take?.by ?? null });
+  };
+
+  for (const [name, edge, want] of ROWS) for (const key of ['chord', 'global'] as const) {
+    if (edge.kind === 'light' && key === 'global') continue; // The hotkey is never a light.
+    for (const chat of ['same', 'other'] as const) for (const whose of ['own', 'not'] as const) {
+      it(`${name} (${key}), ${chat} chat, ${whose === 'own' ? 'its own' : 'another\'s'} take`, () => {
+        expect(ORDER).toHaveLength(Object.keys(STATUS).length);
+        const got = ORDER.map((s) => act(edge, key, s, chat === 'same', whose === 'own'));
+        expect(Object.fromEntries(ORDER.map((s, i) => [s, got[i]]))).toEqual(Object.fromEntries(ORDER.map((s, i) => [s, LETTER[want[chat][whose][i]]])));
+      });
+    }
+  }
+
+  it('a paused take is ended by a press of its chat\'s key and by nothing else', () => {
+    for (const [, edge] of ROWS) for (const owns of [true, false]) for (const own of [true, false]) {
+      const what = act(edge, 'chord', 'paused', owns, own);
+      expect(what === 'stop').toBe(owns && edge.edge === 'pressed' && edge.kind !== 'light');
     }
   });
 
-  it('thrown away: the release sends nothing, a press starts the next', () => {
-    expect(pushToTalkAction(sig('released'), true, 'dropped')).toBeNull();
-    expect(pushToTalkAction(sig('pressed'), true, 'dropped')).toBe('restart');
-    expect(pushToTalkAction(sig('pressed', 'toggle'), true, 'dropped')).toBe('restart');
-    expect(pushToTalkAction(sig('pressed'), false, 'dropped')).toBeNull();
+  it('a light begins only what follows it: a take sent while it is on, then one with the mic, is not its', () => {
+    const [state, now] = STATUS.locked('pointer');
+    expect(takeKeyAct({ kind: 'light', edge: 'released', key: 'chord', light: { on: false, mine: true } }, { owns: false, status: takeStatus(state, now), by: 'pointer' })).toBeNull();
   });
 
-  it('held or at rest: as before', () => {
-    expect(pushToTalkAction(sig('released'), true, 'holding')).toBe('stop');
-    expect(pushToTalkAction(sig('released'), false, 'none')).toBe('stop');
-    expect(pushToTalkAction(sig('pressed'), true, 'none')).toBe('start');
-    expect(pushToTalkAction(sig('pressed', 'toggle', false), true, 'none')).toBeNull();
-  });
-
-  it('thrown away or locked: the release of its chord sends nothing, whatever the last render said', () => {
-    const release = (s: TakeState, rendered: 'none' | 'holding') => pushToTalkAction(sig('released'), true, edgeFace(s, rendered, 'released'));
-    const held = run({ type: 'press', hold: hold({ by: 'chord' }) });
-    expect(release(held, 'holding')).toBe('stop');
-    expect(release(held, 'none')).toBe('stop');
+  it('what the state knows wins over a capture that is still a step behind', () => {
+    const held = at('chord', false);
     // Esc and the release in one frame, and Esc while the microphone was still opening.
-    expect(release(takeReducer(held, { type: 'drop', now: 1 }), 'holding')).toBeNull();
+    expect(takeStatus(takeReducer(held, { type: 'drop', now: 1 }), live('recording'))).toBe('dropped');
     const early = takeReducer(held, { type: 'dropOnOpen' });
-    expect(release(early, 'none')).toBeNull();
-    expect(release(early, 'holding')).toBeNull();
+    expect(takeStatus(early, live('opening'))).toBe('dropped');
     // …and no face flashes up when it does open.
     expect(face(early)).toBe('none');
-    expect(release(takeReducer(held, { type: 'lock', now: 1 }), 'holding')).toBeNull();
+    expect(takeStatus(takeReducer(held, { type: 'lock', now: 1 }), live('opening'))).toBe('opening-locked');
+    // Left while the microphone was still opening: it is paused as soon as it opens.
+    expect(takeStatus(held, live('opening', true))).toBe('paused');
+    // A capture that failed leaves nothing for a key to end.
+    expect(takeStatus(at('global', true), live('idle'))).toBe('none');
     // The next press is a take of its own.
     expect(takeReducer(early, { type: 'press', hold: hold() }).dropping).toBe(false);
-  });
-
-  const FACES = ['none', 'holding', 'locked', 'paused', 'dropped'] as const;
-  const latch = (edge: 'pressed' | 'released') => ({ edge, mode: 'latch' as const, summon: true });
-
-  it('Caps Lock: the light going on begins a take, going off only ever ends one', () => {
-    const on = { down: true, light: true, lit: false, running: false };
-    expect(latchEdge(on)).toBe('pressed');
-    expect(latchEdge({ down: false, light: false, lit: true, running: true })).toBe('released');
-    // The light went off where nobody heard it: the next light is still a press.
-    expect(latchEdge({ ...on, lit: true })).toBe('pressed');
-    // An engine that sends a keydown for every press: the one that puts the light out starts nothing.
-    expect(latchEdge({ ...on, light: false, lit: true })).toBeNull();
-    expect(latchEdge({ ...on, light: false, lit: true, running: true })).toBe('pressed');
-
-    expect(pushToTalkAction(latch('pressed'), true, 'none', false)).toBe('start');
-    expect(pushToTalkAction(latch('released'), true, 'locked', true)).toBe('stop');
-    for (const f of FACES) for (const mine of [true, false]) for (const owns of [true, false]) {
-      expect(['stop', null]).toContain(pushToTalkAction(latch('released'), owns, f, mine));
-    }
-  });
-
-  it('a chat he is not in: no key begins a take there, or ends one that is paused or another\'s', () => {
-    for (const mode of ['hold', 'toggle', 'latch'] as const) {
-      const press = { edge: 'pressed' as const, mode, summon: true };
-      const release = { edge: 'released' as const, mode, summon: true };
-      for (const f of FACES) for (const mine of [true, false]) expect(pushToTalkAction(press, false, f, mine), `${mode} ${f}`).toBeNull();
-      // Left behind, so paused: Caps Lock's light, the chord, the Assistant's hotkey leave it alone.
-      for (const mine of [true, false]) expect(pushToTalkAction(release, false, 'paused', mine), mode).toBeNull();
-      // Begun with the mic, or by another key: not this release's.
-      for (const f of FACES) expect(pushToTalkAction(release, false, f, false), `${mode} ${f}`).toBeNull();
-    }
-    // Its own key, let go of after he clicked into the pane beside it, still ends it.
-    expect(pushToTalkAction(sig('released'), false, 'holding', true)).toBe('stop');
-    expect(pushToTalkAction(latch('released'), false, 'locked', true)).toBe('stop');
   });
 
   it('the lock key is up, or L where macOS owns Control with the arrows', () => {

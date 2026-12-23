@@ -9,7 +9,7 @@ import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, L
 import { bubbleOnTakeEvent, dropPendingVoice, heldState, nextVoiceToSend, patchHeld, publishPendingVoice, readPendingVoice, stopPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
 import { clockOf, deleteMacTake, settleMacTakes, takeAudioUrl } from '../../../lib/voice/liveTake';
 import {
-  NO_TAKE, takeReducer, takeFace, edgeFace, latchEdge, sendIsDoubleClick, lockKeyOf, escCancelsHeld,
+  NO_TAKE, takeReducer, takeFace, takeStatus, sendIsDoubleClick, lockKeyOf, escCancelsHeld,
   type TakeAction, type TakeBy, type TakeFace, type TakeHold, type TakeState,
 } from '../../../lib/voice/takeState';
 import { cancelNativeTake } from '../../../lib/voice/nativeMic';
@@ -38,7 +38,7 @@ import { primeReplyPlayer } from '../../../lib/voice/replyPlayer';
 const SPEECH_MUTED_NOTICE = 'voice.note.muted';
 const ADDED_TO_DRAFT_NOTICE = 'voice.note.added';
 import { registerPushToTalk, ownsPushToTalk, onScreen } from '../../../lib/voice/pushToTalkScope';
-import { onExternalPushToTalk, onTakeCommand, pushToTalkAction } from '../../../lib/voice/externalPushToTalk';
+import { onExternalPushToTalk, onTakeCommand, takeKeyAct, type TakeKeyEdge } from '../../../lib/voice/externalPushToTalk';
 import { DEFAULT_PUSH_TO_TALK } from '../../../lib/voice/hotkeyDefaults';
 
 import { useVaultId, useInstanceEvent, emitInstance } from '../../../context/VaultContext';
@@ -2771,7 +2771,13 @@ export function Composer({
   // A take that paused under his hand (he left the chat, a press elsewhere, the limit) is held by
   // nobody from there on: it goes on hands free, with the row's buttons, whoever lets go of what.
   useLayoutEffect(() => { if (macRec && voice.paused) lockTake(); }, [macRec, voice.paused, lockTake]);
-  const faceForEdge = useCallback((edge: 'pressed' | 'released'): TakeFace => edgeFace(recRef.current, faceRef.current, edge), []);
+  /** What one key edge does to this chat's take. Every key asks here and nowhere else. */
+  const liveNow = voice.now;
+  const keyAct = useCallback((e: TakeKeyEdge) => takeKeyAct(e, {
+    owns: ownsPushToTalk(rootRef.current, { global: e.key === 'global' }),
+    status: takeStatus(recRef.current, liveNow()),
+    by: recRef.current.take?.by ?? null,
+  }), [liveNow]);
   /** Cancel never loses a take at once: it is paused, and Undo stands for a few seconds. Only where
    *  he can see that Undo. False: this chat is not on screen, and its take stays. */
   const dropTake = useCallback((): boolean => {
@@ -2910,11 +2916,10 @@ export function Composer({
     const latch = isLatchKey(chord.code);
 
     /** True when a take began. */
-    const apply = (edge: 'pressed' | 'released'): boolean => {
-      const mine = latch ? latchLitRef.current : (recRef.current.take?.by ?? 'chord') === 'chord';
-      const what = pushToTalkAction({ edge, mode: latch ? 'latch' : mode, summon: true }, ownsPushToTalk(rootRef.current), faceForEdge(edge), mine);
+    const apply = (edge: 'pressed' | 'released', light?: TakeKeyEdge['light']): boolean => {
+      const what = keyAct({ kind: latch ? 'light' : mode, edge, key: 'chord', summon: true, light });
       if (what === 'stop') endTake();
-      return !!what && what !== 'stop' && beginTake('chord', mode === 'toggle');
+      return (what === 'start' || what === 'restart') && beginTake('chord', mode === 'toggle');
     };
     /** Toggle: start if idle, end if recording — ignoring anything inside the debounce. */
     const flip = (e: KeyboardEvent) => {
@@ -2922,11 +2927,8 @@ export function Composer({
       if (now - lastFlipRef.current < 250) return;
       lastFlipRef.current = now;
       if (!latch) { apply('pressed'); return; }
-      const f = faceForEdge('released');
-      const edge = latchEdge({
-        down: e.type === 'keydown', light: e.getModifierState('CapsLock'), lit: latchLitRef.current, running: f !== 'none' && f !== 'dropped',
-      });
-      latchLitRef.current = edge !== null && apply(edge);
+      const light = { on: e.getModifierState('CapsLock'), mine: latchLitRef.current };
+      latchLitRef.current = apply(e.type === 'keydown' ? 'pressed' : 'released', light);
     };
 
     const down = (e: KeyboardEvent) => {
@@ -2956,7 +2958,7 @@ export function Composer({
       if (e.code === chord.code) chordClaimedRef.current = false;
       // Every composer hears a release, and that is deliberate: a take that started here must be
       // closeable even if the owner clicked into another pane while still holding the key. Whose
-      // take it may end is the table's to say (`mine` in `pushToTalkAction`).
+      // take it may end is the table's to say (`takeKeyAct`).
       if (mode === 'toggle') {
         // The latch's "off" press IS a keyup. Any other key's keyup ends nothing in toggle
         // mode — that is the entire difference from hold.
@@ -3000,7 +3002,7 @@ export function Composer({
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', blurred);
     };
-  }, [voiceEnabled, phoneVoice, pushToTalk, pushToTalkMode, startTake, beginTake, endTake, lockTake, faceForEdge]);
+  }, [voiceEnabled, phoneVoice, pushToTalk, pushToTalkMode, startTake, beginTake, endTake, lockTake, keyAct]);
 
   // Esc throws the take away and Return ends it, wherever the focus is in this composer. The
   // listener lives only while there is a take; which card a key is about, `escOwners.ts` says.
@@ -3038,9 +3040,8 @@ export function Composer({
   useEffect(() => {
     if (!voiceEnabled) return;
     return onExternalPushToTalk((signal) => {
-      const paused = faceRef.current === 'paused';
-      const mine = (recRef.current.take?.by ?? 'global') === 'global';
-      const what = pushToTalkAction(signal, ownsPushToTalk(rootRef.current, { global: true }), faceForEdge(signal.edge), mine);
+      const { paused } = liveNow();
+      const what = keyAct({ kind: signal.mode, edge: signal.edge, key: 'global', summon: signal.summon });
       if (what === 'stop') {
         endTake();
         // The shell opened a new take at this very press; this one ends the paused one.
@@ -3048,7 +3049,7 @@ export function Composer({
       } else if (what) beginTake('global', signal.mode === 'toggle');
       return what !== null;
     });
-  }, [voiceEnabled, beginTake, endTake, faceForEdge]);
+  }, [voiceEnabled, beginTake, endTake, keyAct, liveNow]);
   // The notch's keys and buttons. `recRef` answers for the take, not the last render. A chat behind
   // another tab hears none of them: its take is paused there, and an Esc is the notch's.
   useEffect(() => {
