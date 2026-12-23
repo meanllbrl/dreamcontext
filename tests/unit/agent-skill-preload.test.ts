@@ -1,9 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { posix, resolve } from 'node:path';
+
 import { fileURLToPath } from 'node:url';
 import matter from 'gray-matter';
 import { GUARDED_SKILLS } from '../../src/lib/core-guarded-skill.js';
+
+// Package paths are compared and matched with `/` on every OS; Node reads them the same on Windows.
+const { join } = posix;
 
 /**
  * Which skill each shipped agent PRELOADS (`skills:` frontmatter), and whether its
@@ -23,7 +27,7 @@ import { GUARDED_SKILLS } from '../../src/lib/core-guarded-skill.js';
  * was given lands on a heading that exists.
  */
 
-const ROOT = join(fileURLToPath(import.meta.url), '..', '..', '..');
+const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
 const AGENT_DIRS = ['agents'];
 
 const FULL_SKILL = 'dreamcontext';

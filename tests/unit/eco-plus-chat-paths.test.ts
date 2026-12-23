@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { carryChatModelPick, chatModelSourceParam, noteChatModelPick, resetChatModelPicks } from '../../dashboard/src/components/sleepy/chatSession.js';
 import { parseModelSource, resolveSpawnModel } from '../../src/lib/eco-plus.js';
 
@@ -109,7 +109,7 @@ describe('every chat-creation path, one table (review r4)', () => {
     const files: string[] = [];
     const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(n)) files.push(p); } };
     walk(root);
-    const callers = files.filter((f) => /[^\w]createChatSession\(/.test(readFileSync(f, 'utf8').replace(/export function createChatSession\(/, ''))).map((f) => f.slice(root.length + 1)).sort();
+    const callers = files.filter((f) => /[^\w]createChatSession\(/.test(readFileSync(f, 'utf8').replace(/export function createChatSession\(/, ''))).map((f) => f.slice(root.length + 1).split(sep).join('/')).sort();
     expect(callers).toEqual([
       'components/assistant/Notch.tsx', // the Assistant: its saved model; its picker goes through setModel
       'components/embed/appChatStore.ts', // an app chat: the server resolves the app's defaults as saved

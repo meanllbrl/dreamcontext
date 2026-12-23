@@ -11,7 +11,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { addVault, removeVault } from '../../src/lib/vaults.js';
 import {
   APP_ID_RE, callerProjectRoot, getAppById, isResolved, projectOfRecord, registerApp, registryPath, resolveApp, SlugTakenError,
@@ -119,7 +119,7 @@ describe('appHash( only where a record is created (C1)', () => {
         if (!/\.(ts|tsx)$/.test(n)) continue;
         const code = readFileSync(p, 'utf-8').split('\n').filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l));
         const hits = code.filter((l) => l.includes('appHash(')).length;
-        if (hits) found[relative(process.cwd(), p)] = hits;
+        if (hits) found[relative(process.cwd(), p).split(sep).join('/')] = hits;
       }
     };
     walk(join(process.cwd(), 'src'));

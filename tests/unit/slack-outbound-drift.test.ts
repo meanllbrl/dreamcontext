@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { SlackWeb, type FetchLike } from '../../src/lib/slack/web.js';
 import { escapeSlack, slackText, splitSlack } from '../../src/lib/slack/format.js';
 import { redactSecrets } from '../../src/lib/telegram/format.js';
@@ -37,7 +37,7 @@ describe('one Slack sender', () => {
   it('no slack.com/api outside src/lib/slack/web.ts (src and dashboard)', () => {
     const bad = [...walk(join(REPO, 'src')), ...walk(join(REPO, 'dashboard', 'src'))]
       .filter((f) => readFileSync(f, 'utf8').includes('slack.com/api'))
-      .map((f) => relative(REPO, f))
+      .map((f) => relative(REPO, f).split(sep).join('/'))
       .filter((f) => f !== 'src/lib/slack/web.ts');
     expect(bad).toEqual([]);
   });

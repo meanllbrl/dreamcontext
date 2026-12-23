@@ -1,4 +1,5 @@
 import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { promisify } from 'node:util';
 
 /**
  * The suite isolates every test's home the POSIX way: it points HOME at a scratch folder, in
@@ -30,6 +31,28 @@ function optionsSlot(args: unknown[]): Record<string, unknown> | null {
   return null;
 }
 
+type AnyFn = (...a: unknown[]) => unknown;
+
+/**
+ * `orig` with the child's env mirrored. `exec` and `execFile` carry their own promise form
+ * (`util.promisify.custom`, what makes `await promisify(execFile)(…)` give `{ stdout, stderr }`);
+ * a plain wrapper loses it, and every promisified call then resolves to a bare string.
+ */
+export function wrapSpawn(orig: AnyFn, parent: Record<string, string | undefined>): AnyFn {
+  const withHome = (args: unknown[]): unknown[] => {
+    const opts = optionsSlot(args);
+    if (opts && opts.env && typeof opts.env === 'object') {
+      const i = args.indexOf(opts);
+      args[i] = { ...opts, env: mirrorHomeForChild(opts.env as Record<string, string | undefined>, parent) };
+    }
+    return args;
+  };
+  const wrapped = function (this: unknown, ...args: unknown[]) { return orig.apply(this, withHome(args)); };
+  const custom = (orig as unknown as Record<symbol, AnyFn | undefined>)[promisify.custom];
+  if (custom) Object.defineProperty(wrapped, promisify.custom, { value: (...args: unknown[]) => custom(...withHome(args)), configurable: true });
+  return wrapped;
+}
+
 if (process.platform === 'win32') {
   const real = process.env;
   const originalProfile = real.USERPROFILE;
@@ -55,14 +78,7 @@ if (process.platform === 'win32') {
   for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) {
     const orig = cp[name];
     if (typeof orig !== 'function') continue;
-    cp[name] = function (this: unknown, ...args: unknown[]) {
-      const opts = optionsSlot(args);
-      if (opts && opts.env && typeof opts.env === 'object') {
-        const i = args.indexOf(opts);
-        args[i] = { ...opts, env: mirrorHomeForChild(opts.env as Record<string, string | undefined>, real) };
-      }
-      return (orig as (...a: unknown[]) => unknown).apply(this, args);
-    };
+    cp[name] = wrapSpawn(orig as AnyFn, real);
   }
   // Windows keeps a folder busy for a moment after a child that worked in it exits (EBUSY /
   // ENOTEMPTY on a test's cleanup). A recursive rmSync gets Node's own retry there.

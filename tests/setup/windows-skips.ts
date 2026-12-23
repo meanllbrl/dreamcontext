@@ -20,7 +20,8 @@ export function fullTestName(task: { name: string; suite?: { name: string; suite
 
 export function matchesSkip(entry: WindowsSkip, filepath: string, fullName: string): boolean {
   if (!entry.test) return false;
-  return filepath.replace(/\\/g, '/').endsWith(entry.file) && fullName.includes(entry.test);
+  const tests = typeof entry.test === 'string' ? [entry.test] : entry.test;
+  return filepath.replace(/\\/g, '/').endsWith(entry.file) && tests.some((t) => fullName.includes(t));
 }
 
 if (process.platform === 'win32') {

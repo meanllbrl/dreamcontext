@@ -39,7 +39,7 @@ vi.mock('node:child_process', async (importOriginal) => {
     ...real,
     spawn: vi.fn((_shell: string, args: string[], opts?: { env?: Record<string, string | undefined> }) => {
       const child = new FakeChild();
-      const script = process.platform === 'win32' && args?.[0] === '-p'
+      const script = process.platform === 'win32' && args?.[0] !== '-ilc'
         ? `exec claude ${args.map((x) => `"${x}"`).join(' ')}`
         : String(args?.[1] ?? '');
       spawned.push({ child, script, env: opts?.env ?? {} });

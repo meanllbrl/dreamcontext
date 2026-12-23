@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { QUERY_KINDS, queryKindOf } from '../../dashboard/src/lib/queryKinds.js';
 import { ENDPOINT_KINDS, endpointKinds } from '../../src/lib/live-data/endpoint-kinds.js';
@@ -24,7 +24,7 @@ function files(dir: string): string[] {
     return /\.tsx?$/.test(n) && !/\.test\./.test(n) ? [p] : [];
   });
 }
-const SOURCES = files(SRC).map((p) => ({ rel: relative(ROOT, p), text: readFileSync(p, 'utf-8') }));
+const SOURCES = files(SRC).map((p) => ({ rel: relative(ROOT, p).split(sep).join('/'), text: readFileSync(p, 'utf-8') }));
 
 /**
  * A named key constant's head as DEFINED in a file: `NAME = ['head'`, `NAME = 'head'`,

@@ -90,7 +90,7 @@ vi.mock('node:child_process', async (importOriginal) => {
       const child = new FakeChild();
       // win32 spawns the chat's claude directly (argv starts with -p, chatSpawnCommand): present it
       // as the POSIX login-shell script these tests read.
-      child.script = process.platform === 'win32' && args[0] === '-p'
+      child.script = process.platform === 'win32' && args[0] !== '-ilc'
         ? `exec claude ${args.map((x) => `"${x}"`).join(' ')}`
         : args[args.length - 1] ?? '';
       child.env = opts?.env ?? {};
