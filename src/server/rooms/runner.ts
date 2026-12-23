@@ -335,7 +335,21 @@ export class RoomRunner {
     // A member's voice note (a reply to the bot) is heard into the turn (D4); never kept anywhere.
     if (!text.trim() && voice?.file_id) { this.queue(c, { ...who, voice }); return; }
     if (!text.trim()) return;
-    this.queue(c, { ...who, text: text.trim(), lang: roomLang(text) });
+    const lang = roomLang(text);
+    this.noteLang(c, lang);
+    this.queue(c, { ...who, text: text.trim(), lang });
+  }
+
+  /** The room's language as its last message that told it: what the hub's lines that answer no
+   *  message are written in. Telegram only: Slack has no such line. */
+  private noteLang(c: RoomCarrier, lang: RoomLang | null): void {
+    if (!lang || !c.live()) return;
+    try {
+      const record = readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home);
+      if (record.lang === lang) return;
+      record.lang = lang;
+      writeRoom(c.agent.scope, c.agent.target, record, this.hub.home);
+    } catch { /* the language is a nicety: the message itself goes on */ }
   }
 
   /**
@@ -365,6 +379,7 @@ export class RoomRunner {
     const key = this.keyOf(c);
     const arrivedAt = this.hub.now();
     let lang = roomLang([msg.text, msg.caption].filter((t) => typeof t === 'string').join('\n'));
+    this.noteLang(c, lang);
     const next = (this.ownLine.get(key) ?? Promise.resolve()).then(async () => {
       const root = c.agent.root();
       if (!root) { await c.line(roomSays(lang).cannotAnswer); return; }
@@ -377,6 +392,7 @@ export class RoomRunner {
         c.typing();
         spoken = await this.hear(ab, voice);
         lang = roomLang(spoken) ?? lang;
+        this.noteLang(c, lang);
         if (!spoken && !msg.text && !msg.caption) { await c.line(roomSays(lang).cannotAnswer); return; }
       } else if (media) {
         const saved = await saveInbound({ transport: ab.transport, contextRoot: root, media, now: this.hub.now(), lang: lang ?? 'en' });
@@ -453,7 +469,10 @@ export class RoomRunner {
       if (audio > 0 && audio + d > VOICE_MAX_S) return { lines, rest: items.slice(i) };
       audio += d;
       const heard = c.ab ? await this.hear(c.ab, p.voice) : null;
-      if (heard) lines.push({ authorId: p.authorId, author: p.author, text: heard, lang: roomLang(heard), personId: p.personId, ...(p.thread ? { thread: p.thread } : {}) });
+      if (!heard) continue;
+      const lang = roomLang(heard);
+      this.noteLang(c, lang);
+      lines.push({ authorId: p.authorId, author: p.author, text: heard, lang, personId: p.personId, ...(p.thread ? { thread: p.thread } : {}) });
     }
     return { lines, rest: [] };
   }

@@ -4,7 +4,9 @@
  * owner reads (his private chat, his cards) are `ROOM_LINES` (rooms.ts).
  *
  * A line speaks the language of the message it answers: Turkish for a Turkish message, else English
- * (also when nothing tells: a file with no words, a room event with no message).
+ * (also when nothing tells: a file with no words). A line that answers no message (the group was
+ * bound, the bot became or stopped being an admin) speaks the language last known in that room,
+ * else the owner's, else English (`unaskedLang`, server/telegram/hub.ts).
  */
 import { detectOwnerLanguage } from '../super/owner-language.js';
 import { NO_OWNER_NAME, dative } from './rooms.js';

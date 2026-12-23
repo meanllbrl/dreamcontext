@@ -298,6 +298,9 @@ export interface RoomFile {
   silentTold?: string[];
   /** The room was told once that a channel answer is seen by everyone in it. */
   publicNoticed?: true;
+  /** The language last known to be written in this room: what a line that answers no message
+   *  (admin gained or lost) is written in. A message that does not tell leaves it as it is. */
+  lang?: RoomLang;
 }
 
 export const ROOM_REQUEST_ID_RE = /^[a-z0-9]{10}$/;
@@ -329,6 +332,7 @@ function isRoomFile(v: unknown, chatId: RoomKey): v is RoomFile & { roomHash?: s
   return r.v === 1 && r.chatId === chatId && (r.sessionId === null || typeof r.sessionId === 'string') && Array.isArray(r.requests)
     && (r.ownNoticed === undefined || r.ownNoticed === true)
     && (r.publicNoticed === undefined || r.publicNoticed === true)
+    && (r.lang === undefined || r.lang === 'tr' || r.lang === 'en')
     && (sessions === undefined || (!!sessions && typeof sessions === 'object' && !Array.isArray(sessions)
       && Object.entries(sessions as Record<string, unknown>).every(([k, x]) => PERSON_ID_SHAPE.test(k) && typeof x === 'string' && SESSION_ID_SHAPE.test(x))))
     && (r.silentTold === undefined || (Array.isArray(r.silentTold) && (r.silentTold as unknown[]).every((x) => typeof x === 'string' && PERSON_ID_SHAPE.test(x))))
