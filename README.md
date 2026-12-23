@@ -874,6 +874,7 @@ dreamcontext notify <title> [body] [--session <id> | --session-stdin | --automat
                                          # A macOS banner whose click opens the exact chat, thread or page
 dreamcontext notify --owner <title> [body] [--vault <name>]
                                          # An agent reaching the owner everywhere: phone app, Telegram and Mac at once
+                                         # (while you are at the Mac: the Mac only; the phone when you leave)
 ```
 
 ## Design Principles

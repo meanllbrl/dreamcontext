@@ -4,6 +4,7 @@
  */
 import { homedir } from 'node:os';
 import { codexCachedModels, codexDefaultModel } from './registry.js';
+import { isOpenRouterId } from '../model-id.js';
 import { CODEX_THREAD_RE, codexThreadOwnership } from './codex-threads.js';
 import { isCodexAccountId } from './accounts.js';
 import { isInstanceAccountId, isInstanceTool, type InstanceTool } from '../instance-accounts.js';
@@ -76,7 +77,9 @@ export function bridgeChatCommand(i: BridgeScriptInput, platform: NodeJS.Platfor
   if (!safe(node) || !safe(cli)) return null;
   // No model asked for: the account's own default (config.toml), else the first model Codex
   // cached for this login. Never a guessed id (a ChatGPT login refuses unknown models).
-  const model = TOKEN_RE.test(i.model) ? i.model : i.tool === 'claude' || isInstanceTool(i.tool) ? null : codexDefaultModel(i.home ?? homedir()) ?? codexCachedModels(i.home ?? homedir())[0]?.id ?? null;
+  // An OpenRouter id (`vendor/model`) runs only on Codex (D1); it has a `/`, so TOKEN_RE alone would drop it
+  // and the chat would silently run on the account's default model.
+  const model = TOKEN_RE.test(i.model) || (i.tool === 'codex' && isOpenRouterId(i.model)) ? i.model : i.tool === 'claude' || isInstanceTool(i.tool) ? null : codexDefaultModel(i.home ?? homedir()) ?? codexCachedModels(i.home ?? homedir())[0]?.id ?? null;
   const briefIdx = i.briefingArg.indexOf('--append-system-prompt-file');
   const briefing = briefIdx >= 0 ? i.briefingArg[briefIdx + 1] ?? '' : '';
   const args = ['t3-chat', '--tool', i.tool, '--mode', TOKEN_RE.test(i.mode) ? i.mode : 'default'];

@@ -45,7 +45,7 @@ describe('chat mode briefs', () => {
 
   it('the versions the picker prints follow the memory version', () => {
     expect(modeVersionsFor(1)).toEqual(MODE_VERSIONS_V1);
-    expect(MODE_VERSIONS_V1).toEqual({ basic: '1.0', plan: '2.6', develop: '2.0', train: '0.1' });
+    expect(MODE_VERSIONS_V1).toEqual({ basic: '1.0', plan: '2.7', develop: '2.0', train: '0.1' });
     expect(modeVersionsFor(2)).toEqual(MODE_VERSIONS);
   });
 

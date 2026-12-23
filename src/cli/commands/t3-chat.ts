@@ -39,6 +39,14 @@ export function readPromptFile(path: string, o: { cwd?: string; home?: string } 
   }
 }
 
+/** `--prompt-file -`: the turn on stdin, so it is in no process list and has no length cap. */
+async function readPromptStdin(): Promise<{ prompt: string } | { error: string }> {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  const prompt = Buffer.concat(chunks).toString('utf-8');
+  return prompt.trim() ? { prompt } : { error: 't3-run: the turn on stdin is empty' };
+}
+
 /**
  * The policy a bridge start runs under (plan gemini-esitlik D18), computed HERE from the spec its
  * starter passed (`--surface-spec`): never a policy from argv, never the inherited
@@ -149,14 +157,15 @@ export function registerT3ChatCommand(program: Command): void {
     .option('--model <model>', 'model id')
     .option('--effort <effort>', 'reasoning effort')
     .option('--account <id>', 'a Codex account other than #0')
+    .option('--ephemeral', 'leave no stored session behind (never with --resume)')
     .option('--resume <threadId>', 'a native thread to continue')
     .option('--surface-spec <spec>', "the run's surface spec (base64url JSON); the policy is computed from it here")
     .option('--extra-root <path...>', 'another folder the sandboxed run may write (a linked repo)')
-    .action(async (o: { surface: string; prompt?: string; promptFile?: string; tool: string; model?: string; effort?: string; account?: string; resume?: string; extraRoot?: string[]; surfaceSpec?: string }) => {
+    .action(async (o: { surface: string; prompt?: string; promptFile?: string; tool: string; model?: string; effort?: string; account?: string; ephemeral?: boolean; resume?: string; extraRoot?: string[]; surfaceSpec?: string }) => {
       o.tool = bridgeToolOf(o.tool);
       let prompt = o.prompt;
       if (o.promptFile) {
-        const read = readPromptFile(o.promptFile);
+        const read = o.promptFile === '-' ? await readPromptStdin() : readPromptFile(o.promptFile);
         if ('error' in read) {
           process.stdout.write(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: read.error, num_turns: 0, total_cost_usd: 0 }) + '\n');
           process.exit(2);

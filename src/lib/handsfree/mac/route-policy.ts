@@ -385,6 +385,12 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/agent/model-catalog': agnostic(`${CHAT}: each tool's models per signed-in account (Settings > Models); read from a catalog file, side-effect free`),
   'GET /api/agent/tools': agnostic(`${CHAT}: which tools a chat can run on, their readiness and models; asks codex --version once per installed file; side-effect free`),
   'GET /api/agent-runtime/tools': agnostic(`${CHAT}: every registered tool as data: label, readiness, capability states, accounts by id and label, models with live capacity marks; no emails, no tokens; side-effect free`),
+  // OpenRouter models (plan openrouter-modeller C3): connecting one is a Settings change on the Mac;
+  // the phone's picker reads the connected ones from /api/agent-runtime/tools.
+  'GET /api/openrouter/models': deny(SETTINGS),
+  'GET /api/openrouter/connected': deny(SETTINGS),
+  'POST /api/openrouter/connected': deny(SETTINGS),
+  'DELETE /api/openrouter/connected': deny(SETTINGS),
   'GET /api/agent/usage-limits': agnostic(`${CHAT}: the cached usage reading; side-effect free`),
   'GET /api/agent/stats': deny(OTHER_PROJECTS),
   'POST /api/agent/stats/price': deny(SETTINGS),

@@ -38,7 +38,8 @@ import { dirname, join } from 'node:path';
 import { ensureGitignoreEntries } from './gitignore.js';
 import { TASK_SLUG_RE } from './task-slug.js';
 import { isSafeSessionId } from './transcript-locate.js';
-import { CONTEXT_HANDOFF_MIN_NUDGE_AT, CONTEXT_HANDOFF_MIN_REMIND_EVERY, readSetupConfig, resolveChildHandoff, resolveContextHandoff, type ResolvedContextHandoff } from './setup-config.js';
+import { claudeWindow } from './model-facts.js';
+import { CONTEXT_HANDOFF_MIN_NUDGE_AT, CONTEXT_HANDOFF_MIN_REMIND_EVERY, fitLadderToWindow, readSetupConfig, resolveChildHandoff, resolveContextHandoff, type ResolvedContextHandoff } from './setup-config.js';
 import { HANDOFF_FIELDS } from './handoff-readiness.js';
 import { childPlaceOf, superChildContext, superHandoffCommand, superHandoffContext, superNudgeLine, type SuperChildContext } from './super/handoff-task.js';
 import { SUPER_HANDOFF_TASK, superHandoffFileOf } from './super/handoff-file.js';
@@ -309,6 +310,8 @@ export interface HookInputLike {
   /** A tool with no Claude transcript (the T3 bridge: Codex's `usedTokens`) hands its main
    *  chain's context in directly; the transcript is then not read. */
   context_tokens?: unknown;
+  /** The same tool's context window as its run reported it (context-window.ts); null = unknown. */
+  context_window?: unknown;
 }
 
 /**
@@ -1293,7 +1296,9 @@ export function maybeNudge(
     // fitted to the window only when that window is PROVEN: the transcript names the bare model id
     // whether the session runs its 1M variant or not (the owner's default is `opus[1m]`), so a
     // point learned on this Mac alone would tell a 1M session "HAND OFF NOW" at 323k.
-    const base = resolveHandoffFor(contextRoot, projectRoot, tab, { ctx, ids: [tab, sessionId] });
+    // First to the model's own window: the one the run reported, or a Claude model's (200k or 1M).
+    const window = typeof input.context_window === 'number' ? input.context_window : model ? claudeWindow(ctx, model) : null;
+    const base = fitLadderToWindow(resolveHandoffFor(contextRoot, projectRoot, tab, { ctx: window !== null && window < 1_000_000 ? null : ctx, ids: [tab, sessionId] }), window);
     const cfg = windowAwareLadder(base, ctx, provenWindow(state, model, env));
     // Context only shrinks on a compaction: ANY reading well under the last nudge proves one since
     // it, and restarts the ladder so the next climb is warned again (the PreCompact hook does the

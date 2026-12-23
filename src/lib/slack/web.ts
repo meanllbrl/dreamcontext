@@ -6,14 +6,23 @@
  * A token is only ever an `Authorization` header (or, for the OAuth exchange and the configuration
  * token's rotation, a form field Slack requires): never in a URL, a log or an error message.
  * Everything sent passes `slackText` (escaped, secrets and the home path removed) and goes only as
- * one of `SLACK_KINDS`, with the sending agent's OWN bot token.
+ * one of `SLACK_KINDS`, with the sending agent's OWN bot token. Only an agent's own words
+ * (`room-say`, `routine-post`) keep their mentions; a system line (`room-line`) never pings.
  */
+import { createHash } from 'node:crypto';
 import {
   SLACK_CHANNEL_RE, SLACK_KINDS, SLACK_TS_RE, type SlackChannel, type SlackKind,
 } from './contract.js';
-import { slackText, splitSlack } from './format.js';
+import { slackNameKey, slackText, splitSlack } from './format.js';
 import type { SlackMessageLike } from './events.js';
 import { tsAfter } from './store.js';
+
+/** A channel's members by name are read again after this (a name lookup for `@Name`). */
+const SLACK_NAMES_TTL_MS = 60 * 60 * 1000;
+/** After Slack refused a name lookup, it is tried again after this. */
+const SLACK_NAMES_RETRY_MS = 5 * 60 * 1000;
+/** The kinds that carry an agent's own words: its mentions reach people (owner 2026-12-21). */
+const SLACK_SPEAKING_KINDS: readonly SlackKind[] = ['room-say', 'routine-post'];
 
 /** At most this many pages (200 each) of one catch-up window; past it the read fails, never halves. */
 const SLACK_READ_PAGES = 50;
@@ -67,6 +76,10 @@ export function slackErrorText(json: Record<string, unknown>): string {
   const field = pointer ? pointer.split('/').filter(Boolean).pop()?.replace(/[^a-z_]/gi, '').slice(0, 30) : '';
   return field ? `${code}:${field}` : code;
 }
+
+/** One page of `users.list`, the fields the name lookup reads. */
+type SlackUserPage = { members?: { id?: string; name?: string; real_name?: string; deleted?: boolean; profile?: { display_name?: string; real_name?: string } }[]; response_metadata?: { next_cursor?: string } };
+type SlackUser = NonNullable<SlackUserPage['members']>[number];
 
 /** What `apps.manifest.create` returns that dreamcontext keeps. */
 export interface CreatedApp {
@@ -266,16 +279,86 @@ export class SlackWeb {
     return r.ok || (!r.ok && r.error === 'already_reacted');
   }
 
+  /** Each channel's members by name, kept SLACK_NAMES_TTL_MS (in memory only). */
+  private readonly namesCache = new Map<string, { at: number; names: Map<string, string> }>();
+
+  /**
+   * A channel's members by name (lower-cased → user id): display name, real name, handle, and the
+   * first word of each, so `@Mehmet` finds Mehmet Aslan. A name two members share is dropped
+   * (never the wrong person). Slack not answering = no names: `@Name` then stays plain text.
+   */
+  async channelNames(botToken: string, channel: string): Promise<Map<string, string>> {
+    const key = `${createHash('sha256').update(botToken).digest('hex').slice(0, 16)} ${channel}`;
+    const hit = this.namesCache.get(key);
+    if (hit && Date.now() - hit.at < SLACK_NAMES_TTL_MS) return hit.names;
+    const names = new Map<string, string>();
+    const members = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < SLACK_READ_PAGES; page++) {
+      const r = await this.call<{ members?: string[]; response_metadata?: { next_cursor?: string } }>('conversations.members', botToken, { channel, limit: 1000, cursor });
+      if (!r.ok) return this.noNames(key);
+      for (const m of r.members ?? []) members.add(m);
+      cursor = r.response_metadata?.next_cursor || undefined;
+      if (!cursor) break;
+    }
+    const seen = new Map<string, Set<string>>();
+    const add = (name: unknown, id: string) => {
+      if (typeof name !== 'string') return;
+      const full = slackNameKey(name);
+      if (!full) return;
+      for (const k of new Set([full, full.split(' ')[0]])) (seen.get(k) ?? seen.set(k, new Set()).get(k)!).add(id);
+    };
+    const found = new Set<string>();
+    cursor = undefined;
+    for (let page = 0; page < SLACK_READ_PAGES; page++) {
+      const r: SlackResult<SlackUserPage> = await this.call<SlackUserPage>('users.list', botToken, { limit: 200, cursor });
+      if (!r.ok) return this.noNames(key);
+      for (const u of r.members ?? []) {
+        if (!u.id || !members.has(u.id)) continue;
+        found.add(u.id);
+        if (u.deleted) continue;
+        for (const n of [u.profile?.display_name, u.profile?.real_name, u.real_name, u.name]) add(n, u.id);
+      }
+      cursor = r.response_metadata?.next_cursor || undefined;
+      if (!cursor) break;
+    }
+    // A member users.list does not list (another workspace in a Slack Connect channel) is read one by
+    // one: a name it shares must still count as shared. Not readable = no names at all, never a guess.
+    for (const id of members) {
+      if (found.has(id)) continue;
+      const r = await this.userInfo(botToken, id);
+      if (!r.ok) return this.noNames(key);
+      const u = r.user as SlackUser;
+      if (u.deleted) continue;
+      for (const n of [u.profile?.display_name, u.profile?.real_name, u.real_name, u.name]) add(n, id);
+    }
+    for (const [k, ids] of seen) if (ids.size === 1) names.set(k, [...ids][0]);
+    this.namesCache.set(key, { at: Date.now(), names });
+    return names;
+  }
+
+  /** Slack refused the lookup (an older install, a rate limit): no names, and no new try for a while,
+   *  so every message with an `@` does not wait on Slack again. */
+  private noNames(key: string): Map<string, string> {
+    const names = new Map<string, string>();
+    this.namesCache.set(key, { at: Date.now() - SLACK_NAMES_TTL_MS + SLACK_NAMES_RETRY_MS, names });
+    return names;
+  }
+
   /**
    * THE one way a message goes into Slack. `kind` must be one of SLACK_KINDS and goes only to a
-   * channel (C…/G…), never a DM. The text is escaped and scrubbed here, whatever the caller did.
+   * channel (C…/G…), never a DM. The text is escaped and scrubbed here, whatever the caller did
+   * (an agent's own words keep their mentions, `SLACK_SPEAKING_KINDS`).
    * `botToken` is the sending agent's own: it posts under that agent's own app name and photo.
    */
   async send(kind: SlackKind, botToken: string, channel: string, text: string, o: { thread?: string } = {}): Promise<boolean> {
     if (!(SLACK_KINDS as readonly string[]).includes(kind)) return false;
     if (!SLACK_CHANNEL_RE.test(channel)) return false;
     if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return false;
-    const pieces = splitSlack(slackText(text, { ...(this.home ? { home: this.home } : {}) }));
+    // An agent's own words may tag people (`<@U…>`, `@Name` of a channel member); a system line never.
+    const speaking = SLACK_SPEAKING_KINDS.includes(kind);
+    const names = speaking && /(^|[^\p{L}\p{N}_@.])@[\p{L}\p{N}]/u.test(text) ? await this.channelNames(botToken, channel) : undefined;
+    const pieces = splitSlack(slackText(text, { ...(this.home ? { home: this.home } : {}), mentions: speaking, broadcast: kind === 'room-say', ...(names ? { names } : {}) }));
     if (!pieces.length) return false;
     for (const piece of pieces) {
       const r = await this.call('chat.postMessage', botToken, {

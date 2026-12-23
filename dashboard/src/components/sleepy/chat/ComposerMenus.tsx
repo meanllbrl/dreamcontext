@@ -492,11 +492,13 @@ export function UsageMenu({
         // The handoff threshold, as a fraction of the window. Present only when the pane
         // has handoff ON (usageLimits() drops it otherwise).
         const handoffAt = context.detail?.handoffAt;
+        // null = nobody knows this model's window: the tokens alone, no bar and no percentage.
+        const limit = context.detail?.limit ?? null;
         return (
           <div className="chat-cmp-usageblock is-lead">
             <div className="chat-cmp-usagerow">
               <span className="chat-cmp-usagerow-title">{context.title}</span>
-              <span className="chat-cmp-usagerow-value">{Math.round(context.percent)}%</span>
+              <span className="chat-cmp-usagerow-value">{limit === null ? fmtTokens(context.detail?.used ?? 0) : `${Math.round(context.percent)}%`}</span>
             </div>
             {/* The same three bands the composer's gauge draws, laid flat. One reading, one
                 language: the gauge says how many bands are lit, this says where inside them
@@ -504,9 +506,9 @@ export function UsageMenu({
                 read `contextBands()`. Each segment is as wide as its share of the window, so
                 the seams ARE the pane's ladder marks (300k and 650k, or a Super child's own rungs
                 via `bandEdgesOf`) and no separate tick is needed for them. */}
-            <div className="chat-cmp-bandbar">
-              {(context.detail ? contextBands(context.detail.used, context.detail.limit, bandEdgesOf(contextHandoff)) : []).map((band) => {
-                const share = (band.to - band.from) / (context.detail!.limit || 1);
+            {limit !== null && <div className="chat-cmp-bandbar">
+              {(context.detail ? contextBands(context.detail.used, limit, bandEdgesOf(contextHandoff, limit)) : []).map((band) => {
+                const share = (band.to - band.from) / (limit || 1);
                 const tickAt = handoffAt && handoffAt > band.from && handoffAt < band.to
                   ? ((handoffAt - band.from) / (band.to - band.from)) * 100
                   : null;
@@ -523,16 +525,17 @@ export function UsageMenu({
                   </div>
                 );
               })}
-            </div>
-            {context.detail && (
+            </div>}
+            {limit === null && <div className="chat-cmp-usagemeta"><span>tokens used · window size unknown</span></div>}
+            {context.detail && limit !== null && (
               // The threshold NUMBER is deliberately absent here. It was being said three
               // times inside 40px — meta line, switch label, explanatory note — and a
               // value repeated three times is not emphasis, it is noise. The bar's tick
               // says WHERE the threshold is, the switch label below says WHAT it is, and
               // this line is left to say the one thing neither of them can: the count.
               <div className="chat-cmp-usagemeta">
-                <span>{fmtTokens(context.detail.used)} / {fmtTokens(context.detail.limit)}</span>
-                <span>{fmtTokens(Math.max(0, context.detail.limit - context.detail.used))} free</span>
+                <span>{fmtTokens(context.detail.used)} / {fmtTokens(limit)}</span>
+                <span>{fmtTokens(Math.max(0, limit - context.detail.used))} free</span>
               </div>
             )}
             {/* The switch sits UNDER the bar it changes — the setting is about this number,

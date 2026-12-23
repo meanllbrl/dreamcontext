@@ -18,6 +18,12 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codexChildEnv, codexCommand } from '../codex-bin.js';
 import { BridgeOpenTimeout, BridgeSession, toolLabel, type BridgeSessionOptions } from './session.js';
+import { isOpenRouterId } from '../model-id.js';
+import { contextWindowOf } from '../context-window.js';
+import { openRouterEffort, openRouterModel } from '../openrouter/catalog.js';
+import { codexTakesCatalog, writeRunCatalog } from '../openrouter/codex-catalog.js';
+import { OPENROUTER_KEY_ENV, openRouterKey } from '../openrouter/key.js';
+import { NO_KEY_LINE, OWNER_EXCLUDE_UNREAD_LINE, isModelMetadataNotice, isOpenRouterLine, notConnectedLine, openRouterErrorLine, openRouterLaunch, ownerShellExclude, statusInError, toolLabelFor } from '../openrouter/launch.js';
 import { syncAntigravitySkills } from '../antigravity-skills.js';
 import { syncAntigravityRoles } from '../agent-runtime/adapters/gemini/roles.js';
 import { findPackageDir } from '../catalog.js';
@@ -154,6 +160,7 @@ export function chatCapacityStep(i: {
 }
 
 /** The ack of a live mode switch on a tool whose policy rides its process env (D10). */
+export const OR_MODEL_REOPENS = 'An OpenRouter model change reopens this chat with the new model.';
 export const MODE_SWITCH_REOPENS = 'The permission mode changes on a fresh process: this conversation reopens with the new mode.';
 
 /** S1's one degraded start: an interactive Bypass whose gate hook could not be set up. */
@@ -217,6 +224,8 @@ export interface StdioArgs {
   readonly cwd: string;
   readonly model: string;
   readonly effort?: string;
+  /** A chat: with no `effort`, an OpenRouter model's own default is sent, as the chat's chip shows. */
+  readonly sendDefaultEffort?: boolean;
   readonly mode: string;
   readonly paneId: string;
   readonly resume?: string;
@@ -246,6 +255,8 @@ export interface StdioArgs {
    * whatever `surface` says (`t3-run` names every run's policy for its env only).
    */
   readonly policyStart?: boolean;
+  /** Codex: start a thread that is never stored (a run that leaves no session behind). */
+  readonly ephemeral?: boolean;
 }
 
 export interface StdioDeps {
@@ -262,6 +273,8 @@ export interface StdioDeps {
   readonly codexKit?: (o: CodexKitOptions) => CodexKit;
   /** Tests: stands in for `codex mcp list --json`. */
   readonly listMcp?: () => CodexListedServer[] | null;
+  /** Tests: does the installed Codex read our model list? */
+  readonly takesCatalog?: (file: string) => boolean;
   /** Tests: stands in for a transient Codex's `mcpServerStatus/list` (the sign-in state per server). */
   readonly probeAuth?: typeof probeCodexMcp;
   /** Called by `/clear` after the fresh thread opened (consumes the handoff record). What it
@@ -327,6 +340,8 @@ const MCP_LIST_LIMIT_MS = 15_000;
 /** Run until stdin ends. Resolves with the exit code. */
 /** How long a Stop's ack waits for the agent before it goes out anyway (the server kills at 5 s). */
 const ACK_STOP_MS = 1_000;
+/** How long a stopped message waits for its hook to print what it has; later than this, it still reaches the next turn. */
+const STOPPED_HOOK_MS = 2_000;
 
 /**
  * One Codex server's `mcp_status` row from the tools its live thread shows. Tools = connected;
@@ -414,6 +429,10 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   const realCodex = args.tool === 'codex' && !deps.clientFactory;
   const binaryPath = args.binaryPath ?? (realCodex ? codexCommand({ home }) : undefined);
   const childEnv = realCodex ? codexChildEnv(deps.env) : deps.env;
+  // An OpenRouter model (plan openrouter-modeller D1, D2): a Codex start whose model has the
+  // OpenRouter shape. The owner reads "OpenRouter", never Codex, in every line this bridge writes.
+  const orId = args.tool === 'codex' && isOpenRouterId(args.model) ? args.model : null;
+  const shownTool = toolLabelFor(args.tool, args.model, toolLabel);
   // Opt-in frame trace for debugging a bridge pane (`DREAMCONTEXT_T3_DEBUG=<file>`): frame types
   // and subtypes only, never their text.
   const debugFile = deps.env.DREAMCONTEXT_T3_DEBUG;
@@ -422,7 +441,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     const req = (f.request ?? f.response) as { subtype?: unknown; request_id?: unknown } | undefined;
     try { appendFileSync(debugFile, `${new Date().toISOString()} ${dir} ${String(f.type)}${f.subtype ? `/${String(f.subtype)}` : ''}${req?.subtype ? ` ${String(req.subtype)}` : ''}${req?.request_id ? ` ${String(req.request_id).slice(-12)}` : ''}\n`); } catch { /* best effort */ }
   };
-  const keepsThread = isInstanceTool(args.tool);
+  const keepsThread = isInstanceTool(args.tool) && !args.ephemeral;
   const titler = new TabTitler(deps.tabWantsTitle ?? (() => false));
   /** A turn just ended with the tab unnamed: ask once, out of sight, then send only the name. */
   const nameTab = async (): Promise<void> => {
@@ -434,6 +453,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   let shownText = '';
   /** The model the session runs on now (`set_model` moves it), for a capacity mark. */
   let currentModel = args.model;
+  /** A `set_model` to or from an OpenRouter model (plan openrouter-modeller D6): never a live switch. */
+  const orModelSwitch = (m: unknown): boolean => typeof m === 'string' && !!m && m !== currentModel && (!!orId || isOpenRouterId(m));
   const emit = (frame: WireFrame): void => {
     // No server capacity for the model (to-wire.ts `dc_capacity`): it is marked for 15 minutes on
     // this account (C5), keyed by the exact id the server named, else the one sent.
@@ -442,7 +463,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       const model = typeof named === 'string' && named ? named : currentModel;
       if (model) markCapacity('gemini', instanceAccount ?? INSTANCE_PRIMARY_ID, model, { home });
     }
-    const notice = failureNotice(frame, toolLabel(args.tool), shownText);
+    const notice = failureNotice(frame, shownTool, shownText);
     if (notice) emit(notice);
     trace('out', frame);
     deps.write(JSON.stringify(frame) + '\n');
@@ -496,7 +517,32 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   let fatal = false;
   let session: BridgeSession;
   // The account this pane runs on: its private home and its file credential store.
-  const account = args.tool === 'codex' && args.account && isCodexAccountId(args.account) ? codexInstanceSettings(home, args.account) : null;
+  // An OpenRouter run has no account: it runs on the primary Codex home (D2), whatever `args.account` says.
+  const account = !orId && args.tool === 'codex' && args.account && isCodexAccountId(args.account) ? codexInstanceSettings(home, args.account) : null;
+  // C2: an OpenRouter start is refused before anything spawns when the model is not connected or
+  // there is no key; else its key is read here, once, and goes ONLY into the app-server env below.
+  const orRow = orId ? openRouterModel(orId, home) : null;
+  const orKey = orRow ? openRouterKey(home) : null;
+  if (orId && (!orRow || !orKey)) {
+    emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: !orRow ? notConnectedLine(orId) : NO_KEY_LINE, num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool });
+    rmSync(privateTmp, { recursive: true, force: true });
+    return 1;
+  }
+  // An OpenRouter model runs at a level it lists. With none asked, only a chat sends the model's own
+  // default (its chip shows it); a headless run (sleep, an eval) names none and sends none.
+  const startEffort = orRow && (args.effort || args.sendDefaultEffort) ? openRouterEffort(orRow, args.effort) : args.effort;
+  // His own excludes are carried over (the override replaces Codex's array); excludes this reader
+  // cannot read refuse the start: a third party's shell never sees what he chose to hide.
+  const own = orRow ? ownerShellExclude(home) : null;
+  if (own?.unread) {
+    emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: OWNER_EXCLUDE_UNREAD_LINE, num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool });
+    rmSync(privateTmp, { recursive: true, force: true });
+    return 1;
+  }
+  // The model's real window reaches Codex only through a list of ours (codex-catalog.ts).
+  const takesCatalog = deps.takesCatalog ?? ((file: string) => !!binaryPath && codexTakesCatalog({ bin: binaryPath, file, env: scrubbedCodexEnv(childEnv), cwd: args.cwd, home }));
+  const orCatalog = orRow ? writeRunCatalog(privateTmp, orRow.id, orRow.contextLength) : null;
+  const orPairs = orRow && own ? openRouterLaunch({ model: orRow.id, contextLength: orRow.contextLength, ownerExclude: own.exclude, catalogFile: orCatalog && takesCatalog(orCatalog) ? orCatalog : null }) : [];
   // A narrow surface hears from Codex which servers exist, and starts with none but its own.
   const listMcp = deps.listMcp ?? (() => {
     const r = spawnSync(binaryPath ?? (process.platform === 'win32' ? 'codex.cmd' : 'codex'), ['mcp', 'list', '--json'], { cwd: args.cwd, env: scrubbedCodexEnv(childEnv), encoding: 'utf-8', timeout: MCP_LIST_LIMIT_MS, shell: process.platform === 'win32' });
@@ -525,7 +571,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   const kitOf = deps.codexKit ?? (deps.clientFactory ? null : prepareCodexKit);
   const codexKit = args.tool === 'codex' && kitOf ? kitOf({ home, cwd: args.cwd }) : null;
   const toolSkills = skills ?? codexKit?.skills ?? null;
-  let skillsLoss = toolSkills && !toolSkills.ok ? `${toolLabel(args.tool)} is running without dreamcontext's skills: ${toolSkills.reason}.` : null;
+  let skillsLoss = toolSkills && !toolSkills.ok ? `${shownTool} is running without dreamcontext's skills: ${toolSkills.reason}.` : null;
   // The gate hook, the same way: per account profile, as a chat opens (adapters/gemini/gate.ts).
   const gate = isInstanceTool(args.tool) ? syncAntigravityGate(instanceAccount ?? INSTANCE_PRIMARY_ID, { node: process.execPath, cli: deps.env.DREAMCONTEXT_CLI || process.argv[1] || '', home }) : null;
   // The surface policy (D18): what the caller computed, else the chat row of this mode.
@@ -539,7 +585,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     rmSync(privateTmp, { recursive: true, force: true });
     return 1;
   }
-  const rule = gateStartRule({ gate, policy, fullBypass: !!mapped && 'mode' in mapped && mapped.mode === 'bypassPermissions', unattended: args.unattended, label: toolLabel(args.tool) });
+  const rule = gateStartRule({ gate, policy, fullBypass: !!mapped && 'mode' in mapped && mapped.mode === 'bypassPermissions', unattended: args.unattended, label: shownTool });
   if ('refuse' in rule) {
     emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: rule.refuse, num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool });
     rmSync(privateTmp, { recursive: true, force: true });
@@ -582,7 +628,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   const checked = askedServers.length ? await (deps.checkServers ?? checkAcpServers)(askedServers, { env: deps.env }) : new Map<string, string>();
   const keptServers = askedServers.filter((s) => checked.get(s.name) === 'connected');
   const leftServers = askedServers.filter((s) => checked.get(s.name) !== 'connected').map((s) => s.name);
-  let serversNotice = leftServers.length ? `${toolLabel(args.tool)} is running without ${leftServers.join(', ')}: ${leftServers.length > 1 ? 'they' : 'it'} did not answer, or asked for a sign-in this tool cannot do. Settings > Tool servers shows why.` : null;
+  let serversNotice = leftServers.length ? `${shownTool} is running without ${leftServers.join(', ')}: ${leftServers.length > 1 ? 'they' : 'it'} did not answer, or asked for a sign-in this tool cannot do. Settings > Tool servers shows why.` : null;
   const instanceServers = [...(brainServer ? [brainServer] : []), ...keptServers];
   /**
    * The servers this chat was given, as the tool's session reports them. Antigravity: the brain and
@@ -635,7 +681,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     ? claudeLaunchArgs({ briefingFile: args.briefingFile })
     : [
       account?.launchArgs ?? '',
-      codexLaunchArgs({ ...(args.briefingFile ? { briefingFile: args.briefingFile } : {}), note: [toolNote('codex', { roles: codexKit?.roles.map((r) => r.name) ?? [], ...(toolSkills?.ok ? { skills: toolSkills.names } : {}) }), codexPolicyStart ? codexEscalationNote(policy) : ''].filter(Boolean).join('\n\n') }),
+      ...orPairs.map((p) => codexConfigArg(p.key, p.value)),
+      codexLaunchArgs({ ...(args.briefingFile ? { briefingFile: args.briefingFile } : {}), ...(orRow ? { label: orRow.name } : {}), note: [toolNote('codex', { roles: codexKit?.roles.map((r) => r.name) ?? [], ...(toolSkills?.ok ? { skills: toolSkills.names } : {}) }), codexPolicyStart ? codexEscalationNote(policy) : ''].filter(Boolean).join('\n\n') }),
       codexKit ? codexRoleArgs(codexKit.roles) : '',
       strictArgs,
       // S-C4: a Codex policy start with no web has no web search either (strict already says so).
@@ -703,7 +750,17 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   };
   /** Every frame the session emits, in order (the ladder may hold a capacity result back). */
   function onSessionFrame(frame: WireFrame, skipLadder = false): void {
-    if (!skipLadder && ladderTakes(frame)) return;
+    if (orRow) {
+      // D7: Codex's "Model metadata for <id> not found" item is not the owner's to read.
+      if (frame.type === 'assistant' && isModelMetadataNotice(assistantText(frame))) { trace('drop', { type: 'model metadata notice' }); return; }
+      // D10: a failed turn says what OpenRouter did in our words, never an upstream body.
+      // Only the turn's own failure (to-wire's `dc_turn_failed`): a Stop, a "send that again" line
+      // or a local start failure keeps its words (review r1 edge-cases, error-line-overmatch).
+      if (frame.type === 'result' && frame.is_error && frame.dc_turn_failed === true && typeof frame.result === 'string' && frame.result && !isOpenRouterLine(frame.result)) {
+        frame = { ...frame, result: openRouterErrorLine(statusInError(frame.result), orRow.name) };
+      }
+    }
+    if (!skipLadder && !orRow && ladderTakes(frame)) return;
     emit(frame);
     noteEdit(frame);
     if (session && !frame.dc_synthetic && (frame.type === 'assistant' || frame.type === 'user')) deps.onProgress?.(session.nativeThreadId);
@@ -734,7 +791,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     void session.close().finally(() => { relay?.stop(); rmSync(privateTmp, { recursive: true, force: true }); process.exit(0); });
   };
   if (deps.handleSignals) { process.once('SIGTERM', onSignal); process.once('SIGINT', onSignal); }
-  const agentEnv = withPolicyMarker({ ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson, ...(relayDir ? { [HOST_RELAY_ENV]: relayDir } : {}) }, codexPolicyStart);
+  const agentEnv = withPolicyMarker({ ...scrubbedCodexEnv(childEnv), TMPDIR: privateTmp, ...(args.tool !== 'claude' ? { DREAMCONTEXT_AGENT_TOOL: args.tool, DREAMCONTEXT_AGENT_ACCOUNT: orId ? '' : args.account ?? '' } : {}), ...(deps.brain ? { DREAMCONTEXT_CONTEXT_BY: 'bridge' } : {}), [SURFACE_ENV]: surfaceJson, ...(relayDir ? { [HOST_RELAY_ENV]: relayDir } : {}) }, codexPolicyStart);
   /** The host relay, once started: it stops wherever the private temp goes. */
   let relay: { stop: () => void } | null = null;
   const relayCli = deps.env.DREAMCONTEXT_CLI || process.argv[1] || '';
@@ -749,7 +806,8 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       tool: args.tool,
       cwd: args.cwd,
       model: args.model,
-      ...(args.effort ? { effort: args.effort } : {}),
+      windowOf: (model) => contextWindowOf({ tool: args.tool, model, home, ...(account ? { codexDir: account.shadowHomePath } : {}) }),
+      ...(startEffort ? { effort: startEffort } : {}),
       mode: startMode,
       paneId: args.paneId || randomUUID(),
       ...(args.resume ? { resumeNativeThreadId: args.resume } : {}),
@@ -765,7 +823,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // A Codex policy start's asks are answered under its policy too (plan codex-her-yerde D4).
       ...((isInstanceTool(args.tool) && !gateLoss && args.surface) || codexPolicyStart ? { surface: policy } : {}),
       // The account's live windows, for the server's switch and the Settings bars (never a secret).
-      onUsageLimits: (u) => emit({ type: 'system', subtype: 'dc_usage', dc_tool: args.tool, windows: u.windows, checked_at: u.checkedAt }),
+      onUsageLimits: (u) => orId ? undefined : emit({ type: 'system', subtype: 'dc_usage', dc_tool: args.tool, windows: u.windows, checked_at: u.checkedAt }),
       // DREAMCONTEXT_CONTEXT_BY: the bridge injects the brain, so a project's opt-in `.codex/hooks.json`
       // stays quiet in this session (its `.env` gate still runs; hook.ts beginCodexHookFormat).
       // DREAMCONTEXT_AGENT_TOOL: a dreamcontext command the agent runs prints in its words (tool-text.ts).
@@ -774,12 +832,14 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // (agent-chat.ts `mintWindowToken`); they pass on to the agent and so to its shell, where
       // `dreamcontext super <verb>` sends the token as a header. Never argv. A headless run
       // (`t3-run`) strips both before it starts (gemini adapter `runGeminiHeadless`).
-      env: agentEnv,
+      // C2: the OpenRouter key rides this env only (the app-server's), never the relay's or argv.
+      env: orKey ? { ...agentEnv, [OPENROUTER_KEY_ENV]: orKey } : agentEnv,
       stateRoot: join(home, '.dreamcontext', 't3'),
       extraRoots: args.extraRoots ?? [],
       privateTmp,
       ...(deps.claudeKit ? { claudeKit: deps.claudeKit } : {}),
       ...(deps.clientFactory ? { clientFactory: deps.clientFactory } : {}),
+      ...(args.ephemeral ? { ephemeral: true } : {}),
       ...(codexKit?.skillRoots.length ? { skillRoots: codexKit.skillRoots } : {}),
       ...(deps.runtimePolicyOverride ? { runtimePolicyOverride: deps.runtimePolicyOverride } : {}),
       onFatal: (message) => {
@@ -797,9 +857,9 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     const signedOut = !(err instanceof BridgeOpenTimeout) && isInstanceTool(args.tool) && (requiresSignIn(err) || causeChain(err).some((m) => antigravityFailureKind(m) === 'signed-out'));
     emit({
       type: 'result', subtype: 'error_during_execution', is_error: true,
-      result: signedOut ? `${toolLabel(args.tool)} is signed out. Sign in from the model picker, then open this chat again.`
+      result: signedOut ? `${shownTool} is signed out. Sign in from the model picker, then open this chat again.`
         : err instanceof BridgeOpenTimeout ? err.message
-          : `${toolLabel(args.tool)} did not start: ${String(err).slice(0, 400)}`,
+          : `${shownTool} did not start: ${String(err).slice(0, 400)}`,
       num_turns: 0, total_cost_usd: 0, usage: {}, dc_tool: args.tool, ...(signedOut ? { dc_signed_out: true } : {}),
     });
     if (deps.handleSignals) { process.off('SIGTERM', onSignal); process.off('SIGINT', onSignal); }
@@ -823,11 +883,11 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
     }
   }
 
-  const ack = (requestId: unknown, error?: string): void => {
+  const ack = (requestId: unknown, error?: string, response: Record<string, unknown> = {}): void => {
     if (typeof requestId !== 'string') return;
     emit(error
       ? { type: 'control_response', response: { subtype: 'error', request_id: requestId, error } }
-      : { type: 'control_response', response: { subtype: 'success', request_id: requestId, response: {} } });
+      : { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
   };
 
   // One frame at a time: a steer must not race the turn it steers. The snapshot is read first,
@@ -878,12 +938,33 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
   let chain: Promise<void> = deps.brain
     ? deps.brain.session(args.resume ? 'resume' : 'startup', session.nativeThreadId).catch(() => undefined)
     : Promise.resolve();
-  const handle = async (frame: Record<string, unknown>): Promise<void> => {
+  /**
+   * A Stop before a message reached the agent (it waits for a hook: the session's, or its own with a recall
+   * judge of up to 30 s) is answered beside the queue. `arrived` numbers the frames, `unsent` holds the
+   * messages on their way to the agent, and every one up to `stoppedUpTo` ends without reaching it.
+   */
+  let hookWait: AbortController | null = null;
+  let arrived = 0;
+  let stoppedUpTo = 0;
+  const unsent = new Set<number>();
+  /** What stopped messages leave for the next turn: their words, and what their hook had printed (it prints some blocks once). One entry, as Codex keeps one per key. */
+  let stopped: string[] = [];
+  const oweStopped = (text: string): void => {
+    if (isInjectedUserText(text)) return;
+    if (keepsThread) recordThreadTurn(session.nativeThreadId, args.cwd, 'user', text, home, args.account);
+    stopped.push(`This message arrived, then the owner pressed Stop before you saw it. Do not act on it unless they ask:\n${expandSlash(text, args.cwd, home) ?? text}`);
+  };
+  /** `/effort`, `/compact` and `/clear` are answered here, never by the agent: a Stop does not undo them. */
+  const isBridgeCommand = (text: string): boolean => /^\/(?:effort\s+[a-z]{1,16}|compact|clear)$/.test(text.trim());
+  const handle = async (frame: Record<string, unknown>, seq = Infinity): Promise<void> => {
     trace('in ', frame);
+    const words = frame.type === 'user' ? userText(frame) : '';
+    const isStopped = (): boolean => seq <= stoppedUpTo && !isBridgeCommand(words);
+    if (words && isStopped()) { oweStopped(words); return; }
     // The owner came back while a hidden turn runs: it gives way, nothing they send waits on it.
     if (frame.type === 'user' || frame.type === 'control_request') await session.cancelHidden();
     if (frame.type === 'user') {
-      const text = userText(frame);
+      const text = words;
       if (!text) return;
       // The composer's live effort switch arrives as `/effort <level>`, a CLI-local command that
       // Claude answers itself: so does the bridge, without a Codex turn (the server opened one).
@@ -891,18 +972,20 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       if (effort) {
         // Antigravity names its reasoning in the model id and takes no effort: saying "set" would be false.
         if (isInstanceTool(args.tool)) {
-          answerLocally(`${toolLabel(args.tool)} has no effort setting: each of its models names how hard it thinks. Pick one in the model picker.`);
+          answerLocally(`${shownTool} has no effort setting: each of its models names how hard it thinks. Pick one in the model picker.`);
           return;
         }
-        session.setEffort(effort[1]!);
-        answerLocally(`Set effort level to ${effort[1]}`);
+        const level = orRow ? openRouterEffort(orRow, effort[1]) : effort[1]!;
+        if (!level) { answerLocally(`${orRow!.name} has no effort setting.`); return; }
+        session.setEffort(level);
+        answerLocally(`Set effort level to ${level}`);
         return;
       }
       if (text.trim() === '/compact') {
         if (session.canCompact && !session.busy) { await session.compact(); return; }
         answerLocally(session.canCompact
-          ? `${toolLabel(args.tool)} is busy: send /compact again when this turn ends.`
-          : `${toolLabel(args.tool)} has no compact command: it compacts by itself when its context fills, and the brain is sent again after.`);
+          ? `${shownTool} is busy: send /compact again when this turn ends.`
+          : `${shownTool} has no compact command: it compacts by itself when its context fills, and the brain is sent again after.`);
         return;
       }
       // ACP takes no message into a running turn: this one waits for the turn's end (row 3).
@@ -912,12 +995,13 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       if (session.busy && isCardFeedbackText(text)) return;
       if (isInstanceTool(args.tool) && session.busy) {
         heldMessages.push(text);
-        say(`${toolLabel(args.tool)} cannot take a message while it works: this one goes in as soon as the turn ends.`);
+        say(`${shownTool} cannot take a message while it works: this one goes in as soon as the turn ends.`);
         return;
       }
       if (text.trim() === '/clear') {
         const id = await session.newThread();
         brainSent = false;
+        stopped = [];
         session.wire.takeCompacted();
         owe(briefingOwed());
         owe(deps.onRotated?.(id));
@@ -941,7 +1025,21 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       // The agent's own commands (`/plan`, `/usage`, `/logout`) must arrive alone to be commands.
       const nativeCommand = !expanded && isInstanceTool(args.tool) && /^\/[a-z]+$/.test(text.trim());
       // A steer joins the running turn as Claude's mid-turn message does: no hook, no context.
-      const brain = session.busy || nativeCommand || !deps.brain ? [] : await deps.brain.prompt(text, session.nativeThreadId).catch(() => []);
+      if (isStopped()) { oweStopped(text); return; }
+      let brain: AppContext[] = [];
+      if (!session.busy && !nativeCommand && deps.brain) {
+        const waiting = new AbortController();
+        hookWait = waiting;
+        const hook = deps.brain.prompt(text, session.nativeThreadId, waiting.signal).catch((): AppContext[] => []);
+        const ended = new Promise<null>((r) => { waiting.signal.addEventListener('abort', () => { setTimeout(() => r(null), STOPPED_HOOK_MS).unref(); }, { once: true }); });
+        // This thread's list: a hook that ends after a `/clear` writes to the old one.
+        const left = stopped;
+        const printed = hook.then((ctx) => { if (waiting.signal.aborted) left.push(...ctx.map((c) => c.text)); return ctx; });
+        brain = await Promise.race([printed, ended]) ?? [];
+        if (hookWait === waiting) hookWait = null;
+        if (waiting.signal.aborted) { oweStopped(text); return; }
+      }
+      unsent.delete(seq);
       // Lost context is said, once, in the owner's own chat: `<synthetic>` keeps the pane's books as they are.
       const notice = [deps.brain?.takeNotice?.(), skillsLoss, gateNotice, serversNotice].filter(Boolean).join('\n\n');
       skillsLoss = null;
@@ -950,7 +1048,7 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
       if (notice) emit({ type: 'assistant', message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: notice }] }, parent_tool_use_id: null, session_id: session.nativeThreadId });
       // A hidden turn the server wrote (a skipped card told back, card-feedback.ts) is no owner text.
       if (keepsThread && !isInjectedUserText(text)) recordThreadTurn(session.nativeThreadId, args.cwd, 'user', text, home, args.account);
-      const context = session.busy || nativeCommand ? [] : [...titler.nudge(), ...pending.splice(0), ...onceAThread(brain)];
+      const context = session.busy || nativeCommand ? [] : [...titler.nudge(), ...pending.splice(0), ...(stopped.length ? [{ key: 'dreamcontext-stopped', text: stopped.splice(0).join('\n\n') }] : []), ...onceAThread(brain)];
       // A new owner turn (never a steer into a running one) is what the ladder repeats on capacity.
       // A rung a capacity refusal took stays only while the refused model's 15-minute mark is live
       // (the picker's footer says so); once it has expired this turn goes on the owner's own choice
@@ -994,14 +1092,17 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
           return;
         }
         case 'set_model':
+          // D6: an OpenRouter model change reopens the chat.
+          if (orModelSwitch(req.model)) { ack(frame.request_id, OR_MODEL_REOPENS); return; }
           // The owner's pick always wins over a model the ladder put in: nothing is set back.
           if (typeof req.model === 'string' && req.model) { session.setModel(req.model); currentModel = req.model; ladder.ownerSetModel(); }
-          ack(frame.request_id);
+          // The new model's window rides the answer, so the ring moves with the pick, not a turn later.
+          ack(frame.request_id, undefined, { context_window: session.wire.contextWindow });
           return;
         case 'stop_task': {
           // One sub-agent's card asked to stop. The tool says whether it can (Codex can close one).
           const done = typeof req.task_id === 'string' ? await session.stopSubagent(req.task_id).catch(() => false) : false;
-          ack(frame.request_id, done ? undefined : `${toolLabel(args.tool)} cannot stop that sub-agent alone: Stop ends the whole turn.`);
+          ack(frame.request_id, done ? undefined : `${shownTool} cannot stop that sub-agent alone: Stop ends the whole turn.`);
           return;
         }
         case 'set_permission_mode':
@@ -1050,9 +1151,27 @@ export async function runBridgeStdio(args: StdioArgs, deps: StdioDeps): Promise<
         try { obj = JSON.parse(line); } catch { continue; }
         if (!obj || typeof obj !== 'object') continue;
         if (isMcpStatusAsk(obj)) { const ask = answerMcpStatus(obj).catch(() => undefined); asides = asides.then(() => ask); continue; }
-        chain = chain.then(() => handle(obj as Record<string, unknown>)).catch((err) => {
+        const seq = ++arrived;
+        // In the queue this Stop would wait for a hook past the server's 5 s watchdog, which then ends the whole
+        // chat. With a turn running it goes through the queue: it stops that turn.
+        const f = obj as { type?: unknown; request_id?: unknown; request?: { subtype?: unknown } };
+        if (f.type === 'control_request' && f.request?.subtype === 'interrupt' && (hookWait || (unsent.size > 0 && !session.busy))) {
+          trace('in ', obj as Record<string, unknown>);
+          stoppedUpTo = seq;
+          unsent.clear();
+          hookWait?.abort();
+          hookWait = null;
+          ladder.ownerStopped();
+          ack(f.request_id);
+          // The same end a Stop gives a running turn (to-wire.ts); the agent ran nothing.
+          emit({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted', terminal_reason: 'aborted', num_turns: 0, total_cost_usd: 0, usage: {}, session_id: session.nativeThreadId, dc_tool: args.tool });
+          continue;
+        }
+        const words = f.type === 'user' ? userText(obj as Record<string, unknown>) : '';
+        if (words && !isBridgeCommand(words)) unsent.add(seq);
+        chain = chain.then(() => handle(obj as Record<string, unknown>, seq)).catch((err) => {
           emit({ type: 'system', subtype: 'bridge_error', message: String(err).slice(0, 400), dc_tool: args.tool });
-        });
+        }).finally(() => { unsent.delete(seq); });
       }
     });
     endInput = () => { fatal = true; resolve(); };

@@ -163,7 +163,7 @@ describe('super queue ask reaches the owner off the Super stage', () => {
   it('hands-free on: a question push into the super chat', async () => {
     phones = 1;
     const r = await verb('queue-ask', { item: 'q-ask1', text: 'Postgres or sqlite?' });
-    expect(pushes).toEqual([{ vault: 'acme', sessionId: SUPER, key: 'super-ask:q-ask1', title: 'acme', body: 'Postgres or sqlite?', who: 'super' }]);
+    expect(pushes).toEqual([{ vault: 'acme', sessionId: SUPER, key: 'super-ask:q-ask1', title: 'acme', body: 'Postgres or sqlite?', who: 'super', open: expect.any(Function) }]);
     expect(result(r).via).toEqual(['banner', 'phone']);
   });
 

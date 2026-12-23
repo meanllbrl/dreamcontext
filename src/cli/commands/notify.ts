@@ -23,6 +23,7 @@ import {
   type BuildNotifierResult,
 } from '../../lib/automations/notifier.js';
 import { sessionMember } from '../../lib/agents/session-member.js';
+import { agentSessionId } from '../../lib/session-id.js';
 import { sendOwnerNotice } from '../../lib/telegram/owner-notice.js';
 import { callMac, MacCliError } from './handsfree-mac.js';
 
@@ -206,15 +207,20 @@ export function runNotify(title: string, body: string | undefined, opts: NotifyC
 
 // ─── --owner: reach the owner everywhere (owner 2026-12-17) ─────────────────
 
+/** The ids of the chat this command runs in, as the app may know it (its tab, its conversation). */
+function callerChats(env: NodeJS.ProcessEnv): string[] {
+  return [...new Set([env.DREAMCONTEXT_TAB_SESSION, agentSessionId(env)].filter((x): x is string => !!x))];
+}
+
 /** One channel's outcome: reached, or why not (never dropped silently). */
 export interface ChannelOutcome { channel: 'phone' | 'telegram' | 'mac'; reached: boolean; detail: string }
 
-export interface PhoneNoticeReply { push: number; pushed: number; inApp: number; inAppCovered?: boolean; why: string | null }
+export interface PhoneNoticeReply { push: number; pushed: number; inApp: number; inAppCovered?: boolean; held?: boolean; why: string | null }
 
 export interface OwnerDeps extends NotifyDeps {
   env?: NodeJS.ProcessEnv;
   /** POSTs the notice to the running app's phone push (`/api/handsfree/mac/notify`). */
-  phone?: (body: { vault: string; title: string; body: string; member: string | null }) => Promise<PhoneNoticeReply>;
+  phone?: (body: { vault: string; title: string; body: string; member: string | null; from: string[]; telegramLater: true }) => Promise<PhoneNoticeReply>;
   telegram?: typeof sendOwnerNotice;
 }
 
@@ -223,6 +229,10 @@ export interface OwnerDeps extends NotifyDeps {
  * wrote to. One call: (1) the phone app (in-app when it is in front, an iOS notification when not),
  * (2) the Telegram bot (the member's own, else the project's), skipped only when the phone app in
  * front already showed it, (3) the Mac banner. Exit 0 when at least one channel reached him.
+ *
+ * While he is at the Mac (owner 2026-12-22, `at-mac.ts`) the banner is the notice: the running app
+ * holds the phone and Telegram until he leaves, and sends it then unless he opened the project. With
+ * no banner on screen, or the app not running to hold it, Telegram goes now.
  */
 export async function runNotifyOwner(title: string, body: string | undefined, opts: NotifyCliOptions, deps: OwnerDeps = {}): Promise<{ channels: ChannelOutcome[]; exitCode: 0 | 1; refused?: string }> {
   const home = deps.home ?? homedir();
@@ -236,17 +246,21 @@ export async function runNotifyOwner(title: string, body: string | undefined, op
     throw err;
   }
   const channels: ChannelOutcome[] = [];
+  const mac = runNotify(title, text, vault ? { vault: vault.name, sound: opts.sound } : { sound: opts.sound }, deps);
   if (!vault) {
     for (const channel of ['phone', 'telegram'] as const) channels.push({ channel, reached: false, detail: 'no registered project here (pass --vault)' });
   } else {
     const contextRoot = join(vault.path, '_dream_context');
     const member = sessionMember(deps.env ?? process.env, contextRoot, home)?.slug ?? null;
     let shownInApp = false;
+    let held = false;
     try {
-      const r = await (deps.phone ?? ((b) => callMac<PhoneNoticeReply>('POST', 'notify', b, home)))({ vault: vault.name, title: title.trim(), body: text, member });
+      const r = await (deps.phone ?? ((b) => callMac<PhoneNoticeReply>('POST', 'notify', b, home)))({ vault: vault.name, title: title.trim(), body: text, member, from: callerChats(deps.env ?? process.env), telegramLater: true });
+      held = r.held === true;
       // Telegram is skipped only when the open app surely shows it (or falls back to its push).
       shownInApp = r.inApp > 0 && r.inAppCovered === true;
-      if (r.why) channels.push({ channel: 'phone', reached: false, detail: r.why });
+      if (held) channels.push({ channel: 'phone', reached: false, detail: 'he is at the Mac; it goes to him when he leaves, unless he opened it' });
+      else if (r.why) channels.push({ channel: 'phone', reached: false, detail: r.why });
       else if (r.inApp > 0) channels.push({ channel: 'phone', reached: true, detail: 'shown in the open phone app' });
       else if (r.pushed > 0) channels.push({ channel: 'phone', reached: true, detail: `notification sent to ${r.pushed} phone${r.pushed === 1 ? '' : 's'}` });
       else channels.push({ channel: 'phone', reached: false, detail: 'the push service did not take it' });
@@ -258,12 +272,13 @@ export async function runNotifyOwner(title: string, body: string | undefined, op
     }
     if (shownInApp) {
       channels.push({ channel: 'telegram', reached: false, detail: 'skipped: the phone app is open and showed it' });
+    } else if (held && mac.posted) {
+      channels.push({ channel: 'telegram', reached: false, detail: 'skipped: he is at the Mac' });
     } else {
       const t = await (deps.telegram ?? sendOwnerNotice)({ contextRoot, member, title, body: text, home });
       channels.push(t.sent ? { channel: 'telegram', reached: true, detail: `sent by ${t.bot}` } : { channel: 'telegram', reached: false, detail: t.why });
     }
   }
-  const mac = runNotify(title, text, vault ? { vault: vault.name, sound: opts.sound } : { sound: opts.sound }, deps);
   channels.push(mac.posted ? { channel: 'mac', reached: true, detail: 'banner posted' } : { channel: 'mac', reached: false, detail: mac.reason ?? 'not posted' });
   return { channels, exitCode: channels.some((c) => c.reached) ? 0 : 1 };
 }

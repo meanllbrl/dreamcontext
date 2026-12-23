@@ -764,7 +764,9 @@
 }
 .super-tile[data-kind='working'] .super-tile-corners { opacity: 0.85; }
 .super-tile[data-kind='asking'] .super-tile-corners { opacity: 0.9; }
-.super-tile-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 20px; min-width: 0; }
+/* Never squeezed: a long model chip (an OpenRouter name in a 160px Others tile) wraps and pushes the
+   title down; a shrinking top row let it paint over the title (live run 21 Dec). */
+.super-tile-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 20px; min-width: 0; flex: none; }
 .super-tile-kind {
   font-family: var(--font-mono);
   font-size: var(--font-size-2xs);
@@ -855,8 +857,13 @@
   flex: none;
   width: 11px;
   height: 11px;
+  /* On the name's first line when the name wraps, not in the middle of it. */
+  align-self: flex-start;
+  margin-top: 3.5px;
 }
 .super-tile-model-name {
+  /* Beside the tool mark, wrapping inside itself, rather than dropping under it as one block. */
+  flex: 1 1 0%;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1079,6 +1086,11 @@
 .super-panel-clip { position: absolute; inset: 0; display: flex; flex-direction: column; border-radius: var(--radius-xl); overflow: hidden; }
 .super-panel-tile:is([data-status='working'], [data-status='asking']) .super-panel-clip { box-shadow: 0 0 0 1px color-mix(in srgb, var(--tone) 62%, transparent), 0 0 24px 2px color-mix(in srgb, var(--tone) 29%, transparent); }
 .super-panel-item .super-tile { pointer-events: none; user-select: none; }
+/* A 160px Others tile keeps its state line in view under a chip that wraps (a long model name):
+   tighter rhythm and a two-line title there. */
+.super-panel-item .super-tile { gap: 6px; padding: 10px 12px; }
+.super-panel-item .super-tile[data-tile='chat'] .super-tile-title { -webkit-line-clamp: 2; }
+.super-panel-item .super-tile[data-tile='chat']:has(.super-tile-model[data-long]) .super-tile-title { -webkit-line-clamp: 1; }
 /* A tile's × in Others (owner 2026-10-28): the stage card's close, top right; on hover or focus,
    always on a touch screen (nothing hovers there). Its question opens under it, as on the stage. */
 .super-panel-close {

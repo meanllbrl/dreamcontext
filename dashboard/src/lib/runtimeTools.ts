@@ -19,6 +19,12 @@ export interface RuntimeCap { state: RuntimeCapState; why?: string }
 export interface RuntimeEffort { id: string; capacityUntil?: number }
 export interface RuntimeModel { id: string; label: string; family: string; efforts: RuntimeEffort[] }
 export interface RuntimeAccount { id: string; label: string; current: boolean }
+/** OpenRouter models on this Mac (plan openrouter-modeller C5): carried by the codex row, since
+ *  they run on Codex, apart from its accounts. Mirrors `OpenRouterProviderWire`. */
+export interface OpenRouterModelRow { id: string; name: string; contextLength: number | null; priceIn: number | null; priceOut: number | null; created: number | null;
+  /** The model's own reasoning levels, lowest first; [] = none; absent = not known (yet). */
+  efforts?: string[]; defaultEffort?: string | null }
+export interface OpenRouterProvider { ready: boolean; blocker: '' | 'no-key' | 'needs-codex'; models: OpenRouterModelRow[] }
 export interface RuntimeTool {
   id: string;
   label: string;
@@ -31,6 +37,8 @@ export interface RuntimeTool {
   capabilities: Record<string, RuntimeCap>;
   accounts: RuntimeAccount[];
   models: RuntimeModel[];
+  /** The codex row only: OpenRouter models (plan openrouter-modeller C5). Absent on an older server. */
+  providers?: { openrouter?: OpenRouterProvider };
 }
 export interface RuntimeToolsResponse { tools: RuntimeTool[] }
 
@@ -86,8 +94,66 @@ export function sameTool(a: string | null | undefined, b: string | null | undefi
   return !!ta && !!b && answersTo(ta, b);
 }
 
-/** The tool's own name ("Gemini"); an unknown id is shown as itself, capitalised. */
-export function toolLabel(id: string | null | undefined, tools: readonly RuntimeTool[] = latest): string {
+// ─── OpenRouter (plan openrouter-modeller D1, D6, D7) ───────────────────────────
+
+/** The picker's rail key for OpenRouter models. Never a wire tool: they run on Codex. */
+export const OPENROUTER_RAIL = 'openrouter';
+export const OPENROUTER_LABEL = 'OpenRouter';
+/** The wire tool OpenRouter models run on (`src/lib/model-id.ts` OPENROUTER_ENGINE, mirrored): the one place the dashboard names it. */
+export const OPENROUTER_ENGINE = 'codex';
+
+/** The server's OpenRouter id shape (`src/lib/model-id.ts`, mirrored): `vendor/model[:variant]`. */
+const OPENROUTER_ID_RE = /^[a-z0-9][a-z0-9._-]*\/[a-z0-9._-]+(?::[a-z0-9._-]+)?$/i;
+export function isOpenRouterModel(model: string | null | undefined): boolean {
+  return typeof model === 'string' && model.length <= 120 && !model.includes('..') && OPENROUTER_ID_RE.test(model);
+}
+
+/** The codex row's OpenRouter block, or null (no codex row, an older server). */
+export function openRouterProviderOf(tools: readonly RuntimeTool[] = latest): OpenRouterProvider | null {
+  for (const t of tools) if (t.providers?.openrouter) return t.providers.openrouter;
+  return null;
+}
+
+/** The rail a chat on `tool` + `model` sits in: OpenRouter for a Codex chat on an OpenRouter id. */
+export function railOf(tool: string, model: string | null | undefined): string {
+  return isOpenRouterModel(model) && (tool === OPENROUTER_ENGINE || tool === OPENROUTER_RAIL) ? OPENROUTER_RAIL : tool;
+}
+
+/** The wire tool a rail's model runs on: Codex for the OpenRouter rail, else the rail itself. */
+export function wireToolOfRail(rail: string): string {
+  return rail === OPENROUTER_RAIL ? OPENROUTER_ENGINE : rail;
+}
+
+/** An OpenRouter model's name as the connected list holds it, else the id. */
+export function openRouterModelName(model: string, tools: readonly RuntimeTool[] = latest): string {
+  return openRouterProviderOf(tools)?.models.find((m) => m.id === model)?.name ?? model;
+}
+
+const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const effortRank = (e: string): number => { const at = EFFORT_ORDER.indexOf(e); return at < 0 ? EFFORT_ORDER.length : at; };
+
+/**
+ * The level a chat on this OpenRouter model really runs at when `asked` is its setting ('' = the
+ * model has none, or its levels are not known). MIRRORED from `src/lib/openrouter/catalog.ts`
+ * (`openRouterEffort`), which the bridge applies: a chip never names a level that is not sent,
+ * and never another tool's default.
+ */
+export function openRouterEffort(model: string, asked: string | null | undefined, tools: readonly RuntimeTool[] = latest): string {
+  const m = openRouterProviderOf(tools)?.models.find((x) => x.id === model);
+  if (!m?.efforts) return asked || '';
+  if (asked && m.efforts.includes(asked)) return asked;
+  if (!asked || !EFFORT_ORDER.includes(asked)) return m.defaultEffort ?? '';
+  const real = m.efforts.filter((e) => e !== 'none');
+  const below = real.filter((e) => effortRank(e) < effortRank(asked));
+  return below[below.length - 1] ?? real[0] ?? m.defaultEffort ?? '';
+}
+
+/**
+ * The tool's own name ("Gemini"); an unknown id is shown as itself, capitalised. With the chat's
+ * or job's `model`: a Codex run on an OpenRouter id is "OpenRouter", never Codex (D7).
+ */
+export function toolLabel(id: string | null | undefined, tools: readonly RuntimeTool[] = latest, model?: string | null): string {
+  if (id === OPENROUTER_RAIL || (model && isOpenRouterModel(model) && (id === OPENROUTER_ENGINE || findRuntimeTool(id, tools)?.id === OPENROUTER_ENGINE))) return OPENROUTER_LABEL;
   const t = findRuntimeTool(id, tools);
   if (t) return t.label;
   const raw = id || BOOT_DEFAULT_TOOL;
@@ -112,8 +178,16 @@ const FRONT = new Set(['e', 'i', 'ö', 'ü']);
 const BACK = new Set(['a', 'ı', 'o', 'u']);
 const HARD = new Set(['ç', 'f', 'h', 'k', 'p', 's', 'ş', 't', 'x']);
 
-/** The locative of a name, apostrophe included: "Gemini" → "Gemini'de", "Codex" → "Codex'te". */
+/** Names whose last vowel is said otherwise than written ("OpenRouter" is said "-rauter"). */
+const SAID_VOWEL: Readonly<Record<string, string>> = { openrouter: 'a' };
+
+/** The locative of a name, apostrophe included: "Gemini" → "Gemini'de", "Codex" → "Codex'te", "OpenRouter" → "OpenRouter'da". */
 export function trLocative(name: string): string {
+  const said = SAID_VOWEL[name.toLocaleLowerCase('tr')];
+  if (said) {
+    const last = name[name.length - 1]!.toLocaleLowerCase('tr');
+    return `${name}'${HARD.has(last) ? 't' : 'd'}${said}`;
+  }
   const low = name.toLocaleLowerCase('tr');
   let vowel = 'e';
   for (let i = low.length - 1; i >= 0; i--) {
@@ -143,10 +217,10 @@ export type Translate = (key: string) => string;
  * D16: the tooltip of a control the tool does not have ("Gemini'de yok: <one reason>"), or null
  * when the tool has it. The control itself stays on screen, greyed.
  */
-export function missingTitle(id: string | null | undefined, name: string, t: Translate, tools: readonly RuntimeTool[] = latest): string | null {
+export function missingTitle(id: string | null | undefined, name: string, t: Translate, tools: readonly RuntimeTool[] = latest, model?: string | null): string | null {
   const cap = capOf(id, name, tools);
   if (cap.state !== 'no') return null;
-  const label = toolLabel(id, tools);
+  const label = toolLabel(id, tools, model);
   return t('runtime.missing')
     .replace('{where}', trLocative(label))
     .replace('{tool}', label)
@@ -154,9 +228,9 @@ export function missingTitle(id: string | null | undefined, name: string, t: Tra
 }
 
 /** D16: the composer's line while a turn runs on a tool that takes no message inside a turn, or null. */
-export function busyNote(id: string | null | undefined, t: Translate, tools: readonly RuntimeTool[] = latest): string | null {
+export function busyNote(id: string | null | undefined, t: Translate, tools: readonly RuntimeTool[] = latest, model?: string | null): string | null {
   if (capRuns(capOf(id, 'steerMidTurn', tools))) return null;
-  const label = toolLabel(id, tools);
+  const label = toolLabel(id, tools, model);
   return t('runtime.busyNote').replace('{where}', trLocative(label)).replace('{tool}', label);
 }
 

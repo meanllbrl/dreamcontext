@@ -54,7 +54,7 @@ export function MemberPanelHead({ info }: { info: MemberStageInfo; spawn?: { mod
   const agent = findAgent(agents, info.slug);
   const { name, role } = memberNameParts(agent?.title, info.slug);
   const tool = agent?.tool && !isDefaultTool(agent.tool) ? agent.tool : null;
-  const toolName = tool ? toolLabel(tool) : '';
+  const toolName = tool ? toolLabel(tool, undefined, agent?.model) : '';
   const global = agent?.scope === 'global' || info.global === true;
   const routines = useMemberRoutines(info.slug);
   const next = useMemo(() => {

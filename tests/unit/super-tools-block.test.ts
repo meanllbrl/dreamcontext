@@ -132,7 +132,7 @@ describe('the record keeps the tool a child runs on', () => {
     expect(chat).toMatch(/!isSuper && obj\.type === 'system' && obj\.subtype === 'init'[\s\S]{0,300}noteChildModel\(chatRegistryId, m(, ecoSpawn\.lowered)?\)\.then\(\(\) => \{ notedChildModel = m; \}/);
     // Only what `super resume` takes back: a `[1m]` id is never written.
     const inbox = readFileSync(join(__dirname, '../../src/lib/super/inbox.ts'), 'utf-8');
-    expect(inbox).toContain('if (!root || model.length > 60 || sanitizeModel(model) !== model) return;');
+    expect(inbox).toContain('if (!root || sanitizeModel(model) !== model) return;');
     // A turn never runs a tool: it reads the block the background refresh rendered.
     expect(chat).toContain('superOwnerToolsBlock({ text, block: toolsBlockNow(), delivered: superTools.delivered })');
     expect(chat).toContain("const superToolsSpawn = isSuper ? toolsBlockNow() : '';");
@@ -145,7 +145,7 @@ describe('the record keeps the tool a child runs on', () => {
     const patch = readFileSync(join(__dirname, '../../src/vendor/t3/patches/02-acp-bridge-mcp-servers.patch'), 'utf-8');
     expect(patch).toContain('+          if (runsOn) bridgeOnModel?.(runsOn);');
     const session = readFileSync(join(__dirname, '../../src/lib/t3-bridge/session.ts'), 'utf-8');
-    expect(session).toMatch(/const runsOn = \(model: string\): void => \{[^\n]*this\.wire\.setModel\(model\)/);
+    expect(session).toMatch(/const runsOn = \(model: string\): void => \{[^\n]*this\.wire\.setModel\(model(, true)?\)/);
     expect(session).toContain('onModel: runsOn,');
   });
 });

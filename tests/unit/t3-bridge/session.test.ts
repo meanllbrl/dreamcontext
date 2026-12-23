@@ -42,7 +42,7 @@ describe('t3 bridge session (T3 replay)', () => {
   });
 
   it('asks an approval with the tool name and its input, and resumes on allow', async () => {
-    const { session, frames, fixture } = await openReplaySession('tool_call_read_only_on_request');
+    const { session, frames, fixture } = await openReplaySession('tool_call_read_only_on_request', { mode: 'auto' }); // an on-request recording: Auto, where Codex asks (Bypass answers it itself)
     open.push(session);
     await session.send(fixture.prompt);
     await waitFor(() => frames.some((f) => f.type === 'control_request'));
@@ -132,7 +132,7 @@ describe('t3 bridge session (T3 replay)', () => {
 
 describe('t3 bridge card ids', () => {
   it('a card id fits the chat server answer gate (<= 200 chars) and maps back to T3', async () => {
-    const { session, frames, fixture } = await openReplaySession('tool_call_read_only_on_request', { paneId: 'pane-ids' });
+    const { session, frames, fixture } = await openReplaySession('tool_call_read_only_on_request', { paneId: 'pane-ids', mode: 'auto' });
     open.push(session);
     await session.send(fixture.prompt);
     await waitFor(() => frames.some((f) => f.type === 'control_request'));
@@ -147,7 +147,7 @@ describe('t3 bridge secrets', () => {
   it('no environment secret reaches a frame, and T3 writes no provider log of its own', async () => {
     const SECRET = 'sk-fake-test-0000000000000000000000000000';
     const { session, frames, fixture, stateRoot } = await openReplaySession('tool_call_read_only_on_request', {
-      paneId: 'pane-secrets', env: { OPENAI_API_KEY: SECRET, GITHUB_TOKEN: SECRET },
+      paneId: 'pane-secrets', mode: 'auto', env: { OPENAI_API_KEY: SECRET, GITHUB_TOKEN: SECRET },
     });
     open.push(session);
     await session.send(fixture.prompt);

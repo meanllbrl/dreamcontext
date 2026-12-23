@@ -4,8 +4,9 @@
  */
 import { canonicalModelId, currentFamilyRow, modelFamily, type ModelConfig } from '../../../../lib/agentComposer';
 import {
-  capacityFooter, capacityUntilOf, defaultToolId, findRuntimeTool, modelLabelOf, sentIdOf, toolLabel, wireIdOf,
-  type RuntimeTool, type Translate,
+  OPENROUTER_ENGINE,
+  OPENROUTER_LABEL, OPENROUTER_RAIL, capacityFooter, capacityUntilOf, defaultToolId, findRuntimeTool, modelLabelOf, openRouterProviderOf, sentIdOf, toolLabel, wireIdOf,
+  type OpenRouterProvider, type RuntimeTool, type Translate,
 } from '../../../../lib/runtimeTools';
 
 /** A tool's wire id, as `/api/agent-runtime/tools` lists it (data: plan gemini-esitlik D2). */
@@ -36,7 +37,10 @@ export interface PickerToolState {
   /** Usable now. False draws the list greyed under a "Sign in" line. */
   ready: boolean;
   /** Why not, in one line; '' when ready. */
-  blocker: '' | 'not-installed' | 'wont-start' | 'outdated' | 'signed-out' | 'needs-node';
+  blocker: '' | 'not-installed' | 'wont-start' | 'outdated' | 'signed-out' | 'needs-node' | 'no-key' | 'needs-codex';
+  /** The OpenRouter rail (plan openrouter-modeller D6): its rows are connected models, it has a
+   *  "Connect a model" row and no account chip; each row has its own efforts, or none. */
+  openRouter?: true;
   current: PickerModel[];
   legacy: PickerModel[];
   efforts: string[];
@@ -79,6 +83,8 @@ export type BlockerFix = 'codex-install' | 'codex-update' | 'codex-signin' | 'an
 const BLOCKER_FIXES: Readonly<Record<string, Partial<Record<PickerToolState['blocker'], BlockerFix>>>> = {
   codex: { 'not-installed': 'codex-install', 'wont-start': 'codex-update', 'needs-node': 'codex-update', outdated: 'codex-update', 'signed-out': 'codex-signin' },
   antigravity: { 'not-installed': 'antigravity-install', 'signed-out': 'antigravity-signin' },
+  // OpenRouter models run on Codex: its one-time install is their fix (Codex is never named).
+  [OPENROUTER_RAIL]: { 'needs-codex': 'codex-install' },
 };
 
 /** The fix that clears a tool's blocker, or null. A bad Node or a dead install: the same install. */
@@ -260,6 +266,21 @@ export function shortcutFor(index: number): string | null {
 }
 
 
+/** The OpenRouter rail from the codex row's block (D6): connected models by name, in the order
+ *  they were connected. */
+export function openRouterState(p: OpenRouterProvider): PickerToolState {
+  return {
+    tool: OPENROUTER_RAIL,
+    label: OPENROUTER_LABEL,
+    ready: p.ready,
+    blocker: p.blocker,
+    current: p.models.map((m) => ({ tool: OPENROUTER_RAIL, id: m.id, label: m.name || m.id, efforts: m.efforts ?? [] })),
+    legacy: [],
+    efforts: [],
+    openRouter: true,
+  };
+}
+
 /** A tool the route lists and `/api/agent/tools` does not (a newly registered adapter): its state
  *  from the route alone, one row per model with its own efforts. */
 export function runtimeState(rt: RuntimeTool): PickerToolState {
@@ -307,10 +328,20 @@ export function withRuntime(states: PickerToolState[], runtime: readonly Runtime
     const grouped = [...current, ...legacy].some((m) => m.variants);
     return { ...s, label: rt.label || s.label, current, legacy, ...(grouped ? { efforts: [] } : {}), ...(footer ? { footer } : {}) };
   });
-  if (o.addUnlisted === false) return out;
-  for (const rt of runtime) {
-    if (out.some((s) => findRuntimeTool(s.tool, runtime) === rt)) continue;
-    out.push(runtimeState(rt));
+  if (o.addUnlisted !== false) {
+    for (const rt of runtime) {
+      if (out.some((s) => findRuntimeTool(s.tool, runtime) === rt)) continue;
+      out.push(runtimeState(rt));
+    }
   }
-  return out;
+  return withOpenRouter(out, runtime);
+}
+
+/** The OpenRouter rail right after Codex's, wherever Codex is listed (D6): they run on it. */
+export function withOpenRouter(states: PickerToolState[], runtime: readonly RuntimeTool[]): PickerToolState[] {
+  const p = openRouterProviderOf(runtime);
+  if (!p || states.some((s) => s.openRouter)) return states;
+  const at = states.findIndex((s) => findRuntimeTool(s.tool, runtime)?.id === OPENROUTER_ENGINE);
+  if (at < 0) return states;
+  return [...states.slice(0, at + 1), openRouterState(p), ...states.slice(at + 1)];
 }

@@ -177,6 +177,8 @@ describe('a fresh V1 install equals 8a99127b4 (criterion 1)', () => {
       // skill-denetimi-devam: one music level under the voice, no memory text.
       'skill-video-edit-patterns/references/kinetic-typography.md',
     ]) v2Only.add(f);
+    // The owner report page (0.50.8, 22 Dec): three draw texts, no memory text; V1 installs the current file.
+    for (const f of ['skill-draw/SKILL.md', 'skill-draw/references/chat-html.md', 'skill-draw/references/report-page.md']) v2Only.add(f);
     const overlayRel = (f: string): string => (f.startsWith('src/templates/') ? `templates/${f.slice('src/templates/'.length)}` : f);
     const v1Bytes = (f: string): string => execFileSync('git', ['-C', ROOT, 'show', `${V1_COMMIT}:${f}`], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
     const missing = changed.filter((f) => !v2Only.has(f) && existsSync(join(ROOT, f))

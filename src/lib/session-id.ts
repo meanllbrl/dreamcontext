@@ -8,6 +8,7 @@
  *
  * The id becomes part of file names and records, so anything that is not a plain id is refused.
  */
+import { isOpenRouterId } from './model-id.js';
 const SAFE_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
 const safe = (raw: string | undefined): string | null => {
@@ -19,6 +20,11 @@ const safe = (raw: string | undefined): string | null => {
 export function sessionTool(env: NodeJS.ProcessEnv = process.env): 'codex' | 'antigravity' | null {
   const t = env.DREAMCONTEXT_AGENT_TOOL;
   return t === 'codex' || t === 'antigravity' ? t : null;
+}
+
+/** The account of the bridge chat this command runs under (stdio.ts), or null: the tool's primary, Claude, a terminal. */
+export function sessionToolAccount(env: NodeJS.ProcessEnv = process.env): string | null {
+  return sessionTool(env) ? safe(env.DREAMCONTEXT_AGENT_ACCOUNT) : null;
 }
 
 /**
@@ -37,6 +43,8 @@ export function inheritedJobTool(env: NodeJS.ProcessEnv = process.env): 'codex' 
  */
 export function delegateJobTool(env: NodeJS.ProcessEnv = process.env, model?: string): 'codex' | 'antigravity' | undefined {
   if (model !== undefined && isClaudeModelName(model)) return undefined;
+  // An OpenRouter model runs on Codex on every lead (plan openrouter-modeller D9).
+  if (model !== undefined && isOpenRouterId(model)) return 'codex';
   return sessionTool(env) ?? undefined;
 }
 

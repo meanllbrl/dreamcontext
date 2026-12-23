@@ -1,4 +1,6 @@
 import { isCodexAccountId } from '../t3-bridge/accounts.js';
+import { isOpenRouterId, toolForModelId } from '../model-id.js';
+import { openRouterModel } from '../openrouter/catalog.js';
 import { isInstanceAccountId } from '../instance-accounts.js';
 import { defaultToolId, getAdapter } from '../agent-runtime/index.js';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -221,6 +223,10 @@ export function strOrNull(v: unknown): string | null {
  * Anything else, Claude included, reads as Claude (no field).
  */
 export function toolFieldsOf(data: Record<string, unknown>): { tool?: RunTool; account?: string } {
+  // An OpenRouter model runs on Codex whatever `tool` says, with no account (plan openrouter-modeller
+  // D1, D2): the id's shape decides the tool, so a job or member saved with one can never start on Claude.
+  const orTool = toolForModelId(data.model);
+  if (orTool) { const a = getAdapter(orTool); return a ? { tool: (a.storedIds[0] ?? a.id) as RunTool } : {}; }
   const adapter = typeof data.tool === 'string' && data.tool ? getAdapter(data.tool) : null;
   if (!adapter || adapter.surfaceArgv) return {};
   const tool: RunTool = adapter.storedIds[0] ?? adapter.id;
@@ -1587,6 +1593,8 @@ export interface CreateAutomationInput {
   /** Every slot the agent fires on (union). Wins over `days`/`at`. */
   slots?: ScheduleSlot[];
   model?: string | null;
+  /** Internal: the model is the one already saved (an edit), so it is not re-checked as connected. */
+  modelKept?: boolean;
   effort?: EffortLevel | null;
   timeoutMinutes?: number;
   catchupHours?: number;
@@ -1707,8 +1715,12 @@ export function validateAutomationForWrite(i: CreateAutomationInput): void {
       `Invalid photo "${i.photo}" — must be a brain-relative path under ${AUTOMATION_PHOTOS_DIR}/.`,
     );
   }
-  if (i.model !== undefined && i.model !== null && !/^[a-z0-9.-]+$/.test(i.model)) {
-    throw new AutomationError(`Invalid model "${i.model}" — must match /^[a-z0-9.-]+$/.`);
+  if (i.model !== undefined && i.model !== null && !/^[a-z0-9.-]+$/.test(i.model) && !isOpenRouterId(i.model)) {
+    throw new AutomationError(`Invalid model "${i.model}" — must match /^[a-z0-9.-]+$/ or be an OpenRouter id (vendor/model).`);
+  }
+  // An OpenRouter model must be connected on this Mac (plan openrouter-modeller D3, D9).
+  if (isOpenRouterId(i.model) && !i.modelKept && !openRouterModel(i.model)) {
+    throw new AutomationError(`${i.model} is not connected. Connect it first: dreamcontext openrouter connect ${i.model}`);
   }
   if (i.effort !== undefined && i.effort !== null && !(EFFORT_LEVELS as readonly string[]).includes(i.effort)) {
     throw new AutomationError(`Invalid effort "${i.effort}" — must be one of: ${EFFORT_LEVELS.join(', ')}.`);
@@ -2263,6 +2275,8 @@ function updateLegacyManifest(
     mode,
     slots: (nextSchedule ?? manifest.schedule ?? { slots: [{ kind: 'weekly', days: 'daily', at: '09:00' }] }).slots,
     model: patch.model === undefined ? manifest.model : patch.model,
+    // An edit that keeps a model already saved is not refused when it was disconnected since.
+    modelKept: patch.model === undefined || patch.model === manifest.model,
     effort: patch.effort === undefined ? manifest.effort : patch.effort,
     timeoutMinutes: patch.timeoutMinutes,
     catchupHours: patch.catchupHours,

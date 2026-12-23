@@ -77,14 +77,16 @@ export function getActiveVault(): string | null {
  * box whether it is painted `cover` or `contain`, landscape or portrait. A view that zooms or
  * goes full screen never passes it.
  */
-export function agentFileUrl(vault: string | null, path: string, opts: { raw?: boolean; session?: string | null; thumb?: number; scheme?: 'light' | 'dark' } = {}): string {
+export function agentFileUrl(vault: string | null, path: string, opts: { raw?: boolean; page?: boolean; session?: string | null; thumb?: number; scheme?: 'light' | 'dark' } = {}): string {
   // `scheme`: a page's preview picture is drawn in this theme (page-preview.ts); a picture ignores it.
   const raw = opts.raw ? `&raw=1${opts.thumb ? `&thumb=${Math.round(opts.thumb)}${opts.scheme ? `&scheme=${opts.scheme}` : ''}` : ''}` : '';
+  // `page`: a web page served as itself, streamed, for a frame's `src` (its size never matters).
+  const page = opts.page ? '&page=1' : '';
   const scope = vault ? `&vault=${encodeURIComponent(vault)}` : '';
   // The chat session the path was written in: a child working in its own worktree names files
   // relative to THAT tree, which only the server can map back (session-worktree.ts).
   const session = opts.session ? `&session=${encodeURIComponent(opts.session)}` : fileSessionParam();
-  return `${BASE_URL}/agent/file?path=${encodeURIComponent(path)}${raw}${scope}${session}`;
+  return `${BASE_URL}/agent/file?path=${encodeURIComponent(path)}${raw}${page}${scope}${session}`;
 }
 
 /** A box up to 256 CSS px on its longer side: a small stage tile, a filmstrip slot, a strip

@@ -2,6 +2,22 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.9] - 2026-12-22
+
+Stable release.
+
+- **OpenRouter models.** Save an OpenRouter key and a chat, a new pane or the sleep can run on a connected model (it runs through Codex, which must be installed). The Super opens one only when you name it; one common word never opens a paid model.
+- **Effort for OpenRouter models.** Choose the reasoning effort beside the model; the levels come from OpenRouter, and a model without levels shows no choice.
+- **The context ring is right.** It follows the running model's real window instead of assuming 1M, and OpenRouter models get their full window (a 1M model no longer runs at 258k). An unknown size shows used tokens with no percentage.
+- **Memory while the brain sleeps.** Chats no longer lose memory on every message for as long as a sleep is running.
+- **Slack tags people.** An agent's @Name and mentions now reach Slack as real tags; a name that matches no member tags no one.
+- **Large web pages open.** A page over 8 MB opens in the stage, the inline reader and full screen.
+- **A quiet phone while you work at the Mac.** When you leave, only what is still open arrives, once; an answer to something you wrote from the phone still goes to the phone.
+- **Threads on the phone.** Rows keep their full height, scheduled jobs without an agent sit under the project's own row, and the strip lists channels and "+" instead of projects.
+- **Finished jobs stop waiting.** A job with a green browser check no longer queues for a second look at the same code, and a job cannot hold the whole Mac with a hidden full test run.
+- **Codex Super in Bypass** no longer asks you to approve its own app tools, and server blocks no longer show in your chat bubble.
+- **Plans name what they leave out.** What a new thing lacks beside similar ones is built or told to you.
+
 ## [0.50.8] - 2026-12-22
 
 Stable release: 0.50.7 was tagged but never published, so this version carries it too.
@@ -31,6 +47,8 @@ Stable release: everything from the 0.50.1-0.50.6 betas except Memory V2, plus t
 
 ## [0.50.0] - 2026-12-01
 
+- **A finished job stops waiting.** Once a job has its green browser proof, one more look at the same code only runs when the Mac is free; it no longer waits in line. A review that passed is not reopened for small remarks.
+- **No hidden full test runs.** On a job's branch, a script that turns out to run every test (an empty file list included) is stopped the moment the test runner starts, so one job can no longer hold the whole Mac's line.
 - **Refresh pulls the data too.** An insight can name its data-pull script (`pull: pull/refresh.mjs`); Refresh, Sync board and `lab sync` run it first, then read the fresh copy. If the pull fails, the card says so and keeps the last good numbers with their date, never showing old data as new. The script must live inside the brain: symlinks and paths outside it are refused.
 - **The board's "who does it" menu.** The AI Team is one row; pressing it opens the members in the same menu, with a way back and arrow keys. Under a member's name is its role, never the start of its instructions. A project with no member keeps the row, which leads to adding one.
 - **Telegram, like a person would use it.** A picture reaches the chat once: a retry, a second path or a restart never sends it again; asked for again later, one quiet line points at it. A question is one message under its pictures (one album), with the line that explains it inside; it never moves down, it is pinned while it waits and the pin goes once he answers. A job's status is one message, pinned while it runs, and a short update about it changes that message instead of a new one; after a restart the same message is edited. A short result with its pictures is one album, the result its caption.

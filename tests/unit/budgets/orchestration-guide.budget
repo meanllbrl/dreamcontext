@@ -58,3 +58,4 @@
 570 guide/zamanlama-tek-is # a08c5adca (onay-paneli, 2026-12-18): one schedule per job, --name, duplicate_job, change while pending, twinOf copies (measured 46,634; ledgered 2026-12-19)
 250 guide/yavaslik-widget-vakasi # a job never runs the full suite (--release), measure only what can change a decision (2026-12-20, measured +248)
 100 guide/otomatik-temizlik # disk cleans itself (machine.autoClean): never offer a cleanup (2026-12-20)
+150 guide/plan-disarida-kalan # what the owner was told is left out goes on the task, for the end review (2026-12-22, measured +192)

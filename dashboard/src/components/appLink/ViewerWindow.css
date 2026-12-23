@@ -77,6 +77,16 @@
   color: var(--color-text-tertiary);
 }
 .viewer-status--error { color: var(--color-error); }
+/* The way out of a refusal ("Open on computer"): an inline link-style button. */
+.viewer-inline-action {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--color-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
 
 .viewer-dir { display: flex; flex-direction: column; gap: var(--space-1); }
 .viewer-dir-entry {

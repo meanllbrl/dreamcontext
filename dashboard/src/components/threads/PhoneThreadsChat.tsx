@@ -12,7 +12,7 @@ import { ThreadSendBox } from './ThreadSendBox';
 import { NeedsYesCard, type YesWord } from './NeedsYesCard';
 import { threadsBody } from './threadsBody';
 import { dayLabel, fileCard, hhmm, kindLabel, replyFoot, unreadSignature, type ChannelSummary, type FeedPost } from './threadsModel';
-import { conversationItems, globalSlugs, isOtherSpeaker, replyTarget, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
+import { conversationItems, globalSlugs, isOtherSpeaker, replyTarget, superInstead, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
 import { threadsRowAvatar } from './PhoneThreadsList';
 
 function Body({ md }: { md: string }) {
@@ -158,7 +158,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
         </div>
         {target && (
           <ThreadSendBox place={{ ref: target.ref }} scratchId={`threads:${target.ref}`} title={row.name}
-            mentions={mentions} loaded={targetsQ.isSuccess} who={row.name}
+            mentions={mentions} loaded={targetsQ.isSuccess} who={row.name} to={superInstead(target)}
             placeholder={t('threads.chat.reply').replace('{name}', row.name)}
             onRecent={() => setRecentKey((k) => k + 1)} testId="threads-chat-composer" />
         )}

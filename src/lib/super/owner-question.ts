@@ -70,6 +70,8 @@ export interface OwnerQuestionPush {
   body: string;
   /** Who asks: the project's main agent, or an AI Team member (the phone draws its face). */
   who?: 'super' | 'member';
+  /** Does it still wait on him? Read when he leaves the Mac, before the phone is rung. */
+  open?: () => boolean;
 }
 
 export interface OwnerQuestionSinks {
@@ -120,6 +122,23 @@ function remember(id: string, reach: OwnerQuestionReach): void {
   announced.delete(id);
   announced.set(id, reach);
   while (announced.size > ANNOUNCED_CAP) announced.delete(announced.keys().next().value as string);
+}
+
+/** Announced heads that still wait on him: item id → the record that asks (its project, and the
+ *  member's name when it is a member's; never the session, which a fresh start replaces). */
+const openHeads = new Map<string, string>();
+
+const recordOf = (vault: string, memberTitle?: string): string => `${vault}\u0000${memberTitle ?? ''}`;
+
+/** Drop the announced heads this record no longer holds open (answered, gone, put in Later). */
+function closeHeads(record: string, state: Pick<SuperState, 'queue'> & Partial<Pick<SuperState, 'later' | 'member'>>): void {
+  let later: ReadonlySet<string> | null = null;
+  for (const [id, r] of [...openHeads]) {
+    if (r !== record) continue;
+    const item = state.queue.find((q) => q.id === id) ?? null;
+    if (announces(item) && !(later ??= laterKeys(state)).has(`q:${id}`)) continue;
+    openHeads.delete(id);
+  }
 }
 
 // ─── Held rings (uye-bildirim K9) ─────────────────────────────────────────────
@@ -257,6 +276,7 @@ export function announceOwnerHead(vaultOf: () => string, state: Pick<SuperState,
   }
   let vault: string | null = null;
   const v = (): string => (vault ??= vaultOf());
+  if (openHeads.size) closeHeads(recordOf(v(), memberTitle), state);
   // A member's Super has no Telegram part here (its member bot has its own rule).
   if (memberTitle === undefined && tgItems.size) closeTelegramItems(v, state.queue);
   if (!state.enabled || !state.session) return;
@@ -309,7 +329,9 @@ function announceHead(vault: string, session: string, state: { children?: SuperS
   }
   // Telegram took it (offered just before): its bot carries it, the phone is not pushed too.
   const tgCarries = memberTitle === undefined && telegramTook(head.id);
-  try { if (!tgCarries && sinks.push({ vault, sessionId: session, key: `super-ask:${head.id}`, title, body, who: memberTitle !== undefined ? 'member' : 'super' }) > 0) via.push('phone'); } catch { /* idem */ }
+  openHeads.set(head.id, recordOf(vault, memberTitle));
+  while (openHeads.size > ANNOUNCED_CAP) openHeads.delete(openHeads.keys().next().value as string);
+  try { if (!tgCarries && sinks.push({ vault, sessionId: session, key: `super-ask:${head.id}`, title, body, who: memberTitle !== undefined ? 'member' : 'super', open: () => openHeads.has(head.id) }) > 0) via.push('phone'); } catch { /* idem */ }
   // Telegram is composed in at read time (`ownerQuestionReach`), from its real outcome.
   remember(head.id, { shown: true, ahead: 0, via, reached: via.some((x) => x !== 'notch'), note: '', ...(held ? { held: true as const } : {}) });
 }

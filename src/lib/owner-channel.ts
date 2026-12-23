@@ -102,6 +102,22 @@ export function refChannelOf(ref: string): OwnerChannel | null {
   return refs.get(ref) ?? null;
 }
 
+const chatVia = new Map<string, OwnerChannel>();
+/** His newest words in this chat came from `via` (any chat, a Super's or not). */
+export function noteChatChannel(sessionId: string, via: OwnerChannel): void {
+  chatVia.delete(sessionId);
+  chatVia.set(sessionId, via);
+  while (chatVia.size > REFS_KEEP) chatVia.delete(chatVia.keys().next().value as string);
+}
+
+/** Does what this chat says now answer a message he wrote from the phone? `turnRefs` = the messages
+ *  a Super's running turn answers (null: not a Super, or none known); else his newest words decide. */
+export function chatAnswersPhone(sessionId: string, turnRefs: readonly string[] | null): boolean {
+  const known = (turnRefs ?? []).map((r) => refs.get(r)).filter((v) => v !== undefined);
+  if (known.length) return known.includes('phone');
+  return turnRefs === null && chatVia.get(sessionId) === 'phone';
+}
+
 /** Does this section answer only phone messages (every ref it carries is a known phone ref)? */
 export function answersPhoneOnly(sectionRefs: readonly string[]): boolean {
   return sectionRefs.length > 0 && sectionRefs.every((r) => refs.get(r) === 'phone');
@@ -123,5 +139,6 @@ export function pushPhoneResult(sessionId: string, ref: string): number {
 export function resetOwnerChannels(): void {
   marks.clear();
   refs.clear();
+  chatVia.clear();
   phoneResultSink = null;
 }

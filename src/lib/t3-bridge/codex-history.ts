@@ -33,6 +33,45 @@ export function isInjectedUserText(text: string): boolean {
   return /^<[a-z_][a-z0-9_-]*[\s>]/i.test(t) || t.startsWith('# AGENTS.md instructions for ');
 }
 
+/** A server block's tag: always hyphenated (`owner-msg`, `owner-language`, `super-tools`, …). */
+const BLOCK_START = /<([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?=[\s/>])/gi;
+
+/** Where a run of whole server blocks that reaches the end of `text` starts at `from`, or -1. */
+function blocksToEnd(text: string, from: number): number {
+  let at = from;
+  while (at < text.length) {
+    while (at < text.length && /\s/.test(text[at]!)) at += 1;
+    if (at >= text.length) break;
+    const m = /^<([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?:\s[^<>]*?)?(\/?)>/i.exec(text.slice(at));
+    if (!m) return -1;
+    if (m[2] === '/') { at += m[0].length; continue; }
+    const close = text.indexOf(`</${m[1]}>`, at + m[0].length);
+    if (close < 0) return -1;
+    at = close + m[1]!.length + 3;
+  }
+  return from;
+}
+
+/**
+ * The owner's words of a Codex user message, without the blocks the server adds after them.
+ * Claude gets those blocks as separate text parts and its replay drops every part that starts
+ * with `<` (transcript-history.ts `userPromptOf`); the Codex bridge sends one text, so the parts
+ * arrive glued to his words (`selam<owner-msg ref="x"/><owner-language> …</owner-language>`).
+ * Cut at the first hyphen-tagged block from which only whole such blocks reach the end. Pure.
+ */
+export function splitServerBlocks(text: string): { words: string; blocks: string } {
+  BLOCK_START.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = BLOCK_START.exec(text)) !== null) {
+    if (m.index === 0) continue;
+    if (blocksToEnd(text, m.index) === m.index) return { words: text.slice(0, m.index).trimEnd(), blocks: text.slice(m.index) };
+  }
+  return { words: text, blocks: '' };
+}
+
+/** {@link splitServerBlocks}'s words alone. */
+export const ownerWordsOf = (text: string): string => splitServerBlocks(text).words;
+
 /** The first thing a person or a runner said in a rollout, from its top: the history keeps only the
  *  newest items, and a long run's first prompt falls off that. */
 export function firstCodexUserText(raw: string): string {
@@ -42,7 +81,7 @@ export function firstCodexUserText(raw: string): string {
     const p = rec.payload;
     if (rec.type !== 'response_item' || p?.type !== 'message' || p.role !== 'user') continue;
     const text = textOf(p.content, 'input_text');
-    if (text.trim() && !isInjectedUserText(text)) return text;
+    if (text.trim() && !isInjectedUserText(text)) return ownerWordsOf(text);
   }
   return '';
 }
@@ -60,7 +99,8 @@ export function parseCodexRolloutHistory(raw: string): ChatHistoryItem[] {
     if (p.type === 'message') {
       if (p.role === 'user') {
         const text = textOf(p.content, 'input_text');
-        if (text.trim() && !isInjectedUserText(text)) items.push({ kind: 'user', text: text.slice(0, MAX_TEXT), ...(when ? { at: when } : {}) });
+        const words = text.trim() && !isInjectedUserText(text) ? ownerWordsOf(text) : '';
+        if (words.trim()) items.push({ kind: 'user', text: words.slice(0, MAX_TEXT), ...(when ? { at: when } : {}) });
       } else if (p.role === 'assistant') {
         const text = textOf(p.content, 'output_text');
         if (text.trim()) items.push({ kind: 'text', text: text.slice(0, MAX_TEXT), ...(when ? { at: when } : {}) });

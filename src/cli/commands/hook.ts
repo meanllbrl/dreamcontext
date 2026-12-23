@@ -37,7 +37,8 @@ import { isPattern, isRecallNoise, isRuleRecord, judgedRecall, judgedSearchOf, s
 import { isAutomationFirePrompt } from '../../lib/automations/fire-prompt.js';
 import { promptPictures } from '../../lib/media/prompt.js';
 import { captionAllowed, spawnCaptionRun } from '../../lib/media/caption.js';
-import { callDir as judgeCallDir, type RunJudgeOpts } from '../../lib/recall-judge.js';
+import { callDir as judgeCallDir } from '../../lib/recall-judge.js';
+import { JUDGE_CANNOT_RUN, judgeMissed, judgeName, promptTool, toolJudgeDeadline, toolJudgeOpts, type JudgeTool, type ToolJudge } from '../../lib/recall-tool-judge.js';
 import { judgeBudgetMs, takeLateRecall, writeLateRecall } from '../../lib/recall-late.js';
 import type { SleepState, Bookmark, SessionRecord } from './sleep.js';
 import { markMigrationNoticesShown, readSleepState, writeSleepState, resolveRecallMode, recallQuestionsOn, recallQuestionsWeight, type RecallMode } from './sleep.js';
@@ -626,7 +627,7 @@ export interface PromptRecallDeps {
 
 export interface PromptRecall {
   hits: RecallHit[];
-  /** Header label: `Haiku`, `BM25` or `BM25 · Haiku is Claude only` (no parentheses or commas: scripts/hook-latency.ts parses the header). */
+  /** Header label: `BM25`, or `BM25 · <which judge gave no answer and why>` (no parentheses or commas: scripts/hook-latency.ts parses the header). */
   label: string;
   haiku: boolean;
 }
@@ -637,9 +638,8 @@ export async function selectPromptRecall(prompt: string, root: string, recallMod
   const { keywordQuestionField } = await import('../../lib/when-lines.js');
   const field = keywordQuestionField(root);
   const kw = field ? { questions: field } : {};
-  // The Haiku extractor is a `claude` call: under a Codex or Antigravity prompt hook it would spend
-  // the owner's Claude account behind that tool's back (row 30). BM25 there, and the header says so.
-  if (recallMode === 'haiku' && hookTool() !== null) {
+  // A tool chat without its judge: the header says why no judge read these, as in 0.50.8.
+  if (recallMode === 'haiku' && hookTool() !== null && process.env[TOOL_JUDGE_ENV] !== '1') {
     return { hits: bm25Search(prompt, buildCorpusCached(root), RECALL_HAIKU_TOP_K, { collapseFamilies: true, ...kw }), label: 'BM25 · Haiku is Claude only', haiku: false };
   }
   if (recallMode === 'haiku') {
@@ -658,23 +658,28 @@ export async function selectPromptRecall(prompt: string, root: string, recallMod
  */
 export const JUDGE_FALLBACK: 'nothing' | 'search' = 'nothing';
 
-/** The Codex judge: off until it is measured (Codex quota opens 24 Nov). Haiku never runs under Codex. */
-export const CODEX_JUDGE_ENV = 'DREAMCONTEXT_RECALL_CODEX_JUDGE';
-export const CODEX_JUDGE_MODEL = 'gpt-6-luna';
+/**
+ * A Codex or Gemini chat's judge is off unless this is `1` (0.50.9: it brought the right file no more often
+ * than plain search and made every message 5 to 12 s slower).
+ */
+export const TOOL_JUDGE_ENV = 'DREAMCONTEXT_RECALL_TOOL_JUDGE';
 
-/** Which judge this prompt may use, or null: the model-free rule answers (raw, off, Antigravity, Codex without the flag). */
-export function judgeFor(recallMode: RecallMode, env: NodeJS.ProcessEnv = process.env): 'claude' | 'codex' | null {
-  if (recallMode !== 'haiku') return null;
-  if (env.DREAMCONTEXT_RECALL_JUDGE === 'off') return null;
-  const tool = hookTool();
+/**
+ * Whose judge this prompt gets, or null: the model-free rule answers (raw, off, a Codex or Gemini chat). With
+ * {@link TOOL_JUDGE_ENV} on, such a chat gets Haiku first and the tool's own small model where Claude is not
+ * signed in (recall-tool-judge.ts).
+ */
+export function judgeFor(recallMode: RecallMode, env: NodeJS.ProcessEnv = process.env, tool: ToolJudge | null = promptTool(hookTool(), {})): JudgeTool | null {
+  if (recallMode !== 'haiku' || env.DREAMCONTEXT_RECALL_JUDGE === 'off') return null;
   if (tool === null) return 'claude';
-  if (tool === 'codex' && env[CODEX_JUDGE_ENV] === '1') return 'codex';
-  return null;
+  return env[TOOL_JUDGE_ENV] === '1' ? tool : null;
 }
 
 export interface JudgedPromptRecall {
   result: JudgedRecall;
   label: string;
+  /** The judge that really ran: Haiku, or the tool's own model where Haiku could not. */
+  ranBy: JudgeTool;
   /** The AI Team match the server ran with the shortlist (`teamQuery` given and the server answered), else absent. */
   teamHits?: TeamHit[];
 }
@@ -762,7 +767,7 @@ export function shortlistViaDashboard(
  * Files already in this session's context are neither shown nor delivered again.
  */
 export async function judgedPromptRecall(
-  prompt: string, prev: string | null, root: string, recallMode: RecallMode, judge: 'claude' | 'codex',
+  prompt: string, prev: string | null, root: string, recallMode: RecallMode, judge: JudgeTool,
   o: {
     env?: NodeJS.ProcessEnv; home?: string; seen?: SessionRecall; about?: string | null;
     /** The AI Team line's query (`teamFitQuery`): matched by the server with the shortlist when it answers. */
@@ -772,6 +777,8 @@ export async function judgedPromptRecall(
     now?: Date;
     /** Stop waiting for the judge after `afterMs` and leave it running (recall-late.ts). */
     handOff?: { afterMs: number; dir: string };
+    /** A tool judge's account: the chat's own. */
+    account?: string | null;
     /** Plan hafiza-yeni-yon C5: the event served last and the session core's record ids. */
     lastEvent?: string | null;
     coreIds?: ReadonlySet<string>;
@@ -791,33 +798,17 @@ export async function judgedPromptRecall(
     }, { home: o.home }).catch(() => null);
   }
   const corpus = remote ? [] : buildCorpusCached(root);
-  let judgeOpts: RunJudgeOpts = {};
-  if (judge === 'codex') {
-    const { askCommand, readAskOutput } = await import('../../lib/cross-tool-ask.js');
-    const cwd = judgeCallDir();
-    judgeOpts = {
-      commandFor: (p) => {
-        const c = askCommand({ tool: 'codex', write: false, model: CODEX_JUDGE_MODEL, cwd, prompt: p } as Parameters<typeof askCommand>[0], p);
-        if ('error' in c) throw new Error(c.error);
-        return { ...c, stdin: '' };
-      },
-      parse: (stdout) => {
-        const d = readAskOutput(stdout);
-        return d ? { ok: !d.isError && !!d.text, text: d.text, costUsd: 0, sawResult: true, isError: d.isError } : { ok: false, text: '', costUsd: 0, sawResult: false, isError: false, error: 'no_result' };
-      },
-      cwd,
-    };
-  }
   const { whenLinesLookup, searchLinesForContent } = await import('../../lib/when-lines.js');
   // The question field (doc2query): the keyword search also matches each file's "needed when" lines.
   const questions = recallQuestionsOn(root, env)
     ? questionField(searchLinesForContent(root, o.home), recallQuestionsWeight(env, QUESTION_WEIGHT))
     : undefined;
+  const toolJudge = judge === 'claude' ? null : { judge: toolJudgeOpts(judge, o.account), deadlineAt: toolJudgeDeadline(judge) };
   const result = await judgedRecall(prompt, prev, corpus, root, {
     home: o.home, now, ...(questions ? { questions } : {}),
     inContext: o.seen?.inContext, passedOver: o.seen?.passedOver,
     whenLines: whenLinesLookup(root, o.home),
-    judge: judgeOpts,
+    ...(toolJudge ?? {}),
     about: o.about ?? null,
     turn: true,
     ...(remote ? { shortlist: remote.shortlist } : {}),
@@ -829,8 +820,9 @@ export async function judgedPromptRecall(
   // e5's state rides on the label (plan anlamca-arama-geri C2): a broken e5 is never silent, and a server
   // that predates the field says so (its answer is still used: the warm path stays fast).
   const e5Note = result.e5 === 'broken' ? ' · e5 broken' : remote && result.e5 === undefined ? ' · server out of date' : '';
-  const label = `${judge === 'codex' ? 'Codex judge' : 'Haiku'} · ${where}${e5Note}`;
-  return remote?.teamHits ? { result, label, teamHits: remote.teamHits } : { result, label };
+  const ranBy = toolJudge?.judge.ranBy() ?? judge;
+  const label = `${judgeName(ranBy)} · ${where}${e5Note}`;
+  return { result, label, ranBy, ...(remote?.teamHits ? { teamHits: remote.teamHits } : {}) };
 }
 
 /**
@@ -863,8 +855,8 @@ export function heldOrPrinted(seen: SessionRecall): Set<string> {
 export const UNJUDGED_LABEL = 'not judged · keyword match only, open one only if it fits this turn';
 
 /** The unjudged block: one line per file, under a header that says nothing judged them. */
-export function renderUnjudgedBlock(hits: readonly RecallHit[]): string[] {
-  const lines: string[] = ['', `— Memory recall (${UNJUDGED_LABEL}, top ${hits.length}) —`];
+export function renderUnjudgedBlock(hits: readonly RecallHit[], missed?: string): string[] {
+  const lines: string[] = ['', `— Memory recall (${missed ? `${missed} · ` : ''}${UNJUDGED_LABEL}, top ${hits.length}) —`];
   for (const h of hits) {
     const size = h.doc.type === 'insight' ? '' : `  (${hitSize(h.doc.body)})`;
     // A long file is never opened whole: its headings are one command away (plan baslik-okuma).
@@ -2996,7 +2988,7 @@ export function registerHookCommand(program: Command): void {
       } catch { /* a missing board degrades to the message alone */ }
 
       // Standing sub-agent authorization (see SUBAGENT_DISPATCH_AUTHORIZATION).
-      // Emitted BEFORE the consolidation-lock early return below, deliberately: a
+      // Emitted BEFORE the sleep cycle's early return below, deliberately: a
       // prompt sent mid-sleep is exactly when the orchestrator is deciding whether
       // to dispatch the next specialist, and that is the turn that must not lose it.
       // Every tool: Codex dispatches with `spawn_agent` (our agents are its roles), Antigravity with
@@ -3068,15 +3060,14 @@ export function registerHookCommand(program: Command): void {
         state, resolveSleepThresholds(readSetupConfig(dirname(root))?.sleep), (promptV2 ? readAutoSleepNagState : readAutoSleepNagStateV1)(root),
         { spawned: selfSpawn !== null || inAppChat() },
       );
-      // A non-stale lock means a sleep is genuinely mid-cycle — short-circuit the
-      // rest of the handler (initializer/recall gates) just like the reminder does.
-      // A stale lock (crashed sleep) must NOT keep suppressing these forever.
-      const lock = inspectSleepLock(state, Date.now());
-      if (lock.locked && !lock.stale) {
-        if (reminder) console.log(reminder);
-        return;
-      }
       if (reminder) console.log(reminder);
+      // A sleep runs in the background for many minutes while every other chat goes on: those chats keep
+      // recall, patterns, skills and the rest (until 2026-12-22 this returned for all of them, so no chat
+      // on any tool got memory while the brain slept). Only the cycle's own prompts stop here; the offers
+      // that would write into a sleeping brain check `sleeping`. A stale lock (crashed sleep) is no sleep.
+      const lock = inspectSleepLock(state, Date.now());
+      const sleeping = lock.locked && !lock.stale;
+      if (sleeping && isBackgroundAutoSleep()) return;
 
       // ── The opt-in context-handoff nudge ──────────────────────────────────
       // AFTER the debt line, deliberately: sleep debt is about the BRAIN's health
@@ -3096,10 +3087,10 @@ export function registerHookCommand(program: Command): void {
       // external source to INGEST into this already-initialized brain. Requires
       // both intent and an existing on-disk source, so normal prompts stay silent.
       // Own try/catch — must never break recall, the skills gate, or the rest of
-      // this handler. Suppressed during sleep by the early return above; honor the
+      // this handler. Suppressed during sleep (`sleeping`); honor the
       // env opt-out for parity with the other gates.
       // The owner's text with its paths (the folder he names is the source); none on a machine turn.
-      if (process.env.DREAMCONTEXT_INITIALIZER_HOOK !== '0' && ownerText !== null && ownerText.length >= RECALL_QUERY_MIN_CHARS) {
+      if (!sleeping && process.env.DREAMCONTEXT_INITIALIZER_HOOK !== '0' && ownerText !== null && ownerText.length >= RECALL_QUERY_MIN_CHARS) {
         try {
           const trigger = detectPromptTrigger(ownerText,{ cwd: process.cwd(), root });
           if (trigger) console.log(renderOffer(trigger));
@@ -3110,8 +3101,8 @@ export function registerHookCommand(program: Command): void {
 
       // Drawing request: one line naming the `draw` skill, on every tool (the desktop bridge runs
       // this same hook per message). In the Chat view a passing sketch is a dc-graph in the reply,
-      // a drawing that is kept is `draw` (owner decision 2026-11-08). Suppressed during sleep by
-      // the early return above; `DREAMCONTEXT_DRAW_HOOK=0` turns it off.
+      // a drawing that is kept is `draw` (owner decision 2026-11-08). `DREAMCONTEXT_DRAW_HOOK=0`
+      // turns it off.
       if (process.env.DREAMCONTEXT_DRAW_HOOK !== '0' && ownerText !== null && ownerText.length >= RECALL_QUERY_MIN_CHARS) {
         try {
           const prompt = ownerText;
@@ -3168,7 +3159,8 @@ export function registerHookCommand(program: Command): void {
       // best-effort and must not affect hook reliability. Honor opt-out env var.
       // NOTE: root = _dream_context/ dir; readVersionCache / refreshVersionCache
       // expect project root (parent of _dream_context/), hence dirname(root).
-      if (process.env.DREAMCONTEXT_VERSION_CHECK !== '0') {
+      // Not during a sleep: an upgrade would replace the CLI the cycle is running.
+      if (!sleeping && process.env.DREAMCONTEXT_VERSION_CHECK !== '0') {
         try {
           const projectRoot = dirname(root);
           let vcache = readVersionCache(projectRoot);
@@ -3250,8 +3242,10 @@ export function registerHookCommand(program: Command): void {
               const prevOwner = promptSessionId ? readPrevOwnerTurn(promptSessionId) : null;
               if (promptSessionId && recallTurnNow.words) writePrevOwnerTurn(promptSessionId, recallTurnNow.words);
 
-              const judge = judgeFor(recallMode);
+              const judge = judgeFor(recallMode, process.env, promptTool(hookTool(), input as Record<string, unknown>));
               let judged: JudgedPromptRecall | null = null;
+              // A tool's own judge that gave no answer is named in the header, with the reason.
+              let missed: string | undefined;
               // The judge's hand-off (recall-late.ts): Claude Code only (its PreToolUse and next prompt take
               // the answer), with a session to key it on, and a shell for the watchdog.
               const handOffOk = judge === 'claude' && !!recallSid && process.platform !== 'win32';
@@ -3260,6 +3254,7 @@ export function registerHookCommand(program: Command): void {
               const prevLate = handOffOk ? takeLateRecall(recallSid, { dropPending: true }) : { status: 'none' as const };
               if (judge !== null) {
                 judged = await judgedPromptRecall(recallTurnNow.words, prevOwner, root, recallMode, judge, {
+                  ...(typeof (input as Record<string, unknown>).dc_account === 'string' ? { account: (input as Record<string, unknown>).dc_account as string } : {}),
                   seen, about: recallTurnNow.about, teamQuery: teamRoute ? teamFitQuery(teamPrompt) : null,
                   // Plan hafiza-yeni-yon C5: what this session was guided on last, and what its core holds.
                   ...(promptV2 ? {
@@ -3278,7 +3273,8 @@ export function registerHookCommand(program: Command): void {
                 // that cannot run at all (no claude, signed out, out of quota) makes this a no-model machine:
                 // the model-free rule answers, as it does for every user without a model.
                 const failed = r.outcome === 'judge_failed' || r.outcome === 'judge_timeout' || r.outcome === 'judge_unusable' || r.outcome === 'judge_no_time';
-                const lasting = r.outcome === 'judge_failed' && /not found|not signed in|rate limited|could not start/.test(r.cause ?? '');
+                if (failed && judge !== 'claude') missed = judgeMissed(judged.ranBy, r.outcome, r.cause);
+                const lasting = r.outcome === 'judge_failed' && JUDGE_CANNOT_RUN.test(r.cause ?? '');
                 // Nothing was judged (the judge was late or failed this once): a file the turn
                 // matches strongly still prints, one line each, marked as not judged (step I2).
                 const unjudged = r.hits.length === 0 && UNJUDGED_OUTCOMES.has(r.outcome) && !lasting
@@ -3287,7 +3283,7 @@ export function registerHookCommand(program: Command): void {
                   emitPromptBlock('recall', renderJudgedBlock(r.hits, judged.label).join('\n'));
                   hadRecallHits = true;
                 } else if (unjudged.length > 0) {
-                  emitPromptBlock('recall', renderUnjudgedBlock(unjudged).join('\n'));
+                  emitPromptBlock('recall', renderUnjudgedBlock(unjudged, missed).join('\n'));
                   hadRecallHits = true;
                 }
                 // Passed over only when the judge decided: a failed or late judge looked at nothing. What
@@ -3321,7 +3317,7 @@ export function registerHookCommand(program: Command): void {
                 // gate must test the RAW BM25 score, which may not sit at index 0 after
                 // re-ranking (see recallGatePasses).
                 if (recallGatePasses(hits, haiku, prompt)) {
-                  const lines = renderRecallBlock(hits, picked.label);
+                  const lines = renderRecallBlock(hits, missed ? `${picked.label} · ${missed}` : picked.label);
                   emitPromptBlock('recall', lines.join('\n'));
                   hadRecallHits = true;
                   // No judge chose these: a later judge still has them as candidates.
@@ -3577,8 +3573,7 @@ export function registerHookCommand(program: Command): void {
       // Instead we cheaply check whether ANY installed skill plausibly relates to
       // the prompt; if so, the gate below tells the agent to review the FULL list
       // itself and invoke whatever fits. alwaysApply skills are excluded by
-      // loadSkillDocs (they're always loaded — no point flagging them). The
-      // `sleep_started_at` early-return above suppresses this during sleep.
+      // loadSkillDocs (they're always loaded — no point flagging them).
       // Own try/catch so it can never throw out of the action.
       if (process.env.DREAMCONTEXT_SKILLS_HOOK !== '0') {
         try {

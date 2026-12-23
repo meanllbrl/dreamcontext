@@ -29,7 +29,7 @@ import { _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib
 import { FINISH_DEBOUNCE_MS, _resetNotchInbox, listNotchEvents, setPresence, setSuperFinishBanner, wireNotchInbox } from '../../src/lib/assistant/notch-inbox.js';
 import { SUPER_STATE_REL, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperState } from '../../src/lib/super/types.js';
-import { _resetSuperInbox, markSuperEventTurn, noteNoticeDelivery, noteSuperEscalation, startSuperInbox } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, markSuperEventTurn, noteNoticeDelivery, noteSuperEscalation, startSuperInbox, superTurnRefs } from '../../src/lib/super/inbox.js';
 import { handleAssistantGlance, handleAssistantRollup, handleAssistantUi } from '../../src/server/routes/assistant.js';
 import { assistantToken, _resetAssistantState } from '../../src/lib/assistant/session-state.js';
 
@@ -132,6 +132,22 @@ describe('the notch inbox', () => {
     answerTurn(sup, 'm2');
     vi.advanceTimersByTime(FINISH_DEBOUNCE_MS + 10);
     expect(banners).toHaveLength(2);
+  });
+
+  it('an event turn answers the message its text is marked with; a child, the one its job came from', async () => {
+    await makeVault({ children: { c1: { sessionId: 'c1', brief: '', adopted: true, startedAt: 1, origin: 'ph0001' } } } as Partial<SuperState>);
+    const sup = reg(SUPER, 'super');
+    expect(superTurnRefs('c1')).toEqual(['ph0001']);
+    const turn = (text: string) => {
+      noteNoticeDelivery(SUPER, 'event');
+      sup.userSent('[super event]');
+      sup.observe({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+      sup.observe({ type: 'result' });
+    };
+    turn('<!-- re:ph0001 -->\nX is done.');
+    expect(superTurnRefs(SUPER)).toEqual(['ph0001']);
+    turn('c1 is idle.');
+    expect(superTurnRefs(SUPER)).toEqual([]);
   });
 
   it('nothing at all while the owner is looking at the super agent', async () => {

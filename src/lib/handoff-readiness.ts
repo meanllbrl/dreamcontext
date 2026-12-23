@@ -143,6 +143,7 @@ export function developHandoffGaps(
  *
  *   UX/UI change: none | ux | ui
  *   Owner-approved outcome: <what he said yes to, in a sentence>
+ *   Owner told left out: <what the owner was told this lacks beside its siblings, and why | none>
  *   Approved drawing: <project-relative path to the draft html>
  *
  * The declaration is optional so an older plan with no UI file stays ready (no re-block at
@@ -155,12 +156,12 @@ export type OutcomeScope = 'none' | 'ux' | 'ui';
 // A label may be bold either way (`**Label**:` or `**Label:**`), and a value may be backticked.
 const label = (name: string) => `^[-*\\s\`]*(?:\\*\\*)?${name}(?:\\*\\*)?\\s*:(?:\\*\\*)?\\s*`;
 /**
- * The three record fields may share one line (the Plan-mode brief shows them together:
+ * The record fields may share one line (the Plan-mode brief shows them together:
  * \`UX/UI change: ui\`, \`Owner-approved outcome: …\`, \`Approved drawing: …\`), so a line is
  * cut before each label that follows a field separator (`. `, `, `, `; `, a backtick), and every
  * piece is read as its own line. Prose that only mentions a label mid-sentence is no record.
  */
-const FIELD_START_RE = /(?<=^|[,;.|(]\s+|`)(?=(?:\*\*)?(?:UX\/UI change|Owner-approved outcome|Approved drawing)(?:\*\*)?\s*:)/gi;
+const FIELD_START_RE = /(?<=^|[,;.|(]\s+|`)(?=(?:\*\*)?(?:UX\/UI change|Owner-approved outcome|Owner told left out|Approved drawing)(?:\*\*)?\s*:)/gi;
 /** A piece's trailing joiner to the next field: `, UI:`, `;`, a closing backtick. */
 const TRAIL_RE = /(?:[\s,;|`]|[,;.]\s*UI\s*:)+$/i;
 function fieldLines(lines: string[]): string[] {
@@ -168,6 +169,7 @@ function fieldLines(lines: string[]): string[] {
 }
 const SCOPE_RE = new RegExp(`${label('UX\\/UI change')}(.*)$`, 'i');
 const APPROVED_RE = new RegExp(`${label('Owner-approved outcome')}(.*)$`, 'i');
+const TOLD_RE = new RegExp(`${label('Owner told left out')}(.*)$`, 'i');
 const DRAWING_RE = new RegExp(`${label('Approved drawing')}\`?([^\`\\s]+)\`?`, 'i');
 /** The drawing's path on a line, without the sentence punctuation that follows it in prose
  *  (`a1.html, a2.html` or `a1.html (shots: …)`): a path never ends in `,;:.)]`. */
@@ -179,7 +181,7 @@ function drawingOf(line: string): string {
  * line kept only the first piece and silently dropped the rest, so a wrapped field is joined
  * first: continuation lines run until a blank line, a heading, a list bullet or the next field.
  */
-const ANY_FIELD_RE = /^[-*\s`]*(?:\*\*)?(?:UX\/UI change|Owner-approved outcome|Approved drawing)(?:\*\*)?\s*:/i;
+const ANY_FIELD_RE = /^[-*\s`]*(?:\*\*)?(?:UX\/UI change|Owner-approved outcome|Owner told left out|Approved drawing)(?:\*\*)?\s*:/i;
 export function joinFieldContinuations(text: string | null | undefined): string {
   const out: string[] = [];
   let inField = false;
@@ -205,7 +207,7 @@ export function joinFieldContinuations(text: string | null | undefined): string 
 /** Record labels whose value is empty even after joining: unreadable, never silently dropped. */
 export function emptyApprovalFields(text: string | null | undefined): string[] {
   return joinFieldContinuations(text).split('\n').filter((l) => ANY_FIELD_RE.test(l))
-    .map((l) => ({ name: (/(UX\/UI change|Owner-approved outcome|Approved drawing)/i.exec(l) ?? [''])[0], value: l.replace(ANY_FIELD_RE, '').replace(/[`*\s]/g, '') }))
+    .map((l) => ({ name: (/(UX\/UI change|Owner-approved outcome|Owner told left out|Approved drawing)/i.exec(l) ?? [''])[0], value: l.replace(ANY_FIELD_RE, '').replace(/[`*\s]/g, '') }))
     .filter((f) => f.value === '').map((f) => f.name);
 }
 /**
@@ -214,7 +216,11 @@ export function emptyApprovalFields(text: string | null | undefined): string[] {
  * `tasks ready` finds.
  */
 export function approvalRecordLines(text: string | null | undefined): string[] {
-  return fieldLines(realLines(joinFieldContinuations(text)).map(scan)).filter((l) => SCOPE_RE.test(l) || APPROVED_RE.test(l) || DRAWING_RE.test(l));
+  return fieldLines(realLines(joinFieldContinuations(text)).map(scan)).filter((l) => SCOPE_RE.test(l) || APPROVED_RE.test(l) || TOLD_RE.test(l) || DRAWING_RE.test(l));
+}
+/** The `Owner told left out:` lines: the end review counts a gap against the siblings unless one names it. */
+export function toldLeftOutLines(text: string | null | undefined): string[] {
+  return approvalRecordLines(text).filter((l) => TOLD_RE.test(l));
 }
 /** A file a screen is made of: a component, a stylesheet, a page. */
 const UI_FILE_RE = /[\w.@/-]+\.(?:tsx|jsx|vue|svelte|css|scss|html)\b/;

@@ -12,7 +12,7 @@ import {
   CHAT_HTML_SANDBOX, HEIGHT_REQUEST_KEY, MAX_HTML_HEIGHT,
   readHeightMessage, resolveChatKitTokens,
 } from '../sleepy/chat/chatHtmlKit';
-import { useProjectHtml } from '../appLink/DocumentReader';
+import { StreamedPage, useProjectHtml } from '../appLink/DocumentReader';
 import { fileNameOf } from '../appLink/viewerPaths';
 import { WEB_WIDGET_SANDBOX } from '../whiteboard/widgets/WebWidget';
 import { readZoomMessage } from './frameZoomBridge';
@@ -279,9 +279,9 @@ function HtmlFrame({ path, frameRef, onHeightRequest }: {
   );
   useLayoutEffect(() => { loads.current = 0; }, [srcDoc]);
   if (state.loading) return <p className="frame-viewer-status">{t('viewer.loading')}</p>;
-  if (state.error) {
-    return <p className="frame-viewer-status" role="alert">{state.tooLarge ? t('frameViewer.tooLarge') : `${t('viewer.failed')} ${state.error}`}</p>;
-  }
+  // Too large to read whole: the page itself, streamed by URL (it fills the stage and scrolls inside).
+  if (state.tooLarge) return <StreamedPage path={path} className="frame-viewer-frame" frameRef={frameRef} />;
+  if (state.error) return <p className="frame-viewer-status" role="alert">{`${t('viewer.failed')} ${state.error}`}</p>;
   if (torn) return <p className="frame-viewer-status" role="alert">{t('frameViewer.navigated')}</p>;
   return srcDoc === null ? null : (
     <iframe

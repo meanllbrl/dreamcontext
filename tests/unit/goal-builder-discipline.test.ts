@@ -454,6 +454,8 @@ describe('the plan writes down what the owner will see', () => {
     expect(USER_FACING_PLAN_RULES).toMatch(/what will the owner notice in the first 30 seconds of opening the result\?/);
     expect(USER_FACING_PLAN_RULES).toMatch(/responsive at a phone \(390 px\) and a desktop \(1440 px\)/);
     expect(USER_FACING_PLAN_RULES).toMatch(/a PWA installs and launches/);
+    expect(USER_FACING_PLAN_RULES).toMatch(/compare what its\s+siblings offer the user with what it offers/);
+    expect(USER_FACING_PLAN_RULES).toMatch(/in the summary and the approval card the owner reads\.\s+`Owner told left out:` is written by whoever told them/);
     expect(USER_FACING_PLAN_RULES).toMatch(/ends on an OBSERVED criterion/);
     expect(USER_FACING_PLAN_RULES).toMatch(/Green unit tests on an app that does not open are not\s+evidence/);
     expect(USER_FACING_PLAN_RULES).toMatch(/A goal with UI loads the `design` skill/);

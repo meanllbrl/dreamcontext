@@ -736,7 +736,7 @@ export function isTemplatePart(part: string): boolean {
  * Lines `<prefix>: <a> | <b> | …` anywhere in a code loop's fix note, split on `|` and trimmed.
  * A line whose parts after the prefix are not all filled in does not count.
  */
-export function noteLines(text: string, prefix: 'sweep' | 'redesign' | 'split', parts: number): string[][] {
+export function noteLines(text: string, prefix: 'sweep' | 'redesign' | 'split' | 'after-pass', parts: number): string[][] {
   const re = new RegExp(`^\\s*(?:[-*]\\s*)?${prefix}:\\s*(.+)$`, 'i');
   return text.replace(/\r\n/g, '\n').split('\n')
     .map((l) => re.exec(l)?.[1])
@@ -825,7 +825,7 @@ function codeNextAction(ledger: Ledger, s: PlanState): string {
       const lines = n.lenses.map((l) => `- ${l}: \`${loopCommand(ledger, 'packet', `--lens ${l}`)}\`${n.redispatch.includes(l) ? ' (re-dispatch: its review did not land)' : ''}, then \`${loopCommand(ledger, 'record', `--lens ${l} --file <its review>`)}\``);
       return [`Next: review ${n.lenses.join(' + ')}${opening ? ` (opens round ${s.round + 1})` : ` (round ${s.round})`}.`, ...lines].join('\n');
     }
-    case 'done': return `Next: done. Round ${s.latestComplete}: ${reviewOutcome(ledger, s)}, nothing open: record review-end, then the final check. A red final check comes back to this loop: fix it, write changes.md, then \`${loopCommand(ledger, 'packet', '--lens reviewer --tree <FIX> --paths <files the fix changed>')}\` opens round ${s.round + 1}.`;
+    case 'done': return `Next: done. Round ${s.latestComplete}: ${reviewOutcome(ledger, s)}, nothing open: record review-end, then the final check. A red final check comes back to this loop: fix it, write changes.md with its \`after-pass: <what went red>\` line, then \`${loopCommand(ledger, 'packet', '--lens reviewer --tree <FIX> --paths <files the fix changed>')}\` opens round ${s.round + 1}.`;
     case 'stop': return `Next: STOP. Ask the owner this card (an owner card; a Super Agent never answers it):\n\n${codeStopCard(ledger, s)}`;
     // A code loop has no round ceiling (computePlanState never yields settle for one).
     case 'settle': return 'Next: nothing to settle: a code review loop has no round ceiling.';

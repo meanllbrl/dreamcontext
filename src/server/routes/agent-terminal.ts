@@ -26,7 +26,8 @@ import { cutProcessGroups, pathUnderAny } from '../../lib/automations/runner.js'
 import { liveTranscriptPath } from '../../lib/transcript-locate.js';
 import { modelOptionsFrom, modelPickerId, modelPickerIdIn, type PickerRow } from '../../lib/model-list.js';
 import { allEntries, isCatalogAccount, kickStale, modelsFor, type CatalogEntry } from '../../lib/model-catalog.js';
-import { priceForModelId, SMALL_WINDOW_MODEL, type TokenPrice } from '../../lib/model-facts.js';
+import { contextWindowOf } from '../../lib/context-window.js';
+import { priceForModelId, type TokenPrice } from '../../lib/model-facts.js';
 import { foldJsonl } from '../../lib/jsonl-fold.js';
 import { tabSessionEnv } from '../../lib/session-origin.js';
 import { phoneTranscriptRefused } from '../phone-origin.js';
@@ -1051,30 +1052,10 @@ export function priceForModel(model: string): TokenPrice {
   return priceForModelId(model);
 }
 
-/**
- * The running model's context window, in tokens. MIRRORED on the client
- * (dashboard/src/lib/agentComposer.ts) — keep the two rules identical, or the same session
- * reads one way in the chat composer (which computes from the live stream) and another in
- * the terminal strip (which reads this).
- *
- * 1M is the DEFAULT and 200K the exception — the inverse of what this used to be, and the
- * whole point of the change: every model Claude Code offers today (Opus 4.6+, Opus 5,
- * Sonnet 4.6+, Sonnet 5, Fable, Mythos) has a 1M window, so assuming 200K made the gauge
- * read five times fuller than the session actually was. An unrecognised id is far more
- * likely to be a NEW model than a retired one, so it resolves to 1M too.
- *
- * The `[1m]` marker is still honoured — it is what Claude Code puts on its explicit 1M
- * picker values (`claude-fable-5[1m]`, and the spawn-time alias) — but it must not be the
- * ONLY signal: a transcript's `message.model` is always the bare id (`claude-opus-5`) even
- * when the session is running the `[1m]` variant, so keying off it alone left every session
- * pinned at 200K. The observed footprint is the third signal and can only ever promote: a
- * session cannot be at 130% of its window, so exceeding 200K IS evidence of the larger one.
- */
-export function contextLimitFor(usedTokens: number, modelId: string): number {
-  if (usedTokens > 200_000) return 1_000_000;
-  const id = modelId.toLowerCase();
-  if (id.includes('1m')) return 1_000_000;
-  return SMALL_WINDOW_MODEL.test(id) ? 200_000 : 1_000_000;
+/** The window of a transcript's model. These transcripts are Claude Code's, so this is Claude's
+ *  rule unless the row names an OpenRouter model; the one answer lives in `context-window.ts`. */
+export function contextLimitFor(usedTokens: number, modelId: string): number | null {
+  return contextWindowOf({ model: modelId, used: usedTokens });
 }
 
 interface SessionStats { contextTokens: number | null; contextLimit: number | null; costUsd: number | null }

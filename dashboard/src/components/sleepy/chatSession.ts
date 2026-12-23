@@ -8,7 +8,8 @@ import { stopAnyReply } from '../../lib/voice/replyPlayer';
 import { lendContext as lendCueContext } from '../../lib/voice/cuePlayer';
 import { splitNotchCue, stripNotchCue, presentationOf, type NotchCue } from '../../lib/notchCue';
 import { splitReplyMark, type ReplySection } from '../../lib/replyMark';
-import { contextLimitFor } from '../../lib/agentComposer';
+import { contextLimitFor, contextReading, type ContextUsage } from '../../lib/agentComposer';
+import { isDefaultTool } from '../../lib/runtimeTools';
 import { DEFAULT_CHAT_MODE, type ChatMode } from '../../lib/chatModes';
 import { chatAgentFor, isStageChat } from '../../lib/chatAgentBinding';
 import { appChatParam } from '../../lib/chatAppBinding';
@@ -424,7 +425,7 @@ export interface ConversationModel {
    *  supply this for a LIVE chat — Claude Code ≥2.1.x flushes the transcript only on
    *  exit/rotation — so the stream is the only source, and this is what the composer's
    *  meter reads. Undefined until the first turn reports usage. */
-  context?: { used: number; limit: number; pct: number };
+  context?: ContextUsage;
   /** Sub-agent runs reduced from the `task-started`/`task-progress`/`task-updated`/
    *  `task-notification` ChatEvents (contract C7, state 9) — the ONLY channel that carries a
    *  sub-agent's NARRATIVE: its own text/thinking is never streamed to the parent
@@ -1853,6 +1854,11 @@ export function createChatSession(
     renderFlush.flush();
   }
 
+  /** The window a reading divides by: Claude's own rule, or what another tool's run sent (null = unknown). */
+  function windowFor(used: number, model: string | undefined, sent: number | null | undefined): number | null {
+    return sent ?? (isDefaultTool(session.tool) ? contextLimitFor(used, model) : null);
+  }
+
   // ── Reducer: one parsed ChatEvent → conversation model + derived-state mutation ────
   function applyEvent(ev: ChatEvent): void {
     // Every assistant frame restates the whole turn's token footprint, so the LAST one to
@@ -1861,8 +1867,7 @@ export function createChatSession(
     const usage = 'turnUsage' in ev ? ev.turnUsage : undefined;
     if (usage) {
       turnTrace.usage(vault, { input: usage.input, cacheRead: usage.cacheRead, cacheCreation: usage.cacheCreation, model: usage.model });
-      const limit = contextLimitFor(usage.total, usage.model ?? session.model);
-      conv = { ...conv, context: { used: usage.total, limit, pct: Math.min(100, Math.round((usage.total / limit) * 100)) } };
+      conv = { ...conv, context: contextReading(usage.total, windowFor(usage.total, usage.model ?? session.model, usage.window)) };
     }
     switch (ev.kind) {
       case 'init': {
@@ -2523,7 +2528,7 @@ export function createChatSession(
         if (at >= 0) items[at] = done; else items.push(done);
         // The meter would otherwise keep showing the pre-compaction window until the next turn.
         const context = conv.context && ev.postTokens !== undefined
-          ? { ...conv.context, used: ev.postTokens, pct: Math.min(100, Math.round((ev.postTokens / conv.context.limit) * 100)) }
+          ? contextReading(ev.postTokens, conv.context.limit)
           : conv.context;
         conv = { ...conv, items, context };
         return;
@@ -3721,7 +3726,14 @@ export function createChatSession(
     const modelReq = pendingModels.get(ev.requestId);
     if (modelReq !== undefined) {
       pendingModels.delete(ev.requestId);
-      if (ev.ok) session.model = modelReq; // the re-emitted system:init confirms/normalizes it
+      if (ev.ok) {
+        session.model = modelReq; // the re-emitted system:init confirms/normalizes it
+        // The same tokens against the new model's window, at once.
+        if (conv.context) {
+          const w = ev.payload?.context_window;
+          conv = { ...conv, context: contextReading(conv.context.used, windowFor(conv.context.used, modelReq, typeof w === 'number' ? w : null)) };
+        }
+      }
       else conv = { ...conv, lastError: `Model switch failed: ${ev.error ?? 'rejected by the CLI'}`, lastErrorAt: conv.items.length };
       return;
     }

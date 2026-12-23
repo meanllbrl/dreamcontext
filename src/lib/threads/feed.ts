@@ -5,6 +5,7 @@ import { listVaults, type Vault } from '../vaults.js';
 import { safeVaultPath } from '../vault-read.js';
 import { readFileCachedSync } from '../live-data/file-cache.js';
 import { getAutomation, listAutomations } from '../automations/store.js';
+import { pendingQuestionOfRun } from '../automations/hitl.js';
 import { superJobReader } from '../automations/super-quiet.js';
 import {
   isPostAuthor,
@@ -32,6 +33,7 @@ import {
   underGlobalAgents,
 } from '../agents/scope.js';
 import { getAgent } from '../agents/store.js';
+import { SCHEDULE_SLUG_PREFIX } from '../super/schedule-limit.js';
 import { faceOf, type AgentFace } from '../agents/figure.js';
 import { memberPhotoStamp, projectLogoStamp } from '../super/phone-pictures.js';
 import { resolveActivePerson } from '../people-resolve.js';
@@ -76,12 +78,16 @@ export interface FeedAuthor {
   /** A run's agent is one of the GLOBAL agents of this project (its own posts carry kind `global`),
    *  so the phone puts the run in that agent's one conversation. Absent: a member, or no agent. */
   agentGlobal?: true;
+  /** No real agent stands behind this author ({@link isRealAgent}): a scheduled job of the Super, or
+   *  an agent since deleted. The phone files it under its project's Super; the Mac ignores it. */
+  noAgent?: true;
   /** Its face, the one the Team page draws (absent for the Super). */
   face?: AgentFace;
   /** Its photo, as `GET /api/agents/:slug/photo` serves it: the agent's slug (a run's agent) and
    *  the file's stamp. Absent: no photo. */
   photo?: { slug: string; stamp: number };
-  /** The Super's project logo stamp (`GET /api/project-logo`). Absent: no logo. */
+  /** The Super's project logo stamp (`GET /api/project-logo`), also on a `noAgent` author (its row
+   *  is the Super's). Absent: no logo. */
   logo?: number;
 }
 
@@ -120,6 +126,8 @@ export interface FeedHanded {
   /** The newest state line, and when it was written. */
   line?: string;
   stateAt?: string;
+  /** The member or global agent it was handed to is gone. */
+  noAgent?: true;
   /** Each state line, oldest first: "queued", "on it 14:02", "answered 14:20". */
   events: { event: ThreadHandoffEvent; at: string; line: string; id: string }[];
 }
@@ -163,6 +171,8 @@ export interface FeedPost {
   lastId: string;
   /** A legacy run post: the run it is. */
   run?: { slug: string; runId: string };
+  /** A `noAgent` run stopped to ask him and still waits: his answer goes to the run itself. */
+  runWaits?: true;
   /** The owner's name in this project, when it is known (the active person, else the git user
    *  name): his own lines show it instead of "You". Absent: "You". */
   ownerName?: string;
@@ -327,9 +337,26 @@ function scanVault(v: Vault, home: string): VaultScan {
 
 // ─── Assembly ────────────────────────────────────────────────────────────────
 
+/**
+ * Is `slug` an agent he HAS here: an AI Team member's own file, a global agent, or an on-call agent
+ * not yet split? A scheduled manifest names ITSELF as its agent (`legacyManifestFrom`), so the slug
+ * alone proves nothing: such a job is an agent only when it was given an identity (a photo or a
+ * soul), and a job the Super scheduled (`super-is-*`, with or without `target: super`) never is.
+ */
+export function isRealAgent(root: string, slug: string, home?: string): boolean {
+  if (slug.startsWith(SCHEDULE_SLUG_PREFIX)) return false;
+  try {
+    const agent = getAgent(root, slug, home);
+    if (!agent) return false;
+    if (!agent.implicit || agent.photo || agent.soul.trim()) return true;
+    return getAutomation(root, slug, home)?.mode === 'call';
+  } catch { return false; }
+}
+
 class Names {
   private cache = new Map<string, string>();
   private faces = new Map<string, FeedAuthor>();
+  private real = new Map<string, boolean>();
   constructor(private home: string) {}
   of(root: string, slug: string, kind: FeedAuthorKind): string {
     if (kind === 'super' || slug === SUPER_POST_AUTHOR) return 'Super Agent';
@@ -345,6 +372,12 @@ class Names {
     this.cache.set(key, name);
     return name;
   }
+  isReal(root: string, slug: string): boolean {
+    const key = `${root}\0${slug}`;
+    let hit = this.real.get(key);
+    if (hit === undefined) { hit = isRealAgent(root, slug, this.home); this.real.set(key, hit); }
+    return hit;
+  }
   /** The author as a row draws it: its name, and the face the app already gives it elsewhere (the
    *  Team page's photo or figure, the Super's project logo). Only stamps leave here, never a path. */
   author(root: string, slug: string, kind: FeedAuthorKind): FeedAuthor {
@@ -357,7 +390,8 @@ class Names {
       try { agent = getAutomation(root, slug, this.home)?.agent || undefined; } catch { agent = undefined; }
       if (agent) { try { agentGlobal = isGlobalAgentHere(root, agent, this.home); } catch { agentGlobal = false; } }
     }
-    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...(agent ? { agent } : {}), ...(agentGlobal ? { agentGlobal: true as const } : {}), ...appFaceOf(root, slug, kind, this.home) };
+    const noAgent = kind !== 'super' && kind !== 'owner' && !this.isReal(root, agent ?? slug);
+    const out: FeedAuthor = { kind, slug, name: this.of(root, slug, kind), ...(noAgent ? { noAgent: true as const } : {}), ...(agent ? { agent } : {}), ...(agentGlobal ? { agentGlobal: true as const } : {}), ...appFaceOf(root, slug, kind, this.home), ...(noAgent ? { logo: appFaceOf(root, SUPER_POST_AUTHOR, 'super', this.home).logo } : {}) };
     this.faces.set(key, out);
     return out;
   }
@@ -547,6 +581,15 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
   const names = new Names(home);
   const channels = new Map(listChannels(home).map((c) => [c.id, c]));
 
+  const rootOf = new Map(listVaults(home).map((v) => [v.name, join(v.path, '_dream_context')]));
+  /** A hand-off to a member or a global agent that is no longer there. */
+  const goneTarget = (target: string, root: string): boolean => {
+    if (target.startsWith('global:')) return !names.isReal(root, target.slice('global:'.length));
+    const vault = target.startsWith('member:') ? targetVault(target) : null;
+    const there = vault !== null ? rootOf.get(vault) : undefined;
+    return there !== undefined && !names.isReal(there, target.slice(target.lastIndexOf('/') + 1));
+  };
+
   const records = scans.flatMap((s) => s.records);
   const runs = scans.flatMap((s) => s.runs);
 
@@ -584,7 +627,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
     const rawHanded = handedOf(b.own);
     const hiddenHandoffs = new Set<string>();
     const handed: (FeedHanded | FeedHidden)[] = rawHanded.map((h): FeedHanded | FeedHidden => {
-      if (visible(targetVault(h.target))) return h;
+      if (visible(targetVault(h.target))) return goneTarget(h.target, b.root) ? { ...h, noAgent: true } : h;
       hiddenHandoffs.add(h.id);
       return { hidden: true, line: PHONE_HIDDEN_LINE, ...(h.state === 'refused' ? { failed: true as const } : {}) };
     });
@@ -624,6 +667,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         last: lastVisible.at,
         lastId: lastVisible.id,
         ...(b.run ? { run: b.run } : {}),
+        ...(b.run && b.author.noAgent && runWaits(b.root, b.run) ? { runWaits: true as const } : {}),
         ...(ownerName(b.root) ? { ownerName: ownerName(b.root)! } : {}),
       },
       entries: b.own,
@@ -722,6 +766,10 @@ function scanAll(opts: FeedOptions): { built: Built[]; failed: string[] } {
     }
   }
   return { built: assemble(scans, opts, home, nowMs), failed };
+}
+
+function runWaits(root: string, run: { slug: string; runId: string }): boolean {
+  try { return pendingQuestionOfRun(root, run.slug, run.runId) !== null; } catch { return false; }
 }
 
 /** A day on this machine's clock (the day he saw both posts arrive). */

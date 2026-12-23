@@ -9,7 +9,7 @@ import { ToolMark } from '../../../sleepy/chat/model-picker/ModelPicker';
 import type { SettingsTarget } from '../../../sleepy/chat/model-picker/ModelPicker';
 import { PageHead } from '../controls';
 import { pageDescKey, pageTitleKey, type SwModelsTab } from '../sections';
-import { JobChip, useAssistantState, type Job } from '../JobChip';
+import { JobChip, useAssistantState, useSleepOnOpenRouter, type Job } from '../JobChip';
 import { ToolRules, useToolRules } from '../ToolRules';
 import type { WindowPageProps } from '../SettingsWindow';
 import { useMemoryVersionNumber } from '../../../../memory-v1/version';
@@ -89,6 +89,8 @@ function DefaultsTab({ onOpenTab }: { onOpenTab: (t: SettingsTarget) => void }) 
   const noAssistant = useAssistantState().data === 'none';
   // Memory V1 (plan hafiza-v2-ayar): a V1 project keeps 8a99127b4's Sleep line text and its helpers.
   const memory = useMemoryVersionNumber();
+  // The Sleep line on an OpenRouter model says so, and the way back (plan openrouter-modeller).
+  const sleepOnOpenRouter = useSleepOnOpenRouter();
   return (
     <>
       <SettingGroup tab="defaults">
@@ -97,7 +99,7 @@ function DefaultsTab({ onOpenTab }: { onOpenTab: (t: SettingsTarget) => void }) 
             key={j.job}
             id={`job-${j.job}`}
             title={t(`shell.sw.models.${j.key}`)}
-            hint={t(memoryKey(`shell.sw.models.${j.key}.h`, memory))}
+            hint={j.job === 'sleep' && memory === 2 && sleepOnOpenRouter ? t('shell.sw.models.sleep.openRouter') : t(memoryKey(`shell.sw.models.${j.key}.h`, memory))}
             keywords={j.job === 'sleep' && memory === 1 ? SLEEP_JOB_KEYWORDS_V1 : j.kw}
             why={j.job === 'assistant' && noAssistant ? t('shell.sw.models.noAssistant') : undefined}
             control={<JobChip job={j.job} onOpenTab={onOpenTab} />}

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { buildThreadsFeed, ownerName, titleOfUntitled } from '../../src/lib/threads/feed.js';
 import { appendPostEntry, appendThreadEntry } from '../../src/lib/automations/threads.js';
 import { createAutomation } from '../../src/lib/automations/store.js';
+import { createQuestion } from '../../src/lib/automations/hitl.js';
 import { createAgent } from '../../src/lib/agents/store.js';
 import { THREAD_POST_TITLE_MAX_CHARS } from '../../src/lib/automations/types.js';
 
@@ -116,5 +117,41 @@ describe('his name', () => {
     mkdirSync(join(fresh, 'people'), { recursive: true });
     writeFileSync(join(fresh, 'people', 'people.json'), JSON.stringify({ version: 1, people: { 'ada-vale': { name: 'Ada Vale', emails: ['ada@example.test'] } } }));
     expect(ownerName(fresh, 0)).toBe('Ada Vale');
+  });
+});
+
+describe('noAgent: no real agent stands behind the post (the phone files it under the Super)', () => {
+  it('a scheduled job names itself as its agent and is none; a member, its runs and an on-call agent are', () => {
+    createAgent(orbit, { slug: 'doc', title: 'Doc', prompt: 'Help.' }, { approve: { now: new Date() } });
+    createAutomation(orbit, { slug: 'doc-night', title: 'Night', agent: 'doc', days: 'daily', at: '01:00' });
+    createAutomation(orbit, { slug: 'super-is-1000-aaaaaa', title: "Owner: 'every hour'", days: 'daily', at: '10:00', prompt: 'x', target: 'super' });
+    createAutomation(orbit, { slug: 'super-is-1100-bbbbbb', title: "Owner: 'headless'", days: 'daily', at: '11:00', prompt: 'x' });
+    createAutomation(orbit, { slug: 'plain', title: 'Plain', days: 'daily', at: '09:00', prompt: 'x' });
+    createAutomation(orbit, { slug: 'oncall', title: 'On call', mode: 'call', prompt: 'x' });
+    ['doc-night', 'super-is-1000-aaaaaa', 'super-is-1100-bbbbbb', 'plain', 'oncall'].forEach((slug, i) => {
+      appendThreadEntry(orbit, slug, { runId: at(60 - i).toISOString(), kind: 'agent', text: 'hi', via: 'cli', title: slug, now: at(59 - i) });
+    });
+    appendPostEntry(orbit, 'doc', { title: 'Doc post', text: 'a', now: at(5), home });
+    const none = () => buildThreadsFeed({ home }).posts.filter((p) => p.author.noAgent).map((p) => p.author.slug).sort();
+    expect(none()).toEqual(['plain', 'super-is-1000-aaaaaa', 'super-is-1100-bbbbbb']);
+    expect(buildThreadsFeed({ home }).posts).toHaveLength(6);
+  });
+
+  it('a scheduled run that still waits for his answer says so; a finished one does not', () => {
+    createAutomation(orbit, { slug: 'plain', title: 'Plain', days: 'daily', at: '09:00', prompt: 'x' });
+    const [asks, done] = [at(40).toISOString(), at(30).toISOString()];
+    appendThreadEntry(orbit, 'plain', { runId: asks, kind: 'agent', text: 'Publish it?', via: 'cli', title: 'Asks', now: at(39) });
+    appendThreadEntry(orbit, 'plain', { runId: done, kind: 'agent', text: 'ok', via: 'cli', title: 'Done', now: at(29) });
+    createQuestion(orbit, { slug: 'plain', runFiredAt: asks, kind: 'approval', question: 'Publish it?', sessionId: null } as Parameters<typeof createQuestion>[1]);
+    const posts = buildThreadsFeed({ home }).posts;
+    expect(posts.map((p) => [p.title, p.runWaits])).toEqual([['Done', undefined], ['Asks', true]]);
+  });
+
+  it("a deleted agent's old posts stay in the feed, marked; so does what he handed to it", () => {
+    appendPostEntry(orbit, 'ghost', { title: 'Old report', text: 'a', now: at(20), home });
+    appendPostEntry(orbit, '_owner', { title: 'Check this', text: 'Check this', now: at(10), home, role: 'user', handoffs: [{ id: 'handoff1', target: `member:${ORBIT}/ghost`, intent: 'job' }] });
+    const posts = buildThreadsFeed({ home }).posts;
+    expect(posts.find((p) => p.author.slug === 'ghost')?.author.noAgent).toBe(true);
+    expect(posts.find((p) => p.author.kind === 'owner')?.handed[0]).toMatchObject({ target: `member:${ORBIT}/ghost`, noAgent: true });
   });
 });
