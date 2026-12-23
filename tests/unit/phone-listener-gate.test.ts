@@ -599,6 +599,23 @@ describe('the projects chosen at start (AC16)', () => {
       writeFileSync(roster, JSON.stringify({ sessions: [{ title: 'Totals', kind: 'chat', sessionId: PIN }] }));
       const { tails } = JSON.parse((await request(phonePort, 'GET', '/api/agent/live-chats', H(PROJECT))).body);
       expect(tails[PIN]).toEqual({ lastLine: 'The newer Codex reply.', updatedAt: Date.parse(at) });
+      // The Mac opens it again: the same line and time until something is said, never the opening
+      // moment; and while the first answer is on its way, still not the old Claude reply.
+      const { liveRowLine, seedOfHeldChat } = await import('../../src/server/routes/agent-chat.js');
+      const { registerChat, listChats } = await import('../../src/lib/assistant/chat-registry.js');
+      const seed = seedOfHeldChat(context0(), PIN, THREAD);
+      expect(seed.lastAssistantText).toEqual(['The newer Codex reply.']);
+      const chat = registerChat({ sessionId: PIN, conversationId: PIN, vault: PROJECT, resumed: true, mode: 'chat', seed });
+      try {
+        const entries = () => listChats().filter((c) => c.sessionId === PIN);
+        const idle = { conversationId: PIN, turnStartedAt: null, lastTurnEndedAt: null };
+        expect(entries()).toHaveLength(1);
+        expect(liveRowLine(idle, entries(), context0())).toEqual({ lastLine: 'The newer Codex reply.', updatedAt: Date.parse(at) });
+        chat.userSent('and now?');
+        const now = Date.now();
+        expect(liveRowLine({ ...idle, turnStartedAt: now }, entries(), context0())).toMatchObject({ lastLine: 'The newer Codex reply.' });
+        expect(liveRowLine({ ...idle, turnStartedAt: now }, entries(), context0()).updatedAt).toBeGreaterThanOrEqual(now);
+      } finally { chat.exited(); }
     } finally { for (const f of [roster, old, map, rollout]) rmSync(f, { force: true }); }
   });
 

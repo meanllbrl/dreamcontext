@@ -1937,14 +1937,34 @@ export function liveChatLastLine(entries: readonly Pick<ChatEntry, 'status' | 'p
   return null;
 }
 
-/** A running chat's row line and time: what the registry says, else (a chat the app restored, no
- *  turn yet) its transcript's newest reply, as every other row. */
-function liveRowLine(e: { conversationId: string; turnStartedAt: number | null; lastTurnEndedAt: number | null }, entries: readonly ChatEntry[], contextRoot: string | null): ChatTailWire {
+/** A running chat's row line and time. Until this process has had a turn or a question of its own
+ *  the registry only knows when the chat was opened, so its transcript speaks, as in every other
+ *  row; after that the registry does, and the transcript fills what it does not know. */
+export function liveRowLine(e: { conversationId: string; turnStartedAt: number | null; lastTurnEndedAt: number | null }, entries: readonly ChatEntry[], contextRoot: string | null): ChatTailWire {
   const lastLine = contextRoot ? liveChatLastLine(entries) : null;
   const updatedAt = liveChatUpdatedAt(e, entries);
-  if (!contextRoot || (lastLine && updatedAt)) return { lastLine, updatedAt };
+  const untouched = !e.turnStartedAt && !e.lastTurnEndedAt && entries.every((r) => r.status === 'starting' || r.status === 'gone');
+  if (!contextRoot || (!untouched && lastLine && updatedAt)) return { lastLine, updatedAt };
   const tail = chatTail(contextRoot, e.conversationId);
-  return { lastLine: lastLine ?? tail.line, updatedAt: updatedAt ?? tail.at };
+  return untouched
+    ? { lastLine: tail.line ?? lastLine, updatedAt: tail.at ?? updatedAt }
+    : { lastLine: lastLine ?? tail.line, updatedAt: updatedAt ?? tail.at };
+}
+
+/** What a chat that goes on registers with: its title as before, its newest texts from the session
+ *  its pin runs NOW. The pin's own file is the older one after a /clear, a handoff or a move to
+ *  Codex or Antigravity, and its reply stood in the row until the next one. */
+export function seedOfHeldChat(contextRoot: string, held: string, mapped = ''): ReturnType<typeof seedForConversation> {
+  const seed = seedForConversation(contextRoot, [held, mapped]);
+  const file = chatFileOf(contextRoot, held);
+  if (!file || (file.store === 'claude' && file.id === held)) return seed;
+  const { lastAssistantText: _text, lastAssistantAt: _at, ...rest } = seed;
+  if (file.store === 'claude') {
+    const { title: _title, ...now } = seedForConversation(null, [file.id]);
+    return { ...rest, ...now };
+  }
+  const tail = chatTail(contextRoot, held);
+  return { ...rest, ...(tail.line ? { lastAssistantText: [tail.line] } : {}), ...(tail.at ? { lastAssistantAt: tail.at } : {}) };
 }
 
 /** Where a conversation's words are on this Mac: the session its pin runs now first (after a
@@ -4039,7 +4059,7 @@ export function startChatSession(
   let seed: ReturnType<typeof seedForConversation> = {};
   if (!isAssistant && !card && heldConversation) {
     try {
-      seed = seedForConversation(contextRoot, [heldConversation, pinId ? resolveAgentSession(contextRoot, pinId) : '']);
+      seed = seedOfHeldChat(contextRoot, heldConversation, pinId ? resolveAgentSession(contextRoot, pinId) : '');
     } catch { seed = {}; }
   }
   // A Super crew process's seat (uye-bildirim K3, crew-binding.ts): its binding is written now, by
