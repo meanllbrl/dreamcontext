@@ -80,6 +80,8 @@ import {
   beginNativeTake, endNativeTake, cancelNativeTake, onNativeLevel, probeNativeMic, nativeMicReady,
   nativeInputName, type NativeTake,
 } from './nativeMic';
+import { readMicPermission, type MicPermission } from './micPermission';
+import { logCapture } from './captureLog';
 import { openLiveInput, keepRunning, inputIsDead, DEAD_INPUT_MS, type LiveInput } from './micInput';
 import { recordPhoneEvent } from '../phoneConnLog';
 import { readPhoneMicPermission } from './phoneMicHint';
@@ -263,8 +265,16 @@ export function micFailureMessage(err: unknown): string {
 export function noSignalMessage(device: string | null | undefined): string {
   const name = (device || '').trim();
   return `${name ? `No sound reached the app from "${name}".` : 'No sound reached the app from the microphone.'}`
-    + ' Check the input in System Settings → Sound, or unplug and plug the headset in again.';
+    + ' Check the input in System Settings → Sound, or unplug and plug the headset in again. If it stays silent, quit and reopen the app.';
 }
+
+/** Does macOS refuse this app the microphone? It then delivers zeros, not an error. */
+export function micRefused(p: MicPermission): boolean {
+  return p === 'denied' || p === 'restricted' || p === 'prompt';
+}
+
+export const MIC_REFUSED_MESSAGE =
+  'macOS does not let dreamcontext use the microphone. Allow it in System Settings → Privacy & Security → Microphone.';
 
 /** How far a take has got. See {@link stopVerdict} for why the phase is tracked separately
  *  from "is there a recorder". */
@@ -346,19 +356,24 @@ export function judgeTake(durationMs: number, peakRms: number, noiseRms = Infini
  * exactly as the WebKit path measures its frames: per ~85 ms frame, the loudest and the quietest.
  * A trailing partial frame is ignored, as the graph never delivers one. Pure, so the gate can be
  * checked against real recordings without a microphone.
+ *
+ * The floor is the ROOM, so digital zeros do not count, nor the frames beside them (part zeros):
+ * an input that opens on a few zeros, or was re-opened after two seconds of them (`mic.rs`),
+ * measured a floor of 0, which {@link speechThreshold} reads as "unknown" and answers with its
+ * strictest number. A quiet voice on a raw microphone was then refused as silence.
  */
 export function measureTake(samples: Float32Array, rate: number): { peak: number; floor: number; frames: number } {
   const size = frameSizeFor(rate);
+  const levels: number[] = [];
+  for (let at = 0; at + size <= samples.length; at += size) levels.push(rmsOf(samples.subarray(at, at + size)));
+  const dead = (i: number) => i >= 0 && i < levels.length && levels[i] === 0;
   let peak = 0;
   let floor = Infinity;
-  let frames = 0;
-  for (let at = 0; at + size <= samples.length; at += size) {
-    const level = rmsOf(samples.subarray(at, at + size));
+  levels.forEach((level, i) => {
     peak = Math.max(peak, level);
-    floor = Math.min(floor, level);
-    frames += 1;
-  }
-  return { peak, floor, frames };
+    if (!dead(i - 1) && !dead(i) && !dead(i + 1)) floor = Math.min(floor, level);
+  });
+  return { peak, floor, frames: levels.length };
 }
 
 /**
@@ -1057,6 +1072,12 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
       if (verdict !== 'too-short' && verdict !== 'silent') { setError(noSignalMessage(device)); setDevice(device); }
       setState(verdict === 'too-short' || verdict === 'silent' ? verdict : 'no-signal');
       turnTrace.drop(vault, 'silent');
+      if (verdict === 'silent' || verdict === 'no-signal') {
+        logCapture({
+          verdict, source: 'webkit', device, rate: deviceRate, wallMs: durationMs, peak: peakRef.current,
+          ...(Number.isFinite(floorRef.current) ? { floor: floorRef.current } : {}),
+        });
+      }
       return;
     }
     phaseRef.current = 'uploading';
@@ -1100,43 +1121,52 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
         got = await endNativeTake(id);
       } catch (err) {
         fail(micFailureMessage(err));
+        void readMicPermission().then((permission) => logCapture({ verdict: 'failed', source: 'native', permission }));
         return;
       }
       if (takeRef.current !== take) return;
-      const durationMs = got.rate > 0 ? (got.samples.length / got.rate) * 1000 : 0;
-      const verdict = nativeTakeVerdict(got);
-      if (verdict === 'no-signal') {
-        // Said at once; the device's name follows when the shell gives it, so a slow answer
-        // never leaves the button reading "Listening" after the release.
-        inFlightRef.current = false;
-        phaseRef.current = 'idle';
-        setError(noSignalMessage(null));
-        setState('no-signal');
-        turnTrace.drop(vault, 'silent');
-        void nativeInputName().then((name) => {
-          if (!name || takeRef.current !== take) return;
-          setError(noSignalMessage(name));
-          setDevice(name);
-        });
-        return;
+      try {
+        const durationMs = got.rate > 0 ? (got.samples.length / got.rate) * 1000 : 0;
+        const verdict = nativeTakeVerdict(got);
+        if (verdict !== 'ok') {
+          // Said at once; why (the permission, the device's name) follows when the shell gives it,
+          // so a slow answer never leaves the button reading "Listening" after the release.
+          inFlightRef.current = false;
+          phaseRef.current = 'idle';
+          if (verdict === 'no-signal') setError(noSignalMessage(null));
+          setState(verdict);
+          turnTrace.drop(vault, 'silent');
+          if (verdict === 'too-short') return;
+          const { peak, floor } = measureTake(got.samples, got.rate);
+          void Promise.all([nativeInputName(), readMicPermission()]).then(([name, permission]) => {
+            logCapture({
+              verdict, source: 'native', device: name, permission, rate: got.rate, openedMs: got.openedMs,
+              firstSampleMs: got.firstSampleMs, capturedMs: durationMs, wallMs: got.wallMs, peak, floor,
+            });
+            if (verdict !== 'no-signal' || takeRef.current !== take) return;
+            // macOS hands an app it refuses the microphone plain zeros, not an error.
+            if (micRefused(permission)) { setError(MIC_REFUSED_MESSAGE); return; }
+            if (!name) return;
+            setError(noSignalMessage(name));
+            setDevice(name);
+          });
+          return;
+        }
+        const wav = wavFromTake([got.samples], got.rate);
+        setState('transcribing');
+        const meta: TakeMeta = {
+          source: 'native',
+          rate: got.rate,
+          firstSampleMs: got.firstSampleMs,
+          capturedMs: Math.round(durationMs),
+          wallMs: got.wallMs,
+        };
+        void upload(new Blob([wav as unknown as BlobPart], { type: 'audio/wav' }), meta);
+      } catch {
+        // Anything thrown here would keep the busy guard closed, and every later press refused
+        // without a word, until a restart.
+        fail('That take did not go through. Try again.');
       }
-      if (verdict !== 'ok') {
-        inFlightRef.current = false;
-        phaseRef.current = 'idle';
-        setState(verdict === 'too-short' ? 'too-short' : 'silent');
-        turnTrace.drop(vault, 'silent');
-        return;
-      }
-      const wav = wavFromTake([got.samples], got.rate);
-      setState('transcribing');
-      const meta: TakeMeta = {
-        source: 'native',
-        rate: got.rate,
-        firstSampleMs: got.firstSampleMs,
-        capturedMs: Math.round(durationMs),
-        wallMs: got.wallMs,
-      };
-      void upload(new Blob([wav as unknown as BlobPart], { type: 'audio/wav' }), meta);
     })();
   }, [vault, upload]);
 

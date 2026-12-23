@@ -2,6 +2,11 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [Unreleased]
+
+- **An update no longer pulls the app out from under itself.** The version you have open stays on disk until you reopen the app, so macOS can still check it when it uses the microphone.
+- **Dictation says why it heard nothing.** A refused microphone permission is named, a quiet voice after a slow microphone start is no longer taken for silence, and each such recording leaves one line in the voice log (no audio, no words).
+
 ## [0.50.11] - 2026-12-23
 
 Stable release: sharp pictures and channel follow-through.
