@@ -182,6 +182,7 @@
 .pdf-viewer {
   position: fixed;
   inset: 0;
+  top: var(--window-top);
   /* Level with the image viewer: both are "the thing you opened, over everything else",
      and either may be opened from inside the agent overlay (z-index 1100). */
   z-index: 1200;

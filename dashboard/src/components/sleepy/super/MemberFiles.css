@@ -67,4 +67,4 @@
 .mf-empty-line { margin: 0; max-width: 280px; font-size: var(--font-size-sm); line-height: 20px; color: var(--color-text-secondary); }
 
 /* The side panel opened from here covers the whole window, never squeezed into the panel. */
-.mf-slide-host { position: fixed; inset: 0; z-index: 1000; }
+.mf-slide-host { position: fixed; inset: 0; top: var(--window-top); z-index: 1000; }
