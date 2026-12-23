@@ -401,6 +401,18 @@ export function roomDirs(scope: TelegramScope, target: TelegramTarget, chatId: R
   return { cwd: join(base, 'cwd'), bin: join(base, 'bin'), base };
 }
 
+/** Does any room record of this agent still hold the request? A removed group's record is gone;
+ *  one whose bot is only not connected yet is still here. Unreadable folder: true (nobody can tell). */
+export function roomRecordHolds(scope: TelegramScope, target: TelegramTarget, requestId: string, home: string = homedir()): boolean {
+  let names: string[];
+  const dir = roomsDir(scope, target, home);
+  try { names = readdirSync(dir).filter((n) => n.endsWith('.json')); } catch (err) { return (err as NodeJS.ErrnoException).code !== 'ENOENT'; }
+  return names.some((n) => {
+    const r = readTelegramJson(join(dir, n), home);
+    return r.ok && Array.isArray((r.value as RoomFile | null)?.requests) && (r.value as RoomFile).requests.some((q) => q?.id === requestId);
+  });
+}
+
 /** A group's room goes: its record and its folders. */
 export function removeRoom(scope: TelegramScope, target: TelegramTarget, chatId: RoomKey, home: string = homedir()): void {
   const dir = roomsDir(scope, target, home);

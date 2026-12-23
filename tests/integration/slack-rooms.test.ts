@@ -249,6 +249,25 @@ describe('a new person (criterion 5)', () => {
     expect(await rooms.say({ root, superId: 'main' }, req.id, 'Rapor hazır.')).toMatchObject({ ok: true });
     expect(postsBy(appId).find((p) => p.text === 'Rapor hazır.')).toMatchObject({ thread: ts(1) });
   });
+
+  it('whether a request can still be written to (kanal-sonuc-borcu): open, another Super\'s, too old, its bot not connected yet, its record gone', async () => {
+    await install('super', 'acme Super');
+    const sent = superListens();
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> haftalık raporu hazırla', ts(1)));
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    const id = readRoom(scope, 'super', `slack-${CH}`, home).requests[0].id;
+    await vi.waitFor(() => expect(rooms.requestState(root, 'main', id)).toBe('open'), { timeout: 5000 });
+    await rooms.say({ root, superId: 'main' }, id, 'Başladım.');
+    expect(rooms.requestState(root, 'main', id)).toBe('open');
+    expect(rooms.requestState(root, 'm:atlas', id)).toBe('gone');
+    expect(rooms.requestState(root, 'main', 'zzzzz00000')).toBe('gone');
+    const find = vi.spyOn(rooms.registry, 'findRequest').mockReturnValue(null);
+    expect(rooms.requestState(root, 'main', id)).toBe('wait');
+    find.mockRestore();
+    const clock = vi.spyOn(hub as unknown as { now: () => number }, 'now').mockReturnValue(Date.now() + 4 * 24 * 3_600_000);
+    expect(rooms.requestState(root, 'main', id)).toBe('gone');
+    clock.mockRestore();
+  });
 });
 
 describe('a Slack room request is Slack\'s own (slack-oda-gorunum)', () => {

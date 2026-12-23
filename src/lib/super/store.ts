@@ -8,7 +8,7 @@ import {
   AGENDA_REF, isMemberCardRef, MAIN_MEMBER_CARD_REF, MAX_PAD, PAD_AUTO_WHY, PAD_ID_RE, PAD_SECTIONS, PAD_STAGES, cleanPadText, MAX_OWNER_MARKS_BYTES, OWNER_MARK_KEY_RE, OWNER_MARK_KINDS, type OwnerMark, CHILD_ROWS, CONTAINER_ID_RE, CONTAINER_KINDS, CONTAINER_PLACES, CONTAINER_SHAPES, MAX_BRIEF, MAX_WAIT_KEY, MAX_CONTAINERS, MAX_DISMISSED, MAX_ENDED_CHILDREN,
   MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_REQUEST_RESULT, THREAD_HANDOFF_RE, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
   CONTAINER_SIZES, MAX_START_ERROR, MSG_REF_RE, POOL_ID_RE, QUEUE_ID_RE, QUEUE_KINDS, QUEUE_STATES, STUCK_REASONS, TASK_SLUG_RE, TEAM_JOB_ID_RE, VIEW_MODES, askLine, cleanAskOptions, cleanAskSpec, defaultShape, isMediaKind, MAX_HELD,
-  MAX_OWED_CLOSED, MAX_OWED_MSG_GIST, MAX_OWED_OPEN, MAX_OWED_SAID, MAX_OWED_SAID_HEAD, MAX_SENT, MEMBER_ITEM_OF, OWED_ID_RE, SENT_RE, type SuperOwed,
+  MAX_OWED_CLOSED, MAX_OWED_MSG_GIST, MAX_OWED_OPEN, MAX_OWED_SAID, MAX_OWED_SAID_HEAD, MAX_SENT, MEMBER_ITEM_OF, OWED_ID_RE, MAX_ROOM_SETTLED, ROOM_REF_KEEP_MS, SENT_RE, type SuperOwed, type SuperRoomRef,
   MAX_REFUSAL_INPUT, MAX_REFUSAL_REASON, REFUSAL_SOURCES, REFUSAL_WORD_RE, ROUTINE_FACT_RE, MAX_PROGRESS_JOBS, type ProgressJob, GRANT_SIZES, type GrantOffer, type GrantSize, type RefusalFact,
   OWNER_DELIVERY_STATES, cleanOwnerCardHandle, cleanOwnerResultFact,
   ASK_SHOW_VIAS, ASPECT_MAX, ASPECT_MIN, MAX_ASK_PICTURES, MAX_FORMER_CHILDREN, MAX_ASK_READS, SESSION_ID_RE, SUPER_BRANCH_RE, SUPER_SLUG_RE, SUPER_NOTES, validBase, SUPER_STATE_VERSION, emptySuperState, normalizeGroups, resolvePresent, settlePresentQueue, trimTeamJobs, viewWithout,
@@ -1114,6 +1114,26 @@ function cleanSent(raw: unknown): string[] {
   return out.slice(-MAX_SENT);
 }
 
+/** A channel request's id (telegram/config.ts ROOM_REQUEST_ID_RE). */
+const ROOM_REQUEST_RE = /^[a-z0-9]{10}$/;
+/** A channel's name as a server line prints it between quotes. */
+function cleanRoomTitle(raw: unknown): string {
+  return typeof raw === 'string' ? raw.replace(/[\u0000-\u001f\u007f"<>[\]{}]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 64) : '';
+}
+/** The channel requests written into this Super, the ones past their keep left out. */
+function sanitizeRoomRefs(raw: unknown, now = Date.now()): SuperRoomRef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SuperRoomRef[] = [];
+  for (const r of raw) {
+    if (!isRecord(r) || typeof r.ref !== 'string' || !MSG_REF_RE.test(r.ref) || typeof r.request !== 'string' || !ROOM_REQUEST_RE.test(r.request)) continue;
+    const at = finite(r.at);
+    if (at === undefined || now - at > ROOM_REF_KEEP_MS || out.some((x) => x.ref === r.ref)) continue;
+    const settled = (Array.isArray(r.settled) ? r.settled : []).filter((x): x is string => typeof x === 'string' && (SESSION_ID_RE.test(x) || TEAM_JOB_ID_RE.test(x))).slice(-MAX_ROOM_SETTLED);
+    out.push({ ref: r.ref, request: r.request, room: cleanRoomTitle(r.room), at, ...(settled.length ? { settled } : {}) });
+  }
+  return out;
+}
+
 /** The owed ledger (owed.ts): every well-formed open debt (up to MAX_OWED_OPEN, newest), the
  *  newest MAX_OWED_CLOSED closed ones; ids unique; refs, gists and stamps to their shapes. */
 function sanitizeOwed(raw: unknown): SuperOwed[] {
@@ -1122,7 +1142,9 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
   const ids = new Set<string>();
   for (const d of raw) {
     if (!isRecord(d) || typeof d.id !== 'string' || !OWED_ID_RE.test(d.id) || ids.has(d.id)) continue;
-    if (d.kind !== 'msg' && d.kind !== 'result' && d.kind !== 'step') continue;
+    if (d.kind !== 'msg' && d.kind !== 'result' && d.kind !== 'step' && d.kind !== 'room') continue;
+    // A channel debt with no request names nothing `room say` could close.
+    if (d.kind === 'room' && !(typeof d.request === 'string' && ROOM_REQUEST_RE.test(d.request))) continue;
     if (typeof d.ref !== 'string' || !MSG_REF_RE.test(d.ref)) continue;
     const seq = finite(d.seq);
     const at = finite(d.at);
@@ -1158,6 +1180,11 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
     }
     const marked = finite(d.marked);
     if (d.kind === 'msg' && marked !== undefined && marked > 0) out.marked = marked;
+    if (d.kind === 'room') {
+      out.request = d.request as string;
+      out.room = cleanRoomTitle(d.room);
+      if (typeof d.result === 'string' && MSG_REF_RE.test(d.result)) out.result = d.result;
+    }
     // A step debt's place (K2): malformed fields drop one by one, never the debt.
     if (d.kind === 'step') {
       if (isWhereTarget(d.target)) out.target = d.target;
@@ -1168,7 +1195,7 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
     if (isRecord(d.closed)) {
       const cat = finite(d.closed.at);
       const by = d.closed.by;
-      if (cat !== undefined && (by === 'mark' || by === 'owner' || by === 'takeback' || by === 'done')) out.closed = { at: cat, by };
+      if (cat !== undefined && (by === 'mark' || by === 'owner' || by === 'takeback' || by === 'done' || by === 'gone')) out.closed = { at: cat, by };
     }
     // A debt an "Unclear? Ask again" / "Already answered" tap opened before 2026-11-15: its gist is
     // a bare "…", nothing the Super can answer under its ref. Healed on read: closed by his hand.
@@ -1244,6 +1271,7 @@ export function sanitizeSuperState(input: unknown, opts: SanitizeOpts = {}): Sup
   // Never below a debt it holds: a later debt can never take an id in use.
   const owedSeq = Math.max(rawOwedSeq !== undefined && rawOwedSeq > 0 && rawOwedSeq < 1e9 ? Math.floor(rawOwedSeq) : 0, ...owed.map((d) => d.seq));
   const owedSince = finite(raw.owedSince);
+  const roomRefs = sanitizeRoomRefs(raw.roomRefs);
   const ownerLanguage = asOwnerLanguage(raw.ownerLanguage);
   // The presentation queue settles against the cards, and may open its next item (types.ts).
   // An item whose picture question is over (done, or gone from the queue) or that waited unseen too
@@ -1296,6 +1324,7 @@ export function sanitizeSuperState(input: unknown, opts: SanitizeOpts = {}): Sup
     ...(owed.length ? { owed } : {}),
     ...(owedSeq ? { owedSeq } : {}),
     ...(owedSince !== undefined && owedSince > 0 ? { owedSince } : {}),
+    ...(roomRefs.length ? { roomRefs } : {}),
     ...(returnsAsked ? { returnsAsked } : {}),
     ...(ownerLanguage ? { ownerLanguage } : {}),
     ...(raw.movedPastDone === true ? { movedPastDone: true as const } : {}),

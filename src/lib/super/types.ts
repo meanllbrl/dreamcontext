@@ -1956,6 +1956,8 @@ export interface SuperState {
   /** What the Super still owes the owner (owed.ts): every open debt, the newest MAX_OWED_CLOSED
    *  closed ones. Absent = none. */
   owed?: SuperOwed[];
+  /** The channel requests written into this Super (`SuperRoomRef`). Absent until the first. */
+  roomRefs?: SuperRoomRef[];
   /** The last debt number handed out (`o<owedSeq>`, its `seq`): monotonic. */
   owedSeq?: number;
   /** When this record started keeping debts (the first write after the upgrade): an item older
@@ -2018,7 +2020,14 @@ export interface SuperOwed {
   /** `step` (K2): a job finished short of the place the owner wants it (`target`): the last
    *  step (publish, merge, deploy, look on the phone) is owed. No section of the Super closes it;
    *  only the step really done, his answer on the card linked to it (`card`), or his drop. */
-  kind: 'msg' | 'result' | 'step';
+  kind: 'msg' | 'result' | 'step' | 'room';
+  /** A `room` debt (kanal-sonuc-borcu): a job a channel request started finished, and the channel has
+   *  not heard it. Its request (`super room say <request>`), the channel, and a hash of the result
+   *  told (the same result again owes nothing). Closed only by a `room say` that went through after
+   *  it opened (`done`), his drop, his take-back, or a request nobody can write to any more (`gone`). */
+  request?: string;
+  room?: string;
+  result?: string;
   /** A `step` debt: where he wants it, where it stands, and what nobody looked at. */
   target?: WhereTarget;
   where?: WhereAt;
@@ -2050,7 +2059,7 @@ export interface SuperOwed {
   parked?: 'stop' | 'limit';
   parkedAt?: number;
   /** `done`: a step debt whose step went (the job reached its target, or its push or deploy went). */
-  closed?: { at: number; by: 'mark' | 'owner' | 'takeback' | 'done' };
+  closed?: { at: number; by: 'mark' | 'owner' | 'takeback' | 'done' | 'gone' };
   /** A `msg` debt: his questions that were open beside this message (queue ids: the Super's own
    *  `ask`, a child's question put to him). The Super reads his words against each and decides:
    *  they answer it (`super queue answer`) or not (`super queue keep`). While one is undecided and
@@ -2064,6 +2073,23 @@ export interface SuperOwed {
    *  `tmp/agent-drops/`, checked at intake and again before any copy). At most 8. */
   pictures?: string[];
 }
+/**
+ * A channel request (Slack channel, Telegram group) written into this Super: the message ref its
+ * jobs carry as their `origin`, and the request a `super room say` names. Late files of a request
+ * are a second ref of the same request.
+ */
+export interface SuperRoomRef {
+  ref: string;
+  request: string;
+  room: string;
+  at: number;
+  /** The jobs (child or team job ids, newest) whose result it heard or he dropped: such a job, moved
+   *  on by another message later, is no longer its. Per job: one job's `room say` settles no other. */
+  settled?: string[];
+}
+/** How long a request's ref is remembered (longer than any follow-up is taken, runner.ts). */
+export const ROOM_REF_KEEP_MS = 14 * 24 * 3_600_000;
+export const MAX_ROOM_SETTLED = 40;
 export const OWED_ID_RE = /^o[1-9][0-9]{0,8}$/;
 /** Closed debts the record keeps (newest). Every open one is kept up to MAX_OWED_OPEN. */
 export const MAX_OWED_CLOSED = 40;

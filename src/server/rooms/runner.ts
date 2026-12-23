@@ -47,7 +47,7 @@ import { superMediaRoots } from '../telegram/media-roots.js';
 import { quickReadable } from '../../lib/whiteboards/quick-readable.js';
 import { resultLine } from '../../lib/whiteboards/quick-edit.js';
 import {
-  ROOM_REQUEST_ID_RE, readRoom, removeRoom, roomDirs, telegramBase, writeJsonUnder, writeRoom, type RoomFile, type RoomKey, type RoomRequest,
+  ROOM_REQUEST_ID_RE, readRoom, removeRoom, roomDirs, roomRecordHolds, scopeOfContextRoot, telegramBase, writeJsonUnder, writeRoom, type RoomFile, type RoomKey, type RoomRequest,
 } from '../../lib/telegram/config.js';
 import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import type { UploadFile } from '../../lib/telegram/transport.js';
@@ -65,6 +65,8 @@ import { roomIdentity } from '../telegram/identity.js';
 import { appChatRefusal } from '../../lib/apps/chat-store.js';
 import { telegramOwnText, type ActiveBinding, type TelegramHub } from '../telegram/hub.js';
 import type { SuperId } from '../../lib/super/types.js';
+import { memberOfSuperId } from '../../lib/super/store.js';
+import type { RoomRequestState } from '../../lib/super/inbox.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
 import { ACCESS_SCOPE_RE, personOf, readAccess, writeAccess, type AccessLine } from '../../lib/access/profiles.js';
 import { coveredByGrants, domainNames, gateVerdict, isDomainId, judgeLines, missingDomains, scopeLines, type DomainId, type DomainMap, type MessageDomain } from '../../lib/access/domains.js';
@@ -1316,6 +1318,18 @@ export class RoomRunner {
     if (!sup || resolve(sup.root) !== resolve(caller.root) || !c.agent.usable()) return unknown;
     if (req.superId !== caller.superId) return { ok: false, status: 403, error: 'not_your_request', message: 'this group request went to another Super' };
     return { ok: true, c, req };
+  }
+
+  /** Can `say` still write to this request, for the Super that owes its channel a result? The same
+   *  checks as `say`, read only. A room that is only not connected right now is `wait`. */
+  requestState(root: string, superId: SuperId, requestId: string): RoomRequestState {
+    const found = this.registry.findRequest(requestId, this.hub.home);
+    if (!found) return roomRecordHolds(scopeOfContextRoot(root), memberOfSuperId(superId) ?? 'super', requestId, this.hub.home) ? 'wait' : 'gone';
+    const { carrier: c, req } = found;
+    if (req.superId !== superId || req.status === 'refused') return 'gone';
+    if (this.hub.now() - req.at > FOLLOW_UP_KEEP_MS || c.title() === null) return 'gone';
+    // `open` / `held`: its turn is being delivered this moment, or it waits on his press.
+    return (req.status === 'approved' || req.status === 'done') && c.live() && this.requestOf({ root, superId }, requestId).ok ? 'open' : 'wait';
   }
 
   /**

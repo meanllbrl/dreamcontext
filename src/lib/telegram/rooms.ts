@@ -284,6 +284,14 @@ export function roomRequestHeader(h: { id: string; via: 'slack' | 'telegram'; ro
   return `[Room request id=${h.id} via=${h.via} room="${q(h.room)}" from="${q(h.from)}"]`;
 }
 
+/** The channel request a turn is: the id the hub drew for it (`entry`, never the text's own word),
+ *  its channel's name from the server's header on the first line. Null for any other turn. */
+export function roomRequestOf(entry: { kind?: string; requestId?: string } | null, text: string): { request: string; room: string } | null {
+  if (entry?.kind !== 'room-request' || !entry.requestId) return null;
+  const h = ROOM_REQUEST_HEADER_RE.exec(text.split('\n', 1)[0]);
+  return h?.[1] === entry.requestId ? { request: h[1], room: h[3] } : null;
+}
+
 /**
  * The turn the owner's Onayla writes into the bot's own Super (D7): who asked where, that he
  * approved, the request id, and the words EXACTLY as his card showed them, fenced as data (never a
