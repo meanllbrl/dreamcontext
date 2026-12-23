@@ -231,11 +231,7 @@
 .aiteam-you { white-space: pre-wrap; overflow-wrap: anywhere; }
 .aiteam-you-app { display: block; margin-bottom: var(--space-1); font-size: var(--font-xs, 12px); opacity: 0.75; }
 
-/* ── Chat's typography: the conversation reads at Chat's own size and leading ──
-   The posts reuse the channel's atoms, which set a smaller channel size; here the reader is in a
-   conversation, so prose, lists and the owner's bubble (cards.css, untouched) read like Chat. */
-.aiteam-col .agent-msg-md .md-preview .markdown-body,
-.aiteam-col .agent-msg-md .md-preview .markdown-body li { font-size: var(--chat-text); line-height: var(--chat-line-height); }
+/* The reading size of the words is the shared answer style (`AgentProse reading`). */
 .aiteam-col .agent-msg-name { font-size: var(--font-size-sm); }
 
 /* ── the agent at work: its face, its name, and Chat's working indicator under them ── */

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTheme } from '../../../context/ThemeContext';
 import { useI18n } from '../../../context/I18nContext';
 import { useVaultId } from '../../../context/VaultContext';
@@ -57,33 +57,40 @@ export function PresentRow({ row, session }: { row: Row; session: string }) {
 }
 
 /**
- * The glass phone's inline preview of what an agent presented (plan pwa-liquid-glass D17, pwa-04
+ * The inline preview of what an agent presented (plan pwa-liquid-glass D17, pwa-04
  * "agent-shows"): the files as themselves under the answer, one big, two to four in a 2x2 grid,
  * "+n" on the fourth. A picture is its own copy (sized for the cell, never megabytes over the
  * tunnel), a clip its first frame, anything else its kind's mark. A tap on a cell opens the
- * full-screen viewer at that file. Shared by a chat's `present` row and the Super's turn cards.
+ * full-screen viewer at that file. Shared by a chat's `present` row and the Super's turn cards on
+ * the glass phone, and by a message's own files (`AnswerFiles`) on both.
  */
-export function PresentPreview({ cards, title, vault, session, onOpen }: {
+export function PresentPreview({ cards, title, vault, session, onOpen, missing }: {
   cards: ReadonlyArray<{ path: string; kind: string }>;
   title: string;
   vault: string | null;
   session?: string | null;
   onOpen: (index: number) => void;
+  /** What stands in the cell of a picture that did not load (gone, refused), instead of its kind's
+   *  mark. The cell keeps its room, so nothing around it moves. */
+  missing?: (path: string) => ReactNode;
 }) {
+  const [lost, setLost] = useState<ReadonlySet<string>>(() => new Set());
   if (!cards.length) return null;
   const shown = cards.slice(0, cards.length > 1 ? 4 : 1);
   return (
     <div className="pg-present-preview" role="group" aria-label={title} data-count={shown.length} data-testid="chat-present-preview">
-      {shown.map((c, i) => (
+      {shown.map((c, i) => (missing && lost.has(c.path) ? (
+        <div key={c.path} className="pg-present-preview-cell pg-present-preview-missing">{missing(c.path)}</div>
+      ) : (
         <button key={c.path} type="button" className="pg-present-preview-cell" data-kind={c.kind}
           aria-label={`${title} ${i + 1}/${cards.length}`} onClick={() => onOpen(i)}>
           {c.kind === 'video'
             // The first frame: the clip's own bytes, read only as far as that frame.
             ? <video src={`${agentFileUrl(vault, c.path, { raw: true, session })}#t=0.1`} muted playsInline preload="metadata" />
-            : <PreviewPicture vault={vault} path={c.path} kind={c.kind} session={session} />}
+            : <PreviewPicture vault={vault} path={c.path} kind={c.kind} session={session} onMissing={missing && c.kind === 'image' ? (path) => setLost((s) => new Set(s).add(path)) : undefined} />}
           {i === 3 && cards.length > 4 && <span className="pg-present-more">+{cards.length - 4}</span>}
         </button>
-      ))}
+      )))}
     </div>
   );
 }
@@ -101,7 +108,7 @@ export function hasPreviewPicture(kind: string, path: string): boolean {
  * asks only the tiles on screen, and a page's first draw (a second or two, once) never holds up
  * the chat.
  */
-function PreviewPicture({ vault, path, kind, session }: { vault: string | null; path: string; kind: string; session?: string | null }) {
+function PreviewPicture({ vault, path, kind, session, onMissing }: { vault: string | null; path: string; kind: string; session?: string | null; onMissing?: (path: string) => void }) {
   const { resolved } = useTheme();
   const can = hasPreviewPicture(kind, path);
   // A page is drawn in the theme on screen; a picture or a PDF is itself in both.
@@ -114,7 +121,7 @@ function PreviewPicture({ vault, path, kind, session }: { vault: string | null; 
     <>
       {state === 'loading' && <span className="pg-present-preview-skeleton" aria-hidden="true" />}
       <img src={src} alt="" loading="lazy" decoding="async" data-state={state}
-        onLoad={() => setSeen({ src, state: 'ready' })} onError={() => setSeen({ src, state: 'none' })} />
+        onLoad={() => setSeen({ src, state: 'ready' })} onError={() => { setSeen({ src, state: 'none' }); onMissing?.(path); }} />
     </>
   );
 }

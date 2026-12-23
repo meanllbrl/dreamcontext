@@ -25,3 +25,90 @@
 .chat-present-show:hover { background: var(--color-bg-tertiary); }
 .chat-present-show:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 .chat-live-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--color-success); }
+
+/* The cards a Super turn put on the stage, under its answer (TurnCardTiles, owner 2026-11-08):
+   the composer's own picture chip (its accent tint and ring, cards.css `.is-sent`), set as a LOW
+   row item: a 32px thumbnail or kind icon, the name on one line, wrapping under the answer. */
+.super-turn-cards {
+  /* The answer's full width, never its widest chip's: in the presentation's narrow chat column a
+     long title ellipsizes inside the column instead of running past it (measured 2026-11-08). */
+  align-self: stretch;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-1);
+}
+.super-turn-chip { display: flex; min-width: 0; max-width: 100%; }
+/* As wide as its title needs, up to the cap; only a really long title ellipsizes (its full title on
+   hover). margin 0: the inline chip's small negative side margins, inherited here, were subtracted
+   from the chip's own width, so every title lost its last letters (measured 2026-11-08: 2.8px short). */
+.super-turn-chip .chat-cmp-hl-img {
+  display: block;
+  margin: 0;
+  max-width: min(320px, 100%);
+  height: 44px;
+  padding: 6px 12px 6px 6px;
+  line-height: 32px;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: var(--radius-md);
+}
+.super-turn-chip .chat-cmp-hl-thumb {
+  display: inline-block;
+  width: 32px;
+  height: 32px;
+  margin-right: var(--space-1);
+  padding: 0;
+  vertical-align: top;
+  overflow: hidden;
+  font-size: var(--font-size-base);
+  color: transparent;
+}
+.super-turn-card-closed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 44px;
+  padding: 0 var(--space-3);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+}
+.super-turn-card-closed-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); }
+
+/* The picture group off the glass phone (phoneChat.css draws it there): the same cells, at a size
+   that suits a column of text. Its room is set by how many pictures there are, never by a picture
+   that has yet to load. */
+body:not([data-phone-glass]) .pg-present-preview {
+  display: grid; gap: 3px; width: min(420px, 100%); overflow: hidden;
+  border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-secondary);
+}
+body:not([data-phone-glass]) .pg-present-preview:not([data-count='1']) { grid-template-columns: 1fr 1fr; }
+body:not([data-phone-glass]) .pg-present-preview-cell {
+  position: relative; display: block; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; overflow: hidden;
+  background: var(--color-bg-tertiary); color: var(--color-text-secondary); font: inherit; cursor: zoom-in;
+}
+body:not([data-phone-glass]) .pg-present-preview-cell:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+/* A tall page shows its top (its title, its first lines), never a slice of its middle. */
+body:not([data-phone-glass]) .pg-present-preview-cell :is(img, video) { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+body:not([data-phone-glass]) .pg-present-preview-cell img[data-state='loading'] { position: absolute; inset: 0; opacity: 0; }
+body:not([data-phone-glass]) .pg-present-preview-glyph { display: grid; place-items: center; width: 100%; height: 100%; font-weight: var(--font-weight-bold); }
+body:not([data-phone-glass]) .pg-present-more {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--color-bg) 70%, transparent); color: var(--color-text); font-size: var(--font-size-lg); font-weight: var(--font-weight-bold);
+}
+/* Beside a message, on both: the group's height is known before a picture arrives. */
+.answer-files .pg-present-preview { width: min(420px, 100%); flex: none; }
+.answer-files .pg-present-preview[data-count='1'] { aspect-ratio: 4 / 3; }
+body .answer-files .pg-present-preview[data-count='2'] { aspect-ratio: 3 / 2; }
+.answer-files .pg-present-preview:is([data-count='3'], [data-count='4']) { aspect-ratio: 1; }
+body .answer-files .pg-present-preview .pg-present-preview-skeleton { height: 100%; aspect-ratio: auto; }
+body .answer-files .pg-present-preview-missing { display: grid; place-items: center; padding: var(--space-2); cursor: default; }
+body .answer-files .pg-present-preview-missing .chat-md-blocked { max-width: 100%; flex-wrap: wrap; justify-content: center; }
+/* One or two are seen whole (a wide chart, a tall page); three or four show their tops. */
+body .answer-files .pg-present-preview:is([data-count='1'], [data-count='2']) .pg-present-preview-cell { background: var(--color-bg); }
+body .answer-files .pg-present-preview:is([data-count='1'], [data-count='2']) .pg-present-preview-cell :is(img, video) { height: 100%; object-fit: contain; object-position: center; }

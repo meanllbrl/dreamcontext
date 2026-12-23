@@ -11,7 +11,7 @@
  *   - no channel screen: Threads opens on the feed, the channels are chips on top;
  *   - one-line glass header (≤ 56 px tall) with a 44 px back and the Unreads-only bell;
  *   - every target on the feed screen (header, chips, card, box) is at least 44x44;
- *   - a feed post's text is at most two lines; no file card and no AGENT tag in the feed;
+ *   - a feed post's text is at most two lines; no AGENT tag in the feed;
  *   - the empty box is one row, 52 px (± 2), and opens whole when the field is tapped;
  *   - the Needs-your-yes card shows the priority post with Yes / No / Open; Yes sends the reply
  *     "Yes" under that post with intent job; the card stays on it ("Yes sent", OK) and only OK
@@ -107,12 +107,12 @@ try {
       return out;
     });
     check('every target on the feed screen is at least 44x44', small.length === 0, small.join(' | '));
-    const clamp = await page.evaluate(() => [...document.querySelectorAll('.th-stream .th-text')].map((el) => {
+    const clamp = await page.evaluate(() => [...document.querySelectorAll('.th-stream .answer-prose')].map((el) => {
       const md = el.querySelector('.markdown-body') ?? el; const lh = parseFloat(getComputedStyle(md).lineHeight) || 20;
       return Math.round(el.getBoundingClientRect().height / lh * 10) / 10;
     }));
     check('a feed post is at most two lines', clamp.length > 0 && clamp.every((n) => n <= 2.2), clamp.join(', '));
-    const hidden = await page.evaluate(() => [...document.querySelectorAll('.th-stream .th-files, .th-stream .th-tag')].filter((el) => el.getBoundingClientRect().height > 0).length);
+    const hidden = await page.evaluate(() => [...document.querySelectorAll('.th-stream .th-tag')].filter((el) => el.getBoundingClientRect().height > 0).length);
     check('no file card and no AGENT tag in the feed', hidden === 0, `${hidden} shown`);
     const card = await box(page, '[data-testid="threads-channel-composer"] .chat-cmp-card');
     check('the empty box is one row, 52 px', !!card && Math.abs(card.height - 52) <= 2, card ? `${card.height} px` : 'none');

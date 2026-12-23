@@ -48,25 +48,35 @@ async function fixtures(browser) {
   await p.close();
 }
 
-async function openThread(page) {
+/** A post's drawn files: the picture group's cells and the chips (the phone draws a PDF as a cell too). */
+const files = (root) => root.locator('.pg-present-preview-cell, [data-testid="answer-file"]');
+const fileOf = (root, name) => root.locator(`.pg-present-preview-cell:has(img[src*="${name}"]), [data-testid="answer-file"]:has-text("${name}")`).first();
+
+async function openThread(page, tag) {
+  if (tag === 'phone') { // the phone's Threads is a list of senders; a row opens their conversation
+    await page.locator('[data-testid^="threads-row-"]:visible .pg-chat-row').first().click();
+    const post = page.locator('[data-testid="threads-chat-post"]').filter({ hasText: TITLE }).first();
+    await until(page, async () => (await files(post).count()) >= 2, 10000);
+    return post;
+  }
   const card = page.locator('[data-testid="threads-post"]').filter({ hasText: TITLE }).first();
   await until(page, async () => (await card.count()) === 1, 20000);
   await card.locator('[data-testid="threads-post-title"]').click();
   const panel = page.locator('[data-testid="threads-thread-panel"]');
-  await until(page, async () => (await panel.locator('[data-testid="threads-file"]').count()) >= 2, 10000);
+  await until(page, async () => (await files(panel).count()) >= 2, 10000);
   return panel;
 }
 
 async function walk(page, tag) {
-  const panel = await openThread(page);
-  check(`${tag}: the thread shows the post with its two file cards`, (await panel.locator('[data-testid="threads-file"]').count()) === 2);
+  const panel = await openThread(page, tag);
+  check(`${tag}: the thread shows the post with its two files`, (await files(panel).count()) === 2);
   const reads = [];
   page.on('request', (r) => { if (/\/api\/(graph\/content|agent\/file)/.test(r.url())) reads.push(r.url()); });
   await page.waitForTimeout(900);
   await shot(page, `result-${tag}-1-thread.png`);
   // The PDF card.
-  await panel.locator('[data-testid="threads-file"]').filter({ hasText: 'status-1400.pdf' }).click();
-  const pdf = page.locator('iframe[src*="status-1400.pdf"], object[data*="status-1400.pdf"], embed[src*="status-1400.pdf"]');
+  await fileOf(panel, 'status-1400.pdf').click();
+  const pdf = page.locator('iframe[src*="status-1400.pdf"], object[data*="status-1400.pdf"], embed[src*="status-1400.pdf"], [data-testid="pdf-pages"] .pdf-page[data-drawn]');
   check(`${tag}: the PDF card opens the PDF viewer`, await until(page, async () => (await pdf.count()) > 0, 10000), await page.locator('body').innerText().then((s) => s.slice(0, 300)));
   check(`${tag}: …reading the file from harbor`, reads.some((u) => u.includes('vault=harbor') && u.includes('status-1400.pdf')), reads.join('\n'));
   await page.waitForTimeout(2500);
@@ -83,8 +93,8 @@ async function walk(page, tag) {
   await page.locator('[aria-label="Close"]:visible').first().click().catch(() => {});
   await until(page, async () => (await pdf.count()) === 0, 5000);
   // The picture card.
-  await panel.locator('[data-testid="threads-file"]').filter({ hasText: 'hourly-chart.png' }).click();
-  const img = page.locator('img[src*="hourly-chart.png"]');
+  await fileOf(panel, 'hourly-chart.png').click();
+  const img = page.locator('img[src*="hourly-chart.png"]:not(.pg-present-preview img)');
   check(`${tag}: the picture card opens the picture viewer`, await until(page, async () => (await img.count()) > 0 && await img.first().evaluate((el) => el.naturalWidth > 0), 10000));
   await page.waitForTimeout(600);
   await shot(page, `result-${tag}-3-picture.png`);
@@ -146,8 +156,7 @@ async function main() {
     const entry = phone.locator('[data-testid="pg-tab-threads"]:visible, [data-testid="pg-threads"]:visible').first();
     check('phone: the Threads entry shows', await until(phone, async () => entry.isVisible().catch(() => false), 25000));
     await entry.click();
-    const feedCard = phone.locator('[data-testid="threads-post"]').filter({ hasText: TITLE }).first();
-    check('phone: the feed lists harbor\'s post with its file cards', await until(phone, async () => (await feedCard.locator('[data-testid="threads-file"]').count()) === 2, 15000));
+    check('phone: the list shows harbor\'s post', await until(phone, async () => (await phone.locator('[data-testid^="threads-row-"]').filter({ hasText: TITLE }).count()) > 0, 15000));
     await shot(phone, 'result-phone-0-feed.png');
     await walk(phone, 'phone');
 

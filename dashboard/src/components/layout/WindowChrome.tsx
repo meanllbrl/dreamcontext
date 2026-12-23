@@ -210,6 +210,11 @@ export interface ChromeApi {
   places: PlaceHistory | null;
   /** "acme · Boards · Launch plan": how a place is named on screen. */
   placeLabel(place: Place): string;
+  /** The Threads window is in front: the active project stands down but keeps its title bar
+   *  (`NewShellControls`), with nothing in it lit. */
+  threadsShown: boolean;
+  /** Bring back the project under the Threads window, as it was. */
+  leaveThreads(): void;
   /** Tek-kenar C2: the project being prepared for a move (its sidebar row shows busy), or null. */
   preparingVault: string | null;
   /** Tek-kenar C4: the sidebar's "Search boards…", read by the embedded board explorer. */
@@ -252,6 +257,8 @@ const DETACHED_CHROME: ChromeApi = {
   registered: [],
   places: null,
   placeLabel: (place: Place) => place.vault,
+  threadsShown: false,
+  leaveThreads: () => {},
   preparingVault: null,
   sidebarQuery: '',
   seedBoards: () => {},
@@ -1214,7 +1221,11 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     setShownPages((prev) => (prev[vault]?.page === page && prev[vault]?.chatOpen === chatOpen ? prev : { ...prev, [vault]: { page, chatOpen } }));
   }, []);
   const activeShown = activeVault ? shownPages[activeVault] : undefined;
-  const sidebarModeNow: SidebarMode = sidebarMode({ onChat: activeOnChat || !!activeShown?.chatOpen, page: activeShown?.page });
+  const [globalShown, setGlobalShown] = useState(false);
+  const [threadsShown, setThreadsShownState] = useState(false);
+  // Global team and Threads belong to no page: over a page (back, a notification) the sidebar is the
+  // whole one, since only that has their rows, and the one in front must be the selected row.
+  const sidebarModeNow: SidebarMode = sidebarMode({ onChat: activeOnChat || !!activeShown?.chatOpen || globalShown || threadsShown, page: activeShown?.page });
   const navMode = newShell && !deviceShell && sidebarModeNow !== 'chat';
   const boardsMode = newShell && !deviceShell && sidebarModeNow === 'boards';
   const [boardQuery, setBoardQuery] = useState('');
@@ -1559,14 +1570,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
    *  its chats live on; in front while `globalShown`. It is never the `activeVault` (that feeds
    *  layout prefs and the drawer): the project instances stand down while it is shown, and any
    *  move to a project (a drawer row, the picker, a Team, back/forward) brings that project back. */
-  const [globalShown, setGlobalShown] = useState(false);
   const globalShownRef = useRef(false);
   globalShownRef.current = globalShown;
   const [globalNonce, setGlobalNonce] = useState(0);
   /** The Threads window (plan threads, W2): the Global team window's pattern, cross-project and
    *  never the `activeVault`; mounted at its first open and kept, in front while `threadsShown`.
    *  The two windows exclude each other, and every move to a project brings that project back. */
-  const [threadsShown, setThreadsShownState] = useState(false);
   const threadsShownRef = useRef(false);
   threadsShownRef.current = threadsShown;
   const [threadsNonce, setThreadsNonce] = useState(0);
@@ -2132,12 +2141,13 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       open, activeVault, addTab, activate, closeTab, detachToWindow, zoom, setZoom: setZoomLevel, openChatRow, deviceChats, openHistory, dismissDrawer: dismissFloating,
       queueDrawerIntent: (vault: string, intent: DrawerIntent) => { void trackedIntent(vault, intent); },
       goToPlace, switchTo, reportShown, phoneLanded, history, projects: railProjects, registered: projectOrder, places, placeLabel,
+      threadsShown, leaveThreads,
       preparingVault: preparing?.vault ?? null,
       sidebarQuery: boardQuery,
       seedBoards,
     }),
     [open, activeVault, addTab, activate, closeTab, detachToWindow, zoom, setZoomLevel, openChatRow, deviceChats, openHistory, dismissFloating, trackedIntent,
-      goToPlace, switchTo, reportShown, phoneLanded, history, railProjects, projectOrder, places, placeLabel, preparing?.vault, boardQuery, seedBoards],
+      goToPlace, switchTo, reportShown, phoneLanded, history, railProjects, projectOrder, places, placeLabel, threadsShown, leaveThreads, preparing?.vault, boardQuery, seedBoards],
   );
   const consumeDrawerIntent = useCallback((vault: string, nonce: number) => {
     gate.consumed(vault, nonce);
@@ -2319,7 +2329,6 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
           {!glass && <Part of="deskChrome" render={({ TitleBar }) => <TitleBar
             activeVault={activeVault}
             globalShown={globalShown}
-            threadsShown={threadsShown}
             rows={pickerRows}
             pickerOpen={pickerOpen}
             onNewProject={() => { setPickerOpen(false); setNewProjectOpen(true); }}

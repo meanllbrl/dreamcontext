@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   channelErrorKey, channelNameError, channelPurposeError, columnCounts, detailPath, EMPTY_FILTERS, feedPath,
-  fileCard, filterOptions, handedLine, isHidden, mentionRows, mentionsIn, openedOn, pendingYes, phoneBack, phoneChannelChips, postChannel,
+  filterOptions, handedLine, isHidden, mentionRows, mentionsIn, openedOn, pendingYes, phoneBack, phoneChannelChips, postChannel,
   replyFoot, rowsAsPeerMentions, sayMentions, streamItems, threadsLines, threadsReplyCount, threadsRowState,
   bindIntent, intentFor, PENDING_INTENT_MS, sayErrorKey, selectionGone, threadsCountLabel, withCreatedChannel,
   type ChannelSummary, type FeedHanded, type FeedPost, type ThreadDetail, type ThreadTarget,
@@ -273,9 +273,9 @@ describe('a post is data (C1)', () => {
     expect(postAsData(fakeFence)).toContain('`<b>`');
     expect(threadsBody(midLine)).not.toMatch(/<style/i);
   });
-  it('the title is plain text and the body is made safe in ONE place, the row itself', () => {
+  it('the title is plain text and the body is made safe in ONE place, the row\'s content', () => {
     const msg = src('components/threads/ThreadMessage.tsx');
-    const block = msg.slice(msg.indexOf('export function ThreadPostMessage'));
+    const block = msg.slice(msg.indexOf('export function ThreadContent'));
     expect(block).toMatch(/\{title && <div className="th-title"[^>]*>\{title\}<\/div>\}/);
     expect(block).toMatch(/const shown = useMemo\(\(\) => threadsBody\(body, mentions\), \[body, mentions\]\);/);
     expect(block).toMatch(/<MarkdownPreview content=\{shown\} \/>/);
@@ -289,11 +289,6 @@ describe('a post is data (C1)', () => {
     }
     // The regex split is gone from the model.
     expect(src('components/threads/threadsModel.ts')).not.toMatch(/noRawHtml|```\[\\s\\S\]/);
-  });
-  it('file cards name the file and its type', () => {
-    expect(fileCard('reports/recall-check.html')).toEqual({ name: 'recall-check.html', type: 'HTML' });
-    expect(fileCard('docs/summary.pdf')).toEqual({ name: 'summary.pdf', type: 'PDF' });
-    expect(fileCard('notes/README')).toEqual({ name: 'README', type: 'File' });
   });
 });
 
@@ -604,12 +599,18 @@ describe('both themes from tokens (criterion 16)', () => {
 });
 
 describe('wave check additions', () => {
-  it('the title bar shows the bell and "Threads" while the window is in front', () => {
+  it('the title bar keeps the project and its tabs while the window is in front, none of them lit', () => {
     const bar = src('components/layout/newshell/TitleBar.tsx');
-    expect(bar).toMatch(/threadsShown \? \(/);
-    expect(bar).toMatch(/<ThreadsBell size=\{16\} \/>/);
-    expect(bar).toMatch(/data-testid="ns-threads-title"/);
-    expect(src('components/layout/WindowChrome.tsx')).toMatch(/threadsShown=\{threadsShown\}\n\s+rows=\{pickerRows\}/);
+    expect(bar).not.toMatch(/threadsShown|ns-threads-title|ThreadsBell/);
+    // The project under Threads still draws its controls, and only that one.
+    const controls = src('components/layout/newshell/NewShellControls.tsx');
+    expect(controls).toMatch(/const under = !isActive && threadsShown && !!vault && vault === activeVault;/);
+    expect(controls).toMatch(/if \(!isActive && !under\) return null;/);
+    for (const el of ['PageTabs', 'Rail']) expect(controls, el).toMatch(new RegExp(`<${el} [^\\n]*onNavigate=\\{openPage\\} onChat=\\{openChat\\}[^\\n]*unlit=\\{under\\}`));
+    // A press leaves Threads first: a window move, remembered by the arrows.
+    expect(controls).toMatch(/const openPage = [^\n]*if \(under && vault\) goToPlace\(\{ vault, kind: 'page', page,/);
+    expect(controls).toMatch(/const openChat = [^\n]*if \(under && vault\) goToPlace\(\{ vault, kind: 'chat' \}\)/);
+    expect(src('components/layout/newshell/PageTabs.tsx')).toMatch(/const lit = unlit \? null : litTab\(/);
   });
 
   it('Retry on a failed project goes through the hook, not the component', () => {

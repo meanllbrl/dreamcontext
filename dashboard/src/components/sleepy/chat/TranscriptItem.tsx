@@ -1,14 +1,13 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { writeClipboard } from '../../../lib/clipboard';
 import { TelegramTurnCard } from '../../telegram/TelegramTurnCard';
 import { parseRoomRequest } from '../../../lib/roomRequest';
-import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { MarkdownPreview } from '../../core/MarkdownPreview';
 import { SelectionItemContext } from './SelectionBar';
-import { agentFileUrl, THUMB_LARGE, type ApiClient } from '../../../api/client';
+import { agentFileUrl, THUMB_LARGE } from '../../../api/client';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import {
-  useCopyableCodeBlocks, useInlineMedia, useClickablePaths, estimateTokens,
+  estimateTokens,
   inlineMediaKind, inlineRuns, splitCommentsTag, splitUserBoardRefs, splitUserMediaAndPictures, revealPath,
 } from './chatEntities';
 import { parseChatActions, type ChatAction, type ChatSegment } from './chatActions';
@@ -43,7 +42,7 @@ import { PAGE_LABEL_KEY } from '../../../lib/pageLabels';
 import type { Page } from '../../layout/Sidebar';
 import { useI18n } from '../../../context/I18nContext';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
-import { InlineAudioPortals } from './AgentAudio';
+import { AnswerBody } from './AnswerBody';
 import { PhoneBubbleMeta, PhoneVoiceBubble, useTakeAudio } from '../../phone/PhoneVoiceBubble';
 import type { AgentRoleId } from '../../../lib/agentRoles';
 import { usePacedText } from '../../../hooks/usePacedText';
@@ -67,15 +66,6 @@ import type {
 
 function copyText(text: string): void {
   void writeClipboard(text);
-}
-
-/** The user allowing ONE file outside the project root to be shown inline. Resolves false
- *  when the server refused (gone, or not a file), so the card can stay put and say so. A
- *  module function, not a component — the caller passes its own vault-bound client. */
-function grantFile(api: ApiClient, path: string): Promise<boolean> {
-  // The hands-free phone grants itself one file, for this device only (its own route); the
-  // desktop's grant is the owner's consent for the Mac's own screen and is laptop-only.
-  return api.post(isMacPhoneSurface() ? '/agent/phone-grant' : '/agent/grant', { path }).then(() => true, () => false);
 }
 
 // ─── User message ───────────────────────────────────────────────────────────────────
@@ -483,15 +473,8 @@ export function ProseSegment({ text, parts, superSid = null, onReplyTarget, onOp
   session?: ChatSession;
   itemId?: string;
 }) {
-  const api = useApi();
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-
-  useCopyableCodeBlocks(bodyRef);
-  const audioSlots = useInlineMedia(bodyRef, { onOpen: onOpenFile, onReveal: (path) => revealPath(api, path, 'auto', session?.claudeId), onGrant: (path) => grantFile(api, path), session: session?.claudeId });
-  useClickablePaths(bodyRef, (path) => onOpenFile?.(path));
-
   return (
-    <div className="chat-msg-assistant-body" ref={bodyRef}>
+    <AnswerBody className="chat-msg-assistant-body" session={session?.claudeId} onOpenFile={onOpenFile}>
       {parts
         ? parts.map((p, i) => (
           <div key={i} className={p.divider ? 'chat-reply-part chat-reply-part--divider' : 'chat-reply-part'}>
@@ -501,8 +484,7 @@ export function ProseSegment({ text, parts, superSid = null, onReplyTarget, onOp
         ))
         : <MarkdownPreview content={text} />}
       {caret && <span className="chat-msg-caret" aria-hidden />}
-      <InlineAudioPortals slots={audioSlots} />
-    </div>
+    </AnswerBody>
   );
 }
 

@@ -14,6 +14,7 @@ const drawn = vi.hoisted(() => ({ bodies: [] as string[] }));
 
 vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
   useI18n: () => ({ locale: 'en', setLocale: () => {}, t: (key: string) => key }),
+  useOptionalI18n: () => null,
   I18nProvider: ({ children }: { children: unknown }) => children,
 }));
 // A post's files open in BrainFileViewer (dfa0a2685), whose chat cards reach RunCard's

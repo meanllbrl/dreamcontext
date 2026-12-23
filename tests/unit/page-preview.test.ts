@@ -117,6 +117,6 @@ describe('the shared preview tile', () => {
     const tsx = readFileSync(new URL('../../dashboard/src/components/sleepy/chat/PresentRow.tsx', import.meta.url), 'utf8');
     expect(tsx).toMatch(/thumb: THUMB_LARGE, \.\.\.\(kind === 'html' \? \{ scheme: resolved \}/);
     expect(tsx).toContain('pg-present-preview-skeleton');
-    expect(tsx).toMatch(/onError=\{\(\) => setSeen\(\{ src, state: 'none' \}\)\}/);
+    expect(tsx).toMatch(/onError=\{\(\) => \{ setSeen\(\{ src, state: 'none' \}\);/);
   });
 });

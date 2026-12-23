@@ -185,9 +185,9 @@ describe('the chip on screen', () => {
   const controls = read('dashboard/src/components/layout/newshell/NewShellControls.tsx');
 
   it('sits left of the sleep score, behind the same phone guard', () => {
-    expect(controls.indexOf('<SetupStatusChip />')).toBeGreaterThan(-1);
-    expect(controls.indexOf('<SetupStatusChip />')).toBeLessThan(controls.indexOf('<SleepDebtTracker'));
-    expect(controls).toMatch(/!phone && phoneAllows\('GET', '\/api\/onboarding\/readiness'\) && <SetupStatusChip \/>/);
+    expect(controls.indexOf('<SetupStatusChip ')).toBeGreaterThan(-1);
+    expect(controls.indexOf('<SetupStatusChip ')).toBeLessThan(controls.indexOf('<SleepDebtTracker'));
+    expect(controls).toMatch(/!phone && phoneAllows\('GET', '\/api\/onboarding\/readiness'\) && <SetupStatusChip onLeave=\{comeBack\} \/>/);
   });
 
   it('never polls: one read on open, again on focus after 5 min, a re-read only while offline', () => {
