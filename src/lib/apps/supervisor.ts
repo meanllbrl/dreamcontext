@@ -5,7 +5,7 @@
  * State: stopped → starting → running ⇄ updating, or error.
  *
  * Backend spawn: its own process group, the owner's LOGIN-shell PATH (a Dock-launched process
- * has none), and an env allow-list (PATH, HOME, USER, LANG, LC_*, TMPDIR, SHELL, TERM: a
+ * has none) with the server's own Node folder at the end (app-path.ts), and an env allow-list (PATH, HOME, USER, LANG, LC_*, TMPDIR, SHELL, TERM: a
  * GH_TOKEN in the login shell never reaches the app), then the app's `.env`, then PORT,
  * HOST=127.0.0.1, DC_URL, DC_TOKEN, DC_GATEWAY_SECRET, DC_DATA_DIR, which the app cannot
  * override. `build` gets neither DC_TOKEN nor DC_GATEWAY_SECRET (a bundler could inline them).
@@ -35,7 +35,8 @@ import { homedir } from 'node:os';
 import { join, relative, sep, win32 } from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
-import { readManifest, type AppManifest, type ManifestProblem } from './manifest.js';
+import { appPath, missingProgramMessage } from './app-path.js';
+import { readManifest,type AppManifest, type ManifestProblem } from './manifest.js';
 import { missingRequired, publicConfig, readAppConfig } from './app-config.js';
 import { appRef, type AppRecord } from './registry.js';
 import { AppDataError, appDataDir, ensureAppDataDir, migrateAppData, scanAppData } from './data-dir.js';
@@ -440,6 +441,7 @@ export class AppRuntime {
     if (this.deps.loginPath) {
       try { env.PATH = await this.deps.loginPath(); } catch { /* keep this process's PATH */ }
     }
+    env.PATH = appPath(env.PATH ?? '');
     env.HOME = this.home === homedir() ? (process.env.HOME ?? this.home) : this.home;
     // Windows reads the home from USERPROFILE: it follows the same rule.
     if (process.platform === 'win32') env.USERPROFILE = this.home === homedir() ? (process.env.USERPROFILE ?? this.home) : this.home;
@@ -601,10 +603,10 @@ export class AppRuntime {
   private async runBuild(mine: number): Promise<boolean> {
     const cmd = this.manifest?.build;
     if (!cmd) return true;
-    const env = { ...(await this.baseEnv()), ...this.dotenv(), DC_DATA_DIR: this.dataDir() };
+    const env: Record<string, string> = { ...(await this.baseEnv()), ...this.dotenv(), DC_DATA_DIR: this.dataDir() };
     // No DC_TOKEN, no DC_GATEWAY_SECRET: a bundler could inline them into the page.
-    delete (env as Record<string, string>).DC_TOKEN;
-    delete (env as Record<string, string>).DC_GATEWAY_SECRET;
+    delete env.DC_TOKEN;
+    delete env.DC_GATEWAY_SECRET;
     const spawned = this.spawnChild(cmd, env, mine);
     if (!spawned) return false;
     const child = spawned;
@@ -627,8 +629,10 @@ export class AppRuntime {
         if (code === 0) resolve(true);
         else if (cancelled) resolve(false); // a stop ended it: not a failure to report
         else {
-          if (this.state === 'starting') this.setError(`build failed (exit ${code})`);
-          else this.lastError = `build failed (exit ${code})${this.staysTail()}`;
+          const missing = missingProgramMessage(cmd, code, env.PATH ?? '');
+          const why = `build failed (exit ${code})${missing ? `: ${missing}` : ''}`;
+          if (this.state === 'starting') this.setError(why);
+          else this.lastError = `${why}${this.staysTail()}`;
           resolve(false);
         }
       });
@@ -731,7 +735,7 @@ export class AppRuntime {
     }
     if (!ok) {
       killGroup(child);
-      const why = exited !== undefined ? `the backend exited (code ${exited}) before its health answered` : `health ${be.health} did not answer 200 within ${HEALTH_TIMEOUT_MS / 1000} s`;
+      const why = exited !== undefined ? missingProgramMessage(be.command, exited, env.PATH ?? '') ?? `the backend exited (code ${exited}) before its health answered` :`health ${be.health} did not answer 200 within ${HEALTH_TIMEOUT_MS / 1000} s`;
       if (mine !== this.epoch) return null; // a stop ended this start: its failure is not the next one's
       if (this.state === 'starting') this.setError(why);
       else this.lastError = `${why}${this.staysTail()}`;

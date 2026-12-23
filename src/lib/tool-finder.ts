@@ -165,6 +165,17 @@ export function loginShellPath(env: NodeJS.ProcessEnv = process.env): string | n
   return login!.value;
 }
 
+/**
+ * {@link loginShellPath} for a caller that can wait: a remembered answer, else the shell is asked
+ * and awaited (never "null because it is still warming"). A failure is asked again later.
+ */
+export async function loginShellPathAsync(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  if (process.platform === 'win32') return null;
+  const key = loginKey(env);
+  if (!(login?.key === key && (login.value !== null || Date.now() - login.at < LOGIN_RETRY_MS))) await warmLoginPath(env);
+  return login?.key === key ? login.value : null;
+}
+
 export function resetToolFinderForTests(): void {
   login = null;
   warming = null;
