@@ -2,6 +2,14 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.12] - 2026-12-23
+
+Local build: a wider thread panel, and your language on the phone and in Telegram.
+
+- **The thread panel widens.** Drag its left edge; double-click returns it to the usual width, and the width you chose is remembered.
+- **Pages your Mac serves to a phone speak the phone's language.** App, sign-in and password pages are Turkish on a Turkish phone and English on any other.
+- **Everything the bot sends you is in your language.** Approval, permission, question and notice cards and their buttons in Telegram follow your language rule; the person who asked still reads their own.
+
 ## [0.50.11] - 2026-12-23
 
 Stable release: a silent microphone, sharp pictures, channel follow-through and Studio comments.
