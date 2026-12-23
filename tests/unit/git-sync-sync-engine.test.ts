@@ -1,11 +1,13 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { readFileSync, existsSync } from 'node:fs';
 import { updateSetupConfig, readBrainLocal, writeBrainLocal } from '../../src/lib/setup-config.js';
 import { writeConflictReport, readConflictReport } from '../../src/lib/git-sync/conflict-report.js';
-import { acquireBrainLock, releaseBrainLock, FALLBACK_AUTHOR } from '../../src/lib/git-sync/brain-repo.js';
+import { FALLBACK_AUTHOR } from '../../src/lib/git-sync/brain-repo.js';
+import { withSyncRun } from '../../src/lib/git-sync/sync-hold.js';
+import type { LandInput } from '../../src/lib/git-sync/side-merge.js';
 import { isProjectTokenDemoted, tokenFingerprint, type GitHubCredential } from '../../src/lib/git-sync/auth-store.js';
 const isDemotedProjectToken = (root: string, token: string): boolean => isProjectTokenDemoted(root, token, 'brain');
 import { writeGitHubToken, writeClickUpToken, type ResolvedToken } from '../../src/lib/task-backend/secrets.js';
@@ -14,6 +16,9 @@ import { runBrainSync as runBrainSyncReal, inStepWithRemote, type SyncEngineDeps
 
 const runBrainSync = runBrainSyncReal;
 
+// No model and no line merge here: what a note's merge does is in brain-sync-auto-merge.e2e.
+beforeAll(() => { process.env.DREAMCONTEXT_BRAIN_AUTO_MERGE = '0'; });
+afterAll(() => { delete process.env.DREAMCONTEXT_BRAIN_AUTO_MERGE; });
 
 /**
  * `runBrainSync` unit tests with a fully injected FAKE git wrapper — no real
@@ -42,7 +47,10 @@ interface FakeState {
   pushCalls: number;
   pushFailFirstN: number;
   commitCalls: { message: string; author?: { name: string; email: string } }[];
-  abortMergeCalls: number;
+  /** The side merge folders closed again. */
+  sideClosed: number;
+  /** Every landing: what was held, what went in. */
+  landings: LandInput[];
   /** What `currentBranch()` returns — full-repo syncs whatever branch you're on. */
   branch: string;
   /** Records the branch args every `fetch`/`push`/`remoteBranchExists` was called with. */
@@ -69,6 +77,7 @@ function makeFakeGit(state: FakeState): typeof git {
     },
     commit: (_cwd: string, message: string, author?: { name: string; email: string }) => {
       state.commitCalls.push({ message, author });
+      state.localAhead += 1;
       return 'newsha';
     },
     currentBranch: () => state.branch,
@@ -83,6 +92,7 @@ function makeFakeGit(state: FakeState): typeof git {
         throw new Error('push rejected (non-fast-forward)');
       }
     },
+    fetchAll: () => {},
     remoteBranchExists: (_cwd: string, _remote: string, branch: string) => {
       state.branchCalls.push(branch);
       return state.remoteExists;
@@ -92,9 +102,14 @@ function makeFakeGit(state: FakeState): typeof git {
       if (state.mergeConflicts === null) return { clean: true, conflicts: [] };
       return { clean: false, conflicts: state.mergeConflicts };
     },
-    abortMerge: () => {
-      state.abortMergeCalls += 1;
-    },
+    listConflictedFiles: () => state.mergeConflicts ?? [],
+    revParse: (_cwd: string, rev: string) => (rev === 'HEAD' ? (state.shaSequence[0] === null ? null : 'headsha') : state.remoteExists ? 'teamsha' : null),
+    isAncestor: () => false,
+    topLevel: (cwd: string) => cwd,
+    mergeHeadSha: () => 'teamsha',
+    commitsToPush: () => ['somebody-elses-commit'],
+    indexPaths: () => [],
+    resetIndexToHead: () => {},
     readOursTheirsBase: () => ({ base: 'b', ours: 'o', theirs: 't' }),
   } as typeof git;
 }
@@ -116,10 +131,30 @@ function makeState(overrides: Partial<FakeState> = {}): FakeState {
     pushCalls: 0,
     pushFailFirstN: 0,
     commitCalls: [],
-    abortMergeCalls: 0,
+    sideClosed: 0,
+    landings: [],
     branch: 'main',
     branchCalls: [],
     ...overrides,
+  };
+}
+
+/** The run and the side merge, without git: what the engine asks of them is recorded in `state`. */
+function mergeFakes(state: FakeState, projectRoot: string, held: { path: string }[] = []): Partial<SyncEngineDeps> {
+  return {
+    withSyncRun: (async (_c: string, _m: unknown, fn: () => unknown) => ({ ok: true, value: await fn() })) as unknown as SyncEngineDeps['withSyncRun'],
+    openSide: () => ({ dir: projectRoot, projectRoot, contextRoot: join(projectRoot, '_dream_context'), mainTop: projectRoot }),
+    closeSide: () => { state.sideClosed += 1; },
+    dropMachineLocal: () => {},
+    takeTeamEntries: () => {},
+    carriesMachineLocal: () => false,
+    settleUnmerged: () => ({ again: false, holds: held.map((h) => ({ path: h.path, teamPath: h.path, reason: 'both-changed' as const, baseSha: null })) }),
+    landMerge: (o) => { state.landings.push(o); return { landed: true, commit: o.target, held: o.holds.length }; },
+    refreshHolds: () => [],
+    applyDecisions: () => ({ applied: [], waiting: [], dropped: [] }),
+    foreignHeldPaths: () => [],
+    gateBranch: () => null,
+    heldDiff: () => [],
   };
 }
 
@@ -155,8 +190,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
       readGlobalGitHubCredential: () => null,
       reportGitHubAuthOutcome: () => {},
       withGitCredentials: (async (_token: string, fn: (env: NodeJS.ProcessEnv) => unknown) => fn({} as NodeJS.ProcessEnv)) as SyncEngineDeps['withGitCredentials'],
-      acquireBrainLock: () => true,
-      releaseBrainLock: () => {},
+      ...mergeFakes(state, projectRoot, [...resolution.deferredToAgent, ...resolution.deferredToHuman]),
       // The pull guard reads the real git (it fails closed), and these repos are fakes.
       guardPullCollisions: () => ({ ok: true, parked: [] }),
     };
@@ -195,7 +229,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
         deferred: [{ path: 'knowledge/old.md', class: 'knowledge-md', reason: 'r', base: 'b', ours: 'o', theirs: 't' }],
       });
       writeBrainLocal(projectRoot, { pendingAgentMerge: true });
-      const state = makeState({ hasMergeHead: false, mergeConflicts: null });
+      const state = makeState({ hasMergeHead: false, aheadCount: 1 });
       const r = await runBrainSync({ cwd: contextRoot, mode: 'auto', resume: true }, held(baseDeps(state)));
       expect(r.action).toBe('app-data-held');
       expect(state.pushCalls).toBe(0);
@@ -220,33 +254,6 @@ describe('git-sync/sync-engine — runBrainSync', () => {
       expect(state.commitCalls).toHaveLength(0);
       const r2 = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' }, { ...baseDeps(makeState({ aheadCount: 1 })), incomingSuperRecords: () => null });
       expect(r2.note).toContain('could not check');
-    });
-    it('a pull touching session files is NOT stopped: this Mac\'s copies are parked, the merge is settled around them, and they go back', async () => {
-      const calls: string[] = [];
-      const change = [{ path: '_dream_context/state/.sleep.json', deleted: false }];
-      const parks = [{ from: '/x/.sleep.json', backup: '/park/1', at: 'now' }];
-      const deps: Partial<SyncEngineDeps> = {
-        ...baseDeps(makeState({ aheadCount: 1 })),
-        sessionChanges: () => change,
-        parkSessionFiles: (_c, _r, ch) => { calls.push(`park:${ch.length}`); return parks; },
-        settleSessionMerge: () => { calls.push('settle'); return new Set(['_dream_context/state/.sleep.json']); },
-        restoreSessionPark: (_r, p) => { calls.push(`restore:${p?.length}`); },
-        restoreLeftoverSessionPark: () => { calls.push('leftover'); },
-        underSleepStateLock: (_r, fn) => { calls.push('lock'); const out = fn(); calls.push('unlock'); return out; },
-      };
-      const r = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' }, deps);
-      expect(r.note ?? '').not.toContain('session files');
-      expect(calls).toEqual(['leftover', 'lock', 'park:1', 'settle', 'restore:1', 'unlock']);
-    });
-    it('a session guard that cannot answer stops the pull; a park that fails stops it too, with nothing merged', async () => {
-      const r = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' }, { ...baseDeps(makeState({ aheadCount: 1 })), sessionChanges: () => null });
-      expect(r.action).toBe('noop');
-      expect(r.note).toContain('could not check');
-      const state = makeState({ aheadCount: 1 });
-      const r2 = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' }, { ...baseDeps(state), sessionChanges: () => [{ path: '_dream_context/state/.sleep.json', deleted: false }], parkSessionFiles: () => null });
-      expect(r2.action).toBe('noop');
-      expect(r2.note).toContain('session files could not be set aside');
-      expect(state.commitCalls).toHaveLength(0);
     });
     it('a commit to push carrying a session file that cannot be taken out holds the push (session-files-held), nothing pushed', async () => {
       const state = makeState({ dirty: ['knowledge/x.md'] });
@@ -274,6 +281,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
         ...baseDeps(state),
         git: { ...fake, attemptMerge: (c: string, r: string) => { log.push('merge'); return fake.attemptMerge(c, r); }, push: (...a: Parameters<typeof fake.push>) => { log.push('push'); return fake.push(...a); }, commit: (...a: Parameters<typeof fake.commit>) => { log.push('commit'); return fake.commit(...a); } } as typeof git,
         recoverAppPullsHeld: () => { log.push('recover'); return { recovered: [], skipped: null, notes: [] }; },
+        landMerge: (o) => { log.push('land'); state.landings.push(o); return { landed: true, commit: o.target, held: o.holds.length }; },
         prepareAppPull: async () => { log.push('prepare'); return { ok: true, hashes: ['h1'], paused: ['rakip'], notes: [] }; },
         settleAppPulls: () => { log.push('settle'); },
         finishAppPulls: (_c, hashes) => { log.push(`finish:${hashes ? hashes.join(',') : 'all'}`); return { finished: ['rakip'], notes: [] }; },
@@ -286,30 +294,30 @@ describe('git-sync/sync-engine — runBrainSync', () => {
       };
     }
 
-    it('every new merge: prepare, merge, settle, then finish and resume; the push clears delivered tombstones', async () => {
+    it('every new merge: made on the side first, then prepare, land, settle, finish and resume; the push clears delivered tombstones', async () => {
       const log: string[] = [];
       const r = await runBrainSync({ cwd: contextRoot, mode: 'auto' }, spyDeps(makeState({ aheadCount: 1 }), log));
       expect(r.action).toBe('pushed');
       expect(log.indexOf('recover')).toBe(0);
-      expect(log.slice(log.indexOf('prepare'), log.indexOf('resume:rakip') + 1)).toEqual(['prepare', 'merge', 'commit', 'settle', 'finish:h1', 'resume:rakip']);
+      expect(log.slice(log.indexOf('merge'), log.indexOf('resume:rakip') + 1)).toEqual(['merge', 'commit', 'prepare', 'land', 'settle', 'finish:h1', 'resume:rakip']);
       expect(log.indexOf('afterPush')).toBeGreaterThan(log.indexOf('push'));
     });
 
-    it('a prepare that cannot go on skips the pull: nothing merged, its note returned', async () => {
+    it('a prepare that cannot go on skips the pull: nothing lands, its note returned', async () => {
       const log: string[] = [];
       const state = makeState({ aheadCount: 1 });
       const r = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' }, spyDeps(state, log, { prepareAppPull: async () => ({ ok: false, note: 'Skipped the pull: paused app' }) }));
       expect(r.action).toBe('noop');
       expect(r.note).toContain('paused app');
-      expect(log).not.toContain('merge');
-      expect(state.commitCalls).toHaveLength(0);
+      expect(log).not.toContain('land');
+      expect(state.pushCalls).toBe(0);
     });
 
     it('the re-merge in pushWithRetry is wrapped too', async () => {
       const log: string[] = [];
       await runBrainSync({ cwd: contextRoot, mode: 'push-only' }, spyDeps(makeState({ pushFailFirstN: 1 }), log));
       expect(log.filter((x) => x === 'prepare')).toHaveLength(1);
-      expect(log.indexOf('finish:h1')).toBeGreaterThan(log.indexOf('merge'));
+      expect(log.indexOf('finish:h1')).toBeGreaterThan(log.indexOf('land'));
     });
 
     it('--continue is not wrapped: its app pulls finish after the commit and BEFORE the push', async () => {
@@ -330,17 +338,15 @@ describe('git-sync/sync-engine — runBrainSync', () => {
 
     it('the brain lock is taken BEFORE the merge-in-progress guard, and recovery runs under it', async () => {
       const log: string[] = [];
-      const locked = await runBrainSync({ cwd: contextRoot, mode: 'auto' }, spyDeps(makeState({ hasMergeHead: true }), log, { acquireBrainLock: () => false }));
+      const locked = await runBrainSync({ cwd: contextRoot, mode: 'auto' }, spyDeps(makeState({ hasMergeHead: true }), log, { withSyncRun: async () => ({ ok: false as const, holder: null, note: 'Another sync holds the brain.' }) }));
       expect(locked.action).toBe('locked');
+      expect(locked.note).toContain('Another sync');
       expect(log).not.toContain('recover');
-      let released = 0;
       const r = await runBrainSync({ cwd: contextRoot, mode: 'auto' }, spyDeps(makeState({ hasMergeHead: true }), log, {
-        releaseBrainLock: () => { released++; },
         recoverAppPullsHeld: () => ({ recovered: [], skipped: null, notes: ['A merge that dreamcontext did not start is open.'] }),
       }));
       expect(r.action).toBe('user-merge-in-progress');
       expect(r.note).toContain('did not start');
-      expect(released).toBe(1); // the guard's early return released it
     });
 
     it('stageForSync runs the outbound stage in full-repo; a pull gate refusal names the paths', async () => {
@@ -476,26 +482,16 @@ describe('git-sync/sync-engine — runBrainSync', () => {
   });
 
   // ── auto merge / conflict handling ────────────────────────────────────
-  it('auto: agent-class conflict leaves the merge in progress and writes a report', async () => {
-    const state = makeState({ aheadCount: 1, mergeConflicts: ['knowledge/x.md'] });
-    const deps = baseDeps(state, { resolved: ['core/CHANGELOG.json'], deferredToAgent: [{ path: 'knowledge/x.md', class: 'knowledge-md' }] });
+  it('a note, a JSON or a code file nobody can merge is held with the landing, and everything else is pushed: no open merge, no report', async () => {
+    const state = makeState({ aheadCount: 1, mergeConflicts: ['knowledge/x.md', 'src/app.ts'] });
+    const deps = baseDeps(state, { resolved: ['core/CHANGELOG.json'], deferredToAgent: [{ path: 'knowledge/x.md', class: 'knowledge-md' }], deferredToHuman: [{ path: 'src/app.ts', class: 'code' }] });
     const result = await runBrainSync({ cwd: contextRoot, mode: 'auto' }, deps);
-    expect(result.action).toBe('awaiting-agent');
-    expect(state.abortMergeCalls).toBe(0); // auto leaves the merge IN PROGRESS, does not abort
-    expect(readConflictReport(contextRoot)).not.toBeNull();
-    expect(state.pushCalls).toBe(0);
-  });
-
-  it('auto --headless: the same conflict is backed out to a clean tree and marked pending for --resume', async () => {
-    writeBrainLocal(projectRoot, { pendingAgentMerge: false });
-    const state = makeState({ aheadCount: 1, mergeConflicts: ['knowledge/x.md'] });
-    const deps = baseDeps(state, { resolved: [], deferredToAgent: [{ path: 'knowledge/x.md', class: 'knowledge-md' }] });
-    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', headless: true }, deps);
-    expect(result.action).toBe('awaiting-agent');
-    expect(state.abortMergeCalls).toBe(1);
-    expect(readBrainLocal(projectRoot).pendingAgentMerge).toBe(true);
-    expect(state.pushCalls).toBe(0);
-    writeBrainLocal(projectRoot, { pendingAgentMerge: false });
+    expect(result.action).toBe('pushed');
+    expect(state.landings).toHaveLength(1);
+    expect(state.landings[0].holds.map((h) => h.path)).toEqual(['knowledge/x.md', 'src/app.ts']);
+    expect(state.sideClosed).toBe(1);
+    expect(readConflictReport(contextRoot)).toBeNull();
+    expect(readBrainLocal(projectRoot).pendingAgentMerge).toBeFalsy();
   });
 
   it('amendment 1: --continue + push success clears the report and a follow-up plain sync proceeds normally', async () => {
@@ -528,17 +524,20 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     expect(readConflictReport(contextRoot)).toBeNull();
   });
 
-  it('v3.1 counter-case: a LIVE pull-only report (pendingAgentMerge:true) is NOT cleared and returns already-awaiting-agent', async () => {
-    writeConflictReport(contextRoot, {
-      remoteRef: 'origin/main', resolvedByCli: [],
-      deferred: [{ path: 'knowledge/x.md', class: 'knowledge-md', reason: 'r', base: 'b', ours: 'o', theirs: 't' }],
-    });
-    writeBrainLocal(projectRoot, { pendingAgentMerge: true });
-
-    const state = makeState({ hasMergeHead: false });
-    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto' }, baseDeps(state));
-    expect(result.action).toBe('already-awaiting-agent');
-    expect(readConflictReport(contextRoot)).not.toBeNull();
+  it('a merge an older version backed out (pending, no MERGE_HEAD) is simply made again, by every mode', async () => {
+    for (const mode of ['auto', 'pull-only'] as const) {
+      writeConflictReport(contextRoot, {
+        remoteRef: 'origin/main', resolvedByCli: [],
+        deferred: [{ path: 'knowledge/x.md', class: 'knowledge-md', reason: 'r', base: 'b', ours: 'o', theirs: 't' }],
+      });
+      writeBrainLocal(projectRoot, { pendingAgentMerge: true });
+      const state = makeState({ hasMergeHead: false, aheadCount: 1 });
+      const result = await runBrainSync({ cwd: contextRoot, mode }, baseDeps(state));
+      expect(result.action).toBe(mode === 'auto' ? 'pushed' : 'pulled');
+      expect(state.landings).toHaveLength(1);
+      expect(readBrainLocal(projectRoot).pendingAgentMerge).toBe(false);
+      expect(readConflictReport(contextRoot)).toBeNull();
+    }
   });
 
   // ── pull-only ─────────────────────────────────────────────────────────
@@ -573,13 +572,31 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     expect(state.commitCalls).toHaveLength(0);
   });
 
-  it('pull-only: an agent-class conflict aborts the merge to a clean tree and records pendingAgentMerge', async () => {
+  it('pull-only: a conflict is held the same way and nothing is pushed', async () => {
     const state = makeState({ aheadCount: 1, mergeConflicts: ['knowledge/x.md'] });
     const deps = baseDeps(state, { resolved: [], deferredToAgent: [{ path: 'knowledge/x.md', class: 'knowledge-md' }] });
     const result = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' }, deps);
-    expect(result.action).toBe('awaiting-agent');
-    expect(state.abortMergeCalls).toBe(1);
-    expect(readBrainLocal(projectRoot).pendingAgentMerge).toBe(true);
+    expect(result.action).toBe('pulled');
+    expect(state.landings[0].holds.map((h) => h.path)).toEqual(['knowledge/x.md']);
+    expect(state.pushCalls).toBe(0);
+    expect(readBrainLocal(projectRoot).pendingAgentMerge).toBe(false);
+  });
+
+  it('a landing that finds an edited file starts again from the checkpoint, and holds the file after three starts', async () => {
+    const state = makeState({ aheadCount: 1 });
+    const busy: boolean[] = [];
+    const deps = { ...baseDeps(state), landMerge: ((o: LandInput) => { busy.push(o.holdBusy); return o.holdBusy ? { landed: true, commit: o.target, held: 1 } : { landed: false, why: 'edited' }; }) as SyncEngineDeps['landMerge'] };
+    expect((await runBrainSync({ cwd: contextRoot, mode: 'auto' }, deps)).action).toBe('pushed');
+    expect(busy).toEqual([false, false, false, true]);
+  });
+
+  it('a landing on a branch somebody left stops the sync, with nothing pushed', async () => {
+    const state = makeState({ aheadCount: 1 });
+    const deps = { ...baseDeps(state), landMerge: (() => ({ landed: false, why: 'switched' })) as SyncEngineDeps['landMerge'] };
+    const r = await runBrainSync({ cwd: contextRoot, mode: 'auto' }, deps);
+    expect(r).toMatchObject({ action: 'noop' });
+    expect(r.note).toMatch(/switched away from main/);
+    expect(state.pushCalls).toBe(0);
   });
 
   // ── reentrancy + concurrency ──────────────────────────────────────────
@@ -621,18 +638,14 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     expect(result.note).toMatch(/code conflict in src\/app\.ts/i);
   });
 
-  it('lock contention: a live holder returns locked (real file-lock, PID-liveness-gated)', async () => {
-    expect(acquireBrainLock(contextRoot)).toBe(true); // held by THIS (alive) process
-    try {
-      const state = makeState({ dirty: ['x.md'] });
-      const deps = baseDeps(state);
-      delete deps.acquireBrainLock; // use the REAL implementation for this test
-      delete deps.releaseBrainLock;
+  it('lock contention: a live holder returns locked and says who it is (the real lock)', async () => {
+    await withSyncRun(contextRoot, { kind: 'sync auto' }, async () => {
+      const deps = baseDeps(makeState({ dirty: ['x.md'] }));
+      delete deps.withSyncRun; // use the REAL implementation for this test
       const result = await runBrainSync({ cwd: contextRoot, mode: 'auto' }, deps);
       expect(result.action).toBe('locked');
-    } finally {
-      releaseBrainLock(contextRoot);
-    }
+      expect(result.note).toContain(`pid ${process.pid}`);
+    });
   });
 
   // ── C4 non-fast-forward retry loop ───────────────────────────────────
@@ -650,15 +663,6 @@ describe('git-sync/sync-engine — runBrainSync', () => {
   });
 
   // ── v3.2 --resume / --continue ────────────────────────────────────────
-  it('v3.2 guard: pendingAgentMerge + no MERGE_HEAD -> auto and pull-only both return already-awaiting-agent', async () => {
-    writeBrainLocal(projectRoot, { pendingAgentMerge: true });
-    for (const mode of ['auto', 'pull-only'] as const) {
-      const state = makeState({ hasMergeHead: false });
-      const result = await runBrainSync({ cwd: contextRoot, mode }, baseDeps(state));
-      expect(result.action).toBe('already-awaiting-agent');
-    }
-  });
-
   it('v3.2 misuse: --continue without MERGE_HEAD -> invalid-flag, nothing mutated', async () => {
     const state = makeState({ hasMergeHead: false });
     const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', continue: true }, baseDeps(state));
@@ -680,40 +684,18 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     expect(result.action).toBe('invalid-flag');
   });
 
-  it('v3.2 happy redo: --resume clears the OLD report, re-defers with a fresh report, then --continue completes the loop', async () => {
+  it('--resume is an ordinary sync that takes the flag and the old report away', async () => {
     writeConflictReport(contextRoot, {
       remoteRef: 'origin/main', resolvedByCli: [],
       deferred: [{ path: 'knowledge/old.md', class: 'knowledge-md', reason: 'r', base: 'b', ours: 'o', theirs: 't' }],
     });
     writeBrainLocal(projectRoot, { pendingAgentMerge: true });
-
-    const resumeState = makeState({ hasMergeHead: false, mergeConflicts: ['knowledge/new.md'] });
-    const resumeDeps = baseDeps(resumeState, { resolved: [], deferredToAgent: [{ path: 'knowledge/new.md', class: 'knowledge-md' }] });
-    const resumeResult = await runBrainSync({ cwd: contextRoot, mode: 'auto', resume: true }, resumeDeps);
-    expect(resumeResult.action).toBe('awaiting-agent');
-    expect(resumeState.abortMergeCalls).toBe(0); // --resume leaves the merge IN PROGRESS (classic auto behavior)
-    const freshReport = readConflictReport(contextRoot);
-    expect(freshReport?.deferred[0].path).toBe('knowledge/new.md'); // OLD report was superseded
-
-    const continueState = makeState({ hasMergeHead: true });
-    const continueResult = await runBrainSync({ cwd: contextRoot, mode: 'auto', continue: true }, baseDeps(continueState));
-    expect(continueResult.action).toBe('pushed');
-    expect(readConflictReport(contextRoot)).toBeNull();
-    expect(readBrainLocal(projectRoot).pendingAgentMerge).toBe(false);
-  });
-
-  it('v3.2 clean re-resolve: --resume completes alone (pushed) when the remote moved on with no real conflict', async () => {
-    writeConflictReport(contextRoot, {
-      remoteRef: 'origin/main', resolvedByCli: [],
-      deferred: [{ path: 'knowledge/old.md', class: 'knowledge-md', reason: 'r', base: 'b', ours: 'o', theirs: 't' }],
-    });
-    writeBrainLocal(projectRoot, { pendingAgentMerge: true });
-
-    const state = makeState({ hasMergeHead: false, mergeConflicts: null }); // clean merge this time
-    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', resume: true }, baseDeps(state));
+    const state = makeState({ hasMergeHead: false, aheadCount: 1, mergeConflicts: ['knowledge/new.md'] });
+    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', resume: true }, baseDeps(state, { resolved: [], deferredToAgent: [{ path: 'knowledge/new.md', class: 'knowledge-md' }] }));
     expect(result.action).toBe('pushed');
-    expect(readBrainLocal(projectRoot).pendingAgentMerge).toBe(false);
+    expect(state.landings[0].holds.map((h) => h.path)).toEqual(['knowledge/new.md']);
     expect(readConflictReport(contextRoot)).toBeNull();
+    expect(readBrainLocal(projectRoot).pendingAgentMerge).toBe(false);
   });
 
   it('--resume applies WARN-non-blocking scrub (foreground), unlike headless pull-only', async () => {
@@ -763,7 +745,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
   });
 
   it('--strict blocks push-only on a WARN-only scrub hit', async () => {
-    const state = makeState();
+    const state = makeState({ dirty: ['x.md'] });
     const deps = baseDeps(state);
     deps.scrubStagedFiles = () => [{ file: 'x.md', line: 1, rule: 'generic-secret-assignment', severity: 'warn', excerpt: 'r' }];
     const result = await runBrainSync({ cwd: contextRoot, mode: 'push-only', strict: true }, deps);
@@ -817,14 +799,15 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     expect(state.pushCalls).toBe(0);
   });
 
-  it('pull-only: a clean (no-conflict) auto-merge whose content contains a WARN-only hit is blocked (effective --strict) and the merge is aborted back to a clean tree', async () => {
+  it('pull-only: a clean (no-conflict) auto-merge whose content contains a WARN-only hit is blocked (effective --strict): the side folder goes and nothing lands', async () => {
     const state = makeState({ aheadCount: 1, mergeConflicts: null }); // clean merge — no textual conflict
     const deps = baseDeps(state);
     deps.scrubStagedFiles = () => [{ file: 'knowledge/z.md', line: 1, rule: 'generic-secret-assignment', severity: 'warn', excerpt: 'r' }];
     const result = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' }, deps);
     expect(result.action).toBe('blocked-scrub');
     expect(result.scrub.warns).toHaveLength(1);
-    expect(state.abortMergeCalls).toBe(1);
+    expect(state.sideClosed).toBe(1);
+    expect(state.landings).toHaveLength(0);
     expect(state.commitCalls).toHaveLength(0);
   });
 
@@ -934,12 +917,12 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     { file: 'src/a.ts', line: 1, rule: 'windows-home-path' as const, severity: 'warn' as const, excerpt: 'r' },
   ];
 
-  it('the daily background sync (--strict --headless) commits and pushes past home-path hits, still reporting them', async () => {
+  it('the daily background sync (--strict) commits and pushes past home-path hits, still reporting them', async () => {
     fullRepo();
     const state = makeState({ dirty: ['knowledge/y.md', 'src/a.ts'], branch: 'main' });
     const deps = baseDeps(state);
     deps.scrubStagedFiles = () => homeHits;
-    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', strict: true, headless: true }, deps);
+    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', strict: true }, deps);
     expect(result.action).not.toBe('blocked-scrub');
     expect(state.commitCalls).toHaveLength(1);
     expect(result.scrub.warns.map((w) => w.rule).sort()).toEqual(['home-path', 'windows-home-path']);
@@ -960,7 +943,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     const state = makeState({ dirty: ['knowledge/y.md'], branch: 'main' });
     const deps = baseDeps(state);
     deps.scrubStagedFiles = () => [...homeHits, { file: 'knowledge/y.md', line: 9, rule: 'github-pat', severity: 'block', excerpt: 'r' }];
-    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', strict: true, headless: true }, deps);
+    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', strict: true }, deps);
     expect(result.action).toBe('blocked-scrub');
     expect(state.commitCalls).toHaveLength(0);
     expect(state.pushCalls).toBe(0);
@@ -977,35 +960,6 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     expect(state.fetchCalls).toBe(0);
     expect(state.pushCalls).toBe(0);
     expect(state.commitCalls).toHaveLength(0);
-  });
-
-  // ── item 4: code-conflict policy (full-repo) ──
-  it('full-repo: a conflicting CODE file defers to the human (code-conflict) and is never merged/agent-deferred', async () => {
-    fullRepo();
-    const state = makeState({ aheadCount: 1, mergeConflicts: ['src/app.ts'], branch: 'main' });
-    // The REAL resolveConflicts runs here (not the fake) so the fullRepo→code classification is exercised.
-    const deps = baseDeps(state);
-    delete (deps as { resolveConflicts?: unknown }).resolveConflicts;
-    // The dashboard's manual sync is foreground (a human is watching).
-    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', foreground: true }, deps);
-    expect(result.action).toBe('code-conflict');
-    expect(result.codeConflicts).toEqual(['src/app.ts']);
-    // Foreground leaves the merge in progress (markers for the human) — never aborts.
-    expect(state.abortMergeCalls).toBe(0);
-    // A code-conflict report is written and separates code from brain files.
-    const report = readConflictReport(contextRoot);
-    expect(report?.codeConflicts).toEqual(['src/app.ts']);
-    expect(report?.deferred).toEqual([]);
-  });
-
-  it('full-repo: HEADLESS pull-only aborts a code conflict to a clean tree (no broken tree with no human watching)', async () => {
-    fullRepo();
-    const state = makeState({ aheadCount: 1, mergeConflicts: ['src/app.ts'], branch: 'main' });
-    const deps = baseDeps(state);
-    delete (deps as { resolveConflicts?: unknown }).resolveConflicts;
-    const result = await runBrainSync({ cwd: contextRoot, mode: 'pull-only' /* headless */ }, deps);
-    expect(result.action).toBe('code-conflict');
-    expect(state.abortMergeCalls).toBe(1);
   });
 
   // ── item 7: auto-checkpoint transparency + opt-out ──
@@ -1076,23 +1030,6 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     expect(state.pushCalls).toBe(0);
   });
 
-  // ── review fix: a mixed code + brain-prose conflict records BOTH (no dropped agent record) ──
-  it('full-repo: a merge conflicting on BOTH a code file and a brain file records the agent-deferred file too', async () => {
-    fullRepo();
-    const state = makeState({ aheadCount: 1, mergeConflicts: ['src/app.ts', 'knowledge/k.md'], branch: 'main' });
-    const deps = baseDeps(state, {
-      resolved: [],
-      deferredToAgent: [{ path: 'knowledge/k.md', class: 'knowledge-md' }],
-      deferredToHuman: [{ path: 'src/app.ts', class: 'code' }],
-    });
-    const result = await runBrainSync({ cwd: contextRoot, mode: 'auto', foreground: true }, deps);
-    expect(result.action).toBe('code-conflict');
-    expect(result.codeConflicts).toEqual(['src/app.ts']);
-    const report = readConflictReport(contextRoot);
-    expect(report?.codeConflicts).toEqual(['src/app.ts']);
-    // The coincident brain-prose conflict is NOT silently dropped — it stays in the report.
-    expect(report?.deferred.map((d) => d.path)).toEqual(['knowledge/k.md']);
-  });
 });
 
 // ── stale-per-project-token self-heal (fallback to the signed-in global token) ──
@@ -1154,8 +1091,7 @@ describe('git-sync/sync-engine — stale per-project token self-heal', () => {
       // Use the REAL demoteProjectGitHubToken (from defaultDeps) so the on-disk
       // self-heal is exercised for real against the temp brain-local file.
       withGitCredentials: withCreds,
-      acquireBrainLock: () => true,
-      releaseBrainLock: () => {},
+      ...mergeFakes(state, projectRoot),
       // The pull guard reads the real git (it fails closed), and these repos are fakes.
       guardPullCollisions: () => ({ ok: true, parked: [] }),
     };

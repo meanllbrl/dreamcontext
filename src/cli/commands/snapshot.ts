@@ -1,3 +1,5 @@
+import { resolveBrainSyncEnabled, resolveMode } from '../../lib/git-sync/brain-repo.js';
+import { syncSnapshotLine } from '../../lib/git-sync/sync-health.js';
 import { Command } from 'commander';
 import { hookTool } from '../../lib/hook-tool.js';
 import { readFileSync, existsSync, statSync } from 'node:fs';
@@ -1476,6 +1478,10 @@ export function measureSnapshot(
     if (newer) parts.push(newer);
   }
 
+  // A sync that stopped says so at the top (nothing on a healthy brain; held files are not a stop).
+  const syncLine = opts.peer === true ? null : brainSyncLine(root);
+  if (syncLine) parts.push(syncLine);
+
   // The H1 gets its own never-evict section. It used to ride along in whichever
   // block flushed first — harmless while that block was always never-evict, but
   // the identity tier is demotable now, and a demoted soul would have taken the
@@ -2725,6 +2731,16 @@ export function measureSnapshot(
  * — every caller (the hook, the `snapshot` command, the test suites) is
  * untouched, and callers that need the ladder verdict call `measureSnapshot`.
  */
+/** The one line of a sync that stopped, only where cloud sync is on. */
+function brainSyncLine(root: string): string | null {
+  try {
+    const projectRoot = dirname(root);
+    const cfg = readSetupConfig(projectRoot);
+    if (resolveMode(cfg) !== 'full-repo' || !resolveBrainSyncEnabled(projectRoot, cfg).enabled) return null;
+    return syncSnapshotLine(projectRoot);
+  } catch { return null; }
+}
+
 /**
  * The pinned line of a brain whose mark requires a newer dreamcontext than this one (plan
  * hafiza-v2-ayar C8, D9b), or null. With requires 0.50.6 it cannot show in the release that ships

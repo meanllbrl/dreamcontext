@@ -1,11 +1,16 @@
-import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { closeSync, existsSync, openSync, rmSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, win32, resolve } from 'node:path';
+import { GitSyncError } from './git-errors.js';
+import { gitHasSparse, inSideDir, rethrowBroken, runGit, runGitBuffer, type RunGitOptions } from './sync-run.js';
+
+export { GitSyncError } from './git-errors.js';
 
 /**
- * Thin, testable git wrapper over `execFileSync` (pattern from
- * `src/lib/marketing/git-guard.ts`). All functions take an explicit `cwd`,
- * never shell-interpolate, and parse multi-path output NUL-safely.
+ * Thin, testable git wrapper: every call goes through `runGit` (`sync-run.ts`), which gives it a
+ * time limit and, inside a sync, the lock's lease. All functions take an explicit `cwd`, never
+ * shell-interpolate, and parse multi-path output NUL-safely. A function that reads a failure as
+ * "nothing there" never does so inside a sync that timed out or lost its lock (`rethrowBroken`).
  *
  * Networked functions (`fetch`/`push`/`clone`) accept a caller-supplied `env`
  * and are only ever called inside `withGitCredentials` (credentials.ts) —
@@ -15,13 +20,6 @@ import { delimiter, isAbsolute, join, win32, resolve } from 'node:path';
  * an expected operational outcome the caller already branches on (e.g. a
  * missing ref). Never swallows — loud fail per engineering standards.
  */
-
-export class GitSyncError extends Error {
-  constructor(message: string, public readonly stderr?: string) {
-    super(message);
-    this.name = 'GitSyncError';
-  }
-}
 
 /** Every networked call passes this to disable any persisted credential helper (e.g. osxkeychain) — F. */
 export const CREDENTIAL_HELPER_DISABLE_ARGS = ['-c', 'credential.helper='];
@@ -36,41 +34,10 @@ export const CREDENTIAL_HELPER_DISABLE_ARGS = ['-c', 'credential.helper='];
  */
 export const SAFE_TRANSPORT_ARGS = ['-c', 'protocol.ext.allow=never'];
 
-function run(
-  cwd: string,
-  args: string[],
-  opts?: { env?: NodeJS.ProcessEnv; timeoutMs?: number },
-): string {
-  try {
-    return execFileSync('git', args, {
-      cwd,
-      encoding: 'utf-8',
-      env: opts?.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      // Networked callers pass a ceiling so a stalled network / wedged remote can
-      // never hang the caller forever (the sync engine and dashboard routes await
-      // these synchronously). SIGKILL: a mid-transfer git may shrug off SIGTERM.
-      ...(opts?.timeoutMs ? { timeout: opts.timeoutMs, killSignal: 'SIGKILL' as const } : {}),
-    }).toString();
-  } catch (err) {
-    const e = err as { stderr?: Buffer | string; stdout?: Buffer | string; message?: string; code?: string; signal?: string };
-    // A timeout kill surfaces as ETIMEDOUT (or our kill signal). Name it
-    // explicitly — failure classification maps ETIMEDOUT to the retryable
-    // `network` kind with "check your connection and retry" recovery copy.
-    if (opts?.timeoutMs && (e.code === 'ETIMEDOUT' || e.signal === 'SIGKILL')) {
-      throw new GitSyncError(
-        `git ${args.join(' ')} timed out after ${Math.round(opts.timeoutMs / 1000)}s (ETIMEDOUT)`,
-      );
-    }
-    const stderr = e.stderr !== undefined ? String(e.stderr) : '';
-    const stdout = e.stdout !== undefined ? String(e.stdout) : '';
-    // git writes some "expected" outcomes (e.g. `commit`'s "nothing to commit,
-    // working tree clean") to STDOUT, not stderr — callers like `commit()`
-    // pattern-match the thrown message for these, so stdout must not be lost.
-    const detail = stderr.trim() || stdout.trim() || e.message || 'unknown error';
-    throw new GitSyncError(`git ${args.join(' ')} failed: ${detail}`, stderr || undefined);
-  }
-}
+const run = (cwd: string, args: string[], opts?: RunGitOptions): string => runGit(cwd, args, opts);
+
+/** `--sparse` for `add` and `rm` in the side merge's folder, where most files are not checked out. */
+const sparse = (cwd: string): string[] => (inSideDir(cwd) && gitHasSparse() ? ['--sparse'] : []);
 
 /**
  * One LOCAL git read off the event loop: its trimmed stdout, or null on any failure (non-zero
@@ -210,13 +177,9 @@ function gitStamp(path: string): string | null {
 
 export function isGitRepo(cwd: string): boolean {
   try {
-    const out = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
-      cwd,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    return out.trim() === 'true';
+    return run(cwd, ['rev-parse', '--is-inside-work-tree']).trim() === 'true';
   } catch {
+    rethrowBroken();
     return false;
   }
 }
@@ -229,6 +192,7 @@ export function currentSha(cwd: string): string | null {
   try {
     return run(cwd, ['rev-parse', 'HEAD']).trim();
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -247,6 +211,7 @@ export function currentBranch(cwd: string): string | null {
     const branch = run(cwd, ['symbolic-ref', '--short', 'HEAD']).trim();
     return branch && branch !== 'HEAD' ? branch : null;
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -263,6 +228,7 @@ export function getRemoteUrl(cwd: string, name: string): string | null {
   try {
     return run(cwd, ['remote', 'get-url', name]).trim();
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -280,6 +246,7 @@ export function repoToplevel(cwd: string): string | null {
     // (`C:\Users\…`), so it is normalised. Unchanged elsewhere.
     return process.platform === 'win32' && top ? resolve(top) : top;
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -306,7 +273,9 @@ export function readGitIdentity(cwd: string): { name: string | null; email: stri
       if (cut < 0) continue;
       out[pair.slice(0, cut) === 'user.name' ? 'name' : 'email'] = pair.slice(cut + 1).trim() || null;
     }
-  } catch { /* neither is set, or not readable */ }
+  } catch {
+    rethrowBroken(); // neither is set, or not readable
+  }
   return out;
 }
 
@@ -317,6 +286,7 @@ export function hasGitIdentity(cwd: string): boolean {
     const name = run(cwd, ['config', 'user.name']).trim();
     return email.length > 0 && name.length > 0;
   } catch {
+    rethrowBroken();
     return false;
   }
 }
@@ -324,6 +294,15 @@ export function hasGitIdentity(cwd: string): boolean {
 /** Networked. Must be called with the env from `withGitCredentials`. */
 export function fetch(cwd: string, remote: string, branch: string, env: NodeJS.ProcessEnv): void {
   run(cwd, [...CREDENTIAL_HELPER_DISABLE_ARGS, 'fetch', remote, branch], { env, timeoutMs: NETWORK_OP_TIMEOUT_MS });
+}
+
+/**
+ * Every branch of `remote` read again, the ones it no longer has forgotten. What `refs/remotes/`
+ * says is then what that remote has today: a new address, or a branch deleted there, leaves old
+ * marks behind, and a commit under one of them would count as sent.
+ */
+export function fetchAll(cwd: string, remote: string, env: NodeJS.ProcessEnv): void {
+  run(cwd, [...CREDENTIAL_HELPER_DISABLE_ARGS, 'fetch', '--prune', '--no-tags', remote, `+refs/heads/*:refs/remotes/${remote}/*`], { env, timeoutMs: NETWORK_OP_TIMEOUT_MS });
 }
 
 /**
@@ -338,8 +317,9 @@ export function remoteBranchExists(cwd: string, remote: string, branch: string, 
 }
 
 /** Networked. Must be called with the env from `withGitCredentials`. */
-export function push(cwd: string, remote: string, branch: string, env: NodeJS.ProcessEnv): void {
-  run(cwd, [...CREDENTIAL_HELPER_DISABLE_ARGS, 'push', remote, `HEAD:${branch}`], { env, timeoutMs: PUSH_TIMEOUT_MS });
+export function push(cwd: string, remote: string, branch: string, env: NodeJS.ProcessEnv, commit = 'HEAD'): void {
+  // By its id when the caller checked one commit: `HEAD` could move between the gate and the push.
+  run(cwd, [...CREDENTIAL_HELPER_DISABLE_ARGS, 'push', remote, `${commit}:refs/heads/${branch}`], { env, timeoutMs: PUSH_TIMEOUT_MS });
 }
 
 /**
@@ -487,6 +467,7 @@ export function mergeBase(cwd: string, a: string, b: string): string | null {
   try {
     return run(cwd, ['merge-base', a, b]).trim();
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -495,6 +476,7 @@ export function revParse(cwd: string, ref: string): string | null {
   try {
     return run(cwd, ['rev-parse', ref]).trim();
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -504,6 +486,7 @@ export function revListCount(cwd: string, range: string): number {
     const n = parseInt(run(cwd, ['rev-list', '--count', range]).trim(), 10);
     return Number.isFinite(n) ? n : 0;
   } catch {
+    rethrowBroken();
     return 0;
   }
 }
@@ -532,17 +515,14 @@ export function hasMergeHead(cwd: string): boolean {
  * Returned entries stay exactly as git prints them: relative to the REPO
  * TOP-LEVEL, not to `cwd` — callers below a repo root translate themselves.
  */
-export function statusPorcelainTracked(cwd: string, pathspecs?: string[]): string[] {
+export function statusPorcelainTracked(cwd: string, pathspecs?: string[], o: { /** Not `folder/` for a folder of new files. */ everyFile?: boolean } = {}): string[] {
   let raw: string;
   try {
-    const args = ['status', '--porcelain', '-z'];
+    const args = ['status', '--porcelain', '-z', ...(o.everyFile ? ['--untracked-files=all'] : [])];
     if (pathspecs && pathspecs.length > 0) args.push('--', ...pathspecs);
-    raw = execFileSync('git', args, {
-      cwd,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    raw = run(cwd, args);
   } catch {
+    rethrowBroken();
     return [];
   }
   if (!raw) return [];
@@ -613,12 +593,7 @@ function addAllExcept(cwd: string, positive: string[], excludes: string[]): void
   const lines: string[] = [];
   for (const p of changed) lines.push(`0 ${zero}\t${p}`);
   for (const e of before) if (changed.includes(e.path)) lines.push(`${e.mode} ${e.sha} ${e.stage}\t${e.path}`);
-  try {
-    execFileSync('git', ['update-index', '-z', '--index-info'], { cwd: top, input: lines.map((l) => `${l}\0`).join(''), stdio: ['pipe', 'pipe', 'pipe'] });
-  } catch (err) {
-    const e = err as { stderr?: Buffer | string };
-    throw new GitSyncError(`git update-index --index-info failed: ${String(e.stderr ?? '').trim()}`);
-  }
+  updateIndexInfo(top, lines);
 }
 
 /** Is this `git add` failure ONLY the "paths are ignored" report, about the excluded folders? */
@@ -671,12 +646,9 @@ export function commit(
 export function listConflictedFiles(cwd: string): string[] {
   let raw: string;
   try {
-    raw = execFileSync('git', ['diff', '--name-only', '--diff-filter=U', '-z'], {
-      cwd,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    raw = run(cwd, ['diff', '--name-only', '--diff-filter=U', '-z']);
   } catch {
+    rethrowBroken();
     return [];
   }
   if (!raw) return [];
@@ -684,20 +656,32 @@ export function listConflictedFiles(cwd: string): string[] {
 }
 
 /** Read the 3 merge stages for a conflicted path via `git show :<stage>:<path>`. Missing stage ⇒ ''. */
-export function readOursTheirsBase(cwd: string, path: string): { base: string; ours: string; theirs: string } {
+export function readOursTheirsBase(cwd: string, path: string): { base: string; ours: string; theirs: string; /** A side is no UTF-8 text: joined as text its bytes would be lost. */ notText?: true } {
+  let notText = false;
   const read = (stage: 1 | 2 | 3): string => {
     try {
-      return run(cwd, ['show', `:${stage}:${path}`]);
+      const bytes = runBuffer(cwd, ['show', `:${stage}:${path}`]);
+      if (decodeText(bytes) === null) notText = true;
+      return bytes.toString('utf-8');
     } catch {
+      rethrowBroken();
       return '';
     }
   };
-  return { base: read(1), ours: read(2), theirs: read(3) };
+  const sides = { base: read(1), ours: read(2), theirs: read(3) };
+  return notText ? { ...sides, notText } : sides;
+}
+
+/** These bytes as text, or null when they are a picture or an encoding UTF-8 cannot carry back. */
+export function decodeText(bytes: Buffer): string | null {
+  if (bytes.subarray(0, 8000).includes(0)) return null;
+  const text = bytes.toString('utf-8');
+  return Buffer.from(text, 'utf-8').equals(bytes) ? text : null;
 }
 
 /** Stage a single resolved path (used by the semantic-merge resolver). */
 export function addPath(cwd: string, relPath: string): void {
-  run(cwd, ['add', '--', relPath]);
+  run(cwd, ['add', ...sparse(cwd), '--', relPath]);
 }
 
 /**
@@ -710,9 +694,9 @@ export function addPath(cwd: string, relPath: string): void {
  * `MERGE_HEAD` set). Rethrows for any OTHER failure (not a conflict — e.g.
  * no such ref).
  */
-export function attemptMerge(cwd: string, remoteRef: string): { clean: boolean; conflicts: string[] } {
+export function attemptMerge(cwd: string, remoteRef: string, opts: { noFf?: boolean; noRenames?: boolean } = {}): { clean: boolean; conflicts: string[] } {
   try {
-    run(cwd, ['merge', '--no-commit', '--no-edit', remoteRef]);
+    run(cwd, ['merge', '--no-commit', '--no-edit', ...(opts.noFf ? ['--no-ff'] : []), ...(opts.noRenames ? ['-X', 'no-renames'] : []), remoteRef]);
     return { clean: true, conflicts: [] };
   } catch (err) {
     const conflicts = listConflictedFiles(cwd);
@@ -726,6 +710,7 @@ export function abortMerge(cwd: string): void {
   try {
     run(cwd, ['merge', '--abort']);
   } catch {
+    rethrowBroken();
     /* best-effort — if there's nothing to abort, the tree is already clean */
   }
 }
@@ -738,6 +723,7 @@ export function stagedPaths(cwd: string, pathspecs: string[] = []): string[] {
     const args = ['diff', '--cached', '--name-only', '-z'];
     return run(cwd, pathspecs.length > 0 ? [...args, '--', ...pathspecs] : args).split('\0').filter((p) => p.length > 0);
   } catch {
+    rethrowBroken();
     return [];
   }
 }
@@ -747,6 +733,7 @@ export function restoreStaged(cwd: string, relPath: string): void {
   try {
     run(cwd, ['restore', '--staged', '--', relPath]);
   } catch {
+    rethrowBroken();
     try { run(cwd, ['rm', '--cached', '--quiet', '--', relPath]); } catch { /* not staged at all */ }
   }
 }
@@ -756,6 +743,7 @@ export function blobId(cwd: string, spec: string): string | null {
   try {
     return run(cwd, ['rev-parse', '--verify', '--quiet', spec]).trim() || null;
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -765,6 +753,7 @@ export function showSpec(cwd: string, spec: string): string | null {
   try {
     return run(cwd, ['show', spec]);
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -774,6 +763,7 @@ export function addedPaths(cwd: string, range: string): string[] {
   try {
     return run(cwd, ['diff', '--name-only', '--diff-filter=A', '-z', range]).split('\0').filter((p) => p.length > 0);
   } catch {
+    rethrowBroken();
     return [];
   }
 }
@@ -783,6 +773,7 @@ export function treePaths(cwd: string, rev: string): string[] {
   try {
     return run(cwd, ['ls-tree', '-r', '-z', '--name-only', rev]).split('\0').filter((p) => p.length > 0);
   } catch {
+    rethrowBroken();
     return [];
   }
 }
@@ -793,6 +784,7 @@ export function gitPathFor(cwd: string, name: string): string | null {
     const p = run(cwd, ['rev-parse', '--git-path', name]).trim();
     return p ? (isAbsolute(p) ? p : join(cwd, p)) : null;
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -802,6 +794,7 @@ export function topLevel(cwd: string): string | null {
   try {
     return run(cwd, ['rev-parse', '--show-toplevel']).trim() || null;
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -812,6 +805,7 @@ export function addAuthorEmail(cwd: string, relPath: string): string | null {
     const out = run(cwd, ['log', '--diff-filter=A', '--format=%ae', '--', relPath]).trim().split('\n').filter(Boolean);
     return out.length > 0 ? out[out.length - 1].trim() : null;
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -821,6 +815,7 @@ export function lastAuthorEmail(cwd: string, relPath: string): string | null {
   try {
     return run(cwd, ['log', '-1', '--format=%ae', '--', relPath]).trim() || null;
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -830,6 +825,7 @@ export function ignoredUntracked(cwd: string, pathspecs: string[]): string[] {
   try {
     return run(cwd, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...pathspecs]).split('\0').filter((p) => p.length > 0);
   } catch {
+    rethrowBroken();
     return [];
   }
 }
@@ -839,6 +835,7 @@ export function forceAddPath(cwd: string, relPath: string): void {
   try {
     run(cwd, ['add', '-f', '--', relPath]);
   } catch {
+    rethrowBroken();
     // stays unstaged; the next pass tries again
   }
 }
@@ -868,7 +865,7 @@ export function removeFromIndex(cwd: string, pathspecs: string[]): void {
  *  and the file (a live record staged a moment before it changed again). `--cached` never touches
  *  the work tree, so `-f` loses nothing on disk. THROWS when git cannot. */
 export function removeFromIndexForce(cwd: string, pathspecs: string[]): void {
-  run(cwd, ['rm', '--cached', '-f', '-r', '-q', '--ignore-unmatch', '--', ...pathspecs]);
+  run(cwd, ['rm', '--cached', '-f', '-r', '-q', '--ignore-unmatch', ...sparse(cwd), '--', ...pathspecs]);
 }
 
 /** Does git's ignore machinery exclude `relPath` (repo-relative)? A path whose last matching rule
@@ -879,13 +876,15 @@ export function isIgnored(cwd: string, relPath: string): boolean | null {
     const pattern = out.split('\t')[0].split(':').slice(2).join(':');
     return pattern.length > 0 && !pattern.startsWith('!');
   } catch {
+    rethrowBroken();
     return null;
   }
 }
 
-/** The commits a push would send: `HEAD --not <remoteRef>`, or `--not --remotes` when it has none. THROWS. */
+/** The commits a push to `origin` would send: `HEAD --not <remoteRef>`, or what no branch of `origin` has
+ *  yet. Another remote (a backup, a fork) having them says nothing about `origin`. THROWS. */
 export function commitsToPush(cwd: string, remoteRef: string | null): string[] {
-  const args = remoteRef ? ['rev-list', 'HEAD', '--not', remoteRef] : ['rev-list', 'HEAD', '--not', '--remotes'];
+  const args = remoteRef ? ['rev-list', 'HEAD', '--not', remoteRef] : ['rev-list', 'HEAD', '--not', '--remotes=origin'];
   return run(cwd, args).split('\n').map((l) => l.trim()).filter(Boolean);
 }
 
@@ -915,6 +914,7 @@ export function isAncestor(cwd: string, a: string, b: string): boolean {
     run(cwd, ['merge-base', '--is-ancestor', a, b]);
     return true;
   } catch {
+    rethrowBroken();
     return false;
   }
 }
@@ -936,6 +936,7 @@ export function hashFile(cwd: string, absPath: string): string | null {
   try {
     return run(cwd, ['hash-object', '--', absPath]).trim() || null;
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -983,13 +984,14 @@ export function exactSpec(repoPath: string): string {
   return `:(top,literal)${repoPath}`;
 }
 
+/** `update-index -z --index-info`: entries (`<mode> <sha> <stage>\t<path>`, mode 0 removes). THROWS. */
+export function updateIndexInfo(cwd: string, lines: string[], env?: NodeJS.ProcessEnv): void {
+  if (!lines.length) return;
+  run(cwd, ['update-index', '-z', '--index-info'], { stdin: lines.map((l) => `${l}\0`).join(''), env, file: lines[0]!.split('\t')[1] });
+}
+
 function runBuffer(cwd: string, args: string[]): Buffer {
-  try {
-    return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
-  } catch (err) {
-    const e = err as { stderr?: Buffer | string; message?: string };
-    throw new GitSyncError(`git ${args.join(' ')} failed: ${String(e.stderr ?? '').trim() || e.message || 'unknown error'}`);
-  }
+  return runGitBuffer(cwd, args);
 }
 
 /** Chunked so a long path list never exceeds the argv limit. */
@@ -1070,8 +1072,14 @@ export function readBlob(cwd: string, spec: string): Buffer | null {
   try {
     return runBuffer(cwd, ['cat-file', 'blob', spec]);
   } catch {
+    rethrowBroken();
     return null;
   }
+}
+
+/** A blob's bytes as a checkout would write them at `repoPath` (line endings, LFS). THROWS. */
+export function filteredBlob(cwd: string, sha: string, repoPath: string): Buffer {
+  return runBuffer(cwd, ['cat-file', '--filters', `--path=${repoPath}`, sha]);
 }
 
 /**
@@ -1079,11 +1087,12 @@ export function readBlob(cwd: string, spec: string): Buffer | null {
  * blob of any size is read the same. Null when git cannot read it.
  */
 export function readBlobHead(cwd: string, sha: string, n = 16): Buffer | null {
-  const r = spawnSync('git', ['cat-file', 'blob', sha], { cwd, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: Math.max(n, 64 * 1024) });
-  const out = r.stdout as Buffer | null;
-  const enobufs = (r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS';
-  if (!out || (r.error && !enobufs) || (!enobufs && r.status !== 0)) return null;
-  return out.subarray(0, n);
+  try {
+    return runGitBuffer(cwd, ['cat-file', 'blob', sha], { headBytes: n });
+  } catch {
+    rethrowBroken();
+    return null;
+  }
 }
 
 /**
@@ -1093,15 +1102,13 @@ export function readBlobHead(cwd: string, sha: string, n = 16): Buffer | null {
  */
 export function writeBlobToFile(cwd: string, spec: string, absFile: string): void {
   const fd = openSync(absFile, 'wx', 0o600);
-  let r: ReturnType<typeof spawnSync>;
   try {
-    r = spawnSync('git', ['cat-file', 'blob', spec], { cwd, stdio: ['ignore', fd, 'pipe'] });
+    runGitBuffer(cwd, ['cat-file', 'blob', spec], { stdoutFd: fd });
+  } catch (err) {
+    try { rmSync(absFile, { force: true }); } catch { /* never made */ }
+    throw err;
   } finally {
     closeSync(fd);
-  }
-  if (r.error || r.status !== 0) {
-    try { rmSync(absFile, { force: true }); } catch { /* never made */ }
-    throw new GitSyncError(`git cat-file blob ${spec} failed: ${String(r.stderr ?? '').trim() || r.error?.message || `exit ${r.status}`}`);
   }
 }
 
@@ -1130,7 +1137,7 @@ export function unmergedStages(cwd: string, repoPath: string): number[] {
 /** Resolve one conflicted path to one side: `checkout --ours|--theirs` then `add`. THROWS. */
 export function takeSide(cwd: string, repoPath: string, side: 'ours' | 'theirs'): void {
   run(cwd, ['checkout', `--${side}`, '--', exactSpec(repoPath)]);
-  run(cwd, ['add', '-f', '--', exactSpec(repoPath)]);
+  run(cwd, ['add', '-f', ...sparse(cwd), '--', exactSpec(repoPath)]);
 }
 
 /** The sha MERGE_HEAD names, or null when no merge is open (git-dir aware, worktrees included). */
@@ -1138,6 +1145,7 @@ export function mergeHeadSha(cwd: string): string | null {
   try {
     return run(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).trim() || null;
   } catch {
+    rethrowBroken();
     return null;
   }
 }
@@ -1162,6 +1170,7 @@ export function configuredEmail(cwd: string): string | null {
   try {
     return run(cwd, ['config', 'user.email']).trim() || null;
   } catch {
+    rethrowBroken();
     return null;
   }
 }

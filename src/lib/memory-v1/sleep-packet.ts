@@ -42,6 +42,7 @@ import {
 } from './sleep-learns.js';
 import { renderSuperBlocks, superBlocks, type SuperBlock } from '../sleep-super.js';
 import { ratingsPacketBlock, renderRatingsBlock, type RatingsBlock } from '../sleep-ratings.js';
+import { heldDrafts, heldPacketBlock, type HeldDraft } from '../git-sync/held-settle.js';
 
 /** Where `sleep start` writes the packet, relative to `_dream_context/` (gitignored `tmp/`). */
 export const PACKET_DIR_REL = 'tmp/sleep';
@@ -157,6 +158,8 @@ export interface SleepPacket {
   owner_words?: OwnerWordsBlock;
   /** His ratings since the last sleep and each rated agent's older not-liked ones (plan puan-hafiza D6). */
   ratings?: RatingsBlock;
+  /** Files two people changed at the same place, which this sleep joins (a named V1 exception, as the ratings). */
+  held?: HeldDraft[];
   /** Tool errors seen in two or more sessions on two or more days (D16a). */
   repeated_errors?: RepeatedError[];
   /** The Super Agent's own handoff entries and agenda changes since the last sleep (sleep-super.ts). */
@@ -513,6 +516,7 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
   let ownerWords: OwnerWordsBlock | undefined;
   try { ownerWords = ownerWordsBlock(i.contextRoot, since, { home: i.home }); } catch { ownerWords = undefined; }
   // His ratings (D6): read from this Mac's scorecard, never the ledger. Best-effort, like his words.
+  const held = heldDrafts(i.contextRoot);
   let ratings: RatingsBlock | null = null;
   try { ratings = ratingsPacketBlock(i.contextRoot, { since, ...(i.home ? { home: i.home } : {}), now }); } catch { ratings = null; }
   let repeated: RepeatedError[] | undefined;
@@ -555,6 +559,7 @@ export function buildSleepPacket(i: PacketInputs): SleepPacket {
     },
     ...(ownerWords ? { owner_words: ownerWords } : {}),
     ...(ratings ? { ratings } : {}),
+    ...(held.length ? { held } : {}),
     ...(repeated ? { repeated_errors: repeated } : {}),
     ...(superFiles ? { super: superFiles } : {}),
   };
@@ -598,6 +603,7 @@ export function renderSleepPacket(p: SleepPacket): string {
   L.push(`Built ${p.generated_at} · epoch ${p.epoch ?? 'none'} · since ${p.since ?? 'never consolidated'} · depth ${p.facts.depth ?? 'n/a'} · active version ${p.active_version ?? 'NONE (create one before filing)'}`);
   L.push(`Read this instead of rebuilding it: sessions, owner turns, git and flags are here; the task board is in ${PACKET_BOARD_REL.split('/').pop()} next to it (sleep-tasks reads both). Sessions run OLDEST → NEWEST: a later session overrides an earlier one. "Since" is the last cycle's START, so what was written while that cycle ran is here too and may already be consolidated: skip what the brain already holds.`);
   L.push('');
+  L.push(...heldPacketBlock(p.held ?? [], 'sleep-state'));
   L.push('## Facts (sections they switch)');
   for (const s of factSwitches(p.facts)) L.push(`- ${s}`);
   L.push('');

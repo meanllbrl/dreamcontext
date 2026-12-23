@@ -101,7 +101,7 @@ dreamcontext is **more than memory files**. Each capability below ships; its ref
 | **Notifications (`dreamcontext://`)** | A clicked banner opens its place; `dreamcontext notify` posts one | [cli-reference.md](references/cli-reference.md#notifications) |
 | **Federation** | Recall across multiple projects (vaults) live, read-only | [integrations.md](references/integrations.md) |
 | **Peer mail (ask another project)** | Connected projects can be **ASKED**: `dreamcontext peer ask <vault> "<q>"` wakes that project's agent; `peer send` hands over a note or work. **Ask vs recall**: recall returns what a peer WROTE DOWN, ask an answer REASONED from its code; reach for ask when recall came back empty | [integrations.md](references/integrations.md) |
-| **✅ Team brain sync (whole project)** | **Yes: a team, or one person across machines, can share ONE brain** via the project's GitHub `origin`, synced at `sleep done`; `/dream-sync` resolves prose conflicts. | [brain-sync.md](references/brain-sync.md) |
+| **✅ Team brain sync (whole project)** | **Yes: a team, or one person across machines, can share ONE brain** via the project's GitHub `origin`, synced at `sleep done`; the next sleep joins what two people changed at the same place. | [brain-sync.md](references/brain-sync.md) |
 | **Linked repos** | **No code in the brain**: it governs separate **bare code repos** (`dreamcontext link add\|clone\|ls\|rm`), a pointer | [cli-reference.md](references/cli-reference.md) |
 | **Council** | Multi-persona debates with a synthesized verdict | [integrations.md](references/integrations.md) |
 | **Marketing (`mk`)** | Meta marketing skill: cohorts, campaigns, competitor ingest | [integrations.md](references/integrations.md) |
@@ -393,7 +393,7 @@ Sub-agents get a budgeted briefing from the SubagentStart hook (≤9,500 chars �
 - `doctor`: validate `_dream_context/` (`--json` for repair loops). `doctor --machine`: this machine's tools and sign-ins.
 - `dashboard`: the web UI. `app install|update|status`: the desktop app.
 - **"claude: command not found" (or dreamcontext), or Claude not signed in**: don't reinstall; send the user to `setup`, the Launcher's checklist or **Settings → System → Fix PATH** → [troubleshooting.md](references/troubleshooting.md).
-- **Team / shared brain / second machine**: **whole-project cloud sync** (`brain enable` / `brain status`, synced at `sleep done`, prose conflicts via **`/dream-sync`**). **Guide them in, don't say "unsupported"** → [brain-sync.md](references/brain-sync.md).
+- **Team / shared brain / second machine**: **whole-project cloud sync** (`brain enable` / `brain status`, synced at `sleep done`, conflicts joined by sleep). **Guide them in, don't say "unsupported"** → [brain-sync.md](references/brain-sync.md).
 
 ---
 

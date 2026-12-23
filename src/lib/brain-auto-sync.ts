@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { readBrainLocal, readSetupConfig } from './setup-config.js';
 import { resolveBrainSyncEnabled, resolveMode } from './git-sync/brain-repo.js';
-import { currentBranch, revListCount, statusPorcelainTracked } from './git-sync/git.js';
+import { tryHoldSync } from './git-sync/sync-hold.js';
+import { RUN_LIMIT_MS, landingJournalPath, processInfo, readSyncLock } from './git-sync/sync-run.js';
+import { readSyncHealth, waitsToSync } from './git-sync/sync-health.js';
 import { closeInboxRows, raiseInboxRow } from './owner-inbox.js';
 import { readLocalJson, updateLocalJson } from './local-store.js';
 import { listVaults, type Vault } from './vaults.js';
@@ -17,18 +19,17 @@ import { listVaults, type Vault } from './vaults.js';
  * `brain sync --strict` in the background.
  *
  * Each rule on its own:
- * - only when this machine has something to send (owner 2026-11-13): an uncommitted change or a
- *   commit the remote does not have. Nothing to send = skipped quietly, checked again later; no
- *   size threshold, any real change is enough. Team changes still arrive by the session-start pull;
+ * - only when something waits (owner 2026-11-13, D10 2026-12-23): a change or a commit to send,
+ *   fetched team commits not taken in, a stuck lock. A quiet project is skipped quietly, checked
+ *   again later; a held file (two people changed it, the next sleep joins it) is not waiting;
  * - only a project with cloud sync on, mode `full-repo` and `autoSync`, the same gate the
  *   session-start pull uses; `DREAMCONTEXT_BRAIN_SYNC=0` turns it off (the job's gate);
  * - never while an agent works there (a chat or child mid-turn, a sleep, a half-done git
  *   operation): a half-written edit is never committed; the next check tries again;
  * - `--strict --headless`: nobody watches, so a WARN-tier scrub hit stops it too (never a home-folder
- *   path: a folder name is no secret, and it stopped two projects for weeks) and a team merge
- *   that needs /dream-sync is backed out to a clean tree (pending, `--resume` redoes it), as in the
- *   headless pull: the owner's repo is never left mid-merge;
- * - a stop only the owner settles (a prose conflict, a scrub block, a code conflict, a held
+ *   path: a folder name is no secret, and it stopped two projects for weeks). No sync ever leaves
+ *   a merge open: what two people changed at the same place is held for the next sleep;
+ * - a stop only the owner settles (a scrub block, his own open git merge, a held
  *   push) is never forced and never retried in a loop: it waits a day, and the owner is told
  *   ONCE in his Waiting on you list with the one step to finish; the row closes by itself once
  *   any sync of that project lands (his `/dream-sync`, a sleep, the button). A stop at the same
@@ -43,7 +44,8 @@ export const AUTO_SYNC_AFTER_MS = 24 * 60 * 60_000;
 export const PAUSED_RETRY_MS = 24 * 60 * 60_000;
 /** A failure (network, auth, a skipped check) is tried again after this. */
 export const FAILED_RETRY_MS = 60 * 60_000;
-const SYNC_TIMEOUT_MS = 10 * 60_000;
+/** The sync ends itself at its own limit; this is the belt over it. */
+const SYNC_TIMEOUT_MS = RUN_LIMIT_MS + 5 * 60_000;
 
 export const BRAIN_SYNC_INBOX_KIND = 'brain-sync-paused';
 const RECORD = 'brain-auto-sync.json';
@@ -81,11 +83,13 @@ export interface BrainAutoSyncDeps {
   vaults?: () => Vault[];
   /** Cloud sync on, `full-repo`, `autoSync`: the project syncs at all. */
   eligible?: (projectRoot: string) => boolean;
-  /** This machine has a change to send (uncommitted, or a commit the remote lacks). */
+  /** Something waits for a sync here ({@link hasLocalChanges}). */
   hasLocalChanges?: (projectRoot: string) => boolean;
   /** Why this project must wait now (an agent works there), or null when it is free. */
   busy?: (projectRoot: string, name: string) => string | null;
   runSync?: (projectRoot: string) => Promise<AutoSyncOutcome>;
+  /** Is the lock the sync met held past its limit? */
+  lockStuck?: (projectRoot: string) => boolean;
   /** The job is stopping: end after the project in hand. */
   stopped?: () => boolean;
 }
@@ -162,14 +166,9 @@ export function autoSyncEligible(projectRoot: string): boolean {
   }
 }
 
-/**
- * Anything to send from here: a changed or new file (ignored ones never show), or a commit ahead of
- * the last fetched `origin/<branch>`. Read from the local repo only, no network.
- */
+/** Anything that waits for a sync (`waitsToSync`), read from the local repo only. Unknown = no. */
 export function hasLocalChanges(projectRoot: string): boolean {
-  if (statusPorcelainTracked(projectRoot).length > 0) return true;
-  const branch = currentBranch(projectRoot);
-  return !!branch && revListCount(projectRoot, `origin/${branch}..HEAD`) > 0;
+  return waitsToSync(projectRoot) === true;
 }
 
 /** What the job runs, after the CLI entry. A test checks every flag against the real `brain sync`. */
@@ -261,6 +260,7 @@ async function checkProject(
     if (readLocalJson<AutoSyncRecord>(root, RECORD, {}, home).pause) endPause(root, home);
     return;
   }
+  finishCutSync(root);
   const last = readBrainLocal(root).lastFullSyncAt ?? 0;
   let pause = readLocalJson<AutoSyncRecord>(root, RECORD, {}, home).pause;
   // Any sync that landed since the stop (his /dream-sync, a sleep, the button) ended it.
@@ -270,7 +270,7 @@ async function checkProject(
   }
   if (now() - last < AUTO_SYNC_AFTER_MS) return;
   if (pause && now() - pause.at < retryAfter(pause.reason)) return;
-  // Nothing of this machine's to send: skipped quietly, the next check looks again.
+  // Nothing waits: skipped quietly, the next check looks again.
   if (!(deps.hasLocalChanges ?? hasLocalChanges)(root)) return;
   const wait = deps.busy?.(root, name) ?? null;
   if (wait) {
@@ -279,15 +279,57 @@ async function checkProject(
   }
   if (!deps.runSync) return;
   const out = await deps.runSync(root);
-  const kind = classifyOutcome(out);
-  if (kind === 'again') return;
+  let kind = classifyOutcome(out);
+  if (kind === 'again') {
+    // A sync at work keeps its lock; one stuck there for a day is told, with who holds it.
+    if (out.action !== 'locked' || !(deps.lockStuck ?? lockStuck)(root)) return;
+    kind = 'failed';
+  }
   if (kind === 'synced') {
     endPause(root, home);
     result.synced.push(name);
     return;
   }
+  raisePause(root, kind, out, home, now(), pause);
+  result.paused.push(name);
+}
+
+/** A sync that was killed left its lock, or a landing half done: finished now, not at the next sync (C5). */
+function finishCutSync(root: string): void {
+  const contextRoot = join(root, '_dream_context');
+  try {
+    const lock = readSyncLock(contextRoot);
+    if (lock ? !processInfo(lock.pid).alive : existsSync(landingJournalPath(contextRoot))) tryHoldSync(contextRoot, { kind: 'recovery' }, () => true);
+  } catch { /* the next sync does it */ }
+}
+
+function lockStuck(root: string): boolean {
+  try { return readSyncHealth(root).lock?.stuck === true; } catch { return false; }
+}
+
+/**
+ * What the sync after a sleep came to (C10): a failure is told by the same row, and only once the
+ * brain has not been in step for a day while something waits. Never throws.
+ */
+export function noteSyncOutcome(projectRoot: string, out: AutoSyncOutcome, o: { home?: string; now?: number; waits?: (projectRoot: string) => boolean } = {}): void {
+  try {
+    const home = o.home ?? homedir();
+    const at = o.now ?? Date.now();
+    const kind = classifyOutcome(out);
+    if (kind === 'synced') { endPause(projectRoot, home); return; }
+    if (at - (readBrainLocal(projectRoot).lastFullSyncAt ?? 0) < AUTO_SYNC_AFTER_MS || !(o.waits ?? hasLocalChanges)(projectRoot)) return;
+    if (kind === 'again' && (out.action !== 'locked' || !lockStuck(projectRoot))) return;
+    raisePause(projectRoot, kind === 'again' ? 'failed' : kind, out, home, at, readLocalJson<AutoSyncRecord>(projectRoot, RECORD, {}, home).pause);
+  } catch { /* the background check tells it */ }
+}
+
+/** The holder's age in a note grows by itself: the same stop reads the same without it. */
+const placeOf = (note: string | null | undefined): string => (note ?? '').replace(/\(\d+ min\)/g, '');
+
+function raisePause(root: string, kind: PauseReason, out: AutoSyncOutcome, home: string, at: number, pause: Pause | undefined): void {
+  const now = (): number => at;
   // The same place: the same reason and the same note (a scrub stop's note names its file and line).
-  const samePlace = !!pause && pause.reason === kind && pause.note === out.note;
+  const samePlace = !!pause && pause.reason === kind && placeOf(pause.note) === placeOf(out.note);
   // A stuck row names its place: once the stop moves, that row is no longer true and is replaced.
   const told = !!pause?.told && pause.reason === kind && !(pause.stuck && !samePlace);
   const since = samePlace ? pause!.since ?? pause!.at : now();
@@ -320,7 +362,6 @@ async function checkProject(
       dedupeKey: BRAIN_SYNC_INBOX_KIND,
     }, home, new Date(now()));
   }
-  result.paused.push(name);
 }
 
 function endPause(root: string, home: string): void {

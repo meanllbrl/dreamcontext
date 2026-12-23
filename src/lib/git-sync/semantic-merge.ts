@@ -12,7 +12,7 @@ import { unionTaskMap, type TaskMapEntry } from '../task-backend/sync-state.js';
 import { TASKS_MAP_REL } from '../task-backend/paths.js';
 import { PEOPLE_JSON_REL, PEOPLE_SCHEMA_VERSION } from '../people-store.js';
 import { inspectJsonArray } from '../json-file.js';
-import { addPath, readOursTheirsBase, takeSide, unmergedStages } from './git.js';
+import { addPath, indexPaths, readOursTheirsBase, takeSide, unmergedStages } from './git.js';
 import { isPatternShim } from '../patterns.js';
 import { loadStatuses } from '../overrides.js';
 import { DEFAULT_STATUSES, pickMergedStatus, type StatusDef } from '../task-status.js';
@@ -862,6 +862,32 @@ function writeMergedMemberRules(cwd: string, relPath: string, mergedJson: string
   });
 }
 
+/**
+ * The classes whose merge needs nothing but the three texts. Null for any other class, and where
+ * the class itself could not merge them. Used by the merge, and by sleep for a file that was held
+ * only because somebody kept writing it.
+ */
+export function mergePure(cls: MergeClass, base: string, ours: string, theirs: string): string | null {
+  switch (cls) {
+    case 'changelog-json': return mergeChangelogJson(base, ours, theirs).merged;
+    case 'releases-json': return mergeReleasesJson(base, ours, theirs).merged;
+    case 'config-json': return mergeConfigJson(base, ours, theirs).merged;
+    case 'people-json': return mergePeopleJson(ours, theirs).merged;
+    case 'taxonomy-json': return mergeTaxonomyJson(base, ours, theirs).merged;
+    case 'tasks-map-json': return mergeTasksMapJson(base, ours, theirs).merged;
+    case 'task-objections-json': return mergeTaskObjectionsJson(base, ours, theirs).merged;
+    case 'whiteboard-group-order': return mergeGroupOrderJson(base, ours, theirs);
+    case 'whiteboard-comments': return mergeCommentsJson(base, ours, theirs);
+    case 'agent-active': return mergeAgentActive(ours, theirs).merged;
+    case 'records-jsonl': return mergeRecordsJsonl(base, ours, theirs).merged;
+    case 'memory-tags-json': return mergeMemoryTags([ours, theirs]);
+    case 'rules-json':
+    case 'member-rules-json':
+    case 'person-rules-json': return mergeRulesJson(base, ours, theirs).merged;
+    default: return null;
+  }
+}
+
 // ─── Orchestration over a real merge conflict set ───────────────────────────
 
 export interface MergeResult {
@@ -903,6 +929,9 @@ export interface ResolveConflictsOptions {
   home?: string;
   /** The incoming commit (MERGE_HEAD), recorded on a parked copy. */
   remoteSha?: string;
+  /** How a same-named agent file of mine is set aside (default {@link parkConflictCopy} at once).
+   *  The side merge collects them: a merge that never lands must set nothing aside. */
+  park?: (relPath: string, content: string) => void;
   /**
    * The brain's app data folder as git prints it (`_dream_context/apps/`, a nested brain's prefix
    * included): a conflicted path under it (any letter case) takes the `app-data` lane, before
@@ -968,9 +997,11 @@ function isCodePath(relPath: string, opts: ResolveConflictsOptions): boolean {
 function reslugSiblingPath(cwd: string, relPath: string): string {
   const dir = dirname(relPath);
   const base = basename(relPath, '.md');
+  // In the side merge's folder most files are only in the index.
+  const tracked = new Set(indexPaths(cwd, [`:(glob)${dir}/${base}-*.md`]));
   let n = 2;
   let candidate = `${dir}/${base}-${n}.md`;
-  while (existsSync(join(cwd, candidate))) {
+  while (tracked.has(candidate) || existsSync(join(cwd, candidate))) {
     n += 1;
     candidate = `${dir}/${base}-${n}.md`;
   }
@@ -1022,8 +1053,8 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
   const rulesWritten = new Set<string>();
   const isView = (p: string): boolean => !isCodePath(p, opts) && classifyPath(p) === 'learned-rules-view';
   for (const relPath of [...ordered.filter((p) => !isView(p)), ...ordered.filter(isView)]) {
-    // App data first: never blended, never deferred to the prose agent (`/dream-sync` does not
-    // touch these files). A side git cannot take leaves it for the human like code.
+    // App data first: never blended, never held (its pull record keeps both). A side git cannot
+    // take is left unmerged; the merge then takes the team's.
     if (isAppDataPath(relPath, opts)) {
       try {
         resolveAppDataConflict(cwd, relPath);
@@ -1052,36 +1083,23 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
       continue;
     }
     const cls = classifyPath(relPath);
-    const { base, ours, theirs } = readOursTheirsBase(cwd, relPath);
+    const { base, ours, theirs, notText } = readOursTheirsBase(cwd, relPath);
+    // No text to join: it stays unmerged, whole on both sides, and is held for the next sleep.
+    if (notText) { deferredToHuman.push({ path: relPath, class: cls }); continue; }
     let mergedContent: string | null = null;
 
     switch (cls) {
       case 'changelog-json':
-        mergedContent = mergeChangelogJson(base, ours, theirs).merged;
-        break;
       case 'releases-json':
-        mergedContent = mergeReleasesJson(base, ours, theirs).merged;
-        break;
       case 'config-json':
-        mergedContent = mergeConfigJson(base, ours, theirs).merged;
-        break;
       case 'people-json':
-        mergedContent = mergePeopleJson(ours, theirs).merged;
-        break;
       case 'taxonomy-json':
-        mergedContent = mergeTaxonomyJson(base, ours, theirs).merged;
-        break;
       case 'tasks-map-json':
-        mergedContent = mergeTasksMapJson(base, ours, theirs).merged;
-        break;
       case 'task-objections-json':
-        mergedContent = mergeTaskObjectionsJson(base, ours, theirs).merged;
-        break;
       case 'whiteboard-group-order':
-        mergedContent = mergeGroupOrderJson(base, ours, theirs);
-        break;
       case 'whiteboard-comments':
-        mergedContent = mergeCommentsJson(base, ours, theirs);
+      case 'agent-active':
+        mergedContent = mergePure(cls, base, ours, theirs);
         break;
       case 'task-md': {
         const taskResult = mergeTaskMd(base, ours, theirs, { statuses: statusSet() });
@@ -1112,9 +1130,6 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         for (const note of board.notes) notes.push(`${relPath}: ${note}`);
         break;
       }
-      case 'agent-active':
-        mergedContent = mergeAgentActive(ours, theirs).merged;
-        break;
       case 'agent-manifest': {
         const pick = mergeAgentManifest(ours, theirs, opts.login);
         if (pick.kind === 'park-ours') {
@@ -1123,7 +1138,7 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
             continue;
           }
           try {
-            parkConflictCopy(opts.contextRoot, relPath, ours, opts.remoteSha ?? '', opts.home);
+            if (opts.park) opts.park(relPath, ours); else parkConflictCopy(opts.contextRoot, relPath, ours, opts.remoteSha ?? '', opts.home);
           } catch {
             deferredToAgent.push({ path: relPath, class: cls });
             continue;
@@ -1137,7 +1152,7 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         // add/add (no base): the incoming file keeps the path, ours waits for its renamed agent.
         if (!base && ours && theirs && opts.contextRoot) {
           try {
-            parkConflictCopy(opts.contextRoot, relPath, ours, opts.remoteSha ?? '', opts.home);
+            if (opts.park) opts.park(relPath, ours); else parkConflictCopy(opts.contextRoot, relPath, ours, opts.remoteSha ?? '', opts.home);
             mergedContent = theirs;
             break;
           } catch {

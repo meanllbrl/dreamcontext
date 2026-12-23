@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { getStagedFiles } from '../marketing/git-guard.js';
+import { rethrowBroken, runGit, runGitBuffer } from './sync-run.js';
 
 /**
  * The mandatory pre-commit/pre-push scrub gate for the sync engine.
@@ -30,6 +30,8 @@ export interface ScrubHit {
   severity: 'block' | 'warn';
   /** Redacted — the rule name + line context, NEVER the secret itself. */
   excerpt: string;
+  /** Only in an EARLIER version of the file, inside a commit the push would send. */
+  past?: true;
 }
 
 interface ScrubPattern {
@@ -107,55 +109,110 @@ export function scrubStagedFiles(cwd: string, opts?: { pathPrefix?: string }): S
   const staged = getStagedFiles(cwd).filter((p) => !opts?.pathPrefix || p.startsWith(opts.pathPrefix));
   const hits: ScrubHit[] = [];
   for (const relPath of staged) {
-    let content: string;
-    try {
-      content = execFileSync('git', ['show', `:${relPath}`], {
-        cwd,
-        encoding: 'utf-8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      });
-    } catch {
-      continue; // binary / deleted / unreadable — skip
-    }
-    hits.push(...scrubContent(relPath, content));
+    const content = shown(cwd, `:${relPath}`);
+    if (content !== null) hits.push(...scrubContent(relPath, content));
   }
   return hits;
 }
 
 /**
- * Scrub every file changed across a commit RANGE (e.g. `origin/main..HEAD`), reading
- * each file's content from HEAD. This is the pre-push gate for commits that never went
- * through our staged-commit scrub — a human-finished merge, or any locally-committed
- * work being pushed. Best-effort: a missing range/ref (e.g. an unborn remote branch)
- * yields no hits rather than throwing.
+ * The text of `spec`, or null when nothing is there (a deletion). A file of any size up to the
+ * run's 256 MB is read: until 2026-12-23 one over 1 MB overflowed the default buffer, and the
+ * failure was read as "nothing to check", so it went out unscrubbed. A read that fails while the
+ * object IS there stops the sync.
+ */
+function shown(cwd: string, spec: string): string | null {
+  try {
+    return runGit(cwd, ['show', spec]);
+  } catch (err) {
+    rethrowBroken();
+    let type: string;
+    try { type = runGit(cwd, ['cat-file', '-t', spec]).trim(); } catch { rethrowBroken(); return null; }
+    if (type !== 'blob') return null; // a submodule's commit
+    throw err;
+  }
+}
+
+/** The canonical empty tree: `<it>..<commit>` is a branch the remote does not have. */
+const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+/**
+ * Scrub what a push of `<remote>..<commit>` sends: every file that differs at the range's end, and
+ * every EARLIER version of any file its commits bring along. This is the pre-push gate for commits
+ * that never went through our staged-commit scrub: a human-finished merge, or any locally-committed
+ * work being pushed. A missing range or ref (an unborn remote branch) yields no hits.
+ *
+ * The earlier versions (2026-12-23): a key typed in, committed and taken out again is in no file at
+ * the end, yet it is on the remote for good once the commits are. Such a hit carries `past`. The
+ * disk is not read: a secret in no commit goes nowhere.
  */
 export function scrubCommitRange(cwd: string, range: string): ScrubHit[] {
+  const [from, tip = 'HEAD'] = range.split(/\.{2,3}/) as [string, string?];
   let raw: string;
   try {
-    raw = execFileSync('git', ['diff', '--name-only', '-z', range], {
-      cwd,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    raw = runGit(cwd, ['diff', '--raw', '-z', '--no-abbrev', '--no-renames', range]);
   } catch {
+    rethrowBroken();
     return [];
   }
-  const files = raw.split('\0').filter((p) => p.length > 0);
-  const hits: ScrubHit[] = [];
-  for (const relPath of files) {
-    let content: string;
-    try {
-      content = execFileSync('git', ['show', `HEAD:${relPath}`], {
-        cwd,
-        encoding: 'utf-8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      });
-    } catch {
-      continue; // deleted in HEAD / binary / unreadable — skip
-    }
-    hits.push(...scrubContent(relPath, content));
+  const past = new Map<string, string>();
+  // Exactly the objects the remote lacks, each once, however the commits are merged.
+  const not = from === EMPTY_TREE_SHA ? ['--remotes=origin'] : [from];
+  for (const line of runGit(cwd, ['rev-list', '--objects', tip || 'HEAD', '--not', ...not]).split('\n')) {
+    const m = /^([0-9a-f]{40,64}) (.+)$/.exec(line);
+    if (m) past.set(m[1]!, m[2]!);
   }
+  // Of these, what the range's end still has. A file the remote has already is nobody's news.
+  const end = new Map<string, string>();
+  const parts = raw.split('\0');
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const m = /^:\d{6} (\d{6}) [0-9a-f]+ ([0-9a-f]+) /.exec(parts[i]!);
+    if (m && m[1] !== '000000' && past.delete(m[2]!)) end.set(m[2]!, parts[i + 1]!);
+  }
+  const hits: ScrubHit[] = [];
+  readBlobs(cwd, end, (path, text) => { hits.push(...scrubContent(path, text)); });
+  const known = new Set(hits.map((h) => `${h.file} ${h.excerpt}`));
+  readBlobs(cwd, past, (path, text) => {
+    for (const h of scrubContent(path, text)) {
+      if (known.has(`${h.file} ${h.excerpt}`)) continue;
+      known.add(`${h.file} ${h.excerpt}`);
+      hits.push({ ...h, past: true });
+    }
+  });
   return hits;
+}
+
+const BATCH_BYTES = 64 * 1024 * 1024;
+
+/** The text of every BLOB of `ids` (id → its path), a few git calls for any number. THROWS. */
+function readBlobs(cwd: string, ids: ReadonlyMap<string, string>, each: (path: string, text: string) => void): void {
+  if (!ids.size) return;
+  const lines = (list: readonly string[]): string => list.map((id) => `${id}\n`).join('');
+  const sized = runGit(cwd, ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { stdin: lines([...ids.keys()]) }).split('\n').filter(Boolean).map((l) => l.split(' '));
+  let batch: string[] = [];
+  let bytes = 0;
+  const flush = (): void => {
+    if (!batch.length) return;
+    const out = runGitBuffer(cwd, ['cat-file', '--batch'], { stdin: lines(batch) });
+    let at = 0;
+    for (const id of batch) {
+      const nl = out.indexOf(10, at);
+      const size = Number(out.subarray(at, nl).toString('utf-8').split(' ')[2]);
+      if (nl === -1 || !Number.isFinite(size)) throw new Error(`git did not answer for ${ids.get(id)}: it could not be checked for secrets.`);
+      each(ids.get(id)!, out.subarray(nl + 1, nl + 1 + size).toString('utf-8'));
+      at = nl + 1 + size + 1;
+    }
+    batch = [];
+    bytes = 0;
+  };
+  for (const [id, type, size] of sized) {
+    if (type === 'tree' || type === 'commit' || type === 'tag') continue;
+    if (type !== 'blob') throw new Error(`git cannot read ${ids.get(id!) ?? id}: it could not be checked for secrets.`);
+    if (batch.length && bytes + Number(size) > BATCH_BYTES) flush();
+    batch.push(id!);
+    bytes += Number(size);
+  }
+  flush();
 }
 
 export function summarizeScrub(hits: ScrubHit[]): { blocks: ScrubHit[]; warns: ScrubHit[] } {

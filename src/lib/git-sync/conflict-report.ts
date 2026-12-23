@@ -1,12 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MergeClass } from './semantic-merge.js';
+import { keepBytes } from './held-files.js';
+import { logSync } from './sync-run.js';
 
 /**
- * The agent handoff contract (resolves the reentrancy-wedge — amendment 1).
- * When `resolveConflicts` defers files, the CLI writes this report + snapshot
- * files so `/dream-sync` (or a human) can read three clean versions and write
- * a semantic prose merge, then call `brain sync --continue`.
+ * The report an OLDER version wrote beside a merge it left open for an agent. No sync writes one any
+ * more (2026-12-23: what two people changed at the same place is held for the next sleep,
+ * `held-files.ts`); an open merge that still has one is finished from it ({@link readConflictReport}).
  *
  * Lives at `<contextRoot>/state/.brain-merge/`, gitignored (table C).
  */
@@ -128,5 +129,24 @@ export function clearConflictReport(contextRoot: string): void {
     unlinkSync(reportPath(contextRoot));
   } catch {
     /* already gone */
+  }
+}
+
+/**
+ * An older version's report and its snapshots, with no merge open any more: they hold both texts of
+ * what it could not merge, so they go to `kept/` for 30 days instead of being deleted. Never throws.
+ */
+export function retireReport(contextRoot: string): void {
+  let names: string[];
+  try { names = readdirSync(mergeDir(contextRoot)); } catch { return; }
+  for (const n of names) {
+    if (n !== REPORT_FILE && !/\.(base|ours|theirs)\.md$/.test(n)) continue;
+    const abs = join(mergeDir(contextRoot), n);
+    try {
+      if (!lstatSync(abs).isFile()) continue;
+      keepBytes(contextRoot, n, 'old-merge', readFileSync(abs));
+      unlinkSync(abs);
+      logSync(contextRoot, `an older version's ${n} moved to kept/`);
+    } catch { /* the next sync */ }
   }
 }

@@ -1,3 +1,4 @@
+import { markServerProcess } from '../lib/git-sync/sync-run.js';
 import { handleChangesGet } from './routes/changes.js';
 import { startTranscriptIndex } from './transcript-index.js';
 import { handleAgentModelCatalog, handleAgentTools } from './routes/agent-tools.js';
@@ -1827,6 +1828,9 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
   if (port > 0) setWindowControlBase(`http://127.0.0.1:${port}`);
   const router = buildRouter();
   const dashboardDir = getDashboardDir();
+
+  // Every window hangs on this process's event loop: no sync call here ever waits for the brain.
+  markServerProcess();
 
   // A crashed board materialize can leave `lab/.boards-staging-<pid>-*`
   // behind; remove those whose pid is dead (never waits on the board lock).

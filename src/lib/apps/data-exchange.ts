@@ -30,12 +30,13 @@
  * a delete), mine back; not installed → it lands (mine parked → mine back, theirs stored).
  */
 
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync, appendFileSync, renameSync, unlinkSync, type Stats } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync, appendFileSync, renameSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { brainPrefix, moveFileAcross } from '../agents/agent-sync.js';
 import * as git from '../git-sync/git.js';
-import { acquireBrainLock, releaseBrainLock } from '../git-sync/brain-repo.js';
+import { tryHoldSync } from '../git-sync/sync-hold.js';
+import { landingJournalPath } from '../git-sync/sync-run.js';
 import { readConflictReport } from '../git-sync/conflict-report.js';
 import { raiseInboxRow } from '../owner-inbox.js';
 import { pauseForSync, resumeAfterSync, type SyncPauseResult } from './client.js';
@@ -457,13 +458,8 @@ export function restoreTeamFiles(ctx: ExchangeCtx, opts: { maxBytes?: number } =
  */
 export function restoreTeamFilesLocked(ctx: ExchangeCtx): RestoredApp[] {
   try {
-    if (!acquireBrainLock(ctx.contextRoot, nowOf(ctx))) return [];
+    return tryHoldSync(ctx.contextRoot, { kind: 'app data' }, () => restoreTeamFiles(ctx, { maxBytes: SHARED_WARN_BYTES }))?.value ?? [];
   } catch { return []; }
-  try {
-    return restoreTeamFiles(ctx, { maxBytes: SHARED_WARN_BYTES });
-  } finally {
-    try { releaseBrainLock(ctx.contextRoot); } catch { /* stale lock: its TTL frees it */ }
-  }
 }
 
 // ─── LARGE shared data: a warning, never a refusal ─────────────────────────────────
@@ -705,6 +701,24 @@ function putBack(ctx: AppPullCtx, b: Brain, rec: PullRecord): PullRecord['parked
   return left;
 }
 
+/**
+ * The recovery of a cut landing found bytes at `rel` that somebody wrote while the app's pull was
+ * under way: they are my copy now, in the park beside the pull record, whose own plan decides. An
+ * earlier parked copy of the path stays in the park folder, out of the record. No record (the app
+ * is not here): nothing to do, the bytes are kept by the caller. THROWS when it cannot be written.
+ */
+export function adoptPullCopy(ctx: { projectRoot: string; home: string }, slug: string, rel: string, bytes: Buffer, tracked: boolean): void {
+  const hash = appShareView(ctx.projectRoot, slug, { home: ctx.home }).hash;
+  const read = readPullRecord(ctx.home, hash);
+  if (!read?.ok || read.rec.phase === 'finished' || pathNameRefusal(rel)) return;
+  const stash = `${newStamp(Date.now())}/${rel}`;
+  const target = parkTarget(ctx.home, hash, stash);
+  if (!target) throw new Error(`no park path for ${rel}`);
+  mkdirsUnder(parkDir(ctx.home, hash), target);
+  writeFileSync(target, bytes, { mode: 0o600, flag: 'wx' });
+  writePullRecord(ctx.home, { ...read.rec, parked: [...read.rec.parked.filter((x) => x.path !== rel), { path: rel, stash, tracked }] });
+}
+
 // ─── THE DECISION ──────────────────────────────────────────────────────────────────
 
 interface ComputedPlan { plan: PlanEntry[]; strip: string[] }
@@ -885,6 +899,7 @@ export const finishAppPull: FinishAppPullFn = (ctx, hash) => {
   const b = brainOf(ctx);
   if (!b) return { done: false, note: 'the brain is not in a git repo' };
   if (git.mergeHeadSha(b.top)) return { done: false, note: 'the team merge is still open' };
+  if (existsSync(landingJournalPath(ctx.contextRoot))) return { done: false, note: 'the team update is still landing' };
   if (rec.phase !== 'finished') {
     const head = git.revParse(b.top, 'HEAD');
     const committed = !!rec.mergeHead && !!head && git.isAncestor(b.top, rec.mergeHead, head);
@@ -1010,15 +1025,11 @@ export function recoverAppPullsHeld(ctx: AppPullCtx): { recovered: string[]; ski
  * checked for life), recovers, releases. Locked = a live sync owns the records: skipped, logged.
  */
 export const recoverAppPulls: RecoverAppPullsFn = (ctx) => {
-  if (!acquireBrainLock(ctx.contextRoot, nowOf(ctx))) {
-    logLine(ctx, `recovery skipped: the brain lock of ${ctx.contextRoot} is held`);
-    return { recovered: [], skipped: 'locked', notes: ['The brain is syncing; app pull recovery is retried later.'] };
-  }
-  try {
-    return recoverAppPullsHeld(ctx);
-  } finally {
-    releaseBrainLock(ctx.contextRoot);
-  }
+  // Taking the lock finishes a landing that was cut first (C5), so this never acts on half of one.
+  const r = tryHoldSync(ctx.contextRoot, { kind: 'app data recovery' }, () => recoverAppPullsHeld(ctx));
+  if (r) return r.value;
+  logLine(ctx, `recovery skipped: the brain lock of ${ctx.contextRoot} is held`);
+  return { recovered: [], skipped: 'locked', notes: ['The brain is syncing; app pull recovery is retried later.'] };
 };
 
 // ─── install onto a team folder ────────────────────────────────────────────────────

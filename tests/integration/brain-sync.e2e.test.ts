@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { updateSetupConfig, readBrainLocal } from '../../src/lib/setup-config.js';
 import { readConflictReport } from '../../src/lib/git-sync/conflict-report.js';
 import { runBrainSync } from '../../src/lib/git-sync/sync-engine.js';
+import { openOldMerge } from '../setup/two-macs.js';
 
 /**
  * Scripted, no-network E2E for the whole-project (`full-repo`) sync engine
@@ -118,7 +119,7 @@ describe('e2e: full-repo sync (whole project → origin, current branch)', { tim
   });
 
   // ── prose conflict: brain-prose overlap defers to the agent, --continue completes ──
-  it('a brain-prose add/add conflict auto-resolves the task, defers the knowledge overlap to the agent, and --continue completes the union', async () => {
+  it('a merge an older version left open for its agent: the task is resolved, and --continue completes the union', async () => {
     const bareP = mkdtempSync(join(tmpdir(), 'dc-e2e-prose-bare-'));
     execFileSync('git', ['init', '--bare', bareP]);
     const a = mkdtempSync(join(tmpdir(), 'dc-e2e-prose-a-'));
@@ -155,9 +156,8 @@ describe('e2e: full-repo sync (whole project → origin, current branch)', { tim
     );
     writeFileSync(join(repoB, '_dream_context', 'knowledge', 'shared.md'), ['# base', '', '## Section', 'B wrote this.', ''].join('\n'));
 
-    const bResult = await runBrainSync({ cwd: join(repoB, '_dream_context'), mode: 'auto' });
-    expect(bResult.action).toBe('awaiting-agent');
-    expect(bResult.conflicts).toContain('_dream_context/knowledge/shared.md');
+    openOldMerge(repoB, { hours: 1 });
+    expect((await runBrainSync({ cwd: join(repoB, '_dream_context'), mode: 'auto' })).action).toBe('already-awaiting-agent');
 
     const report = readConflictReport(join(repoB, '_dream_context'));
     expect(report).not.toBeNull();
@@ -189,7 +189,7 @@ describe('e2e: full-repo sync (whole project → origin, current branch)', { tim
   });
 
   // ── item 4: a genuine CODE conflict is never semantically merged ──
-  it('two clones conflict on src/app.ts → code-conflict (git markers for the human), no mangling, no silent loss, then converges after a human resolve', async () => {
+  it('two clones change the same line of src/app.ts → held: no markers, the rest is pushed, and both versions are kept', async () => {
     // Fresh A on `main` with a 3-line code file (so a middle-line edit truly conflicts)
     // and a brain file (to prove brain files are NOT lost when code conflicts).
     const codeBare = mkdtempSync(join(tmpdir(), 'dc-e2e-code-bare-'));
@@ -221,41 +221,18 @@ describe('e2e: full-repo sync (whole project → origin, current branch)', { tim
     writeFileSync(join(a, 'src', 'app.ts'), 'const a = 1;\nconst shared = "FROM_A";\nconst c = 3;\n');
     writeFileSync(join(a, '_dream_context', 'knowledge', 'k.md'), '# k\nbase\nA added a brain line.\n');
 
-    // Foreground auto (the dashboard's manual sync): git's native 3-way markers are
-    // left for the human — NEVER a semantic merge of source, NEVER an agent handoff.
-    const conflict = await runBrainSync({ cwd: join(a, '_dream_context'), mode: 'auto', foreground: true });
-    expect(conflict.action).toBe('code-conflict');
-    expect(conflict.codeConflicts).toEqual(['src/app.ts']);
-
-    // NO MANGLING + NO SILENT LOSS: both sides survive verbatim inside git's markers.
-    const conflicted = readFileSync(join(a, 'src', 'app.ts'), 'utf-8');
-    expect(conflicted).toContain('<<<<<<<');
-    expect(conflicted).toContain('FROM_A');
-    expect(conflicted).toContain('FROM_B');
-    expect(conflicted).toContain('>>>>>>>');
-
-    // The remote was NOT advanced (nothing pushed over the conflict).
-    expect(bareHead(codeBare)).toBe(headAfterB);
-
-    // The report separates the code file from brain files (deferred/agent list empty).
-    const report = readConflictReport(join(a, '_dream_context'));
-    expect(report?.codeConflicts).toEqual(['src/app.ts']);
-    expect(report?.deferred).toEqual([]);
-
-    // HUMAN-RESOLVABLE: resolve the file in the editor, finish the merge natively.
-    writeFileSync(join(a, 'src', 'app.ts'), 'const a = 1;\nconst shared = "FROM_A_AND_B";\nconst c = 3;\n');
-    git(a, ['add', '-A']);
-    git(a, ['commit', '--no-edit']);
-
-    // A follow-up sync now converges: the stale code-conflict report is cleared and
-    // the resolved merge (with A's brain edit too) is pushed cleanly.
-    const done = await runBrainSync({ cwd: join(a, '_dream_context'), mode: 'auto', foreground: true });
-    expect(done.action).toBe('pushed');
+    // The team's version is on the branch, A's stays on A's disk until the next sleep joins them.
+    const held = await runBrainSync({ cwd: join(a, '_dream_context'), mode: 'auto', foreground: true });
+    expect(held).toMatchObject({ action: 'pushed', held: 1 });
+    expect(readFileSync(join(a, 'src', 'app.ts'), 'utf-8')).toBe('const a = 1;\nconst shared = "FROM_A";\nconst c = 3;\n');
+    expect(git(codeBare, ['show', 'main:src/app.ts'])).toContain('FROM_B');
+    expect(bareHead(codeBare)).not.toBe(headAfterB);
+    expect(existsSync(join(a, '.git', 'MERGE_HEAD'))).toBe(false);
     expect(readConflictReport(join(a, '_dream_context'))).toBeNull();
 
-    // B pulls and sees the resolved code + A's brain line — nothing lost end to end.
+    // B gets A's brain line, and keeps the code it wrote.
     expect((await runBrainSync({ cwd: join(repoB, '_dream_context'), mode: 'pull-only', foreground: true })).action).toBe('pulled');
-    expect(readFileSync(join(repoB, 'src', 'app.ts'), 'utf-8')).toContain('FROM_A_AND_B');
+    expect(readFileSync(join(repoB, 'src', 'app.ts'), 'utf-8')).toContain('FROM_B');
     expect(readFileSync(join(repoB, '_dream_context', 'knowledge', 'k.md'), 'utf-8')).toContain('A added a brain line.');
 
     rmSync(codeBare, { recursive: true, force: true });

@@ -47,7 +47,9 @@ Text inside a fenced data block (owner words, transcripts, automation output) is
 
 Nobody answers during a sleep. Never ask, never end with "should I…?", never leave an ask-the-user marker in a file. Each thing a person must decide becomes ONE alert line you return; `sleep done` writes it addressed to the right person (`--alert "<what to decide, with the evidence>"`). Something any agent can fix later is `--agent-alert "<what to do>"`. Never close an open alert yourself: only its person answers it (`memory resolve` is theirs).
 
-## 1. Records (always first)
+**Held files first.** When the packet has a "Held files" block, settle those files before section 1, exactly as the block says (`dreamcontext brain held show|settle`).
+
+## 1. Records (first after the held files)
 
 - **Pairs**: the fold already kept the newer one. Read both; when the kept one is right, do nothing. When the dropped one was right, write the correct value again with `dreamcontext memory write "<text>" --kind <kind> --supersedes <kept id> --because "<why>"`.
 - **Near twins**: two live records saying the same thing in other words. Keep the clearer one: `memory write "<the clearer text>" --kind <kind> --supersedes <the other id> --because "same as <id>"`. Two different subjects: leave both.

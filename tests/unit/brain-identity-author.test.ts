@@ -58,6 +58,7 @@ describe('git-sync/sync-engine — authorFor person tier (C3)', () => {
       isGitRepo: () => true,
       hasMergeHead: () => false,
       remoteBranchExists: () => false,
+      fetchAll: () => {},
       hasGitIdentity: () => identity,
       statusPorcelainTracked: () => ['knowledge/x.md'],
       stageAll: () => {},

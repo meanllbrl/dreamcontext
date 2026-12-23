@@ -2,7 +2,6 @@ import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveGitHubCredential, type GitHubCredential } from './auth-store.js';
 import { readBrainLocal, readSetupConfig, updateSetupConfig, writeBrainLocal, type SetupConfig } from '../setup-config.js';
-import { acquireFileLock, releaseFileLock } from '../file-lock.js';
 import * as git from './git.js';
 import { ensureGitignoreEntries } from '../gitignore.js';
 
@@ -400,22 +399,6 @@ function appendLines(path: string, lines: readonly string[]): string[] {
   const current = readFileSync(path, 'utf-8');
   writeFileSync(path, `${current}${current.endsWith('\n') ? '' : '\n'}${lines.join('\n')}\n`, 'utf-8');
   return [...lines];
-}
-
-// ─── Lock (reuses file-lock.ts, PID-liveness-gated — amendment 3) ──────────
-
-const BRAIN_LOCK_STALE_MS = 5 * 60_000; // 5 minutes
-
-export function brainLockPath(contextRoot: string): string {
-  return join(contextRoot, 'state', '.brain-merge', '.lock');
-}
-
-export function acquireBrainLock(contextRoot: string, nowMs: number = Date.now()): boolean {
-  return acquireFileLock(brainLockPath(contextRoot), nowMs, BRAIN_LOCK_STALE_MS, { verifyPidLiveness: true });
-}
-
-export function releaseBrainLock(contextRoot: string): void {
-  releaseFileLock(brainLockPath(contextRoot));
 }
 
 // Re-exported for CLI/tests convenience (avoids importing setup-config.js separately just for this).

@@ -30,6 +30,8 @@ export interface RunTeamFetchOptions {
   home?: string;
   /** Injectable sync entry point (tests). */
   runBrainSyncImpl?: typeof runBrainSync;
+  /** The CLI worker only: end this process when one project's fetch is stuck. */
+  watch?: (contextRoot: string) => () => void;
 }
 
 /** Absolute `_dream_context/` path for a vault. */
@@ -60,6 +62,7 @@ export async function runTeamFetch(opts: RunTeamFetchOptions = {}): Promise<Team
       results.push({ name: vault.name, action: 'skipped-in-tree', skipped: 'in-tree' });
       continue;
     }
+    const unwatch = opts.watch?.(contextRootFor(projectRoot));
     try {
       const result = await sync({ cwd: contextRootFor(projectRoot), mode: 'pull-only' });
       const local = readBrainLocal(projectRoot);
@@ -71,6 +74,8 @@ export async function runTeamFetch(opts: RunTeamFetchOptions = {}): Promise<Team
       });
     } catch (err) {
       results.push({ name: vault.name, action: 'error', error: (err as Error).message });
+    } finally {
+      unwatch?.();
     }
   }
   return results;

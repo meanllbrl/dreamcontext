@@ -17,10 +17,12 @@ import { addTombstone, approveDeletes, listTombstones } from '../../src/lib/apps
 import { listBackups } from '../../src/lib/apps/data-backup.js';
 import { appDataPushRefusals, incomingAppDataRefusals } from '../../src/lib/apps/data-stage.js';
 import {
-  applyPullRuleForInstall, finishAppPull, largeSharedApps, recoverAppPulls, restoreTeamFiles, stageOutbound, type ExchangeCtx,
+  applyPullRuleForInstall, finishAppPull, largeSharedApps, prepareAppPull, recoverAppPulls, restoreTeamFiles, stageOutbound, type ExchangeCtx,
 } from '../../src/lib/apps/data-exchange.js';
 import { listInboxRows } from '../../src/lib/owner-inbox.js';
 import type { DataDecl } from '../../src/lib/apps/data-share.js';
+import { landMerge } from '../../src/lib/git-sync/side-merge.js';
+import { noNetwork, openOldMerge } from '../setup/two-macs.js';
 
 /**
  * app-veri-ortak plan r6, criteria 3 to 9 (git side), with REAL git: a bare remote, two clones,
@@ -61,10 +63,12 @@ beforeEach(() => {
   base = realpathSync(mkdtempSync(join(tmpdir(), 'dc-xchg-')));
   bare = join(base, 'team.git');
   git(base, 'init', '-q', '--bare', '-b', 'main', bare);
+  noNetwork(true); // no real merge model
   process.env.GITHUB_TOKEN = 'unit-dummy-token';
 });
 afterEach(() => {
   if (ORIGINAL.HOME === undefined) delete process.env.HOME; else process.env.HOME = ORIGINAL.HOME;
+  noNetwork(false);
   if (ORIGINAL.GITHUB_TOKEN === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = ORIGINAL.GITHUB_TOKEN;
   rmSync(base, { recursive: true, force: true });
 });
@@ -156,6 +160,20 @@ function sync(v: Vault, opts: Partial<SyncOptions> = {}, deps: Partial<SyncEngin
     readGlobalGitHubLogin: () => null,
     ...deps,
   }));
+}
+
+/**
+ * The state a version before 2026-12-23 left when it was cut between its merge and the commit (or,
+ * with `report`, when the merge waited for an agent or the owner): the app's pull record is
+ * `merged`, its park is made and the merge is open in the project folder.
+ */
+async function oldOpenMerge(v: Vault, report: boolean): Promise<void> {
+  git(v.top, 'fetch', '-q', 'origin');
+  const prep = await withHome(v.home, () => prepareAppPull(xctx(v), 'origin/main', { pause: async () => 'no_server', resume: async () => true }));
+  expect(prep.ok).toBe(true);
+  if (report) openOldMerge(v.root, { hours: 1, ready: true });
+  else gitLib.attemptMerge(v.top, 'origin/main', { noFf: true });
+  expect(mergeOpen(v)).toBe(true);
 }
 
 /** The team remote's tree (paths). */
@@ -532,7 +550,7 @@ describe('criterion 6: the pull gate', { timeout: 120_000 }, () => {
     expect(appPullHeld(b.home, bApp.rec.hash)).toBe(false);
   });
 
-  it('6d-3: an aborted merge does not bring the team\'s copy back on a `local` path that had no file here', async () => {
+  it('6d-3: a merge, and a landing that does not land, never bring the team\'s copy back on a `local` path that had no file here', async () => {
     const a = vaultA();
     const b = vaultB();
     const bApp = install(b, { shared: [{ path: 'notes/', why: 'x' }], local: [{ path: 'favorites/', why: 'mine only' }] }, ['notes/']);
@@ -542,10 +560,19 @@ describe('criterion 6: the pull gate', { timeout: 120_000 }, () => {
     expect(read(t)).toBeNull();
     teamCommit(a, { [AP('favorites/t.json')]: '{"team":2}', '_dream_context/knowledge/k.md': '# base\n\n## Section\nA wrote this.\n' });
     writeFileSync(join(b.ctx, 'knowledge', 'k.md'), '# base\n\n## Section\nB wrote this.\n');
-    const r = await sync(b, { mode: 'pull-only', foreground: false });
-    expect(r.action).toBe('awaiting-agent');
+    // The branch moves under the landing: it goes back, which writes HEAD's (the team's v1) copy.
+    const moved: string[] = [];
+    const r = await sync(b, { mode: 'pull-only', foreground: false }, {
+      landMerge: (o) => {
+        if (!moved.length) moved.push(git(b.top, 'commit', '-q', '--allow-empty', '-m', 'somebody else'), String(existsSync(t)));
+        return landMerge(o);
+      },
+    });
+    expect(moved[1]).toBe('false');
+    expect(r.action).toBe('pulled');
     expect(mergeOpen(b)).toBe(false);
-    expect(read(t)).toBeNull(); // `merge --abort` wrote HEAD's (the team's v1) copy: taken away again
+    expect(git(b.top, 'show', `HEAD:${AP('favorites/t.json')}`)).toBe('{"team":2}');
+    expect(read(t)).toBeNull();
   });
 
   it('6e: an app with no declaration on this Mac takes nothing in either', async () => {
@@ -879,7 +906,7 @@ describe('criterion 8: conflicts and merges', { timeout: 120_000 }, () => {
     expect(remoteFile(AP('favorites/a.json'))).toBe('{"v":"A"}');
   });
 
-  it('8f: on a Mac without the app a deferred prose merge ends with --continue; the merge commit carries the team\'s app change and the teammate\'s next pull deletes nothing', async () => {
+  it('8f: on a Mac without the app a pull with a note both changed; the merge commit carries the team\'s app change and the teammate\'s next pull deletes nothing', async () => {
     const a = vaultA();
     const aApp = install(a);
     put(aApp.data, 'favorites/a.json', '{"v":1}');
@@ -890,10 +917,7 @@ describe('criterion 8: conflicts and merges', { timeout: 120_000 }, () => {
     writeFileSync(join(a.ctx, 'knowledge', 'k.md'), '# base\n\n## Section\nA wrote this.\n');
     expect((await sync(a)).action).toBe('pushed');
     writeFileSync(join(b.ctx, 'knowledge', 'k.md'), '# base\n\n## Section\nB wrote this.\n');
-    expect((await sync(b)).action).toBe('awaiting-agent');
-    writeFileSync(join(b.ctx, 'knowledge', 'k.md'), '# base\n\n## Section\nA wrote this. B wrote this.\n');
-    git(b.top, 'add', '_dream_context/knowledge/k.md');
-    expect((await sync(b, { continue: true })).action).toBe('pushed');
+    expect((await sync(b)).action).toBe('pushed');
     expect(remoteFile(AP('favorites/a.json'))).toBe('{"v":2}');
     expect(remoteFile(AP('favorites/n.json'))).toBe('{"new":1}');
     await sync(a);
@@ -943,7 +967,7 @@ describe('criterion 9: pause and the merge life cycle (git side)', { timeout: 12
     expect(read(join(bApp.data, 'favorites/a.json'))).toBe('{"v":"A"}');
   });
 
-  it('9b: a background pull with a prose conflict (abortOnDefer) and a parked app file: the merge aborts clean, no MERGE_HEAD, mine on disk', async () => {
+  it('9b: a background pull with a note both changed and a parked app file: it lands, no MERGE_HEAD, mine on disk', async () => {
     const { a, b, aApp, bApp } = await pair();
     bLocalChange(b, bApp);
     put(aApp.data, 'favorites/a.json', '{"v":"A"}');
@@ -951,13 +975,13 @@ describe('criterion 9: pause and the merge life cycle (git side)', { timeout: 12
     expect((await sync(a)).action).toBe('pushed');
     writeFileSync(join(b.ctx, 'knowledge', 'k.md'), '# base\n\n## Section\nB wrote this.\n');
     const r = await sync(b, { mode: 'pull-only', foreground: false });
-    expect(r.action).toBe('awaiting-agent');
+    expect(r.action).toBe('pulled');
     expect(mergeOpen(b)).toBe(false);
     expect(read(join(bApp.data, 'favorites/a.json'))).toBe('{"v":"B-mine"}');
     expect(appPullHeld(b.home, bApp.rec.hash)).toBe(false);
   });
 
-  it('9c: the same with a scrub block and with a headless code conflict', async () => {
+  it('9c: the same with a scrub block and with a code file both changed', async () => {
     const { a, b, bApp } = await pair();
     bLocalChange(b, bApp);
     writeFileSync(join(b.ctx, 'knowledge', 'own.md'), '# own\n');
@@ -969,27 +993,31 @@ describe('criterion 9: pause and the merge life cycle (git side)', { timeout: 12
     expect(read(join(bApp.data, 'favorites/a.json'))).toBe('{"v":"B-mine"}');
     expect(appPullHeld(b.home, bApp.rec.hash)).toBe(false);
 
-    // A code conflict with no human watching aborts too.
+    // A code file both changed is held; the app data comes in beside it.
     teamCommit(a, { 'src/app.ts': 'one\nTEAM\nthree\n', [AP('favorites/a.json')]: '{"v":"A2"}' });
     writeFileSync(join(b.root, 'src', 'app.ts'), 'one\nMINE\nthree\n');
     git(b.top, 'add', 'src/app.ts'); git(b.top, 'commit', '-q', '-m', 'mine');
     const r2 = await sync(b, { mode: 'pull-only', foreground: false });
-    expect(r2.action).toBe('code-conflict');
+    expect(r2.action).toBe('pulled');
+    expect(readFileSync(join(b.root, 'src', 'app.ts'), 'utf-8')).toBe('one\nMINE\nthree\n');
     expect(mergeOpen(b)).toBe(false);
     expect(read(join(bApp.data, 'favorites/a.json'))).toBe('{"v":"B-mine"}');
     expect(appPullHeld(b.home, bApp.rec.hash)).toBe(false);
   });
 
-  it('9d-1: killed between the merge and its commit: the next start recognises our own merge, aborts it, puts the park back; nothing lost', async () => {
+  it('9d-1: an older version killed between its merge and the commit: the next start recognises our own merge, aborts it, puts the park back; nothing lost', async () => {
     const { a, b, aApp, bApp } = await pair();
     bLocalChange(b, bApp);
     writeFileSync(join(b.ctx, 'knowledge', 'own.md'), '# own\n');
     git(b.top, 'add', '_dream_context/knowledge/own.md'); git(b.top, 'commit', '-q', '-m', 'own');
     put(aApp.data, 'favorites/a.json', '{"v":"A"}');
     expect((await sync(a)).action).toBe('pushed');
+    // Today's merge is made elsewhere: a crash inside it leaves nothing to recover.
     const crashing = { ...gitLib, attemptMerge: (cwd: string, ref: string) => { gitLib.attemptMerge(cwd, ref); throw new Error('simulated crash'); } } as typeof gitLib;
     await expect(sync(b, {}, { git: crashing })).rejects.toThrow('simulated crash');
-    expect(mergeOpen(b)).toBe(true);
+    expect(mergeOpen(b)).toBe(false);
+    expect(readPullRecord(b.home, bApp.rec.hash)).toBeNull();
+    await oldOpenMerge(b, false);
     expect(readPullRecord(b.home, bApp.rec.hash)).toMatchObject({ ok: true, rec: { phase: 'merged' } });
     const rec = withHomeSync(b.home, () => recoverAppPulls(xctx(b)));
     expect(rec.skipped).toBeNull();
@@ -1029,7 +1057,7 @@ describe('criterion 9: pause and the merge life cycle (git side)', { timeout: 12
     expect(gitLib.mergeHeadSha(b.top)).toBe(mh);
   });
 
-  it('9d-4: while A is held between attemptMerge and the commit, another sync or a server start returns locked and touches nothing', async () => {
+  it('9d-4: while A lands the team\'s update, another sync or a server start returns locked and touches nothing', async () => {
     const { a, b, aApp, bApp } = await pair();
     bLocalChange(b, bApp);
     writeFileSync(join(b.ctx, 'knowledge', 'own.md'), '# own\n');
@@ -1039,24 +1067,21 @@ describe('criterion 9: pause and the merge life cycle (git side)', { timeout: 12
     let second: Promise<SyncResult> | null = null;
     let server: ReturnType<typeof recoverAppPulls> | null = null;
     let during: unknown = null;
-    const holding = {
-      ...gitLib,
-      attemptMerge: (cwd: string, ref: string) => {
-        const out = gitLib.attemptMerge(cwd, ref);
-        during = { open: mergeOpen(b), rec: readPullRecord(b.home, bApp.rec.hash) };
+    const holding: Partial<SyncEngineDeps> = {
+      landMerge: (o) => {
+        during = { rec: readPullRecord(b.home, bApp.rec.hash) };
         // A server start well past the stale window: the holder (this live process) still owns it.
         server = recoverAppPulls({ ...xctx(b), nowMs: Date.now() + 10 * 60_000 });
         second = runBrainSync({ cwd: b.ctx, mode: 'auto', home: b.home }, { pauseForSync: async () => 'no_server', readGlobalGitHubLogin: () => null });
-        expect(mergeOpen(b)).toBe(true);
         expect(readPullRecord(b.home, bApp.rec.hash)).toEqual((during as { rec: unknown }).rec);
-        return out;
+        return landMerge(o);
       },
-    } as typeof gitLib;
-    const r = await sync(b, {}, { git: holding });
+    };
+    const r = await sync(b, {}, holding);
     expect(r.action).toBe('pushed');
     expect(server).toMatchObject({ skipped: 'locked', recovered: [] });
     expect(await second!).toMatchObject({ action: 'locked' });
-    expect((during as { open: boolean }).open).toBe(true);
+    expect((during as { rec: unknown }).rec).toMatchObject({ ok: true, rec: { phase: 'merged' } });
     expect(appPullHeld(b.home, bApp.rec.hash)).toBe(false);
     expect(read(join(bApp.data, 'favorites/a.json'))).toBe('{"v":"B-mine"}');
   });
@@ -1092,8 +1117,7 @@ describe('criterion 9: pause and the merge life cycle (git side)', { timeout: 12
     git(b.top, 'add', '_dream_context/knowledge/own.md'); git(b.top, 'commit', '-q', '-m', 'own');
     put(aApp.data, 'favorites/a.json', '{"v":"A"}');
     expect((await sync(a)).action).toBe('pushed');
-    const crashing = { ...gitLib, attemptMerge: (cwd: string, ref: string) => { gitLib.attemptMerge(cwd, ref); throw new Error('simulated crash'); } } as typeof gitLib;
-    await expect(sync(b, {}, { git: crashing })).rejects.toThrow('simulated crash');
+    await oldOpenMerge(b, false);
     const lock = join(b.top, '.git', 'index.lock');
     writeFileSync(lock, '');
     try {
@@ -1105,15 +1129,15 @@ describe('criterion 9: pause and the merge life cycle (git side)', { timeout: 12
     } finally { rmSync(lock, { force: true }); }
   });
 
-  it('9d-7: the user finishes a code conflict with a plain `git commit`: the next sync applies the plan', async () => {
+  it('9d-7: the user finishes a code conflict an older version left open with a plain `git commit`: the next sync applies the plan', async () => {
     const a = vaultA();
     const b = vaultB();
     const bApp = install(b, { shared: [{ path: 'notes/', why: 'x' }], local: [{ path: 'favorites/', why: 'mine' }] }, ['notes/']);
     teamCommit(a, { 'src/app.ts': 'one\nTEAM\nthree\n', [AP('favorites/t.json')]: '{"team":1}' });
     writeFileSync(join(b.root, 'src', 'app.ts'), 'one\nMINE\nthree\n');
-    const r = await sync(b);
-    expect(r.action).toBe('code-conflict');
-    expect(mergeOpen(b)).toBe(true);
+    git(b.top, 'commit', '-qam', 'mine');
+    await oldOpenMerge(b, true);
+    expect((await sync(b)).action).toBe('code-conflict'); // opened an hour ago: still in hand
     expect(appPullHeld(b.home, bApp.rec.hash)).toBe(true);
     writeFileSync(join(b.root, 'src', 'app.ts'), 'one\nBOTH\nthree\n');
     git(b.top, 'add', 'src/app.ts');
@@ -1135,14 +1159,15 @@ describe('criterion 9: pause and the merge life cycle (git side)', { timeout: 12
     expect(existsSync(join(bApp.data, 'favorites/t.json'))).toBe(false);
   });
 
-  it('9e: a merge left open for the agent keeps the app closed; after --continue it opens and the team file is not on the local path', async () => {
+  it('9e: a merge an older version left open for the agent keeps the app closed; after --continue it opens and the team file is not on the local path', async () => {
     const a = vaultA();
     const b = vaultB();
     const bApp = install(b, { shared: [{ path: 'notes/', why: 'x' }], local: [{ path: 'favorites/', why: 'mine' }] }, ['notes/']);
     teamCommit(a, { [AP('favorites/t.json')]: '{"team":1}', '_dream_context/knowledge/k.md': '# base\n\n## Section\nA wrote this.\n' });
     writeFileSync(join(b.ctx, 'knowledge', 'k.md'), '# base\n\n## Section\nB wrote this.\n');
-    expect((await sync(b)).action).toBe('awaiting-agent');
-    expect(mergeOpen(b)).toBe(true);
+    git(b.top, 'commit', '-qam', 'mine');
+    await oldOpenMerge(b, true);
+    expect((await sync(b)).action).toBe('already-awaiting-agent');
     expect(appPullHeld(b.home, bApp.rec.hash)).toBe(true);
     writeFileSync(join(b.ctx, 'knowledge', 'k.md'), '# base\n\n## Section\nA wrote this. B wrote this.\n');
     git(b.top, 'add', '_dream_context/knowledge/k.md');
@@ -1169,7 +1194,7 @@ describe('criterion 9: pause and the merge life cycle (git side)', { timeout: 12
     expect(appPullHeld(b.home, bApp.rec.hash)).toBe(false);
   });
 
-  it('9g: a file committed on both sides + a prose conflict in a background pull: the merge aborts clean; committed later, the tree has theirs, the disk mine, the path `conflict`', async () => {
+  it('9g: a file committed on both sides + a note both changed in a background pull: the tree has theirs, the disk mine, the path `conflict`', async () => {
     const { a, b, aApp, bApp } = await pair();
     put(aApp.data, 'favorites/a.json', '{"v":"A"}');
     writeFileSync(join(a.ctx, 'knowledge', 'k.md'), '# base\n\n## Section\nA wrote this.\n');
@@ -1177,15 +1202,9 @@ describe('criterion 9: pause and the merge life cycle (git side)', { timeout: 12
     put(bApp.data, 'favorites/a.json', '{"v":"B"}');
     writeFileSync(join(b.ctx, 'knowledge', 'k.md'), '# base\n\n## Section\nB wrote this.\n');
     const r = await sync(b, { mode: 'pull-only', foreground: false });
-    expect(r.action).toBe('awaiting-agent');
+    expect(r.action).toBe('pulled');
     expect(mergeOpen(b)).toBe(false);
-    expect(read(join(bApp.data, 'favorites/a.json'))).toBe('{"v":"B"}');
     expect(appPullHeld(b.home, bApp.rec.hash)).toBe(false);
-    // Attended: the merge stays open for the agent, then is committed.
-    expect((await sync(b, { resume: true })).action).toBe('awaiting-agent');
-    writeFileSync(join(b.ctx, 'knowledge', 'k.md'), '# base\n\n## Section\nA wrote this. B wrote this.\n');
-    git(b.top, 'add', '_dream_context/knowledge/k.md');
-    expect((await sync(b, { continue: true })).action).toBe('pushed');
     expect(git(b.top, 'show', `HEAD:${AP('favorites/a.json')}`)).toBe('{"v":"A"}');
     expect(read(join(bApp.data, 'favorites/a.json'))).toBe('{"v":"B"}');
     expect(listConflicts(b.home, bApp.rec.hash)).toEqual([expect.objectContaining({ path: 'favorites/a.json', kind: 'conflict' })]);

@@ -737,7 +737,7 @@ Teammates just `git clone` the project and run the same two steps (token + `brai
 
 - **Every `sleep done`** fetches → semantic-merges on conflict → commits → pushes the project (sync failure never fails sleep). **Session start** does a non-blocking background pull. So teammates' consolidated context reaches everyone without a manual step.
 - **Manual sync any time:** `dreamcontext brain sync` (or `--pull-only` to just take team content in).
-- **On a prose merge conflict** (two people edited the same `##` section of a knowledge/feature doc), the CLI resolves every deterministic file itself and stops at `already-awaiting-agent`, deferring the rest to the **`/dream-sync` skill** — the agent reads base/ours/theirs snapshots, writes the real semantic merge, and hands back with `brain sync --continue`. A real **code** conflict is left for the human's editor with native git markers (never sent to the agent). (`--resume`/`--continue` are attended-only; never drive them unattended.)
+- **When two people change the same place**, nothing stops and nobody is asked: notes are merged on the spot, anything else (code, JSON, a picture) is **held**: each side's version stays where it is, everything else keeps syncing, and the next sleep joins the two and names the file in the changelog. Both originals stay 30 days. → [brain-sync.md](brain-sync.md).
 
 ### Editing / reconfiguring
 
@@ -747,7 +747,7 @@ Teammates just `git clone` the project and run the same two steps (token + `brai
 
 ### From the desktop app
 
-**GitHub device-flow login from the Launcher** and the dashboard **Settings → Brain Cloud-sync toggle** turn whole-project sync on/off (with a **team-updates badge** and a one-click "Resolve with AI" for a deferred prose merge). (Full status: `knowledge/features/brain-repo-sync.md`; merge internals: `skill-sync/references/merge-rules.md`.)
+**GitHub device-flow login from the Launcher** and the dashboard **Settings → Brain Cloud-sync toggle** turn whole-project sync on/off (with a **team-updates badge**). (Full status: `knowledge/features/brain-repo-sync.md`; merge internals: `skill-sync/references/merge-rules.md`.)
 
 ---
 

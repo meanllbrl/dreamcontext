@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { rethrowBroken, runGit } from '../git-sync/sync-run.js';
 
 /**
  * Pre-commit binary guard for marketing assets.
@@ -42,12 +42,9 @@ export function isBlockedMarketingPath(repoRelPath: string): boolean {
 export function getStagedFiles(cwd?: string): string[] {
   let raw: string;
   try {
-    raw = execFileSync('git', ['diff', '--cached', '--name-only', '-z'], {
-      cwd,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    raw = runGit(cwd ?? process.cwd(), ['diff', '--cached', '--name-only', '-z']);
   } catch {
+    rethrowBroken(); // a sync's timeout is never "nothing staged"
     return [];
   }
   if (!raw) return [];

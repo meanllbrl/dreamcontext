@@ -1,5 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { realPath } from '../real-path.js';
 import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
@@ -7,9 +8,10 @@ import { BOARD_SUFFIX, WHITEBOARDS_DIR, trashWhiteboard } from '../whiteboards/s
 import { mergeGroupOrderJson } from '../whiteboards/group-order.js';
 import { COMMENTS_SUFFIX, mergeCommentsJson } from '../whiteboards/comments.js';
 import { GITHUB_FILE_LIMIT_BYTES } from '../whiteboards/files.js';
-import { CREDENTIAL_HELPER_DISABLE_ARGS, GitSyncError, NETWORK_OP_TIMEOUT_MS, PUSH_TIMEOUT_MS } from './git.js';
+import { CREDENTIAL_HELPER_DISABLE_ARGS, GitSyncError, NETWORK_OP_TIMEOUT_MS, PUSH_TIMEOUT_MS, updateIndexInfo } from './git.js';
 import { mergeWhiteboardMd } from './semantic-merge.js';
 import { scrubContent, summarizeScrub, type ScrubHit } from './scrub.js';
+import { rethrowBroken, runGitBuffer, type RunGitOptions } from './sync-run.js';
 
 /**
  * Boards travel even when the rest of the brain cannot (owner, 2026-11-18: "dream sync sends
@@ -35,6 +37,10 @@ import { scrubContent, summarizeScrub, type ScrubHit } from './scrub.js';
  * moved (review r1): a board that came in and was then deleted by its author would be sent
  * back, and a second rename undone. With the agreed base, a board the team deleted after it
  * came in goes to this Mac's board trash (recoverable), never back to the remote.
+ *
+ * No git process per file (2026-12-23: one `hash-object --stdin` per board was the call that hung
+ * a sync for days). A file's blob id is computed here, so an equal one starts nothing; the blobs
+ * that differ are read together, and the ones going out are written together.
  */
 
 export interface BoardExchangeResult {
@@ -85,25 +91,10 @@ export function looksLikeText(bytes: Buffer): boolean {
 const LOCK_WAIT_MS = 5_000;
 const LOCK_STALE_MS = 30_000;
 
-function git(cwd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: Buffer; timeoutMs?: number } = {}): Buffer {
-  try {
-    return execFileSync('git', args, {
-      cwd,
-      env: opts.env,
-      input: opts.input,
-      maxBuffer: 256 * 1024 * 1024,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      ...(opts.timeoutMs ? { timeout: opts.timeoutMs, killSignal: 'SIGKILL' as const } : {}),
-    });
-  } catch (err) {
-    const e = err as { stderr?: Buffer | string; message?: string };
-    const stderr = e.stderr !== undefined ? String(e.stderr) : '';
-    throw new GitSyncError(`git ${args[0] === '-c' ? args[2] : args[0]} failed: ${stderr.trim() || e.message || 'unknown error'}`, stderr || undefined);
-  }
-}
+const git = (cwd: string, args: string[], opts: RunGitOptions = {}): Buffer => runGitBuffer(cwd, args, opts);
 
 function text(cwd: string, args: string[]): string | null {
-  try { return git(cwd, args).toString('utf-8').trim() || null; } catch { return null; }
+  try { return git(cwd, args).toString('utf-8').trim() || null; } catch { rethrowBroken(); return null; }
 }
 
 interface TreeEntry { mode: string; sha: string }
@@ -122,8 +113,44 @@ function treeFiles(cwd: string, rev: string, dir: string): Map<string, TreeEntry
   return out;
 }
 
-function blob(cwd: string, sha: string): Buffer {
-  return git(cwd, ['cat-file', 'blob', sha]);
+type ObjectFormat = 'sha1' | 'sha256';
+
+/** The id git gives these exact bytes as a blob. */
+export function blobIdOf(bytes: Buffer, format: ObjectFormat = 'sha1'): string {
+  return createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+}
+
+/** At most this much of the remote's boards is in memory at a time. */
+const GROUP_BYTES = 64 * 1024 * 1024;
+
+const lines = (shas: Iterable<string>): string => [...shas].map((s) => `${s}\n`).join('');
+
+/** The size of each blob, a missing one left out. */
+function blobSizes(cwd: string, shas: ReadonlySet<string>): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!shas.size) return out;
+  for (const l of git(cwd, ['cat-file', '--batch-check'], { stdin: lines(shas), file: 'boards' }).toString('utf-8').split('\n')) {
+    const m = /^([0-9a-f]+) blob (\d+)$/.exec(l);
+    if (m) out.set(m[1]!, Number(m[2]));
+  }
+  return out;
+}
+
+/** The bytes of each blob in one git call, a missing one left out. */
+function blobs(cwd: string, shas: ReadonlySet<string>): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  if (!shas.size) return out;
+  const raw = git(cwd, ['cat-file', '--batch'], { stdin: lines(shas), file: 'boards' });
+  for (let at = 0; at < raw.length;) {
+    const end = raw.indexOf(10, at);
+    if (end === -1) break;
+    const m = /^([0-9a-f]+) (\w+) (\d+)$/.exec(raw.toString('utf-8', at, end));
+    at = end + 1;
+    if (!m) continue; // `<sha> missing`
+    out.set(m[1]!, raw.subarray(at, at + Number(m[3])));
+    at += Number(m[3]) + 1;
+  }
+  return out;
 }
 
 const same = (a: Buffer | null, b: Buffer | null) => (a === null ? b === null : b !== null && a.equals(b));
@@ -269,6 +296,7 @@ async function exchangeOnce(io: BoardExchangeIo, retry: boolean): Promise<BoardE
   const mergeBase = text(gitCwd, ['merge-base', head, tip]);
   const gitDir = text(gitCwd, ['rev-parse', '--absolute-git-dir']);
   if (!gitDir) return { sent: 0, received: 0, waiting: 0, stopped: 'no-git' };
+  const format: ObjectFormat = head.length === 64 ? 'sha256' : 'sha1';
   const agreed = readAgreed(gitDir, head, mergeBase);
 
   const theirsTree = treeFiles(gitCwd, tip, dir);
@@ -281,24 +309,49 @@ async function exchangeOnce(io: BoardExchangeIo, retry: boolean): Promise<BoardE
   let waiting = 0;
   const out = new Map<string, Buffer>();
   const drops: { slug: string; bytes: Buffer }[] = [];
+  // By id first: most files are equal, or changed on one side only, and need nothing from git.
+  const differ: { relPath: string; theirs: string | null; base: string | null; known: boolean }[] = [];
   for (const relPath of [...paths].sort()) {
     if (!relPath.startsWith(`${dir}/`)) continue;
     const ours = readDisk(io.contextRoot, prefix, relPath);
-    const t = theirsTree.get(relPath);
-    const theirs = t ? blob(gitCwd, t.sha) : null;
+    const id = ours ? blobIdOf(ours, format) : null;
+    const theirs = theirsTree.get(relPath)?.sha ?? null;
     const known = agreed.has(relPath);
-    const agreedSha = agreed.get(relPath);
-    const b = baseTree.get(relPath);
-    const base = known ? (agreedSha ? blobOrNull(gitCwd, agreedSha) : null) : (b ? blob(gitCwd, b.sha) : null);
-    const pick = decideBoardPath(relPath, base, ours, theirs, known);
-    if (pick.kind === 'none') continue;
-    if (pick.kind === 'drop') { const slug = boardSlugOf(prefix, relPath); if (slug) drops.push({ slug, bytes: ours! }); continue; }
-    if (pick.kind === 'wait') { waiting++; continue; }
-    if (pick.kind === 'send') { out.set(relPath, pick.bytes); continue; }
-    const r = await bringIn(io, relPath, base, theirs!, ours, known);
-    if (r.wrote) received++;
-    if (r.wait) waiting++;
-    if (r.send) out.set(relPath, r.send);
+    const base = known ? agreed.get(relPath) ?? null : baseTree.get(relPath)?.sha ?? null;
+    if (id === theirs) continue;
+    if (theirs === null) {
+      if (base === null || base !== id) out.set(relPath, ours!);
+      else if (known) { const slug = boardSlugOf(prefix, relPath); if (slug) drops.push({ slug, bytes: ours! }); }
+      continue;
+    }
+    if (base === theirs) { if (ours) out.set(relPath, ours); continue; }
+    differ.push({ relPath, theirs, base, known });
+  }
+  const sizes = blobSizes(gitCwd, new Set(differ.flatMap((x) => [x.theirs, x.base]).filter((x): x is string => x !== null)));
+  for (let i = 0; i < differ.length;) {
+    const group: typeof differ = [];
+    for (let bytes = 0; i < differ.length; i++) {
+      const x = differ[i]!;
+      const size = (sizes.get(x.theirs ?? '') ?? 0) + (sizes.get(x.base ?? '') ?? 0);
+      if (group.length && bytes + size > GROUP_BYTES) break;
+      bytes += size;
+      group.push(x);
+    }
+    const read = blobs(gitCwd, new Set(group.flatMap((x) => [x.theirs, x.base]).filter((x): x is string => x !== null && sizes.has(x))));
+    for (const x of group) {
+      const theirs = read.get(x.theirs!);
+      if (!theirs) throw new GitSyncError(`git could not read the team's copy of ${x.relPath}`);
+      const base = x.base ? read.get(x.base) ?? null : null;
+      const ours = readDisk(io.contextRoot, prefix, x.relPath);
+      const pick = decideBoardPath(x.relPath, base, ours, theirs, x.known);
+      if (pick.kind === 'none' || pick.kind === 'drop') continue;
+      if (pick.kind === 'wait') { waiting++; continue; }
+      if (pick.kind === 'send') { out.set(x.relPath, pick.bytes); continue; }
+      const r = await bringIn(io, x.relPath, base, theirs, ours, x.known);
+      if (r.wrote) received++;
+      if (r.wait) waiting++;
+      if (r.send) out.set(x.relPath, r.send);
+    }
   }
   // The team deleted these boards after both sides agreed on them here: this Mac's board trash.
   let trashed = 0;
@@ -338,14 +391,16 @@ async function exchangeOnce(io: BoardExchangeIo, retry: boolean): Promise<BoardE
 
   const idx = join(gitDir, `dc-board-exchange-${process.pid}-${Date.now()}.idx`);
   const env = { ...process.env, GIT_INDEX_FILE: idx };
+  // Exactly the scrubbed bytes, in files of our own: git reads them all in one call.
+  const box = mkdtempSync(join(tmpdir(), 'dc-boards-'));
   let commit: string;
   try {
     git(gitCwd, ['read-tree', tip], { env });
-    for (const [relPath, bytes] of out) {
-      const sha = git(gitCwd, ['hash-object', '-w', '--stdin'], { input: bytes }).toString('utf-8').trim();
-      const mode = theirsTree.get(relPath)?.mode ?? '100644';
-      git(gitCwd, ['update-index', '--add', '--cacheinfo', `${mode},${sha},${relPath}`], { env });
-    }
+    const sending = [...out];
+    const files = sending.map(([, bytes], n) => { const f = join(box, String(n)); writeFileSync(f, bytes, { mode: 0o600, flag: 'wx' }); return f; });
+    const ids = git(gitCwd, ['hash-object', '-w', '--no-filters', '--stdin-paths'], { stdin: `${files.join('\n')}\n`, file: sending[0]![0] }).toString('utf-8').split('\n').filter(Boolean);
+    if (ids.length !== sending.length) throw new GitSyncError('git stored fewer boards than it was given.');
+    updateIndexInfo(gitCwd, sending.map(([relPath], n) => `${theirsTree.get(relPath)?.mode ?? '100644'} ${ids[n]} 0\t${relPath}`), env);
     const tree = git(gitCwd, ['write-tree'], { env }).toString('utf-8').trim();
     if (tree === text(gitCwd, ['rev-parse', `${tip}^{tree}`])) return done({ sent: 0, received, waiting }, tip);
     const who = io.author
@@ -354,6 +409,7 @@ async function exchangeOnce(io: BoardExchangeIo, retry: boolean): Promise<BoardE
     commit = git(gitCwd, ['commit-tree', tree, '-p', tip, '-m', 'chore(brain): boards sync'], { env: { ...process.env, ...who } }).toString('utf-8').trim();
   } finally {
     rmSync(idx, { force: true });
+    rmSync(box, { recursive: true, force: true });
   }
 
   try {
@@ -399,18 +455,14 @@ function writeAgreed(
   const remote = treeFiles(cwd, remoteTip, dir);
   const next = new Map(prev);
   for (const rel of paths) {
-    const t = remote.get(rel);
-    const theirs = t ? blob(cwd, t.sha) : null;
-    if (!same(readOurs(rel), theirs)) continue;
-    next.set(rel, t ? t.sha : null);
+    const theirs = remote.get(rel)?.sha ?? null;
+    const ours = readOurs(rel);
+    if ((ours ? blobIdOf(ours, head.length === 64 ? 'sha256' : 'sha1') : null) !== theirs) continue;
+    next.set(rel, theirs);
   }
   const rec: AgreedRecord = { head, mergeBase, paths: Object.fromEntries(next) };
   try { writeDisk(join(gitDir, AGREED_FILE), Buffer.from(JSON.stringify(rec), 'utf-8')); } catch { /* the next press falls back to the merge base */ }
   return next;
-}
-
-function blobOrNull(cwd: string, sha: string): Buffer | null {
-  try { return blob(cwd, sha); } catch { return null; }
 }
 
 export async function exchangeBoards(io: BoardExchangeIo): Promise<BoardExchangeResult> {

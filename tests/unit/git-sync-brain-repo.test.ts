@@ -12,8 +12,6 @@ import {
   resolveBrainSyncToken,
   buildBrainGitignore,
   FULL_REPO_LOCAL_GITIGNORE_ENTRIES,
-  acquireBrainLock,
-  releaseBrainLock,
   healStaleBrainConfig,
 } from '../../src/lib/git-sync/brain-repo.js';
 
@@ -254,20 +252,5 @@ describe('git-sync/brain-repo — healStaleBrainConfig (pre-b45adb4 config-drift
     const noBrain = seed({}); // sanitizeBrainRepo({}) → { mode: 'in-tree' }, enabled undefined
     expect(healStaleBrainConfig(projectRoot, noBrain, throwingGit)?.brainRepo?.enabled).toBeUndefined();
     expect(healStaleBrainConfig(projectRoot, null, throwingGit)).toBeNull();
-  });
-});
-
-describe('git-sync/brain-repo — acquireBrainLock/releaseBrainLock (reuses file-lock, PID-liveness-gated)', () => {
-  it('a second acquire while the first (this process, definitely alive) holds it returns false', () => {
-    const contextRoot = mkdtempSync(join(tmpdir(), 'dc-brainlock-'));
-    try {
-      expect(acquireBrainLock(contextRoot, 1000)).toBe(true);
-      // Same process pid -> definitely alive -> even far in the future, not reclaimed.
-      expect(acquireBrainLock(contextRoot, 1000 + 10 * 60_000)).toBe(false);
-      releaseBrainLock(contextRoot);
-      expect(acquireBrainLock(contextRoot, 2000)).toBe(true);
-    } finally {
-      rmSync(contextRoot, { recursive: true, force: true });
-    }
   });
 });

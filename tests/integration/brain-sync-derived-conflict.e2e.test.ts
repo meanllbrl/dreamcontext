@@ -98,7 +98,7 @@ describe('e2e: a conflict in a generated file never stops brain sync', { timeout
 
   it('the daily sync finishes by itself: both edits in the source, the command file regenerated from it, pushed', async () => {
     const { a, b, bare } = await bothChangedThePattern();
-    const out = await runBrainSync({ cwd: ctx(b), mode: 'auto', headless: true, autoResolve: true, strict: true });
+    const out = await runBrainSync({ cwd: ctx(b), mode: 'auto', strict: true });
 
     expect(out.action).toBe('pushed');
     expect(mergeHead(b)).toBe(false);
@@ -115,14 +115,6 @@ describe('e2e: a conflict in a generated file never stops brain sync', { timeout
     // The teammate's next sync just works.
     expect((await runBrainSync({ cwd: ctx(a), mode: 'auto' })).action).toMatch(/^(pushed|noop)$/);
     expect(readFileSync(join(a, PATTERN), 'utf-8')).toContain('B: para birimi tutarın önünde.');
-  });
-
-  it('an attended sync never calls the generated file a code conflict: only the prose goes to /dream-sync', async () => {
-    const { b } = await bothChangedThePattern();
-    const out = await runBrainSync({ cwd: ctx(b), mode: 'auto' });
-    expect(out.action).toBe('awaiting-agent');
-    expect(out.codeConflicts ?? []).toEqual([]);
-    expect(readConflictReport(ctx(b))?.deferred.map((x) => x.path)).toEqual([PATTERN]);
   });
 
   it('an open merge an older version left stuck on the command file is finished by the next unattended sync', async () => {
@@ -148,7 +140,7 @@ describe('e2e: a conflict in a generated file never stops brain sync', { timeout
     const t = new Date(r.startedAt);
     for (const f of unmerged) utimesSync(join(b, f), t, t);
 
-    const out = await runBrainSync({ cwd: ctx(b), mode: 'auto', headless: true, autoResolve: true, strict: true });
+    const out = await runBrainSync({ cwd: ctx(b), mode: 'auto', strict: true });
     expect(out.action).toBe('pushed');
     expect(mergeHead(b)).toBe(false);
     const source = readFileSync(join(b, PATTERN), 'utf-8');
@@ -158,15 +150,4 @@ describe('e2e: a conflict in a generated file never stops brain sync', { timeout
     expect(git(bare, ['show', `main:${SHIM}`])).toBe(readFileSync(join(b, SHIM), 'utf-8'));
   });
 
-  it('a real code file both changed still stops for the owner, with the merge backed out (unchanged)', async () => {
-    const { a, b } = await twoClones();
-    writeFileSync(join(a, 'src', 'app.ts'), 'const shared = "A";\n');
-    expect((await runBrainSync({ cwd: ctx(a), mode: 'auto' })).action).toBe('pushed');
-    writeFileSync(join(b, 'src', 'app.ts'), 'const shared = "B";\n');
-    const out = await runBrainSync({ cwd: ctx(b), mode: 'auto', headless: true, autoResolve: true, strict: true });
-    expect(out.action).toBe('code-conflict');
-    expect(out.codeConflicts).toEqual(['src/app.ts']);
-    expect(mergeHead(b)).toBe(false);
-    expect(readFileSync(join(b, 'src', 'app.ts'), 'utf-8')).toContain('"B"');
-  });
 });

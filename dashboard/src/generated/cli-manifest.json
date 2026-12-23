@@ -1323,6 +1323,35 @@
       "args": []
     },
     {
+      "path": "brain held",
+      "desc": "Files two people changed at the same place: held on this Mac until the next sleep joins them",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "brain held list",
+      "desc": "Every held file: id, path, why, since when",
+      "args": []
+    },
+    {
+      "path": "brain held settle",
+      "desc": "Settle one held file: the edited draft, or one side as it is",
+      "args": [
+        "<id>"
+      ],
+      "valueFlags": [
+        "--take",
+        "--how"
+      ]
+    },
+    {
+      "path": "brain held show",
+      "desc": "Only the places in question of one held file's draft (written by `sleep start`)",
+      "args": [
+        "<id>"
+      ]
+    },
+    {
       "path": "brain scrub",
       "desc": "Dry-run the scrub gate against the current staged tree",
       "args": []

@@ -72,6 +72,8 @@ dreamcontext transcript distill <session_id>    # only a turn the packet names a
 cat _dream_context/state/.sleep.json | jq '.knowledge_access'   # staleness pass (C2)
 ```
 
+**Held files first.** When the packet has a "Held files" block, settle those files before Pass A, exactly as the block says (`dreamcontext brain held show|settle`); no other specialist does.
+
 ### Pass A — Changelog & releases
 
 #### A1. Group changes into logical entries

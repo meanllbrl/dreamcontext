@@ -14,8 +14,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BRAIN_LOCAL_GITIGNORE_ENTRIES, FULL_REPO_LOCAL_GITIGNORE_ENTRIES, ensureBrainGitignore } from '../../src/lib/git-sync/brain-repo.js';
 import { migration0402, untrackSuperRecords } from '../../src/migrations/0.40.2.js';
-import { SESSION_LOCAL_PATHSPECS, dropMachineLocalFromPushRange, incomingSessionFiles, incomingSuperRecords, machineLocalInPushRange, sessionChanges, superStagePass } from '../../src/lib/super/pull-guard.js';
-import { parkSessionFiles, restoreLeftoverSessionPark, restoreSessionPark, settleSessionMerge } from '../../src/lib/git-sync/session-merge.js';
+import { SESSION_LOCAL_PATHSPECS, dropMachineLocalFromPushRange, incomingSuperRecords, machineLocalInPushRange, superStagePass } from '../../src/lib/super/pull-guard.js';
+import { restoreLeftoverSessionPark } from '../../src/lib/git-sync/session-merge.js';
+import { runBrainSync } from '../../src/lib/git-sync/sync-engine.js';
+import { updateSetupConfig } from '../../src/lib/setup-config.js';
+import { localDir, updateLocalJson } from '../../src/lib/local-store.js';
 import { setAsideForeignSleepLines } from '../../src/lib/super/sleep-foreign.js';
 import { resetSuperIndex } from '../../src/lib/super/store.js';
 import { resetBindingCache } from '../../src/lib/super/record-binding.js';
@@ -195,7 +198,6 @@ describe('a pull that carries another Mac\'s session files stops', () => {
     // The owner's removal, seen from the teammate's clone: a deletion passes.
     ownerSync(owner, ctx, 'sync');
     git(mate, 'fetch', '-q', 'origin');
-    expect(incomingSessionFiles(mate, mateCtx, 'origin/main')).toEqual([]);
     git(mate, 'merge', '-q', 'origin/main');
     // The teammate (an old install) pushes sleep state and a letter back.
     writeFileSync(join(mateCtx, 'state', '.Sleep.json'), sleepState('the teammate'));
@@ -206,20 +208,10 @@ describe('a pull that carries another Mac\'s session files stops', () => {
     git(mate, 'commit', '-q', '-m', 'old install');
     git(mate, 'push', '-q', 'origin', 'main');
     git(owner, 'fetch', '-q', 'origin');
-    expect(incomingSessionFiles(owner, ctx, 'origin/main')?.sort()).toEqual(['_dream_context/state/.Sleep.json', '_dream_context/state/.peer-mail/7-x.json']);
     // The Super guard's answer is unchanged: no Super record came in.
     expect(incomingSuperRecords(owner, ctx, 'origin/main')).toEqual([]);
   });
 
-  it('an update that touches no session file passes', () => {
-    const { owner, ctx, mate, mateCtx } = team();
-    ownerSync(owner, ctx, 'sync');
-    git(mate, 'pull', '-q', '--no-rebase', 'origin', 'main');
-    writeFileSync(join(mateCtx, 'knowledge', 'n.md'), '# n\n');
-    git(mate, 'add', '-A'); git(mate, 'commit', '-q', '-m', 'note'); git(mate, 'push', '-q', 'origin', 'main');
-    git(owner, 'fetch', '-q', 'origin');
-    expect(incomingSessionFiles(owner, ctx, 'origin/main')).toEqual([]);
-  });
 });
 
 // ── review round 1 (multi-review 2026-11-07): what the first fix left open ──────────────────────
@@ -227,22 +219,18 @@ describe('a pull that carries another Mac\'s session files stops', () => {
 const MATE_SID = '7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f';
 const MATE_LINE = 'the teammate wrote this in its own session';
 
-/** The sync's defused pull, as `mergeAndMaybeDefer` runs it: park, merge, settle, put back. */
-function defusedPull(repo: string, ctx: string): { rest: string[] } {
-  git(repo, 'fetch', '-q', 'origin');
-  const changes = sessionChanges(repo, ctx, 'origin/main');
-  expect(changes).not.toBeNull();
-  const parks = parkSessionFiles(repo, ctx, changes ?? [], home);
-  expect(parks).not.toBeNull();
-  let conflicts: string[] = [];
-  try { git(repo, 'merge', '--no-commit', '--no-edit', 'origin/main'); } catch {
-    conflicts = git(repo, 'diff', '--name-only', '--diff-filter=U').split('\n').filter(Boolean);
+/** The real pull: the team's session files never reach this disk or its index, whatever they carry. */
+async function pull(repo: string, ctx: string): Promise<void> {
+  const token = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'unit-dummy-token';
+  try {
+    updateSetupConfig(repo, { brainRepo: { mode: 'full-repo', enabled: true, autoSync: true } });
+    expect((await runBrainSync({ cwd: ctx, mode: 'pull-only', foreground: true })).action).toBe('pulled');
+  } finally {
+    if (token === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = token;
   }
-  const settled = settleSessionMerge(repo, ctx, changes ?? []);
-  restoreSessionPark(ctx, parks, home);
-  return { rest: conflicts.filter((c) => !settled.has(c.toLowerCase())) };
+  expect(git(repo, 'ls-files', '-u')).toBe('');
 }
-const commitPull = (repo: string) => git(repo, 'commit', '-q', '--allow-empty', '-m', 'pull');
 
 describe('S1: a case twin is the same file on a Mac, and leaves the index too', () => {
   it('a tracked `.Sleep.json` never rides a sync commit', () => {
@@ -293,7 +281,7 @@ describe('S2: a negated session line is countered, and a commit made outside the
 });
 
 describe('E1: an old teammate\'s ordinary sync never locks an updated one out', () => {
-  it('the old copy\'s change merges in settled: no conflict left, this Mac\'s sleep state kept, the remote converges', () => {
+  it('the old copy\'s change merges in settled: no conflict left, this Mac\'s sleep state kept, the remote converges', async () => {
     const { owner, ctx, mate, mateCtx, bare } = team();
     // The old install changes its tracked copy and pushes, as every ordinary sync of it does.
     writeFileSync(join(mateCtx, 'state', '.sleep.json'), sleepState(MATE_LINE, MATE_SID));
@@ -304,10 +292,7 @@ describe('E1: an old teammate\'s ordinary sync never locks an updated one out', 
     writeFileSync(join(ctx, 'state', '.sleep.json'), sleepState(NEW_LINE));
     git(owner, 'add', '-A'); superStagePass(owner, ctx); git(owner, 'commit', '-q', '-m', 'sync');
     git(owner, 'fetch', '-q', 'origin');
-    expect(incomingSessionFiles(owner, ctx, 'origin/main')?.length).toBeGreaterThan(0);
-    const { rest } = defusedPull(owner, ctx);
-    expect(rest).toEqual([]);
-    commitPull(owner);
+    await pull(owner, ctx);
     const mine = readFileSync(join(ctx, 'state', '.sleep.json'), 'utf-8');
     expect(mine).toContain(NEW_LINE);
     expect(mine).not.toContain(MATE_LINE);
@@ -347,7 +332,7 @@ describe('E2: a teammate who updated first keeps none of the owner\'s lines', ()
 });
 
 describe('E3: a teammate\'s own sleep state survives the owner\'s removal', () => {
-  it('a clean tracked copy (no sync commit of its own yet) is parked and put back when the removal arrives', () => {
+  it('a clean tracked copy (no sync commit of its own yet) stays on disk when the removal arrives', async () => {
     const { owner, ctx, mate, mateCtx } = team();
     transcriptHere(MATE_SID);
     writeFileSync(join(mateCtx, 'state', '.sleep.json'), sleepState(MATE_LINE, MATE_SID));
@@ -355,9 +340,7 @@ describe('E3: a teammate\'s own sleep state survives the owner\'s removal', () =
     git(owner, 'pull', '-q', '--no-rebase', 'origin', 'main');
     ownerSync(owner, ctx, 'sync');
     // The teammate's tree is clean: its copy is still tracked, exactly HEAD's bytes.
-    const { rest } = defusedPull(mate, mateCtx);
-    expect(rest).toEqual([]);
-    commitPull(mate);
+    await pull(mate, mateCtx);
     expect(readFileSync(join(mateCtx, 'state', '.sleep.json'), 'utf-8')).toContain(MATE_LINE);
     expect(tracked(mate, '_dream_context/state/.sleep.json')).toBe(false);
   });
@@ -404,55 +387,40 @@ describe('M1: the push gate never holds a sync for good on old history', () => {
   });
 });
 
-describe('M2: the put-back never overwrites a newer write of this Mac', () => {
+describe('M2: what a killed sync of an older version set aside goes back, never over a newer write', () => {
   const sleepPath = (ctx: string) => join(ctx, 'state', '.sleep.json');
-  const change = (incoming: string | null) => [{ path: '_dream_context/state/.sleep.json', deleted: incoming === null, incoming }];
+  /** The park an older version left: its record and the copy, the path itself as `there` says. */
+  const leave = (ctx: string, incoming: string | null, there: string | null): string => {
+    const root = join(ctx, '..');
+    const dir = join(localDir(root, home), 'session-park');
+    mkdirSync(dir, { recursive: true });
+    const backup = join(dir, '1-abcd-.sleep.json');
+    writeFileSync(backup, sleepState(OWNER_LINE));
+    updateLocalJson(root, 'session-park.json', { pending: [] }, () => ({ pending: [{ from: sleepPath(ctx), backup, at: 'x', incoming }] }), home);
+    rmSync(sleepPath(ctx), { force: true });
+    if (there !== null) writeFileSync(sleepPath(ctx), there);
+    restoreLeftoverSessionPark(ctx, home);
+    return backup;
+  };
 
-  it('a write made during the window is kept, and the parked copy stays in the park folder', () => {
-    const { owner, ctx } = team();
-    const parks = parkSessionFiles(owner, ctx, change(null), home);
-    expect(parks).toHaveLength(1);
-    writeFileSync(sleepPath(ctx), sleepState('a Stop hook wrote this during the merge'));
-    restoreSessionPark(ctx, parks, home);
-    expect(readFileSync(sleepPath(ctx), 'utf-8')).toContain('a Stop hook wrote this');
-    expect(readFileSync(parks![0].backup, 'utf-8')).toContain(OWNER_LINE);
+  it('over nothing', () => {
+    const { ctx } = team();
+    leave(ctx, null, null);
+    expect(readFileSync(sleepPath(ctx), 'utf-8')).toContain(OWNER_LINE);
   });
 
-  it('the team\'s version at the path is replaced by this Mac\'s copy', () => {
+  it('over the team\'s version of the path', () => {
     const { owner, ctx } = team();
     const theirs = sleepState('the other Mac');
-    const blob = execFileSync('git', ['hash-object', '--stdin'], { cwd: owner, input: theirs, encoding: 'utf-8' }).trim();
-    const parks = parkSessionFiles(owner, ctx, change(blob), home);
-    writeFileSync(sleepPath(ctx), theirs);
-    restoreSessionPark(ctx, parks, home);
+    writeFileSync(join(owner, 'theirs.json'), theirs);
+    leave(ctx, git(owner, 'hash-object', 'theirs.json').trim(), theirs);
     expect(readFileSync(sleepPath(ctx), 'utf-8')).toContain(OWNER_LINE);
   });
 
-  it('a park a crashed sync left behind goes back only over nothing', () => {
-    const { owner, ctx } = team();
-    // Crash right after parking an untracked copy: the path is empty.
-    git(owner, 'rm', '-q', '--cached', '--', '_dream_context/state/.sleep.json');
-    git(owner, 'commit', '-q', '-m', 'untrack');
-    const parks = parkSessionFiles(owner, ctx, change(null), home);
-    expect(existsSync(sleepPath(ctx))).toBe(false);
-    restoreLeftoverSessionPark(ctx, home);
-    expect(readFileSync(sleepPath(ctx), 'utf-8')).toContain(OWNER_LINE);
-    // A second crash, and hooks wrote a fresh state before the next sync: it is kept.
-    const again = parkSessionFiles(owner, ctx, change(null), home);
-    writeFileSync(sleepPath(ctx), sleepState('fresh after the crash'));
-    restoreLeftoverSessionPark(ctx, home);
+  it('never over what this Mac wrote since: that stays, and so does the copy', () => {
+    const { ctx } = team();
+    const backup = leave(ctx, null, sleepState('fresh after the crash'));
     expect(readFileSync(sleepPath(ctx), 'utf-8')).toContain('fresh after the crash');
-    expect(existsSync(again![0].backup)).toBe(true);
-    expect(parks).toHaveLength(1);
-  });
-
-  it('a settle whose index removal git refuses settles nothing', () => {
-    const { owner, ctx } = team();
-    writeFileSync(join(owner, '.git', 'index.lock'), '');
-    try {
-      expect(settleSessionMerge(owner, ctx, change('0'.repeat(40))).size).toBe(0);
-    } finally {
-      rmSync(join(owner, '.git', 'index.lock'));
-    }
+    expect(readFileSync(backup, 'utf-8')).toContain(OWNER_LINE);
   });
 });
