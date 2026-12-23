@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { turkishRule } from '../helpers/owner-rule.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { linkedReposFilePath } from '../../src/lib/linked-repos.js';
 import { canonicalRemote } from '../../src/lib/git-sync/origin-setup.js';
@@ -31,6 +32,7 @@ beforeEach(() => {
   Object.assign(process.env, { GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.test' });
   home = realpathSync(mkdtempSync(join(tmpdir(), 'super-merge-ret-')));
   process.env.HOME = home;
+  turkishRule(home);
   repo = join(home, 'code', 'product');
   mkdirSync(repo, { recursive: true });
   g(repo, 'init', '-q', '-b', 'main');

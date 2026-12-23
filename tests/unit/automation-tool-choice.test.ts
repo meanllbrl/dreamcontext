@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { turkishRule } from '../helpers/owner-rule.js';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { recordToolRejection } from '../../src/lib/account-switch.js';
 import { pickCodexRunAccount } from '../../src/lib/automations/codex-account.js';
@@ -113,6 +114,11 @@ describe('an automation on Codex', () => {
   });
 
   it('a capacity refusal is never an ok run', async () => {
+    // The reason is written in his language; his rule says Turkish.
+    const realHome = process.env.HOME!;
+    process.env.HOME = home;
+    onTestFinished(() => { process.env.HOME = realHome; });
+    turkishRule(home);
     signIn();
     make('digest', 'codex');
     const { impl } = spawnOnce(ENVELOPE);

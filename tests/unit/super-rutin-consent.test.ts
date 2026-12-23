@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { turkishRule } from '../helpers/owner-rule.js';
 import {
   approveAutomation,
   canonicalApprovalPayload,
@@ -36,6 +37,10 @@ function manifest(over: Partial<AutomationManifest> = {}): AutomationManifest {
 
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'dc-super-rutin-')); });
 afterEach(() => { rmSync(home, { recursive: true, force: true }); });
+// His rule says Turkish: with no rule and no Super's memory, the fixed lines go out in English.
+let realHomeEnv: string | undefined;
+beforeEach(() => { realHomeEnv = process.env.HOME; process.env.HOME = home; turkishRule(home); });
+afterEach(() => { process.env.HOME = realHomeEnv; });
 
 describe('the hash: appended last, omitted at the default', () => {
   it('a manifest without the fields (or reply: mac on a headless one) hashes as before; either field changes it', () => {
