@@ -30,6 +30,7 @@
 
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { execFile } from 'node:child_process';
+import { loginShellPathAsync } from '../../lib/tool-finder.js';
 import { existsSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -117,21 +118,10 @@ export function setAppsHomeForTests(h: string): void {
 
 // ─── shared plumbing ────────────────────────────────────────────────────────────────
 
-let loginPathCache: Promise<string> | null = null;
-/** The owner's login-shell PATH (a Dock-launched server has none), resolved once. */
-function loginPath(): Promise<string> {
-  if (!loginPathCache) {
-    loginPathCache = new Promise((resolve) => {
-      // Windows has no login shell to ask (a Git Bash $SHELL would answer a POSIX ':' PATH).
-      if (process.platform === 'win32') { resolve(process.env.PATH ?? ''); return; }
-      const shell = process.env.SHELL || '/bin/zsh';
-      execFile(shell, ['-ilc', 'printf "%s" "$PATH"'], { timeout: 10_000 }, (err, stdout) => {
-        const p = String(stdout ?? '').trim().split('\n').pop() ?? '';
-        resolve(!err && p.includes('/') ? p : (process.env.PATH ?? '/usr/bin:/bin'));
-      });
-    });
-  }
-  return loginPathCache;
+/** The owner's login-shell PATH (a Dock-launched server has none). A failed answer is not kept. */
+async function loginPath(): Promise<string> {
+  // Windows has no login shell to ask: tool-finder answers null there.
+  return await loginShellPathAsync() ?? process.env.PATH ?? '/usr/bin:/bin';
 }
 
 function runtime(rec: AppRecord): AppRuntime {

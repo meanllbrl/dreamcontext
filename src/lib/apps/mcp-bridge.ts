@@ -31,6 +31,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { computerStorePath, isImportableName, projectStorePath, readStore, storeServers, syncImports } from '../mcp-store.js';
 import { machineMcpServers, rawProjectServers } from '../mcp-project.js';
+import { appPath } from './app-path.js';
 import { parseDotenv } from './redact.js';
 import { appsHome } from './registry.js';
 import { mcpHash, reviewMcpDefinition, type ReviewedMcp } from './mcp-review.js';
@@ -240,6 +241,7 @@ async function open(client: Client, projectRoot: string, r: ResolvedMcp, deps: C
     const env: Record<string, string> = {};
     for (const k of ENV_ALLOW) if (process.env[k]) env[k] = process.env[k] as string;
     if (deps.loginPath) { try { env.PATH = await deps.loginPath(); } catch { /* keep */ } }
+    env.PATH = appPath(env.PATH ?? '');
     Object.assign(env, e.env);
     const transport = new StdioClientTransport({ command: e.command as string, args: e.args, env, cwd, stderr: 'pipe' });
     transport.stderr?.on('data', (c: Buffer) => { for (const l of String(c).split('\n')) if (l.trim()) deps.onStderr?.(l); });
