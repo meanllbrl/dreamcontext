@@ -6,7 +6,7 @@ import '../../threads/threads.css';
 
 export { threadsRowState };
 
-/** The bell drawn on the drawer row, the title bar and the phone's entry (one glyph everywhere). */
+/** The bell drawn on the drawer row and the phone's entry (one glyph everywhere). */
 export function ThreadsBell({ size = 16 }: { size?: number }) {
   return (
     <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">

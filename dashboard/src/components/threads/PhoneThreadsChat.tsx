@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from 'react';
-import { MarkdownPreview } from '../core/MarkdownPreview';
 import { useI18n } from '../../context/I18nContext';
 import { useSeenPosts, type SeenItem } from '../../hooks/useSeenPosts';
 import { useThreadTargets } from '../../hooks/useThreads';
@@ -10,15 +9,10 @@ import { GlassButton } from '../phone/glass/GlassButton';
 import { useThreadMentions } from './MentionPicker';
 import { ThreadSendBox } from './ThreadSendBox';
 import { NeedsYesCard, type YesWord } from './NeedsYesCard';
-import { threadsBody } from './threadsBody';
-import { dayLabel, fileCard, hhmm, kindLabel, replyFoot, unreadSignature, type ChannelSummary, type FeedPost } from './threadsModel';
+import { ThreadContent } from './ThreadMessage';
+import { dayLabel, hhmm, kindLabel, replyFoot, unreadSignature, type ChannelSummary, type FeedPost } from './threadsModel';
 import { conversationItems, globalSlugs, isOtherSpeaker, replyTarget, superInstead, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
 import { threadsRowAvatar } from './PhoneThreadsList';
-
-function Body({ md }: { md: string }) {
-  const shown = useMemo(() => threadsBody(md), [md]);
-  return shown ? <div className="th-text agent-msg-md"><MarkdownPreview content={shown} /></div> : null;
-}
 
 /**
  * One agent's conversation on the phone (threads-sohbet-listesi D9, D10; mockup 5 right): its posts
@@ -101,7 +95,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
                 return (
                   <div key={it.key} className="th-pbubble th-pbubble--mine" data-testid="threads-chat-mine"
                     data-seen-ref={it.seen?.ref} data-seen-last={it.seen?.last}>
-                    <Body md={it.text} />
+                    <ThreadContent project={it.post?.project ?? row.vault} body={it.text} />
                     {foot && foot.count > 0 && (
                       <button type="button" className="th-prep" onClick={() => onThread(it.ref)} data-testid="threads-chat-replies">
                         {t(foot.count === 1 ? 'threads.replies.one' : 'threads.replies.many').replace('{n}', String(foot.count))} ›
@@ -117,7 +111,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
                   <div key={it.key} className="th-pbubble th-pbubble--agent" data-testid="threads-chat-reply"
                     data-seen-ref={it.seen?.ref} data-seen-last={it.seen?.last}>
                     {other && <b className="th-pwho">{it.author.name}</b>}
-                    <Body md={it.text} />
+                    <ThreadContent project={it.project} body={it.text} files={it.files} />
                     <span className="th-ptime">{hhmm(it.at)}</span>
                   </div>
                 );
@@ -130,18 +124,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
                   data-testid="threads-chat-post" data-unread={p.unread ? 'true' : undefined}
                   data-seen-ref={p.unread ? p.ref : undefined} data-seen-last={p.unread ? p.lastId : undefined}>
                   {!p.titleInBody && p.title && <div className="th-pcard-title">{p.title}</div>}
-                  <Body md={p.body} />
-                  {(p.files ?? []).map((path) => {
-                    const f = fileCard(path);
-                    return (
-                      <div key={path} className="th-file" title={path}>
-                        <span className="th-file-ic" aria-hidden="true">
-                          <svg viewBox="0 0 16 16" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M4 1.8h5l3 3v9.4H4z" /><path d="M9 1.8v3h3" /></svg>
-                        </span>
-                        <span className="th-file-txt"><span className="th-fn">{f.name}</span><span className="th-ft">{f.type}</span></span>
-                      </div>
-                    );
-                  })}
+                  <ThreadContent project={p.project} body={p.body} files={p.files} title={p.title} />
                   <div className="th-pcard-foot">
                     {kind && <span className="th-pkind">{kind}</span>}
                     {foot.count > 0 && (

@@ -210,7 +210,7 @@ export type ConversationItem =
    *  that unread post goes read on screen. */
   | { kind: 'mine'; key: string; at: string; text: string; ref: string; post?: FeedPost; seen?: SeenMark }
   /** `project`: where the reply was written (who spoke is told by `authorKey`). */
-  | { kind: 'reply'; key: string; at: string; text: string; author: FeedAuthor; project: string; ref: string; seen?: SeenMark };
+  | { kind: 'reply'; key: string; at: string; text: string; author: FeedAuthor; project: string; ref: string; files?: string[]; seen?: SeenMark };
 
 /** The post a bubble marks read when it is on screen (the card's `data-seen-*` pair). */
 export interface SeenMark { ref: string; last: string }
@@ -265,7 +265,7 @@ export function conversationItems(posts: readonly FeedPost[], unreadFrom?: Unrea
       if (isHidden(r) || !r.text.trim()) continue;
       const reply = r as FeedReply;
       if (reply.author.kind === 'owner') { own.push({ at: reply.at, item: { kind: 'mine', key: `reply:${reply.ref}:${reply.id}`, at: reply.at, text: reply.text.trim(), ref: p.ref } }); continue; }
-      own.push({ at: reply.at, item: { kind: 'reply', key: `reply:${reply.ref}:${reply.id}`, at: reply.at, text: reply.text.trim(), author: reply.author, project: reply.project, ref: p.ref } });
+      own.push({ at: reply.at, item: { kind: 'reply', key: `reply:${reply.ref}:${reply.id}`, at: reply.at, text: reply.text.trim(), author: reply.author, project: reply.project, ref: p.ref, ...(reply.files?.length ? { files: reply.files } : {}) } });
     }
     if (p.unread && p.author.kind === 'owner') {
       const newest = own.reduce((m, e) => (e.at >= m.at ? e : m));

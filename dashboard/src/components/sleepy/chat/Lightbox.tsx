@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { isMacPhoneSurface } from '../../../lib/phoneSurface';
 import { ImageViewer } from '../../layout/ImageViewer';
 import { FileActions } from './FileActions';
@@ -29,11 +29,13 @@ import { FileUnavailable } from './FileUnavailable';
  * *Allow access* where that is the answer.
  */
 export function Lightbox({
-  src, caption, path, onClose,
+  src, caption, path, step, onClose,
 }: {
   src: string;
   caption?: string;
   path?: string;
+  /** It is one of several: the viewer's own previous / next. */
+  step?: ComponentProps<typeof ImageViewer>['step'];
   onClose: () => void;
 }) {
   // Bumped by a granted file: consent changes what the SERVER will answer, so the picture
@@ -54,6 +56,7 @@ export function Lightbox({
       // Only a picture with a file behind it can be explained or granted; a URL-only image
       // falls through to the viewer's own "couldn't load" line.
       fallback={path ? <FileUnavailable src={url} kind="image" onGranted={() => setReload((n) => n + 1)} /> : undefined}
+      step={step}
       onClose={onClose}
     />
   );

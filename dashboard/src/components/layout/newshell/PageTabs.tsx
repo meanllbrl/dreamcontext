@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { useVault } from '../../../context/VaultContext';
-import { openAgentSurface } from '../../../lib/agentSettings';
 import { PAGE_LABEL_KEY } from '../../../lib/pageLabels';
 import { useIsNarrowWindow } from '../../../hooks/useIsNarrowWindow';
 import { useSuperUnreadCount } from '../../sleepy/super/superUnreadStore';
@@ -26,6 +25,9 @@ function MoreIcon({ page }: { page: Page }) {
 interface PageTabsProps {
   activePage: Page;
   onNavigate: (page: Page) => void;
+  onChat: () => void;
+  /** The Threads window is in front: no tab reads as the place on screen. */
+  unlit?: boolean;
   badges: ReturnType<typeof useNavBadges>;
 }
 
@@ -35,16 +37,16 @@ interface PageTabsProps {
  * `tabs` slot, so every badge and click belong to the project on screen. The lit tab is what that
  * project shows. Device shells keep the rail (`Rail.tsx`).
  */
-export function PageTabs({ activePage, onNavigate, badges }: PageTabsProps) {
+export function PageTabs({ activePage, onNavigate, onChat, badges, unlit = false }: PageTabsProps) {
   const { t } = useI18n();
-  const { vault, bus } = useVault();
+  const { vault } = useVault();
   const { dismissDrawer } = useChrome();
   const superUnread = useSuperUnreadCount(vault);
   const narrow = useIsNarrowWindow(TABS_NARROW_PX);
   const phone = useIsNarrowWindow(TABS_PHONE_PX);
   const { tabs, more } = tabsModel(narrow, phone);
   const { agentUnread, learningOff, showChat, chatRollup, chatOpen, appsWaiting } = badges;
-  const lit = litTab(activePage, chatOpen, narrow, phone);
+  const lit = unlit ? null : litTab(activePage, chatOpen, narrow, phone);
   const moreRef = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -58,7 +60,7 @@ export function PageTabs({ activePage, onNavigate, badges }: PageTabsProps) {
   // and the whiteboard's text editor, which keep the keys they own. Only the ACTIVE project's
   // tabs are mounted, so a backgrounded project never answers.
   const pickRef = useRef<(entry: 'chat' | Page) => void>(() => {});
-  pickRef.current = (entry) => { dismissDrawer(); if (entry === 'chat') openAgentSurface(bus); else onNavigate(entry); };
+  pickRef.current = (entry) => { dismissDrawer(); if (entry === 'chat') onChat(); else onNavigate(entry); };
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   useEffect(() => {
@@ -87,7 +89,7 @@ export function PageTabs({ activePage, onNavigate, badges }: PageTabsProps) {
       return (
         <button key="chat" type="button" className="ns-tab" data-no-drag data-on={on ? 'true' : undefined}
           aria-current={on ? 'page' : undefined} aria-label={name} title={titled(name, 'chat')} data-testid="ns-tab-chat"
-          onClick={() => { dismissDrawer(); openAgentSurface(bus); }}>
+          onClick={() => { dismissDrawer(); onChat(); }}>
           {t('nav.chat')}
           {(chatRollup.waiting > 0 || superUnread > 0) && <span className="ns-tab-dot" aria-hidden="true" />}
         </button>
@@ -119,7 +121,7 @@ export function PageTabs({ activePage, onNavigate, badges }: PageTabsProps) {
           anchor={moreRef.current}
           placement="below"
           pages={more}
-          current={chatOpen ? null : activePage}
+          current={chatOpen || unlit ? null : activePage}
           label={label}
           icon={(p) => <MoreIcon page={p} />}
           onPick={(p) => { setMoreOpen(false); dismissDrawer(); onNavigate(p); }}

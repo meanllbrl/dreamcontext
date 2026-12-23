@@ -387,16 +387,19 @@ function cost(usd: number | null): string | null {
  * goes — here, a reply in the run's thread, which resumes the agent exactly as typing would.
  * Only an AGENT's words get blocks: a human's reply is shown as what they typed.
  */
-export function AgentProse({ text, className = '', blocks = false, report }: {
+export function AgentProse({ text, className = '', blocks = false, reading = false, report }: {
   text: string;
+  /** The chat's own reading style (`answer-prose`, cards.css) instead of the channel's smaller one. */
+  reading?: boolean;
   className?: string;
   blocks?: boolean;
   report?: (text: string) => void;
 }) {
   const parsed = useMemo(() => (blocks ? parseChatActions(text) : null), [blocks, text]);
+  const prose = reading ? 'answer-prose answer-reading' : 'agent-msg-md';
   if (!parsed) {
     return (
-      <div className={`agent-msg-md ${className}`.trim()}>
+      <div className={`${prose} ${className}`.trim()}>
         <MarkdownPreview content={text} />
       </div>
     );
@@ -414,7 +417,7 @@ export function AgentProse({ text, className = '', blocks = false, report }: {
     hostNotices.push('A card was written here but not drawn: this row cannot reply to the agent.');
   }
   return (
-    <div className={`agent-msg-md agent-msg-md--blocks ${className}`.trim()}>
+    <div className={`${prose} agent-msg-md--blocks ${className}`.trim()}>
       {parsed.segments.map((seg, i) => (
         seg.kind === 'prose'
           ? <MarkdownPreview key={i} content={seg.text} />

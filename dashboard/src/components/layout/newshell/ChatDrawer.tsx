@@ -313,10 +313,12 @@ export function ChatDrawer(p: ChatDrawerProps) {
   const [search, setSearch] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const searching = !!search?.trim();
-  // ONE row reads as the place on screen: while the Global team window is in front that is its own
-  // row, never the active project (whose `active` still drives the drawer's behaviour).
-  const litOf = (row: DrawerProjectRow): boolean => row.active && !p.globalOn;
-  const unlit = (c: DrawerChild): DrawerChild => (p.globalOn && 'selected' in c && c.selected ? { ...c, selected: false, ...(c.kind === 'team' ? { openSlug: undefined } : {}) } as DrawerChild : c);
+  // ONE row reads as the place on screen: while a window of its own (Global team, Threads) is in
+  // front that is its own row, never the active project (whose `active` still drives the drawer's
+  // behaviour) nor any row under it.
+  const ownWindowOn = p.globalOn === true || p.threadsOn === true;
+  const litOf = (row: DrawerProjectRow): boolean => row.active && !ownWindowOn;
+  const unlit = (c: DrawerChild): DrawerChild => (ownWindowOn && 'selected' in c && c.selected ? { ...c, selected: false, ...(c.kind === 'team' ? { openSlug: undefined } : {}) } as DrawerChild : c);
   // A search reaches every project, hidden ones too, in one flat list.
   // The projects and boards modes list the same projects, every one folded with its mark.
   const listRows = p.sidebar && p.sidebar.mode !== 'chat' ? p.sidebar.navRows : p.rows;
@@ -648,7 +650,7 @@ export function ChatDrawer(p: ChatDrawerProps) {
   };
 
   const child = (row: DrawerProjectRow, c0: DrawerChild) => {
-    // With the Global team window in front, no project chat reads as the one on screen.
+    // With the Global team or the Threads window in front, no project chat reads as the one on screen.
     const c = unlit(c0);
     if (c.kind === 'super') {
       return (

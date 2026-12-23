@@ -478,6 +478,13 @@ video.chat-msg-user-media-el { cursor: default; }
   gap: var(--space-1);
   position: relative;
 }
+/* THE reading style of an agent's answer (owner 2026-12-23): `AnswerBody`, one for the chat, a
+   Threads post and an AI Team member's chat. The text rules are the `.answer-prose .md-preview`
+   ones below; the sizes are the `--answer-*` set beside `.chat-scroll` at the end of this file. */
+.answer-prose {
+  max-width: var(--chat-line-width, min(var(--chat-column), 100%));
+  color: var(--color-text);
+}
 .chat-msg-assistant-body {
   /* Plain text on the chat floor, no box (owner 2026-11-26, the Claude / ChatGPT / Claude Code
      convention: only the user's message sits in a bubble). Flows in the reading column; the
@@ -501,31 +508,31 @@ video.chat-msg-user-media-el { cursor: default; }
 /* MarkdownPreview's container is a document surface of its own (border + padding +
    background) — inside a chat card that reads as a box in a box. The card IS the
    surface here, so the inner one is flattened. */
-.chat-msg-assistant-body .md-preview {
+.answer-prose .md-preview {
   padding: 0;
   border: none;
   border-radius: 0;
   background: none;
   overflow: visible;
 }
-.chat-msg-assistant-body .md-preview .markdown-body {
+.answer-prose .md-preview .markdown-body {
   /* Reading measure of Claude.ai / Claude Code on a boxless answer (owner 2026-11-26, "daha
      okunabilir"): 16px body, 1.65 leading, a clear paragraph gap, full-contrast text. */
   font-size: var(--answer-text, var(--chat-text, var(--font-size-base)));
   line-height: var(--answer-lh, var(--chat-line-height, 1.5));
   color: var(--color-text);
 }
-.chat-msg-assistant-body .md-preview .markdown-body :is(strong, b) { font-weight: var(--font-weight-semibold, 600); }
-.chat-msg-assistant-body .md-preview .markdown-body :is(ul, ol) { padding-left: var(--answer-list-indent, 1.4em); }
-.chat-msg-assistant-body .md-preview .markdown-body :is(h1, h2, h3, h4) { line-height: 1.3; margin: var(--space-5) 0 var(--space-2); }
-.chat-msg-assistant-body .md-preview .markdown-body > :first-child { margin-top: 0; }
+.answer-prose .md-preview .markdown-body :is(strong, b) { font-weight: var(--font-weight-semibold, 600); }
+.answer-prose .md-preview .markdown-body :is(ul, ol) { padding-left: var(--answer-list-indent, 1.4em); }
+.answer-prose .md-preview .markdown-body :is(h1, h2, h3, h4) { line-height: 1.3; margin: var(--space-5) 0 var(--space-2); }
+.answer-prose .md-preview .markdown-body > :first-child { margin-top: 0; }
 /* Blocks stand apart at the transcript's own block gap — see --chat-block-gap. (MarkdownPreview's
    own rules are `.md-preview .markdown-body p`, i.e. exactly as specific as a two-class chat
    selector, so every override here carries `.md-preview` too and wins on specificity instead of
    on import order — same reason as the `pre` rules below.) */
-.chat-msg-assistant-body .md-preview .markdown-body p,
-.chat-msg-assistant-body .md-preview .markdown-body ul,
-.chat-msg-assistant-body .md-preview .markdown-body ol {
+.answer-prose .md-preview .markdown-body p,
+.answer-prose .md-preview .markdown-body ul,
+.answer-prose .md-preview .markdown-body ol {
   margin-bottom: var(--answer-gap, var(--chat-block-gap, var(--space-3)));
 }
 /* ...but the LAST block ends at the card's padding. The rule above out-specifies
@@ -533,8 +540,8 @@ video.chat-msg-user-media-el { cursor: default; }
    card carried one block gap of empty space under its last line, its bottom twice its top (owner
    2026-11-08, Acme Super: "böyle kalıyor"). One class more than the block rule wins it back;
    the last list's last item drops its own item gap for the same reason. */
-.chat-msg-assistant-body .md-preview .markdown-body > :last-child,
-.chat-msg-assistant-body .md-preview .markdown-body > :is(ul, ol):last-child > li:last-child {
+.answer-prose .md-preview .markdown-body > :last-child,
+.answer-prose .md-preview .markdown-body > :is(ul, ol):last-child > li:last-child {
   margin-bottom: 0;
 }
 /* THE list fix. MarkdownPreview pins `li` to the body-sm leading (1.43) with a selector that
@@ -543,16 +550,16 @@ video.chat-msg-user-media-el { cursor: default; }
    being read hardest. Items also sit further apart: 4px separates one-line bullets, not the
    multi-line paragraphs a numbered finding actually is. Plan documents are read the same way,
    so they share the rule. */
-.chat-msg-assistant-body .md-preview .markdown-body li,
+.answer-prose .md-preview .markdown-body li,
 .chat-plancard-plan .md-preview .markdown-body li,
 .chat-toolcard-plan .md-preview .markdown-body li {
   line-height: var(--chat-line-height, 1.75);
   margin-bottom: var(--space-2);
 }
-.chat-msg-assistant-body .md-preview .markdown-body li { line-height: var(--answer-lh, var(--chat-line-height, 1.5)); }
+.answer-prose .md-preview .markdown-body li { line-height: var(--answer-lh, var(--chat-line-height, 1.5)); }
 /* A fenced block inside a chat answer is a self-contained card (language bar + Copy),
    so it gets a real surface instead of MarkdownPreview's inline-doc treatment. */
-.chat-msg-assistant-body .md-preview .markdown-body pre {
+.answer-prose .md-preview .markdown-body pre {
   padding: var(--space-4);
   border-radius: var(--radius-md);
   /* One step BELOW the card's surface, so the language bar (which keeps the tertiary
@@ -561,7 +568,7 @@ video.chat-msg-user-media-el { cursor: default; }
   border: 1px solid var(--color-border);
   overflow: hidden;
 }
-.chat-msg-assistant-body .md-preview .markdown-body pre code {
+.answer-prose .md-preview .markdown-body pre code {
   display: block;
   font-size: var(--font-size-sm);
   line-height: 1.7;
@@ -2646,14 +2653,26 @@ video.chat-msg-user-media-el { cursor: default; }
 .chat-cmp-hl-img.is-sent[data-state='gone'] { cursor: default; opacity: 0.62; }
 .chat-cmp-hl-img.is-sent[data-state='gone']:hover { background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
 
-/* The boxless 16px reading measure belongs to the chat transcript only (reviewer 2026-11-26):
-   AI Team reports and other surfaces that reuse the answer body keep their own compact size. */
-.chat-scroll {
+/* The boxless 16px reading measure: the chat transcript, and every other surface that reads like it
+   (`AnswerBody reading`: Threads, an AI Team member's chat). A report or a card that reuses the
+   answer body without it keeps its own compact size (reviewer 2026-11-26). */
+.chat-scroll,
+.answer-reading {
   --answer-text: calc(16px * var(--zoom, 1));
   --answer-lh: 1.65;
   --answer-gap: var(--space-4);
   --answer-list-indent: 1.6em;
 }
+.answer-reading { overflow-wrap: anywhere; }
+
+/* Files beside an answer (`AnswerFiles`), one under the other: the picture group, the players, the chips. */
+.answer-files { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); min-width: 0; }
+.answer-files > *, .answer-files > .super-turn-cards { max-width: 100%; margin: 0; }
+.answer-media { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+.answer-media > * { margin: 0; }
+.answer-media .chat-md-audio-host { width: min(420px, 100%); }
+/* A clip's room is there before its first frame: a feed never moves when it arrives. */
+.answer-media .chat-md-video { height: 240px; }
 
 /* A Stop the tool cannot do (D16): the control stays on screen, greyed, and says why: as its
    description for assistive tech always, and in words beside it on tap or focus. */

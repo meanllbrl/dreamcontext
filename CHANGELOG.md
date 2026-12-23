@@ -15,6 +15,7 @@ Stable release: files in Slack.
 - **Dictation follows the Mac's microphone.** After a Bluetooth headset connects or goes away, or the Mac wakes, a microphone that opens but delivers nothing is replaced by the current one during the recording, and a headset that never finishes closing no longer blocks the next recording until the app is restarted.
 - **PDFs zoom on the Mac.** Pinch, Cmd with + / - / 0, or use the buttons. A PDF opened full window now starts under the title bar, so its top is no longer hidden.
 - **Apps open on a Mac without Node.** An App of your project starts with the Node that ships inside dreamcontext when the Mac has none of its own.
+- **Threads reads like the Super chat.** Posts use the same text style, pictures of one message open as one group, and sound and video play in place. On the Mac only the Threads row is selected while Threads is open, and the title bar keeps your project's name and page tabs.
 
 ## [0.50.9] - 2026-12-22
 

@@ -51,7 +51,7 @@ describe('W1 review fixes stay in place', () => {
   it("the rail's badges live as long as the project, not as long as it is on screen", () => {
     const c = src('components/layout/newshell/NewShellControls.tsx');
     expect(c.indexOf('useNavBadges()')).toBeGreaterThan(-1);
-    expect(c.indexOf('useNavBadges()')).toBeLessThan(c.indexOf('if (!isActive) return null'));
+    expect(c.indexOf('useNavBadges()')).toBeLessThan(c.indexOf('if (!isActive && !under) return null'));
     expect(src('components/layout/newshell/Rail.tsx')).not.toMatch(/useNavBadges\(\)/);
   });
   it('embedded Space stops its window keys and its drift while its project is hidden', () => {

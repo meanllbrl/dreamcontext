@@ -79,7 +79,7 @@ describe('the Global team window', () => {
     const bar = code(read('components/layout/newshell/TitleBar.tsx'));
     expect(bar).toContain("data-testid=\"ns-global-title\">{t('aiteam.window.globalTitle')}");
     // The page tabs are portalled by the ACTIVE project instance only; none is active then.
-    expect(code(read('components/layout/newshell/NewShellControls.tsx'))).toMatch(/if \(!isActive\) return null;/);
+    expect(code(read('components/layout/newshell/NewShellControls.tsx'))).toMatch(/const under = !isActive && threadsShown && !!vault && vault === activeVault;[\s\S]*if \(!isActive && !under\) return null;/);
   });
 
   it('its member panel has Overview, Learned and Profile only', () => {
@@ -134,14 +134,19 @@ describe('the Global team window', () => {
     expect(block).not.toMatch(/overflow:\s*hidden/);
   });
 
-  it('while the Global window is in front ONE side-menu row reads as current: the Global team row', () => {
+  it('while the Global team or the Threads window is in front ONE side-menu row reads as current: its own', () => {
     const drawer = code(read('components/layout/newshell/ChatDrawer.tsx'));
     const row = code(read('components/layout/newshell/GlobalTeamRow.tsx'));
     // The drawer's own selected look (`.is-sel` is styled; `.ns-dr-entry.is-cur` is not).
     expect(row).toContain("className={`ns-dr-row ns-dr-entry${current ? ' is-sel' : ''}`}");
-    expect(drawer).toContain('const litOf = (row: DrawerProjectRow): boolean => row.active && !p.globalOn;');
+    expect(drawer).toContain('const ownWindowOn = p.globalOn === true || p.threadsOn === true;');
+    expect(drawer).toContain('const litOf = (row: DrawerProjectRow): boolean => row.active && !ownWindowOn;');
+    expect(drawer).toContain('const unlit = (c: DrawerChild): DrawerChild => (ownWindowOn &&');
     expect(drawer).not.toMatch(/ns-dr-proj\$\{row\.active/);
     expect(drawer).toContain("aria-current={litOf(row) ? 'true' : undefined}");
+    // Over a page (back, a notification) the sidebar is the whole one: the projects-only sidebar
+    // has no Threads or Global team row, so nothing would be selected.
+    expect(code(read('components/layout/WindowChrome.tsx'))).toMatch(/sidebarMode\(\{ onChat: [^,]*\|\| globalShown \|\| threadsShown, /);
     // Its chats, Super and Team rows are not lit either.
     expect(drawer).toMatch(/const child = \(row: DrawerProjectRow, c0: DrawerChild\) => \{\s*const c = unlit\(c0\);/);
   });
