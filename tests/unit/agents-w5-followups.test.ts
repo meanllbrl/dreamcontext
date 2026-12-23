@@ -73,6 +73,20 @@ describe('the wave 4 fallback strings now have keys', () => {
     }
   });
 
+  it('every ready start has its card and job words in both languages', () => {
+    const source = read('dashboard/src/components/aiteam/NewTeammate.tsx');
+    const list = source.match(/TEAM_STARTERS = \[([^\]]*)\]/)![1];
+    const starters = [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(starters).toContain('variations');
+    expect(starters).toContain('designcheck');
+    for (const s of starters) {
+      for (const key of [`aiteam.starter.${s}.title`, ...['title', 'sub', 'prompt'].map((f) => `agents.starter.${s}.${f}`)]) {
+        expect(valueIn(EN_BLOCK, key), `${key} (en)`).toBeTruthy();
+        expect(valueIn(TR_BLOCK, key), `${key} (tr)`).toBeTruthy();
+      }
+    }
+  });
+
   it('the English is the text the call site already falls back to', () => {
     const sites = [
       'dashboard/src/components/agents/AgentIdentityDialog.tsx',
