@@ -181,6 +181,8 @@ describe('a fresh V1 install equals 8a99127b4 (criterion 1)', () => {
     for (const f of ['skill-draw/SKILL.md', 'skill-draw/references/chat-html.md', 'skill-draw/references/report-page.md']) v2Only.add(f);
     // A board refusal quotes the routine's title (0.50.10, 23 Dec): no memory text; V1 installs the current file.
     v2Only.add('skill-draw/references/whiteboards.md');
+    // Which Studio comments a new version settles (0.50.11): no memory text; V1 installs the current file.
+    v2Only.add('skill-design/studio.md');
     const overlayRel = (f: string): string => (f.startsWith('src/templates/') ? `templates/${f.slice('src/templates/'.length)}` : f);
     const v1Bytes = (f: string): string => execFileSync('git', ['-C', ROOT, 'show', `${V1_COMMIT}:${f}`], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
     const missing = changed.filter((f) => !v2Only.has(f) && existsSync(join(ROOT, f))
