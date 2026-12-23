@@ -103,6 +103,7 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'components/settings/RecallModeCards.css::.recall-bar-fill': 'bar',
   'components/sleepy/chat/atoms.css::.chat-a-progress[data-status=\'running\'] .chat-a-progress-fill': 'progress bar',
   'components/sleepy/chat/composer.css::.chat-cmp-usagebar-fill': 'usage bar',
+  'components/sleepy/chat/composer.css::.chat-cmp-take-peaks i[data-on]': 'waveform bar (2px, no text)',
   'components/sleepy/AgentTerminal.css::.agent-composer-gauge-fill': 'gauge bar',
   'components/layout/Sidebar.css::.sidebar-item--nudge::after': 'nudge dot',
   'components/layout/Sidebar.css::.sidebar-item--active::before': 'active indicator',

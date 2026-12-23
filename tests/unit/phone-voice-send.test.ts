@@ -97,7 +97,7 @@ describe('the recorder panel (the wide card, owner 2026-12-05)', () => {
 
 describe('the take can pause and be heard before it goes', () => {
   it('the take starts with a haptic (owner 2026-12-12: "ses kaydı almaya başladığında haptic feedback yok")', () => {
-    expect(composer).toMatch(/haptic\('medium'\);\s*voice\.start\(\);/);
+    expect(composer).toMatch(/haptic\('medium'\);\s*voice\.start\(\{ hotkey \}\);/);
   });
   it('the tape\'s waveform: one bar per slice, its RMS against full scale, clamped', () => {
     const loud = new Float32Array(100).fill(0.5);
@@ -109,7 +109,7 @@ describe('the take can pause and be heard before it goes', () => {
     expect(tapePeaks([], 4)).toEqual([]);
   });
   it('the hook pauses (no frames, no clock), resumes onto the same tape, and the phone holds a take at its cap', () => {
-    expect(capture).toMatch(/const pause = useCallback\(\(\) => \{\s*if \(phaseRef\.current !== 'recording' \|\| nativeTakeRef\.current \|\| pausedAtRef\.current\) return;\s*capturingRef\.current = false;/);
+    expect(capture).toMatch(/const pause = useCallback\(\(\) => \{\s*if \(nativeTakeRef\.current\) \{ pauseNative\(\); return; \}\s*if \(phaseRef\.current !== 'recording' \|\| pausedAtRef\.current\) return;\s*capturingRef\.current = false;/);
     expect(capture).toMatch(/if \(atMaxRef\.current === 'pause'\) pauseRef\.current\(\);/);
     expect(composer).toMatch(/atMax: glass \? 'pause' as const : 'stop' as const/);
   });
@@ -121,9 +121,9 @@ describe('the take can pause and be heard before it goes', () => {
 });
 
 describe('the composer wiring', () => {
-  it('the mic at glass captures the pointer and uses the gesture; the Mac keeps its own handlers', () => {
-    expect(composer).toMatch(/onPointerDown=\{glass \? glassMicDown : startTake\}/);
-    expect(composer).toMatch(/onPointerUp=\{glass \? glassMicUp : endTake\}/);
+  it('the mic at glass captures the pointer and uses the gesture; the Mac has its own, with the same gesture', () => {
+    expect(composer).toMatch(/onPointerDown=\{glass \? glassMicDown : macRec \? macMicDown : \(\) => \{ startTake\(\); \}\}/);
+    expect(composer).toMatch(/onPointerUp=\{glass \? glassMicUp : macRec \? macMicUp : endTake\}/);
     expect(composer).toMatch(/setPointerCapture\(e\.pointerId\)/);
     expect(composer).toMatch(/const move = recGesture\(e\.clientX - r\.x, e\.clientY - r\.y\);/);
     expect(composer).toMatch(/if \(move === 'cancel'\) \{ haptic\('medium'\); setGlassRec\(null\); voice\.cancel\(\); return; \}/);

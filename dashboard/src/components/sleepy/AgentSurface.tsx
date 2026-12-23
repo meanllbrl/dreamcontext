@@ -5,6 +5,7 @@ import {
 import { shownQuestion } from '../../lib/questionText';
 import { createPortal, flushSync } from 'react-dom';
 import { BrandMark } from '../brand/BrandMark';
+import { ESC_OWNERS, takeOwnsEsc } from './escOwners';
 import type { EmptyHero } from './chat/Banners';
 import './AgentTerminal.css';
 // The phone layer (`.agent-surface[data-mobile]`): the chat on a phone, in the new shell's frame.
@@ -587,15 +588,6 @@ function tunnelSettings(raw: AgentSettings): AgentSettings {
   return isMacPhoneSurface() && !s.chatView ? { ...s, chatView: true } : s;
 }
 
-
-/** What owns Esc over a filtered Super chat: a menu, a picker, a viewer, a drag on the stage. */
-const ESC_OWNERS = [
-  '.agent-new-menu', '.agent-tab-menu', '.image-viewer', '.pdf-viewer', '.fullscreen-overlay', '.quest-receipt-scrim',
-  '.chat-cmp-ref-pop', '.chat-find', '.tw-window', '.ns-team-list', '.aid-scrim', '.app-popup-scrim', '.super-wd-scrim',
-  '.super-group-panel', '.super-size-menu', '.super-add-menu', '.super-surface[data-presenting]:not([data-warm])',
-  '.super-surface[data-dragging]', '[data-resizing]', '.phone-agenda-layer', '.ns-menu',
-  '.super-zoom[data-inspect]', '[data-testid="super-zoom-clear-ask"]', '.cmd-modal', '.agenda-menu', '.agenda-detail--float', '.agenda-pop',
-].join(', ');
 
 /**
  * The Super session whose thread filter an Esc would end (ajanda-filtre D6), or null: a chip he
@@ -6255,6 +6247,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       // stopPropagation cannot reach us — capture listeners on one node run in registration
       // order. Without this check one Escape cancelled the drag AND folded the whole surface.
       if (tabDrag.get()) return;
+      // A recording on a composer owns Esc: the key throws the take away, nothing folds.
+      if (takeOwnsEsc()) return;
       if (document.querySelector('.agent-new-menu')) return;  // the "＋ New" menu owns Esc
       // A Super chat filtered to an agenda row (ajanda-filtre D6): its Esc ends the filter, in
       // the bubble listener below, after every in-chat owner had its turn; nothing folds here.
@@ -6326,7 +6320,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // or any other owner stops or claims the key first, and then the filter stays.
     const onThreadKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
-      if (document.querySelector(ESC_OWNERS)) return;
+      if (takeOwnsEsc() || document.querySelector(ESC_OWNERS)) return;
       const ae = document.activeElement as HTMLElement | null;
       if (ae && ae.matches('input, textarea, select, [contenteditable="true"]') && !ae.classList.contains('chat-cmp-input')) return;
       const sid = threadEscSid();

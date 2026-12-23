@@ -89,12 +89,12 @@ describe('the hold whose release never reaches the mic (path 1)', () => {
   });
 
   it('the press remembers its finger', () => {
-    expect(composer).toMatch(/setGlassRec\(\{ x: e\.clientX, y: e\.clientY, locked: false, at: Date\.now\(\), id: e\.pointerId \}\);/);
+    expect(composer).toMatch(/setGlassRec\(\{ by: 'pointer', x: e\.clientX, y: e\.clientY, locked: false, at: Date\.now\(\), id: e\.pointerId \}\);/);
   });
 
   it('while a hold is open the window hears the lift: its finger releases, any other finger opens the hands-free face', () => {
     const fx = composer.slice(composer.indexOf('const glassMicUpRef = useRef(glassMicUp);'), composer.indexOf('const glassCancel = useCallback'));
-    expect(fx).toMatch(/const holding = !!glassRec && !glassRec\.locked;/);
+    expect(fx).toMatch(/const holding = !!glassRec && !glassRec\.locked && glassRec\.by === 'pointer';/);
     expect(fx).toMatch(/if \(e\.pointerId === r\.id\) \{ glassMicUpRef\.current\(\); return; \}\s*setGlassRec\(\{ \.\.\.r, locked: true \}\);/);
     expect(fx).toMatch(/window\.addEventListener\('pointerup', onLift, true\);\s*window\.addEventListener\('pointercancel', onLift, true\);/);
     expect(fx).toMatch(/window\.removeEventListener\('pointerup', onLift, true\);\s*window\.removeEventListener\('pointercancel', onLift, true\);/);
@@ -102,19 +102,21 @@ describe('the hold whose release never reaches the mic (path 1)', () => {
 
   it('the release is idempotent, so the mic and the window both hearing it ends the take once', () => {
     const up = composer.slice(composer.indexOf('const glassMicUp = useCallback'), composer.indexOf('const glassMicUpRef'));
-    expect(up).toMatch(/const r = glassRecRef\.current;\s*if \(!r\) return;\s*const release = recRelease\(r\.locked, Date\.now\(\) - r\.at\);\s*if \(release === 'wait'\) return;/);
+    expect(up).toMatch(/const r = recRef\.current\.take;\s*if \(!r\) return;\s*const release = recRelease\(r\.locked, Date\.now\(\) - r\.at\);\s*if \(release === 'wait'\) return;/);
     expect(up).toMatch(/setGlassRec\(null\); endTake\(\);/);
   });
 });
 
 describe('haptics on the recorder\'s start and stop come from the shared layer', () => {
   it('every recorder button is tagged, the gestures call it', () => {
-    for (const cls of ['pg-rec-play', 'pg-rec-cancel', 'pg-rec-round', 'pg-rec-more']) {
+    // The preview's disc is shared with the Mac's row (recorderParts.tsx).
+    expect(readFileSync(join(process.cwd(), 'dashboard/src/components/sleepy/chat/recorderParts.tsx'), 'utf8')).toMatch(/className=\{cls\.play\} data-haptic="light"/);
+    for (const cls of ['pg-rec-cancel', 'pg-rec-round', 'pg-rec-more']) {
       expect(recorder).toMatch(new RegExp(`className="${cls}" data-haptic="(light|medium)"`));
     }
     expect(composer).toMatch(/if \(move === 'cancel'\) \{ haptic\('medium'\); setGlassRec\(null\); voice\.cancel\(\); return; \}/);
     expect(composer).toMatch(/if \(voice\.state === 'recording'\) \{ haptic\('medium'\); setGlassRec\(null\); endTake\(\); \}/);
-    expect(composer).toMatch(/haptic\('medium'\);\s*voice\.start\(\);/);
+    expect(composer).toMatch(/haptic\('medium'\);\s*voice\.start\(\{ hotkey \}\);/);
   });
 });
 

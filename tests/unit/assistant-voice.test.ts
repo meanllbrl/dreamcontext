@@ -18,21 +18,21 @@ const sig = (edge: PushToTalkSignal['edge'], mode: PushToTalkSignal['mode'], sum
 
 describe('hotkey edge → take (pushToTalkAction)', () => {
   it('hold: press opens the mic only for the composer that owns the chord', () => {
-    expect(pushToTalkAction(sig('pressed', 'hold', true), true, false)).toBe('start');
-    expect(pushToTalkAction(sig('pressed', 'hold'), true, false)).toBe('start');
-    expect(pushToTalkAction(sig('pressed', 'hold', true), false, false)).toBeNull();
+    expect(pushToTalkAction(sig('pressed', 'hold', true), true, 'none')).toBe('start');
+    expect(pushToTalkAction(sig('pressed', 'hold'), true, 'none')).toBe('start');
+    expect(pushToTalkAction(sig('pressed', 'hold', true), false, 'none')).toBeNull();
   });
 
   it('hold: release always stops — even a take still opening, even after ownership moved', () => {
-    expect(pushToTalkAction(sig('released', 'hold'), false, false)).toBe('stop');
-    expect(pushToTalkAction(sig('released', 'hold'), true, true)).toBe('stop');
+    expect(pushToTalkAction(sig('released', 'hold'), false, 'none')).toBe('stop');
+    expect(pushToTalkAction(sig('released', 'hold'), true, 'holding')).toBe('stop');
   });
 
   it('toggle: the summoning press starts, the next press sends, an idle press does nothing', () => {
-    expect(pushToTalkAction(sig('pressed', 'toggle', true), true, false)).toBe('start');
-    expect(pushToTalkAction(sig('pressed', 'toggle'), true, true)).toBe('stop');
-    expect(pushToTalkAction(sig('pressed', 'toggle'), true, false)).toBeNull();
-    expect(pushToTalkAction(sig('released', 'toggle'), true, true)).toBeNull();
+    expect(pushToTalkAction(sig('pressed', 'toggle', true), true, 'none')).toBe('start');
+    expect(pushToTalkAction(sig('pressed', 'toggle'), true, 'holding')).toBe('stop');
+    expect(pushToTalkAction(sig('pressed', 'toggle'), true, 'none')).toBeNull();
+    expect(pushToTalkAction(sig('released', 'toggle'), true, 'holding')).toBeNull();
   });
 });
 
@@ -60,7 +60,7 @@ describe('the notch → composer bus', () => {
   it('reports whether any composer acted, so an unanswered toggle press can dismiss', () => {
     expect(emitExternalPushToTalk(sig('pressed', 'toggle'))).toBe(false);
     const seen: PushToTalkSignal[] = [];
-    const off = onExternalPushToTalk((s) => { seen.push(s); return pushToTalkAction(s, true, false) !== null; });
+    const off = onExternalPushToTalk((s) => { seen.push(s); return pushToTalkAction(s, true, 'none') !== null; });
     expect(emitExternalPushToTalk(sig('pressed', 'toggle', true))).toBe(true);
     expect(emitExternalPushToTalk(sig('pressed', 'toggle'))).toBe(false);
     off();

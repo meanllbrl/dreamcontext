@@ -121,6 +121,8 @@ export interface ComposerHostModel {
   draftEpochReason?: 'rewind' | 'external';
   /** Replayed transcript (a resumed conversation) — feeds ↑/↓ prompt history above `items`. */
   history: ChatItem[];
+  /** A resumed chat whose `history` is still on its way: not an empty chat. */
+  historyPending?: boolean;
   items: ChatItem[];
   /** The `/` menu's list. Absent/empty ⇒ no menu, which is correct for a host with no CLI
    *  behind it to report commands. */

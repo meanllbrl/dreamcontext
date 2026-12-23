@@ -254,7 +254,7 @@ describe("the toolbar as the prototype draws it (owner 2026-10-30, r3)", () => {
     expect(src).not.toMatch(/chat-cmp-caret" aria-hidden>▾/);
     // The + sits right of the mode button (owner 2026-10-30, r4).
     expect(src.indexOf('<ModeTrigger')).toBeLessThan(src.indexOf('<AttachButton onPick={stablePick} />'));
-    expect(src).toMatch(/&& voice\.state !== 'idle' && \(/);
+    expect(src).toMatch(/&& voice\.state !== 'idle' && !\(macRec && voice\.state === 'recording'\) && \(/);
     expect(src).toMatch(/`Hold to talk · \$\{hotkeyLabel\(pushToTalk\)\}`/);
     expect(src).toMatch(/className=\{`chat-cmp-iconbtn chat-cmp-mic/);
   });

@@ -157,7 +157,7 @@ describe('the composer listens for the CONFIGURED chord', () => {
   it('re-binds when the chord changes, without a reload', () => {
     // `pushToTalk` in the effect's deps is the whole mechanism: Settings publishes to the
     // shared cache, the composer's subscription sets state, the effect re-runs.
-    expect(composer).toMatch(/\}, \[voiceEnabled, pushToTalk, pushToTalkMode, startTake, endTake\]\);/);
+    expect(composer).toMatch(/\}, \[voiceEnabled, phoneVoice, pushToTalk, pushToTalkMode, startTake, beginTake, endTake, lockTake\]\);/);
     expect(composer).toMatch(/return onVoicePrefs\(adopt\);/);
   });
 
@@ -271,9 +271,9 @@ describe('the composer honours both ways of pressing it', () => {
   const composer = readFileSync(join(ROOT, 'dashboard/src/components/sleepy/chat/Composer.tsx'), 'utf-8');
 
   it('ends a HELD take on the release, and a TOGGLED one only on the next press', () => {
-    expect(composer).toMatch(/if \(mode === 'toggle'\) flip\(\);\s*\n\s*else startTake\(\);/);
+    expect(composer).toMatch(/if \(mode === 'toggle'\) flip\(\);\s*\n\s*else if \(phoneVoice\) startTake\(\);\s*\n\s*else apply\('pressed'\);/);
     expect(composer).toMatch(/if \(latch && e\.code === chord\.code\) flip\(\);/);
-    expect(composer).toMatch(/if \(releasesHotkey\(e, chord\)\) endTake\(\);/);
+    expect(composer).toMatch(/if \(releasesHotkey\(e, chord\)\) \{\s*if \(phoneVoice\) endTake\(\); else apply\('released'\);/);
   });
 
   it('debounces the flip — a browser that reports the latch as a physical press sends keyup at once', () => {
@@ -288,7 +288,7 @@ describe('the composer honours both ways of pressing it', () => {
   });
 
   it('reads the capture state from a REF, so the listener is not rebuilt mid-take', () => {
-    expect(composer).toMatch(/voiceStateRef\.current === 'recording'/);
+    expect(composer).toMatch(/faceRef\.current = face;[\s\S]*?const running = faceRef\.current !== 'none'/);
   });
 });
 

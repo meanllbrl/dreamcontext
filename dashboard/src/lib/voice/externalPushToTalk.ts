@@ -10,6 +10,8 @@
  * `ChatPaneHost` into the session's container, and the composer sits several layers down.
  */
 
+import type { TakeFace } from './takeState';
+
 export type PushToTalkEdge = 'pressed' | 'released';
 
 export interface PushToTalkSignal {
@@ -39,28 +41,36 @@ export function emitExternalPushToTalk(signal: PushToTalkSignal): boolean {
 }
 
 /**
- * What a composer does with one edge, given whether it owns the chord and is recording.
- * Pure, so the whole table is unit-tested without a microphone.
+ * What a composer does with one edge, given whether it owns the chord and what its take is doing.
+ * One table for this window's chord and the global one. Pure, so all of it is unit-tested without
+ * a microphone.
  *
  * - hold:   pressed → start (if it owns the chord); released → stop (always — a take that began
  *           here must be closeable even if ownership moved while the key was down, and one
  *           still opening must be cancelled).
  * - toggle: pressed while recording → stop; pressed on the summoning press → start; any other
  *           press → nothing (the notch reads that as "dismiss").
+ * - a take that goes on without a hand, or paused: a press ends it, a release never does (typing a
+ *           capital lets go of Shift too).
+ * - one just thrown away: a press lets it go for good and starts the next (`restart`); the release
+ *           of the chord it was held by sends nothing.
  */
 export function pushToTalkAction(
   signal: PushToTalkSignal,
   owns: boolean,
-  recording: boolean,
-): 'start' | 'stop' | null {
+  face: TakeFace,
+): 'start' | 'stop' | 'restart' | null {
+  const free = face === 'locked' || face === 'paused';
+  if (face === 'dropped') return signal.edge === 'pressed' && owns ? 'restart' : null;
   if (signal.mode === 'hold') {
+    if (free) return signal.edge === 'pressed' && owns ? 'stop' : null;
     // Always stop: a release while the mic is still OPENING must cancel it, and `stop` is a
     // no-op when nothing is recording.
     if (signal.edge === 'released') return 'stop';
     return owns ? 'start' : null;
   }
   if (signal.edge !== 'pressed') return null;
-  if (recording) return 'stop';
+  if (free || face === 'holding') return 'stop';
   return signal.summon && owns ? 'start' : null;
 }
 

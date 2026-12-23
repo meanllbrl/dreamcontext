@@ -7,7 +7,14 @@ import { asMcpHost } from './useMcpLive';
 import { pickFiles, pickFolders, pickerError, isDesktop } from '../../../lib/desktop';
 import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, LOCAL_COPY_MAX_MS, STT_RETRIES, type TakeAudio, type TakeEvent, type TakePreview } from '../../../lib/voice/useVoiceCapture';
 import { bubbleOnTakeEvent, dropPendingVoice, heldState, nextVoiceToSend, patchHeld, publishPendingVoice, readPendingVoice, stopPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
-import { clockOf, takeAudioUrl } from '../../../lib/voice/liveTake';
+import { clockOf, deleteMacTake, settleMacTakes, takeAudioUrl } from '../../../lib/voice/liveTake';
+import {
+  NO_TAKE, takeReducer, takeFace, sendIsDoubleClick, lockKeyOf, escCancelsHeld,
+  type TakeAction, type TakeBy, type TakeFace, type TakeHold, type TakeState,
+} from '../../../lib/voice/takeState';
+import { cancelNativeTake } from '../../../lib/voice/nativeMic';
+import { holdEsc, takeCardForKey } from '../escOwners';
+import { TakeActions, TakeLead, TakeLine, TakeLock } from './TakeBar';
 import { usePhoneGlass } from '../../../hooks/usePhoneLayout';
 import { usePhonePaneEvent } from '../../phone/PhoneChatInfo';
 import { deleteTake, getByRef, putTake } from '../../phone/phoneVoiceStore';
@@ -30,7 +37,7 @@ import { primeReplyPlayer } from '../../../lib/voice/replyPlayer';
 /** The voice row's notices are i18n KEYS (`voice.note.*`), drawn through `t()`. */
 const SPEECH_MUTED_NOTICE = 'voice.note.muted';
 const ADDED_TO_DRAFT_NOTICE = 'voice.note.added';
-import { registerPushToTalk, ownsPushToTalk } from '../../../lib/voice/pushToTalkScope';
+import { registerPushToTalk, ownsPushToTalk, onScreen } from '../../../lib/voice/pushToTalkScope';
 import { onExternalPushToTalk, pushToTalkAction } from '../../../lib/voice/externalPushToTalk';
 import { DEFAULT_PUSH_TO_TALK } from '../../../lib/voice/hotkeyDefaults';
 
@@ -147,8 +154,15 @@ const chipAudio = new Map<string, TakeAudio>();
  *  stays: a sent chip's take is bound to its message there. */
 function forgetChip(c: { id: string; voice?: { local?: string } } | undefined): void {
   if (!c) return;
+  // The desktop app's own copy of it too: it would come back as an unfinished recording.
+  void chipAudio.get(c.id)?.copy?.drop();
   chipAudio.delete(c.id);
   if (c.voice?.local) void deleteTake(c.voice.local);
+}
+
+/** The store's recording a take's audio is, when it is one. */
+function storedRef(a: TakeAudio | undefined): string | null {
+  return a?.copy?.ref ?? (a?.url ? /\/voice\/take\/(vt_[0-9a-f]{32})\/audio/.exec(a.url)?.[1] ?? null : null);
 }
 
 const CONVERSATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -496,7 +510,6 @@ function ChatTerminalButton() {
 }
 
 /** The phone recorder's press: where it began, whether it went hands free, when, and which finger. */
-interface GlassHold { x: number; y: number; locked: boolean; at: number; id: number }
 
 export function Composer({
   session, model, effort, modelConfig, onModelChange, onEffortChange, busy, connected,
@@ -2143,7 +2156,23 @@ export function Composer({
   // The glass face streams its take to the Mac while it is recorded (owner 2026-12-05, rule
   // isme3ydlzb: "15 20 dk konuşuyorum", never lost): no practical length cap.
   const phoneMaxMs = glass ? PHONE_LONG_TAKE_MS : PHONE_MAX_TAKE_MS;
-  const voice = useVoiceCapture({ vault, onTranscript, onLevel, conv: convId, ...(phoneVoice ? { phone: true, maxMs: phoneMaxMs, atMax: glass ? 'pause' as const : 'stop' as const, stream: glass } : {}) });
+  /** This chat has no message yet: an unfinished recording of a chat that never had one is its too. */
+  const macFresh = connected && !conv.historyPending && conv.history.length === 0 && conv.items.length === 0;
+  const macFreshRef = useRef(macFresh);
+  macFreshRef.current = macFresh;
+  // THE DESKTOP APP'S TAKE is on disk while it is spoken, pauses when its chat leaves the screen,
+  // and one this chat lost is offered here (`nativeTape.ts`), unless a bubble or a chip has it.
+  const macTake = voiceEnabled && isDesktop() && !phoneVoice ? {
+    box: convId, fresh: macFresh, onScreen: () => onScreen(rootRef.current),
+    carried: () => {
+      const chips = [...readScratch(convId).attachments, ...pendingVoiceRef.current.flatMap((p) => p.held?.chips ?? [])];
+      return new Set([
+        ...pendingVoiceRef.current.map((p) => storedRef(p.audio)),
+        ...chips.flatMap((c) => [c.voice?.saved ?? null, storedRef(chipAudio.get(c.id))]),
+      ].filter((r): r is string => !!r));
+    },
+  } : undefined;
+  const voice = useVoiceCapture({ vault, onTranscript, onLevel, conv: convId, mac: macTake, ...(phoneVoice ? { phone: true, maxMs: phoneMaxMs, atMax: glass ? 'pause' as const : 'stop' as const, stream: glass } : {}) });
 
   // SENT FIRST (owner 2026-12-07). A take spoken into an empty box, to be sent, is a voice message:
   // its bubble lands in the chat the moment it is sent and is written out there. A take that adds
@@ -2245,7 +2274,11 @@ export function Composer({
           body: await blob.arrayBuffer(),
         });
         const body = await res.json().catch(() => ({})) as { ref?: unknown };
-        if (res.ok && typeof body.ref === 'string' && /^vt_[0-9a-f]{32}$/.test(body.ref)) voiceChipPatch(home, conv, chipId, { saved: body.ref });
+        if (res.ok && typeof body.ref === 'string' && /^vt_[0-9a-f]{32}$/.test(body.ref)) {
+          voiceChipPatch(home, conv, chipId, { saved: body.ref });
+          // One recording, one keeper: this copy brings the chip back, the take's own is done.
+          void audio.copy?.drop();
+        }
       } catch { /* the Mac is not reachable: this device's copy stands */ }
     })();
     return out;
@@ -2454,12 +2487,17 @@ export function Composer({
   }, [pendingVoice]);
   const removePendingVoice = useCallback((id: string) => {
     if (activeVoiceIdRef.current === id) return;
+    // Thrown away for good: the desktop app's copy must not come back as an unfinished recording.
+    const audio = pendingVoiceRef.current.find((p) => p.id === id)?.audio;
+    const stored = isDesktop() ? storedRef(audio) : null;
+    if (audio?.copy) void audio.copy.drop();
+    else if (stored) void deleteMacTake(stored, vault);
     setVoiceBubbles((list) => {
       const gone = list.find((p) => p.id === id);
       if (gone?.held) { releaseChips(gone.held.chips); gone.held.chips.forEach(forgetChip); }
       return list.filter((p) => p.id !== id);
     });
-  }, []);
+  }, [vault]);
   /** A held message without its voice chips that could not be written out: the rest goes. */
   const dropHeldVoice = useCallback((id: string) => {
     setVoiceBubbles((list) => list.map((p) => {
@@ -2507,11 +2545,31 @@ export function Composer({
       : voice.link.offline ? { text: t('phone.rec.offline'), warn: true }
         : voice.link.savedMs > 0 ? { text: t('phone.rec.saved').replace('{t}', clockOf(voice.link.savedMs)) } : null;
 
+  // ── WHAT THE RECORDER IS DOING (`takeState.ts`): who holds the take, hands free, thrown away ──
+  const [rec, setRec] = useState<TakeState>(NO_TAKE);
+  const recRef = useRef(rec);
+  // The ref follows at once, not on the next render: a slide that locks and a lift in the same
+  // frame must read "locked".
+  const act = useCallback((a: TakeAction) => {
+    recRef.current = takeReducer(recRef.current, a);
+    setRec(recRef.current);
+  }, []);
+  /** The desktop's recorder: a row in the toolbar's place. The phone has its own (`PhoneRecorder`). */
+  const macRec = voiceEnabled && !phoneVoice;
+  const face: TakeFace = takeFace(rec, voice.state === 'recording', voice.paused);
+  const faceRef = useRef(face);
+  faceRef.current = face;
+  /** The row's face while a take stands on it. */
+  const takeOn = macRec && (face === 'holding' || face === 'locked' || face === 'paused') ? face : null;
+  const dropped = macRec && face === 'dropped';
+
   // The capture state, published for a surface that draws it bigger (lib/voice/voiceActivity.ts).
+  // One he threw away is over for everybody, though it can still come back here.
+  const voicePhase = dropped ? 'idle' as const : voice.state;
   useEffect(() => {
     if (!vault) return;
-    publishVoiceActivity({ vault, phase: voice.state, elapsed: voice.elapsed, attempt: voice.attempt, error: voice.error, device: voice.device });
-  }, [vault, voice.state, voice.elapsed, voice.attempt, voice.error, voice.device]);
+    publishVoiceActivity({ vault, phase: voicePhase, elapsed: voice.elapsed, attempt: voice.attempt, error: voice.error, device: voice.device });
+  }, [vault, voicePhase, voice.elapsed, voice.attempt, voice.error, voice.device]);
 
   /**
    * WHICH STATE THE CARD IS IN, as one word — the value the left rail is coloured by and the
@@ -2519,7 +2577,7 @@ export function Composer({
    */
   const voiceState: 'idle' | 'recording' | 'thinking' | 'speaking' | 'trouble' =
     !voiceEnabled ? 'idle'
-      : voice.state === 'recording' ? 'recording'
+      : voice.state === 'recording' && !(macRec && (face === 'paused' || dropped)) ? 'recording'
         : voice.state === 'transcribing' ? 'thinking'
           // Below the two capture states: if the owner has started talking over the answer,
           // THEIR take is the live thing.
@@ -2562,11 +2620,10 @@ export function Composer({
    *  the last picture through transcription rather than blanking it — the take is still going
    *  somewhere, and an empty strip would say it had stopped. */
   const meterPhase: 'live' | 'frozen' | null =
-    voiceState === 'recording' ? 'live' : voiceState === 'thinking' ? 'frozen' : null;
-  /** The capture state, readable from a window listener without re-binding it every take —
-   *  a listener rebuilt mid-take would be re-registered while the key is still down. */
-  const voiceStateRef = useRef(voice.state);
-  voiceStateRef.current = voice.state;
+    voice.state === 'recording' && (macRec || voiceState === 'recording') ? 'live' : voiceState === 'thinking' ? 'frozen' : null;
+  /** On the desktop the live meter is the row's; this one only keeps the picture the frozen phase
+   *  shows, unseen, so the words in the box stay readable. */
+  const meterAway = macRec && meterPhase === 'live';
 
   /** A tap instead of a hold: the mic gives a short nudge (and a buzz where the device has one)
    *  instead of a sentence telling the owner off. Motion is skipped under reduced motion. */
@@ -2589,11 +2646,20 @@ export function Composer({
   /** Press. Synchronous on purpose: {@link ComposerHost.bargeInSpeech} both silences whatever
    *  is playing (barge-in) and banks WebKit's autoplay activation, and the second only counts
    *  inside a real gesture handler. */
-  const startTake = useCallback(() => {
-    if (!voiceEnabled || voice.busy) return;
+  /** The next `idle` is the thrown away take's, not the one just begun. */
+  const freshPressRef = useRef(false);
+  /** Thrown away before the microphone had opened: done once it has. */
+  const dropPendingRef = useRef(false);
+  /** False: nothing began. `hotkey`: the shell opened this take at the hotkey's press. */
+  const startTake = useCallback((hotkey = false): boolean => {
+    const again = recRef.current.dropped !== null;
+    if (!voiceEnabled || (voice.busy && !again)) return false;
     // Something is missing (the permission, a model): the press opens the menu on that step,
     // never a take that cannot work and never nothing at all.
-    if (micPressAction(micStepsRef.current, { dictationFixable: micSettingsRef.current }) === 'open-menu') { setMicMenuOpen(true); return; }
+    if (micPressAction(micStepsRef.current, { dictationFixable: micSettingsRef.current }) === 'open-menu') { setMicMenuOpen(true); return false; }
+    // The one he threw away a moment ago goes for good: this press is the next.
+    if (again) { voice.cancel(); freshPressRef.current = true; }
+    dropPendingRef.current = false;
     setVoiceNotice('');
     draftAtTakeRef.current = liveRef.current.draft;
     session.bargeInSpeech?.();
@@ -2603,7 +2669,7 @@ export function Composer({
     // The take starts: a confirmed press (owner 2026-12-12: "ses kaydı almaya başladığında haptic
     // feedback yok"). Android buzzes from here; on iOS 26.5 the mic's own armed tap ticks (data-haptic).
     haptic('medium');
-    voice.start();
+    voice.start({ hotkey });
     // The phone: read the permission WITHOUT asking (the take above asks, in the gesture), log it
     // as evidence, and when iOS will show its sheet again, say once how to stop that for good.
     if (phoneVoice && !isDesktop()) {
@@ -2615,12 +2681,14 @@ export function Composer({
         }
       });
     }
+    return true;
   }, [voiceEnabled, voice, session, phoneVoice, convId]);
 
   const endTake = useCallback(() => {
     if (!voiceEnabled) return;
+    act({ type: 'finish' });
     voice.stop();
-  }, [voiceEnabled, voice]);
+  }, [voiceEnabled, voice, act]);
 
   // ── The phone's recorder (owner 2026-12-05, the wide card; recGesture.ts) ──────────────
   // Press = record, and the card turns into the recorder at once. A tap keeps it recording hands
@@ -2628,16 +2696,14 @@ export function Composer({
   // ENDS the take (owner 2026-12-12, item 11): an empty box sends it at once, a box holding text or
   // an attachment gets it as a chip. Send in the hands-free recorder does the same. The pointer is captured, so a finger leaving the
   // disc never ends the take.
-  const [glassRec, setGlassRecState] = useState<GlassHold | null>(null);
-  const glassRecRef = useRef(glassRec);
-  glassRecRef.current = glassRec;
-  // The ref follows at once, not on the next render: a slide that locks and a lift in the same
-  // frame must read "locked".
-  const setGlassRec = useCallback((next: GlassHold | null) => {
-    glassRecRef.current = next;
-    setGlassRecState(next);
-  }, []);
-  useEffect(() => { if (voice.state !== 'recording' && glassRecRef.current) setGlassRec(null); }, [voice.state, setGlassRec]);
+  const glassRec = rec.take;
+  const setGlassRec = useCallback((next: TakeHold | null) => { act(next ? { type: 'press', hold: next } : { type: 'end' }); }, [act]);
+  // A take that left `recording` (ended, thrown away, let go of by the shell) has no recorder.
+  useEffect(() => {
+    if (voice.state === 'recording') return;
+    if (freshPressRef.current) { freshPressRef.current = false; return; }
+    if (recRef.current !== NO_TAKE) act({ type: 'end' });
+  }, [voice.state, act]);
   /** A hold let go before the device opened: the end it asked for, applied once recording starts
    *  (ending it while still opening would cancel it, and the words would be lost). */
   const endPendingRef = useRef(false);
@@ -2653,11 +2719,11 @@ export function Composer({
       const end = ta.selectionEnd ?? ta.value.length;
       if (ta.selectionStart !== end) ta.setSelectionRange(end, end);
     } else window.getSelection()?.removeAllRanges();
-    setGlassRec({ x: e.clientX, y: e.clientY, locked: false, at: Date.now(), id: e.pointerId });
+    setGlassRec({ by: 'pointer', x: e.clientX, y: e.clientY, locked: false, at: Date.now(), id: e.pointerId });
     startTake();
   }, [startTake, setGlassRec]);
   const glassMicMove = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
-    const r = glassRecRef.current;
+    const r = recRef.current.take;
     if (!r || r.locked) return;
     const move = recGesture(e.clientX - r.x, e.clientY - r.y);
     // A gesture has no click of its own, so its tick is called here (Android; iOS cannot, lib/haptics.ts).
@@ -2665,7 +2731,7 @@ export function Composer({
     if (move === 'lock') setGlassRec({ ...r, locked: true });
   }, [voice, setGlassRec]);
   const glassMicUp = useCallback(() => {
-    const r = glassRecRef.current;
+    const r = recRef.current.take;
     if (!r) return;
     const release = recRelease(r.locked, Date.now() - r.at);
     if (release === 'wait') return;
@@ -2691,13 +2757,85 @@ export function Composer({
   // window hears the lift too: the hold's own finger ends it as a release does (`glassMicUp`, which
   // is idempotent, so the mic hearing it as well changes nothing), and any OTHER finger, a tap on
   // the stuck face, opens the hands-free face (Delete, Pause, Send) rather than guessing.
+  // ── The desktop's recorder (owner 2026-12-23): the same gestures, in the toolbar's row ──────
+  // A click records hands free, a second click in the same place is Send. A hold records while
+  // held; up locks, left throws away, and letting go anywhere else ends it, as it always did.
+  const beginTake = useCallback((by: TakeBy, locked: boolean, at: { x: number; y: number; id: number } = { x: 0, y: 0, id: -1 }) => {
+    if (!startTake(by === 'global')) return;
+    act({ type: 'press', hold: { by, locked, ...at, at: Date.now() } });
+  }, [startTake, act]);
+  const lockTake = useCallback(() => act({ type: 'lock', now: Date.now() }), [act]);
+  /** Cancel never loses a take at once: it is paused, and Undo stands for a few seconds. */
+  const dropTake = useCallback(() => {
+    haptic('medium');
+    if (voice.state !== 'recording') { dropPendingRef.current = true; act({ type: 'end' }); return; }
+    voice.pause();
+    act({ type: 'drop', now: Date.now() });
+  }, [voice, act]);
+  useEffect(() => {
+    if (voice.state !== 'recording' || !dropPendingRef.current) return;
+    dropPendingRef.current = false;
+    dropTake();
+  }, [voice.state, dropTake]);
+  const cancelVoiceRef = useRef(voice.cancel);
+  cancelVoiceRef.current = voice.cancel;
+  const droppedUntil = rec.dropped?.until ?? 0;
+  useEffect(() => {
+    if (!droppedUntil) return undefined;
+    const id = window.setTimeout(() => { cancelVoiceRef.current(); act({ type: 'end' }); }, Math.max(0, droppedUntil - Date.now()));
+    return () => window.clearTimeout(id);
+  }, [droppedUntil, act]);
+  // Leaving inside those seconds: what he threw away stays thrown away. A layout effect, because it
+  // must run before the hook keeps whatever it still holds.
+  useLayoutEffect(() => () => { if (recRef.current.dropped) cancelVoiceRef.current(); }, []);
+  const undoDrop = useCallback(() => act({ type: 'undo' }), [act]);
+  const rowSend = useCallback(() => { if (!sendIsDoubleClick(recRef.current, Date.now())) endTake(); }, [endTake]);
+  /** The mic button itself was pressed with a key: Send takes the focus over. */
+  const [micByKey, setMicByKey] = useState(false);
+  const macMicDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+    // The main button only; Control-click is macOS's other button.
+    if (e.button !== 0 || e.ctrlKey) return;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
+    setMicByKey(false);
+    beginTake('pointer', false, { x: e.clientX, y: e.clientY, id: e.pointerId });
+  }, [beginTake]);
+  const macMicMove = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+    const r = recRef.current.take;
+    if (!r || r.locked || r.by !== 'pointer') return;
+    const move = recGesture(e.clientX - r.x, e.clientY - r.y);
+    if (move === 'cancel') dropTake();
+    else if (move === 'lock') lockTake();
+  }, [dropTake, lockTake]);
+  const macMicUp = useCallback(() => {
+    const r = recRef.current.take;
+    if (!r || r.locked || r.by !== 'pointer') return;
+    // Paused under his finger (a press elsewhere, the limit): it waits for him, nothing is sent.
+    if (faceRef.current === 'paused' || recRelease(false, Date.now() - r.at) === 'lock') lockTake();
+    else endTake();
+  }, [lockTake, endTake]);
+  /** Space or Return on the button (a click no pointer made). */
+  const macMicClick = useCallback((e: React.MouseEvent) => {
+    if (e.detail !== 0) return;
+    setMicByKey(true);
+    beginTake('pointer', true);
+  }, [beginTake]);
+  // The lock stands over the mic, wherever the row put it.
+  const micRef = useRef<HTMLButtonElement | null>(null);
+  const [lockAt, setLockAt] = useState<{ right: number; bottom: number } | null>(null);
+  const slides = takeOn === 'holding' && glassRec?.by === 'pointer';
+  useLayoutEffect(() => {
+    const root = rootRef.current?.getBoundingClientRect();
+    const mic = micRef.current?.getBoundingClientRect();
+    setLockAt(slides && root && mic ? { right: Math.round(root.right - mic.left - mic.width / 2 - 18), bottom: Math.round(root.bottom - mic.top + 8) } : null);
+  }, [slides]);
+
   const glassMicUpRef = useRef(glassMicUp);
-  glassMicUpRef.current = glassMicUp;
-  const holding = !!glassRec && !glassRec.locked;
+  glassMicUpRef.current = macRec ? macMicUp : glassMicUp;
+  const holding = !!glassRec && !glassRec.locked && glassRec.by === 'pointer';
   useEffect(() => {
     if (!holding) return undefined;
     const onLift = (e: PointerEvent) => {
-      const r = glassRecRef.current;
+      const r = recRef.current.take;
       if (!r || r.locked) return;
       if (e.pointerId === r.id) { glassMicUpRef.current(); return; }
       setGlassRec({ ...r, locked: true });
@@ -2714,7 +2852,9 @@ export function Composer({
   /** The preview of a paused take: its tape as audio and a waveform, taken once per pause. */
   const [recPreview, setRecPreview] = useState<TakePreview | null>(null);
   const voicePreview = voice.preview;
-  useEffect(() => { setRecPreview(voice.paused ? voicePreview() : null); }, [voice.paused, voicePreview]);
+  // A long desktop take is played from the store, once all of it is there (`voice.link` says so).
+  const previewLink = macRec ? voice.link : null;
+  useEffect(() => { setRecPreview(voice.paused ? voicePreview() : null); }, [voice.paused, voicePreview, previewLink]);
 
   // ── The keyboard half of push-to-talk ───────────────────────────────────────────────
   //
@@ -2734,6 +2874,11 @@ export function Composer({
   // as a physical press sends `keyup` milliseconds after `keydown`, and without the window
   // that release would end the take instantly, every time.
   const lastFlipRef = useRef(0);
+  /** The latch's light went on for a take: if that take ended another way (Esc, Send), the press
+   *  that turns the light off belongs to it and starts nothing. */
+  const latchLitRef = useRef(false);
+  /** A key that acted on the held take is still down: its repeats type nothing. */
+  const swallowRef = useRef<string | null>(null);
   /** This composer took the press and its base key is still down, so its repeats are ours. */
   const chordClaimedRef = useRef(false);
   // ── ONE composer answers the chord, not every mounted one ───────────────────────────
@@ -2755,13 +2900,22 @@ export function Composer({
     const mode = effectiveMode(pushToTalk, pushToTalkMode);
     const latch = isLatchKey(chord.code);
 
+    const apply = (edge: 'pressed' | 'released') => {
+      const what = pushToTalkAction({ edge, mode, summon: true }, edge === 'released' || ownsPushToTalk(rootRef.current), faceRef.current);
+      if (what === 'stop') endTake();
+      else if (what) beginTake('chord', mode === 'toggle');
+    };
     /** Toggle: start if idle, end if recording — ignoring anything inside the debounce. */
     const flip = () => {
       const now = Date.now();
       if (now - lastFlipRef.current < 250) return;
       lastFlipRef.current = now;
-      if (voiceStateRef.current === 'recording') endTake();
-      else startTake();
+      const running = faceRef.current !== 'none' && faceRef.current !== 'dropped';
+      if (latch && latchLitRef.current) {
+        latchLitRef.current = false;
+        if (!running) return;
+      } else if (latch && !running) latchLitRef.current = true;
+      apply('pressed');
     };
 
     const down = (e: KeyboardEvent) => {
@@ -2783,7 +2937,8 @@ export function Composer({
       e.preventDefault();
       chordClaimedRef.current = true;
       if (mode === 'toggle') flip();
-      else startTake();
+      else if (phoneVoice) startTake();
+      else apply('pressed');
     };
 
     const up = (e: KeyboardEvent) => {
@@ -2800,16 +2955,72 @@ export function Composer({
       }
       // Released on the base key or on ANY of the chord's modifiers — letting go of ⌥ first
       // is common enough that not handling it would strand the recorder open.
-      if (releasesHotkey(e, chord)) endTake();
+      // A take that goes on without the hand, or was thrown away, hears no release.
+      if (releasesHotkey(e, chord)) {
+        if (phoneVoice) endTake(); else apply('released');
+      }
     };
 
+    // While the chord is down: the lock key. In the capture phase, or the box would read the arrow
+    // as "the last prompt".
+    const lockCode = lockKeyOf(chord).code;
+    const held = (e: KeyboardEvent) => {
+      if (swallowRef.current && e.code === swallowRef.current) {
+        if (e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+        swallowRef.current = null;
+      }
+      const r = recRef.current.take;
+      if (!r || r.locked || r.by !== 'chord' || e.code !== lockCode) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      swallowRef.current = e.code;
+      lockTake();
+    };
+    // Another window took the keyboard: the release will never be heard. The take goes hands free,
+    // where he sees it, instead of an open microphone nobody holds.
+    const blurred = () => { if (recRef.current.take?.by === 'chord') lockTake(); };
+
+    window.addEventListener('keydown', held, true);
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
+    window.addEventListener('blur', blurred);
     return () => {
+      window.removeEventListener('keydown', held, true);
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blurred);
     };
-  }, [voiceEnabled, pushToTalk, pushToTalkMode, startTake, endTake]);
+  }, [voiceEnabled, phoneVoice, pushToTalk, pushToTalkMode, startTake, beginTake, endTake, lockTake]);
+
+  // Esc throws the take away and Return ends it, wherever the focus is in this composer. The
+  // listener lives only while there is a take; which card a key is about, `escOwners.ts` says.
+  const menuUpRef = useRef(false);
+  const takeKeys = macRec && (takeOn !== null || (!!rec.take && !rec.take.locked));
+  useEffect(() => {
+    if (!takeKeys) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'Enter') return;
+      if (e.isComposing || composingRef.current) return;
+      const r = recRef.current.take;
+      const isHeld = !!r && !r.locked && faceRef.current !== 'paused';
+      if (!isHeld && (menuUpRef.current || !rootRef.current?.contains(takeCardForKey()))) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        holdEsc();
+        dropTake();
+        return;
+      }
+      // Return: from the box, or with the focus nowhere. A focused button keeps its own.
+      if (isHeld || e.repeat || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
+      if (document.activeElement !== taRef.current && document.activeElement !== document.body) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      endTake();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [takeKeys, dropTake, endTake]);
 
   // ── The global half: the dreamcontext Assistant's hotkey ─────────────────────────────
   // Rust owns that chord so it fires while another app is focused; the notch forwards its
@@ -2817,12 +3028,16 @@ export function Composer({
   useEffect(() => {
     if (!voiceEnabled) return;
     return onExternalPushToTalk((signal) => {
-      const act = pushToTalkAction(signal, ownsPushToTalk(rootRef.current, { global: true }), voiceStateRef.current === 'recording');
-      if (act === 'start') startTake();
-      else if (act === 'stop') endTake();
-      return act !== null;
+      const paused = faceRef.current === 'paused';
+      const what = pushToTalkAction(signal, ownsPushToTalk(rootRef.current, { global: true }), faceRef.current);
+      if (what === 'stop') {
+        endTake();
+        // The shell opened a new take at this very press; this one ends the paused one.
+        if (paused) void cancelNativeTake().catch(() => {});
+      } else if (what) beginTake('global', signal.mode === 'toggle');
+      return what !== null;
     });
-  }, [voiceEnabled, startTake, endTake]);
+  }, [voiceEnabled, beginTake, endTake]);
 
   /**
    * A picture or file in his text that is not attached would go out as nothing (or, once its chip
@@ -3039,7 +3254,10 @@ export function Composer({
     }
     // A slash command's card words went out with it (its chip is unstaged): its token leaves too.
     const left = slash ? tokensOnly(text, (s) => !cardIds.has(s.id)) : tokensOnly(text, (s) => unsent.has(s.id));
+    const wasFresh = macFreshRef.current;
     const sent = () => {
+      // The chat has a message now: only it may offer its unfinished recordings from here on.
+      if (wasFresh && isDesktop()) settleMacTakes(vault, convId);
       // A voice message sent first took nothing from the box: the box is left as it is.
       if (voiceOnly) {
         if (superView) noteThreadSend(session.claudeId, message);
@@ -3150,6 +3368,7 @@ export function Composer({
   // useAnchoredMenu.ts for why these are not `Popover`s (the Attach menu still is: it clamps
   // to its trigger rather than spanning the card).
   const menu = useAnchoredMenu();
+  menuUpRef.current = mentionOpen || slashOpen || !!refPop || menu.open !== null || micMenuOpen;
   // The phone's info sheet: its Model row opens this composer's model menu (its trigger is hidden).
   usePhonePaneEvent('model', session.claudeId, () => { if (showModel && menu.open !== 'model') menu.toggle('model'); });
   // "Saved as default" is a receipt, so it is only ever shown for a write that HAPPENED. Any
@@ -3240,6 +3459,9 @@ export function Composer({
   const stablePhonePhotos = useStableHandler((files: File[]) => onPhonePhotos(files));
   // The phone's recorder over the card (PhoneRecorder), and the face it shows.
   const phoneRecOn = voiceEnabled && glass && voice.state === 'recording';
+  const slideKeys = glassRec?.by === 'chord' ? parseHotkey(pushToTalk) ?? parseHotkey(DEFAULT_PUSH_TO_TALK) : null;
+  /** A recording this chat lost, offered where Undo stands. */
+  const unfinished = macRec && !takeOn && !dropped && voice.state !== 'recording' && voice.state !== 'transcribing' ? voice.recovered : null;
   const phoneRecFace = voice.paused ? 'paused' : glassRec && !glassRec.locked ? 'holding' : 'locked';
 
   return (
@@ -3393,7 +3615,11 @@ export function Composer({
       {/* `data-voice` is the WHOLE state machine as far as the card is concerned: the left
           rail is an inset shadow keyed off it, so changing state costs no element, no
           layout and no re-flow of anything below the composer. */}
+      {lockAt && <TakeLock at={lockAt} />}
       <div className={`chat-cmp-card${shelved ? ' is-shelved' : ''}`} data-voice={voiceEnabled ? voiceState : undefined}
+        // The desktop's recorder row: its face, or its one line (Undo, an unfinished recording).
+        data-take={takeOn ?? undefined}
+        data-take-line={dropped || unfinished ? '' : undefined}
         // The phone recorder is up (`.pg-rec` below) and its streamed take's line under the clock.
         // Attributes, never `:has(.pg-rec)` in the CSS: a :has() rule here made every DOM change
         // in the app restyle the whole document (a Super switch: 4 x 1600 elements).
@@ -3454,7 +3680,7 @@ export function Composer({
               focus underneath — a take over existing text does not disturb it. */}
           {meterPhase && (
             <VoiceMeter
-              className="chat-cmp-meter"
+              className={`chat-cmp-meter${meterAway ? ' is-away' : ''}`}
               subscribe={subscribeLevel}
               phase={meterPhase}
               color={meterPhase === 'live' ? 'var(--color-accent)' : 'var(--color-warning, var(--color-accent))'}
@@ -3475,7 +3701,7 @@ export function Composer({
             // Blank while the meter has the slot: two things in one place, one of them a
             // sentence about how to start something that has already started.
             // The phone's glass row (D15) is one line beside its buttons: the short forms, no key hints.
-            placeholder={meterPhase ? '' : !connected ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy ? busyPlaceholder ?? (glass ? `${speaker} is working…` : `${speaker} is working — ⏎ queues your next message…`) : idlePlaceholder ?? (glass ? `Message ${speaker}…` : `Message ${speaker}…   ·   "/" for skills`)}
+            placeholder={meterPhase && !meterAway ? '' : !connected ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy ? busyPlaceholder ?? (glass ? `${speaker} is working…` : `${speaker} is working — ⏎ queues your next message…`) : idlePlaceholder ?? (glass ? `Message ${speaker}…` : `Message ${speaker}…   ·   "/" for skills`)}
             value={draft}
             disabled={disabled}
             onChange={(e) => {
@@ -3645,6 +3871,31 @@ export function Composer({
       </div>
 
       <div className="chat-cmp-toolbar">
+        {takeOn && (
+          <TakeLead
+            face={takeOn}
+            elapsed={voice.elapsed}
+            limit={voice.limit}
+            subscribeLevel={subscribeLevel}
+            preview={recPreview}
+            keys={slideKeys ? { lock: lockKeyOf(slideKeys).label, esc: escCancelsHeld(slideKeys) } : null}
+            note={voice.error || undefined}
+          />
+        )}
+        {dropped && (
+          <TakeLine testid="take-deleted" words={t('voice.take.deleted')} short={t('voice.take.deletedShort')} act={t('voice.take.undo')} onAct={undoDrop} />
+        )}
+        {unfinished && (
+          <TakeLine
+            testid="take-unfinished"
+            words={t('phone.rec.recovered').replace('{t}', clockOf(unfinished.ms))}
+            short={clockOf(unfinished.ms)}
+            onDelete={voice.dropRecovered}
+            act={t('phone.chat.send')}
+            onAct={() => { draftAtTakeRef.current = liveRef.current.draft; voice.sendRecovered(); }}
+            busy={voice.busy}
+          />
+        )}
         {/* Leading control (owner 2026-10-30: the `+` sits on its right), and it answers two questions in one word each: how is this agent
             briefed to WORK, and what may it do without asking. Everything after it is about
             composing the message; this is about who you are talking to. Absent on a surface
@@ -3782,7 +4033,7 @@ export function Composer({
             Resting it says nothing (owner 2026-10-30): the binding lives in the mic's own
             tooltip ("Hold to talk · Shift+V"). */}
         {voiceEnabled && !voiceNotice && !bubbleSaysIt && voice.state !== 'error' && voice.state !== 'unconfigured'
-          && voice.state !== 'idle' && (
+          && voice.state !== 'idle' && !(macRec && voice.state === 'recording') && (
           <span className="chat-cmp-voice-note is-idle" data-garbled={voice.state === 'garbled' ? '' : undefined}
             title={voice.state === 'garbled' && voice.heard ? voice.heard
               : voice.state === 'no-signal' ? voice.error || undefined : undefined}>
@@ -3851,16 +4102,20 @@ export function Composer({
             mic={(
               <button
                 type="button"
-                className={`chat-cmp-iconbtn chat-cmp-mic${voice.state === 'recording' ? ' is-recording' : ''}${micNudge ? ' is-nudged' : ''}`}
+                ref={micRef}
+                className={`chat-cmp-iconbtn chat-cmp-mic${voice.state === 'recording' && !dropped ? ' is-recording' : ''}${micNudge ? ' is-nudged' : ''}`}
                 // `onPointerDown`/`onPointerUp`, not `onClick`: press-and-hold has no click.
                 // `onPointerLeave` and `onPointerCancel` close the take when the finger slides off
                 // the button or the OS takes the pointer away, so the recorder cannot be left open
                 // with the macOS mic indicator lit.
-                onPointerDown={glass ? glassMicDown : startTake}
-                onPointerMove={glass ? glassMicMove : undefined}
-                onPointerUp={glass ? glassMicUp : endTake}
-                onPointerLeave={glass ? undefined : endTake}
-                onPointerCancel={glass ? glassMicUp : endTake}
+                // The phone's glass face and the desktop capture the pointer instead: a slide is a
+                // gesture there, and letting go anywhere ends the take.
+                onPointerDown={glass ? glassMicDown : macRec ? macMicDown : () => { startTake(); }}
+                onPointerMove={glass ? glassMicMove : macRec ? macMicMove : undefined}
+                onPointerUp={glass ? glassMicUp : macRec ? macMicUp : endTake}
+                onPointerLeave={glass || macRec ? undefined : endTake}
+                onPointerCancel={glass ? glassMicUp : macRec ? macMicUp : endTake}
+                onClick={macRec ? macMicClick : undefined}
                 // A real gesture is required for autoplay, and a context menu on a long press
                 // would swallow the pointerup that ends the take.
                 onContextMenu={(e) => e.preventDefault()}
@@ -3873,7 +4128,7 @@ export function Composer({
                 disabled={(!canCompose && voice.state !== 'recording') || voice.state === 'transcribing'}
                 title={
                   micSteps.length > 0 && voice.state === 'idle' ? t('micmenu.mic.setup')
-                  : voice.state === 'recording' ? `${t(takeDictates ? 'voice.rec.paste' : 'voice.rec.send')} ${voice.elapsed}s`
+                  : voice.state === 'recording' && !dropped ? `${t(takeDictates ? 'voice.rec.paste' : 'voice.rec.send')} ${voice.elapsed}s`
                     : voice.state === 'transcribing' ? 'Transcribing…'
                           : voice.state === 'too-short' ? 'Hold the button while you speak.'
                             : voice.state === 'silent' ? 'Nothing was heard in that take.'
@@ -3881,12 +4136,13 @@ export function Composer({
                               : voice.state === 'garbled' ? 'That take could not be understood, so nothing was sent. Say it again.'
                               : voice.state === 'unconfigured' ? (voice.error || 'Dictation is not installed — install it in Settings → Voice.')
                                 : voice.state === 'error' ? (voice.error || 'That take did not go through.')
+                                  : macRec ? t(effectiveMode(pushToTalk, pushToTalkMode) === 'toggle' ? 'micmenu.mic.toggle' : 'micmenu.mic.hold').replace('{key}', hotkeyLabel(pushToTalk))
                                   : effectiveMode(pushToTalk, pushToTalkMode) === 'toggle'
                                     ? `Press ${hotkeyLabel(pushToTalk)} to start, again to send`
                                     : `Hold to talk · ${hotkeyLabel(pushToTalk)}`
                 }
-                aria-label="Hold to speak"
-                aria-pressed={voice.state === 'recording'}
+                aria-label={macRec ? t('micmenu.mic.label') : 'Hold to speak'}
+                aria-pressed={voice.state === 'recording' && !dropped}
               >
                 {voice.state === 'transcribing' ? <span aria-hidden>…</span> : <MicIcon />}
                 {micSteps.length > 0 && <span className="chat-cmp-micdot is-step" aria-hidden />}
@@ -3952,6 +4208,19 @@ export function Composer({
           </button>
         )}
         </div>
+        {(takeOn === 'locked' || takeOn === 'paused') && (
+          <TakeActions
+            paused={takeOn === 'paused'}
+            atLimit={voice.atLimit}
+            adds={takeDictates}
+            wide={busy && hasSendableContent}
+            focusSend={micByKey}
+            onCancel={dropTake}
+            onPause={voice.pause}
+            onResume={voice.resume}
+            onSend={rowSend}
+          />
+        )}
       </div>
       </div>
     </div>

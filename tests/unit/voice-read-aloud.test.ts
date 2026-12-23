@@ -252,6 +252,8 @@ describe('the voice row says two to four words, in both languages', () => {
     // 5ac2c8cae: the caption under a pending voice bubble in the thread (PendingVoiceBubbles.tsx).
     'voice.pending.failed': 'the caption of a voice bubble whose words could not be written out',
     'voice.pending.unsent': 'the caption of a voice bubble the chat could not take yet',
+    // b7ace5b65: the listening card's way to the refused microphone (ListeningOverlay.tsx).
+    'voice.overlay.allowMic': 'a link on the listening card',
   };
 
   it('no line is longer than four words', () => {
