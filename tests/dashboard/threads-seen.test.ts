@@ -166,7 +166,7 @@ describe('the wiring', () => {
     expect(inst).toContain('viewEpoch={viewEpoch}');
     // A new view drops the old New anchor, the held rows and the seen set.
     expect(feed).toMatch(/if \(epochRef\.current !== viewEpoch\) \{[^}]*seenRefs\.current\.clear\(\);[^}]*held\.current\.clear\(\);[^}]*newRef\.current = null;/);
-    expect(inst).toContain('watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow })}');
+    expect(inst).toContain('watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow || !!panelEdge?.over })}');
     const hooks = src('hooks/useThreads.ts');
     expect(hooks).toMatch(/seen: \(items[^]*api\.ownerPost[^]*'\/threads\/read', \{ items \}/);
   });
