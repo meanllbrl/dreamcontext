@@ -23,9 +23,10 @@ describe('one source for both doors', () => {
   });
 
   it('the closed page is today\'s, word for word', () => {
-    const html = closedPage();
+    const html = closedPage('tr');
     expect(html).toContain('<h1>Bu paylaşım kapandı</h1>');
-    expect(html).toContain('This share is closed, or the link was never valid.');
+    expect(closedPage('en')).toContain('the link was never valid');
+    expect(html).not.toContain('This share is closed');
     expect(html).not.toMatch(/<script/i);
   });
 

@@ -3,14 +3,25 @@
 // one language only fails here.
 import { describe, it, expect } from 'vitest';
 import { pageLang, WORDS as WIDGET_WORDS } from '../../src/server/apps/widget-install-page.js';
-import { DOOR_WORDS } from '../../src/lib/shares/edge/contract.js';
+import { DOOR_WORDS, WORKER_WORDS } from '../../src/lib/shares/edge/contract.js';
+import { WIDGET_ROW_WORDS } from '../../src/server/apps/widget-service.js';
+import { APP_OPEN_WORDS } from '../../src/server/shares/app-host-root.js';
 import { APP_DOOR_WORDS, SW_SCRIPTS } from '../../src/server/shares/app-door.js';
 import { QUICK_DOOR_WORDS } from '../../src/server/shares/door.js';
 import { GATEWAY_WORDS } from '../../src/server/apps/gateway.js';
+import { SHARE_WORDS, COMMENT_WORDS } from '../../dashboard/src/share/words.js';
+import { phoneScript } from '../../src/lib/apps/widget/phone-script.js';
 import { MAC_LOGIN_STRINGS, OFFLINE_STRINGS } from '../../src/server/handsfree-login.js';
 
+/** The widget script's own table, read out of the script a phone gets. */
+function phoneScriptWords(): Record<'en' | 'tr', Record<string, unknown>> {
+  const script = phoneScript({ name: 'X', appKey: '0123456789abcdef', origin: 'https://x.test', key: 'k'.repeat(43), every: 15 } as never);
+  const from = script.indexOf('const WORDS = {') + 'const WORDS = '.length;
+  return new Function(`return ${script.slice(from, script.indexOf('};\nconst T = WORDS[LANG];') + 1)}`)();
+}
+
 const TABLES = {
-  DOOR_WORDS, APP_DOOR_WORDS, QUICK_DOOR_WORDS, GATEWAY_WORDS, MAC_LOGIN_STRINGS, OFFLINE_STRINGS, WIDGET_WORDS,
+  SHARE_WORDS, COMMENT_WORDS, PHONE_SCRIPT_WORDS: phoneScriptWords(), DOOR_WORDS, WORKER_WORDS, WIDGET_ROW_WORDS, APP_OPEN_WORDS, APP_DOOR_WORDS, QUICK_DOOR_WORDS, GATEWAY_WORDS, MAC_LOGIN_STRINGS, OFFLINE_STRINGS, WIDGET_WORDS,
 } as const;
 
 const TURKISH = /[çğışöüÇĞİŞÖÜ]/;
@@ -22,9 +33,12 @@ describe('the phone pages\' word tables', () => {
     const { en, tr } = table as unknown as Record<'en' | 'tr', Record<string, unknown>>;
     it(`${name}: every line exists in both languages`, () => {
       expect(Object.keys(en).sort()).toEqual(Object.keys(tr).sort());
+      // A prefix and its suffix (`updated`, `updatedAfter`): a language fills the side its word order needs.
+      const joined = (w: Record<string, unknown>) => ('updatedAfter' in w ? { ...w, updated: `${w.updated}${w.updatedAfter}`, updatedAfter: `${w.updated}${w.updatedAfter}` } : w);
+      const [a, b] = [joined(en), joined(tr)];
       for (const key of Object.keys(en)) {
-        expect(text(en[key]).trim(), `${name}.en.${key}`).not.toBe('');
-        expect(text(tr[key]).trim(), `${name}.tr.${key}`).not.toBe('');
+        expect(text(a[key]).trim(), `${name}.en.${key}`).not.toBe('');
+        expect(text(b[key]).trim(), `${name}.tr.${key}`).not.toBe('');
         expect(text(en[key]), `${name}.en.${key} is Turkish`).not.toMatch(TURKISH);
       }
     });

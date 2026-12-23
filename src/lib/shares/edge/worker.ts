@@ -19,7 +19,7 @@
  * target is a trycloudflare origin that answered the record's probe nonce (G6).
  */
 import {
-  CID_RE, closedPage, COPY_COOKIE, COPY_COOKIE_MAX_ENTRIES, COPY_COOKIE_TTL_S, COPY_LOGIN_PER_CLIENT_MINUTE, COPY_LOGIN_PER_SHARE_MINUTE,
+  CID_RE, closedPage, langOf, WORKER_WORDS, type DoorLang, COPY_COOKIE, COPY_COOKIE_MAX_ENTRIES, COPY_COOKIE_TTL_S, COPY_LOGIN_PER_CLIENT_MINUTE, COPY_LOGIN_PER_SHARE_MINUTE,
   copyKey, DOOR_CSP, doorPage, escapeHtml, filesKey, fromHex, imageKey, limiterKey, parseRecord, PASSWORD_FORM_MAX_BYTES, PROBE_TIMEOUT_MS,
   QUICK_ORIGIN_RE, recordKey, SHA_RE, SHARE_PROBE_HEADER, SHARE_PROBE_PATH, SHARE_TOKEN_RE, toHex, VIEWER_CSP, type EdgeRecord, type FileIndex,
 } from './contract.js';
@@ -72,7 +72,7 @@ const wantsHtml = (req: Request): boolean => (req.headers.get('accept') ?? '').i
 
 /** The same answer for an unknown token, a closed share and a missing session (no oracle). */
 function closed(req: Request, head: boolean): Response {
-  return wantsHtml(req) ? html(401, closedPage(), head) : json(401, { error: 'share_unavailable' }, head);
+  return wantsHtml(req) ? html(401, closedPage(reqLang(req)), head) : json(401, { error: 'share_unavailable' }, head);
 }
 
 // ─── crypto ─────────────────────────────────────────────────────────────────
@@ -204,18 +204,21 @@ async function readForm(req: Request): Promise<URLSearchParams | null> {
 
 // ─── pages ──────────────────────────────────────────────────────────────────
 
-function passwordPage(rec: EdgeRecord, error: string | null): string {
-  return doorPage(rec.name, `<h1>${escapeHtml(rec.name)}</h1><p class="sub">Mac çevrimdışı; panonun son hâlini görmek için şifreyi gir.</p>`
+const reqLang = (req: Request): DoorLang => langOf(req.headers.get('accept-language'));
+
+function passwordPage(rec: EdgeRecord, lang: DoorLang, error: 'tooMany' | 'wrong' | null): string {
+  const w = WORKER_WORDS[lang];
+  return doorPage(rec.name, `<h1>${escapeHtml(rec.name)}</h1><p class="sub">${w.offline}</p>`
     + '<form method="post" autocomplete="off">'
-    + '<label for="p">Şifre</label><input id="p" name="password" type="password" autocomplete="current-password" autofocus required maxlength="200">'
-    + (error ? `<p class="err" role="alert">${escapeHtml(error)}</p>` : '')
-    + '<button type="submit">Aç</button></form>'
-    + '<p class="en" lang="en">The Mac is offline. Enter the password to see the board\'s last state.</p>', 'same-origin');
+    + `<label for="p">${w.password}</label><input id="p" name="password" type="password" autocomplete="current-password" autofocus required maxlength="200">`
+    + (error ? `<p class="err" role="alert">${escapeHtml(w[error])}</p>` : '')
+    + `<button type="submit">${w.open}</button></form>`, 'same-origin', lang);
 }
 
-function bouncePage(cid: string, token: string): string {
+function bouncePage(cid: string, token: string, lang: DoorLang): string {
   const to = `/c/${cid}/#t=${token}`;
-  return doorPage('Açılıyor', `<h1>Açılıyor…</h1><p class="sub"><a href="${to}">Açılmazsa buraya dokun.</a></p>`)
+  const w = WORKER_WORDS[lang];
+  return doorPage(w.opening, `<h1>${w.openingHeading}</h1><p class="sub"><a href="${to}">${w.tapIfNot}</a></p>`, 'no-referrer', lang)
     .replace('<meta name="referrer"', `<meta http-equiv="refresh" content="0;url=${to}"><meta name="referrer"`);
 }
 
@@ -237,25 +240,25 @@ async function door(req: Request, env: EdgeEnv, token: string, method: string): 
     const ip = req.headers.get('cf-connecting-ip') ?? '';
     const clientKey = `c:${th}:${ip ? limiterKey(ip) : 'none'}`;
     const shareKey = `s:${th}`;
-    if (!take(clientKey, COPY_LOGIN_PER_CLIENT_MINUTE, t)) return html(429, passwordPage(rec, 'Çok fazla deneme. Bir dakika sonra yeniden dene.'), false, { 'Retry-After': '60', 'Referrer-Policy': 'same-origin' });
-    if (!take(shareKey, COPY_LOGIN_PER_SHARE_MINUTE, t)) { giveBack(clientKey); return html(429, passwordPage(rec, 'Çok fazla deneme. Bir dakika sonra yeniden dene.'), false, { 'Retry-After': '60', 'Referrer-Policy': 'same-origin' }); }
+    if (!take(clientKey, COPY_LOGIN_PER_CLIENT_MINUTE, t)) return html(429, passwordPage(rec, reqLang(req), 'tooMany'), false, { 'Retry-After': '60', 'Referrer-Policy': 'same-origin' });
+    if (!take(shareKey, COPY_LOGIN_PER_SHARE_MINUTE, t)) { giveBack(clientKey); return html(429, passwordPage(rec, reqLang(req), 'tooMany'), false, { 'Retry-After': '60', 'Referrer-Policy': 'same-origin' }); }
     const form = await readForm(req);
     const password = form?.get('password') ?? '';
     const got = password ? await pbkdf2Hex(password, rec.pw.salt, rec.pw.iter) : null;
-    if (!got || !eq(got, rec.pw.hash)) return html(200, passwordPage(rec, 'Şifre yanlış.'), false, { 'Referrer-Policy': 'same-origin' });
+    if (!got || !eq(got, rec.pw.hash)) return html(200, passwordPage(rec, reqLang(req), 'wrong'), false, { 'Referrer-Policy': 'same-origin' });
     giveBack(clientKey); giveBack(shareKey);
     const k = secretOf(env);
     if (!k) return closed(req, false);
-    return html(200, bouncePage(rec.cid, token), false, {}, [await addEntry(req, k, rec.cid, th, Math.floor(t / 1000))]);
+    return html(200, bouncePage(rec.cid, token, reqLang(req)), false, {}, [await addEntry(req, k, rec.cid, th, Math.floor(t / 1000))]);
   }
   if (await probe(rec, env)) {
     const h = secure(new Headers({ Location: `${rec.origin}/k/${token}`, 'Cache-Control': 'no-store' }), DOOR_CSP);
     return new Response(null, { status: 302, headers: h });
   }
-  if (rec.pw) return html(200, passwordPage(rec, null), head, { 'Referrer-Policy': 'same-origin' });
+  if (rec.pw) return html(200, passwordPage(rec, reqLang(req), null), head, { 'Referrer-Policy': 'same-origin' });
   const k = secretOf(env);
   if (!k) return closed(req, head);
-  return html(200, bouncePage(rec.cid, token), head, {}, [await addEntry(req, k, rec.cid, th, Math.floor(t / 1000))]);
+  return html(200, bouncePage(rec.cid, token, reqLang(req)), head, {}, [await addEntry(req, k, rec.cid, th, Math.floor(t / 1000))]);
 }
 
 async function copyRoute(req: Request, env: EdgeEnv, cid: string, rest: string, head: boolean): Promise<Response> {

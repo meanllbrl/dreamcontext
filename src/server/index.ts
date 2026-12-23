@@ -2263,7 +2263,7 @@ async function bootAppHosts(dashboardDir: string): Promise<void> {
     // The root hears it first: its warm-key mint must not write the record back before unregister.
     removed: (hash) => { r.appRemoved(hash); const key = store.remove(hash); if (key) listener.cutInvalid(key); },
   });
-  configurePhoneAppOpen((hash, deviceId) => r.openForPhone(hash, deviceId));
+  configurePhoneAppOpen((hash, deviceId, lang) => r.openForPhone(hash, deviceId, lang));
   setWidgetAddress({
     liveHost: (hash) => r.liveHostOf(hash),
     widgetsChanged: (hashes) => {

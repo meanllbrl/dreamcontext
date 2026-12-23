@@ -4,6 +4,7 @@
  * `restoreElements` + `reconcileElements` (tests/helpers/excalidraw-real.ts), never a model.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { setShareLangForTests } from '../../dashboard/src/share/words.js';
 import {
   applyGuestLocks, applyRemote, applySaveAnswer, elementSig, guestWriteInit, readSaveAnswer, replaceScene, SavedSigs,
   trackServerLocks, type GuestEl,
@@ -56,6 +57,8 @@ function bumped(el: El, patch: Record<string, unknown> = {}): El {
 }
 
 const byId = (els: readonly El[], id: string) => els.find((e) => e.id === id);
+
+setShareLangForTests('tr');
 
 describe('guestEdit path (a): server tombstones from guestScene remove the shape', () => {
   it('arrow, line, freedraw and text tombstones each remove the shape from the local scene', () => {

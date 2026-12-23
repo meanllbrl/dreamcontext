@@ -7,6 +7,10 @@ import { GONE_AFTER_MS, GONE_POLL_MS, POLL_MS, initialViewer, kindLabel, nextPol
 
 const ok = (rev: string) => ({ status: 200, body: { rev } });
 
+import { setShareLangForTests } from '../../dashboard/src/share/words.js';
+
+setShareLangForTests('tr');
+
 describe('viewer model', () => {
   it('the first good rev asks for the board; the board arriving opens the view', () => {
     const step = onPoll(initialViewer, ok('r1'), 0);

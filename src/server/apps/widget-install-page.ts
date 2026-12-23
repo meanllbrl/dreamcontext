@@ -7,13 +7,13 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { langOf } from '../../lib/shares/edge/contract.js';
 
 export type PageLang = 'en' | 'tr';
 
 /** tr when the phone's first language is Turkish, else en (his phone shows English, D13). */
 export function pageLang(req: Pick<IncomingMessage, 'headers'>): PageLang {
-  const v = String(req.headers['accept-language'] ?? '').trim().toLowerCase();
-  return /^tr\b/.test(v) ? 'tr' : 'en';
+  return langOf(req.headers['accept-language']);
 }
 
 export function esc(v: string): string {

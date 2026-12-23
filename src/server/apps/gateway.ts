@@ -97,6 +97,14 @@ const VIEW_ONLY = { error: 'view_only', message: 'This live link is view only: n
 
 export const GATEWAY_WORDS = {
   en: {
+    errorTitle: 'Gateway error',
+    errorLine: 'See the app log.',
+    usedTitle: 'This link was already used',
+    usedLine: 'Open the app again from dreamcontext.',
+    ownerStoppedLine: 'The app was stopped from dreamcontext.',
+    backendTitle: 'The app backend is not answering',
+    badPathTitle: 'Bad path',
+    notFoundTitle: 'Not found',
     viewTitle: 'View only',
     viewLine: 'This link is view only: nothing can be changed.',
     stoppedTitle: 'Stopped',
@@ -117,6 +125,14 @@ export const GATEWAY_WORDS = {
     whyOther: 'The app\'s server failed while starting.',
   },
   tr: {
+    errorTitle: 'Bağlantı hatası',
+    errorLine: 'App kaydına bak.',
+    usedTitle: 'Bu bağlantı zaten kullanıldı',
+    usedLine: 'App\'i dreamcontext\'ten yeniden aç.',
+    ownerStoppedLine: 'App dreamcontext\'ten durduruldu.',
+    backendTitle: 'App\'in sunucusu cevap vermiyor',
+    badPathTitle: 'Geçersiz adres',
+    notFoundTitle: 'Bulunamadı',
     viewTitle: 'Yalnız görüntüleme',
     viewLine: 'Bu link yalnız görüntüleme içindir: değişiklik yapılamaz.',
     stoppedTitle: 'Durduruldu',
@@ -271,8 +287,8 @@ function send(res: ServerResponse, status: number, body: unknown): void {
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
-/** `lang` is the language of the words passed in: the gateway's own error pages are English. */
-function errorPage(res: ServerResponse, status: number, title: string, detail: string, lang: PageLang = 'en'): void {
+/** `lang` is the language of the words passed in. */
+function errorPage(res: ServerResponse, status: number, title: string, detail: string, lang: PageLang): void {
   if (res.headersSent) { res.destroy(); return; }
   const html = `<!doctype html><html lang="${lang}"><meta charset="utf-8"><title>${escapeHtml(title)}</title><body style="font:14px -apple-system,sans-serif;padding:32px;color:#666"><h1 style="font-size:18px">${escapeHtml(title)}</h1><pre style="white-space:pre-wrap">${escapeHtml(detail)}</pre></body>`;
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff' });
@@ -374,7 +390,8 @@ export class AppGateway {
     this.server.on('request', (req, res) => {
       Promise.resolve(this.handle(req, res)).catch((err) => {
         this.runtime.log.push(`[gateway] ${this.runtime.scrub((err as Error).message)}`);
-        errorPage(res, 500, 'Gateway error', 'See the app log.');
+        const lang = pageLang(req);
+        errorPage(res, 500, GATEWAY_WORDS[lang].errorTitle, GATEWAY_WORDS[lang].errorLine, lang);
       });
     });
     this.server.on('upgrade', (req, sock, head) => {
@@ -498,7 +515,7 @@ export class AppGateway {
     const path = url.pathname;
     const method = (req.method ?? 'GET').toUpperCase();
 
-    if (path === '/__dc/enter') { this.enter(url, res); return; }
+    if (path === '/__dc/enter') { this.enter(url, req, res); return; }
 
     const ident = this.identify(req);
     if (ident.kind === 'none') { send(res, 401, { error: 'unauthorized', message: 'Open this app from dreamcontext.' }); return; }
@@ -534,11 +551,11 @@ export class AppGateway {
     await this.toApp(req, res);
   }
 
-  private enter(url: URL, res: ServerResponse): void {
+  private enter(url: URL, req: IncomingMessage, res: ServerResponse): void {
     const code = url.searchParams.get('code') ?? '';
     const hit = this.codes.get(code);
     this.codes.delete(code);
-    if (!hit || hit.exp < Date.now()) { errorPage(res, 403, 'This link was already used', 'Open the app again from dreamcontext.'); return; }
+    if (!hit || hit.exp < Date.now()) { const lang = pageLang(req); errorPage(res, 403, GATEWAY_WORDS[lang].usedTitle, GATEWAY_WORDS[lang].usedLine, lang); return; }
     const session = randomBytes(32).toString('base64url');
     this.sessions.add(session);
     if (this.sessions.size > 64) this.sessions.delete(this.sessions.values().next().value as string);
@@ -783,7 +800,7 @@ export class AppGateway {
     const page = wantsPage(req, openPath);
     if (rt.rec.stoppedByOwner && (rt.state === 'starting' || rt.state === 'stopped')) {
       req.resume();
-      if (guest) this.stoppedPage(req, res); else errorPage(res, 503, 'Stopped', 'The app was stopped from dreamcontext.');
+      if (guest) this.stoppedPage(req, res); else errorPage(res, 503, GATEWAY_WORDS[pageLang(req)].stoppedTitle, GATEWAY_WORDS[pageLang(req)].ownerStoppedLine, pageLang(req));
       return;
     }
     // An open starts what is not running (apps-server-off): a backend the idle sweep stopped, and a
@@ -841,7 +858,7 @@ export class AppGateway {
     });
     if (guest) up.once('socket', (s) => track([this.sockets, guest.upstream], s));
     res.on('close', () => { if (!res.writableFinished) up.destroy(); });
-    up.on('error', () => errorPage(res, 502, 'The app backend is not answering', guest ? '' : rt.lastError ? rt.scrub(rt.lastError) : ''));
+    up.on('error', () => errorPage(res, 502, GATEWAY_WORDS[pageLang(req)].backendTitle, guest ? '' : rt.lastError ? rt.scrub(rt.lastError) : '', pageLang(req)));
     req.pipe(up);
   }
 
@@ -965,10 +982,10 @@ export class AppGateway {
   private serveStatic(req: IncomingMessage, res: ServerResponse): void {
     const pub = join(this.runtime.rec.root, 'public');
     let rel: string;
-    try { rel = decodeURIComponent((req.url ?? '/').split('?')[0]); } catch { errorPage(res, 400, 'Bad path', ''); return; }
+    try { rel = decodeURIComponent((req.url ?? '/').split('?')[0]); } catch { errorPage(res, 400, GATEWAY_WORDS[pageLang(req)].badPathTitle, '', pageLang(req)); return; }
     if (rel.endsWith('/')) rel += 'index.html';
     const target = safeChildPath(pub, rel.replace(/^\/+/, ''));
-    const notFound = () => errorPage(res, 404, 'Not found', rel);
+    const notFound = () => errorPage(res, 404, GATEWAY_WORDS[pageLang(req)].notFoundTitle, rel, pageLang(req));
     if (!target) { notFound(); return; }
     try {
       const realPub = realPath(pub);

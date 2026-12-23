@@ -98,7 +98,7 @@ function shim(o: { answer: Answer | Record<string, Answer>; images?: Record<stri
     Point: class { constructor(public x: number, public y: number) {} },
     Rect: class { constructor(public x: number, public y: number, public w: number, public h: number) {} },
     SFSymbol: { named: (n: string) => (['sun.max.fill', 'flame.fill', 'bolt.fill'].includes(n) ? { image: { kind: 'sym', name: n } } : null) },
-    Device: { isUsingDarkAppearance: () => !!o.dark },
+    Device: { isUsingDarkAppearance: () => !!o.dark, preferredLanguages: () => [o.lang ?? 'tr-TR'] },
     Color: Object.assign(function (this: { h: string; a?: number }, h: string, a?: number) { this.h = h; if (a !== undefined) this.a = a; }, { dynamic: (a: unknown) => a }),
     Font: font,
     Script: { setWidget: (w: unknown) => { set = w; }, complete: () => {} },
@@ -134,7 +134,7 @@ describe('phone script (Scriptable), text docs as before', () => {
   it('asks the Mac with its bearer key, draws the answer and caches it', async () => {
     const s = shim({ answer: { code: 200, json: summary }, now: T0 });
     await run(phoneScript(input), s);
-    expect(s.requests).toEqual([{ url: 'https://abc-def.trycloudflare.com/w/0123456789abcdef.json', headers: { Authorization: `Bearer ${input.key}`, Accept: 'application/json' }, timeout: 10 }]);
+    expect(s.requests).toEqual([{ url: 'https://abc-def.trycloudflare.com/w/0123456789abcdef.json', headers: { Authorization: `Bearer ${input.key}`, Accept: 'application/json', 'Accept-Language': 'tr' }, timeout: 10 }]);
     expect(texts(s.tree[0])).toEqual(['Halo Lamba', '07:30', 'Sonraki alarm', 'Uyku modu açık', 'Işık', 'Kapalı', 'Ses', 'Açık', 'Alarm', '2', '3 dk önce']);
     expect(JSON.parse(s.files.get('/docs/dc-widget-0123456789abcdef.json')!)).toEqual(summary);
     expect((s.widget()!.refreshAfterDate as Date).getTime()).toBe(T0 + 15 * 60_000);
@@ -559,7 +559,7 @@ describe('threads-sohbet-listesi C4: agents faces in the Scriptable copy', () =>
   it('no agents: a calm line, no faces', async () => {
     const s = shim({ answer: { code: 200, json: answer({ more: 0, faces: [] }) }, now: T0 });
     await run(phoneScript(tin), s);
-    expect(texts(s.tree[0])).toContain('No agents yet');
+    expect(texts(s.tree[0])).toContain('Henüz ajan yok');
     expect(faceImgs(s.tree[0])).toHaveLength(0);
   });
 

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { pageLang, type PageLang } from '../apps/widget-install-page.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { carriesOwnOrigin } from '../owner-page.js';
 import { hasOwnerKey } from '../owner-key.js';
@@ -724,7 +725,7 @@ export const handsfreeDeviceKeyRoute = phoneOnly(async (req, res, device) => {
 // ─── "Telefonda aç" (app-sabit-pwa C5, D9) ───────────────────────────────────
 
 /** What the open route needs; index.ts wires the App host root. */
-export type PhoneAppOpener = (appHash: string, deviceId: string) => Promise<
+export type PhoneAppOpener = (appHash: string, deviceId: string, lang: PageLang) => Promise<
   { ok: true; url: string } | { ok: false; status: number; code: string; message: string; step?: 'address' | 'reach' }
 >;
 
@@ -750,7 +751,7 @@ export function handsfreeAppOpenRoute(req: IncomingMessage, res: ServerResponse,
     if (!macHandsfreeAuth().store.isKeptDeviceHash(device)) { sendError(out, 403, 'not_kept', 'Only the installed, paired dreamcontext app opens an App on the phone.'); return; }
     const hash = params.hash ?? '';
     if (!APP_HASH_RE.test(hash) || !phoneAppOpener) { sendError(out, 404, 'not_found', 'No such app.'); return; }
-    const r = await phoneAppOpener(hash, device);
+    const r = await phoneAppOpener(hash, device, pageLang(_req));
     if (r.ok) { sendJson(out, 200, { url: r.url }); return; }
     // `step` (host_not_ready only): where the open stands, the phone's progress line.
     if (r.step) { sendJson(out, r.status, { error: r.code, message: r.message, step: r.step }); return; }
