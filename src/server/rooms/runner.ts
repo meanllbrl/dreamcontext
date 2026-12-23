@@ -76,7 +76,7 @@ import { claudeJudge, judged, type AccessJudge } from '../access/judge-run.js';
 import {
   CAPTURE_TTL_MS, ROOM_OPEN_CARDS_MAX, claimCard, copyBotOf, getCard, newCardId, openCards, putCard, updateCard, type AccessCard, type CardChoice,
 } from '../access/cards.js';
-import { RoomRegistry, carrierName, type AgentLink, type RoomCarrier, type RoomFileSent } from './carrier.js';
+import { RoomRegistry, carrierName, type AgentLink, type RoomCarrier, type RoomFileSent, type SlackPostPlace } from './carrier.js';
 import { telegramCarrier } from '../telegram/room-carrier.js';
 
 type Obj = Record<string, unknown>;
@@ -227,6 +227,14 @@ interface RoomState {
  *  to the owner as a draft card first (G1b). */
 export type RoomSayResult = { ok: true; group: string; sent?: string[]; alreadySent?: string[]; notSent?: string[]; why?: Record<string, string>; pendingReview?: true; /** The voice went as TEXT: why (never a bare "voice sent"). */ voiceAsText?: string } | { ok: false; status: number; error: string; message: string };
 
+/** What `super room post` did: where it landed (its link), and each part that did not go, with why. */
+export type RoomPostResult = { ok: true; channel: string; link?: string; sent: string[]; alreadySent?: string[]; notSent?: string[]; why?: Record<string, string>; voiceAsText?: string } | { ok: false; status: number; error: string; message: string };
+/** The same message to the same channel in a later turn is taken for a retry this long. */
+const POST_AGAIN_MS = 10 * 60_000;
+/** One post as remembered here. In memory: a restart also forgets whose turn it was, so a retry after
+ *  one is refused until the owner writes again. `open`: parts Slack did not answer. */
+interface ChannelPost { turn: string; at: number; busy: boolean; done: boolean; pieces: number; landed: Set<string>; voiceTried?: true; open: Map<string, { what: { text: string } | { file: string }; since: number }>; ts?: string; link?: string }
+
 /** Telegram's limit for one message, after the HTML escape. */
 const TG_TEXT_MAX = 4096;
 
@@ -273,6 +281,8 @@ export class RoomRunner {
   private rooms = new Map<string, RoomState>();
   /** Request ids whose `room say` is being sent now: a second say waits for the first's outcome. */
   private saying = new Set<string>();
+  /** One-time posts to a channel, by place and content: what landed and what Slack never answered. */
+  private posts = new Map<string, ChannelPost>();
   /** Request ids being offered or delivered right now: their card is on its way, or the owner
    *  pressed Onayla and the turn is being delivered. Such a request already has its answer path. */
   private inFlight = new Set<string>();
@@ -1008,7 +1018,7 @@ export class RoomRunner {
       const turn = ab.enqueue(() => this.deliver(c, req.id, c.title() ?? '', owner))
         .finally(() => this.inFlight.delete(req.id));
       // Files that were still on their way follow as a later turn of this same request.
-      if (last.late) void Promise.all([last.late, turn]).then(([files]) => ab.enqueue(() => this.deliverLate(c, req.id, files))).catch(() => undefined);
+      if (last.late) void Promise.all([last.late, turn]).then(([files]) => ab.enqueue(() => this.deliverLate(c, req.id, files, !!ownWords))).catch(() => undefined);
       return;
     }
     if (byGrant) {
@@ -1286,13 +1296,13 @@ export class RoomRunner {
 
   /** Files of an own request that came after its turn went: a second turn of the same request, data
    *  only (none of it counts as his words). Skipped when the first turn never reached the Super. */
-  private async deliverLate(c: RoomCarrier, requestId: string, files: string): Promise<void> {
+  private async deliverLate(c: RoomCarrier, requestId: string, files: string, wrote: boolean): Promise<void> {
     const ab = c.agent;
     const req = readRoom(ab.scope, ab.target, c.key, this.hub.home).requests.find((q) => q.id === requestId);
     if (!req || (req.status !== 'approved' && req.status !== 'done') || !files.trim() || !c.live()) return;
     const session = await ab.session();
     const text = lateFilesTurnText({ group: c.title() ?? '', author: req.authorLabel, requestId, files, slack: c.kind === 'slack' });
-    const ok = session ? await ab.deliver(session, text, requestId, { arrivedAt: this.hub.now() }) : false;
+    const ok = session ? await ab.deliver(session, text, requestId, { arrivedAt: this.hub.now() }, wrote ? '' : undefined) : false;
     if (!ok) await c.line(ROOM_LINES.ownNotDelivered, req.thread);
   }
 
@@ -1354,25 +1364,12 @@ export class RoomRunner {
       return { ok: false, status: 409, error: 'already_said', message: 'its result waits on the owner\'s draft card' };
     }
     if (!c.live()) return { ok: false, status: 410, error: 'group_gone', message: 'that group is no longer connected' };
-    const root = ab.root() ?? caller.root;
-    const brainReal = (this.deps.brain ?? quickBrainRoot)(root) ?? root;
-    const paths = this.privatePaths(root, brainReal);
-    // Pictures written into the text (`![name](path)`) go as files, as in his private chat.
-    const pics = picturesOfSay(clean);
-    const mediaRoots = await Promise.resolve((this.deps.fileRoots ?? ((r: string) => superMediaRoots(r, this.hub.home)))(root)).catch(() => [] as string[]);
-    const named = new Set(filePaths.map((f) => resolve(dirname(root), f)));
-    const files = readRoomFiles([...filePaths, ...pics.paths.filter((x) => !named.has(resolve(dirname(root), x)))], {
-      projectRoot: dirname(root), mediaRoots, brain: brainReal, ...(this.deps.isGitIgnored ? { isGitIgnored: this.deps.isGitIgnored } : {}),
-    });
-    if (!files.ok) return { ok: false, status: 400, error: 'bad_file', message: files.message };
-    // Its spoken summary (a `dream-voice` block, as in his private chat) goes as a voice.
-    const { text: rest, voice } = voiceAnswer(pics.text);
-    const say = redactPaths(rest, paths).trim();
-    const spoken = voice ? { title: redactSecrets(redactPaths(voice.title, paths)).trim(), text: redactSecrets(redactPaths(voice.text, paths)).trim() } : null;
-    if (!say && !spoken?.text && !files.files.length) return { ok: false, status: 400, error: 'invalid_args', message: 'nothing left to post once private details are out' };
+    const said = await this.readyToSay(ab.root() ?? caller.root, clean, filePaths);
+    if (!said.ok) return said;
+    const { say, spoken, files } = said;
     // The same say again (a retried command whose first run landed or opened a draft): refused
     // BEFORE the egress judge, so a retry never posts twice nor opens a second draft card.
-    const sayHash = createHash('sha256').update(JSON.stringify([say, spoken?.text ?? '', files.files.map((f) => f.file.name)])).digest('hex');
+    const sayHash = said.hash;
     if (followUp && req.saidHash === sayHash) return { ok: false, status: 409, error: 'already_said', message: 'this exact result is already in the group' };
     // G1b: the owner's Onayla approved the request, not this answer. A non-owner's result goes only
     // inside that person's lines (the egress judge), and a file only from a draft card's Gönder.
@@ -1455,6 +1452,148 @@ export class RoomRunner {
     await ab.echo(`${head}\n<blockquote>${quote[0] ?? ''}${quote.length > 1 ? '…' : ''}</blockquote>`).catch(() => undefined);
     if (!notSent.length) await this.promoteHeld(c);
     return { ok: true, group: title, sent, ...(skipped.length ? { alreadySent: skipped } : {}), ...(notSent.length ? { notSent, why } : {}), ...(voiceAsText ? { voiceAsText } : {}) };
+  }
+
+  /** What a result becomes before it leaves the Mac: its pictures and files read whole by the file
+   *  rule, its spoken summary apart, private paths out, and the hash a retry is known by. */
+  private async readyToSay(root: string, clean: string, filePaths: readonly string[]) {
+    const brainReal = (this.deps.brain ?? quickBrainRoot)(root) ?? root;
+    const paths = this.privatePaths(root, brainReal);
+    // Pictures written into the text (`![name](path)`) go as files, as in his private chat.
+    const pics = picturesOfSay(clean);
+    const mediaRoots = await Promise.resolve((this.deps.fileRoots ?? ((r: string) => superMediaRoots(r, this.hub.home)))(root)).catch(() => [] as string[]);
+    const named = new Set(filePaths.map((f) => resolve(dirname(root), f)));
+    const files = readRoomFiles([...filePaths, ...pics.paths.filter((x) => !named.has(resolve(dirname(root), x)))], {
+      projectRoot: dirname(root), mediaRoots, brain: brainReal, ...(this.deps.isGitIgnored ? { isGitIgnored: this.deps.isGitIgnored } : {}),
+    });
+    if (!files.ok) return { ok: false as const, status: 400, error: 'bad_file', message: files.message };
+    // Its spoken summary (a `dream-voice` block, as in his private chat) goes as a voice.
+    const { text: rest, voice } = voiceAnswer(pics.text);
+    const say = redactPaths(rest, paths).trim();
+    const spoken = voice ? { title: redactSecrets(redactPaths(voice.title, paths)).trim(), text: redactSecrets(redactPaths(voice.text, paths)).trim() } : null;
+    if (!say && !spoken?.text && !files.files.length) return { ok: false as const, status: 400, error: 'invalid_args', message: 'nothing left to post once private details are out' };
+    const hash = createHash('sha256').update(JSON.stringify([say, spoken?.text ?? '', files.files.map((f) => f.file.name)])).digest('hex');
+    return { ok: true as const, say, spoken, files, hash };
+  }
+
+  /**
+   * `super room post <channel>`: one message to a channel the agent's own app is in, on the owner's
+   * own request (the route checked whose turn it is; `turn` names it). The same cleaning, file rule,
+   * voice and sender as {@link say}; nobody's request, so no thread, no judge and no private copy.
+   *
+   * Never twice: each part that landed is remembered, a part Slack did not answer is looked for in
+   * the channel before it is sent again, and when that cannot be told it is not sent. The same text
+   * to the same channel in a LATER turn posts again, except within {@link POST_AGAIN_MS} (a retry the
+   * owner asked for after a command that seemed to fail).
+   */
+  async post(root: string, place: SlackPostPlace, turn: string, text: string, filePaths: readonly string[] = []): Promise<RoomPostResult> {
+    const clean = stripHidden(text).trim();
+    if (!clean && !filePaths.length) return { ok: false, status: 400, error: 'invalid_args', message: 'write what the channel should read' };
+    const said = await this.readyToSay(root, clean, filePaths);
+    if (!said.ok) return said;
+    const { say, spoken, files } = said;
+    const now = this.hub.now();
+    const started = Date.now();
+    for (const [k, p] of this.posts) if (!p.busy && now - p.at > FOLLOW_UP_KEEP_MS) this.posts.delete(k);
+    const key = `${place.key}:${said.hash}`;
+    let rec = this.posts.get(key);
+    if (rec?.busy) return { ok: false, status: 409, error: 'already_said', message: 'this message is being posted right now: do not post it again' };
+    if (rec?.done && (rec.turn === turn || now - rec.at < POST_AGAIN_MS)) {
+      return { ok: false, status: 409, error: 'already_said', message: `this exact message is already in ${place.title}${rec.link ? `: ${rec.link}` : ''}` };
+    }
+    if (!rec || rec.done) { rec = { turn, at: now, busy: true, done: false, pieces: 0, landed: new Set(), open: new Map() }; this.posts.set(key, rec); }
+    const r = rec;
+    r.busy = true;
+    const sent: string[] = [];
+    const alreadySent: string[] = [];
+    const notSent: string[] = [];
+    const why: Record<string, string> = {};
+    let voiceAsText: string | undefined;
+    let refused: { error: string; message: string } | null = null;
+    const UNSURE = `Slack did not answer, so it may be in ${place.title}. Run the same command again: it looks in the channel first and never posts it twice`;
+    const CANNOT_TELL = `it may already be in ${place.title} and Slack does not let me look: the owner checks the channel`;
+    const WAITS = 'it waits for the part before it';
+    /** A long text that stopped half way: said, or the start is posted again under other words. */
+    const half = (): string => (r.pieces ? `. Its first ${r.pieces === 1 ? 'message is' : `${r.pieces} messages are`} already in ${place.title}: run the same command unchanged and it continues from there` : '');
+    const miss = (part: string, reason: string): void => { notSent.push(part); why[part] = reason; };
+    /** An unanswered part: is it in the channel? `true` = there, `false` = not, null = cannot be told. */
+    const landedAfterAll = async (part: string): Promise<boolean | null> => {
+      const o = r.open.get(part);
+      if (!o) return false;
+      const ts = await place.find(o.what, o.since).catch(() => undefined);
+      if (ts === undefined) return null;
+      if (ts) r.ts ??= ts;
+      return ts !== null;
+    };
+    try {
+      if (say) {
+        if (r.landed.has('text')) alreadySent.push('text');
+        else {
+          const before = await landedAfterAll('text');
+          if (before) r.pieces++;
+          if (before === null) miss('text', CANNOT_TELL);
+          else for (;;) {
+            r.open.delete('text');
+            const since = Date.now();
+            const got = await place.text(say, r.pieces);
+            if (got.ts) r.ts ??= got.ts;
+            r.pieces = got.sent;
+            if (got.ok) { r.landed.add('text'); sent.push('text'); break; }
+            if (got.unknown) {
+              r.open.set('text', { what: { text: got.piece }, since });
+              if (await landedAfterAll('text')) { r.pieces++; continue; }
+              miss('text', `${UNSURE}${half()}`);
+            } else {
+              refused = r.pieces ? null : place.refused(got.error);
+              miss('text', refused?.message ?? `Slack refused it (${got.error})${half()}`);
+            }
+            break;
+          }
+        }
+      }
+      // A part before it that did not go keeps the order: what follows waits for the same command again.
+      if (spoken?.text) {
+        if (r.landed.has('voice')) alreadySent.push('voice');
+        else if (notSent.length) miss('voice', WAITS);
+        else {
+          // Tried once: a voice Slack did not take whole may still be there, and it has no text to look for.
+          const how = r.voiceTried ? false : await this.speakTo(place.room, spoken);
+          r.voiceTried = true;
+          if (how) { r.landed.add('voice'); sent.push('voice'); if (how.how === 'text') voiceAsText = how.why; } else miss('voice', `Slack did not take the voice, and it is not tried again: the owner checks ${place.title}`);
+        }
+      }
+      const textHeld = notSent.includes('text');
+      for (const [i, f] of files.files.entries()) {
+        // Two files of one name are two parts; the channel cannot tell them apart.
+        const twin = files.files.some((x, j) => j !== i && x.file.name === f.file.name);
+        const part = twin ? `${f.file.name} (${i + 1})` : f.file.name;
+        if (r.landed.has(part)) { alreadySent.push(part); continue; }
+        if (textHeld) { miss(part, WAITS); continue; }
+        const there = twin && r.open.has(part) ? null : await landedAfterAll(part);
+        if (there === null) { miss(part, CANNOT_TELL); continue; }
+        if (there) { r.landed.add(part); alreadySent.push(part); continue; }
+        r.open.delete(part);
+        const since = Date.now();
+        const got = await place.file(f.file);
+        if (got.ok) { r.landed.add(part); sent.push(part); continue; }
+        if (got.unknown) {
+          r.open.set(part, { what: { file: f.file.name }, since });
+          if (!twin && await landedAfterAll(part)) { r.landed.add(part); sent.push(part); continue; }
+        }
+        miss(part, got.unknown ? UNSURE : got.why);
+      }
+      if (!r.ts && !say && files.files.length && !notSent.length) r.ts = (await place.find({ file: files.files[0].file.name }, started).catch(() => undefined)) ?? undefined;
+      if (r.ts && !r.link) r.link = (await place.link(r.ts).catch(() => null)) ?? undefined;
+      r.done = !notSent.length;
+      r.at = this.hub.now();
+    } finally { r.busy = false; }
+    if (!sent.length && !alreadySent.length) {
+      return { ok: false, status: refused ? 409 : 502, error: refused?.error ?? (r.open.size ? 'not_confirmed' : r.pieces ? 'half_sent' : 'not_sent'), message: refused?.message ?? `${notSent.map((n) => `${n}: ${why[n]}`).join('; ')}.` };
+    }
+    return {
+      ok: true, channel: place.title, ...(r.link ? { link: r.link } : {}), sent, ...(alreadySent.length ? { alreadySent } : {}),
+      ...(notSent.length ? { notSent, why } : {}), ...(voiceAsText ? { voiceAsText } : {}),
+    };
   }
 
   /** A result's text into the room, as many messages as it needs; true only when every one landed. */

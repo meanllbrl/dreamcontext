@@ -299,6 +299,8 @@ export interface PendingTelegramRef {
   cardRef?: string;
   /** `room-request` (tg-grup C5): the group request the owner approved; it clears no wait. */
   requestId?: string;
+  /** Late files of a request the owner wrote themselves: data, but still their own request's turn. */
+  ownFiles?: true;
 }
 
 /**
@@ -341,8 +343,8 @@ export interface ChatInjector {
   /** `text` already carries `withTelegramRef(ref, …)`; the hub has `put` the ref first. `own`
    *  also rides an owner's OWN room message (a group or Slack channel, the carrier proved him by id),
    *  with `ownVia: 'slack'` from a Slack channel. `own`
-   *  (learning loop C3) is ONLY what he typed or said: the cleaned text of a message that is not a
-   *  forward, plus a voice note's transcript; never the hub's header, a forward, a quote
+   *  (learning loop C3) is ONLY what he typed or said: the cleaned text (or the caption under a file)
+   *  of a message that is not a forward, plus their own voice note's transcript; never the hub's header, a forward, a quote
    *  ("Alıntı"), a replied-to message ("Yanıtlanan mesaj") or a saved file's path. Absent for
    *  everything the hub writes on his behalf (a card tap, a run report, a schedule): those write
    *  no owner-words line. */

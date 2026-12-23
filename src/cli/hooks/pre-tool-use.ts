@@ -49,6 +49,11 @@ import { listAgentTargets } from '../../lib/agents/store.js';
 import { pendingGateCutNotes } from '../../lib/gate-cut.js';
 import { lateRecallForCall } from '../../lib/recall-render.js';
 import { configLinkRefusal } from '../../lib/config-link-path.js';
+import { SLACK_AS_OWNER_ENV, slackAsOwner, slackAsOwnerRefusal, slackWriteTool } from '../../lib/slack/as-owner.js';
+import { ownSlackApp } from '../../lib/slack/own-app.js';
+import { listVaults } from '../../lib/vaults.js';
+import { conversationKeysFromEnv } from '../../lib/owner-words.js';
+import { isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
 
 /**
  * Gate 1d's last sentence (sahip-karti-yerinde K8): a refused heavy step can still be the
@@ -337,6 +342,44 @@ export function ciGateRefusal(command: string, cwd: string, sessionId: string): 
   const poll = deployPollIn(command);
   if (poll && ciWatchGated(cwd)) {
     return `Not run: ${poll} has no end when the deploy fails, in the foreground or the background. Wait once, bounded: dreamcontext ci wait --url <the deployed URL> [--expect "<text only the new version shows>"] (5 min, Bash timeout 600000; on a GitHub Actions deploy: ci wait --branch <branch>). It ends "live <url>", "up <url>" (not confirmed: check your shots) or "failed <url>" with the last answer: report that and stop.`;
+  }
+  return null;
+}
+
+// ─── The owner's Slack connector (owner 2026-12-23) ──────────────────────────────────────────
+
+/**
+ * Why this call is stopped as a Slack message in the owner's name, or null (slack/as-owner.ts). Only
+ * for an agent with its OWN installed Slack app: a member (its run, its chat, its crew), the
+ * project's Super, or a job that Super gave out. The owner's own chat with no such agent, and an
+ * agent with no app, keep today's behaviour. A call that does not write to Slack returns before
+ * anything is read.
+ */
+export function slackConnectorRefusal(
+  input: Record<string, unknown>,
+  toolName: string,
+  opts: { home?: string; env?: NodeJS.ProcessEnv } = {},
+): string | null {
+  if (!slackWriteTool(toolName)) return null;
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? homedir();
+  const ids = [...new Set([typeof input.session_id === 'string' ? input.session_id : '', ...conversationKeysFromEnv(env)].filter(Boolean))];
+  const run = !!env.DREAMCONTEXT_AUTOMATION_RUN;
+  if (run ? env[SLACK_AS_OWNER_ENV] === '1' : slackAsOwner(ids, home)) return null;
+  // The shell may stand in another folder that has a brain of its own (a code repo, a worktree), and a
+  // child may have started in one: the project it began in, then every brain of this Mac, is asked too.
+  // A member's name counts only in the first two: another project may have a member called the same.
+  const here = [
+    hookContextRoot(env, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined),
+    env.CLAUDE_PROJECT_DIR ? resolveContextRoot(env.CLAUDE_PROJECT_DIR) : null,
+  ].filter((r): r is string => !!r);
+  const roots = new Set([...here, ...listVaults(home).map((v) => join(v.path, '_dream_context'))]);
+  for (const root of roots) {
+    const child = isDelegatedSuperChild(root, ids);
+    const named = here.includes(root) ? sessionMember(env, root, home) : null;
+    if (!named && !child && !ids.some((id) => superSessionOnDisk(root, id))) continue;
+    const own = ownSlackApp(root, (named ?? sessionMember(env, root, home))?.slug ?? 'super', home);
+    if (own) return slackAsOwnerRefusal({ tool: toolName, app: own.app.name, who: run ? 'routine' : child ? 'child' : 'agent' });
   }
   return null;
 }
@@ -656,6 +699,16 @@ export function runPreToolUse(): void {
       // fail open
     }
   }
+
+  // Gate 1f2 (owner 2026-12-23): the owner's own Slack connector never writes for an agent that has
+  // its own Slack app, unless the owner asked for their own name. Every format, before the act gate:
+  // that one lets the retry through, this one does not. Unreadable = as before (fail open).
+  try {
+    // Antigravity's own name of the call: a file argument makes the gates above read it as an edit.
+    const named = agy ? (input.toolCall as { name?: unknown }).name : toolName;
+    const slack = slackConnectorRefusal(input as Record<string, unknown>, typeof named === 'string' ? named : toolName);
+    if (slack) { deny(slack); return; }
+  } catch { /* fail open */ }
 
   // Gate 1g (learning loop D16d, C7): before something that cannot be taken back (a publish, a
   // push, a release, an MCP tool that sends), his `act` rules and the matching section of every

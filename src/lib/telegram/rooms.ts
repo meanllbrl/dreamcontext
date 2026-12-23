@@ -320,7 +320,7 @@ export function approvedTurnText(o: {
     : '';
   const header = roomRequestHeader({ id: o.requestId, via: o.slack ? 'slack' : 'telegram', room: o.group, from: o.author });
   const slackLine = o.slack
-    ? `Slack MCP aracıyla yazılan mesaj ${owner || 'sahibin'} kendi hesabından, onun adıyla gider: kanala kendi adınla yalnız \`super room say\` ile yaz.${o.channel ? ` Bir rutinin sonucu bu kanala senin uygulamanla gitsin istenirse: \`--post slack:${o.channel}\` (rutini kurarken ya da \`automations edit <rutin>\` ile).` : ''}`
+    ? `Slack MCP aracıyla yazılan mesaj ${owner || 'sahibin'} kendi hesabından, onun adıyla gider; senin kendi uygulaman olduğu için o araçla yazmak durdurulur${o.own ? ' (yalnız sahip bu sohbette kendi adıyla isterse geçer)' : ''}. Bu isteğin cevabını kendi adınla \`super room say\` ile yaz.${o.own ? ` ${owner || 'Sahip'} başka bir kanala yazmanı isterse: \`dreamcontext super room post <#kanal> "<metin>"\` (dosya: \`--file <yol>\`; birini etiketlemek için \`<@U…>\`); kanalı söylemesi yeter, ayrıca onay sorma.` : ' Bu kişinin isteğiyle başka bir kanala yazılmaz.'}${o.channel ? ` Bir rutinin sonucu bu kanala senin uygulamanla gitsin istenirse: \`--post slack:${o.channel}\` (rutini kurarken ya da \`automations edit <rutin>\` ile).` : ''}`
     : '';
   const fileLine = o.slack
     ? `${o.files?.length ? `İsteğin dosyaları henüz bu Mac'te değil: ${o.files.map((f) => `${oneLine(f.name, 120)} (${f.id})`).join(', ')}. ` : ''}Bu isteğin bir Slack dosyasını (kimliği F ile başlar) bu Mac'e yalnız \`dreamcontext super room file ${o.requestId} <F…>\` indirir ve yolunu yazar; Slack anahtarı arama, kullanma.`

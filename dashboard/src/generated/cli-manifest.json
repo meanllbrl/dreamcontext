@@ -5623,6 +5623,17 @@
       ]
     },
     {
+      "path": "super room post",
+      "desc": "Post one message to another Slack channel (#name or id) with your OWN Slack app, when the owner asks for it in their own turn: naming the channel is the yes, no card. Prints where it landed and its link. `<@U…>` tags a person; a `![name](path)` picture and a `dream-voice` block work as in `room say`. Refused, nothing sent: `not_owner_turn` (somebody else's request, or no request of the owner's), `not_in_channel` (invite the app), `ambiguous_channel`, `channel_muted`, `missing_scope`, `no_slack_app`, `already_said`, `not_confirmed` (Slack did not answer: run it again, it never posts twice), `half_sent` (a long text stopped part way: run it again unchanged, it continues), `bad_file`",
+      "args": [
+        "<channel>",
+        "[text]"
+      ],
+      "valueFlags": [
+        "--file"
+      ]
+    },
+    {
       "path": "super room say",
       "desc": "Post the result of a group request the owner approved (its id is in the turn that brought it) to that group; again later for a follow-up (3 days); the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`",
       "args": [

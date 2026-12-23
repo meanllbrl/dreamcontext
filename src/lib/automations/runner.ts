@@ -112,6 +112,7 @@ import { parsePattern } from './store.js';
 import { buildMemberRulesBlock } from '../member-rules-block.js';
 import { memberScope } from '../agents/scope.js';
 import { RUN_APP_ENV, RUN_MEMBER_ENV, sessionMember } from '../agents/session-member.js';
+import { SLACK_AS_OWNER_ENV, asksOwnName } from '../slack/as-owner.js';
 import { buildJobRatingsBlock, buildOwnerBlock, ownerCard } from '../agents/owner-block.js';
 import { buildWatchBlock, headlessCaps, NO_CAPS, type SessionCaps } from '../agents/watch-block.js';
 import { activeCriteria } from '../agents/scorecard.js';
@@ -3593,6 +3594,9 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         DREAMCONTEXT_AUTOMATION_SLOT: fireSlotEnv(manifest, fireAt),
         // Whose run this is (D3): the member's own rules ride its hooks, its writes stay in its store.
         ...(runMember ? { [RUN_MEMBER_ENV]: runMember } : {}),
+        // The owner's Slack connector writes in their name: open to a run only when its approved prompt
+        // asks for that. Always set: undefined REMOVES a value inherited from the run that started this one.
+        [SLACK_AS_OWNER_ENV]: asksOwnName((manifest as AutomationManifest).prompt ?? '') ? '1' : undefined,
         // An app's run (G2): the CLI inside it reads past work as that app, while the run is live.
         // Always set: undefined REMOVES a value inherited from an app run that started this one.
         [RUN_APP_ENV]: runAppSlug ?? undefined,

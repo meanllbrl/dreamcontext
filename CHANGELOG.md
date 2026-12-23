@@ -10,6 +10,8 @@ Stable release: files in Slack.
 - **HTML reports open.** An attached web page was reported as "no permission for the file". It now opens like any other file, and a file that cannot be read says the real reason and what to do.
 - **Agents can fetch a Slack file by its id** with `dreamcontext super room file`. It uses the agent's own Slack app, never shows a key, and for another person's request opens only the files of that request and its thread.
 - **Pictures the agent made can be posted.** A picture, video or PDF from the agent's working folder now goes to a Slack channel or Telegram group, also from a test project inside that folder. Private pages stay closed, and a refusal says which rule applies and what to do instead.
+- **Ask your agent to write to another Slack channel.** Name the channel and it posts there with its own Slack app, tags people for real and gives you the link (`dreamcontext super room post`). Only your own request does this. If the app is not in the channel, nothing is sent and the agent says how to add it.
+- **No Slack message goes out in your name by accident.** An agent that has its own Slack app can no longer write through your personal Slack connection, unless you ask for it in your own name. Reading and searching stay open.
 
 ## [0.50.9] - 2026-12-22
 

@@ -17,7 +17,7 @@ import {
 } from '../../lib/slack/contract.js';
 import { readCursor, readSlackApps, readSlackConfig, listSlackScopes, tsAfter, tsOf, updateCursor } from '../../lib/slack/store.js';
 import { admitChannelMessage, admitSlack, mentionsApp, type Admitted, type AgentContext, type SlackEventPayload, type SlackMessageLike } from '../../lib/slack/events.js';
-import { SLACK_VOICE_FILE, SlackWeb, slackUploadWhy, type FetchLike } from '../../lib/slack/web.js';
+import { SLACK_VOICE_FILE, SlackWeb, slackUnanswered, slackUploadName, slackUploadWhy, type FetchLike } from '../../lib/slack/web.js';
 import type { UploadFile } from '../../lib/telegram/transport.js';
 import { SlackOAuthStates, slackAuthorizeUrl } from '../../lib/slack/oauth.js';
 import { claimOwner, configAccess } from '../../lib/slack/config-token.js';
@@ -30,7 +30,7 @@ import { ownerName, ROOM_WORKING_SLACK } from '../../lib/telegram/rooms.js';
 import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
 import { agentAbsent } from '../../lib/agents/store.js';
 import { memberScope } from '../../lib/agents/scope.js';
-import type { AgentLink, RoomCarrier, RoomFileGot, RoomFileSent } from '../rooms/carrier.js';
+import type { AgentLink, RoomCarrier, RoomFileGot, RoomFileSent, SlackPostPlace } from '../rooms/carrier.js';
 import { deliverRoomTurn } from '../rooms/deliver.js';
 import { SLACK_FILE_WAIT, SLACK_FILE_WHY, SLACK_NO_FILES_LINE, SLACK_NO_UPLOAD_LINE, fetchSlackFile, fileNameLines, oneAtATime, savedFileLines, threadContext, type FileWait, type GatherDeps, type LateFile } from './attachments.js';
 import type { ActiveBinding, TelegramHub } from '../telegram/hub.js';
@@ -326,6 +326,51 @@ export class SlackHubs {
       typing: () => { /* Slack shows no typing for a bot's Web API posts */ },
       file,
       voice: async (v, thread) => (await file({ file: { name: SLACK_VOICE_FILE, data: v.ogg, contentType: 'audio/ogg' }, photo: false }, thread)).ok,
+    };
+  }
+
+  /**
+   * Where a one-time post of an agent goes (`super room post`): its own installed app and a channel
+   * that app is in NOW, by `#name` or id. Every refusal sends nothing and names the one step; there
+   * is never a way around through the owner's account.
+   */
+  async postPlace(scope: string, target: string, raw: string): Promise<{ ok: true; place: SlackPostPlace } | { ok: false; status: number; error: string; message: string }> {
+    const no = (status: number, error: string, message: string) => ({ ok: false as const, status, error, message: `Nothing was sent: ${message}` });
+    const app = this.app(scope, target);
+    if (!app?.botToken || app.state !== 'installed') return no(409, 'no_slack_app', 'you have no Slack app of your own. The owner adds it in Settings › Slack ("Add to Slack").');
+    const token = app.botToken;
+    const named = /^<#([CG][A-Z0-9]+)(?:\|[^>]*)?>$/.exec(raw.trim())?.[1] ?? raw.trim().replace(/^slack:/, '');
+    const name = named.replace(/^#/, '').normalize('NFC').toLowerCase();
+    if (!name) return no(400, 'invalid_args', 'name the channel (#name or its id).');
+    const r = await this.web.channels(token);
+    if (!r.ok) {
+      return r.error.startsWith('missing_scope')
+        ? no(409, 'missing_scope', `the app "${app.name}" may not read its channels. The owner presses "Add to Slack again" on it in Settings › Slack, once.`)
+        : no(502, 'slack_unavailable', `Slack did not list the app's channels (${r.error}). Try again shortly.`);
+    }
+    this.channelCache.set(slackAgentKey(scope, target), { at: this.now(), list: r.channels });
+    const byId = r.channels.filter((c) => c.id === named);
+    const hits = byId.length ? byId : r.channels.filter((c) => c.name.normalize('NFC').toLowerCase() === name);
+    const shown = /^[CG][A-Z0-9]{2,30}$/.test(named) ? named : `#${name}`;
+    const invite = `the app "${app.name}" is not in ${shown} (or no channel has that name). Somebody in that channel writes \`/invite @${app.name}\` there, then run this again.`;
+    if (!hits.length) return no(409, 'not_in_channel', invite);
+    if (hits.length > 1) return no(409, 'ambiguous_channel', `${hits.length} channels are called ${shown}: ${hits.map((c) => c.id).join(', ')}. Name the one the owner means by its id.`);
+    const ch = hits[0];
+    if (app.muted.includes(ch.id)) return no(409, 'channel_muted', `#${ch.name} is muted for the app "${app.name}". The owner unmutes it on the agent's Slack section.`);
+    return {
+      ok: true,
+      place: {
+        key: `${slackAgentKey(scope, target)}:${ch.id}`, title: `#${ch.name}`, room: this.carrier(scope, target, ch.id),
+        text: (text, from) => this.web.sendParts('room-say', token, ch.id, text, { from }),
+        file: async (f) => {
+          const up = await this.web.uploadFile(token, ch.id, f);
+          return up.ok ? { ok: true } : { ok: false, unknown: slackUnanswered(up.detail ?? ''), why: slackUploadWhy(up, app.name) };
+        },
+        find: (what, since) => this.web.findOwn(token, app.botUserId ?? '', ch.id, 'file' in what ? { file: slackUploadName(what.file) } : what, since),
+        link: (ts) => this.web.permalink(token, ch.id, ts),
+        refused: (error) => (error === 'not_in_channel' || error === 'channel_not_found' ? { error: 'not_in_channel', message: `Nothing was sent: ${invite}` }
+          : error.startsWith('missing_scope') ? { error: 'missing_scope', message: `Nothing was sent: the app "${app.name}" may not write. The owner presses "Add to Slack again" on it in Settings › Slack, once.` } : null),
+      },
     };
   }
 

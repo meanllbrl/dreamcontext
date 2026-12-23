@@ -119,12 +119,15 @@ function makeQuestion(overrides: Partial<Parameters<typeof createQuestion>[1]> =
 }
 
 beforeEach(() => {
+  // The clock is NOW's: a session binding older than 90 days (BINDING_TTL_MS) is no longer resumable.
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW });
   projectRoot = mkdtempSync(join(tmpdir(), 'dc-thread-resume-'));
   contextRoot = join(projectRoot, '_dream_context');
   mkdirSync(contextRoot, { recursive: true });
   home = mkdtempSync(join(tmpdir(), 'dc-thread-resume-home-'));
 });
 afterEach(() => {
+  vi.useRealTimers();
   rmSync(projectRoot, { recursive: true, force: true });
   rmSync(home, { recursive: true, force: true });
 });

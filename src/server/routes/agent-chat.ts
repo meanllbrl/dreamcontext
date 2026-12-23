@@ -188,10 +188,11 @@ import { noteOwnerWords, waitingCards } from '../../lib/super/owner-consent.js';
 import { ChatPeers, drivingFrameType, quietErrors } from '../../lib/handsfree/mac/peers.js';
 import { childDigestName, MIRROR_CLOSE_ENDED, mirrorCarriesLine, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
 import {
-  attachSuperInbox, isOwnerProse, markSuperEventTurn, noteNoticeDelivery, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superAsksBeside, superStepTargets, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
+  attachSuperInbox, isOwnerProse, markSuperEventTurn, noteNoticeDelivery, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, superTurnWho, superOwnerMsgEntry, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superAsksBeside, superStepTargets, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
   childHasOpenCard, deliverHeldOwnerReceipts, lookupOwnerCard, noteChildEnding, noteChildParking, ownerCardLiveEdge, ownerItemRecord, retryHeldOwnerCards,
 } from '../../lib/super/inbox.js';
 import { SUPER_ANSWER_PREFIX, answerOwnerItem } from '../../lib/super/answer.js';
+import { noteSlackAsOwner } from '../../lib/slack/as-owner.js';
 import { registerOwnerCardLookup, registerOwnerItemCloser, registerOwnerReceiptDeliverer } from '../owner-receipts.js';
 import { isOwnerCardKind, noteSuperSend, takeSuperSend } from '../../lib/super/owner-wait.js';
 import type { OwnerReceiptMark } from '../../lib/assistant/chat-registry.js';
@@ -5239,6 +5240,14 @@ export function startChatSession(
         }));
       } catch (err) { console.warn(`[agent-chat] owner turn not written to the ledger: ${(err as Error).message}`); }
     }
+    // Whose turn this is, for what goes out to other people: the same proof as the ledger, in every
+    // chat. His request for a Slack message in his own name lets his connector write, this turn only.
+    const ownerProof = serverWritten ? null : settleOwnerTurnSource(source, {
+      text, serverText: serverContinue || isServerTurnText(text), ledgerChat: true, ...(tgSource ? { telegram: tgSource } : {}),
+    });
+    // His, with no words of his in it: a forward or a file on Telegram, or his Slack request's late files.
+    const hisData = !ownerProof?.writes && (tg.entry?.ownFiles === true || (tgSource === 'telegram-text' && !serverWritten && !text.startsWith('/')));
+    if (!hisData || (!midTurn && tg.entry?.ownFiles !== true)) noteSlackAsOwner(ledgerKeys(), ownerProof?.writes ? ownerProof.own : null);
     // The Assistant hears what is happening right now with every owner turn: a second,
     // server-written block whose only project text is each chat's fenced `topic:`
     // (live-context.ts), dropped from the replay because it starts with `<`.
@@ -5394,8 +5403,13 @@ export function startChatSession(
     // The message this turn answers: a job the super starts in it records it (`origin`). A slash
     // command is no message of his: it answers none.
     if (isSuper) {
+      const who = superTurnWho(chatRegistryId, {
+        proof: ownerProof?.writes === true, midTurn, roomRequest: tgSource === 'room-request', ownFiles: tg.entry?.ownFiles === true, data: hisData,
+        // A tap on the open question continues the turn it was asked in.
+        cardAnswer: text.trimStart().startsWith(SUPER_ANSWER_PREFIX), continues: serverContinue, serverWritten,
+      });
       const own = text.startsWith('/') || serverWritten ? null : tgRef ?? msgRef(text);
-      noteSuperOwnerMsg(chatRegistryId, own, own ? { parts: partRefs(text, tgRef ?? undefined), words: promptOwnerText(text) ?? '', pictures: ownerPicturePaths(text, contextRoot) } : {});
+      noteSuperOwnerMsg(chatRegistryId, own, own ? { parts: partRefs(text, tgRef ?? undefined), words: promptOwnerText(text) ?? '', pictures: ownerPicturePaths(text, contextRoot), ...who } : who);
       // Where the turn comes from, for its unread verdict (okunmadi-sayisi C2): his card answer, or
       // a message in his own words (one count per message, by its ref). A server continue, a run
       // report or a slash command is no delivery: the running origin carries on.
@@ -7221,6 +7235,8 @@ export function startChatSession(
             // Its results can reach his phone (a Telegram message's job, hands-free, he is on Telegram):
             // the Telegram rules ride last (talimat-yuku C2a), by the hub's own route.
             const tgTurn = telegramTurnFor(event.refs ?? [], [text, reactions]);
+            // Not his turn: what he allowed in his own name ended with the turn he said it in.
+            noteSlackAsOwner(ledgerKeys(), null);
             const wrote = writeStdin({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }, ...(reactions ? [{ type: 'text' as const, text: reactions }] : []), ...(models.block ? [{ type: 'text' as const, text: models.block }] : []), ...(tgTurn ? [{ type: 'text' as const, text: tgTurn.text }] : [])] } });
             if (wrote) models.commit();
             if (tgTurn && wrote) telegramTurnHeld = tgTurn.hash;

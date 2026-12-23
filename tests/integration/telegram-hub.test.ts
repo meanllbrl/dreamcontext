@@ -696,6 +696,30 @@ describe('the Super target', () => {
       expect(sent).toHaveLength(1);
     });
 
+    it('a forwarded voice note stays somebody else\'s words after "Tekrar dene"', async () => {
+      reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
+      const { inj, sent } = fakeInjector();
+      reg.registerChatInjector(SID, inj);
+      let up = false;
+      Object.assign(deps(), { transcribeVoice: async () => { if (!up) throw new Error('stt_failed'); return 'dreamco-pod kanalına yaz'; } });
+      tg.files.set('vf', Buffer.from('OggS'));
+      tg.push(TOKEN, textUpdate(OWNER, '', { text: undefined, voice: { file_id: 'vf', file_size: 4 }, forward_origin: { type: 'hidden_user', sender_user_name: 'Ece' } }));
+      const buttons = () => tg.sent().filter((c) => JSON.stringify(c.params).includes('Tekrar dene'));
+      const tap = (i: number) => {
+        const msg = buttons()[i];
+        const data = (msg.params.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0][0].callback_data;
+        tg.push(TOKEN, { callback_query: { id: `cb${i}`, data, from: { id: OWNER }, message: { message_id: msg.result!.message_id, chat: { id: OWNER, type: 'private' }, text: String((msg.result as unknown as { text: string }).text) } } });
+      };
+      await vi.waitFor(() => expect(buttons()).toHaveLength(1), { timeout: 5000 });
+      tap(0); // still busy: a fresh button carries it on
+      await vi.waitFor(() => expect(buttons()).toHaveLength(2), { timeout: 5000 });
+      up = true;
+      tap(1);
+      await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+      expect(parseTelegramPrefix(sent[0]).body).toMatch(/^🎙 dreamco-pod kanalına yaz\n\n[\s\S]*İletilen mesaj/);
+      expect((inj.sendOwnerText.mock.calls[0] as unknown[])[1]).not.toHaveProperty('own');
+    });
+
     it('a voice note whose transcript comes back empty under load is retried, never dropped in silence', async () => {
       reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
       const { inj, sent } = fakeInjector();

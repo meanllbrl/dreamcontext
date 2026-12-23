@@ -119,10 +119,15 @@ describe('a group is reached only through sendRoom (G4)', () => {
     const speak = bodyOf(runner, '  private async speakTo(');
     const fileTo = bodyOf(runner, '  private async fileTo(');
     const draft = bodyOf(runner, '  private async sendDraft(');
+    // The owner's own post to a Slack channel (`super room post`): one caller, behind the proof of whose turn it is.
+    const post = bodyOf(runner, '  async post(');
+    const route = readFileSync(join(REPO, 'src/server/routes/super.ts'), 'utf8');
+    expect(route.split('rooms.post(')).toHaveLength(2);
+    expect(route.slice(route.indexOf("'room-post': async"), route.indexOf('rooms.post('))).toMatch(/if \(!turn\?\.own\) \{ refuse\(/);
     const inside = (at: number, ...b: { start: number; end: number }[]) => b.some((x) => at > x.start && at < x.end);
     for (const m of runner.matchAll(/\bc\.voice\(/g)) expect(inside(m.index!, speak), `c.voice at ${m.index}`).toBe(true);
     for (const m of runner.matchAll(/\bc\.file\(/g)) expect(inside(m.index!, fileTo), `c.file at ${m.index}`).toBe(true);
-    for (const m of runner.matchAll(/this\.speakTo\(|this\.fileTo\(/g)) expect(inside(m.index!, say, draft), `${m[0]} at ${m.index}`).toBe(true);
+    for (const m of runner.matchAll(/this\.speakTo\(|this\.fileTo\(/g)) expect(inside(m.index!, say, draft, post), `${m[0]} at ${m.index}`).toBe(true);
     // Called from the group branch, the bind confirm and the Telegram carrier only.
     const callers = sources().filter((s) => s.text.includes('sendRoom(')).map((s) => relative(REPO, join(REPO, s.rel))).sort();
     expect(callers).toEqual(['src/server/telegram/hub.ts', 'src/server/telegram/room-carrier.ts']);

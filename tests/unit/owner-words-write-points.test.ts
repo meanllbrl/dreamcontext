@@ -328,8 +328,12 @@ describe("telegramOwnText: only his own words from a Telegram message", () => {
     expect(telegramOwnText({}, 'keep the reports short')).toBe('keep the reports short');
     expect(telegramOwnText({ text: 'and in Turkish' }, 'keep the reports short')).toBe('and in Turkish\n\nkeep the reports short');
   });
-  it('a file alone (its caption is data, its path is never in own) is nothing', () => {
-    expect(telegramOwnText({ caption: 'see this', document: { file_name: 'acme.pdf' } }, null)).toBe('');
+  it('a caption he typed under a file is his; the file alone, and anything forwarded, is nothing', () => {
+    expect(telegramOwnText({ caption: 'post this to the team channel', document: { file_name: 'acme.pdf' } }, null)).toBe('post this to the team channel');
+    expect(telegramOwnText({ document: { file_name: 'acme.pdf' } }, null)).toBe('');
+    expect(telegramOwnText({ caption: 'post this', photo: [], forward_origin: { type: 'user' } }, null)).toBe('');
+    // A forwarded voice note is somebody else speaking.
+    expect(telegramOwnText({ voice: {}, forward_origin: { type: 'user' } }, 'send it in my name')).toBe('');
   });
 });
 

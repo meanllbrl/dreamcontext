@@ -14,7 +14,25 @@ import type { RoomKey, RoomFile, RoomRequest } from '../../lib/telegram/config.j
 import { readRoom } from '../../lib/telegram/config.js';
 import type { NoticeKind } from '../../lib/telegram/system-lines.js';
 import type { UploadFile } from '../../lib/telegram/transport.js';
+import type { SlackSent } from '../../lib/slack/web.js';
 import type { ActiveBinding, BoundSuper } from '../telegram/hub.js';
+
+/**
+ * One channel a one-time post goes to (`super room post`, `SlackHubs.postPlace`): the agent's own app
+ * and that channel, already checked. `text` and `file` say what Slack answered; `find` looks in the
+ * channel for a part Slack never answered (`null` = not there, `undefined` = cannot be told).
+ */
+export interface SlackPostPlace {
+  readonly key: string;
+  readonly title: string;
+  readonly room: RoomCarrier;
+  text(text: string, from: number): Promise<SlackSent>;
+  file(file: UploadFile): Promise<{ ok: true } | { ok: false; unknown: boolean; why: string }>;
+  find(what: { text: string } | { file: string }, since: number): Promise<string | null | undefined>;
+  link(ts: string): Promise<string | null>;
+  /** The refusal a Slack error code means, with its one step; null for any other code. */
+  refused(error: string): { error: string; message: string } | null;
+}
 
 /**
  * The agent a room belongs to (slack-uye-botlari C2). Everything the runner asks of "the bot" for

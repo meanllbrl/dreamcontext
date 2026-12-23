@@ -73,6 +73,24 @@ export function slackUploadWhy(r: Exclude<SlackUploadResult, { ok: true }>, appN
   return `Slack refused the upload${r.detail ? ` (${r.detail})` : ''}`;
 }
 
+/** What `sendParts` did (see there). */
+export type SlackSent = { ok: true; sent: number; ts?: string } | { ok: false; error: string; sent: number; unknown: boolean; piece: string; ts?: string };
+
+/** Errors after which Slack may still have taken the call: no answer, or its own failure, where Slack
+ *  says part of the call may have succeeded. */
+export const slackUnanswered = (error: string): boolean => /^(?:timeout|network|http_\d+|internal_error|fatal_error|service_unavailable|request_timeout)$/.test(error);
+
+/** The name a file is uploaded under. */
+export const slackUploadName = (name: string): string => name.replace(/[\r\n/\\]/g, '_').slice(0, 120) || 'file';
+
+/** A message's letters and digits alone: Slack gives a text back with its own link marks, entities
+ *  and `:emoji:` names, so only these compare. */
+export function slackLetters(text: string): string {
+  return text.replace(/<(?:https?:|mailto:)[^|>]*\|([^>]*)>/g, '$1').replace(/<([@#!][^|>]*)\|[^>]*>/g, '<$1>')
+    .replace(/[0-9#*]\ufe0f?\u20e3|\p{Extended_Pictographic}/gu, ' ').replace(/&(?:amp|lt|gt);/g, ' ').replace(/:[a-z0-9_+-]+:/g, ' ')
+    .normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
 export interface SlackWebOptions {
   fetch?: FetchLike;
   /** Per call (ms). */
@@ -375,21 +393,55 @@ export class SlackWeb {
    * `botToken` is the sending agent's own: it posts under that agent's own app name and photo.
    */
   async send(kind: SlackKind, botToken: string, channel: string, text: string, o: { thread?: string } = {}): Promise<boolean> {
-    if (!(SLACK_KINDS as readonly string[]).includes(kind)) return false;
-    if (!SLACK_CHANNEL_RE.test(channel)) return false;
-    if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return false;
+    return (await this.sendParts(kind, botToken, channel, text, o)).ok;
+  }
+
+  /**
+   * {@link send} with what Slack answered: the first message's `ts` (its link), and for a send that
+   * stopped half way how many of its messages are in the channel (`sent`; `from` continues there)
+   * and the one that did not get a yes. `unknown`: Slack did not answer, so it may be in the channel.
+   */
+  async sendParts(kind: SlackKind, botToken: string, channel: string, text: string, o: { thread?: string; from?: number } = {}): Promise<SlackSent> {
+    const none = (error: string): SlackSent => ({ ok: false, error, sent: o.from ?? 0, unknown: false, piece: '' });
+    if (!(SLACK_KINDS as readonly string[]).includes(kind)) return none('bad_kind');
+    if (!SLACK_CHANNEL_RE.test(channel)) return none('bad_channel');
+    if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return none('bad_thread');
     // An agent's own words may tag people (`<@U…>`, `@Name` of a channel member); a system line never.
     const speaking = SLACK_SPEAKING_KINDS.includes(kind);
     const names = speaking && /(^|[^\p{L}\p{N}_@.])@[\p{L}\p{N}]/u.test(text) ? await this.channelNames(botToken, channel) : undefined;
     const pieces = splitSlack(slackText(text, { ...(this.home ? { home: this.home } : {}), mentions: speaking, broadcast: kind === 'room-say', ...(names ? { names } : {}) }));
-    if (!pieces.length) return false;
-    for (const piece of pieces) {
-      const r = await this.call('chat.postMessage', botToken, {
-        channel, text: piece, thread_ts: o.thread, unfurl_links: false, unfurl_media: false,
+    if (!pieces.length) return none('empty');
+    let first: string | undefined;
+    for (let i = o.from ?? 0; i < pieces.length; i++) {
+      const r = await this.call<{ ts?: string }>('chat.postMessage', botToken, {
+        channel, text: pieces[i], thread_ts: o.thread, unfurl_links: false, unfurl_media: false,
       });
-      if (!r.ok) return false;
+      if (!r.ok) return { ok: false, error: r.error, sent: i, unknown: slackUnanswered(r.error), piece: pieces[i], ...(first ? { ts: first } : {}) };
+      first ??= typeof r.ts === 'string' ? r.ts : undefined;
     }
-    return true;
+    return { ok: true, sent: pieces.length, ...(first ? { ts: first } : {}) };
+  }
+
+  /** The address of one message, or null (never a reason to call a sent message unsent). */
+  async permalink(botToken: string, channel: string, ts: string): Promise<string | null> {
+    if (!SLACK_CHANNEL_RE.test(channel) || !SLACK_TS_RE.test(ts)) return null;
+    const r = await this.call<{ permalink?: string }>('chat.getPermalink', botToken, { channel, message_ts: ts });
+    return r.ok && typeof r.permalink === 'string' && /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.slack\.com\//i.test(r.permalink) ? r.permalink : null;
+  }
+
+  /**
+   * Is this message of the bot (its text, or a file by name) in the channel since `since` (ms)? For
+   * a send Slack never answered: its `ts`, `null` = not there, `undefined` = could not be told.
+   */
+  async findOwn(botToken: string, botUserId: string, channel: string, what: { text: string } | { file: string }, since: number): Promise<string | null | undefined> {
+    const want = 'text' in what ? slackLetters(what.text) : '';
+    if (!botUserId || ('text' in what && !want)) return undefined;
+    // Half a minute early: this Mac's clock and Slack's are not the same.
+    const r = await this.history(botToken, channel, `${Math.floor(since / 1000) - 30}.000000`);
+    if (!r.ok) return undefined;
+    const hit = r.messages.filter((m) => m.user === botUserId).reverse()
+      .find((m) => ('text' in what ? slackLetters(m.text ?? '') === want : (m.files ?? []).some((f) => f.name === what.file)));
+    return hit?.ts ?? null;
   }
 
   /**
@@ -402,7 +454,7 @@ export class SlackWeb {
     if (!SLACK_CHANNEL_RE.test(channel)) return { ok: false, error: 'failed' };
     if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return { ok: false, error: 'failed' };
     if (!file.data.length) return { ok: false, error: 'failed' };
-    const name = file.name.replace(/[\r\n/\\]/g, '_').slice(0, 120) || 'file';
+    const name = slackUploadName(file.name);
     const got = await this.call<{ upload_url?: string; file_id?: string }>('files.getUploadURLExternal', botToken, { filename: name, length: file.data.length });
     if (!got.ok) return { ok: false, error: got.error.startsWith('missing_scope') ? 'missing_scope' : 'failed', detail: got.error };
     if (typeof got.upload_url !== 'string' || !SLACK_FILES_URL_RE.test(got.upload_url) || typeof got.file_id !== 'string') return { ok: false, error: 'failed', detail: 'no_upload_url' };
