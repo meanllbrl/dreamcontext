@@ -24,7 +24,7 @@ describe('the Super centre head never wraps or spills', () => {
   });
 
   it('the head is a fixed-height row', () => {
-    expect(rule('.super-card-large-head')).toContain('height: 40px');
+    expect(rule('.super-card-large-head')).toContain('height: var(--chat-head-h)');
   });
 
   it('narrow, the Agenda button keeps only its glyph', () => {

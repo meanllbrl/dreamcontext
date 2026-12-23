@@ -4722,7 +4722,7 @@
     },
     {
       "path": "shots",
-      "desc": "Screenshot one URL at a phone and a desktop width and list its console errors, through the browser limit and the machine's browser slots (exit 0 = shots and no console error, 1 = the page failed or logged errors, 2 = bad input or no playwright, 77 = past the limit, NOTHING ran, 75 = no slot came free)",
+      "desc": "Screenshot one URL at a phone and a desktop width and list its console errors (PNGs at 2x, sharp on a Retina screen), through the browser limit and the machine's browser slots (exit 0 = shots and no console error, 1 = the page failed or logged errors, 2 = bad input or no playwright, 77 = past the limit, NOTHING ran, 75 = no slot came free)",
       "args": [
         "<url>"
       ],
