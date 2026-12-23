@@ -31,6 +31,7 @@ import {
 } from './chatPanelStore';
 import '../super/TodayColumn.css';
 import './ChatSidePanel.css';
+import { pdfReaderTakes } from './pdfKeys';
 
 /**
  * A normal chat's right panel (task normal-sohbet-super-in-sag-panelini-paylasir): what its agent
@@ -431,7 +432,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
       const k = keys.current;
       const ae = document.activeElement;
       const mine = host.contains(ae) || (ae === document.body && document.querySelectorAll('[data-chat-side-panel]').length === 1);
-      if (!mine) return;
+      if (!mine || pdfReaderTakes(e, ae)) return;
       const inPanel = !!(ae as HTMLElement | null)?.closest?.('.super-page-panel, .chat-panel-sheet');
       const stop = () => { e.preventDefault(); e.stopPropagation(); };
       const letter = e.altKey && (e.code === 'KeyW' || e.code === 'KeyT') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();

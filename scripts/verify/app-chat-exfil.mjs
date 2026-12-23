@@ -262,7 +262,7 @@ try {
     const chip = f.locator('a, button, [role="button"]', { hasText: /the handbook|h\.pdf/ }).last();
     await chip.click({ timeout: 8000 }).catch(() => app.findings.push('pdf: no chip'));
     await p.waitForTimeout(3000);
-    if (!await f.locator('.pdf-viewer-frame, .pdf-viewer-status').first().isVisible().catch(() => false)) app.findings.push('pdf: the viewer did not open');
+    if (!await f.locator('.pdf-pages, .pdf-viewer-status').first().isVisible().catch(() => false)) app.findings.push('pdf: the viewer did not open');
     console.log(`${engine}: dream-html frames ${drawn}, notices ${notices}, preview tiles ${tiles}, canvas ${canvas}, live embeds ${liveEmbed}, local picture ${okImg}`);
     await p.waitForTimeout(1500);
   }, { name: 'exfil' });

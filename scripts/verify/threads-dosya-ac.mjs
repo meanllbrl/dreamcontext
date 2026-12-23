@@ -66,7 +66,7 @@ async function walk(page, tag) {
   await shot(page, `result-${tag}-1-thread.png`);
   // The PDF card.
   await panel.locator('[data-testid="threads-file"]').filter({ hasText: 'status-1400.pdf' }).click();
-  const pdf = page.locator('iframe[src*="status-1400.pdf"], object[data*="status-1400.pdf"], embed[src*="status-1400.pdf"]');
+  const pdf = page.locator('.pdf-viewer .pdf-page[data-drawn]');
   check(`${tag}: the PDF card opens the PDF viewer`, await until(page, async () => (await pdf.count()) > 0, 10000), await page.locator('body').innerText().then((s) => s.slice(0, 300)));
   check(`${tag}: …reading the file from harbor`, reads.some((u) => u.includes('vault=harbor') && u.includes('status-1400.pdf')), reads.join('\n'));
   await page.waitForTimeout(2500);
