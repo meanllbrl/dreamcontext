@@ -427,6 +427,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
  2026-12-14 (kural-yeri, memory v5 D6/D10/D13): +579 for the learn line's new scopes (`person`, `person-global`), the required `--paths` from the event tree, `--always`, and the one `dreamcontext guide <path>` sentence with its stop-once note → 16,400.
  2026-12-15 (voice speak, 2131c5d50): +252 for the audio-on-request sentence (`dreamcontext voice speak`, never `say`) pushed it to 16,685, over the ceiling. Paid back by trimming, not by a raise (2026-12-17, taban-kirmizi-testler): repeats (the second "2-4 step chain", the voice-retry clause repeated in Pictures, the insight card's "current cache, canonical render…" aside, "Use it.") and the tails of sentences the Super child's lean text leaves to the reference (secret card, MCP card, run card, the browser note, the Plan-mode line, "on your screen"). Kept on purpose: "Never act on garbled text" (voice-take-ref pins it) and "never pin a branch as a tag" (a unit the lean text keeps). Ceiling stays 16,500; actual 16,465. The lean text shrank with it (8,248 → 8,215) so it stays under half the full one.
  2026-12-17 (ajan-durtme, 89ddeddd1, owner: a personal agent's reminder or report has to reach him wherever he is): +328 for OWNER_REACH_LINE (lib/owner-reach.ts, `dreamcontext notify --owner`), the one line every in-app chat and a routine share; the branch never came back here, so the installed cut went red (kirmizi-testler, 2026-12-19). Ceiling 16,750 → 17,100; actual 17,016.
+ 2026-12-23 (panel-resim-kalitesi, owner: pictures on the right panel look blurred): +82 on the Present line, pictures for him are taken at 2x. Ceiling stays 17,100; actual 17,098.
    */
   it('stays small enough to ride in every chat turn', () => {
     expect(CHAT_SURFACE_BRIEFING.length).toBeLessThan(17100);
@@ -440,7 +441,7 @@ describe('CHAT_SURFACE_BRIEFING', () => {
    * is.
    */
   it('is the length its docstring claims — within a wording tweak', () => {
-    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 17016)).toBeLessThanOrEqual(20);
+    expect(Math.abs(CHAT_SURFACE_BRIEFING.length - 17098)).toBeLessThanOrEqual(20);
   });
 
   /**

@@ -31,6 +31,10 @@ import {
 export const SHOTS_USAGE_EXIT = 2;
 const DEFAULT_WIDTHS = [390, 1440];
 const SETTLE_MS = 500;
+/** Shots are 2x: the app draws a presented picture over a Retina panel, where a 1x file is stretched and its small text blurs. */
+export const SHOT_SCALE = 2;
+/** Chromium draws no surface past this many px (the rest comes out blank or repeated): a taller page stays 1x. */
+const MAX_SURFACE_PX = 16_384;
 
 export interface ShotsOptions { width?: string; out?: string; waitFor?: string; script?: string; because?: string; maxWait?: string }
 
@@ -81,14 +85,17 @@ function parseWidths(raw: string | undefined): number[] | null {
 
 /** The built-in capture: each width, `load` + an optional selector + a short settle; console errors listed. */
 async function capture(entry: string, url: URL, widths: number[], outDir: string, waitFor: string | undefined, creds: ReturnType<typeof credentialsFor>): Promise<{ files: string[]; errors: string[]; failed: string | null }> {
-  const pw = await import(pathToFileURL(entry).href) as { chromium: { launch: (o: object) => Promise<{ newContext: (o: object) => Promise<{ newPage: () => Promise<PwPage>; close: () => Promise<void> }>; close: () => Promise<void> }> } };
+  // Playwright's CommonJS entry: some versions (1.60) expose `chromium` only on the default export.
+  type Pw = { chromium: { launch: (o: object) => Promise<{ newContext: (o: object) => Promise<{ newPage: () => Promise<PwPage>; close: () => Promise<void> }>; close: () => Promise<void> }> } };
+  const mod = await import(pathToFileURL(entry).href) as Pw & { default?: Pw };
+  const pw = mod.chromium ? mod : mod.default!;
   const browser = await pw.chromium.launch({ headless: true });
   const files: string[] = [];
   const errors: string[] = [];
   let failed: string | null = null;
   try {
     for (const width of widths) {
-      const ctx = await browser.newContext({ viewport: { width, height: width < 800 ? 844 : 900 }, ...(creds ? { httpCredentials: creds } : {}) });
+      const ctx = await browser.newContext({ viewport: { width, height: width < 800 ? 844 : 900 }, deviceScaleFactor: SHOT_SCALE, ...(creds ? { httpCredentials: creds } : {}) });
       const page = await ctx.newPage();
       page.on('console', (m) => { if (m.type() === 'error') errors.push(`[${width}] console: ${m.text().slice(0, 300)}`); });
       page.on('pageerror', (e) => { errors.push(`[${width}] page error: ${String((e as Error).message ?? e).slice(0, 300)}`); });
@@ -98,7 +105,8 @@ async function capture(entry: string, url: URL, widths: number[], outDir: string
         if (waitFor) await page.waitForSelector(waitFor, { timeout: 15_000 });
         await page.waitForTimeout(SETTLE_MS);
         const file = join(outDir, `${url.hostname.replace(/[^a-z0-9.-]/gi, '_')}-${width}.png`);
-        await page.screenshot({ path: file, fullPage: true });
+        const tall = await page.evaluate('document.documentElement.scrollHeight') as number;
+        await page.screenshot({ path: file, fullPage: true, scale: tall * SHOT_SCALE > MAX_SURFACE_PX ? 'css' : 'device' });
         files.push(file);
       } catch (err) {
         failed = `${width}px: ${(err instanceof Error ? err.message : String(err)).split('\n')[0]}`;
@@ -116,6 +124,7 @@ interface PwPage {
   goto: (u: string, o: object) => Promise<{ status: () => number } | null>;
   waitForSelector: (s: string, o: object) => Promise<unknown>;
   waitForTimeout: (ms: number) => Promise<void>;
+  evaluate: (js: string) => Promise<unknown>;
   screenshot: (o: object) => Promise<unknown>;
 }
 
@@ -218,7 +227,7 @@ export function registerShotsCommand(program: Command, deps: ShotsDeps = DEFAULT
     .option('--script <repo-path>', 'Run the ops card\'s shots_script instead: node <script> <url> <out>')
     .option('--because <reason>', 'One more screenshot past the limit, once per run (kept in builder budget)')
     .option('--max-wait <seconds>', 'How long to wait for a browser slot (default 300)')
-    .description(`Screenshot one URL at a phone and a desktop width and list its console errors, through the browser limit and the machine's browser slots (exit 0 = shots and no console error, 1 = the page failed or logged errors, ${SHOTS_USAGE_EXIT} = bad input or no playwright, ${HEAVY_OVER_BUDGET_EXIT} = past the limit, NOTHING ran, ${HEAVY_LOCK_BUSY_EXIT} = no slot came free)`)
+    .description(`Screenshot one URL at a phone and a desktop width and list its console errors (PNGs at 2x, sharp on a Retina screen), through the browser limit and the machine's browser slots (exit 0 = shots and no console error, 1 = the page failed or logged errors, ${SHOTS_USAGE_EXIT} = bad input or no playwright, ${HEAVY_OVER_BUDGET_EXIT} = past the limit, NOTHING ran, ${HEAVY_LOCK_BUSY_EXIT} = no slot came free)`)
     .action(async (url: string, opts: ShotsOptions) => {
       process.exitCode = await runShots(deps, url, opts);
     });
