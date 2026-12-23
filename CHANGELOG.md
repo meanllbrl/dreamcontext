@@ -2,18 +2,16 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
-## [Unreleased]
-
-- **An update no longer pulls the app out from under itself.** The version you have open stays on disk until you reopen the app, so macOS can still check it when it uses the microphone.
-- **Dictation says why it heard nothing.** A refused microphone permission is named, a quiet voice after a slow microphone start is no longer taken for silence, and each such recording leaves one line in the voice log (no audio, no words).
-
 ## [0.50.11] - 2026-12-23
 
-Stable release: sharp pictures and channel follow-through.
+Stable release: a silent microphone, sharp pictures and channel follow-through.
 
 - **Pictures on the panel are sharp.** `dreamcontext shots` now takes pictures at 2x, so small text no longer blurs on a Retina screen. It also works again with Playwright 1.60.
 - **A job asked for in a channel reports back to that channel.** When a Slack channel or Telegram group asked for the work, the finished result is now owed to it as well as to you, until the agent has posted it there.
 - **The bot speaks the reader's language.** Its fixed lines in Slack channels and Telegram groups are Turkish for a Turkish message and English otherwise.
+- **An update no longer pulls the app out from under itself.** The version you have open stays on disk until you reopen the app, so macOS can still check it when it uses the microphone.
+- **Dictation says why it heard nothing.** A refused microphone permission is named, a quiet voice after a slow microphone start is no longer taken for silence, and each such recording leaves one line in the voice log (no audio, no words).
+- **A release finishes its Mac build by itself.** When GitHub never picks up the Mac job, the release restarts it.
 
 ## [0.50.10] - 2026-12-23
 
