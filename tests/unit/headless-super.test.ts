@@ -6,6 +6,7 @@
 // member off, a session not the recorded one, and a plain chat tab holding the Super's
 // conversation (stopped first, then the Super starts).
 
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -398,6 +399,22 @@ describe('the wake for team mail: what wakes and how often', () => {
       { id: 'q-qst-00000013', sessionId: SID, kind: 'question', state: 'pending', createdAt: 2, team: 'team-j9', text: 'North or south?' },
     ] } as never;
     expect(inboxMod.wakeCause(s)).toBeNull();
+  });
+
+  it.each([
+    ['Turkish', '“Rota” başlatılamadı ya da açılıp kapandı (süreci açılmadı); ona gelen 1 iş sırada bekliyor. Uygulamada açınca devam eder.'],
+    ['English', '“Rota” could not start, or it opened and closed (its process did not open); 1 job sent to it is waiting. It goes on once you open it in the app.'],
+  ] as const)('the line of a failed start is in his language: %s', async (language, want) => {
+    setLiveOwnerLanguage(() => language);
+    const lines: string[] = [];
+    inboxMod.setSuperWaker(async () => 'start_failed');
+    inboxMod.setSuperOwnerLineSink(async (_r, line) => { lines.push(line); });
+    await memberRecord([{ id: 'q-req-00000024', kind: 'request', state: 'pending', createdAt: Date.now(), text: 'Plan the routes.' }]);
+    let t = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => t);
+    for (const step of inboxMod.WAKE_BACKOFF_MS) { await inboxMod.pumpSuper(root, 'm:rota'); t += step + 100; }
+    await inboxMod._superInboxDrained();
+    expect(lines).toEqual([want]);
   });
 
   it('three failed starts tell the owner once, items marked; new mail after the last backoff opens a new cycle', async () => {

@@ -106,7 +106,7 @@ async function boot(children: string[]) {
   root = join(dir, 'acme', '_dream_context');
   mkdirSync(join(root, 'state'), { recursive: true });
   const kids = Object.fromEntries(children.map((sid) => [sid, { sessionId: sid, brief: `brief of ${sid.slice(0, 4)}`, adopted: false, startedAt: 1, row: 'working' }]));
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SUPER, enabled: true, children: kids }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SUPER, enabled: true, children: kids }));
   const sup = reg(SUPER, 'super');
   sup.userSent('');
   sup.observe({ type: 'result' });

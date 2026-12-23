@@ -25,6 +25,7 @@ import type { VoiceBlock } from '../../lib/telegram/voice-block.js';
 import { speakSummary, type SpeakSummaryResult } from '../voice-speak.js';
 import { getChat } from '../../lib/assistant/chat-registry.js';
 import type { ActiveBinding, TelegramHub } from './hub.js';
+import { langOf } from '../rooms/owner-lang.js';
 
 /** How often "recording a voice" is shown again while the voice is made (Telegram drops it after ~5 s). */
 export const RECORDING_EVERY_MS = 4_000;
@@ -99,16 +100,16 @@ async function speakAndSend(
   }
   if (!r.ok) {
     if (r.reason === 'nothing_speakable') return asText();
-    return asText(VOICE_SUMMARY_LINES[r.reason], r.reason);
+    return asText(VOICE_SUMMARY_LINES[langOf(ab)][r.reason], r.reason);
   }
   try {
     await ab.transport.sendVoice(chatId, { name: 'ozet.ogg', data: r.ogg, contentType: 'audio/ogg' }, {
-      caption: voiceCaptionHtml(v),
+      caption: voiceCaptionHtml(v, langOf(ab)),
       duration: Math.max(1, Math.ceil(r.seconds)),
       ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
     });
     return true;
   } catch {
-    return asText(VOICE_SUMMARY_LINES.failed, 'Telegram refused the voice file');
+    return asText(VOICE_SUMMARY_LINES[langOf(ab)].failed, 'Telegram refused the voice file');
   }
 }

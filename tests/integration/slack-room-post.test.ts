@@ -178,7 +178,7 @@ describe('whose turn it is', () => {
   it('the result of a job somebody else\'s request started is still their turn; the owner\'s own job is not', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
     try {
-      const child = (over: Record<string, unknown>) => ({ ...emptySuperState(), children: { c1: { title: 'job', ...over } } }) as never;
+      const child = (over: Record<string, unknown>) => ({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, children: { c1: { title: 'job', ...over } } }) as never;
       const item = [{ id: 'q1', kind: 'done', sessionId: 'c1' }] as never;
       const result = (s: never) => markSuperEventTurn(SID, true, superOthersWork(s, SID, item));
       const says = async () => { turn(true, true); return (await post({ channel: '#dreamco-pod', text: `x${++n}` })).status; };

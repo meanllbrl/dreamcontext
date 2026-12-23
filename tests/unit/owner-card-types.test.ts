@@ -29,7 +29,7 @@ describe('owner-card types — server <-> window mirror', () => {
     expect(fromDashboard).toBe(fromServer);
   });
   it('every card kind has its Telegram sentence', () => {
-    for (const k of OWNER_CARD_KINDS) expect(server.OWNER_CARD_TELEGRAM_LINE[k]).toMatch(/Mac/);
+    for (const k of OWNER_CARD_KINDS) for (const l of ['tr', 'en'] as const) expect(server.OWNER_CARD_TELEGRAM_LINE[l][k]).toMatch(/Mac/);
   });
 });
 

@@ -21,6 +21,7 @@ const png = (s: string) => ({ name: 'maket.png', data: Buffer.from(`png-${s}`), 
 function transport(): TelegramTransport {
   const t = new TelegramTransport({ token: TOKEN, fetchImpl: tg.fetch });
   t.ledger = PhoneLedger.forDir(dir, home, clock);
+  t.lang = () => 'tr';
   return t;
 }
 const photo = (t: TelegramTransport, f = png('a'), extra: Record<string, unknown> = {}) => t.upload<{ message_id: number; reused?: true }>('sendPhoto', { chat_id: CHAT, ...extra }, { photo: f });

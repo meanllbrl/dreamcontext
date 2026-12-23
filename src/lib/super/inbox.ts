@@ -64,6 +64,8 @@ import { migrationEventLine } from './migration-ids.js';
 import { ASK_HIS_KINDS } from '../ask-rules.js';
 import { detectOwnerLanguage, withOwnerLanguage, type OwnerLanguage } from './owner-language.js';
 import { ownerLanguageRule } from './owner-language-rule.js';
+import { ownerLangOf, setLiveOwnerLanguage } from './owner-lang.js';
+import { both } from '../telegram/both.js';
 import { isServerContinuationText, isServerTurnText } from '../usage-readers.js';
 import { MAX_LEAN_MCP, MCP_NAME_RE } from './lean-mcp.js';
 import { appendRelayLine, learnedOnRelay, ownerRelayBlock, type RelayedOwnerWords } from './owner-relay.js';
@@ -1614,6 +1616,11 @@ export function superOwnerMsgAt(sessionId: string): number | undefined {
 /** The owner's language per super (owner-language.ts), ahead of the record's write: a second
  *  message right after the first must not read the old one. */
 const ownerLanguages = new Map<string, OwnerLanguage>();
+// The fixed lines he reads (owner-lang.ts) take the same memory; the fall back to main is theirs.
+setLiveOwnerLanguage((root, id) => {
+  const key = keyOf(superKey(root, id));
+  return ownerLanguages.get(key) ?? lastStates.get(key)?.ownerLanguage ?? null;
+});
 /** An owner message to the super session `sessionId`: the language his turn names. Detected from
  *  HIS words only (`ownerWords`: no reply quote, agenda line or server-written block); when they
  *  do not tell, the one he wrote in before. A change is written to the record, so it outlives a
@@ -5650,10 +5657,19 @@ function childGraceEnds(s: SuperState, now: number): number | null {
   return at;
 }
 
-/** Turkish words for a start failure, for the owner's one line. */
-function failWords(o: SuperWakeOutcome): string {
-  return o === 'gate' ? 'bu oturumu başlatmaya izin yok' : 'süreci açılmadı';
-}
+/** The owner's one line about a Super that could not start. */
+const WAKE_FAILED = both({
+  tr: {
+    gate: 'bu oturumu başlatmaya izin yok',
+    process: 'süreci açılmadı',
+    line: (name: string, why: string, n: number) => `${name} başlatılamadı ya da açılıp kapandı (${why}); ona gelen ${n} iş sırada bekliyor. Uygulamada açınca devam eder.`,
+  },
+  en: {
+    gate: 'this session may not be started',
+    process: 'its process did not open',
+    line: (name: string, why: string, n: number) => `${name} could not start, or it opened and closed (${why}); ${n} ${n === 1 ? 'job' : 'jobs'} sent to it ${n === 1 ? 'is' : 'are'} waiting. It goes on once you open it in the app.`,
+  },
+});
 
 async function wakeForMail(key: string, s: SuperState, now: number): Promise<void> {
   if (!superWaker || waking.has(key)) return;
@@ -5724,7 +5740,8 @@ async function tellWakeFailed(key: string, out: SuperWakeOutcome): Promise<void>
   const slug = state.member;
   const who = slug ? memberTitle(root, slug) : 'Super Agent';
   const name = `\u201c${who.replace(/[\u0000-\u001f\u007f\u201c\u201d]/g, ' ').slice(0, 80)}\u201d`;
-  const line = `${name} başlatılamadı ya da açılıp kapandı (${failWords(out)}); ona gelen ${marked} iş sırada bekliyor. Uygulamada açınca devam eder.`.slice(0, 300);
+  const W = WAKE_FAILED[ownerLangOf({ root, id: slug ? superIdOfMember(slug) : 'main' })];
+  const line = W.line(name, out === 'gate' ? W.gate : W.process, marked).slice(0, 300);
   try { await ownerLineSink(root, line); } catch { /* the items keep their mark: never told twice */ }
 }
 

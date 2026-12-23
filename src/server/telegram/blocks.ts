@@ -30,13 +30,75 @@ import { LINES, type ActiveBinding, type TelegramHub } from './hub.js';
 import { RULE_ID_RE, undoRule } from '../../lib/rules-store.js';
 import { ownerLine, saidAgain } from '../../cli/commands/learn.js';
 import { changeFacts, locateRule } from '../routes/learned.js';
-import { sendAutomationCard } from './automation-approvals.js';
+import { approvalWaitsLine, sendAutomationCard } from './automation-approvals.js';
+import { both } from '../../lib/telegram/both.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
+import { langOf } from '../rooms/owner-lang.js';
 
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
 const VIDEO_FILE = /\.(mp4|m4v|mov|webm)$/i;
 const PDF_FILE = /\.pdf$/i;
 
 type Obj = Record<string, unknown>;
+
+const BLOCK_LINES = both({
+  tr: {
+    button: 'düğme',
+    card: 'kart',
+    buttonsOnMac: "Düğmeler (Mac'te)",
+    onMac: (what: string) => `${what} (Mac'te)`,
+    threadOnMac: (who: string) => `${who || 'Üye'}: konuşma Mac'te`,
+    appWaits: 'App onayı bekliyor',
+    noRule: 'Bu kural bu projede yok.',
+    keepOrDrop: "Mac'te tut ya da bırak",
+    why: 'Neden',
+    undo: 'Geri al',
+    undone: '↩ Geri alındı',
+    undoneRestored: (headline: string) => `↩ Geri alındı · eskisi geri geldi: "${headline}"`,
+    failed: "Olmadı. Mac'te deneyin.",
+    alreadyUndone: 'Bu kural zaten geri alınmış.',
+    replacedSince: 'Bu kuralın yerine yenisi geçmiş; onu geri alın.',
+    file: 'Dosya: ',
+    picture: 'Resim: ',
+    noProject: (n: number, file: boolean) => `${n === 1 ? (file ? 'Dosya' : 'Resim') : `${n} dosya`} gönderilemedi: bu botun projesi Mac'te bulunamadı.`,
+    cardOnMac: (title: string) => `Bu kart Telegram'a gitmedi, Mac'te: ${title}`,
+    restOnMac: "Kartın devamı Mac'te.",
+    links: 'Bağlantılar',
+    sendIt: 'Gönderilsin mi?',
+    send: 'Gönder',
+    cancel: 'Vazgeç',
+    cancelled: 'Vazgeçildi',
+    sent: '✓ Gönderildi',
+  },
+  en: {
+    button: 'button',
+    card: 'card',
+    buttonsOnMac: 'Buttons (on the Mac)',
+    onMac: (what: string) => `${what} (on the Mac)`,
+    threadOnMac: (who: string) => `${who || 'Member'}: the conversation is on the Mac`,
+    appWaits: 'Waiting for app approval',
+    noRule: 'This rule is not in this project.',
+    keepOrDrop: 'keep or drop it on the Mac',
+    why: 'Why',
+    undo: 'Undo',
+    undone: '↩ Undone',
+    undoneRestored: (headline: string) => `↩ Undone · the old one is back: "${headline}"`,
+    failed: "It didn't work. Try on the Mac.",
+    alreadyUndone: 'This rule was already undone.',
+    replacedSince: 'A newer rule has replaced this one; undo that one.',
+    file: 'File: ',
+    picture: 'Picture: ',
+    noProject: (n: number, file: boolean) => `${n === 1 ? (file ? 'The file' : 'The picture') : `${n} files`} couldn't be sent: this bot's project was not found on the Mac.`,
+    cardOnMac: (title: string) => `This card didn't reach Telegram, it is on the Mac: ${title}`,
+    restOnMac: 'The rest of the card is on the Mac.',
+    links: 'Links',
+    sendIt: 'Send it?',
+    send: 'Send',
+    cancel: 'Cancel',
+    cancelled: 'Cancelled',
+    sent: '✓ Sent',
+  },
+});
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : null);
 
 export interface BlocksDeps {
@@ -56,18 +118,19 @@ export interface ActionsMessage {
 }
 
 /** A `dream-actions` block as Telegram text + buttons (pure, unit-tested). */
-export function actionsMessage(body: string, tunnelHost: string | null = null): ActionsMessage {
+export function actionsMessage(body: string, tunnelHost: string | null, lang: RoomLang): ActionsMessage {
+  const B = BLOCK_LINES[lang];
   const out: ActionsMessage = { lines: [], urls: [], asks: [] };
   let list: unknown;
-  try { list = JSON.parse(body); } catch { out.lines.push("Düğmeler (Mac'te)"); return out; }
-  if (!Array.isArray(list)) { out.lines.push("Düğmeler (Mac'te)"); return out; }
+  try { list = JSON.parse(body); } catch { out.lines.push(B.buttonsOnMac); return out; }
+  if (!Array.isArray(list)) { out.lines.push(B.buttonsOnMac); return out; }
   for (const raw of list.slice(0, 8)) {
     const a = obj(raw);
     if (!a) continue;
-    const label = cleanTitle(typeof a.label === 'string' ? a.label : 'düğme', 40);
+    const label = cleanTitle(typeof a.label === 'string' ? a.label : B.button, 40);
     const action = typeof a.action === 'string' ? a.action : '';
     if (action === 'url' && typeof a.url === 'string') {
-      const b = agentUrlButton(label, a.url, tunnelHost);
+      const b = agentUrlButton(label, a.url, tunnelHost, lang);
       if ('url' in b) out.urls.push(b); else out.lines.push(b.line);
     } else if (action === 'ask' && typeof a.text === 'string' && a.text.trim()) {
       const text = neutraliseHeaders(a.text.slice(0, 2000));
@@ -76,23 +139,24 @@ export function actionsMessage(body: string, tunnelHost: string | null = null): 
     } else if ((action === 'task' || action === 'knowledge' || action === 'core') && typeof a.id === 'string') {
       out.lines.push(`${label}: ${cleanTitle(a.id, 60)}`);
     } else {
-      out.lines.push(`${label} (Mac'te)`);
+      out.lines.push(B.onMac(label));
     }
   }
   return out;
 }
 
 /** A `dream-view` the hub draws (insight, agent-thread, automation, app-request) as one line. */
-export function viewLine(body: string): string | null {
+export function viewLine(body: string, lang: RoomLang): string | null {
+  const B = BLOCK_LINES[lang];
   let v: Obj | null;
   try { v = obj(JSON.parse(body)); } catch { return null; }
   if (!v) return null;
   const id = cleanTitle(String(v.id ?? v.slug ?? ''), 60);
-  if (v.type === 'insight') return `Insight: ${id || 'kart'} (Mac'te)`;
-  if (v.type === 'agent-thread') return `${id || 'Üye'}: konuşma Mac'te`;
-  if (v.type === 'automation') return `✋ Onay bekliyor: ${id || 'rutin'} · ${LINES.waitingOnMac}`;
+  if (v.type === 'insight') return B.onMac(`Insight: ${id || B.card}`);
+  if (v.type === 'agent-thread') return B.threadOnMac(id);
+  if (v.type === 'automation') return approvalWaitsLine(id, lang);
   // The Onayla/Reddet buttons ride their own message (telegram/app-requests.ts) when he is away.
-  if (v.type === 'app-request') return `✋ App onayı bekliyor · ${LINES.waitingOnMac}`;
+  if (v.type === 'app-request') return `✋ ${B.appWaits} · ${LINES[lang].waitingOnMac}`;
   return null;
 }
 
@@ -105,26 +169,26 @@ export function automationViewSlug(body: string): string | null {
 }
 
 /** A `learned` view as its receipt line, plus whether its Undo button is offered (pure enough to test). */
-export function learnedMessage(contextRoot: string, body: string, home?: string): { line: string; id: string; undo: boolean } | null {
+export function learnedMessage(contextRoot: string, body: string, lang: RoomLang, home?: string): { line: string; id: string; undo: boolean } | null {
   let v: Obj | null;
   try { v = obj(JSON.parse(body)); } catch { return null; }
   if (!v || v.type !== 'learned' || typeof v.id !== 'string' || !RULE_ID_RE.test(v.id)) return null;
   const found = locateRule(contextRoot, v.id, home);
-  if (!found) return { line: 'Bu kural bu projede yok.', id: v.id, undo: false };
+  if (!found) return { line: BLOCK_LINES[lang].noRule, id: v.id, undo: false };
   // An edit receipt names its change: old and new, why, and no button (Geri al of one edit is the Mac's).
   const change = typeof v.eid === 'string' ? changeFacts(found.rec, v.eid, found.locate) : null;
-  if (change) return { line: changeMessage(change), id: v.id, undo: false };
+  if (change) return { line: changeMessage(change, lang), id: v.id, undo: false };
   const active = found.view.status === 'active';
-  const line = ownerLine(found.view, found.replacedHeadline ?? undefined).replace(/ · yanlışsa "geri al" de$/, '');
+  const line = ownerLine(found.view, lang, { replaced: found.replacedHeadline ?? undefined, undoHint: false });
   // A rule he said again (`--same`, or the judge's merge): Undo would take the whole older rule out of force.
-  return { line: found.view.status === 'proposed' ? `${line} · Mac'te tut ya da bırak` : line, id: v.id, undo: active && !saidAgain(found.view) };
+  return { line: found.view.status === 'proposed' ? `${line} · ${BLOCK_LINES[lang].keepOrDrop}` : line, id: v.id, undo: active && !saidAgain(found.view) };
 }
 
 /** One change of a rule as Telegram shows it: `− old` / `+ new` / `Neden:`. */
-export function changeMessage(c: { from: string; to: string; why: string; reverted: boolean }): string {
+export function changeMessage(c: { from: string; to: string; why: string; reverted: boolean }, lang: RoomLang): string {
   const lines = [`− ${c.from}`, `+ ${c.to}`];
-  if (c.why) lines.push(`Neden: ${c.why}`);
-  if (c.reverted) lines.push('↩ Geri alındı');
+  if (c.why) lines.push(`${BLOCK_LINES[lang].why}: ${c.why}`);
+  if (c.reverted) lines.push(BLOCK_LINES[lang].undone);
   return lines.join('\n');
 }
 
@@ -133,15 +197,19 @@ export async function onLearnedButton(hub: TelegramHub, ab: ActiveBinding, data:
   const id = typeof data.id === 'string' ? data.id : '';
   // The project this bot talks in (a global member's binding names none: `rootOf`).
   const root = hub.rootOf(ab);
-  if (!root || !RULE_ID_RE.test(id)) return LINES.stale;
+  if (!root || !RULE_ID_RE.test(id)) return LINES[langOf(ab)].stale;
   try {
     const found = locateRule(root, id, home);
-    if (!found) return 'Bu kural bu projede yok.';
+    if (!found) return BLOCK_LINES[langOf(ab)].noRule;
     const change = undoRule(found.ref, id, { by: 'owner', conversation: 'telegram' }, { locate: found.locate });
-    if (!change.ok) return change.reason.slice(0, 180);
-    return change.restored ? `↩ Geri alındı · eskisi geri geldi: "${change.restored.headline}"`.slice(0, 190) : '↩ Geri alındı';
+    if (!change.ok) {
+      // The store's reason is written for the agent and the CLI.
+      const L = BLOCK_LINES[langOf(ab)];
+      return found.view.status === 'undone' ? L.alreadyUndone : found.view.status === 'superseded' ? L.replacedSince : L.failed;
+    }
+    return change.restored ? BLOCK_LINES[langOf(ab)].undoneRestored(change.restored.headline).slice(0, 190) : BLOCK_LINES[langOf(ab)].undone;
   } catch {
-    return 'Olmadı. Mac\'te deneyin.';
+    return BLOCK_LINES[langOf(ab)].failed;
   }
 }
 
@@ -160,6 +228,8 @@ export const MAX_TEXT_PICTURES = 10;
  * `whiteboard render` layout check is captioned as a draft, never passed off as the board.
  */
 export async function sendTextPictures(hub: TelegramHub, ab: ActiveBinding, text: string, pictures: boolean, deps: Pick<BlocksDeps, 'mediaRoots' | 'isGitIgnored'> = {}, sessionId: string | null = null): Promise<number> {
+  const lang = langOf(ab);
+  const B = BLOCK_LINES[lang];
   const local = markdownImages(text).filter((i) => !i.web);
   const docSeen = new Set<string>();
   // A PDF link `markdownImages` already returns as a link item goes through that path (one document, never two).
@@ -170,7 +240,7 @@ export async function sendTextPictures(hub: TelegramHub, ab: ActiveBinding, text
   if (!root) {
     // Never a silent drop: the text already left the picture or the file out ('hub' mode).
     const n = local.length + docs.length;
-    await hub.notice(ab, 'file', `${n === 1 ? (docs.length ? 'Dosya' : 'Resim') : `${n} dosya`} gönderilemedi: bu botun projesi Mac'te bulunamadı.`);
+    await hub.notice(ab, 'file', B.noProject(n, docs.length > 0));
     noteUndelivered(sessionId, 'picture', `${n} picture(s) or file(s) of your answer did not reach his phone: this bot's project was not found on the Mac.`);
     return 0;
   }
@@ -181,35 +251,35 @@ export async function sendTextPictures(hub: TelegramHub, ab: ActiveBinding, text
   const roots = pictures ? await (deps.mediaRoots ?? superMediaRoots)(root) : [];
   for (const img of wanted) {
     const name = cleanTitle(imageName(img), 80);
-    const head = img.link ? 'Dosya: ' : 'Resim: ';
-    if (!pictures) { lines.push(notSentLine(head, name, NOT_SENT.secret)); continue; }
+    const head = img.link ? B.file : B.picture;
+    if (!pictures) { lines.push(notSentLine(lang, head, name, NOT_SENT[lang].secret)); continue; }
     const f = readProjectFile({ contextRoot: root, mediaRoots: roots, ...(deps.isGitIgnored ? { isGitIgnored: deps.isGitIgnored } : {}) }, img.src);
-    if (!f.ok) { lines.push(notSentLine(head, name, cardWhy(f.reason))); continue; }
+    if (!f.ok) { lines.push(notSentLine(lang, head, name, cardWhy(lang, f.reason))); continue; }
     const kind = IMAGE_FILE.test(f.file.name) ? 'photo' : VIDEO_FILE.test(f.file.name) ? 'video' : PDF_FILE.test(f.file.name) ? 'document' : null;
-    if (!kind) { lines.push(notSentLine(head, name, NOT_SENT.format)); continue; }
-    items.push({ kind, file: f.file, title: kind === 'photo' ? pictureTitle(f.file.data, name) : name });
+    if (!kind) { lines.push(notSentLine(lang, head, name, NOT_SENT[lang].format)); continue; }
+    items.push({ kind, file: f.file, title: kind === 'photo' ? pictureTitle(f.file.data, name, lang) : name });
   }
   let sent = 0;
   // A PDF goes as its own document message (an album never carries one).
   for (const d of items.filter((m) => m.kind === 'document')) {
     if (await sendWhole(ab, d, escapeHtml(d.title))) sent++;
-    else lines.push(notSentLine('Dosya: ', d.title, NOT_SENT.refused));
+    else lines.push(notSentLine(lang, B.file, d.title, NOT_SENT[lang].refused));
   }
   const media = items.filter((m) => m.kind !== 'document');
   for (let i = 0; i < media.length; i += MAX_TEXT_PICTURES) {
     const r = await sendPictures(ab, media.slice(i, i + MAX_TEXT_PICTURES), true, i);
     sent += r.sent.length;
-    for (const m of r.unsent) lines.push(notSentLine(m.kind === 'photo' ? 'Resim: ' : 'Dosya: ', m.title, NOT_SENT.refused));
+    for (const m of r.unsent) lines.push(notSentLine(lang, m.kind === 'photo' ? B.picture : B.file, m.title, NOT_SENT[lang].refused));
   }
   // A linked PDF goes as the document itself, its label the caption (owner 2026-11-21).
   for (const d of docs) {
     const name = cleanTitle(imageName(d), 80);
-    if (!pictures) { lines.push(notSentLine('Dosya: ', name, NOT_SENT.secret)); continue; }
+    if (!pictures) { lines.push(notSentLine(lang, B.file, name, NOT_SENT[lang].secret)); continue; }
     const f = readProjectFile({ contextRoot: root, mediaRoots: roots, ...(deps.isGitIgnored ? { isGitIgnored: deps.isGitIgnored } : {}) }, d.src);
-    if (!f.ok) { lines.push(notSentLine('Dosya: ', name, cardWhy(f.reason))); continue; }
+    if (!f.ok) { lines.push(notSentLine(lang, B.file, name, cardWhy(lang, f.reason))); continue; }
     const doc: MediaItem = { kind: 'document', file: f.file, title: name };
     if (await sendMedia(ab, doc, caption(name)).catch(() => null)) sent++;
-    else lines.push(notSentLine('Dosya: ', name, NOT_SENT.refused));
+    else lines.push(notSentLine(lang, B.file, name, NOT_SENT[lang].refused));
   }
   if (lines.length) await hub.send(ab, lines.map((l) => `📎 <i>${escapeHtml(l)}</i>`).join('\n')).catch(() => {});
   // The Super hears it too (undelivered.ts): his note says what did not go, the Super must not say "sent".
@@ -235,7 +305,7 @@ export async function sendCaptionedAnswer(hub: TelegramHub, ab: ActiveBinding, m
   if (!imgs.length || imgs.some((i) => i.web)) return null;
   const srcs = [...new Set(imgs.map((i) => i.src))];
   if (srcs.length > MAX_TEXT_PICTURES) return null;
-  const htmls = toTelegramMessages(redactSecrets(md), { blocks: 'hub', fold: 'answer' });
+  const htmls = toTelegramMessages(redactSecrets(md), { blocks: 'hub', fold: 'answer', lang: langOf(ab) });
   if (htmls.length !== 1 || !htmls[0].trim() || telegramHtmlToPlain(htmls[0]).length > ANSWER_CAPTION_MAX) return null;
   const root = hub.rootOf(ab);
   if (!root) return null;
@@ -244,7 +314,7 @@ export async function sendCaptionedAnswer(hub: TelegramHub, ab: ActiveBinding, m
   for (const src of srcs) {
     const f = readProjectFile({ contextRoot: root, mediaRoots: roots, ...(deps.isGitIgnored ? { isGitIgnored: deps.isGitIgnored } : {}) }, src);
     if (!f.ok || !IMAGE_FILE.test(f.file.name)) return null;
-    const it: MediaItem = { kind: 'photo', file: f.file, title: pictureTitle(f.file.data, cleanTitle(imageName(imgs.find((i) => i.src === src)!), 80)) };
+    const it: MediaItem = { kind: 'photo', file: f.file, title: pictureTitle(f.file.data, cleanTitle(imageName(imgs.find((i) => i.src === src)!), 80), langOf(ab)) };
     // A file already in the chat would be left out of the upload, and its caption with it.
     if (!fitsTelegram(it) || isTall(it) || overPhotoDimensions(it) || messageOfFile(ab, it) !== null) return null;
     items.push(it);
@@ -267,24 +337,24 @@ export async function sendAnswerBlocks(hub: TelegramHub, ab: ActiveBinding, text
   await sendTextPictures(hub, ab, text, pictures, deps, sessionId).catch(() => 0);
   for (const b of fenceBlocks(text)) {
     if (b.lang === 'dream-html') {
-      const title = cleanTitle(fenceTitle('dream-html', b.body));
+      const title = cleanTitle(fenceTitle('dream-html', b.body, langOf(ab)));
       const plan = pictures ? dreamHtmlPage(b.body, { lang: deps.lang?.(ab) }) : null;
       const pngs = plan?.ok ? await deps.snapshot(sessionId, plan.page, plan.width) : null;
       if (pngs?.length) {
         const items = pngs.map((p, i) => ({ kind: 'photo' as const, file: pngFile(`kart-${i + 1}`, p), title }));
         const { sent } = await sendPictures(ab, items);
         if (!sent.length) {
-          await hub.notice(ab, 'info', `Bu kart Telegram'a gitmedi, Mac'te: ${title}`);
+          await hub.notice(ab, 'info', BLOCK_LINES[langOf(ab)].cardOnMac(title));
           noteUndelivered(sessionId, 'card', `Your drawing "${title}" did not reach his phone (Telegram refused its picture); it is on the Mac only.`);
-        } else if (pngs.length > 3) await hub.notice(ab, 'info', "Kartın devamı Mac'te.");
+        } else if (pngs.length > 3) await hub.notice(ab, 'info', BLOCK_LINES[langOf(ab)].restOnMac);
       } else {
-        await hub.notice(ab, 'info', `Bu kart Telegram'a gitmedi, Mac'te: ${title}`);
+        await hub.notice(ab, 'info', BLOCK_LINES[langOf(ab)].cardOnMac(title));
         if (pictures) noteUndelivered(sessionId, 'card', `Your drawing "${title}" did not reach his phone (it could not be drawn as a picture); it is on the Mac only.`);
       }
     } else if (b.lang === 'dream-actions') {
-      const m = actionsMessage(b.body, deps.tunnelHost?.() ?? null);
+      const m = actionsMessage(b.body, deps.tunnelHost?.() ?? null, langOf(ab));
       const rows: unknown[][] = m.urls.map((u) => [{ text: u.text, url: u.url }]);
-      const html = m.lines.map(escapeHtml).join('\n') || escapeHtml('Bağlantılar');
+      const html = m.lines.map(escapeHtml).join('\n') || escapeHtml(BLOCK_LINES[langOf(ab)].links);
       if (m.asks.length) {
         // Asks need a confirm tap (N4): the record carries each ask's text, the URL rows ride along.
         const id = await hub.sendButtons(ab, html, m.asks.map((a) => [`▸ ${a.label}`.slice(0, 60)]),
@@ -296,9 +366,9 @@ export async function sendAnswerBlocks(hub: TelegramHub, ab: ActiveBinding, text
     } else if (b.lang === 'dream-view') {
       let learned: ReturnType<typeof learnedMessage> = null;
       const root = hub.rootOf(ab);
-      try { learned = root ? learnedMessage(root, b.body) : null; } catch { learned = null; }
+      try { learned = root ? learnedMessage(root, b.body, langOf(ab)) : null; } catch { learned = null; }
       if (learned?.undo) {
-        const sent = await hub.sendButtons(ab, escapeHtml(learned.line), [['Geri al']], { kind: 'confirm', singleUse: true }, { action: 'learned-undo', id: learned.id }).catch(() => null);
+        const sent = await hub.sendButtons(ab, escapeHtml(learned.line), [[BLOCK_LINES[langOf(ab)].undo]], { kind: 'confirm', singleUse: true }, { action: 'learned-undo', id: learned.id }).catch(() => null);
         if (sent === null) await hub.reply(ab, learned.line);
         continue;
       }
@@ -306,7 +376,7 @@ export async function sendAnswerBlocks(hub: TelegramHub, ab: ActiveBinding, text
       // An automation's approval card: the whole card with Onayla / Reddet (automation-approvals.ts).
       const auto = automationViewSlug(b.body);
       if (auto !== null) { await sendAutomationCard(hub, ab, auto, sessionId).catch(() => false); continue; }
-      const line = viewLine(b.body);
+      const line = viewLine(b.body, langOf(ab));
       if (line) await hub.reply(ab, line);
     }
   }
@@ -316,17 +386,17 @@ export async function sendAnswerBlocks(hub: TelegramHub, ab: ActiveBinding, text
 export async function onAskButton(hub: TelegramHub, ab: ActiveBinding, data: Obj, idx: number): Promise<string | null> {
   const asks = Array.isArray(data.asks) ? (data.asks as { label: string; text: string }[]) : [];
   const ask = data.action === 'ask-confirm' ? asks[0] : asks[idx];
-  if (!ask || typeof ask.text !== 'string') return LINES.stale;
+  if (!ask || typeof ask.text !== 'string') return LINES[langOf(ab)].stale;
   if (data.action === 'ask-pick') {
-    await hub.sendButtons(ab, escapeHtml(`Gönderilsin mi?\n«${cleanTitle(ask.text, 300)}»`), [['Gönder', 'Vazgeç']],
+    await hub.sendButtons(ab, escapeHtml(`${BLOCK_LINES[langOf(ab)].sendIt}\n«${cleanTitle(ask.text, 300)}»`), [[BLOCK_LINES[langOf(ab)].send, BLOCK_LINES[langOf(ab)].cancel]],
       { kind: 'confirm', singleUse: true }, { action: 'ask-confirm', asks: [ask], session: data.session });
     return null;
   }
-  if (idx !== 0) return 'Vazgeçildi';
+  if (idx !== 0) return BLOCK_LINES[langOf(ab)].cancelled;
   // The Super this bot talks to: main's, or the member's own.
   const s = await hub.readBound(ab);
-  if (!s) return LINES.stale;
-  if (!s.enabled || !s.session) return LINES.superOff;
+  if (!s) return LINES[langOf(ab)].stale;
+  if (!s.enabled || !s.session) return LINES[langOf(ab)].superOff;
   const ok = await hub.injectText(ab, hub.syntheticUpdateId(), ask.text, s.session);
-  return ok ? '✓ Gönderildi' : null;
+  return ok ? BLOCK_LINES[langOf(ab)].sent : null;
 }

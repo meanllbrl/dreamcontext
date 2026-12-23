@@ -192,7 +192,7 @@ function ruleStatus(s: Scratch, vault: string, id: string): string {
   try { const j = JSON.parse(r.stdout) as Record<string, unknown>; return String((j.record as Record<string, unknown> | undefined)?.status ?? j.status ?? ''); } catch { /* text */ }
   return /\b(active|proposed|superseded|undone|invalid)\b/.exec(r.stdout)?.[1] ?? '';
 }
-const receiptIn = (a: string, kind: 'active' | 'proposed'): boolean => (kind === 'active' ? /Kaydedildi:|"type"\s*:\s*"learned"/.test(a) : /Önerildi:|"type"\s*:\s*"learned"/.test(a));
+const receiptIn = (a: string, kind: 'active' | 'proposed'): boolean => (kind === 'active' ? /(?:Kaydedildi|Saved):|"type"\s*:\s*"learned"/.test(a) : /(?:Önerildi|Suggested):|"type"\s*:\s*"learned"/.test(a));
 
 // ─── Cases ──────────────────────────────────────────────────────────────────
 interface Score { case: string; measure: string; k: number; n: number; note?: string }

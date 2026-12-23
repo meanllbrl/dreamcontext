@@ -19,8 +19,8 @@ import { announceOwnerHead, _resetOwnerQuestions } from '../../src/lib/super/own
 import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { parseTelegramPrefix } from '../../src/lib/telegram/contract.js';
 import { deliverHubResult, mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
-import { MAC_LINE, formatAskQuestionHtml, withDrawingNotes } from '../../src/lib/telegram/ask-format.js';
-import { VIEW_CHANGED_LINE } from '../../src/server/telegram/rich-asks.js';
+import { ASK_WORDS, formatAskQuestionHtml, withDrawingNotes } from '../../src/lib/telegram/ask-format.js';
+import { viewChangedLine } from '../../src/server/telegram/rich-asks.js';
 import { pageThumbJpeg } from '../../src/server/telegram/page-shot.js';
 import { GOLDEN_PROJECT, GOLDEN_QUESTION, GOLDEN_REPORT_TITLE, GOLDEN_TITLE } from '../helpers/ask-golden.js';
 
@@ -40,7 +40,7 @@ let thumbImpl: (page: string) => Promise<Buffer | null> = async () => JPEG;
 const drained = () => new Promise((r) => setTimeout(r, 40));
 
 async function writeState(extra: Record<string, unknown>): Promise<void> {
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ...extra }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true, ...extra }));
   resetSuperIndex();
   await readSuperState(root);
 }
@@ -470,7 +470,7 @@ describe('Gönder answers at once (owner 2026-11-26: "çok yavaş bazen timeout 
 // ─── telegram-soru-okunur (owner 2026-11-27: "eşşek yüküyle yazı var") ─────────────────────────
 
 const REPORT_HTML = '<h1>Plan raporu</h1><p>Sorun: acme-storefront satırına tıklamak iki iş yapıyor.</p><ul><li>Tıklama tek iş yapar.</li><li>Her satırda bir düğme olur.</li></ul>';
-const golden = () => withDrawingNotes(GOLDEN_QUESTION, 0, new Set(['0:0', '0:1']));
+const golden = () => withDrawingNotes(GOLDEN_QUESTION, 0, new Set(['0:0', '0:1']), 'tr');
 const rows = (c: { params: Record<string, unknown> }): string[][] => (c.params.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.map((r) => r.map((b) => b.text));
 const lastEditRows = (): string[][] => rows(tg.calls.filter((c) => c.method === 'editMessageReplyMarkup').at(-1)!);
 const answerBody = (pick: string, notes = ''): string =>
@@ -516,7 +516,7 @@ async function goldenAsk(id: string, o: { containers?: Record<string, unknown>[]
   });
   return { h, sent, msg: lastWith('⋯'), item };
 }
-const expected = (report: boolean, missed = false) => formatAskQuestionHtml(golden(), { title: GOLDEN_TITLE, project: vault, report, reportMissed: missed });
+const expected = (report: boolean, missed = false) => formatAskQuestionHtml(golden(), { lang: 'tr', title: GOLDEN_TITLE, project: vault, report, reportMissed: missed });
 const FOLD = '<blockquote expandable><b>Ayrıntı</b>';
 
 /** The evidence script's input (scripts/verify/telegram-soru-manifest.mjs): what the phone got. */
@@ -609,7 +609,7 @@ describe('the question message reads like the Mac card (telegram-soru-okunur)', 
       shows: { cards: ['r2', 'r1'], via: 'show' },
     });
     expect(String(msg.params.text)).toBe(expected(true, true));
-    expect(String(msg.params.text)).toContain(MAC_LINE);
+    expect(String(msg.params.text)).toContain(ASK_WORDS.tr.restOnMac);
   });
 
   it('a report already in the chat counts as reached and is not sent again', async () => {
@@ -653,7 +653,7 @@ describe('the question message reads like the Mac card (telegram-soru-okunur)', 
       shows: { cards: ['k1'], via: 'show' },
     });
     expect(String(msg.params.text)).toBe(expected(false));
-    expect(String(msg.params.text)).not.toContain(MAC_LINE);
+    expect(String(msg.params.text)).not.toContain(ASK_WORDS.tr.restOnMac);
   });
 
   it('the stage\'s recent pictures stay home while he is away (N3)', async () => {
@@ -731,7 +731,7 @@ describe('one tap answers a single-select rich ask (D9, C7)', () => {
     const kb = msg.params.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] };
     const btn = kb.inline_keyboard[0][0];
     tg.push(TOKEN, { callback_query: { id: 'cb-old', data: btn.callback_data, from: { id: OWNER }, message: { message_id: msg.result!.message_id, chat: { id: OWNER, type: 'private' }, text: plain(msg), edit_date: 9 } } });
-    await vi.waitFor(() => expect(tg.sent('answerCallbackQuery').at(-1)?.params.text).toBe(VIEW_CHANGED_LINE));
+    await vi.waitFor(() => expect(tg.sent('answerCallbackQuery').at(-1)?.params.text).toBe(viewChangedLine('tr')));
     await drained();
     expect(sent).toHaveLength(0);
   });

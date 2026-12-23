@@ -9,6 +9,8 @@
  *    the first item (Telegram puts no buttons on an album: the caller sends them after).
  * Every caption is escaped and redacted (the transport redacts again as the last fence).
  */
+import { both } from '../../lib/telegram/both.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 import { RENDER_MAX_SLICES, TG_UPLOAD_MAX_BYTES } from '../../lib/telegram/contract.js';
 import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import { sendHubCommand, superTokenOfSession, tokenOfSession } from '../../lib/window-control.js';
@@ -103,13 +105,14 @@ export function overPhotoDimensions(item: MediaItem): boolean {
   return !!s && s.w > 0 && s.h > 0 && (s.w + s.h > 10_000 || Math.max(s.w / s.h, s.h / s.w) > 20);
 }
 
+const LAYOUT_DRAFT = both({ tr: 'Yerleşim taslağı, panonun görüntüsü değil', en: 'Layout draft, not a picture of the board' });
 /**
  * The name a picture from a file goes under. A `whiteboard render` layout check (its kind is in
  * its own bytes) is named a draft: its pictures are empty boxes, and the owner must not take it
  * for the board (owner, 2026-11-17). It still goes: a guard explains, never hides.
  */
-export function pictureTitle(data: Buffer, name: string): string {
-  return isLayoutRender(data) ? `Yerleşim taslağı, panonun görüntüsü değil · ${name}` : name;
+export function pictureTitle(data: Buffer, name: string, lang: RoomLang): string {
+  return isLayoutRender(data) ? `${LAYOUT_DRAFT[lang]} · ${name}` : name;
 }
 
 /** One picture's name on one line, at most 200 characters (a caption is never cut mid-line). */

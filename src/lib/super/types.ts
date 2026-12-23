@@ -8,6 +8,7 @@
  * one, change the other; `tests/unit/super-types-mirror.test.ts` pins the pair.
  */
 
+import { both } from '../telegram/both.js';
 import type { OwnerCardKind, OwnerWaitKind } from './owner-wait.js';
 import type { CardSpec } from '../cards/public.js';
 import { parseViewBlock } from '../chat-view-spec.js';
@@ -1453,15 +1454,26 @@ export type CardTicketRefusal = typeof CARD_TICKET_REFUSALS[number];
 
 /** The kind sentence Telegram sends with a child's card (K7): a run card says what ▶ Çalıştır
  *  does (run-kart-telefon K1); the others say plainly they are a Mac step. */
-export const OWNER_CARD_TELEGRAM_LINE: Record<OwnerCardKind, string> = {
-  run: "▶ Çalıştır'a basarsan komut işin klasöründe çalışır, sonucu işe gider. Şifre isterse telefon linkinden girersin; tarayıcı açarsa giriş Mac'te yapılır.",
-  secret: "Şifre Telegram'a yazılmaz; Mac'te girilir.",
-  checklist: "Mac'te yapılır.",
-  mcp: "Mac'te yapılır.",
-};
+export const OWNER_CARD_TELEGRAM_LINE = both<Record<OwnerCardKind, string>>({
+  tr: {
+    run: "▶ Çalıştır'a basarsan komut işin klasöründe çalışır, sonucu işe gider. Şifre isterse telefon linkinden girersin; tarayıcı açarsa giriş Mac'te yapılır.",
+    secret: "Şifre Telegram'a yazılmaz; Mac'te girilir.",
+    checklist: "Mac'te yapılır.",
+    mcp: "Mac'te yapılır.",
+  },
+  en: {
+    run: "If you press ▶ Run, the command runs in the job's folder and the result goes to the job. If it asks for a password, you enter it from the phone link; if it opens a browser, you sign in on the Mac.",
+    secret: 'A password is not written on Telegram; it is entered on the Mac.',
+    checklist: 'Done on the Mac.',
+    mcp: 'Done on the Mac.',
+  },
+});
 /** A child's run card Telegram cannot offer Run for (a hidden character, a secret the redactor
  *  would rewrite, too long for the message, or a folder not proven): the Mac runs it. */
-export const OWNER_CARD_TELEGRAM_RUN_MAC_LINE = "Bu komut burada olduğu gibi gösterilemiyor; Mac'te çalıştır.";
+export const OWNER_CARD_TELEGRAM_RUN_MAC_LINE = both({
+  tr: "Bu komut burada olduğu gibi gösterilemiyor; Mac'te çalıştır.",
+  en: "This command can't be shown here as it is; run it on the Mac.",
+});
 
 /**
  * Re-validate a stored card handle (the record store's sanitizer calls this for `card` on an

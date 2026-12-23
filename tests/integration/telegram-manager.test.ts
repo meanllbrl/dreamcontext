@@ -17,6 +17,8 @@ import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
 import { TelegramHub, setTelegramHub } from '../../src/server/telegram/hub.js';
 import { wireManager } from '../../src/server/telegram/manager.js';
 import { apiVaultGate, buildRouter } from '../../src/server/index.js';
+import { SUPER_STATE_REL } from '../../src/lib/super/store.js';
+import { emptySuperState } from '../../src/lib/super/types.js';
 import { setOwnerKey } from '../../src/server/owner-key.js';
 import { bindingDir, readBinding, readForward, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 
@@ -63,6 +65,8 @@ beforeEach(async () => {
   root = join(project, '_dream_context');
   mkdirSync(join(root, 'agents'), { recursive: true });
   mkdirSync(join(root, 'automations'), { recursive: true });
+  mkdirSync(join(root, 'state'), { recursive: true });
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' })); // the project knows him
   writeFileSync(join(root, 'agents', 'ua-manager.md'), '---\ntitle: UA Manager · Kampanya yöneticisi\n---\n## Prompt\n\nYou run UA.\n');
   tg = new FakeTelegram(); tg.addBot(MANAGER, 'acme_mgr_bot'); tg.addBot(MEMBER, 'ua_bot');
   tg.addBot('555:NEWTOKENNEWTOKENNEWTOKENNEWTOKEN12', 'ua_manager_x1y2_bot');

@@ -34,8 +34,12 @@ import type { ThreadEntry } from '../automations/types.js';
 import { bindingDir, readBinding, readForward, scopeOfContextRoot } from './config.js';
 import { formatAskQuestionHtml } from './ask-format.js';
 import { escapeHtml, redactSecrets, toTelegramMessages, wouldRedact } from './format.js';
-import { readOutbound, refusalLine, type OutboundFile } from './files.js';
+import { readOutbound, onMacLine, refusalLine, type OutboundFile } from './files.js';
 import { TelegramTransport, type FetchLike } from './transport.js';
+import { both } from './both.js';
+import type { RoomLang } from './room-lines.js';
+import { ownerLangOf } from '../super/owner-lang.js';
+import { superIdOfMember } from '../super/store.js';
 import { RATE_PROMPT_LINE, TG_UPLOAD_MAX_BYTES, rateKeyboard } from './contract.js';
 
 /** The env var the runner hands its child (Claude and Codex alike: Codex's default
@@ -154,9 +158,9 @@ export function routineReachesPhone(input: RouteInput & { home?: string }): bool
 }
 
 /** "17 Kasım Salı 07:00" in this Mac's zone (no case suffix to get wrong): when a waiting routine may start. */
-export function waitWhen(until: number): string {
+export function waitWhen(until: number, lang: RoomLang): string {
   const d = new Date(until);
-  const day = d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', weekday: 'long' });
+  const day = d.toLocaleDateString(lang === 'tr' ? 'tr-TR' : 'en-GB', { day: 'numeric', month: 'long', weekday: 'long' });
   const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   return `${day} ${hm}`;
 }
@@ -170,14 +174,42 @@ export function approvalNeededOf(error: string | null): Exclude<ApprovalNeeded, 
   return /\((manifest-changed|payload-format-changed)\)/.test(error ?? '') ? 'changed' : 'not-approved';
 }
 
-/** Where he approves a routine that did not run (owner 2026-11-19). The notice itself is sent by the
+/** What the notice of a routine's run says, after its bold title. `approveSuper` / `approveMember`:
+ *  where he approves one that did not run (owner 2026-11-19). The notice itself is sent by the
  *  scheduler, which cannot carry the hub's buttons: the member's own bot sends the card with Onayla
  *  when asked (its `automation` block, automation-approvals.ts); through the Super bot, the Mac. */
-export function approvalWhere(viaSuper: boolean): string {
-  return viaSuper
-    ? "Mac'te AI Team sayfasında, rutinin kartından onaylarsın."
-    : "Bana \"onay kartını gönder\" yaz, Onayla düğmesiyle buradan onaylarsın; ya da Mac'te AI Team sayfasında.";
-}
+export const FORWARD_LINES = both({
+  tr: {
+    noAccount: "çalışmadı, çünkü her hesap yalnız senin sohbetlerine ayrılmış. Mac'te Ayarlar > Claude hesaplarında birini rutinlere açarsın.",
+    noAccountRuns: "çalışmadı, çünkü şu an hiçbir hesap rutin çalıştıramıyor (oturum kapalı ya da girişin yenilenmesi gerekiyor). Mac'te Ayarlar > Claude hesaplarına bakarsın.",
+    accountsFull: (when: string, runsLater: boolean) => `çalışmadı, bütün hesaplar kullanım sınırına yakın. Bekleme bitişi: ${when}. ${runsLater ? 'Sonra kendiliğinden çalışır.' : 'Bu çalıştırma atlanır, sonraki saatinde çalışır.'}`,
+    awaitingApproval: 'talimatı değişti, çalışmadan önce onayını bekliyor.',
+    changed: 'onaydan sonra değişti, yeniden onaylayana kadar çalışmaz.',
+    notApproved: 'onaylanmadığı için çalışmadı.',
+    approveSuper: "Mac'te AI Team sayfasında, rutinin kartından onaylarsın.",
+    approveMember: "Bana \"onay kartını gönder\" yaz, Onayla düğmesiyle buradan onaylarsın; ya da Mac'te AI Team sayfasında.",
+    failed: 'Rutin çalışamadı',
+    unclear: "Rutin bitti ama işin yapılıp yapılmadığını bildirmedi. Raporuna Mac'te bak.",
+    answerOnMac: "Cevabı Mac'te, Agents sayfasında verirsin.",
+    review: "Mac'te kararını bekliyor",
+    secretInside: 'gizli bilgi içeriyor, gönderilmez',
+  },
+  en: {
+    noAccount: 'did not run, because every account is kept for your own chats. On the Mac, open one to routines in Settings > Claude accounts.',
+    noAccountRuns: 'did not run, because no account can run a routine right now (signed out, or the sign-in needs renewing). On the Mac, check Settings > Claude accounts.',
+    accountsFull: (when: string, runsLater: boolean) => `did not run, all accounts are close to their usage limit. The wait ends: ${when}. ${runsLater ? 'Then it runs by itself.' : 'This run is skipped, it runs at its next time.'}`,
+    awaitingApproval: 'its instructions changed, it waits for your approval before it runs.',
+    changed: 'it changed after your approval and will not run until you approve it again.',
+    notApproved: 'did not run, because it is not approved.',
+    approveSuper: "Approve it on the Mac, on the AI Team page, from the routine's card.",
+    approveMember: 'Write "send the approval card" to me and approve it here with the Approve button; or on the Mac, on the AI Team page.',
+    failed: 'The routine could not run',
+    unclear: 'The routine ended but did not say whether the job was done. Check its report on the Mac.',
+    answerOnMac: 'Answer it on the Mac, on the Agents page.',
+    review: 'waiting for your decision on the Mac',
+    secretInside: 'holds secret information, not sent',
+  },
+});
 
 export function buildRoutineForward(input: ForwardInput): (() => Promise<void>) | null {
   if (!input.scheduled) return null;
@@ -201,6 +233,8 @@ export function buildRoutineForward(input: ForwardInput): (() => Promise<void>) 
   }
   const binding = b.binding;
   const title = line(input.title || input.slug, 120);
+  const lang = ownerLangOf({ root: input.contextRoot, id: viaSuper ? 'main' : superIdOfMember(target) });
+  const F = FORWARD_LINES[lang];
 
   const messages: string[] = [];
   const files: OutboundFile[] = [];
@@ -208,31 +242,24 @@ export function buildRoutineForward(input: ForwardInput): (() => Promise<void>) 
   // twice (with and without the line), so a refused ask sends exactly what it sent before.
   let rated: { plain: string[]; asking: string[]; at: number } | null = null;
   if (wait) {
-    const head = `⏳ <b>${escapeHtml(title)}</b>: çalışmadı`;
-    messages.push(wait.kind === 'none-open'
-      ? `${head}, çünkü her hesap yalnız senin sohbetlerine ayrılmış. Mac'te Ayarlar > Claude hesaplarında birini rutinlere açarsın.`
-      : wait.kind === 'unknown'
-        ? `${head}, çünkü şu an hiçbir hesap rutin çalıştıramıyor (oturum kapalı ya da girişin yenilenmesi gerekiyor). Mac'te Ayarlar > Claude hesaplarına bakarsın.`
-        : `${head}, bütün hesaplar kullanım sınırına yakın. Bekleme bitişi: ${escapeHtml(waitWhen(wait.until))}. ${wait.runsLater ? 'Sonra kendiliğinden çalışır.' : 'Bu çalıştırma atlanır, sonraki saatinde çalışır.'}`);
+    const why = wait.kind === 'none-open' ? F.noAccount : wait.kind === 'unknown' ? F.noAccountRuns : F.accountsFull(escapeHtml(waitWhen(wait.until, lang)), wait.runsLater);
+    messages.push(`⏳ <b>${escapeHtml(title)}</b>: ${why}`);
   } else if (approval) {
-    messages.push(approval === 'awaiting-approval'
-      ? `✋ <b>${escapeHtml(title)}</b>: talimatı değişti, çalışmadan önce onayını bekliyor. ${approvalWhere(viaSuper)}`
-      : approval === 'changed'
-        ? `✋ <b>${escapeHtml(title)}</b>: onaydan sonra değişti, yeniden onaylayana kadar çalışmaz. ${approvalWhere(viaSuper)}`
-        : `✋ <b>${escapeHtml(title)}</b>: onaylanmadığı için çalışmadı. ${approvalWhere(viaSuper)}`);
+    const what = approval === 'awaiting-approval' ? F.awaitingApproval : approval === 'changed' ? F.changed : F.notApproved;
+    messages.push(`✋ <b>${escapeHtml(title)}</b>: ${what} ${viaSuper ? F.approveSuper : F.approveMember}`);
   } else if (failed) {
-    messages.push(`⚠ <b>${escapeHtml(title)}</b>: Rutin çalışamadı: ${escapeHtml(line(input.error ?? input.status))}`);
+    messages.push(`⚠ <b>${escapeHtml(title)}</b>: ${F.failed}: ${escapeHtml(line(input.error ?? input.status))}`);
   } else if (input.status === 'unclear') {
     // Like a failure, it always goes (otomasyon-durum): the run ended but never said whether its job
     // worked, and that is the one thing he has to look at. Its headline rides under it.
     const result = input.resultText?.trim() ? line(input.resultText, 300) : null;
-    messages.push(`❔ <b>${escapeHtml(title)}</b>: Rutin bitti ama işin yapılıp yapılmadığını bildirmedi. Raporuna Mac'te bak.${result ? `\n<i>${escapeHtml(result)}</i>` : ''}`);
+    messages.push(`❔ <b>${escapeHtml(title)}</b>: ${F.unclear}${result ? `\n<i>${escapeHtml(result)}</i>` : ''}`);
   } else if (asked) {
-    messages.push(formatAskQuestionHtml({ question: line(input.question!, 1500) }, { title }));
-    if (viaSuper) messages.push(escapeHtml("Cevabı Mac'te, Agents sayfasında verirsin."));
+    messages.push(formatAskQuestionHtml({ question: line(input.question!, 1500) }, { title, lang }));
+    if (viaSuper) messages.push(escapeHtml(F.answerOnMac));
   } else if (input.reviewPending) {
     if (!optedIn) return null;
-    messages.push(`✋ <b>${escapeHtml(title)}</b>: Mac'te kararını bekliyor`);
+    messages.push(`✋ <b>${escapeHtml(title)}</b>: ${F.review}`);
   } else if (input.status === 'ok') {
     if (!optedIn) return null;
     const posts = input.entries.filter((e) => e.runId === input.runId && e.kind === 'agent' && input.verified.has(e.id));
@@ -244,20 +271,20 @@ export function buildRoutineForward(input: ForwardInput): (() => Promise<void>) 
       for (const row of p.summary ?? []) body.push(`- ${row.key}: ${row.value}`);
     }
     if (result) body.push(`_${result}_`);
-    const plain = toTelegramMessages(body.join('\n\n'), { codeFences: 'mac', fold: true });
-    if (input.agent) rated = { plain, asking: toTelegramMessages([...body, RATE_PROMPT_LINE].join('\n\n'), { codeFences: 'mac', fold: true }), at: messages.length };
+    const plain = toTelegramMessages(body.join('\n\n'), { codeFences: 'mac', fold: true, lang });
+    if (input.agent) rated = { plain, asking: toTelegramMessages([...body, RATE_PROMPT_LINE[lang]].join('\n\n'), { codeFences: 'mac', fold: true, lang }), at: messages.length };
     messages.push(...plain);
     const projectRoot = dirname(input.contextRoot);
     const paths = posts.flatMap((p) => p.files ?? []).slice(0, 4);
     for (const rel of paths) {
       const name = rel.split('/').pop() ?? rel;
       // Re-checked at send time: inside the brain (global member: its own folder), then the outbound rules.
-      if (isAbsolute(rel) || !isContainedBrainRel(input.contextRoot, rel)) { messages.push(escapeHtml(refusalLine(name, 'outside_root'))); continue; }
+      if (isAbsolute(rel) || !isContainedBrainRel(input.contextRoot, rel)) { messages.push(escapeHtml(refusalLine(name, 'outside_root', lang))); continue; }
       const abs = resolve(input.contextRoot, rel);
-      if (!resolvesInsideBrain(input.contextRoot, abs)) { messages.push(escapeHtml(refusalLine(name, 'outside_root'))); continue; }
+      if (!resolvesInsideBrain(input.contextRoot, abs)) { messages.push(escapeHtml(refusalLine(name, 'outside_root', lang))); continue; }
       const r = readOutbound(abs, { roots: [projectRoot], projectRoot, maxBytes: TG_UPLOAD_MAX_BYTES });
-      if (!r.ok) { messages.push(escapeHtml(refusalLine(name, r.reason))); continue; }
-      if (TEXT_DOC.test(name) && wouldRedact(r.file.data.toString('utf-8'))) { messages.push(escapeHtml(`Mac'te: ${name} (gizli bilgi içeriyor, gönderilmez)`)); continue; }
+      if (!r.ok) { messages.push(escapeHtml(refusalLine(name, r.reason, lang))); continue; }
+      if (TEXT_DOC.test(name) && wouldRedact(r.file.data.toString('utf-8'))) { messages.push(escapeHtml(onMacLine(name, F.secretInside, lang))); continue; }
       files.push(r.file);
     }
   } else {
@@ -284,14 +311,14 @@ export function buildRoutineForward(input: ForwardInput): (() => Promise<void>) 
     const out = ask && rated ? [...messages.slice(0, rated.at), ...rated.asking, ...messages.slice(rated.at + rated.plain.length)] : messages;
     const starsAt = ask && rated ? rated.at + rated.asking.length - 1 : -1;
     for (let i = 0; i < out.length; i++) {
-      const extra = i === starsAt ? { reply_markup: { inline_keyboard: rateKeyboard(ask!.askId, null) } } : {};
+      const extra = i === starsAt ? { reply_markup: { inline_keyboard: rateKeyboard(ask!.askId, null, lang) } } : {};
       if (!(await attempt(() => t.sendMessage(binding.chatId, out[i], extra)))) return;
       if (i === starsAt) {
         const mid = Number((last as { message_id?: unknown } | null)?.message_id);
         if (Number.isSafeInteger(mid)) {
           const stars = await markSent(input, ask!.runKey, mid, home);
           // Rated on the Mac before this landed: drawn now.
-          if (stars !== null) await t.editMessageReplyMarkup(binding.chatId, mid, rateKeyboard(ask!.askId, stars)).catch(() => {});
+          if (stars !== null) await t.editMessageReplyMarkup(binding.chatId, mid, rateKeyboard(ask!.askId, stars, lang)).catch(() => {});
         }
       }
     }

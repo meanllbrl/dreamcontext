@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
+import { FakeTelegram, sentAt, textUpdate } from '../helpers/fake-telegram.js';
 import { TelegramHub, keyOf, msgKey } from '../../src/server/telegram/hub.js';
 import { wireTelegramRooms, type RoomRunner } from '../../src/server/telegram/room-agent.js';
 import * as reg from '../../src/lib/assistant/chat-registry.js';
@@ -77,7 +77,7 @@ function groupMsg(fromId: number, text: string, o: { at?: boolean; chatId?: numb
   const body = o.at ? `@${BOT} ${text}` : text;
   return {
     message: {
-      message_id: Math.floor(Math.random() * 1e6), date: 1,
+      message_id: Math.floor(Math.random() * 1e6), date: sentAt(),
       chat: { id: o.chatId ?? GROUP, type: 'supergroup', title: 'Ürün ekibi' },
       from: { id: fromId, is_bot: false, first_name: fromId === OWNER ? 'Deniz' : 'Can' },
       text: body,
@@ -285,7 +285,7 @@ describe('binding a group (D3, criterion 8)', () => {
       await bindGroup(OLD);
       tg.push(TOKEN, groupMsg(CAN, 'bu haftanın raporunu gösterir misin?', { at: true, chatId: OLD }));
       await vi.waitFor(() => expect(roomLangNow(OLD)).toBe('tr'), { timeout: 5000 });
-      tg.push(TOKEN, { message: { message_id: 9, date: 1, chat: { id: OLD, type: 'group', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false }, migrate_to_chat_id: GROUP } });
+      tg.push(TOKEN, { message: { message_id: 9, date: sentAt(), chat: { id: OLD, type: 'group', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false }, migrate_to_chat_id: GROUP } });
       await vi.waitFor(() => expect(roomLangNow()).toBe('tr'), { timeout: 5000 });
       await hub.stop();
       // A new process has a new pid: the old one's token lock is stale, as after a real restart.
@@ -309,14 +309,14 @@ describe('binding a group (D3, criterion 8)', () => {
     // The old group becomes a supergroup: the binding moves with it.
     const OLD = -555;
     await bindGroup(OLD);
-    tg.push(TOKEN, { message: { message_id: 9, date: 1, chat: { id: OLD, type: 'group', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false }, migrate_to_chat_id: GROUP } });
+    tg.push(TOKEN, { message: { message_id: 9, date: sentAt(), chat: { id: OLD, type: 'group', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false }, migrate_to_chat_id: GROUP } });
     await vi.waitFor(() => expect(groupsOf()?.[0]?.chatId).toBe(GROUP), { timeout: 5000 });
   });
 
   it('a join tells the owner privately; the group hears nothing about it', async () => {
     await bindGroup();
     const n = groupSends().length;
-    tg.push(TOKEN, { message: { message_id: 10, date: 1, chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false }, new_chat_members: [{ id: CAN, is_bot: false, first_name: 'Can' }] } });
+    tg.push(TOKEN, { message: { message_id: 10, date: sentAt(), chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false }, new_chat_members: [{ id: CAN, is_bot: false, first_name: 'Can' }] } });
     await vi.waitFor(() => expect(privateTexts().some((t) => t.includes('«Ürün ekibi» grubuna Can katıldı'))).toBe(true), { timeout: 5000 });
     expect(groupSends().length).toBe(n);
   });
@@ -875,7 +875,7 @@ describe('member bots (D10, criterion 10)', () => {
 
   it('answers through the same runner, named to its model by its slug; its prompt and soul never reach the room; Onayla goes to the member\'s Super', async () => {
     answers.push({ say: '', request: { summary: 'Bütçeyi düşürmek.' } });
-    tg.push(MTOKEN, { message: { message_id: 77, date: 1, chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false, first_name: 'Can' }, text: `@${MBOT} bütçeyi düşür`, entities: [{ type: 'mention', offset: 0, length: MBOT.length + 1 }] } });
+    tg.push(MTOKEN, { message: { message_id: 77, date: sentAt(), chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false, first_name: 'Can' }, text: `@${MBOT} bütçeyi düşür`, entities: [{ type: 'mention', offset: 0, length: MBOT.length + 1 }] } });
     await vi.waitFor(() => expect(mcalls).toHaveLength(1), { timeout: 5000 });
     const sys = mcalls[0].args[mcalls[0].args.indexOf('--system-prompt') + 1];
     // The bot's name in the group is its title; its model reads the slug (a title changes without a card).
@@ -1061,7 +1061,7 @@ describe('the owner in his own group (owner 2026-11-19: "ben oyum ya zaten niye 
 
   it('a name a member takes is not his: "(sahip)" in a label is dropped, the mark rides only his id', async () => {
     answers.push({ say: 'Tamam.' });
-    tg.push(TOKEN, { message: { message_id: 9, date: 1, chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false, first_name: 'Deniz (sahip)' }, text: `@${BOT} merhaba`, entities: [{ type: 'mention', offset: 0, length: BOT.length + 1 }] } });
+    tg.push(TOKEN, { message: { message_id: 9, date: sentAt(), chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false, first_name: 'Deniz (sahip)' }, text: `@${BOT} merhaba`, entities: [{ type: 'mention', offset: 0, length: BOT.length + 1 }] } });
     await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 5000 });
     expect(calls[0].args[calls[0].args.indexOf('-p') + 1]).not.toContain('(sahip)');
   });

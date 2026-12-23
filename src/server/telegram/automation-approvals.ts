@@ -27,6 +27,7 @@
  *    private chat and user, not a bot) and the button record's own checks (message, text hash,
  *    single use). No route and no CLI verb leads here: an agent cannot press it.
  */
+import { both } from '../../lib/telegram/both.js';
 import { dirname } from 'node:path';
 import { escapeHtml, redactSecrets, showsAsWritten, wouldRedact } from '../../lib/telegram/format.js';
 import { showHiddenChars } from '../../lib/hidden-chars.js';
@@ -36,7 +37,9 @@ import { getAutomation } from '../../lib/automations/store.js';
 import { foreignOwner, isNotOwnerError } from '../../lib/agents/owner.js';
 import { approveAsOwner, rejectAsOwner } from '../automation-decision.js';
 import type { ButtonRecord } from '../../lib/telegram/contract.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 import { LINES, type ActiveBinding } from './hub.js';
+import { langOf } from '../rooms/owner-lang.js';
 
 type Obj = Record<string, unknown>;
 
@@ -52,53 +55,109 @@ export const CARD_PART_MAX = 3800;
 const SCRIPT_CHUNK_MAX = 3000;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
-export const AUTO_LINES = {
-  title: 'Otomasyon onayı',
-  state: { waiting: 'Onayınızı bekliyor', changed: 'Onaydan sonra değişti', approved: 'Onaylandı', off: 'Kapalı, onaylanmadı' },
-  does: 'Ne yapıyor',
-  as: 'Kimin adına',
-  often: 'Ne sıklıkla',
-  until: 'Ne zamana kadar',
-  untilOff: 'Siz kapatana kadar',
-  untilCall: 'Yalnız çağrıldığında',
-  reach: 'Erişim',
-  reachComputer: 'Bu Mac: dosyalar, komutlar ve internet, sormadan',
-  reachProject: "Codex'te: bu proje ve bağlı depoları, internet yok",
-  reachBoard: (b: string) => `Yalnız ${b} panosu`,
-  mcp: (list: string) => `Bağlı araçlar: ${list}`,
-  changes: 'Değişiklik',
-  changesComputer: 'Bir şeyleri değiştirebilir: dosya yazabilir, komut çalıştırabilir. Yalnız okumakla kalmaz.',
-  changesBoard: 'Yalnız kendi panosunu değiştirebilir.',
-  reviewOutput: 'Her raporu yayınlamadan önce size gösterir.',
-  reviewAgent: 'Gerekli gördüğünde durup size sorar.',
-  condition: 'Önce bakan betik',
-  wakeTrue: 'Ajan yalnız bu betik 0 ile biterse uyanır.',
-  wakeFalse: 'Ajan yalnız bu betik 0 ile bitmezse (1 ile biterse) uyanır.',
-  shell: "Betik bu Mac'te düz bir komut olarak çalışır: sizin yetkinizle, internet açık, ajanın sınırlarının dışında.",
-  goesTo: "Sonuç nereye gider",
-  goesMac: "Mac",
-  goesTelegram: "Telegram'ınız",
-  goesAuto: "uzaktayken Telegram'ınız",
-  goesGroup: (id: string) => `Telegram grubu ${id}`,
-  goesChannel: (id: string) => `Slack kanalı ${id}`,
-  conditionError: (why: string) => `Bu betik çalışamaz, bu yüzden onaylanamaz: ${why}. Ajandan düzeltmesini isteyin.`,
-  scriptPart: (i: number, n: number) => `Betik (${i}/${n})`,
-  footer: "Onaylarsan uygulamadaki Onayla ile aynı olur. Betik ya da istem sonradan değişirse onay düşer ve yeniden sorulur.",
-  teammate: 'Bir takım arkadaşının otomasyonu: burada yalnız okunur.',
-  memberCard: "Onay kartı Mac'te AI Team sayfasında bekliyor.",
-  secret: "Bu kartta gizli bir değer var, Telegram'da tam gösterilemiyor: onayı Mac'te verin.",
-  approve: 'Onayla',
-  approveOn: 'Onayla ve aç',
-  reject: 'Reddet',
-  approved: '✓ Onaylandı',
-  approvedOn: '✓ Onaylandı ve açıldı',
-  rejected: '✗ Reddedildi. Kapalı, çalışmayacak.',
-  changed: 'Bu otomasyon bu mesajdan sonra değişti; onaylanmadı. Yeni kartı aşağıda okuyup onaylayın.',
-  gone: 'Bu otomasyon artık yok.',
-  notSent: "Onay kartı Telegram'a tam gitmedi; onayı Mac'te verin.",
-} as const;
+export const AUTO_LINES = both({
+  tr: {
+    title: 'Otomasyon onayı',
+    state: { waiting: 'Onayınızı bekliyor', changed: 'Onaydan sonra değişti', approved: 'Onaylandı', off: 'Kapalı, onaylanmadı' },
+    does: 'Ne yapıyor',
+    as: 'Kimin adına',
+    often: 'Ne sıklıkla',
+    until: 'Ne zamana kadar',
+    untilOff: 'Siz kapatana kadar',
+    untilCall: 'Yalnız çağrıldığında',
+    reach: 'Erişim',
+    reachComputer: 'Bu Mac: dosyalar, komutlar ve internet, sormadan',
+    reachProject: "Codex'te: bu proje ve bağlı depoları, internet yok",
+    reachBoard: (b: string) => `Yalnız ${b} panosu`,
+    mcp: (list: string) => `Bağlı araçlar: ${list}`,
+    changes: 'Değişiklik',
+    changesComputer: 'Bir şeyleri değiştirebilir: dosya yazabilir, komut çalıştırabilir. Yalnız okumakla kalmaz.',
+    changesBoard: 'Yalnız kendi panosunu değiştirebilir.',
+    reviewOutput: 'Her raporu yayınlamadan önce size gösterir.',
+    reviewAgent: 'Gerekli gördüğünde durup size sorar.',
+    condition: 'Önce bakan betik',
+    wakeTrue: 'Ajan yalnız bu betik 0 ile biterse uyanır.',
+    wakeFalse: 'Ajan yalnız bu betik 0 ile bitmezse (1 ile biterse) uyanır.',
+    shell: "Betik bu Mac'te düz bir komut olarak çalışır: sizin yetkinizle, internet açık, ajanın sınırlarının dışında.",
+    goesTo: "Sonuç nereye gider",
+    goesMac: "Mac",
+    goesTelegram: "Telegram'ınız",
+    goesAuto: "uzaktayken Telegram'ınız",
+    goesGroup: (id: string) => `Telegram grubu ${id}`,
+    goesChannel: (id: string) => `Slack kanalı ${id}`,
+    conditionError: (why: string) => `Bu betik çalışamaz, bu yüzden onaylanamaz: ${why}. Ajandan düzeltmesini isteyin.`,
+    scriptPart: (i: number, n: number) => `Betik (${i}/${n})`,
+    footer: "Onaylarsan uygulamadaki Onayla ile aynı olur. Betik ya da istem sonradan değişirse onay düşer ve yeniden sorulur.",
+    teammate: 'Bir takım arkadaşının otomasyonu: burada yalnız okunur.',
+    memberCard: "Onay kartı Mac'te AI Team sayfasında bekliyor.",
+    secret: "Bu kartta gizli bir değer var, Telegram'da tam gösterilemiyor: onayı Mac'te verin.",
+    approve: 'Onayla',
+    approveOn: 'Onayla ve aç',
+    reject: 'Reddet',
+    approved: '✓ Onaylandı',
+    approvedOn: '✓ Onaylandı ve açıldı',
+    rejected: '✗ Reddedildi. Kapalı, çalışmayacak.',
+    changed: 'Bu otomasyon bu mesajdan sonra değişti; onaylanmadı. Yeni kartı aşağıda okuyup onaylayın.',
+    gone: 'Bu otomasyon artık yok.',
+    notSent: "Onay kartı Telegram'a tam gitmedi; onayı Mac'te verin.",
+    failed: "Olmadı. Mac'te deneyin.",
+    waits: (slug: string) => `Onay bekliyor: ${slug || 'rutin'}`,
+  },
+  en: {
+    title: 'Automation approval',
+    state: { waiting: 'Waiting for your approval', changed: 'Changed after approval', approved: 'Approved', off: 'Off, not approved' },
+    does: 'What it does',
+    as: 'Runs as',
+    often: 'How often',
+    until: 'Until when',
+    untilOff: 'Until you turn it off',
+    untilCall: 'Only when called',
+    reach: 'Access',
+    reachComputer: 'This Mac: files, commands and the internet, without asking',
+    reachProject: 'In Codex: this project and its linked repos, no internet',
+    reachBoard: (b: string) => `Only the ${b} board`,
+    mcp: (list: string) => `Connected tools: ${list}`,
+    changes: 'Changes',
+    changesComputer: 'It can change things: write files, run commands. It does not only read.',
+    changesBoard: 'It can change only its own board.',
+    reviewOutput: 'It shows you every report before publishing it.',
+    reviewAgent: 'It stops and asks you when it finds it necessary.',
+    condition: 'Script that looks first',
+    wakeTrue: 'The agent wakes only if this script exits with 0.',
+    wakeFalse: 'The agent wakes only if this script does not exit with 0 (exits with 1).',
+    shell: "The script runs on this Mac as a plain command: with your rights, with internet, outside the agent's limits.",
+    goesTo: 'Where the result goes',
+    goesMac: 'Mac',
+    goesTelegram: 'Your Telegram',
+    goesAuto: 'your Telegram while you are away',
+    goesGroup: (id: string) => `Telegram group ${id}`,
+    goesChannel: (id: string) => `Slack channel ${id}`,
+    conditionError: (why: string) => `This script can't run, so it can't be approved: ${why}. Ask the agent to fix it.`,
+    scriptPart: (i: number, n: number) => `Script (${i}/${n})`,
+    footer: 'Approving here is the same as Approve in the app. If the script or the prompt changes later, the approval is dropped and you are asked again.',
+    teammate: "A teammate's automation: read only here.",
+    memberCard: 'The approval card is waiting on the AI Team page on the Mac.',
+    secret: "This card holds a secret value and can't be shown whole on Telegram: approve it on the Mac.",
+    approve: 'Approve',
+    approveOn: 'Approve and turn on',
+    reject: 'Reject',
+    approved: '✓ Approved',
+    approvedOn: '✓ Approved and turned on',
+    rejected: '✗ Rejected. It is off and will not run.',
+    changed: 'This automation changed after this message; it was not approved. Read the new card below and approve it.',
+    gone: 'This automation no longer exists.',
+    notSent: "The approval card didn't reach Telegram whole; approve it on the Mac.",
+    failed: "It didn't work. Try on the Mac.",
+    waits: (slug: string) => `Waiting for approval: ${slug || 'routine'}`,
+  },
+});
 
-type State = keyof typeof AUTO_LINES.state;
+/** The one line in the card's place, when the card itself cannot go. */
+export function approvalWaitsLine(slug: string, lang: RoomLang): string {
+  return `✋ ${AUTO_LINES[lang].waits(slug)} · ${LINES[lang].waitingOnMac}`;
+}
+
+type State = keyof (typeof AUTO_LINES)['tr']['state'];
 
 function stateOf(f: ApprovalCardFacts): State {
   return f.approved ? 'approved' : !f.enabled ? 'off' : f.approvalReason === 'never-approved' ? 'waiting' : 'changed';
@@ -107,45 +166,48 @@ function stateOf(f: ApprovalCardFacts): State {
 /** What the card offers, the app card's own rule (`canAct` in AutomationApprovalCard). */
 export type CardOffer = { choices: ('approve' | 'reject')[]; note: string | null };
 
-export function cardOffer(f: ApprovalCardFacts, owned: boolean, shownWhole: boolean): CardOffer {
+export function cardOffer(f: ApprovalCardFacts, owned: boolean, shownWhole: boolean, lang: RoomLang): CardOffer {
+  const L = AUTO_LINES[lang];
   const state = stateOf(f);
-  if (!owned) return { choices: [], note: AUTO_LINES.teammate };
-  if (f.mode !== 'sched') return { choices: [], note: state === 'approved' ? null : AUTO_LINES.memberCard };
+  if (!owned) return { choices: [], note: L.teammate };
+  if (f.mode !== 'sched') return { choices: [], note: state === 'approved' ? null : L.memberCard };
   if (f.conditionError) return { choices: [], note: null };
   if (state === 'approved' && f.enabled) return { choices: [], note: null };
   const reject = state !== 'off' ? (['reject'] as const) : [];
-  if (!shownWhole) return { choices: [...reject], note: AUTO_LINES.secret };
+  if (!shownWhole) return { choices: [...reject], note: L.secret };
   return { choices: ['approve', ...reject], note: null };
 }
 
 const line = (label: string, value: string) => `${escapeHtml(label)}: ${escapeHtml(value)}`;
 
 /** Every place the result goes, the Mac first: the hashed `reply` and `post` the owner consents to. */
-function goesTo(f: ApprovalCardFacts): string {
-  const places: string[] = [AUTO_LINES.goesMac];
-  if (f.reply) places.push(f.reply === 'auto' ? AUTO_LINES.goesAuto : AUTO_LINES.goesTelegram);
+function goesTo(f: ApprovalCardFacts, lang: RoomLang): string {
+  const L = AUTO_LINES[lang];
+  const places: string[] = [L.goesMac];
+  if (f.reply) places.push(f.reply === 'auto' ? L.goesAuto : L.goesTelegram);
   for (const entry of f.post) {
     const p = postPlace(entry);
-    places.push(p.kind === 'group' ? AUTO_LINES.goesGroup(p.id) : p.kind === 'channel' ? AUTO_LINES.goesChannel(p.id) : p.id);
+    places.push(p.kind === 'group' ? L.goesGroup(p.id) : p.kind === 'channel' ? L.goesChannel(p.id) : p.id);
   }
   return places.join(', ');
 }
 
 /** The facts as the head message (no script). Pure. */
-export function cardHeadHtml(f: ApprovalCardFacts): string {
-  const out = [`✋ <b>${escapeHtml(AUTO_LINES.title)}</b>: ${escapeHtml(f.title || f.slug)} · ${escapeHtml(AUTO_LINES.state[stateOf(f)])}`];
-  if (f.does) out.push(line(AUTO_LINES.does, f.does));
-  if (f.agentTitle) out.push(line(AUTO_LINES.as, f.agentTitle));
-  out.push(line(AUTO_LINES.often, f.cadence));
-  out.push(line(AUTO_LINES.until, f.until === 'only-when-called' ? AUTO_LINES.untilCall : AUTO_LINES.untilOff));
-  out.push(line(AUTO_LINES.reach, f.reach === 'board' ? AUTO_LINES.reachBoard(f.board ?? '') : f.reach === 'project' ? AUTO_LINES.reachProject : AUTO_LINES.reachComputer));
-  if (f.mcp.length) out.push(escapeHtml(AUTO_LINES.mcp(f.mcp.join(', '))));
-  out.push(line(AUTO_LINES.changes, f.reach === 'board' ? AUTO_LINES.changesBoard : AUTO_LINES.changesComputer));
-  if (f.review === 'output') out.push(escapeHtml(AUTO_LINES.reviewOutput));
-  if (f.review === 'agent') out.push(escapeHtml(AUTO_LINES.reviewAgent));
-  if (f.reply || f.post.length) out.push(line(AUTO_LINES.goesTo, goesTo(f)));
-  if (f.conditionError) out.push('', `⚠️ ${escapeHtml(AUTO_LINES.conditionError(f.conditionError))}`);
-  else if (f.condition) out.push('', `<b>${escapeHtml(AUTO_LINES.condition)}</b>: ${escapeHtml(f.conditionWake ? AUTO_LINES.wakeTrue : AUTO_LINES.wakeFalse)}`, `<i>${escapeHtml(AUTO_LINES.shell)}</i>`);
+export function cardHeadHtml(f: ApprovalCardFacts, lang: RoomLang): string {
+  const L = AUTO_LINES[lang];
+  const out = [`✋ <b>${escapeHtml(L.title)}</b>: ${escapeHtml(f.title || f.slug)} · ${escapeHtml(L.state[stateOf(f)])}`];
+  if (f.does) out.push(line(L.does, f.does));
+  if (f.agentTitle) out.push(line(L.as, f.agentTitle));
+  out.push(line(L.often, f.cadence));
+  out.push(line(L.until, f.until === 'only-when-called' ? L.untilCall : L.untilOff));
+  out.push(line(L.reach, f.reach === 'board' ? L.reachBoard(f.board ?? '') : f.reach === 'project' ? L.reachProject : L.reachComputer));
+  if (f.mcp.length) out.push(escapeHtml(L.mcp(f.mcp.join(', '))));
+  out.push(line(L.changes, f.reach === 'board' ? L.changesBoard : L.changesComputer));
+  if (f.review === 'output') out.push(escapeHtml(L.reviewOutput));
+  if (f.review === 'agent') out.push(escapeHtml(L.reviewAgent));
+  if (f.reply || f.post.length) out.push(line(L.goesTo, goesTo(f, lang)));
+  if (f.conditionError) out.push('', `⚠️ ${escapeHtml(L.conditionError(f.conditionError))}`);
+  else if (f.condition) out.push('', `<b>${escapeHtml(L.condition)}</b>: ${escapeHtml(f.conditionWake ? L.wakeTrue : L.wakeFalse)}`, `<i>${escapeHtml(L.shell)}</i>`);
   return out.join('\n');
 }
 
@@ -177,9 +239,10 @@ export function scriptChunks(script: string, max = SCRIPT_CHUNK_MAX): string[] {
  * The card as the messages it goes in, in order: the facts, then the script whole, then the
  * footer on the last. One message when it all fits. Pure.
  */
-export function cardMessages(f: ApprovalCardFacts, note: string | null): string[] {
-  const head = cardHeadHtml(f);
-  const tail = [`<i>${escapeHtml(AUTO_LINES.footer)}</i>`, ...(note ? [`ℹ️ ${escapeHtml(note)}`] : [])].join('\n');
+export function cardMessages(f: ApprovalCardFacts, note: string | null, lang: RoomLang): string[] {
+  const L = AUTO_LINES[lang];
+  const head = cardHeadHtml(f, lang);
+  const tail = [`<i>${escapeHtml(L.footer)}</i>`, ...(note ? [`ℹ️ ${escapeHtml(note)}`] : [])].join('\n');
   const script = f.condition && !f.conditionError ? showHiddenChars(f.condition) : null;
   if (!script) return [`${head}\n\n${tail}`];
   const whole = `${head}\n<pre>${escapeHtml(script)}</pre>\n${tail}`;
@@ -187,7 +250,7 @@ export function cardMessages(f: ApprovalCardFacts, note: string | null): string[
   const chunks = scriptChunks(script);
   const parts = [head];
   chunks.forEach((c, i) => {
-    const body = `<b>${escapeHtml(AUTO_LINES.scriptPart(i + 1, chunks.length))}</b>\n<pre>${escapeHtml(c)}</pre>`;
+    const body = `<b>${escapeHtml(L.scriptPart(i + 1, chunks.length))}</b>\n<pre>${escapeHtml(c)}</pre>`;
     parts.push(i === chunks.length - 1 ? `${body}\n${tail}` : body);
   });
   return parts;
@@ -215,11 +278,11 @@ function redactedFacts(f: ApprovalCardFacts): ApprovalCardFacts {
  * display, G2): every field unchanged by the redactor raw AND escaped (`showsAsWritten`), and
  * every HTML part unchanged by the transport's own redaction pass. Only then may it offer Onayla.
  */
-export function cardToSend(f: ApprovalCardFacts, owned: boolean): { offer: CardOffer; parts: string[] } {
+export function cardToSend(f: ApprovalCardFacts, owned: boolean, lang: RoomLang): { offer: CardOffer; parts: string[] } {
   const shown = redactedFacts(f);
-  const whole = cardFields(f).every(showsAsWritten) && cardMessages(shown, null).every((p) => !wouldRedact(p));
-  const offer = cardOffer(f, owned, whole);
-  return { offer, parts: cardMessages(shown, offer.note) };
+  const whole = cardFields(f).every(showsAsWritten) && cardMessages(shown, null, lang).every((p) => !wouldRedact(p));
+  const offer = cardOffer(f, owned, whole, lang);
+  return { offer, parts: cardMessages(shown, offer.note, lang) };
 }
 
 /**
@@ -230,24 +293,24 @@ export async function sendAutomationCard(hub: AutomationCardHub, ab: ActiveBindi
   const root = hub.rootOf(ab);
   const m = root && SLUG_RE.test(slug) ? safeGet(root, slug) : null;
   if (!root || !m) {
-    await hub.send(ab, escapeHtml(`✋ Onay bekliyor: ${slug || 'rutin'} · ${LINES.waitingOnMac}`)).catch(() => {});
+    await hub.send(ab, escapeHtml(approvalWaitsLine(slug, langOf(ab)))).catch(() => {});
     return false;
   }
   const f = approvalCardFacts(dirname(root), m);
   // The hash of exactly the manifest these facts were read from: what the tap must still find.
   const hash = manifestHash(m);
-  const { offer, parts } = cardToSend(f, foreignOwner(m) === null);
+  const { offer, parts } = cardToSend(f, foreignOwner(m) === null, langOf(ab));
   try {
     // Every part before the last goes first: no button before the whole text is on his screen.
     for (const p of parts.slice(0, -1)) await hub.send(ab, p);
     const last = parts[parts.length - 1];
     if (!offer.choices.length) { await hub.send(ab, last); return true; }
-    const labels = offer.choices.map((c) => (c === 'approve' ? (f.enabled ? AUTO_LINES.approve : AUTO_LINES.approveOn) : AUTO_LINES.reject));
+    const labels = offer.choices.map((c) => (c === 'approve' ? (f.enabled ? AUTO_LINES[langOf(ab)].approve : AUTO_LINES[langOf(ab)].approveOn) : AUTO_LINES[langOf(ab)].reject));
     await hub.sendButtons(ab, last, [labels], { kind: 'approval', singleUse: true },
       { automation: m.slug, hash, choices: offer.choices, ...(sessionId ? { session: sessionId } : {}) });
     return true;
   } catch {
-    await hub.send(ab, escapeHtml(AUTO_LINES.notSent)).catch(() => {});
+    await hub.send(ab, escapeHtml(AUTO_LINES[langOf(ab)].notSent)).catch(() => {});
     return false;
   }
 }
@@ -264,30 +327,30 @@ export async function onAutomationButton(hub: AutomationCardHub, ab: ActiveBindi
   const choices = Array.isArray(data.choices) ? (data.choices as unknown[]) : [];
   const choice = choices[idx];
   const sessionId = typeof data.session === 'string' ? data.session : null;
-  if (!root || !SLUG_RE.test(slug) || (choice !== 'approve' && choice !== 'reject')) return LINES.stale;
+  if (!root || !SLUG_RE.test(slug) || (choice !== 'approve' && choice !== 'reject')) return LINES[langOf(ab)].stale;
   const m = safeGet(root, slug);
-  if (!m) return AUTO_LINES.gone;
-  if (foreignOwner(m) !== null) return AUTO_LINES.teammate;
+  if (!m) return AUTO_LINES[langOf(ab)].gone;
+  if (foreignOwner(m) !== null) return AUTO_LINES[langOf(ab)].teammate;
   try {
     if (choice === 'reject') {
       await rejectAsOwner(root, m, { sessionId });
-      return AUTO_LINES.rejected;
+      return AUTO_LINES[langOf(ab)].rejected;
     }
     // The witness: the disk must still hold exactly what the card showed. Anything moved (the
     // script, the prompt, any hashed field) approves nothing, and the new card goes.
     if (!shown || manifestHash(m) !== shown) {
       await sendAutomationCard(hub, ab, slug, sessionId);
-      return AUTO_LINES.changed;
+      return AUTO_LINES[langOf(ab)].changed;
     }
     const wasOn = m.enabled;
     await approveAsOwner(root, m, { witness: { kind: 'shown', hash: shown }, enable: true, sessionId });
-    return wasOn ? AUTO_LINES.approved : AUTO_LINES.approvedOn;
+    return wasOn ? AUTO_LINES[langOf(ab)].approved : AUTO_LINES[langOf(ab)].approvedOn;
   } catch (err) {
     if (err instanceof ConditionNeedsWitness) {
       await sendAutomationCard(hub, ab, slug, sessionId);
-      return AUTO_LINES.changed;
+      return AUTO_LINES[langOf(ab)].changed;
     }
-    if (isNotOwnerError(err)) return AUTO_LINES.teammate;
-    return "Olmadı. Mac'te deneyin.";
+    if (isNotOwnerError(err)) return AUTO_LINES[langOf(ab)].teammate;
+    return AUTO_LINES[langOf(ab)].failed;
   }
 }

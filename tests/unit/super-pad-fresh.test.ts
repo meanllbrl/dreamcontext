@@ -310,7 +310,7 @@ describe('a new day keeps the agenda current', () => {
   });
 
   it('Telegram counts by the same rule: the pin and the agenda drop an unconfirmed Waiting line', () => {
-    const pin = agendaPinHtml({ pad: [line({ id: 'n4', section: 'waiting', at: YESTERDAY, text: 'Try the old DMG' }), line({ id: 'n5', section: 'waiting', at: TODAY - 1000, text: 'Pick a paywall' })] }, TODAY)!;
+    const pin = agendaPinHtml({ pad: [line({ id: 'n4', section: 'waiting', at: YESTERDAY, text: 'Try the old DMG' }), line({ id: 'n5', section: 'waiting', at: TODAY - 1000, text: 'Pick a paywall' })] }, TODAY, 'tr')!;
     expect(pin).toContain('Pick a paywall');
     expect(pin).not.toContain('Try the old DMG');
   });
@@ -345,7 +345,7 @@ async function verb(name: keyof typeof SUPER_VERB_HANDLERS, body: Record<string,
 }
 async function ownerPad(body: Record<string, unknown>) {
   const r = res();
-  await SUPER_OWNER_HANDLERS.pad({} as never, r, root, body);
+  await SUPER_OWNER_HANDLERS.pad({} as never, r, root, body, 'main');
   return r;
 }
 const result = (r: { json: Record<string, unknown> }) => r.json.result as Record<string, unknown>;
@@ -397,8 +397,8 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
     expect(padAwaitsOwner(st.pad![0], Date.now())).toBe(false);
     expect(agendaWaitingCount({ queue: [], pad: st.pad }, { live: () => null, titleFor: (x: string) => x, superTitle: 'Super' }, Date.now())).toBe(0);
     // The Telegram pin lists it as going on (⏳), never as his (✋).
-    expect(agendaPinHtml({ pad: st.pad }, Date.now())).toContain('⏳ Reply to MESA');
-    expect(agendaPinHtml({ pad: st.pad }, Date.now())).not.toContain('✋');
+    expect(agendaPinHtml({ pad: st.pad }, Date.now(), 'tr')).toContain('⏳ Reply to MESA');
+    expect(agendaPinHtml({ pad: st.pad }, Date.now(), 'tr')).not.toContain('✋');
     // The same words again are the same line; a plain twin written earlier gets the link.
     expect(result(await verb('note-add', { section: 'waiting', text, for: KID })).note).toMatchObject({ id: 'n1' });
     await verb('note-add', { section: 'waiting', text: 'Old plain wait' });

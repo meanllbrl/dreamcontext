@@ -6,11 +6,14 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { FakeTelegram } from '../helpers/fake-telegram.js';
-import { approvalNeededOf, approvalWhere, buildRoutineForward, mintRunPostKey, routineReachesPhone, runPostStamp, verifiedRunPosts, type ForwardInput } from '../../src/lib/telegram/member-forward.js';
+import { approvalNeededOf, FORWARD_LINES, buildRoutineForward, mintRunPostKey, routineReachesPhone, runPostStamp, verifiedRunPosts, type ForwardInput } from '../../src/lib/telegram/member-forward.js';
 import { bindingDir, scopeOfContextRoot, writeBinding, writeTelegramJson } from '../../src/lib/telegram/config.js';
 import { appendThreadEntry, readThreadRun, threadEntryContentHash } from '../../src/lib/automations/threads.js';
 import { projectKey } from '../../src/lib/local-store.js';
 import type { ThreadEntry } from '../../src/lib/automations/types.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 const TOKEN = '222222:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
 const RUN = '2026-11-08T09:00:00.000Z';
@@ -134,8 +137,8 @@ describe('what a member bot sends', () => {
       expect(last).not.toContain('hiç onaylanmadı');
     }
     // The member's own bot can send the card with buttons; the Super bot's notice points at the Mac.
-    expect(approvalWhere(true)).not.toContain('onay kartını gönder');
-    expect(approvalWhere(true)).toContain('AI Team sayfasında');
+    expect(FORWARD_LINES.tr.approveSuper).not.toContain('onay kartını gönder');
+    expect(FORWARD_LINES.tr.approveSuper).toContain('AI Team sayfasında');
   });
 
   it('the refusal reason in the run error picks the notice: a changed manifest is never told as "not approved"', () => {

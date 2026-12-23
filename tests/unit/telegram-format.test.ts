@@ -61,7 +61,7 @@ describe('4096 split', () => {
 
   it('the whole pipeline keeps Turkish and stays within the limit', () => {
     const md = `## Özet\n\n${`- ${TR}\n`.repeat(150)}`;
-    const msgs = toTelegramMessages(md);
+    const msgs = toTelegramMessages(md, { lang: 'tr' });
     for (const m of msgs) { expect(m.length).toBeLessThanOrEqual(4096); expect(balanced(m)).toBe(true); }
     expect(visible(msgs.join(''))).toContain('İğdır');
   });
@@ -69,7 +69,7 @@ describe('4096 split', () => {
 
 describe('markdown → Telegram HTML', () => {
   it('bold, italic, code, links, headings, lists, quotes, ==mark==', () => {
-    const html = markdownToTelegramHtml('# Başlık\n**kalın** ve *eğik* `kod` [site](https://ornek.com/a?b=1)\n- bir\n1. iki\n> alıntı\n==önemli== ==!kırık== ==+tamam==');
+    const html = markdownToTelegramHtml('# Başlık\n**kalın** ve *eğik* `kod` [site](https://ornek.com/a?b=1)\n- bir\n1. iki\n> alıntı\n==önemli== ==!kırık== ==+tamam==', { lang: 'tr' });
     expect(html).toContain('<b>Başlık</b>');
     expect(html).toContain('<b>kalın</b>');
     expect(html).toContain('<i>eğik</i>');
@@ -82,7 +82,7 @@ describe('markdown → Telegram HTML', () => {
   });
 
   it('escapes HTML and refuses non-web links', () => {
-    const html = markdownToTelegramHtml('<script>x</script> [a](javascript:alert(1)) [b](tg://x)');
+    const html = markdownToTelegramHtml('<script>x</script> [a](javascript:alert(1)) [b](tg://x)', { lang: 'tr' });
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;');
     expect(html).not.toContain('href="javascript');
@@ -99,7 +99,7 @@ describe('markdown → Telegram HTML', () => {
       '```mermaid', 'graph TD; A-->B', '```',
       '```ts', 'const a = 1 < 2;', '```',
     ].join('\n');
-    const html = markdownToTelegramHtml(md);
+    const html = markdownToTelegramHtml(md, { lang: 'tr' });
     expect(html).toContain("<i>Mac'te: Haftalık rapor</i>");
     expect(html).toContain("<i>Mac'te: wau</i>");
     expect(html).toContain("<i>Mac'te: 2 düğme</i>");
@@ -107,7 +107,7 @@ describe('markdown → Telegram HTML', () => {
     expect(html).not.toContain('dev');
     expect(html).not.toContain('<script');
     expect(html).toContain('<pre><code class="language-ts">const a = 1 &lt; 2;</code></pre>');
-    expect(markdownToTelegramHtml(md, { codeFences: 'mac' })).toContain("<i>Mac'te: ts kodu</i>");
+    expect(markdownToTelegramHtml(md, { lang: 'tr', codeFences: 'mac' })).toContain("<i>Mac'te: ts kodu</i>");
   });
 });
 
@@ -119,7 +119,7 @@ describe('reply sections (re: marks)', () => {
     expect(s[1].text).toBe('birinci');
     expect(s[2].text).toContain('<!-- re:xxxxxx -->');
     expect(stripReplyMarks('<!-- re:ab12cd -->\ncevap')).toBe('cevap');
-    expect(markdownToTelegramHtml('<!-- re:ab12cd -->\ncevap')).toBe('cevap');
+    expect(markdownToTelegramHtml('<!-- re:ab12cd -->\ncevap', { lang: 'tr' })).toBe('cevap');
   });
 });
 
@@ -160,7 +160,7 @@ describe('secrets and the login token never leave', () => {
     expect(scrubLoginToken(`Link: ${url} gir`)).toBe('Link: https://abc-def.trycloudflare.com/login gir');
     expect(scrubLoginToken('https://h.example/login?x=1&t=abc#f')).toBe('https://h.example/login#f');
     expect(redactSecrets(url)).not.toContain('Zx81kQ');
-    for (const m of toTelegramMessages(`Telefon linki: ${url}`)) expect(m).not.toContain('t=Zx81kQ');
+    for (const m of toTelegramMessages(`Telefon linki: ${url}`, { lang: 'tr' })) expect(m).not.toContain('t=Zx81kQ');
   });
 });
 
@@ -177,7 +177,7 @@ describe('emphasis (owner, 2026-11-09: bold heads and key words reach the phone)
   ].join('\n');
 
   it('a short "Başlık:" line opening a list is bold; a sentence ending in ":" is not', () => {
-    const html = markdownToTelegramHtml(STATUS);
+    const html = markdownToTelegramHtml(STATUS, { lang: 'tr' });
     expect(html).toContain('<b>Senden beklenenler:</b>');
     expect(html).toContain('<b>Bugün canlıya çıkanlar:</b>');
     expect(html).toContain('Şu an çalışan bir iş yok. Durum şöyle:');
@@ -187,17 +187,17 @@ describe('emphasis (owner, 2026-11-09: bold heads and key words reach the phone)
   });
 
   it('a "Başlık:" line inside a paragraph, or not followed by a list, stays plain', () => {
-    expect(markdownToTelegramHtml('Bir cümle.\nNotlar:\n- bir')).not.toContain('<b>');
-    expect(markdownToTelegramHtml('Notlar:\nsadece metin')).not.toContain('<b>');
+    expect(markdownToTelegramHtml('Bir cümle.\nNotlar:\n- bir', { lang: 'tr' })).not.toContain('<b>');
+    expect(markdownToTelegramHtml('Notlar:\nsadece metin', { lang: 'tr' })).not.toContain('<b>');
   });
 
   it('bold, headings, code and links', () => {
-    const html = markdownToTelegramHtml('## Durum\n**Sonuç:** hazır, `npm test` geçti, [rapor](https://example.com/r).');
+    const html = markdownToTelegramHtml('## Durum\n**Sonuç:** hazır, `npm test` geçti, [rapor](https://example.com/r).', { lang: 'tr' });
     expect(html).toBe('<b>Durum</b>\n<b>Sonuç:</b> hazır, <code>npm test</code> geçti, <a href="https://example.com/r">rapor</a>.');
   });
 
   it('a <b> an agent typed is shown, never obeyed: every <, >, & escaped', () => {
-    const html = markdownToTelegramHtml('Yaz <b>bunu</b> & <script>x</script>\n\nBaşlık <i>:\n- a');
+    const html = markdownToTelegramHtml('Yaz <b>bunu</b> & <script>x</script>\n\nBaşlık <i>:\n- a', { lang: 'tr' });
     expect(html).toContain('Yaz &lt;b&gt;bunu&lt;/b&gt; &amp; &lt;script&gt;x&lt;/script&gt;');
     expect(html).not.toMatch(/<[a-z/]/); // no real tag at all: the head with markup in it stays plain
     expect(visible(html)).toContain('Yaz <b>bunu</b> & <script>x</script>');
@@ -205,7 +205,7 @@ describe('emphasis (owner, 2026-11-09: bold heads and key words reach the phone)
 
   it('a long bold message splits outside every tag, each part balanced', () => {
     const md = `Senden beklenenler:\n- **${'Çok önemli kalın bir cümle. '.repeat(250)}**`;
-    const parts = toTelegramMessages(md);
+    const parts = toTelegramMessages(md, { lang: 'tr' });
     expect(parts.length).toBeGreaterThan(1);
     for (const p of parts) {
       expect(p.length).toBeLessThanOrEqual(4096);
@@ -239,7 +239,7 @@ describe('readable on a phone (owner 2026-11-10)', () => {
   const NB = '    ';
 
   it('a sub-item gets its own marker and an indent Telegram keeps; a top item keeps the bullet', () => {
-    const html = markdownToTelegramHtml(UPSELL_MD, { fold: false });
+    const html = markdownToTelegramHtml(UPSELL_MD, { lang: 'tr', fold: false });
     expect(html).toContain(`\n${NB}◦ 50 çok satan kitabın infografik özetleri: ilk ay 19,99 $`);
     expect(html).toContain('\n• <b>Liven:</b> Üç teklif var:');
     // No sub-item is drawn with leading ASCII spaces (Telegram trims them) or the parent's bullet.
@@ -247,45 +247,45 @@ describe('readable on a phone (owner 2026-11-10)', () => {
   });
 
   it('a group with sub-items is followed by a blank line, and a bold head never sticks to the line above', () => {
-    const html = markdownToTelegramHtml(UPSELL_MD, { fold: false });
+    const html = markdownToTelegramHtml(UPSELL_MD, { lang: 'tr', fold: false });
     expect(html).toContain(`${NB}◦ Kendini tanıma çalışma kitabı: tek seferlik 9,99 $\n\n• <b>Liven:</b>`);
     expect(html).toContain(`${NB}◦ 29,99 $'lık ömür boyu erişim\n\nYani ikisi de`);
     expect(html.startsWith('<b>İadeler: Liven parayı geri veriyor, Headway reddetti.</b>\n• <b>Liven:</b>')).toBe(true);
-    expect(markdownToTelegramHtml('Giriş satırı\n## Sonuç\nTamam', { fold: false })).toBe('Giriş satırı\n\n<b>Sonuç</b>\nTamam');
+    expect(markdownToTelegramHtml('Giriş satırı\n## Sonuç\nTamam', { lang: 'tr', fold: false })).toBe('Giriş satırı\n\n<b>Sonuç</b>\nTamam');
   });
 
   it('a third level gets its own marker and a deeper indent', () => {
-    expect(markdownToTelegramHtml('- a\n  - b\n    - c', { fold: false })).toBe(`• a\n${NB}◦ b\n${NB}${NB}▪ c`);
+    expect(markdownToTelegramHtml('- a\n  - b\n    - c', { lang: 'tr', fold: false })).toBe(`• a\n${NB}◦ b\n${NB}${NB}▪ c`);
   });
 
   it('a long routine or member result keeps its opening paragraphs open and folds the rest into one expandable quote', () => {
     const para = (n: number) => `Paragraf ${n}: ${'Çalışma kitabı ve ömür boyu erişim satıyorlar. '.repeat(5)}`;
     const md = [1, 2, 3, 4, 5, 6].map(para).join('\n\n');
-    const html = markdownToTelegramHtml(md, { fold: true });
+    const html = markdownToTelegramHtml(md, { lang: 'tr', fold: true });
     expect(html.startsWith('Paragraf 1:')).toBe(true);
     expect(html).toContain('\n\n<blockquote expandable>Paragraf ');
     expect(html.endsWith('</blockquote>')).toBe(true);
     // Every word is still there, in order.
-    expect(html.replace(/<\/?blockquote[^>]*>/g, '')).toBe(markdownToTelegramHtml(md, { fold: false }));
+    expect(html.replace(/<\/?blockquote[^>]*>/g, '')).toBe(markdownToTelegramHtml(md, { lang: 'tr', fold: false }));
   });
 
   it('never folds a short answer, code, or a quote', () => {
-    expect(markdownToTelegramHtml('Kısa cevap.\n\nİkinci satır.', { fold: true })).not.toContain('<blockquote');
+    expect(markdownToTelegramHtml('Kısa cevap.\n\nİkinci satır.', { lang: 'tr', fold: true })).not.toContain('<blockquote');
     const withCode = `${'Uzun satır burada. '.repeat(40)}\n\n${'İkinci paragraf. '.repeat(40)}\n\n\`\`\`\nnpm test\n\`\`\``;
-    expect(markdownToTelegramHtml(withCode, { fold: true })).not.toContain('expandable');
+    expect(markdownToTelegramHtml(withCode, { lang: 'tr', fold: true })).not.toContain('expandable');
   });
 
   it('what the Super writes him never folds, whatever its length (owner 2026-11-11): folding is opt-in', () => {
     const md = Array.from({ length: 8 }, (_, i) => `Paragraf ${i}: ${'Upsell ekranlarında çalışma kitabı satıyorlar. '.repeat(6)}`).join('\n\n');
-    expect(markdownToTelegramHtml(md)).not.toContain('<blockquote');
-    for (const part of toTelegramMessages(md)) expect(part).not.toContain('expandable');
+    expect(markdownToTelegramHtml(md, { lang: 'tr' })).not.toContain('<blockquote');
+    for (const part of toTelegramMessages(md, { lang: 'tr' })) expect(part).not.toContain('expandable');
   });
 
   it('never folds inside a code block or a quote that has a blank line in it (Telegram would refuse the nesting)', () => {
     const para = 'Bu paragraf katlamanın hemen ardından gelir ve uzundur. '.repeat(8);
     const code = `\`\`\`ts\nfunction a() { return ${'1 + '.repeat(50)}1; }\n\nfunction b() { return ${'2 + '.repeat(80)}2; }\n\`\`\``;
     for (const md of [`Şöyle değiştirdim:\n\n${code}\n\n${para}\n\n${para}`, `Alıntı:\n\n> ${'bir '.repeat(60)}\n>\n> ${'iki '.repeat(80)}\n\n${para}\n\n${para}`]) {
-      const html = markdownToTelegramHtml(md, { fold: true });
+      const html = markdownToTelegramHtml(md, { lang: 'tr', fold: true });
       const at = html.indexOf('<blockquote expandable>');
       if (at >= 0) {
         const before = html.slice(0, at);
@@ -296,16 +296,16 @@ describe('readable on a phone (owner 2026-11-10)', () => {
   });
 
   it('a continuation line under a list item keeps the next sub-item at its level', () => {
-    expect(markdownToTelegramHtml('- ana madde\n  devam satırı\n  - alt madde', { fold: false })).toBe(`• ana madde\n  devam satırı\n${NB}◦ alt madde`);
+    expect(markdownToTelegramHtml('- ana madde\n  devam satırı\n  - alt madde', { lang: 'tr', fold: false })).toBe(`• ana madde\n  devam satırı\n${NB}◦ alt madde`);
   });
 
   it('a list nested with four spaces per level reads one level deep', () => {
-    expect(markdownToTelegramHtml('- a\n    - b\n        - c\n- d', { fold: false })).toBe(`• a\n${NB}◦ b\n${NB}${NB}▪ c\n\n• d`);
+    expect(markdownToTelegramHtml('- a\n    - b\n        - c\n- d', { lang: 'tr', fold: false })).toBe(`• a\n${NB}◦ b\n${NB}${NB}▪ c\n\n• d`);
   });
 
   it('a folded answer over 4096 splits with the expandable quote reopened, Turkish intact', () => {
     const md = Array.from({ length: 20 }, (_, i) => `Bölüm ${i}: ${TR.repeat(6)}`).join('\n\n');
-    const parts = toTelegramMessages(md, { fold: true });
+    const parts = toTelegramMessages(md, { lang: 'tr', fold: true });
     expect(parts.length).toBeGreaterThan(1);
     for (const p of parts.slice(1)) expect(p.startsWith('<blockquote expandable>')).toBe(true);
     for (const p of parts) expect(p.length).toBeLessThanOrEqual(4096);
@@ -356,40 +356,40 @@ const EGE_2203 = [
 
 describe('B2: every element with one job (owner 2026-11-14)', () => {
   it('a list never glues to the sentences around it, the screenshot wall included', () => {
-    expect(markdownToTelegramHtml('Selam Mehmet, Ege burada.\n- Tartı verisi yok\n- Bugün: A seansı\nBu ilk keşif seansı.'))
+    expect(markdownToTelegramHtml('Selam Mehmet, Ege burada.\n- Tartı verisi yok\n- Bugün: A seansı\nBu ilk keşif seansı.', { lang: 'tr' }))
       .toBe('Selam Mehmet, Ege burada.\n\n• Tartı verisi yok\n• Bugün: A seansı\n\nBu ilk keşif seansı.');
   });
 
   it('a line that leads into its list keeps it: a colon, or a bold head with a note beside it', () => {
-    expect(markdownToTelegramHtml('Paralel koşu sürüyor.\nKuyrukta 8 video var:\n- a\n- b')).toBe('Paralel koşu sürüyor.\nKuyrukta 8 video var:\n• a\n• b');
-    expect(markdownToTelegramHtml('**Aldım** (14 video)\n- a')).toBe('<b>Aldım</b> (14 video)\n• a');
+    expect(markdownToTelegramHtml('Paralel koşu sürüyor.\nKuyrukta 8 video var:\n- a\n- b', { lang: 'tr' })).toBe('Paralel koşu sürüyor.\nKuyrukta 8 video var:\n• a\n• b');
+    expect(markdownToTelegramHtml('**Aldım** (14 video)\n- a', { lang: 'tr' })).toBe('<b>Aldım</b> (14 video)\n• a');
   });
 
   it('a quote opening with **Ayrıntı** opens folded; a speaker quote stays open', () => {
-    expect(markdownToTelegramHtml('> **Ayrıntı**\n> uzun detay')).toBe('<blockquote expandable><b>Ayrıntı</b>\nuzun detay</blockquote>');
-    expect(markdownToTelegramHtml('> **Details**\n> long detail')).toContain('<blockquote expandable>');
-    expect(markdownToTelegramHtml('> **Ege Fitness**\n> Hayat bir maç.')).toBe('<blockquote><b>Ege Fitness</b>\nHayat bir maç.</blockquote>');
+    expect(markdownToTelegramHtml('> **Ayrıntı**\n> uzun detay', { lang: 'tr' })).toBe('<blockquote expandable><b>Ayrıntı</b>\nuzun detay</blockquote>');
+    expect(markdownToTelegramHtml('> **Details**\n> long detail', { lang: 'tr' })).toContain('<blockquote expandable>');
+    expect(markdownToTelegramHtml('> **Ege Fitness**\n> Hayat bir maç.', { lang: 'tr' })).toBe('<blockquote><b>Ege Fitness</b>\nHayat bir maç.</blockquote>');
     // A lone head with nothing under it is no fold.
-    expect(markdownToTelegramHtml('> **Ayrıntı**')).toBe('<blockquote><b>Ayrıntı</b></blockquote>');
+    expect(markdownToTelegramHtml('> **Ayrıntı**', { lang: 'tr' })).toBe('<blockquote><b>Ayrıntı</b></blockquote>');
   });
 
   it('code and a command block reach the phone as code', () => {
-    expect(markdownToTelegramHtml('- `_dream_context/tmp/rapor.html`')).toBe('• <code>_dream_context/tmp/rapor.html</code>');
-    expect(markdownToTelegramHtml("Mac'te kur:\n```bash\nnpm i -g ./x.tgz\n```")).toBe("Mac'te kur:\n<pre><code class=\"language-bash\">npm i -g ./x.tgz</code></pre>");
+    expect(markdownToTelegramHtml('- `_dream_context/tmp/rapor.html`', { lang: 'tr' })).toBe('• <code>_dream_context/tmp/rapor.html</code>');
+    expect(markdownToTelegramHtml("Mac'te kur:\n```bash\nnpm i -g ./x.tgz\n```", { lang: 'tr' })).toBe("Mac'te kur:\n<pre><code class=\"language-bash\">npm i -g ./x.tgz</code></pre>");
   });
 
   it('a table becomes one bullet per row (Telegram draws none)', () => {
-    expect(markdownToTelegramHtml('| Ürün | Fiyat | Dönem |\n|---|---|---|\n| Liven | 19,99 $ | ay |\n| Headway | 9,99 $ | hafta |'))
+    expect(markdownToTelegramHtml('| Ürün | Fiyat | Dönem |\n|---|---|---|\n| Liven | 19,99 $ | ay |\n| Headway | 9,99 $ | hafta |', { lang: 'tr' }))
       .toBe('• Liven: Fiyat 19,99 $ · Dönem ay\n• Headway: Fiyat 9,99 $ · Dönem hafta');
   });
 
   it('the two Ege replies draw as the agreed B2 look', () => {
-    const a = markdownToTelegramHtml(EGE_2154);
+    const a = markdownToTelegramHtml(EGE_2154, { lang: 'tr' });
     expect(a.startsWith("<b>Karakterimi Ege Fitness'a göre yeniden yazdım, onayını bekliyor</b> 🤙\n\n<b>Kim</b>\n• Ege Cinel")).toBe(true);
     expect(a).toContain('<b>Aldım</b> (14 video okudum)\n• Açılış');
     expect(a).toContain('<blockquote><b>Ege Fitness</b>\nHayat bir maç. Yenilgiyi kabul ederim, denememeyi asla.</blockquote>\n\n<b>Almadım</b>');
     expect(a.endsWith('• AI Team sayfasında yeni soulu onayla\n\nHaydi bakalım: bugün tartı + A seansı. Ege Fitness out, peace.')).toBe(true);
-    const b = markdownToTelegramHtml(EGE_2203);
+    const b = markdownToTelegramHtml(EGE_2203, { lang: 'tr' });
     expect(b).toContain('<b>Sonra</b>\n• Karakter analizini güncelleyip buraya yazarım\n<blockquote expandable><b>Ayrıntı</b>\nParalel koşu');
     expect(b.endsWith('</blockquote>\n\nHaydi bakalım.')).toBe(true);
     for (const html of [a, b]) expect(splitTelegramHtml(html)).toHaveLength(1);
@@ -399,25 +399,25 @@ describe('B2: every element with one job (owner 2026-11-14)', () => {
 describe('local links never reach the phone as markup', () => {
   it('a link to a local file shows its label only', () => {
     const md = 'Hazır: [Super ekranı v3 videosu](_dream_context/tmp/super/super-jakob-v3/super-jakob-v3-tg.mp4) aşağıda.';
-    const out = markdownToTelegramHtml(md, { blocks: 'hub' });
+    const out = markdownToTelegramHtml(md, { lang: 'tr', blocks: 'hub' });
     expect(out).toBe('Hazır: Super ekranı v3 videosu aşağıda.');
     expect(out).not.toContain('](');
     expect(out).not.toContain('_dream_context/');
   });
   it('absolute, file: and spaced paths too', () => {
     for (const t of ['/Users/x/a.png', 'file:///Users/x/a.png', '<docs/my file.pdf>', '#bolum']) {
-      expect(markdownToTelegramHtml(`[Şu dosya](${t})`)).toBe('Şu dosya');
+      expect(markdownToTelegramHtml(`[Şu dosya](${t})`, { lang: 'tr' })).toBe('Şu dosya');
     }
   });
   it('an https link stays a link', () => {
-    expect(markdownToTelegramHtml('[site](https://example.com/a)')).toBe('<a href="https://example.com/a">site</a>');
+    expect(markdownToTelegramHtml('[site](https://example.com/a)', { lang: 'tr' })).toBe('<a href="https://example.com/a">site</a>');
   });
   it('a local picture leaks no path in the text', () => {
-    const out = markdownToTelegramHtml('Bak ![ekran](tmp/ekran.png) şuna', { blocks: 'hub' });
+    const out = markdownToTelegramHtml('Bak ![ekran](tmp/ekran.png) şuna', { lang: 'tr', blocks: 'hub' });
     expect(out).not.toContain('tmp/ekran.png');
     expect(out).not.toContain('](');
   });
   it('a link written in backticks stays as written', () => {
-    expect(markdownToTelegramHtml('`[a](docs/a.md)`')).toBe('<code>[a](docs/a.md)</code>');
+    expect(markdownToTelegramHtml('`[a](docs/a.md)`', { lang: 'tr' })).toBe('<code>[a](docs/a.md)</code>');
   });
 });

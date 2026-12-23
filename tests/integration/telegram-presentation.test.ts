@@ -31,7 +31,7 @@ let unwire: Array<() => void>; let clock: number; let hubFrames: Record<string, 
 const drained = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 
 async function writeState(extra: Record<string, unknown>): Promise<void> {
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ...extra }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true, ...extra }));
   resetSuperIndex();
   await readSuperState(root);
 }

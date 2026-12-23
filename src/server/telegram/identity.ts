@@ -21,6 +21,8 @@ import { resolveAutomationPhoto, resolveGlobalAgentPhoto } from '../../lib/autom
 import { bindingDir, readTelegramJson, writeTelegramJson } from '../../lib/telegram/config.js';
 import type { TelegramScope, TelegramTarget } from '../../lib/telegram/contract.js';
 import type { TelegramTransport } from '../../lib/telegram/transport.js';
+import { both } from '../../lib/telegram/both.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 
 /** Telegram's limits (Bot API: name 0-64, short description 0-120, description 0-512). */
 export const TG_NAME_MAX = 64;
@@ -49,6 +51,22 @@ export interface MemberIdentity {
   photo: string | null;
 }
 
+/** The profile a bot shows, in its owner's language. */
+const PROFILE_LINES = both({
+  tr: {
+    projectAgent: (name: string) => `${name} projesinin ajanı.`,
+    member: (project: string) => (project ? `${project} projesinin AI Team üyesi` : 'AI Team üyesi'),
+    ownerOnly: 'Yalnız sahibine cevap verir.',
+    ownerOnlyChat: "Yalnız sahibine cevap verir; yazdığın Mac'teki proje sohbetine gider.",
+  },
+  en: {
+    projectAgent: (name: string) => `The agent of the ${name} project.`,
+    member: (project: string) => (project ? `AI Team member of the ${project} project` : 'AI Team member'),
+    ownerOnly: 'Answers only its owner.',
+    ownerOnlyChat: "Answers only its owner; what you write goes to the project's chat on the Mac.",
+  },
+});
+
 /**
  * What a target's bot should carry. The Super keeps `Super · <project>`; a member takes its title
  * (the role after a `·` in it becomes the short line). Null when the member cannot be read.
@@ -56,16 +74,18 @@ export interface MemberIdentity {
 export function identityFor(
   where: { scope: TelegramScope; target: TelegramTarget; contextRoot: string | null; projectName: string },
   home: string,
+  lang: RoomLang,
 ): MemberIdentity | null {
   const project = where.projectName;
+  const W = PROFILE_LINES[lang];
   if (where.target === 'super') {
     // The project's main agent IS the project (owner 2026-12-13, `agent-identity.ts`): its name and
     // its logo, never "Super".
     const name = agentDisplayName({ target: 'super', projectName: project });
     return {
       name: clip(name, TG_NAME_MAX),
-      shortDescription: clip(`${name} projesinin ajanı.`, TG_SHORT_MAX),
-      description: clip(`${name} projesinin ajanı. Yalnız sahibine cevap verir; yazdığın Mac'teki proje sohbetine gider.`, TG_DESC_MAX),
+      shortDescription: clip(W.projectAgent(name), TG_SHORT_MAX),
+      description: clip(`${W.projectAgent(name)} ${W.ownerOnlyChat}`, TG_DESC_MAX),
       photo: where.contextRoot ? agentPictureFile(where.contextRoot, 'super') : null,
     };
   }
@@ -79,7 +99,7 @@ export function identityFor(
   if (!agent) return null;
   const title = agent.title.trim() || where.target;
   const role = title.includes('·') ? title.slice(title.indexOf('·') + 1).trim() : '';
-  const team = project ? `${project} projesinin AI Team üyesi` : 'AI Team üyesi';
+  const team = W.member(project);
   let photo: string | null = null;
   // A global agent's photo lives in its home on this machine, so its bot has one in every project.
   if (agent.scope === 'global') photo = resolveGlobalAgentPhoto(where.target, agent.photo, home);
@@ -89,7 +109,7 @@ export function identityFor(
   return {
     name: clip(title, TG_NAME_MAX),
     shortDescription: clip(role ? `${role} · ${team}.` : `${team}.`, TG_SHORT_MAX),
-    description: clip(`${title}: ${team}. Yalnız sahibine cevap verir.`, TG_DESC_MAX),
+    description: clip(`${title}: ${team}. ${W.ownerOnly}`, TG_DESC_MAX),
     photo,
   };
 }
@@ -103,7 +123,7 @@ export function roomIdentity(
   where: { scope: TelegramScope; target: TelegramTarget; contextRoot: string | null; projectName: string },
   home: string,
 ): { botName: string; roleLine: string } {
-  if (where.target === 'super') return { botName: identityFor(where, home)?.name ?? 'Super', roleLine: '' };
+  if (where.target === 'super') return { botName: identityFor(where, home, 'en')?.name ?? 'Super', roleLine: '' };
   return { botName: where.target, roleLine: where.projectName ? `${where.projectName} projesinin AI Team üyesi.` : 'AI Team üyesi.' };
 }
 
@@ -112,7 +132,7 @@ export function displayNameFor(
   where: { scope: TelegramScope; target: TelegramTarget; contextRoot: string | null; projectName: string },
   home: string,
 ): string {
-  return identityFor(where, home)?.name ?? clip(where.target, TG_NAME_MAX);
+  return identityFor(where, home, 'en')?.name ?? clip(where.target, TG_NAME_MAX);
 }
 
 // ─── What was last set ──────────────────────────────────────────────────────
@@ -189,7 +209,7 @@ export const sipsToJpeg: JpegConverter = async (bytes) => {
  * Returns the issue left (or undefined when everything is in place).
  */
 export async function syncBotIdentity(
-  bot: { scope: TelegramScope; target: TelegramTarget; botId: number; transport: TelegramTransport; contextRoot: string | null; projectName: string },
+  bot: { scope: TelegramScope; target: TelegramTarget; botId: number; transport: TelegramTransport; contextRoot: string | null; projectName: string; lang: RoomLang },
   home: string,
   toJpeg: JpegConverter = sipsToJpeg,
   /** False once the binding is removed or replaced: nothing more is sent or written. */
@@ -197,7 +217,7 @@ export async function syncBotIdentity(
 ): Promise<IdentityIssue | undefined> {
   let file: string;
   try { file = join(bindingDir(bot.scope, bot.target, home), 'identity.json'); } catch { return undefined; }
-  const want = identityFor(bot, home);
+  const want = identityFor(bot, home, bot.lang);
   if (!want) return undefined;
   const state = readState(file, home, bot.botId);
   const before = JSON.stringify(state);

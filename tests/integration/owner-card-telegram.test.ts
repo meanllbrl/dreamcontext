@@ -23,7 +23,7 @@ import { emptySuperState, OWNER_CARD_TELEGRAM_LINE, OWNER_CARD_TELEGRAM_RUN_MAC_
 import { announceOwnerHead, _resetOwnerQuestions } from '../../src/lib/super/owner-question.js';
 import { afterSuperWrite } from '../../src/lib/super/inbox.js';
 import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
-import { OWNER_CARD_NOT_NEEDED_LABEL, OWNER_CARD_REMIND_LABEL, OWNER_CARD_REMIND_TITLE, OWNER_CARD_RUN_LABEL } from '../../src/lib/telegram/contract.js';
+import { OWNER_CARD_SAYS } from '../../src/lib/telegram/contract.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
 import { noteOwnerAtMac, setOwnerCardRemindBanner } from '../../src/lib/telegram/back-at-mac.js';
 import { _resetCardsForTests, cardHandleOf, listCards, noteAssistantCards, setCardsHomeForTests } from '../../src/lib/cards/records.js';
@@ -67,7 +67,7 @@ function childItem(spec: typeof RUN = RUN): { item: Record<string, unknown>; loo
 }
 
 async function writeState(extra: Record<string, unknown>): Promise<void> {
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, children: { [CHILD]: { sessionId: CHILD, brief: 'Deploy the API', adopted: false, startedAt: 1 } }, ...extra }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true, children: { [CHILD]: { sessionId: CHILD, brief: 'Deploy the API', adopted: false, startedAt: 1 } }, ...extra }));
   resetSuperIndex();
   await readSuperState(root);
 }
@@ -115,28 +115,28 @@ async function sendChildCard(spec: typeof RUN = RUN, over: Partial<OwnerCardLook
   registerOwnerItemCloser(async (l) => { closer.push(l.itemId); return true; });
   await writeState({ queue: [item] });
   announceOwnerHead(() => vault, await readSuperState(root), item as never);
-  await vi.waitFor(() => expect(msgWith(OWNER_CARD_REMIND_LABEL)).toBeTruthy());
+  await vi.waitFor(() => expect(msgWith(OWNER_CARD_SAYS.tr.remind)).toBeTruthy());
   return { lookup };
 }
 
 describe('a child\'s owner card on Telegram', () => {
   it('a card whose record cannot be read: the job, the command, the Mac line, Remind and Not needed; no Run', async () => {
     await sendChildCard();
-    const m = msgWith(OWNER_CARD_REMIND_LABEL)!;
+    const m = msgWith(OWNER_CARD_SAYS.tr.remind)!;
     const html = String(m.params.text);
     expect(html).toContain('Deploy the API');
     expect(html).toContain(`<pre>${RUN.command}</pre>`);
-    expect(html).toContain(RUN_LINES.childMacOnly);
+    expect(html).toContain(RUN_LINES.tr.childMacOnly);
     const labels = JSON.stringify(m.params.reply_markup);
-    expect(labels).toContain(OWNER_CARD_REMIND_LABEL);
-    expect(labels).toContain(OWNER_CARD_NOT_NEEDED_LABEL);
+    expect(labels).toContain(OWNER_CARD_SAYS.tr.remind);
+    expect(labels).toContain(OWNER_CARD_SAYS.tr.notNeeded);
     expect(labels).not.toContain('Çalıştır');
     expect(labels).not.toContain('"url"');
   });
 
   it('Gerek yok closes the item through the server; the reused button does nothing', async () => {
     await sendChildCard();
-    const m = msgWith(OWNER_CARD_NOT_NEEDED_LABEL)!;
+    const m = msgWith(OWNER_CARD_SAYS.tr.notNeeded)!;
     tap(m, 1);
     await vi.waitFor(() => expect(closer).toEqual(['owner-1']));
     tap(m, 1);
@@ -146,21 +146,21 @@ describe('a child\'s owner card on Telegram', () => {
 
   it('a button tapped from an unbound chat does nothing', async () => {
     await sendChildCard();
-    tap(msgWith(OWNER_CARD_NOT_NEEDED_LABEL)!, 1, 999);
+    tap(msgWith(OWNER_CARD_SAYS.tr.notNeeded)!, 1, 999);
     await drained(); await drained();
     expect(closer).toEqual([]);
   });
 
   it('Remind marks the item; the next owner-at-Mac raises ONE notification naming the card, then none', async () => {
     await sendChildCard();
-    tap(msgWith(OWNER_CARD_REMIND_LABEL)!, 0);
+    tap(msgWith(OWNER_CARD_SAYS.tr.remind)!, 0);
     await vi.waitFor(async () => {
       const s = await readSuperState(root);
       expect(s.queue.find((q) => q.id === 'owner-1')?.remindAt).toBeGreaterThan(0);
     });
     noteOwnerAtMac();
     await vi.waitFor(() => expect(banners).toHaveLength(1));
-    expect(banners[0].title).toBe(OWNER_CARD_REMIND_TITLE);
+    expect(banners[0].title).toBe(OWNER_CARD_SAYS.tr.remindTitle);
     expect(banners[0].body).toContain(RUN.command);
     noteOwnerAtMac();
     await drained(); await drained();
@@ -175,7 +175,7 @@ describe('a child\'s owner card on Telegram', () => {
       { kind: 'run', sessionId: CHILD, cardRef: lookup.handle.cardRef, singleUse: true },
       { cmdHash: createHash('sha256').update(RUN.command).digest('hex'), cardId: 'login' });
     tap(msgWith('Çalıştır, çıktıyı')!, 0);
-    const answered = () => [...tg.sent('answerCallbackQuery'), ...tg.sent('editMessageText')].some((c) => String(c.params.text ?? '').includes(RUN_LINES.notHere));
+    const answered = () => [...tg.sent('answerCallbackQuery'), ...tg.sent('editMessageText')].some((c) => String(c.params.text ?? '').includes(RUN_LINES.tr.notHere));
     await vi.waitFor(() => expect(answered()).toBe(true));
     expect(ptys).toBe(0);
   });
@@ -187,7 +187,7 @@ describe('a child\'s run card runs from Telegram (run-kart-telefon)', () => {
   async function sendRunnable(spec: typeof RUN = RUN, over: Partial<OwnerCardLookup> = {}) {
     noteAssistantCards(CHILD, vault, 'c1', fence(spec));
     const r = await sendChildCard(spec, over);
-    return { ...r, msg: msgWith(OWNER_CARD_REMIND_LABEL)! };
+    return { ...r, msg: msgWith(OWNER_CARD_SAYS.tr.remind)! };
   }
 
   it('AC1: ▶ Çalıştır with its folder above Remind and Not needed; a press runs once in the child\'s folder and holds the result for the child', async () => {
@@ -195,13 +195,13 @@ describe('a child\'s run card runs from Telegram (run-kart-telefon)', () => {
     const html = String(msg.params.text);
     expect(html).toContain(`<pre>${RUN.command}</pre>`);
     expect(html).toContain(`Klasör: <code>${basename(project)}</code>`);
-    expect(html).toContain(OWNER_CARD_TELEGRAM_LINE.run);
+    expect(html).toContain(OWNER_CARD_TELEGRAM_LINE.tr.run);
     const labels = (msg.params.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.flat().map((b) => b.text);
-    expect(labels).toEqual([OWNER_CARD_RUN_LABEL, OWNER_CARD_REMIND_LABEL, OWNER_CARD_NOT_NEEDED_LABEL]);
+    expect(labels).toEqual([OWNER_CARD_SAYS.tr.run, OWNER_CARD_SAYS.tr.remind, OWNER_CARD_SAYS.tr.notNeeded]);
     tap(msg, 0);
     await vi.waitFor(() => expect(ptys).toBe(1));
     expect(cwds.map((c) => realpathSync(c))).toEqual([realpathSync(project)]);
-    await vi.waitFor(() => expect(said(RUN_LINES.started(false))).toBe(true));
+    await vi.waitFor(() => expect(said(RUN_LINES.tr.started(false))).toBe(true));
     // The result is held for the child that asked (delivered at the exit), never for the Super.
     expect(readOwnerReceipts(lookup.target).some((e) => e.cardRef === lookup.handle.cardRef && e.kind === 'run')).toBe(true);
     // Single use: a second tap runs nothing more.
@@ -227,7 +227,7 @@ describe('a child\'s run card runs from Telegram (run-kart-telefon)', () => {
     const { msg } = await sendRunnable();
     noteAssistantCards(CHILD, vault, 'c2', fence({ ...RUN, command: 'gcloud auth login --other' }));
     tap(msg, 0);
-    await vi.waitFor(() => expect(said(RUN_LINES.childChanged)).toBe(true));
+    await vi.waitFor(() => expect(said(RUN_LINES.tr.childChanged)).toBe(true));
     expect(ptys).toBe(0);
   });
 
@@ -236,18 +236,18 @@ describe('a child\'s run card runs from Telegram (run-kart-telefon)', () => {
     const s = await readSuperState(root);
     await writeState({ queue: s.queue.map((q) => ({ ...q, state: 'done' })) });
     tap(msg, 0);
-    await vi.waitFor(() => expect(said(RUN_LINES.childChanged)).toBe(true));
+    await vi.waitFor(() => expect(said(RUN_LINES.tr.childChanged)).toBe(true));
     expect(ptys).toBe(0);
   });
 
   it('AC3: a card of another Super\'s child gets no Run, and a forged Run press for it runs nothing and says so', async () => {
     const { msg, lookup } = await sendRunnable(RUN, { superSession: '99999999-2222-4333-8444-555555555555' });
-    expect(JSON.stringify(msg.params.reply_markup)).not.toContain(OWNER_CARD_RUN_LABEL);
+    expect(JSON.stringify(msg.params.reply_markup)).not.toContain(OWNER_CARD_SAYS.tr.run);
     const ab = hub.superBindingOfVault(vault)!;
-    await hub.sendButtons(ab, 'sahte', [[OWNER_CARD_RUN_LABEL]], { kind: 'owner-card', sessionId: CHILD, cardRef: lookup.handle.cardRef, singleUse: true },
+    await hub.sendButtons(ab, 'sahte', [[OWNER_CARD_SAYS.tr.run]], { kind: 'owner-card', sessionId: CHILD, cardRef: lookup.handle.cardRef, singleUse: true },
       { item: 'owner-1', choices: ['run'], cmdHash: createHash('sha256').update(RUN.command).digest('hex'), root: project });
     tap([...tg.sent()].reverse().find((c) => String(c.params.text) === 'sahte')!, 0);
-    await vi.waitFor(() => expect(said(RUN_LINES.childNotHere)).toBe(true));
+    await vi.waitFor(() => expect(said(RUN_LINES.tr.childNotHere)).toBe(true));
     expect(ptys).toBe(0);
   });
 
@@ -269,14 +269,14 @@ describe('a child\'s run card runs from Telegram (run-kart-telefon)', () => {
     const mirror = { id: 'mirror-1', kind: 'member', of: 'owner', member: 'ege', answers: 'owner-m1', sessionId: CHILD, state: 'escalated', createdAt: 1, ownerText: RUN.why, card: item.card };
     const memberPath = superRecordPath(root, superIdOfMember('ege'));
     mkdirSync(dirname(memberPath), { recursive: true });
-    writeFileSync(memberPath, JSON.stringify({ ...emptySuperState(), session: MEMBER_SID, enabled: true, member: 'ege', children: { [CHILD]: { sessionId: CHILD, brief: 'Ege işi', adopted: false, startedAt: 1 } }, queue: [memberItem] }));
+    writeFileSync(memberPath, JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: MEMBER_SID, enabled: true, member: 'ege', children: { [CHILD]: { sessionId: CHILD, brief: 'Ege işi', adopted: false, startedAt: 1 } }, queue: [memberItem] }));
     registerOwnerCardLookup((sid, ref) => (sid === CHILD && ref === lookup.handle.cardRef ? { ...lookup, itemId: 'owner-m1', superSession: MEMBER_SID } : null));
     await writeState({ queue: [mirror] });
     const s = await readSuperState(root);
     expect(s.queue.find((q) => q.id === 'mirror-1')).toBeTruthy();
     announceOwnerHead(() => vault, s, s.queue.find((q) => q.id === 'mirror-1') as never);
-    await vi.waitFor(() => expect(msgWith(OWNER_CARD_RUN_LABEL)).toBeTruthy());
-    tap(msgWith(OWNER_CARD_RUN_LABEL)!, 0);
+    await vi.waitFor(() => expect(msgWith(OWNER_CARD_SAYS.tr.run)).toBeTruthy());
+    tap(msgWith(OWNER_CARD_SAYS.tr.run)!, 0);
     await vi.waitFor(() => expect(ptys).toBe(1));
   });
 
@@ -286,7 +286,7 @@ describe('a child\'s run card runs from Telegram (run-kart-telefon)', () => {
     setCardRootResolverForTests(async () => moved);
     try {
       tap(msg, 0);
-      await vi.waitFor(() => expect(said(RUN_LINES.childMacOnly)).toBe(true));
+      await vi.waitFor(() => expect(said(RUN_LINES.tr.childMacOnly)).toBe(true));
       expect(ptys).toBe(0);
     } finally {
       setCardRootResolverForTests(null);
@@ -296,13 +296,13 @@ describe('a child\'s run card runs from Telegram (run-kart-telefon)', () => {
 
   it('AC4: a command with a hidden character, or too long for the message, gets no Run and the Mac line', async () => {
     await sendRunnable({ ...RUN, command: 'gcloud auth​ login' });
-    let m = msgWith(OWNER_CARD_REMIND_LABEL)!;
-    expect(JSON.stringify(m.params.reply_markup)).not.toContain(OWNER_CARD_RUN_LABEL);
-    expect(String(m.params.text)).toContain(OWNER_CARD_TELEGRAM_RUN_MAC_LINE);
+    let m = msgWith(OWNER_CARD_SAYS.tr.remind)!;
+    expect(JSON.stringify(m.params.reply_markup)).not.toContain(OWNER_CARD_SAYS.tr.run);
+    expect(String(m.params.text)).toContain(OWNER_CARD_TELEGRAM_RUN_MAC_LINE.tr);
     _resetTelegramAsks(); _resetOwnerQuestions();
     await sendRunnable({ ...RUN, command: `echo ${'x'.repeat(5000)}` });
-    m = msgWith(OWNER_CARD_REMIND_LABEL)!;
-    expect(JSON.stringify(m.params.reply_markup)).not.toContain(OWNER_CARD_RUN_LABEL);
+    m = msgWith(OWNER_CARD_SAYS.tr.remind)!;
+    expect(JSON.stringify(m.params.reply_markup)).not.toContain(OWNER_CARD_SAYS.tr.run);
   });
 });
 
@@ -331,14 +331,14 @@ describe('the folder the message drew is the folder that runs (end review r2)', 
     try {
       tap(first, 0);
       const said = (line: string) => [...tg.sent('answerCallbackQuery'), ...tg.sent('editMessageText')].some((c) => String(c.params.text ?? '').includes(line));
-      await vi.waitFor(() => expect(said(RUN_LINES.folderAsked)).toBe(true));
+      await vi.waitFor(() => expect(said(RUN_LINES.tr.folderAsked)).toBe(true));
       expect(ptys).toBe(0);
       // One question naming the folder it is now, with Çalıştır / Vazgeç.
       await vi.waitFor(() => expect(msgWith('Vazgeç')).toBeTruthy());
       const ask = msgWith('Vazgeç')!;
-      expect(String(ask.params.text)).toContain(RUN_LINES.folderAsk(basename(moved)));
+      expect(String(ask.params.text)).toContain(RUN_LINES.tr.folderAsk(basename(moved)));
       tap(ask, 1);
-      await vi.waitFor(() => expect(said(RUN_LINES.cancelled)).toBe(true));
+      await vi.waitFor(() => expect(said(RUN_LINES.tr.cancelled)).toBe(true));
       expect(ptys).toBe(0);
     } finally {
       setCardRootResolverForTests(null);
@@ -369,7 +369,7 @@ describe('the folder-change question runs in the folder it named', () => {
       // Moved once more before the tap: the question is asked again, nothing runs.
       setCardRootResolverForTests(async () => again);
       tap(ask, 0);
-      await vi.waitFor(() => expect(tg.texts().some((t) => t.includes(RUN_LINES.folderAsk(basename(again))))).toBe(true));
+      await vi.waitFor(() => expect(tg.texts().some((t) => t.includes(RUN_LINES.tr.folderAsk(basename(again))))).toBe(true));
       expect(ptys).toBe(0);
       const ask2 = [...tg.sent()].reverse().find((c) => String(c.params.text).includes(basename(again)) && JSON.stringify(c.params.reply_markup ?? {}).includes('Vazgeç'))!;
       tap(ask2, 0);
@@ -396,8 +396,8 @@ describe('a Run button from before the folder was kept', () => {
     const old = [...tg.sent()].reverse().find((c) => String(c.params.text).includes('eski'))!;
     tap(old, 0);
     const said = (line: string) => [...tg.sent('answerCallbackQuery'), ...tg.sent('editMessageText')].some((c) => String(c.params.text ?? '').includes(line));
-    await vi.waitFor(() => expect(said(RUN_LINES.oldButton)).toBe(true));
-    expect(said(RUN_LINES.folderAsked)).toBe(false);
+    await vi.waitFor(() => expect(said(RUN_LINES.tr.oldButton)).toBe(true));
+    expect(said(RUN_LINES.tr.folderAsked)).toBe(false);
     expect(ptys).toBe(0);
   });
 });

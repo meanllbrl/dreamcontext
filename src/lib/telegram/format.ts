@@ -15,6 +15,8 @@
  * - `splitTelegramHtml`: ≤4096 per message, cut on a code-point boundary outside any tag or
  *   entity, open tags closed and reopened, so Turkish (and emoji) survive every split.
  */
+import { both } from './both.js';
+import type { RoomLang } from './room-lines.js';
 import { TG_TEXT_MAX } from './contract.js';
 import { MAC_LOGIN_TOKEN_PARAM } from '../handsfree/mac/contract.js';
 
@@ -90,7 +92,6 @@ export function scrubLoginToken(text: string): string {
 
 // ─── The Super's reply marks ────────────────────────────────────────────────
 
-const MARK_AT_LINE = /^[ \t]*<!--\s*re:([^\n>]*?)-->[ \t]*$/;
 const MARK_HEAD = /^[ \t]*<!--\s*re:([^\n>]*?)-->[ \t]*/;
 const FENCE_LINE = /^[ \t]*(```|~~~)/;
 const REF_RE = /^[0-9a-z]{6}$/;
@@ -144,28 +145,35 @@ function textOfHtml(html: string): string {
     .replace(/\s+/g, ' ').trim();
 }
 
+/** What stands for a block the phone cannot draw. */
+const FENCE_WORDS = both({
+  tr: { card: 'bir kart', diagram: 'bir diyagram', buttons: (n: number | null) => (n === null ? 'düğmeler' : `${n} düğme`), code: (lang: string) => (lang ? `${lang} kodu` : 'kod'), onMac: (what: string) => `Mac'te: ${what}`, picture: (name: string) => `Resim: ${name} (Mac'te)` },
+  en: { card: 'a card', diagram: 'a diagram', buttons: (n: number | null) => (n === null ? 'buttons' : `${n} ${n === 1 ? 'button' : 'buttons'}`), code: (lang: string) => (lang ? `${lang} code` : 'code'), onMac: (what: string) => `On the Mac: ${what}`, picture: (name: string) => `Picture: ${name} (on the Mac)` },
+});
+
 /** A one-line title for a fence the phone cannot draw. */
-export function fenceTitle(lang: string, body: string): string {
+export function fenceTitle(lang: string, body: string, owner: RoomLang): string {
+  const W = FENCE_WORDS[owner];
   if (lang === 'dream-html') {
     const h = /<(h[1-3])\b[^>]*>([\s\S]*?)<\/\1>/i.exec(body)
       ?? /class="[^"]*\bdc-(?:h1|h2|card-title|option-title)\b[^"]*"[^>]*>([\s\S]*?)</i.exec(body);
     const title = h ? textOfHtml(h[h.length - 1]) : '';
-    return title || 'bir kart';
+    return title || W.card;
   }
   if (lang === 'dream-view') {
     try {
       const v = JSON.parse(body) as { type?: string; title?: string; id?: string };
-      return v.title || v.id || v.type || 'bir kart';
-    } catch { return 'bir kart'; }
+      return v.title || v.id || v.type || W.card;
+    } catch { return W.card; }
   }
   if (lang === 'dream-actions') {
     try {
       const a = JSON.parse(body);
-      return Array.isArray(a) ? `${a.length} düğme` : 'düğmeler';
-    } catch { return 'düğmeler'; }
+      return Array.isArray(a) ? W.buttons(a.length) : W.buttons(null);
+    } catch { return W.buttons(null); }
   }
-  if (lang === 'mermaid') return 'bir diyagram';
-  return 'bir kart';
+  if (lang === 'mermaid') return W.diagram;
+  return W.card;
 }
 
 function isSilentView(lang: string, body: string): boolean {
@@ -182,6 +190,8 @@ function oneLine(text: string, max = 80): string {
 // ─── Markdown → Telegram HTML ───────────────────────────────────────────────
 
 export interface FormatOptions {
+  /** The language of the lines this adds itself ("On the Mac: …"). */
+  lang: RoomLang;
   /** Ordinary code fences: kept as <pre> (chat answers) or one "Mac'te" line (routine forwards, W6). */
   codeFences?: 'pre' | 'mac';
   /** Dream fences the hub draws itself (`blocks.ts`: dream-html pictures, dream-actions buttons,
@@ -380,11 +390,11 @@ export function imageName(img: Pick<MarkdownImage, 'alt' | 'src'>): string {
 }
 
 /** The text with its pictures rewritten: a web picture → a link; a local one → nothing in
- *  `'hub'` mode (the hub sends the picture itself after the text), else "Resim: name (Mac'te)".
+ *  `'hub'` mode (the hub sends the picture itself after the text), else one "on the Mac" line.
  *  A line left with nothing but its list marker goes. */
 /** Where a removed picture stood, until the line is tidied (never in a written text). */
 const GONE = '\u0002';
-function picturesOut(md: string, mode: 'mac' | 'hub'): string {
+function picturesOut(md: string, mode: 'mac' | 'hub', lang: RoomLang): string {
   return mapProseLines(md, (line) => {
     if (mode === 'hub' && DOC_LINE.test(line) && markdownFileLinks(line).length) return null;
     let touched = false;
@@ -402,7 +412,7 @@ function picturesOut(md: string, mode: 'mac' | 'hub'): string {
       touched = true;
       const name = imageName({ alt: alt ?? '', src: isWebSrc(raw) ? raw : localSrc(raw) });
       if (isWebSrc(raw)) return `[${name.replace(/[[\]]/g, '')}](${raw})`;
-      return mode === 'hub' ? GONE : `Resim: ${name} (Mac'te)`;
+      return mode === 'hub' ? GONE : FENCE_WORDS[lang].picture(name);
     });
     if (!touched) return next;
     // Markup that wrapped ONLY a removed picture (`**![a](p)**`, `~~…~~`, `==…==`) goes with it (a
@@ -416,8 +426,8 @@ function picturesOut(md: string, mode: 'mac' | 'hub'): string {
 }
 
 /** Markdown (a Super/member text) → Telegram HTML. Reply marks are stripped first. */
-export function markdownToTelegramHtml(md: string, opts: FormatOptions = {}): string {
-  const lines = picturesOut(stripReplyMarks(md), opts.blocks ?? 'mac').split('\n');
+export function markdownToTelegramHtml(md: string, opts: FormatOptions): string {
+  const lines = picturesOut(stripReplyMarks(md), opts.blocks ?? 'mac', opts.lang).split('\n');
   const out: string[] = [];
   // Readability on a phone (owner 2026-11-10, "okuması çok güç"; 2026-11-14, B2): a sub-item gets
   // its own marker and a visible indent, a heading never sticks to the line above it, and a list
@@ -459,9 +469,9 @@ export function markdownToTelegramHtml(md: string, opts: FormatOptions = {}): st
       const text = body.join('\n');
       if (DREAM_FENCES.has(lang)) {
         if (opts.blocks === 'hub' && hubDrawsFence(lang, text)) continue;
-        if (!isSilentView(lang, text)) push(`<i>Mac'te: ${escapeHtml(oneLine(fenceTitle(lang, text)))}</i>`, 'block');
+        if (!isSilentView(lang, text)) push(`<i>${escapeHtml(FENCE_WORDS[opts.lang].onMac(oneLine(fenceTitle(lang, text, opts.lang))))}</i>`, 'block');
       } else if (opts.codeFences === 'mac') {
-        push(`<i>Mac'te: ${escapeHtml(lang ? `${lang} kodu` : 'kod')}</i>`, 'block');
+        push(`<i>${escapeHtml(FENCE_WORDS[opts.lang].onMac(FENCE_WORDS[opts.lang].code(lang)))}</i>`, 'block');
       } else {
         push(lang ? `<pre><code class="language-${escapeHtml(lang)}">${escapeHtml(text)}</code></pre>` : `<pre>${escapeHtml(text)}</pre>`, 'block');
       }
@@ -626,7 +636,7 @@ export function quoteSafe(html: string): string {
 }
 
 /** The whole pipeline for one outbound text: redact, format, split. */
-export function toTelegramMessages(md: string, opts: FormatOptions = {}): string[] {
+export function toTelegramMessages(md: string, opts: FormatOptions): string[] {
   // A message with no visible text (a quote or strike that held only a picture the hub sends
   // itself) is not sent: Telegram refuses it, and that refusal would skip the pictures after it.
   return splitTelegramHtml(markdownToTelegramHtml(redactSecrets(md), opts)).filter((h) => telegramHtmlToPlain(h).trim() !== '');

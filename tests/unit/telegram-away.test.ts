@@ -8,9 +8,12 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
-import { AWAY_ENDED_LINE, AWAY_LINE, telegramAwayTick } from '../../src/lib/telegram/away.js';
+import { AWAY_LINES, telegramAwayTick } from '../../src/lib/telegram/away.js';
 import { bindingDir, readPollState, writeBinding } from '../../src/lib/telegram/config.js';
 import { statePathOf, telegramEndedPathOf } from '../../src/lib/handsfree/mac/session.js';
+import { SUPER_STATE_REL } from '../../src/lib/super/store.js';
+import { emptySuperState } from '../../src/lib/super/types.js';
+import { turkishRule as setOwnRule } from '../helpers/owner-rule.js';
 import type { PowerRunner } from '../../src/lib/handsfree/mac/power.js';
 
 const TOKEN = '123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -37,8 +40,29 @@ describe('app quit', () => {
     tg.push(TOKEN, { message_reaction: { chat: { id: 777, type: 'private' }, message_id: 5, user: { id: 777 }, new_reaction: [{ type: 'emoji', emoji: '👍' }] } });
     await telegramAwayTick(deps());
     await telegramAwayTick(deps());
-    expect(tg.texts()).toEqual([AWAY_LINE]);
+    expect(tg.texts()).toEqual([AWAY_LINES.en.away]);
     expect(readPollState(bindingDir(SCOPE, 'super', home), home).offset).toBe(0);
+  });
+
+  it("the bot's project is gone from the Mac: the language another project of his knows", async () => {
+    const other = join(home, 'other');
+    mkdirSync(join(other, '_dream_context', 'state'), { recursive: true });
+    writeFileSync(join(other, '_dream_context', SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' }));
+    mkdirSync(join(home, '.dreamcontext'), { recursive: true });
+    writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'other', path: other }] }));
+    tg.push(TOKEN, textUpdate(777, 'merhaba'));
+    await telegramAwayTick(deps());
+    expect(tg.texts()).toEqual([AWAY_LINES.tr.away]);
+  });
+
+  it("no project at all: his own language rule", async () => {
+    setOwnRule(home);
+    const old = process.env.HOME; process.env.HOME = home;
+    try {
+      tg.push(TOKEN, textUpdate(777, 'merhaba'));
+      await telegramAwayTick(deps());
+      expect(tg.texts()).toEqual([AWAY_LINES.tr.away]);
+    } finally { if (old === undefined) delete process.env.HOME; else process.env.HOME = old; }
   });
 
   it('a live server does nothing', async () => {
@@ -55,7 +79,7 @@ describe('app quit', () => {
     await telegramAwayTick(deps());
     await telegramAwayTick(deps());
     expect(restores).toBe(1);
-    expect(tg.texts().filter((t) => t === AWAY_ENDED_LINE)).toHaveLength(1);
+    expect(tg.texts().filter((t) => t === AWAY_LINES.en.ended)).toHaveLength(1);
     expect(JSON.parse(readFileSync(telegramEndedPathOf(home), 'utf8'))).toEqual({ startedAt: '2026-11-08T10:00:00.000Z' });
     expect(existsSync(statePathOf(home))).toBe(true); // the tick never clears state (F1)
   });
@@ -63,14 +87,13 @@ describe('app quit', () => {
 
 describe('W3 E6: a star tap while the app is quit', () => {
   it('answers the tap, says the stars were not recorded, records nothing; a tap that is no rating gets the plain line', async () => {
-    const { AWAY_RATE_LINE } = await import('../../src/lib/telegram/away.js');
-    tg.push(TOKEN, { callback_query: { id: 'cb-1', from: { id: 777 }, data: 's:0123456789abcdef:4', message: { message_id: 9, chat: { id: 777, type: 'private' } } } });
+        tg.push(TOKEN, { callback_query: { id: 'cb-1', from: { id: 777 }, data: 's:0123456789abcdef:4', message: { message_id: 9, chat: { id: 777, type: 'private' } } } });
     await telegramAwayTick(deps());
-    expect(tg.texts()).toEqual([AWAY_RATE_LINE]);
+    expect(tg.texts()).toEqual([AWAY_LINES.en.rate]);
     expect(tg.sent('answerCallbackQuery').map((c) => c.params.callback_query_id)).toEqual(['cb-1']);
     // Seen once: the next tick says nothing more for it.
     await telegramAwayTick(deps());
-    expect(tg.texts()).toEqual([AWAY_RATE_LINE]);
+    expect(tg.texts()).toEqual([AWAY_LINES.en.rate]);
     expect(readPollState(bindingDir(SCOPE, 'super', home), home).offset).toBe(0);
   });
 });

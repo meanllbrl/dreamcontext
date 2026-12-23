@@ -528,7 +528,7 @@ export class RoomRunner {
   }
 
   /** The same for a card met again (a tap, an answer): its own agent, else the bot its copy rides. */
-  private cardLang(card: Pick<AccessCard, 'bot' | 'copyBot' | 'room'>): Promise<RoomLang> {
+  private cardLang(card: Pick<AccessCard, 'bot' | 'copyBot' | 'room'>): RoomLang {
     const agent = this.registry.find(card.bot, card.room)?.agent;
     const ab = this.hub.active.get(copyBotOf(card) as never);
     return ownerLangOf(agent?.superRef() ?? (ab ? this.hub.superOf(ab) : null));
@@ -1702,7 +1702,7 @@ export class RoomRunner {
         const speak = this.deps.speak ?? this.hub.deps.speakSummary ?? ((t: string) => speakSummary(t, { home: this.hub.home, signal: AbortSignal.timeout(VOICE_DEADLINE_MS) }));
         r = await speak(v.text);
       } catch (e) { r = { ok: false, reason: 'failed', why: [causeFromError(e, { what: 'the voice' })] }; }
-      if (r.ok && await c.voice({ caption: voiceCaptionHtml(v), ogg: r.ogg, seconds: r.seconds }, thread, lang)) return { how: 'voice' };
+      if (r.ok && await c.voice({ caption: voiceCaptionHtml(v, lang ?? 'en'), ogg: r.ogg, seconds: r.seconds }, thread, lang)) return { how: 'voice' };
       why = r.ok ? `the voice was made but ${carrierName(c.kind)} did not take the audio` : voiceFailureWhy(r);
     }
     const asText = await this.sendLong(c, v.title ? `${v.title}\n${v.text}` : v.text, thread);

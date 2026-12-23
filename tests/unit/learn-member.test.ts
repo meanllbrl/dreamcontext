@@ -21,6 +21,9 @@ import { quoteCoversChange, resolveOwnerQuotes } from '../../src/lib/owner-quote
 import { buildMemberRulesBlock } from '../../src/lib/member-rules-block.js';
 import { MEMORY_WRITE_LINE } from '../../src/lib/agent-guidance.js';
 import { deliverForTurn, namesLanguage, newSinceLines, preferencesBlock, stampSession } from '../../src/lib/rules-delivery.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 /**
  * The member rule store (plan global-uye-ogrenme D1-D3, D9-D11; criteria 2, 3, 11, 12) and its

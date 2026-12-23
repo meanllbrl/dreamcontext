@@ -16,6 +16,8 @@
  * Text in v1: board, task, knowledge, agenda, team, chat, member, app/v1 insights,
  * and web / live browser (a public https page as a link line, never a picture).
  */
+import { both } from '../../lib/telegram/both.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { REFUSAL_WHY, readOutbound, type ClassifyOptions, type OutboundRefusal } from '../../lib/telegram/files.js';
 import { cleanTitle, webCardLine } from '../../lib/telegram/urls.js';
@@ -34,6 +36,8 @@ export type CardOut =
   | { kind: 'text'; line: string; title: string; button?: { text: string; url: string } };
 
 export interface CardContext {
+  /** The owner's language (`langOf`). */
+  lang: RoomLang;
   contextRoot: string;
   /** The Super chat whose window renders pictures. */
   sessionId: string;
@@ -60,13 +64,19 @@ const CONTENT_TYPE: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
   '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.webm': 'video/webm', '.pdf': 'application/pdf',
 };
-const KIND_WORD: Record<string, string> = {
-  task: 'Görev', knowledge: 'Bilgi', agenda: 'Gündem', team: 'Ekip işi', chat: 'Sohbet', member: 'Üye',
-  insight: 'Insight', board: 'Pano', whiteboard: 'Whiteboard', image: 'Resim', pdf: 'PDF', video: 'Video', web: 'Sayfa', browser: 'Tarayıcı',
-};
+const KIND_WORD = both<Record<string, string>>({
+  tr: {
+    task: 'Görev', knowledge: 'Bilgi', agenda: 'Gündem', team: 'Ekip işi', chat: 'Sohbet', member: 'Üye',
+    insight: 'Insight', board: 'Pano', whiteboard: 'Whiteboard', image: 'Resim', pdf: 'PDF', video: 'Video', web: 'Sayfa', browser: 'Tarayıcı',
+  },
+  en: {
+    task: 'Task', knowledge: 'Knowledge', agenda: 'Agenda', team: 'Team work', chat: 'Chat', member: 'Member',
+    insight: 'Insight', board: 'Board', whiteboard: 'Whiteboard', image: 'Picture', pdf: 'PDF', video: 'Video', web: 'Page', browser: 'Browser',
+  },
+});
 
-export function cardTitle(c: Pick<SuperContainer, 'kind' | 'ref' | 'title'>): string {
-  return cleanTitle(c.title || c.ref.split('/').pop() || KIND_WORD[c.kind] || c.kind);
+export function cardTitle(c: Pick<SuperContainer, 'kind' | 'ref' | 'title'>, lang: RoomLang): string {
+  return cleanTitle(c.title || c.ref.split('/').pop() || KIND_WORD[lang][c.kind] || c.kind);
 }
 
 /** A project-relative or absolute path read through H; the project root and nothing else. */
@@ -126,25 +136,52 @@ export function pageWithOwnAssets(ctx: Pick<CardContext, 'contextRoot' | 'isGitI
 }
 
 /** Why a picture the stage shows did not go (owner 2026-11-11: never a bare "(Mac'te)"). */
-export const NOT_SENT = {
-  secret: 'gizli bir kart açıkken resim gönderilmez; kart bitince tekrar iste',
-  format: 'bu biçim Telegram\'da açılmıyor, Mac\'te açık',
-  refused: 'Telegram\'a sığmadı ya da kabul edilmedi, Mac\'te açık',
-  drawn: 'çizilemedi, Mac\'te açık',
-  pdf: 'PDF\'e çevrilemedi, Mac\'te açık',
-} as const;
+export const NOT_SENT = both({
+  tr: {
+    secret: 'gizli bir kart açıkken resim gönderilmez; kart bitince tekrar iste',
+    format: 'bu biçim Telegram\'da açılmıyor, Mac\'te açık',
+    refused: 'Telegram\'a sığmadı ya da kabul edilmedi, Mac\'te açık',
+    drawn: 'çizilemedi, Mac\'te açık',
+    pdf: 'PDF\'e çevrilemedi, Mac\'te açık',
+  },
+  en: {
+    secret: 'no picture is sent while a secret card is open; ask again once it is done',
+    format: 'this format does not open on Telegram, it is open on the Mac',
+    refused: 'it did not fit on Telegram or was refused, it is open on the Mac',
+    drawn: 'it could not be drawn, it is open on the Mac',
+    pdf: 'it could not be turned into a PDF, it is open on the Mac',
+  },
+});
+const CARD_SAYS = both({
+  tr: {
+    card: 'Kart',
+    notSent: 'gönderilmedi',
+    copyFix: "; Super'den _dream_context/tmp/ içine kopyalamasını iste",
+    openOnMac: (title: string) => `Mac'te açık: ${title}`,
+    board: (title: string) => `Pano: ${title} (Mac'te)`,
+    boardCount: (notes: number, drawings: number) => `${notes} not, ${drawings} çizim`,
+  },
+  en: {
+    card: 'Card',
+    notSent: 'not sent',
+    copyFix: '; ask Super to copy it into _dream_context/tmp/',
+    openOnMac: (title: string) => `Open on the Mac: ${title}`,
+    board: (title: string) => `Board: ${title} (on the Mac)`,
+    boardCount: (notes: number, drawings: number) => `${notes} ${notes === 1 ? 'note' : 'notes'}, ${drawings} ${drawings === 1 ? 'drawing' : 'drawings'}`,
+  },
+});
 /** A refusal on a card the Super opened: why, and for a file he can get anyway, what to ask. */
-export function cardWhy(reason: OutboundRefusal): string {
-  const fix = reason === 'gitignored' || reason === 'outside_root' ? '; Super\'den _dream_context/tmp/ içine kopyalamasını iste' : '';
-  return `${REFUSAL_WHY[reason]}${fix}`;
+export function cardWhy(lang: RoomLang, reason: OutboundRefusal): string {
+  const fix = reason === 'gitignored' || reason === 'outside_root' ? CARD_SAYS[lang].copyFix : '';
+  return `${REFUSAL_WHY[lang][reason]}${fix}`;
 }
 /** "<Kind>: <title> (gönderilmedi: <why>)". */
-export function notSentLine(head: string, title: string, why: string): string {
-  return `${head}${title} (gönderilmedi: ${why})`;
+export function notSentLine(lang: RoomLang, head: string, title: string, why: string): string {
+  return `${head}${title} (${CARD_SAYS[lang].notSent}: ${why})`;
 }
 
-export function fileMedia(file: UploadFile, ext: string, title: string): MediaItem | null {
-  if (IMAGE_EXT.has(ext)) return { kind: 'photo', file, title: pictureTitle(file.data, title) };
+export function fileMedia(file: UploadFile, ext: string, title: string, lang: RoomLang): MediaItem | null {
+  if (IMAGE_EXT.has(ext)) return { kind: 'photo', file, title: pictureTitle(file.data, title, lang) };
   if (VIDEO_EXT.has(ext)) return { kind: 'video', file, title };
   if (ext === '.pdf') return { kind: 'document', file, title };
   return null;
@@ -157,7 +194,7 @@ export async function reportPdf(ctx: CardContext, ref: string, title: string): P
   const page = pageWithOwnAssets(ctx, f.file.data.toString('utf8'), f.rel);
   const pdf = await (ctx.renderPdf ?? renderPagePdf)(page);
   if (!pdf) return null;
-  const name = `${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 80) || 'sayfa'}.pdf`;
+  const name = `${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 80) || both({ tr: 'sayfa', en: 'page' })[ctx.lang]}.pdf`;
   return { kind: 'document', file: { name, data: pdf, contentType: 'application/pdf' }, title, source: page };
 }
 
@@ -166,7 +203,7 @@ function whiteboardLine(ctx: CardContext, c: SuperContainer, title: string): str
     const wb = readWhiteboard(ctx.contextRoot, c.ref);
     const live = wb.board.elements.filter((e) => !(e as { isDeleted?: boolean }).isDeleted);
     const notes = live.filter((e) => widgetPayloadOf(e)).length;
-    return `Whiteboard: ${title} · ${notes} not, ${live.length - notes} çizim`;
+    return `Whiteboard: ${title} · ${CARD_SAYS[ctx.lang].boardCount(notes, live.length - notes)}`;
   } catch {
     return `Whiteboard: ${title}`;
   }
@@ -174,48 +211,49 @@ function whiteboardLine(ctx: CardContext, c: SuperContainer, title: string): str
 
 /** One card, as Telegram gets it. Never throws: anything unexpected is its title line. */
 export async function cardOut(ctx: CardContext, c: SuperContainer): Promise<CardOut> {
-  const title = cardTitle(c);
+  const { lang } = ctx;
+  const title = cardTitle(c, lang);
   const text = (line: string, button?: { text: string; url: string }): CardOut => ({ kind: 'text', line, title, ...(button ? { button } : {}) });
   try {
     switch (c.kind) {
       case 'image': case 'video': case 'pdf': {
-        const head = `${KIND_WORD[c.kind]}: `;
-        if (!ctx.pictures) return text(notSentLine(head, title, NOT_SENT.secret));
+        const head = `${KIND_WORD[lang][c.kind]}: `;
+        if (!ctx.pictures) return text(notSentLine(lang, head, title, NOT_SENT[lang].secret));
         const f = readProjectFile(ctx, c.ref);
-        if (!f.ok) return text(notSentLine(head, title, cardWhy(f.reason)));
-        const m = fileMedia(f.file, f.ext, title);
-        return m ? { kind: 'media', items: [m], title } : text(notSentLine(head, title, NOT_SENT.format));
+        if (!f.ok) return text(notSentLine(lang, head, title, cardWhy(lang, f.reason)));
+        const m = fileMedia(f.file, f.ext, title, lang);
+        return m ? { kind: 'media', items: [m], title } : text(notSentLine(lang, head, title, NOT_SENT[lang].format));
       }
       case 'insight': {
         if (ctx.pictures && ctx.renderInsight) {
           const pngs = await ctx.renderInsight(c.id);
           if (pngs?.length) return { kind: 'media', items: pngs.map((p, i) => ({ kind: 'photo' as const, file: pngFile(`${c.ref}-${i + 1}`, p), title })), title };
         }
-        return text(notSentLine('Insight: ', title, ctx.pictures ? NOT_SENT.drawn : NOT_SENT.secret));
+        return text(notSentLine(lang, 'Insight: ', title, ctx.pictures ? NOT_SENT[lang].drawn : NOT_SENT[lang].secret));
       }
       case 'web': {
         const v = validateSuperWebUrl(c.ref);
         if (v.ok && v.kind === 'file') {
-          if (!ctx.pictures) return text(notSentLine('Sayfa: ', title, NOT_SENT.secret));
+          if (!ctx.pictures) return text(notSentLine(lang, `${KIND_WORD[lang].web}: `, title, NOT_SENT[lang].secret));
           const ext = extname(v.href).toLowerCase();
           if (ext === '.html' || ext === '.htm') {
             // A page the gate refuses says why; one it lets through that does not print, that.
             const gate = readProjectFile(ctx, v.href);
-            if (!gate.ok) return text(notSentLine('Sayfa: ', title, cardWhy(gate.reason)));
+            if (!gate.ok) return text(notSentLine(lang, `${KIND_WORD[lang].web}: `, title, cardWhy(lang, gate.reason)));
             const doc = await reportPdf(ctx, v.href, title);
-            return doc ? { kind: 'media', items: [doc], title } : text(notSentLine('Sayfa: ', title, NOT_SENT.pdf));
+            return doc ? { kind: 'media', items: [doc], title } : text(notSentLine(lang, `${KIND_WORD[lang].web}: `, title, NOT_SENT[lang].pdf));
           }
           const f = readProjectFile(ctx, v.href);
-          if (!f.ok) return text(notSentLine('Sayfa: ', title, cardWhy(f.reason)));
-          const m = fileMedia(f.file, f.ext, title);
-          return m ? { kind: 'media', items: [m], title } : text(`Mac'te açık: ${title}`);
+          if (!f.ok) return text(notSentLine(lang, `${KIND_WORD[lang].web}: `, title, cardWhy(lang, f.reason)));
+          const m = fileMedia(f.file, f.ext, title, lang);
+          return m ? { kind: 'media', items: [m], title } : text(CARD_SAYS[lang].openOnMac(title));
         }
-        const w = webCardLine(v.ok ? v.href : null, title, ctx.tunnelHost ?? null);
+        const w = webCardLine(v.ok ? v.href : null, title, ctx.tunnelHost ?? null, lang);
         return text(w.line, w.kind === 'link' && w.href ? { text: `🔗 ${w.host}`.slice(0, 64), url: w.href } : undefined);
       }
       case 'browser':
         // The live browser's address is never read here: "Mac'te açık" (Q3/Q4 null rule).
-        return text(webCardLine(null, title, null).line);
+        return text(webCardLine(null, title, null, lang).line);
       case 'whiteboard': {
         // The board as its pictures (2026-12-01): a text line here is why a Super showed the
         // owner a board's exported PNG instead of the live board, so his phone got a picture.
@@ -229,12 +267,12 @@ export async function cardOut(ctx: CardContext, c: SuperContainer): Promise<Card
         return text(whiteboardLine(ctx, c, title));
       }
       case 'board':
-        return text(`Pano: ${title} (Mac'te)`);
+        return text(CARD_SAYS[lang].board(title));
       default:
-        return text(`${KIND_WORD[c.kind] ?? 'Kart'}: ${title}`);
+        return text(`${KIND_WORD[lang][c.kind] ?? CARD_SAYS[lang].card}: ${title}`);
     }
   } catch {
-    return text(`${KIND_WORD[c.kind] ?? 'Kart'}: ${title}`);
+    return text(`${KIND_WORD[lang][c.kind] ?? CARD_SAYS[lang].card}: ${title}`);
   }
 }
 

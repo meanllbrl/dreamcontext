@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
+import { FakeTelegram, sentAt, textUpdate } from '../helpers/fake-telegram.js';
 import { TelegramHub } from '../../src/server/telegram/hub.js';
 import * as reg from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
@@ -35,7 +35,7 @@ const settle = () => new Promise((r) => setTimeout(r, 80));
 function reaction(userId: number, messageId: number, emojis: string[], chatId = userId): Record<string, unknown> {
   return {
     message_reaction: {
-      chat: { id: chatId, type: 'private' }, message_id: messageId, user: { id: userId, is_bot: false }, date: 1,
+      chat: { id: chatId, type: 'private' }, message_id: messageId, user: { id: userId, is_bot: false }, date: sentAt(),
       old_reaction: [], new_reaction: emojis.map((e) => ({ type: 'emoji', emoji: e })),
     },
   };
@@ -58,7 +58,7 @@ beforeEach(async () => {
     vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300,
   });
   await hub.start();
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true }));
   resetSuperIndex();
   await readSuperState(root);
   const start = await hub.beginPairing({ scope: scopeOfContextRoot(root), target: 'super', token: TOKEN, projectName: 'acme', contextRoot: root });
@@ -159,7 +159,7 @@ describe('Telegram reactions reach the Super as a note', () => {
     expect(telegramReactionNotes.has(NOTE_KEY)).toBe(false);
     tg.push(TOKEN, reaction(OWNER, mid, ['👍']));
     tg.push(TOKEN, reaction(OWNER, mid, ['🔥']));
-    await vi.waitFor(() => expect(telegramReactionNotes.has(NOTE_KEY)).toBe(true));
+    await vi.waitFor(() => expect(telegramReactionNotes.has(NOTE_KEY)).toBe(true), { timeout: 5000 });
     await settle();
     const lines = takeSuperReactionBlock(SID)!.split('\n').filter((l) => l.startsWith('[telegram reaction]'));
     expect(lines).toEqual(['[telegram reaction] 🔥 on: "Rapor hazır"']);

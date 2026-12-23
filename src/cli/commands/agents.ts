@@ -18,6 +18,8 @@ import {
   setAgentShared,
   updateAgent,
 } from '../../lib/agents/store.js';
+import { ownerLangOf } from '../../lib/super/owner-lang.js';
+import { both } from '../../lib/telegram/both.js';
 import type { AgentIdentityPatch, AgentPlacementPatch } from '../../lib/agents/types.js';
 import { assertCanSetPhoto, readPhotoFile, removeAgentPhotoFiles, storeAgentPhoto } from '../../lib/agents/photo.js';
 import { buildTree, flattenTree } from '../../lib/agents/tree.js';
@@ -81,15 +83,27 @@ const SELF_APPROVAL_ENVS = ['CLAUDECODE', AGENT_SELF_ENV, 'DREAMCONTEXT_AUTOMATI
 export const SELF_APPROVAL_REFUSAL =
   'Approving is the owner\'s step, and this is a Claude session or an agent run. He approves it on its card in the chat or on the AI Team page.';
 
+const AMENDED = both({
+  tr: {
+    removed: 'bir satır çıkarıldı', everywhere: 'her projede', here: 'bu projede',
+    waits: (what: string, where: string) => `Talimat değişikliği onayını bekliyor: "${what}" · ${where} · kartı onaylarsan geçerli olur`,
+    done: (what: string, where: string) => `Talimatım güncellendi: "${what}" · ${where} · yanlışsa "geri al" de`,
+  },
+  en: {
+    removed: 'a line was removed', everywhere: 'in every project', here: 'in this project',
+    waits: (what: string, where: string) => `A change to my instructions waits for your approval: "${what}" · ${where} · it applies once you approve the card`,
+    done: (what: string, where: string) => `My instructions were updated: "${what}" · ${where} · if it is wrong, say "undo"`,
+  },
+});
+
 /** The receipt line of a member's change to its own instruction (D8), in his language. */
 export function amendedReceipt(contextRoot: string, slug: string, a: { changes: { before: string; after: string }[]; waits?: true }): string {
+  const W = AMENDED[ownerLangOf({ root: contextRoot, id: 'main' })];
   const had = new Set(a.changes.flatMap((c) => c.before.split('\n').map((l) => l.trim())));
   const first = a.changes.flatMap((c) => c.after.split('\n').map((l) => l.trim())).find((l) => l && !had.has(l)) ?? '';
-  const what = first.length > 80 ? `${first.slice(0, 79)}…` : first || 'bir satır çıkarıldı';
-  const where = getAgent(contextRoot, slug)?.scope === 'global' ? 'her projede' : 'bu projede';
-  return a.waits
-    ? `Talimat değişikliği onayını bekliyor: "${what}" · ${where} · kartı onaylarsan geçerli olur`
-    : `Talimatım güncellendi: "${what}" · ${where} · yanlışsa "geri al" de`;
+  const what = first.length > 80 ? `${first.slice(0, 79)}…` : first || W.removed;
+  const where = getAgent(contextRoot, slug)?.scope === 'global' ? W.everywhere : W.here;
+  return a.waits ? W.waits(what, where) : W.done(what, where);
 }
 
 /**

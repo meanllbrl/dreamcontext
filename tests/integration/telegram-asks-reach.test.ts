@@ -55,7 +55,7 @@ const CARD = {
 const OWNER_TEXT = `${CARD.questions[0].question}\n${CARD.questions[1].question} (options: Bu taslak olur | Değişsin)`;
 
 async function writeState(extra: Record<string, unknown>): Promise<void> {
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, children: CHILDREN, ...extra }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true, children: CHILDREN, ...extra }));
   resetSuperIndex();
   await readSuperState(root);
 }

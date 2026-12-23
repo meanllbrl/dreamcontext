@@ -111,7 +111,7 @@ describe('a global agent has a photo', () => {
       expect(got.bytes?.equals(PNG)).toBe(true);
     }
     // Its Telegram bot, which has no project, reads the same file.
-    expect(identityFor({ scope: 'global', target: 'dwight', contextRoot: null, projectName: '' }, fakeHome)?.photo).toBe(realpathSync(file));
+    expect(identityFor({ scope: 'global', target: 'dwight', contextRoot: null, projectName: '' }, fakeHome, 'tr')?.photo).toBe(realpathSync(file));
   });
 
   it('`--photo none` removes it everywhere', async () => {

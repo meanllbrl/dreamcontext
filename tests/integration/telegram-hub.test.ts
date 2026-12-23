@@ -38,7 +38,7 @@ let opened: string[];
 let skew = 0;
 
 async function superOn(on = true): Promise<void> {
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: on }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: on }));
   resetSuperIndex();
   await readSuperState(root);
 }
@@ -210,7 +210,7 @@ describe('the Super target', () => {
 
     describe('a server-opened event turn goes out only when it is for him (the Mac fold rule)', () => {
       async function ownerBatches(...batches: string[]) {
-        writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerBatches: batches }));
+        writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true, ownerBatches: batches }));
         resetSuperIndex();
         await readSuperState(root);
       }
@@ -361,7 +361,7 @@ describe('the Super target', () => {
     it('a Mac message in a session the hub has not mapped yet (a fresh Super session) ends it too', async () => {
       await onTelegram();
       const NEW = '99999999-2222-4333-8444-555555555555';
-      writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: NEW, enabled: true }));
+      writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: NEW, enabled: true }));
       resetSuperIndex();
       await readSuperState(root);
       const h2 = reg.registerChat({ sessionId: NEW, conversationId: null, vault: 'acme', mode: 'super' });
@@ -997,7 +997,7 @@ describe('the command menu is part of the profile every start brings up to date 
     await savedBindings();
     await hub.start();
     await vi.waitFor(() => expect(commandCalls(TOKEN)).toHaveLength(1), { timeout: 5000 });
-    expect(commandCalls(TOKEN)[0].params.commands).toEqual(TELEGRAM_COMMANDS);
+    expect(commandCalls(TOKEN)[0].params.commands).toEqual(TELEGRAM_COMMANDS.tr);
     expect((commandCalls(TOKEN)[0].params.commands as { command: string }[]).map((c) => c.command).sort()).toEqual(['dur', 'durum', 'gundem', 'handsfree']);
     await vi.waitFor(() => expect(commandCalls(MEMBER_TOKEN)).toHaveLength(1), { timeout: 5000 });
     expect((commandCalls(MEMBER_TOKEN)[0].params.commands as { command: string }[]).map((c) => c.command)).toEqual(['dur', 'durum']);

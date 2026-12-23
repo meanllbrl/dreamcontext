@@ -16,6 +16,8 @@
 
 // ─── Telegram limits (plan "Facts from the code") ───────────────────────────
 
+import { both } from './both.js';
+import type { RoomLang } from './room-lines.js';
 export const TG_TEXT_MAX = 4096;
 export const TG_CAPTION_MAX = 1024;
 export const TG_CALLBACK_DATA_MAX_BYTES = 64;
@@ -535,17 +537,17 @@ export const CALLBACK_DATA_RE = /^a:([0-9a-f]{16}):(\d{1,2})$/;
 export const RATE_CALLBACK_RE = /^s:([0-9a-f]{16}):([1-5]|n)$/;
 
 /** The line the result's body ends with when it carries the stars. */
-export const RATE_PROMPT_LINE = '_Bu işi puanla:_';
+export const RATE_PROMPT_LINE = both({ tr: '_Bu işi puanla:_', en: '_Rate this work:_' });
 
 export type InlineButton = { text: string; callback_data: string };
 
 /** The stars under a result: five grey buttons while unrated; once rated, the chosen count filled
  *  (still tappable to change it) and a "Not ekle" row. */
-export function rateKeyboard(askId: string, stars: number | null): InlineButton[][] {
+export function rateKeyboard(askId: string, stars: number | null, lang: RoomLang): InlineButton[][] {
   if (stars === null) return [[1, 2, 3, 4, 5].map((n) => ({ text: `${n} ★`, callback_data: `s:${askId}:${n}` }))];
   return [
     [1, 2, 3, 4, 5].map((n) => ({ text: n <= stars ? '★' : '☆', callback_data: `s:${askId}:${n}` })),
-    [{ text: '📝 Not ekle', callback_data: `s:${askId}:n` }],
+    [{ text: both({ tr: '📝 Not ekle', en: '📝 Add a note' })[lang], callback_data: `s:${askId}:n` }],
   ];
 }
 /** The hub's in-memory record behind one button set: a tap is accepted only when every field
@@ -579,18 +581,34 @@ export interface ReplyMapEntry {
 
 // ─── Commands and status rows (M2, M4, M7) ──────────────────────────────────
 
-export const TELEGRAM_COMMANDS = [
-  { command: 'handsfree', description: 'Hands-free: Yalnız Telegram ya da telefon linki' },
-  { command: 'dur', description: 'Çalışan işi durdur' },
-  { command: 'durum', description: 'İşler, seni bekleyenler' },
-  { command: 'gundem', description: 'Gündem' },
-] as const;
+type MenuCommand = 'handsfree' | 'dur' | 'durum' | 'gundem';
+/** The Super's command menu; the commands themselves are the same in both languages. */
+export const TELEGRAM_COMMANDS = both<readonly { command: MenuCommand; description: string }[]>({
+  tr: [
+    { command: 'handsfree', description: 'Hands-free: Yalnız Telegram ya da telefon linki' },
+    { command: 'dur', description: 'Çalışan işi durdur' },
+    { command: 'durum', description: 'İşler, seni bekleyenler' },
+    { command: 'gundem', description: 'Gündem' },
+  ],
+  en: [
+    { command: 'handsfree', description: 'Hands-free: Telegram only, or the phone link' },
+    { command: 'dur', description: 'Stop the running work' },
+    { command: 'durum', description: 'Jobs, and what waits for you' },
+    { command: 'gundem', description: 'Agenda' },
+  ],
+});
 /** An AI Team member's bot: its own work only. /gundem and /handsfree stay the Super's. */
-export const MEMBER_TELEGRAM_COMMANDS = [
-  { command: 'dur', description: 'Çalışan işini durdur' },
-  { command: 'durum', description: 'İşleri, seni bekleyenler' },
-] as const;
-export type TelegramCommand = (typeof TELEGRAM_COMMANDS)[number]['command'] | 'start';
+export const MEMBER_TELEGRAM_COMMANDS = both<readonly { command: MenuCommand; description: string }[]>({
+  tr: [
+    { command: 'dur', description: 'Çalışan işini durdur' },
+    { command: 'durum', description: 'İşleri, seni bekleyenler' },
+  ],
+  en: [
+    { command: 'dur', description: 'Stop its running work' },
+    { command: 'durum', description: 'Its jobs, and what waits for you' },
+  ],
+});
+export type TelegramCommand = MenuCommand | 'start';
 
 export type StatusState = 'running' | 'done' | 'stuck' | 'waiting' | 'asking' | 'gone';
 export const STATUS_GLYPH: Record<StatusState, string> = {
@@ -601,14 +619,24 @@ export const STATUS_GLYPH: Record<StatusState, string> = {
   asking: '❓',
   gone: '✖',
 };
-export const STATUS_LABEL: Record<StatusState, string> = {
-  running: 'çalışıyor',
-  done: 'bitti',
-  stuck: 'takıldı',
-  waiting: 'seni bekliyor',
-  asking: 'soru soruyor',
-  gone: 'gitti',
-};
+export const STATUS_LABEL = both<Record<StatusState, string>>({
+  tr: {
+    running: 'çalışıyor',
+    done: 'bitti',
+    stuck: 'takıldı',
+    waiting: 'seni bekliyor',
+    asking: 'soru soruyor',
+    gone: 'gitti',
+  },
+  en: {
+    running: 'running',
+    done: 'done',
+    stuck: 'stuck',
+    waiting: 'waiting for you',
+    asking: 'asking a question',
+    gone: 'gone',
+  },
+});
 /** The live status message is edited at most this often; typing every 4 s while busy. */
 export const STATUS_EDIT_MIN_MS = 2000;
 export const TYPING_EVERY_MS = 4000;
@@ -692,12 +720,23 @@ export function isTunnelHost(hostname: string): boolean {
 // ─── A child's owner card on Telegram (sahip-karti-yerinde K7, D3) ─────────────────────────────
 
 /** The buttons a child's card gets on Telegram: ▶ Çalıştır on a run card it can show whole
- *  (run-kart-telefon), then Remind and Not needed. */
-export const OWNER_CARD_RUN_LABEL = '▶ Çalıştır';
-export const OWNER_CARD_REMIND_LABEL = "Mac'e dönünce hatırlat";
-export const OWNER_CARD_NOT_NEEDED_LABEL = 'Gerek yok';
-/** What a tap answers. */
-export const OWNER_CARD_REMIND_DONE = "✓ Mac'e dönünce hatırlatırım.";
-export const OWNER_CARD_NOT_NEEDED_DONE = '✓ Gerek yok dendi.';
-/** The one desktop notification at his next owner-at-Mac (titles joined in its body). */
-export const OWNER_CARD_REMIND_TITLE = 'Mac\'te seni bekleyen kartlar';
+ *  (run-kart-telefon), then Remind and Not needed; and what a tap answers. */
+export const OWNER_CARD_SAYS = both({
+  tr: {
+    run: '▶ Çalıştır',
+    remind: "Mac'e dönünce hatırlat",
+    notNeeded: 'Gerek yok',
+    remindDone: "✓ Mac'e dönünce hatırlatırım.",
+    notNeededDone: '✓ Gerek yok dendi.',
+    /** The one desktop notification at his next owner-at-Mac (titles joined in its body). */
+    remindTitle: "Mac'te seni bekleyen kartlar",
+  },
+  en: {
+    run: '▶ Run',
+    remind: "Remind me when I'm back at the Mac",
+    notNeeded: 'Not needed',
+    remindDone: "✓ I'll remind you when you're back at the Mac.",
+    notNeededDone: '✓ Marked as not needed.',
+    remindTitle: 'Cards waiting for you on the Mac',
+  },
+});

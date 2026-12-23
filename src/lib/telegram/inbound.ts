@@ -18,11 +18,13 @@ import { join } from 'node:path';
 import { agentDropsDir, ensureTmpGitignored, pruneDrops } from '../agent-drops.js';
 import { TG_DOWNLOAD_MAX_BYTES, stripSentinels } from './contract.js';
 import { TelegramError, type TelegramTransport } from './transport.js';
+import { both } from './both.js';
+import type { RoomLang } from './room-lines.js';
 
 export const TELEGRAM_DROP_PREFIX = 'tg-';
 export const TELEGRAM_DROPS_TOTAL_CAP = 200 * 1024 * 1024;
-/** Why a file did not land: Turkish in the owner's private chat, the message's language in a group. */
-const SAVE_LINES = {
+/** Why a file did not land: the owner's language in his private chat, the message's in a group. */
+export const SAVE_LINES = both({
   tr: {
     tooLarge: "Bu dosya 20 MB'tan büyük, Telegram botlara bundan fazlasını indirtmiyor; Mac'ten gönder ya da küçült.",
     timeout: "Telegram'dan indirme zaman aşımına uğradı; bir kez daha denedim, yine olmadı. Biraz sonra tekrar gönder.",
@@ -39,10 +41,7 @@ const SAVE_LINES = {
     notWritten: "I couldn't save the file on the Mac; send it again.",
     cap: (carrier: string) => `The ${carrier} files on the Mac are at their 200 MB limit; send it again once older ones are deleted.`,
   },
-};
-export const TOO_LARGE_LINE = SAVE_LINES.tr.tooLarge;
-export const TIMEOUT_LINE = SAVE_LINES.tr.timeout;
-export const NO_FILE_LINE = SAVE_LINES.tr.noFile;
+});
 
 export type InboundKind = 'photo' | 'video' | 'document' | 'voice' | 'audio' | 'video_note' | 'animation';
 
@@ -131,10 +130,10 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 /** Downloads one inbound file into the drop folder. */
 export async function saveInbound(
-  input: { transport: Pick<TelegramTransport, 'getFile' | 'download'>; contextRoot: string; media: InboundMedia; now?: number; retryDelayMs?: number; log?: typeof logFailure; lang?: 'tr' | 'en' },
+  input: { transport: Pick<TelegramTransport, 'getFile' | 'download'>; contextRoot: string; media: InboundMedia; now?: number; retryDelayMs?: number; log?: typeof logFailure; lang: RoomLang },
 ): Promise<SaveResult> {
   const { transport, contextRoot, media } = input;
-  const lines = SAVE_LINES[input.lang ?? 'tr'];
+  const lines = SAVE_LINES[input.lang];
   if ((media.fileSize ?? 0) > TG_DOWNLOAD_MAX_BYTES) return { ok: false, reason: 'too_large', line: lines.tooLarge };
   const log = input.log ?? logFailure;
   let data: Buffer | null = null;
@@ -165,7 +164,7 @@ export async function saveInbound(
  * project's `_dream_context/tmp/agent-drops/` (self-ignored, pruned), a generated `name` written
  * `wx` + O_NOFOLLOW, and a 200 MB total cap per carrier's `prefix`.
  */
-export function writeDrop(contextRoot: string, data: Buffer, name: string, prefix: string, carrier: string, lang: 'tr' | 'en' = 'tr'): { ok: true; path: string } | { ok: false; reason: 'cap' | 'write_failed'; line: string } {
+export function writeDrop(contextRoot: string, data: Buffer, name: string, prefix: string, carrier: string, lang: RoomLang = 'tr'): { ok: true; path: string } | { ok: false; reason: 'cap' | 'write_failed'; line: string } {
   const dir = agentDropsDir(contextRoot);
   try {
     mkdirSync(dir, { recursive: true });

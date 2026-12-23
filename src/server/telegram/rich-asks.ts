@@ -51,6 +51,9 @@ import type { NextTextCapture } from './capture.js';
 import { secretPending } from './present.js';
 import { superMediaRoots } from './media-roots.js';
 import { LINES, type ActiveBinding, type EditFailure, type TelegramHub } from './hub.js';
+import { both, isLine } from '../../lib/telegram/both.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
+import { langOf } from '../rooms/owner-lang.js';
 
 type Obj = Record<string, unknown>;
 
@@ -82,18 +85,64 @@ interface RichAsk {
 
 type RichView = 'main' | 'more';
 /** A tap from a keyboard the message no longer shows (`⋯` / Geri swapped it): nothing is sent. */
-export const VIEW_CHANGED_LINE = LINES.redrawn;
+export const viewChangedLine = (lang: RoomLang): string => LINES[lang].redrawn;
 /** The rich ask's message budget: under Telegram's 4,096 with room for the hub's own marks. */
 export const RICH_BUDGET = 3800;
 
-/** What a tap says while the ask's answer is still on its way (never a second send). */
-export const SENDING_LINE = '⏳ Gönderiliyor, bekle.';
-/** A tap on an ask whose answer already went. */
-export const ALREADY_SENT_LINE = '✓ Zaten gönderildi';
-/** The question had closed when his answer came: the answer went to the Super instead. */
-export const LATE_FORWARDED_LINE = "Bu soru sen cevaplayınca kapanmıştı; cevabın kaybolmadı, Super'e iletildi.";
-/** The question had closed and the Super could not be reached either. */
-export const LATE_LOST_LINE = "Bu soru sen cevaplayınca kapanmıştı ve cevabın Super'e iletilemedi; Super'e yazarak söyle.";
+export const RICH_LINES = both({
+  tr: {
+    /** What a tap says while the ask's answer is still on its way (never a second send). */
+    sending: '⏳ Gönderiliyor, bekle.',
+    /** A tap on an ask whose answer already went. */
+    alreadySent: '✓ Zaten gönderildi',
+    /** The question had closed when his answer came: the answer went to the Super instead. */
+    lateForwarded: "Bu soru sen cevaplayınca kapanmıştı; cevabın kaybolmadı, Super'e iletildi.",
+    /** The question had closed and the Super could not be reached either. */
+    lateLost: "Bu soru sen cevaplayınca kapanmıştı ve cevabın Super'e iletilemedi; Super'e yazarak söyle.",
+    unclear: 'Belirsiz, tekrar sor',
+    already: 'Zaten cevapladım',
+    back: '‹ Geri',
+    noteChange: '✎ Notu değiştir',
+    noteAdd: '✍️ Not ekle',
+    noteAsked: 'Not ekle',
+    send: 'Gönder',
+    several: 'Birden fazla seçebilirsin.',
+    previewsOnMac: (names: string) => `Bu önizlemeler Telegram'a gitmedi, Mac'te: ${names}`,
+    pickFirst: 'Önce bir seçenek seç.',
+    sentAlready: '↺ Zaten cevaplandı',
+    sentUnclear: '↺ Tekrar sorulacak',
+    sent: '✓ Gönderildi',
+    writeNote: (question: number | null) => `Notunu yaz (5 dk): sonraki mesajın bu sorunun notu olacak${question ? ` (${question}. soru)` : ''}.`,
+    notSent: 'Gönderilemedi, tekrar dene.',
+    noteThenTap: 'Seçeneğe dokununca notla birlikte gider.',
+    noteThenSend: 'Göndermek için Gönder.',
+    noteSaved: (note: string) => `✓ Not kaydedildi: «${note}».`,
+  },
+  en: {
+    sending: '⏳ Sending, wait.',
+    alreadySent: '✓ Already sent',
+    lateForwarded: 'This question had closed by the time you answered; your answer is not lost, it was passed on to Super.',
+    lateLost: "This question had closed by the time you answered and your answer couldn't be passed on to Super; write it to Super yourself.",
+    unclear: 'Not clear, ask again',
+    already: 'I already answered',
+    back: '‹ Back',
+    noteChange: '✎ Change the note',
+    noteAdd: '✍️ Add a note',
+    noteAsked: 'Add a note',
+    send: 'Send',
+    several: 'You can pick more than one.',
+    previewsOnMac: (names: string) => `These previews didn't reach Telegram, they are on the Mac: ${names}`,
+    pickFirst: 'Pick an option first.',
+    sentAlready: '↺ Already answered',
+    sentUnclear: '↺ Will be asked again',
+    sent: '✓ Sent',
+    writeNote: (question: number | null) => `Write your note (5 min): your next message will be the note of this question${question ? ` (question ${question})` : ''}.`,
+    notSent: "It couldn't be sent, try again.",
+    noteThenTap: 'It goes with the option you tap.',
+    noteThenSend: 'Press Send to send it.',
+    noteSaved: (note: string) => `✓ Note saved: «${note}».`,
+  },
+});
 
 export const MAX_QUESTIONS = 4;
 /** A "Not ekle" capture lives this long. */
@@ -145,22 +194,23 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
   type Act = { kind: 'option'; qi: number; oi: number } | { kind: 'note'; qi: number } | { kind: 'answer' | 'unclear' | 'already' | 'more' | 'back' };
   /** One single-select question: a tap on an option IS the answer (no Gönder). */
   const tapAnswers = (qs: readonly RichQuestion[]): boolean => qs.length === 1 && !qs[0].multiSelect;
-  function layout(a: RichAsk, view: RichView = a.view): { rows: string[][]; acts: Act[] } {
+  function layout(a: RichAsk, lang: RoomLang, view: RichView = a.view): { rows: string[][]; acts: Act[] } {
+    const R = RICH_LINES[lang];
     if (view === 'more') {
-      return { rows: [['Belirsiz, tekrar sor', 'Zaten cevapladım'], ['‹ Geri']], acts: [{ kind: 'unclear' }, { kind: 'already' }, { kind: 'back' }] };
+      return { rows: [[R.unclear, R.already], [R.back]], acts: [{ kind: 'unclear' }, { kind: 'already' }, { kind: 'back' }] };
     }
     const many = a.questions.length > 1;
     const rows: string[][] = [];
     const acts: Act[] = [];
-    const note = (qi: number): string => (a.notes[qi] ? '✎ Notu değiştir' : '✍️ Not ekle');
+    const note = (qi: number): string => (a.notes[qi] ? R.noteChange : R.noteAdd);
     a.questions.forEach((q, qi) => {
       const num = many ? `${qi + 1}· ` : '';
       q.options.forEach((o, oi) => { rows.push([`${num}${a.picks[qi].has(o.label) ? '✓ ' : ''}${o.label}`.slice(0, 60)]); acts.push({ kind: 'option', qi, oi }); });
       if (many) { rows.push([`${num}${note(qi)}`]); acts.push({ kind: 'note', qi }); }
     });
     if (tapAnswers(a.questions)) { rows.push([note(0), '⋯']); acts.push({ kind: 'note', qi: 0 }, { kind: 'more' }); }
-    else if (!many) { rows.push([note(0), 'Gönder', '⋯']); acts.push({ kind: 'note', qi: 0 }, { kind: 'answer' }, { kind: 'more' }); }
-    else { rows.push(['Gönder', '⋯']); acts.push({ kind: 'answer' }, { kind: 'more' }); }
+    else if (!many) { rows.push([note(0), R.send, '⋯']); acts.push({ kind: 'note', qi: 0 }, { kind: 'answer' }, { kind: 'more' }); }
+    else { rows.push([R.send, '⋯']); acts.push({ kind: 'answer' }, { kind: 'more' }); }
     return { rows, acts };
   }
 
@@ -169,8 +219,9 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     const n = qs.length;
     return {
       ...(qi === 0 ? { ...head, project: ab.projectName } : {}),
+      lang: langOf(ab),
       suffix: n > 1 ? ` (${qi + 1}/${n})` : undefined,
-      footer: qs[qi].multiSelect ? '<i>Birden fazla seçebilirsin.</i>' : undefined,
+      footer: qs[qi].multiSelect ? `<i>${escapeHtml(RICH_LINES[langOf(ab)].several)}</i>` : undefined,
     };
   }
 
@@ -187,10 +238,10 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
   /** The whole ask as one message: each question its own block, " (1/2)" on each when there are
    *  several, as its buttons are numbered "1·". */
   async function sendAsk(ab: ActiveBinding, a: RichAsk, head: RichHead, drawn: ReadonlySet<string>, maxes: readonly number[], report: { reached: boolean; missed: boolean }): Promise<void> {
-    const html = a.questions.map((q, qi) => formatAskQuestion(withDrawingNotes(q, qi, drawn), {
+    const html = a.questions.map((q, qi) => formatAskQuestion(withDrawingNotes(q, qi, drawn, langOf(ab)), {
       ...questionOpts(ab, a.questions, qi, head), max: maxes[qi], report: report.reached, reportMissed: report.missed,
     }).html).join('\n\n');
-    const rec = await hub.sendButtons(ab, html, layout(a).rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: 'main' });
+    const rec = await hub.sendButtons(ab, html, layout(a, langOf(ab)).rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: 'main' });
     a.messages = [{ messageId: hub.buttonMessageId(rec) ?? 0, html }];
   }
 
@@ -238,7 +289,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       if (!c) continue;
       if (items.length >= 10) { if (report) counts.reportMissed++; continue; }
       const t0 = Date.now();
-      const out = await cardOut({ contextRoot: ab.contextRoot, sessionId, pictures: true, snapshot: deps.snapshot, ...(deps.renderPdf ? { renderPdf: deps.renderPdf } : {}), ...(deps.renderWhiteboard ? { renderWhiteboard: deps.renderWhiteboard } : {}), mediaRoots: roots ??= await superMediaRoots(ab.contextRoot) }, c);
+      const out = await cardOut({ lang: langOf(ab), contextRoot: ab.contextRoot, sessionId, pictures: true, snapshot: deps.snapshot, ...(deps.renderPdf ? { renderPdf: deps.renderPdf } : {}), ...(deps.renderWhiteboard ? { renderWhiteboard: deps.renderWhiteboard } : {}), mediaRoots: roots ??= await superMediaRoots(ab.contextRoot) }, c);
       const made = Date.now() - t0;
       if (out.kind !== 'media') { await hub.reply(ab, out.line); continue; }
       // A file that just reached the chat (the same card on the stage, a retry of this ask) is
@@ -259,14 +310,14 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
         // Refused with its thumbnail: once more as the plain PDF.
         if (!ok && thumb) ok = !!(await sendMedia(ab, d, cap));
         appendAskLog(hub.home, `${itemId} report ${cleanTitle(d.title, 60)}: print ${made} ms, thumbnail ${thumb ? `${shot} ms` : 'none'}, ${ok ? 'sent' : 'NOT SENT'}`);
-        if (!ok) { entry.failed = true; await hub.reply(ab, notSentLine('', cleanTitle(d.title, 80), NOT_SENT.refused)); }
+        if (!ok) { entry.failed = true; await hub.reply(ab, notSentLine(langOf(ab), '', cleanTitle(d.title, 80), NOT_SENT[langOf(ab)].refused)); }
       }
     }
     if (items.length) {
       const { unsent } = await sendPictures(ab, items, true);
       if (unsent.length) {
         for (const e of photosOf) if (e.photos.some((m) => unsent.includes(m))) e.failed = true;
-        await hub.notice(ab, 'file', `Bu önizlemeler Telegram'a gitmedi, Mac'te: ${unsent.map((m) => cleanTitle(m.title, 40)).join('; ')}`);
+        await hub.notice(ab, 'file', RICH_LINES[langOf(ab)].previewsOnMac(unsent.map((m) => cleanTitle(m.title, 40)).join('; ')));
       }
     }
     if (report) for (const e of photosOf) { if (e.failed) counts.reportMissed++; else if (e.read) counts.reportReached++; }
@@ -337,8 +388,8 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
         const c = await ctx();
         if (!c) return { ok: false, why: 'no project to read it from' };
         const f = readProjectFile(c, src);
-        if (!f.ok) return { ok: false, why: REFUSAL_WHY[f.reason] ?? f.reason };
-        const item = fileMedia(f.file, f.ext, title);
+        if (!f.ok) return { ok: false, why: REFUSAL_WHY[langOf(ab)][f.reason] ?? f.reason };
+        const item = fileMedia(f.file, f.ext, title, langOf(ab));
         return item ? { ok: true, item } : { ok: false, why: 'not a picture or clip' };
       },
       async inline(html) {
@@ -427,7 +478,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     };
     asks.set(a.id, a);
     if (asks.size > 200) asks.delete(asks.keys().next().value as string);
-    const r = await hub.rebindButtons(ab, a.messages[0].messageId, a.messages[0].html, layout(a).rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: 'main' });
+    const r = await hub.rebindButtons(ab, a.messages[0].messageId, a.messages[0].html, layout(a, langOf(ab)).rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: 'main' });
     if (r === true) return a.id;
     asks.delete(a.id);
     return r;
@@ -440,19 +491,20 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
   }
 
   async function submit(ab: ActiveBinding, a: RichAsk, mode: 'answer' | 'unclear' | 'already'): Promise<string | null> {
+    const R = RICH_LINES[langOf(ab)];
     const already = mode === 'already';
     const unclear = mode !== 'answer';
     const selections = Object.fromEntries(a.questions.map((q, i) => [q.question, [...a.picks[i]]]));
     const picked = buildQuestionPicks(a.questions, selections);
     // Every note goes, picked or not, as the Mac's buildQuestionAnswer carries them.
     const notes = Object.fromEntries(a.questions.map((q, i) => [q.question, a.notes[i]]).filter(([, n]) => !!n));
-    if (!unclear && !Object.keys(picked).length) return 'Önce bir seçenek seç.';
+    if (!unclear && !Object.keys(picked).length) return R.pickFirst;
     const typed = a.notes.filter(Boolean);
     const t = a.target;
     /** The question closed before his answer came: the answer goes to the Super, never lost
      *  (only a real answer; Belirsiz / Zaten cevapladım on a closed question has nothing to keep). */
     const late = async (item: Pick<SuperQueueItem, 'id' | 'kind'> | null, session?: string): Promise<string> => {
-      if (unclear) return LINES.stale;
+      if (unclear) return LINES[langOf(ab)].stale;
       let to = session;
       if (!to && ab.contextRoot) {
         const s = await readSuperState(ab.contextRoot).catch(() => null);
@@ -460,7 +512,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       }
       const ok = to ? await hub.injectText(ab, hub.syntheticUpdateId(), superLateAnswerText(item, a.questions, picked, notes), to).catch(() => false) : false;
       appendAskLog(hub.home, `${item?.id ?? (t.kind === 'pending' ? t.requestId : '?')} answer came after the question closed: ${ok ? 'handed to the Super' : 'NOT handed to the Super'}`);
-      return ok ? LATE_FORWARDED_LINE : LATE_LOST_LINE;
+      return ok ? R.lateForwarded : R.lateLost;
     };
     if (t.kind === 'member') {
       return answerMemberPick(hub, ab, t.mirror, unclear
@@ -468,10 +520,10 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
         : { kind: 'question', questions: a.questions, picked, ...(Object.keys(notes).length ? { notes } : {}) });
     }
     if (t.kind === 'super-ask') {
-      if (!ab.contextRoot) return LINES.stale;
+      if (!ab.contextRoot) return LINES[langOf(ab)].stale;
       const s = await readSuperState(ab.contextRoot);
       const item = s.queue.find((q) => q.id === t.item.id && q.state !== 'done');
-      if (!s.enabled || !s.session) return LINES.stale;
+      if (!s.enabled || !s.session) return LINES[langOf(ab)].stale;
       if (!item) return late(t.item, s.session);
       const text = already ? superAlreadyText(item) : unclear ? superUnclearText(item, unclearMessage(typed)) : superAnswerText(item, a.questions, picked, notes);
       // A step card (K4): his authorised answer is recorded on the card by the server before its
@@ -481,50 +533,50 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
         await recordStepAnswer(ab.contextRoot, 'main', item.id, { kind: 'question', answers });
       }
       const ok = await hub.injectText(ab, hub.syntheticUpdateId(), text, s.session);
-      return ok ? (already ? '↺ Zaten cevaplandı' : unclear ? '↺ Tekrar sorulacak' : '✓ Gönderildi') : null;
+      return ok ? (already ? R.sentAlready : unclear ? R.sentUnclear : R.sent) : null;
     }
     if (t.kind === 'child-question') {
-      if (!ab.contextRoot) return LINES.stale;
+      if (!ab.contextRoot) return LINES[langOf(ab)].stale;
       const r = await answerChildQuestion(ab.contextRoot, 'main', unclear
         ? { item: t.item, requestId: t.requestId, unclear: already ? ALREADY_ANSWERED_MESSAGE : typed.join(' / ') }
         : { item: t.item, requestId: t.requestId, picked, notes });
       if (!r.ok) {
-        if (r.error === 'no_window') return r.sent ? LINES.unconfirmed : LINES.waitingOnMac;
-        return r.error === 'stale_request' ? late({ id: t.item, kind: 'question' }) : LINES.stale;
+        if (r.error === 'no_window') return r.sent ? LINES[langOf(ab)].unconfirmed : LINES[langOf(ab)].waitingOnMac;
+        return r.error === 'stale_request' ? late({ id: t.item, kind: 'question' }) : LINES[langOf(ab)].stale;
       }
-      return already ? '↺ Zaten cevaplandı' : unclear ? '↺ Tekrar sorulacak' : '✓ Gönderildi';
+      return already ? R.sentAlready : unclear ? R.sentUnclear : R.sent;
     }
     const token = superTokenOfSession(t.sessionId) ?? tokenOfSession(t.sessionId);
-    if (!token) return LINES.waitingOnMac;
+    if (!token) return LINES[langOf(ab)].waitingOnMac;
     const args: AnswerPending = unclear
       ? { kind: 'unclear', requestId: t.requestId, unclear: typed.join(' / '), ...(already ? { already: true as const } : {}) }
       : { kind: 'question', requestId: t.requestId, picked, ...(Object.keys(notes).length ? { notes } : {}) };
     const r = await sendHubCommand(token, 'answer_pending', args as unknown as Obj);
     if (!r.ok) {
-      if (r.error === 'no_window') return r.sent === true ? LINES.unconfirmed : LINES.waitingOnMac;
+      if (r.error === 'no_window') return r.sent === true ? LINES[langOf(ab)].unconfirmed : LINES[langOf(ab)].waitingOnMac;
       // The Super chat no longer asks it: the answer goes to that same chat as a late answer.
-      return pendingStillOpen(t.sessionId, t.requestId) ? LINES.stale : late(null, t.sessionId);
+      return pendingStillOpen(t.sessionId, t.requestId) ? LINES[langOf(ab)].stale : late(null, t.sessionId);
     }
-    return already ? '↺ Zaten cevaplandı' : unclear ? '↺ Tekrar sorulacak' : '✓ Gönderildi';
+    return already ? R.sentAlready : unclear ? R.sentUnclear : R.sent;
   }
 
   /** A tap on a rich ask's message. */
   async function onButton(ab: ActiveBinding, data: Obj, idx: number, messageId: number): Promise<string | null> {
     const a = asks.get(String(data.rich));
-    if (!a) return sentAsks.has(String(data.rich)) ? ALREADY_SENT_LINE : LINES.stale;
-    if (a.key !== ab.key) return LINES.stale;
-    if (a.sending) return SENDING_LINE;
-    if (a.done) return LINES.stale;
+    if (!a) return sentAsks.has(String(data.rich)) ? RICH_LINES[langOf(ab)].alreadySent : LINES[langOf(ab)].stale;
+    if (a.key !== ab.key) return LINES[langOf(ab)].stale;
+    if (a.sending) return RICH_LINES[langOf(ab)].sending;
+    if (a.done) return LINES[langOf(ab)].stale;
     // A tap is read against ITS keyboard; one the message no longer shows sends nothing (D9).
     const view: RichView = data.view === 'more' ? 'more' : 'main';
-    if (view !== a.view) return VIEW_CHANGED_LINE;
-    const act = Number.isInteger(idx) ? layout(a, view).acts[idx] : undefined;
-    if (!act) return LINES.stale;
+    if (view !== a.view) return viewChangedLine(langOf(ab));
+    const act = Number.isInteger(idx) ? layout(a, langOf(ab), view).acts[idx] : undefined;
+    if (!act) return LINES[langOf(ab)].stale;
     if (act.kind === 'more' || act.kind === 'back') {
       const next: RichView = act.kind === 'more' ? 'more' : 'main';
-      const id = await hub.reissueButtons(ab, messageId, layout(a, next).rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: next });
+      const id = await hub.reissueButtons(ab, messageId, layout(a, langOf(ab), next).rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: next });
       if (id) a.view = next;
-      return next === 'more' ? '⋯' : '‹ Geri';
+      return next === 'more' ? '⋯' : RICH_LINES[langOf(ab)].back;
     }
     let mode: 'answer' | 'unclear' | 'already';
     if (act.kind === 'option') {
@@ -542,23 +594,22 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
       mode = 'answer';
     } else if (act.kind === 'note') {
       deps.capture.set(ab.key, { kind: 'note', askId: a.id, qi: act.qi, at: hub.now() });
-      const which = a.questions.length > 1 ? ` (${act.qi + 1}. soru)` : '';
-      await hub.notice(ab, 'wait', `Notunu yaz (5 dk): sonraki mesajın bu sorunun notu olacak${which}.`);
-      return 'Not ekle';
+      await hub.notice(ab, 'wait', RICH_LINES[langOf(ab)].writeNote(a.questions.length > 1 ? act.qi + 1 : null));
+      return RICH_LINES[langOf(ab)].noteAsked;
     } else mode = act.kind;
     a.done = true;
     a.sending = true;
     let out: string;
     try {
-      out = (await submit(ab, a, mode).catch(() => null)) ?? 'Gönderilemedi, tekrar dene.';
+      out = (await submit(ab, a, mode).catch(() => null)) ?? RICH_LINES[langOf(ab)].notSent;
     } finally {
       a.sending = false;
     }
     // Only a delivered answer (an unconfirmed one included: the window may have acted on it), one
     // handed to the Super, or an ask that no longer exists ends it: a send that never left can be
     // tapped again with the same picks.
-    const delivered = /^[✓↺]/.test(out) || out === LATE_FORWARDED_LINE;
-    if (delivered || out === LINES.stale || out === LATE_LOST_LINE) {
+    const delivered = /^[✓↺]/.test(out) || isLine(RICH_LINES, 'lateForwarded', out);
+    if (delivered || isLine(LINES, 'stale', out) || isLine(RICH_LINES, 'lateLost', out)) {
       asks.delete(a.id);
       if (delivered) {
         sentAsks.set(a.id, out);
@@ -570,7 +621,7 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
 
   /** Re-draws the ask's whole keyboard after a toggle: a fresh record on the same message (P4). */
   async function redraw(ab: ActiveBinding, a: RichAsk, messageId: number): Promise<void> {
-    if (await hub.reissueButtons(ab, messageId, layout(a, 'main').rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: 'main' })) a.view = 'main';
+    if (await hub.reissueButtons(ab, messageId, layout(a, langOf(ab), 'main').rows, { kind: 'confirm', singleUse: false }, { rich: a.id, view: 'main' })) a.view = 'main';
   }
 
   /** Is the request behind this ask still open where it lives? */
@@ -601,8 +652,9 @@ export function wireRichAsks(hub: TelegramHub, deps: RichAsksDeps) {
     // A capture on an ask answered elsewhere: the ask is gone, the text is a turn.
     if (!(await stillOpen(ab, a))) { asks.delete(a.id); return false; }
     a.notes[c.qi] = noteText(text);
-    const then = tapAnswers(a.questions) ? 'Seçeneğe dokununca notla birlikte gider.' : 'Göndermek için Gönder.';
-    await hub.reply(ab, `✓ Not kaydedildi: «${cleanTitle(a.notes[c.qi], 80)}». ${then}`);
+    const R = RICH_LINES[langOf(ab)];
+    const then = tapAnswers(a.questions) ? R.noteThenTap : R.noteThenSend;
+    await hub.reply(ab, `${R.noteSaved(cleanTitle(a.notes[c.qi], 80))} ${then}`);
     return true;
   }
 

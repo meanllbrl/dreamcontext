@@ -48,6 +48,8 @@ import { runChatSession } from '../../lib/automations/run-chat.js';
 import { pendingQuestion, pendingQuestionOfRun } from '../../lib/automations/hitl.js';
 import { agentActivity, automationJobById, currentReplyJob, runIsActive, whenReplySettles, whenRunSettles } from '../automation-job.js';
 import { getAutomation } from '../../lib/automations/store.js';
+import { both } from '../../lib/telegram/both.js';
+import { ownerLangOf } from '../../lib/super/owner-lang.js';
 import { isGlobalAgentHere, memberScope } from '../../lib/agents/scope.js';
 import { AmendmentRefused, amendMember, approvedTargets } from '../../lib/agents/amendments.js';
 import { ownSlackApp } from '../../lib/slack/own-app.js';
@@ -438,6 +440,34 @@ export type OpenCaller = Pick<SuperCaller, 'state'> & { who: Pick<WindowIdentity
 
 /** The super a caller's writes go to: its own, never another's. */
 const callerSuper = (c: { superId?: SuperId }): SuperId => c.superId ?? 'main';
+
+/** The question about a build's branches that did not come back to dev (`super merge returns`). */
+const RETURNS_LINES = both({
+  tr: {
+    title: (topic: string) => `Kesim ${topic} → dev'e dönüş`,
+    question: (n: number) => `${n} dal dev'e dönmedi, hepsine taslak PR açayım mı?`,
+    header: "Dev'e dönüş",
+    description: "Bu dallar kurulu sürümde var ama dev'de yok; bir sonraki dev kesimi onları düşürür. Numaralı liste rapor kartında.",
+    all: 'Hepsine aç',
+    allWhat: (n: number) => `Bir alt ajan ${n} dalı push eder; açık PR'ı olmayan her biri için dev'e taslak PR açar.`,
+    pick: 'Seçeyim',
+    pickWhat: 'Notuna numaraları yaz (ör. 1, 3); yalnız onlara PR açılır.',
+    notNow: 'Şimdi değil',
+    notNowWhat: 'Hiçbir şey yapılmaz; aynı liste yeniden sorulmaz.',
+  },
+  en: {
+    title: (topic: string) => `Build ${topic} → back to dev`,
+    question: (n: number) => (n === 1 ? '1 branch did not come back to dev, shall I open a draft PR for it?' : `${n} branches did not come back to dev, shall I open a draft PR for all of them?`),
+    header: 'Back to dev',
+    description: 'These branches are in the installed version but not in dev; the next build from dev drops them. The numbered list is on the report card.',
+    all: 'Open for all',
+    allWhat: (n: number) => `A sub-agent pushes ${n === 1 ? 'the branch' : `the ${n} branches`} and opens a draft PR to dev for each one without an open PR.`,
+    pick: 'Let me choose',
+    pickWhat: 'Write the numbers in your note (e.g. 1, 3); a PR is opened only for those.',
+    notNow: 'Not now',
+    notNowWhat: 'Nothing is done; the same list is not asked again.',
+  },
+});
 
 /** A chat POSITIVELY held by another super of the caller's vault (plan-r10 1). Unknown or
  *  unresolved: false, so every other check keeps its order and answer. */
@@ -6031,28 +6061,29 @@ async function returnsAsk(c: SuperCaller, b: Record<string, unknown>, res: Serve
   const open = c.state.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && !isMainWork(q.workOrigin) && !laterR.has(laterKeyOf(q)));
   if (open) { refuse(res, 409, 'ask_open', `you already have a question open with the owner (${open.id}): wait for his answer, or close it with \`dreamcontext super queue done ${open.id}\` and ask again`); return; }
   // The report page, then its card: the same open path as `super open web <file>`.
+  const say = RETURNS_LINES[ownerLangOf({ root, id: callerSuper(c) })];
   const rel = `${basename(root)}/tmp/super/returns-${topic}.html`;
   await fsp.mkdir(join(root, 'tmp', 'super'), { recursive: true });
   await fsp.writeFile(join(root, 'tmp', 'super', `returns-${topic}.html`), renderReturnsPage(topic, report), 'utf-8');
   let opened: string | null = null;
-  await openCards(c, { kind: 'web', ref: rel, title: `Kesim ${topic} → dev'e dönüş` }, res, {
+  await openCards(c, { kind: 'web', ref: rel, title: say.title(topic) }, res, {
     full: tooMany,
     done: (_res, result) => { opened = (result as { container?: { id?: string } }).container?.id ?? null; },
   });
   if (!opened) { if (!res.headersSent && !res.writableEnded) refuse(res, 500, 'card_not_opened', 'the report card could not be opened'); return; }
   const n = report.awaiting.length;
   const spec = {
-    title: `Kesim ${topic} → dev'e dönüş`,
+    title: say.title(topic),
     source: 'returns',
     questions: [{
-      question: `${n} dal dev'e dönmedi, hepsine taslak PR açayım mı?`,
-      header: 'Dev\'e dönüş',
-      description: `Bu dallar kurulu sürümde var ama dev'de yok; bir sonraki dev kesimi onları düşürür. Numaralı liste rapor kartında.`,
+      question: say.question(n),
+      header: say.header,
+      description: say.description,
       multiSelect: false,
       options: [
-        { label: 'Hepsine aç', description: `Bir alt ajan ${n} dalı push eder; açık PR'ı olmayan her biri için dev'e taslak PR açar.` },
-        { label: 'Seçeyim', description: 'Notuna numaraları yaz (ör. 1, 3); yalnız onlara PR açılır.' },
-        { label: 'Şimdi değil', description: 'Hiçbir şey yapılmaz; aynı liste yeniden sorulmaz.' },
+        { label: say.all, description: say.allWhat(n) },
+        { label: say.pick, description: say.pickWhat },
+        { label: say.notNow, description: say.notNowWhat },
       ],
     }],
   };
