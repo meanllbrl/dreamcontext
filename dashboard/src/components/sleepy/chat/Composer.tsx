@@ -9,7 +9,7 @@ import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, L
 import { bubbleOnTakeEvent, dropPendingVoice, heldState, nextVoiceToSend, patchHeld, publishPendingVoice, readPendingVoice, stopPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
 import { clockOf, deleteMacTake, settleMacTakes, takeAudioUrl } from '../../../lib/voice/liveTake';
 import {
-  NO_TAKE, takeReducer, takeFace, edgeFace, latchAct, sendIsDoubleClick, lockKeyOf, escCancelsHeld,
+  NO_TAKE, takeReducer, takeFace, edgeFace, latchEdge, sendIsDoubleClick, lockKeyOf, escCancelsHeld,
   type TakeAction, type TakeBy, type TakeFace, type TakeHold, type TakeState,
 } from '../../../lib/voice/takeState';
 import { cancelNativeTake } from '../../../lib/voice/nativeMic';
@@ -2911,7 +2911,8 @@ export function Composer({
 
     /** True when a take began. */
     const apply = (edge: 'pressed' | 'released'): boolean => {
-      const what = pushToTalkAction({ edge, mode, summon: true }, edge === 'released' || ownsPushToTalk(rootRef.current), faceForEdge(edge));
+      const mine = latch ? latchLitRef.current : (recRef.current.take?.by ?? 'chord') === 'chord';
+      const what = pushToTalkAction({ edge, mode: latch ? 'latch' : mode, summon: true }, ownsPushToTalk(rootRef.current), faceForEdge(edge), mine);
       if (what === 'stop') endTake();
       return !!what && what !== 'stop' && beginTake('chord', mode === 'toggle');
     };
@@ -2922,11 +2923,10 @@ export function Composer({
       lastFlipRef.current = now;
       if (!latch) { apply('pressed'); return; }
       const f = faceForEdge('released');
-      const what = latchAct({
+      const edge = latchEdge({
         down: e.type === 'keydown', light: e.getModifierState('CapsLock'), lit: latchLitRef.current, running: f !== 'none' && f !== 'dropped',
       });
-      if (what === 'end') endTake();
-      latchLitRef.current = what === 'press' && apply('pressed');
+      latchLitRef.current = edge !== null && apply(edge);
     };
 
     const down = (e: KeyboardEvent) => {
@@ -2954,10 +2954,9 @@ export function Composer({
 
     const up = (e: KeyboardEvent) => {
       if (e.code === chord.code) chordClaimedRef.current = false;
-      // The release is NOT ownership-checked the way the press is, and that asymmetry is
-      // deliberate: a take that started here must be closeable even if the owner clicked into
-      // another pane while still holding the key. `endTake` is a no-op when nothing is
-      // recording, so a release we never started costs nothing.
+      // Every composer hears a release, and that is deliberate: a take that started here must be
+      // closeable even if the owner clicked into another pane while still holding the key. Whose
+      // take it may end is the table's to say (`mine` in `pushToTalkAction`).
       if (mode === 'toggle') {
         // The latch's "off" press IS a keyup. Any other key's keyup ends nothing in toggle
         // mode — that is the entire difference from hold.
@@ -3040,7 +3039,8 @@ export function Composer({
     if (!voiceEnabled) return;
     return onExternalPushToTalk((signal) => {
       const paused = faceRef.current === 'paused';
-      const what = pushToTalkAction(signal, ownsPushToTalk(rootRef.current, { global: true }), faceForEdge(signal.edge));
+      const mine = (recRef.current.take?.by ?? 'global') === 'global';
+      const what = pushToTalkAction(signal, ownsPushToTalk(rootRef.current, { global: true }), faceForEdge(signal.edge), mine);
       if (what === 'stop') {
         endTake();
         // The shell opened a new take at this very press; this one ends the paused one.

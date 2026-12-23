@@ -86,15 +86,14 @@ export function edgeFace(s: TakeState, rendered: TakeFace, edge: 'pressed' | 're
 }
 
 /**
- * What a latch key (Caps Lock) does with one of its events: macOS sends a keydown when the light
- * goes on and a keyup when it goes off. `lit`: this composer began a take on the light that is on
- * now. The light going off ends a take and never begins one, in this chat or in any other that
- * hears the key; nor does the press that puts out the light of a take which ended another way.
+ * Which edge one event of a latch key (Caps Lock) is: macOS sends a keydown when the light goes on
+ * and a keyup when it goes off. `lit`: this composer began a take on the light that is on now. An
+ * engine that sends a keydown for every press puts that light out with one too: with the take
+ * already over it is no edge at all. What an edge does, `pushToTalkAction` says.
  */
-export function latchAct(e: { down: boolean; light: boolean; lit: boolean; running: boolean }): 'press' | 'end' | null {
-  if (!e.down) return e.running ? 'end' : null;
-  if (e.running) return 'press';
-  return e.lit && !e.light ? null : 'press';
+export function latchEdge(e: { down: boolean; light: boolean; lit: boolean; running: boolean }): 'pressed' | 'released' | null {
+  if (!e.down) return 'released';
+  return e.lit && !e.light && !e.running ? null : 'pressed';
 }
 
 /** Is this press of Send the tail of the click that locked the take? */

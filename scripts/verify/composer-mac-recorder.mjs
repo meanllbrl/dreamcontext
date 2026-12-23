@@ -194,6 +194,16 @@ async function capsLock() {
   check('caps: after Esc the light going off starts nothing', await face(), null);
   await light(true);
   check('caps: and the next light on does', await until('locked'), 'locked');
+  // He paused it and went to another chat, where the light goes on and off.
+  await page.waitForTimeout(500);
+  await page.click('[data-testid="take-pause"]');
+  await until('paused');
+  await shown(false);
+  await light(false);
+  await light(true);
+  await light(false);
+  await shown(true);
+  check('caps: a light that goes off in another chat leaves the paused take', await face(), 'paused');
   await ctx.close();
 }
 

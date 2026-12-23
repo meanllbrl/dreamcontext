@@ -60,37 +60,47 @@ export function emitTakeCommand(c: TakeCommand): boolean {
 }
 
 /**
- * What a composer does with one edge, given whether it owns the chord and what its take is doing.
- * One table for this window's chord and the global one. Pure, so all of it is unit-tested without
- * a microphone.
+ * What a composer does with one edge of a key. THE one table: this window's chord, the global one
+ * and Caps Lock's light all go through it, and nothing else lets a key begin or end a take. Pure,
+ * so all of it is unit-tested without a microphone.
  *
- * - hold:   pressed → start (if it owns the chord); released → stop (always — a take that began
- *           here must be closeable even if ownership moved while the key was down, and one
- *           still opening must be cancelled).
+ * Every mounted composer hears every edge, so each row asks whose it is:
+ * - `owns`: this chat answers the key now (it is on screen, and the one he is in). A press does
+ *   nothing without it.
+ * - `mine`: this very key began the take, or holds it. A release comes from a key that may have
+ *   been pressed in another pane, so it is judged by the take instead: it ends its own while that
+ *   still records. A paused take, or one begun another way, hears nothing from a chat he is not in.
+ *
+ * - hold:   pressed → start; released → stop (one still opening is cancelled by it).
  * - toggle: pressed while recording → stop; pressed on the summoning press → start; any other
  *           press → nothing (the notch reads that as "dismiss").
+ * - latch:  the light going on is a toggle's press; `released` is the light going off, which ends
+ *           a take and never begins one.
  * - a take that goes on without a hand, or paused: a press ends it, a release never does (typing a
  *           capital lets go of Shift too).
  * - one just thrown away: a press lets it go for good and starts the next (`restart`); the release
  *           of the chord it was held by sends nothing.
  */
 export function pushToTalkAction(
-  signal: PushToTalkSignal,
+  signal: Omit<PushToTalkSignal, 'mode'> & { mode: PushToTalkSignal['mode'] | 'latch' },
   owns: boolean,
   face: TakeFace,
+  mine = true,
 ): 'start' | 'stop' | 'restart' | null {
-  const free = face === 'locked' || face === 'paused';
-  if (face === 'dropped') return signal.edge === 'pressed' && owns ? 'restart' : null;
-  if (signal.mode === 'hold') {
-    if (free) return signal.edge === 'pressed' && owns ? 'stop' : null;
-    // Always stop: a release while the mic is still OPENING must cancel it, and `stop` is a
-    // no-op when nothing is recording.
-    if (signal.edge === 'released') return 'stop';
-    return owns ? 'start' : null;
+  const recording = face === 'holding' || face === 'locked';
+  if (signal.edge === 'released') {
+    // `none` too: a release while the mic is still OPENING must cancel it, and `stop` is a no-op
+    // when nothing is recording. A take that went hands free is no longer the hand's to end.
+    if (signal.mode === 'hold') return mine && (face === 'holding' || face === 'none') ? 'stop' : null;
+    if (signal.mode === 'latch') return (mine && recording) || (owns && (recording || face === 'paused')) ? 'stop' : null;
+    return null;
   }
-  if (signal.edge !== 'pressed') return null;
-  if (free || face === 'holding') return 'stop';
-  return signal.summon && owns ? 'start' : null;
+  if (!owns) return null;
+  if (face === 'dropped') return 'restart';
+  if (face === 'locked' || face === 'paused') return 'stop';
+  if (signal.mode === 'hold') return 'start';
+  if (face === 'holding') return 'stop';
+  return signal.summon ? 'start' : null;
 }
 
 /**
