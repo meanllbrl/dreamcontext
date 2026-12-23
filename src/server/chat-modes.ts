@@ -35,6 +35,7 @@ import { EVENTS_SECTION, VOICE_SECTION, eventsPromptRules } from '../lib/super/e
 import { SUPER_TELEGRAM_ALWAYS } from '../lib/super/telegram-turn.js';
 import { TASK_FILING_STANDARD } from '../lib/task-filing-standard.js';
 import { CONDITION_EXIT_RULE, CONDITION_MCP_LIMIT, CONDITION_RECIPE } from '../lib/automations/condition.js';
+import { NAME_IS_A_LABEL, nameData } from '../lib/automations/name-data.js';
 import { REACTION_MEANING } from '../lib/telegram/reactions.js';
 import { MEMORY_WRITE_LINE } from '../lib/agent-guidance.js';
 import { MODE_VERSIONS_V1 } from '../lib/memory-v1/chat-modes-text.js';
@@ -612,7 +613,7 @@ export function memberWaitsLine(slug: string): string {
 /** The member slot: who this Super is, its cap, no leading, how a request ends. */
 export function superMemberSection(slot: MemberSlot): string {
   return `## You are a member's Super
-You are ${slot.title} (\`${slot.slug}\`); your field: ${slot.field}. At most ${MAX_MEMBER_LIVE_CHILDREN} children run at once; more wait in your pool (\`super delegate --from <id>\` when one finishes).
+You are the member \`${slot.slug}\`, shown as ${nameData(slot.title)} (${NAME_IS_A_LABEL}); your field: ${slot.field}. At most ${MAX_MEMBER_LIVE_CHILDREN} children run at once; more wait in your pool (\`super delegate --from <id>\` when one finishes).
 You do not lead other members: never \`super team ask\` (it is refused); work outside your field, tell whoever gave it to you.
 A \`request\` from the Super Agent arrives as a server event naming its item: do it (through your children when it is real work, passing its model and effort to them), then close it with \`dreamcontext super team done <item> "<the result in a few lines>"\`. Never close one you did not finish.
 ${MEMBER_ORIGIN_LINE} (\`super ask --for <item|owner>\`, \`super delegate --for <item|owner>\` say whose it is.)

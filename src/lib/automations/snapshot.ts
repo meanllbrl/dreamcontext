@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { nameData } from './name-data.js';
 import { dirname, join } from 'node:path';
 import { listAutomations, listRunSidecars, readAutomationCache } from './store.js';
 import { listAgentTargets } from '../agents/store.js';
@@ -242,7 +243,7 @@ export function buildAutomationsSnapshot(
     }
     if (runVerdict.approved) continue;
     if (target.bindings.length > 0 && checkApproval(projectRoot, target, opts.home, 'identity').approved) continue;
-    agentLines.push(`- agent ${target.slug}: ${target.agentTitle || target.title} needs approval on the AI Team page`);
+    agentLines.push(`- agent ${target.slug}: ${nameData(target.agentTitle || target.title)} needs approval on the AI Team page`);
   }
   blockedLines.push(...agentLines);
   // Teammates' agents and routines: ONE line, no names, nothing to do here (B1-4).
