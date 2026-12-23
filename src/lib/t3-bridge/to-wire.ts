@@ -38,6 +38,8 @@ export interface ToWireOptions {
    * step: it goes under that sub-agent's card, never into the chat. Absent = one thread (tests).
    */
   readonly threadId?: string;
+  /** The window of `model` before its run reported one (context-window.ts). Absent = unknown. */
+  readonly windowOf?: (model: string) => number | null;
   /** The tool started compacting the chat's thread (Codex announces it; the PreCompact hook runs). */
   readonly onCompacting?: () => void;
   /** A sub-agent step, for its drill-in (`subagent-log.ts`). The frame is what the card replays. */
@@ -314,6 +316,16 @@ export class ToWire {
   private turnUsage: { input: number; cached: number; output: number } | null = null;
   /** The model context in use, from `provider_thread.updated` (`contextUsage.usedTokens`). */
   contextTokens = 0;
+  /** The window the running model reported (`contextUsage.maxTokens`). */
+  private reportedWindow: number | null = null;
+  /** The model the latest turn started on; null before the first. A pick made mid-turn is the next turn's. */
+  private turnModel: string | null = null;
+  /** The last usage reported with a window, and the model whose turn reported it. */
+  private lastUsage: { used: number; max: number; model: string } | null = null;
+  /** The running model's window: what its run reported, else what is known of the model, else null. */
+  get contextWindow(): number | null {
+    return this.reportedWindow ?? this.opts.windowOf?.(this.opts.model) ?? null;
+  }
   /** The tool compacted since {@link takeCompacted} last asked: what we sent may be gone. */
   private compacted = false;
   /** The most context seen since the last compaction. */
@@ -367,7 +379,11 @@ export class ToWire {
     };
   }
 
-  setModel(model: string): void {
+  /** `running`: the tool says the turn itself runs on it, not that the next one will. */
+  setModel(model: string, running = false): void {
+    // Another model's window is not this one's.
+    if (model !== this.opts.model) this.reportedWindow = null;
+    if (running && this.turnModel !== null) this.turnModel = model;
     (this.opts as { model: string }).model = model;
   }
 
@@ -390,6 +406,17 @@ export class ToWire {
     } else if (used > this.peakTokens) this.peakTokens = used;
   }
 
+  /** Codex sends it with every usage update; an ACP agent only when it knows its window. */
+  private noteWindow(used: number | null | undefined, max: number | null | undefined): void {
+    if (typeof max !== 'number' || max <= 0) return;
+    // An ACP agent opens a turn by repeating the last usage it had: still the model's that reported it.
+    if (this.lastUsage?.used !== (used ?? 0) || this.lastUsage.max !== max) {
+      this.lastUsage = { used: used ?? 0, max, model: this.turnModel ?? this.opts.model };
+    }
+    // A turn begun before a model pick reports the old model's window, not the picked one's.
+    if (this.lastUsage.model === this.opts.model) this.reportedWindow = max;
+  }
+
   /** A fresh thread: nothing measured yet. */
   resetContext(): void {
     this.contextTokens = 0;
@@ -403,10 +430,16 @@ export class ToWire {
     return was;
   }
 
+  /** A run starts on the model picked now, also when it goes on in a turn a question held open. */
+  runStarts(): void {
+    this.turnModel = this.opts.model;
+  }
+
   /** A turn is starting: open it with `system/init` (once). */
   beginTurn(now: number = Date.now()): WireFrame[] {
     if (this.turnOpen) return [];
     this.turnOpen = true;
+    this.turnModel = this.opts.model;
     this.turnStartedAt = now;
     // Calls a turn left open that never reached the roster (it was stopped or failed) are not this turn's.
     this.mainOpen.clear();
@@ -424,6 +457,7 @@ export class ToWire {
         if (this.isChildThread(event.providerThread.appThreadId)) return [];
         const used = event.providerThread.contextUsage?.usedTokens;
         if (typeof used === 'number' && used > 0) this.noteUsed(used);
+        this.noteWindow(used, event.providerThread.contextUsage?.maxTokens);
         const native = event.providerThread.nativeThreadRef?.nativeId;
         if (native && !this.sessionId) this.sessionId = native;
         return [];
@@ -433,14 +467,16 @@ export class ToWire {
         if (this.isChildThread(event.threadId)) return [];
         // Codex reports the context of its last request per turn (`last.totalTokens`); T3's
         // orchestrator copies it onto the thread's `contextUsage`, which we read above too.
+        const opened = event.providerTurn.status === 'running' ? this.beginTurn(now) : [];
         const usage = event.providerTurn.tokenUsage;
         const used = usage?.usedTokens;
         if (typeof used === 'number' && used > 0) this.noteUsed(used);
+        this.noteWindow(used, usage?.maxTokens);
         // What a headless run's cost estimate reads (run.ts). A chat never looks at it.
         if (usage && (usage.inputTokens !== undefined || usage.outputTokens !== undefined)) {
           this.turnUsage = { input: usage.inputTokens ?? 0, cached: usage.cachedInputTokens ?? 0, output: usage.outputTokens ?? 0 };
         }
-        return event.providerTurn.status === 'running' ? this.beginTurn(now) : [];
+        return opened;
       }
       case 'subagent.updated': {
         const t = event.subagent;
@@ -810,6 +846,8 @@ export class ToWire {
             // the same way they read Claude's (`contextTokensFromUsage`).
             usage: { input_tokens: this.contextTokens, output_tokens: 0 },
           },
+          // The window that context sits in; null = nobody knows (the ring then shows no percent).
+          dc_context_window: this.contextWindow,
           parent_tool_use_id: null,
           session_id: this.sessionId,
         });
@@ -961,12 +999,16 @@ export class ToWire {
       duration_ms: this.turnStartedAt ? now - this.turnStartedAt : 0,
       total_cost_usd: 0,
       usage: { input_tokens: this.contextTokens, output_tokens: 0 },
+      dc_context_window: this.contextWindow,
       session_id: this.sessionId,
       dc_tool: this.opts.tool,
       ...(this.turnUsage ? { dc_turn_usage: this.turnUsage } : {}),
       ...(limited ? { dc_limit: { resetsAtMs: Number.isFinite(limitResetMs) ? limitResetMs : null } } : {}),
       ...(capacity ? { dc_capacity: { model: capacity.model } } : {}),
       ...(kind === 'signed-out' ? { dc_signed_out: true } : {}),
+      // The turn failed on the provider's side (not a Stop, not a refusal reply): the one frame
+      // an OpenRouter chat puts in its own words (D10); every bridge line passes through as written.
+      ...(!ok && event.status !== 'interrupted' && event.status !== 'cancelled' ? { dc_turn_failed: true } : {}),
     };
     if (holding) {
       // The turn stays open on the wire until the owner answers: no `result` yet.
@@ -1039,7 +1081,8 @@ export class ToWire {
     const result = this.heldResult;
     const out = this.dropAsyncAsks();
     if (!result) return out;
-    out.push(result);
+    // The model may have been picked while the question waited.
+    out.push({ ...result, dc_context_window: this.contextWindow });
     this.turnOpen = false;
     return out;
   }

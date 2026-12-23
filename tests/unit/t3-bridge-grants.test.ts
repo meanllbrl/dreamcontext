@@ -151,3 +151,44 @@ describe('an unattended deny leaves the refusal frame K2 reads', () => {
     expect(s.answer).toHaveBeenCalledWith('req-10', { behavior: 'allow' });
   });
 });
+
+describe('Bypass on Codex answers what Codex still asks (2026-12-21)', () => {
+  // Codex in full access asks the bridge only for what its sandbox does not cover: an app or MCP
+  // tool's approval, a permissions request. In Bypass that is the yes a Claude Bypass gives.
+  const codex = (o: { mode?: string; hidden?: boolean; run?: string } = {}) => {
+    const r = fakeSession({ mode: o.mode ?? 'bypassPermissions', hidden: o.hidden, gateBeat: beat });
+    const opts = r.s.opts as { tool: string; surface?: { run: string } };
+    opts.tool = 'codex';
+    if (o.run) opts.surface = { run: o.run };
+    // A policy start's own answerer stands in: what Bypass leaves to the policy reaches it.
+    Object.assign(r.s, { codexPolicy: proto.codexPolicy, answeredByCodexPolicy: vi.fn(() => false) });
+    return r;
+  };
+  const appAsk = request({ tool_name: 'mcp__dreamcontext', input: { request: 'Allow the app to run super delegate?' } });
+
+  it('a Codex Super in Bypass: the app ask is allowed, no card', () => {
+    for (const run of [undefined, 'interactive']) {
+      const { s, emitted } = codex({ run });
+      expect(proto.answeredForBypass.call(s, appAsk)).toBe(true);
+      expect(s.answer).toHaveBeenCalledWith('req-1', { behavior: 'allow' });
+      expect((s as unknown as { answeredByCodexPolicy: ReturnType<typeof vi.fn> }).answeredByCodexPolicy).not.toHaveBeenCalled();
+      expect(emitted).toEqual([]);
+    }
+  });
+
+  it('a supervised or headless Codex run keeps its policy\'s answers in Bypass', () => {
+    for (const run of ['supervised', 'headless']) {
+      const { s } = codex({ run });
+      expect(proto.answeredForBypass.call(s, appAsk)).toBe(false);
+      expect((s as unknown as { answeredByCodexPolicy: ReturnType<typeof vi.fn> }).answeredByCodexPolicy).toHaveBeenCalled();
+      expect(s.answer).not.toHaveBeenCalled();
+    }
+  });
+
+  it('not in Auto, never a question, never what Bypass still brings to the owner, never in a hidden turn', () => {
+    expect(proto.answeredForBypass.call(codex({ mode: 'auto' }).s, appAsk)).toBe(false);
+    expect(proto.answeredForBypass.call(codex().s, request({ tool_name: 'AskUserQuestion', input: { questions: [] } }))).toBe(false);
+    expect(proto.answeredForBypass.call(codex().s, request({ tool_name: 'Edit', input: { file_path: join(project, '_dream_context/marketing/.env') } }))).toBe(false);
+    expect(proto.answeredForBypass.call(codex({ hidden: true }).s, appAsk)).toBe(false);
+  });
+});

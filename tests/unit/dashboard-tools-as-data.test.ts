@@ -84,6 +84,9 @@ describe('Past chats resume each row on its own tool (ChatHistoryPicker)', () =>
     expect(pastChatTool('gemini', TOOLS)).toEqual({ wire: 'antigravity', tag: 'Gemini', missing: false });
     expect(pastChatTool('antigravity', TOOLS)).toEqual({ wire: 'antigravity', tag: 'Gemini', missing: false });
     expect(pastChatTool('codex', TOOLS)).toEqual({ wire: 'codex', tag: 'Codex', missing: false });
+    // A Codex thread that ran on an OpenRouter model resumes on Codex but is named OpenRouter (D7).
+    expect(pastChatTool('codex', TOOLS, true)).toEqual({ wire: 'codex', tag: 'OpenRouter', missing: false });
+    expect(pastChatTool('gemini', TOOLS, true).tag).toBe('Gemini');
     expect(pastChatTool('echo', [...TOOLS, ECHO])).toEqual({ wire: 'echo', tag: 'Echo', missing: false });
   });
 

@@ -46,7 +46,7 @@ import { compressPhoneVideoQueued, shouldCompressVideo } from '../../../lib/phon
 import { useAgentSessionStats, useClaudeAccounts, useToolAccounts, useUsageLimits, usePhoneDictation } from '../../../hooks/useAgentCapabilities';
 import {
   effortLabel, effortsForModel, modelLabelFor, quotePath, isSignInCommand, isMcpCommand, contextLimitFor, usageLimits,
-  fmtTokens, CONTEXT_TIGHT_PCT, contextBands, bandEdgesOf,
+  fmtTokens, CONTEXT_TIGHT_PCT, contextBands, bandEdgesOf, contextReading, fitLadderToWindow, type ContextUsage,
   slashQueryAt, filterSlashCommands, applySlashCommand, type ModelConfig,
   mentionQueryAt, filterPeerMentions, applyPeerMention, addressedPeer,
   type PeerMention,
@@ -102,7 +102,7 @@ import { recordPhoneEvent } from '../../../lib/phoneConnLog';
 import { REPLY_TO_RE } from '../../../lib/superTypes';
 import { useStageCards } from '../super/stageCards';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
-import { isDefaultTool, toolLabel } from '../../../lib/runtimeTools';
+import { isDefaultTool, isOpenRouterModel, openRouterEffort, openRouterModelName, toolLabel } from '../../../lib/runtimeTools';
 import { useChatPanelBus } from './ChatSidePanel';
 import { GlobeGlyph, TerminalGlyph } from '../super/PagePanelView';
 import { rememberLastChat } from '../../handsfree/phone/phoneRecord';
@@ -400,7 +400,7 @@ const ModelTrigger = memo(function ModelTrigger({ modelLabel, effortValue, disab
 /** The context meter, demoted to a ring — see the call site. `nudgeAt`/`hardAt` are the
  *  handoff thresholds when handoff is ON, else null. */
 const UsageRingButton = memo(function UsageRingButton({ ctx, nudgeAt, hardAt, edges, open, onToggle }: {
-  ctx: { used: number; limit: number; pct: number } | null;
+  ctx: ContextUsage | null;
   nudgeAt: number | null;
   hardAt: number | null;
   /** The pane's band edges ({@link bandEdgesOf}): a Super child's ring splits at its own ladder. */
@@ -411,16 +411,20 @@ const UsageRingButton = memo(function UsageRingButton({ ctx, nudgeAt, hardAt, ed
   // The gauge, as a ring. `ctx.pct` drives an arc over a 6.5px-radius circle; the full
   // reading stays reachable as the button's title (a hover) and as `aria-valuetext` (a
   // screen reader) — demoted, never deleted.
-  const bands = ctx ? contextBands(ctx.used, ctx.limit, edges) : [];
-  const isTight = !!ctx && ctx.pct >= CONTEXT_TIGHT_PCT;
+  // A window nobody knows draws the empty mark: no arc, no percentage, the tokens in words.
+  const limit = ctx?.limit ?? null;
+  const bands = ctx && limit !== null ? contextBands(ctx.used, limit, edges) : [];
+  const isTight = !!ctx && (ctx.pct ?? 0) >= CONTEXT_TIGHT_PCT;
   // The handoff threshold. Same guard as the bar's marker: only when handoff is ON and the
   // threshold actually falls INSIDE the window, so the notch can never land on the seam at
   // 12 o'clock where it would read as a rendering artefact. The notch's ANGLE is now a
   // per-band fraction (computed at the ring below) rather than a fraction of the whole
   // window — three arcs means "20% of the window" is no longer a single place on the mark.
-  const handoffOn = !!(nudgeAt != null && ctx && nudgeAt > 0 && nudgeAt < ctx.limit);
-  const ctxReading = ctx
-    ? `Context window ${ctx.pct}% — ${fmtTokens(ctx.used)} of ${fmtTokens(ctx.limit)} used, ${fmtTokens(Math.max(0, ctx.limit - ctx.used))} free`
+  const handoffOn = nudgeAt != null && limit !== null && nudgeAt > 0 && nudgeAt < limit;
+  const ctxReading = ctx && limit === null
+    ? `Context: ${fmtTokens(ctx.used)} tokens used. This model's window size is not known.`
+    : ctx && limit !== null
+    ? `Context window ${ctx.pct}% — ${fmtTokens(ctx.used)} of ${fmtTokens(limit)} used, ${fmtTokens(Math.max(0, limit - ctx.used))} free`
       + (handoffOn ? ` · ECO asks at ${fmtTokens(nudgeAt!)}, insists at ${fmtTokens(hardAt ?? 0)}` : '')
     : 'Session usage';
   return (
@@ -436,12 +440,12 @@ const UsageRingButton = memo(function UsageRingButton({ ctx, nudgeAt, hardAt, ed
       aria-expanded={open}
     >
       <ConcentricRings
-        role={ctx ? 'meter' : undefined}
-        aria-valuemin={ctx ? 0 : undefined}
-        aria-valuemax={ctx ? 100 : undefined}
-        aria-valuenow={ctx ? ctx.pct : undefined}
-        aria-valuetext={ctx ? ctxReading : undefined}
-        aria-hidden={ctx ? undefined : true}
+        role={limit !== null ? 'meter' : undefined}
+        aria-valuemin={limit !== null ? 0 : undefined}
+        aria-valuemax={limit !== null ? 100 : undefined}
+        aria-valuenow={limit !== null ? ctx?.pct ?? undefined : undefined}
+        aria-valuetext={limit !== null ? ctxReading : undefined}
+        aria-hidden={limit !== null ? undefined : true}
         rings={(bands.length ? bands : [null, null, null]).map((band) => ({
           band: band?.key,
           frac: band?.frac ?? 0,
@@ -504,7 +508,7 @@ export function Composer({
   showModel = true,
   modelMenu,
   activeAccountId = '', onAccountChange, superView = false, onRefJump,
-  contextHandoff, onContextHandoffChange, folded = false, onFieldTap, onQueued, onSent,
+  contextHandoff: paneHandoff, onContextHandoffChange, folded = false, onFieldTap, onQueued, onSent,
   leadSlot, modelSlot, quietRefs = false,
 }: {
   session: ComposerHost;
@@ -1689,16 +1693,21 @@ export function Composer({
   const stats = useAgentSessionStats(session.claudeId, connected && !lastResult, busy).data;
   // `used > 0` on the fallback too: a transcript whose only turn was a synthetic notice
   // (e.g. "Please run /login") reports zero tokens, and "0% 0/1.0M" is noise, not a reading.
-  const statsLimit = stats?.contextLimit ?? contextLimitFor(stats?.contextTokens ?? 0, conv.model);
+  const statsLimit = stats?.contextLimit ?? (isDefaultTool(session.tool) ? contextLimitFor(stats?.contextTokens ?? 0, conv.model) : null);
   const statsTokens = stats?.contextTokens ?? 0;
   // Memoized so the reading keeps one identity between keystrokes (the ring is memoized).
   const statsCtx = useMemo(
-    () => (statsTokens ? { used: statsTokens, limit: statsLimit, pct: Math.min(100, Math.round((statsTokens / statsLimit) * 100)) } : null),
+    () => (statsTokens ? contextReading(statsTokens, statsLimit) : null),
     [statsTokens, statsLimit],
   );
   const ctx = conv.context ?? statsCtx;
   // `total_cost_usd` off the result frame is already cumulative for the conversation.
   const costUsd = lastResult?.costUsd ?? stats?.costUsd ?? null;
+
+  // The pane's hand-off ladder on the window it really has: the ring's edges, the popover's marks
+  // and the ECO line all read this one, as the reminder itself does (context-watch.ts).
+  const ctxLimit = ctx?.limit ?? null;
+  const contextHandoff = useMemo(() => (paneHandoff ? fitLadderToWindow(paneHandoff, ctxLimit) : undefined), [paneHandoff, ctxLimit]);
 
   // The ACCOUNT's 5-hour and weekly caps, stacked under the context bar in the usage popover.
   // Keyed by THIS PANE'S account, because that is whose quota the next turn spends — a pane
@@ -1741,7 +1750,7 @@ export function Composer({
   // The ring's band edges, stable across renders (the memoised ring re-renders only when a rung moves).
   const bandNudgeAt = contextHandoff?.nudgeAt;
   const bandHardAt = contextHandoff?.hardAt;
-  const bandEdges = useMemo(() => bandEdgesOf({ nudgeAt: bandNudgeAt, hardAt: bandHardAt }), [bandNudgeAt, bandHardAt]);
+  const bandEdges = useMemo(() => bandEdgesOf({ nudgeAt: bandNudgeAt, hardAt: bandHardAt }, ctxLimit), [bandNudgeAt, bandHardAt, ctxLimit]);
 
   const runCompact = () => {
     if (!canCompose) return;
@@ -3114,11 +3123,12 @@ export function Composer({
   // works (a disabled textarea drops focus to <body>, killing surface-level chords).
   const disabled = !canWrite;
   // A chat on another tool whose list has not come names its tool, never an invented model.
-  const modelLabel = modelLabelFor(modelConfig, model) || toolLabel(session.tool);
+  const modelLabel = (isOpenRouterModel(model) ? openRouterModelName(model) : modelLabelFor(modelConfig, model)) || toolLabel(session.tool, undefined, model);
   // This Mac's Eco Plus, live (Settings → Chat → Tasarruf modu): the chip's tag and the menu's line.
   const [ecoPlus, setEcoPlus] = useState(() => readAgentSettings().ecoPlus);
   useEffect(() => onAgentSettings((c) => setEcoPlus(c.ecoPlus)), []);
-  const effortValue = effort || modelConfig.defaultEffort;
+  // An OpenRouter model runs at its own level: the config's default is Codex's own model's.
+  const effortValue = isOpenRouterModel(model) ? openRouterEffort(model, effort) : effort || modelConfig.defaultEffort;
   // The agent this chat speaks as, read live from the agent roster so a rename on the Agents
   // page shows here. Only a bound chat asks for the list; while it loads (or if the agent is
   // gone) the slug stands in.
@@ -3181,7 +3191,7 @@ export function Composer({
   // project window has one.
   const showAttach = !!vault;
 
-  const isTight = !!ctx && ctx.pct >= CONTEXT_TIGHT_PCT;
+  const isTight = !!ctx && (ctx.pct ?? 0) >= CONTEXT_TIGHT_PCT;
   // Nothing found on ANY of the three readings means there is nothing behind the button, so
   // it isn't drawn. An empty popover is worse than an absent one.
   const hasUsage = usageBars.length > 0 || costUsd != null;
@@ -3206,7 +3216,7 @@ export function Composer({
     const ownTool = mode === 'super' ? s.superTool : saved.tool;
     const codex = !!ownTool;
     const [m, e] = mode === 'super' ? [s.superModel, s.superEffort] : [saved.model, saved.effort];
-    const value = [codex ? toolLabel(ownTool) : '', m ? (codex ? m : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), e].filter(Boolean).join(' · ');
+    const value = [codex ? toolLabel(ownTool, undefined, m) : '', m ? (codex ? openRouterModelName(m) : modelLabelFor(modelConfig, m)) : t('shell.settings.models.inherit'), isOpenRouterModel(m) ? openRouterEffort(m, e) : e].filter(Boolean).join(' · ');
     return t('shell.composer.newChats').replace('{value}', value);
   };
   /** Who this box talks to: the agent, else the tool this chat runs on. */
@@ -3215,7 +3225,7 @@ export function Composer({
   const memberKnown = !!agentSummary;
   const memberLabel = useMemo(() => (memberKnown ? <MemberAutonomy slug={agent} variant="composer" /> : undefined), [memberKnown, agent]);
   // The tool's own name from the registry (`/api/agent-runtime/tools`): "Gemini is working…".
-  const speaker = agent ? agentName : toolLabel(isDefaultTool(session.tool) ? '' : session.tool);
+  const speaker = agent ? agentName : toolLabel(isDefaultTool(session.tool) ? '' : session.tool, undefined, model);
   const stableAccountChange = useStableHandler((id: string) => { onAccountChange?.(id); menu.close(); });
   const stableHandoffChange = useStableHandler((enabled: boolean) => onContextHandoffChange?.(enabled));
   const stablePick = useStableHandler((kind: 'files' | 'folders', close: () => void) => { void pickPaths(kind, close); });
@@ -3426,7 +3436,7 @@ export function Composer({
                   ? { onRetry: () => { retryChip(att.id); closeRefPop(); } }
                   : {})}
                 {...(chipMedia(att) ? { media: chipMedia(att) } : {})}
-                {...(isDefaultTool(session.tool) ? {} : { toolName: toolLabel(session.tool) })}
+                {...(isDefaultTool(session.tool) ? {} : { toolName: toolLabel(session.tool, undefined, model) })}
               />
             ) : null;
           })()}
@@ -3739,7 +3749,7 @@ export function Composer({
           <ModelTrigger
             modelLabel={modelLabel}
             // A model with no effort levels (Haiku 4.5) names none.
-            effortValue={effortsForModel(modelConfig, model).length ? effortValue : ''}
+            effortValue={isOpenRouterModel(model) || effortsForModel(modelConfig, model).length ? effortValue : ''}
             disabled={!canCompose}
             open={menu.open === 'model'}
             onToggle={toggleModel}

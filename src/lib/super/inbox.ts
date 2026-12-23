@@ -1067,7 +1067,7 @@ export async function noteChildModel(sessionId: string, model: string, lowered =
   const root = superKeyOfChild(sessionId);
   // Only what `super resume` accepts back (sanitizeModel): a `[1m]`-tagged id would make the
   // child impossible to resume, so the record keeps what it had.
-  if (!root || model.length > 60 || sanitizeModel(model) !== model) return;
+  if (!root || sanitizeModel(model) !== model) return;
   const st = await readSuperState(root);
   const have = st.children[sessionId];
   // `lowered` (Eco Plus, plan eco-plus K3) is only ever set, never cleared: a resumed child keeps it.
@@ -5095,6 +5095,22 @@ function noticeFactsOf(sessionId: string): { key: string; origin: NoticeOrigin; 
     agendaMoved: agendaMovedKeys.has(key),
     mainWork: idOf(key) !== 'main' && isMainWork(memberTurnOrigin(sessionId)),
   };
+}
+
+/** The owner messages this Super's current (or just-ended) turn answers: those that opened it, and
+ *  those its text answers under their mark (an event turn telling the result of a job he started);
+ *  for a Super's child, the message its job came from. Null = neither. */
+export function superTurnRefs(sessionId: string): readonly string[] | null {
+  const f = noticeFactsOf(sessionId);
+  if (!f) {
+    const ref = superOfChild(sessionId);
+    if (!ref) return null;
+    const origin = lastStates.get(superKey(ref.root, ref.superId))?.children[sessionId]?.origin;
+    return origin ? [origin] : null;
+  }
+  const e = getChat(sessionId);
+  const marks = (e?.status === 'idle' ? e.lastTurn?.marks : e?.turnMarks) ?? [];
+  return [...(f.origin === 'event' ? [] : f.refs), ...marks];
 }
 
 /** Does the running turn count so far (Telegram's sound, decided at emit time, C7)? */

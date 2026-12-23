@@ -15,9 +15,10 @@
 
 /** Every environment marker the doors read to decide "an agent or a member runs this". */
 export const AGENT_MARKER_ENVS: readonly string[] = [
-  // session-id.ts: inAgentSession, agentSessionId
+  // session-id.ts: inAgentSession, agentSessionId, sessionToolAccount
   'CLAUDE_CODE_SESSION_ID',
   'DREAMCONTEXT_AGENT_TOOL',
+  'DREAMCONTEXT_AGENT_ACCOUNT',
   'CODEX_THREAD_ID',
   'CODEX_SESSION_ID',
   'DREAMCONTEXT_TAB_SESSION',

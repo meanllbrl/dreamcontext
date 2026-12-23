@@ -24,6 +24,8 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseClaudeModelId } from './model-list.js';
+import { isOpenRouterId } from './model-id.js';
+import { openRouterModel } from './openrouter/catalog.js';
 import { claudeAccountsForCatalog, claudeFloor, claudeInstalledVersion, probeClaudeModels } from './model-probes/claude.js';
 import { codexHealth } from './codex-bin.js';
 import { codexAccountsForCatalog, codexFloor, codexKnownIds, probeCodexModels } from './model-probes/codex.js';
@@ -338,6 +340,12 @@ export function offeredIds(tool: CatalogTool, home: string = homedir()): string[
  */
 export function modelRefusal(tool: CatalogTool, value: string, home: string = homedir()): string | null {
   if (!value || value === 'default') return null;
+  // An OpenRouter id (plan openrouter-modeller D9): accepted on Codex when connected on this Mac,
+  // refused naming how to connect it; never on another tool.
+  if (isOpenRouterId(value)) {
+    if (tool !== 'codex') return `"${value}" is an OpenRouter model: it runs on its own, never on ${tool}.`;
+    return openRouterModel(value, home) ? null : `"${value}" is not connected (model_not_connected): connect it with \`dreamcontext openrouter connect ${value}\` or in the model picker.`;
+  }
   let offered: boolean | null;
   try { offered = offeredByAny(tool, value, home); } catch { offered = null; }
   if (offered !== false) return null;
@@ -352,6 +360,8 @@ export function effortsFor(tool: CatalogTool, value: string, accountId?: string 
 
 /** Any account's listed efforts for this model: the effort gate's allow-list (D10). */
 export function effortsAnyAccount(tool: CatalogTool, value: string, home: string = homedir()): string[] {
+  // An OpenRouter model's levels are its connected row's, never a Codex account's list.
+  if (isOpenRouterId(value)) return tool === 'codex' ? openRouterModel(value, home)?.efforts ?? [] : [];
   const out = new Set<string>();
   for (const e of allEntries(tool, home)) for (const m of e.models) if (matchesRow(value, m)) for (const x of m.efforts) out.add(x);
   return [...out];

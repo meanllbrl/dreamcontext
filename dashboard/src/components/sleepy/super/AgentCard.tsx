@@ -9,7 +9,7 @@ import { useLiveSession } from './liveSession';
 import { AccountLimitRing } from '../chat/UsageRings';
 import { chatAccountOf, modelNameFromId } from '../../../lib/agentComposer';
 import { usePickerTools } from '../../../hooks/usePickerTools';
-import { defaultToolId, isDefaultTool, sameTool, toolLabel } from '../../../lib/runtimeTools';
+import { defaultToolId, isDefaultTool, isOpenRouterModel, openRouterEffort, sameTool, toolLabel } from '../../../lib/runtimeTools';
 import { ToolMark } from '../chat/model-picker/ModelPicker';
 import { activeRow, variantOf, type PickerToolState } from '../chat/model-picker/pickerModel';
 import { backgroundOf, doingOf, elapsedLabel, lastLineOf, lastLinesOf, chipFromPickerLabel, modelChip, toneOfStatus, type DoingLine } from './superHandover';
@@ -222,8 +222,10 @@ export function childChipParts(catalog: PickerToolState[], session: ChatSession 
   const tool = childTool(session, child);
   const model = (session?.model || child?.model || '').trim();
   if (!model) return null;
-  const effort = session?.model ? session.effort || child?.effort : child?.effort;
-  const own = catalog.find((x) => sameTool(x.tool, tool));
+  const asked = session?.model ? session.effort || child?.effort : child?.effort;
+  const effort = isOpenRouterModel(model) ? openRouterEffort(model, asked) : asked;
+  // An OpenRouter model is in OpenRouter's rail, never Codex's (plan openrouter-modeller D7).
+  const own = catalog.find((x) => (isOpenRouterModel(model) ? x.openRouter : sameTool(x.tool, tool)));
   const row = own ? activeRow(own, model) : null;
   // A row grouped by model names the effort its id carries, so the level stays on the chip.
   const variant = row ? variantOf(row, model) : null;
@@ -231,6 +233,9 @@ export function childChipParts(catalog: PickerToolState[], session: ChatSession 
   // A default-tool id no row names (a version newer than the table) still names itself, never a raw id.
   return chipFromPickerLabel(label ?? (isDefaultTool(tool) ? modelNameFromId(model) : undefined), model, effort, tool);
 }
+
+/** A model name past this many characters wraps in a 160px Others tile (an OpenRouter name). */
+const LONG_CHIP_NAME = 18;
 
 /**
  * A child's model chip: a Codex or Antigravity child's tool mark (an icon, no tool word) and the
@@ -244,10 +249,10 @@ function ChildModelChip({ session, child }: { session: ChatSession | undefined; 
   const parts = childChipParts(catalog, session, child);
   const otherTool = !isDefaultTool(tool);
   if (!parts && !otherTool) return null;
-  const label = otherTool ? toolLabel(tool) : '';
+  const label = otherTool ? toolLabel(tool, undefined, child?.model ?? session?.model) : '';
   const words = [label, parts ? (parts.level ? `${parts.name} · ${parts.level}` : parts.name) : ''].filter(Boolean).join(' ');
   return (
-    <span className="super-tile-model" data-testid="super-card-model" data-tool={tool} title={words} aria-label={words}>
+    <span className="super-tile-model" data-testid="super-card-model" data-tool={tool} data-long={(parts?.name ?? label).length > LONG_CHIP_NAME ? '' : undefined} title={words} aria-label={words}>
       {otherTool && <ToolMark tool={tool} />}
       <span className="super-tile-model-name" data-testid="super-card-model-name">{parts ? parts.name : label}</span>
       {parts?.level ? <span className="super-tile-model-level">{`· ${parts.level}`}</span> : null}

@@ -26,7 +26,7 @@ import {
 } from '../../lib/builder-tools.js';
 import { acquireHeavyReporting, queueReport } from '../../lib/heavy-acquire.js';
 import { ensureDepsBeforeHeavy } from '../../lib/worktree-deps.js';
-import { contentTree, describeHit, dropReceipt, exitNotOwned, findReceipt, firstFailures, gitToplevel, logTail, planShellReceipt, receiptState, scratchLog, writeReceipt, type ReceiptPlan } from '../../lib/check-receipt.js';
+import { contentTree, describeHit, dropReceipt, exitNotOwned, findReceipt, firstFailures, gitToplevel, logTail, planShellReceipt, productTree, receiptState, scratchLog, writeReceipt, type ReceiptPlan } from '../../lib/check-receipt.js';
 import {
   CEILING_STREAK_LIMIT, branchOf, buildCommand, buildInputsChanged, configOf, distCheck, distGateApplies, distProof, distProofHeld, judgeSuiteRun, parseVitestLog, pinTree,
   readSuiteRecord, recordToplevel, suiteLogPath, suiteRecordId, suiteRecordPath, writeSuiteRecord, type DistProof, type SuiteRecord,
@@ -36,9 +36,11 @@ import { CHECK_ID, HEAVY_CANCELLED_EXIT, asForegroundJob, cancelHeavy, checksDir
 import { checkoutId, countRelatedTests, jobKey, queueOf, safeLabel } from '../../lib/heavy-queue.js';
 import { RouterPlanError, parseRouterPlan, pickEndReview } from '../../lib/review-route.js';
 import {
-  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, PROOF_DEFERRED_NEXT, SIMPLE_PROOF_WAIT_S, simpleProofNoWait, OWNER_RUN_ENV, OWNER_RUN_REASON, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, isCutOrIntegration, recordedRunBase, ownerRunCard, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
+  BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, PROOF_DEFERRED_NEXT, EXTRA_PROOF_NEXT, extraProof, recordProof, SIMPLE_PROOF_WAIT_S, simpleProofNoWait, OWNER_RUN_ENV, OWNER_RUN_REASON, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, isCutOrIntegration, recordedRunBase, ownerRunCard, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
   HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordCancelled, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
 } from '../../lib/run-budget.js';
+import { suiteGuard } from '../../lib/suite-guard.js';
+import { realPath } from '../../lib/real-path.js';
 import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES, SIMPLE_MAX_FILES, SIMPLE_MAX_LINES } from '../../lib/run-lane.js';
 import { laneHere } from '../../lib/lane-intent.js';
 import { acquireBrowserSlot } from '../../lib/builder-tools.js';
@@ -816,7 +818,22 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   // (owner 2026-12-13: "her şeyi kanıtlamak zorunda değil, yaptım da diyebilsin"). Measured that
   // day: a one-screen job's proof waited 75 min in line for 10 min of running. It runs when a slot
   // is free now; otherwise nothing runs and the job ends on its green tests (PROOF_DEFERRED_NEXT).
-  const proofNoWait = simpleProofNoWait(kind, laned?.pick, owner, opts.because);
+  const simpleNoWait = simpleProofNoWait(kind, laned?.pick, owner, opts.because);
+  // A bigger job's EXTRA look does not stand in line either: its proof on this product code is there.
+  // The folder it runs in is part of it: `npm run verify:ui` in another package is another page.
+  const productCode = kind === 'browser' && open && codeTop && tree ? productTree(recordToplevel(codeTop), tree) : null;
+  const product = productCode && codeTop ? `${productCode} ${relative(codeTop, realPath(deps.cwd()))}` : null;
+  const provedAt = !simpleNoWait && product && open && codeTop && !owner && opts.because === undefined
+    ? extraProof(readBudget(budget), open, product, command, step?.target ?? '', { cwd: deps.cwd(), top: codeTop, nowMs: started })
+    : null;
+  const proofNoWait = simpleNoWait || provedAt !== null;
+  const deferred = (busyWhat: string) => {
+    deps.printErr(provedAt !== null
+      ? `builder heavy: PROOF DEFERRED, this run already has a green browser run on this product code (${provedAt}) and ${busyWhat}. NOTHING ran, and it does not wait in line.`
+      : `builder heavy: PROOF DEFERRED, this is a simple job and ${busyWhat}. NOTHING ran, and it does not wait in line.`);
+    deps.printErr(`  ${provedAt !== null ? EXTRA_PROOF_NEXT : PROOF_DEFERRED_NEXT}`);
+    return HEAVY_OVER_BUDGET_EXIT;
+  };
   // Everything this call did before the line (reading the tests, hashing the tree) is part of its budget.
   const lineWaitS = proofNoWait ? SIMPLE_PROOF_WAIT_S : handover ? Math.max(0, handover.budgetS - (started - handover.startedAt) / 1000) : maxWaitS;
   const { held, busy, line, waits } = await acquireHeavyReporting({
@@ -829,11 +846,7 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   if (!held) {
     const gaveUp = Date.now();
     recordCheck(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran: gaveUp, ended: gaveUp, exit: null, waits });
-    if (proofNoWait) {
-      deps.printErr(`builder heavy: PROOF DEFERRED, this is a simple job and the machine has no free slot for its ${kind} now. NOTHING ran, and it does not wait in line.`);
-      deps.printErr(`  ${PROOF_DEFERRED_NEXT}`);
-      return HEAVY_OVER_BUDGET_EXIT;
-    }
+    if (proofNoWait) return deferred(`the machine has no free slot for its ${kind} now`);
     if (handover) handover.waited = true;
     // On a hand-over the runner takes the kept place back: no "run the same command again" advice.
     deps.printErr(`builder heavy: ${handover ? (busy ?? '').replace(/ Your place is KEPT.*$/, '') : busy}`);
@@ -845,11 +858,7 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     const freeBrowser = await acquireBrowserSlot({ slotDir: deps.heavySlotDir?.() ?? heavySlotDir(), waitMs: (lineWaitS ?? HEAVY_DEFAULT_WAIT_S) * 1000 });
     if (!freeBrowser) {
       held.release();
-      if (proofNoWait) {
-        deps.printErr(`builder heavy: PROOF DEFERRED, this is a simple job and both browser slots are busy. NOTHING ran, and it does not wait in line.`);
-        deps.printErr(`  ${PROOF_DEFERRED_NEXT}`);
-        return HEAVY_OVER_BUDGET_EXIT;
-      }
+      if (proofNoWait) return deferred('both browser slots are busy');
       if (handover) handover.waited = true;
       deps.printErr(`builder heavy: both of the machine's browser slots stayed busy for ${Math.round(lineWaitS ?? HEAVY_DEFAULT_WAIT_S)}s; NOTHING ran.${handover ? '' : ' Run the same command again.'}`);
       return HEAVY_LOCK_BUSY_EXIT;
@@ -910,12 +919,16 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     kept.push(...parts);
     if (kept.length > tail) kept.splice(0, kept.length - tail);
   };
+  // The same rule as the refusal above for a full suite the command line does not show (a shell
+  // script, an empty file list): the test runner itself is asked when it starts (suite-guard.ts).
+  const guard = !owner && step?.kind !== 'suite' && suiteNeedsRelease(deps.cwd()) && !validReason(opts.release ?? '')
+    ? suiteGuard(deps.heavySlotDir?.() ?? heavySlotDir(), process.env, `${process.pid}-${ran}`) : null;
   // Its own process group (POSIX), so the ceiling and a signal end the check and every worker it started.
   const ownGroup = process.platform !== 'win32';
   return new Promise<number>((resolveExit) => {
     // The owner's flag was read above and stops here: the check itself (a suite's own `builder heavy`
     // tests) must answer the same whoever started it.
-    const { [OWNER_RUN_ENV]: _owner, ...childEnv } = process.env;
+    const { [OWNER_RUN_ENV]: _owner, ...childEnv } = guard?.env ?? process.env;
     const child = spawn(plan.file, plan.args, { cwd: deps.cwd(), stdio: ['ignore', 'pipe', 'pipe'], shell: plan.shell, windowsVerbatimArguments: plan.windowsVerbatimArguments, detached: ownGroup, env: childEnv });
     const killGroup = (sig: NodeJS.Signals) => {
       try {
@@ -956,6 +969,17 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
         if (shown.length) deps.print(shown.join('\n'));
       }
       if (logFd !== null) { try { closeSync(logFd); } catch { /* closed */ } }
+      // A stopped full suite: whatever the script did around it, nothing is proven, red or counted.
+      const hidden = guard?.stopped() ?? null;
+      if (hidden && !killed) {
+        deps.printErr(`builder heavy: STOPPED a full test suite inside this check: \`${hidden.command}\` in ${hidden.cwd}. It named no test file (an empty list runs everything). A full suite is a release step, never a job's check (owner 2026-12-20). This check proves nothing and is not counted.${logPath ? ` Its output: ${logPath}` : ''}`);
+        deps.printErr('  Name the test files. A list in a variable: write ${FILES:?no test files}, so an empty list stops there. A release cut? Add --release "<the release and why it needs the suite>".');
+        if (kind && scope) recordCancelled(budget, scope, target, budgetAt, Date.now());
+        recordCheck(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran, ended: Date.now(), exit: HEAVY_OVER_BUDGET_EXIT, waits });
+        held.release();
+        resolveExit(HEAVY_OVER_BUDGET_EXIT);
+        return;
+      }
       if (code === 0 && !killed && receiptPlan && before) {
         const r = writeReceipt(receiptPlan, before, { exit: code, ms: Date.now() - ran, fresh: opts.fresh, log: logPath ?? undefined });
         deps.printErr(r ? `builder heavy: green, receipt kept: the same check on the same code will not run again${opts.fresh ? ' (--fresh run recorded)' : ''}` : 'builder heavy: green, but no receipt (the code changed while it ran, or the receipt could not be written)');
@@ -979,6 +1003,8 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
           : `builder heavy: HARNESS: the check stopped in its own setup${scope ? `, and the ${HARNESS_FREE_RUNS} uncounted HARNESS runs on this code are spent: this one counts` : ''}. Fix the setup or the script.`);
       }
       if (code !== 0 && !cancelled && kind && scope && given === null) recordRed(budget, scope, target, Date.now(), recordable ? null : logPath);
+      // One that ran into the ceiling is red too: the green before it stands no longer.
+      if (product && open && (!killed || killed === 'ceiling') && !cancelled && !harness) recordProof(budget, open, product, command, code === 0 && !killed, Date.now());
       recordCheck(deps.cwd(), { label, line: line ?? pick.line, asked: started, ran, ended: Date.now(), exit: killed === 'ceiling' ? null : code, waits, ...(killed === 'ceiling' ? { reason: 'ceiling' } : {}) });
       held.release();
       resolveExit(cancelled ? HEAVY_CANCELLED_EXIT : code);

@@ -11,6 +11,8 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { priceForModelId } from './model-facts.js';
+import { isOpenRouterId } from './model-id.js';
+import { openRouterPrice } from './openrouter/catalog.js';
 
 export type Price = [input: number, output: number, cacheRead: number, cacheWrite: number];
 
@@ -69,6 +71,11 @@ export type PriceSource = 'yours' | 'list' | 'none';
 export function resolvePrice(model: string, book: PriceBook): { price: Price | null; source: PriceSource } {
   const own = Object.hasOwn(book.prices, model) ? book.prices[model] : undefined;
   if (own) return { price: own, source: 'yours' };
+  // An OpenRouter model: the connected row's price (plan openrouter-modeller D11), never a tier table.
+  if (isOpenRouterId(model)) {
+    const p = openRouterPrice(model);
+    return p ? { price: p, source: 'list' } : { price: null, source: 'none' };
+  }
   let target = model;
   const seen = new Set([model]);
   while (Object.hasOwn(book.alias, target) && !seen.has(book.alias[target])) {

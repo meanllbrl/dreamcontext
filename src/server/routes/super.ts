@@ -150,9 +150,11 @@ import { lastMainChainContext, readHandoffRecord, resolveHandoffFor } from '../.
 import { newWorkLead } from '../../lib/super/send-rotation.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
 import { asCatalogTool, modelRefusal } from '../../lib/model-catalog.js';
+import { connectedModels, wordsNameModel as wordsNameOpenRouter } from '../../lib/openrouter/catalog.js';
+import { isOpenRouterEngine, isOpenRouterId, toolForModelId } from '../../lib/model-id.js';
 import { familiesNamedIn } from '../../lib/model-pick.js';
 import { accountsWithRoom, claudeNearLimit, readyOtherTools } from '../../lib/super/tool-headroom.js';
-import { rerouteClaude, reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
+import { openRouterGate, ownToolHere, rerouteClaude, reroutedSuffix, settleModel, type OtherTool } from '../../lib/super/model-route.js';
 import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome } from '../chat-park.js';
 import { findChildShells, signalShells, type ClosedShell, type FoundShells } from '../child-shells.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
@@ -1383,7 +1385,7 @@ function poolRows(vault: string, pool: readonly SuperPoolItem[]): Array<Record<s
 function safeCodexStartModel(): string {
   try {
     const m = codexStartModel();
-    return m.length <= 60 && sanitizeModel(m) === m ? m : '';
+    return sanitizeModel(m) === m ? m : '';
   } catch { return ''; }
 }
 
@@ -1460,9 +1462,11 @@ function ownerWordsArg(c: SuperCaller, b: Record<string, unknown>): { grant?: { 
   // Only a quote asking for the effort (or naming Fable) lifts the effort gate; one that only names a model lets that model through the weak check.
   return { grant: { ref: msgRef(quote), words: quote, at: Date.now() }, asks: asksForEffort(quote) || FABLE_WORD_RE.test(quote.toLowerCase()) };
 }
-/** Does a quote name a model: an id (`gpt-6-luna`, `gemini-…`, `claude-…`) or a family of the model table? */
+/** Does a quote name a model: an id (`gpt-6-luna`, `gemini-…`, `claude-…`), a family of the model
+ *  table, or an OpenRouter model connected here (its id, name or a word only it matches, D8)? */
 function namesAModel(quote: string): boolean {
-  return familiesNamedIn(quote).length > 0 || /(?<![a-z0-9])(?:gpt|gemini|claude)-[a-z0-9.-]+/i.test(quote);
+  return familiesNamedIn(quote).length > 0 || /(?<![a-z0-9])(?:gpt|gemini|claude)-[a-z0-9.-]+/i.test(quote)
+    || connectedModels().some((m) => wordsNameOpenRouter(quote, m.id, undefined, (id) => ownToolHere(id)));
 }
 /** The claude.ai connectors among `--mcp` names: a job needing one is tied to Claude. */
 function claudeOnlyMcp(root: string, names: readonly string[]): boolean {
@@ -1581,6 +1585,11 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
   // `-high`) gets none of ours.
   // No --model: the tool's own default (an Antigravity account's choice included); the model it
   // really runs on reaches the record from its first `system/init` (agent-chat.ts noteChildModel).
+  // An OpenRouter id runs on its engine whatever path set it (review r1 edge-cases-2): a job that
+  // names no tool takes it; one that names another tool is refused, never started on Claude.
+  const engine = toolForModelId(jobIn.model);
+  if (engine && jobIn.tool && jobIn.tool !== engine) { refuse(res, 400, 'model_tool_mismatch', `${jobIn.model} is an OpenRouter model: it runs on Codex (--tool codex)`); return; }
+  if (engine && !jobIn.tool) jobIn = { ...jobIn, tool: engine };
   const job: Job = jobIn.effort || (!!jobIn.tool && capability(jobIn.tool, 'effort').state === 'emulated') ? jobIn : { ...jobIn, effort: childDefaultEffort(jobIn.mode) };
   // One worktree, one live session: refused before anything is made, pooled or counted.
   if (job.worktree) {
@@ -3415,7 +3424,13 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       // C10: the model and effort from the job's facts. A pool row or a predecessor made before
       // this build (no context) starts as today; a successor naming none takes the old one's.
       const pred = succeeds !== undefined ? c.state.children[succeeds] : undefined;
-      if (pred && !str(b.model) && pred.model) job.model = pred.model;
+      if (pred && !str(b.model) && pred.model) {
+        // An inherited OpenRouter model brings its engine (Codex); a successor told another tool
+        // keeps that tool and its own default model instead (review r1 edge-cases-2).
+        const engine = toolForModelId(pred.model);
+        if (!engine) job.model = pred.model;
+        else if (!job.tool || job.tool === engine) { job.model = pred.model; job.tool = engine; }
+      }
       if (pred && !str(b.effort) && pred.effort) job.effort = pred.effort;
       // A wrong --risk is refused on every path, the trusted ones too.
       const rk = riskArg(b);
@@ -3444,6 +3459,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         if (settled.effort) job.effort = settled.effort;
         if (settled.account) job.account = settled.account;
         if (settled.warning) extraKeys.warning = settled.warning;
+      } else if (str(b.model) && job.model && job.model !== pred?.model) {
+        // A successor on a model the call names: the same OpenRouter gate (D8).
+        const gate = openRouterGate(job.model, jobWords(context, null, ow.grant));
+        if (gate) { refuse(res, 400, gate.error, gate.message); return; }
       }
       if (!trusted && !(fromRow && !fromRow.context && !explicit)) {
         const v = childPolicy({ tool: job.tool, mode: job.mode, model: job.model, effort: job.effort, risk: rk.risk ?? pred?.context?.policy?.risk, full: b.full === true || job.laneIntent === 'full' || (!!pred && childLaneFull(pred)), ownerAsked: !!ow.asks, ...(pred ? { prior: childPrior(pred) } : {}) }, jobWords(context, null, ow.grant));
@@ -4668,6 +4687,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const ow = ownerWordsArg(c, b);
       if (ow.error) { refuse(res, 400, ow.error === 'owner_words_unverified' ? 'owner_words_unverified' : 'invalid_args', ow.error === 'owner_words_unverified' ? OWNER_WORDS_UNVERIFIED : ow.error); return; }
       const grant = ow.grant ?? turnGrant(c, originArg.ref);
+      if (askedModel && askedModel !== ch.model) {
+        const gate = openRouterGate(askedModel, jobWords(ch.context, grant));
+        if (gate) { refuse(res, 400, gate.error, gate.message); return; }
+      }
       const v = childPolicy({ tool: ch.tool, mode, model, effort, risk: rk.risk ?? ch.context?.policy?.risk, full: childLaneFull(ch), ownerAsked: !!ow.asks, prior: childPrior(ch) }, jobWords(ch.context, grant),
         { lowerOnModeSwitch: !!str(b.mode) && !str(b.effort) && mode !== (ch.mode ?? 'basic'), modelKept: true });
       if (!v.ok) { refuse(res, 400, v.error, v.message); return; }
@@ -4812,6 +4835,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         const weak = settleModel({
           tool: ch.tool as OtherTool | undefined, model: model ?? ch.model, effort: effort ?? ch.effort, mode: nextMode,
           risk: rk.risk ?? ch.context?.policy?.risk, worktree: !!ch.worktree, words: jobWords(ch.context, grant),
+          keptModel: !model || model === ch.model,
           claudeOnly: true, ready: () => [], claudeNear: false, rooms: (t) => accountsWithRoom(t), refused: () => null,
         });
         if (!weak.ok) { refuse(res, 400, weak.error, weak.message); return; }
@@ -5493,9 +5517,11 @@ function ownersChat(sid: string, ch: SuperChild): boolean {
 /** D6/C2: refuse (400 `unknown_model`, naming the offered ids) a model no signed-in account of
  *  the child's tool offers. With no good answer yet only the shape check ran. */
 function modelRefusedFor(tool: string | undefined, model: string, res: ServerResponse): boolean {
-  const why = modelRefusal(asCatalogTool(tool) ?? 'claude', model);
+  const on = asCatalogTool(tool) ?? 'claude';
+  const why = modelRefusal(on, model);
   if (!why) return false;
-  refuse(res, 400, 'unknown_model', why);
+  // An OpenRouter id on Codex is refused only when it is not connected here: say so by its code.
+  refuse(res, 400, isOpenRouterEngine(on) && isOpenRouterId(model) ? 'model_not_connected' : 'unknown_model', why);
   return true;
 }
 

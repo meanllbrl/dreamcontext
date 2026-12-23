@@ -506,7 +506,7 @@ describe('the review loop, in both recipes', () => {
       expect(recipe).toContain('dreamcontext builder review packet "$S" --lens <reviewer> --tree "$NOW" --paths <every path, by name>');
       expect(flat).toContain('Dispatch each reviewer with only "Read <the packet path> and follow it."');
       expect(flat).toContain('dreamcontext builder review record "$S" --lens <reviewer> --file <it>');
-      expect(flat).toMatch(/`open` takes `--criteria-file <the task's criteria>`/);
+      expect(flat).toMatch(/`open` takes `--criteria-file <the task's criteria and its "Owner told left out" line>`/);
     });
     it(`${name}: a FAIL is fixed by class, the next packet needs the sweep, a Major needs its harm`, () => {
       expect(flat).toContain('A FAIL is fixed by CLASS, never by the finding\'s sentence');

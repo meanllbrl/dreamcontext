@@ -3,7 +3,8 @@
  * hooks; a bridge tool has no hooks, so the bridge child calls the same library functions:
  *
  *   - measurement: after every `result`, `maybeNudge` with the context Codex reported
- *     (`usedTokens`), on the same ladder and thresholds (`resolveHandoffFor`); a nudge rides the
+ *     (`usedTokens`), on the same ladder and thresholds (`resolveHandoffFor`), fitted to the window
+ *     the run reported (`fitLadderToWindow`); a nudge rides the
  *     next turn as untrusted app context.
  *   - rotation: `/clear` opened a fresh thread; like SessionStart(`source=clear`), the pane's
  *     handoff record is read, its banner handed to the next turn, and `consumedAt` stamped.
@@ -22,7 +23,7 @@ import type { AppContext } from './stdio.js';
 export interface EcoJoins {
   onReady: (nativeThreadId: string) => void;
   onRotated: (nativeThreadId: string) => AppContext[];
-  onResult: (nativeThreadId: string, contextTokens: number) => AppContext[];
+  onResult: (nativeThreadId: string, contextTokens: number, contextWindow?: number | null) => AppContext[];
   /** The turn is under way (an agent frame went out): map the pane to its thread as soon as the
    *  tool has written it, not only at the turn's end. */
   onProgress: (nativeThreadId: string) => void;
@@ -77,9 +78,9 @@ export function ecoJoins(projectRoot: string, env: NodeJS.ProcessEnv, o: { codex
       lookedAt = now;
       if (record(id)) mapped = id;
     },
-    onResult: (id, contextTokens) => {
+    onResult: (id, contextTokens, contextWindow) => {
       if (record(id)) mapped = id;
-      const nudge = maybeNudge(contextRoot, { session_id: id, context_tokens: contextTokens }, env);
+      const nudge = maybeNudge(contextRoot, { session_id: id, context_tokens: contextTokens, context_window: contextWindow }, env);
       return nudge ? [{ key: 'dreamcontext-context', text: nudge }] : [];
     },
   };

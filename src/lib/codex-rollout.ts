@@ -15,6 +15,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { splitServerBlocks } from './t3-bridge/codex-history.js';
 
 /** A Codex rollout file: `rollout-<timestamp>-<thread uuid>.jsonl`. */
 export function isCodexRollout(path: string | null | undefined): boolean {
@@ -126,7 +127,10 @@ export function codexRolloutToClaudeJsonl(text: string, options?: { toolResults?
         const body = contentText(payload.content);
         if (!body.trim()) continue;
         if (role === 'user' && isOwnerText(payload) && !HIDDEN_TURN_RE.test(body)) {
-          emit({ type: 'user', message: { role: 'user', content: body } });
+          // His words and the server's blocks as separate parts, the shape a Claude transcript holds,
+          // so the one replay rule (a part starting with `<` is not his) hides them the same way.
+          const { words, blocks } = splitServerBlocks(body);
+          emit({ type: 'user', message: { role: 'user', content: blocks ? [{ type: 'text', text: words }, { type: 'text', text: blocks }] : body } });
         } else if (role === 'assistant') {
           emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: body }] } });
         }

@@ -51,6 +51,12 @@ export const CODE_REVIEW_RULES = `## Code review rules
 - From round 2: read every reviewer's raw review of the previous round and the lead's fix note.
   Re-check each of YOUR open ids against the fix, then read the fix itself for holes it opened.
 - First line exactly \`PASS\` or \`FAIL\`. Out of turns: \`PARTIAL\`, then a \`Not reviewed:\` line.
+- Round 1, the \`reviewer\` (a team without one: \`review-edge-cases\`), second line, when the
+  change adds a thing beside existing ones (a tool, a model, a screen, a row): open the closest
+  one's code and write \`siblings: <it, file:line> | <every control and value it gives the user>
+  | <those the new one lacks>\`. Each one lacking that could work on the new one is a Major
+  (harm: the user looks for it and it is missing), also when the plan left it out, unless the
+  \`Owner told left out:\` line under the criteria names it.
 - Then the FULL current list of blocking findings. Re-state every one of YOUR open ids that is
   still open with its id; a new finding gets \`new\`. One line each, then its evidence:
   \`<k>. [Critical|Major] id: <id|new> | class: <name> | origin: <new|fix-hole|same-class> | harm: <who or what is hurt, and how>\`

@@ -78,10 +78,21 @@ describe('open and the round-1 packet', () => {
     expect(p.text).toContain(`git diff ${START} ${tree(1)} -- 'src/a b.ts'`);
     expect(p.text).toContain('AC1 the export keeps every row');
     expect(p.text).toContain(CODE_REVIEW_RULES);
+    expect(CODE_REVIEW_RULES).toMatch(/`siblings: <it, file:line> \|/);
+    expect(CODE_REVIEW_RULES).toMatch(/also when the plan left it out, unless the\s+`Owner told left out:` line under the criteria names it/);
     // The observed check runs after the code PASS (audit OR-4): an unticked visible criterion is no finding.
     expect(p.text).toMatch(/proven by the observed check, which runs once after your PASS: unticked here is expected/);
     expect(existsSync(p.path)).toBe(true);
     expect(ledger().mode).toBe('code');
+  });
+
+  it('what the owner was told is left out rides under the criteria; the owner-approved line does not', async () => {
+    const task = { acceptance_criteria: '- [ ] AC1 the model runs', technical_details: 'UX/UI change: none\nOwner told left out: effort choice (the provider ignores it)\nOwner-approved outcome: a new model row' };
+    const withBrain = { ...deps, brain: () => ({ backend: { get: async () => task } }) } as unknown as ReviewDeps;
+    await reviewOpen(withBrain, T, 'end', { lenses: 'reviewer', start: START });
+    const p = await reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(1), paths: ['src/lib/export.ts'] });
+    expect(p.text).toContain('- [ ] AC1 the model runs\n\nOwner told left out: effort choice (the provider ignores it)\n');
+    expect(p.text).not.toContain('a new model row');
   });
 
   it('refuses an open without readable criteria, and a second open', async () => {
@@ -289,7 +300,12 @@ describe('fix by class, re-review from the CLI', () => {
     expect(reviewStatus(deps, T, 'end').text).toMatch(/red final check comes back to this loop/);
     // Without a fix note the round is refused, like any fix round.
     await expect(reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(2), paths: ['b.ts'] })).rejects.toThrow(/Write the fix note first/);
-    note(['the final check went red: b.ts lost a row']);
+    // Four Minors fixed after a PASS cost a third round on 2026-12-22: a PASS stands.
+    note(['four Minors of round 1, fixed after its PASS']);
+    await expect(reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(2), paths: ['b.ts'] })).rejects.toThrow(/a PASS stands[\s\S]*after-pass:/);
+    note(['after-pass: <what went red>']);
+    await expect(reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(2), paths: ['b.ts'] })).rejects.toThrow(/a PASS stands/);
+    note(['after-pass: the final check went red: b.ts lost a row']);
     await expect(reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(1), paths: ['b.ts'] })).rejects.toThrow(/nothing was fixed/);
     await expect(reviewPacket(deps, T, 'end', 'review-frontend', { tree: tree(2), paths: ['b.ts'] })).rejects.toThrow(/after the final check/);
     const p = await reviewPacket(deps, T, 'end', 'reviewer', { tree: tree(2), paths: ['b.ts'] });

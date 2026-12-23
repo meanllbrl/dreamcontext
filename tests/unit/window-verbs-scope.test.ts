@@ -22,7 +22,7 @@ function scoped(over: Partial<WindowVerbDeps> = {}): WindowVerbDeps {
     tabs: [tab('agent-3'), tab('agent-4')],
     openNew: vi.fn(async () => 'conv-new'),
     split: vi.fn(), join: vi.fn(), focus: vi.fn(),
-    setMode: vi.fn(() => 'now' as const), setModel: vi.fn(() => true), setEffort: vi.fn(() => true),
+    setMode: vi.fn(() => 'now' as const), setModel: vi.fn(() => 'ok' as const), setEffort: vi.fn(() => true),
     send: vi.fn(() => 'sent' as const), close: vi.fn(),
     ...over,
   };
@@ -49,6 +49,15 @@ describe('window verbs scoped to the caller\'s window', () => {
     const deps = scoped();
     expect(await runWindowVerb(deps, 'split', { tab: 'conv-agent-4' })).toEqual({ ok: true, result: { tab: 'conv-agent-4', placed: 'new pane' } });
     expect(deps.split).toHaveBeenCalledWith('agent-4', 'p3');
+  });
+
+  it('an agent never moves a chat onto or off an OpenRouter model: his pick in the model picker (openrouter-modeller D8)', async () => {
+    const deps = scoped({ setModel: vi.fn(() => 'openrouter' as const) });
+    const r = await runWindowVerb(deps, 'model', { tab: 'conv-agent-4', model: 'deepseek/deepseek-v4.1-flash-1214' });
+    expect(r).toEqual({ ok: false, error: expect.stringContaining('OpenRouter model is his own pick') });
+    // and AgentSurface refuses an OpenRouter id before any restart, and takes only OpenRouter -> OpenRouter in place
+    expect(SURFACE).toContain("if (isOpenRouterModel(model)) return 'openrouter';");
+    expect(SURFACE).toContain('if (!(onRail && isOpenRouterModel(id))) return false;');
   });
 
   it('new at the 40-tab ceiling says so, and nothing opens', async () => {

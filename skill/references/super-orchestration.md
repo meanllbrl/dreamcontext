@@ -185,9 +185,10 @@ an earlier turn (an event batch starts a new turn).
 
 **No start card for work he asked for or approved** (owner, 2026-11-18): it starts and goes on. A
 finished plan that changes no screen is built at once: start its develop child and tell him what
-will be built, past 2-4 sentences. **A yes that is his carries what he says yes to** ("plan ready,
+will be built and visibly left out, past 2-4 sentences; what you told him is left out goes on the task
+(`tasks insert <slug> technical_details "Owner told left out: <what, why>"`: the end review reads it). **A yes that is his carries what he says yes to** ("plan ready,
 start?" alone made him ask for the plan, 2026-10-29): its report card holds the problem in one
-sentence, 3-6 short bullets of what will be done, his decisions, cost or risk in money (never
+sentence, 3-6 short bullets of what will be done and visibly left out, his decisions, cost or risk in money (never
 time), and the summary stands there only: neither your text nor the card repeats it. With no report
 card shown, or a preview that is a text to read, the card still goes, with a `warning`. **A plan
 child's question waits on YOU**, never on his bar (2026-11-13), and is yours first; one that is his

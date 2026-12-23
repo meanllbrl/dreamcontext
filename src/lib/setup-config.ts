@@ -262,6 +262,27 @@ export function resolveChildHandoff(cfg: ContextHandoffConfig | null | undefined
   };
 }
 
+/**
+ * The ladder fitted to the running model's window. A window of 1M or more, or an unknown one, keeps
+ * it as written. On a smaller one both rungs land before the point where the tool compacts by itself
+ * (~90% of the window; Codex measured at 94%): firm up to 68k and severe up to 45k ahead of it, the
+ * same leads Claude's learned compaction points use (context-watch.ts), as shares of a small window
+ * so a tiny one still has two rungs. Only ever lowers a rung; fitting twice changes nothing.
+ *
+ * MIRRORED in dashboard/src/lib/agentComposer.ts (tests/unit/context-window.test.ts).
+ */
+export function fitLadderToWindow<T extends { nudgeAt: number; hardAt: number; remindEvery?: number }>(ladder: T, window: number | null | undefined): T {
+  if (!window || !Number.isFinite(window) || window <= 0 || window >= 1_000_000) return ladder;
+  const end = window * 0.9;
+  const nudgeAt = Math.floor(Math.min(ladder.nudgeAt, end - Math.min(68_000, end * 0.4)));
+  const hardAt = Math.floor(Math.max(nudgeAt, Math.min(ladder.hardAt, end - Math.min(45_000, end * 0.25))));
+  if (nudgeAt === ladder.nudgeAt && hardAt === ladder.hardAt) return ladder;
+  return {
+    ...ladder, nudgeAt, hardAt,
+    ...(ladder.remindEvery === undefined ? {} : { remindEvery: Math.min(ladder.remindEvery, Math.max(10_000, hardAt - nudgeAt)) }),
+  };
+}
+
 /** Proactive learning layer switch (see `SetupConfig.learning`). */
 export interface LearningConfig {
   enabled: boolean;

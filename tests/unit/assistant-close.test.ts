@@ -208,15 +208,21 @@ describe('assistant close — the route', () => {
   });
 
   it('--force, all idle and clean: a chat that starts working mid-loop is skipped, not closed', async () => {
-    idle('a1', 'alpha-app');
-    const h2 = idle('a2', 'alpha-app');
-    // The first close's relay is where the second chat starts a turn.
-    relayCommand.mockImplementationOnce(async (_v, args) => { h2.userSent('go'); return { ok: true, result: { sessionId: args.sessionId, closed: true } }; });
+    const chats = { a1: idle('a1', 'alpha-app'), a2: idle('a2', 'alpha-app') };
+    // The list is newest-updated first, so either may go first (they tie only within one ms):
+    // the first close's relay is where the OTHER chat starts a turn.
+    let first = 'a1';
+    let other = 'a2';
+    relayCommand.mockImplementationOnce(async (_v, args) => {
+      if (args.sessionId === 'a2') { first = 'a2'; other = 'a1'; }
+      chats[other as 'a1' | 'a2'].userSent('go');
+      return { ok: true, result: { sessionId: args.sessionId, closed: true } };
+    });
     const r = await close({ vault: 'alpha-app', force: true });
     expect(listProposals()).toHaveLength(0);
     expect(relayCommand).toHaveBeenCalledTimes(1);
-    expect(r.body().closed).toEqual([{ sessionId: 'a1', vault: 'alpha-app' }]);
-    expect(r.body().skipped).toMatchObject([{ sessionId: 'a2', status: 'working' }]);
+    expect(r.body().closed).toEqual([{ sessionId: first, vault: 'alpha-app' }]);
+    expect(r.body().skipped).toMatchObject([{ sessionId: other, status: 'working' }]);
   });
 
   it('without --force, a chat busy when listed stays skipped even if it is idle by approval', async () => {
@@ -246,7 +252,8 @@ describe('assistant close — the route', () => {
     resolveProposal(listProposals()[0].id, 'approve');
     await running;
     expect(r.body()).toMatchObject({ ok: true, approved: true, skipped: [], failed: [] });
-    expect(r.body().closed).toEqual([{ sessionId: 'a1', vault: 'alpha-app' }, { sessionId: 'a2', vault: 'alpha-app' }]);
+    expect(r.body().closed).toHaveLength(2);
+    expect(r.body().closed).toEqual(expect.arrayContaining([{ sessionId: 'a1', vault: 'alpha-app' }, { sessionId: 'a2', vault: 'alpha-app' }]));
   });
 
   it('a relay failure lands in failed; no notch for a single target is a 409', async () => {

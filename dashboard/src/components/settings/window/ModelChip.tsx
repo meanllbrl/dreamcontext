@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { runsSurface, usePickerTools } from '../../../hooks/usePickerTools';
 import { useRuntimeTools } from '../../../hooks/useAgentCapabilities';
 import { effortLabel } from '../../../lib/agentComposer';
-import { isDefaultTool, sameTool } from '../../../lib/runtimeTools';
+import { isDefaultTool, isOpenRouterModel, openRouterEffort, railOf, sameTool, wireToolOfRail } from '../../../lib/runtimeTools';
 import { ModelPicker, ToolMark, type PickerTarget, type SettingsTarget } from '../../sleepy/chat/model-picker/ModelPicker';
 import { rowLabelFor, type PickerTool, type PickerToolState } from '../../sleepy/chat/model-picker/pickerModel';
 import './ModelChip.css';
@@ -27,7 +27,7 @@ function modelLabel(tools: PickerToolState[], tool: string, id: string): string 
  * composer's own picker behind a chip, in settings mode. A pick writes the job's saved default
  * only; an open chat keeps its model. Esc closes the picker, never the window.
  */
-export function ModelChip<T extends string = PickerTool>({ value, fallback, inherited, target, onPick, onEffort, disabled, why, label, testId, onOpenTab, surface, className, head }: {
+export function ModelChip<T extends string = PickerTool>({ value, fallback, inherited, target, onPick, onEffort, disabled, why, label, testId, onOpenTab, surface, className, head, openRouter }: {
   value: ChipValue<T>;
   /** What runs when `value.model` / `value.effort` is empty. */
   fallback?: { model: string; effort: string; text?: string };
@@ -52,6 +52,10 @@ export function ModelChip<T extends string = PickerTool>({ value, fallback, inhe
   className?: string;
   /** A line drawn above the picker ("Meta's model · every job and routine runs on it"). */
   head?: ReactNode;
+  /** The OpenRouter rail (plan openrouter-modeller D6): `'pick'` = this job may run on an
+   *  OpenRouter model; a string = shown passive with that reason; absent = not listed. A pick in
+   *  it reaches `onPick` as Codex, the tool its models run on. */
+  openRouter?: 'pick' | string;
 }) {
   const [open, setOpen] = useState(false);
   const chipRef = useRef<HTMLButtonElement | null>(null);
@@ -63,14 +67,24 @@ export function ModelChip<T extends string = PickerTool>({ value, fallback, inhe
   const lockedIds = Object.keys(target?.lockedTools ?? {});
   const runtime = useRuntimeTools().data ?? [];
   const read = usePickerTools(isDefaultTool(value.tool) ? value.model : '', { surface: lockedIds.length ? undefined : surface ?? null });
-  const tools = lockedIds.length
-    ? read.filter((x) => isDefaultTool(x.tool, runtime) || (!!surface && runsSurface(x.tool, surface, runtime)) || lockedIds.some((k) => sameTool(k, x.tool, runtime)))
+  const listed = lockedIds.length
+    ? read.filter((x) => x.openRouter || isDefaultTool(x.tool, runtime) || (!!surface && runsSurface(x.tool, surface, runtime)) || lockedIds.some((k) => sameTool(k, x.tool, runtime)))
     : read;
+  const tools = openRouter ? listed : listed.filter((x) => !x.openRouter);
+  const pickerTarget: PickerTarget = openRouter && openRouter !== 'pick'
+    ? { ...(target ?? {}), lockedTools: { ...(target?.lockedTools ?? {}), [tools.find((x) => x.openRouter)?.tool ?? 'openrouter']: openRouter } }
+    : target ?? {};
 
   const shownModel = value.model || fallback?.model || '';
-  const shownEffort = value.effort || fallback?.effort || '';
+  // An OpenRouter model shows its own level, never the fallback's (Codex's). A job with its own
+  // levels (Sleep) sends that model none, so it shows none.
+  const shownEffort = isOpenRouterModel(shownModel)
+    ? (target?.efforts ? '' : openRouterEffort(shownModel, value.effort, runtime))
+    : value.effort || fallback?.effort || '';
   const dim = inherited || (!value.model && !value.effort);
-  const name = fallback?.text && !value.model ? fallback.text : modelLabel(tools, value.tool, shownModel);
+  // A Codex value on an OpenRouter model is OpenRouter's: its mark and its connected name.
+  const rail = railOf(value.tool, shownModel);
+  const name = fallback?.text && !value.model ? fallback.text : modelLabel(tools, rail, shownModel);
 
   // Anchored under the chip, right-aligned; above it when the window has no room below.
   useLayoutEffect(() => {
@@ -127,7 +141,7 @@ export function ModelChip<T extends string = PickerTool>({ value, fallback, inhe
         data-testid={testId}
         onClick={() => { setPos({ visibility: 'hidden' }); setOpen((o) => !o); }}
       >
-        <span className="sw-mdc-mark"><ToolMark tool={value.tool} /></span>
+        <span className="sw-mdc-mark"><ToolMark tool={rail} /></span>
         <b>{name}</b>
         {shownEffort && <span className="dim">{effortLabel(shownEffort)}</span>}
         <svg className="sw-mdc-car" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 4 5 6.5 7.5 4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -142,12 +156,12 @@ export function ModelChip<T extends string = PickerTool>({ value, fallback, inhe
             effort={shownEffort}
             onModelChange={(id) => onPick(value.tool, id)}
             onEffortChange={(lvl) => onEffort(lvl)}
-            onCrossTool={(m) => onPick(m.tool as T, m.id)}
+            onCrossTool={(m) => onPick(wireToolOfRail(m.tool) as T, m.id)}
             accounts={[]}
             activeAccountId=""
             onOpenSettings={(t) => { onOpenTab?.(t); }}
             close={() => setOpen(false)}
-            target={target ?? {}}
+            target={pickerTarget}
           />
         </div>,
         document.body,

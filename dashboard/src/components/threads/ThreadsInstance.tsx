@@ -20,7 +20,7 @@ import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
 import { PhoneThreadsList } from './PhoneThreadsList';
 import { PhoneThreadsChat } from './PhoneThreadsChat';
-import { threadsByAgent, type ThreadsAgentRow } from './phoneThreadsModel';
+import { superInstead, threadsByAgent, type ThreadsAgentRow } from './phoneThreadsModel';
 import {
   EMPTY_FILTERS, THREAD_OVERLAY_PX, feedInFront, isNewView, localDay, pendingYes, phoneBack, phoneChannelChips, sayErrorKey, selectionGone,
   type ChannelSel, type FeedFilterState, type FeedPost, type PhoneStep, type ThreadsTarget,
@@ -158,6 +158,9 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const posts = useMemo(() => feedQ.data?.posts ?? [], [feedQ.data]);
   const failed = feedQ.data?.failed ?? [];
   const agentRows = useMemo(() => (list ? threadsByAgent(posts).rows : []), [list, posts]);
+  // The strip narrows the list to one open channel; a conversation still opens whole.
+  const listSel: ChannelSel = channel && !channel.archived ? channel.id : 'all';
+  const listRows = useMemo(() => (list && listSel !== 'all' ? threadsByAgent(posts, listSel).rows : agentRows), [list, listSel, posts, agentRows]);
   // The open conversation; kept as last seen when a refresh no longer lists it (never torn away).
   const lastChat = useRef<ThreadsAgentRow | null>(null);
   const chatRow = chatId ? agentRows.find((r) => r.id === chatId) ?? (lastChat.current?.id === chatId ? lastChat.current : null) : null;
@@ -229,7 +232,8 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const waiting = phone && (step === 'feed' || tab) ? held?.post ?? pendingYes(posts, answered) : null;
   const answerYes = (post: FeedPost, word: YesWord) => {
     setYesError(null);
-    yesSay.mutate({ ref: post.ref, text: t(word === 'yes' ? 'threads.yes.yes' : 'threads.yes.no'), intent: 'job' }, {
+    const to = superInstead(post);
+    yesSay.mutate({ ref: post.ref, text: t(word === 'yes' ? 'threads.yes.yes' : 'threads.yes.no'), intent: 'job', ...(to ? { mentions: [{ target: to, intent: 'job' as const }] } : {}) }, {
       onSuccess: () => { setAnswered((s) => new Set(s).add(post.ref)); setHeld({ post, word }); },
       onError: (err) => setYesError({ ref: post.ref, text: t(sayErrorKey(err)) }),
     });
@@ -300,7 +304,8 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         <>
           <div className="th-layer th-layer--feed" ref={feedLayerRef} data-shown={listFront ? 'true' : 'false'}
             inert={!listFront || undefined} aria-hidden={!listFront || undefined}>
-            <PhoneThreadsList rows={agentRows} loading={feedQ.isPending} error={feedQ.isError} failed={failed} onRetry={retryFeed}
+            <PhoneThreadsList rows={listRows} chips={phoneChannelChips(summary, t('threads.all'))} sel={listSel} onSelect={select}
+              onAddChannel={() => setDialog({ kind: 'create' })} loading={feedQ.isPending} error={feedQ.isError} failed={failed} onRetry={retryFeed}
               onOpen={(r) => { setChatId(r.id); setStep('feed'); setOpenRef(null); }} now={Date.now()} />
           </div>
           {chatRow && (

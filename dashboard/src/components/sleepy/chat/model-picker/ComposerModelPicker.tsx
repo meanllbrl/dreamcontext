@@ -7,7 +7,7 @@ import { useVaultId, emitInstance } from '../../../../context/VaultContext';
 import { useI18n } from '../../../../context/I18nContext';
 import { useClaudeAccounts, useToolAccounts } from '../../../../hooks/useAgentCapabilities';
 import { OPEN_TOOL_CHAT_EVENT, type OpenToolChatDetail } from '../../../../lib/chatToolBinding';
-import { defaultToolId, isDefaultTool } from '../../../../lib/runtimeTools';
+import { OPENROUTER_RAIL, defaultToolId, isDefaultTool, railOf, wireToolOfRail } from '../../../../lib/runtimeTools';
 import { useToolRule } from '../../../../lib/toolRules';
 import { useEmbed } from '../../../embed/embedMode';
 import type { AccountOption, ToolPick } from '../ComposerMenus';
@@ -39,8 +39,11 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
   const toggleAutoSwitch = (): void => { if (rule.on !== undefined) void rule.set(!rule.on); };
   // The rail's other tool: its accounts, and the one a new chat there starts on, for the chip.
   const { t } = useI18n();
-  const [rail, setRail] = useState<PickerTool>(current);
-  const other = rail !== current ? rail : null;
+  // The rail this chat sits in (an OpenRouter model's chat runs on Codex but is OpenRouter's rail).
+  const ownRail = railOf(current, model);
+  const [rail, setRail] = useState<PickerTool>(ownRail);
+  // OpenRouter has no accounts: it runs on the owner's key.
+  const other = rail !== ownRail && rail !== OPENROUTER_RAIL ? rail : null;
   const otherIsDefault = !!other && isDefaultTool(other);
   const otherClaude = useClaudeAccounts(otherIsDefault).data;
   const otherTool = useToolAccounts(other && !otherIsDefault ? other : '', !!other && !otherIsDefault).data;
@@ -55,8 +58,9 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
   // A version without this chat's effort lands on one it has: the CLI would take the old value
   // silently, and the chip would name a level that model does not run.
   const changeModel = (id: string): void => {
-    const own = pick.tools.find((t) => t.tool === current);
-    const levels = own ? effortsFor(own, id) : [];
+    const own = pick.tools.find((t) => t.tool === ownRail);
+    // An OpenRouter model's switch restarts the chat, which settles its level (AgentSurface).
+    const levels = own && !own.openRouter ? effortsFor(own, id) : [];
     if (levels.length > 0 && !levels.includes(effort)) onEffortChange(levels.includes('high') ? 'high' : levels[levels.length - 1]!);
     onModelChange(id);
   };
@@ -69,10 +73,10 @@ export function ComposerModelPicker({ pick, model, effort, onModelChange, onEffo
       effort={effort}
       onModelChange={changeModel}
       onEffortChange={onEffortChange}
-      onCrossTool={(m) => pick.onPick(isDefaultTool(m.tool) ? '' : m.tool, m.id)}
+      onCrossTool={(m) => { const wire = wireToolOfRail(m.tool); pick.onPick(isDefaultTool(wire) ? '' : wire, m.id); }}
       lock={pick.lock && {
         ...pick.lock,
-        onOpen: embedded ? undefined : (tool) => { if (!isDefaultTool(tool)) emitInstance<OpenToolChatDetail>(bus, OPEN_TOOL_CHAT_EVENT, { tool }); },
+        onOpen: embedded ? undefined : (tool) => { const wire = wireToolOfRail(tool); if (!isDefaultTool(wire)) emitInstance<OpenToolChatDetail>(bus, OPEN_TOOL_CHAT_EVENT, { tool: wire }); },
       }}
       unavailable={pick.unavailable}
       accounts={accounts}

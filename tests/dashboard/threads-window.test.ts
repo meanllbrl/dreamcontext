@@ -527,7 +527,9 @@ describe('the phone (criterion 16)', () => {
     expect(pendingYes([yes({ channelArchived: true })])).toBeNull();
     expect(pendingYes([yes({ author: { kind: 'owner', slug: 'me', name: 'Me' } })])).toBeNull();
     const win = src('components/threads/ThreadsInstance.tsx');
-    expect(win).toMatch(/yesSay\.mutate\(\{ ref: post\.ref, text: t\(word === 'yes' \? 'threads\.yes\.yes' : 'threads\.yes\.no'\), intent: 'job' \}/);
+    expect(win).toMatch(/yesSay\.mutate\(\{ ref: post\.ref, text: t\(word === 'yes' \? 'threads\.yes\.yes' : 'threads\.yes\.no'\), intent: 'job', \.\.\.\(to \? \{ mentions: \[\{ target: to, intent: 'job' as const \}\] \} : \{\}\) \}/);
+    // Named outright only where no real agent wrote the post (superInstead); else its author gets it.
+    expect(win).toMatch(/const to = superInstead\(post\);/);
     // After an answer the window holds that post and its word ("Yes sent", OK), whatever unmounts
     // the card; the next one only after OK.
     expect(win).toMatch(/held\?\.post \?\? pendingYes\(posts, answered\)/);
@@ -564,7 +566,10 @@ describe('the phone (criterion 16)', () => {
     expect(win).toMatch(/const list = phone && tab;/);
     // The list groups the whole feed itself: All, no filter.
     expect(win).toMatch(/useThreadsFeed\(list \? 'all' : sel, list \? EMPTY_FILTERS : effective\)/);
-    expect(win).toMatch(/<PhoneThreadsList rows=\{agentRows\}/);
+    // The strip is the channels (All, each open one, +), and a channel narrows the rows only.
+    expect(win).toMatch(/<PhoneThreadsList rows=\{listRows\} chips=\{phoneChannelChips\(summary, t\('threads\.all'\)\)\}/);
+    // A row in a bounded list never shrinks: the list scrolls (0.50.9, a long list crushed every row).
+    expect(src('styles/phoneGlass.css')).toMatch(/\.pg-chat-row-wrap \{[^}]*flex: none;/);
     expect(win).toMatch(/<PhoneThreadsChat key=\{chatRow\.id\}/);
     // The bar steps away inside a conversation too.
     expect(win).toMatch(/const inside = tab && phone && \(step === 'thread' \|\| chatRow !== null\);/);

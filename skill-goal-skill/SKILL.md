@@ -449,6 +449,7 @@ dreamcontext tasks insert <slug> acceptance_criteria "<criterion>"   # one per c
 dreamcontext tasks insert <slug> acceptance_criteria "Validation method: <user choice>"
 dreamcontext tasks insert <slug> technical_details "<the Session registry block, pinned format above>"
 dreamcontext tasks insert <slug> constraints "<decisions, out-of-scope>"
+dreamcontext tasks insert <slug> technical_details "Owner told left out: <what, why | none>"   # tell the owner first
 dreamcontext tasks status <slug> in_progress "plan validated; implementing"
 ```
 

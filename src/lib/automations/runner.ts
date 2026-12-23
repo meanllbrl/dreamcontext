@@ -1,4 +1,5 @@
 import { ecoPlusKeepEnv, resolveSpawnModel } from '../eco-plus.js';
+import { isOpenRouterId, toolForModelId } from '../model-id.js';
 import { appendLowered, ecoPlusDefault } from '../context-watch.js';
 import { assertNotAppChat } from '../apps/chat-store.js';
 import { cliAwarePath } from './cli-path.js';
@@ -3090,6 +3091,15 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
     );
   }
 
+  // An OpenRouter model runs on its engine (Codex) whatever set it: a routine's own model over a
+  // Claude member's tool included (review r1 edge-cases-2). A run that names another tool is
+  // refused with the reason, never started on Claude with an id Claude cannot run.
+  const orEngine = toolForModelId(manifest.model);
+  if (orEngine && manifest.tool && manifest.tool !== orEngine) {
+    return shortCircuit('blocked', `"${manifest.title}" uses the OpenRouter model ${manifest.model}, which runs on Codex, but names the tool ${manifest.tool}.`);
+  }
+  if (orEngine && !manifest.tool) manifest = { ...manifest, tool: orEngine, account: undefined };
+
   // Step 4.55 — THE AGENT PICK (plan npmsiz-beta C17). A job whose agent (its stored tool, absent =
   // Claude) is not in this Mac's pick does not start: refused here, before account protection
   // (an unattended absent-tool fire would otherwise wait on a Claude account and re-queue) and
@@ -3121,7 +3131,9 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
   const onCodex = runAdapter !== null;
   const toolName = runAdapter?.label ?? '';
   let codexPick: CodexPick | null = null;
-  if (opts.unattended && onCodex) {
+  // An OpenRouter model spends the owner's OpenRouter key, never a Codex account's window (plan
+  // openrouter-modeller D2): no account is picked and nothing waits on one.
+  if (opts.unattended && onCodex && !isOpenRouterId(manifest.model)) {
     const pick = codexPick = pickRunAccount(runTool, { pinned: manifest.account, unattended: true, home: accountsHome, now: nowFn().getTime() });
     if ('waitUntil' in pick) {
       // Queued only: `recordAccountWait` is the machine-wide pause for CLAUDE's accounts, and a

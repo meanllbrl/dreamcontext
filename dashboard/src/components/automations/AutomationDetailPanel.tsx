@@ -7,7 +7,7 @@ import {
 } from '../../hooks/useAutomations';
 import { openAutomationRunChat, openTrainChat, runChatUnavailableReason } from '../../lib/automationRunChat';
 import { useVault } from '../../context/VaultContext';
-import { findRuntimeTool, isDefaultTool, toolLabel } from '../../lib/runtimeTools';
+import { findRuntimeTool, isDefaultTool, isOpenRouterModel, toolLabel } from '../../lib/runtimeTools';
 import { useI18n } from '../../context/I18nContext';
 import { pushOverlay, popOverlay, isTopOverlay } from '../../lib/overlayStack';
 import { useOverlayId } from '../../lib/useOverlayId';
@@ -688,7 +688,7 @@ export function AutomationDetailPanel({ summary, autoOpenLatestRun, onClose, onT
                       {automation.tool && !isDefaultTool(automation.tool) && (
                         <div className="adp-review-row" data-review-tool>
                           <span className="adp-review-label">tool</span>
-                          <span>{toolLabel(automation.tool)} ({findRuntimeTool(automation.tool)?.vendor ?? toolLabel(automation.tool)} reads this prompt)</span>
+                          <span>{toolLabel(automation.tool, undefined, automation.model)} ({isOpenRouterModel(automation.model) ? 'OpenRouter' : findRuntimeTool(automation.tool)?.vendor ?? toolLabel(automation.tool)} reads this prompt)</span>
                         </div>
                       )}
                       {!!automation.readTools?.length && (

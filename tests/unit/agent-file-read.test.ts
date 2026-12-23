@@ -372,6 +372,38 @@ describe('handleAgentFile — a web page has its own cap, and a 413 says how big
     expect(body().size).toBeGreaterThan(9 * 1024 * 1024);
   });
 
+  // 2026-12-21: two 14-15 MB funnel previews drew "too large to show here" on the stage card.
+  it('page=1 streams a page over the text cap as text/html under its own sandbox policy', async () => {
+    const page = pageOf(9 * 1024 * 1024);
+    writeFileSync(join(projectRoot, 'big.html'), page, 'utf-8');
+    const { res, status, header, raw, done } = makeRes();
+    await handleAgentFile(makeReq('/api/agent/file?path=big.html&page=1'), res, {}, contextRoot);
+    await done();
+    expect(status()).toBe(200);
+    expect(String(header('Content-Type'))).toMatch(/^text\/html/);
+    const csp = String(header('Content-Security-Policy'));
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain('sandbox allow-scripts');
+    expect(csp).not.toContain('allow-same-origin');
+    expect(csp).not.toMatch(/connect-src|https?:/);
+    expect(raw()!.length).toBe(Buffer.byteLength(page));
+  });
+
+  it('page=1 probe answers ok for a big page, without reading it', async () => {
+    writeFileSync(join(projectRoot, 'big.html'), pageOf(9 * 1024 * 1024), 'utf-8');
+    const { res, status, body } = makeRes();
+    await handleAgentFile(makeReq('/api/agent/file?path=big.html&page=1&probe=1'), res, {}, contextRoot);
+    expect(status()).toBe(200);
+    expect(body().probe).toBe(true);
+  });
+
+  it('page=1 on anything but a web page stays the text preview (never served as a document)', async () => {
+    const { res, status, body } = makeRes();
+    await handleAgentFile(makeReq('/api/agent/file?path=huge.txt&page=1'), res, {}, contextRoot);
+    expect(status()).toBe(413);
+    expect(body().limit).toBe(512 * 1024);
+  });
+
   it('any other text keeps the 512 KB cap, and its 413 names it', async () => {
     const { res, status, body } = makeRes();
     await handleAgentFile(makeReq('/api/agent/file?path=huge.txt'), res, {}, contextRoot);

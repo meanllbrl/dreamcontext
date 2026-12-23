@@ -7,7 +7,7 @@ import { useOverlayId } from '../../lib/useOverlayId';
 import { CommandModal, useListKeyboardNav } from '../search/CommandModal';
 import { highlight, queryTokens } from './phoneList';
 import { bindChatTool } from '../../lib/chatToolBinding';
-import { findRuntimeTool, isDefaultTool, toolLabel, trLocative, wireIdOf, type RuntimeTool } from '../../lib/runtimeTools';
+import { findRuntimeTool, isDefaultTool, OPENROUTER_ENGINE, OPENROUTER_LABEL, toolLabel, trLocative, wireIdOf, type RuntimeTool } from '../../lib/runtimeTools';
 import { useRuntimeTools } from '../../hooks/useAgentCapabilities';
 import './ChatHistoryPicker.css';
 
@@ -55,6 +55,9 @@ export interface PastSession {
   /** The tool the conversation ran on: its registry id (`gemini`), or a stored id (`antigravity`)
    *  from an older server. Absent = the default tool. */
   tool?: string;
+  /** The thread ran on an OpenRouter model (a Codex row whose rollout names OpenRouter): its tag
+   *  says OpenRouter, never Codex. */
+  openRouter?: boolean;
   /** A Super Agent's session, in a search or its opened entry. */
   super?: boolean;
   /** This row is a project's Super Agent entry, standing for this many sessions. */
@@ -83,10 +86,10 @@ interface ChatHistoryResponse {
  */
 export interface PastChatTool { wire: string; tag: string; missing: boolean }
 
-export function pastChatTool(tool: string | null | undefined, tools: readonly RuntimeTool[]): PastChatTool {
+export function pastChatTool(tool: string | null | undefined, tools: readonly RuntimeTool[], openRouter = false): PastChatTool {
   if (!tool || isDefaultTool(tool, tools)) return { wire: '', tag: '', missing: false };
   const known = findRuntimeTool(tool, tools);
-  if (known) return { wire: wireIdOf(known), tag: known.label, missing: false };
+  if (known) return { wire: wireIdOf(known), tag: openRouter && known.id === OPENROUTER_ENGINE ? OPENROUTER_LABEL : known.label, missing: false };
   // Before the list arrives nothing is missing, and a registry id resumes under the wire id the
   // server's adapters store (a chat socket never gets `gemini`).
   if (tools.length === 0) {
@@ -310,7 +313,7 @@ export function ChatHistoryPicker({ open, onClose, onPick, openIds, projects, cu
 
   const pick = useCallback((s: PastSession) => {
     if (s.superCount !== undefined) { setSuperOf(s.vault ?? null); setData(null); setRetry(0); return; }
-    const own = pastChatTool(s.tool, runtime);
+    const own = pastChatTool(s.tool, runtime, s.openRouter === true);
     // A tool this Mac does not have cannot resume it: the row stays, greyed, and says why.
     if (own.missing) return;
     // Bound here because a pick can cross projects: only the id travels on that road. The row's
@@ -425,7 +428,7 @@ export function ChatHistoryPicker({ open, onClose, onPick, openIds, projects, cu
           // A queried list is ranked by match, not by date, so day headers would lie.
           const showHeader = !trimmed && (i === 0 || groupLabel(sessions[i - 1].updatedAt, now) !== label);
           const matchLine = trimmed && s.match && s.match !== s.title ? leadToHit(s.match, tokens) : '';
-          const own = pastChatTool(s.tool, runtime);
+          const own = pastChatTool(s.tool, runtime, s.openRouter === true);
           const missingNote = own.missing ? pastChatMissingNote(own.tag, t) : undefined;
           return (
             <div key={s.id} className="chp-group">

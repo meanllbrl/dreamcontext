@@ -102,7 +102,7 @@ export function GiveToAgentMenu({ task, onError }: { task: Task; onError: (msg: 
               // (the server refuses it as `tool_unsupported`; derived from the envelope's row).
               const blockedTool = taskToolBlocked(a, runtime);
               const why = blockedTool
-                ? tr(t, 'tasks.assignToolUnsupported', '{tool} members cannot take a task yet: a task step pins a Claude session.', { tool: toolLabel(blockedTool) })
+                ? tr(t, 'tasks.assignToolUnsupported', '{tool} members cannot take a task yet: a task step pins a Claude session.', { tool: toolLabel(blockedTool, undefined, a.model) })
                 : '';
               return (
                 <button

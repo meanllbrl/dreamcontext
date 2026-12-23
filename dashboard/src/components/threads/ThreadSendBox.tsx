@@ -27,7 +27,7 @@ export type SendPlace = { ref: string } | { channel: string | null };
  * intent and the named targets. An `@word` that names no one here, or any `@word` while the
  * targets are not loaded, stops the send with a note and keeps the draft.
  */
-export function ThreadSendBox({ place, project = null, scratchId, title, mentions, loaded, who, placeholder, onRecent, testId, children }: {
+export function ThreadSendBox({ place, project = null, scratchId, title, mentions, loaded, who, to, placeholder, onRecent, testId, children }: {
   place: SendPlace;
   /** The project the box works under (its voice notes are recorded and written out there): the
    *  post's, or the one on screen. Threads itself belongs to no project, and a phone with several
@@ -42,6 +42,8 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
   loaded: boolean;
   /** Who the Send ▾ help names. */
   who: string;
+  /** Who gets a message that names no one, when it is not the post's own author. */
+  to?: string;
   placeholder: string;
   onRecent?: () => void;
   testId: string;
@@ -58,8 +60,8 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
   useEffect(() => { if (boxVault == null && (project ?? outerVault)) setBoxVault(project ?? outerVault); }, [boxVault, project, outerVault]);
   // The intent the Send ▾ menu chose, bound to the message it was chosen for (see bindIntent).
   const pendingRef = useRef<PendingIntent | null>(null);
-  const live = useRef({ rows: mentions.rows, loaded, place });
-  live.current = { rows: mentions.rows, loaded, place };
+  const live = useRef({ rows: mentions.rows, loaded, place, to });
+  live.current = { rows: mentions.rows, loaded, place, to };
   const hostRef = useRef<ReturnType<typeof useAgentThreadHost> | null>(null);
   // The Send ▾ menu: whatever sends (a tap on the arrow, Enter, a menu row) closes it.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -76,7 +78,9 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
       hostRef.current?.restoreLastSent();
       return;
     }
-    say.mutate({ ...live.current.place, text, intent, ...(picked.length > 0 ? { mentions: picked } : {}) }, {
+    const fallback = live.current.to ? [{ target: live.current.to, intent }] : [];
+    const named = picked.length > 0 ? picked : fallback;
+    say.mutate({ ...live.current.place, text, intent, ...(named.length > 0 ? { mentions: named } : {}) }, {
       onSuccess: () => {
         if (picked.length > 0) { rememberMentions(picked.map((m) => m.target)); onRecent?.(); }
       },

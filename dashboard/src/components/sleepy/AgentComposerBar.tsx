@@ -1,5 +1,5 @@
 import {
-  effortLabel, fmtTokens, fmtCost, modelLabelFor, contextLimitFor, CONTEXT_TIGHT_PCT,
+  effortLabel, fmtTokens, fmtCost, modelLabelFor, contextLimitFor, contextReading, CONTEXT_TIGHT_PCT,
   type ModelOption, type SessionStats,
 } from '../../lib/agentComposer';
 import { Popover, SkillBrowser } from './SkillPickerPopover';
@@ -60,11 +60,7 @@ export function AgentComposerBar({
   // stands in when a stats payload arrives without one, and resolves the same way.
   const ctxLimit = stats?.contextLimit ?? contextLimitFor(stats?.contextTokens ?? 0, model);
   const ctx = stats?.contextTokens
-    ? {
-      used: stats.contextTokens,
-      limit: ctxLimit,
-      pct: Math.min(100, Math.round((stats.contextTokens / ctxLimit) * 100)),
-    }
+    ? contextReading(stats.contextTokens, ctxLimit)
     : null;
   const showStats = !!ctx || (stats?.costUsd != null && stats.costUsd > 0);
 
@@ -146,7 +142,7 @@ export function AgentComposerBar({
         <div
           className="agent-composer-stats"
           title={
-            `${ctx ? `Context window: ${fmtTokens(ctx.used)} of ${fmtTokens(ctx.limit)} used (${ctx.pct}%)\n` : ''}` +
+            `${ctx ? (ctx.limit === null ? `Context: ${fmtTokens(ctx.used)} tokens used\n` : `Context window: ${fmtTokens(ctx.used)} of ${fmtTokens(ctx.limit)} used (${ctx.pct}%)\n`) : ''}` +
             `${stats?.costUsd != null ? `Estimated cost at public API rates: ${fmtCost(stats.costUsd)} (a Max/Pro plan is flat-rate — this is a what-if)` : ''}`
           }
         >
@@ -154,12 +150,16 @@ export function AgentComposerBar({
             // Percentage FIRST, then the raw counts — "how much room is left" is the
             // question the readout exists to answer, and `44k/1.0M` alone made you do the
             // division yourself. The bar is the same gauge the chat composer draws.
-            <span className="agent-composer-stat" data-hot={ctx.pct >= CONTEXT_TIGHT_PCT}>
-              <span className="agent-composer-gauge" aria-hidden>
-                <span className="agent-composer-gauge-fill" style={{ width: `${ctx.pct}%` }} />
-              </span>
-              <span className="agent-composer-stat-pct">{ctx.pct}%</span>
-              <span className="agent-composer-stat-val">{fmtTokens(ctx.used)}<span className="agent-composer-stat-dim">/{fmtTokens(ctx.limit)}</span></span>
+            <span className="agent-composer-stat" data-hot={(ctx.pct ?? 0) >= CONTEXT_TIGHT_PCT}>
+              {ctx.pct !== null && (
+                <>
+                  <span className="agent-composer-gauge" aria-hidden>
+                    <span className="agent-composer-gauge-fill" style={{ width: `${ctx.pct}%` }} />
+                  </span>
+                  <span className="agent-composer-stat-pct">{ctx.pct}%</span>
+                </>
+              )}
+              <span className="agent-composer-stat-val">{fmtTokens(ctx.used)}{ctx.limit !== null && <span className="agent-composer-stat-dim">/{fmtTokens(ctx.limit)}</span>}</span>
             </span>
           )}
           {stats?.costUsd != null && (

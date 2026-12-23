@@ -13,13 +13,15 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { useI18n } from '../../../../context/I18nContext';
 import { effortLabel } from '../../../../lib/agentComposer';
-import { capacityFooter, findRuntimeTool, isDefaultTool, knownRuntimeTools, wireIdOf } from '../../../../lib/runtimeTools';
+import { OPENROUTER_RAIL, capacityFooter, findRuntimeTool, isDefaultTool, knownRuntimeTools, railOf, wireIdOf } from '../../../../lib/runtimeTools';
+import { isPhoneSurface } from '../../../../lib/phoneSurface';
 import type { AccountOption } from '../ComposerMenus';
 import {
   activeRow, blockerFix, effortsFor, searchModels, shortcutFor, variantFor, variantMarked, variantOf,
   type PickerModel, type PickerTool, type PickerToolState,
 } from './pickerModel';
 import { CodexFix } from './CodexFix';
+import { OpenRouterConnect, OpenRouterKeyField } from './OpenRouterConnect';
 import './model-picker.css';
 
 /** A Settings tab: Models, the default tool's Accounts, or another tool's (`accounts-<wire id>`). */
@@ -39,8 +41,11 @@ export function accountsTarget(tool: PickerTool): SettingsTarget {
 export interface PickerTarget {
   /** Tools this job cannot run on, with the one-line reason shown in their place. */
   lockedTools?: Partial<Record<PickerTool, string>>;
-  /** The job's own effort levels (Sleep takes low, medium, high). */
+  /** The job's own effort levels (Sleep takes low, medium, high). Such a job sends no level to an
+   *  OpenRouter model, so none is offered there. */
   efforts?: string[];
+  /** The levels this job's setting can store: a model's other levels are not offered. */
+  keeps?: readonly string[];
 }
 
 export interface ModelPickerProps {
@@ -101,6 +106,12 @@ const MARKS: Record<string, () => ReactElement> = {
   ),
 };
 MARKS.antigravity = MARKS.gemini!;
+MARKS[OPENROUTER_RAIL] = () => (
+  <svg className="mp-mark" viewBox="0 0 24 24" aria-hidden>
+    <circle cx="6" cy="12" r="2.6" /><circle cx="18" cy="6" r="2.6" /><circle cx="18" cy="18" r="2.6" />
+    <path d="M8.4 11 15.6 7M8.4 13l7.2 4" />
+  </svg>
+);
 
 /** Each tool's mark in the rail. A stored id finds its tool's mark; a tool with none drawn here
  *  (a newly registered adapter) gets its label's first letter in a ring. */
@@ -121,6 +132,8 @@ export function ToolMark({ tool }: { tool: PickerTool }) {
 function blockerWord(t: PickerToolState): string {
   if (t.blocker === 'not-installed') return 'chat.modelPicker.state.install';
   if (t.blocker === 'needs-node') return 'chat.modelPicker.state.update';
+  if (t.blocker === 'needs-codex') return 'chat.modelPicker.state.install';
+  if (t.blocker === 'no-key') return 'chat.modelPicker.state.addKey';
   return 'chat.modelPicker.state.signIn';
 }
 
@@ -129,25 +142,35 @@ function blockerLine(t: PickerToolState): string {
   if (t.blocker === 'wont-start') return `${t.label} is installed but does not start`;
   if (t.blocker === 'outdated') return `${t.label} needs an update`;
   if (t.blocker === 'needs-node') return `${t.label} needs Node 22.16 or newer`;
+  // OpenRouter models run on a helper the app installs once; it is never named (D6).
+  if (t.blocker === 'needs-codex') return 'OpenRouter models need a one-time helper install';
+  if (t.blocker === 'no-key') return 'OpenRouter needs your key to run its models';
   return `${t.label} is not signed in`;
 }
 
 export function ModelPicker(p: ModelPickerProps) {
   const { t: tx } = useI18n();
-  const [rail, setRail] = useState<PickerTool>(p.currentTool);
+  // The rail this chat sits in: a Codex chat on an OpenRouter id is in OpenRouter's (D6).
+  const cur = railOf(p.currentTool, p.model);
+  const [rail, setRail] = useState<PickerTool>(cur);
   const [query, setQuery] = useState('');
-  const own = p.tools.find((t) => t.tool === p.currentTool) ?? null;
+  const own = p.tools.find((t) => t.tool === cur) ?? null;
   const running = own ? activeRow(own, p.model) : null;
   // A chat on an older version opens with its row on view.
   const [legacyOpen, setLegacyOpen] = useState(() => !!running && !!own?.legacy.includes(running));
-  const [panel, setPanel] = useState<'' | 'effort' | 'account'>('');
+  const [panel, setPanel] = useState<'' | 'effort' | 'account' | 'key'>('');
+  // OpenRouter's "Connect a model" search, in place of the rail and list (drawing state 2).
+  const [connecting, setConnecting] = useState(false);
+  // The phone never connects a model or takes a key: those routes are the Mac's (route policy).
+  const phone = isPhoneSurface();
   const tool = p.tools.find((t) => t.tool === rail) ?? null;
   // The running row is on view when the list opens, however far down Legacy it sits.
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => { listRef.current?.querySelector('.mp-row.is-active')?.scrollIntoView({ block: 'nearest' }); }, []);
   // Settings mode: a tool this job cannot run on says why; the job may carry its own effort levels.
   const toolLockedWhy = (t: PickerTool): string | undefined => p.target?.lockedTools?.[t] ?? p.unavailable?.[t];
-  const ownEfforts = p.target?.efforts ?? (own ? effortsFor(own, p.model) : []);
+  const ownEfforts = (own?.openRouter && p.target?.efforts ? [] : p.target?.efforts ?? (own ? effortsFor(own, p.model) : []))
+    .filter((lvl) => !p.target?.keeps || p.target.keeps.includes(lvl));
 
   // A grouped row (one per model, its efforts as chips) sends the id of the chip picked; the chat's
   // effort is the one its current id carries.
@@ -172,12 +195,12 @@ export function ModelPicker(p: ModelPickerProps) {
     return legacyOpen ? [...tool.current, ...tool.legacy] : tool.current;
   }, [query, tool, legacyOpen, p.tools]);
 
-  const locked = (m: PickerModel): boolean => !!p.lock && m.tool !== p.currentTool;
+  const locked = (m: PickerModel): boolean => !!p.lock && m.tool !== cur;
   const usable = (m: PickerModel): boolean => !locked(m) && !toolLockedWhy(m.tool) && (p.tools.find((t) => t.tool === m.tool)?.ready ?? false);
   const pick = (m: PickerModel): void => {
     if (!usable(m)) return;
     const id = m.variants ? variantFor(m, curEffort, now)?.id ?? m.id : m.id;
-    if (m.tool === p.currentTool) p.onModelChange(id);
+    if (m.tool === cur) p.onModelChange(id);
     else p.onCrossTool({ ...m, id });
     p.close();
   };
@@ -188,7 +211,7 @@ export function ModelPicker(p: ModelPickerProps) {
   };
 
   // The chip follows the rail: this chat's account on its own tool, else where a new chat starts.
-  const ownChip = rail === p.currentTool;
+  const ownChip = rail === cur;
   const chipAccounts = ownChip ? p.accounts : (p.railAccounts?.accounts ?? []);
   const chipActiveId = ownChip ? p.activeAccountId : (p.railAccounts?.startsId ?? chipAccounts[0]?.id ?? '');
   const active = chipAccounts.find((a) => a.id === chipActiveId) ?? null;
@@ -200,7 +223,7 @@ export function ModelPicker(p: ModelPickerProps) {
   // The tool the lock's line is about: the rail's, or in a search the first locked row's.
   const lockedTool = !p.lock ? null : searching
     ? p.tools.find((t) => rows.some((m) => m.tool === t.tool && locked(m))) ?? null
-    : tool && tool.tool !== p.currentTool ? tool : null;
+    : tool && tool.tool !== cur ? tool : null;
   const showLegacyRow = !searching && !!tool && tool.legacy.length > 0;
 
   const row = (m: PickerModel, i: number) => {
@@ -228,15 +251,22 @@ export function ModelPicker(p: ModelPickerProps) {
     );
   };
 
+  const effortChip = ownEfforts.length > 0 ? (
+    <button type="button" className={`mp-chip${panel === 'effort' ? ' is-on' : ''}`} aria-expanded={panel === 'effort'} onClick={() => setPanel((x) => (x === 'effort' ? '' : 'effort'))}>
+      <span className="mp-chip-label">Effort</span> {effortLabel(p.effort)}
+    </button>
+  ) : null;
+
   return (
     <div className="chat-cmp-modelmenu mp" role="menu" aria-label="Model and reasoning effort" onKeyDown={onKey} data-testid="model-picker">
+      {connecting ? <OpenRouterConnect onBack={() => setConnecting(false)} /> : (
       <div className="mp-body">
         <nav className="mp-rail" aria-label="Tools">
           {p.tools.map((t) => (
             <button
               key={t.tool}
               type="button"
-              className={`mp-tool${rail === t.tool ? ' is-on' : ''}${t.tool === p.currentTool ? ' is-current' : ''}`}
+              className={`mp-tool${rail === t.tool ? ' is-on' : ''}${t.tool === cur ? ' is-current' : ''}`}
               aria-label={toolLockedWhy(t.tool) ? `${t.label} (${toolLockedWhy(t.tool)})` : t.ready ? t.label : `${t.label} (${blockerLine(t)})`}
               aria-disabled={toolLockedWhy(t.tool) ? true : undefined}
               title={toolLockedWhy(t.tool) ?? (t.ready ? t.label : blockerLine(t))}
@@ -266,16 +296,19 @@ export function ModelPicker(p: ModelPickerProps) {
             {!searching && tool && toolLockedWhy(tool.tool) && (
               <p className="mp-note mp-note--warn" data-testid="model-picker-locked">{toolLockedWhy(tool.tool)}</p>
             )}
-            {!searching && tool && !tool.ready && !toolLockedWhy(tool.tool) && (
+            {!searching && tool?.openRouter && tool.blocker === 'no-key' && !toolLockedWhy(tool.tool) && (phone
+              ? <p className="mp-note mp-note--warn" data-testid="model-picker-signin">Add your OpenRouter key on your Mac</p>
+              : <OpenRouterKeyField />)}
+            {!searching && tool && !tool.ready && !toolLockedWhy(tool.tool) && !(tool.openRouter && tool.blocker === 'no-key') && (
               <p className="mp-note mp-note--warn" data-testid="model-picker-signin">
                 {blockerLine(tool)}
-                {!isDefaultTool(tool.tool) && blockerFix(tool.blocker, tool.tool) && <CodexFix fix={blockerFix(tool.blocker, tool.tool)!} />}
+                {!isDefaultTool(tool.tool) && blockerFix(tool.blocker, tool.tool) && <CodexFix fix={blockerFix(tool.blocker, tool.tool)!} {...(tool.openRouter ? { working: 'Installing the helper…' } : {})} />}
                 {isDefaultTool(tool.tool) && tool.blocker === 'signed-out' && (
                   <> · <button type="button" className="mp-link" onClick={() => { p.onOpenSettings('accounts'); p.close(); }}>Sign in</button></>
                 )}
               </p>
             )}
-            {!p.target && !searching && tool && tool.ready && tool.tool !== p.currentTool && !p.lock && (
+            {!p.target && !searching && tool && tool.ready && tool.tool !== cur && !p.lock && (
               <p className="mp-note">Opens a new {tool.label} chat with a summary of this one</p>
             )}
             {lockedTool && (
@@ -298,9 +331,14 @@ export function ModelPicker(p: ModelPickerProps) {
               </button>
             )}
             {showLegacyRow && legacyOpen && tool!.legacy.map((m) => row(m, rows.indexOf(m)))}
+            {!searching && tool?.openRouter && tool.ready && !phone && !toolLockedWhy(tool.tool) && (
+              <button type="button" className="mp-row mp-or-add" data-testid="openrouter-add" onClick={() => setConnecting(true)}>
+                <span className="mp-or-plus" aria-hidden>+</span><span>Connect a model</span>
+              </button>
+            )}
           </div>
 
-          {!searching && running?.variants && tool?.tool === p.currentTool && (
+          {!searching && running?.variants && tool?.tool === cur && (
             <div className="mp-efforts mp-variants" role="radiogroup" aria-label="Reasoning effort" data-testid="model-picker-variants">
               {running.variants.map((v) => {
                 const marked = variantMarked(v, now);
@@ -358,13 +396,20 @@ export function ModelPicker(p: ModelPickerProps) {
             </div>
           )}
 
+          {panel === 'key' && tool?.openRouter && <OpenRouterKeyField replace />}
+          {tool?.openRouter && !searching ? (
+            <div className="mp-chips mp-or-chips">
+              {rail === cur && effortChip}
+              {/* Beside the effort chip the line is the short one: the row stays one line high. */}
+              <span className="mp-or-line">{rail === cur && effortChip ? 'Pay per use on your key' : 'Pay per use on your OpenRouter key'}</span>
+              {!phone && tool.blocker !== 'no-key' && (
+                <button type="button" className="mp-link mp-link--quiet" aria-expanded={panel === 'key'} onClick={() => setPanel((x) => (x === 'key' ? '' : 'key'))}>Key ›</button>
+              )}
+            </div>
+          ) : (
           <div className="mp-chips">
-            {ownEfforts.length > 0 ? (
-              <button type="button" className={`mp-chip${panel === 'effort' ? ' is-on' : ''}`} aria-expanded={panel === 'effort'} onClick={() => setPanel((x) => (x === 'effort' ? '' : 'effort'))}>
-                <span className="mp-chip-label">Effort</span> {effortLabel(p.effort)}
-              </button>
-            ) : <span />}
-            {active && !p.target && (
+            {effortChip ?? <span />}
+            {active && !p.target && !(ownChip && own?.openRouter) && (
               <button type="button" className={`mp-chip${panel === 'account' ? ' is-on' : ''}`} aria-expanded={panel === 'account'} onClick={() => setPanel((x) => (x === 'account' ? '' : 'account'))} data-testid="model-picker-account-chip">
                 <span className={`mp-dot${active.state === 'ok' ? '' : ' is-warn'}`} title={tx(active.state === 'ok' ? 'chat.modelPicker.signedIn' : 'chat.modelPicker.needsSignIn')} />
                 <span className="mp-chip-email">{active.email}</span>
@@ -372,9 +417,11 @@ export function ModelPicker(p: ModelPickerProps) {
               </button>
             )}
           </div>
+          )}
         </div>
       </div>
-      {footer && !searching && (
+      )}
+      {footer && !searching && !connecting && (
         <div className="mp-capacity-foot" data-testid="model-picker-capacity-foot">{footer}</div>
       )}
       {!p.target && (

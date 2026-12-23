@@ -115,6 +115,35 @@ export type AccountEventView = AccountEvent & { account: string; toAccount: stri
 
 interface Presence { label: string; vault: string | null; sessionId: string | null; at: number }
 let presence: Presence | null = null;
+/** When he last turned to a chat or a project (a change of the report, never its 20 s repeat). */
+const turnedTo = new Map<string, number>();
+const TURNED_CAP = 500;
+
+function noteTurnedTo(key: string, now: number): void {
+  turnedTo.delete(key);
+  turnedTo.set(key, now);
+  while (turnedTo.size > TURNED_CAP) turnedTo.delete(turnedTo.keys().next().value as string);
+}
+
+/** When a key or the mouse was last touched (`handsfree/mac/at-mac.ts`); set by what holds notices. */
+let lastInput: (() => Promise<number | null>) | null = null;
+export function setLastInputProbe(fn: (() => Promise<number | null>) | null): void { lastInput = fn; }
+
+/** The window left what it showed: he had looked at it up to his last touch. A screen that locked by
+ *  itself carries an older touch, so what arrived after he walked off stays unseen. */
+function noteLeft(p: Presence, vault: string | null, sessionId: string | null, now: number): void {
+  if (!lastInput || now - p.at > PRESENCE_TTL_MS) return;
+  const keys = [
+    ...(p.vault && p.vault !== vault ? [`v:${p.vault}`] : []),
+    ...(p.sessionId && p.sessionId !== sessionId ? [`s:${p.sessionId}`] : []),
+  ];
+  if (!keys.length) return;
+  void lastInput().then((at) => {
+    if (at === null) return;
+    const seen = Math.min(at, now);
+    for (const k of keys) if (seen > (turnedTo.get(k) ?? 0)) noteTurnedTo(k, seen);
+  }).catch(() => { /* unknown: unseen */ });
+}
 
 /**
  * A window reports what it shows while focused (`vault`, and the chat that has the focus when
@@ -124,9 +153,12 @@ export function setPresence(label: string, vault: string | null, sessionId: stri
   if (vault === null) {
     // Only the window that holds the report may withdraw it: a blur in window A arriving after
     // window B gained focus must not erase B.
-    if (presence && presence.label === label) presence = null;
+    if (presence && presence.label === label) { noteLeft(presence, null, null, now); presence = null; }
     return;
   }
+  if (presence) noteLeft(presence, vault, sessionId, now);
+  if (presence?.vault !== vault) noteTurnedTo(`v:${vault}`, now);
+  if (sessionId && presence?.sessionId !== sessionId) noteTurnedTo(`s:${sessionId}`, now);
   presence = { label, vault, sessionId, at: now };
   if (sessionId) dropFinishedSession(sessionId);
   dropFinishedFor(vault, now - SEEN_GRACE_MS);
@@ -142,6 +174,17 @@ export function lookingAt(now = Date.now()): string | null {
 export function lookingAtSession(now = Date.now()): string | null {
   if (!presence || now - presence.at > PRESENCE_TTL_MS) return null;
   return presence.sessionId;
+}
+/**
+ * Has he looked at this chat (with no session: at this project) since `since`? He turned to it
+ * after that, or it is in front of him and a key or the mouse was touched after that. A window left
+ * open on the chat while he walks away proves nothing. Read by what waits for the phone
+ * (`handsfree/mac/push-notifier.ts`).
+ */
+export function lookedAtSince(where: { sessionId: string | null; vault: string }, since: number, lastInputAt: number | null, now = Date.now()): boolean {
+  if ((turnedTo.get(where.sessionId ? `s:${where.sessionId}` : `v:${where.vault}`) ?? 0) > since) return true;
+  const inFront = where.sessionId ? lookingAtSession(now) === where.sessionId : lookingAt(now) === where.vault;
+  return inFront && lastInputAt !== null && lastInputAt > since;
 }
 // The Super inbox counts a member's reply he watched arrive as seen (plan r4 D7).
 setOwnerWatchProbe(() => lookingAtSession());

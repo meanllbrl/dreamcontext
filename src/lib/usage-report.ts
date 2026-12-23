@@ -19,6 +19,8 @@ import { basename, join } from 'node:path';
 import { listClaudeAccounts } from './claude-accounts.js';
 import { EMPTY_USAGE_LIMITS, readUsageLimits, type UsageLimitsResponse } from './claude-usage.js';
 import { listCodexAccounts, readCodexUsage } from './codex-accounts.js';
+import { isOpenRouterId } from './model-id.js';
+import { openRouterModel } from './openrouter/catalog.js';
 import { resolveLinkedRepos } from './linked-repos.js';
 import { costParts, readPrices, resolvePrice, type PriceBook, type PriceSource } from './usage-pricing.js';
 import { readHandoffLog, readLimitHistory, readSleepRuns, type LimitPoint, type SleepRunRecord, type SleepTrigger } from './usage-records.js';
@@ -461,6 +463,7 @@ export function buildStats(q: StatsQuery, home: string = homedir()): StatsWire {
   const zero = () => new Array<number>(buckets.length).fill(0);
   const series: StatsWire['series'] = {};
   const seriesOf = (tool: string) => (series[tool] ??= { tokens: zero(), cost: zero() });
+  let sawOpenRouter = q.off.has('openrouter');
   const totals: StatsWire['totals'] = { tokens: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, cost: 0, cacheSavings: 0, costParts: [0, 0, 0, 0], fastCost: 0, hasFast: false };
   const unpriced = new Set<string>();
   const chart = { work: zero(), memory: zero(), sleep: zero(), estSaved: zero() };
@@ -542,10 +545,17 @@ export function buildStats(q: StatsQuery, home: string = homedir()): StatsWire {
       // A sleep is its run's project's, wherever a specialist's folder was: every total below reads
       // this one name, so a project filter cannot split a run between two bases.
       const project = asleep && run ? run.project : v.project;
-      if (q.off.has(v.f.tool) || (q.project !== null && project !== q.project) || q.off.has(`${v.f.tool}:${who ?? ''}`)) continue;
+      // An OpenRouter model's turns ran on Codex but are the owner's OpenRouter spend: their own
+      // series and filter key, never Codex's (plan openrouter-modeller D7).
+      // Its menu row is listed whenever such rows exist, filtered or not, so turning it off never
+      // hides the switch that turns it back on; a Codex account's switch does not hide it.
+      const viaOR = isOpenRouterId(model);
+      const seriesKey = viaOR ? 'openrouter' : v.f.tool;
+      if (viaOR) sawOpenRouter = true;
+      if (q.off.has(seriesKey) || (q.project !== null && project !== q.project) || (!viaOR && q.off.has(`${v.f.tool}:${who ?? ''}`))) continue;
       const i = indexOf(hour);
       if (i < 0) continue;
-      const s = seriesOf(v.f.tool);
+      const s = seriesOf(seriesKey);
       s.tokens[i] += tokens; s.cost[i] += cost;
       totals.tokens += tokens; totals.input += input; totals.cacheRead += cacheRead; totals.cacheWrite += cacheWrite; totals.output += output;
       totals.cost += cost;
@@ -561,8 +571,12 @@ export function buildStats(q: StatsQuery, home: string = homedir()): StatsWire {
         g.trend[i] += cost;
         if (!price) g.priced = false;
       };
-      addTo(group(byModel, model, () => ({ label: modelLabel(model), tool: v.f.tool })));
-      addTo(group(byAccount, `${v.f.tool}:${who ?? ''}`, () => ({ label: names.label(v.f.tool, who), tool: v.f.tool, sub: v.f.tool === 'claude' ? names.claude.find((a) => a.id === who)?.plan : names.codex.find((a) => a.id === who)?.plan })));
+      // An OpenRouter model's turns ran on Codex but are the owner's OpenRouter spend: filed under
+      // "OpenRouter", named as the model, never Codex (plan openrouter-modeller D7).
+      const viaOpenRouter = isOpenRouterId(model);
+      addTo(group(byModel, model, () => ({ label: viaOpenRouter ? openRouterModel(model)?.name ?? model : modelLabel(model), tool: viaOpenRouter ? null : v.f.tool })));
+      if (viaOpenRouter) addTo(group(byAccount, 'openrouter:', () => ({ label: 'OpenRouter', tool: null })));
+      else addTo(group(byAccount, `${v.f.tool}:${who ?? ''}`, () => ({ label: names.label(v.f.tool, who), tool: v.f.tool, sub: v.f.tool === 'claude' ? names.claude.find((a) => a.id === who)?.plan : names.codex.find((a) => a.id === who)?.plan })));
       addTo(group(byProject, project, () => ({ label: project, tool: null })));
 
       if (claude) {
@@ -850,6 +864,7 @@ export function buildStats(q: StatsQuery, home: string = homedir()): StatsWire {
       { id: 'claude', name: 'Claude Code', counted: true, accounts: names.claude.map(({ id, label, plan }) => ({ id, label, plan })) },
       { id: 'codex', name: 'Codex', counted: true, accounts: [...new Set(views.filter((v) => v.f.tool === 'codex' && v.account).map((v) => v.account as string))].map((id) => ({ id, label: names.label('codex', id), plan: names.codex.find((a) => a.id === id)?.plan ?? '' })) },
       { id: 'antigravity', name: 'Antigravity', counted: true, accounts: [] },
+      ...(sawOpenRouter ? [{ id: 'openrouter', name: 'OpenRouter', counted: true, accounts: [] }] : []),
       ...NOT_COUNTED.map((t) => ({ ...t, counted: false, accounts: [] })),
     ],
     projects: [...new Set(views.map((v) => v.project))].filter((p) => p !== 'Unknown').sort((a, b) => a.localeCompare(b)),

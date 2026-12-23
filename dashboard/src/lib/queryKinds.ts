@@ -155,6 +155,7 @@ export const QUERY_KINDS: readonly QueryKindEntry[] = [
   out(['agent-goal-live'], 'goal run', OWN_JOB),
   out(['agent-model-catalog'], 'models', MACHINE),
   out(['agent-model-config'], 'models', MACHINE),
+  out(['openrouter-models'], 'OpenRouter models', 'a remote catalogue (searched on the server, cached 6 h); re-read after a connect'),
   out(['agent-runtime-tools'], 'tools', MACHINE),
   out(['agent-session-stats'], 'session', OWN_JOB),
   out(['agent-stats'], 'stats', 'a scan of the transcripts on its own interval'),

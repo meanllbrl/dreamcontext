@@ -2,6 +2,8 @@ import { AGENT_CHAT_ENV, FIRST_READ_ENV } from '../../lib/automations/types.js';
 import { QUICK_RECALL_SCOPE, QUICK_RECALL_SCOPE_ENV, quickReadable } from '../../lib/whiteboards/quick-readable.js';
 import { Command } from 'commander';
 import { judgeFor } from './hook.js';
+import { judgeCause, judgeName, toolJudgeOpts } from '../../lib/recall-tool-judge.js';
+import { sessionTool, sessionToolAccount } from '../../lib/session-id.js';
 import { agentJudgedRecall, type AgentJudged } from '../../lib/recall-agent-judged.js';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, statSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -324,14 +326,18 @@ async function printJudgedRecall(
   pictures: PictureHit[], opts: { json?: boolean; plain?: boolean },
 ): Promise<boolean> {
   const mode = resolveRecallMode(root);
-  if (judgeFor(mode) === null) {
+  // The chat this command runs in decides the judge: in a Codex or Gemini chat Haiku first, its own model where Claude is not signed in.
+  const judge = judgeFor(mode, process.env, sessionTool());
+  if (judge === null) {
     console.error(chalk.dim(`  (--judge: no judge in this tool or recall mode "${mode}"; plain search below)`));
     return false;
   }
   const { whenLinesLookup } = await import('../../lib/when-lines.js');
-  const r = await agentJudgedRecall(root, query, { ...(types ? { types } : {}), ...(minLevel ? { minLevel } : {}), whenLines: whenLinesLookup(root) });
+  const toolJudge = judge === 'claude' ? null : toolJudgeOpts(judge, sessionToolAccount());
+  const r = await agentJudgedRecall(root, query, { ...(types ? { types } : {}), ...(minLevel ? { minLevel } : {}), whenLines: whenLinesLookup(root), ...(toolJudge ? { judge: toolJudge } : {}) });
+  const ranBy = toolJudge?.ranBy() ?? judge;
   if (r.outcome !== 'picked') {
-    console.error(chalk.dim(`  (--judge: ${r.outcome.replace(/_/g, ' ')}${r.cause ? ` (${r.cause})` : ''}; plain search below)`));
+    console.error(chalk.dim(`  (--judge: ${r.outcome.replace(/_/g, ' ')}${r.cause ? ` (${judgeCause(ranBy, r.cause)})` : ''}; plain search below)`));
     return false;
   }
   // A judge that picked nothing at "must" or "helps" is no answer: the ranked list had hits (the judge
@@ -354,7 +360,7 @@ async function printJudgedRecall(
     return true;
   }
   const c = (f: (s: string) => string, s: string): string => (opts.plain ? s : f(s));
-  console.log(c(header, `Recall (judged · Haiku · ${where}): "${query}"`) + c(chalk.dim, `  ${r.picks.length} of ${r.candidates} candidates`));
+  console.log(c(header, `Recall (judged · ${judgeName(ranBy)} · ${where}): "${query}"`) + c(chalk.dim, `  ${r.picks.length} of ${r.candidates} candidates`));
   for (const h of r.picks) {
     console.log(`  [${PICK_LABEL[h.level]}] ${c(chalk.magentaBright, h.doc.relPath)}  ${h.doc.title}`);
     if (h.reason) console.log(`    why: ${h.reason}`);

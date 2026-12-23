@@ -106,7 +106,7 @@ describe('the bin folder', () => {
 describe('app update needs no switch of its own (r3 critic)', () => {
   it('every maybeTriggerAppUpdate() and maybeAutoUpgrade( call of the hook sits inside the VERSION_CHECK block', () => {
     const src = readFileSync(join(ROOT, 'src', 'cli', 'commands', 'hook.ts'), 'utf-8');
-    const opener = "if (process.env.DREAMCONTEXT_VERSION_CHECK !== '0') {";
+    const opener = "if (!sleeping && process.env.DREAMCONTEXT_VERSION_CHECK !== '0') {";
     const blocks: Array<[number, number]> = [];
     for (let at = src.indexOf(opener); at >= 0; at = src.indexOf(opener, at + 1)) {
       let depth = 0;

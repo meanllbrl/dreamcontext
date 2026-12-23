@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { CODE_REVIEW_RULES } from '../../lib/code-review-rules.js';
+import { toldLeftOutLines } from '../../lib/handoff-readiness.js';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { repoToplevel } from '../../lib/builder-tools.js';
 import {
@@ -158,7 +159,11 @@ export async function reviewOpen(deps: ReviewDeps, task: string, loop: string, o
   else if (opts.goal !== undefined) criteria = opts.goal.trim() ? `- [ ] ${opts.goal.trim()}` : '';
   else {
     try {
-      criteria = ((await deps.brain().backend.get(task))?.acceptance_criteria ?? '').trim();
+      const t = await deps.brain().backend.get(task);
+      criteria = (t?.acceptance_criteria ?? '').trim();
+      // What the owner was told is left out rides with the criteria: the packet is all a reviewer reads.
+      const told = toldLeftOutLines(t?.technical_details);
+      if (criteria && told.length > 0) criteria += `\n\n${told.join('\n')}`;
     } catch { /* no brain reachable from here: --criteria-file says it */ }
   }
   if (!criteria) throw new PlanRefusal(`No criteria for "${task}" could be read here (no brain in ${deps.repo}, no such task, or a task with no criteria). Small work needs no task: pass --goal "<what the fix must do>" (the loop's name can be the branch's, without its prefix). Otherwise write the criteria to a file and pass --criteria-file <file>.`);
@@ -288,7 +293,7 @@ export async function reviewPacket(deps: ReviewDeps, task: string, loop: string,
     // (task loops once took a second `--loop final` to get past this). Without them it is the
     // ordinary done: record review-end, then the final check.
     const afterFinalCheck = state.done;
-    if (afterFinalCheck && !opts.tree) throw new PlanRefusal(`Review loop ${loop} of ${task} is done (every reviewer PASS, nothing open). Next: record review-end, then the final check. A red final check: fix it, write changes.md, take the FIX snapshot, then \`${loopCommand(ledger, 'packet', `--lens ${lens} --tree <FIX> --paths <files the fix changed>`)}\` opens round ${state.round + 1} in this loop.`);
+    if (afterFinalCheck && !opts.tree) throw new PlanRefusal(`Review loop ${loop} of ${task} is done (every reviewer PASS, nothing open). Next: record review-end, then the final check. A red final check: fix it, write changes.md with its \`after-pass: <what went red>\` line, take the FIX snapshot, then \`${loopCommand(ledger, 'packet', `--lens ${lens} --tree <FIX> --paths <files the fix changed>`)}\` opens round ${state.round + 1} in this loop.`);
     const now = deps.now().toISOString();
     let round = latestRound(ledger);
     let opened = false;
@@ -321,6 +326,11 @@ export async function reviewPacket(deps: ReviewDeps, task: string, loop: string,
         if (!existsSync(notePath)) throw new PlanRefusal(`Write the fix note first: ${notePath}\n\n${renderNextAction(ledger, state)}`);
         changes = readSafe(deps.repo, notePath);
         if (sha(changes) === round.snapshotSha) throw new PlanRefusal(`changes.md is unchanged since round ${round.n}: write it whole for this fix.`);
+        // A PASS stands. Measured 2026-12-22: 4 Minors fixed after a PASS cost a third round and
+        // found nothing blocking. Only a red final check, or his own ask, opens another one.
+        if (afterFinalCheck && noteLines(changes, 'after-pass', 1).length === 0) {
+          throw new PlanRefusal(`Round ${round.n} passed, and a PASS stands: Minors and Nits are not fixed after it. Undo those edits and list them in your last reply. A red final check, or a change the owner asked for since? Say so in changes.md:\n  after-pass: <the check that went red and what it showed, or what the owner asked>`);
+        }
         const resolve = classResolver(ledger.events);
         const swept = new Set(noteLines(changes, 'sweep', 3).map((p) => resolve(p[0])));
         const openClasses = [...new Set(state.open.map((f) => f.cls))];
@@ -445,7 +455,7 @@ export function registerReviewLoopCommands(builder: Command): void {
   common(review.command('open').argument('<task>', 'The task slug, or for small work with no task any a-z0-9- name (e.g. the branch\'s, without its prefix)'))
     .requiredOption('--lenses <list>', `The end review's reviewers: reviewer, or the team review-pick names (${CODE_LENSES.join(', ')})`)
     .requiredOption('--start <tree>', 'The run\'s START tree')
-    .option('--criteria-file <path>', 'The task\'s criteria, when no brain is reachable from here')
+    .option('--criteria-file <path>', 'The task\'s criteria and its "Owner told left out:" line, when no brain is reachable from here')
     .option('--goal <text>', 'Small work with no task: what the fix must do, the reviewer\'s one criterion')
     .description('Open the review loop of a run (its ledger beside the run, in tmp/develop/<task>/review/)')
     .action((task: string, o: Common & { lenses: string; start: string; criteriaFile?: string; goal?: string }) => run(() => reviewOpen(depsFor(o.repo), task, o.loop, o)));

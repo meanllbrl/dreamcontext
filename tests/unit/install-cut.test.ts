@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkReceipt, cleanNpmEnv, installCut, knownNpms, lockPrefix, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
+import { PART_SIZE, checkReceipt, cleanNpmEnv, installCut, knownNpms, lockPrefix, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
 
 const PIN = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
@@ -30,28 +30,29 @@ const report = (o: { from?: string; asked?: Array<{ npm: string; installed: stri
   drops: { asked: o.asked ?? [{ npm: '/n/npm', installed: OLD }], rows: o.rows ?? [{ npm: '/n/npm', installed: OLD, source: 'flag', groups: [] }], errors: o.errors ?? [] },
 });
 
+const k = (cmd: string, args: string[]) => `${cmd} ${args.join(' ')}`;
 type Call = { cmd: string; args: string[]; env?: Record<string, string> };
 function stubRun(o: { dirty?: boolean; stamp?: string | null; installedStamp?: string | null; returns?: string; failInstall?: boolean; noLand?: boolean } = {}) {
   const calls: Call[] = [];
   const run = (cmd: string, args: string[], opts?: { env?: Record<string, string> }) => {
     calls.push({ cmd, args, ...(opts?.env ? { env: opts.env } : {}) });
-    const k = `${cmd} ${args.join(' ')}`;
-    if (k === 'git rev-parse --verify HEAD') return { code: 0, stdout: `${PIN}\n`, stderr: '' };
-    if (k === 'git status --porcelain') return { code: 0, stdout: o.dirty ? ' M x.ts\n' : '', stderr: '' };
-    if (k === 'npm run build') {
+    const line = k(cmd, args);
+    if (line === 'git rev-parse --verify HEAD') return { code: 0, stdout: `${PIN}\n`, stderr: '' };
+    if (line === 'git status --porcelain') return { code: 0, stdout: o.dirty ? ' M x.ts\n' : '', stderr: '' };
+    if (line === 'npm run build') {
       if (o.stamp !== null) writeFileSync(join(cwd, 'dist', 'build-commit.json'), JSON.stringify({ sha: o.stamp ?? PIN, branch: 'super/cut', dirty: false, builtAt: 'x' }));
       return { code: 0, stdout: '', stderr: '' };
     }
-    if (k.endsWith(' prefix -g')) return { code: 0, stdout: `${join(globalRoot, '..')}\n`, stderr: '' };
-    if (k.endsWith(' root -g')) {
+    if (line.endsWith(' prefix -g')) return { code: 0, stdout: `${join(globalRoot, '..')}\n`, stderr: '' };
+    if (line.endsWith(' root -g')) {
       if (o.installedStamp !== null) writeFileSync(join(globalRoot, 'dreamcontext', 'dist', 'build-commit.json'), JSON.stringify({ sha: o.installedStamp ?? OLD, branch: 'super/old', dirty: false, builtAt: 'x' }));
       return { code: 0, stdout: `${globalRoot}\n`, stderr: '' };
     }
     if (cmd === 'git' && args[0] === 'cat-file') return { code: 0, stdout: '', stderr: '' };
     if (cmd === 'git' && args[0] === 'rev-parse') return { code: 0, stdout: `${OLD}\n`, stderr: '' };
     if (args.includes('returns')) return { code: 0, stdout: o.returns ?? report(), stderr: '' };
-    if (k === 'pgrep -f dreamcontext-desktop') return { code: 1, stdout: '', stderr: '' };
-    if (k === 'npm pack --silent') return { code: 0, stdout: 'dreamcontext-1.0.0.tgz\n', stderr: '' };
+    if (line === 'pgrep -f dreamcontext-desktop') return { code: 1, stdout: '', stderr: '' };
+    if (line === 'npm pack --silent') return { code: 0, stdout: 'dreamcontext-1.0.0.tgz\n', stderr: '' };
     if (args[0] === 'i' && args[1] === '-g') {
       if (!o.failInstall && !o.noLand) writeFileSync(join(globalRoot, 'dreamcontext', 'dist', 'build-commit.json'), JSON.stringify({ sha: PIN, branch: 'super/cut', dirty: false, builtAt: 'x' }));
       return { code: o.failInstall ? 1 : 0, stdout: '', stderr: '' };
@@ -132,7 +133,8 @@ describe('installCut', () => {
   });
 
   it('the path guards over what changed since the installed build run before the install; red stops it', async () => {
-    for (const red of [false, true]) {
+    // Red first: a green run leaves its part marked as passed on this commit.
+    for (const red of [true, false]) {
       const base = stubRun();
       const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
         if (args[1] === 'builder' && args[2] === 'guards') { base.calls.push({ cmd, args }); return { code: 0, stdout: 'tests/unit/css-motion-guard.test.ts\n', stderr: '' }; }
@@ -148,6 +150,46 @@ describe('installCut', () => {
       expect(base.calls.some((c) => c.args[0] === 'pack')).toBe(!red);
       if (red) expect(out.join('\n')).toMatch(/path guard tests are red/);
     }
+  });
+
+  it('a long list runs in parts; out of time is not red; a passed part is not run again', async () => {
+    const files = Array.from({ length: PART_SIZE * 2 + 5 }, (_, i) => `tests/unit/f${String(i).padStart(4, '0')}.test.ts`);
+    const runWith = async (second: { code: number; timedOut?: boolean; signal?: string } | null) => {
+      const base = stubRun();
+      const parts: string[][] = [];
+      const run = (cmd: string, args: string[], o?: { env?: Record<string, string> }) => {
+        if (args[1] === 'builder' && args[2] === 'guards') return { code: 0, stdout: `${files.join('\n')}\n`, stderr: '' };
+        if (k(cmd, args) === 'git rev-parse --git-common-dir') return { code: 0, stdout: `${join(dir, 'common')}\n`, stderr: '' };
+        if (cmd === 'npx') {
+          parts.push(args.slice(4));
+          const bad = second && args[4] === files[PART_SIZE];
+          return { stdout: '', stderr: '', ...(bad ? second : { code: 0 }) };
+        }
+        return base.run(cmd, args, o);
+      };
+      const out: string[] = [];
+      const code = await installCut({ cwd, argv: [], run, log: (l: string) => out.push(l), warn: (l: string) => out.push(l), npms: ['/n/npm'] });
+      return { code, parts, out: out.join('\n'), packed: base.calls.some((c) => c.args[0] === 'pack') };
+    };
+    let r = await runWith({ code: 1, timedOut: true, signal: 'SIGTERM' });
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/part 2 of 3 .* ran out of time/);
+    expect(r.out).not.toMatch(/tests are red/);
+    expect(r.parts).toHaveLength(2);
+    expect(r.packed).toBe(false);
+    r = await runWith({ code: 1, signal: 'SIGKILL' });
+    expect(r.out).toMatch(/was killed \(SIGKILL\)/);
+    expect(r.out).not.toMatch(/tests are red/);
+    r = await runWith({ code: 1 });
+    expect(r.out).toMatch(/tests are red in part 2 of 3/);
+    expect(r.out).toMatch(/part 1 of 3 .* already passed/);
+    expect(r.packed).toBe(false);
+    r = await runWith(null);
+    expect(r.code).toBe(0);
+    expect(r.parts.flat()).toEqual(files.slice(PART_SIZE));
+    r = await runWith(null);
+    expect(r.parts).toHaveLength(0);
+    expect(r.packed).toBe(true);
   });
 
   it('a clean build of the pinned commit already in dist is not built again', async () => {

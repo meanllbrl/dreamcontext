@@ -26,8 +26,12 @@ import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { estimateGptCostUsd } from '../model-facts.js';
+import { isOpenRouterId } from '../model-id.js';
+import { openRouterTurnCost } from '../openrouter/catalog.js';
+import { forgetProbe } from '../antigravity-mcp.js';
 import { BrainContext } from './context.js';
 import { findCodexRollout } from './codex-threads.js';
+import { forgetThreadRecord } from './instance-threads.js';
 import { NO_ENV_GATE, codexEnvGateReady } from './env-gate.js';
 import { HEADLESS_ENVELOPES, envelopeMode, envelopeRefusal, isPlainReadCommand, type HeadlessSurface, type HeadlessTool } from './headless-envelope.js';
 import { writeGeminiTranscript as writeAntigravityTranscript } from '../agent-runtime/adapters/gemini/history.js';
@@ -45,6 +49,8 @@ export interface T3RunOptions {
   model?: string;
   effort?: string;
   account?: string;
+  /** Leave no stored session behind, a stopped run's neither. Ignored with `resume`. */
+  ephemeral?: boolean;
   resume?: string;
   extraRoot?: string[];
   /**
@@ -52,6 +58,12 @@ export interface T3RunOptions {
    * When set it is the run's policy as it is, never widened; absent = derived from the flags.
    */
   policy?: SurfacePolicy;
+}
+
+/** Remove one Antigravity thread's stored session: its conversation files and our record. Best effort. */
+export function forgetThread(thread: string, account?: string, home: string = homedir()): void {
+  if (!thread) return;
+  try { forgetThreadRecord(thread, home); forgetProbe(thread, account || 'primary', home); } catch { /* left for the tool's own upkeep */ }
 }
 
 const DECLINED = 'This run has nobody to approve that. Finish without it, and say what you could not do.';
@@ -205,7 +217,7 @@ export function readOnlyAllows(toolName: string, input: unknown, scope?: ReadOnl
 }
 
 /** `write` and the fakes stand in for stdout and Codex in tests. */
-export interface RunDeps extends Partial<Pick<StdioDeps, 'clientFactory' | 'runtimePolicyOverride' | 'home' | 'listMcp'>> {
+export interface RunDeps extends Partial<Pick<StdioDeps, 'clientFactory' | 'runtimePolicyOverride' | 'home' | 'listMcp' | 'takesCatalog'>> {
   readonly write?: (line: string) => void;
   /** Where the start receipt goes (default stderr). */
   readonly writeErr?: (line: string) => void;
@@ -294,6 +306,10 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
   const denials: unknown[] = [];
   /** Tool calls the turn made, by name, for the ladder's "ran a tool" rule (D6). */
   const ranTools: string[] = [];
+  // Codex stores nothing for an ephemeral thread; Antigravity has no such start, so its files are removed. On exit,
+  // not after the turn: a SIGTERM ends the process from inside the bridge (stdio.ts `onSignal`), the agent closed by then.
+  const ephemeral = !!o.ephemeral && !o.resume;
+  if (ephemeral && tool === 'antigravity') process.once('exit', () => forgetThread(thread, o.account, deps.home));
   let result = null as WireFrame | null;
   let bridgeError = '';
   let thread = '';
@@ -320,8 +336,9 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
       is_error: r.is_error === true,
       result: r.result,
       session_id: r.session_id ?? thread,
-      // An estimate at list prices: a ChatGPT login pays by its plan, not by the token.
-      total_cost_usd: usage && tool === 'codex' ? estimateGptCostUsd(model, usage) : null,
+      // An estimate at list prices: a ChatGPT login pays by its plan, not by the token. An OpenRouter
+      // model is priced from its connected row (plan openrouter-modeller D11).
+      total_cost_usd: usage && tool === 'codex' ? (isOpenRouterId(model) ? openRouterTurnCost(model, usage) : estimateGptCostUsd(model, usage)) : null,
       num_turns: Math.max(1, replies),
       duration_ms: Date.now() - started,
       permission_denials: denials,
@@ -372,7 +389,7 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
   };
 
   input.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: o.prompt }] } }) + '\n');
-  const brain = deps.brain !== undefined ? deps.brain : envelope.brain ? new BrainContext({ cwd: o.cwd, env }) : null;
+  const brain = deps.brain !== undefined ? deps.brain : envelope.brain ? new BrainContext({ cwd: o.cwd, env, tool, account: o.account }) : null;
   const transcriptOf = deps.transcriptOf ?? ((thread: string) => tool === 'antigravity'
     ? writeAntigravityTranscript(thread, o.account || 'primary', { ...(deps.home ? { home: deps.home } : {}), cwd: o.cwd })
     : findCodexRollout(thread, deps.home ? join(deps.home, '.codex') : undefined));
@@ -393,6 +410,7 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
       // The bridge writes it into the agent's env, overwriting anything inherited.
       surface: policy,
       ...(policyStart ? { policyStart: true } : {}),
+      ...(ephemeral ? { ephemeral: true } : {}),
     },
     {
       input,
@@ -402,6 +420,7 @@ export async function runT3Headless(o: T3RunOptions, deps: RunDeps = {}): Promis
       ...(deps.home ? { home: deps.home } : {}),
       ...(deps.clientFactory ? { clientFactory: deps.clientFactory } : {}),
       ...(deps.listMcp ? { listMcp: deps.listMcp } : {}),
+      ...(deps.takesCatalog ? { takesCatalog: deps.takesCatalog } : {}),
       ...(deps.runtimePolicyOverride ? { runtimePolicyOverride: deps.runtimePolicyOverride } : {}),
       ...(brain ? { brain } : {}),
       onResult: (session, frame) => {

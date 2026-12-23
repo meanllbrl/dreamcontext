@@ -143,6 +143,23 @@ export function codexCacheRows(dir: string): { models: CatalogModel[]; fetchedAt
   }
 }
 
+/**
+ * The window Codex gives a run of `model`, from its own cache: `context_window` less the share it
+ * keeps back (`effective_context_window_percent`), which is the number the run then reports
+ * (272,000 at 95% = 258,400). Hidden models count too: a chat can still be on one. null = the
+ * cache does not name the model.
+ */
+export function codexCachedWindow(model: string, dir?: string, home: string = homedir()): number | null {
+  try {
+    const j = JSON.parse(readFileSync(join(dir || codexAccountDir(CODEX_PRIMARY_ID, home), 'models_cache.json'), 'utf-8')) as { models?: unknown };
+    const row = (Array.isArray(j.models) ? j.models as Array<Record<string, unknown>> : []).find((m) => m?.slug === model);
+    const size = row?.context_window;
+    if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) return null;
+    const share = row!.effective_context_window_percent;
+    return Math.floor(size * (typeof share === 'number' && share > 0 && share <= 100 ? share : 100) / 100);
+  } catch { return null; }
+}
+
 /** The ids this account's own `models_cache.json` lists now (Codex rewrites it when it learns of
  *  a model): the catalog re-asks when one is missing from its answer (`toolKnows`). */
 export function codexKnownIds(accountId: string, home: string = homedir()): string[] {

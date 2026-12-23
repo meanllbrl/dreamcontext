@@ -15,7 +15,8 @@ describe('a Super moved to another tool keeps its one conversation id', () => {
   const pick = surface.slice(surface.indexOf('const pickChatTool = useCallback'), surface.indexOf('The `bypass` segment'));
 
   it('keeps the Super\'s own id instead of minting a second Super', () => {
-    expect(pick).toMatch(/const inPlace = chat\.mode === 'super' \|\| !fresh;/);
+    // Codex <-> OpenRouter (a vendor move on the same wire tool) is never in place.
+    expect(pick).toMatch(/const inPlace = !vendorMove && \(chat\.mode === 'super' \|\| !fresh\);/);
     expect(pick).toMatch(/const claudeId = inPlace \? chat\.claudeId : newClaudeId\(\);/);
   });
 

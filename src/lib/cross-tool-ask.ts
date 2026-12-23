@@ -54,6 +54,14 @@ export interface AskInput {
   readonly cwd: string;
   readonly write?: boolean;
   readonly model?: string | null;
+  /** Codex only (a Gemini id carries its effort). */
+  readonly effort?: string | null;
+  /** The tool's account; absent = its primary. */
+  readonly account?: string | null;
+  /** Leave no session behind (a judge call, never a chat's). */
+  readonly ephemeral?: boolean;
+  /** Codex and Gemini: the caller writes the prompt to the run's stdin instead of argv. */
+  readonly promptOnStdin?: boolean;
   readonly agent?: string | null;
   readonly timeoutMs?: number;
 }
@@ -138,7 +146,7 @@ export function askCommand(i: AskInput, prompt: string, o: { node?: string | nul
   const runTool = adapter ? (adapter.storedIds[0] ?? adapter.id) as HeadlessTool : null;
   return {
     file: node,
-    args: [cli, ...codexRunArgs({ surface: i.write ? 'ask-write' : 'ask', prompt, ...(runTool ? { tool: runTool } : {}), model: codexModelOf(i.model) })],
+    args: [cli, ...codexRunArgs({ surface: i.write ? 'ask-write' : 'ask', prompt, ...(i.promptOnStdin ? { promptFile: '-' } : {}), ...(runTool ? { tool: runTool } : {}), model: codexModelOf(i.model), ...(i.effort ? { effort: i.effort } : {}), ...(i.account ? { account: i.account } : {}), ...(i.ephemeral ? { ephemeral: true } : {}) })],
   };
 }
 
@@ -148,7 +156,8 @@ export function readAskOutput(stdout: string): { text: string; isError: boolean;
   for (let i = t.indexOf('{'); i !== -1; i = t.indexOf('{', i + 1)) {
     try {
       const d = JSON.parse(t.slice(i)) as { result?: unknown; is_error?: unknown; session_id?: unknown };
-      if (d && typeof d === 'object') return { text: typeof d.result === 'string' ? d.result.trim() : '', isError: d.is_error === true, sessionId: typeof d.session_id === 'string' ? d.session_id : null };
+      // The result document only: a stream read midway can end right after an object nested in it.
+      if (d && typeof d === 'object' && ('result' in d || 'is_error' in d)) return { text: typeof d.result === 'string' ? d.result.trim() : '', isError: d.is_error === true, sessionId: typeof d.session_id === 'string' ? d.session_id : null };
     } catch { /* not the start of the document */ }
   }
   return null;

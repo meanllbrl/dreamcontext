@@ -69,8 +69,10 @@ export interface TurnUsage {
   output: number;
   /** input + cacheCreation + cacheRead + output — how full the window is after this turn. */
   total: number;
-  /** The model that ran the turn, for picking the 200K vs 1M window. */
+  /** The model that ran the turn, for picking a Claude model's 200K vs 1M window. */
   model?: string;
+  /** The window as a bridge tool's run reported it; null = unknown. Absent on Claude's frames. */
+  window?: number | null;
 }
 
 /** Running totals the CLI reports for a task, on both `task_progress` (live, once per tool
@@ -412,7 +414,7 @@ export type ChatEvent =
    *  `{questions}` (captured on CLI 2.1.220). Answering it `allow` is what actually leaves
    *  plan mode: the very next tool call writes to disk. */
   | { kind: 'plan-review'; requestId: string; toolName: string; plan: string; planFilePath?: string; input: unknown }
-  | { kind: 'result'; success: boolean; text?: string; costUsd?: number; usage?: Record<string, unknown>; numTurns?: number; permissionDenials?: unknown[] }
+  | { kind: 'result'; success: boolean; text?: string; costUsd?: number; usage?: Record<string, unknown>; numTurns?: number; permissionDenials?: unknown[]; turnUsage?: TurnUsage }
   /** The server's cached slash-command list for this project, sent at connect. Carries the
    *  same payload `init.slashCommands` does; whichever arrives later wins. */
   | { kind: 'slash-commands'; commands: string[] }
@@ -854,6 +856,12 @@ function n(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
 }
 
+/** The window a bridge tool's frame names: a size, null when unknown, absent on Claude's frames. */
+function windowOn(frame: Record<string, unknown>): { window?: number | null } {
+  const w = frame.dc_context_window;
+  return w === undefined ? {} : { window: typeof w === 'number' && w > 0 ? w : null };
+}
+
 /**
  * `message.usage` off an ASSISTANT frame → {@link TurnUsage}. Returns undefined for
  * anything else, which is what keeps a user frame's tool_result echo (routed through the
@@ -873,7 +881,7 @@ function usageOf(frame: Record<string, unknown>, message: Record<string, unknown
   const output = n(u.output_tokens);
   const total = input + cacheCreation + cacheRead + output;
   if (total <= 0) return undefined;
-  return { input, cacheCreation, cacheRead, output, total, model: str(message.model) };
+  return { input, cacheCreation, cacheRead, output, total, model: str(message.model), ...windowOn(frame) };
 }
 
 /**
@@ -1177,6 +1185,10 @@ function fromControlResponse(obj: Record<string, unknown>): ChatEvent {
 
 function fromResult(obj: Record<string, unknown>): ChatEvent {
   const success = !bool(obj.is_error);
+  // A bridge tool's result names the context as the turn left it (Codex counts a message only after
+  // its text, so the last `assistant` frame is one step behind). Claude's own `usage` here is the
+  // whole turn's bill, never a context size, and carries no window.
+  const turnUsage = obj.dc_context_window === undefined ? undefined : usageOf(obj, { role: 'assistant', usage: obj.usage });
   return {
     kind: 'result',
     success,
@@ -1185,6 +1197,7 @@ function fromResult(obj: Record<string, unknown>): ChatEvent {
     usage: isRecord(obj.usage) ? (obj.usage as Record<string, unknown>) : undefined,
     numTurns: typeof obj.num_turns === 'number' ? obj.num_turns : undefined,
     permissionDenials: Array.isArray(obj.permission_denials) ? obj.permission_denials : undefined,
+    ...(turnUsage ? { turnUsage } : {}),
   };
 }
 
