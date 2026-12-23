@@ -217,7 +217,7 @@ try {
   browser = await chromium.launch();
   const guestErrors = [];
   for (const w of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1440, height: 900 }]) {
-    const ctx = await browser.newContext({ viewport: { width: w.width, height: w.height } });
+    const ctx = await browser.newContext({ locale: 'tr-TR', viewport: { width: w.width, height: w.height } });
     const page = await ctx.newPage();
     // After the owner closes the link the closed page answers 410: that console line is the close, not an error.
     let closing = false;
@@ -252,7 +252,7 @@ try {
       await fetch(`${local}/api/shares/${app.id}/close`, { method: 'POST', headers: plain, body: '{}' });
       let closedSeen = false;
       while (Date.now() - t0 < 1_000 && !closedSeen) {
-        closedSeen = /Bu paylaşım kapandı/.test(await (await fetch(`${app.origin}/anything`, { headers: { cookie, accept: 'text/html' } })).text());
+        closedSeen = /Bu paylaşım kapandı/.test(await (await fetch(`${app.origin}/anything`, { headers: { cookie, accept: 'text/html', 'accept-language': 'tr-TR' } })).text());
         if (!closedSeen) await sleep(100);
       }
       check(closedSeen, 'K6: the link did not say "Bu paylaşım kapandı" within 1 s');
@@ -268,7 +268,7 @@ try {
   step('K7: the board link, live and read-only');
   const brd = await openAndReveal({ kind: 'board', vault: 'proj', slug: boardSlug }, 'board');
   for (const w of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1440, height: 900 }]) {
-    const ctx = await browser.newContext({ viewport: { width: w.width, height: w.height } });
+    const ctx = await browser.newContext({ locale: 'tr-TR', viewport: { width: w.width, height: w.height } });
     const page = await ctx.newPage();
     const errs = [];
     page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 160)); });
@@ -342,14 +342,14 @@ try {
   check(closedByCli.ok, `K12: shares close failed: ${closedByCli.out.slice(-300)}`);
   const afterCli = (await listShares()).find((x) => x.id === third?.id);
   check(!afterCli || afterCli.state === 'closing', `K12: after shares close the row is ${JSON.stringify(afterCli)}`);
-  const thirdPage = await (await fetch(third.link, { headers: { accept: 'text/html' } })).text();
+  const thirdPage = await (await fetch(third.link, { headers: { accept: 'text/html', 'accept-language': 'tr-TR' } })).text();
   check(/Bu paylaşım kapandı/.test(thirdPage), 'K12: the link closed from the CLI does not say "Bu paylaşım kapandı"');
 
   step('Owner 1: the app link without a password opens the app itself');
   const open4 = await openAndReveal({ kind: 'app', vault: 'proj', slug: 'funnel' }, 'app without password');
   check(!open4?.password, 'the app link without a password revealed a password');
   {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const ctx = await browser.newContext({ locale: 'tr-TR', viewport: { width: 390, height: 844 } });
     const page = await ctx.newPage();
     await page.goto(open4.link, { waitUntil: 'domcontentloaded' });
     const inApp = await page.getByText(/Kayıt: \d+/).waitFor({ timeout: 20_000 }).then(() => true, () => false);

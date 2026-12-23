@@ -204,14 +204,34 @@ export const DOOR_PAGE_STYLE = [
  */
 export type DoorReferrer = 'no-referrer' | 'same-origin';
 
-export function doorPage(title: string, body: string, referrer: DoorReferrer = 'no-referrer'): string {
-  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
+/** The words every door page and the closed page need, per language. The Worker's copy stays `tr`. */
+export const DOOR_WORDS = {
+  en: {
+    footer: 'dreamcontext live link',
+    closedTitle: 'This share is closed',
+    closedLine: 'The person who sent the link closed the share, or the link was never valid. Ask them for a new link to see it again.',
+  },
+  tr: {
+    footer: 'dreamcontext canlı link',
+    closedTitle: 'Bu paylaşım kapandı',
+    closedLine: 'Linki gönderen kişi paylaşımı kapattı ya da link hiç geçerli değildi. Yeniden görmek için ondan yeni bir link iste.',
+  },
+} as const;
+
+export type DoorLang = keyof typeof DOOR_WORDS;
+
+export function doorPage(title: string, body: string, referrer: DoorReferrer = 'no-referrer', lang: DoorLang = 'tr'): string {
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
     + `<meta name="referrer" content="${referrer}"><title>${escapeHtml(title)}</title><style>${DOOR_PAGE_STYLE}</style></head>`
-    + `<body><main>${body}</main><footer>dreamcontext canlı link</footer></body></html>`;
+    + `<body><main>${body}</main><footer>${DOOR_WORDS[lang].footer}</footer></body></html>`;
 }
 
-export const CLOSED_TITLE = 'Bu paylaşım kapandı';
-export const CLOSED_BODY = `<h1>${CLOSED_TITLE}</h1><p class="sub">Linki gönderen kişi paylaşımı kapattı ya da link hiç geçerli değildi. Yeniden görmek için ondan yeni bir link iste.</p>`
+/** The closed page's body in one language (the Mac's doors). */
+export const closedBody = (lang: DoorLang): string => `<h1>${DOOR_WORDS[lang].closedTitle}</h1><p class="sub">${DOOR_WORDS[lang].closedLine}</p>`;
+
+export const CLOSED_TITLE = DOOR_WORDS.tr.closedTitle;
+/** The Worker's closed page: Turkish with an English line under it. */
+export const CLOSED_BODY = closedBody('tr')
   + '<p class="en" lang="en">This share is closed, or the link was never valid. Ask the person who sent it for a new link.</p>';
 
 /** The one closed page: unknown, wrong, expired and closed tokens all get it (no oracle). */

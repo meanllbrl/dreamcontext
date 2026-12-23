@@ -19,7 +19,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { GuestSession, Share } from './registry.js';
 import { shareDeps } from './registry.js';
-import { CLOSED_BODY, CLOSED_TITLE, DOOR_CSP, doorPage as page, escapeHtml, limiterKey, type DoorReferrer } from '../../lib/shares/edge/contract.js';
+import { closedBody, DOOR_CSP, DOOR_WORDS, doorPage as page, escapeHtml, limiterKey, type DoorReferrer } from '../../lib/shares/edge/contract.js';
+import { pageLang, type PageLang } from '../apps/widget-install-page.js';
 
 export { DOOR_CSP, limiterKey };
 
@@ -187,7 +188,8 @@ export function wantsHtml(req: IncomingMessage): boolean {
 export function sendUnavailable(req: IncomingMessage, res: ServerResponse, status: 401 | 410 = 401): void {
   if (res.headersSent) { res.destroy(); return; }
   if (wantsHtml(req)) {
-    const html = page(CLOSED_TITLE, CLOSED_BODY);
+    const lang = pageLang(req);
+    const html = page(DOOR_WORDS[lang].closedTitle, closedBody(lang), 'no-referrer', lang);
     res.writeHead(status, doorHeaders({ 'Content-Length': String(Buffer.byteLength(html)) }));
     res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : html);
     return;
@@ -197,41 +199,73 @@ export function sendUnavailable(req: IncomingMessage, res: ServerResponse, statu
   res.end(body);
 }
 
-const BUSY_TITLE = 'Çok fazla deneme';
-const BUSY_BODY = `<h1>${BUSY_TITLE}</h1><p class="sub">Bu linke kısa sürede çok fazla açılış geldi. Bir dakika sonra yeniden dene.</p>`
-  + '<p class="en" lang="en">Too many visits to this link in a short time. Try again in a minute.</p>';
+export const QUICK_DOOR_WORDS = {
+  en: {
+    busyTitle: 'Too many tries',
+    busyLine: 'Too many visits to this link in a short time. Try again in a minute.',
+    sharedBy: (owner: string, app: boolean) => `${owner} shared this ${app ? 'app' : 'board'} with you.`,
+    shared: (app: boolean) => `This ${app ? 'app' : 'board'} was shared with you.`,
+    enter: 'Enter the password to open it.',
+    password: 'Password',
+    open: 'Open',
+    opening: 'Opening',
+    openingHeading: 'Opening…',
+    tapIfNot: 'If it does not open, tap here.',
+    tooMany: 'Too many tries. Try again in a minute.',
+    wrong: 'Wrong password.',
+  },
+  tr: {
+    busyTitle: 'Çok fazla deneme',
+    busyLine: 'Bu linke kısa sürede çok fazla açılış geldi. Bir dakika sonra yeniden dene.',
+    // Active voice takes the object case ("Mehmet bu app'i paylaştı"), the passive the subject case.
+    sharedBy: (owner: string, app: boolean) => `${owner} ${app ? 'bu app\'i' : 'bu panoyu'} seninle paylaştı.`,
+    shared: (app: boolean) => `${app ? 'Bu app' : 'Bu pano'} seninle paylaşıldı.`,
+    enter: 'Açmak için şifreyi gir.',
+    password: 'Şifre',
+    open: 'Aç',
+    opening: 'Açılıyor',
+    openingHeading: 'Açılıyor…',
+    tapIfNot: 'Açılmazsa buraya dokun.',
+    tooMany: 'Çok fazla deneme. Bir dakika sonra yeniden dene.',
+    wrong: 'Şifre yanlış.',
+  },
+} as const;
 
 /** 429 for a `/k/` visit past the mint limits (G2). */
 function sendBusy(req: IncomingMessage, res: ServerResponse): void {
   if (res.headersSent) { res.destroy(); return; }
-  const html = page(BUSY_TITLE, BUSY_BODY);
+  const lang = pageLang(req);
+  const w = QUICK_DOOR_WORDS[lang];
+  const html = page(w.busyTitle, `<h1>${w.busyTitle}</h1><p class="sub">${w.busyLine}</p>`, 'no-referrer', lang);
   res.writeHead(429, doorHeaders({ 'Content-Length': String(Buffer.byteLength(html)), 'Retry-After': '60' }));
   res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : html);
 }
 
-function passwordPage(share: Share, error: string | null): string {
-  // Active voice takes the object case ("Mehmet bu app'i paylaştı"), the passive the subject
-  // case ("Bu app paylaşıldı").
+type DoorError = 'tooMany' | 'wrong';
+
+function passwordPage(share: Share, lang: PageLang, error: DoorError | null): string {
+  const w = QUICK_DOOR_WORDS[lang];
   const who = share.ownerName
-    ? `${escapeHtml(share.ownerName)} ${share.kind === 'app' ? 'bu app\'i' : 'bu panoyu'} seninle paylaştı.`
-    : `${share.kind === 'app' ? 'Bu app' : 'Bu pano'} seninle paylaşıldı.`;
-  return page(share.name, `<h1>${escapeHtml(share.name)}</h1><p class="sub">${who} Açmak için şifreyi gir.</p>`
+    ? w.sharedBy(escapeHtml(share.ownerName), share.kind === 'app')
+    : w.shared(share.kind === 'app');
+  return page(share.name, `<h1>${escapeHtml(share.name)}</h1><p class="sub">${who} ${w.enter}</p>`
     + '<form method="post" action="/__share/login" autocomplete="off">'
-    + '<label for="p">Şifre</label><input id="p" name="p" type="password" autocomplete="current-password" autofocus required maxlength="200">'
-    + (error ? `<p class="err" role="alert">${escapeHtml(error)}</p>` : '')
-    + '<button type="submit">Aç</button></form>'
-    + '<p class="en" lang="en">Enter the password to open it.</p>', 'same-origin');
+    + `<label for="p">${w.password}</label><input id="p" name="p" type="password" autocomplete="current-password" autofocus required maxlength="200">`
+    + (error ? `<p class="err" role="alert">${escapeHtml(w[error])}</p>` : '')
+    + `<button type="submit">${w.open}</button></form>`, 'same-origin', lang);
 }
 
-function sendPasswordPage(res: ServerResponse, share: Share, status: number, error: string | null, setCookie?: string): void {
-  const html = passwordPage(share, error);
+function sendPasswordPage(req: IncomingMessage, res: ServerResponse, share: Share, status: number, error: DoorError | null, setCookie?: string): void {
+  const html = passwordPage(share, pageLang(req), error);
   res.writeHead(status, doorHeaders({ 'Content-Length': String(Buffer.byteLength(html)), ...(setCookie ? { 'Set-Cookie': setCookie } : {}) }, 'same-origin'));
   res.end(html);
 }
 
 /** The same-origin bounce: the session cookie is set here and the page opens `/` itself. */
-function sendBounce(res: ServerResponse, session: string, clearTicket: boolean): void {
-  const html = page('Açılıyor', '<h1>Açılıyor…</h1><p class="sub"><a href="/">Açılmazsa buraya dokun.</a></p>')
+function sendBounce(req: IncomingMessage, res: ServerResponse, session: string, clearTicket: boolean): void {
+  const lang = pageLang(req);
+  const w = QUICK_DOOR_WORDS[lang];
+  const html = page(w.opening, `<h1>${w.openingHeading}</h1><p class="sub"><a href="/">${w.tapIfNot}</a></p>`, 'no-referrer', lang)
     .replace('<meta name="referrer"', '<meta http-equiv="refresh" content="0;url=/"><meta name="referrer"');
   const cookies = [`${SESSION_COOKIE}=${session}; Secure; HttpOnly; SameSite=Strict; Path=/`];
   if (clearTicket) cookies.push(`${TICKET_COOKIE}=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
@@ -283,10 +317,10 @@ export async function handleDoor(share: Share, req: IncomingMessage, res: Server
     }
     if (share.passwordDigest) {
       const ticket = mintTicket(share, now);
-      sendPasswordPage(res, share, 200, null, `${TICKET_COOKIE}=${ticket}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=${TICKET_TTL_MS / 1000}`);
+      sendPasswordPage(req, res, share, 200, null, `${TICKET_COOKIE}=${ticket}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=${TICKET_TTL_MS / 1000}`);
       return true;
     }
-    sendBounce(res, mintSession(share, now), false);
+    sendBounce(req, res, mintSession(share, now), false);
     return true;
   }
   if (path === '/__share/closed') {
@@ -299,7 +333,7 @@ export async function handleDoor(share: Share, req: IncomingMessage, res: Server
     if (method === 'GET' || method === 'HEAD') {
       req.resume();
       if (!liveTicket(share, req, now)) { sendUnavailable(req, res); return true; }
-      sendPasswordPage(res, share, 200, null);
+      sendPasswordPage(req, res, share, 200, null);
       return true;
     }
     if (method !== 'POST') { req.resume(); sendUnavailable(req, res); return true; }
@@ -317,7 +351,7 @@ export async function handleDoor(share: Share, req: IncomingMessage, res: Server
     if (ipSlot === null || shareSlot === null) {
       if (ipSlot !== null) perIp.refund(key, ipSlot);
       req.resume();
-      sendPasswordPage(res, share, 429, 'Çok fazla deneme. Bir dakika sonra yeniden dene.');
+      sendPasswordPage(req, res, share, 429, 'tooMany');
       return true;
     }
     const form = await readForm(req);
@@ -325,13 +359,13 @@ export async function handleDoor(share: Share, req: IncomingMessage, res: Server
     const given = form?.get('p') ?? '';
     const right = given.length > 0 && given.length <= 200 && timingSafeEqual(digest(given), share.passwordDigest);
     if (!right) {
-      sendPasswordPage(res, share, 401, 'Şifre yanlış.');
+      sendPasswordPage(req, res, share, 401, 'wrong');
       return true;
     }
     perIp.refund(key, ipSlot);
     perShare.refund('*', shareSlot);
     share.tickets.delete(ticket);
-    sendBounce(res, mintSession(share, now), true);
+    sendBounce(req, res, mintSession(share, now), true);
     return true;
   }
   return false;

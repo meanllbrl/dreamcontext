@@ -11,7 +11,6 @@ import {
   handleHandsfreePhone,
   handlePhonePages,
   phoneManifest,
-  pickLang,
   renderOfflinePage,
   resetPhonePagesForTests,
   setMacPhoneSource,
@@ -62,17 +61,6 @@ function expectCspMatches(html: string, csp: string, edge: string | null = null)
   expect(csp).toContain(edge ? `connect-src 'self' ${edge};` : "connect-src 'self';");
   expect(csp.replace(edge ?? '\0', '')).not.toMatch(/unsafe-inline|unsafe-eval|https?:/);
 }
-
-describe('pickLang', () => {
-  it('picks the preferred of en/tr by q, default en', () => {
-    expect(pickLang('tr-TR,tr;q=0.9,en;q=0.8')).toBe('tr');
-    expect(pickLang('en-US,en;q=0.9,tr;q=0.8')).toBe('en');
-    expect(pickLang('de-DE,tr;q=0.7,en;q=0.5')).toBe('tr');
-    expect(pickLang('en;q=0.3,tr;q=0.9')).toBe('tr');
-    expect(pickLang(undefined)).toBe('en');
-    expect(pickLang('fr')).toBe('en');
-  });
-});
 
 describe('service worker and offline page on the phone listener', () => {
   it('serves the SW as no-cache JavaScript for the whole origin, and the offline page fully inline', () => {
