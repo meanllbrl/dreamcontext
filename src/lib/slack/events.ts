@@ -58,7 +58,8 @@ export interface SlackFileLike {
   mode?: string;
 }
 
-/** A shared file the hub may download: Slack's own file host only, never an external or a deleted one. */
+/** A shared file the hub may download: Slack's own file host only, never an external or a deleted
+ *  one. `url` is '' when the message names the file before its address (`files.info` has it). */
 export interface SlackSharedFile { id: string; name: string; size: number; url: string; mimetype: string }
 
 /** The files of a message worth reading (at most 10), each on Slack's file host. */
@@ -70,7 +71,7 @@ export function sharedFilesOf(m: SlackMessageLike): SlackSharedFile[] {
     if (f && typeof f.id === 'string') { if (seen.has(f.id)) continue; seen.add(f.id); }
     if (!f || typeof f !== 'object' || f.mode === 'tombstone' || f.mode === 'external') continue;
     const url = typeof f.url_private_download === 'string' ? f.url_private_download : typeof f.url_private === 'string' ? f.url_private : '';
-    if (!/^https:\/\/files\.slack\.com\//.test(url) || typeof f.id !== 'string' || !/^F[A-Z0-9]{2,20}$/.test(f.id)) continue;
+    if ((url && !/^https:\/\/files\.slack\.com\//.test(url)) || typeof f.id !== 'string' || !/^F[A-Z0-9]{2,20}$/.test(f.id)) continue;
     out.push({ id: f.id, name: String(f.name ?? f.id).slice(0, 120), size: typeof f.size === 'number' ? f.size : 0, url, mimetype: String(f.mimetype ?? '') });
     if (out.length >= 10) break;
   }

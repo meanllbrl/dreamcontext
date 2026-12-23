@@ -668,15 +668,6 @@ export function selectionGone(sel: ChannelSel, channels: readonly ChannelSummary
   return sel !== 'all' && seen.has(sel) && !channels.some((c) => c.id === sel);
 }
 
-/** A file card's two lines: the name and its type ("PDF", "HTML", "Markdown"…). */
-export function fileCard(path: string): { name: string; type: string } {
-  const name = path.split('/').filter(Boolean).pop() ?? path;
-  const dot = name.lastIndexOf('.');
-  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
-  const known: Record<string, string> = { md: 'Markdown', html: 'HTML', htm: 'HTML', pdf: 'PDF', png: 'PNG', jpg: 'JPEG', jpeg: 'JPEG', csv: 'CSV', json: 'JSON', txt: 'Text', mp4: 'Video', mov: 'Video' };
-  return { name, type: known[ext] ?? (ext ? ext.toUpperCase() : 'File') };
-}
-
 /**
  * A file a post names, as the path its OWN project's viewers read (project-root relative, the
  * notation chat chips use). A post's attachment is stored brain-relative (`handoff.cleanFiles`:

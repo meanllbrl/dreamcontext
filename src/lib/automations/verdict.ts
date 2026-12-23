@@ -46,6 +46,7 @@ import { effectivePattern } from '../agents/agent-sync.js';
 import { buildOwnerBlock, type OwnerRef } from '../agents/owner-block.js';
 import { buildWatchBlock, headlessCaps, type SessionCaps } from '../agents/watch-block.js';
 import { RUN_MEMBER_ENV, sessionMember } from '../agents/session-member.js';
+import { SLACK_AS_OWNER_ENV, asksOwnName } from '../slack/as-owner.js';
 import { acquireFileLock, releaseFileLock } from '../file-lock.js';
 import { accountEnvFor } from '../claude-accounts.js';
 import { ensureSandbox } from '../claude-account-sandbox.js';
@@ -930,11 +931,11 @@ export async function resumeWithAnswer(
  * The member a resume speaks as (plan uye-insight-izleme D8): `[RUN_MEMBER_ENV]` computed exactly
  * as the run spawn does, for a resume that is neither board-only nor light; `{}` otherwise.
  */
-export function resumeMemberEnv(contextRoot: string, m: Pick<AutomationManifest, 'agent' | 'slug'>, boardOnly: unknown, light: boolean): Record<string, string> {
+export function resumeMemberEnv(contextRoot: string, m: Pick<AutomationManifest, 'agent' | 'slug'> & { prompt?: string }, boardOnly: unknown, light: boolean): Record<string, string> {
   if (boardOnly || light) return {};
   try {
     const who = sessionMember({ [RUN_MEMBER_ENV]: m.agent || m.slug }, contextRoot)?.slug ?? '';
-    return who ? { [RUN_MEMBER_ENV]: who } : {};
+    return who ? { [RUN_MEMBER_ENV]: who, ...(asksOwnName(m.prompt ?? '') ? { [SLACK_AS_OWNER_ENV]: '1' } : {}) } : {};
   } catch { return {}; }
 }
 

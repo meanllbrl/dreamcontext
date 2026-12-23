@@ -42,6 +42,10 @@ export class FakeSlack {
   /** conversations.replies per `<channel>:<thread>`. */
   replies: Record<string, SlackMessageLike[]> = {};
   refuse = new Map<string, string>();
+  /** The next call of a method gets no answer: Slack took it (`landed`) or never saw it (`dropped`). */
+  loseAnswer = new Map<string, 'landed' | 'dropped'>();
+  /** Posts and files an app sends are in the channel's history, as in Slack. */
+  keepPosts = false;
   /** The bot scopes Slack says a token holds (`x-oauth-scopes`); null = every scope the app asks for. */
   granted: string[] | null = null;
   pageSize = 200;
@@ -86,6 +90,10 @@ export class FakeSlack {
 
   /** Files on Slack's file host by URL (a download with a bot token reads them; `files:read`). */
   fileBytes: Record<string, Buffer> = {};
+  /** What the file host calls a file's type, by URL (default a picture). */
+  fileType: Record<string, string> = {};
+  /** `files.info` by id. A file with bytes but no entry here answers as shared nowhere. */
+  fileInfo: Record<string, Record<string, unknown>> = {};
   /** Bytes posted to an upload URL, by that URL. */
   uploaded: Record<string, number> = {};
 
@@ -102,7 +110,7 @@ export class FakeSlack {
       const data = this.fileBytes[url];
       if (this.refuse.get('files:read') || !this.appOfToken(token)) return { ok: true, status: 200, headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? 'text/html' : null) }, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0) };
       if (!data) return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({}) };
-      return { ok: true, status: 200, headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? 'image/png' : null) }, json: async () => ({}), arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer };
+      return { ok: true, status: 200, headers: { get: (n: string) => (n.toLowerCase() === 'content-type' ? this.fileType[url] ?? 'image/png' : null) }, json: async () => ({}), arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer };
     }
     const method = url.replace('https://slack.com/api/', '');
     const token = String(init.headers.Authorization ?? '').replace(/^Bearer /, '');
@@ -111,6 +119,12 @@ export class FakeSlack {
       ? Object.fromEntries([...form.entries()].filter(([, v]) => typeof v === 'string') as [string, string][])
       : Object.fromEntries(new URLSearchParams((init.body as string | undefined) ?? ''));
     this.calls.push({ method, token, params });
+    const lost = this.loseAnswer.get(method);
+    if (lost) {
+      this.loseAnswer.delete(method);
+      if (lost === 'landed') await this.answer(method, token, params);
+      throw new Error('socket hang up');
+    }
     if (method === 'apps.icon.set') {
       const file = form?.get('file');
       const a = this.apps.get(params.app_id);
@@ -202,7 +216,19 @@ export class FakeSlack {
         const a = this.appOfToken(token);
         if (!a) return { ok: false, error: 'invalid_auth' };
         if (!a.channels.some((c) => c.id === p.channel)) return { ok: false, error: 'not_in_channel' };
-        return { ok: true, ts: `${1733300000 + ++this.n}.000100` };
+        const ts = this.keepPosts ? `${Math.floor(Date.now() / 1000)}.${String(++this.n).padStart(6, '0')}` : `${1733300000 + ++this.n}.000100`;
+        if (this.keepPosts) (this.history[p.channel] ??= []).push({ type: 'message', user: a.botUserId, text: p.text, ts });
+        return { ok: true, ts };
+      }
+      case 'chat.getPermalink': {
+        if (!this.appOfToken(token)) return { ok: false, error: 'invalid_auth' };
+        return { ok: true, permalink: `https://acme.slack.com/archives/${p.channel}/p${p.message_ts.replace('.', '')}` };
+      }
+      case 'files.info': {
+        if (!this.appOfToken(token)) return { ok: false, error: 'invalid_auth' };
+        if (this.refuse.get('files:read')) return { ok: false, error: 'missing_scope' };
+        const f = this.fileInfo[p.file];
+        return f ? { ok: true, file: { id: p.file, ...f } } : { ok: false, error: 'file_not_found' };
       }
       case 'files.getUploadURLExternal': {
         if (!this.appOfToken(token)) return { ok: false, error: 'invalid_auth' };
@@ -213,7 +239,9 @@ export class FakeSlack {
         const a = this.appOfToken(token);
         if (!a) return { ok: false, error: 'invalid_auth' };
         if (!a.channels.some((c) => c.id === p.channel_id)) return { ok: false, error: 'not_in_channel' };
-        return { ok: true, files: JSON.parse(p.files) };
+        const files = JSON.parse(p.files) as { id: string; title: string }[];
+        if (this.keepPosts) (this.history[p.channel_id] ??= []).push({ type: 'message', user: a.botUserId, text: '', ts: `${Math.floor(Date.now() / 1000)}.${String(++this.n).padStart(6, '0')}`, files: files.map((f) => ({ id: f.id, name: f.title })) as SlackMessageLike['files'] });
+        return { ok: true, files };
       }
       default: return { ok: false, error: 'unknown_method' };
     }

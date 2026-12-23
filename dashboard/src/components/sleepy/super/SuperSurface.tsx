@@ -93,6 +93,7 @@ import './SuperSurface.css';
 import './superTone.css';
 import { memberNameParts } from '../../../lib/memberName';
 import { memberSubline } from '../../whiteboard/boardMembers';
+import { pdfReaderTakes } from '../chat/pdfKeys';
 
 export { runFlights, prefersReducedMotion, type FlightRun } from './motionRunner';
 export { samePlan } from './StageMotion';
@@ -1141,7 +1142,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
       // A chat on the stage (the Super's, a shown child's) owns its keys: its question card pages
       // and answers on the arrows and Esc.
       if (ae && (ae.tagName === 'IFRAME' || ae.isContentEditable || ae.closest('input, textarea, select, .agent-composer, .agent-pane-slot, [data-super-slot], .cmd-modal'))) return;
-      if (presentKeysRef.current.full) return;
+      if (presentKeysRef.current.full || pdfReaderTakes(e, ae)) return;
       // A full-window viewer owns Esc; a PDF card's own embedded viewer is no such window.
       if (document.querySelector(PRESENT_KEY_OWNERS)) return;
       if (document.querySelector('.super-add-menu, .super-group-panel, .super-size-menu, .super-close-choice, .super-zoom[data-inspect], [data-testid="super-zoom-clear-ask"], [data-resizing], .super-surface[data-dragging]')) return;

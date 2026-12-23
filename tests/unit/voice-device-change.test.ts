@@ -11,9 +11,9 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { openLiveInput, keepRunning, requestInput, REOPEN_DELAY_MS } from '../../dashboard/src/lib/voice/micInput.js';
+import { openLiveInput, keepRunning, requestInput, inputIsDead, DEAD_INPUT_MS, REOPEN_DELAY_MS } from '../../dashboard/src/lib/voice/micInput.js';
 import {
-  nativeTakeVerdict, judgeCapture, noSignalMessage, micFailureMessage, MIC, MIN_TAKE_MS,
+  nativeTakeVerdict, judgeCapture, noSignalMessage, micFailureMessage, MIC, MIN_TAKE_MS, DEAD_PEAK,
 } from '../../dashboard/src/lib/voice/useVoiceCapture.js';
 import { decodeNativeTake, withDeadline, lateBeginMayCancel } from '../../dashboard/src/lib/voice/nativeMic.js';
 
@@ -122,6 +122,31 @@ describe('a take whose device goes away mid-hold', () => {
     expect(lost).toHaveBeenCalledTimes(1);
   });
 
+  it('an input that stays "live" but delivers nothing is replaced by the current default', async () => {
+    const { devices, state, opened } = fakeDevices();
+    const input = await openLiveInput(devices, { constraints: MIC, live: () => true, onReplace: () => {} });
+    state.defaultLabel = 'AirPods Pro';
+    input!.refresh();
+    await flush();
+    expect(input!.label()).toBe('AirPods Pro');
+    expect(opened[0].track.stopped).toBe(true);
+
+    // Nothing to replace it with: the input the take has is kept, not stopped.
+    state.fail = true;
+    input!.refresh();
+    await flush();
+    expect(input!.label()).toBe('AirPods Pro');
+    expect(opened[1].track.stopped).toBe(false);
+  });
+
+  it('dead means two seconds of no frames or of zeros; a quiet room is alive', () => {
+    const at = (recordedMs: number, frames: number, peak: number) => inputIsDead({ recordedMs, frames, peak, deadPeak: DEAD_PEAK });
+    expect(at(DEAD_INPUT_MS, 0, 0)).toBe(true);
+    expect(at(DEAD_INPUT_MS, 20, 0)).toBe(true);
+    expect(at(DEAD_INPUT_MS - 1, 0, 0)).toBe(false);
+    expect(at(60_000, 900, 0.0004)).toBe(false);
+  });
+
   it('a refused constraint object falls back to the plain default once', async () => {
     const getUserMedia = vi.fn()
       .mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'OverconstrainedError' }))
@@ -159,6 +184,12 @@ describe('a take whose input delivered nothing says so', () => {
   it('held 2 s of exact zeros (a closed lid, a dead route): no-signal, not "closer to the mic" (was silent)', () => {
     const t = decodeNativeTake(body(48_000, 30, 2_000, new Float32Array(96_000)));
     expect(nativeTakeVerdict(t)).toBe('no-signal');
+  });
+
+  it('let go before a slow headset had opened: a short hold, not a dead microphone', () => {
+    const never = 0xffffffff;
+    expect(nativeTakeVerdict(decodeNativeTake(body(0, never, 1_200, new Float32Array(0))))).toBe('too-short');
+    expect(nativeTakeVerdict(decodeNativeTake(body(0, never, 6_000, new Float32Array(0))))).toBe('no-signal');
   });
 
   it('a real tap is still a tap, and a quiet room is still silent', () => {

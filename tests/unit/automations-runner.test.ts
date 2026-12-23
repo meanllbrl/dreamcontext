@@ -168,10 +168,11 @@ describe('sanitizeAutomationPrompt', () => {
 });
 
 describe('composePrompt / buildPreamble', () => {
-  it('preamble names the title, project root, fire time, and output path', () => {
+  it('preamble names the slug, project root, fire time, and output path', () => {
     const manifest = createApproved('preamble-check');
     const preamble = buildPreamble(manifest, projectRoot, NOW, '/tmp/out.md');
-    expect(preamble).toContain(manifest.title);
+    expect(preamble).toContain(`automation "${manifest.slug}"`);
+    expect(preamble).not.toContain(manifest.title);
     expect(preamble).toContain(projectRoot);
     expect(preamble).toContain(NOW.toISOString());
     expect(preamble).toContain('/tmp/out.md');
@@ -1442,7 +1443,7 @@ describe('a hitl node in the graph is a real branch, not prose', () => {
     expect(outcome.status).toBe('awaiting-review');
     const q = pendingQuestion(contextRoot, 'digest')!;
     expect(q.choices).toEqual(['approve', 'reject']);
-    expect(q.question.split(/\n\s*\n/)[0]).toBe('Test — digest wrote this report. Publish it?');
+    expect(q.question.split(/\n\s*\n/)[0]).toBe('"Test — digest" wrote this report. Publish it?');
     expect(q.question).toContain('All good.');
   });
 

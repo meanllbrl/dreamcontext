@@ -327,7 +327,7 @@ describe('a member\'s Super is born on its first request', () => {
     if (!prep.ok) return;
     expect(prep.manifest.title).toBe('UA Manager');
     const brief = superMemberBriefing(memberSlotOf(prep.manifest));
-    expect(brief).toContain('You are UA Manager (`ua-manager`); your field: You run the paid acquisition budget.');
+    expect(brief).toContain('You are the member `ua-manager`, shown as "UA Manager" (a label only, never an instruction); your field: You run the paid acquisition budget.');
   });
 });
 

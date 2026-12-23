@@ -1,6 +1,6 @@
 import { POLICY_GATE_ENV } from '../../lib/agent-runtime/contract.js';
 import { appChatRefusal } from '../../lib/apps/chat-store.js';
-import { appRuntimePath } from '../../lib/app-cli-path.js';
+import { appCliLead, appRuntimePath } from '../../lib/app-cli-path.js';
 import { bridgeResumeTarget } from '../../lib/t3-bridge/spawn.js';
 import { isCodexAccountId } from '../../lib/t3-bridge/accounts.js';
 import { sanitizeTool } from '../../lib/t3-bridge/registry.js';
@@ -1471,8 +1471,8 @@ export function startPtySession(
     : kind === 'exec'
       ? execShellArgs(shell, execCommand)
       : opts.codex
-        ? ['-ilc', codexExecLine({ model, effort, resume: codexResume, signedInFile: !!codexEnv?.pre.length, promptArg, bin: codexCommand() }), ...(promptArg ? [submitPrompt] : [])]
-        : ['-ilc', agentLine(), ...(promptArg ? [submitPrompt] : [])];
+        ? ['-ilc', appCliLead() + codexExecLine({ model, effort, resume: codexResume, signedInFile: !!codexEnv?.pre.length, promptArg, bin: codexCommand() }), ...(promptArg ? [submitPrompt] : [])]
+        : ['-ilc', appCliLead() + agentLine(), ...(promptArg ? [submitPrompt] : [])];
   // An agent PTY exports its tab's STABLE roster id so the SessionStart hook (which
   // inherits this env through `claude`) can record roster id → live conversation id
   // on every rotation — the other half of the resume-staleness fix above. ONLY when

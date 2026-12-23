@@ -50,6 +50,7 @@ import { agentActivity, automationJobById, currentReplyJob, runIsActive, whenRep
 import { getAutomation } from '../../lib/automations/store.js';
 import { isGlobalAgentHere, memberScope } from '../../lib/agents/scope.js';
 import { AmendmentRefused, amendMember, approvedTargets } from '../../lib/agents/amendments.js';
+import { ownSlackApp } from '../../lib/slack/own-app.js';
 import { quoteHere, quoteTypedHere } from '../../lib/owner-quote.js';
 import { findRelayedTurn } from '../../lib/super/owner-relay.js';
 import { isNotOwnerError } from '../../lib/agents/owner.js';
@@ -178,6 +179,7 @@ import { realPath } from '../../lib/real-path.js';
 import { briefText, briefingBlock } from '../../lib/rules-delivery.js';
 import { threadPostVerb, threadReplyVerb } from '../../lib/threads/handoff.js';
 import { readAsset } from '../../lib/studio/asset.js';
+import { SLACK_FILE_ID_RE } from '../../lib/slack/web.js';
 
 /**
  * The Super Agent's routes (task chat-gets-a-super-agent-mode…, plan-r7 D4).
@@ -4261,6 +4263,41 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // the runner adds never stops here again (owner 2026-12-14: a bare notSent with no reason).
     const { ok: _ok, ...said } = r;
     ok(res, said);
+  },
+  'room-post': async (c, b, res) => {
+    // Whose turn it is decides, never what the text says: only a turn the server proved the owner
+    // typed. Somebody else's request (whatever their profile allows), text that was only forwarded
+    // or quoted, and a turn the server opened are refused.
+    const sid = c.state.session;
+    const turn = sid ? superOwnerMsgEntry(sid) : null;
+    if (!turn?.own) { refuse(res, 403, 'not_owner_turn', 'Nothing was sent: a post to another channel goes only in a turn of the owner\'s own request (their message here, on Telegram or in a Slack channel). This turn is not one: answer a request in its own place with `super room say`, or ask the owner.'); return; }
+    const channel = str(b.channel);
+    const text = typeof b.text === 'string' ? b.text : '';
+    if (!channel) { refuse(res, 400, 'invalid_args', 'name the channel (#name or its id)'); return; }
+    const files = b.files === undefined ? [] : b.files;
+    if (!Array.isArray(files) || files.length > 10 || !files.every((f) => typeof f === 'string' && isAbsolute(f))) { refuse(res, 400, 'invalid_args', 'files: up to 10 absolute paths'); return; }
+    const rooms = (await import('../telegram/hub.js')).telegramHub()?.rooms;
+    const slack = (await import('../slack/hub.js')).slackHubs();
+    if (!rooms || !slack) { refuse(res, 503, 'slack_unavailable', 'Slack works only in the Mac app'); return; }
+    const root = resolve(c.who.contextRoot);
+    const own = ownSlackApp(root, memberOfSuperId(c.superId) ?? 'super');
+    if (!own) { refuse(res, 409, 'no_slack_app', 'Nothing was sent: you have no Slack app of your own. The owner adds it in Settings › Slack ("Add to Slack").'); return; }
+    const at = await slack.postPlace(own.scope, own.target, channel);
+    if (!at.ok) { refuse(res, at.status, at.error, at.message); return; }
+    const r = await rooms.post(root, at.place, `${turn.ref}:${turn.at}`, text, files as string[]);
+    if (!r.ok) { refuse(res, r.status, r.error, r.message); return; }
+    const { ok: _ok, ...said } = r;
+    ok(res, said);
+  },
+  'room-file': async (c, b, res) => {
+    const request = str(b.request);
+    const file = str(b.file);
+    if (!request || !file || !SLACK_FILE_ID_RE.test(file)) { refuse(res, 400, 'invalid_args', 'name the request and the Slack file id (F…), both are in the turn that brought it'); return; }
+    const rooms = (await import('../telegram/hub.js')).telegramHub()?.rooms;
+    if (!rooms) { refuse(res, 503, 'slack_unavailable', 'Slack works only in the Mac app'); return; }
+    const r = await rooms.fetchFile({ root: resolve(c.who.contextRoot), superId: c.superId }, request, file);
+    if (!r.ok) { refuse(res, r.status, r.error, r.message); return; }
+    ok(res, { name: r.name, path: r.path, ...(r.heard ? { heard: r.heard } : {}) });
   },
   schedule: async (c, b, res) => {
     if (c.superId !== 'main') { refuse(res, 403, 'main_only', 'only the project\'s Super Agent sets the owner\'s scheduled jobs'); return; }

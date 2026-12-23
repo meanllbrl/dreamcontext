@@ -94,6 +94,19 @@ export function identityFor(
   };
 }
 
+/**
+ * Who a room's bot is, as its MODEL reads it. A member is named by its slug, never by its title: the
+ * title is outside the approval hash and changes without the owner's card. The bot's own name in
+ * Telegram and Slack keeps the title ({@link identityFor}): people read that one.
+ */
+export function roomIdentity(
+  where: { scope: TelegramScope; target: TelegramTarget; contextRoot: string | null; projectName: string },
+  home: string,
+): { botName: string; roleLine: string } {
+  if (where.target === 'super') return { botName: identityFor(where, home)?.name ?? 'Super', roleLine: '' };
+  return { botName: where.target, roleLine: where.projectName ? `${where.projectName} projesinin AI Team üyesi.` : 'AI Team üyesi.' };
+}
+
 /** The display name a creation link or a first message uses: the title, else the slug. */
 export function displayNameFor(
   where: { scope: TelegramScope; target: TelegramTarget; contextRoot: string | null; projectName: string },

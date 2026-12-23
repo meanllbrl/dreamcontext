@@ -321,7 +321,7 @@ describe('the phone layout in the new shell (part 2)', () => {
   it('every rail and bottom-bar tap dismisses the drawer', () => {
     const rail = read('dashboard/src/components/layout/newshell/Rail.tsx');
     expect(rail).toContain('onClick={() => { dismissDrawer(); onNavigate(page); }}');
-    expect(rail).toContain('onClick={() => { dismissDrawer(); openAgentSurface(bus); }}');
+    expect(rail).toContain('onClick={() => { dismissDrawer(); onChat(); }}');
     expect(rail).toContain('onPick={(p) => { setMoreOpen(false); dismissDrawer(); onNavigate(p); }}');
     expect(chrome).toMatch(/dismissDrawer: dismissFloating/);
   });

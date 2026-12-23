@@ -141,7 +141,7 @@
 .std-filters .dsn-chip[data-on] { background: var(--color-accent-soft, var(--color-bg-tertiary)); color: var(--color-accent); border-color: var(--color-accent); }
 .std-filter-select { height: 28px; width: auto; }
 .std-phone-ask { display: flex; justify-content: center; padding: var(--space-2) 0; }
-.std-asset[data-max] { position: fixed; inset: 0; z-index: 900; background: #000; }
+.std-asset[data-max] { position: fixed; inset: 0; top: var(--window-top); z-index: 900; background: #000; }
 .std-asset[data-max] .std-main { padding: 0; }
 .std-full-bar { position: absolute; top: var(--space-3); right: var(--space-3); z-index: 2; display: flex; gap: var(--space-2); opacity: .25; transition: opacity .2s; }
 .std-full-bar:hover, .std-full-bar:focus-within { opacity: 1; }

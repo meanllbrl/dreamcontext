@@ -80,7 +80,7 @@ import {
   beginNativeTake, endNativeTake, cancelNativeTake, onNativeLevel, probeNativeMic, nativeMicReady,
   nativeInputName, type NativeTake,
 } from './nativeMic';
-import { openLiveInput, keepRunning, type LiveInput } from './micInput';
+import { openLiveInput, keepRunning, inputIsDead, DEAD_INPUT_MS, type LiveInput } from './micInput';
 import { recordPhoneEvent } from '../phoneConnLog';
 import { readPhoneMicPermission } from './phoneMicHint';
 import { registerUnsentSource } from '../unsentText';
@@ -242,6 +242,9 @@ export function judgeCapture(c: {
 /** The verdict for a native take, from the body the shell handed over. */
 export function nativeTakeVerdict(got: Pick<NativeTake, 'rate' | 'samples' | 'openedMs' | 'wallMs'>): CaptureVerdict {
   const { peak, floor, frames } = measureTake(got.samples, got.rate);
+  // Let go while the input was still opening (a headset can take a second or two): a short hold,
+  // not a dead microphone.
+  if (got.openedMs === null && got.wallMs < DEAD_INPUT_MS) return 'too-short';
   return judgeCapture({
     heldMs: got.wallMs - (got.openedMs ?? 0),
     durationMs: got.rate > 0 ? (got.samples.length / got.rate) * 1000 : 0,
@@ -1403,8 +1406,16 @@ export function useVoiceCapture({ vault, onTranscript, onLevel, maxMs, conv, atM
       capturingRef.current = true;
       phaseRef.current = 'recording';
       setState('recording');
+      let refreshed = false;
       tickRef.current = window.setInterval(() => {
         const ms = recordedMs(Date.now());
+        // Once a take: a muted headset looks the same and would be re-opened for ever.
+        if (!refreshed && !pausedAtRef.current && inputIsDead({
+          recordedMs: ms, frames: meteredFramesRef.current, peak: peakRef.current, deadPeak: DEAD_PEAK,
+        })) {
+          refreshed = true;
+          inputRef.current?.refresh();
+        }
         setElapsed(Math.floor(ms / 1000));
         if (liveRef.current) {
           const rate = audioCtxRef.current?.sampleRate ?? TARGET_SAMPLE_RATE;

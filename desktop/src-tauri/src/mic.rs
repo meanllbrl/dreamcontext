@@ -18,7 +18,7 @@
 // - Samples are delivered on CoreAudio's real-time thread, not on the webview's main thread.
 //   A ScriptProcessorNode drops input whenever the page is busy rendering — mid-sentence.
 //
-// The stream lives on its own thread (a cpal stream is not `Send` on every host), which also
+// Each take has its own thread, which opens the input, replaces it when it dies (`run_take`) and
 // drives the live level the listening overlay draws (`mic://level`, ~30 Hz).
 //
 // ── Lifecycle ──────────────────────────────────────────────────────────────────
@@ -28,8 +28,8 @@
 // seconds after the key is released (a tap only opens the panel), and every take is capped,
 // so the macOS microphone indicator can never be left lit by a take nobody owns.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -39,32 +39,64 @@ use tauri::{AppHandle, Emitter, Runtime};
 
 /// The live level, emitted to every window while a take is open.
 pub const LEVEL_EVENT: &str = "mic://level";
-/// How often the level is published.
-const LEVEL_TICK: Duration = Duration::from_millis(33);
 /// A take nobody claimed is dropped this long after the key is released.
 const UNCLAIMED_GRACE: Duration = Duration::from_secs(4);
-/// No take runs longer than this, owned or not.
-const MAX_TAKE: Duration = Duration::from_secs(10 * 60);
-/// How long a failed (or just-made) re-open of a lost input waits before the next try.
-const REOPEN_BACKOFF: Duration = Duration::from_millis(250);
+/// How long the end of a take waits for its device to close before handing the samples over.
+const END_WAIT: Duration = Duration::from_secs(2);
+/// Below this RMS a buffer is digital silence (`DEAD_PEAK` in `useVoiceCapture.ts`).
+const DEAD_RMS: f32 = 1e-5;
 /// `u32::MAX` in the timing atomics means "not yet".
 const NOT_YET: u32 = u32::MAX;
+
+/// The take's clocks, as one value so the tests can run them in milliseconds.
+#[derive(Clone, Copy)]
+struct Timing {
+    /// How often the level is published and the input is checked.
+    tick: Duration,
+    /// No take runs longer than this, owned or not.
+    max_take: Duration,
+    /// The wait between two tries at opening an input.
+    backoff: Duration,
+    /// An open input that delivers no samples for this long is dead. (The slowest first sample
+    /// in the owner's log of 115 native takes: 1.7 s after the press, opening included.)
+    stall: Duration,
+    /// An input that gave only digital zeros since it opened is re-opened after this, once a take.
+    silence: Duration,
+    /// An open that has not answered by now is abandoned and another one tried.
+    open: Duration,
+    /// How long a dead input may take to close before the next one is opened anyway.
+    close: Duration,
+}
+
+const TIMING: Timing = Timing {
+    tick: Duration::from_millis(33),
+    max_take: Duration::from_secs(10 * 60),
+    backoff: Duration::from_millis(250),
+    stall: Duration::from_secs(2),
+    silence: Duration::from_secs(2),
+    open: Duration::from_secs(5),
+    close: Duration::from_millis(500),
+};
 
 struct Active {
     id: u64,
     claimed: bool,
-    started: Instant,
     stop: Sender<()>,
     thread: Option<JoinHandle<()>>,
-    samples: Arc<Mutex<Vec<f32>>>,
-    rate: Arc<AtomicU32>,
-    /// ms from `started` to the stream playing, and to the first delivered sample.
-    opened_ms: Arc<AtomicU32>,
-    first_sample_ms: Arc<AtomicU32>,
-    error: Arc<Mutex<Option<String>>>,
+    tape: Arc<Tape>,
+}
+
+impl Active {
+    /// Its thread is over (the length cap): it records nothing more, whoever holds it.
+    fn finished(&self) -> bool {
+        self.thread.as_ref().map_or(true, |t| t.is_finished())
+    }
 }
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+/// A claimed take that ran into the length cap and was still in the slot when the next one
+/// opened. Its samples wait here for `mic_take_end`, so a new take never costs an old one.
+static SHELVED: Mutex<Option<Active>> = Mutex::new(None);
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn ms_since(t: Instant) -> u32 {
@@ -112,102 +144,174 @@ impl Resampler {
     }
 }
 
-/// Where the callbacks write: the take's tape, the take's rate, and the converter for the input
-/// currently open (rebuilt each time the input is re-opened).
-struct Tape {
-    samples: Arc<Mutex<Vec<f32>>>,
-    rate: Arc<AtomicU32>,
-    conv: Mutex<Option<Resampler>>,
+/// The samples, and which input may write them.
+struct Buf {
+    samples: Vec<f32>,
+    /// The converter for the input currently open; None when it runs at the take's rate.
+    conv: Option<Resampler>,
+    /// The input whose samples count. A dead input that is still closing (or one that opens
+    /// after it was given up) holds an older number and writes nothing.
+    turn: u64,
 }
 
-/// Mix one interleaved callback buffer down to mono and append it at the take's rate.
-fn append_mono(tape: &Tape, level: &AtomicU32, data: &[f32], channels: usize) {
-    let ch = channels.max(1);
-    let frames = data.len() / ch;
-    if frames == 0 {
-        return;
+/// One take: its tape and what is known about the input feeding it.
+struct Tape {
+    started: Instant,
+    buf: Mutex<Buf>,
+    /// The take's one rate, set by the first input that delivers.
+    rate: AtomicU32,
+    level: AtomicU32,
+    /// ms from `started` to the first stream playing, and to the first delivered sample.
+    opened_ms: AtomicU32,
+    first_sample_ms: AtomicU32,
+    /// ms from `started` to the latest buffer.
+    last_sample_ms: AtomicU32,
+    /// The latest turn whose input delivered anything but zeros (0 = none).
+    sound_turn: AtomicU64,
+    /// The turn whose stream reported its device gone (0 = none).
+    lost: AtomicU64,
+    error: Mutex<Option<String>>,
+}
+
+impl Tape {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            started: Instant::now(),
+            buf: Mutex::new(Buf { samples: Vec::with_capacity(48_000 * 30), conv: None, turn: 0 }),
+            rate: AtomicU32::new(0),
+            level: AtomicU32::new(0),
+            opened_ms: AtomicU32::new(NOT_YET),
+            first_sample_ms: AtomicU32::new(NOT_YET),
+            last_sample_ms: AtomicU32::new(0),
+            sound_turn: AtomicU64::new(0),
+            lost: AtomicU64::new(0),
+            error: Mutex::new(None),
+        })
     }
-    let mut mono = Vec::with_capacity(frames);
-    let mut sum_sq = 0.0f32;
-    for f in 0..frames {
-        let mut s = 0.0f32;
-        for c in 0..ch {
-            s += data[f * ch + c];
+
+    /// Shut out whichever input was writing; the number the next one writes under.
+    fn next_turn(&self) -> u64 {
+        // The meter must not keep drawing the dead input's last level.
+        self.level.store(0f32.to_bits(), Ordering::Relaxed);
+        self.buf.lock().map(|mut b| { b.turn += 1; b.turn }).unwrap_or(u64::MAX)
+    }
+
+    fn set_error(&self, e: Option<String>) {
+        if let Ok(mut slot) = self.error.lock() {
+            if let (Some(new), true) = (&e, *slot != e) {
+                crate::applog::log(&format!("[mic] {new}"));
+            }
+            *slot = e;
         }
-        let v = s / ch as f32;
-        sum_sq += v * v;
-        mono.push(v);
     }
-    if let (Ok(mut buf), Ok(mut conv)) = (tape.samples.lock(), tape.conv.lock()) {
-        match conv.as_mut() {
-            Some(r) => r.process(&mono, &mut buf),
-            None => buf.extend_from_slice(&mono),
+
+    /// The samples, for good: nothing is written after this.
+    fn take_samples(&self) -> Vec<f32> {
+        self.next_turn();
+        self.buf.lock().map(|mut b| std::mem::take(&mut b.samples)).unwrap_or_default()
+    }
+}
+
+/// What one opened input holds: the right to write on the tape for its turn.
+#[derive(Clone)]
+struct Feed {
+    tape: Arc<Tape>,
+    turn: u64,
+}
+
+impl Feed {
+    /// This input's rate, before its first sample. The first input that delivers fixes the
+    /// take's rate; a later one is converted to it.
+    fn set_rate(&self, rate: u32) {
+        let Ok(mut b) = self.tape.buf.lock() else { return };
+        if b.turn != self.turn {
+            return;
         }
+        if b.samples.is_empty() {
+            self.tape.rate.store(rate, Ordering::Relaxed);
+        }
+        let take_rate = self.tape.rate.load(Ordering::Relaxed);
+        b.conv = (take_rate != rate).then(|| Resampler::new(rate, take_rate));
     }
-    level.store((sum_sq / frames as f32).sqrt().to_bits(), Ordering::Relaxed);
+
+    /// Mix one interleaved callback buffer down to mono and append it at the take's rate.
+    fn push(&self, data: &[f32], channels: usize) {
+        let ch = channels.max(1);
+        let frames = data.len() / ch;
+        if frames == 0 {
+            return;
+        }
+        let mut mono = Vec::with_capacity(frames);
+        let mut sum_sq = 0.0f32;
+        for frame in data.chunks_exact(ch) {
+            let v = frame.iter().sum::<f32>() / ch as f32;
+            sum_sq += v * v;
+            mono.push(v);
+        }
+        let t = &self.tape;
+        let Ok(mut guard) = t.buf.lock() else { return };
+        let b = &mut *guard;
+        if b.turn != self.turn {
+            return;
+        }
+        match b.conv.as_mut() {
+            Some(r) => r.process(&mono, &mut b.samples),
+            None => b.samples.extend_from_slice(&mono),
+        }
+        let now = ms_since(t.started);
+        let rms = (sum_sq / frames as f32).sqrt();
+        let _ = t.first_sample_ms.compare_exchange(NOT_YET, now, Ordering::Relaxed, Ordering::Relaxed);
+        t.last_sample_ms.store(now, Ordering::Relaxed);
+        if rms >= DEAD_RMS {
+            t.sound_turn.store(self.turn, Ordering::Relaxed);
+        }
+        t.level.store(rms.to_bits(), Ordering::Relaxed);
+    }
+
+    /// The stream reported its device gone or changed under it.
+    fn lost(&self) {
+        self.tape.lost.fetch_max(self.turn, Ordering::Relaxed);
+    }
 }
 
 /// Should this stream error make the take re-open its input? A device that went away (headphones
 /// unplugged, the Mac slept) or whose rate changed under us (a Bluetooth headset switching
 /// profile as its microphone opens). CoreAudio PAUSES the stream on both before it reports them,
-/// so a take that ignores them records nothing more for the rest of the hold.
+/// so a take that ignores them records nothing more for the rest of the hold (2026-11-13).
 fn needs_reopen(kind: cpal::ErrorKind) -> bool {
     matches!(kind, cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated)
 }
 
 /// Open the CURRENT default input (asked fresh every time, never cached) and start it.
-fn open_input(
-    started: Instant,
-    tape: &Arc<Tape>,
-    level: &Arc<AtomicU32>,
-    first_sample_ms: &Arc<AtomicU32>,
-    lost: &Arc<AtomicBool>,
-) -> Result<(cpal::Stream, String), String> {
+fn open_input(feed: Feed) -> Result<(cpal::Stream, String), String> {
     let host = cpal::default_host();
     let device = host.default_input_device().ok_or_else(|| "no input device".to_string())?;
     let name = device.description().map(|d| d.name().to_string()).unwrap_or_default();
     let supported = device.default_input_config().map_err(|e| format!("input config: {e}"))?;
     let config = supported.config();
     let channels = config.channels as usize;
-    // The first input fixes the take's rate; a later one is converted to it.
-    let take_rate = match tape.rate.compare_exchange(0, config.sample_rate, Ordering::Relaxed, Ordering::Relaxed) {
-        Ok(_) => config.sample_rate,
-        Err(existing) => existing,
-    };
-    if let Ok(mut conv) = tape.conv.lock() {
-        *conv = (take_rate != config.sample_rate).then(|| Resampler::new(config.sample_rate, take_rate));
-    }
+    feed.set_rate(config.sample_rate);
     let on_error = {
-        let lost = lost.clone();
+        let feed = feed.clone();
         move |e: cpal::Error| {
             eprintln!("[mic] stream error: {e}");
             if needs_reopen(e.kind()) {
-                lost.store(true, Ordering::Relaxed);
+                feed.lost();
             }
-        }
-    };
-    let (tape, level, first) = (tape.clone(), level.clone(), first_sample_ms.clone());
-    let mark_first = move || {
-        if first.load(Ordering::Relaxed) == NOT_YET {
-            first.store(ms_since(started), Ordering::Relaxed);
         }
     };
     let stream = match supported.sample_format() {
         cpal::SampleFormat::F32 => device.build_input_stream::<f32, _, _>(
             config,
-            move |data, _| {
-                mark_first();
-                append_mono(&tape, &level, data, channels);
-            },
+            move |data, _| feed.push(data, channels),
             on_error,
             None,
         ),
         cpal::SampleFormat::I16 => device.build_input_stream::<i16, _, _>(
             config,
             move |data, _| {
-                mark_first();
                 let f: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
-                append_mono(&tape, &level, &f, channels);
+                feed.push(&f, channels);
             },
             on_error,
             None,
@@ -215,9 +319,8 @@ fn open_input(
         cpal::SampleFormat::I32 => device.build_input_stream::<i32, _, _>(
             config,
             move |data, _| {
-                mark_first();
                 let f: Vec<f32> = data.iter().map(|&s| s as f32 / 2_147_483_648.0).collect();
-                append_mono(&tape, &level, &f, channels);
+                feed.push(&f, channels);
             },
             on_error,
             None,
@@ -230,111 +333,210 @@ fn open_input(
 }
 
 /// The default input's name, for the page's "the microphone is not getting any sound" line.
-#[tauri::command]
+/// Off the main thread, like `mic_take_end`: it asks CoreAudio.
+#[tauri::command(async)]
 pub fn mic_input_name() -> Option<String> {
     let device = cpal::default_host().default_input_device()?;
     device.description().ok().map(|d| d.name().to_string())
 }
 
-/// Open the default input and run it until told to stop. Runs on the take's own thread.
-fn run_stream<R: Runtime>(
-    app: AppHandle<R>,
-    started: Instant,
+/// Run one take until told to stop: keep an input open on its tape, whatever happens to devices.
+///
+/// ── NOTHING HERE WAITS ON A DEVICE WITHOUT A LIMIT ──────────────────────────────────────────
+/// Opening and closing an input are calls into CoreAudio that can take seconds, or never return,
+/// on a device that just went away (a Bluetooth headset switched off, a Mac that slept). Each
+/// runs on a thread of its own, and this loop goes on without one that does not answer: a
+/// late opener's stream is dropped the moment it arrives, a late closer just ends.
+///
+/// The input is replaced by the CURRENT default one when
+/// - its stream reports the device gone or changed (`needs_reopen`), or
+/// - no sample arrives for `stall`: after a wake or a headset's profile switch an input can sit
+///   there open and mute with no error at all, or
+/// - it has delivered nothing but digital zeros since it opened, for `silence`. Once a take: a
+///   headset muted by its own switch looks the same, and re-opening that forever would help
+///   nobody. An input that gave any sound is working: zeros after that are a pause (some
+///   headsets gate the silence between words), and swapping it would cost the next words.
+///
+/// An open that fails is tried again for as long as the take is held (a Mac that just woke has
+/// no input for a moment).
+fn run_take<S: Send + 'static>(
+    tape: &Arc<Tape>,
     stop: mpsc::Receiver<()>,
-    samples: Arc<Mutex<Vec<f32>>>,
-    rate: Arc<AtomicU32>,
-    opened_ms: Arc<AtomicU32>,
-    first_sample_ms: Arc<AtomicU32>,
-    error: Arc<Mutex<Option<String>>>,
+    t: Timing,
+    open: Arc<dyn Fn(Feed) -> Result<(S, String), String> + Send + Sync>,
+    publish: impl Fn(f32),
 ) {
-    let fail = |msg: String| {
-        if let Ok(mut e) = error.lock() {
-            *e = Some(msg);
+    let start_open = || {
+        let feed = Feed { tape: tape.clone(), turn: tape.next_turn() };
+        let (tx, rx) = mpsc::channel();
+        let open = open.clone();
+        let turn = feed.turn;
+        let spawned = std::thread::Builder::new().name("dc-mic-open".into()).spawn(move || {
+            let tape = feed.tape.clone();
+            let opened = open(feed);
+            if opened.is_ok() {
+                let _ = tape.opened_ms.compare_exchange(
+                    NOT_YET, ms_since(tape.started), Ordering::Relaxed, Ordering::Relaxed,
+                );
+            }
+            // Nobody waiting any more: the stream comes back in the error and is dropped here.
+            let _ = tx.send(opened);
+        });
+        if let Err(e) = spawned {
+            eprintln!("[mic] no thread to open the input: {e}");
         }
+        (rx, turn, Instant::now())
     };
-    let tape = Arc::new(Tape { samples, rate, conv: Mutex::new(None) });
-    let level = Arc::new(AtomicU32::new(0));
-    let lost = Arc::new(AtomicBool::new(false));
 
-    let mut stream = match open_input(started, &tape, &level, &first_sample_ms, &lost) {
-        Ok((s, _)) => Some(s),
-        Err(e) => return fail(e),
-    };
-    opened_ms.store(ms_since(started), Ordering::Relaxed);
+    let mut opening = Some(start_open());
+    let mut live: Option<(S, u64, u32)> = None;
+    let mut closing: Option<(JoinHandle<()>, Instant)> = None;
     let mut next_try = Instant::now();
+    let mut silence_tried = false;
+    let (mut stall, mut patience) = (t.stall, t.open);
 
     loop {
-        match stop.recv_timeout(LEVEL_TICK) {
+        match stop.recv_timeout(t.tick) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {
-                if started.elapsed() > MAX_TAKE {
-                    break;
-                }
-                // ── THE INPUT WENT AWAY MID-TAKE: OPEN WHATEVER IS THE DEFAULT NOW ──────────
-                // Headphones unplugged, the lid closed, a headset switching profile as its mic
-                // opened: CoreAudio pauses the stream and reports it. Before 2026-11-13 the
-                // report was only logged, so the rest of the hold recorded nothing and the take
-                // came back as a tap or as silence. Now the stream is dropped and the CURRENT
-                // default input opened in its place, on the same tape, until it holds.
-                if (stream.is_none() || lost.load(Ordering::Relaxed)) && Instant::now() >= next_try {
-                    drop(stream.take());
-                    lost.store(false, Ordering::Relaxed);
-                    // The meter must not keep drawing the dead input's last level.
-                    level.store(0f32.to_bits(), Ordering::Relaxed);
-                    // A release that arrived meanwhile ends the take now rather than after an
-                    // open the take no longer needs (the release's join waits on this thread).
-                    if !matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
-                        break;
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if tape.started.elapsed() > t.max_take {
+            break;
+        }
+
+        // 1. The input being opened: here, refused, or not answering.
+        if let Some((rx, turn, at)) = opening.take() {
+            match rx.try_recv() {
+                Ok(Ok((stream, name))) => {
+                    if turn > 1 {
+                        crate::applog::log(&format!("[mic] input re-opened on {name}"));
                     }
-                    match open_input(started, &tape, &level, &first_sample_ms, &lost) {
-                        Ok((s, name)) => {
-                            eprintln!("[mic] input re-opened on {name}");
-                            stream = Some(s);
-                            next_try = Instant::now() + REOPEN_BACKOFF;
-                        }
-                        Err(e) => {
-                            eprintln!("[mic] re-open failed: {e}");
-                            next_try = Instant::now() + REOPEN_BACKOFF;
-                        }
-                    }
+                    tape.set_error(None);
+                    live = Some((stream, turn, ms_since(tape.started)));
                 }
-                let l = f32::from_bits(level.load(Ordering::Relaxed));
-                let _ = app.emit(LEVEL_EVENT, l);
+                Ok(Err(e)) => {
+                    tape.set_error(Some(e));
+                    next_try = Instant::now() + t.backoff;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    tape.set_error(Some("the input could not be opened".into()));
+                    next_try = Instant::now() + t.backoff;
+                }
+                Err(TryRecvError::Empty) if at.elapsed() > patience => {
+                    tape.set_error(Some("the input did not answer when it was opened".into()));
+                    // Longer each time, so a stuck device does not collect threads.
+                    patience *= 2;
+                    next_try = Instant::now();
+                }
+                Err(TryRecvError::Empty) => opening = Some((rx, turn, at)),
             }
         }
+
+        // 2. The open input: still alive?
+        let dead = live.as_ref().and_then(|(_, turn, since)| {
+            let ms_from = |from: u32| Duration::from_millis(ms_since(tape.started).saturating_sub(from) as u64);
+            if tape.lost.load(Ordering::Relaxed) == *turn {
+                Some("its device went away or changed")
+            } else if ms_from(tape.last_sample_ms.load(Ordering::Relaxed).max(*since)) > stall {
+                stall *= 2;
+                Some("it delivered no samples")
+            } else if !silence_tried
+                && tape.sound_turn.load(Ordering::Relaxed) != *turn
+                && ms_from(*since) > t.silence
+            {
+                silence_tried = true;
+                Some("it delivered only silence")
+            } else {
+                None
+            }
+        });
+        if let (Some(why), Some((stream, _, since))) = (dead, if dead.is_some() { live.take() } else { None }) {
+            crate::applog::log(&format!("[mic] input closed: {why}"));
+            tape.next_turn();
+            // An input that dies the moment it opens costs one try a beat, not a burst.
+            let open_for = Duration::from_millis(ms_since(tape.started).saturating_sub(since) as u64);
+            next_try = Instant::now() + t.backoff.saturating_sub(open_for);
+            closing = std::thread::Builder::new()
+                .name("dc-mic-close".into())
+                .spawn(move || drop(stream))
+                .ok()
+                .map(|h| (h, Instant::now() + t.close));
+        }
+
+        // 3. No input: open the default one, once the dead one is closed or has had its time.
+        let closed = closing.as_ref().map_or(true, |(h, by)| h.is_finished() || Instant::now() >= *by);
+        if live.is_none() && opening.is_none() && closed && Instant::now() >= next_try {
+            closing = None;
+            opening = Some(start_open());
+        }
+
+        publish(f32::from_bits(tape.level.load(Ordering::Relaxed)));
     }
-    drop(stream); // releases the device: the macOS mic indicator goes out here
+    // Releases the device: the macOS mic indicator goes out here. Nobody waits on it without a
+    // limit (`mic_take_end`).
+    drop(live);
 }
 
 /// Open a take. The caller holds the lock.
 fn open<R: Runtime>(app: &AppHandle<R>, slot: &mut Option<Active>, claimed: bool) -> u64 {
     let id = SEQ.fetch_add(1, Ordering::Relaxed) + 1;
-    let started = Instant::now();
     let (tx, rx) = mpsc::channel();
-    let samples = Arc::new(Mutex::new(Vec::with_capacity(48_000 * 30)));
-    let rate = Arc::new(AtomicU32::new(0));
-    let opened_ms = Arc::new(AtomicU32::new(NOT_YET));
-    let first_sample_ms = Arc::new(AtomicU32::new(NOT_YET));
-    let error = Arc::new(Mutex::new(None));
+    let tape = Tape::new();
     let thread = {
-        let (app, samples, rate, opened, first, error) =
-            (app.clone(), samples.clone(), rate.clone(), opened_ms.clone(), first_sample_ms.clone(), error.clone());
-        std::thread::Builder::new()
-            .name("dc-mic".into())
-            .spawn(move || run_stream(app, started, rx, samples, rate, opened, first, error))
-            .ok()
+        let (app, tape) = (app.clone(), tape.clone());
+        std::thread::Builder::new().name("dc-mic".into()).spawn(move || {
+            run_take(&tape, rx, TIMING, Arc::new(open_input), |level| {
+                let _ = app.emit(LEVEL_EVENT, level);
+            })
+        })
     };
-    *slot = Some(Active { id, claimed, started, stop: tx, thread, samples, rate, opened_ms, first_sample_ms, error });
+    if let Err(e) = &thread {
+        tape.set_error(Some(format!("no thread for the take: {e}")));
+    }
+    *slot = Some(Active { id, claimed, stop: tx, thread: thread.ok(), tape });
     id
 }
 
-/// Stop the take's stream and wait for the device to be released.
-fn close(mut a: Active) -> Active {
-    let _ = a.stop.send(());
-    if let Some(t) = a.thread.take() {
-        let _ = t.join();
+/// Is there a take in the slot that still records? One that ran into the length cap does not,
+/// and must not swallow the next press: it is moved to the shelf if somebody claimed it.
+fn occupied(slot: &mut Option<Active>) -> bool {
+    match slot.as_ref() {
+        None => false,
+        Some(a) if !a.finished() => true,
+        Some(_) => {
+            if let (Some(done), Ok(mut shelf)) = (slot.take().filter(|a| a.claimed), SHELVED.lock()) {
+                *shelf = Some(done);
+            }
+            false
+        }
     }
-    a
+}
+
+/// Take `id` out of the slot or off the shelf.
+fn remove(id: u64) -> Option<Active> {
+    for place in [&ACTIVE, &SHELVED] {
+        if let Ok(mut slot) = place.lock() {
+            if matches!(slot.as_ref(), Some(a) if a.id == id) {
+                return slot.take();
+            }
+        }
+    }
+    None
+}
+
+/// Tell the take to stop and wait for its device to close, but only so long: the samples are
+/// already here, and a device that never closes must not keep them (or the app) waiting.
+fn stop_and_wait(a: &Active, limit: Duration) -> bool {
+    let _ = a.stop.send(());
+    let by = Instant::now() + limit;
+    while !a.finished() {
+        if Instant::now() >= by {
+            crate::applog::log("[mic] the input did not close in time; the take goes on without it");
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    true
 }
 
 /// The hotkey went down: start listening NOW, before the webview has heard of the press.
@@ -342,7 +544,7 @@ fn close(mut a: Active) -> Active {
 /// nothing — the webview decides what that press means.
 pub fn start_for_hotkey<R: Runtime>(app: &AppHandle<R>) {
     let Ok(mut slot) = ACTIVE.lock() else { return };
-    if slot.is_some() {
+    if occupied(&mut slot) {
         return;
     }
     open(app, &mut slot, false);
@@ -360,15 +562,11 @@ pub fn hotkey_released() {
     };
     std::thread::spawn(move || {
         std::thread::sleep(UNCLAIMED_GRACE);
-        let taken = match ACTIVE.lock() {
-            Ok(mut slot) => {
-                let unclaimed = matches!(slot.as_ref(), Some(a) if a.id == id && !a.claimed);
-                if unclaimed { slot.take() } else { None }
+        if let Ok(mut slot) = ACTIVE.lock() {
+            if matches!(slot.as_ref(), Some(a) if a.id == id && !a.claimed) {
+                // Dropping it closes its stop channel: its thread lets the device go.
+                *slot = None;
             }
-            Err(_) => None,
-        };
-        if let Some(a) = taken {
-            close(a);
         }
     });
 }
@@ -382,25 +580,16 @@ pub struct MicBegin {
 }
 
 /// Claim the open take, or open one. The composer calls this where it used to call
-/// `getUserMedia`.
+/// `getUserMedia`. On the main thread, so begins and cancels keep the order the page sent them
+/// in; neither ever waits on a device.
 #[tauri::command]
 pub fn mic_take_begin<R: Runtime>(app: AppHandle<R>) -> Result<MicBegin, String> {
     let mut slot = ACTIVE.lock().map_err(|_| "mic state poisoned".to_string())?;
-    if let Some(a) = slot.as_mut() {
-        if let Some(e) = a.error.lock().ok().and_then(|e| e.clone()) {
-            // The hotkey's open failed; drop it and try once more for this claim.
-            let dead = slot.take();
-            drop(slot);
-            if let Some(d) = dead {
-                close(d);
-            }
-            eprintln!("[mic] retrying after: {e}");
-            let mut slot = ACTIVE.lock().map_err(|_| "mic state poisoned".to_string())?;
-            let id = open(&app, &mut slot, true);
-            return Ok(MicBegin { id, since_ms: 0 });
+    if occupied(&mut slot) {
+        if let Some(a) = slot.as_mut() {
+            a.claimed = true;
+            return Ok(MicBegin { id: a.id, since_ms: ms_since(a.tape.started) });
         }
-        a.claimed = true;
-        return Ok(MicBegin { id: a.id, since_ms: ms_since(a.started) });
     }
     let id = open(&app, &mut slot, true);
     Ok(MicBegin { id, since_ms: 0 })
@@ -409,25 +598,26 @@ pub fn mic_take_begin<R: Runtime>(app: AppHandle<R>) -> Result<MicBegin, String>
 /// Stop the take and hand its samples over, as ONE binary body (no base64, no JSON array):
 ///   u32 sample rate | u32 opened ms | u32 first-sample ms | u32 wall ms | f32 samples…
 /// all little-endian; `opened`/`first-sample` are u32::MAX when they never happened.
-#[tauri::command]
+///
+/// `(async)`: a plain command runs on the MAIN thread, and this one waits for the device to
+/// close. Until 2026-12-23 that wait had no limit there, so one headset that never finished
+/// closing froze the hotkey and every later take until the app was quit.
+#[tauri::command(async)]
 pub fn mic_take_end(id: u64) -> Result<tauri::ipc::Response, String> {
-    let taken = {
-        let mut slot = ACTIVE.lock().map_err(|_| "mic state poisoned".to_string())?;
-        let ours = matches!(slot.as_ref(), Some(a) if a.id == id);
-        if ours { slot.take() } else { None }
-    };
-    let Some(a) = taken else { return Err("no such take".into()) };
-    let wall = ms_since(a.started);
-    let a = close(a);
-    if let Some(e) = a.error.lock().ok().and_then(|e| e.clone()) {
-        return Err(e);
+    let Some(a) = remove(id) else { return Err("no such take".into()) };
+    let wall = ms_since(a.tape.started);
+    stop_and_wait(&a, END_WAIT);
+    let samples = a.tape.take_samples();
+    if samples.is_empty() {
+        if let Some(e) = a.tape.error.lock().ok().and_then(|e| e.clone()) {
+            return Err(e);
+        }
     }
-    let samples = a.samples.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default();
     let mut out = Vec::with_capacity(16 + samples.len() * 4);
     for v in [
-        a.rate.load(Ordering::Relaxed),
-        a.opened_ms.load(Ordering::Relaxed),
-        a.first_sample_ms.load(Ordering::Relaxed),
+        a.tape.rate.load(Ordering::Relaxed),
+        a.tape.opened_ms.load(Ordering::Relaxed),
+        a.tape.first_sample_ms.load(Ordering::Relaxed),
         wall,
     ] {
         out.extend_from_slice(&v.to_le_bytes());
@@ -439,23 +629,16 @@ pub fn mic_take_end(id: u64) -> Result<tauri::ipc::Response, String> {
 }
 
 /// Drop a take without handing anything over: the given id, or (no id) the hotkey's take
-/// nobody has claimed.
+/// nobody has claimed. Dropping it closes its stop channel, which ends its thread; not waited for.
 #[tauri::command]
 pub fn mic_take_cancel(id: Option<u64>) {
-    let taken = match ACTIVE.lock() {
-        Ok(mut slot) => {
-            let ours = match (slot.as_ref(), id) {
-                (Some(a), Some(want)) => a.id == want,
-                // No id: only the hotkey's UNCLAIMED take — never one a composer is recording.
-                (Some(a), None) => !a.claimed,
-                _ => false,
-            };
-            if ours { slot.take() } else { None }
+    if let Some(id) = id {
+        drop(remove(id));
+    } else if let Ok(mut slot) = ACTIVE.lock() {
+        // Never one a composer is recording.
+        if matches!(slot.as_ref(), Some(a) if !a.claimed) {
+            *slot = None;
         }
-        Err(_) => None,
-    };
-    if let Some(a) = taken {
-        close(a);
     }
 }
 
@@ -498,5 +681,192 @@ mod tests {
         }
         assert!((d.len() as i64 - 16_000).abs() <= 3, "got {}", d.len());
         assert!(d.iter().all(|&v| (v - 0.5).abs() < 1e-6));
+    }
+
+    // ── The take loop against fake devices: no real microphone is opened ────────────────────
+
+    const FAST: Timing = Timing {
+        tick: Duration::from_millis(2),
+        max_take: Duration::from_secs(20),
+        backoff: Duration::from_millis(5),
+        stall: Duration::from_millis(80),
+        silence: Duration::from_millis(80),
+        open: Duration::from_millis(80),
+        close: Duration::from_millis(40),
+    };
+
+    /// What the nth opened input does (the last entry repeats).
+    #[derive(Clone, Copy, PartialEq)]
+    enum Dev {
+        /// Delivers this value at this rate until closed.
+        Plays(f32, u32),
+        /// Opens, reports nothing, delivers nothing (after a wake or a profile switch).
+        Mute,
+        /// Speaks, pauses in digital zeros for far longer than `silence`, speaks again (0.75).
+        Pauses(f32),
+        /// Delivers a little, then reports its device gone; closing it never returns.
+        DiesAndHangsClosing(f32),
+        /// The open call itself never returns.
+        HangsOpening,
+        Refuses,
+    }
+
+    /// "Never", for a test: far past every limit above, short enough for the process to end.
+    const NEVER: Duration = Duration::from_secs(15);
+
+    struct FakeStream {
+        off: Arc<std::sync::atomic::AtomicBool>,
+        hang: bool,
+    }
+    impl Drop for FakeStream {
+        fn drop(&mut self) {
+            if self.hang {
+                std::thread::sleep(NEVER);
+            }
+            self.off.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn fake_take(script: &'static [Dev]) -> (Active, Arc<AtomicU32>) {
+        let opens = Arc::new(AtomicU32::new(0));
+        let n = opens.clone();
+        let opener = move |feed: Feed| -> Result<(FakeStream, String), String> {
+            let dev = script[(n.fetch_add(1, Ordering::Relaxed) as usize).min(script.len() - 1)];
+            let off = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let play = |v: f32, buffers: usize, dies: bool| {
+                let (off, feed) = (off.clone(), feed.clone());
+                std::thread::spawn(move || {
+                    for _ in 0..buffers {
+                        if off.load(Ordering::Relaxed) { return; }
+                        feed.push(&[v; 48], 1);
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    if dies { feed.lost(); }
+                });
+            };
+            match dev {
+                Dev::Plays(v, rate) => { feed.set_rate(rate); play(v, usize::MAX, false); }
+                Dev::DiesAndHangsClosing(v) => { feed.set_rate(48_000); play(v, 5, true); }
+                Dev::Mute => feed.set_rate(16_000),
+                Dev::Pauses(v) => {
+                    feed.set_rate(48_000);
+                    let feed = feed.clone();
+                    std::thread::spawn(move || {
+                        feed.push(&[v; 48], 1);
+                        let t = Instant::now();
+                        while t.elapsed() < FAST.silence * 4 {
+                            feed.push(&[0.0; 48], 1);
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                        feed.push(&[0.75; 48], 1);
+                    });
+                }
+                Dev::HangsOpening => std::thread::sleep(NEVER),
+                Dev::Refuses => return Err("no input device".into()),
+            }
+            Ok((FakeStream { off, hang: matches!(dev, Dev::DiesAndHangsClosing(_)) }, "fake".into()))
+        };
+        let (tx, rx) = mpsc::channel();
+        let tape = Tape::new();
+        let thread = {
+            let tape = tape.clone();
+            std::thread::spawn(move || run_take(&tape, rx, FAST, Arc::new(opener), |_| {}))
+        };
+        (Active { id: 1, claimed: true, stop: tx, thread: Some(thread), tape }, opens)
+    }
+
+    /// Hold the take until `v` is on its tape (or the test's patience ends), then end it.
+    fn hold_until(a: &Active, v: f32) -> Vec<f32> {
+        let by = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < by && !a.tape.buf.lock().unwrap().samples.contains(&v) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        stop_and_wait(a, Duration::from_millis(200));
+        a.tape.take_samples()
+    }
+
+    #[test]
+    fn an_input_that_opens_mute_with_no_error_is_reopened() {
+        let (a, opens) = fake_take(&[Dev::Mute, Dev::Plays(0.5, 48_000)]);
+        assert!(hold_until(&a, 0.5).contains(&0.5));
+        assert_eq!(opens.load(Ordering::Relaxed), 2);
+        // Nothing was on tape yet, so the take runs at the working input's own rate.
+        assert_eq!(a.tape.rate.load(Ordering::Relaxed), 48_000);
+    }
+
+    #[test]
+    fn an_input_of_only_zeros_is_reopened_once_and_only_once() {
+        let (a, _) = fake_take(&[Dev::Plays(0.0, 48_000), Dev::Plays(0.5, 48_000)]);
+        assert!(hold_until(&a, 0.5).contains(&0.5));
+
+        let (b, opens) = fake_take(&[Dev::Plays(0.0, 48_000)]);
+        std::thread::sleep(FAST.silence * 6);
+        stop_and_wait(&b, END_WAIT);
+        assert_eq!(opens.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn a_working_input_is_kept_through_a_pause_of_digital_zeros() {
+        let (a, opens) = fake_take(&[Dev::Pauses(0.5), Dev::Plays(0.1, 48_000)]);
+        let got = hold_until(&a, 0.75);
+        assert!(got.contains(&0.5) && got.contains(&0.75));
+        assert_eq!(opens.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_dead_device_that_never_closes_blocks_neither_this_take_nor_its_end() {
+        let (a, _) = fake_take(&[Dev::DiesAndHangsClosing(0.25), Dev::Plays(0.5, 48_000)]);
+        let got = hold_until(&a, 0.5);
+        // What was said before the device went away is still there.
+        assert!(got.contains(&0.25) && got.contains(&0.5));
+
+        // The same device closing at the END of a take: the samples come over anyway.
+        let (tx, _rx) = mpsc::channel();
+        let stuck = Active {
+            id: 2, claimed: true, stop: tx, tape: Tape::new(),
+            thread: Some(std::thread::spawn(|| std::thread::sleep(NEVER))),
+        };
+        Feed { tape: stuck.tape.clone(), turn: 0 }.push(&[0.5; 8], 1);
+        let t = Instant::now();
+        assert!(!stop_and_wait(&stuck, Duration::from_millis(50)));
+        assert!(t.elapsed() < Duration::from_secs(5));
+        assert_eq!(stuck.tape.take_samples().len(), 8);
+    }
+
+    #[test]
+    fn an_open_that_never_returns_is_given_up_and_a_refused_one_is_tried_again() {
+        let (a, _) = fake_take(&[Dev::HangsOpening, Dev::Plays(0.5, 48_000)]);
+        assert!(hold_until(&a, 0.5).contains(&0.5));
+        let (b, _) = fake_take(&[Dev::Refuses, Dev::Refuses, Dev::Plays(0.5, 48_000)]);
+        assert!(hold_until(&b, 0.5).contains(&0.5));
+    }
+
+    #[test]
+    fn an_input_given_up_writes_nothing_more() {
+        let tape = Tape::new();
+        let old = Feed { tape: tape.clone(), turn: tape.next_turn() };
+        old.push(&[0.1; 4], 1);
+        let new = Feed { tape: tape.clone(), turn: tape.next_turn() };
+        old.push(&[0.9; 4], 1);
+        old.lost();
+        new.push(&[0.2; 4], 1);
+        assert_ne!(tape.lost.load(Ordering::Relaxed), new.turn);
+        assert_eq!(tape.take_samples(), [[0.1; 4], [0.2; 4]].concat());
+        new.push(&[0.3; 4], 1);
+        assert!(tape.take_samples().is_empty());
+    }
+
+    #[test]
+    fn a_take_at_the_length_cap_does_not_swallow_the_next_press_and_keeps_its_samples() {
+        let finished = |id, claimed| Active {
+            id, claimed, stop: mpsc::channel().0, thread: None, tape: Tape::new(),
+        };
+        let mut slot = Some(finished(u64::MAX - 1, true));
+        Feed { tape: slot.as_ref().unwrap().tape.clone(), turn: 0 }.push(&[0.5; 8], 1);
+        assert!(!occupied(&mut slot) && slot.is_none());
+        assert_eq!(remove(u64::MAX - 1).expect("shelved").tape.take_samples().len(), 8);
+        let mut nobody = Some(finished(u64::MAX - 2, false));
+        assert!(!occupied(&mut nobody));
+        assert!(remove(u64::MAX - 2).is_none());
     }
 }

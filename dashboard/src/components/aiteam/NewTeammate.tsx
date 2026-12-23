@@ -7,7 +7,7 @@ import '../agents/AgentIdentityDialog.css';
 
 /** The ready starts a new teammate can begin from. The words are the first run's starters;
  *  the schedule is said in the job, and the agent sets it up when it is asked to in the chat. */
-export const TEAM_STARTERS = ['digest', 'weekly', 'research'] as const;
+export const TEAM_STARTERS = ['digest', 'weekly', 'research', 'variations', 'designcheck'] as const;
 export type TeamStarter = (typeof TEAM_STARTERS)[number] | 'blank';
 
 /**

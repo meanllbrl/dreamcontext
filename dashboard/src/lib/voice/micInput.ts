@@ -36,8 +36,20 @@ export interface LiveInput {
   readonly stream: MediaStream;
   /** The current input's name, as the OS gives it ('' when it gives none). */
   label(): string;
+  /** The input is open but delivers nothing ({@link inputIsDead}): open the current default in its
+   *  place, as if its track had ended. The old one stays when that fails. */
+  refresh(): void;
   /** Stop every track and stop re-opening. Idempotent. */
   close(): void;
+}
+
+/** A take that has recorded this long without one frame, or with only digital zeros, has a dead
+ *  input: after a sleep or a headset's profile switch a track can stay `live` and deliver nothing,
+ *  so no `ended` ever comes. The shell uses the same two seconds (`mic.rs`, `TIMING`). */
+export const DEAD_INPUT_MS = 2_000;
+
+export function inputIsDead(c: { recordedMs: number; frames: number; peak: number; deadPeak: number }): boolean {
+  return c.recordedMs >= DEAD_INPUT_MS && (c.frames === 0 || c.peak < c.deadPeak);
 }
 
 type Devices = Pick<MediaDevices, 'getUserMedia'>;
@@ -130,6 +142,7 @@ export async function openLiveInput(devices: Devices, o: OpenInputOptions): Prom
   return {
     get stream() { return current; },
     label: () => current.getAudioTracks()[0]?.label ?? '',
+    refresh: () => { void reopen(current); },
     close: () => {
       if (closed) return;
       closed = true;

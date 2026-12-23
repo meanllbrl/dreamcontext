@@ -1,13 +1,12 @@
-/* The image viewer is the only surface in the app that deliberately covers the
-   whole window, header included: a screenshot is being examined, and every strip
-   of chrome left showing is a strip of the picture taken away. It sits above the
-   full-screen overlay (1100) because a surface may open it from inside one.
-   The ✕ is top-RIGHT — top-left is where the desktop shell's traffic lights
-   live. */
+/* The image viewer fills the window under its title bar (--window-top), like every
+   full-window viewer: over the bar, the Mac's traffic lights sat on the picture.
+   It sits above the full-screen overlay (1100) because a surface may open it from
+   inside one. The page viewer (FrameViewer) wears this same box. */
 
 .image-viewer {
   position: fixed;
   inset: 0;
+  top: var(--window-top);
   z-index: 1200;
   background: rgba(6, 6, 10, 0.94);
   animation: image-viewer-in var(--transition-normal);

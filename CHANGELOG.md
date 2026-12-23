@@ -2,6 +2,25 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.10] - 2026-12-23
+
+Stable release: files in Slack.
+
+- **Files you send in Slack reach the agent.** The agent waits a short time for the attached files and reads them from your Mac, also those posted earlier in the thread. A file that takes longer follows by itself in the same thread.
+- **HTML reports open.** An attached web page was reported as "no permission for the file". It now opens like any other file, and a file that cannot be read says the real reason and what to do.
+- **Agents can fetch a Slack file by its id** with `dreamcontext super room file`. It uses the agent's own Slack app, never shows a key, and for another person's request opens only the files of that request and its thread.
+- **Pictures the agent made can be posted.** A picture, video or PDF from the agent's working folder now goes to a Slack channel or Telegram group, also from a test project inside that folder. Private pages stay closed, and a refusal says which rule applies and what to do instead.
+- **Ask your agent to write to another Slack channel.** Name the channel and it posts there with its own Slack app, tags people for real and gives you the link (`dreamcontext super room post`). Only your own request does this. If the app is not in the channel, nothing is sent and the agent says how to add it.
+- **No Slack message goes out in your name by accident.** An agent that has its own Slack app can no longer write through your personal Slack connection, unless you ask for it in your own name. Reading and searching stay open.
+- **Dictation follows the Mac's microphone.** After a Bluetooth headset connects or goes away, or the Mac wakes, a microphone that opens but delivers nothing is replaced by the current one during the recording, and a headset that never finishes closing no longer blocks the next recording until the app is restarted.
+- **PDFs zoom on the Mac.** Pinch, Cmd with + / - / 0, or use the buttons. A PDF opened full window now starts under the title bar, so its top is no longer hidden.
+- **Apps open on a Mac without Node.** An App of your project starts with the Node that ships inside dreamcontext when the Mac has none of its own.
+- **Threads reads like the Super chat.** Posts use the same text style, pictures of one message open as one group, and sound and video play in place. On the Mac only the Threads row is selected while Threads is open, and the title bar keeps your project's name and page tabs.
+- **Change a routine in place.** `dreamcontext automations edit` now takes a new title, job or prompt, schedule and mode, and shows before and after. History and thread stay, so a routine no longer has to be deleted and made again. When an agent changes what a routine does, it still waits for your approval.
+- **Routines are set up with more care.** Before an agent creates one, it picks a fitting model, says when a run stops and what it does without asking, and asks whether paid tools may be used.
+- **Two designer starts for a new AI Team member.** Variation designer proposes what stays, what changes and the estimated cost before it makes anything. Pre-delivery check looks over a finished image or video before you hand it off.
+- **An old npm copy no longer gets in the way (Mac app).** Chats the app opens use the app's own version even when an older `dreamcontext` from npm is installed. The agent tells you when there is one and removes it on your yes, after checking that the app's own command works in a new Terminal.
+
 ## [0.50.9] - 2026-12-22
 
 Stable release.

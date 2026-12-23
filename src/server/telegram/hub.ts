@@ -118,13 +118,15 @@ const LIMIT_MOVING_WAIT_MS = 20_000;
 
 /**
  * What the owner himself typed or said in one Telegram message (learning loop C3): the cleaned
- * text of a message that is not a forward, then a voice note's transcript. Never the hub's header,
- * a forwarded message, a quote ("Alıntı"), a replied-to message ("Yanıtlanan mesaj"), a caption's
- * data block or a saved file's path. '' when there is none (the turn then writes no ledger line).
+ * text of a message (or of the caption under a file) that is not a forward, then a voice note's
+ * transcript. Never the hub's header, anything forwarded (a forwarded voice note is somebody else
+ * speaking), a quote ("Alıntı"), a replied-to message ("Yanıtlanan mesaj") or a saved file's path.
+ * '' when there is none (the turn then writes no ledger line).
  */
 export function telegramOwnText(msg: Obj, spoken: string | null): string {
-  const forwarded = !!msg.forward_origin && typeof msg.forward_origin === 'object';
-  const typed = !forwarded && typeof msg.text === 'string' && msg.text.trim() ? cleanOwnerText(msg.text).trim() : '';
+  if (msg.forward_origin && typeof msg.forward_origin === 'object') return '';
+  const wrote = typeof msg.text === 'string' && msg.text.trim() ? msg.text : typeof msg.caption === 'string' ? msg.caption : '';
+  const typed = wrote.trim() ? cleanOwnerText(wrote).trim() : '';
   const said = spoken && spoken.trim() ? spoken.trim() : '';
   return [typed, said].filter(Boolean).join('\n\n');
 }
@@ -1482,7 +1484,7 @@ export class TelegramHub implements TelegramHubApi {
           spoken = heard.text;
           await this.send(ab, voiceEchoHtml(spoken), SILENT).catch(() => {});
         } else {
-          if (heard.retryable) await this.offerVoiceRetry(ab, saved.path, sessionId, 1);
+          if (heard.retryable) await this.offerVoiceRetry(ab, saved.path, sessionId, 1, msg.forward_origin ? inboundTurnText({ forward_origin: msg.forward_origin }) : '');
           if (!msg.text && !msg.caption) { drop(); return; }
         }
       } else paths.push(saved.path);
@@ -1538,10 +1540,11 @@ export class TelegramHub implements TelegramHubApi {
   }
 
   /** "Sesli notu yazıya çeviremedim" with a "Tekrar dene" button bound to that note's file and
-   *  Super; past `VOICE_TAP_MAX` tries a plain line instead. */
-  private async offerVoiceRetry(ab: ActiveBinding, path: string, sessionId: string, tries: number): Promise<void> {
+   *  Super; past `VOICE_TAP_MAX` tries a plain line instead. `forwarded`: the forward's own label when
+   *  somebody else speaks in it, kept with the button so a later transcript is never his words. */
+  private async offerVoiceRetry(ab: ActiveBinding, path: string, sessionId: string, tries: number, forwarded: string): Promise<void> {
     if (tries > VOICE_TAP_MAX) { await this.notice(ab, 'warn', LINES.voiceTapMax(VOICE_TAP_MAX), true); return; }
-    await this.sendButtons(ab, noticeHtml('warn', LINES.voiceFailed), [['🔁 Tekrar dene']], { kind: 'voice-retry', sessionId, singleUse: true }, { path, tries })
+    await this.sendButtons(ab, noticeHtml('warn', LINES.voiceFailed), [['🔁 Tekrar dene']], { kind: 'voice-retry', sessionId, singleUse: true }, { path, tries, ...(forwarded ? { forwarded } : {}) })
       .catch(() => this.notice(ab, 'warn', LINES.voiceFailed, true));
   }
 
@@ -1553,13 +1556,14 @@ export class TelegramHub implements TelegramHubApi {
   private voiceRetryTap(ab: ActiveBinding, rec: ButtonRecord & { data?: Obj }): string {
     const path = typeof rec.data?.path === 'string' ? rec.data.path : '';
     const tries = Number(rec.data?.tries) || 1;
+    const forwarded = typeof rec.data?.forwarded === 'string' ? rec.data.forwarded : '';
     const sessionId = rec.sessionId ?? '';
     if (!path || !sessionId || !existsSync(path)) return LINES.voiceGone;
     ab.chain = ab.chain.then(async () => {
       const heard = await this.transcribeVoiceNote(ab, path, false);
-      if (!heard.ok) { if (heard.retryable) await this.offerVoiceRetry(ab, path, sessionId, tries + 1); return; }
+      if (!heard.ok) { if (heard.retryable) await this.offerVoiceRetry(ab, path, sessionId, tries + 1, forwarded); return; }
       await this.send(ab, voiceEchoHtml(heard.text), SILENT).catch(() => {});
-      await this.injectText(ab, this.syntheticUpdateId(), `🎙 ${heard.text}`, sessionId, null, heard.text, { arrivedAt: this.now() });
+      await this.injectText(ab, this.syntheticUpdateId(), `🎙 ${heard.text}${forwarded ? `\n\n${forwarded}` : ''}`, sessionId, null, forwarded ? '' : heard.text, { arrivedAt: this.now() });
     }).catch(() => { /* one failed link never stops the next delivery */ });
     return LINES.voiceRetryTap;
   }

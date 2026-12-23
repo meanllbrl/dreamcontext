@@ -44,7 +44,7 @@ describe('skill-draw/references/whiteboards.md: the agent card', () => {
     expect(WHITEBOARDS_MD).toContain('**A home board presents; it does not limit**');
     expect(AUTOMATIONS_MD).toContain('**A home board is a presentation surface, never a permission scope**');
     expect(WHITEBOARDS_MD).toContain('`--setting-sources project` and an exact allowlist, at `--permission-mode dontAsk` when nobody watches and `default` in a conversation the owner is in');
-    expect(WHITEBOARDS_MD).toContain('Could not limit <title> to its board: <reason>');
+    expect(WHITEBOARDS_MD).toContain('Could not limit "<title>" to its board: <reason>');
   });
 
   it('names every read verb the allowlist grants, so the doc cannot drift from the argv', () => {

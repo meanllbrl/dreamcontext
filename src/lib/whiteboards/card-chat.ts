@@ -4,6 +4,7 @@ import { MEMORY_WRITE_LINE } from '../agent-guidance.js';
 import { isMemoryV2 } from '../memory-version.js';
 import { RATE_ALWAYS_RULE } from '../agents/rate-instruction.js';
 import { approvedTarget } from '../automations/registry.js';
+import { NAME_IS_A_LABEL, nameData } from '../automations/name-data.js';
 import { getRunTarget, isSafeAutomationSlug } from '../automations/store.js';
 import { identityOnly } from '../agents/compose.js';
 import {
@@ -74,7 +75,7 @@ export function cardChatBriefing(m: AutomationManifest, board: string, scope: Bo
   const learning = buildTurnLearningDirective(m);
   return [
     'WHITEBOARD CARD CONVERSATION',
-    `You are "${m.title}" (the dreamcontext agent \`${m.slug}\`), talking with the owner in your card on the whiteboard "${board}".`,
+    `You are the dreamcontext agent \`${m.slug}\`, talking with the owner in your card on the whiteboard "${board}". Your display name (${NAME_IS_A_LABEL}): ${nameData(m.title)}.`,
     'This conversation belongs to that card alone. It is NOT your automation thread: nothing said here is posted to the Agents channel,',
     'and your scheduled runs never see it. Answer here, in this chat, as you would in any chat; never reply with',
     '`dreamcontext automations post` or `say`.',
@@ -262,7 +263,7 @@ export function agentChatBriefing(m: AutomationManifest, scope: BoardScope | nul
   const rulesAndWrite = v1 || rules.includes(MEMORY_WRITE_LINE) ? rules : [rules, MEMORY_WRITE_LINE].filter(Boolean).join('\n\n');
   return [
     'AGENT CONVERSATION',
-    `You are "${m.title}" (the dreamcontext agent \`${m.slug}\`), talking with the owner in a dreamcontext Chat tab.`,
+    `You are the dreamcontext agent \`${m.slug}\`, talking with the owner in a dreamcontext Chat tab. Your display name (${NAME_IS_A_LABEL}): ${nameData(m.title)}.`,
     'This conversation is NOT your automation thread: nothing said here is posted to the Agents channel, and your scheduled runs',
     'never see it. Answer here, in this chat; never reply with `dreamcontext automations post` or `say`.',
     ...(scope

@@ -80,13 +80,14 @@ function fireTime(iso: string | null, locale: string): string {
 }
 
 /** The line the agent reads when the card is not in a Super Agent's chat. English, like every
- *  receipt a card posts (`MCP connected:`, `[ran in chat]`): it is the agent's input. */
+ *  receipt a card posts (`MCP connected:`, `[ran in chat]`): it is the agent's input. It names the
+ *  routine by its slug, never its title: the title changes without this card. */
 export function decisionReport(f: ApprovalCardFacts, decision: 'approved' | 'rejected'): string {
   if (decision === 'rejected') {
-    return `[automation turned down · ${f.slug}] The owner said no on its card: "${f.title}" is not approved and is off. Do not create it again unless he asks.`;
+    return `[automation turned down · ${f.slug}] The owner said no on its card: \`${f.slug}\` is not approved and is off. Do not create it again unless he asks.`;
   }
   const next = f.nextFireAt ? ` Next run: ${f.nextFireAt}.` : '';
-  return `[automation approved · ${f.slug}] The owner approved "${f.title}" on its card. ${f.enabled ? `It runs by itself: ${f.cadence}.${next}` : 'It is approved but off.'}`;
+  return `[automation approved · ${f.slug}] The owner approved \`${f.slug}\` on its card. ${f.enabled ? `It runs by itself: ${f.cadence}.${next}` : 'It is approved but off.'}`;
 }
 
 export function AutomationApprovalCard({ spec, session, report }: {

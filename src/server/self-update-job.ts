@@ -5,6 +5,7 @@
 // check (a chat was mid-turn) is simply asked again on the next tick.
 
 
+import { onAppRuntime } from '../lib/app-cli-path.js';
 import { readDreamcontextVersionFromDisk } from '../lib/manifest.js';
 import { cliPackageVersion } from '../lib/npm-target.js';
 import { runSelfUpdateCheck, type SelfUpdateDeps } from '../lib/self-update.js';
@@ -20,6 +21,8 @@ export interface SelfUpdateJobGate {
   env?: NodeJS.ProcessEnv;
   ppid?: number;
   platform?: NodeJS.Platform;
+  /** The app's own CLI runs this server (tests). */
+  appRuntime?: () => boolean;
   firstTickMs?: number;
   tickMs?: number;
   deps?: SelfUpdateDeps;
@@ -86,7 +89,9 @@ export async function runUpgradeJob(): Promise<{ ok: boolean; output: string }> 
  */
 export function startSelfUpdateJob(gate: SelfUpdateJobGate = {}): (() => void) | undefined {
   const env = gate.env ?? process.env;
-  const reason = selfUpdateJobDisabledReason(env, gate.ppid ?? process.ppid, gate.platform ?? process.platform);
+  const reason = selfUpdateJobDisabledReason(env, gate.ppid ?? process.ppid, gate.platform ?? process.platform)
+    // Here only, not in the shared gate: the Codex job uses that one and must keep running.
+    ?? ((gate.appRuntime ?? onAppRuntime)() ? 'the app runs its own CLI and updates it' : null);
   if (reason) {
     console.log(`  [self-update] disabled: ${reason}`);
     return undefined;

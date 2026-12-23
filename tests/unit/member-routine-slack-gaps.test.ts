@@ -154,6 +154,11 @@ describe('2: Slack identity is said to the run and the room', () => {
     const t = approvedTurnText({ group: '#mutfak', author: 'Mehmet', owner: 'Mehmet', requestId: 'abcdefghij', words: 'kur bir tane', summary: '', own: true, slack: true, channel: 'C0ACME123' });
     expect(t).toMatch(/Slack MCP aracıyla yazılan mesaj Mehmet kendi hesabından/);
     expect(t).toContain('--post slack:C0ACME123');
+    // His own request may go to another channel, through the agent's own app; nobody else's may.
+    expect(t).toContain('dreamcontext super room post <#kanal>');
+    const other = approvedTurnText({ group: '#mutfak', author: 'Ece', owner: 'Mehmet', requestId: 'abcdefghij', words: 'kur bir tane', summary: '', slack: true, channel: 'C0ACME123' });
+    expect(other).not.toContain('room post');
+    expect(other).toContain('başka bir kanala yazılmaz');
     expect(t).toMatch(/bitince sonucu aynı komutla yine yaz/);
     expect(t).not.toMatch(/bir kez yaz/);
     const tg = approvedTurnText({ group: 'Mutfak', author: 'Mehmet', owner: 'Mehmet', requestId: 'abcdefghij', words: 'kur', summary: '', own: true });

@@ -265,12 +265,12 @@ describe('a home board without scope: board runs like any member', () => {
     const { impl } = fakeSpawn('I could not run the script.', 2);
     const out = await runAutomation(contextRoot, 'funnel-qa', { ...runOpts(impl), ask: 'buy it', fireAt: NOW });
     expect(out.status).toBe('failed');
-    expect(out.error).toContain('Funnel QA is limited to its board: Bash, node, MCP tools and .env are off');
+    expect(out.error).toContain('"Funnel QA" is limited to its board: Bash, node, MCP tools and .env are off');
     expect(out.error).toContain('dreamcontext agents edit funnel-qa --no-board-only');
     const job: SuperTeamJob = { id: 'team-1', member: 'funnel-qa', runId: NOW.toISOString(), entryId: ask.id, jobKind: 'run', queued: false, brief: 'buy', startedAt: 1 };
     const live = teamJobLive(contextRoot, job, null);
     expect(live.status).toBe('failed');
-    expect(live.lastLine).toMatch(/^Funnel QA is limited to its board:/);
+    expect(live.lastLine).toMatch(/^"Funnel QA" is limited to its board:/);
   });
 });
 

@@ -33,7 +33,7 @@ const count = (html: string, s: string) => html.split(s).length - 1;
 describe('a sectioned reply', () => {
   it('one body, a head per resolved section, a rule before each later part, no mark', () => {
     const html = draw({ item, replyHeads: heads });
-    expect(count(html, 'class="chat-msg-assistant-body"')).toBe(1);
+    expect(count(html, 'class="answer-prose chat-msg-assistant-body"')).toBe(1);
     expect(count(html, 'data-testid="chat-reply-head"')).toBe(2);
     expect(count(html, 'chat-reply-part--divider')).toBe(2);
     // Three parts in order (markdown fills its bodies after mount): ↩ head, About head, no head.
