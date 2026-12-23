@@ -23,6 +23,9 @@
  *    stand-in (it refuses a service worker over a self-signed certificate); WebKit gets an https one
  *    with a throwaway self-signed certificate (it refuses `Secure` cookies over http). Cookies ignore
  *    ports, so one browser context holds one App's session at a time, except where step 5 means it.
+ *  - REAL TUNNEL: a scratch HOME opens none (src/lib/scratch-home.ts). Only step 9's server gets
+ *    DREAMCONTEXT_VERIFY_REAL_TUNNEL=1, so the fictional App C is reachable from the internet, at an
+ *    unguessable address, for as long as its share sheet is read.
  *  - Chromium and WebKit at 390 (phone) and 1440 (desktop); the share sheet also at 820.
  *
  * HONEST LIMITS (printed as SKIP): no real iOS (Home Screen install, start_url choice, the jar after
@@ -38,7 +41,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -196,10 +199,11 @@ function setupScratch() {
   for (const d of [join(HOME, '.dreamcontext', 'bin'), join(HOME, '.local', 'bin'), PROJ, EDGE_STATE, TLS_DIR, SHOTS]) mkdirSync(d, { recursive: true });
   writeFileSync(join(HOME, '.local', 'bin', 'claude'), STANDIN_CLAUDE);
   chmodSync(join(HOME, '.local', 'bin', 'claude'), 0o755);
-  // Step 9's quick link needs cloudflared: the one this Mac already has, never a download.
+  // Step 9's quick link needs cloudflared: the one this Mac already has, never a download. A copy
+  // (a clone on APFS): the product takes a symlink for a planted file, drops it and downloads its own.
   const realBin = join(homedir(), '.dreamcontext', 'bin');
   const cf = existsSync(realBin) ? readdirSync(realBin).find((f) => f.startsWith('cloudflared')) : undefined;
-  if (cf) symlinkSync(join(realBin, cf), join(HOME, '.dreamcontext', 'bin', cf));
+  if (cf) copyFileSync(join(realBin, cf), join(HOME, '.dreamcontext', 'bin', cf), constants.COPYFILE_FICLONE);
   writeFileSync(join(HOME, '.dreamcontext', 'agent-ui.json'), JSON.stringify({ enabled: true, defaultAgent: 'claude', autoTitle: false, chatView: true, screenMigrated: true }));
   cli(['init', '-y', '--name', 'proj', '--description', 'A scratch project for the fixed App link check'], PROJ);
   const r = cli(['vaults', 'add', 'proj', PROJ]);
@@ -400,16 +404,16 @@ async function startOtherSite() {
 }
 
 // ─── The dashboard server ─────────────────────────────────────────────────────────────────
-async function startServer(port, edgeShimPort) {
+async function startServer(port, edgeShimPort, { realTunnel = false } = {}) {
   const PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath), join(HOME, '.local', 'bin')].join(':');
   const env = { ...process.env };
-  for (const k of ['DREAMCONTEXT_PARENT_PID', 'DREAMCONTEXT_SERVER_PID', 'DREAMCONTEXT_TAB_SESSION', 'DREAMCONTEXT_APP_RUNNER']) delete env[k];
+  for (const k of ['DREAMCONTEXT_PARENT_PID', 'DREAMCONTEXT_SERVER_PID', 'DREAMCONTEXT_TAB_SESSION', 'DREAMCONTEXT_APP_RUNNER', 'DREAMCONTEXT_VERIFY_REAL_TUNNEL']) delete env[k];
   const srv = track(spawn(process.execPath, [CLI, 'dashboard', '--no-open', '-p', String(port)], {
     cwd: PROJ,
     env: {
       ...env, HOME, PATH, DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_MAC_VERIFY_POWER_LOG: POWER_LOG,
       DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL: '1', DREAMCONTEXT_EDGE_URL: `http://127.0.0.1:${edgeShimPort}`,
-      DREAMCONTEXT_OWNER_KEY_STDIN: '1',
+      DREAMCONTEXT_OWNER_KEY_STDIN: '1', ...(realTunnel ? { DREAMCONTEXT_VERIFY_REAL_TUNNEL: '1' } : {}),
     },
     stdio: ['pipe', 'pipe', 'pipe'],
   }), 'server');
@@ -450,6 +454,24 @@ function hostRecord(appHash) {
   return null;
 }
 
+/** The chain of a live ticket (`?i=`) of an App, from the store. */
+function ticketChain(appHash, ticket) {
+  const id = crypto.createHash('sha256').update(ticket ?? '').digest('hex');
+  return hostRecord(appHash)?.tickets?.find((t) => t.idSha256 === id)?.chain ?? null;
+}
+/** The home token (`<chain>.<mac>`) in an installed App's URL, or null. */
+const homeTokenIn = (u) => /\?h=([A-Za-z0-9_-]{12}\.[A-Za-z0-9_-]{43})$/.exec(u ?? '')?.[1] ?? null;
+/** The base host's rule while the phone can come in: the phone listener on loopback. */
+const PHONE_RULE = /^http:\/\/127\.0\.0\.1:\d+$/;
+/** The service the lease's cloudflared config routes `host` to, or null when it has no rule. */
+function leaseRule(host) {
+  try {
+    const lines = readFileSync(join(MAC_DIR, 'cloudflared-lease.yml'), 'utf8').split('\n').map((l) => l.trim());
+    const at = lines.indexOf(`- hostname: ${host}`);
+    return at < 0 ? null : /^service: (.+)$/.exec(lines[at + 1] ?? '')?.[1] ?? null;
+  } catch { return null; }
+}
+
 // ─── Browser helpers ──────────────────────────────────────────────────────────────────────
 const STANDALONE = () => {
   Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true });
@@ -487,12 +509,12 @@ const appTitle = async (p, app) => {
 };
 async function openApp(p, app, ms = 15000) { return until(async () => (await appTitle(p, app)) && new URL(p.url()).pathname === '/', ms); }
 
-/** D19 Z3: App code on `/` sees no door credential in history, activation or referrer. */
+/** D19 Z3: App code on `/` sees no door credential (ticket, home token, link) in history, activation or referrer. */
 async function doorIsolated(p, label) {
   const probe = await p.evaluate(() => window.__probe ?? null).catch(() => null);
   const urls = probe ? [...(probe.entries ?? []), probe.from ?? '', probe.referrer ?? '', probe.href] : [];
-  const leak = urls.filter((u) => /[?&]i=|\/k\/|[?&]link=/.test(u));
-  report.check(`3 door isolation (${label}): no ?i= and no /k/ in navigation.entries(), activation.from or document.referrer${probe && !probe.hasNav ? ' (no Navigation API here: referrer and href only)' : ''}`,
+  const leak = urls.filter((u) => /[?&][ih]=|\/k\/|[?&]link=/.test(u));
+  report.check(`3 door isolation (${label}): no ?i=, no ?h= and no /k/ in navigation.entries(), activation.from or document.referrer${probe && !probe.hasNav ? ' (no Navigation API here: referrer and href only)' : ''}`,
     !!probe && leak.length === 0, JSON.stringify({ probe, leak }));
 }
 async function wsOpen(p) { return p.evaluate(() => window.__ws()).catch((e) => String(e)); }
@@ -657,12 +679,17 @@ async function main() {
       const href = await phone.locator('link[rel="manifest"]').getAttribute('href').catch(() => null);
       const man = href ? await (await fetch(`${sA.origin}${href}`)).json().catch(() => null) : null;
       startUrl = man?.start_url ?? null;
-      report.check('1 manifest: the App\'s name, start_url /__share/install?i=, scope /, display standalone, icons with ?i=',
-        man?.name === APP_A.name && /^\/__share\/install\?i=[A-Za-z0-9_-]{43}$/.test(startUrl ?? '') && man.scope === '/' && man.display === 'standalone'
-        && Array.isArray(man.icons) && man.icons.length >= 2 && man.icons.every((i) => /\?i=/.test(i.src)), JSON.stringify(man));
+      // The home token, never the page's ticket: that one is single-use and gone by a later launch (92353b3cc).
+      const home = homeTokenIn(startUrl);
+      report.check('1 manifest: the App\'s name, start_url /__share/install?h=<home token>, scope /, display standalone, icons with the same ?h=',
+        man?.name === APP_A.name && !!home && startUrl === `/__share/install?h=${home}` && man.scope === '/' && man.display === 'standalone'
+        && Array.isArray(man.icons) && man.icons.length >= 2 && man.icons.every((i) => homeTokenIn(i.src) === home), JSON.stringify(man));
       const icon = man?.icons?.[0] ? await fetch(`${sA.origin}${man.icons[0].src}`) : null;
       report.check('1 the icon answers a PNG', icon?.status === 200 && /image\/png/.test(icon.headers.get('content-type') ?? ''), String(icon?.status));
-      report.check('1 the install page URL and the manifest start_url carry the same ticket', new URL(installOwnerHref).search === new URL(startUrl, sA.origin).search);
+      const ticket = new URL(installOwnerHref).searchParams.get('i');
+      const chainOfTicket = ticketChain(hashA, ticket);
+      report.check('1 the install page\'s ticket and the manifest\'s home token name the same device chain, and the ticket is not in the manifest',
+        !!chainOfTicket && home?.split('.')[0] === chainOfTicket && !JSON.stringify(man).includes(ticket), JSON.stringify({ chainOfTicket, home }));
       // "Şimdi kullan" (branch 3): strip, then the App.
       await phone.locator('#use').click();
       report.check('1 "Şimdi kullan" opens the App', await openApp(phone, APP_A), phone.url());
@@ -676,6 +703,7 @@ async function main() {
     if (sA && startUrl) {
       await ownerApp.goto(`${sA.origin}${startUrl}`, { waitUntil: 'domcontentloaded' });
       report.check('1 the standalone launch with the ticket gets its own session and opens the App', await openApp(ownerApp, APP_A, 20000), `${ownerApp.url()} | ${(await bodyText(ownerApp)).slice(0, 200)}`);
+      await doorIsolated(ownerApp, 'after a Home Screen launch');
       const owners = sessionsOf(hashA).filter((s) => s.kind === 'owner');
       report.check('1 one owner chain, two sibling sessions (the phone\'s browser + the installed App)', owners.length === 2 && new Set(owners.map((s) => s.chain)).size === 1, JSON.stringify(owners.map((s) => ({ c: s.chain, i: s.installed }))));
       for (const [label, url] of [['manifest start_url', startUrl], ['page-URL', new URL(installOwnerHref).pathname + new URL(installOwnerHref).search]]) {
@@ -880,9 +908,17 @@ async function main() {
 
     // ── 6: lifecycle ──────────────────────────────────────────────────────────────────────
     step('6: lifecycle: Return, close, reopen, Stop/Start, renew, Çıkar');
+    const baseHost = `${slug}.${ZONE}`;
+    const ruleBefore = leaseRule(baseHost);
     await api(port, 'POST', '/api/handsfree/mac/stop', {});
     report.check('6 Return: hands-free off', await until(async () => (await api(port, 'GET', '/api/handsfree/mac/status', null, false)).json.phase === 'off', 15000));
-    report.check('6 Return: the base host left, the App host stayed', await until(async () => !leaseHosts().includes(`${slug}.${ZONE}`) && leaseHosts().includes(hostA), 10000), JSON.stringify(leaseHosts()));
+    // D5 (session.ts stop): Return ends the run, never a paired phone's link. The way in closes when the
+    // last kept phone is signed out, checked after the restart below.
+    await sleep(1500);
+    const afterStop = (await api(port, 'GET', '/api/handsfree/mac/status', null)).json;
+    report.check('6 Return: the paired phone keeps its address (same rule, link up) and the App host stayed',
+      PHONE_RULE.test(ruleBefore ?? '') && leaseRule(baseHost) === ruleBefore && afterStop.phone?.phase === 'up' && leaseHosts().includes(baseHost) && leaseHosts().includes(hostA),
+      JSON.stringify({ ruleBefore, ruleAfter: leaseRule(baseHost), phone: afterStop.phone, hosts: leaseHosts() }));
     ownerApp = await ownerAppCtx.newPage();
     watch(ownerApp, 'owner-app-after-return');
     await ownerApp.goto(`${sA.origin}/`, { waitUntil: 'domcontentloaded' });
@@ -1041,11 +1077,20 @@ async function main() {
     watch(afterRestart, 'owner-after-restart');
     report.check('6 restart: the owner\'s installed App opens (persisted session)', await until(async () => { await afterRestart.goto(`${sA.origin}/`, { waitUntil: 'domcontentloaded' }); return appTitle(afterRestart, APP_A); }, 30000, 1500), (await bodyText(afterRestart)).slice(0, 160));
 
+    // The last kept phone signed out: the base host stops reaching the phone listener (a bare 503 while an
+    // App host needs the base record, else no record at all); the shared App stays live.
+    const upAgain = await until(async () => PHONE_RULE.test(leaseRule(baseHost) ?? ''), 20000);
+    const signedOut = await api(port, 'POST', '/api/handsfree/mac/devices/revoke-all', {});
+    const wayInClosed = () => (leaseHosts().includes(baseHost) ? leaseRule(baseHost) === 'http_status:503' : leaseRule(baseHost) === null);
+    report.check('6 the last phone signed out: the base host no longer reaches the phone, the shared App host stays',
+      upAgain && signedOut.status === 200 && await until(async () => wayInClosed() && leaseHosts().includes(hostA) && appListenerPort() !== null, 15000),
+      JSON.stringify({ upAgain, signedOut, rule: leaseRule(baseHost), hosts: leaseHosts() }));
+
     // ── 9: quick fallback with the edge down ───────────────────────────────────────────────
     step('9: the edge down: a handed-out link stays itself (D13); a never-shared App falls back to quick and says why');
     await stopServer(server, port);
     shimCtx.down = true;
-    server = await startServer(port, shim.port);
+    server = await startServer(port, shim.port, { realTunnel: true });
     await sleep(3000);
     const rb = await api(port, 'POST', '/api/shares', { kind: 'app', vault: 'proj', slug: APP_B.slug, password: null });
     const rbLink = rb.json.id ? (await api(port, 'POST', `/api/shares/${rb.json.id}/reveal`, {})).json.link : null;
