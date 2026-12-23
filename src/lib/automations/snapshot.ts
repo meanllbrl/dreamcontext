@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { nameData } from './name-data.js';
 import { dirname, join } from 'node:path';
 import { listAutomations, listRunSidecars, readAutomationCache } from './store.js';
 import { listAgentTargets } from '../agents/store.js';
@@ -176,7 +177,8 @@ export function buildAutomationsSnapshot(
         } else {
           if (event.status === 'failed' || event.status === 'timeout') hasFailure = true;
           const age = relativeAge(event.finishedAt, now);
-          const reason = event.error ? ` — ${event.error}` : '';
+          // One line: a stored error may quote a title or a tool's output.
+          const reason = event.error ? ` — ${event.error.replace(/\s+/g, ' ').trim()}` : '';
           recentLines.push(`- ${manifest.slug}: ${event.status.toUpperCase()} — ${age}${reason}`);
         }
       }
@@ -207,10 +209,8 @@ export function buildAutomationsSnapshot(
     // signal about something OWED cannot expire on a clock.
     const question = pendingQuestion(contextRoot, manifest.slug);
     if (question) {
-      const asked =
-        question.question.length > 120 ? `${question.question.slice(0, 119).trimEnd()}…` : question.question;
       reviewLines.push(
-        `- ${manifest.slug}: waiting for your verdict — "${asked}" (${relativeAge(question.createdAt, now)}); ` +
+        `- ${manifest.slug}: waiting for your verdict — ${nameData(question.question, 120)} (${relativeAge(question.createdAt, now)}); ` +
         `it will not run again until you answer — \`dreamcontext automations questions ${manifest.slug}\``,
       );
     }
@@ -242,7 +242,7 @@ export function buildAutomationsSnapshot(
     }
     if (runVerdict.approved) continue;
     if (target.bindings.length > 0 && checkApproval(projectRoot, target, opts.home, 'identity').approved) continue;
-    agentLines.push(`- agent ${target.slug}: ${target.agentTitle || target.title} needs approval on the AI Team page`);
+    agentLines.push(`- agent ${target.slug}: ${nameData(target.agentTitle || target.title)} needs approval on the AI Team page`);
   }
   blockedLines.push(...agentLines);
   // Teammates' agents and routines: ONE line, no names, nothing to do here (B1-4).

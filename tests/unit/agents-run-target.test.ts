@@ -107,7 +107,7 @@ describe("runAutomation picks the target, and an agent's call target needs a dir
       home, spawnImpl: spawn.impl, now: () => NOW, fireAt: NOW, target: 'agent',
     });
     expect(outcome.status).toBe('blocked');
-    expect(outcome.error).toContain('Scout needs approval on the AI Team page');
+    expect(outcome.error).toContain('"Scout" needs approval on the AI Team page');
     expect(outcome.error).not.toContain('automations approve');
     expect(outcome.error).not.toContain('agents approve');
     expect(spawn.calls).toHaveLength(0);

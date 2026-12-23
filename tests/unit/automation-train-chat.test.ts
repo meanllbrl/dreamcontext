@@ -88,9 +88,9 @@ describe('trainTabTitle', () => {
 describe('trainKickoffPrompt', () => {
   it('binds the session to the automation and names its playbook', async () => {
     const { trainKickoffPrompt } = await prompts();
-    const p = trainKickoffPrompt(ARGS.slug, ARGS.automationTitle);
+    const p = trainKickoffPrompt(ARGS.slug);
     expect(p).toContain(ARGS.slug);
-    expect(p).toContain(ARGS.automationTitle);
+    expect(p).not.toContain(ARGS.automationTitle);
     expect(p).toContain('bound to');
     expect(p).toContain(`_dream_context/automations/${ARGS.slug}.md`);
     expect(p).toContain(`dreamcontext automations pattern ${ARGS.slug}`);
@@ -98,14 +98,14 @@ describe('trainKickoffPrompt', () => {
 
   it('routes the result through automations learn --playbook-file, after a yes', async () => {
     const { trainKickoffPrompt } = await prompts();
-    const p = trainKickoffPrompt(ARGS.slug, ARGS.automationTitle);
+    const p = trainKickoffPrompt(ARGS.slug);
     expect(p).toContain(`dreamcontext automations learn ${ARGS.slug} --playbook-file`);
     expect(p).toMatch(/write nothing until I say yes/i);
   });
 
   it('never points the result at knowledge/patterns', async () => {
     const { trainKickoffPrompt } = await prompts();
-    const p = trainKickoffPrompt(ARGS.slug, ARGS.automationTitle);
+    const p = trainKickoffPrompt(ARGS.slug);
     expect(p).not.toContain('knowledge/patterns');
     expect(p).not.toContain('knowledge create');
     expect(p).not.toContain('kind:pattern');
@@ -113,7 +113,7 @@ describe('trainKickoffPrompt', () => {
 
   it('is plain words: no em dashes, and short enough to inline', async () => {
     const { trainKickoffPrompt, promptFitsInline } = await prompts();
-    const p = trainKickoffPrompt(ARGS.slug, ARGS.automationTitle);
+    const p = trainKickoffPrompt(ARGS.slug);
     expect(p).not.toContain('—');
     expect(promptFitsInline(p)).toBe(true);
   });

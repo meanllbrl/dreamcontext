@@ -783,12 +783,14 @@ describe('member bots (D10, criterion 10)', () => {
   });
   afterEach(async () => { await mhub.stop(); });
 
-  it('answers under its public title through the same runner; its prompt and soul never reach the room; Onayla goes to the member\'s Super', async () => {
+  it('answers through the same runner, named to its model by its slug; its prompt and soul never reach the room; Onayla goes to the member\'s Super', async () => {
     answers.push({ say: '', request: { summary: 'Bütçeyi düşürmek.' } });
     tg.push(MTOKEN, { message: { message_id: 77, date: 1, chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false, first_name: 'Can' }, text: `@${MBOT} bütçeyi düşür`, entities: [{ type: 'mention', offset: 0, length: MBOT.length + 1 }] } });
     await vi.waitFor(() => expect(mcalls).toHaveLength(1), { timeout: 5000 });
     const sys = mcalls[0].args[mcalls[0].args.indexOf('--system-prompt') + 1];
-    expect(sys).toContain('UA Yöneticisi');
+    // The bot's name in the group is its title; its model reads the slug (a title changes without a card).
+    expect(sys).toContain('Sen ua-manager (');
+    expect(sys).not.toContain('UA Yöneticisi');
     expect(mcalls[0].args.join('\n')).not.toContain('GIZLI-TALIMAT-MARKER');
     expect(mcalls[0].args.join('\n')).not.toContain('GIZLI-RUH-MARKER');
     expect(mcalls[0].opts.cwd).toContain(join('ua-manager', 'rooms'));

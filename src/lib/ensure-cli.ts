@@ -1,3 +1,4 @@
+import { ensureAppCliOnShellPath, onAppRuntime } from './app-cli-path.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join, sep } from 'node:path';
@@ -111,6 +112,14 @@ export async function ensureCliInstalled(
   const probe = await runner(CLI_PROBE_SCRIPT, 15_000);
   if (probe.ok && probe.stdout.trim()) {
     return { status: 'present' };
+  }
+
+  // The desktop app carries its own CLI: its launcher goes on the PATH, never an npm copy.
+  if (onAppRuntime()) {
+    const fix = ensureAppCliOnShellPath({ globalCli: '' });
+    return fix && (fix.wrote.length || fix.alreadyConfigured.length)
+      ? { status: 'installed' }
+      : { status: 'failed', message: "Could not put the app's dreamcontext command on your PATH. Open the app from Applications and try again." };
   }
 
   // Need npm to install it.

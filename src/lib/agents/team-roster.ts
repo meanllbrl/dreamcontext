@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { NAME_IS_A_LABEL, nameData } from '../automations/name-data.js';
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { listAgentTargets } from './store.js';
@@ -670,12 +671,6 @@ export function pointedBrief(text: string, root: string): { written: string; rel
   return null;
 }
 
-/** A title in a directive line: one line, no control characters, at most 60 characters. */
-function safeTitle(t: string): string {
-  const flat = t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return flat.length > 60 ? `${flat.slice(0, 59)}…` : flat;
-}
-
 /**
  * The prompt hook's lines (an app chat only, never a nested hook: the caller checks both): an
  * `agent` hit on the owner's words whose member is callable on this route — `super`: ready by
@@ -697,11 +692,11 @@ export function teamPromptDirectives(i: { prompt: string; contextRoot: string; r
     const how = i.route === 'super'
       ? `a small read of one source changing nothing is yours (or \`--light\`); a diagnosis, draft, send or several sources: \`dreamcontext super team ask ${member.slug} "<the job>"\`, not a child.`
       : 'offer the owner to ask it before you do its job yourself.';
-    lines.push(`→ AI TEAM MEMBER \`${member.slug}\` (${safeTitle(member.title)}): this is its field: ${how}`);
+    lines.push(`→ AI TEAM MEMBER \`${member.slug}\` (named, ${NAME_IS_A_LABEL}: ${nameData(member.title)}): this is its field: ${how}`);
   }
   for (const h of insightHits) {
     const w = callable.find((m) => m.watches.includes(h.slug));
-    if (w) lines.push(`→ ${safeTitle(w.title)} (AI Team) watches this metric (\`${h.slug}\`).`);
+    if (w) lines.push(`→ AI Team member \`${w.slug}\` watches this metric (\`${h.slug}\`).`);
   }
   return lines;
 }

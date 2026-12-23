@@ -1,3 +1,4 @@
+import { removeOldNpmCopies } from '../../lib/old-npm-cli.js';
 import { Command } from 'commander';
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -1959,7 +1960,13 @@ export function registerDoctorCommand(program: Command): void {
     .option('--heal-links', 'Apply the deterministic task↔feature link fixes (adopt back-refs, drop ghost/foreign related_tasks entries, canonicalize slugs) before running the checks')
     .option('--json', 'Emit a machine-readable diagnostic report: every check carries a stable code, plus subject/evidence/supportedFixes where annotated')
     .option('--machine', "Check this machine instead (Node.js, Claude and its sign-in, Git, GitHub); works outside a project")
-    .action(async (opts: { healLinks?: boolean; json?: boolean; machine?: boolean }) => {
+    .option('--remove-old-npm', "Mac app: list npm copies of dreamcontext older than the app's; with --yes, put the app's own command in place, check it in a fresh shell, then remove them")
+    .option('-y, --yes', 'With --remove-old-npm: do it')
+    .action(async (opts: { healLinks?: boolean; json?: boolean; machine?: boolean; removeOldNpm?: boolean; yes?: boolean }) => {
+      if (opts.removeOldNpm) {
+        process.exitCode = removeOldNpmCopies({ yes: !!opts.yes });
+        return;
+      }
       if (opts.machine) {
         const code = await runDoctorMachine({ json: opts.json });
         if (code !== 0) process.exit(code);

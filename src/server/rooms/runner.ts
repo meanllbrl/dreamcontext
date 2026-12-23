@@ -61,7 +61,7 @@ import {
   ROOM_LINES, approvedTurnText, asShown, authorLabel, batchWords, consentable, foldBatch, lateFilesTurnText, oneLine, redactPaths, requestIdFrom, roomCard, stripHidden, type RoomLine,
 } from '../../lib/telegram/rooms.js';
 import { type ButtonRecord } from '../../lib/telegram/contract.js';
-import { identityFor } from '../telegram/identity.js';
+import { roomIdentity } from '../telegram/identity.js';
 import { appChatRefusal } from '../../lib/apps/chat-store.js';
 import { telegramOwnText, type ActiveBinding, type TelegramHub } from '../telegram/hub.js';
 import type { SuperId } from '../../lib/super/types.js';
@@ -605,13 +605,12 @@ export class RoomRunner {
     try {
       const said = batch.map((l) => l.text).join('\n');
       const memory = await (this.deps.memory ?? roomRecallBlock)(root, said, brainReal).catch(() => '');
-      const ident = identityFor({ scope: ab.scope, target: ab.target, contextRoot: root, projectName: ab.projectName ?? '' }, this.hub.home);
+      const who = roomIdentity({ scope: ab.scope, target: ab.target, contextRoot: root, projectName: ab.projectName ?? '' }, this.hub.home);
       const dirs = roomDirs(ab.scope, ab.target, c.key, this.hub.home);
       const mcp = this.roomMcp(c, root, dirs.base);
       const nonce = randomBytes(6).toString('hex');
       const system = roomSystemPrompt({
-        botName: ident?.name ?? (ab.target === 'super' ? 'Super' : ab.target),
-        roleLine: ab.target === 'super' ? '' : ident?.shortDescription ?? '',
+        ...who,
         roomTitle: title,
         brainReal,
         person: { label: last.author, lines: judgeLines(p), nonce, ...(once ? { once } : {}) },

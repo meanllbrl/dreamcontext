@@ -19,6 +19,7 @@ Stable release: files in Slack.
 - **Change a routine in place.** `dreamcontext automations edit` now takes a new title, job or prompt, schedule and mode, and shows before and after. History and thread stay, so a routine no longer has to be deleted and made again. When an agent changes what a routine does, it still waits for your approval.
 - **Routines are set up with more care.** Before an agent creates one, it picks a fitting model, says when a run stops and what it does without asking, and asks whether paid tools may be used.
 - **Two designer starts for a new AI Team member.** Variation designer proposes what stays, what changes and the estimated cost before it makes anything. Pre-delivery check looks over a finished image or video before you hand it off.
+- **An old npm copy no longer gets in the way (Mac app).** Chats the app opens use the app's own version even when an older `dreamcontext` from npm is installed. The agent tells you when there is one and removes it on your yes, after checking that the app's own command works in a new Terminal.
 
 ## [0.50.9] - 2026-12-22
 

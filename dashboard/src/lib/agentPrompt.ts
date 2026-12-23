@@ -141,13 +141,15 @@ export function developKickoffPrompt(taskSlug: string): string {
  * through `automations learn --playbook-file`, which also refuses when learning is off.
  * Never the project's knowledge/patterns: nothing an automation runs ever reads those.
  *
+ * The automation is named by its slug, never its title: an agent can change the title without
+ * the owner's card, so it is not text a prompt may carry.
+ *
  * PURE. `slug` comes from the automation's own summary. Flattened to one paragraph by the
  * server's `sanitizePrompt`, so no line structure is load-bearing.
  */
-export function trainKickoffPrompt(slug: string, automationTitle: string): string {
-  const title = automationTitle.trim() || slug;
+export function trainKickoffPrompt(slug: string): string {
   return [
-    `This Train Me session is bound to the automated agent "${title}" (automation \`${slug}\`).`,
+    `This Train Me session is bound to the automation \`${slug}\`.`,
     `What you learn here is that automation's own playbook. Its current playbook is the \`## Pattern\` section of \`_dream_context/automations/${slug}.md\`;`,
     `read it first with \`dreamcontext automations pattern ${slug}\` and ask me what to train it on.`,
     'Then train as usual: rounds of cards, your predictions before each round, only the misses shown after.',

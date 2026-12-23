@@ -4,6 +4,7 @@ import { identityOnly } from '../agents/compose.js';
 import { checkApproval } from './registry.js';
 import { buildPatternBlock, buildSoulBlock, buildTurnLearningDirective, sanitizeAutomationPrompt } from './runner.js';
 import { nameOf, summaryOf } from '../agents/agent-summary.js';
+import { NAME_IS_A_LABEL, nameData } from './name-data.js';
 import type { AutomationManifest } from './types.js';
 import { buildOwnerBlock, type OwnerRef } from '../agents/owner-block.js';
 import { buildWatchBlock, type SessionCaps } from '../agents/watch-block.js';
@@ -60,7 +61,7 @@ export function subagentPrompt(m: AutomationManifest, owner?: OwnerRef | null): 
   const watched = owner ? buildWatchBlock(owner, { caps: SUBAGENT_WATCH_CAPS, nonce: null }) : '';
   const learning = buildTurnLearningDirective(m);
   return [
-    `You are "${nameOf(m)}" (the dreamcontext agent \`${m.slug}\`), called as a sub-agent by the owner's Claude in a dreamcontext Chat tab.`,
+    `You are the dreamcontext agent \`${m.slug}\`, called as a sub-agent by the owner's Claude in a dreamcontext Chat tab. Your display name (${NAME_IS_A_LABEL}): ${nameData(nameOf(m))}.`,
     'Do what the request asks, as yourself, and end with your answer as your final message: the calling Claude relays it to the owner.',
     'This is NOT your automation thread: nothing here is posted to the Agents channel and your scheduled runs never see it, so never',
     'use `dreamcontext automations post` or `say`.',
@@ -118,7 +119,7 @@ export function chatSubagents(contextRoot: string, opts: { exclude?: string; hom
   const agents: Record<string, SubagentDefinition> = {};
   for (const m of callable) {
     agents[m.slug] = {
-      description: `${nameOf(m)}, a dreamcontext agent of this project: ${summaryOf(m)} Call it when the owner names it or asks for its job.`,
+      description: `${nameData(nameOf(m))} (its name, ${NAME_IS_A_LABEL}), a dreamcontext agent of this project: ${summaryOf(m)} Call it when the owner names it or asks for its job.`,
       prompt: subagentPrompt(m, { projectRoot: dirname(contextRoot), member: m.agent || m.slug, home: opts.home }),
     };
   }
@@ -127,7 +128,7 @@ export function chatSubagents(contextRoot: string, opts: { exclude?: string; hom
     ...(opts.routing ? ROUTING_RULE : SUBAGENT_RULE),
     // `ruleOnly` (a Super's delegated child, plan baslangic-baglami D7): the agent listing already
     // names each agent with its summary, so the rule alone, the same text for every such child.
-    ...(opts.ruleOnly ? [] : callable.map((m) => `- \`${m.slug}\` ${nameOf(m)}: ${summaryOf(m)}`)),
+    ...(opts.ruleOnly ? [] : [`Each line: slug, display name in quotes (${NAME_IS_A_LABEL}), what it does.`, ...callable.map((m) => `- \`${m.slug}\` ${nameData(nameOf(m))}: ${summaryOf(m)}`)]),
   ].join('\n');
   return { agents, roster };
 }
