@@ -531,10 +531,10 @@ async function main() {
       };
       const vr = viewer.getBoundingClientRect();
       const area = vr.width * vr.height;
-      const frame = viewer.querySelector('.pdf-viewer-frame');
+      const frame = viewer.querySelector('.pdf-pages');
       const stage = viewer.querySelector('.pdf-viewer-stage');
       const slabs = [...viewer.querySelectorAll('*')]
-        .filter((el) => !el.closest('.pdf-viewer-frame'))
+        .filter((el) => !el.closest('.pdf-pages'))
         .map((el) => ({ el, l: lum(getComputedStyle(el).backgroundColor), r: el.getBoundingClientRect() }))
         .filter((x) => x.l !== null && x.l > 0.9 && (x.r.width * x.r.height) > area / 2)
         .map((x) => `${x.el.className} ${Math.round(x.r.width)}x${Math.round(x.r.height)} L=${x.l}`);

@@ -20,7 +20,8 @@ const LOGIN_MARK = '__DC_LOGIN_PATH__';
 const LOGIN_TIMEOUT_MS = 5_000;
 /** A failed login-shell read is retried this much later, never on every poll. */
 const LOGIN_RETRY_MS = 5 * 60_000;
-const LOGIN_SCRIPT = `printf '\\n${LOGIN_MARK}%s\\n' "$PATH"`;
+/** Prints the login shell's PATH; read it with {@link parseLoginPath}. */
+export const LOGIN_SCRIPT = `printf '\\n${LOGIN_MARK}%s\\n' "$PATH"`;
 
 export interface ToolSearch {
   readonly home?: string;
@@ -163,6 +164,17 @@ export function loginShellPath(env: NodeJS.ProcessEnv = process.env): string | n
   const r = spawnSync(shellOf(env), ['-ilc', LOGIN_SCRIPT], { env, encoding: 'utf-8', timeout: LOGIN_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] });
   remember(env, r.status === 0 ? parseLoginPath(r.stdout ?? '') : null);
   return login!.value;
+}
+
+/**
+ * {@link loginShellPath} for a caller that can wait: a remembered answer, else the shell is asked
+ * and awaited (never "null because it is still warming"). A failure is asked again later.
+ */
+export async function loginShellPathAsync(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  if (process.platform === 'win32') return null;
+  const key = loginKey(env);
+  if (!(login?.key === key && (login.value !== null || Date.now() - login.at < LOGIN_RETRY_MS))) await warmLoginPath(env);
+  return login?.key === key ? login.value : null;
 }
 
 export function resetToolFinderForTests(): void {

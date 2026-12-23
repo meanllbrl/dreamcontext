@@ -3,7 +3,7 @@ import { useSeenPosts, type SeenItem } from '../../hooks/useSeenPosts';
 import { useI18n } from '../../context/I18nContext';
 import { ThreadFace, ThreadPostMessage, type ThreadRowAuthor } from './ThreadMessage';
 import {
-  channelDisplay, fileCard, handedLine, hhmm, initials, isHidden, kindLabel, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
+  channelDisplay, handedLine, hhmm, initials, isHidden, kindLabel, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
   firstUnreadRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply,
 } from './threadsModel';
 import { useUnreadLanding } from '../../hooks/useChatScroller';
@@ -169,7 +169,6 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
             if (it.kind === 'day') return <div key={it.key} className="th-day"><span>{it.label}</span></div>;
             if (it.kind === 'new') return <div key={it.key} className="th-new" data-testid="threads-new-line"><span>{t('threads.new')}</span></div>;
             const post = it.post;
-            const files = (post.files ?? []).map((path) => ({ path, ...fileCard(path) }));
             return (
               <ThreadPostMessage
                 key={it.key}
@@ -178,7 +177,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
                 at={hhmm(post.at)}
                 title={post.titleInBody ? undefined : post.title}
                 body={post.body}
-                files={files}
+                files={post.files}
                 priority={post.priority === 'priority'}
                 unread={post.unread}
                 seen={{ ref: post.ref, lastId: post.lastId }}

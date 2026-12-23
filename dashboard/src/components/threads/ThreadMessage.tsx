@@ -1,16 +1,18 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { MarkdownPreview } from '../core/MarkdownPreview';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { projectLogoUrl } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
 import { threadsBody } from './threadsBody';
 import { threadFilePath } from './threadsModel';
-import { useClickablePaths } from '../sleepy/chat/chatEntities';
+import { AnswerBody } from '../sleepy/chat/AnswerBody';
+import { AnswerFiles } from '../sleepy/chat/AnswerFiles';
 import { ProjectFileViewer } from '../agents/BrainFileViewer';
-import '../sleepy/chat/cards.css';
+import { AppApiScope } from '../../context/VaultContext';
 import type { MentionRow, RowAuthor } from './threadsModel';
 
 const NO_ROWS: readonly MentionRow[] = [];
+const NO_FILES: readonly string[] = [];
 
 /** The author of a Threads row: a face, a name, the AGENT tag and where it is from (`gem`: the
  *  Super; `owner`: his own words, no AGENT tag; `from`: "Harbor", "dreamcontext team"). */
@@ -55,10 +57,43 @@ export function ThreadFace({ author, size = 36 }: { author: ThreadRowAuthor; siz
 }
 
 /**
+ * What a Threads message says and carries, the one piece the feed, the thread panel and the phone's
+ * conversation draw: the body made safe HERE and only here (`threadsBody`: a post is data, C1) in the
+ * chat's own reading style (`AnswerBody`), then its files as the chat draws them (`AnswerFiles`). A
+ * file, named in the words or attached, is read from the project the post came from and opens there.
+ */
+export function ThreadContent({ project, body, mentions = NO_ROWS, files = NO_FILES, title }: {
+  project: string | null;
+  /** The body as its author wrote it: never pre-escaped by a caller. */
+  body: string;
+  mentions?: readonly MentionRow[];
+  /** The post's files, as it names them. */
+  files?: readonly string[];
+  title?: string;
+}) {
+  const shown = useMemo(() => threadsBody(body, mentions), [body, mentions]);
+  const paths = useMemo(() => files.map((f) => threadFilePath(f)), [files]);
+  const [open, setOpen] = useState<{ path: string; group: readonly string[] } | null>(null);
+  // Stable: the body's path chips bind it once.
+  const openNamed = useCallback((p: string) => setOpen({ path: threadFilePath(p, true), group: [] }), []);
+  const inner = (
+    <>
+      {shown && <AnswerBody reading onOpenFile={openNamed}><MarkdownPreview content={shown} /></AnswerBody>}
+      <AnswerFiles paths={paths} title={title ?? ''} onOpen={(path, group) => setOpen({ path, group })} />
+    </>
+  );
+  return (
+    <>
+      {project ? <AppApiScope vault={project}>{inner}</AppApiScope> : inner}
+      {open && <ProjectFileViewer project={project} path={open.path} group={open.group} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+/**
  * One Threads row (plan threads, W2), Slack's message shape: avatar, **name**, AGENT, from, time;
- * the TITLE as plain text in bold (never markdown, never HTML: a post is data, C1); the body as
- * written, made safe HERE and only here (`threadsBody`: raw HTML as text, known mentions as
- * chips) before `MarkdownPreview` draws it; file cards; and the caller's footer (kind · #channel,
+ * the TITLE as plain text in bold (never markdown, never HTML: a post is data, C1); the body
+ * and its files (`ThreadContent`); and the caller's footer (kind · #channel,
  * the replies line). A Priority post carries the warning left border and tint.
  */
 export function ThreadPostMessage({
@@ -72,7 +107,7 @@ export function ThreadPostMessage({
   body: string;
   /** The thread's mention rows, so `@<token>` draws as its chip. */
   mentions?: readonly MentionRow[];
-  files?: { path: string; name: string; type: string }[];
+  files?: readonly string[];
   footer?: ReactNode;
   priority?: boolean;
   unread?: boolean;
@@ -86,16 +121,7 @@ export function ThreadPostMessage({
   children?: ReactNode;
 }) {
   const { t } = useI18n();
-  const shown = useMemo(() => threadsBody(body, mentions), [body, mentions]);
-  // A file this row names opens HERE, in the chat's own viewers, read from the project the post
-  // came from (a post of another project names its files relative to that one).
-  const [openFile, setOpenFile] = useState<string | null>(null);
-  const textRef = useRef<HTMLDivElement | null>(null);
-  // A backticked path in the body becomes the chat's file chip (`setOpenFile` is stable, which
-  // the hook's once-per-node listener relies on).
-  useClickablePaths(textRef, (p) => setOpenFile(threadFilePath(p, true)));
   return (
-    <>
     <article
       className={`th-msg${priority ? ' is-priority' : ''}${unread ? ' is-unread' : ''}${selected ? ' is-sel' : ''}${onOpen ? ' is-openable' : ''}`}
       data-testid={testId}
@@ -104,8 +130,10 @@ export function ThreadPostMessage({
       data-seen-ref={unread && seen ? seen.ref : undefined}
       data-seen-last={unread && seen ? seen.lastId : undefined}
       onClick={onOpen ? (e) => {
-        // A link, a file card or a path chip inside the body keeps its own press.
-        if ((e.target as HTMLElement).closest('a, button, [role="button"]')) return;
+        // A link, a file or a path chip keeps its own press, and so does the viewer it opened (its
+        // clicks reach this row through React though it is not inside it).
+        const el = e.target as HTMLElement;
+        if (!e.currentTarget.contains(el) || el.closest('a, button, [role="button"], img, video, .chat-md-audio-host')) return;
         onOpen();
       } : undefined}
       onKeyDown={onOpen ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(); } : undefined}
@@ -120,32 +148,10 @@ export function ThreadPostMessage({
           <span className="th-time">{at}</span>
         </div>
         {title && <div className="th-title" data-testid="threads-post-title">{title}</div>}
-        {shown && (
-          <div className="th-text agent-msg-md" ref={textRef}>
-            <MarkdownPreview content={shown} />
-          </div>
-        )}
-        {files && files.length > 0 && (
-          <div className="th-files">
-            {files.map((f) => (
-              <button key={f.path} type="button" className="th-file" title={f.path} data-testid="threads-file"
-                onClick={() => setOpenFile(threadFilePath(f.path))}>
-                <span className="th-file-ic" aria-hidden="true">
-                  <svg viewBox="0 0 16 16" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M4 1.8h5l3 3v9.4H4z" /><path d="M9 1.8v3h3" /></svg>
-                </span>
-                <span className="th-file-txt">
-                  <span className="th-fn">{f.name}</span>
-                  <span className="th-ft">{f.type}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
+        <ThreadContent project={author.project ?? null} body={body} mentions={mentions} files={files} title={title} />
         {footer}
         {children}
       </div>
     </article>
-    {openFile && <ProjectFileViewer project={author.project ?? null} path={openFile} onClose={() => setOpenFile(null)} />}
-    </>
   );
 }

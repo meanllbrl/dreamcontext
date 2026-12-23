@@ -24,6 +24,7 @@ import { bindingDir, readBinding, readTelegramJson, scopeOfContextRoot, writeTel
 import { escapeHtml, redactSecrets } from '../telegram/format.js';
 import { TelegramTransport, type TransportOptions } from '../telegram/transport.js';
 import { memberScope } from '../agents/scope.js';
+import { ownSlackApp } from '../slack/own-app.js';
 import { readSlackApps } from '../slack/store.js';
 import { SLACK_VOICE_FILE, SlackWeb, slackUploadWhy, type FetchLike } from '../slack/web.js';
 import { voiceAnswer } from '../telegram/voice-block.js';
@@ -126,20 +127,15 @@ function botOf(input: RoutinePostInput, home: string): { scope: string; target: 
 export function slackIdentityBlock(input: { contextRoot: string; slug: string; agent: string | null; post: readonly string[]; home?: string }): string {
   if (!input.agent) return '';
   const home = input.home ?? homedir();
-  let app: { name: string } | null = null;
-  try {
-    const where = memberScope(input.contextRoot, input.agent, home);
-    const scope = where === 'global' ? 'global' : scopeOfContextRoot(input.contextRoot);
-    const own = readSlackApps(scope, home).apps?.agents[input.agent];
-    if (own?.state === 'installed') app = { name: own.name };
-  } catch { return ''; }
+  const app = ownSlackApp(input.contextRoot, input.agent, home)?.app;
   if (!app) return '';
   const places = input.post.filter((p) => p.startsWith('slack:'));
   return [
-    `SLACK: you have your own Slack app, "${app.name}". A Slack MCP tool posts under the OWNER's own Slack account, in his name, never yours: do not use one to post this routine's result or to speak as yourself (only when the owner asked for a message sent as him).`,
+    `SLACK: you have your own Slack app, "${app.name}". A Slack MCP tool posts under the OWNER's own Slack account, in his name, never yours: do not use one to post this routine's result or to speak as yourself. One that writes is stopped before it runs, unless this routine's approved prompt asks for a message in the owner's own name.`,
     places.length
       ? `Your result reaches ${places.join(', ')} through your own app by itself when the run ends: just write it.`
       : `This routine posts to no Slack channel yet. To send its result through your own app, set it with \`dreamcontext automations edit ${input.slug} --post slack:<channel id>\` (the owner approves it on its card once); never post it with a Slack MCP tool meanwhile.`,
+    'In your chat, when the owner asks you to write to another channel once, `dreamcontext super room post <#channel> "<text>"` posts it through your own app; it is not for a run.',
   ].join(' ');
 }
 

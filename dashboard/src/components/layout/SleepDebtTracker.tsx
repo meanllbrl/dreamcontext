@@ -20,6 +20,8 @@ import './SleepDebtTracker.css';
 interface SleepDebtTrackerProps {
   /** Jump to the full Sleep page (the "Show sleep details" menu item). */
   onOpen?: () => void;
+  /** Before the sleep agent's chat opens (Threads in front steps back). */
+  onRun?: () => void;
 }
 
 /**
@@ -36,7 +38,7 @@ interface SleepDebtTrackerProps {
  * actually in flight (`sleep_started_at` is set) the tracker switches to a full
  * "Sleeping 💤 z z z" state so the active sleep is unmistakable.
  */
-export function SleepDebtTracker({ onOpen }: SleepDebtTrackerProps) {
+export function SleepDebtTracker({ onOpen, onRun }: SleepDebtTrackerProps) {
   const { t: tPlain } = useI18n();
   // Memory V1 (plan hafiza-v2-ayar): a V1 project keeps 8a99127b4's "Debt" wording.
   const memory = useMemoryVersionNumber();
@@ -93,7 +95,7 @@ export function SleepDebtTracker({ onOpen }: SleepDebtTrackerProps) {
     const onDocDown = (e: MouseEvent) => {
       if (!wrapRef.current?.contains(e.target as Node)) setMenuOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setMenuOpen(false); } };
     document.addEventListener('mousedown', onDocDown, true);
     window.addEventListener('keydown', onKey, true);
     return () => {
@@ -128,6 +130,7 @@ export function SleepDebtTracker({ onOpen }: SleepDebtTrackerProps) {
 
   const runAgent = () => {
     setMenuOpen(false);
+    onRun?.();
     markSleepPending(bus, vault);
     runSleepAgent(bus);
   };

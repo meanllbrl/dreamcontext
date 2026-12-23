@@ -2309,60 +2309,6 @@
 .super-steps-rows .chat-toolcard + .chat-toolcard { margin-top: 0; }
 .super-steps-rows .chat-toolcard:hover { background: var(--color-bg-tertiary); }
 .super-steps-rows .chat-toolcard[data-status='error'] { background: var(--color-error-subtle, transparent); }
-/* The cards a Super turn put on the stage, under its answer (TurnCardTiles, owner 2026-11-08):
-   the composer's own picture chip (its accent tint and ring, cards.css `.is-sent`), set as a LOW
-   row item: a 32px thumbnail or kind icon, the name on one line, wrapping under the answer. */
-.super-turn-cards {
-  /* The answer's full width, never its widest chip's: in the presentation's narrow chat column a
-     long title ellipsizes inside the column instead of running past it (measured 2026-11-08). */
-  align-self: stretch;
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: var(--space-2) 0 var(--space-1);
-}
-.super-turn-chip { display: flex; min-width: 0; max-width: 100%; }
-/* As wide as its title needs, up to the cap; only a really long title ellipsizes (its full title on
-   hover). margin 0: the inline chip's small negative side margins, inherited here, were subtracted
-   from the chip's own width, so every title lost its last letters (measured 2026-11-08: 2.8px short). */
-.super-turn-chip .chat-cmp-hl-img {
-  display: block;
-  margin: 0;
-  max-width: min(320px, 100%);
-  height: 44px;
-  padding: 6px 12px 6px 6px;
-  line-height: 32px;
-  font-size: var(--font-size-sm);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  border-radius: var(--radius-md);
-}
-.super-turn-chip .chat-cmp-hl-thumb {
-  display: inline-block;
-  width: 32px;
-  height: 32px;
-  margin-right: var(--space-1);
-  padding: 0;
-  vertical-align: top;
-  overflow: hidden;
-  font-size: var(--font-size-base);
-  color: transparent;
-}
-.super-turn-card-closed {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: 44px;
-  padding: 0 var(--space-3);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-md);
-  color: var(--color-text-tertiary);
-  font-size: var(--font-size-xs);
-}
-.super-turn-card-closed-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); }
-
 /* An opened group's close question opens under the frame's icons. */
 .super-stage-group-ask { position: absolute; top: calc(100% + var(--space-1)); right: 0; left: auto; white-space: nowrap; z-index: var(--sz-queue); }
 /* While its close question is open, the toolbar rises above a narrow stage's sheet and tabs. */

@@ -9,6 +9,7 @@ import { MediaEmbed } from '../../sleepy/chat/MediaEmbed';
 import { PdfViewer } from '../../sleepy/chat/PdfViewer';
 import { FileActions } from '../../sleepy/chat/FileActions';
 import { CopyIcon } from '../../whiteboard/PanelIcons';
+import { pdfReaderTakes } from '../../sleepy/chat/pdfKeys';
 
 type FileEntry = Extract<TaskAssetEntry, { size: number }>;
 
@@ -71,6 +72,7 @@ export function MediaViewer({ slug, files, index, onIndex, onClose }: {
       // An image steps through ImageViewer's own `step` (its keys included): handling the
       // arrows here too would move two files per press.
       if (file?.kind === 'image') return;
+      if (pdfReaderTakes(e)) return;
       if (e.key === 'ArrowRight' && n > 1) { e.preventDefault(); go(1); }
       else if (e.key === 'ArrowLeft' && n > 1) { e.preventDefault(); go(-1); }
       else if (e.key === 'Escape' && file) { e.preventDefault(); e.stopPropagation(); onClose(); }

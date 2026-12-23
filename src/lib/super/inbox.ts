@@ -1457,8 +1457,8 @@ async function settleCarried(key: string): Promise<boolean> {
 
 /** Turns the inbox opened, until the owner's next message: the notch never announces them. */
 const eventTurns = new Set<string>();
-export function markSuperEventTurn(sessionId: string, open: boolean): void {
-  if (open) { eventTurns.add(sessionId); ownerMsgRefs.delete(sessionId); ownerMsgEntries.delete(sessionId); } else eventTurns.delete(sessionId);
+export function markSuperEventTurn(sessionId: string, open: boolean, /** it brings back somebody else's work ({@link superOthersWork}) */ others = false): void {
+  if (open) { eventTurns.add(sessionId); setOthersTurn(sessionId, others); ownerMsgRefs.delete(sessionId); ownerMsgEntries.delete(sessionId); } else eventTurns.delete(sessionId);
 }
 export function isSuperEventTurn(sessionId: string): boolean {
   return eventTurns.has(sessionId);
@@ -1530,19 +1530,68 @@ const ownerMsgAts = new Map<string, number>();
  * `ownerMsgRefs` when an event turn opens. A second message mid-turn overwrites it: the first
  * message's pictures still reach its debt (`superOwnerOwes` reads the full text).
  */
-export interface OwnerMsgEntry { ref: string; parts: string[]; at: number; words: string; /** his whole message (capped), for the effort/model grants a 300-char gist would cut off */ full: string; pictures: string[] }
+export interface OwnerMsgEntry { ref: string; parts: string[]; at: number; words: string; /** his whole message (capped), for the effort/model grants a 300-char gist would cut off */ full: string; pictures: string[]; /** The server proved the owner typed this turn (their channel request, the app, the phone, Telegram); false for somebody else's approved request, which also lands here. */ own: boolean }
 export const OWNER_MSG_WORDS_MAX = 300;
 export const OWNER_MSG_FULL_MAX = 4000;
 const ownerMsgEntries = new Map<string, OwnerMsgEntry>();
-export function noteSuperOwnerMsg(sessionId: string, ref: string | null, more: { parts?: readonly string[]; words?: string; pictures?: readonly string[] } = {}): void {
+/** Sessions whose running turn holds somebody else's request, until a turn of its own opens. */
+const othersTurns = new Set<string>();
+/** What those turns started, per session: their message refs and when each ran (a job started in a
+ *  result turn carries no ref). Memory only: after an app restart a running job's result is nobody's. */
+const othersWork = new Map<string, { refs: Set<string>; spans: { from: number; to?: number }[] }>();
+function setOthersTurn(sessionId: string, others: boolean): void {
+  if (others === othersTurns.has(sessionId)) return;
+  const w = othersWork.get(sessionId) ?? { refs: new Set<string>(), spans: [] };
+  if (others) { othersTurns.add(sessionId); w.spans = [...w.spans, { from: Date.now() }].slice(-500); }
+  else { othersTurns.delete(sessionId); w.spans[w.spans.length - 1].to = Date.now(); }
+  othersWork.set(sessionId, w);
+}
+/** Does one of these results, or an answer still owed, belong to somebody else's request: it answers
+ *  that message, or its job carries no message and was started while that request (or a result of it)
+ *  was being worked on? */
+export function superOthersWork(s: SuperState, sessionId: string, items: readonly SuperQueueItem[], owed: readonly { ref: string; child?: string; team?: string }[] = []): boolean {
+  const w = othersWork.get(sessionId);
+  if (!w) return false;
+  if (turnRefs(s, items, owed).some((r) => w.refs.has(r))) return true;
+  return [...items.map((q) => ({ child: q.sessionId, team: q.team })), ...owed].some(({ child, team }) => {
+    const job = team ? s.team.find((j) => j.id === team) : child ? s.children[child] : undefined;
+    return !!job && !job.origin && w.spans.some((x) => job.startedAt >= x.from && job.startedAt <= (x.to ?? Infinity));
+  });
+}
+/**
+ * Whose turn a message makes, for {@link noteSuperOwnerMsg}. `proof`: the server proved the owner
+ * wrote it; `ownFiles`: late files of a request they wrote; `continues` (the server goes on after a
+ * limit reset) and `cardAnswer` (a tap on a question a turn asked): the work that stopped goes on, so
+ * it stays whose it was, and one no longer known (a restart, an inbox turn in between) is not the
+ * owner's; `serverWritten`: the server's own text, which never frees a turn of somebody else.
+ */
+export function superTurnWho(sessionId: string, t: { proof: boolean; midTurn: boolean; roomRequest?: boolean; ownFiles?: boolean; data?: boolean; cardAnswer?: boolean; continues?: boolean; serverWritten?: boolean }): { own: boolean; midTurn: boolean; data: boolean; others: boolean } {
+  const wasOwn = ownerMsgEntries.get(sessionId)?.own === true;
+  const goesOn = t.continues === true || t.cardAnswer === true;
+  return {
+    own: t.proof || t.ownFiles === true || (goesOn && wasOwn),
+    midTurn: t.midTurn || goesOn || t.serverWritten === true,
+    data: t.data === true,
+    others: goesOn ? !t.proof && !wasOwn : t.roomRequest === true && !t.proof && !t.ownFiles,
+  };
+}
+export function noteSuperOwnerMsg(sessionId: string, ref: string | null, more: { parts?: readonly string[]; words?: string; pictures?: readonly string[]; own?: boolean; /** it joined a turn already running */ midTurn?: boolean; /** the owner's, but data only (a forward, a file): it leaves a running turn of theirs theirs */ data?: boolean; /** somebody else's approved request */ others?: boolean } = {}): void {
+  // Kept through everything that joins the turn: nothing in between makes it the owner's.
+  if (more.others || !more.midTurn) setOthersTurn(sessionId, more.others === true);
   if (ref) {
     const at = Date.now();
+    // The owner's words that join a turn still working on somebody else's request do not make that
+    // turn theirs: it stays the other person's until it ends.
+    const running = more.midTurn === true ? ownerMsgEntries.get(sessionId) : undefined;
+    const beside = othersTurns.has(sessionId);
+    if (beside) othersWork.get(sessionId)?.refs.add(ref);
     ownerMsgRefs.set(sessionId, ref); ownerMsgAts.set(sessionId, at);
     ownerMsgEntries.set(sessionId, {
       ref, parts: [...(more.parts ?? [])].filter((p) => MSG_REF_RE.test(p)).slice(0, 16), at,
       words: (more.words ?? '').replace(/\s+/g, ' ').trim().slice(0, OWNER_MSG_WORDS_MAX),
       full: (more.words ?? '').replace(/\s+/g, ' ').trim().slice(0, OWNER_MSG_FULL_MAX),
       pictures: [...(more.pictures ?? [])].slice(0, 8),
+      own: (more.own === true && !beside) || (more.data === true && running?.own === true && !beside),
     });
   } else { ownerMsgRefs.delete(sessionId); ownerMsgAts.delete(sessionId); ownerMsgEntries.delete(sessionId); }
 }
@@ -4878,7 +4927,7 @@ async function pumpOnce(key: string): Promise<void> {
     // Taken in the same tick the write was confirmed: every end numbered after this one is this
     // turn's (or a later one's), every end before it belongs to an earlier turn.
     const seq = endSeq;
-    markSuperEventTurn(session, true);
+    markSuperEventTurn(session, true, superOthersWork(state, session, items, owedNow));
     // A member's own question rides this turn: its ring waits for the turn's end (K9).
     for (const q of items) { const f = superFirst.get(q.id); if (f) f.batch = batch; }
     turnOrigins.set(session, turnOrigin);
@@ -7314,6 +7363,9 @@ export function _resetSuperInbox(): void {
   carried.clear();
   turnsEnded.clear();
   openBatch.clear();
+  ownerMsgEntries.clear();
+  othersTurns.clear();
+  othersWork.clear();
   noticeTurns.clear();
   agendaMovedKeys.clear();
   countedRefs.clear();

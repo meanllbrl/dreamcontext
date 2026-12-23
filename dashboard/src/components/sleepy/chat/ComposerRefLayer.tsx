@@ -99,7 +99,9 @@ export function chipIcon(att: Pick<Attachment, 'kind' | 'cardKind'>): string {
  * textarea paints them); a sent bubble draws it with `sent` (the words visible, a click opens
  * the picture). `lead` is the glyph's text (the thumbnail's room), `rest` everything after it.
  */
-export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId, sent, title, onOpen, testId, peek, media }: {
+export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId, sent, title, onOpen, testId, peek, media, lazy }: {
+  /** The picture is asked for only near the screen (a long feed of chips). */
+  lazy?: boolean;
   /** A video (its first frame with a play mark, owner 2026-12-12) or a voice note (a play disc). */
   media?: 'video' | 'voice';
   img?: string;
@@ -149,7 +151,7 @@ export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId,
           (the Mac app) never paints a background image on that inline run, so the thumbnail
           read as an empty grey box there (measured 2026-11-07; Chromium painted it). */}
       <span className="chat-cmp-hl-thumb" data-icon={shownIcon}>
-        {shownImg && <img className="chat-cmp-hl-thumb-img" src={shownImg} alt="" draggable={false} onError={() => setBroken(shownImg)} />}
+        {shownImg && <img className="chat-cmp-hl-thumb-img" src={shownImg} alt="" loading={lazy ? 'lazy' : undefined} draggable={false} onError={() => setBroken(shownImg)} />}
         {media && <span className="chat-cmp-hl-play" aria-hidden />}
         {lead}
       </span>

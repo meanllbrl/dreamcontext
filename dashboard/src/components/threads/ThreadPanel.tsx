@@ -8,7 +8,7 @@ import {
   useMarkThreadRead, useRetryThreadTargets, useThreadDetail, useThreadTargets,
 } from '../../hooks/useThreads';
 import {
-  channelDisplay, fileCard, handedLine, hhmm, ownerAuthor, ownerWentLine, ownerWentState, postChannel, rowAuthor,
+  channelDisplay, handedLine, hhmm, ownerAuthor, ownerWentLine, ownerWentState, postChannel, rowAuthor,
   threadsLines, threadsReplyCount,
   type ChannelSummary,
 } from './threadsModel';
@@ -91,7 +91,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
               title={post.titleInBody ? undefined : post.title}
               body={post.body}
               mentions={mentions.rows}
-              files={(post.files ?? []).map((path) => ({ path, ...fileCard(path) }))}
+              files={post.files}
               priority={post.priority === 'priority'}
             />
             {count > 0 && (
@@ -128,7 +128,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
                   <ThreadPostMessage key={l.key} testId="threads-thread-reply"
                     author={author}
                     at={hhmm(l.at)} body={l.text} mentions={mentions.rows}
-                    files={(l.files ?? []).map((path) => ({ path, ...fileCard(path) }))} />
+                    files={l.files} />
                 );
               }
               const r = l.reply;
@@ -136,7 +136,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
                 <ThreadPostMessage key={l.key} testId="threads-thread-reply"
                   author={rowAuthor(r.author, r.project, t)}
                   at={hhmm(r.at)} body={r.text} mentions={mentions.rows}
-                  files={(r.files ?? []).map((path) => ({ path, ...fileCard(path) }))} />
+                  files={r.files} />
               );
             })}
           </>

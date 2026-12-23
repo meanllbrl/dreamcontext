@@ -66,7 +66,16 @@ export function ViewerWindow({ path: initialPath }: { path: string }) {
     );
   }
 
-  if (readerTakesWholeWindow(path)) return <DocumentReader path={path} onOpen={open} onClose={closeOrBack} />;
+  // A board or a PDF brings its own header and starts under the title bar (`--window-top`); what is
+  // left above it is this window's bar: empty, but it still drags the window.
+  if (readerTakesWholeWindow(path)) {
+    return (
+      <>
+        <div className="viewer-window-strip" onMouseDown={startTitleBarDrag} aria-hidden="true" />
+        <DocumentReader path={path} onOpen={open} onClose={closeOrBack} />
+      </>
+    );
+  }
 
   return (
     <div className="viewer-window">

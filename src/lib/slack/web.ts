@@ -34,7 +34,30 @@ export type FetchLike = (url: string, init: { method: string; headers: Record<st
 /** Slack's own file host: the only place a file is uploaded to or downloaded from. */
 const SLACK_FILES_URL_RE = /^https:\/\/files\.slack\.com\/[^\s]*$/;
 
-/** Why a file did not go into or come from Slack: `missing_scope` = an install made before the files scopes. */
+/** A Slack file's id, as a message and `files.info` name it. */
+export const SLACK_FILE_ID_RE = /^F[A-Z0-9]{2,20}$/;
+/** `files.info` codes that mean this app may not see the file. */
+const SLACK_FILE_REFUSED: ReadonlySet<string> = new Set(['access_denied', 'no_permission', 'not_allowed', 'file_not_visible', 'not_visible', 'team_access_not_granted']);
+
+/** Why a shared file could not be read: `missing_scope` = the app was added before `files:read`;
+ *  `not_ready` = it is there but has not come yet (the only one worth another try). */
+export type SlackReadError = 'missing_scope' | 'too_large' | 'gone' | 'no_access' | 'not_ready' | 'failed';
+
+/** `files.info`'s file, the fields read here. */
+interface SlackFileObject {
+  name?: string; mimetype?: string; size?: number; mode?: string; is_external?: boolean;
+  url_private_download?: string; url_private?: string; channels?: string[]; groups?: string[];
+  shares?: { public?: Record<string, { ts?: string; thread_ts?: string }[]>; private?: Record<string, { ts?: string; thread_ts?: string }[]> };
+}
+
+/** A file as Slack has it now: `channels` it is shared in, and each share's message and thread. */
+export interface SlackFileInfo {
+  id: string; name: string; mimetype: string; size: number; url: string;
+  channels: string[];
+  places: { channel: string; threads: string[] }[];
+}
+
+/** Why a file did not go into Slack: `missing_scope` = an install made before the files scopes. */
 export type SlackFileError = 'missing_scope' | 'too_large' | 'failed';
 /** A refused upload: the kind, and Slack's own code (tokens scrubbed) when it gave one. */
 export type SlackUploadResult = { ok: true } | { ok: false; error: SlackFileError; detail?: string };
@@ -48,6 +71,24 @@ export function slackUploadWhy(r: Exclude<SlackUploadResult, { ok: true }>, appN
   if (r.error === 'missing_scope') return `the Slack app "${appName}" was added before it could post files (no files:write): the owner presses "Add to Slack again" on it in Settings › Slack, once`;
   if (r.error === 'too_large') return 'the file is too large for Slack';
   return `Slack refused the upload${r.detail ? ` (${r.detail})` : ''}`;
+}
+
+/** What `sendParts` did (see there). */
+export type SlackSent = { ok: true; sent: number; ts?: string } | { ok: false; error: string; sent: number; unknown: boolean; piece: string; ts?: string };
+
+/** Errors after which Slack may still have taken the call: no answer, or its own failure, where Slack
+ *  says part of the call may have succeeded. */
+export const slackUnanswered = (error: string): boolean => /^(?:timeout|network|http_\d+|internal_error|fatal_error|service_unavailable|request_timeout)$/.test(error);
+
+/** The name a file is uploaded under. */
+export const slackUploadName = (name: string): string => name.replace(/[\r\n/\\]/g, '_').slice(0, 120) || 'file';
+
+/** A message's letters and digits alone: Slack gives a text back with its own link marks, entities
+ *  and `:emoji:` names, so only these compare. */
+export function slackLetters(text: string): string {
+  return text.replace(/<(?:https?:|mailto:)[^|>]*\|([^>]*)>/g, '$1').replace(/<([@#!][^|>]*)\|[^>]*>/g, '<$1>')
+    .replace(/[0-9#*]\ufe0f?\u20e3|\p{Extended_Pictographic}/gu, ' ').replace(/&(?:amp|lt|gt);/g, ' ').replace(/:[a-z0-9_+-]+:/g, ' ')
+    .normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 export interface SlackWebOptions {
@@ -352,21 +393,55 @@ export class SlackWeb {
    * `botToken` is the sending agent's own: it posts under that agent's own app name and photo.
    */
   async send(kind: SlackKind, botToken: string, channel: string, text: string, o: { thread?: string } = {}): Promise<boolean> {
-    if (!(SLACK_KINDS as readonly string[]).includes(kind)) return false;
-    if (!SLACK_CHANNEL_RE.test(channel)) return false;
-    if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return false;
+    return (await this.sendParts(kind, botToken, channel, text, o)).ok;
+  }
+
+  /**
+   * {@link send} with what Slack answered: the first message's `ts` (its link), and for a send that
+   * stopped half way how many of its messages are in the channel (`sent`; `from` continues there)
+   * and the one that did not get a yes. `unknown`: Slack did not answer, so it may be in the channel.
+   */
+  async sendParts(kind: SlackKind, botToken: string, channel: string, text: string, o: { thread?: string; from?: number } = {}): Promise<SlackSent> {
+    const none = (error: string): SlackSent => ({ ok: false, error, sent: o.from ?? 0, unknown: false, piece: '' });
+    if (!(SLACK_KINDS as readonly string[]).includes(kind)) return none('bad_kind');
+    if (!SLACK_CHANNEL_RE.test(channel)) return none('bad_channel');
+    if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return none('bad_thread');
     // An agent's own words may tag people (`<@U…>`, `@Name` of a channel member); a system line never.
     const speaking = SLACK_SPEAKING_KINDS.includes(kind);
     const names = speaking && /(^|[^\p{L}\p{N}_@.])@[\p{L}\p{N}]/u.test(text) ? await this.channelNames(botToken, channel) : undefined;
     const pieces = splitSlack(slackText(text, { ...(this.home ? { home: this.home } : {}), mentions: speaking, broadcast: kind === 'room-say', ...(names ? { names } : {}) }));
-    if (!pieces.length) return false;
-    for (const piece of pieces) {
-      const r = await this.call('chat.postMessage', botToken, {
-        channel, text: piece, thread_ts: o.thread, unfurl_links: false, unfurl_media: false,
+    if (!pieces.length) return none('empty');
+    let first: string | undefined;
+    for (let i = o.from ?? 0; i < pieces.length; i++) {
+      const r = await this.call<{ ts?: string }>('chat.postMessage', botToken, {
+        channel, text: pieces[i], thread_ts: o.thread, unfurl_links: false, unfurl_media: false,
       });
-      if (!r.ok) return false;
+      if (!r.ok) return { ok: false, error: r.error, sent: i, unknown: slackUnanswered(r.error), piece: pieces[i], ...(first ? { ts: first } : {}) };
+      first ??= typeof r.ts === 'string' ? r.ts : undefined;
     }
-    return true;
+    return { ok: true, sent: pieces.length, ...(first ? { ts: first } : {}) };
+  }
+
+  /** The address of one message, or null (never a reason to call a sent message unsent). */
+  async permalink(botToken: string, channel: string, ts: string): Promise<string | null> {
+    if (!SLACK_CHANNEL_RE.test(channel) || !SLACK_TS_RE.test(ts)) return null;
+    const r = await this.call<{ permalink?: string }>('chat.getPermalink', botToken, { channel, message_ts: ts });
+    return r.ok && typeof r.permalink === 'string' && /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.slack\.com\//i.test(r.permalink) ? r.permalink : null;
+  }
+
+  /**
+   * Is this message of the bot (its text, or a file by name) in the channel since `since` (ms)? For
+   * a send Slack never answered: its `ts`, `null` = not there, `undefined` = could not be told.
+   */
+  async findOwn(botToken: string, botUserId: string, channel: string, what: { text: string } | { file: string }, since: number): Promise<string | null | undefined> {
+    const want = 'text' in what ? slackLetters(what.text) : '';
+    if (!botUserId || ('text' in what && !want)) return undefined;
+    // Half a minute early: this Mac's clock and Slack's are not the same.
+    const r = await this.history(botToken, channel, `${Math.floor(since / 1000) - 30}.000000`);
+    if (!r.ok) return undefined;
+    const hit = r.messages.filter((m) => m.user === botUserId).reverse()
+      .find((m) => ('text' in what ? slackLetters(m.text ?? '') === want : (m.files ?? []).some((f) => f.name === what.file)));
+    return hit?.ts ?? null;
   }
 
   /**
@@ -379,7 +454,7 @@ export class SlackWeb {
     if (!SLACK_CHANNEL_RE.test(channel)) return { ok: false, error: 'failed' };
     if (o.thread !== undefined && !SLACK_TS_RE.test(o.thread)) return { ok: false, error: 'failed' };
     if (!file.data.length) return { ok: false, error: 'failed' };
-    const name = file.name.replace(/[\r\n/\\]/g, '_').slice(0, 120) || 'file';
+    const name = slackUploadName(file.name);
     const got = await this.call<{ upload_url?: string; file_id?: string }>('files.getUploadURLExternal', botToken, { filename: name, length: file.data.length });
     if (!got.ok) return { ok: false, error: got.error.startsWith('missing_scope') ? 'missing_scope' : 'failed', detail: got.error };
     if (typeof got.upload_url !== 'string' || !SLACK_FILES_URL_RE.test(got.upload_url) || typeof got.file_id !== 'string') return { ok: false, error: 'failed', detail: 'no_upload_url' };
@@ -403,25 +478,81 @@ export class SlackWeb {
   }
 
   /**
-   * A file someone shared in a channel, read with the agent's bot token (`files:read`). Only from
-   * Slack's file host, at most `maxBytes`. Slack answers an install without the scope with its
-   * sign-in page (HTML), never the file: that is `missing_scope`.
+   * What Slack says about a file now (`files.info`, `files:read`): its size, address and where it is
+   * shared. The one place that tells a missing scope from a deleted file: the file host answers both
+   * with a web page or a bare status.
    */
-  async downloadFile(botToken: string, url: string, maxBytes: number): Promise<{ ok: true; data: Buffer } | { ok: false; error: SlackFileError }> {
+  async fileInfo(botToken: string, id: string): Promise<{ ok: true; file: SlackFileInfo } | { ok: false; error: SlackReadError }> {
+    if (!SLACK_FILE_ID_RE.test(id)) return { ok: false, error: 'gone' };
+    const r = await this.call<{ file?: SlackFileObject }>('files.info', botToken, { file: id });
+    if (!r.ok) {
+      const code = r.error.split(':')[0];
+      if (code === 'missing_scope') return { ok: false, error: 'missing_scope' };
+      if (code === 'file_not_found' || code === 'file_deleted') return { ok: false, error: 'gone' };
+      if (SLACK_FILE_REFUSED.has(code)) return { ok: false, error: 'no_access' };
+      return { ok: false, error: 'failed' };
+    }
+    const f = r.file;
+    if (!f || typeof f !== 'object') return { ok: false, error: 'failed' };
+    if (f.mode === 'tombstone' || f.mode === 'hidden_by_limit') return { ok: false, error: 'gone' };
+    // A link to another service (Google Drive, …): Slack holds no bytes of it.
+    if (f.mode === 'external' || f.is_external === true) return { ok: false, error: 'no_access' };
+    const url = typeof f.url_private_download === 'string' ? f.url_private_download : typeof f.url_private === 'string' ? f.url_private : '';
+    const places: SlackFileInfo['places'] = [];
+    for (const kind of [f.shares?.public, f.shares?.private]) {
+      for (const [channel, at] of Object.entries(kind ?? {})) {
+        for (const s of Array.isArray(at) ? at : []) places.push({ channel, threads: [s?.thread_ts, s?.ts].filter((x): x is string => typeof x === 'string') });
+      }
+    }
+    const channels = [...new Set([...(f.channels ?? []), ...(f.groups ?? []), ...places.map((p) => p.channel)].filter((c) => typeof c === 'string'))];
+    return {
+      ok: true,
+      file: {
+        id, name: String(f.name ?? id).slice(0, 120), mimetype: String(f.mimetype ?? ''), size: typeof f.size === 'number' ? f.size : 0,
+        url: SLACK_FILES_URL_RE.test(url) ? url : '', channels, places,
+      },
+    };
+  }
+
+  /**
+   * A file someone shared, read with the agent's bot token (`files:read`). Only from Slack's file
+   * host, at most `maxBytes`. Slack answers a refused read with its sign-in PAGE and status 200, so
+   * a web page counts as the file only when it is exactly as long as Slack says the file is (an
+   * HTML report is a file too, 2026-12-23). Whatever does not come is explained by `files.info`:
+   * `not_ready` = the file is there but its bytes are not, or Slack did not answer: try again.
+   */
+  async readFile(botToken: string, f: { id: string; url: string; size: number }, maxBytes: number): Promise<{ ok: true; data: Buffer } | { ok: false; error: SlackReadError }> {
+    if (f.size > maxBytes) return { ok: false, error: 'too_large' };
+    const first = f.url ? await this.download(botToken, f.url, maxBytes) : null;
+    if (first?.ok && (!first.page || first.data.length === f.size)) return { ok: true, data: first.data };
+    if (first && !first.ok && first.error === 'too_large') return { ok: false, error: 'too_large' };
+    const info = await this.fileInfo(botToken, f.id);
+    if (!info.ok) return { ok: false, error: info.error === 'failed' ? 'not_ready' : info.error };
+    if (info.file.size > maxBytes) return { ok: false, error: 'too_large' };
+    // An edited snippet has another length than its message said.
+    if (first?.ok && info.file.size > 0 && first.data.length === info.file.size) return { ok: true, data: first.data };
+    if (info.file.url && info.file.url !== f.url) {
+      const again = await this.download(botToken, info.file.url, maxBytes);
+      if (again.ok && (!again.page || again.data.length === info.file.size)) return { ok: true, data: again.data };
+      if (!again.ok && again.error === 'too_large') return { ok: false, error: 'too_large' };
+    }
+    return { ok: false, error: 'not_ready' };
+  }
+
+  /** One read of Slack's file host. `page`: the answer is a web page (the file, or Slack's sign-in). */
+  private async download(botToken: string, url: string, maxBytes: number): Promise<{ ok: true; data: Buffer; page: boolean } | { ok: false; error: 'too_large' | 'failed' }> {
     if (!SLACK_FILES_URL_RE.test(url)) return { ok: false, error: 'failed' };
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), Math.max(this.timeoutMs, 60_000));
     try {
       const res = await this.fetchImpl(url, { method: 'GET', headers: { Authorization: `Bearer ${botToken}` }, signal: ctl.signal });
-      if (res.status === 401 || res.status === 403) return { ok: false, error: 'missing_scope' };
       if (!res.ok || !res.arrayBuffer) return { ok: false, error: 'failed' };
-      if (/text\/html/i.test(res.headers.get('content-type') ?? '')) return { ok: false, error: 'missing_scope' };
       const len = Number(res.headers.get('content-length') ?? '0');
       if (len > maxBytes) return { ok: false, error: 'too_large' };
       const data = Buffer.from(await res.arrayBuffer());
       if (data.length > maxBytes) return { ok: false, error: 'too_large' };
       if (!data.length) return { ok: false, error: 'failed' };
-      return { ok: true, data };
+      return { ok: true, data, page: /text\/html/i.test(res.headers.get('content-type') ?? '') };
     } catch {
       return { ok: false, error: 'failed' };
     } finally {

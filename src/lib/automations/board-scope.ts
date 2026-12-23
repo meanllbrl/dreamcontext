@@ -1,4 +1,5 @@
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { nameData } from './name-data.js';
 import { dirname, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { boardHoldIn, checkApproval, getAgentEntry, type ApprovalEntry } from './registry.js';
@@ -491,7 +492,7 @@ export function scopeEnv(s: BoardScope, p: Pick<ScopePaths, 'scratch'>): Record<
 
 /** The refusal sentence a run records when the scope fails. */
 export function scopeRefusal(title: string, reason: string): string {
-  return `Could not limit ${title} to its board: ${reason}`;
+  return `Could not limit ${nameData(title)} to its board: ${reason}`;
 }
 
 /**
@@ -500,7 +501,7 @@ export function scopeRefusal(title: string, reason: string): string {
  * set limits (an old held agent no longer does), so the lift is always the checkbox.
  */
 export function boardLimitReason(title: string, slug: string): string {
-  return `${title} is limited to its board: Bash, node, MCP tools and .env are off, and it writes only to its board and its output folder. To lift it: untick "Limit to its board" in its Edit dialog, or run \`dreamcontext agents edit ${slug} --no-board-only\`.`;
+  return `${nameData(title)} is limited to its board: Bash, node, MCP tools and .env are off, and it writes only to its board and its output folder. To lift it: untick "Limit to its board" in its Edit dialog, or run \`dreamcontext agents edit ${slug} --no-board-only\`.`;
 }
 
 /** Marks a board-limit reason inside a longer line (a thread entry, a run error). */

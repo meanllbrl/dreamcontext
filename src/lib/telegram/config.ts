@@ -274,6 +274,9 @@ export interface RoomRequest {
   said?: string[];
   /** The thread so far (its untagged messages and their files), data for the turn; '' or gone once closed. */
   context?: string;
+  /** The files its message(s) carried, by the carrier's id (Slack `F…`): what `super room file` may
+   *  fetch for it whoever asked. */
+  files?: { id: string; name: string }[];
 }
 
 export interface RoomFile {
@@ -337,6 +340,7 @@ function isRoomFile(v: unknown, chatId: RoomKey): v is RoomFile & { roomHash?: s
         && (x.personId === undefined || (typeof x.personId === 'string' && PERSON_ID_SHAPE.test(x.personId)))
         && (x.thread === undefined || (typeof x.thread === 'string' && /^\d{1,12}\.\d{1,8}$/.test(x.thread)))
         && (x.context === undefined || typeof x.context === 'string')
+        && (x.files === undefined || (Array.isArray(x.files) && (x.files as unknown[]).every((f) => !!f && typeof (f as { id?: unknown }).id === 'string' && typeof (f as { name?: unknown }).name === 'string')))
         && (x.ownWords === undefined || typeof x.ownWords === 'string')
         && (x.domains === undefined || (Array.isArray(x.domains) && x.domains.length <= 8 && (x.domains as unknown[]).every((d) => typeof d === 'string' && /^[a-z.]{1,24}$/.test(d))))
         && (x.saidHash === undefined || (typeof x.saidHash === 'string' && /^[0-9a-f]{64}$/.test(x.saidHash)))

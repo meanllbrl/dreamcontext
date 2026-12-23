@@ -922,6 +922,7 @@
 .board-fullscreen {
   position: fixed;
   inset: 0;
+  top: var(--window-top);
   z-index: 50;
   display: flex;
   box-sizing: border-box;

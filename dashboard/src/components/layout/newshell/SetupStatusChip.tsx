@@ -28,7 +28,7 @@ const OFFLINE_REREAD_MS = 15_000;
  * own polls) updates this chip too. A failed re-read keeps the last answer; no answer at all
  * means "cannot tell", which never alarms.
  */
-export function SetupStatusChip() {
+export function SetupStatusChip({ onLeave }: { /** Before it opens a page of its project (Threads in front steps back). */ onLeave?: () => void }) {
   const { t } = useI18n();
   const api = useApi();
   const { vault, bus } = useVault();
@@ -78,7 +78,7 @@ export function SetupStatusChip() {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (!wrapRef.current?.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
     document.addEventListener('mousedown', onDown, true);
     window.addEventListener('keydown', onKey, true);
     return () => {
@@ -130,7 +130,7 @@ export function SetupStatusChip() {
             );
           })}
           <button type="button" className="ns-setup-foot"
-            onClick={() => { setOpen(false); emitInstance(bus, 'dreamcontext-agent-open-page', { page: 'settings', id: 'system' }); }}>
+            onClick={() => { setOpen(false); onLeave?.(); emitInstance(bus, 'dreamcontext-agent-open-page', { page: 'settings', id: 'system' }); }}>
             {t('setupStatus.allTools')}
           </button>
         </div>

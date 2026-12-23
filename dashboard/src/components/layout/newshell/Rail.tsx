@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { useVault } from '../../../context/VaultContext';
-import { openAgentSurface } from '../../../lib/agentSettings';
 import { useSuperUnreadCount } from '../../sleepy/super/superUnreadStore';
 import { PAGE_LABEL_KEY } from '../../../lib/pageLabels';
 import { useIsMobile } from '../../../hooks/useIsMobile';
@@ -26,6 +25,9 @@ function RailIcon({ page }: { page: Page }) {
 interface RailProps {
   activePage: Page;
   onNavigate: (page: Page) => void;
+  onChat: () => void;
+  /** The Threads window is in front: no row reads as the place on screen. */
+  unlit?: boolean;
   /** The project's badges, from `useNavBadges` held by the caller for the project's lifetime. */
   badges: ReturnType<typeof useNavBadges>;
   /** A page was picked and is still being drawn behind what is on screen (`Shell`): its row
@@ -39,13 +41,13 @@ interface RailProps {
  * (`chromeSlots.tsx`), because every badge and every click belong to that project. At 600px and
  * below it becomes a bottom bar of five.
  */
-export function Rail({ activePage, onNavigate, badges, navPending = false }: RailProps) {
+export function Rail({ activePage, onNavigate, onChat, badges, navPending = false, unlit = false }: RailProps) {
   const { t } = useI18n();
-  const { vault, bus } = useVault();
+  const { vault } = useVault();
   // What the owner has not read in this project's Super Agent chat (the pane publishes it).
   const superUnread = useSuperUnreadCount(vault);
   const { agentUnread, learningOff, showChat, chatRollup, appsWaiting } = badges;
-  const chatOpen = badges.chatOpen && !navPending;
+  const chatOpen = badges.chatOpen && !navPending && !unlit;
   const narrow = useIsNarrowWindow(600);
   const railRef = useRef<HTMLElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -53,7 +55,7 @@ export function Rail({ activePage, onNavigate, badges, navPending = false }: Rai
   // Every tap here closes the window's floating drawer: on a phone's first screen it is open over
   // the page already shown, so no page change would close it.
   const { dismissDrawer } = useChrome();
-  const current: Page | null = chatOpen && showChat ? null : railPageOf(activePage);
+  const current: Page | null = unlit || (chatOpen && showChat) ? null : railPageOf(activePage);
 
   const label = (page: Page) => t(PAGE_LABEL_KEY[page]);
   const badgeOf = (page: Page): 'dot' | null => {
@@ -104,7 +106,7 @@ export function Rail({ activePage, onNavigate, badges, navPending = false }: Rai
         aria-label={name}
         data-tip={name}
         data-testid="ns-rail-chat"
-        onClick={() => { dismissDrawer(); openAgentSurface(bus); }}
+        onClick={() => { dismissDrawer(); onChat(); }}
       >
         <ChatIcon />
         {(chatRollup.waiting > 0 || superUnread > 0) && <span className="ns-rail-badge" aria-hidden="true" />}

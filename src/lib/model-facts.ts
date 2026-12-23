@@ -132,7 +132,7 @@ const POLICY_EFFORTS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'ma
 export const POLICY_RISKS = ['security', 'money', 'migration', 'contract'] as const;
 export type PolicyRisk = typeof POLICY_RISKS[number];
 const TR_FOLD: Record<string, string> = { ı: 'i', ç: 'c', ş: 's', ğ: 'g', ü: 'u', ö: 'o', İ: 'i' };
-const foldTr = (s: string): string => s.toLocaleLowerCase('tr').replace(/[ıçşğüöİ]/g, (c) => TR_FOLD[c] ?? c);
+export const foldTr = (s: string): string => s.toLocaleLowerCase('tr').replace(/[ıçşğüöİ]/g, (c) => TR_FOLD[c] ?? c);
 /** His words name Fable. */
 export const FABLE_WORD_RE = /(?<![a-z0-9])fable(?![a-z0-9])/;
 /** His words ask for a higher effort. */

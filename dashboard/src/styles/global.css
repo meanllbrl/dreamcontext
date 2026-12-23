@@ -527,6 +527,8 @@ select {
 }
 
 /* ─── Phone (body[data-phone], hands-free W3) ─── */
+/* No title bar here: a full-window viewer keeps the whole screen (tokens.css, --window-top). */
+body[data-phone] { --window-top: 0px; }
 /* The page title steps down to the phone title size: the bar above already names the page. */
 body[data-phone] .page-title {
   font-size: var(--m-title);

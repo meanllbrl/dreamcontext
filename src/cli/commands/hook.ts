@@ -1,3 +1,6 @@
+import { appCliLead, onAppRuntime } from '../../lib/app-cli-path.js';
+import { memberActorFromEnv } from '../../lib/agents/instruction-fields.js';
+import { oldNpmNotice } from '../../lib/old-npm-cli.js';
 import { hookSnapshotProfile } from '../../lib/spawn-profile.js';
 import { noteRunSession } from '../../lib/automations/run-session.js';
 import { logHandoff } from '../../lib/usage-records.js';
@@ -17,7 +20,7 @@ import { antigravityTranscriptsDir } from '../../lib/agent-runtime/adapters/gemi
 import { SESSION_START_PARTS } from '../../lib/snapshot-budget.js';
 import { Command } from 'commander';
 import {
-  readFileSync, existsSync, statSync, lstatSync, rmSync, writeFileSync, renameSync, openSync, readSync, closeSync, mkdirSync, readdirSync, writeSync,
+  readFileSync, appendFileSync, existsSync, statSync, lstatSync, rmSync, writeFileSync, renameSync, openSync, readSync, closeSync, mkdirSync, readdirSync, writeSync,
 } from 'node:fs';
 import { format as formatArgs } from 'node:util';
 import { createHash, randomBytes } from 'node:crypto';
@@ -2513,6 +2516,16 @@ export function registerHookCommand(program: Command): void {
       const partsInstalled = claudeHook && !!sid && sessionStartPartsInstalled(hookSettingsRoot(dirname(root)));
       if (claudeHook) beginSessionStartDelivery(sid, partsInstalled);
       if (brainNote) console.log(brainNote);
+      // The app's chat runs this CLI, but Claude's own shell reads the user's files again, where an
+      // old npm copy comes first: Claude Code sources this file before every command it runs.
+      const cliLead = appCliLead();
+      if (cliLead && process.env.CLAUDE_ENV_FILE) {
+        try { appendFileSync(process.env.CLAUDE_ENV_FILE, `${cliLead}\n`); } catch { /* the old copy answers there, as before */ }
+      }
+      if (memberActorFromEnv().actor !== 'agent') {
+        const oldNpm = oldNpmNotice();
+        if (oldNpm) console.log(`${oldNpm}\n`);
+      }
       timer.mark('session');
 
       // Keep the per-pattern "/" entries in step with the vault, WITHOUT anybody
@@ -3187,7 +3200,8 @@ export function registerHookCommand(program: Command): void {
           // Auto-upgrade (DEFAULT ON; opt out with DREAMCONTEXT_AUTO_UPGRADE=0):
           // detached, non-blocking, at most once per target version per 24h.
           // Emits a one-line notice only when it actually fires.
-          const notice = maybeAutoUpgrade(projectRoot, dreamcontextVersion(), vcache);
+          // The app updates its own CLI: npm would only bring a second copy.
+          const notice = onAppRuntime() ? null : maybeAutoUpgrade(projectRoot, dreamcontextVersion(), vcache);
           if (notice) console.log(notice);
         } catch {
           // Version check must never break the hook.

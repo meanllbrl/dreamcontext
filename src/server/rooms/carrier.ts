@@ -14,7 +14,25 @@ import type { RoomKey, RoomFile, RoomRequest } from '../../lib/telegram/config.j
 import { readRoom } from '../../lib/telegram/config.js';
 import type { NoticeKind } from '../../lib/telegram/system-lines.js';
 import type { UploadFile } from '../../lib/telegram/transport.js';
+import type { SlackSent } from '../../lib/slack/web.js';
 import type { ActiveBinding, BoundSuper } from '../telegram/hub.js';
+
+/**
+ * One channel a one-time post goes to (`super room post`, `SlackHubs.postPlace`): the agent's own app
+ * and that channel, already checked. `text` and `file` say what Slack answered; `find` looks in the
+ * channel for a part Slack never answered (`null` = not there, `undefined` = cannot be told).
+ */
+export interface SlackPostPlace {
+  readonly key: string;
+  readonly title: string;
+  readonly room: RoomCarrier;
+  text(text: string, from: number): Promise<SlackSent>;
+  file(file: UploadFile): Promise<{ ok: true } | { ok: false; unknown: boolean; why: string }>;
+  find(what: { text: string } | { file: string }, since: number): Promise<string | null | undefined>;
+  link(ts: string): Promise<string | null>;
+  /** The refusal a Slack error code means, with its one step; null for any other code. */
+  refused(error: string): { error: string; message: string } | null;
+}
 
 /**
  * The agent a room belongs to (slack-uye-botlari C2). Everything the runner asks of "the bot" for
@@ -63,6 +81,9 @@ export type CarrierKind = 'telegram' | 'slack';
 /** What a file into a room came to; `why` only when it did not land and the carrier knows. */
 export type RoomFileSent = { ok: true } | { ok: false; why?: string };
 
+/** A file of the room read onto the Mac by its id (`super room file`), or why not in plain words. */
+export type RoomFileGot = { ok: true; name: string; path: string; heard?: string } | { ok: false; error: string; message: string };
+
 export interface RoomCarrier {
   readonly kind: CarrierKind;
   /** The room's key under the binding's `rooms/` folder. */
@@ -91,6 +112,10 @@ export interface RoomCarrier {
   file(f: { file: UploadFile; photo: boolean }, thread?: string): Promise<RoomFileSent>;
   /** A voice note into the room; false when it did not land. Never called when `voices` is false. */
   voice(v: { caption: string; ogg: Buffer; seconds: number }, thread?: string): Promise<boolean>;
+  /** A file of this room by its id, read with the agent's own connection (Slack). `asked`: the
+   *  request it is for: the owner's own or somebody's, its thread, the files its message carried.
+   *  Absent where a file always comes with its message (Telegram). */
+  fetchFile?(id: string, asked: { own: boolean; thread?: string; known: readonly string[] }): Promise<RoomFileGot>;
   /** The carrier sends files and voice notes (Telegram: a voice note; Slack: an audio file). */
   readonly files: boolean;
   readonly voices: boolean;

@@ -47,7 +47,8 @@ function mintRef(chatRegistryId: string): string {
   }
 }
 
-/** THE way a Slack room turn reaches its agent's Super. */
+/** THE way a Slack room turn reaches its agent's Super. `own`: the owner's own words; `''` = files that
+ *  came late for a request they did write (data, but still their request's turn). */
 export async function deliverRoomTurn(deps: DeliverDeps, session: string, text: string, requestId: string, hold: { arrivedAt: number } | null, own?: string): Promise<boolean> {
   const now = deps.now ?? Date.now;
   let inj = await deps.injector(hold !== null).catch(() => null);
@@ -61,7 +62,7 @@ export async function deliverRoomTurn(deps: DeliverDeps, session: string, text: 
   }
   if (!inj) return false;
   const ref = mintRef(inj.chatRegistryId);
-  telegramRefs.put(inj.chatRegistryId, ref, { updateId: 0, at: now(), written: false, kind: 'room-request', requestId });
+  telegramRefs.put(inj.chatRegistryId, ref, { updateId: 0, at: now(), written: false, kind: 'room-request', requestId, ...(own === '' ? { ownFiles: true as const } : {}) });
   // The owner's own Slack message (the carrier proved him by id): his words, so they count as his word.
   const r = await inj.sendOwnerText(withTelegramRef(ref, text), { ref, source: 'room-request', ...(own?.trim() ? { own, ownVia: 'slack' as const } : {}) }).catch(() => ({ ok: false as const }));
   if (!r.ok) { telegramRefs.forget(inj.chatRegistryId, ref); return false; }

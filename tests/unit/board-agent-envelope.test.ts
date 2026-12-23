@@ -506,7 +506,7 @@ describe('refusals: no spawn, a named reason', () => {
     const { impl, calls } = fakeSpawn();
     const out = await runAutomation(contextRoot, 'board-pilot', runOpts(impl));
     expect(out.status).toBe('failed');
-    expect(out.error).toBe(`Could not limit Board pilot to its board: its board "${board}" does not exist or cannot be read`);
+    expect(out.error).toBe(`Could not limit "Board pilot" to its board: its board "${board}" does not exist or cannot be read`);
     expect(calls).toHaveLength(0);
   });
 

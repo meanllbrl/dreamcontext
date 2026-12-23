@@ -6,7 +6,6 @@ import { HandsfreeButton } from '../../handsfree/HandsfreeButton';
 import { PhoneChip } from '../../handsfree/phone/PhoneChip';
 import { VaultLogo } from '../VaultLogo';
 import { TeamIcon } from '../../aiteam/TeamIcons';
-import { ThreadsBell } from './ThreadsRow';
 import { ProjectPicker, type PickerRow } from './ProjectPicker';
 import { ZoomMenu } from './ZoomMenu';
 import { useBarSqueeze } from './useBarSqueeze';
@@ -15,8 +14,6 @@ interface TitleBarProps {
   activeVault: string;
   /** The Global team window is in front (plan ekip-penceresi-v2, Decision 13): its name, no tabs. */
   globalShown?: boolean;
-  /** The Threads window is in front (plan threads, W2; drawings 2 and 3): a bell and its name. */
-  threadsShown?: boolean;
   rows: readonly PickerRow[];
   pickerOpen: boolean;
   /** The picker's last row: the app's Add Project flow. */
@@ -56,7 +53,7 @@ interface TitleBarProps {
  * above the page, below every full-screen view.
  */
 export function TitleBar({
-  activeVault, globalShown = false, threadsShown = false, rows, pickerOpen, onNewProject, onPickerOpen, onPick, notice, onToggleDrawer, onDrawerHover, waiting = 0, touch = false,
+  activeVault, globalShown = false, rows, pickerOpen, onNewProject, onPickerOpen, onPick, notice, onToggleDrawer, onDrawerHover, waiting = 0, touch = false,
   zoom, onZoom, onCycleTheme, themeLabel, dark, setLeftSlot, setRightSlot, setTabsSlot, device,
 }: TitleBarProps) {
   const { t } = useI18n();
@@ -113,12 +110,7 @@ export function TitleBar({
           data-testid="ns-picker-btn"
           onClick={() => onPickerOpen(!pickerOpen)}
         >
-          {threadsShown ? (
-            <>
-              <span className="ns-tb-globe" aria-hidden="true"><ThreadsBell size={16} /></span>
-              <span className="ns-tb-picker-name" data-testid="ns-threads-title">{t('threads.title')}</span>
-            </>
-          ) : globalShown ? (
+          {globalShown ? (
             <>
               <span className="ns-tb-globe" aria-hidden="true"><TeamIcon name="globe" size={16} /></span>
               <span className="ns-tb-picker-name" data-testid="ns-global-title">{t('aiteam.window.globalTitle')}</span>

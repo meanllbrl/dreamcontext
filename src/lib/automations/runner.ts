@@ -5,6 +5,7 @@ import { assertNotAppChat } from '../apps/chat-store.js';
 import { cliAwarePath } from './cli-path.js';
 import { setAwakeTimeout } from './awake-timer.js';
 import { AUTOMATION_FIRE_PREFIX } from './fire-prompt.js';
+import { nameData } from './name-data.js';
 import { execFileSync, spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -112,6 +113,7 @@ import { parsePattern } from './store.js';
 import { buildMemberRulesBlock } from '../member-rules-block.js';
 import { memberScope } from '../agents/scope.js';
 import { RUN_APP_ENV, RUN_MEMBER_ENV, sessionMember } from '../agents/session-member.js';
+import { SLACK_AS_OWNER_ENV, asksOwnName } from '../slack/as-owner.js';
 import { buildJobRatingsBlock, buildOwnerBlock, ownerCard } from '../agents/owner-block.js';
 import { buildWatchBlock, headlessCaps, NO_CAPS, type SessionCaps } from '../agents/watch-block.js';
 import { activeCriteria } from '../agents/scorecard.js';
@@ -284,7 +286,9 @@ export function buildPreamble(
   channels?: readonly ThreadChannelRef[],
 ): string {
   return (
-    `${AUTOMATION_FIRE_PREFIX}${m.title}" in ${projectRoot}. ` +
+    // The slug, never the title: a title is outside the approval hash, so its text must not reach a
+    // run as instruction (an agent can change it without the owner's card).
+    `${AUTOMATION_FIRE_PREFIX}${m.slug}" in ${projectRoot}. ` +
     'NO user available: never ask, finish autonomously. ' +
     `Fire time ${fireAt.toISOString()}. ` +
     buildFireSlotLine(m, fireAt) +
@@ -2336,7 +2340,7 @@ export function buildApprovalQuestionArgs(prompt: string): string[] {
  */
 export function buildApprovalQuestionPrompt(m: AutomationManifest, review: string): string {
   return [
-    `The scheduled dreamcontext automation "${m.title}" (${m.slug}) was edited since a human last`,
+    `The scheduled dreamcontext automation "${m.slug}" was edited since a human last`,
     'approved it, so it did NOT run. Your only job is to ask whether to approve it as it now stands.',
     '',
     'Note: only the CHANGED-ness is known, not what changed — the approval record stores a hash and',
@@ -2918,7 +2922,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
   if (!approval.approved && approval.reason === 'not_owner') {
     return shortCircuit(
       'blocked',
-      `read-only here — ${manifest.agentTitle || manifest.title} belongs to ${ownerLabel(approval.owner)}; only its owner runs it`,
+      `read-only here — ${nameData(manifest.agentTitle || manifest.title)} belongs to ${ownerLabel(approval.owner)}; only its owner runs it`,
     );
   }
   // Re-read before every start: only the machine the owner brought the agent to runs it (B1-7).
@@ -2939,7 +2943,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       isAgentTarget
         ? // Names the page, never a command: an agent run must not be one shell
           // line away from approving itself.
-          `not approved (${approval.reason}) — ${manifest.agentTitle || manifest.title} needs approval on the AI Team page`
+          `not approved (${approval.reason}) — ${nameData(manifest.agentTitle || manifest.title)} needs approval on the AI Team page`
         : // The same page-not-command rule as the snapshot's blocked line: this
           // error reaches run history and threads an agent session reads.
           `not approved (${approval.reason}) — the owner approves it on its card in the chat or on the AI Team page`,
@@ -3096,7 +3100,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
   // refused with the reason, never started on Claude with an id Claude cannot run.
   const orEngine = toolForModelId(manifest.model);
   if (orEngine && manifest.tool && manifest.tool !== orEngine) {
-    return shortCircuit('blocked', `"${manifest.title}" uses the OpenRouter model ${manifest.model}, which runs on Codex, but names the tool ${manifest.tool}.`);
+    return shortCircuit('blocked', `${nameData(manifest.title)} uses the OpenRouter model ${manifest.model}, which runs on Codex, but names the tool ${manifest.tool}.`);
   }
   if (orEngine && !manifest.tool) manifest = { ...manifest, tool: orEngine, account: undefined };
 
@@ -3117,7 +3121,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
   // with the reason, never run on Claude in its place. `runAdapter` null = Claude's own launch site.
   const runAdapter = headlessAdapterOf(manifest.tool ?? null);
   if (manifest.tool && !runAdapter && !runsOnOwnLaunchSite(manifest.tool)) {
-    return shortCircuit('blocked', `"${manifest.title}" names the tool ${manifest.tool}, which is not registered on this Mac.`);
+    return shortCircuit('blocked', `${nameData(manifest.title)} names the tool ${manifest.tool}, which is not registered on this Mac.`);
   }
 
   // Step 4.6 — ACCOUNT PROTECTION, for an unattended start only (owner, 2026-10-24): the first
@@ -3336,7 +3340,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         sessionId: null,
         channel: 'chat',
         question:
-          (asked || `"${manifest.title}" was edited since you approved it. Approve the change and let it run again?`) + dupNote,
+          (asked || `${nameData(manifest.title)} was edited since you approved it. Approve the change and let it run again?`) + dupNote,
         choices: ['approve', 'not now'],
         nowISO: nowFn().toISOString(),
       });
@@ -3463,7 +3467,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       return await finalize({
         status: toolBlocksTask ? 'blocked' : 'failed',
         error: codexRefusal
-          ? `"${manifest.title}" cannot run on ${toolName}. ${codexRefusal} Set its tool back to Claude.`
+          ? `${nameData(manifest.title)} cannot run on ${toolName}. ${codexRefusal} Set its tool back to Claude.`
           : manifest.account ? `The ${toolName} account this is pinned to is not signed in on this Mac.` : `No ${toolName} account is signed in on this Mac.`,
         outputPath: null, exitCode: null, sessionId: null, costUsd: null, numTurns: null, permissionDenials: 0,
         startedAt: n, finishedAt: n, durationMs: 0,
@@ -3593,6 +3597,9 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
         DREAMCONTEXT_AUTOMATION_SLOT: fireSlotEnv(manifest, fireAt),
         // Whose run this is (D3): the member's own rules ride its hooks, its writes stay in its store.
         ...(runMember ? { [RUN_MEMBER_ENV]: runMember } : {}),
+        // The owner's Slack connector writes in their name: open to a run only when its approved prompt
+        // asks for that. Always set: undefined REMOVES a value inherited from the run that started this one.
+        [SLACK_AS_OWNER_ENV]: asksOwnName((manifest as AutomationManifest).prompt ?? '') ? '1' : undefined,
         // An app's run (G2): the CLI inside it reads past work as that app, while the run is live.
         // Always set: undefined REMOVES a value inherited from an app run that started this one.
         [RUN_APP_ENV]: runAppSlug ?? undefined,
@@ -4039,7 +4046,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
               ...(opts.target === 'agent' ? { target: 'agent' as const } : {}),
               // The FIRST paragraph is the question the block shows; the rest is the
               // document, which the block folds by section under it.
-              question: `${manifest.title} wrote this report. Publish it?\n\n${document}`,
+              question: `${nameData(manifest.title)} wrote this report. Publish it?\n\n${document}`,
               choices: ['approve', 'reject'],
               nowISO: nowFn().toISOString(),
             });
