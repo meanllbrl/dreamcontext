@@ -25,12 +25,6 @@ export const SLACK_FILE_MAX_BYTES = TG_UPLOAD_MAX_BYTES;
 /** The thread so far, newest kept: a quality bound on the context, never a count of messages. */
 export const SLACK_THREAD_CONTEXT_MAX_CHARS = 8000;
 
-/** The plain line the thread hears when the app may not read files (an install before `files:read`). */
-export const SLACK_NO_FILES_LINE = 'Bu mesajdaki dosyaları açamadım: uygulamanın dosya izni yok. Ayarlar › Slack\'ten bu ajanı yeniden ekle (Add to Slack), sonra tekrar etiketle.';
-
-/** The plain line the thread hears when the app may not post files (an install before `files:write`). */
-export const SLACK_NO_UPLOAD_LINE = 'Dosyayı buraya koyamadım: uygulamanın dosya gönderme izni yok. Ayarlar › Slack\'ten bu ajanı yeniden ekle (Add to Slack).';
-
 export interface GatherDeps {
   web: Pick<SlackWeb, 'readFile' | 'replies'>;
   botToken: string;
@@ -88,7 +82,8 @@ function extOf(f: SlackSharedFile): string {
   return byType[f.mimetype.toLowerCase()] ?? '.bin';
 }
 
-/** Why a file is not on the Mac, and the one step that fixes it. */
+/** Why a file is not on the Mac, and the one step that fixes it: read by the AGENT (its turn, `super
+ *  room file`), never posted to the room as is. */
 export const SLACK_FILE_WHY: Record<SlackReadError | 'not_saved', string> = {
   missing_scope: 'dosya izni yok, açılmadı; sahip Ayarlar › Slack\'te bu ajan için "Add to Slack"e bir kez basmalı',
   too_large: "49 MB'tan büyük, açılmadı; küçültülüp yeniden gönderilmeli ya da bağlantısı yazılmalı",

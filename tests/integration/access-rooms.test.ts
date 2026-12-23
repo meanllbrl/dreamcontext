@@ -156,7 +156,7 @@ describe('a new person (criterion 2)', () => {
     tg.push(TOKEN, groupMsg(CAN, 'bir de retention?'));
     await quiet();
     // Only the one line in the group; no room turn; one card; the second message joined it.
-    expect(groupTexts().filter((t) => !t.includes('bağlandı') && !t.includes('etiket'))).toEqual(asking());
+    expect(groupTexts().filter((t) => !t.startsWith('This group is connected'))).toEqual(asking());
     expect(calls).toEqual([]);
     const cards = openCards(scope, home);
     expect(cards).toHaveLength(1);
@@ -172,7 +172,7 @@ describe('a new person (criterion 2)', () => {
   });
 
   it('answered on Telegram, the Mac copy is gone; answered on the Mac, the Telegram copy closes; the second answer is stale', async () => {
-    tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
+    tg.push(TOKEN, groupMsg(CAN, 'DAU ne?'));
     await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
     const id = openCards(scope, home)[0].id;
     press(lastCard(), 'Yalnız bu soruya');
@@ -191,7 +191,7 @@ describe('a new person (criterion 2)', () => {
   });
 
   it('a press by anyone but the owner, or in a group, answers nothing', async () => {
-    tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
+    tg.push(TOKEN, groupMsg(CAN, 'DAU ne?'));
     await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
     press(lastCard(), 'Hep cevap ver', CAN, CAN);
     press(lastCard(), 'Hep cevap ver', OWNER, GROUP);
@@ -204,7 +204,7 @@ describe('a new person (criterion 2)', () => {
 describe('the four choices (criterion 3)', () => {
   it('"Hep cevap ver: Veri ve analitik" grants the Data domain, writes no topic line, and answers (plan izin-domain D5)', async () => {
     answers.push({ say: 'DAU dün 1.200.' });
-    tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
+    tg.push(TOKEN, groupMsg(CAN, 'DAU ne?'));
     await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
     expect(labelsOf(lastCard())).toEqual(['Hep cevap ver: Veri ve analitik', 'Yalnız bu soruya', 'Kendim yazayım', 'Cevap verme']);
     expect(String(lastCard().params.text)).toContain('Domain: Veri ve analitik');
@@ -254,7 +254,7 @@ describe('the four choices (criterion 3)', () => {
   });
 
   it('"Cevap verme" silences a new person (one line, then nothing) and saves a refusal for a known one', async () => {
-    tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
+    tg.push(TOKEN, groupMsg(CAN, 'DAU ne?'));
     await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
     press(lastCard(), 'Cevap verme');
     await vi.waitFor(() => expect(groupTexts()).toContain('Sana şu an cevap veremiyorum.'), { timeout: 5000 });
@@ -406,7 +406,7 @@ describe('G1: what a person gets without his press (criterion 4)', () => {
       egressSays = fail as typeof egressSays;
       answers.push({ say: 'DAU 1.200.' });
       const before = openCards(scope, home, { card: 'draft' }).length;
-      tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
+      tg.push(TOKEN, groupMsg(CAN, 'DAU ne?'));
       await vi.waitFor(() => expect(openCards(scope, home, { card: 'draft' })).toHaveLength(before + 1), { timeout: 5000 });
     }
     expect(groupTexts()).not.toContain('DAU 1.200.');

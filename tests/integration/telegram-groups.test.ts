@@ -186,34 +186,34 @@ describe('binding a group (D3, criterion 8)', () => {
     expect(await hub.confirmGroupBind(ask.id, { botId: 123456, chatId: GROUP })).toBe('gone');
     expect(groupsOf()).toEqual([expect.objectContaining({ chatId: GROUP, title: 'Ürün ekibi' })]);
     expect(hub.status()[0].groups).toEqual([expect.objectContaining({ chatId: GROUP, title: 'Ürün ekibi' })]);
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('Bu grup bağlandı'))).toBe(true));
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('This group is connected'))).toBe(true));
   });
 
   it('a bot in privacy mode that is not an admin says on bind that it cannot see mentions, and tells the owner privately (owner 2026-11-19)', async () => {
     await bindGroup();
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('etiketleri henüz göremiyorum'))).toBe(true));
-    expect(groupTexts().some((t) => t.includes('diye etiketleyin'))).toBe(false);
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes("can't see mentions yet"))).toBe(true));
+    expect(groupTexts().some((t) => t.includes('to ask something'))).toBe(false);
     await vi.waitFor(() => expect(privateTexts().some((t) => t.includes('yönetici yap'))).toBe(true));
   });
 
   it('an admin bot, or one with privacy mode off, gets the plain bind line', async () => {
     tg.memberStatus.set(GROUP, 'administrator');
     await bindGroup();
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('diye etiketleyin'))).toBe(true));
-    expect(groupTexts().some((t) => t.includes('göremiyorum'))).toBe(false);
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('to ask something'))).toBe(true));
+    expect(groupTexts().some((t) => t.includes("can't see"))).toBe(false);
     tg.memberStatus.delete(GROUP);
     tg.readsAll.add(TOKEN);
     await bindGroup(-1009999);
-    await vi.waitFor(() => expect(tg.calls.some((c) => Number(c.params.chat_id) === -1009999 && String(c.params.text).includes('diye etiketleyin'))).toBe(true));
+    await vi.waitFor(() => expect(tg.calls.some((c) => Number(c.params.chat_id) === -1009999 && String(c.params.text).includes('to ask something'))).toBe(true));
   });
 
   it('made admin in a bound group, the group hears that mentions work now; demoted, that they stop', async () => {
     await bindGroup();
     const mcm = (from: string, to: string) => ({ my_chat_member: { chat: { id: GROUP, type: 'supergroup' }, from: { id: OWNER }, old_chat_member: { status: from, user: { id: 123456 } }, new_chat_member: { status: to, user: { id: 123456 } } } });
     tg.push(TOKEN, mcm('member', 'administrator'));
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('Artık etiketleri görüyorum'))).toBe(true));
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('I can see mentions now'))).toBe(true));
     tg.push(TOKEN, mcm('administrator', 'member'));
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('Artık yönetici değilim'))).toBe(true));
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes("I'm no longer an admin"))).toBe(true));
     expect(groupsOf()).toEqual([expect.objectContaining({ chatId: GROUP })]);
   });
 
@@ -368,11 +368,20 @@ describe('a room turn (D4, D5, criterion 3)', () => {
     const commandHook = vi.fn(async (_ab: unknown, u: Record<string, unknown>) => { expect((u.message as { chat: { id: number } }).chat.id).toBe(OWNER); return true; });
     hub.commandHook = commandHook as never;
     tg.push(TOKEN, groupMsg(CAN, `/durum@${BOT}`));
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.startsWith('Bu komutu yalnız'))).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(groupTexts().some((t) => /^Only .+ can use this command\.$/.test(t))).toBe(true), { timeout: 5000 });
     expect(commandHook).not.toHaveBeenCalled();
     tg.push(TOKEN, groupMsg(OWNER, `/durum@${BOT}`));
     await vi.waitFor(() => expect(commandHook).toHaveBeenCalledTimes(1), { timeout: 5000 });
     expect(calls).toEqual([]);
+  });
+
+  it('a line answers in the message\'s language: English to an English question, a file with no words in English', async () => {
+    answers.push('garbage', 'garbage');
+    tg.push(TOKEN, groupMsg(CAN, 'what is our DAU this week?', { at: true }));
+    await vi.waitFor(() => expect(groupTexts()).toContain("I couldn't answer just now."), { timeout: 5000 });
+    tg.push(TOKEN, groupMsg(OWNER, '', { extra: { document: { file_id: 'big', file_size: 30 * 1024 * 1024 }, reply_to_message: { message_id: 1, from: { id: 123456, is_bot: true, username: BOT } } } }));
+    await vi.waitFor(() => expect(groupTexts().some((t) => t.startsWith('This file is over 20 MB'))).toBe(true), { timeout: 5000 });
+    expect(groupTexts().some((t) => /[ğışİ]/.test(t))).toBe(false);
   });
 
   it('voice notes are heard one at a time, in arrival order, inside the room\'s one turn line (r1 unbounded-member-fanout)', async () => {
@@ -691,7 +700,7 @@ describe('the presser (G3, criterion 2)', () => {
       press(card, 0, CAN, OWNER);
       await vi.waitFor(() => expect(tg.calls.slice(before).some((c) => c.method === 'answerCallbackQuery')).toBe(true), { timeout: 5000 });
       const after = tg.calls.slice(before);
-      expect(after.find((c) => c.method === 'answerCallbackQuery')!.params.text).toMatch(/^Bu düğmeye yalnız .+ basabilir\.$/);
+      expect(after.find((c) => c.method === 'answerCallbackQuery')!.params.text).toMatch(/^Only .+ can press this button\.$/);
       expect(after.some((c) => c.method === 'editMessageText' || c.method === 'editMessageReplyMarkup')).toBe(false);
       expect(handler).not.toHaveBeenCalled();
     });

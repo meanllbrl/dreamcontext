@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readJsonUnder, writeJsonUnder, type RoomKey } from '../../lib/telegram/config.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 import { ACCESS_SCOPE_RE, PERSON_ID_RE, accessBase } from '../../lib/access/profiles.js';
 import { isDomainId, type DomainId } from '../../lib/access/domains.js';
 
@@ -67,6 +68,8 @@ export interface AccessCard {
   kind: 'info' | 'change';
   /** A Slack thread the answer lands in. */
   thread?: string;
+  /** The language of the person's words: what the room's fixed lines about the card are written in. */
+  lang?: RoomLang;
   /** A draft card: exactly what would be sent, and why the judge stopped it. */
   draft?: string;
   why?: string;
@@ -110,7 +113,7 @@ function isCard(v: unknown): v is AccessCard {
     && isStr(c.bot) && (c.copyBot === undefined || isStr(c.copyBot)) && isStr(c.target) && (typeof c.room === 'number' || isStr(c.room)) && isStr(c.roomTitle)
     && (c.carrier === 'telegram' || c.carrier === 'slack') && isStr(c.person) && PERSON_ID_RE.test(c.person) && isStr(c.personLabel)
     && Array.isArray(c.words) && (c.words as unknown[]).every(isStr) && isStr(c.topic) && (c.kind === 'info' || c.kind === 'change')
-    && typeof c.at === 'number'
+    && typeof c.at === 'number' && (c.lang === undefined || c.lang === 'tr' || c.lang === 'en')
     && (c.answered === undefined || (!!c.answered && typeof c.answered === 'object' && CHOICES.has(String((c.answered as Record<string, unknown>).choice))));
 }
 

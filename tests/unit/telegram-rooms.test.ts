@@ -9,8 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { actorOf, addressed, admit, commandOf, isAuthorized, roomOf, type TgUpdateLike } from '../../src/lib/telegram/auth.js';
 import {
-  CARD_CHUNK, GROUP_KINDS, ROOM_LINES, ROOM_REQUEST_HEADER_RE, approvedTurnText, asShown, authorLabel, batchWords, consentable, cutWhole, dative, foldBatch, isGroupKind, oneLine, redactPaths, requestIdFrom, roomCard, stripHidden,
+  CARD_CHUNK, GROUP_KINDS, ROOM_LINES, ROOM_REQUEST_HEADER_RE, approvedTurnText, asShown, authorLabel, batchWords, consentable, cutWhole, dative, foldBatch, isGroupKind, oneLine, ownerName, redactPaths, requestIdFrom, roomCard, stripHidden,
 } from '../../src/lib/telegram/rooms.js';
+import { ROOM_SAYS, batchLang, keptLang, roomLang, roomSays, tapLang } from '../../src/lib/telegram/room-lines.js';
 import { ROOM_RULES, readRoomAnswer, roomSystemPrompt, roomUserMessage } from '../../src/lib/telegram/room-prompt.js';
 import { readRoom, removeRoom, roomDirs, roomFile, validGroups, writeRoom } from '../../src/lib/telegram/config.js';
 
@@ -82,12 +83,38 @@ describe('what may reach a group (C4)', () => {
     expect(dative('Can')).toBe("Can'a");
     expect(dative('Ayşe')).toBe("Ayşe'ye");
     expect(dative('Bora')).toBe("Bora'ya");
-    expect(ROOM_LINES.askedOwner('Deniz')).toBe("Deniz'e özelden sordum.");
-    expect(ROOM_LINES.notYourButton('Deniz').length).toBeLessThanOrEqual(200);
-    for (const v of Object.values(ROOM_LINES)) {
+    expect(roomSays('tr').askedOwner('Deniz')).toBe("Deniz'e özelden sordum.");
+    for (const l of ['tr', 'en'] as const) expect(roomSays(l).notYourButton('Deniz').length).toBeLessThanOrEqual(200);
+    for (const v of [...Object.values(ROOM_LINES), ...Object.values(ROOM_SAYS.tr), ...Object.values(ROOM_SAYS.en)]) {
       const line = typeof v === 'function' ? (v as (...a: string[]) => string)('A', 'B') : v;
       expect(line).not.toContain('—');
     }
+  });
+
+  it('the English lines carry no Turkish: no letter, no suffix on the owner\'s name, no "Sahip"', () => {
+    for (const v of Object.values(ROOM_SAYS.en)) {
+      const say = (a: string) => (typeof v === 'function' ? v(a) : v);
+      expect(say('Deniz')).not.toMatch(/[çğıöşüÇĞİÖŞÜ]|Deniz'/);
+    }
+    const en = roomSays('en');
+    for (const line of [en.askedOwner, en.approved, en.refused, en.ownerOnly, en.notYourButton, en.askingOwner, en.askedElsewhere, en.fileToOwner]) expect(line(ownerName(null))).toMatch(/\b[Tt]he owner\b/);
+    expect(roomSays('en').approved('Deniz')).toBe('Deniz approved it, work has started.');
+    expect(roomSays('tr').approved('Deniz')).toBe('Deniz onayladı, iş başladı.');
+  });
+
+  it('a line\'s language is the message\'s: Turkish (typed without its letters too), else English', () => {
+    for (const t of ['haftalık raporu hazırlar mısın?', 'DAU ne?', 'merhaba', 'raporu gonder', 'funnel verisini at', 'son kampanyalari listele', 'raporu Gökçe\'ye at', 'PR\'i kontrol ediyor musun']) expect(roomLang(t), t).toBe('tr');
+    for (const t of ['can you send the weekly report?', 'show me the numbers for Gökçe', 'what is our DAU this week', 'optimize the similar dollar rows for the business']) expect(roomLang(t), t).toBe('en');
+    // Nothing that tells: English is what the room hears.
+    for (const t of ['', undefined, 'DAU?', 'ping Gökçe', '@Çağrı', '/durum@acme_bot', 'https://example.com/ödeme']) expect(roomLang(t), String(t)).toBeNull();
+    expect(roomSays(null)).toBe(ROOM_SAYS.en);
+    // A file after a Turkish message stays in the turn's language; an old record is read by its words.
+    expect(batchLang([{ lang: 'tr' }, { lang: null }])).toBe('tr');
+    expect(keptLang({ words: 'raporu hazırla' })).toBe('tr');
+    expect(keptLang({ lang: 'en', words: 'raporu hazırla' })).toBe('en');
+    expect(tapLang({ language_code: 'tr-TR' })).toBe('tr');
+    expect(tapLang({ language_code: 'de' })).toBe('en');
+    expect(tapLang({ id: 1 })).toBeNull();
   });
 
   it('this Mac\'s paths never leave: removed case-insensitively, the longest first', () => {
