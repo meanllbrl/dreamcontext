@@ -25,6 +25,19 @@ function excalidrawFonts(): Plugin {
   };
 }
 
+// What pdf.js fetches while it draws (PdfPages.tsx, PDFJS_ASSETS): the decoders of scanned pictures,
+// the CJK character maps and the standard fonts. Without them such a PDF opens blank or garbled.
+function pdfjsAssets(): Plugin {
+  const src = fileURLToPath(new URL('./node_modules/pdfjs-dist', import.meta.url));
+  let outDir = 'dist';
+  return {
+    name: 'dc-pdfjs-assets',
+    apply: 'build',
+    configResolved(config) { outDir = resolve(config.root, config.build.outDir); },
+    writeBundle() { for (const d of ['cmaps', 'standard_fonts', 'wasm']) cpSync(join(src, d), join(outDir, 'pdfjs-assets', d), { recursive: true }); },
+  };
+}
+
 // DC_API_TARGET: a verify run points the dev server at its own scratch server (scripts/verify/lib/app.mjs).
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const VERIFY_FS_ALLOW = () => [REPO_ROOT, realpathSync(join(REPO_ROOT, 'node_modules')), realpathSync(join(REPO_ROOT, 'dashboard', 'node_modules'))];
@@ -32,7 +45,7 @@ const VERIFY_FS_ALLOW = () => [REPO_ROOT, realpathSync(join(REPO_ROOT, 'node_mod
 const API_TARGET = process.env.DC_API_TARGET || 'http://localhost:4173';
 
 export default defineConfig({
-  plugins: [react(), excalidrawFonts(), excalidrawWidgetLinkIcon(), phoneAssets()],
+  plugins: [react(), excalidrawFonts(), pdfjsAssets(), excalidrawWidgetLinkIcon(), phoneAssets()],
   define: {
     __DC_VERSION__: JSON.stringify(pkg.version),
   },

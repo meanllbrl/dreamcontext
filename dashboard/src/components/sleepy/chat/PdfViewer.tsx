@@ -18,18 +18,10 @@ import { isTouchPhone } from '../../../lib/noPagePinch';
  * raw (`?raw=1`, `application/pdf`, ranges intact), which is what makes the embed below page
  * a large document in instead of stalling on it.
  *
- * The document is rendered by the ENGINE's own viewer rather than a bundled one. WebKit (the
- * desktop app's WKWebView) and Chromium both ship a real PDF viewer — scroll, search, select,
- * print, page thumbnails — and shipping pdf.js to re-implement a worse one would add a
- * megabyte to the bundle to lose features. Where the engine has no viewer (WebKitGTK builds
- * without PDF support), `navigator.pdfViewerEnabled` says so up front and the surface degrades
- * to the honest thing: "this window can't display it" plus the button that hands it to the
- * app that can. That button is never absent, in any state, on purpose.
- *
- * A TOUCH PHONE is the exception (owner 2026-12-18, an iPhone screen recording): iOS WebKit has
- * no viewer inside a frame, only a flat picture of the document at its natural size, so there the
- * pages are drawn by `PdfPages` (pdf.js, loaded only then): fit to width, native scroll, its own
- * pinch zoom. Its bundle cost lands on the phone alone.
+ * The pages are drawn by the app's own reader (`PdfPages`, pdf.js, loaded only then), on the phone
+ * and on the Mac alike: the engine's viewer in a frame takes the pinch and gives nothing back (see
+ * `PdfPages`). "Open on computer" is never absent, in any state, on purpose: printing and filling a
+ * form live there.
  *
  * EMBEDDED (`embedded`): the same probe, states and buttons drawn INLINE in whatever contains
  * it — the board's side panel, the wiki card's in-card reader — instead of portalled over the
@@ -42,18 +34,8 @@ import { isTouchPhone } from '../../../lib/noPagePinch';
  * click away in every state.
  */
 
-/** Does this engine have a built-in PDF viewer? `undefined` on engines predating the property
- *  (Safari < 17), where the embed is still the right bet — an engine that never told us is not
- *  the same as one that said no. */
-function engineRendersPdf(): boolean {
-  const flag = (navigator as Navigator & { pdfViewerEnabled?: boolean }).pdfViewerEnabled;
-  return flag !== false;
-}
-
-/** A touch phone draws the pages itself (`PdfPages`): iOS WebKit has no viewer inside a frame and
- *  shows a PDF there as one flat picture at its natural size (cut off, the rest unreachable, a
- *  pinch zooming the whole app). The Mac and desktop browsers keep the engine's real viewer. */
-function drawsPagesItself(): boolean {
+/** A touch phone: fingers, a compact header, no bar. */
+function onTouchPhone(): boolean {
   if (typeof navigator === 'undefined') return false;
   const coarse = typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
   return isTouchPhone(navigator, coarse);
@@ -89,12 +71,11 @@ export function PdfViewer({
   const [probe, setProbe] = useState<Probe>({ state: 'checking' });
   const [granting, setGranting] = useState(false);
   const src = srcOverride ?? agentFileUrl(vault, path, { raw: true });
-  const [ownPages] = useState(drawsPagesItself);
+  const [touch] = useState(onTouchPhone);
 
-  // Ask the endpoint BEFORE embedding. An `<iframe>`/`<object>` reports nothing useful when it
-  // fails — no status, no reason — so a file that merely needs consent would render as a blank
-  // rectangle. One ranged byte (the router serves GET only, so a HEAD would 404 and make every
-  // blocked file look unreachable) is enough to tell "allow this" from "it's gone".
+  // Ask the endpoint BEFORE drawing: a file that merely needs consent must say so, not fail.
+  // One ranged byte (the router serves GET only, so a HEAD would 404 and make every blocked file
+  // look unreachable) is enough to tell "allow this" from "it's gone".
   useEffect(() => {
     let cancelled = false;
     setProbe({ state: 'checking' });
@@ -137,16 +118,11 @@ export function PdfViewer({
   // Esc too, and without swallowing the key one press would take the whole surface down with
   // the document. Capture phase, same as ImageViewer, for the same reason.
   //
-  // This only fires while focus is outside the embedded document — a key pressed inside the
-  // engine's PDF frame belongs to that frame, and no listener of ours can see it. Chrome's
-  // built-in viewer takes focus as it initialises and will not give it back (see the frame's
-  // own note), so on that engine Esc closes the viewer only once the user has clicked back
-  // into our chrome. The ✕ is therefore not a convenience — it is the guaranteed way out, and
-  // it is present in every state this component can be in.
+  // An open find bar takes the first Esc (`PdfPages`).
   useEffect(() => {
     if (embedded || !onClose) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || rootRef.current?.querySelector('.pdf-find')) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       onClose();
@@ -163,13 +139,10 @@ export function PdfViewer({
     ).finally(() => setGranting(false));
   };
 
-  const canEmbed = probe.state === 'ok' && !ownPages && engineRendersPdf();
-  const canDraw = probe.state === 'ok' && ownPages;
-
   const viewer = (
     <div
       ref={rootRef}
-      className={`${embedded ? 'pdf-viewer pdf-viewer--embedded' : 'pdf-viewer'}${ownPages ? ' pdf-viewer--pages' : ''}`}
+      className={`${embedded ? 'pdf-viewer pdf-viewer--embedded' : 'pdf-viewer'}${touch ? ' pdf-viewer--pages' : ''}`}
       role={embedded ? 'region' : 'dialog'}
       aria-modal={embedded ? undefined : true}
       aria-label={label || path}
@@ -180,14 +153,14 @@ export function PdfViewer({
           <div className="pdf-viewer-head">
             <div className="pdf-viewer-head-text">
               <span className="pdf-viewer-name">{label || path.split('/').pop()}</span>
-              {!ownPages && <span className="pdf-viewer-path" title={path}>{path}</span>}
+              {!touch && <span className="pdf-viewer-path" title={path}>{path}</span>}
             </div>
             {onClose && (
               <button type="button" className="pdf-viewer-close" onClick={onClose} aria-label="Close" title="Close" data-haptic="light">✕</button>
             )}
           </div>
 
-          <FileActions path={path} className="pdf-viewer-actions" compact={ownPages} />
+          <FileActions path={path} className="pdf-viewer-actions" compact={touch} />
         </>
       )}
 
@@ -214,38 +187,8 @@ export function PdfViewer({
           </div>
         )}
 
-        {canDraw && (
-          <PdfPages key={src} src={src} label={label || path} onError={(message) => setProbe({ state: 'missing', message })} />
-        )}
-
-        {probe.state === 'ok' && !canEmbed && !canDraw && (
-          <div className="pdf-viewer-stage-actions">
-            <p className="pdf-viewer-status">
-              This window can’t display PDFs. Use “Open on computer” {embedded ? 'below' : 'above'} to read it in
-              your PDF app.
-            </p>
-            {embedded && <EmbeddedOpen path={path} />}
-          </div>
-        )}
-
-        {canEmbed && (
-          // `<iframe>`, not `<object>`/`<embed>`: it is the form WebKit's built-in viewer is
-          // most reliable in, and the one that keeps the document's own scroll, search and
-          // print chrome. Same-origin (the local dashboard server serves both), so nothing
-          // here is a cross-site frame.
-          <iframe
-            className="pdf-viewer-frame"
-            src={src}
-            title={label || path}
-            // No attempt is made to hold focus against the plugin. Chrome's built-in viewer
-            // takes it as it initialises and takes it BACK after a refocus — measured here:
-            // a synchronous reclaim on `load`, a `requestAnimationFrame` one, and a 150ms
-            // backstop all lost, leaving `document.activeElement` as this frame every time.
-            // Winning that race would also be the wrong prize: focus is what makes the
-            // document's own scroll, search and print keys work. So the ✕ (and a click on the
-            // viewer's own chrome, which hands focus back and re-arms Esc) is the way out,
-            // and it is always present — see the Esc effect above.
-          />
+        {probe.state === 'ok' && (
+          <PdfPages key={src} src={src} label={label || path} touch={touch} full={!embedded} onError={(message) => setProbe({ state: 'missing', message })} />
         )}
       </div>
     </div>

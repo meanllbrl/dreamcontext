@@ -205,10 +205,9 @@
   background: var(--color-bg-secondary);
 }
 
-/* A PDF: the stage fills the page edge to edge — the engine's viewer draws its own margins. */
+/* A PDF: the stage fills the page edge to edge; the reader draws its own margins. */
 .doc-reader--page.doc-reader--pdf .pdf-viewer--embedded { background: var(--color-bg); }
 .doc-reader--page.doc-reader--pdf .pdf-viewer-stage { padding: 0; min-height: 0; }
-.doc-reader--page.doc-reader--pdf .pdf-viewer-frame { border-radius: 0; }
 
 @media (max-width: 720px) {
   .doc-reader--page .viewer-doc { padding: var(--space-5) var(--space-5) var(--space-10); }

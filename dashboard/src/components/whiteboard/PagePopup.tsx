@@ -22,6 +22,7 @@ import {
 import { knowledgeTitle, parseWidgetLink, taskTitle } from './widgetModel';
 import { useWbText } from './whiteboardHost';
 import './PagePopup.css';
+import { pdfReaderTakes } from '../sleepy/chat/pdfKeys';
 
 /**
  * THE PAGE PANEL: a knowledge page, a task, or any project .md / .pdf / .html read beside the
@@ -244,7 +245,7 @@ function PagePanel({ path, canBack, canForward, onBack, onForward, onPush, onClo
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       const panel = panelRef.current;
-      if (!panel || !(e.target instanceof Node) || !panel.contains(e.target)) return;
+      if (!panel || !(e.target instanceof Node) || !panel.contains(e.target) || pdfReaderTakes(e)) return;
       e.preventDefault();
       e.stopPropagation();
       if (escapeCloses(menuOpenRef.current) === 'menu') {

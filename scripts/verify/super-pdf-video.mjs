@@ -257,7 +257,7 @@ try {
 
   await settle(page);
   const card = (id) => page.locator(`[data-testid="super-container"][data-container-id="${id}"]`);
-  ok('the PDF card draws the chat\'s PdfViewer, its frame loaded', await until(page, async () => (await card(PDF_ID).locator('.pdf-viewer--embedded iframe.pdf-viewer-frame').count()) === 1, 15000),
+  ok('the PDF card draws the chat\'s PdfViewer, its frame loaded', await until(page, async () => (await card(PDF_ID).locator('.pdf-viewer--embedded .pdf-page[data-drawn]').count()) === 1, 15000),
     await card(PDF_ID).innerText().catch(() => ''));
   ok('the clip card draws the chat\'s player, its first frame loaded', await until(page, async () => (await videos(page)).some((v) => v.card === CLIP_ID && v.ready >= 1 && v.w === 640), 15000), JSON.stringify(await videos(page)));
   let v0 = (await videos(page)).find((v) => v.card === CLIP_ID);
@@ -323,7 +323,7 @@ try {
   ok('super present succeeded', pr?.steps?.[0]?.status === 0, JSON.stringify(pr));
   ok('the layout is spotlight', await until(page, async () => record().view?.layout === 'spotlight', 8000), JSON.stringify(record().view));
   await settle(page);
-  ok('…the PDF fills the spotlight card', await until(page, async () => (await page.locator(`[data-container-id="${PDF_ID}"][data-where="present"] iframe.pdf-viewer-frame`).count()) === 1, 10000));
+  ok('…the PDF fills the spotlight card', await until(page, async () => (await page.locator(`[data-container-id="${PDF_ID}"][data-where="present"] .pdf-page[data-drawn]`).count()) === 1, 10000));
   await page.waitForTimeout(1500);
   await page.screenshot({ path: join(OUT, '3-pdf-spotlight-light-1440.png') });
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -331,7 +331,7 @@ try {
   await page.screenshot({ path: join(OUT, '3-pdf-spotlight-dark-1440.png') });
   await page.emulateMedia({ colorScheme: 'light' });
   await page.locator(`[data-container-id="${PDF_ID}"] [data-testid="super-card-fullscreen"]`).click();
-  ok('the card\'s full screen opens the full-window PdfViewer', await until(page, async () => (await page.locator('.pdf-viewer[role="dialog"] iframe.pdf-viewer-frame').count()) === 1, 5000));
+  ok('the card\'s full screen opens the full-window PdfViewer', await until(page, async () => (await page.locator('.pdf-viewer[role="dialog"] .pdf-page[data-drawn]').count()) === 1, 5000));
   await page.waitForTimeout(1200);
   await page.screenshot({ path: join(OUT, '4-pdf-fullscreen-1440.png') });
   await page.keyboard.press('Escape');

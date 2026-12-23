@@ -24,6 +24,7 @@
   background: var(--color-bg-secondary);
   user-select: none;
 }
+.viewer-window-strip { position: fixed; inset: 0 0 auto; height: var(--window-top); background: var(--color-bg); }
 .viewer-bar-inset { flex: 0 0 auto; width: 0; }
 .tauri-overlay .viewer-bar-inset { width: 68px; }
 .viewer-bar-title {

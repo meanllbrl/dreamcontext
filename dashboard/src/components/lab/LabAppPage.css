@@ -137,6 +137,7 @@
 .lab-app-page--fullscreen {
   position: fixed;
   inset: 0;
+  top: var(--window-top);
   z-index: 1200;
   background: var(--color-bg);
   padding: 0;

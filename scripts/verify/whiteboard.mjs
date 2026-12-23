@@ -2183,7 +2183,7 @@ async function main() {
       await pdfView.waitFor({ timeout: 5000 }).catch(() => {});
       ok(`${T} the PDF opens in the embedded viewer, inside the panel`, await pdfView.count() === 1);
       const pdfState = await until(async () => {
-        if (await pdfView.locator('.pdf-viewer-frame').count()) return 'frame';
+        if (await pdfView.locator('.pdf-page[data-drawn]').count()) return 'frame';
         const st = await pdfView.locator('.pdf-viewer-status').first().innerText().catch(() => '');
         return /can.t display/i.test(st) ? 'cannot-display' : (/Couldn/.test(st) ? `error: ${st}` : null);
       }, 6000);
