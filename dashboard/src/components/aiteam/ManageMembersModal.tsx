@@ -29,7 +29,9 @@ import { useAgentFeed, useAutomations } from '../../hooks/useAutomations';
 import { requestOpenAgents, type ManageMembersDetail } from '../../lib/openAgents';
 import { readLayoutPrefs, writeLayoutPrefs } from '../../lib/launcherPrefs';
 import '../../pages/AiTeamPage.css';
+import '../layout/columnEdge.css';
 import './ManageMembersModal.css';
+import { startColumnDrag } from '../../lib/columnDrag';
 
 const TOAST_MS = 4200;
 /** The narrow window's back rail (Decision 6: list and chat take turns, Telegram mobile): wide
@@ -143,25 +145,8 @@ export function ManageMembersModal({ focus, onClose, scope = 'project' }: {
     return true;
   }, [hostW]);
   const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
     const left = rootRef.current?.getBoundingClientRect().left ?? 0;
-    let w: number | null = null;
-    const move = (ev: PointerEvent) => {
-      const next = teamListDragWidth(ev.clientX - left);
-      if (setListWidth(next, false)) w = next;
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', up);
-      document.body.classList.remove('tw-resizing');
-      if (w !== null) setListWidth(w, true);
-    };
-    document.body.classList.add('tw-resizing');
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
+    startColumnDrag(e, { at: (x) => teamListDragWidth(x - left), apply: (w) => setListWidth(w, false), keep: (w) => { setListWidth(w, true); } });
   };
   const onEdgeKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;

@@ -477,6 +477,13 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window:not([data-phone]):not([data-tab]) .th-sendcar { right: calc(var(--th-col-pad) + var(--space-2)); }
 .threads-window:not([data-phone]):not([data-tab]) .th-sendmenu { right: var(--th-col-pad); }
 
+/* The panel's draggable left edge sits on it (columnEdge.css). */
+.threads-window:not([data-phone]) .th-thread { position: relative; }
+/* A panel wider than the chat's column keeps its words centred, over its reply box. */
+.threads-window:not([data-phone]):not([data-tab]) .th-tbody { padding-inline: max(0px, calc((100% - var(--chat-column)) / 2 - var(--space-4))); }
+/* No room for both (useThreadPanelEdge): over the feed, as under 900px. */
+.threads-window:not([data-phone]) .th-thread[data-over] { position: absolute; top: 0; right: 0; bottom: 0; width: min(440px, 100%); box-shadow: var(--shadow-lg); z-index: 4; }
+
 /* Narrow desktop: the thread takes the feed's place rather than squeezing it. */
 @media (max-width: 1100px) {
   .threads-window:not([data-phone]) .th-thread { width: 440px; }

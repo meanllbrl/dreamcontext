@@ -1288,6 +1288,8 @@ interface LauncherUiSettings {
   drawerOpen?: boolean;
   /** The Team list's dragged width (72 = photos only); the dashboard draws it. */
   teamListWidth?: number;
+  /** The Threads thread panel's dragged width (0 = back to the default). */
+  threadPanelWidth?: number;
   /** Projects whose Team list hides teammates' members. */
   teamHideTeammates?: string[];
   /** The dashboard theme, kept app-global so dreamcontext App windows (their own processes and
@@ -1305,6 +1307,9 @@ export const DRAWER_WIDTH_MAX = 480;
 /** Mirrors TEAM_LIST_COMPACT_W / TEAM_LIST_MAX in dashboard/src/components/aiteam/teamWindowModel.ts. */
 export const TEAM_LIST_WIDTH_MIN = 72;
 export const TEAM_LIST_WIDTH_MAX = 420;
+/** Mirrors THREAD_PANEL_MIN in dashboard/src/components/threads/threadPanelWidth.ts. No upper bound:
+ *  the window decides how wide the panel draws. */
+export const THREAD_PANEL_WIDTH_MIN = 320;
 const MAX_PROJECT_NAME = 256;
 
 function launcherUiPath(): string {
@@ -1354,6 +1359,9 @@ export function coerceLauncherUiPartial(raw: Record<string, unknown>): Partial<L
   if (hideMates) out.teamHideTeammates = hideMates;
   if (typeof raw.teamListWidth === 'number' && Number.isFinite(raw.teamListWidth)) {
     out.teamListWidth = Math.min(TEAM_LIST_WIDTH_MAX, Math.max(TEAM_LIST_WIDTH_MIN, Math.round(raw.teamListWidth)));
+  }
+  if (typeof raw.threadPanelWidth === 'number' && Number.isFinite(raw.threadPanelWidth)) {
+    out.threadPanelWidth = raw.threadPanelWidth <= 0 ? 0 : Math.max(THREAD_PANEL_WIDTH_MIN, Math.round(raw.threadPanelWidth));
   }
   if (raw.theme === 'light' || raw.theme === 'dark' || raw.theme === 'system') out.theme = raw.theme;
   return out;

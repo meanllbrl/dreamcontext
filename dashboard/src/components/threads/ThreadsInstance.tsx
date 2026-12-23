@@ -20,6 +20,7 @@ import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
 import { PhoneThreadsList } from './PhoneThreadsList';
 import { PhoneThreadsChat } from './PhoneThreadsChat';
+import { useThreadPanelEdge } from './useThreadPanelEdge';
 import { superInstead, threadsByAgent, type ThreadsAgentRow } from './phoneThreadsModel';
 import {
   EMPTY_FILTERS, THREAD_OVERLAY_PX, feedInFront, isNewView, localDay, pendingYes, phoneBack, phoneChannelChips, sayErrorKey, selectionGone,
@@ -129,6 +130,8 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const unreadQ = useThreadsUnreadQuery();
   const markSeen = useMarkThreadsSeen();
   const overlayNarrow = useIsNarrowWindow(THREAD_OVERLAY_PX);
+  const windowRef = useRef<HTMLDivElement>(null);
+  const panelEdge = useThreadPanelEdge(windowRef, !phone && !overlayNarrow);
   // Each opening of Threads (or press on it) is a new view for the feed (its "New" line, the Unreads-only rows
   // held): Threads stays mounted between openings, so the feed is told rather than remounted.
   const [viewEpoch, setViewEpoch] = useState(0);
@@ -286,7 +289,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         intro={channel ? <ChannelIntro channel={channel} onEdit={() => setDialog({ kind: 'details', edit: 'purpose' })} /> : undefined}
         holdSeen={effective.unreadOnly}
         onSeen={markSeen.mutateAsync}
-        watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow })}
+        watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow || !!panelEdge?.over })}
         viewEpoch={viewEpoch}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
         composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} project={project} />}
@@ -294,12 +297,12 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
     </section>
   );
   const thread = openRef ? (
-    <ThreadsThreadPanel key={openRef} threadRef={openRef} channels={channels} phone={phone} project={project}
+    <ThreadsThreadPanel key={openRef} threadRef={openRef} channels={channels} phone={phone} project={project} width={panelEdge?.width} edge={panelEdge?.edge} over={panelEdge?.over}
       onClose={() => { if (phone) back(); else setOpenRef(null); }} />
   ) : null;
 
   return (
-    <div className="threads-window" data-phone={phone ? 'true' : undefined} data-step={phone ? step : undefined} data-tab={tab ? 'true' : undefined} data-testid="threads-window">
+    <div ref={windowRef} className="threads-window" data-phone={phone ? 'true' : undefined} data-step={phone ? step : undefined} data-tab={tab ? 'true' : undefined} data-testid="threads-window">
       {list ? (
         <>
           <div className="th-layer th-layer--feed" ref={feedLayerRef} data-shown={listFront ? 'true' : 'false'}

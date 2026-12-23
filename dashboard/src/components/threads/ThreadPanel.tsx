@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { ThreadPostMessage } from './ThreadMessage';
 import { useThreadMentions } from './MentionPicker';
@@ -25,13 +25,18 @@ import {
  * no one here, or any `@word` while the targets are not loaded, stops the send with a note and
  * keeps the draft: a name never falls through to the author.
  */
-export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false, project = null }: {
+export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false, project = null, width, edge, over = false }: {
   threadRef: string;
   /** The project on screen, for a post that names none. */
   project?: string | null;
   channels: readonly ChannelSummary[];
   onClose(): void;
   phone?: boolean;
+  /** The panel's chosen width and its draggable left edge (desktop, beside the feed). */
+  width?: number;
+  edge?: ReactNode;
+  /** No room beside the feed: laid over it. */
+  over?: boolean;
 }) {
   const { t } = useI18n();
   const detailQ = useThreadDetail(threadRef);
@@ -62,7 +67,8 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   const owner = ownerAuthor(post, t);
 
   return (
-    <aside className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')}>
+    <aside className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')} style={width ? { width } : undefined} data-over={over ? 'true' : undefined}>
+      {edge}
       {phone ? (
         <PhoneNavHeader
           back={{ count: 0, onBack: onClose }}
