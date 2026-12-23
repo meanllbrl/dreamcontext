@@ -96,6 +96,7 @@ import {
   describeCheckoutClaim, describeCheckoutReset, readCheckoutDirective, readEditPaths,
 } from '../checkout-directive.js';
 import { clearSessionEdits, recordSessionEdit } from '../../lib/session-edits.js';
+import { superPaneOf } from '../../lib/pane-of.js';
 import { forgetSessionFacts, readSessionFactsAsync } from '../../lib/session-facts.js';
 import { tabSessionEnv } from '../../lib/session-origin.js';
 import { claudeAwarePath } from '../../lib/claude-path.js';
@@ -2269,8 +2270,14 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
     const url = appUpgrade?.url ?? parsedUrl;
     socket.once('close', () => appUpgrade?.hold?.());
 
-    const sessionId = sanitizeUuid(url.searchParams.get('sessionId'));
-    const resumeId = sanitizeUuid(url.searchParams.get('resume'));
+    // A phone naming a conversation a handed-over Super's chat draws means that chat
+    // (pane-of.ts): it joins the live one as its mirror below, never a second resume of it.
+    const chatOf = (id: string): string => {
+      const sup = phone && id ? superPaneOf(join(projectRoot, '_dream_context'), id) : null;
+      return sup?.shown ? sup.session : id;
+    };
+    const sessionId = chatOf(sanitizeUuid(url.searchParams.get('sessionId')));
+    const resumeId = chatOf(sanitizeUuid(url.searchParams.get('resume')));
     // The project's first read (plan ilk-acilis C15a): its spawn is decided HERE, before `bypass`
     // or any MCP is read: the one-time ticket its delegate minted, or a record that marks the
     // conversation, or (fail closed, a reconnect re-sends the URL) any lean child of this vault

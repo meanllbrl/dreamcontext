@@ -31,7 +31,7 @@ import { telegramHub } from '../telegram/hub.js';
 import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
 import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree/mac/push.js';
 import { PushStore, endpointTag, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
-import { PushNotifier, phonePushVaults, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
+import { chatIdOf, PushNotifier, phonePushVaults, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
 import { phoneFront, phoneInFront, setPhoneCarries } from '../../lib/handsfree/mac/phone-front.js';
 import { setPhoneCarriesAgent } from '../../lib/telegram/back-at-mac.js';
 import { setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
@@ -617,7 +617,7 @@ export function armPushNotifier(): PushNotifier {
     const e = getChat(sessionId);
     if (!e) return 0;
     const who = sessionSpeaker(sessionId);
-    const r = n.pushPhoneResult({ vault: e.vault, sessionId, conversationId: e.conversationId, ref, title: who?.name ?? e.title ?? 'Claude', ...(who ? { who: who.who } : {}) });
+    const r = n.pushPhoneResult({ vault: e.vault, sessionId, conversationId: chatIdOf(e), ref, title: who?.name ?? e.title ?? 'Claude', ...(who ? { who: who.who } : {}) });
     void r.done.catch((err) => { console.warn('[handsfree-push] phone result failed:', (err as Error)?.message ?? err); });
     return r.targeted;
   });

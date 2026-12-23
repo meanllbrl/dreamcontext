@@ -5,6 +5,7 @@ import type { SendOutcome, PushSubscriptionLike } from './push.js';
 import type { PhoneFront } from './phone-front.js';
 import type { MacActivity } from './at-mac.js';
 import { messageLine } from '../../message-preview.js';
+import { UUID_RE } from '../../agent-session-map.js';
 
 /**
  * Hands-free Mac mode — the three pushes. Server-side, because a phone in a pocket runs no
@@ -189,6 +190,13 @@ const WORDS = {
 } as const;
 export type NoticeLanguage = keyof typeof WORDS;
 
+/** The id a notice's link names: the chat's own lasting one (its pin, `sessionId`), never the
+ *  Claude conversation it runs now. That one changes at every `/clear` and handoff, so a tap found
+ *  no chat by it and resumed a second, dead copy (owner 2026-12-23). */
+export function chatIdOf(e: Pick<ChatEntry, 'sessionId' | 'conversationId'>): string | null {
+  return UUID_RE.test(e.sessionId) ? e.sessionId : e.conversationId;
+}
+
 /** The push for one registry change, or null when this change is not one of the three. A Super
  *  session is titled with the agent it speaks as (owner 2026-12-13, `agent-identity.ts`): the
  *  project's main agent by the project's name, a member by its own; a member's turn says only that
@@ -198,7 +206,7 @@ export function pushFor(change: ChatChange, member: { name: string; who?: 'super
   const e: ChatEntry = change.entry;
   const w = WORDS[lang ?? 'English'];
   const who = member ? (member.who ?? 'member') : null;
-  const base = { vault: e.vault, conversationId: e.conversationId, ...(who ? { who } : {}) };
+  const base = { vault: e.vault, conversationId: chatIdOf(e), ...(who ? { who } : {}) };
   if (e.status === 'asking' && e.pendingQuestion) {
     const q = e.pendingQuestion;
     if (q.isPermission) {

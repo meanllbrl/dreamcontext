@@ -10,6 +10,8 @@ import { isPhoneSocket } from '../phone-origin.js';
 import { ensureGitignoreEntries } from '../../lib/gitignore.js';
 import { acquireFileLock, releaseFileLock } from '../../lib/file-lock.js';
 import { UUID_RE, resolveAgentSession } from '../../lib/agent-session-map.js';
+import { openChatOf, withoutCopies } from '../../lib/pane-of.js';
+import { getChat } from '../../lib/assistant/chat-registry.js';
 import { recordSessionTitles } from '../../lib/session-titles.js';
 import { isAutomationBoundSession } from '../../lib/automations/session-registry.js';
 import { isSafeAutomationSlug } from '../../lib/automations/store.js';
@@ -576,7 +578,22 @@ function parseSurface(text: string | null): StoredSurface {
 function readSurface(contextRoot: string, phone = false): StoredSurface {
   let text: string | null = null;
   try { text = readFileSync(storePath(contextRoot, phone), 'utf-8'); } catch { /* absent → empty */ }
-  return parseSurface(text);
+  const surface = parseSurface(text);
+  // A copy of a chat, made by a notification that named a conversation instead of its chat, is no
+  // tab of its own (pane-of.ts). Every reader goes through here, so it leaves every list.
+  return { ...surface, sessions: withoutCopies(contextRoot, surface.sessions) };
+}
+
+/**
+ * GET /api/agent/chat-of?session=<uuid>: the chat a conversation id belongs to (pane-of.ts), asked
+ * by every link and notification press before it opens anything. Side-effect free.
+ */
+export async function handleAgentChatOf(req: IncomingMessage, res: ServerResponse, _params: Record<string, string>, contextRoot: string): Promise<void> {
+  if (!rosterAllowed(req)) { sendError(res, 403, 'desktop_only', 'Available only in the desktop app.'); return; }
+  const session = new URL(req.url ?? '/', 'http://x').searchParams.get('session') ?? '';
+  if (!UUID_RE.test(session)) { sendError(res, 400, 'invalid_session', 'session must be a conversation id.'); return; }
+  const tabs = [...readSurface(contextRoot).sessions, ...readSurface(contextRoot, true).sessions];
+  sendJson(res, 200, openChatOf(contextRoot, session, tabs, (id) => getChat(id) !== null));
 }
 
 /**

@@ -56,6 +56,7 @@ import { useMemoryVersionNumber } from '../../memory-v1/version';
 import { RUN_BRAIN_RESOLVE_EVENT, BRAIN_RESOLVE_TITLE, BRAIN_RESOLVE_PROMPT } from '../../lib/brainResolveAgent';
 import { DELEGATE_AGENT_EVENT, reusableTab, type DelegateAgentDetail } from '../../lib/delegateAgent';
 import { OPEN_SESSION_EVENT, type OpenSessionDetail } from '../../lib/openSession';
+import { linkedChatOf } from '../../lib/linkedChat';
 import { setFocusedChat } from '../../lib/focusedChat';
 import { raiseAskAttention } from '../../lib/attention';
 import { applySeen, sessionsInView } from './ownerSees';
@@ -3470,10 +3471,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     void openMemberStageRef.current(slug);
     return true;
   };
-  const [linkedSession, setLinkedSession] = useState<{ claudeId: string; since: number; pick?: boolean; title?: string } | null>(null);
+  const [linkedSession, setLinkedSession] = useState<{ claudeId: string; since: number; pick?: boolean; title?: string; superId?: string } | null>(null);
+  const linkSeq = useRef(0);
   const [, bumpLinkWait] = useReducer((x: number) => x + 1, 0);
   useInstanceEvent<OpenSessionDetail>(OPEN_SESSION_EVENT, (detail) => {
     if (!detail?.claudeId) return;
+    const seq = ++linkSeq.current;
     // The handed-over Super Agent on the Mac (its reply's banner, its queue's alarm, a notch
     // row): open its stage. It is never a tab there, so a resume would fork it. The phone has
     // no stage and keeps opening the chat.
@@ -3481,12 +3484,19 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       detail.accepted = true;
       return;
     }
-    setLinkedSession({ claudeId: detail.claudeId, since: Date.now(), ...(detail.pick ? { pick: true } : {}), ...(typeof detail.title === 'string' && detail.title.trim() ? { title: detail.title.trim().slice(0, 200) } : {}) });
     detail.accepted = true;
+    const { claudeId, pick } = detail;
+    const title = typeof detail.title === 'string' ? detail.title.trim().slice(0, 200) : '';
+    // WHICH CHAT is it? A link may name a conversation the chat ran before a `/clear` or a handoff:
+    // the Mac says whose it is, so the live chat opens, never a second copy (lib/linkedChat.ts).
+    void linkedChatOf(claudeId, !!pick, (path) => scopedApi.get<unknown>(path)).then((to) => {
+      if (seq !== linkSeq.current) return;
+      setLinkedSession({ claudeId: to.claudeId, since: Date.now(), ...(to.pick ? { pick: true } : {}), ...(title ? { title } : {}), ...(to.superId ? { superId: to.superId } : {}) });
+    });
   });
   useEffect(() => {
     if (!linkedSession) return undefined;
-    const { claudeId, since, pick, title: linkedTitle } = linkedSession;
+    const { claudeId, since, pick, title: linkedTitle, superId } = linkedSession;
     const existing = sessionList.find((m) => m.claudeId === claudeId);
     // The super record too: a link to the handed-over Super Agent opens its stage, and only the
     // record says which session that is (a resume would fork it as a plain tab).
@@ -3508,6 +3518,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // `--resume`d the Super's conversation as a second chat instead of its mirror. A Super's
     // conversation with no row (the Mac lists none) is never resumed: that would fork it.
     if (isMacPhoneSurface() && !pick) {
+      // A member's Super: its own chat, as a tap on the member's row opens it.
+      const slug = superId ? memberOf(superId as SuperId) : null;
+      if (slug) { runDrawerIntentRef.current({ kind: 'member', slug, title: slug }); return undefined; }
       void scopedApi.get<LiveChatsWire>('/agent/live-chats')
         .then((r): LiveChatsWire | null => r, () => null)
         .then((r) => {
@@ -3516,7 +3529,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           const row = linkedHomeRow(rows, here, claudeId);
           if (row) { runDrawerIntentRef.current({ kind: 'open-chat', row }); return; }
           const held = sessionListRef.current.some((m) => m.claudeId === claudeId);
-          if (!held && isSuperMirrorId(claudeId)) { setSuperView('super'); setExpanded(true); return; }
+          if (!held && (superId || isSuperMirrorId(claudeId))) { setSuperView('super'); setExpanded(true); return; }
           resumePastSession(past);
         });
       return undefined;

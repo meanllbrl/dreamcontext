@@ -14,6 +14,10 @@
  *      handoff note, then the fresh session's first reply), the handoff log line, and the pane's
  *      session map now pointing at the fresh conversation.
  *   3. The phone app is reopened. Shots `<prefix>1-dark.png`, `<prefix>1-light.png`.
+ *   4. A notification is pressed that names a CONVERSATION of the Super, not its chat (owner
+ *      2026-12-23, "Chat 3"): with the app closed (an earlier conversation) and with it open (the
+ *      current one). It lands in the live Super chat, never in a second one. Shot `<prefix>2.png`.
+ *      VERIFY_CLI=<path> runs another build (a "before").
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -34,7 +38,7 @@ const PROJ = join(SCRATCH, 'proj');
 const POWER_LOG = join(SCRATCH, 'power.log');
 const SHOTS = process.argv[2] || join(REPO, 'tmp', 'verify-phone-handoff-history');
 const PREFIX = process.argv[3] || 'result-';
-const CLI = join(REPO, 'dist', 'index.js');
+const CLI = process.env.VERIFY_CLI || join(REPO, 'dist', 'index.js');
 const TRANSCRIPTS = join(HOME, '.claude', 'projects', PROJ.replace(/[^a-zA-Z0-9]/g, '-'));
 
 // The note the server writes after `/clear` (context-watch.ts handoffContinuePrompt, kind super).
@@ -159,6 +163,7 @@ function simulateHandoff(pane, from) {
 
 let server = null;
 let browser = null;
+let failShot = null;
 const sockets = [];
 try {
   const pw = await import('@playwright/test');
@@ -188,6 +193,7 @@ try {
   const ctx = await browser.newContext({ ...iphone, viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
   await markAnnouncementsSeen(ctx, `http://127.0.0.1:${port}`);
   const phone = await ctx.newPage();
+  failShot = () => phone.screenshot({ path: join(SCRATCH, 'fail.png') });
   const asked = new Set();
   phone.on('request', (r) => { const m = /chat-history\?claudeId=([0-9a-f-]+)/.exec(r.url()); if (m) asked.add(m[1]); });
   const answers = [];
@@ -259,7 +265,37 @@ try {
   await applyTheme(phone, 'light');
   await sleep(600);
   await phone.screenshot({ path: join(SHOTS, `${PREFIX}1-light.png`) });
+
+  console.log('\n── 4. A notification that names a conversation of the Super, pressed after another handoff');
+  await applyTheme(phone, 'dark');
+  const latest = simulateHandoff(SUPER, fresh);
+  await until(async () => (await api(port, 'GET', `/api/agent/chat-history?claudeId=${SUPER}`)).json.session === latest, 30000, 500);
+  const noticeUrl = (id) => `/?vault=proj&open=${encodeURIComponent(`dreamcontext://project/proj/session/${id}`)}`;
+  const phoneTabs = async () => phone.evaluate(async () => {
+    const r = await fetch('/api/agent/sessions', { headers: { 'X-Dreamcontext-Vault': 'proj' } });
+    return ((await r.json()).sessions ?? []).map((m) => m.sessionId);
+  });
+  const landed = async (how) => {
+    // The live chat: a composer to write in, and nothing that says the session ended.
+    const live = await until(async () => (await vis('.chat-cmp-input').count()) > 0 && !(await paneText()).includes('Resume session'), 15000);
+    await sleep(2500); // the tab list is saved a moment after a tab opens
+    const text = await paneText();
+    report.check(`${how}: the live Super chat, ready to write in`, live && (await vis('.chat-cmp-input').count()) > 0 && !/Session ended|Resume session/.test(text), text.slice(-200));
+    const tabs = await phoneTabs();
+    report.check(`${how}: no second tab of the same conversation`, tabs.every((id) => id === SUPER), JSON.stringify(tabs));
+  };
+  await phone.goto(new URL(noticeUrl(fresh), phone.url()).href, { waitUntil: 'domcontentloaded' });
+  await landed('app closed, an earlier conversation');
+  await phone.evaluate((url) => {
+    navigator.serviceWorker?.dispatchEvent(new MessageEvent('message', { data: { type: 'dc-land', url, vault: 'proj', kind: 'turn' } }));
+  }, noticeUrl(latest));
+  await landed('app open, the current conversation');
+  await phone.getByRole('button', { name: 'OK', exact: true }).first().click({ timeout: 1000 }).catch(() => {});
+  await phone.screenshot({ path: join(SHOTS, `${PREFIX}2.png`) });
+  await send('Selam');
+  report.check('what he writes there reaches the Super', await until(async () => ((await paneText()).match(new RegExp(REPLIES.Selam, 'g')) ?? []).length >= 2, 20000), (await paneText()).slice(-200));
 } catch (err) {
+  await failShot?.().catch(() => {});
   report.check('the run completed', false, String(err?.stack ?? err).slice(0, 600));
 } finally {
   for (const s of sockets) { try { s.close(); } catch { /* gone */ } }

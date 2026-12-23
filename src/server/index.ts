@@ -333,7 +333,7 @@ import { handleVoiceSummary, handleVoiceSummaryAudio } from './routes/voice-summ
 import { pruneTakes } from '../lib/voice/voiceLog.js';
 import { handleTakeOpen, handleTakeChunk, handleTakeStatus, handleTakeFinish, handleTakeAudio, handleTakeDelete, handleChipTakeKeep } from './routes/agent-voice-take.js';
 import { handleAgentDownload } from './routes/agent-download.js';
-import { handleAgentSessionsGet, handleAgentSessionsPut, handleAgentWindowOrderPut } from './routes/agent-sessions.js';
+import { handleAgentChatOf, handleAgentSessionsGet, handleAgentSessionsPut, handleAgentWindowOrderPut } from './routes/agent-sessions.js';
 import { handleContextHandoffDefaultGet } from './routes/agent-handoff-default.js';
 import { handleConnectionsList, handleConnectionsCreate, handleConnectionsDelete } from './routes/connections.js';
 import { handlePeerList, handlePeerLogo, handlePeerMailList, handlePeerSend, handlePeerMailStatus } from './routes/peer.js';
@@ -940,6 +940,7 @@ export function buildRouter(): Router {
   // Every chat child running in this process (names, never paths): the phone drawer's
   // "Mac'te açık" section. Gated by isAgentRequest like its neighbours.
   router.get('/api/agent/live-chats', handleAgentLiveChats);
+  router.get('/api/agent/chat-of', handleAgentChatOf);
   // The request project's own logo, for the phone's Super rows (`<img>`, `?vault=`).
   router.get('/api/project-logo', handleProjectLogo);
   router.get('/api/agent/super-questions', handleSuperPhoneQuestions);

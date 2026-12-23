@@ -67,6 +67,9 @@ export interface AgentSessionEntry {
   /** The tool this pane last started on ('' = the default tool): a Super's headless wake and its
    *  record follow it, so the picker and the tool answering never disagree. */
   tool?: string;
+  /** The conversations this pane ran before its current one (each `/clear` and handoff leaves one),
+   *  oldest first: a notification that names one still leads to this chat (pane-of.ts). */
+  was?: string[];
 }
 
 /** One conversation a pane lived in, on the tool that holds it ('' = the default tool). */
@@ -86,9 +89,9 @@ function parsePast(v: unknown): PaneSegment[] {
   return out;
 }
 
-/** What every rewrite of an entry keeps: the pane's history across tools. */
-function kept(prev: AgentSessionEntry | null): Pick<AgentSessionEntry, 'past' | 'tool'> {
-  return { ...(prev?.past?.length ? { past: prev.past } : {}), ...(prev?.tool !== undefined ? { tool: prev.tool } : {}) };
+/** What every rewrite of an entry keeps: the pane's history across tools and clears. */
+function kept(prev: AgentSessionEntry | null): Pick<AgentSessionEntry, 'past' | 'tool' | 'was'> {
+  return { ...(prev?.was?.length ? { was: prev.was } : {}), ...(prev?.past?.length ? { past: prev.past } : {}), ...(prev?.tool !== undefined ? { tool: prev.tool } : {}) };
 }
 
 function mapDir(contextRoot: string): string {
@@ -100,7 +103,7 @@ function readEntry(path: string): AgentSessionEntry | null {
   try {
     const raw = JSON.parse(readFileSync(path, 'utf-8')) as unknown;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const { current, updated, account, claude, past, tool } = raw as { current?: unknown; updated?: unknown; account?: unknown; claude?: unknown; past?: unknown; tool?: unknown };
+    const { current, updated, account, claude, past, tool, was } = raw as { was?: unknown; current?: unknown; updated?: unknown; account?: unknown; claude?: unknown; past?: unknown; tool?: unknown };
     if (typeof current !== 'string' || !UUID_RE.test(current)) return null;
     const entry: AgentSessionEntry = {
       current, updated: typeof updated === 'string' ? updated : '',
@@ -110,6 +113,8 @@ function readEntry(path: string): AgentSessionEntry | null {
     const segs = parsePast(past);
     if (segs.length) entry.past = segs;
     if (typeof tool === 'string' && (tool === '' || TOOL_RE.test(tool))) entry.tool = tool;
+    const left = Array.isArray(was) ? was.filter((x): x is string => typeof x === 'string' && UUID_RE.test(x)) : [];
+    if (left.length) entry.was = left;
     return entry;
   } catch {
     return null;
@@ -181,7 +186,9 @@ export function recordAgentSession(contextRoot: string, tabId: string, sessionId
     // the pane, until the pane is back on it.
     const prev = readEntry(path);
     const claude = prev?.claude && prev.claude !== sessionId ? prev.claude : '';
-    writeEntryAtomic(path, { current: sessionId, updated: new Date().toISOString(), ...(account ? { account } : {}), ...(claude ? { claude } : {}), ...kept(prev) });
+    const left = prev?.current ?? tabId;
+    const was = left === sessionId ? prev?.was ?? [] : [...(prev?.was ?? []).filter((x) => x !== left && x !== sessionId), left];
+    writeEntryAtomic(path, { current: sessionId, updated: new Date().toISOString(), ...(account ? { account } : {}), ...(claude ? { claude } : {}), ...kept(prev), ...(was.length ? { was } : {}) });
     resolveCache.delete(`${contextRoot}\0${tabId}`); // same-process read coherence
 
     // ONE directory pass feeds both the uniqueness sweep and the prune — this runs on
@@ -298,6 +305,13 @@ export function notePaneTool(contextRoot: string, tabId: string, tool: string): 
 export function resolvePaneTool(contextRoot: string, tabId: string): string | null {
   if (!UUID_RE.test(tabId)) return null;
   return readEntry(join(mapDir(contextRoot), `${tabId}.json`))?.tool ?? null;
+}
+
+/** The conversations pane `tabId` ran before its current one, on any tool. */
+export function formerPaneConversations(contextRoot: string, tabId: string): string[] {
+  if (!UUID_RE.test(tabId)) return [];
+  const e = readEntry(join(mapDir(contextRoot), `${tabId}.json`));
+  return [...(e?.was ?? []), ...(e?.past ?? []).map((s) => s.id)].filter((id) => id !== e?.current);
 }
 
 export function resolveAgentSessionAccount(contextRoot: string, tabId: string): string {
