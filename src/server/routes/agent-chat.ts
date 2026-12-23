@@ -4006,6 +4006,18 @@ export function startChatSession(
         onWsMessage(serverBuiltFrame({ type: 'user', text }, 'crew-server-turn'));
         return true;
       },
+      applySetting: (s) => {
+        if (!alive || stdinEnding() || handedOff) return false;
+        if ('model' in s) {
+          // Crossing OpenRouter is a restart, never a live switch (the window refuses it too).
+          if (!sanitizeModel(s.model) || isOpenRouterId(s.model) || isOpenRouterId(liveModel)) return false;
+          onWsMessage(JSON.stringify({ type: 'setModel', model: s.model }));
+          return true;
+        }
+        if (!sanitizeEffort(s.effort, { tool: bridgeTool ?? 'claude', model: liveModel })) return false;
+        onWsMessage(JSON.stringify({ type: 'setEffort', effort: s.effort }));
+        return true;
+      },
       // An owner-proven card result (sahip-karti-yerinde K6): the same path, its frame marked
       // `ownerReceipt` for the registry (only the server sets that mark), resolved once the
       // registry has seen it (the card's wait closed by its id). A window's ack is never this.

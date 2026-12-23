@@ -1995,6 +1995,15 @@ export function superOfEnded(sessionId: string): SuperRef | null {
   return null;
 }
 
+/** The super whose record names child `ref` (live or ended), by its whole id or, from `min`
+ *  characters, by the start of exactly one super's children. */
+export function superHoldingChild(ref: string, min: number): SuperRef | null {
+  const whole = superOfChild(ref) ?? superOfEnded(ref);
+  if (whole || ref.length < min) return whole;
+  const hits = [...index.values()].filter((e) => [...e.children, ...e.ended].some((id) => id.startsWith(ref)));
+  return hits.length === 1 ? { root: hits[0].root, superId: hits[0].superId } : null;
+}
+
 /** Is `sessionId` some super's recorded session (main's or a member's, handed over or parked)? */
 export function isSuperSessionId(sessionId: string): boolean {
   return superOfSession(sessionId) !== null;

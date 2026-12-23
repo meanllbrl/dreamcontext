@@ -2,10 +2,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { activityOf, getChat, onChatChange } from '../assistant/chat-registry.js';
+import { activityOf, crewHandle, getChat, onChatChange } from '../assistant/chat-registry.js';
 import { noteSuperSend } from './owner-wait.js';
 import { liveTranscriptPath } from '../transcript-locate.js';
-import { sendWindowCommand, tokenOfSession } from '../window-control.js';
+import { sendWindowCommand, tokenOfSession, windowLacksChild } from '../window-control.js';
 import { keyOfRef, parseSuperKey, superEntry, superOfChild, superOfSession } from './store.js';
 import { readTail } from './transcript-tail.js';
 import { MAX_READ_BYTES, type SuperState } from './types.js';
@@ -327,7 +327,10 @@ const defaultDeps: OutboxDeps = {
     noteSuperSend(child, text);
     const r = await sendWindowCommand(token, 'send', { tab: child, text }, { noted: true });
     const how = r.ok ? (r.result as { delivered?: unknown } | undefined)?.delivered : undefined;
-    return typeof how === 'string' ? how : null;
+    if (typeof how === 'string') return how;
+    // A child the window has no tab for hears it from the server, as `super send` does. Not on a
+    // window that only went quiet: it may still deliver it, and the next pump asks again.
+    return !r.ok && windowLacksChild(r.error) && crewHandle(child)?.sendServerTurn(text) ? 'sent' : null;
   },
 };
 

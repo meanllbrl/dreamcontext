@@ -3497,6 +3497,8 @@ export function noteChildParking(sessionId: string): void {
   parkingNoted.set(sessionId, Date.now());
   while (parkingNoted.size > MAX_PARKING_NOTED) parkingNoted.delete(parkingNoted.keys().next().value as string);
 }
+/** The park did not happen: a later exit of this process is its own again. */
+export function forgetChildParking(sessionId: string): void { parkingNoted.delete(sessionId); }
 /** The server is stopping (its shutdown kills every child): each exit from now on is a park. */
 let serverStopping = false;
 export function noteServerStopping(): void { serverStopping = true; }

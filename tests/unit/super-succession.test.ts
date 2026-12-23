@@ -202,7 +202,7 @@ describe('super delegate --succeeds', () => {
     live('c1', { busy: true });
     const r = await verb('delegate', { model: 'sonnet', prompt: 'continue the db work', succeeds: 'c1' });
     expect(r.json.result).toMatchObject({ predecessor: { child: 'c1', ended: false, reason: 'busy', told: 'steered' } });
-    expect(frames.find((f) => f.verb === 'send')?.args).toEqual({ tab: 'c1', text: SUCCESSOR_STOP_TEXT });
+    expect(frames.find((f) => f.verb === 'send')?.args).toEqual({ tab: 'c1', text: SUCCESSOR_STOP_TEXT, deadline: expect.any(Number) });
     const st = await verb('state', {});
     const result = st.json.result as { warnings?: Array<{ kind: string; child?: string }> };
     expect(result.warnings).toEqual([expect.objectContaining({ kind: 'succeeded-still-live', child: 'c1' })]);
