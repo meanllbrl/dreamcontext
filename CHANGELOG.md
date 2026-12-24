@@ -2,6 +2,13 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.21] - 2026-12-25
+
+Local build: an App on a phone installs on the first normal open and its iPhone icon has no black frame.
+
+- **No black frame on the iPhone.** An App added to the iPhone home screen now has an icon that fills its square.
+- **"Install" shows up on Android without a hard refresh.** An App that lets the phone keep a copy of its page now sends the new page on the next normal open.
+
 ## [0.50.20] - 2026-12-24
 
 Local build: an App opened on an Android phone can be installed from its own page.
