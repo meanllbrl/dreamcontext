@@ -142,6 +142,8 @@ const TILE = 824;
 const RADIUS = 185;
 // How much of its bounding box a picture fills to count as a tile (a rounded one: 96 %, a circle: 79 %).
 const TILE_COVERAGE = 0.85;
+// How far from square that bounding box may be.
+const SQUARE_SLACK = 0.05;
 
 /**
  * A full-bleed square icon placed in the rounded tile, as a 1024 PNG. An icon that already draws
@@ -181,7 +183,8 @@ export function maskToTile(img: Rgba): Buffer | null {
  * The home-screen icon iOS gets: opaque to its edges, `size` x `size`. iOS rounds it itself and
  * paints every see-through pixel black, so an icon that draws its own tile (the default letter:
  * a rounded tile with a margin) came out inside a black frame. A tile is cut to its edges and its
- * corners take their row's edge colour; a free shape goes onto white. Null when the picture is
+ * corners take their row's edge colour, a hole inside it shows white; a free shape goes onto white,
+ * uncut. Null when the picture is
  * opaque already (or unreadable): it is served as it is.
  */
 export function opaqueIcon(png: Buffer, size: number): Buffer | null {
@@ -199,23 +202,48 @@ export function opaqueIcon(png: Buffer, size: number): Buffer | null {
     }
   }
   if (!clear) return null;
-  const tile = right >= 0 && solid / ((right - left + 1) * (bottom - top + 1)) >= TILE_COVERAGE;
+  // A tile is about square and mostly filled. A bar or a wide band is a free shape, whatever it fills.
+  const bw = right - left + 1, bh = bottom - top + 1;
+  const tile = right >= 0 && Math.abs(bw - bh) <= SQUARE_SLACK * Math.max(bw, bh) && solid / (bw * bh) >= TILE_COVERAGE;
   if (!tile) { left = 0; top = 0; right = width - 1; bottom = height - 1; }
   const w = right - left + 1;
   const h = bottom - top + 1;
+  const alpha = (x: number, y: number) => data[((y + top) * width + x + left) * 4 + 3];
+  // The see-through pixels that reach the tile's border are its corners; a hole inside it is not.
+  const outside = new Uint8Array(w * h);
+  const open: number[] = [];
+  const reach = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= w || y >= h || outside[y * w + x] || alpha(x, y) >= 250) return;
+    outside[y * w + x] = 1;
+    open.push(y * w + x);
+  };
+  if (tile) {
+    for (let x = 0; x < w; x++) { reach(x, 0); reach(x, h - 1); }
+    for (let y = 0; y < h; y++) { reach(0, y); reach(w - 1, y); }
+    for (let i = open.pop(); i !== undefined; i = open.pop()) {
+      const x = i % w, y = (i - x) / w;
+      reach(x - 1, y); reach(x + 1, y); reach(x, y - 1); reach(x, y + 1);
+    }
+  }
   const flat = Buffer.alloc(w * h * 4, 255);
   for (let y = 0; y < h; y++) {
     const at = (x: number) => ((y + top) * width + x + left) * 4;
     let first = 0, last = w - 1;
     if (tile) {
-      while (first < w - 1 && data[at(first) + 3] < 250) first++;
-      while (last > first && data[at(last) + 3] < 250) last--;
+      while (first < w - 1 && alpha(first, y) < 250) first++;
+      while (last > first && alpha(last, y) < 250) last--;
+      // A row with no solid pixel (the tile's antialiased rim): its most solid one, never an empty one.
+      if (alpha(first, y) < 250) {
+        first = 0;
+        for (let x = 1; x < w; x++) if (alpha(x, y) > alpha(first, y)) first = x;
+        last = first;
+      }
     }
     for (let x = 0; x < w; x++) {
-      const a = data[at(x) + 3] / 255;
-      const under = at(x < w / 2 ? first : last);
+      const a = alpha(x, y) / 255;
+      const edge = tile && outside[y * w + x] ? at(x < w / 2 ? first : last) : -1;
       for (let k = 0; k < 3; k++) {
-        const below = tile ? data[under + k] : 255;
+        const below = edge < 0 ? 255 : data[edge + k];
         flat[(y * w + x) * 4 + k] = Math.round(data[at(x) + k] * a + below * (1 - a));
       }
     }

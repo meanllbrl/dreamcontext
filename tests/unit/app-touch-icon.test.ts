@@ -36,6 +36,20 @@ describe('the home-screen icon iOS gets', () => {
     expect(px(out, 16, 32)).toEqual([255, 255, 255, 255]);
   });
 
+  it('a bar, a wide band and a tile with a cut-out glyph keep their shape', () => {
+    const red = [200, 0, 0, 255], blue = [0, 0, 200, 255], none = [0, 0, 0, 0];
+    const white = [255, 255, 255, 255];
+    const bar = opaqueIcon(picture(64, (x, y) => (x >= 29 && x < 35 && y >= 6 && y < 58 ? red : none)), 64)!;
+    expect([px(bar, 0, 32), px(bar, 32, 32)]).toEqual([white, red]);
+    const band = opaqueIcon(picture(64, (x, y) => (x >= 2 && x < 62 && y >= 24 && y < 40 ? blue : none)), 64)!;
+    expect([px(band, 32, 4), px(band, 32, 32), px(band, 1, 32)]).toEqual([white, blue, white]);
+    const cut = opaqueIcon(picture(64, (x, y) => {
+      const tile = x >= 6 && x < 58 && y >= 6 && y < 58;
+      return tile && !(x >= 29 && x < 35 && y >= 20 && y < 44) ? blue : none;
+    }), 52)!;
+    expect([px(cut, 0, 0), px(cut, 26, 26)]).toEqual([blue, white]);
+  });
+
   it('an opaque picture, and what is not a PNG, are left as they are', () => {
     expect(opaqueIcon(picture(8, () => [1, 2, 3, 255]), 180)).toBeNull();
     expect(opaqueIcon(Buffer.from('LOGO180'), 180)).toBeNull();
