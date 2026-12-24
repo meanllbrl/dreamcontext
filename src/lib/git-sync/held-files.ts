@@ -66,6 +66,12 @@ export interface HeldFile {
   /** Then: every version of the team's this file met, as `<mode> <blob>`. `teamSha` is a text with all of
    *  them in it ({@link allOf}), so the sleep that joins the file has each one before it. */
   met?: string[];
+  /** For each of them (by its blob) the versions its own line of work had since `baseSha`: what tells a
+   *  step back to the base's text from a line that never had the change. */
+  grew?: Record<string, string[]>;
+  /** The team's commit it was last compared with. What got into the branch since then, by whatever way
+   *  (a pull or a push by hand moves the remote's mark as well), is a version it has not met. */
+  teamFrom?: string;
   /** Another branch where the question was settled, and what mine was then. */
   settledOn?: Record<string, string | null>;
   /** The branch this disk was last seen on with an ordinary text there, and since which switch. */
@@ -464,7 +470,7 @@ export function lastChangeAt(top: string, rev: string, repoPath: string): string
 export interface NewHold {
   path: string; teamPath: string; newPath?: string; reason: HeldReason; baseSha: string | null;
   /** What the team has there, when it is not simply what T has. */
-  team?: TreeEntry | null; carried?: boolean; unsure?: boolean; met?: string[];
+  team?: TreeEntry | null; carried?: boolean; unsure?: boolean; met?: string[]; grew?: Record<string, string[]>;
   /** The versions the question is about, when it began on another branch. */
   teamWas?: string[];
 }
@@ -487,7 +493,7 @@ export function makeHolds(contextRoot: string, top: string, branch: string, team
     const disk = diskEntry(join(top, n.path));
     const rec: HeldFile = {
       id: randomBytes(6).toString('hex'), path: n.path, teamPath: n.teamPath, newPath: n.newPath === n.teamPath ? n.teamPath : n.path, branch, since: now.toISOString(), reason: n.reason,
-      baseSha: n.baseSha, teamSha: teamEntry?.sha ?? null, teamMode: teamEntry?.mode ?? null, teamWas: n.teamWas ?? teamSince(past, n), ...(n.carried ? { carried: true } : {}), ...(n.unsure ? { unsure: true, met: n.met ?? [] } : {}), mineSha: mine.get(n.path) ?? null, heldSha: mine.get(n.path) ?? null,
+      baseSha: n.baseSha, ...(team ? { teamFrom: team } : {}), teamSha: teamEntry?.sha ?? null, teamMode: teamEntry?.mode ?? null, teamWas: n.teamWas ?? teamSince(past, n), ...(n.carried ? { carried: true } : {}), ...(n.unsure ? { unsure: true, met: n.met ?? [], grew: n.grew ?? {} } : {}), mineSha: mine.get(n.path) ?? null, heldSha: mine.get(n.path) ?? null,
       mineAt: mineChangedAt(top, n.path, disk), teamAt: lastChangeAt(top, n.unsure || !team ? 'HEAD' : team, n.teamPath), kept: [],
     };
     // A file with a secret in it is not copied anywhere: it stays where it is, and is kept once it is clean.
@@ -545,11 +551,12 @@ function carries(base: string | null, text: string | null, change: string | null
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-/** Every version `rev`'s history gave each of these paths, the newest first, as `<path>\0<blob>` (all zeros: it was deleted). */
-function versionsOf(top: string, rev: string, paths: readonly string[]): string[] {
+/** Every version `rev`'s history gave each of these paths, the newest first, as `<path>\0<blob>` (all zeros: it was deleted).
+ *  `full`: also those on a side of a merge that was not taken. */
+function versionsOf(top: string, rev: string, paths: readonly string[], full = false): string[] {
   const out: string[] = [];
   for (let i = 0; i < paths.length; i += 200) {
-    const raw = runGit(top, ['log', '-m', '--raw', '-z', '--no-abbrev', '--no-renames', '--format=', rev, '--', ...paths.slice(i, i + 200).map((p) => git.exactSpec(p))]);
+    const raw = runGit(top, ['log', '-m', ...(full ? ['--full-history'] : []), '--raw', '-z', '--no-abbrev', '--no-renames', '--format=', rev, '--', ...paths.slice(i, i + 200).map((p) => git.exactSpec(p))]);
     for (const m of raw.matchAll(/:\d{6} \d{6} [0-9a-f]+ ([0-9a-f]+) [A-Z]\d*\0([^\0]+)\0/g)) out.push(`${m[2]}\0${m[1]}`);
   }
   return out;
@@ -579,7 +586,9 @@ function forkPoint(top: string): string | null {
 
 /** What a branch got here of one held path: `versions`, the ones its branch on the remote does not have
  *  (none: every commit that touched the path is mine). Null: no unsent commit touches it. */
-type Stray = { versions: TreeEntry[] } | null;
+type Stray = { versions: MadeEntry[] } | null;
+/** A version, and the commit that has it. */
+interface MadeEntry extends TreeEntry { id: string }
 
 /**
  * Did this branch get a version of a held path here that its branch on the remote (`known`) does not
@@ -590,7 +599,8 @@ type Stray = { versions: TreeEntry[] } | null;
  *
  * A commit is mine only when this Mac's own git log of its branches (the reflog) says it was committed
  * here; not what is on the disk, nor which branches the remote still has, says that. Of the others the
- * last of each line of work counts, unless it is just what the remote's branch has now. Where my text
+ * last of each line of work counts, unless it is just what the remote's branch has now. A merge is a
+ * commit like any other here: what a teammate wrote as he resolved one is in no other. Where my text
  * only came along (`carried`), my own commits are asked too: one may be a squash of the team's.
  */
 function strays(top: string, known: string, paths: readonly string[]): (path: string, mine: readonly (string | null | undefined)[], carried: boolean) => Stray {
@@ -604,18 +614,19 @@ function strays(top: string, known: string, paths: readonly string[]): (path: st
     }
   }
   if (!made.size) return () => null;
-  const here = new Set(runGit(top, ['log', '-g', '--all', '--format=%H %gs']).split('\n').filter((l) => /^\S+ (commit\b|dreamcontext:)/.test(l)).map((l) => l.split(' ')[0]!));
+  const here = new Set(runGit(top, ['log', '-g', '--all', '--format=%H %gs']).split('\n').filter((l) => /^\S+ (commit\b|dreamcontext:|(merge|pull)\b.*: Merge made by )/.test(l)).map((l) => l.split(' ')[0]!));
   const there = new Set(versionsOf(top, known, [...made.keys()]));
   const now = treeEntries(top, known, [...made.keys()]);
   return (path, mine, carried) => {
     const all = made.get(path);
     if (!all) return null;
     const held = mine.filter((x) => x !== undefined).map((x) => x ?? zeros);
-    // What a merge made is in the lines it joined; where my text came along it may be all there is of one.
-    const theirs = lastOfEach(top, [...new Set(all.filter((v) => !v.merge && !here.has(v.id)).map((v) => v.id))]);
-    const got = all.filter((v) => (theirs.has(v.id) && !v.merge ? v.entry.sha !== (now.get(path)?.sha ?? zeros)
+    // A merge that has my very text is none of theirs, whatever the log forgot: it would hide what it joined.
+    const others = all.filter((v) => !here.has(v.id) && !(v.merge && held.includes(v.entry.sha)));
+    const theirs = lastOfEach(top, [...new Set(others.map((v) => v.id))]);
+    const got = all.filter((v) => (theirs.has(v.id) ? v.entry.sha !== (now.get(path)?.sha ?? zeros)
       : carried && (v.merge || here.has(v.id)) && !there.has(`${path}\0${v.entry.sha}`) && !held.includes(v.entry.sha)));
-    return { versions: got.map((v) => v.entry).filter((e, i, l) => l.findIndex((x) => x.sha === e.sha) === i) };
+    return { versions: got.map((v) => ({ ...v.entry, id: v.id })).filter((e, i, l) => l.findIndex((x) => x.sha === e.sha) === i) };
   };
 }
 
@@ -638,12 +649,27 @@ const metOf = (entries: readonly (TreeEntry | null)[]): string[] => [...new Set(
  * compared with while it waits. The newest alone where a file has no such text (a picture, a board):
  * the others are among the originals kept. Null: the team has no such file in any of them.
  */
-function allOf(top: string, path: string, baseSha: string | null, met: readonly string[]): TreeEntry | null {
+function allOf(top: string, path: string, baseSha: string | null, met: readonly string[], grew: HeldFile['grew']): TreeEntry | null {
   const newest = metEntries(met).pop() ?? null;
   const texts = metTexts(top, path, met);
   if (texts === null) return newest;
-  const { text } = joinVersions(metText(top, baseSha) ?? '', null, texts, 'both');
+  const { text } = joinVersions(metText(top, baseSha) ?? '', null, texts, 'both', metPast(top, met, grew));
   return { mode: newest!.mode, sha: runGit(top, ['hash-object', '-w', '--no-filters', '--stdin'], { stdin: text, file: path }).trim() };
+}
+
+/** {@link HeldFile.grew} for these versions, each with a commit that has it. */
+function grewOf(top: string, h: Pick<NewHold, 'path' | 'teamPath' | 'baseSha'>, made: readonly { sha: string; id: string }[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const { sha, id } of made) {
+    const past = teamSince(versionsOf(top, id, [...new Set([h.path, h.teamPath])], true), h).map((v) => v.split('\0')[1]!).filter((v) => !/^0+$/.test(v));
+    out[sha] = [...new Set([...(out[sha] ?? []), ...past])];
+  }
+  return out;
+}
+
+/** The texts of {@link HeldFile.grew} for the i-th of `met`; a null: one that cannot be compared. */
+export function metPast(top: string, met: readonly string[], grew: HeldFile['grew']): (i: number) => Array<string | null> {
+  return (i) => (grew?.[metEntries(met)[i]!.sha] ?? []).map((sha) => metText(top, sha));
 }
 
 const metEntries = (met: readonly string[]): TreeEntry[] => met.map((m) => ({ mode: m.split(' ')[0]!, sha: m.split(' ')[1]! }));
@@ -768,7 +794,9 @@ function followQuestions(contextRoot: string, top: string, branch: string, team:
     const unsure = stray === null || !!came?.versions.length;
     const both = agreed?.get(teamPath) ?? null; // what this branch and its remote have in common: not the start, then somebody's change
     const met = unsure ? metOf([both?.sha === q.baseSha ? null : both, last, ...(came?.versions ?? []).reverse()]) : [];
-    const now = unsure ? allOf(top, teamPath, q.baseSha, met) : theirs!.get(teamPath) ?? null;
+    const from = q.branch === branch ? null : git.revParse(top, `refs/remotes/origin/${q.branch}`);
+    const grew = unsure ? grewOf(top, { path: at, teamPath, baseSha: q.baseSha }, [...(both && base ? [{ sha: both.sha, id: base }] : []), ...(last && (from ?? known) ? [{ sha: last.sha, id: (from ?? known)! }] : []), ...(came?.versions ?? [])]) : {};
+    const now = unsure ? allOf(top, teamPath, q.baseSha, met, grew) : theirs!.get(teamPath) ?? null;
     const asked = got(q, [unsure ? null : now?.sha ?? null, inHead.get(teamPath)?.sha ?? null]);
     if (!team && !asked) continue;
     // Sleep has settled it, the branch does not have the result yet: that is the version to compare with.
@@ -790,7 +818,7 @@ function followQuestions(contextRoot: string, top: string, branch: string, team:
     }
     if (unmet) {
       logSync(contextRoot, `held ${at}: ${hold ? `it is open on ${hold.branch} too` : 'my text of a settled file is back'}`);
-      news.push({ path: at, teamPath, newPath: at === q.path && teamPath === q.teamPath ? q.newPath : at, reason: holdsSecret(join(top, at), at) ? 'kept-out' : 'both-changed', baseSha: q.baseSha, team: now, teamWas: q.teamWas ?? [], ...(q.branch !== branch ? { carried: true } : {}), ...(unsure ? { unsure, met } : {}) });
+      news.push({ path: at, teamPath, newPath: at === q.path && teamPath === q.teamPath ? q.newPath : at, reason: holdsSecret(join(top, at), at) ? 'kept-out' : 'both-changed', baseSha: q.baseSha, team: now, teamWas: q.teamWas ?? [], ...(q.branch !== branch ? { carried: true } : {}), ...(unsure ? { unsure, met, grew } : {}) });
       for (const p of [at, teamPath]) taken.add(p);
     } else if (hold && joined && asked && !unsure && !seen && visit !== null && mine !== hold.mineSha) {
       saveHeld(contextRoot, { ...hold, seen: { branch, visit } });
@@ -814,40 +842,64 @@ function endOrphans(contextRoot: string, top: string, other: readonly HeldFile[]
  * again from T, `mineSha` from the disk, a `kept-out` file whose secret is gone becomes an ordinary
  * hold, and a file that equals the team's version for the second sync in a row is no
  * longer held. Returns the holds that stay. `noFetch`: T is only the last sync's (a sleep), so a hold
- * keeps the version it has.
+ * keeps the version it has; which versions this branch got here is asked all the same.
  */
 export function refreshHolds(contextRoot: string, top: string, branch: string, team: string | null, o: { noFetch?: boolean } = {}): HeldFile[] {
   followQuestions(contextRoot, top, branch, team);
-  return rereadHolds(contextRoot, top, branch, o.noFetch ? null : team);
+  return rereadHolds(contextRoot, top, branch, team, o.noFetch === true);
 }
 
-/** The holds of `branch` against this disk and T; `team` null: against the version each has. */
-function rereadHolds(contextRoot: string, top: string, branch: string, team: string | null): HeldFile[] {
+/** Right before a decision is written: did the branch get another version since it was made? */
+export function recheckHolds(contextRoot: string, top: string, branch: string): void {
+  rereadHolds(contextRoot, top, branch, git.revParse(top, `refs/remotes/origin/${branch}`), true);
+}
+
+/** The holds of `branch` against this disk and T; `noFetch`, or no T: against the version each has. */
+function rereadHolds(contextRoot: string, top: string, branch: string, team: string | null, noFetch: boolean): HeldFile[] {
   const all = heldOn(readHeld(contextRoot), branch);
   if (!all.length) return [];
-  const teamHas = team ? treeEntries(top, team, heldPaths(all)) : null;
-  const stray = team ? strays(top, team, heldPaths(all)) : null;
-  const moved = team ? all.filter((h) => (teamHas!.get(h.teamPath)?.sha ?? null) !== h.teamSha) : [];
+  const teamHas = team && !noFetch ? treeEntries(top, team, heldPaths(all)) : null;
+  const asked = new Map<string, ReturnType<typeof strays>>();
+  const since = (rev: string, h: HeldFile, mineNow: string | null): Stray => {
+    if (!asked.has(rev)) asked.set(rev, strays(top, rev, heldPaths(all)));
+    return asked.get(rev)!(h.teamPath, [mineNow, h.mineSha, h.heldSha], h.carried === true);
+  };
+  /** Undefined: there is no commit of the team's to ask about. */
+  const metSince = (h: HeldFile, mineNow: string | null): Stray | undefined => {
+    const from = h.teamFrom && git.revParse(top, `${h.teamFrom}^{commit}`) ? h.teamFrom : team;
+    if (noFetch) return from ? since(from, h, mineNow) : undefined;
+    if (!team) return undefined;
+    // What T has is the answer, unless the branch has more than T: then all it got since the last look.
+    const now = since(team, h, mineNow);
+    if (!now || (!now.versions.length && !h.unsure)) return now;
+    const all = since(from!, h, mineNow);
+    return all?.versions.length ? all : now;
+  };
+  const moved = teamHas ? all.filter((h) => (teamHas.get(h.teamPath)?.sha ?? null) !== h.teamSha) : [];
   const past = moved.length ? versionsOf(top, team!, heldPaths(moved)) : [];
   const disk = diskShas(top, heldPaths(all));
   const out: HeldFile[] = [];
   for (const h of all) {
     const next: HeldFile = { ...h, mineSha: disk.get(h.path) ?? null };
     // Once it waits it waits for sleep: what I committed since says nothing about whose version it was.
-    const came = stray?.(h.teamPath, [next.mineSha, h.mineSha, h.heldSha], h.carried === true);
-    if (came === null) { delete next.unsure; delete next.met; } else if (came?.versions.length) {
+    const came = metSince(h, next.mineSha);
+    if (came === null) { if (teamHas) { delete next.unsure; delete next.met; delete next.grew; } } else if (came?.versions.length) {
       const had = h.met ?? metOf([h.teamSha === null ? null : { mode: h.teamMode ?? '100644', sha: h.teamSha }]);
       next.unsure = true;
       next.met = [...new Set([...had, ...metOf([...came.versions].reverse())])];
-      if (JSON.stringify(next.met) !== JSON.stringify(h.met)) {
-        const team = allOf(top, h.teamPath, h.baseSha, next.met);
-        Object.assign(next, { teamSha: team?.sha ?? null, teamMode: team?.mode ?? null, teamAt: lastChangeAt(top, 'HEAD', h.teamPath) });
+      if (JSON.stringify(next.met) !== JSON.stringify(h.met) || !h.grew) {
+        // One whose commit nobody noted: all the branch had before, so a place too many is marked, never one too few.
+        const rest = metEntries(next.met).filter((e) => !h.grew?.[e.sha] && !came.versions.some((v) => v.sha === e.sha));
+        next.grew = { ...h.grew, ...grewOf(top, h, [...rest.map((e) => ({ sha: e.sha, id: (e.sha === h.teamSha && h.teamFrom) || 'HEAD' })), ...came.versions]) };
+        const whole = allOf(top, h.teamPath, h.baseSha, next.met, next.grew);
+        Object.assign(next, { teamSha: whole?.sha ?? null, teamMode: whole?.mode ?? null, teamAt: lastChangeAt(top, 'HEAD', h.teamPath) });
         for (const m of next.met.filter((x) => !had.includes(x) || !h.met)) {
           const bytes = m.startsWith('160000') ? null : git.readBlob(top, m.split(' ')[1]!);
           if (bytes) next.kept = [...next.kept, keepBytes(contextRoot, h.teamPath, 'team', bytes, new Date())];
         }
       }
     }
+    if (teamHas && (!next.unsure || !next.teamFrom)) next.teamFrom = team!;
     if (teamHas && !next.unsure) {
       next.teamSha = teamHas.get(h.teamPath)?.sha ?? null;
       next.teamMode = teamHas.get(h.teamPath)?.mode ?? null;
@@ -864,8 +916,8 @@ function rereadHolds(contextRoot: string, top: string, branch: string, team: str
     if (next.mineSha !== h.mineSha) next.mineAt = mineChangedAt(top, h.path, diskEntry(join(top, h.path)));
     // After a rename the team's name must hold the team's text and my old name must be gone.
     const one = sameOnDisk(top, h.path, next.teamPath);
-    const equal = teamHas !== null && ((one ? next.mineSha : disk.get(h.teamPath)) ?? null) === next.teamSha && (one || next.mineSha === null);
-    if (equal && h.equalOnce) {
+    const equal = ((one ? next.mineSha : disk.get(h.teamPath)) ?? null) === next.teamSha && (one || next.mineSha === null);
+    if (teamHas !== null && equal && h.equalOnce) {
       logSync(contextRoot, `no longer held ${h.path}: this Mac has the team's version`);
       // What it was before the disk became the team's: that text may still be in a stash.
       dropHeld(contextRoot, { ...h, mineSha: h.heldSha ?? null }, new Date(), { watch: true, answered: true });

@@ -17,7 +17,7 @@
 
 import { randomBytes } from 'node:crypto';
 import {
-  appendFileSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync,
+  appendFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -25,7 +25,7 @@ import { isPatternShim } from '../patterns.js';
 import * as git from './git.js';
 import { hasConflictMarkers, mergeFile, mergeFrontmatter, noteProblem, splitFrontmatter, validMarkdown } from './auto-merge.js';
 import {
-  contained, diskEntry, diskShas, dropHeld, entryContent, heldDir, heldOn, keepBytes, keptFile, metMixed, metTexts, ownDir, putFile, readHeld, refreshHolds, safeRepoPath, sameOnDisk, saveHeld,
+  contained, diskEntry, diskShas, dropHeld, entryContent, heldDir, heldOn, keepAside, keepBytes, keptFile, metMixed, metPast, metTexts, ownDir, putFile, readHeld, recheckHolds, refreshHolds, safeRepoPath, sameOnDisk, saveHeld,
   submoduleCommit, writeJsonAtomic,
   type FileContent, type HeldFile,
 } from './held-files.js';
@@ -54,11 +54,15 @@ interface DraftRecord extends Ground {
 }
 
 /** The exact state a joined text was computed from. The writer checks all of it as it writes. */
-interface Ground { branch: string; baseSha: string | null; mineSha: string | null; teamSha: string | null }
+interface Ground {
+  branch: string; baseSha: string | null; mineSha: string | null; teamSha: string | null;
+  /** Every version of the team's the hold had met then ({@link HeldFile.met}). */
+  met?: string[];
+}
 
-const groundOf = (h: HeldFile): Ground => ({ branch: h.branch, baseSha: h.baseSha, mineSha: h.mineSha, teamSha: h.teamSha });
+const groundOf = (h: HeldFile): Ground => ({ branch: h.branch, baseSha: h.baseSha, mineSha: h.mineSha, teamSha: h.teamSha, ...(h.met ? { met: h.met } : {}) });
 /** Is the hold still about what this was computed from? (The disk itself is the writer's to ask.) */
-const onSameGround = (g: Ground, h: HeldFile): boolean => g.branch === h.branch && g.baseSha === h.baseSha && g.teamSha === h.teamSha;
+const onSameGround = (g: Ground, h: HeldFile): boolean => g.branch === h.branch && g.baseSha === h.baseSha && g.teamSha === h.teamSha && (g.met ?? []).join() === (h.met ?? []).join();
 
 interface Decision extends Ground {
   result: 'draft' | 'joined' | Side;
@@ -239,14 +243,15 @@ function prepareOne(contextRoot: string, top: string, h: HeldFile, disk: 'none' 
   };
   /** Every version of this file in one text: settled when nothing is in question, else its draft. */
   const joinAll = (ours: string | null, how: string): HeldDraft | null => {
-    const all = joinVersions(base, ours, met!, 'marked');
+    const all = joinVersions(base, ours, met!, 'marked', metPast(top, h.met ?? [], h.grew));
     const more = ours === null ? { alone: true } : {};
     if (all.places === 0 && formatProblem(h.newPath, { base, ours, theirs: '', team: met }, all.text) === null) return settled('joined', how, Buffer.from(all.text, 'utf-8'), more);
     return writeDraft(contextRoot, h, box, all, more);
   };
   const code = (result: Decision['result'], how: string, bytes: Buffer | null = null, absent = false): HeldDraft | null =>
     (result === 'team' && met ? joinAll(null, how) : settled(result, how, bytes, absent ? { absent: true } : {}));
-  const mixed = teamMode === '160000' ? [] : metMixed(top, h.teamPath, h.met ?? []);
+  // Two submodule commits are one or the other; a submodule beside texts is one of the versions.
+  const mixed = teamMode === '160000' && disk === 'other' && h.mineSha !== null ? [] : metMixed(top, h.teamPath, h.met ?? []);
   if (mixed.length) {
     const mineIs = h.mineSha === null ? [] : [`<<<<<<< mine\nthis Mac's ${h.path}\n`];
     const teams = mixed.map((v, i) => `${i || mineIs.length ? '=======' : '<<<<<<<'} team, ${i + 1} of ${mixed.length}\n${v.text === null ? 'NOT text that can be compared' : 'text'}: git cat-file -p ${v.sha}\n`);
@@ -406,7 +411,7 @@ export async function settleHeld(contextRoot: string, id: string, o: { draft?: b
   // A whole side needs no draft: it is taken as the last sync saw it.
   const rec = drafted ?? { ...groundOf(h), draft: '', places: 0, kind: kindOf(h.newPath) };
   const now = o.now ?? new Date();
-  const base = { branch: rec.branch, baseSha: rec.baseSha, mineSha: rec.mineSha, teamSha: rec.teamSha, how, at: now.toISOString(), ...(picked || (o.draft && drafted?.alone) ? { alone: true } : {}) };
+  const base = { branch: rec.branch, baseSha: rec.baseSha, mineSha: rec.mineSha, teamSha: rec.teamSha, ...(rec.met ? { met: rec.met } : {}), how, at: now.toISOString(), ...(picked || (o.draft && drafted?.alone) ? { alone: true } : {}) };
   if (o.draft) {
     const top = git.topLevel(dirname(contextRoot));
     if (!top) return { ok: false, why: 'No git repository found for this project.' };
@@ -415,6 +420,8 @@ export async function settleHeld(contextRoot: string, id: string, o: { draft?: b
     const problem = problemOf(contextRoot, h, rec, text);
     if (problem) return { ok: false, why: `${h.newPath} stays held: ${problem}.` };
     decide(contextRoot, h, { result: 'draft', ...base }, Buffer.from(text, 'utf-8'));
+  } else if (picked?.startsWith('160000') && picked.split(' ')[1] === h.teamSha) {
+    decide(contextRoot, h, { result: 'team', ...base }, null);
   } else if (picked) {
     const top = git.topLevel(dirname(contextRoot));
     const bytes = top && picked.startsWith('100') ? git.readBlob(top, picked.split(' ')[1]!) : null;
@@ -459,21 +466,23 @@ export interface Applied { applied: string[]; waiting: string[]; dropped: string
 
 /**
  * Write every decision whose ground still holds, under the brain lock the caller has: the hold's
- * branch is checked out, the team's version is the one read, and this disk still has the version
- * read. Called by settle, and by every sync after the fetch and before the checkpoint.
+ * branch is checked out and got no other version of the file since, the team's version is the one
+ * read, and this disk still has the version read. Called by settle, and by every sync after the fetch and before the checkpoint.
  */
 export function applyDecisions(contextRoot: string, o: { now?: Date } = {}): Applied {
   const out: Applied = { applied: [], waiting: [], dropped: [] };
-  const all = readHeld(contextRoot);
-  if (!all.length) return out;
-  const decided = all.map((h) => ({ h, d: readJson<Decision>(file(contextRoot, h.id, 'decision')) })).filter((x): x is { h: HeldFile; d: Decision } => x.d !== null);
-  if (!decided.length) return out;
+  const decisions = (): Array<{ h: HeldFile; d: Decision }> => readHeld(contextRoot)
+    .map((h) => ({ h, d: readJson<Decision>(file(contextRoot, h.id, 'decision')) })).filter((x): x is { h: HeldFile; d: Decision } => x.d !== null);
+  if (!decisions().length) return out;
   const top = git.topLevel(dirname(contextRoot));
   const branch = top ? git.currentBranch(top) : null;
   const now = o.now ?? new Date();
+  const head = top ? git.revParse(top, 'HEAD') : null;
+  if (top && branch) recheckHolds(contextRoot, top, branch);
+  const decided = decisions();
   for (const { h, d } of decided) {
     if (!top || h.branch !== branch) { out.waiting.push(h.id); continue; }
-    const state = applyOne(contextRoot, top, h, d, now);
+    const state = applyOne(contextRoot, top, h, d, now, head);
     out[state].push(h.id);
     if (state === 'dropped') {
       logSync(contextRoot, `held ${h.path}: a side changed since it was read; it waits for the next sleep`);
@@ -483,7 +492,7 @@ export function applyDecisions(contextRoot: string, o: { now?: Date } = {}): App
   return out;
 }
 
-function applyOne(contextRoot: string, top: string, h: HeldFile, d: Decision, now: Date): keyof Applied {
+function applyOne(contextRoot: string, top: string, h: HeldFile, d: Decision, now: Date, head: string | null): keyof Applied {
   const target = h.newPath;
   const old = h.path === h.newPath ? (h.teamPath === h.newPath ? null : h.teamPath) : h.path;
   if (![h.path, h.teamPath, target].every((p) => safeRepoPath(p) && contained(top, p))) return 'dropped';
@@ -491,7 +500,8 @@ function applyOne(contextRoot: string, top: string, h: HeldFile, d: Decision, no
   const teams = d.result === 'team' || d.alone === true; // nothing of mine is in it
   const stampOf = (p: string): string => { try { const s = lstatSync(join(top, p)); return `${s.ino} ${s.size} ${s.mtimeMs} ${s.ctimeMs}`; } catch { return 'none'; } };
   const before = [h.path, target].map(stampOf).join('|');
-  if (h.teamMode === '160000' || submoduleCommit(top, h.path) !== null) return applySubmodule(contextRoot, top, h, d, now, h.teamMode === '160000');
+  // No submodule here, and the team's is not what was chosen: a file like any other.
+  if (submoduleCommit(top, h.path) !== null || (h.teamMode === '160000' && d.result === 'team')) return applySubmodule(contextRoot, top, h, d, now, h.teamMode === '160000');
   const disk = diskShas(top, [...new Set([h.path, target])]);
   const mineNow = disk.get(h.path) ?? null;
   const want = d.absent ? null : resultOf(contextRoot, top, h, d);
@@ -520,7 +530,7 @@ function applyOne(contextRoot: string, top: string, h: HeldFile, d: Decision, no
   }
   // git was asked a few things since the file was read: one saved in that moment is not written over,
   // and nothing is written on another branch than the one it was computed on.
-  if (git.currentBranch(top) !== d.branch) return 'waiting';
+  if (git.currentBranch(top) !== d.branch || git.revParse(top, 'HEAD') !== head) return 'waiting';
   if ([h.path, target].map(stampOf).join('|') !== before) return 'dropped';
   noteSettled(contextRoot, h, place, d, now);
   if (!written) {
@@ -546,7 +556,9 @@ function noteSettled(contextRoot: string, h: HeldFile, path: string, d: Decision
 
 /** The hold is over. Where the `result` is not my text, an old buffer or a stash may bring mine back: it is watched for. */
 function endSettled(contextRoot: string, h: HeldFile, d: Decision, now: Date, result: string | null | undefined): 'applied' {
-  dropHeld(contextRoot, { ...h, mineSha: d.mineSha }, now, { answered: true, watch: result !== undefined && result !== d.mineSha, result });
+  // The disk had the result already (my text is in a stash): then it is my last text of my own that may come back.
+  const mine = d.mineSha === result && h.heldSha ? h.heldSha : d.mineSha;
+  dropHeld(contextRoot, { ...h, mineSha: mine }, now, { answered: true, watch: result !== undefined && result !== mine, result });
   try { rmSync(join(ownFolder(contextRoot, 'tmp', 'sleep', 'held'), h.id), { recursive: true, force: true }); } catch { /* the next sleep */ }
   logSync(contextRoot, `settled ${h.newPath}: ${d.how.slice(0, 120)}`);
   return 'applied';
@@ -555,14 +567,29 @@ function endSettled(contextRoot: string, h: HeldFile, d: Decision, now: Date, re
 /**
  * A submodule both sides moved. Mine: its folder is as it should be, the next checkpoint sends the
  * pointer. The team's: its commit is checked out there, from what this Mac already has (no network
- * under the brain lock); while it is not here the decision waits.
+ * under the brain lock); while it is not here the decision waits. Where I have a file, it makes room
+ * for the submodule's empty folder, as a clone has it (the file is among the originals kept).
  */
 function applySubmodule(contextRoot: string, top: string, h: HeldFile, d: Decision, now: Date, teamHasIt: boolean): keyof Applied {
+  const at = diskEntry(join(top, h.path));
+  if (at.kind === 'file' || at.kind === 'link') {
+    if (h.path !== h.teamPath) return 'waiting';
+    if (diskShas(top, [h.path]).get(h.path) !== d.mineSha) return 'dropped';
+    if (now.getTime() - at.mtimeMs < QUIET_MS) return 'waiting';
+    noteSettled(contextRoot, h, h.path, d, now);
+    keepAside(contextRoot, join(top, h.path), h.path, 'mine', now);
+    mkdirSync(join(top, h.path));
+    return endSettled(contextRoot, h, d, now, undefined);
+  }
   const mine = submoduleCommit(top, h.path);
   if (mine !== d.mineSha) return 'dropped';
   if ((d.result === 'team' || d.alone) && mine !== h.teamSha) {
     if (!teamHasIt || h.teamSha === null || h.path !== h.teamPath) return 'waiting';
-    if (mine === null) return endSettled(contextRoot, h, d, now, undefined); // never checked out here: only its pointer, the team's
+    if (mine === null) {
+      // Never checked out here: only its pointer, the team's. Without its folder the next checkpoint would delete it.
+      if (at.kind === 'none') mkdirSync(join(top, h.path), { recursive: true });
+      return endSettled(contextRoot, h, d, now, undefined);
+    }
     if (h.mineAt !== null && now.getTime() - Date.parse(h.mineAt) < QUIET_MS) return 'waiting';
     try { runGit(top, ['-c', 'core.hooksPath=/dev/null', 'submodule', 'update', '--no-fetch', '--checkout', '--', h.path], { file: h.path }); } catch { rethrowBroken(); return 'waiting'; }
     if (submoduleCommit(top, h.path) !== h.teamSha) return 'waiting';

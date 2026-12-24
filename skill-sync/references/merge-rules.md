@@ -181,9 +181,14 @@ the drafts' decisions and the landing record live in the checkout's own git fold
   I deleted gets such a draft too, of the team's versions alone. Every file is
   compared line by line here, a note's frontmatter and a JSON of ours too: a field two versions set
   differently is marked, never picked (a JSON field two versions ADD at different lines is not seen: both lines stay). `--take team` is refused when there is more than one version: `--take team-2` takes that one as it is.
-  Where no place is in question code writes the join itself. Not seen yet, so look at `git log -m -p` of the file when one
-  of these happened: a text a teammate wrote while resolving a merge, a branch merged here after the
-  last sync or while the sleep works, a teammate's step back to the file's older text. A commit is mine only when this Mac's own
+  Where no place is in question code writes the join itself. A merge a teammate made counts like any
+  commit of theirs (it may hold a text written while resolving a clash), and takes the place of the
+  versions it grew from. A step back to the file's older text is a change too: where one version of the
+  team's went back and another still has the change, the place is marked. `sleep start` and the
+  writer of a settled file ask again what got into the branch since the team's commit the hold was last
+  compared with (`teamFrom`), so a branch merged, pulled or pushed by hand after the last sync, or while
+  the sleep works, is seen; a draft made without it is dropped and the next sleep
+  starts over. A commit is mine only when this Mac's own
   git log says it was committed here. If the note speaks of a secret, that comes out of the file first. It is never guessed from the
   text which version a branch should have: a guess could take a teammate's line off the remote.
 - A joined text is written only on top of the exact state it was computed from (branch, both originals,
@@ -192,7 +197,8 @@ the drafts' decisions and the landing record live in the checkout's own git fold
 - **A file where the other side has a folder** cannot be held: both stay whole, mine beside it as
   `<name>~mine` (or the team's as `<name>~team` when sleep settles it). What git ignores and is in the
   way of a team file goes to `kept/`, never under a name that would be sent.
-- A submodule both sides moved is held by its commit; sleep takes the newer one. Text that is not
+- A submodule both sides moved is held by its commit; sleep takes the newer one. Where the team put a
+  submodule in place of a file I changed, the newer of the two stays; the file is in `kept/`. Text that is not
   UTF-8 is never joined: the newer change stays, both originals are kept. Where the hold met several
   versions of the team's and only some are such text, none is picked: the draft names every one, and
   `--take mine` or `--take team-<n>` ends it.

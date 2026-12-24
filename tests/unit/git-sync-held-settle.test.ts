@@ -92,6 +92,17 @@ describe('more than two versions are joined in one step', () => {
     const c = (v: string): string => `{\n  "autoSync": true,\n  "mode": "${v}"\n}\n`;
     expect(joinVersions(c('a'), null, [c('b'), c('c')], 'marked')).toMatchObject({ places: 1, text: expect.stringMatching(/"b"[\s\S]*"c"/) });
   });
+
+  it('a step back to the base\'s text is a place only beside another change of the team\'s; a line that never had it is none', () => {
+    const f = (a: string, b: string): string => `${a}\n1\n2\n3\n4\n${b}\n`;
+    const [base, on] = [f('10', 'x'), f('20', 'x')];
+    expect(joinVersions(base, null, [on, f('10', 'y')], 'marked')).toEqual({ places: 0, text: f('20', 'y') });
+    const back = joinVersions(base, null, [on, f('10', 'y')], 'marked', (i) => [[], [on]][i]!);
+    expect(back.places).toBe(1);
+    expect(back.text).toContain('======= team, 2 of 2\n10\n');
+    expect(joinVersions(base, null, [on, f('10', 'y')], 'marked', (i) => [[], [null]][i]!).places).toBe(1); // one nobody can compare
+    expect(joinVersions(base, f('30', 'x'), [base, f('10', 'y')], 'marked', () => [on])).toEqual({ places: 0, text: f('30', 'y') }); // only mine changed it
+  });
   it('a settled text is asked against every version as it was written', () => {
     const s = { base: '{}', ours: null, theirs: 'no JSON', team: ['{"a":1}', '{"a":2}'] };
     expect(settleProblem('a.json', s, '{"a":1 "a":2}')).toMatch(/JSON/);
