@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { AppHostStore, shareVerifier } from '../../src/server/shares/app-hosts.js';
 import { createAppHostListener, type AppHostListener } from '../../src/server/shares/app-host-listener.js';
 import { APP_DOOR_WORDS, DOOR_SCRIPT, SW_SCRIPTS } from '../../src/server/shares/app-door.js';
+import { encodePng } from '../../src/lib/apps/png.js';
 
 const SLUG = 'abcdefghij';
 const OFF_TEXT = APP_DOOR_WORDS.tr.offTitle;
@@ -29,8 +30,11 @@ let stopped: Set<string>;
 let served: string[];
 let resized: Array<{ src: string; size: number }>;
 let logo: string | null;
+/** A real picture for the resize to answer with (null: the `LOGO<size>` stand-in). */
+let picture: ((size: number) => Buffer) | null;
 
 beforeEach(async () => {
+  picture = null;
   home = mkdtempSync(join(tmpdir(), 'dc-door-'));
   now = Date.UTC(2026, 11, 3, 12);
   kept = new Set();
@@ -52,7 +56,7 @@ beforeEach(async () => {
     appName: () => 'Yük İzleme',
     logoPath: () => logo,
     defaultIcon: () => Buffer.from('DEFAULT'),
-    resize: async (src, size) => { resized.push({ src, size }); return Buffer.from(`LOGO${size}`); },
+    resize: async (src, size) => { resized.push({ src, size }); return picture ? picture(size) : Buffer.from(`LOGO${size}`); },
     widgetSummary: (_h, req, res) => { req.resume(); res.writeHead(404); res.end(); },
     widgetImage: (_h, _n, req, res) => { req.resume(); res.writeHead(404); res.end(); },
     widgetInstallPage: (_h, _t, req, res) => { req.resume(); res.writeHead(410); res.end(); },
@@ -589,6 +593,18 @@ describe('manifest, icons, worker and open-once', () => {
     expect(resized).toEqual([{ src: '/fake/logo.png', size: 180 }, { src: '/fake/logo.png', size: 512 }, { src: '/fake/logo.png', size: 192 }]);
     logo = null;
     expect((await send(a, '/__share/icon-192.png', { headers: img })).text).toBe('DEFAULT');
+  });
+
+  it('a see-through logo is cut for iOS from its 512 resize; Android\'s 192 is served as it is', async () => {
+    const a = app();
+    logo = '/fake/logo.png';
+    picture = (n) => {
+      const data = Buffer.alloc(n * n * 4);
+      for (let y = Math.floor(n / 8); y < n - n / 8; y++) for (let x = Math.floor(n / 8); x < n - n / 8; x++) data.set([10, 120, 200, 255], (y * n + x) * 4);
+      return encodePng({ width: n, height: n, data });
+    };
+    for (const p of ['/__share/icon-180.png', '/apple-touch-icon.png', '/__share/icon-192.png']) expect((await send(a, p)).status).toBe(200);
+    expect(resized.map((r) => r.size)).toEqual([180, 512, 192]);
   });
 
   it('the host-root apple-touch-icon is the App\'s 180 logo from the door, with or without a session, and never reaches the App', async () => {

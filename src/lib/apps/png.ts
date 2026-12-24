@@ -140,6 +140,8 @@ export function cornersTransparent(img: Rgba): boolean {
 const SIDE = 1024;
 const TILE = 824;
 const RADIUS = 185;
+// How much of its bounding box a picture fills to count as a tile (a rounded one: 96 %, a circle: 79 %).
+const TILE_COVERAGE = 0.85;
 
 /**
  * A full-bleed square icon placed in the rounded tile, as a 1024 PNG. An icon that already draws
@@ -173,4 +175,63 @@ export function maskToTile(img: Rgba): Buffer | null {
     }
   }
   return encodePng({ width: SIDE, height: SIDE, data: out });
+}
+
+/**
+ * The home-screen icon iOS gets: opaque to its edges, `size` x `size`. iOS rounds it itself and
+ * paints every see-through pixel black, so an icon that draws its own tile (the default letter:
+ * a rounded tile with a margin) came out inside a black frame. A tile is cut to its edges and its
+ * corners take their row's edge colour; a free shape goes onto white. Null when the picture is
+ * opaque already (or unreadable): it is served as it is.
+ */
+export function opaqueIcon(png: Buffer, size: number): Buffer | null {
+  const img = decodePng(png);
+  if (!img) return null;
+  const { width, height, data } = img;
+  let clear = false, solid = 0, left = width, top = height, right = -1, bottom = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const a = data[(y * width + x) * 4 + 3];
+      if (a < 255) clear = true;
+      if (a < 128) continue;
+      solid++;
+      left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+  }
+  if (!clear) return null;
+  const tile = right >= 0 && solid / ((right - left + 1) * (bottom - top + 1)) >= TILE_COVERAGE;
+  if (!tile) { left = 0; top = 0; right = width - 1; bottom = height - 1; }
+  const w = right - left + 1;
+  const h = bottom - top + 1;
+  const flat = Buffer.alloc(w * h * 4, 255);
+  for (let y = 0; y < h; y++) {
+    const at = (x: number) => ((y + top) * width + x + left) * 4;
+    let first = 0, last = w - 1;
+    if (tile) {
+      while (first < w - 1 && data[at(first) + 3] < 250) first++;
+      while (last > first && data[at(last) + 3] < 250) last--;
+    }
+    for (let x = 0; x < w; x++) {
+      const a = data[at(x) + 3] / 255;
+      const under = at(x < w / 2 ? first : last);
+      for (let k = 0; k < 3; k++) {
+        const below = tile ? data[under + k] : 255;
+        flat[(y * w + x) * 4 + k] = Math.round(data[at(x) + k] * a + below * (1 - a));
+      }
+    }
+  }
+  // Area average down (nearest when the source is smaller).
+  const out = Buffer.alloc(size * size * 4, 255);
+  for (let y = 0; y < size; y++) {
+    const y0 = Math.floor((y * h) / size), y1 = Math.max(y0 + 1, Math.floor(((y + 1) * h) / size));
+    for (let x = 0; x < size; x++) {
+      const x0 = Math.floor((x * w) / size), x1 = Math.max(x0 + 1, Math.floor(((x + 1) * w) / size));
+      for (let k = 0; k < 3; k++) {
+        let sum = 0;
+        for (let sy = y0; sy < y1; sy++) for (let sx = x0; sx < x1; sx++) sum += flat[(sy * w + sx) * 4 + k];
+        out[(y * size + x) * 4 + k] = Math.round(sum / ((y1 - y0) * (x1 - x0)));
+      }
+    }
+  }
+  return encodePng({ width: size, height: size, data: out });
 }

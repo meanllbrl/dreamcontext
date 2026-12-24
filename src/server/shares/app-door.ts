@@ -33,6 +33,7 @@ import {
   type AppHostRecord, type AppHostSession, type AppHostStore,
 } from './app-hosts.js';
 import { pageLang, type PageLang } from '../apps/widget-install-page.js';
+import { opaqueIcon } from '../../lib/apps/png.js';
 
 export const SESSION_COOKIE = '__Host-dcs';
 /** The App's web manifest on its fixed host: the install page links it, and so does every page of the App itself. */
@@ -708,6 +709,23 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     return p;
   };
 
+  /** `png` (the logo's 180 resize, else the default icon) made opaque for iOS, once per picture. */
+  const touched = new WeakMap<Buffer, Promise<Buffer>>();
+  const touchIcon = (logo: string | null, png: Buffer): Promise<Buffer> => {
+    let p = touched.get(png);
+    if (!p) {
+      p = (async () => {
+        const opaque = opaqueIcon(png, 180);
+        if (!opaque) return png;
+        // Cut from the 512 resize when there is one: the 180 has too few pixels to cut and keep sharp.
+        if (!logo) return opaque;
+        try { return opaqueIcon(await resizedOnce(logo, 512), 180) ?? opaque; } catch { return opaque; }
+      })();
+      touched.set(png, p);
+    }
+    return p;
+  };
+
   /**
    * This host's App icon, with or without a session: iOS fetches a home-screen icon without the
    * page's cookies (and long after a ticket expired), so a gated icon became iOS's letter. It only
@@ -725,6 +743,8 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
       }
     }
     png ??= deps.defaultIcon();
+    // 180 is the size only iOS asks for (the manifest names 192 and 512): no see-through pixel.
+    if (png && size === 180) png = await touchIcon(logo, png);
     if (!png) { sendClosedPage(req, res, 404); return; }
     res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': String(png.length), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : png);
