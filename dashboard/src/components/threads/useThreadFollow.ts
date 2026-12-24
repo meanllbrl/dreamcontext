@@ -51,13 +51,25 @@ export function threadFollowStep(state: ThreadFollowState, input: {
   };
 }
 
+/**
+ * The view's first rows. A page drawn from the feed row (`provisional`, useThreadDetail) names his
+ * words by stand-in ids, so it is never recorded as seen: the server's page is the first one too,
+ * not "new messages" with a send of his among them. `toEnd`: put the view at the newest end.
+ */
+export function threadFirstDraw(state: ThreadFollowState, ids: readonly string[], provisional: boolean): {
+  seen: ReadonlySet<string> | null; state: ThreadFollowState; toEnd: boolean;
+} {
+  if (provisional) return { seen: null, state, toEnd: state.stick };
+  return { seen: new Set(ids), state: { stick: state.stick, anchor: ids[ids.length - 1] ?? null, mine: false }, toEnd: state.stick };
+}
+
 /** How long the new rows wait before the follow may write (0: now). A gesture of his in flight owns a
  *  view that follows; his own send, and a view that stays put anyway, wait for nothing. */
 export function followWait(stick: boolean, own: string | null, sinceInput: number): number {
   return stick && !own && sinceInput < INPUT_QUIET_MS ? INPUT_QUIET_MS - sinceInput + 20 : 0;
 }
 
-export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonly string[], ownIds: ReadonlySet<string>): {
+export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonly string[], ownIds: ReadonlySet<string>, provisional = false): {
   atBottom: boolean; unseen: number; onScroll(): void; jump(): void;
 } {
   const state = useRef<ThreadFollowState>({ stick: true, anchor: null, mine: false });
@@ -85,9 +97,10 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
     const el = ref.current;
     if (!el || ids.length === 0) return;
     if (known.current === null) {
-      known.current = new Set(ids);
-      state.current = { stick: true, anchor: ids[ids.length - 1], mine: false };
-      toBottom(el);
+      const first = threadFirstDraw(state.current, ids, provisional);
+      known.current = first.seen;
+      state.current = first.state;
+      if (first.toEnd) toBottom(el);
       return;
     }
     const added = ids.filter((id) => !known.current!.has(id));

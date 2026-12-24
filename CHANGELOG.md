@@ -11,6 +11,7 @@ Local build: the Mac recorder, a phone that opens on a busy Mac, and jobs and qu
 - **A job waiting for a heavy step is not closed as idle.** A step left behind wakes a stopped Super.
 - **A teammate's question in Slack starts with an eyes reaction and never ends unanswered.**
 - **Threads open at once.** A channel, a filter and a thread show right away, and the server reads only what changed. A repeated line no longer takes the whole feed down.
+- **The thread panel opens at its newest message and follows it.** Selected words offer Comment and Copy, the @ list is grouped with faces, and the box says who an untagged reply reaches.
 - **Marks made by hand go with your next message**, also when the Mac is slow. An app's ignore list with a folder in it works on Windows.
 
 ## [0.50.14] - 2026-12-24

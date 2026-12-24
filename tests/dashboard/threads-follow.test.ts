@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { followWait, threadFollowStep, THREAD_CLEARANCE, type Row, type ThreadFollowState } from '../../dashboard/src/components/threads/useThreadFollow.js';
+import { followWait, threadFirstDraw, threadFollowStep, THREAD_CLEARANCE, type Row, type ThreadFollowState } from '../../dashboard/src/components/threads/useThreadFollow.js';
 
 import { replyName } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 
@@ -102,5 +102,27 @@ describe('a send from the channel box', () => {
     const hook = src('hooks/useChatScroller.ts');
     expect(hook).toContain('const justSent = sent !== null && sent !== sentRef.current;');
     expect(hook).toMatch(/if \(justSent\) \{ bare\.current = false; atBottom\.current = true; \}[\s\S]*if \(atBottom\.current\) followBottom\(el, \{ drawn: true \}\);/);
+  });
+});
+
+describe('a thread drawn from its feed row, then from the server', () => {
+  const fresh: ThreadFollowState = { stick: true, anchor: null, mine: false };
+
+  it('the feed row page is shown at the end and never recorded as seen', () => {
+    expect(threadFirstDraw(fresh, ['post', 'feed:00001'], true)).toMatchObject({ seen: null, toEnd: true });
+  });
+
+  it("the server's page then opens at the end too, his words under new ids and not as a send", () => {
+    const real = threadFirstDraw(fresh, ['post', 'e-17', 'e-18'], false);
+    expect(real).toMatchObject({ toEnd: true, state: { stick: true, anchor: 'e-18', mine: false } });
+    expect(real.seen).toEqual(new Set(['post', 'e-17', 'e-18']));
+  });
+
+  it('a view he scrolled up while the page loaded stays put', () => {
+    expect(threadFirstDraw({ ...fresh, stick: false }, ['post', 'e-17'], false)).toMatchObject({ toEnd: false, state: { stick: false } });
+  });
+
+  it('the panel says when its page is still the feed row one', () => {
+    expect(src('components/threads/ThreadPanel.tsx')).toContain('useThreadFollow(bodyRef, ids, ownIds, detailQ.isPlaceholderData)');
   });
 });

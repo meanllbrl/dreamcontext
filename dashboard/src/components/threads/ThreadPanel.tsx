@@ -88,7 +88,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   const ids = useMemo(() => [...said.keys()], [said]);
   const ownIds = useMemo(() => new Set([...said].filter(([, v]) => v.own).map(([k]) => k)), [said]);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const follow = useThreadFollow(bodyRef, ids, ownIds);
+  const follow = useThreadFollow(bodyRef, ids, ownIds, detailQ.isPlaceholderData);
   const selection = useMemo(() => ({
     canComment: (id: string | null) => !!id && said.has(id),
     comment: (text: string, id: string | null) => {
