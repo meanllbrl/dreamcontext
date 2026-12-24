@@ -247,6 +247,33 @@ async function delivery() {
   await ctx.close();
 }
 
+/** The two settings that change what a take does: Auto send off, and the key as a toggle. */
+async function settings() {
+  const { ctx, page, errors, until, face, mic } = await open('light', 1440, 'Shift%2BKeyV', '&stt=words&ptt=toggle');
+  const sent = () => page.evaluate(() => (window.__sent ?? []).length);
+  const tap = async () => { await page.keyboard.down('Shift'); await page.keyboard.down('KeyV'); await page.waitForTimeout(700); await page.keyboard.up('KeyV'); await page.keyboard.up('Shift'); };
+  await tap();
+  await page.waitForTimeout(700);
+  check('toggle: letting go of the key keeps recording', [await face(), await sent()], ['locked', 0]);
+  await tap();
+  await page.waitForFunction(() => (window.__sent ?? []).length === 1, null, { timeout: 8000 }).catch(() => {});
+  check('toggle: the next press sends', [await until(null), await sent()], [null, 1]);
+  await page.waitForFunction(() => !document.querySelector('.chat-cmp-mic').disabled, null, { timeout: 8000 });
+  await page.locator('.chat-cmp-micsplit-caret').click();
+  await page.locator('.chat-cmp-micmenu-row', { hasText: 'Auto send' }).click();
+  await page.keyboard.press('Escape');
+  const at = await mic();
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await until('holding');
+  await page.waitForTimeout(1200);
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelector('.chat-cmp-input').value.includes('the spoken words'), null, { timeout: 8000 }).catch(() => {});
+  check('Auto send off: the words wait in the box, nothing is sent', [(await page.locator('.chat-cmp-input').inputValue()).trim(), await sent()], ['the spoken words', 1]);
+  check('settings: no console errors', errors, []);
+  await ctx.close();
+}
+
 /** Caps Lock as macOS sends it: a keydown when the light goes on, a keyup when it goes off. */
 async function capsLock() {
   const { ctx, page, until, face } = await open('light', 1440, 'CapsLock');
@@ -297,7 +324,7 @@ async function capsLock() {
 try {
   // One page alone first: a cold server builds the modules once, not nine times over.
   await (await open('light', 1440)).ctx.close();
-  await Promise.all([gestures(), delivery(), capsLock(), ...['light', 'dark'].flatMap((t) => [390, 460, 1440].map((w) => flow(t, w)))]);
+  await Promise.all([gestures(), delivery(), settings(), capsLock(), ...['light', 'dark'].flatMap((t) => [390, 460, 1440].map((w) => flow(t, w)))]);
 } catch (err) {
   check(`the run itself: ${err}`, false, true);
 } finally {
