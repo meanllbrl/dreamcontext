@@ -94,6 +94,7 @@ async function main() {
   const page = await browser.newPage({ viewport: { width: 580, height: 560 }, deviceScaleFactor: 2 });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`${m.text()} ${m.location().url ?? ''}`); });
   await page.addInitScript(macMicShell, 'assistant');
   const stt = [];
   await page.route('**/api/agent/voice/stt', (route) => {
@@ -296,7 +297,7 @@ async function main() {
   ok('a plain hold folds the notch', !s.open, s);
   ok('a plain hold is sent on release', await heard(sent + 1), stt);
   ok('no WebKit microphone was opened', await page.evaluate(() => window.__mic.gum) === 0);
-  ok('no page errors', errors.length === 0, errors);
+  ok('no page or console errors', errors.length === 0, errors);
 }
 
 main().catch((e) => { failed++; console.error(e); }).finally(async () => {
