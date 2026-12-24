@@ -177,15 +177,23 @@ export class TelegramPoller {
     this.o.onReach?.(false);
   }
 
+  /** Confirms ids on the state as it is NOW: the journal in the same file moves while a request is
+   *  out (a kept message handed to its Super), and a copy read before it would put that message
+   *  back, to be delivered again at the next start. */
+  private confirm(ids: number[]): void {
+    if (!ids.length) return;
+    const s = this.o.state.read();
+    this.o.state.write({ ...s, offset: Math.max(s.offset, ...ids.map((id) => id + 1)), seenIds: ids.reduce(remember, s.seenIds) });
+  }
+
   /** Confirms everything queued before the cut-off WITHOUT processing (start, wake); stops at the
    *  first update dated at or after it, which the loop then delivers. Returns how many it dropped. */
   async drain(why: 'start' | 'wake'): Promise<number> {
-    let state = this.o.state.read();
     let dropped = 0;
     for (let round = 0; round < 50; round++) {
       let batch: Record<string, unknown>[];
       try {
-        batch = (await this.o.transport.getUpdates({ offset: state.offset, timeout: 0, allowed_updates: this.o.allowedUpdates })) as Record<string, unknown>[];
+        batch = (await this.o.transport.getUpdates({ offset: this.o.state.read().offset, timeout: 0, allowed_updates: this.o.allowedUpdates })) as Record<string, unknown>[];
       } catch (err) {
         // A 409 during a drain retries instead of stopping the binding (I5).
         if (err instanceof TelegramError && err.code === 409) { await this.sleep(1000); continue; }
@@ -193,16 +201,17 @@ export class TelegramPoller {
       }
       if (!batch.length) break;
       let kept = false;
+      const away: number[] = [];
       for (const u of batch) {
         const id = Number(u.update_id);
         if (!Number.isSafeInteger(id)) continue;
         const at = updateSentAt(u);
         // Telegram dates are whole seconds: compare in whole seconds.
         if (at !== null && at >= Math.floor(this.cutoff / 1000) * 1000) { kept = true; break; }
-        state = { ...state, offset: Math.max(state.offset, id + 1), seenIds: remember(state.seenIds, id) };
-        dropped++;
+        away.push(id);
       }
-      this.o.state.write(state);
+      this.confirm(away);
+      dropped += away.length;
       if (kept) break;
     }
     if (dropped) this.o.onDrained?.(dropped, why);
@@ -250,12 +259,7 @@ export class TelegramPoller {
     )) as Record<string, unknown>[];
     if (sleptBetween(wall0, this.now(), mono0, this.mono(), this.o.timeoutS ?? TG_LONG_POLL_TIMEOUT_S)) {
       // The response may carry what was sent while the Mac slept: confirm, never process.
-      let s = this.o.state.read();
-      for (const u of batch) {
-        const id = Number(u.update_id);
-        if (Number.isSafeInteger(id)) s = { ...s, offset: Math.max(s.offset, id + 1), seenIds: remember(s.seenIds, id) };
-      }
-      this.o.state.write(s);
+      this.confirm(batch.map((u) => Number(u.update_id)).filter(Number.isSafeInteger));
       if (batch.length) this.o.onDrained?.(batch.length, 'wake');
       this.away();
       await this.drain('wake');

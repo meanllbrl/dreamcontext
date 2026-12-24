@@ -16,7 +16,7 @@ import { TelegramHub, keyOf } from '../../src/server/telegram/hub.js';
 import * as reg from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
-import { bindingDir, readBinding, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
+import { bindingDir, readBinding, readPollState, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { parseTelegramPrefix } from '../../src/lib/telegram/contract.js';
 import { _openEventTurnForTests, markSuperEventTurn, superTurnEnded } from '../../src/lib/super/inbox.js';
 import { noteSuperSend } from '../../src/lib/super/owner-wait.js';
@@ -615,6 +615,41 @@ describe('the Super target', () => {
       expect(after.every((e) => e.msg === undefined)).toBe(true);
       await new Promise((r) => setTimeout(r, 100));
       expect(sent).toHaveLength(2);
+    });
+
+    it('a message delivered while the start drain is still waiting for Telegram is not delivered again at the next start', async () => {
+      Object.assign(deps(), { injectorRetryMs: 50 });
+      tg.push(TOKEN, textUpdate(OWNER, 'bir kez'));
+      await vi.waitFor(() => expect(tg.texts()).toContain(HOLDING), { timeout: 5000 });
+      await hub.stop();
+      await drained(); // the stopped poller's last request ends before the next message is queued
+      // Sent while the app was closed: the start drain has something to confirm, so it writes.
+      const away = tg.push(TOKEN, { message: { ...(textUpdate(OWNER, 'kapalıyken').message as Record<string, unknown>), date: Math.floor(Date.now() / 1000) - 60 } });
+      let answer!: () => void;
+      const slowLink = new Promise<void>((r) => { answer = r; });
+      let asked = false;
+      const fetchImpl: typeof tg.fetch = async (url, init) => {
+        if (url.endsWith('/getUpdates')) { asked = true; await slowLink; }
+        return tg.fetch(url, init);
+      };
+      const { wake, sent } = headless();
+      const start = async () => {
+        hub = new TelegramHub({ textGraceMs: 0, sadeTickMs: 0,
+          home, fetchImpl, pollTimeoutS: 0, sleep: async () => {}, now: () => Date.now() + skew,
+          vaults: () => [{ name: 'acme', contextRoot: root }],
+          openLink: (u) => opened.push(u), injectorWaitMs: 300, wakeHeadless: wake,
+        });
+        await hub.start();
+      };
+      const dir = bindingDir(scopeOfContextRoot(root), 'super', home);
+      await start();
+      await vi.waitFor(() => { expect(asked).toBe(true); expect(sent).toHaveLength(1); }, { timeout: 5000 });
+      answer();
+      await vi.waitFor(() => expect(readPollState(dir, home).offset).toBe(away + 1), { timeout: 5000 });
+      await hub.stop();
+      await start();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(sent.map((x) => parseTelegramPrefix(x).body)).toEqual(['bir kez']);
     });
 
     it('a re-pair (or token refresh) of the same bot while his message waits: the new binding delivers it, the old wait does not, once in all', async () => {
