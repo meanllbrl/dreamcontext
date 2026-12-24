@@ -569,6 +569,37 @@ export function heavyStepLeft(e: Pick<ChatEntry, 'heavyStep' | 'backgroundShells
   return h && (h.id || h.what) && (e?.backgroundShells ?? []).some((b) => !b.stopped) ? h : null;
 }
 
+/** The part of a command that survives the shell's quoting in `ps`: up to its first quote or
+ *  line break, spaces collapsed. Too short to tell one process from another = no key. */
+export function commandKey(command: string): string | null {
+  const head = command.split(/['"\n\\]/)[0].replace(/\s+/g, ' ').trim();
+  return head.length >= 6 ? head : null;
+}
+
+/** The roster without the shells that carry a heavy step. One is left out only when it is the one
+ *  shell that fits, or when every open shell carries a step: in doubt it stays, and counts. */
+export function withoutStepShells(shells: readonly BackgroundShell[], steps: readonly string[][] | undefined): BackgroundShell[] {
+  if (!steps?.length) return [...shells];
+  const open = shells.filter((b) => !b.stopped && !/agent/i.test(b.type ?? ''));
+  const drop = new Set<BackgroundShell>(open.length === steps.length ? open : []);
+  if (!drop.size) {
+    for (const lines of steps) {
+      const hits = open.filter((b) => { const key = b.command ? commandKey(b.command) : null; return !!key && lines.some((l) => l.includes(key)); });
+      if (hits.length === 1) drop.add(hits[0]);
+    }
+  }
+  return shells.filter((b) => !drop.has(b));
+}
+
+/** Does the step of this sighting still hang under a shell of the new roster? Its own shell, when
+ *  the old roster tells which one it was; else any shell left (in doubt it goes on). Another task
+ *  ending beside it says nothing about the step. */
+function stepShellLeft(step: HeavyStep, before: readonly BackgroundShell[], after: readonly BackgroundShell[]): boolean {
+  const others = new Set(withoutStepShells(before, step.shells).map((b) => b.id));
+  const own = new Set(before.filter((b) => !others.has(b.id)).map((b) => b.id));
+  return after.some((b) => !b.stopped && !/agent/i.test(b.type ?? '') && (!own.size || own.has(b.id)));
+}
+
 /** The silence bar; a verify run shortens it (`DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS`). */
 function backgroundSilentMs(): number {
   const n = Number(process.env.DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS);
@@ -1179,9 +1210,9 @@ export function registerChat(init: {
         ...(stoppedTasks.has(id) ? { stopped: true as const } : {}),
       };
     });
-    // A background task ended: it may have been the heavy step. The next sweep looks again before
-    // it judges anyone, so a step that still runs is noted again in time.
-    if ([...prior.keys()].some((id) => !shells.some((b) => b.id === id))) delete e.heavyStep;
+    // The heavy step's own shell ended: the step is over. Only its own (review 2026-12-24): the
+    // turn another task's end wakes settles in seconds, long before the next sweep looks again.
+    if (e.heavyStep && !stepShellLeft(e.heavyStep, [...prior.values()], shells)) delete e.heavyStep;
     e.backgroundShells = shells;
     const jobs = roster.filter((t, i) => {
       if (!t || typeof t !== 'object') return true;

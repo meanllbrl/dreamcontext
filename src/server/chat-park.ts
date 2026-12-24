@@ -312,7 +312,7 @@ export interface SweepDeps {
   readFacts: () => Promise<CapacityFacts>;
   /** `ps -axo pid=,ppid=,comm=`, read only when a terminal is a candidate. */
   ps: () => Promise<string>;
-  /** `ps -A -o pid=,ppid=,args=`, read only when an idle Super child has background work open.
+  /** `ps -A -o pid=,ppid=,args=`, read only when a Super child has background work open.
    *  Null = no such table here (Windows). */
   psArgs?: () => Promise<string | null>;
   /** Does macOS call memory critical now? Asked only when a sweep under pressure freed nothing. */
@@ -544,7 +544,8 @@ async function parkDoneChildren(now: number, activity: SweepDeps['activity']): P
 }
 
 /**
- * Look for a heavy step under every idle Super child with background work open, and note it. A
+ * Look for a heavy step under every Super child with background work open, and note it: a busy one
+ * too, or a turn longer than the sighting holds would end over a step nobody saw. A
  * table that could not be read (a loaded Mac, exactly when this matters) keeps those children:
  * unknown is not idle, as for a terminal. Returns the children a step was really seen under in
  * this look: only those may go under critical memory, never one that is merely unknown.
@@ -552,7 +553,7 @@ async function parkDoneChildren(now: number, activity: SweepDeps['activity']): P
 async function noteHeavySteps(deps: SweepDeps): Promise<Set<string>> {
   const seen = new Set<string>();
   if (!deps.psArgs) return seen;
-  const waiting = [...parkables.values()].filter((p) => p.heavy && p.pid && !p.busy() && p.heavy.open() > 0);
+  const waiting = [...parkables.values()].filter((p) => p.heavy && p.pid && p.heavy.open() > 0);
   if (!waiting.length) return seen;
   let table: string | null;
   try { table = await deps.psArgs(); } catch {

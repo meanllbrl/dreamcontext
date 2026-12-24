@@ -11,7 +11,9 @@
  */
 import { execFileSync } from 'node:child_process';
 import { killPortable } from '../lib/proc.js';
-import { parkBackgroundCount, type BackgroundShell, type ChatEntry } from '../lib/assistant/chat-registry.js';
+import { commandKey, parkBackgroundCount, withoutStepShells, type ChatEntry } from '../lib/assistant/chat-registry.js';
+
+export { commandKey, withoutStepShells };
 
 /** A background roster entry of the child, as the registry knows it. */
 export interface ShellToClose { id: string; command?: string; description?: string }
@@ -50,13 +52,6 @@ export function parseTable(out: string): ProcRow[] {
     if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), args: m[3] });
   }
   return rows;
-}
-
-/** The part of a command that survives the shell's quoting in `ps`: up to its first quote or
- *  line break, spaces collapsed. Too short to tell one process from another = no key. */
-export function commandKey(command: string): string | null {
-  const head = command.split(/['"\n\\]/)[0].replace(/\s+/g, ' ').trim();
-  return head.length >= 6 ? head : null;
 }
 
 /** Every process under `root` (not `root` itself), by pid. */
@@ -113,21 +108,6 @@ export function heavyStepShells(rows: readonly ProcRow[], root: number): string[
     byTop.set(top.pid, [...(byTop.get(top.pid) ?? []), ...line]);
   }
   return [...byTop.values()];
-}
-
-/** The roster without the shells that carry a heavy step. One is left out only when it is the one
- *  shell that fits, or when every open shell carries a step: in doubt it stays, and counts. */
-export function withoutStepShells(shells: readonly BackgroundShell[], steps: readonly string[][] | undefined): BackgroundShell[] {
-  if (!steps?.length) return [...shells];
-  const open = shells.filter((b) => !b.stopped && !/agent/i.test(b.type ?? ''));
-  const drop = new Set<BackgroundShell>(open.length === steps.length ? open : []);
-  if (!drop.size) {
-    for (const lines of steps) {
-      const hits = open.filter((b) => { const key = b.command ? commandKey(b.command) : null; return !!key && lines.some((l) => l.includes(key)); });
-      if (hits.length === 1) drop.add(hits[0]);
-    }
-  }
-  return shells.filter((b) => !drop.has(b));
 }
 
 /** A child's background work besides its heavy step (what a park under critical memory may not

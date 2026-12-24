@@ -31,7 +31,7 @@ vi.hoisted(() => {
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
+import { noteHeavyStep,
   BACKGROUND_SILENT_MS, _resetChatRegistry, dropOwnerWait, getChat, onOwnerWaitChange, openBackground, parkBackgroundCount, persistentBackground, registerChat, type ChatHandle,
 } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState } from '../../src/lib/super/store.js';
@@ -811,6 +811,22 @@ describe('a child whose turn ended with shells still open is done, and says so (
     expect(text).toContain(STEP_LEFT_LINE);
     expect((await state()).children.c1.awaited).toBe(true);
     expect((await readOutbox(root)).some((i) => i.child === 'c1' && i.text === STEP_LEFT_TEXT)).toBe(true);
+  });
+
+  it('review: over a silent heavy step, another task\'s wake turn is no plain done', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    const roster = (...ids: string[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: ids.map((id) => ({ task_id: id, task_type: id === 'rev' ? 'local_agent' : 'local_bash', description: id === 'rev' ? 'Reviewer' : 'Wait for the suite' })) });
+    hs[0].observe(roster('w', 'rev'));
+    // Past the silence bar; the sweep saw the step a moment ago.
+    await advance(11 * 60_000, 30_000);
+    noteHeavyStep('c1', { at: Date.now(), id: 'hmy0o578bkiepae', shells: [['dreamcontext builder heavy --wait hmy0o578bkiepae']] });
+    hs[0].observe(roster('w'));
+    say(hs[0], 'Review passed, waiting for the suite.');
+    hs[0].observe({ type: 'result' });
+    await advance(30_000);
+    const text = delivered.map((d) => d.text).join('\n');
+    for (const line of text.split('\n').filter((l) => /child=c1 event=done/.test(l))) expect(line).toContain('background=1');
+    expect(openShellCount(getChat('c1'))).toBe(1);
   });
 
   it('parked idle with no heavy step: the reason only, and a finished child stays finished', async () => {

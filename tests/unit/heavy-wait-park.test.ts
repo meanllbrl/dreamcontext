@@ -103,24 +103,51 @@ describe('the step a park leaves behind', () => {
   });
 });
 
+describe('another task ending beside the step', () => {
+  const task = (id: string, type = 'local_bash', command?: string) => ({ task_id: id, task_type: type, ...(command ? { command } : {}) });
+  const frame = (...tasks: unknown[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks });
+  const LINE = 'dreamcontext builder heavy --wait hmy0o578bkiepae';
+  const shells = [[`${NODE} builder heavy --wait hmy0o578bkiepae`, `/bin/zsh -c eval '${LINE}'`]];
+  const kid = () => { _resetChatRegistry(); return registerChat({ sessionId: 'k', conversationId: null, vault: 'acme', mode: 'basic' }); };
+  const quietLater = () => openBackground(getChat('k')!, Date.now() + HEAVY_SEEN_MS - 1000, () => 0);
+  afterEach(() => _resetChatRegistry());
+
+  it('review: an agent or another shell ends: the step is still seen, and its silent shell still counts', () => {
+    const h = kid();
+    h.observe(frame(task('w', 'local_bash', LINE), task('a', 'local_agent'), task('b', 'local_bash', 'npm run build:site')));
+    noteHeavyStep('k', { at: Date.now(), id: 'hmy0o578bkiepae', shells });
+    h.observe(frame(task('w', 'local_bash', LINE), task('b', 'local_bash', 'npm run build:site')));
+    h.observe(frame(task('w', 'local_bash', LINE)));
+    expect(getChat('k')?.heavyStep?.id).toBe('hmy0o578bkiepae');
+    expect(quietLater()).toHaveLength(1);
+  });
+  it('the step\'s own shell ends beside another: the step is over', () => {
+    const h = kid();
+    h.observe(frame(task('w', 'local_bash', LINE), task('b', 'local_bash', 'npm run build:site')));
+    noteHeavyStep('k', { at: Date.now(), id: 'hmy0o578bkiepae', shells });
+    h.observe(frame(task('b', 'local_bash', 'npm run build:site')));
+    expect(getChat('k')?.heavyStep).toBeUndefined();
+  });
+});
+
 describe('the sweep and a child waiting on a heavy step', () => {
   const NOW = 10_000_000;
   const MIN = 60_000;
   const calm: CapacityFacts = { availMemGb: 6, diskFreeGb: 80, load1: 1, totalMemGb: 16, swapUsedGb: 1, swapTotalGb: 4, claudeSessions: 3 };
   const hard: CapacityFacts = { ...calm, swapUsedGb: 18.4, swapTotalGb: 19 };
 
-  function chat(id: string, pid: number, idleMin: number, opts: { shells?: number; besides?: number; refuses?: boolean } = {}) {
+  function chat(id: string, pid: number, idleMin: number, opts: { shells?: number; besides?: number; refuses?: boolean; busy?: boolean } = {}) {
     const parked: string[] = [];
     let step: { at: number } | null = null;
     const p: Parkable = {
-      id, kind: 'chat', projectRoot: '/p', pid, exempt: () => null, busy: () => false, asking: () => false,
+      id, kind: 'chat', projectRoot: '/p', pid, exempt: () => null, busy: () => !!opts.busy, asking: () => false,
       backgroundTasks: () => (step ? opts.shells ?? 0 : opts.besides ?? 0),
       heavy: { open: () => opts.shells ?? 0, waiting: () => step !== null, note: (s) => { step = s; }, besides: () => opts.besides ?? 0 },
       idleSince: () => NOW - idleMin * MIN, focusedAt: () => 0,
       park: async (reason) => { if (opts.refuses) return 'focused'; parked.push(reason); off(); return 'drained'; },
     };
     const off = registerParkable(p);
-    return parked;
+    return Object.assign(parked, { seen: () => step !== null });
   }
   const deps = (facts: CapacityFacts, over: Partial<SweepDeps> = {}): SweepDeps => ({
     now: () => NOW, enabled: () => true, readFacts: async () => facts, ps: async () => '', psArgs: async () => LOOP,
@@ -139,19 +166,25 @@ describe('the sweep and a child waiting on a heavy step', () => {
     const waiter = chat('waiter', 100, 40, { shells: 1 });
     const done = chat('done', 200, 40, { shells: 1 });
     await sweepOnce(deps(calm));
-    expect(done).toEqual(['super-done']);
+    expect([...done]).toEqual(['super-done']);
     await sweepOnce(deps(hard));
-    expect(waiter).toEqual([]);
+    expect([...waiter]).toEqual([]);
+  });
+
+  it('review: a busy child is looked at too, so a long turn never ends over a step nobody saw', async () => {
+    const waiter = chat('waiter', 100, 0, { shells: 1, busy: true });
+    await sweepOnce(deps(calm));
+    expect(waiter.seen()).toBe(true);
   });
 
   it('a process table that cannot be read keeps it: unknown is not idle', async () => {
     const waiter = chat('waiter', 100, 40, { shells: 1 });
     const unread = { psArgs: async () => { throw new Error('ps timed out'); } };
     await sweepOnce(deps(hard, unread));
-    expect(waiter).toEqual([]);
+    expect([...waiter]).toEqual([]);
     // Nor under critical memory: only a step really seen makes it a waiter.
     await sweepOnce(deps(hard, { ...unread, critical: async () => true }));
-    expect(waiter).toEqual([]);
+    expect([...waiter]).toEqual([]);
   });
 
   it('critical memory: every other idle chat first, then the waiter; never one with other work open', async () => {
@@ -159,13 +192,13 @@ describe('the sweep and a child waiting on a heavy step', () => {
     const waiter = chat('waiter', 100, 40, { shells: 1 });
     const other = chat('owner-chat', 300, 15);
     await sweepOnce(deps(hard, critical));
-    expect(other).toEqual(['machine-hard']);
-    expect(waiter).toEqual([]);
+    expect([...other]).toEqual(['machine-hard']);
+    expect([...waiter]).toEqual([]);
     await sweepOnce(deps(hard, critical));
-    expect(waiter).toEqual(['memory-critical']);
+    expect([...waiter]).toEqual(['memory-critical']);
     const working = chat('waiter', 100, 40, { shells: 2, besides: 1 });
     await sweepOnce(deps(hard, critical));
-    expect(working).toEqual([]);
+    expect([...working]).toEqual([]);
   });
 
   it('review: a waiter whose window refuses (a draft) is passed over; still only one goes a sweep', async () => {
@@ -175,8 +208,8 @@ describe('the sweep and a child waiting on a heavy step', () => {
     const second = chat('second', 200, 30, { shells: 1 });
     const third = chat('third', 300, 20, { shells: 1 });
     await sweepOnce(deps(hard, over));
-    expect([drafting, second, third]).toEqual([[], ['memory-critical'], []]);
+    expect([drafting, second, third].map((x) => [...x])).toEqual([[], ['memory-critical'], []]);
     await sweepOnce(deps(hard, over));
-    expect(third).toEqual(['memory-critical']);
+    expect([...third]).toEqual(['memory-critical']);
   });
 });
