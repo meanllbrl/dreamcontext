@@ -16,7 +16,7 @@ import { TelegramHub, keyOf } from '../../src/server/telegram/hub.js';
 import * as reg from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
-import { bindingDir, readBinding, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
+import { bindingDir, readBinding, readPollState, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { parseTelegramPrefix } from '../../src/lib/telegram/contract.js';
 import { _openEventTurnForTests, markSuperEventTurn, superTurnEnded } from '../../src/lib/super/inbox.js';
 import { noteSuperSend } from '../../src/lib/super/owner-wait.js';
@@ -53,7 +53,8 @@ async function bound(): Promise<void> {
   await drained();
 }
 
-/** A poller drains what is queued at its start (H10): tests push only after that. */
+/** A short settle. A dated message does not depend on it: `textUpdate` is dated when it is sent, so a
+ *  start drain that runs late (H10) keeps it. */
 const drained = () => new Promise((r) => setTimeout(r, 40));
 
 function fakeInjector(onText: (text: string) => void = () => {}) {
@@ -634,8 +635,10 @@ describe('the Super target', () => {
 
     it('a message already handed to a Super that then died is not replayed (it could arrive twice): told, as before', async () => {
       await hub.stop();
-      const pollFile = join(bindingDir(scopeOfContextRoot(root), 'super', home), 'poll.json');
-      const s = JSON.parse(readFileSync(pollFile, 'utf-8'));
+      const dir = bindingDir(scopeOfContextRoot(root), 'super', home);
+      const pollFile = join(dir, 'poll.json');
+      // The poller writes the file when it confirms something: none yet is an empty state.
+      const s: Record<string, unknown> = { ...readPollState(dir, home) };
       s.pending = [{ updateId: 9001, kind: 'text', written: false, at: Date.now(), ref: 'abc123', chatRegistryId: SID, msg: { message_id: 5, chat: { id: OWNER, type: 'private' }, from: { id: OWNER, is_bot: false }, text: 'eski' } }];
       writeFileSync(pollFile, JSON.stringify(s), { mode: 0o600 });
       const { wake, sent } = headless();
@@ -814,9 +817,10 @@ describe('the Super target', () => {
   it('a crash with accepted messages in the journal: one notice each kind at the next start (E2, F5)', async () => {
     const dir = bindingDir(scopeOfContextRoot(root), 'super', home);
     const pollFile = join(dir, 'poll.json');
-    const p = JSON.parse(readFileSync(pollFile, 'utf-8'));
-    writeFileSync(pollFile, JSON.stringify({ ...p, pending: [{ updateId: 5, kind: 'text', written: false, at: 1 }, { updateId: 6, kind: 'text', written: true, at: 1, ref: 'abc123' }] }), { mode: 0o600 });
+    // Stopped first, so its poller cannot write over this; no file yet is an empty state.
     await hub.stop();
+    const p = readPollState(dir, home);
+    writeFileSync(pollFile, JSON.stringify({ ...p, pending: [{ updateId: 5, kind: 'text', written: false, at: 1 }, { updateId: 6, kind: 'text', written: true, at: 1, ref: 'abc123' }] }), { mode: 0o600 });
     hub = new TelegramHub({ textGraceMs: 0, sadeTickMs: 0, home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }] });
     await hub.start();
     await vi.waitFor(() => expect(tg.texts()).toEqual(expect.arrayContaining(["⚠️ <i>Mesajın Mac'e yazılamadı; tekrar gönder.</i>", "⚠️ <i>Mesajın Mac'e yazıldı ama iş bitmedi; tekrar göndermeden önce Mac'e bak.</i>"])));

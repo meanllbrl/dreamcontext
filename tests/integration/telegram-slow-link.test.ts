@@ -50,7 +50,7 @@ beforeEach(async () => {
   await hub.start();
   const start = await hub.beginPairing({ scope: scopeOfContextRoot(root), target: 'super', token: TOKEN, projectName: vault, contextRoot: root });
   await quiet();
-  tg.push(TOKEN, textUpdate(OWNER, `/start ${new URL(start.deepLink).searchParams.get('start')}`));
+  tg.push(TOKEN, textUpdate(OWNER, `/start ${new URL(start.deepLink).searchParams.get('start')}`, { date: Math.floor(clock / 1000) }));
   await vi.waitFor(() => expect(hub!.pairingPreview(start.pairingId)).not.toBeNull(), { timeout: 5000 });
   await hub.confirmPairing(start.pairingId, { botId: 123456, userId: OWNER });
   await quiet();
