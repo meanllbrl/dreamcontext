@@ -10,6 +10,8 @@ Local build: the Mac recorder, a phone that opens on a busy Mac, and jobs and qu
 - **A chat opens on the phone while the Mac is busy.** The phone says the Mac is reachable and the chat is opening. A member's chat that lost its process comes back by itself, and a message just written stays on screen.
 - **A job waiting for a heavy step is not closed as idle.** A step left behind wakes a stopped Super.
 - **A teammate's question in Slack starts with an eyes reaction and never ends unanswered.**
+- **Threads open at once.** A channel, a filter and a thread show right away, and the server reads only what changed. A repeated line no longer takes the whole feed down.
+- **Marks made by hand go with your next message**, also when the Mac is slow. An app's ignore list with a folder in it works on Windows.
 
 ## [0.50.14] - 2026-12-24
 
