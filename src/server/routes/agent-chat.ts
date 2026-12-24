@@ -40,7 +40,9 @@ import { sniffImageType } from '../../lib/image-sniff.js';
 import { listVaults } from '../../lib/vaults.js';
 import { appPongFrame, HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type ChatTailWire, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
 import { cutProcessGroups } from '../../lib/automations/runner.js';
-import { awaitTwinsGone } from '../orphan-chats.js';
+import { awaitTwinsGone, noteOwnChatStart } from '../orphan-chats.js';
+import { noteChatSocketCut, noteChatSocketOpen, watchChatSocket } from '../chat-socket-log.js';
+import { listedMemberSessions, listedMemberSummaries, listedReadMarks, listedSuperState } from '../../lib/super/last-known-reads.js';
 
 import { trackChild } from '../lifecycle.js';
 import { recordAgentSession as recordTabSession, resolveAgentSession, resolveAgentSessionAccount, notePaneLeftClaude, resolvePaneClaude, notePaneTool, resolvePaneSegments } from '../../lib/agent-session-map.js';
@@ -171,7 +173,7 @@ import { attachAssistantInbox } from '../../lib/assistant/delegations.js';
 import { DEFAULT_AGENT_AUTONOMY, FIRST_READ_ENV, MEMBER_CREW_ENV, MEMBER_SUPER_ENV, SUPER_CREW_ENV } from '../../lib/automations/types.js';
 import { brainHasLink, firstReadEnvelope, firstReadPluginDir, type FirstReadEnvelope } from '../../lib/first-read.js';
 import { SUPER_VERB_ALLOWED, levelChatMode, levelPermissionArgs, narrowerMode } from '../../lib/agents/permission.js';
-import { memberLastRun, memberSummaries, memberSuperSessions, phoneMemberRow } from '../../lib/super/member-summary.js';
+import { memberLastRun, phoneMemberRow } from '../../lib/super/member-summary.js';
 import { memberPhotoStamp, projectLogoStamp } from '../../lib/super/phone-pictures.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { consumeCrewTicket, consumeFirstReadTicket, firstReadLockHeld, membersDelegating } from '../../lib/super/delegating.js';
@@ -202,7 +204,7 @@ import { listNotchEvents, lookingAt, recordAccountSwitch } from '../../lib/assis
 import { buildLiveContextParts } from '../../lib/assistant/live-context.js';
 import { readTail, seedForConversation } from '../../lib/assistant/chat-seed.js';
 import { seededTail, superRowFacts, type RowTail } from '../../lib/super/row-facts.js';
-import { readReadMarks, unseenReplies } from '../../lib/super/read-marks.js';
+import { unseenReplies } from '../../lib/super/read-marks.js';
 import { ensureComputerMcpConfig } from '../../lib/assistant/computer-mcp.js';
 import {
   childMcpNarrowed, childMcpNeedingSignIn, childMcpOfferLine, connectorListSettled, connectorOnAccount, connectorListSettleMs, connectorRulesFor, knownChildMcp, knownMcpServers, leanAllowlist, mcpFileNames, mcpCardServers, mcpDrift, mcpGrantFor, parseMcpNames, projectMcpJson, removeLeanMcpConfig, sweepLeanMcpDir, unloadedConnectors, writeLeanMcpConfig,
@@ -543,6 +545,8 @@ function refuseChatOpen(req: IncomingMessage, socket: Duplex, head: Buffer, code
     catch { rejectUpgrade(socket, code); return; }
     new WebSocketServer({ noServer: true }).handleUpgrade(req, socket, head, (ws) => {
       ws.on('error', () => { /* the close is what counts */ });
+      noteChatSocketOpen(socket, ws);
+      noteChatSocketCut(ws, 'super_refused');
       try { ws.send(JSON.stringify({ type: '_meta', subtype: 'error', code: 'super_refused', message })); } catch { /* gone */ }
       try { ws.close(); } catch { /* gone */ }
     });
@@ -1811,6 +1815,20 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
   // from the record; its session and its children are never listed as the owner's chats.
   if (!phone) { sendJson(res, 200, { chats, draining }); return; }
   const records = new Map<string, PhoneSuperRecord>();
+  // Every project's records at once, each answered within its budget (last-known-reads.ts): one
+  // after the other, a loaded Mac took 32 s for this list.
+  const reads = new Map(await Promise.all([...byPath].filter(([, name]) => visible(name)).map(async ([path, name]) => {
+    const ctx = join(path, '_dream_context');
+    const idx = superEntry(ctx);
+    const on = !!idx.session && idx.enabled;
+    const [state, marks, held, members] = await Promise.all([
+      on ? listedSuperState(ctx, superSanitizeOpts()).catch((err: unknown) => { console.warn(`[live-chats] the Super record of ${name} did not read:`, (err as Error)?.message ?? err); return null; }) : null,
+      on ? listedReadMarks(ctx).catch(() => null) : null,
+      listedMemberSessions(ctx, superSanitizeOpts()).catch(() => new Set<string>()),
+      listedMemberSummaries(ctx, superSanitizeOpts()).catch(() => [] as SuperMemberSummary[]),
+    ]);
+    return [path, { state, marks, held, members }] as const;
+  })));
   for (const [path, name] of byPath) {
     if (!visible(name)) continue;
     const ctx = join(path, '_dream_context');
@@ -1818,13 +1836,11 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
     if (!idx.session) continue;
     // The record is read only for a project handed over: a parked one is just its session id.
     // A record that will not read costs its jobs, never the phone's whole list.
-    const state = idx.enabled
-      ? await readSuperState(ctx, superSanitizeOpts()).catch((err: unknown) => { console.warn(`[live-chats] the Super record of ${name} did not read:`, (err as Error)?.message ?? err); return null; })
-      : null;
+    const state = idx.enabled ? reads.get(path)?.state ?? null : null;
     // An adopted chat is the owner's once the record lets it go: History keeps listing it.
     const formerAdopted = new Set(state?.formerAdopted ?? []);
     // The row's facts, the Mac side menu's own rule, and its read line (row-facts.ts, read-marks).
-    const marks = idx.enabled ? await readReadMarks(ctx).catch(() => null) : null;
+    const marks = idx.enabled ? reads.get(path)?.marks ?? null : null;
     const facts = state ? superRowFacts(state) : null;
     const stored = marks?.lastLine ?? null;
     // No stored line yet: its transcript gives the line AND its time, or the row sinks undated.
@@ -1850,8 +1866,8 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
   for (const [path, name] of byPath) {
     if (!visible(name)) continue;
     const ctx = join(path, '_dream_context');
-    for (const id of await memberSuperSessions(ctx, superSanitizeOpts()).catch(() => new Set<string>())) memberHeld.add(id);
-    const members = await memberSummaries(ctx, superSanitizeOpts()).catch(() => [] as SuperMemberSummary[]);
+    for (const id of reads.get(path)?.held ?? []) memberHeld.add(id);
+    const members = reads.get(path)?.members ?? [];
     if (members.length) {
       memberRows.push({
         vault: name,
@@ -2213,6 +2229,10 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
     try { parsedUrl = new URL(req.url || '/', `http://${req.headers.host}`); }
     catch { socket.destroy(); return; }
     if (parsedUrl.pathname !== '/api/agent/chat') return; // not ours — leave for others
+    watchChatSocket(socket, {
+      phone: isPhoneSocket(req), reattach: parsedUrl.searchParams.get('reattach') ?? '',
+      session: sanitizeUuid(parsedUrl.searchParams.get('resume')) || sanitizeUuid(parsedUrl.searchParams.get('sessionId')),
+    });
 
     const vault = parsedUrl.searchParams.get('vault');
 
@@ -2354,6 +2374,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
           // FIRST: a protocol error on a socket nobody listens to would be an unhandled 'error'
           // and exit the server (a refused mirror below has no other listener).
           ws.on('error', () => { /* the close that follows is what counts */ });
+          noteChatSocketOpen(socket, ws);
           tagDeviceSocket(ws, mirrorTag);
           // The child may have ended meanwhile: the client reconnects and is decided again.
           if (!liveSuper.mirror?.(ws, mirrorTag)) {
@@ -2522,7 +2543,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
       // It is waited for, never ended (orphan-chats.ts): one look, and while it runs this open is
       // refused at once; the window's reconnect backoff (1-30 s) is the wait, so no open is held
       // past the client's 15 s connect timeout (review r2).
-      if (!adoptable && (resumeId || sessionId) && !(await awaitTwinsGone(join(projectRoot, '_dream_context'), resumeId, sessionId, WINDOW_TWIN_WAIT_MS))) {
+      if (!adoptable && (resumeId || sessionId) && !(await awaitTwinsGone(join(projectRoot, '_dream_context'), resumeId, sessionId, WINDOW_TWIN_WAIT_MS, { lookMs: WINDOW_LOOK_MS }))) {
         settleSupersede(false); releaseOpening(); rejectUpgrade(socket, 409); return;
       }
 
@@ -2571,6 +2592,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
         t.unref?.();
       };
       wss.handleUpgrade(req, socket, head, (ws) => {
+        noteChatSocketOpen(socket, ws);
         // Always the MAIN server's port (a phone listener passes it in): where the agent's own CLI
         // calls back, never through the tunnel. Learned before EVERY spawn below, the reattach
         // fallbacks included: a Super the window reopens by taking it (`reattach=1`) right after a
@@ -2650,6 +2672,8 @@ function refuseAppSocket(req: IncomingMessage, socket: Duplex, head: Buffer, mes
     catch { rejectUpgrade(socket, 501); return; }
     new WebSocketServer({ noServer: true }).handleUpgrade(req, socket, head, (ws) => {
       ws.on('error', () => { /* the close that follows is what counts */ });
+      noteChatSocketOpen(socket, ws);
+      noteChatSocketCut(ws, 'app_refused');
       try { ws.send(JSON.stringify({ type: '_meta', subtype: 'error', code: 'app_refused', message })); } catch { /* gone */ }
       try { ws.close(); } catch { /* already closed */ }
     });
@@ -2676,6 +2700,7 @@ function watchChild(req: IncomingMessage, socket: Duplex, head: Buffer, child: s
     new WebSocketServer({ noServer: true }).handleUpgrade(req, socket, head, (ws) => {
       // FIRST: a protocol error on a socket nobody listens to would exit the server.
       ws.on('error', () => { /* the close that follows is what counts */ });
+      noteChatSocketOpen(socket, ws);
       tagDeviceSocket(ws, tag);
       // The child ended meanwhile, or the take-back already ran: the client reconnects and is
       // decided again (a watch, a 403, or — after a take-back — an ordinary open).
@@ -4373,6 +4398,7 @@ export function startChatSession(
   // The server's shutdown ends the child's whole process group (MCP servers, tool shells), not
   // only its leader: the group is what the desktop shell's signal to the server never reaches.
   const untrack = trackChild(() => signalGroup(child, 'SIGTERM'));
+  const ownChatOver = bridgeTool ? null : noteOwnChatStart(contextRoot, [pinId, heldConversation]);
   // A write that loses a race with stdin's end is reported as an asynchronous 'error' event,
   // which `writeStdin`'s try/catch cannot see — and an unheard 'error' takes the whole server
   // down. The close handler already reports the child going away.
@@ -6006,7 +6032,7 @@ export function startChatSession(
     pongOff = () => { sock.off('pong', onPong); };
     pingTimer = setInterval(() => {
       if (sock !== ws || sock.readyState !== sock.OPEN) { stopPing(); return; }
-      if (waiting) { try { sock.terminate(); } catch { /* already gone */ } return; }
+      if (waiting) { noteChatSocketCut(sock, 'no_pong'); try { sock.terminate(); } catch { /* already gone */ } return; }
       waiting = true;
       try { sock.ping(); } catch { /* closing */ }
     }, wsPingMs());
@@ -6565,6 +6591,7 @@ export function startChatSession(
   });
 
   child.on('close', (code, signal) => {
+    ownChatOver?.([rotatedHold]);
     if (panelAttach) noteSuperTurnEnd(projectRoot);
     // How it ended, with what still ran: a signal nobody here sent (macOS under memory pressure)
     // reads apart from the server's own end (`chat_end`).
@@ -8102,6 +8129,9 @@ import { realPath } from '../../lib/real-path.js';
 
 /** A window's open looks once for a copy an earlier server left running (its reconnect is the wait). */
 const WINDOW_TWIN_WAIT_MS = 0;
+/** …and stands at most this long for a slow process table, inside the client's 15 s connect
+ *  timeout: past it the open is refused (409) and the next one finds the finished look. */
+const WINDOW_LOOK_MS = 12_000;
 
 export {
   parseTranscriptHistory,

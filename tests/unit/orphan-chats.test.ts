@@ -1,9 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect } from 'vitest';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { awaitTwinsGone, findTwinCopies, orphanCopies, resumeIds } from '../../src/server/orphan-chats.js';
+import { _resetTwinLooksForTests, awaitTwinsGone, findTwinCopies, orphanCopies, resumeIds } from '../../src/server/orphan-chats.js';
 import { parseEnvLines, parseProcTable } from '../../src/lib/orphan-processes.js';
 
 const SID = '120b32cb-4a92-420e-82fd-364656a99687';
@@ -124,6 +124,7 @@ describe('a copy the relaunch left behind', () => {
 
   describe('awaitTwinsGone (owner 2026-11-30: wait for it, never kill it)', () => {
     const root = '/nonexistent-dc-vault/_dream_context';
+    beforeEach(() => { _resetTwinLooksForTests(); });
     it('goes ahead at once when no copy runs it', async () => {
       const lone = row(UID, 79650, SELF, chat('--resume', NOW));
       expect(await awaitTwinsGone(root, NOW, '', 60_000, { ...deps, runPs: psOf(lone) })).toBe(true);
@@ -161,7 +162,7 @@ describe('a copy the relaunch left behind', () => {
         if (looks === 1) return table;
         throw new Error('ps timed out under load');
       };
-      expect(await awaitTwinsGone(root, TAB, '', 10_000, { ...deps, runPs, now: () => t, sleep: async (ms) => { t += ms; } })).toBe(false);
+      expect(await awaitTwinsGone(root, TAB, '', 10_000, { ...deps, runPs, alive: () => true, now: () => t, sleep: async (ms) => { t += ms; } })).toBe(false);
     });
     it('a window looks once (0 ms): a running copy refuses the open at once', async () => {
       let looks = 0;

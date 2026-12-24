@@ -82,10 +82,11 @@ import { openExternalUrl } from '../../lib/desktop';
 import {
   AccountSwitchBanner, HandoffCard,
   BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, MirrorStartLine, ReconnectingChip, SessionEndedBanner, HandedOverBanner,
-  SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue, FallbackLine, SuperToolLine,
+  SignInBanner, WorkingIndicator, MAC_CHECK_EVERY_MS, RECONNECT_CHIP_DELAY_MS, macAnswers, reconnectChipDue, FallbackLine, SuperToolLine,
 } from './chat/Banners';
 import { surveyDraftKey } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
+import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { Composer } from './chat/Composer';
 import { SelectionScope } from './chat/SelectionBar';
 import { chatReplyRef, insertRef, nextAttachmentId, readScratch, setQuote, subscribeScratch } from './chat/composerScratch';
@@ -675,7 +676,23 @@ function ReconnectingChipWhenDue({ connecting, claudeId }: { connecting: boolean
     wasShown.current = shown;
     recordPhoneEvent('chip', claudeId, { reason: shown ? 'shown' : 'hidden' });
   }, [shown, claudeId]);
-  return shown ? <ReconnectingChip /> : null;
+  // On the phone, which of the two it is: the link is gone, or the Mac answers and is only slow to
+  // open the chat.
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!shown || !isMacPhoneSurface()) { setBusy(false); return undefined; }
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      const answers = await macAnswers();
+      if (gone) return;
+      setBusy(answers);
+      timer = setTimeout(() => { void ask(); }, MAC_CHECK_EVERY_MS);
+    };
+    void ask();
+    return () => { gone = true; clearTimeout(timer); };
+  }, [shown]);
+  return shown ? <ReconnectingChip busy={busy} /> : null;
 }
 
 function SuperReadOnlyLine({ finished }: { finished: boolean }) {

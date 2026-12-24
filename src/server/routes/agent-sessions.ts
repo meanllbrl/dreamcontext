@@ -16,9 +16,8 @@ import { recordSessionTitles } from '../../lib/session-titles.js';
 import { isAutomationBoundSession } from '../../lib/automations/session-registry.js';
 import { isSafeAutomationSlug } from '../../lib/automations/store.js';
 import { CHAT_MODES, type ChatMode } from '../chat-modes.js';
-import { readSuperState } from '../../lib/super/store.js';
-import { readReadMarks, unseenReplies } from '../../lib/super/read-marks.js';
-import { memberSummaries, memberSuperSessions } from '../../lib/super/member-summary.js';
+import { unseenReplies } from '../../lib/super/read-marks.js';
+import { listedMemberSessions, listedMemberSummaries, listedReadMarks, listedSuperState } from '../../lib/super/last-known-reads.js';
 import type { SuperMemberSummary } from '../../lib/super/types.js';
 import { superSanitizeOpts } from '../../lib/super/inbox.js';
 import { superRestoreHold, type SuperRestoreHold } from '../../lib/super/restore.js';
@@ -862,14 +861,20 @@ export async function handleAgentSessionsGet(
     return;
   }
   const phone = isPhoneSocket(_req);
+  // Only the counts (`summary=1`) may be the last known ones on a loaded Mac: the full roster and
+  // the desktop seed decide which tabs a window STARTS, so they wait for the record as it is.
+  const how = { fresh: new URL(_req.url ?? '/', 'http://x').searchParams.get('summary') !== '1' };
   let superState = emptySuperState();
   let superUnread = false;
-  try { superState = await readSuperState(contextRoot, superSanitizeOpts()); } catch { superUnread = true; /* no super record: nothing held */ }
+  // Asked for beside the record, not after it: each read is a chain of small file calls.
+  const heldRead = listedMemberSessions(contextRoot, superSanitizeOpts(), how);
+  heldRead.catch(() => { /* each reader below says what an unread one means */ });
+  try { superState = await listedSuperState(contextRoot, superSanitizeOpts(), how); } catch { superUnread = true; /* no super record: nothing held */ }
   // A remote screen opening this project on the desktop layout seeds its tabs from the Mac
   // window's (D3): read-only, narrowed, never written.
   if (phone && new URL(_req.url ?? '/', 'http://x').searchParams.get('of') === 'desktop') {
     // An unreadable record may be a handed-over project: the seed fails closed (nothing).
-    const memberSessions = await memberSuperSessions(contextRoot, superSanitizeOpts()).catch(() => new Set<string>());
+    const memberSessions = await heldRead.catch(() => new Set<string>());
     sendJson(res, 200, { sessions: superUnread ? [] : desktopSeed(readSurface(contextRoot, false), superState).filter((t) => !memberSessions.has(t.sessionId)) });
     return;
   }
@@ -878,14 +883,14 @@ export async function handleAgentSessionsGet(
   // tab bodies or the drafts (up to 1 MB a project), so a poll stays a few bytes.
   if (new URL(_req.url ?? '/', 'http://x').searchParams.get('summary') === '1') {
     // A member's own Super and its children are never the owner's tabs; each member's Ekip facts ride along.
-    const memberSessions = await memberSuperSessions(contextRoot, superSanitizeOpts()).catch(() => new Set<string>());
-    const members = await memberSummaries(contextRoot, { ...superSanitizeOpts(), home }).catch(() => []);
+    const memberSessions = await heldRead.catch(() => new Set<string>());
+    const members = await listedMemberSummaries(contextRoot, { ...superSanitizeOpts(), home }).catch(() => []);
     // `memberHeld`: every session a member Super holds (its own, its children, its former ones).
     // A window reads only main's record at load, so this is how a restored tab of a member's
     // child stays out of its chat windows (field 2026-11-18: a member's helper became a tab).
     // Main Super's unread count, the phone list's own number (okunmadi-sayisi C8): the Mac drawer,
     // rail and page tabs read it here, whether or not a Super pane is mounted.
-    const mainUnread = !superUnread && superState.enabled ? unseenReplies(await readReadMarks(contextRoot).catch(() => null)) : 0;
+    const mainUnread = !superUnread && superState.enabled ? unseenReplies(await listedReadMarks(contextRoot).catch(() => null)) : 0;
     sendJson(res, 200, { ...rosterSummary(saved, superUnread ? emptySuperState() : superState, childRunsNow, memberSessions), members, memberHeld: [...memberSessions], mainUnread });
     return;
   }
@@ -893,7 +898,7 @@ export async function handleAgentSessionsGet(
   // The member Supers' sessions ride WITH the tabs they decide (field 2026-11-29): a window homed a
   // restored member child from a separate poll, and while that poll had no answer (a reopen whose
   // server was still reconnecting) every member helper sat in a chat window as a plain tab.
-  body.memberHeld = [...await memberSuperSessions(contextRoot, superSanitizeOpts()).catch((err: unknown) => {
+  body.memberHeld = [...await heldRead.catch((err: unknown) => {
     console.warn("[agent-sessions] member records unread: member helpers may show as chat tabs", err);
     return new Set<string>();
   })];

@@ -3129,6 +3129,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // reconnects now instead of on its backoff. Refused: the mirror says why, with a tap to retry.
   /** How long a recorded start may say Starting with no mirror up before it offers Start again. */
   const PHONE_START_STALE_MS = 90_000;
+  /** A member already up joins well inside this, so only a real start says Starting. */
+  const MEMBER_STARTING_SAID_MS = 1_500;
   /** Conversations the phone already started once on its own (the sweep's one auto-wake each). */
   const autoWokeRef = useRef(new Set<string>());
   const wakePhoneSuper = useCallback((conversationId: string) => {
@@ -6790,11 +6792,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         wakingMirrorsRef.current.add(known);
         setPhoneMirror({ slug, session: known, at: Date.now() });
       }
+      // A start that takes a moment says so, as main's does (`MirrorStartLine`), never "Reconnecting…".
+      const sayStarting = known ? window.setTimeout(() => setMirrorWake(known, { state: 'starting' }), MEMBER_STARTING_SAID_MS) : 0;
       let plan: Awaited<ReturnType<typeof phoneMemberOpen>>;
       try {
         plan = await phoneMemberOpen(scopedApi, slug, undefined, { wanted: () => seq === openMemberSeq.current && activeSuperIdRef.current === sid });
       } finally {
-        if (known) wakingMirrorsRef.current.delete(known);
+        window.clearTimeout(sayStarting);
+        if (known) { wakingMirrorsRef.current.delete(known); setMirrorWake(known, null); }
       }
       if (seq !== openMemberSeq.current || activeSuperIdRef.current !== sid) return;
       // The early tab only (`dropMemberMirrorTab`): the member's conversation goes on, so the

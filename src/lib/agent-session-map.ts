@@ -339,3 +339,24 @@ export function resolveAgentSession(contextRoot: string, tabId: string): string 
   resolveCache.set(key, { mtimeMs, current });
   return current;
 }
+
+/** The mark that some server has a chat process open on this conversation right now
+ *  (server/orphan-chats.ts), beside the map's entries: machine-local, never in git. */
+const openMark = (contextRoot: string, id: string): string => join(mapDir(contextRoot), `${id}.open`);
+
+export function writeOpenMark(contextRoot: string, id: string, token: string): void {
+  if (!UUID_RE.test(id)) return;
+  try { if (ensureMapDir(contextRoot)) writeFileSync(openMark(contextRoot, id), token, 'utf-8'); } catch { /* best-effort: the process table still knows */ }
+}
+
+/** Takes the mark away only while it is still this child's. */
+export function clearOpenMark(contextRoot: string, id: string, token: string): void {
+  if (!UUID_RE.test(id)) return;
+  try { const p = openMark(contextRoot, id); if (readFileSync(p, 'utf-8') === token) unlinkSync(p); } catch { /* none, or gone */ }
+}
+
+/** When the mark was put down; null = no server has this conversation open. */
+export function openMarkAt(contextRoot: string, id: string): number | null {
+  if (!UUID_RE.test(id)) return null;
+  try { return statSync(openMark(contextRoot, id)).mtimeMs; } catch { return null; }
+}

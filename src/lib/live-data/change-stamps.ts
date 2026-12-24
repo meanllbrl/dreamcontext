@@ -213,7 +213,9 @@ function shared(key: string, compute: () => Promise<string>): Promise<string> {
 }
 
 /** The counters a `live` kind folds in (the chat registry's and the App requests'). */
-export interface LiveCounters { live: () => number | string; apps: () => number | string; widgets?: () => number | string }
+export interface LiveCounters { live: () => number | string; apps: () => number | string; widgets?: () => number | string;
+  /** The team list's late refreshes (last-known.ts): `/agents` reads the `automations` kind. */
+  lists?: () => number }
 const noCounters: LiveCounters = { live: () => 0, apps: () => 0 };
 
 /** One vault kind's rev now. */
@@ -222,7 +224,8 @@ export function vaultKindRev(contextRoot: string, kind: VaultKind, opts: { home?
   return shared(`v\0${contextRoot}\0${kind}`, async () => {
     const lines: Line[] = [];
     await stampSet(VAULT_KIND_FILES[kind], vaultBases(contextRoot, opts.home), '', lines);
-    const extra = kind === 'live' ? `live:${BOOT}:${counters.live()}` : kind === 'apps' ? `apps:${BOOT}:${counters.apps()}` : '';
+    const extra = kind === 'live' ? `live:${BOOT}:${counters.live()}` : kind === 'apps' ? `apps:${BOOT}:${counters.apps()}`
+      : kind === 'automations' && counters.lists?.() ? `lists:${BOOT}:${counters.lists()}` : '';
     return digest(lines, extra);
   });
 }

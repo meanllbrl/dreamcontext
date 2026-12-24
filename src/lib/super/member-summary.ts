@@ -150,13 +150,13 @@ export async function memberSummaries(contextRoot: string, opts: SanitizeOpts & 
  *  chat in a count or a list. */
 export async function memberSuperSessions(contextRoot: string, opts: SanitizeOpts = {}): Promise<Set<string>> {
   const out = new Set<string>();
-  for (const slug of await listMemberSupers(contextRoot)) {
+  await Promise.all((await listMemberSupers(contextRoot)).map(async (slug) => {
     try {
       const s = await readSuperState(contextRoot, superIdOfMember(slug), opts);
       if (s.session) out.add(s.session);
       for (const sid of Object.keys(s.children)) out.add(sid);
       for (const sid of s.formerChildren ?? []) out.add(sid);
     } catch { /* a refused record lists nothing */ }
-  }
+  }));
   return out;
 }

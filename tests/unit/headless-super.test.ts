@@ -111,7 +111,8 @@ describe('wakeSuperHeadless', () => {
     // His message goes in through the injector with no window.
     const r = await reg.chatInjector(SID)!.sendOwnerText(withTelegramRef('abc123', 'Selam'), { ref: 'abc123', source: 'telegram-text' });
     expect(r.ok).toBe(true);
-    expect(spawned[0].stdin.write).toHaveBeenCalled();
+    // The account gate is asynchronous: on a loaded machine the write lands a moment later.
+    await vi.waitFor(() => expect(spawned[0].stdin.write).toHaveBeenCalled(), { timeout: 5_000 });
     // The window's Super pane comes later: it adopts this child, no second spawn.
     const ws = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: vi.fn(), close: vi.fn(), ping: vi.fn(), terminate: vi.fn() });
     expect(live.adopt(ws as unknown as import('ws').WebSocket)).toBe(true);
