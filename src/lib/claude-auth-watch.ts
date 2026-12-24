@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
+import { mtimeStamp } from './file-identity.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { claudeAuthStatus, MIRROR_ABSENT, mirrorFingerprint, resetClaudeAuthCache, type ClaudeAuthStatus } from './claude-auth.js';
@@ -171,10 +172,10 @@ export function createClaudeAuthWatcher(deps: AuthWatcherDeps = {}): ClaudeAuthW
    *  An unreadable/absent file is `MIRROR_ABSENT`, the same as a signed-out one: both mean
    *  "no account is named here", and the probe decides what that is worth. */
   function readMirror(): string {
-    // mtime AND size: Windows' clock is coarse enough that two writes moments apart can share
-    // an mtime, and an account switch written right after another write would go unseen.
+    // `mtimeStamp`: two writes moments apart can share an mtime (and a size), and an account
+    // switch written right after another write would go unseen.
     let sig: string;
-    try { const st = statSync(file); sig = `${st.mtimeMs}:${st.size}`; }
+    try { const st = statSync(file); sig = `${mtimeStamp(st.mtimeMs)}:${st.size}`; }
     catch { lastSig = ''; return MIRROR_ABSENT; }
     if (sig === lastSig && knownMirror !== null) return knownMirror;
     lastSig = sig;

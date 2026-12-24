@@ -6,6 +6,7 @@ import {
   readFileCached, readFileCachedSync, listDirCached, listDirCachedSync, hashFileCached,
   FileCacheRefused, resetFileCacheForTests, fileCacheStats, FILE_CACHE_MAX_FILE_BYTES,
 } from '../../src/lib/live-data/file-cache.js';
+import { aged } from '../helpers/aged.js';
 
 // Plan canli-veri-katmani C1: a file is read again only when its lstat stamp changed.
 
@@ -22,6 +23,7 @@ describe('readFileCached', () => {
   it('reads once while the file is unchanged, again after it changes', async () => {
     const p = join(dir, 'a.json');
     writeFileSync(p, '{"n":1}');
+    aged(p);
     expect(await readFileCached(p, 'json', parseJson)).toEqual({ n: 1 });
     expect(await readFileCached(p, 'json', parseJson)).toEqual({ n: 1 });
     expect(fileCacheStats().reads).toBe(1);
@@ -33,6 +35,7 @@ describe('readFileCached', () => {
   it('sees a same-size in-place rewrite once the mtime moves', async () => {
     const p = join(dir, 'b.json');
     writeFileSync(p, '{"n":1}');
+    aged(p);
     const t0 = statSync(p).mtime;
     expect(await readFileCached(p, 'json', parseJson)).toEqual({ n: 1 });
     const fd = openSync(p, 'r+');
@@ -75,6 +78,7 @@ describe('readFileCached', () => {
   it('does not keep a file over the per-file bound', () => {
     const p = join(dir, 'big.txt');
     writeFileSync(p, 'x'.repeat(FILE_CACHE_MAX_FILE_BYTES + 1));
+    aged(p);
     readFileCachedSync(p, 'len', (t) => t.length);
     readFileCachedSync(p, 'len', (t) => t.length);
     expect(fileCacheStats().reads).toBe(2);
@@ -84,7 +88,7 @@ describe('readFileCached', () => {
   it('stays under its byte budget, least recently used out first', () => {
     const size = 3 * 1024 * 1024;
     const paths = Array.from({ length: 12 }, (_, i) => join(dir, `f${i}.txt`));
-    for (const p of paths) writeFileSync(p, 'y'.repeat(size));
+    for (const p of paths) { writeFileSync(p, 'y'.repeat(size)); aged(p); }
     for (const p of paths) readFileCachedSync(p, 'len', (t) => t.length);
     const s = fileCacheStats();
     expect(s.bytes).toBeLessThanOrEqual(32 * 1024 * 1024);
@@ -100,6 +104,7 @@ describe('readFileCached', () => {
   it('deep-freezes a kept value under the suite', () => {
     const p = join(dir, 'f.json');
     writeFileSync(p, '{"a":{"b":[1]}}');
+    aged(p);
     const v = readFileCachedSync(p, 'json', parseJson) as { a: { b: number[] } };
     expect(Object.isFrozen(v.a.b)).toBe(true);
     expect(() => { v.a.b.push(2); }).toThrow();
@@ -145,6 +150,7 @@ describe('hashFileCached', () => {
   it('hashes once while unchanged and again after a change', () => {
     const p = join(dir, 'h.bin');
     writeFileSync(p, 'hello');
+    aged(p);
     const h1 = hashFileCached(p);
     expect(h1).toBe('2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824');
     expect(hashFileCached(p)).toBe(h1);

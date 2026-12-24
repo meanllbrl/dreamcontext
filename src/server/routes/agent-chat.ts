@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isSettled } from '../../lib/file-identity.js';
 import { isOpenRouterId } from '../../lib/model-id.js';
 import { appendOpenLog } from '../../lib/window-open-log.js';
 import { claimDelegatedChild, delegatedChildIsSleep } from '../../lib/super/start-claim.js';
@@ -8346,9 +8347,10 @@ function sendTooLarge(res: ServerResponse, size: number, limit: number, message:
 
 /** `?probe=1`: everything a read would check has passed and the file fits its branch's cap,
  *  answered without reading a byte (a card asking "will this load?" before it mounts a reader).
- *  A text file also says when it last changed, so an open card can follow it for one `stat`. */
+ *  A text file also says when it last changed, so an open card can follow it for one `stat`;
+ *  null while it may still change without moving that time (`isSettled`): the card reads once more. */
 function sendProbe(res: ServerResponse, size: number, limit: number, mtimeMs?: number): void {
-  sendJson(res, 200, { probe: true, size, limit, ...(mtimeMs === undefined ? {} : { mtimeMs }) });
+  sendJson(res, 200, { probe: true, size, limit, ...(mtimeMs === undefined ? {} : { mtimeMs: isSettled(mtimeMs) ? mtimeMs : null }) });
 }
 
 /** Extensions servable as raw image bytes via `?raw=1`. SVG is NOT in this map: it can embed
@@ -8696,14 +8698,16 @@ async function serveAgentMedia(
   req: IncomingMessage, res: ServerResponse, abs: string, st: { size: number; mtimeMs: number }, type: string, thumb: string | null,
 ): Promise<void> {
   const shortest = type.startsWith('image/') ? previewSizeFor(thumb) : null;
+  // Tagged before the picture is read: a tag made after a slow conversion could vouch for older bytes.
+  const tag = fileEtag(st, shortest ? `t${shortest}` : '');
+  const plain = shortest ? fileEtag(st) : tag;
   // The browser already holds this preview: answer before reading a header or converting.
   if (shortest) {
-    const tag = fileEtag(st, `t${shortest}`);
     if (etagMatches(req.headers['if-none-match'], tag)) { res.writeHead(304, { ETag: tag, 'Cache-Control': REVALIDATE }); res.end(); return; }
   }
   const preview = shortest ? await imagePreview(abs, st, shortest) : null;
-  if (preview) { serveMedia(req, res, preview.abs, preview.size, preview.type, REVALIDATE, fileEtag(st, `t${shortest}`)); return; }
-  serveMedia(req, res, abs, st.size, type, REVALIDATE, fileEtag(st));
+  if (preview) { serveMedia(req, res, preview.abs, preview.size, preview.type, REVALIDATE, tag); return; }
+  serveMedia(req, res, abs, st.size, type, REVALIDATE, plain);
 }
 
 /** One directory's entries (capped), newest-looking first: folders, then files by name. */

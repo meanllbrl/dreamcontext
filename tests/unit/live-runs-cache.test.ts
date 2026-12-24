@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import {
   goalLiveRunFor, handleAgentCouncilLive, liveFileParses, resetLiveRunCachesForTests,
 } from '../../src/server/routes/agent-terminal.js';
+import { aged } from '../helpers/aged.js';
 
 const SESSION = '11111111-2222-3333-4444-555555555555';
 let root: string;
@@ -36,6 +37,7 @@ function writeGoal(phase: string, mtimeSec?: number): string {
   const now = new Date().toISOString();
   writeFileSync(p, JSON.stringify({ session: SESSION, started: now, updated: now, phase }));
   if (mtimeSec !== undefined) utimesSync(p, mtimeSec, mtimeSec);
+  else aged(p);
   return p;
 }
 

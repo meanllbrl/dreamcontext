@@ -20,6 +20,7 @@ import {
   SESSION_FACTS_ASYNC_MAX_AGE_MS, UNKNOWN_SESSION_FACTS, gitCommonDir, COMMON_DIR_TTL_MS,
 } from '../../src/lib/session-facts.js';
 import { getRemoteUrlAsync } from '../../src/lib/git-sync/git.js';
+import { aged } from '../helpers/aged.js';
 
 function gitAvailable(): boolean {
   try { execFileSync('git', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; }
@@ -108,6 +109,7 @@ describe.skipIf(!HAS_GIT)('readSessionFactsAsync', () => {
   });
 
   it('a reading older than the max age is re-read even with HEAD unchanged', async () => {
+    aged(join(plain, '.git', 'HEAD'));
     const t0 = Date.now();
     await readSessionFactsAsync(plain, t0);
     const before = sessionFactsGitRuns();

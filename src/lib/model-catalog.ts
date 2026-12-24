@@ -20,6 +20,7 @@
  * can take them over without touching this file's rules.
  */
 import { randomBytes } from 'node:crypto';
+import { settledMtime } from './file-identity.js';
 import { lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -187,6 +188,7 @@ function readStore(home: string): Store {
   let st;
   try { st = statSync(file); } catch { return {}; }
   if (memo && memo.file === file && memo.mtime === st.mtimeMs && memo.size === st.size) return memo.store;
+  const mtime = settledMtime(st.mtimeMs);
   const store: Store = {};
   try {
     if (lstatSync(file).isSymbolicLink()) return {};
@@ -201,7 +203,7 @@ function readStore(home: string): Store {
       }
     }
   } catch { /* unreadable: nothing cached */ }
-  memo = { file, mtime: st.mtimeMs, size: st.size, store };
+  memo = { file, mtime, size: st.size, store };
   return store;
 }
 

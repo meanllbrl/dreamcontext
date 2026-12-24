@@ -22,17 +22,32 @@ export function openToOthers(mode: number, platform: NodeJS.Platform = process.p
   return platform !== 'win32' && (mode & 0o077) !== 0;
 }
 
-/** How far a folder's mtime must lie from the start of a listing before "same mtime" proves
- *  "same names". The clock behind file times moves in steps (about 16 ms on Windows, a few ms on
- *  Linux): a file added in the step the listing was taken in leaves the mtime where it was. Two
- *  steps and a little: a listing of a very large folder is not repeated for longer than it must. */
-const FOLDER_SETTLE_MS = 40;
+/** How far an mtime must lie from the start of a read before "same mtime" proves "same content".
+ *  The clock behind file times moves in steps (about 16 ms on Windows, a few ms on Linux): a name
+ *  added to a folder, or a file rewritten with the same size, in the step the read was taken in
+ *  leaves the stamp where it was. Two steps and a little, so little is read twice. */
+export const SETTLE_MS = 40;
 
 /**
- * The mtime a kept folder listing may be compared by later, or NaN (equal to nothing, so the next
- * call lists again) when the folder changed too close to `listedAt`, the time taken BEFORE its
- * stat and listing. A time ahead of the clock is fine: a later change moves it back to now.
+ * The one rule for every "unchanged since I read it" decided from a file's or a folder's mtime:
+ * may a read begun at `readAt` be kept under this mtime? No when the last change is too close to
+ * it. `readAt` is taken BEFORE the content is read. A time ahead of the clock is fine: a later
+ * change moves it back to now. What it costs: something read within {@link SETTLE_MS} of its last
+ * change is read once more at the next look; anything older pays only this comparison.
  */
-export function settledMtime(mtimeMs: number, listedAt: number): number {
-  return Math.abs(listedAt - mtimeMs) > FOLDER_SETTLE_MS ? mtimeMs : NaN;
+export function isSettled(mtimeMs: number, readAt: number = Date.now()): boolean {
+  return Math.abs(readAt - mtimeMs) > SETTLE_MS;
+}
+
+/** {@link isSettled} for a kept number: the mtime to compare by later, or NaN (equal to nothing,
+ *  so the next look reads again). */
+export function settledMtime(mtimeMs: number, readAt: number = Date.now()): number {
+  return isSettled(mtimeMs, readAt) ? mtimeMs : NaN;
+}
+
+let looks = 0;
+/** {@link isSettled} for a stamp kept as text (a cache key, an ETag, a rev): the mtime, or a value
+ *  no other look gives. */
+export function mtimeStamp(mtimeMs: number, readAt: number = Date.now()): string {
+  return isSettled(mtimeMs, readAt) ? String(mtimeMs) : `${mtimeMs}~${++looks}`;
 }

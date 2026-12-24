@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, updateSuperState } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 import { fileCacheStats, resetFileCacheForTests } from '../../src/lib/live-data/file-cache.js';
+import { aged } from '../helpers/aged.js';
 
 let dir: string;
 let root: string;
@@ -30,6 +31,7 @@ const record = (over: Record<string, unknown> = {}) => ({ ...emptySuperState(), 
 describe('the cached Super record', () => {
   it('reads the file once while it is unchanged, and the cached read equals a fresh one', async () => {
     writeFileSync(file, JSON.stringify(record({ children: { 'c-1': { sessionId: 'c-1', brief: 'Fix', adopted: true, startedAt: 1 } } })));
+    aged(file);
     const a = await readSuperState(root);
     const b = await readSuperState(root);
     expect(fileCacheStats().reads).toBe(1);
@@ -40,6 +42,7 @@ describe('the cached Super record', () => {
 
   it('hands every caller its own objects: mutating one read never reaches the next', async () => {
     writeFileSync(file, JSON.stringify(record({ children: { 'c-1': { sessionId: 'c-1', brief: 'Fix', adopted: true, startedAt: 1 } } })));
+    aged(file);
     const a = await readSuperState(root);
     expect(Object.isFrozen(a.children)).toBe(false);
     a.children['c-1'].brief = 'changed';
@@ -51,6 +54,7 @@ describe('the cached Super record', () => {
 
   it('sees another process\'s write (a rename over the file)', async () => {
     writeFileSync(file, JSON.stringify(record({ session: 'one' })));
+    aged(file);
     expect((await readSuperState(root)).session).toBe('one');
     const tmp = `${file}.other.tmp`;
     writeFileSync(tmp, JSON.stringify(record({ session: 'two' })));

@@ -1668,10 +1668,11 @@ function parsedLiveFile(path: string, st: Stats): unknown {
   }
   let value: unknown = null;
   let bad = false;
+  const mtimeMs = settledMtime(st.mtimeMs);
   liveParses += 1;
   try { value = JSON.parse(readFileSync(path, 'utf-8')); } catch { bad = true; }
   if (liveFiles.size >= LIVE_CACHE_MAX) liveFiles.clear();
-  liveFiles.set(path, { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, value, bad });
+  liveFiles.set(path, { ino: st.ino, size: st.size, mtimeMs, value, bad });
   if (bad) throw new Error('malformed live file');
   return value;
 }

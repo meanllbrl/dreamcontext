@@ -15,6 +15,7 @@
  */
 
 import { lstatSync, readdirSync, readFileSync, realpathSync, type Stats } from 'node:fs';
+import { mtimeStamp } from '../file-identity.js';
 import { join, relative, isAbsolute } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { APP_SLUG_RE } from './bundle.js';
@@ -94,7 +95,7 @@ const trackedMemo = new Map<string, { stamp: string; value: Map<string, string[]
 export function trackedAppFiles(projectRoot: string): Map<string, string[]> {
   const index = gitIndexFile(projectRoot);
   let stamp: string | null = null;
-  if (index) { try { const st = lstatSync(index); stamp = `${index}:${st.ino}:${st.size}:${st.mtimeMs}`; } catch { stamp = null; } }
+  if (index) { try { const st = lstatSync(index); stamp = `${index}:${st.ino}:${st.size}:${mtimeStamp(st.mtimeMs)}`; } catch { stamp = null; } }
   const had = trackedMemo.get(projectRoot);
   if (stamp && had && had.stamp === stamp) return had.value;
   const value = trackedAppFilesNow(projectRoot);

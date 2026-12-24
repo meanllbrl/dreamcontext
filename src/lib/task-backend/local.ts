@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mtimeStamp } from '../file-identity.js';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import fg from '../glob.js';
@@ -366,7 +367,7 @@ const readMemo = new Map<string, { sig: string; value: unknown }>();
 
 function fileSig(path: string): string {
   const st = statSync(path);
-  return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+  return `${st.ino}:${st.size}:${mtimeStamp(st.mtimeMs)}:${st.ctimeMs}`;
 }
 
 function memoRead<T>(kind: 'fm' | 'task', path: string, read: () => T): T {
@@ -405,7 +406,7 @@ const READ_ALL_BATCH = 48;
  *  landing mid-read would otherwise cache a half-written file); a moved file is read once more. */
 async function readOneTaskFile(abs: string, statuses: readonly StatusDef[]): Promise<TaskData> {
   const key = `task\0${abs}`;
-  const sigOf = async () => { const st = await stat(abs); return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`; };
+  const sigOf = async () => { const st = await stat(abs); return `${st.ino}:${st.size}:${mtimeStamp(st.mtimeMs)}:${st.ctimeMs}`; };
   for (let attempt = 0; ; attempt++) {
     const sig = await sigOf();
     const hit = readMemo.get(key);

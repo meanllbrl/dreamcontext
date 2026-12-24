@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { mtimeStamp } from '../lib/file-identity.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, promises as fsp, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -83,7 +84,7 @@ export async function pagePreview(
   const dir = previewCacheDir(opts.home);
   // A PDF's page has no theme: one copy serves both.
   const theme = isPage ? opts.scheme : 'any';
-  const key = createHash('sha256').update(`${abs}\0${st.size}\0${st.mtimeMs}\0page-${theme}`).digest('hex').slice(0, 40);
+  const key = createHash('sha256').update(`${abs}\0${st.size}\0${mtimeStamp(st.mtimeMs)}\0page-${theme}`).digest('hex').slice(0, 40);
   const out = join(dir, `${key}.jpg`);
   try {
     const s = await fsp.stat(out);

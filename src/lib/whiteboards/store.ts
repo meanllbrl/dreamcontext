@@ -1,4 +1,5 @@
 import { DESIGN_KIND, DESIGN_KIND_KEY, boardDesignOf, boardDesignRole, designElementsOf, isDesignBoard, libraryUsage, themeFromOf, type BoardDesignRole } from './design.js';
+import { settledMtime } from '../file-identity.js';
 import { createHash } from 'node:crypto';
 import {
   existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
@@ -150,8 +151,9 @@ export function whiteboardRev(root: string, slug: string): string {
   const st = statSync(file);
   const cached = revCache.get(file);
   if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached.rev;
+  const mtimeMs = settledMtime(st.mtimeMs);
   const rev = sha1(readFileSync(file));
-  revCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, rev });
+  revCache.set(file, { mtimeMs, size: st.size, rev });
   return rev;
 }
 
@@ -290,6 +292,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
       if (src) themeSources.set(slug, src);
       continue;
     }
+    const mtimeMs = settledMtime(st.mtimeMs);
     let summary: BoardSummaryBody;
     let designRefs: Record<string, string[]> = {};
     let themeFrom: BoardThemeFrom | undefined;
@@ -318,7 +321,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
       const role = /^\uFEFF?---\r?\n[\s\S]*?^["']?design-role["']?[ \t]*:[ \t]*["']?(system|flow|asset)["']?[ \t]*\r?$/m.exec(text)?.[1] as BoardDesignRole | undefined;
       summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message, ...(role ? { role } : {}) };
     }
-    summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary, designRefs, ...(themeFrom ? { themeFrom } : {}), ...(themeFromSlug ? { themeFromSlug } : {}) });
+    summaryCache.set(file, { mtimeMs, size: st.size, summary, designRefs, ...(themeFrom ? { themeFrom } : {}), ...(themeFromSlug ? { themeFromSlug } : {}) });
     out.push({ slug, ...summary, updatedAt, ...mark });
     if (themeFromSlug) themeRefs.set(slug, themeFromSlug);
     const src = themeFromSlug ?? themeFrom?.slug;
@@ -340,8 +343,8 @@ type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elemen
 /**
  * A board's list row, cached by mtime + size like {@link whiteboardRev}: the dashboard re-pulls
  * the list every 15 s and on every focus, and parsing every board on each pull made a vault's
- * biggest board the price of every refresh. A write changes the mtime, so a changed board is
- * always parsed again.
+ * biggest board the price of every refresh. A row read in the clock step of a write is not kept
+ * ({@link settledMtime}), so a changed board is always parsed again.
  */
 const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: BoardSummaryBody; designRefs: Record<string, string[]>; themeFrom?: BoardThemeFrom; themeFromSlug?: string }>();
 

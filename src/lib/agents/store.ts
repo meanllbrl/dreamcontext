@@ -1,4 +1,5 @@
 import { dropScorecard, isSuperSubject } from './scorecard.js';
+import { mtimeStamp } from '../file-identity.js';
 import { stopAgentTaskJobs } from './task-starter.js';
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
 import { removeMemberGrants } from '../grants/store.js';
@@ -952,7 +953,7 @@ function boardAgentRefs(contextRoot: string, slug: string): Set<string> | null {
   } catch {
     return null;
   }
-  const stamp = `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+  const stamp = `${st.ino}:${st.size}:${mtimeStamp(st.mtimeMs)}:${st.ctimeMs}`;
   const hit = boardRefsMemo.get(file);
   if (hit && hit.stamp === stamp) return hit.refs;
   const refs = new Set<string>();
