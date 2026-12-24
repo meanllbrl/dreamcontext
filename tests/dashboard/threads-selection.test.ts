@@ -17,7 +17,7 @@ describe('selected words in Threads', () => {
       expect(s).toContain('<SelectionScope handler={selection}>');
       expect(s).toMatch(/itemId=/);
     }
-    expect(feed.indexOf('</SelectionScope>')).toBeLessThan(feed.indexOf('{composer ??'));
+    expect(feed.indexOf('</SelectionScope>')).toBeLessThan(feed.indexOf('{composer !== undefined'));
     expect(panel.indexOf('</SelectionScope>')).toBeLessThan(panel.indexOf('<ThreadSendBox'));
     // A post he read stays on screen in Unreads only: its words can be commented on too.
     expect(feed).toContain('const post = shown.find((p) => p.ref === id);');
@@ -89,5 +89,11 @@ describe('selected words in Threads', () => {
     const said = '> Super Agent, 11:53: “ask @Harbor or @Quill”\n\n';
     expect(sayMentions(withoutQuotes(`${said}fine`), rows, 'job')).toEqual({ mentions: [], refused: null });
     expect(sayMentions(withoutQuotes(`${said}@Quill do it`), rows, 'job').mentions).toEqual([{ target: 'global:quill', intent: 'job' }]);
+  });
+});
+
+describe('a send answered after its box closed', () => {
+  it('moves no feed: the box lets go of onSent as it unmounts', () => {
+    expect(src('components/threads/ThreadSendBox.tsx')).toContain('return () => { onSentRef.current = undefined; };');
   });
 });

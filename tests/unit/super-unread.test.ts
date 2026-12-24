@@ -49,7 +49,10 @@ describe('what counts as unread', () => {
   it('a re-sent owed turn is bookkeeping: it has no line, so only words drawn in place under it count (owner 2026-12-24)', () => {
     const owed = '[super owed] items=1\n- owed=o2 kind=msg ref=abc at=23:04\n';
     expect(units([user('u', 'go', 1), user('e', owed, 10)])).toEqual([]);
-    expect(units([user('u', 'go', 1), user('e', owed, 10), text('r', 'already said above', 11)])).toEqual([]);
+    // A message or a result he waits on is answered in the turn, so its words stay in place and count;
+    // any other debt asked again is bookkeeping and folds away.
+    expect(units([user('u', 'go', 1), user('e', owed, 10), text('r', 'here is the answer', 11)]).map((u) => u.itemId)).toEqual(['r']);
+    expect(units([user('u', 'go', 1), user('e', owed.replace('kind=msg', 'kind=job'), 10), text('r', 'already said above', 11)])).toEqual([]);
     expect(units([user('u', 'go', 1), user('e', owed, 10), text('r', '<!-- re:abc -->\nsorry, here it is', 11)]).map((u) => u.itemId)).toEqual(['r']);
   });
 

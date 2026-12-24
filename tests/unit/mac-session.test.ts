@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MacSession, MacModeError, powerPendingPathOf, readMacState, resumePathOf, statePathOf, type MacSessionDeps } from '../../src/lib/handsfree/mac/session.js';
-import { HandsfreeAuth, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, sha256Hex } from '../../src/server/handsfree-auth.js';
+import { HandsfreeAuth, ensureMacHandsfreeDir, generatePassphrase, hashPassphrase, onDeviceSessionsChanged, sha256Hex } from '../../src/server/handsfree-auth.js';
 import type { PowerRunner } from '../../src/lib/handsfree/mac/power.js';
 import { MAC_LOGIN_TOKEN_PARAM } from '../../src/lib/handsfree/mac/contract.js';
 import { ThermalGovernor, thermalPendingPathOf, type LedgerEntry } from '../../src/lib/handsfree/mac/thermal.js';
@@ -13,6 +13,7 @@ import { BG_PRI, NORMAL_PRI, T0, World, lstartOf } from '../helpers/thermal-worl
 import { macPrefsPathOf, readMacPrefs } from '../../src/lib/handsfree/mac/prefs.js';
 import { ensureIdentity, macStoreDir, writeEdgeRecord, writeStoreJson } from '../../src/lib/handsfree/mac/identity.js';
 import { KEEPER_FILE, LeaseKeeper, readKeeperRecord } from '../../src/lib/handsfree/mac/lease-keeper.js';
+import { TunnelProgramError } from '../../src/lib/handsfree/mac/tunnel.js';
 import { LINK_TUNNEL_FILE } from '../../src/lib/handsfree/mac/phone-link.js';
 import { EdgeError, type EdgeClient, type LeaseHostsWant } from '../../src/lib/handsfree/mac/edge-client.js';
 
@@ -976,10 +977,26 @@ describe('a clean Mac whose first pairing fails (24 Dec)', () => {
   it('tries once per press, says why, and has one line to copy', async () => {
     const ensureBinary = vi.fn(async (): Promise<string> => { throw new Error('github.com stopped answering.'); });
     const s = new MacSession(deps({ ensureBinary, edgeClient: () => ({ health: async () => false }) as never, phoneChatNote: () => null }));
+    // As the server wires it: the new passphrase queues its own look at the link.
+    const off = onDeviceSessionsChanged(() => { void s.phoneLink().sync(); });
     await expect(s.pair()).rejects.toMatchObject({ code: 'mac_binary_failed' });
     expect(ensureBinary).toHaveBeenCalledTimes(1);
     expect(s.status().phone).toMatchObject({ phase: 'off', reason: null, failed: 'program_download' });
     expect(s.status().phone.detail).toMatch(/program_download.*1 failed since.*stopped answering/);
+    off();
+  });
+
+  it('with the permanent address up, a program that cannot be downloaded is not asked for twice', async () => {
+    auth.store.setPassphrase(await hashPassphrase('a b c d e f'));
+    ensureIdentity(home);
+    writeEdgeRecord(home, 'abcdefghij', 'abcdefghij.dreamcontext.app');
+    const keeper = { want: vi.fn(async () => { throw new TunnelProgramError(new Error('github.com stopped answering.')); }), drop: vi.fn(async () => {}), on: () => () => {}, recoverOnBoot: async () => ({ killedPids: [] }), setStandby: async () => {} };
+    const ensureBinary = vi.fn(async (): Promise<string> => { throw new Error('github.com stopped answering.'); });
+    const s = new MacSession(deps({ keeper: keeper as never, ensureBinary, phoneChatNote: () => null }));
+    await expect(s.pair()).rejects.toMatchObject({ code: 'mac_binary_failed' });
+    expect(keeper.want).toHaveBeenCalledTimes(1);
+    expect(ensureBinary).not.toHaveBeenCalled();
+    expect(s.status().phone).toMatchObject({ failed: 'program_download' });
   });
 });
 

@@ -140,6 +140,8 @@ export class PhoneLink {
   private reasons = new Set<PhoneLinkReason>();
   private phase: PhoneLinkPhase = 'off';
   private port: number | null = null;
+  /** The last lease try found no tunnel program. */
+  private programMissing = false;
   private nonce: string | null = null;
   private url: string | null = null;
   private mode: MacTunnelMode | null = null;
@@ -405,6 +407,8 @@ export class PhoneLink {
     const fixed = await this.tryFixed(false);
     if (fixed) { this.setUp(fixed.url, fixed.mode, fixed.transport, null); return; }
     if (!this.quickAllowed() || this.fixedRecord()) { this.toRetrying(wasRetrying); return; }
+    // The quick tunnel runs the same program: with no program it would only download, and wait, again.
+    if (this.programMissing) { this.lastErrorCode = 'mac_binary_failed'; this.toRetrying(wasRetrying); return; }
     const quick = await this.tryQuick();
     if (quick) { this.setUp(quick.url, 'quick', 'quick', this.hasFixedAddress() ? this.reason : null); this.sup = quick.sup; this.armWinBack(); return; }
     this.toRetrying(wasRetrying);
@@ -423,6 +427,7 @@ export class PhoneLink {
   /** The fixed transport once: the owner's domain, else the dreamcontext.app lease. Null when it
    *  did not come up (`this.reason` says why for a lease). Never touches a quick tunnel serving now. */
   private async tryFixed(onQuick: boolean): Promise<{ url: string; mode: MacTunnelMode; transport: Transport; sup?: LinkSupervisor } | null> {
+    this.programMissing = false;
     const fixed = this.fixedRecord();
     if (fixed) {
       try {
@@ -448,6 +453,7 @@ export class PhoneLink {
       return { url, mode: 'lease', transport: 'lease' };
     } catch (e) {
       this.reason = this.failed(e);
+      this.programMissing = this.reason === 'program_download';
       this.lastErrorCode = 'mac_tunnel_failed';
       // The edge's code is logged, never shown raw (address.ts).
       console.warn(`[phone-link] the dreamcontext.app address did not open (${codeOf(e)})`);

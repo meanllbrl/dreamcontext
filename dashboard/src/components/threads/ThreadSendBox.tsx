@@ -78,6 +78,9 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
   const [menuOpen, setMenuOpen] = useState(false);
   const onSentRef = useRef(onSent);
   onSentRef.current = onSent;
+  // An answer that lands after he left this box moves nothing: another channel's feed must not
+  // jump past its New line for a message sent elsewhere.
+  useEffect(() => { onSentRef.current = onSent; return () => { onSentRef.current = undefined; }; });
   /** Hand one whole message to the server, to the post it carries. What becomes of it is the outbox's. */
   const deliver = useCallback((m: SentMessage & { id: string }, onLanded?: () => void) => {
     // The promise, never `mutate`'s own callbacks: those are dropped when the box unmounts, and for
