@@ -27,6 +27,14 @@ interface RemovalRecord {
   startedAt: number;
   /** The folder's inode when the removal started: another folder at the same path is not ours. */
   ino: number;
+  /** What git ignored then, relative (a folder ends in `/`): never anyone's unsaved work. Read
+   *  before anything is deleted, while `.git` and every `.gitignore` still say it. */
+  ignored?: string[];
+}
+
+async function ignoredPaths(path: string): Promise<string[]> {
+  const r = await git(path, ['ls-files', '-z', '-o', '-i', '--exclude-standard', '--directory']);
+  return r.code === 0 ? r.stdout.split('\0').filter(Boolean) : [];
 }
 
 export class RemovalFailed extends Error {
@@ -93,21 +101,24 @@ const exists = async (p: string) => { try { await fsp.lstat(p); return true; } c
 
 /** A file written, placed or moved into the folder after its removal was decided, that git does
  *  not ignore: someone's new work. `ctime` too: a moved or `cp -p` file keeps its old times. */
-async function newerWork(root: string, since: number, dir = root): Promise<string | null> {
+async function newerWork(root: string, since: number, ignored: readonly string[], dir = root): Promise<string | null> {
   let entries: import('node:fs').Dirent[];
   try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return null; }
   for (const e of entries) {
     if (e.name === 'node_modules' || e.name === '.git' || e.name === '.DS_Store') continue;
     const p = join(dir, e.name);
+    // Deleting one name of a hard-linked build file moves the other's ctime (Rust `target/`).
+    const rel = p.slice(root.length + 1);
+    if (ignored.includes(e.isDirectory() ? `${rel}/` : rel)) continue;
     if (e.isDirectory()) {
-      const hit = await newerWork(root, since, p);
+      const hit = await newerWork(root, since, ignored, p);
       if (hit) return hit;
       continue;
     }
     const st = await fsp.lstat(p).catch(() => null);
     if (!st || Math.max(st.mtimeMs, st.ctimeMs, st.birthtimeMs) <= since) continue;
     // Ignored files go with any `git worktree remove`; with no git left to say, it counts as work.
-    if ((await exists(join(root, '.git'))) && (await git(root, ['check-ignore', '-q', '--', p.slice(root.length + 1)])).code === 0) continue;
+    if ((await exists(join(root, '.git'))) && (await git(root, ['check-ignore', '-q', '--', rel])).code === 0) continue;
     return p;
   }
   return null;
@@ -125,13 +136,13 @@ async function status(path: string): Promise<{ clean: boolean; deletions: boolea
 /** Delete what a cut-off `git worktree remove` left, then git's own entry for it. */
 async function finish(r: RemovalRecord, home: string): Promise<void> {
   if (await exists(r.path)) {
-    const newer = await newerWork(r.path, r.startedAt);
+    const newer = await newerWork(r.path, r.startedAt, r.ignored ?? []);
     if (newer) {
       const now = await status(r.path);
       // Whole and clean again (restored, or nothing was deleted): an ordinary removal, git checks.
       if (now?.clean && (await git(r.path, ['symbolic-ref', '--quiet', 'HEAD'])).code === 0) {
         // A record of its own, so THIS removal can be cut off and finished too.
-        await writeRecord({ ...r, startedAt: Date.now() }, home);
+        await writeRecord({ ...r, startedAt: Date.now(), ignored: await ignoredPaths(r.path) }, home);
         const done = await git(r.repoPath, ['worktree', 'remove', r.path], { timeoutMs: REMOVE_TIMEOUT_MS });
         if (done.code === 0 || done.code === 128) await forget(r.path, home);
         if (done.code !== 0) throw new RemovalFailed('git_failed', `git worktree remove: ${done.stderr.trim().slice(0, 300) || `exit ${done.code}`}; ask again`);
@@ -182,7 +193,7 @@ export function removeWorktreeDurably(o: {
     if (started) return finish(started, home);
     const st = await fsp.lstat(o.path).catch(() => null);
     if (st?.isDirectory() && underRoot(o.path, home)) {
-      await writeRecord({ path: o.path, repoPath: o.repoPath, startedAt: checkedAt, ino: st.ino }, home);
+      await writeRecord({ path: o.path, repoPath: o.repoPath, startedAt: checkedAt, ino: st.ino, ignored: await ignoredPaths(o.path) }, home);
     }
     // No --force: git itself refuses a tree with changes or untracked files.
     const r = await (o.remove ?? ((repo, path) => git(repo, ['worktree', 'remove', path], { timeoutMs: REMOVE_TIMEOUT_MS })))(o.repoPath, o.path);

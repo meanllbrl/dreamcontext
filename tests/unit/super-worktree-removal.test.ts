@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { finishPendingRemovals, pendingRemoval, removeWorktreeDurably } from '../../src/lib/super/worktree-removal.js';
@@ -82,6 +82,21 @@ describe('a removal that was cut off', () => {
     } });
     expect(existsSync(join(wt, 'a.txt'))).toBe(true);
     expect(listed()).toBe(true);
+  });
+
+  it('a hard-linked build file under an ignored folder is not new work', async () => {
+    mkdirSync(join(wt, 'sub', 'target'), { recursive: true });
+    writeFileSync(join(wt, 'sub', '.gitignore'), 'target\n');
+    g(wt, 'add', 'sub/.gitignore');
+    g(wt, 'commit', '-q', '-m', 'sub');
+    writeFileSync(join(wt, 'sub', 'target', 'a.o'), 'o');
+    linkSync(join(wt, 'sub', 'target', 'a.o'), join(wt, 'sub', 'target', 'b.o'));
+    await expect(removeWorktreeDurably({ repoPath: repo, path: wt, home, remove: async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      return cutOff('sub/target/b.o', 'sub/.gitignore')();
+    } })).rejects.toThrow();
+    await removeWorktreeDurably({ repoPath: repo, path: wt, home });
+    expect(existsSync(wt)).toBe(false);
   });
 
   it('keeps a file written after it was cut off', async () => {

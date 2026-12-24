@@ -4847,6 +4847,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (ch.branch || ch.lastBranch) {
       const co = await childCheckout(dirname(root), ch, { removing: removingWorktrees() });
       // A detached worktree is still listed: the session reopens in it, nothing to say.
+      if (co.elsewhere?.kind === 'moved' && ch.worktree && pendingRemoval(ch.worktree)) {
+        refuse(res, 409, 'removing', `${ch.worktree} is still being removed: resume it again once \`super worktree list\` no longer shows it`);
+        return;
+      }
       if (co.elsewhere?.kind === 'moved') worktreeNote = `resumed without re-attaching super/*: ${co.elsewhere.message}`;
       else if (!co.elsewhere && !co.worktree && co.branch) {
         startStep('worktree');
