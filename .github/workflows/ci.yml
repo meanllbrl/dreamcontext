@@ -95,8 +95,10 @@ jobs:
       # tests/unit/drop-remote-media.test.ts draws model text in a real headless Chromium and
       # counts every request it makes. A dev box has the browser from Playwright's own cache; a
       # bare runner does not, and the file dies in beforeAll. The version is the lockfile's.
+      # No `--with-deps`: the runner image already holds every library Chromium needs, so apt only
+      # fetched fonts and upgrades, 7 minutes of them from a slow mirror (run 51628380267).
       - name: Install headless Chromium for the browser unit test
-        run: npx playwright install --with-deps --only-shell chromium
+        run: npx playwright install --only-shell chromium
 
       # The product starts Chromium with its sandbox on (never --no-sandbox). Ubuntu 24.04 keeps
       # user namespaces from any program without an AppArmor profile, and a browser from Playwright's
@@ -104,9 +106,19 @@ jobs:
       - name: Let the browser sandbox start
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # The Studio tests make and read real clips.
+      # The Studio tests make and read real clips. One pinned static build from a GitHub release,
+      # not apt: the Ubuntu mirror took 8 minutes for ffmpeg's packages and the shard hit its limit.
+      # A download under 500 kB/s for 10 s is dropped and tried again; the checksum is the release's.
       - name: Install ffmpeg
-        run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+        env:
+          URL: https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-x64.gz
+          SHA256: bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa
+        run: |
+          curl -fsSL --connect-timeout 10 --speed-limit 500000 --speed-time 10 --retry 5 --retry-all-errors -o "$RUNNER_TEMP/ffmpeg.gz" "$URL"
+          echo "$SHA256  $RUNNER_TEMP/ffmpeg.gz" | sha256sum -c -
+          gunzip "$RUNNER_TEMP/ffmpeg.gz"
+          sudo install -m 755 "$RUNNER_TEMP/ffmpeg" /usr/local/bin/ffmpeg
+          ffmpeg -version | head -1
 
       # The integration suite spawns the COMPILED CLI at dist/index.js
       # (tests/integration/*.test.ts and a few unit tests do
