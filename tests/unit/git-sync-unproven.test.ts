@@ -6,9 +6,8 @@ import { sendCommit } from '../../src/lib/git-sync/push-door.js';
 import { cleanUp, git, temp, write } from '../setup/two-macs.js';
 
 /**
- * THE ONE RULE at the push door: a version of the team's leaves the remote only when it is proven
- * seen. Asked with two commits and the receipts alone, so whatever way a text came to be in the
- * commit (a stash, a branch, a hand-made pull or merge), the row here is the same.
+ * What the push door asks of a file two people had a question about. Once the question ended: is this my
+ * old text, byte for byte? Nothing is guessed from a name or a likeness, and it is asked once.
  */
 
 afterEach(cleanUp);
@@ -33,125 +32,115 @@ function repo(): Repo {
 }
 
 /** My 30 was held against the team's 20 on `main`; ended: a sleep made `result` of it. */
-function question(r: Repo, o: { result?: string | null; open?: boolean; also?: string[]; mine?: string | Buffer; team?: string | Buffer } = {}): { t20: string; h: HeldFile } {
+function question(r: Repo, o: { result?: string; open?: boolean; also?: string[]; mine?: string | Buffer; team?: string | Buffer } = {}): string {
   const t20 = r.commit(r.base, o.team ?? text('20 (A)'));
   write(r.top, F, o.mine ?? text('30 (B)'));
   const h = makeHolds(r.root, r.top, 'main', t20, [{ path: F, teamPath: F, reason: 'both-changed', baseSha: r.blob(text('10')) }])[0]!;
   const now = { ...h, texts: [...h.texts!, ...(o.also ?? []).map((t) => r.blob(t))] };
   saveHeld(r.root, now);
-  if (!o.open) dropHeld(r.root, now, new Date(), { watch: true, answered: true, result: o.result === null ? null : r.blob(o.result ?? JOINED) });
-  return { t20, h };
+  if (!o.open) settled(r, now, o.result ?? JOINED);
+  return t20;
 }
+const settled = (r: Repo, h: HeldFile, result: string): void => dropHeld(r.root, h, new Date(), { watch: true, answered: true, shown: h.mineSha, result: r.blob(result) });
+const stopped = (r: Repo, team: string | null, tip: string, branch = 'main'): string[] => unproven(r.root, r.top, branch, team, tip).map((n) => (n.path === n.teamPath ? n.path : `${n.path} for ${n.teamPath}`));
+const NEW = 'src/prices.ts';
 
-const stopped = (r: Repo, team: string | null, tip: string, branch = 'main'): string[] => unproven(r.root, r.top, branch, team, tip).map((n) => n.path);
-
-describe('a push over a version nobody is known to have seen is stopped', () => {
-  it.each<[string, string, string]>([
-    ['my old text, back from a stash, over the sleep\'s result', JOINED, text('30 (B)')],
-    ['my old text over what the team wrote after the sleep', text('22 (A)', X), text('30 (B)')],
-    ['my old text with a line more', JOINED, text('30 (B)', '// mine\n')],
-    ['the sleep\'s result over a version the sleep did not have (a hand-made pull, a branch the remote did not have)', text('20 (A)', X).replace('20', '22'), JOINED],
-    ['an old buffer of the sleep\'s result over the team\'s next text', text('30 (B) and 21 (A)'), JOINED],
-    ['my old text where the remote still has what the sleep answered', text('20 (A)'), text('30 (B)')],
-  ])('%s', (_n, there, sent) => {
+describe('my old text, byte for byte, is held', () => {
+  it.each<[string, string]>([
+    ['over the sleep\'s result', JOINED],
+    ['over what the team wrote after the sleep', text('22 (A)', X)],
+    ['where the remote still has what the sleep answered', text('20 (A)')],
+  ])('%s', (_n, there) => {
     const r = repo();
-    const { t20 } = question(r);
-    const team = r.commit(t20, there);
-    expect(stopped(r, team, r.commit(team, sent))).toEqual([F]);
+    const team = r.commit(question(r), there);
+    expect(stopped(r, team, r.commit(team, text('30 (B)')))).toEqual([F]);
   });
 
-  it('a text of the team\'s that lay on this disk while mine was in a stash', () => {
+  it('every text the disk had while the file was held, one of the team\'s too', () => {
     const r = repo();
-    const { t20 } = question(r, { also: [text('21 (A)')] });
-    const team = r.commit(t20, text('22 (A)', X));
+    const team = r.commit(question(r, { also: [text('21 (A)')] }), text('22 (A)', X));
     expect(stopped(r, team, r.commit(team, text('21 (A)')))).toEqual([F]);
   });
 
-  it('a file the sleep left deleted', () => {
-    const r = repo();
-    const { t20 } = question(r, { result: null });
-    expect(stopped(r, t20, r.commit(t20, text('30 (B)')))).toEqual([F]);
-  });
-
-  it('a picture, by its id', () => {
+  it('a picture', () => {
     const r = repo();
     const [mine, theirs, next] = [Buffer.from([0, 1, 255]), Buffer.from([0, 2, 255]), Buffer.from([0, 3, 255])];
-    const { t20 } = question(r, { mine, team: theirs, result: text('x') });
-    const team = r.commit(t20, next);
+    const team = r.commit(question(r, { mine, team: theirs, result: text('x') }), next);
     expect(stopped(r, team, r.commit(team, mine))).toEqual([F]);
   });
 
-  it('my held text on another branch than the one it is held on', () => {
+  it('whatever the file is called now: renamed by the team, by me, the team\'s name gone, a copy beside it', () => {
     const r = repo();
-    const { t20 } = question(r, { open: true });
-    const tip = r.commit(t20, text('30 (B)'));
-    expect(stopped(r, t20, tip, 'work')).toEqual([F]);
-    expect(stopped(r, t20, r.commit(t20, text('20 (A)', '// mine\n')), 'work')).toEqual([]);
+    const team = r.commit(question(r), JOINED);
+    const renamed = r.commit(r.commit(team, null), JOINED, NEW);
+    expect(stopped(r, renamed, r.commit(renamed, text('30 (B)'), NEW))).toEqual([NEW]);
+    expect(stopped(r, team, r.commit(r.commit(team, null), text('30 (B)'), NEW))).toEqual([`${NEW} for ${F}`]);
+    expect(stopped(r, renamed, r.commit(team, text('30 (B)')))).toEqual([F]);
+    expect(stopped(r, team, r.commit(team, text('30 (B)'), 'src/old-prices.ts'))).toEqual(['src/old-prices.ts']);
   });
 
-  it('the texts of an earlier question on the same file still count after a second one', () => {
+  it('on a branch the remote does not have, against the commit it grew from', () => {
     const r = repo();
-    question(r);
-    const second = r.commit(r.base, text('50 (A)'));
+    const team = r.commit(question(r), JOINED);
+    git(r.top, 'update-ref', 'refs/remotes/origin/main', team);
+    git(r.top, 'update-ref', 'refs/heads/main', r.commit(team, text('30 (B)')));
+    expect(stopped(r, null, git(r.top, 'rev-parse', 'HEAD').trim())).toEqual([F]);
+  });
+
+  it('sleep\'s answer was this very text: it goes over the versions the sleep had, not over a later one', () => {
+    const r = repo();
+    const t20 = question(r, { result: text('30 (B)') });
+    expect(stopped(r, t20, r.commit(t20, text('30 (B)')))).toEqual([]);
+    const t31 = r.commit(r.commit(t20, text('30 (B)')), text('31 (A)'));
+    expect(stopped(r, t31, r.commit(t31, text('30 (B)')))).toEqual([F]);
+  });
+
+  it('once: what sleep decided about it then stands, a second question on the file changes nothing about the first one\'s texts', () => {
+    const r = repo();
+    const team = r.commit(question(r), JOINED);
     write(r.top, F, text('60 (B)'));
-    const h = makeHolds(r.root, r.top, 'main', second, [{ path: F, teamPath: F, reason: 'both-changed', baseSha: r.blob(JOINED) }])[0]!;
-    dropHeld(r.root, h, new Date(), { watch: true, answered: true, result: r.blob(text('60 (B) and 50 (A)')) });
-    expect(stopped(r, second, r.commit(second, text('60 (B) and 50 (A)')))).toEqual([]);
-    const team = r.commit(second, text('60 (B) and 50 (A)'));
-    expect(stopped(r, team, r.commit(team, text('30 (B)')))).toEqual([F]);
+    settled(r, makeHolds(r.root, r.top, 'main', team, [{ path: F, teamPath: F, reason: 'both-changed', baseSha: r.blob(JOINED) }])[0]!, JOINED);
+    const back = r.commit(team, text('30 (B)'));
+    write(r.top, F, text('30 (B)'));
+    holdUnproven(r.root, r.top, 'main', team, unproven(r.root, r.top, 'main', team, back));
+    settled(r, readHeld(r.root)[0]!, JOINED);
+    expect(stopped(r, team, back)).toEqual([]);
+    expect(stopped(r, team, r.commit(team, text('60 (B)')))).toEqual([F]);
   });
 });
 
-describe('ordinary work goes out', () => {
+describe('everything else goes out', () => {
   it.each<[string, string, string]>([
-    ['the sleep\'s result over the version it was made from', text('20 (A)'), JOINED],
-    ['with a line more', text('20 (A)'), `${JOINED}// mine\n`],
+    ['the sleep\'s result', text('20 (A)'), JOINED],
     ['merged with what the team added elsewhere meanwhile', text('20 (A)', X), `${JOINED}${X}`],
     ['the line written anew on top of the result', JOINED, text('40')],
     ['a line more on top of the result', JOINED, `${JOINED}// mine\n`],
     ['an edit of what the team wrote after it', text('22 (A)', X), text('23', X)],
-    ['nothing changed there', JOINED, JOINED],
+    ['the accepted price: my old text with one line more', JOINED, text('30 (B)', '// mine\n')],
   ])('%s', (_n, there, sent) => {
     const r = repo();
-    const { t20 } = question(r);
-    const team = r.commit(t20, there);
+    const team = r.commit(question(r), there);
     expect(stopped(r, team, r.commit(team, sent))).toEqual([]);
   });
 
-  it('the sleep\'s result where the remote still has the text it all began with: the team\'s came by a merge here', () => {
+  it.each(['', '[]\n', '{}\n'])('too little to be a text of anybody: %j', (mine) => {
     const r = repo();
-    question(r);
-    expect(stopped(r, r.base, r.commit(r.base, JOINED))).toEqual([]);
-    expect(stopped(r, r.base, r.commit(r.base, text('30 (B)')))).toEqual([F]);
+    const team = r.commit(question(r, { mine }), JOINED);
+    expect(stopped(r, team, r.commit(team, mine))).toEqual([]);
   });
+});
 
-  it('the sleep\'s result under my new name of the file; over a version nobody saw it is stopped', () => {
-    const NEW = 'src/prices.ts';
-    const r = repo();
-    const t20 = r.commit(r.base, text('20 (A)'));
-    write(r.top, NEW, text('30 (B)'));
-    const h = makeHolds(r.root, r.top, 'main', t20, [{ path: NEW, teamPath: F, reason: 'both-changed', baseSha: r.blob(text('10')) }])[0]!;
-    dropHeld(r.root, h, new Date(), { watch: true, answered: true, result: r.blob(JOINED) });
-    const renamed = (on: string): string => r.commit(r.commit(on, null), JOINED, NEW);
-    expect(stopped(r, t20, renamed(t20))).toEqual([]);
-    const t22 = r.commit(t20, text('22 (A)', X));
-    expect(unproven(r.root, r.top, 'main', t22, renamed(t22))).toMatchObject([{ path: NEW, teamPath: F }]);
-  });
-
-  it('a file nobody had a question about, and a branch the remote does not have', () => {
-    const r = repo();
-    question(r);
-    const team = r.commit(r.base, 'theirs\n', 'other.ts');
-    expect(stopped(r, team, r.commit(team, 'mine\n', 'other.ts'))).toEqual([]);
-    expect(stopped(r, null, r.commit(r.base, text('30 (B)')))).toEqual([]);
-  });
+it('a question still open on another branch: my text is stopped here, an edit of the team\'s goes out', () => {
+  const r = repo();
+  const t20 = question(r, { open: true });
+  expect(stopped(r, t20, r.commit(t20, text('30 (B)')), 'work')).toEqual([F]);
+  expect(stopped(r, t20, r.commit(t20, text('20 (A)', '// mine\n')), 'work')).toEqual([]);
 });
 
 describe('the door itself', () => {
   it('asks before anything leaves, and what it stopped is held against the team\'s version', async () => {
     const r = repo();
-    const { t20 } = question(r);
-    const team = r.commit(t20, text('22 (A)', X));
+    const team = r.commit(question(r), text('22 (A)', X));
     const tip = r.commit(team, text('30 (B)'));
     const pushed: string[] = [];
     const out = await sendCommit<string>({

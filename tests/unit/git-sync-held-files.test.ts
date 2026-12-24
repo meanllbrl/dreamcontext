@@ -144,9 +144,6 @@ describe('a hold against the disk and a new team commit', () => {
     expect(refreshHolds(r.root, r.top, 'main', r.team)).toHaveLength(1);
     expect(refreshHolds(r.root, r.top, 'main', r.team)).toEqual([]);
     expect(readHeld(r.root)).toEqual([]);
-    // Longer than two syncs in the stash: the very text comes back and is held again.
-    writeFileSync(abs, 'mine, edited\n');
-    expect(refreshHolds(r.root, r.top, 'main', r.team)).toMatchObject([{ path: F, reason: 'both-changed', baseSha: h.baseSha }]);
   });
 
   it('a new text of mine after the hold ended is an ordinary edit', () => {

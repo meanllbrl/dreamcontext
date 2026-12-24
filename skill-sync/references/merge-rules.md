@@ -161,16 +161,20 @@ the drafts' decisions and the landing record live in the checkout's own git fold
 - Reasons: `both-changed`; `kept-out` (this Mac's copy holds a secret; sleep leaves it until the
   secret is gone); `busy` (somebody kept writing the file while the merge landed).
 - A hold ends in two ways: this disk equals the team's version at two syncs in a row, or sleep
-  settles it. The old text coming back within 30 days (a stash, an open editor), as it was or with an
-  edit on top, is held again. Every text this disk had while the file was held is watched for, whoever wrote it:
-  with mine in a stash the disk shows one of the team's.
-- **THE ONE RULE, asked at the one door every push goes through** (`unproven`): a push puts a version of
-  the team's of such a file out of sight only when that version is PROVEN seen. When a hold ends it leaves
-  a receipt: the team's versions that were on the table, and the result. A commit that brings an old text
-  of the question back over a version that is in no receipt, and does not have that version's change in
-  it, is not sent: the file is held again. It asks the two commits and the receipts, never how a text got there
-  (a stash, a branch, a pull or a merge by hand). An edit that brings none of those texts back is sent.
-- **The question is about the text, not the branch** (`followQuestions`, the one place that decides it):
+  settles it.
+- **Once it ended, nothing is guessed** from the file's name or from how alike two texts are. Only my old
+  text itself, byte for byte (each one this disk had while the file was held), is held when it comes
+  back (a stash, an open editor), under whatever name and on whatever branch, also as a copy made on
+  purpose. Once: when sleep was shown that text and decided, it is never asked about again. An empty file,
+  `[]` and `{}` are not asked. Under a new name it is held beside a file that goes in the same commits.
+  Known limits, the team's text is in git's history in each: the old text with even one letter changed
+  goes out as an ordinary edit; so does one sleep decided on; where several files go at once, the one held
+  beside it may be another. It is asked after each checkpoint and at the one door every push goes through.
+- **A held file with two names** (one of us renamed it) keeps both until the answer. A new file the team
+  puts under my name of it stays on the branch as it is, and comes to this disk with the answer.
+- **Sleep's answer is written only over a version sleep was shown.** The writer compares first: when the
+  team has a newer version by then, nothing is written and the file waits for the next sleep.
+- **While it is open, the question is about the text, not the branch** (`followQuestions`, the one place that decides it):
   my held text on another branch that has the team's version (merged, renamed, a new branch) is held
   there too, committed or not; the first branch keeps its own hold, which ends when that branch is
   gone. An edit that already has the team's change in it is an ordinary edit and is sent. When the very

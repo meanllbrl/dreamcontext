@@ -25,8 +25,8 @@ export interface Leaving<S> {
   onto: string | null;
   /** The commit to send. Null: there is none. */
   commit: () => string | null;
-  /** THE ONE RULE for files two people changed (`unproven` in `held-files.ts`): non-null where the commit
-   *  would put a version of the team's out of sight that nobody is known to have seen. No caller goes without. */
+  /** For files two people changed (`unproven` in `held-files.ts`): non-null where the commit has my old text
+   *  of a settled one, or a text of a question still open elsewhere. No caller goes without. */
   proven: (what: git.Unsent) => S | null;
   /** The caller's own gates over what is about to leave. Non-null stops it. */
   gate?: (what: git.Unsent) => S | null;

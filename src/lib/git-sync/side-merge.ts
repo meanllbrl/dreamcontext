@@ -28,15 +28,13 @@ import { superPathspecs } from '../super/pull-guard.js';
 import * as git from './git.js';
 import { GitSyncError } from './git-errors.js';
 import {
-  commitTree, contained, diskEntry, diskShas, dropHeld, foldPath, heldOn, heldPaths, indexLines, keepAside, keepBytes, makeHolds, ownDir, readHeld, sameOnDisk,
-  treeEntries, treeWith, writeJsonAtomic, type DiskEntry, type NewHold, type TreeEntry,
+  changes, commitTree, contained, diskEntry, diskShas, dropHeld, foldPath, heldOn, heldPaths, indexLines, keepAside, keepBytes, makeHolds, ownDir, readHeld, sameOnDisk,
+  treeEntries, treeWith, writeJsonAtomic, type DiskEntry, type NewHold, type RawChange, type TreeEntry,
 } from './held-files.js';
 import {
   SECOND_LOOK_MS, currentRunId, ensureSyncStateDir, gitHasSparse, landingJournalPath, leftoverPath, logStep, logSync, removeQuietly, rethrowBroken, runBroken, runGit,
   setSideDir, setStage, type RecoverOutcome,
 } from './sync-run.js';
-
-const EMPTY = /^0+$/;
 
 // ─── the side worktree ─────────────────────────────────────────────────────────────────────────
 
@@ -231,21 +229,6 @@ export type LandOutcome =
   | { landed: true; commit: string; held: number }
   /** `edited`: a file the merge changes was edited since the checkpoint. `moved`: a new commit on the branch. */
   | { landed: false; why: 'edited' | 'moved' | 'switched' };
-
-interface RawChange { path: string; from: TreeEntry | null; to: TreeEntry | null }
-
-/** Every path that differs between two trees or commits, renames split. THROWS. */
-function changes(top: string, a: string, b: string): RawChange[] {
-  const parts = runGit(top, ['diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', a, b]).split('\0');
-  const out: RawChange[] = [];
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const m = /^:(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) /.exec(parts[i]!);
-    if (!m) continue;
-    const entry = (mode: string, sha: string): TreeEntry | null => (EMPTY.test(mode) ? null : { mode, sha });
-    out.push({ path: parts[i + 1]!, from: entry(m[1]!, m[3]!), to: entry(m[2]!, m[4]!) });
-  }
-  return out;
-}
 
 /**
  * For a changed path: the other change that is the SAME file on this disk under another spelling

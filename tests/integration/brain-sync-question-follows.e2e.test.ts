@@ -33,7 +33,7 @@ function merged(m: Macs): void {
   git(m.a, 'switch', '-q', 'main'); git(m.a, 'merge', '-q', '--no-edit', 'feature'); git(m.a, 'push', '-q', 'origin', 'main');
   git(m.b, 'fetch', '-q'); git(m.b, 'branch', '-qf', 'main', 'origin/main');
 }
-const commitAll = (repo: string): void => { git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'agent work'); };
+const commitAll = (repo: string, msg = 'agent work'): void => { git(repo, 'add', '-A'); git(repo, 'commit', '-qm', msg); };
 
 describe('my held text, committed on the branch I switched to', () => {
   it.each([['there still', 'text', false], ['deleted', 'text', true], ['there still', 'delete', false], ['deleted', 'delete', true]])('feature is %s, my side is a %s: main keeps the team\'s', async (_n, side, gone) => {
@@ -815,19 +815,251 @@ describe('settled on one of two branches', () => {
     expect(held(m.b)).toEqual([]);
     expect(on(m, 'main')).toBe(long('30 (B)', '// A had 20\n'));
   });
+});
 
-  it('an old buffer with my text and one more line is saved after the sleep: held again', async () => {
+/** Nothing is guessed once a question ended: my old text itself is held, once, under any name. */
+describe('after the question ended', () => {
+  const Z = 'src/z.ts';
+  const q = (price: string, tail: string): string => long(price, `const q = "${tail}";\n`);
+  const later = new Date(Date.now() + 3 * 3600_000);
+  /** Both changed the price; B had two texts of it. Sleep settles, and it is on the remote. */
+  const ended = async (o: { result: string; renamed?: boolean }): Promise<Macs> => {
+    const m = await twoMacs({ [CODE]: q('10', 'q') });
+    if (o.renamed) git(m.a, 'mv', CODE, Z);
+    write(m.a, o.renamed ? Z : CODE, q('20 (A)', 'q')); await sync(m.a);
+    for (const t of ['q', 'q2']) { write(m.b, CODE, q('30 (B)', t)); await sync(m.b); }
+    await sleep(m, o.result);
+    expect(on(m, 'main', o.renamed ? Z : CODE)).toBe(o.result);
+    expect(held(m.b)).toEqual([]);
+    return m;
+  };
+  /** One sleep on B with this result (null: `--take mine`), and the sync after it. */
+  const sleep = async (m: Macs, result: string | null): Promise<void> => {
+    const { drafts } = await prepareHeld(ctx(m.b), { now: later });
+    expect(drafts).toHaveLength(1);
+    if (result !== null) writeFileSync(drafts[0]!.draft, result);
+    expect(await settleHeld(ctx(m.b), drafts[0]!.id, { ...(result === null ? { take: 'mine' as const } : { draft: true }), how: 'x', now: later })).toEqual({ ok: true, state: 'applied' });
+    await sync(m.b);
+  };
+
+  it.each(['the team', 'me'])('renamed by %s since, my old text comes back from a stash: held under the new name, once', async (who) => {
+    const m = await twoMacs({ [CODE]: long('10') });
+    write(m.a, CODE, long('20 (A)')); await sync(m.a);
+    write(m.b, CODE, long('30 (B)')); await sync(m.b);
+    git(m.b, 'stash', '-q');
+    const theirs = long('22 (A)', '// extra of A\n');
+    write(m.a, CODE, theirs); await sync(m.a);
+    for (let i = 0; i < 2; i++) await sync(m.b);
+    await sleep(m, theirs);
+    expect(held(m.b)).toEqual([]);
+    const by = who === 'me' ? m.b : m.a;
+    git(by, 'mv', CODE, Z); await sync(by); await sync(m.b);
+    expect(on(m, 'main', Z)).toBe(theirs);
+    try { git(m.b, 'stash', 'pop', '-q'); } catch { git(m.b, 'checkout', '--theirs', '--', Z); git(m.b, 'reset', '-q', '--', Z); }
+    expect(read(m.b, Z)).toBe(long('30 (B)'));
+    for (let i = 0; i < 2; i++) await sync(m.b);
+    expect(on(m, 'main', Z)).toBe(theirs);
+    expect(holds(m.b)).toEqual([`main ${Z}`]);
+    expect(read(m.b, Z)).toBe(long('30 (B)'));
+    await sleep(m, theirs);
+    write(m.b, Z, long('30 (B)')); await sync(m.b);
+    expect(held(m.b)).toEqual([]);
+    expect(on(m, 'main', Z)).toBe(long('30 (B)'));
+  });
+
+  it.each([['joined', false], ['--take mine', true]])('the team renamed the file in the first question, a second one on the new name ends after one sleep: %s', async (_n, mine) => {
+    const m = await ended({ result: q('30 (B)', 'q2'), renamed: true });
+    await sync(m.a);
+    write(m.a, Z, q('30 (B)', 'qA')); await sync(m.a);
+    write(m.b, Z, q('30 (B)', 'qB')); await sync(m.b);
+    expect(holds(m.b)).toEqual([`main ${Z}`]);
+    await sleep(m, mine ? null : q('30 (B)', 'qA and qB'));
+    expect(held(m.b)).toEqual([]);
+    expect(on(m, 'main', Z)).toBe(q('30 (B)', mine ? 'qB' : 'qA and qB'));
+  });
+
+  const J = long('20 and 30', '// A line\n');
+  const put = async (m: Macs, text: string, path = CODE): Promise<void> => { write(m.b, path, text); await sync(m.b); };
+
+  it('held again, then edited: what sleep was shown is decided, the text that came back stays watched', async () => {
+    const m = await ended({ result: J });
+    await put(m, q('30 (B)', 'q'));
+    expect(holds(m.b)).toEqual([`main ${CODE}`]);
+    await put(m, long('44 (B)', '// new work\n'));
+    const next = long('20 and 44', '// A line\n// new work\n');
+    await sleep(m, next);
+    await put(m, q('30 (B)', 'q'));
+    expect(holds(m.b)).toEqual([`main ${CODE}`]);
+    expect(on(m, 'main')).toBe(next);
+  });
+
+  it('two old texts come back before one sleep: only the one it was shown is decided', async () => {
+    const m = await ended({ result: J });
+    for (const t of ['q', 'q2']) await put(m, q('30 (B)', t));
+    await sleep(m, J);
+    await put(m, q('30 (B)', 'q2'));
+    expect(held(m.b)).toEqual([]);
+    await put(m, J);
+    await put(m, q('30 (B)', 'q'));
+    expect(holds(m.b)).toEqual([`main ${CODE}`]);
+    expect(on(m, 'main')).toBe(J);
+  });
+
+  it('on a new branch that joins two of the remote\'s: held, the branch goes out with the agreed text', async () => {
+    const m = await twoMacs({ [CODE]: long('10') });
+    write(m.a, CODE, long('20 (A)')); await sync(m.a);
+    write(m.b, CODE, long('30 (B)')); await sync(m.b);
+    git(m.a, 'switch', '-q', '-c', 'feature'); write(m.a, 'src/other.ts', 'x\n'); commitAll(m.a); git(m.a, 'push', '-q', 'origin', 'feature');
+    await sleep(m, J);
+    git(m.b, 'fetch', '-q'); git(m.b, 'switch', '-q', '-c', 'work'); git(m.b, 'merge', '-q', '--no-edit', 'origin/feature');
+    await put(m, long('30 (B)')); await sync(m.b);
+    expect(on(m, 'work')).toBe(J);
+    expect(holds(m.b)).toEqual([`work ${CODE}`]);
+    expect(read(m.b, CODE)).toBe(long('30 (B)'));
+  });
+
+  it.each([['the team\'s old name, its new one deleted', CODE], ['a name of my own', 'src/y.ts']])('a short file the team renamed since, my old text under %s: held, the agreed text stays until sleep saw both', async (_n, path) => {
+    const m = await twoMacs({ [CODE]: 'price 10\n' });
+    write(m.a, CODE, 'price 20 of A\n'); await sync(m.a);
+    await put(m, 'B says 30\n');
+    const agreed = 'A and B agreed on 25\n';
+    await sleep(m, agreed);
+    await sync(m.a); git(m.a, 'mv', CODE, Z); await sync(m.a); await sync(m.b);
+    rmSync(join(m.b, Z));
+    await put(m, 'B says 30\n', path);
+    expect(on(m, 'main', Z)).toBe(agreed);
+    expect(on(m, 'main', path)).toBeNull();
+    expect(holds(m.b)).toEqual([`main ${path}`]);
+    await sleep(m, 'A and B agree on 27\n');
+    expect(held(m.b)).toEqual([]);
+    expect([on(m, 'main', Z), on(m, 'main', path)]).toEqual([null, 'A and B agree on 27\n']);
+  });
+
+  it.each([['the same new name', Z, [Z]], ['another new name', 'src/y.ts', ['src/y.ts', Z]]])('the team renamed the file, I move my old text to %s before I have that: held, nothing stops', async (_n, path, waits) => {
+    const m = await ended({ result: J });
+    await sync(m.a); git(m.a, 'mv', CODE, Z); await sync(m.a);
+    rmSync(join(m.b, CODE));
+    await put(m, q('30 (B)', 'q'), path); await sync(m.b);
+    expect(holds(m.b)).toEqual(waits.map((p) => `main ${p}`));
+    expect(on(m, 'main', Z)).toBe(J);
+    // One name: one draft. Two names: two files, each with one side only, so both stay.
+    if (path === Z) await sleep(m, long('20 and 31')); else { await prepareHeld(ctx(m.b), { now: later }); await sync(m.b); }
+    expect(held(m.b)).toEqual([]);
+    expect([on(m, 'main', Z), on(m, 'main', path)]).toEqual(path === Z ? [long('20 and 31'), long('20 and 31')] : [J, q('30 (B)', 'q')]);
+  });
+
+  it('the team renamed the file, and my text is put under the new name while it is held: one sleep ends it', async () => {
+    const m = await twoMacs({ [CODE]: long('10') });
+    git(m.a, 'mv', CODE, Z); write(m.a, Z, long('20 (A)')); await sync(m.a);
+    write(m.b, CODE, long('30 (B)')); await sync(m.b);
+    expect(held(m.b)).toMatchObject([{ path: CODE, teamPath: Z }]);
+    rmSync(join(m.b, CODE)); write(m.b, Z, long('30 (B)')); await sync(m.b);
+    expect(on(m, 'main', Z)).toBe(long('20 (A)'));
+    await sleep(m, long('20 and 30'));
+    expect(held(m.b)).toEqual([]);
+    expect(on(m, 'main', Z)).toBe(long('20 and 30'));
+    expect(on(m, 'main')).toBeNull();
+  });
+
+  it('I alone reword my own line, day after day: each goes out at once', async () => {
+    const m = await ended({ result: q('30 (B)', 'q2') });
+    for (const t of ['q3', 'q4', 'q5']) {
+      write(m.b, CODE, q('30 (B)', t));
+      expect((await sync(m.b)).action).toBe('pushed');
+      expect(held(m.b)).toEqual([]);
+      expect(on(m, 'main')).toBe(q('30 (B)', t));
+    }
+  });
+
+  it('a version of the team\'s that only a fetch by hand brought: the answer is not written, the next sleep has it', async () => {
     const m = await twoMacs({ [CODE]: long('10') });
     write(m.a, CODE, long('20 (A)')); await sync(m.a);
     write(m.b, CODE, long('30 (B)')); await sync(m.b);
     const d = (await prepareHeld(ctx(m.b))).drafts[0]!;
+    write(m.a, CODE, long('22 (A)', '// more\n')); await sync(m.a);
+    git(m.b, 'fetch', '-q');
     writeFileSync(d.draft, long('20 and 30'));
-    await settleHeld(ctx(m.b), d.id, { draft: true, how: 'x' });
+    expect(await settleHeld(ctx(m.b), d.id, { draft: true, how: 'x' })).toEqual({ ok: true, state: 'dropped' });
+    expect(read(m.b, CODE)).toBe(long('30 (B)'));
     await sync(m.b);
-    expect(on(m, 'main')).toBe(long('20 and 30'));
-    write(m.b, CODE, long('30 (B)', '// one more\n'));
-    await sync(m.b);
-    expect(on(m, 'main')).toBe(long('20 and 30'));
+    const next = (await prepareHeld(ctx(m.b))).drafts;
+    expect(readFileSync(next[0]!.draft, 'utf-8')).toContain('// more');
+    expect(on(m, 'main')).toBe(long('22 (A)', '// more\n'));
+  });
+});
+
+describe('what the installed version never lost', () => {
+  const Z = 'src/z.ts';
+  const NEW = 'export const fresh = 1;\n';
+  /** Sleep's answer to the one question, then two syncs. */
+  const answer = async (m: Macs, text: string): Promise<void> => {
+    const now = new Date(Date.now() + 3 * 3600_000);
+    const { drafts } = await prepareHeld(ctx(m.b), { now });
+    expect(drafts).toHaveLength(1);
+    writeFileSync(drafts[0]!.draft, text);
+    expect(await settleHeld(ctx(m.b), drafts[0]!.id, { draft: true, how: 'x', now })).toMatchObject({ ok: true, state: 'applied' });
+    for (let i = 0; i < 2; i++) await sync(m.b);
+  };
+  const push = (m: Macs, msg: string): void => { commitAll(m.a, msg); git(m.a, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main'); git(m.a, 'push', '-q', 'origin', 'main'); };
+
+  it.each([['the branch only moves forward', false], ['a real merge is made', true]])('the team moved a held file and then made a new one under its old name: both stay (%s)', async (_n, own) => {
+    const m = await twoMacs({ [CODE]: long('10') });
+    git(m.a, 'mv', CODE, Z); write(m.a, Z, long('20 (A)')); push(m, 'moved');
+    write(m.b, CODE, long('30 (B)')); await sync(m.b);
+    expect(held(m.b).map((h) => `${h.path}>${h.teamPath}`)).toEqual([`${CODE}>${Z}`]);
+    write(m.a, CODE, NEW); push(m, 'new');
+    if (own) write(m.b, 'src/mine.ts', 'mine\n');
+    for (let i = 0; i < 3; i++) await sync(m.b);
+    expect([on(m, 'main', CODE), on(m, 'main', Z)]).toEqual([NEW, long('20 (A)')]);
+    expect(read(m.b, CODE)).toBe(long('30 (B)'));
+    await answer(m, long('20 and 30'));
+    expect([on(m, 'main', CODE), on(m, 'main', Z)]).toEqual([NEW, long('20 and 30')]);
+    expect([read(m.b, CODE), read(m.b, Z)]).toEqual([NEW, long('20 and 30')]);
+    expect(held(m.b)).toEqual([]);
+  });
+
+  it.each([['the team moved it', false], ['I moved it', true]])('an older copy of the team\'s under the other name never goes out as my edit (%s)', async (_n, iMoved) => {
+    const m = await twoMacs({ [CODE]: long('10') });
+    const [mine, theirs] = iMoved ? [Z, CODE] : [CODE, Z];
+    if (iMoved) git(m.b, 'mv', CODE, Z); else git(m.a, 'mv', CODE, Z);
+    write(m.a, theirs, long('20 (A)')); push(m, '20');
+    write(m.b, mine, long('30 (B)')); await sync(m.b);
+    git(m.b, 'restore', '.'); // git shows the team's name as deleted
+    const T5 = long('25 (A)', '// T5\n');
+    write(m.a, theirs, T5); push(m, '25'); await sync(m.b);
+    write(m.a, mine, NEW); push(m, 'new');
+    for (let i = 0; i < 2; i++) await sync(m.b);
+    expect([on(m, 'main', theirs), on(m, 'main', mine)]).toEqual([T5, NEW]);
+    await answer(m, long('25 and 30', '// T5\n'));
+    expect([on(m, 'main', theirs), on(m, 'main', mine)]).toEqual([long('25 and 30', '// T5\n'), NEW]);
+    expect(held(m.b)).toEqual([]);
+  });
+
+  it('I renamed a held file, then the team gave its own the same name: it is what mine stands against', async () => {
+    const m = await twoMacs({ [CODE]: long('10') });
+    write(m.a, CODE, long('20 (A)')); push(m, '20');
+    git(m.b, 'mv', CODE, Z); write(m.b, Z, long('30 (B)')); await sync(m.b);
+    git(m.a, 'mv', CODE, Z); push(m, 'moved');
+    for (let i = 0; i < 2; i++) await sync(m.b);
+    expect([on(m, 'main', CODE), on(m, 'main', Z)]).toEqual([null, long('20 (A)')]);
+    expect(read(m.b, Z)).toBe(long('30 (B)'));
+    expect(holds(m.b)).toEqual([`main ${Z}`]);
+  });
+
+  it('a branch that waits takes nothing in, also when it would only move forward: a newer line of the team survives sleep\'s answer', async () => {
+    const m = await twoMacs({ [CODE]: long('10') });
+    write(m.a, CODE, long('A1', '// T1\n')); push(m, 'A1');
+    write(m.b, CODE, long('30 (B)')); await sync(m.b);
+    git(m.b, 'checkout', 'HEAD', '--', CODE);
+    git(m.a, 'switch', '-q', '-c', 'feature'); write(m.a, CODE, long('A2', '// T1\n// T2\n')); commitAll(m.a); git(m.a, 'push', '-q', 'origin', 'feature');
+    git(m.a, 'switch', '-q', 'main'); git(m.a, 'merge', '-q', '--no-commit', '--no-ff', 'feature'); write(m.a, CODE, long('A3', '// T1\n// T2\n// T3\n')); push(m, 'merged');
+    git(m.b, 'pull', '-q', '--no-rebase', 'origin', 'main'); await sync(m.b);
+    const A4 = long('A4', '// T1\n// T2\n// T3\n// T4\n');
+    write(m.a, CODE, A4); push(m, 'A4');
+    write(m.b, CODE, long('31 (B)', '// T1\n// T2\n// T3\n'));
+    expect((await sync(m.b)).note).toContain('main waits');
+    await answer(m, long('31 and A3', '// T1\n// T2\n// T3\n'));
+    expect(on(m, 'main')).toBe(A4);
     expect(holds(m.b)).toEqual([`main ${CODE}`]);
   });
 });

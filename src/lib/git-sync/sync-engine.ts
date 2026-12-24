@@ -15,7 +15,7 @@ import { brainPrefix, holdsSecret } from '../agents/agent-sync.js';
 import { SESSION_FILES_HELD_NOTE, SUPER_RECORD_PULL_NOTE, dropMachineLocalFromPushRange, incomingSuperRecords, joinPushRange, machineLocalInPushRange, superStagePass } from '../super/pull-guard.js';
 import { restoreLeftoverSessionPark } from './session-merge.js';
 import { GitSyncError } from './git-errors.js';
-import { entryContent, foreignHeldPaths, gateBranch, heldDiff, heldOn, heldPaths, keepBytes, makeHolds, pruneKept, putFile, holdUnproven, readHeld, recheckHolds, refreshHolds, treeEntries, unproven, type HeldFile, type NewHold } from './held-files.js';
+import { entryContent, foreignHeldPaths, gateBranch, heldDiff, heldOn, heldPaths, keepBytes, makeHolds, pruneKept, putFile, holdOldText, holdUnproven, readHeld, recheckHolds, refreshHolds, treeEntries, unproven, type HeldFile, type NewHold } from './held-files.js';
 import { applyDecisions } from './held-settle.js';
 import { carriesMachineLocal, closeSide, dropMachineLocal, landMerge, openSide, settleUnmerged, takeTeamEntries, type Side } from './side-merge.js';
 import { withSyncRun } from './sync-hold.js';
@@ -274,6 +274,7 @@ export interface SyncEngineDeps {
   /** The one rule the push door asks, and the hold of what it stopped. */
   unproven: typeof unproven;
   holdUnproven: typeof holdUnproven;
+  holdOldText: typeof holdOldText;
   foreignHeldPaths: typeof foreignHeldPaths;
   gateBranch: typeof gateBranch;
   heldDiff: typeof heldDiff;
@@ -337,6 +338,7 @@ const defaultDeps: SyncEngineDeps = {
   recheckHolds,
   unproven,
   holdUnproven,
+  holdOldText,
   foreignHeldPaths,
   gateBranch,
   heldDiff,
@@ -960,6 +962,7 @@ function branchWaits(ctx: Ctx, path: string): SyncResult {
 }
 
 function gateHeld(ctx: Ctx, team: string | null): void {
+  if (ctx.mode === 'full-repo' && ctx.d.holdOldText(ctx.contextRoot, topOf(ctx), ctx.branch, team)) loadHolds(ctx);
   if (!ctx.holds.length || ctx.holds.some((h) => h.unsure)) return;
   const fixed = ctx.d.gateBranch(topOf(ctx), ctx.branch, team, ctx.holds, authorFor(ctx));
   if (fixed) logStep('the held gate put the team\'s version back on the branch');
@@ -1000,6 +1003,9 @@ interface MergeLanded { result: SyncResult | null; landed: boolean; why?: 'edite
 async function mergeAndLand(ctx: Ctx, head: string, team: string, effectiveStrict: boolean, holdBusy: boolean): Promise<MergeLanded> {
   const { d, gitCwd, contextRoot } = ctx;
   const stop = (note: string): MergeLanded => ({ result: { action: 'noop', scrub: EMPTY_SCRUB, note }, landed: false, needsTaskSync: false });
+  // Also where the branch would only move forward: what came in then would pass for shown to sleep.
+  const unsure = ctx.holds.find((h) => h.unsure);
+  if (unsure) return { result: branchWaits(ctx, unsure.path), landed: false, needsTaskSync: false };
   // The pull gates first, with nothing changed: app data that may not come in, a Super Agent's
   // record (it could start that Super on this Mac with a job a teammate wrote).
   const incomingApps = d.incomingAppData(gitCwd, contextRoot, ctx.remoteRef);
@@ -1067,8 +1073,6 @@ interface SideMade { target: string; holds: NewHold[]; parks: { path: string; co
 async function mergeInSide(ctx: Ctx, head: string, team: string, effectiveStrict: boolean): Promise<SideMade | { blocked: SyncResult }> {
   const { d, gitCwd, contextRoot } = ctx;
   setStage('merge');
-  const unsure = ctx.holds.find((h) => h.unsure);
-  if (unsure) return { blocked: branchWaits(ctx, unsure.path) };
   // The line that keeps git from text-merging app data is in place before any merge.
   if (ensureAppsMergeAttributes(gitCwd, contextRoot) === 'failed') {
     return { blocked: { action: 'noop', scrub: EMPTY_SCRUB, note: 'Skipped the pull: the line that keeps git from text-merging app data could not be written to .git/info/attributes. It is retried at the next sync.' } };
@@ -1363,7 +1367,7 @@ async function pushWithRetry(
     if (!news.length) return null;
     if (heldNow) throw new GitSyncError(`Nothing was pushed: the team's version of ${news[0]!.path} is not known to have been seen here. The next sync looks at it again.`);
     heldNow = true;
-    d.holdUnproven(ctx.contextRoot, topOf(ctx), ctx.branch, what.team!, news);
+    d.holdUnproven(ctx.contextRoot, topOf(ctx), ctx.branch, what.team, news);
     loadHolds(ctx);
     gateHeld(ctx, what.team);
     return 'again';

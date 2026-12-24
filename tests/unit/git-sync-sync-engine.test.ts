@@ -155,6 +155,7 @@ function mergeFakes(state: FakeState, projectRoot: string, held: { path: string 
     recheckHolds: () => {},
     unproven: () => [],
     holdUnproven: () => {},
+    holdOldText: () => false,
     applyDecisions: () => ({ applied: [], waiting: [], dropped: [] }),
     foreignHeldPaths: () => [],
     gateBranch: () => null,

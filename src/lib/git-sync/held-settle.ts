@@ -501,11 +501,25 @@ export function applyDecisions(contextRoot: string, o: { now?: Date } = {}): App
   return out;
 }
 
+/**
+ * Compare, then write: is what the team has at this moment a version sleep was shown? What got into this
+ * branch since is in the ground ({@link recheckHolds} has just read it into `met`). What the remote has
+ * beyond that, a fetch by hand brought: not shown, so the next sync reads it and the next sleep has it.
+ * Nor may the team have put a file under my name of it that no sync has read yet. A branch that waits (`unsure`) has taken
+ * nothing in (`mergeAndLand`), so the remote's newer version comes by the merge after the answer.
+ */
+function teamWasShown(top: string, h: HeldFile): boolean {
+  const ref = `refs/remotes/origin/${h.branch}`;
+  if (git.revParse(top, ref) === null) return true;
+  if (h.path !== h.teamPath && git.blobId(top, `${ref}:${h.path}`) !== (h.other?.sha ?? null)) return false;
+  return h.unsure === true || git.blobId(top, `${ref}:${h.teamPath}`) === h.teamSha;
+}
+
 function applyOne(contextRoot: string, top: string, h: HeldFile, d: Decision, now: Date, head: string | null): keyof Applied {
   const target = h.newPath;
   const old = h.path === h.newPath ? (h.teamPath === h.newPath ? null : h.teamPath) : h.path;
-  if (![h.path, h.teamPath, target].every((p) => safeRepoPath(p) && contained(top, p))) return 'dropped';
-  if (!onSameGround(d, h)) return 'dropped';
+  if (h.other?.mode === '160000' || ![h.path, h.teamPath, target].every((p) => safeRepoPath(p) && contained(top, p))) return 'dropped';
+  if (!onSameGround(d, h) || !teamWasShown(top, h)) return 'dropped';
   const teams = d.result === 'team' || d.alone === true; // nothing of mine is in it
   const stampOf = (p: string): string => { try { const s = lstatSync(join(top, p)); return `${s.ino} ${s.size} ${s.mtimeMs} ${s.ctimeMs}`; } catch { return 'none'; } };
   const before = [h.path, target].map(stampOf).join('|');
@@ -518,13 +532,15 @@ function applyOne(contextRoot: string, top: string, h: HeldFile, d: Decision, no
   if (!d.absent && !want) return 'dropped';
   const wantSha = want === null ? null : want.sha;
 
+  // Under the other name this disk may have a copy: the team's, also an older one, or this very text of mine.
+  const copies = [h.teamSha, d.mineSha, h.baseSha, ...(h.teamWas ?? []).map((v) => v.split('\0')[1]!)];
   const targetNow = disk.get(target) ?? null;
   const written = targetNow === wantSha && diskEntry(join(top, target)).kind !== 'other';
   if (!written) {
     if (mineNow !== d.mineSha) return 'dropped';
     // A file of the other name appeared here since: somebody's work, not ours to write over.
-    if (!sameOnDisk(top, h.path, target) && targetNow !== null && targetNow !== h.teamSha) return 'dropped';
-  } else if (old === h.path && mineNow !== null && mineNow !== d.mineSha) {
+    if (!sameOnDisk(top, h.path, target) && targetNow !== null && !copies.includes(targetNow)) return 'dropped';
+  } else if (old === h.path && mineNow !== null && mineNow !== d.mineSha && mineNow !== h.other?.sha) {
     return 'dropped';
   }
   if (teams && mineNow !== null && mineNow !== wantSha) {
@@ -552,11 +568,13 @@ function applyOne(contextRoot: string, top: string, h: HeldFile, d: Decision, no
   // On a disk that does not tell `Readme` from `README` the old name IS the file just written.
   if (old !== null && !sameOnDisk(top, old, target)) {
     // The other name goes: my old one (its bytes are the ones read), or the team's, if it is here at all.
+    // Another file of the team's that has my old name comes in its place.
     const there = old === h.path ? mineNow : diskShas(top, [old]).get(old) ?? null;
-    if (there !== null && (old === h.path ? there === d.mineSha : there === h.teamSha)) { try { unlinkSync(join(top, old)); } catch { /* gone */ } }
+    if (old === h.path && h.other) { if (there === null || there === d.mineSha) putFile(top, old, entryContent(top, old, h.other)); }
+    else if (there !== null && (old === h.path ? there === d.mineSha : copies.includes(there))) { try { unlinkSync(join(top, old)); } catch { /* gone */ } }
   }
   // Beside a folder of mine, mine is where it was: nothing of it can come back.
-  return endSettled(contextRoot, h, d, now, place === target ? wantSha : undefined, git.blobId(top, `${head}:${h.teamPath}`));
+  return endSettled(contextRoot, h, d, now, place === target ? wantSha : undefined);
 }
 
 /** The changelog's line, before anything is written: a kill after it says a file twice (one id), never not at all. */
@@ -565,9 +583,9 @@ function noteSettled(contextRoot: string, h: HeldFile, path: string, d: Decision
   appendFileSync(settledPath(contextRoot), `${JSON.stringify({ id: h.id, path, how: d.how, at: now.toISOString() })}\n`, { mode: 0o600 });
 }
 
-/** The hold is over, with its receipt: what the `result` was made from, and every text that may still come back. */
-function endSettled(contextRoot: string, h: HeldFile, d: Decision, now: Date, result: string | null | undefined, had: string | null = null): 'applied' {
-  dropHeld(contextRoot, h, now, { answered: true, watch: result !== undefined, result, had });
+/** The hold is over. `result` undefined: nothing of mine can come back. */
+function endSettled(contextRoot: string, h: HeldFile, d: Decision, now: Date, result: string | null | undefined): 'applied' {
+  dropHeld(contextRoot, h, now, { answered: true, shown: d.mineSha, watch: result !== undefined, result });
   try { rmSync(join(ownFolder(contextRoot, 'tmp', 'sleep', 'held'), h.id), { recursive: true, force: true }); } catch { /* the next sleep */ }
   logSync(contextRoot, `settled ${h.newPath}: ${d.how.slice(0, 120)}`);
   return 'applied';
