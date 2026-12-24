@@ -11,10 +11,12 @@
  *     super agent itself waits on is answered on the Mac, never by a tunnel socket), the inbox's
  *     `super_event` chips, and the owner's words typed on another surface (`owner_echo`). Never a
  *     `super_command`, `window_command` or `super_state`: the window's channel is not fanned out.
- *   • IN: ONLY a `user` text frame (the owner chatting). An answer, an interrupt, a model, mode or
- *     effort switch, a rewind, any `*_command_result`, and a slash command (`/effort`, `/model`…
- *     ride the text path into the CLI) are dropped here, so the phone can talk to the Super Agent
- *     and never drive it. Its text joins the SAME path the desktop's does, so the inbox's hold
+ *   • IN: a `user` text frame (the owner chatting) and his two Stops: `interrupt` (the running
+ *     turn) and `stopTask` (one background command), which only ever end work (2026-12-24, both
+ *     buttons stood on the phone and did nothing). An answer, a model, mode or effort switch, a
+ *     rewind, any `*_command_result`, and a slash command (`/effort`, `/model`… ride the text path
+ *     into the CLI) are dropped here, so the phone can talk to the Super Agent and stop it, and
+ *     never steer what it may do. Its text joins the SAME path the desktop's does, so the inbox's hold
  *     (D8) orders both surfaces' messages as one queue.
  *   • LIFETIME: one mirror per device (a reconnect replaces the half-open socket it left behind),
  *     pinged like the holder (a socket that misses a pong is terminated), at most
@@ -63,8 +65,8 @@ export const MIRROR_PING_MS = 25_000;
 export interface MirrorOpts<D> {
   /** Is this device still signed in? Asked on every frame the mirror sends up. */
   valid: (device: D) => boolean;
-  /** The owner's text from the phone, handed to the chat's own owner path (a raw `user` frame).
-   *  Unused by a read-only set. */
+  /** The owner's text from the phone, handed to the chat's own owner path (a raw `user` frame),
+   *  or one of his Stops ({@link mirrorStopFrame}). Unused by a read-only set. */
   onOwnerFrame?: (raw: string) => void;
   /** WATCH-ONLY (a Super Agent child on a remote screen, hands-free sekmeler D6): no inbound
    *  handler is attached at all, so no text, answer or permission response from the socket
@@ -109,6 +111,20 @@ export function mirrorOwnerText(raw: Buffer | string): string | null {
 /** The `user` frame a mirror hands the chat: rebuilt from what was read, the mark kept. */
 export function mirrorUserFrame(read: { text: string; own?: string }): string {
   return JSON.stringify({ type: 'user', text: read.text, ...(read.own ? { typed: true, own: read.own } : {}) });
+}
+
+/** A Stop from the phone, rebuilt with its own fields only: the running turn's `interrupt`, or one
+ *  background command's `stopTask` (the chat checks the id's charset). Null for anything else. */
+export function mirrorStopFrame(raw: Buffer | string): string | null {
+  const str = typeof raw === 'string' ? raw : raw.toString('utf-8');
+  if (str.length > 400) return null;
+  let msg: unknown;
+  try { msg = JSON.parse(str); } catch { return null; }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return null;
+  const m = msg as { type?: unknown; taskId?: unknown };
+  if (m.type === 'interrupt') return JSON.stringify({ type: 'interrupt' });
+  if (m.type === 'stopTask' && typeof m.taskId === 'string' && m.taskId) return JSON.stringify({ type: 'stopTask', taskId: m.taskId });
+  return null;
 }
 
 /** Does a stdout line go to a mirror? Everything but the CLI's own prompts. */
@@ -203,6 +219,8 @@ export class MirrorSet<D> {
       if (!this.mirrors.has(m)) return;
       if (pongFor(raw)) return;
       if (!this.opts.valid(device)) { this.drop(m, MIRROR_CLOSE_REVOKED, 'device signed out'); return; }
+      const stop = mirrorStopFrame(raw);
+      if (stop) { this.opts.onOwnerFrame?.(stop); return; }
       const read = mirrorOwnerFrame(raw);
       if (read === null) return;
       // Echoed to the holder and the other mirrors BEFORE the chat sees it, so every surface

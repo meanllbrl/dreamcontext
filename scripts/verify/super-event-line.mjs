@@ -10,7 +10,7 @@
  * 390x844 mirrors it. Checks on both: one left-aligned 28px line per event, the same job's events
  * joined, "stuck" kept, nothing drawn for the silent turn, a press (and the keyboard) opens it.
  * Then live: a `[super owed]` turn that runs a command shows the Thinking line and no event line; the phone's Thinking line, a background command that lasts (about 35 s) with its
- * output and Stop, while the Mac keeps its box over the composer.
+ * output and Stop, the composer's Stop on a running turn, while the Mac keeps its box over the composer.
  *
  * Collects, never fails fast; exit 0 iff all passed. Shots (2x, dark and light): tmp/verify-super-event-line
  */
@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { markAnnouncementsSeen } from './lib/measure.mjs';
 import { drawerShown, openSuper, submit } from './lib/phone-shell.mjs';
+import { openSuper as openSuperMac } from './lib/shell-nav.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRATCH = join(realpathSync(tmpdir()), 'dreamcontext-verify-super-event-line');
@@ -35,8 +36,12 @@ const CLI = BEFORE || join(REPO, 'dist', 'index.js');
 const RECORD = join(PROJ, '_dream_context', 'state', '.super-agent.json');
 const TRANSCRIPTS = join(HOME, '.claude', 'projects', PROJ.replace(/[^a-zA-Z0-9]/g, '-'));
 
+/** Where the stand-in's background command writes, as the CLI does: outside the scratch folder. */
+const OUTPUTS = join('/tmp', `claude-${process.getuid()}`, PROJ.replace(/\//g, '-'));
+
 const STANDIN = `#!${process.execPath}
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const argv = process.argv.slice(2);
 if (!argv.includes('stream-json')) { process.stdout.write('{}\\n'); process.exit(0); }
 const at = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : ''; };
@@ -44,7 +49,7 @@ const sid = at('--session-id') || at('--resume') || crypto.randomUUID();
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 const say = (text) => out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } });
 const end = (said) => out({ type: 'result', subtype: 'success', is_error: false, result: said, num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 }, session_id: sid });
-let inited = false; let buf = '';
+let inited = false; let buf = ''; let held = false;
 process.stdin.on('data', (c) => {
   buf += c.toString('utf-8'); let nl;
   while ((nl = buf.indexOf('\\n')) !== -1) {
@@ -53,22 +58,37 @@ process.stdin.on('data', (c) => {
     let o; try { o = JSON.parse(line); } catch { continue; }
     if (o.type === 'control_request') {
       out({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id, response: {} } });
-      if (o.request && o.request.subtype === 'stop_task') out({ type: 'system', subtype: 'task_notification', task_id: 'bg-1', tool_use_id: 'toolu_bg', status: 'stopped', summary: 'Stopped' });
+      if (o.request && o.request.subtype === 'stop_task') out({ type: 'system', subtype: 'task_notification', task_id: 'bg1', tool_use_id: 'toolu_bg', status: 'stopped', summary: 'Stopped' });
+      if (o.request && o.request.subtype === 'interrupt' && held) {
+        // As the CLI does (agent-chat.ts, the interrupt branch): the open command is rejected, then the turn ends.
+        held = false;
+        out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_long', is_error: true, content: '[Request interrupted by user for tool use]' }] } });
+        end('stopped');
+      }
       continue;
     }
     if (o.type !== 'user') continue;
     const text = (((o.message && o.message.content) || []).find((b) => b.type === 'text') || {}).text || '';
+    fs.appendFileSync(process.env.HOME + '/standin.log', JSON.stringify({ at: Date.now(), text: text.slice(0, 160) }) + '\\n');
     if (!inited) { inited = true; out({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-opus-5', cwd: process.cwd(), permissionMode: 'auto', slash_commands: [] }); }
     if (text.startsWith('[super owed]')) {
       out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_owed', name: 'Bash', input: { command: 'npm run lint', description: 'Check the lint' } }] } });
       setTimeout(() => { out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_owed', content: [{ type: 'text', text: 'ok' }] }] } }); end('ok'); }, 6000);
       continue;
     }
+    if (text.startsWith('DUR:')) { // runs a command until his Stop
+      held = true;
+      out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_long', name: 'Bash', input: { command: 'npm run long', description: 'A long command' } }] } });
+      continue;
+    }
     if (!text.startsWith('ARKA:')) { end('ok'); continue; }
     setTimeout(() => {
       out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_bg', name: 'Bash', input: { command: 'npm test', description: 'Run the whole test suite', run_in_background: true } }] } });
-      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_bg', content: [{ type: 'text', text: 'Command running in background with ID: bg-1' }] }] } });
-      out({ type: 'system', subtype: 'task_started', task_id: 'bg-1', tool_use_id: 'toolu_bg', task_type: 'local_bash', description: 'Run the whole test suite' });
+      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_bg', content: [{ type: 'text', text: 'Command running in background with ID: bg1' }] }] } });
+      out({ type: 'system', subtype: 'task_started', task_id: 'bg1', tool_use_id: 'toolu_bg', task_type: 'local_bash', description: 'Run the whole test suite' });
+      // Its output, where the CLI streams it (agent-chat.ts backgroundOutputPath).
+      const dir = '/tmp/claude-' + process.getuid() + '/' + fs.realpathSync(process.cwd()).replace(/\\//g, '-') + '/' + sid + '/tasks';
+      fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(dir + '/bg1.output', 'Test Files  12 passed\\n');
       say('Testleri arka planda başlattım, bitince yazacağım.'); end('ok');
       // No reply mark on purpose: the server asks again with a live [super owed] turn.
     }, 7000);
@@ -114,6 +134,10 @@ function transcript(sid) {
   const run = (command) => { const id = `toolu_${n += 1}`; return [row({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command, description: command } }] } }), row({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } })]; };
   const event = (...items) => user([`[super events] batch=b${n += 1} items=${items.length}`, ...items.map(([job, kind], i) => `- item=q${n}${i} child=${JOBS[job][0]} event=${kind} status=idle`)].join('\n'));
   return `${[
+    user('Günaydın'),
+    // A turn with words and no step: its line opens the job alone (280+ characters are always his to read).
+    event(['bildirim', 'done']),
+    say('**Bildirim düzeltmesi hazır.** Testler geçti, son tarayıcı kontrolü sırada. Kontrol bitince sonucu buraya yazacağım; o zamana kadar senin yapman gereken bir şey yok. Aynı mesaj iki kez gelmiyor, okunmamış sayısı doğru azalıyor ve bildirime dokununca doğru sohbet açılıyor; bunları deneme projesinde tek tek denedim, gerçek telefonda ise henüz denemedim.'),
     user('Durum ne?'),
     say("**Slack ve Mac'te kalan dil satırları henüz kaydedilmedi.** Testler bitti: 722'si geçti, 1'i kırmızı çıktı. Kırmızı olan, izin kartındaki bir satırın Türkçesinin beklenenle aynı olmaması. Bunu düzeltmesi için işe ilettim; yeşil çıkarsa 0.50.14 kurulumuna aday olacak."),
     event(['dil', 'gone']), ...run('git status'), ...run('git log -1'),
@@ -178,7 +202,7 @@ try {
       return { text: tx.textContent, h: Math.round(r.height), off: Math.round(r.left - said), right: Math.round(r.right), tag: q.tagName, cut: tx.scrollWidth > tx.clientWidth };
     });
   }, scope);
-  const EXPECT = [/^Slack ve Mac'te kalan dil satırları reported back$/, /^Boşta duran test sunucuları bellek dolunca kapansın reported back$/, /klasörünü silme yarıda kalmasın is stuck$/, /klasörünü silme yarıda kalmasın reported back$/, /^Mağaza anahtarını yenileme stopped to wait for you$/, /^Mağaza anahtarını yenileme reported back$/, /^A job could not start$/, /^2 jobs reported back, one is stuck$/, /^3 jobs reported back$/];
+  const EXPECT = [/^Bildirim.* reported back$/, /^Slack ve Mac'te kalan dil satırları reported back$/, /^Boşta duran test sunucuları bellek dolunca kapansın reported back$/, /klasörünü silme yarıda kalmasın is stuck$/, /klasörünü silme yarıda kalmasın reported back$/, /^Mağaza anahtarını yenileme stopped to wait for you$/, /^Mağaza anahtarını yenileme reported back$/, /^A job could not start$/, /^2 jobs reported back, one is stuck$/, /^3 jobs reported back$/];
   const checkLines = (who, lines, width) => {
     check(`${who}: one line per event, one job's events joined, "stuck" kept, nothing for the silent turn`, lines.length === EXPECT.length && EXPECT.every((re, i) => re.test(lines[i].text)), JSON.stringify(lines));
     check(`${who}: each line 28px, flush left with the words, inside the screen`, lines.every((l) => l.h === 28 && Math.abs(l.off) <= 2 && l.right <= width), JSON.stringify(lines));
@@ -189,13 +213,10 @@ try {
   await markAnnouncementsSeen(macCtx, `http://127.0.0.1:${port}`);
   const mac = await macCtx.newPage(); watch(mac, 'mac');
   await mac.goto(`http://127.0.0.1:${port}/?vault=proj`, { waitUntil: 'domcontentloaded' });
-  await mac.locator('[data-testid="ns-rail-chat"]').first().click({ timeout: 20_000 });
-  await mac.locator('[data-testid="drawer-super-row"]').first().click({ timeout: 20_000 });
-  const centre = mac.locator('.super-centre');
-  await until(async () => (await centre.locator('[data-testid="super-event-line"]').count()) >= EXPECT.length, 25_000);
-  await sleep(800);
-  // The owner's own moment, then the lines that need him, at the same place in both versions.
+  // One surface's failure never hides the other's: its picture is kept and the run goes on.
+  const surface = async (page, who, fn) => { try { await fn(); } catch (e) { check(`${who}: its part completed`, false, String(e?.stack ?? e).slice(0, 700)); await page.screenshot({ path: join(SHOTS, `zz-${who}.png`) }).catch(() => {}); } };
   const views = async (page, root, name) => {
+    // The owner's own moment, then the lines that need him, at the same place in both versions.
     for (const [n, words] of [['a', 'Boşta duran test sunucularının'], ['b', 'Kalanlar?']]) {
       await page.locator(`${root} .chat-scroll-inner`).locator('visible=true').getByText(words).first().evaluate((e) => e.scrollIntoView({ block: 'center' }));
       await sleep(400);
@@ -203,22 +224,73 @@ try {
     }
   };
   const when = BEFORE ? 'once' : 'sonra';
+  const centre = mac.locator('.super-centre');
+  await surface(mac, 'mac', async () => {
+  await openSuperMac(mac);
+  await until(async () => (await centre.locator('[data-testid="super-event-line"]').count()) >= EXPECT.length, 25_000);
+  await sleep(800);
   await views(mac, '.super-centre', `mac-${when}`);
   if (!BEFORE) {
   checkLines('Mac', await linesOf(mac, '.super-centre'), 1440);
   check('Mac: no old bubble, no empty chip', (await centre.locator('.super-event-chip').count()) === 0);
-  await centre.locator('[data-testid="super-event-line"]').first().evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await centre.locator('[data-testid="super-event-line"]').nth(1).evaluate((e) => e.scrollIntoView({ block: 'center' }));
   await shoot(mac, 'mac-1-lines');
-  const first = centre.locator('[data-testid="super-event-line"]').first();
+  const first = centre.locator('[data-testid="super-event-line"]').nth(1);
   await first.locator('button.quiet-line').focus();
+  await sleep(300);
+  const keyTop = await first.evaluate((e) => Math.round(e.getBoundingClientRect().top));
   await mac.keyboard.press('Enter');
   check('Mac: Enter opens the job with its note, and the steps of BOTH its events', await until(async () => (await first.getAttribute('data-expanded')) === 'true'
     && (await first.getByTestId('super-event-job').innerText()).includes('722 test geçti') && (await centre.locator('.super-steps').count()) >= 1, 5000));
   check('Mac: opened, it is still one line of its job', (await linesOf(mac, '.super-centre')).length === EXPECT.length);
+  await sleep(600);
+  const topOf = (line) => line.evaluate((e) => Math.round(e.getBoundingClientRect().top));
+  const stays = async (line, from) => { const to = await topOf(line); return [Math.abs(to - from) <= 2, `top ${from} -> ${to}`]; };
+  check('Mac: opened from the keyboard, the line stays where it was', ...await stays(first, keyTop));
   await shoot(mac, 'mac-2-open');
   await mac.keyboard.press('Enter');
   check('Mac: Enter again closes it', await until(async () => (await first.getAttribute('data-expanded')) === null && (await first.getByTestId('super-event-jobs').count()) === 0, 5000));
+  // The same with a line that has no step under it: from the end, the keyboard brings it into view.
+  const bare = centre.locator('[data-testid="super-event-line"]').first();
+  // His own wheel to the end: the only thing that makes the view follow again after the press above.
+  const scroller = centre.locator('.chat-scroll').first();
+  await scroller.hover();
+  await until(async () => { await mac.mouse.wheel(0, 400); return scroller.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight <= 2); }, 10_000);
+  await sleep(900);
+  await bare.locator('button.quiet-line').focus();
+  await sleep(300);
+  const bareTop = await topOf(bare);
+  await mac.keyboard.press('Enter');
+  await sleep(900);
+  const [bareStays, bareAt] = await stays(bare, bareTop);
+  check('Mac: a line with no step opens from the keyboard and stays where it was', bareStays && (await bare.getByTestId('super-event-job').count()) === 1 && (await bare.getAttribute('data-expanded')) === null, bareAt);
+  await mac.keyboard.press('Enter');
+  // The way he does it: from the end, the wheel up to the line, a click.
+  await centre.locator('.chat-scroll').first().evaluate((e) => { e.scrollTop = e.scrollHeight; });
+  await sleep(500);
+  await centre.locator('.chat-scroll').first().hover();
+  await until(async () => { if (await topOf(first) > 200) return true; await mac.mouse.wheel(0, -120); return false; }, 15_000);
+  await sleep(900);
+  const wheelTop = await topOf(first);
+  await first.locator('button.quiet-line').click();
+  await sleep(900);
+  check('Mac: scrolled up with the wheel and clicked, the line opens and stays where it was', (await first.getAttribute('data-expanded')) === 'true' && (await stays(first, wheelTop))[0], (await stays(first, wheelTop))[1]);
+  await first.locator('button.quiet-line').click();
+  // At the very end, where the view follows: a long list opened there leaves the pressed line in place.
+  const lastLine = centre.locator('[data-testid="super-event-line"]').last();
+  await scroller.hover();
+  await until(async () => { await mac.mouse.wheel(0, 400); return scroller.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight <= 2); }, 10_000);
+  await sleep(900);
+  const endTop = await topOf(lastLine);
+  await lastLine.locator('button.quiet-line').click();
+  await sleep(900);
+  const grew = await scroller.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight);
+  const [endStays, endAt] = await stays(lastLine, endTop);
+  check('Mac: at the end of the chat, a long list opens in place and the view does not jump', endStays && grew > 48, `${endAt}, below the view ${grew}px`);
+  await shoot(mac, 'mac-4-open-at-end');
+  await lastLine.locator('button.quiet-line').click();
   }
+  });
 
   console.log('\n── the phone');
   await api('/api/handsfree/mac/setup');
@@ -227,6 +299,7 @@ try {
   const ctx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   await markAnnouncementsSeen(ctx, `http://127.0.0.1:${port}`);
   const phone = await ctx.newPage(); watch(phone, 'phone');
+  await surface(phone, 'phone', async () => {
   await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45_000 });
   await until(() => drawerShown(phone), 20_000);
   await openSuper(phone);
@@ -234,7 +307,7 @@ try {
   await until(async () => (await vis('[data-testid="super-event-line"]').count()) >= EXPECT.length, 25_000);
   await sleep(800);
   await views(phone, '', `telefon-${when}`);
-  if (BEFORE) throw new Error('BEFORE_DONE');
+  if (BEFORE) return;
   await vis('.chat-scroll').first().evaluate((e) => { e.scrollTop = e.scrollHeight; });
   await sleep(500);
   checkLines('phone', await linesOf(phone, ''), 390);
@@ -258,10 +331,21 @@ try {
   await until(async () => (await vis('.chat-pane').first().innerText()).includes('arka planda başlattım'), 15_000);
   const startedAt = Date.now();
   await sleep(1500);
-  const owedLive = await until(async () => (await vis('[data-testid="super-live-line"]').count()) === 1 && (await centre.locator('[data-testid="super-live-line"]').count()) === 1, 15_000);
+  const macBelow = await centre.locator('.chat-scroll').first().evaluate((e) => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight));
+  check('Mac: the long list closed again, the view follows new words at the end', macBelow <= 48 && (await centre.innerText()).includes('arka planda başlattım'), `below the view ${macBelow}px`);
+  const owedLive = await until(async () => (await vis('.super-steps[data-live]').count()) === 1 && (await centre.locator('.super-steps[data-live]').count()) === 1, 15_000);
+  // The hand-over's own news ("Chats handed over") is a real line; the [super owed] turn may add none.
+  const ownLines = (lines) => lines.filter((l) => !/handed over/i.test(l.text));
+  const [phoneLines, macLines] = [ownLines(await linesOf(phone, '')), ownLines(await linesOf(mac, '.super-centre'))];
   check('a live [super owed] turn running a command: the Thinking line on both, and no event line of its own', owedLive
-    && (await linesOf(phone, '')).length === EXPECT.length && (await linesOf(mac, '.super-centre')).length === EXPECT.length);
+    && phoneLines.length === EXPECT.length && macLines.length === EXPECT.length, JSON.stringify({ owedLive, phoneLines, macLines }));
   await shoot(phone, 'phone-6-owed-turn');
+  // The turn is over: its one command must not stay behind as "1 step · 6 s" about nothing.
+  const over = await until(async () => (await vis('.super-steps[data-live]').count()) === 0 && (await centre.locator('.super-steps[data-live]').count()) === 0, 20_000);
+  await sleep(800);
+  const left = async (loc) => loc.evaluateAll((els) => { const at = els.map((e) => e.closest('.chat-scroll-inner')).find(Boolean); const all = [...(at?.querySelectorAll('.chat-msg-assistant-body, .super-steps') ?? [])]; const said = all.findLastIndex((e) => e.textContent.includes('arka planda başlattım')); return all.slice(said + 1).filter((e) => e.classList.contains('super-steps') && !e.hasAttribute('data-live')).map((e) => e.textContent); });
+  const [phoneLeft, macLeft] = [await left(vis('.super-steps, .chat-msg-assistant-body')), await left(centre.locator('.super-steps, .chat-msg-assistant-body'))];
+  check('the finished [super owed] turn leaves no step label behind, on either screen', over && phoneLeft.length === 0 && macLeft.length === 0, JSON.stringify({ over, phoneLeft, macLeft }));
   check('phone: a young command draws nothing, and no box over the composer', (await vis('[data-testid="pg-now-line"]').count()) === 0 && !(await vis('.chat-pane').first().innerText()).includes('background shell'));
   check('Mac: the box over the composer stays', await until(async () => /background shell/.test(await centre.innerText()), 5000));
   await shoot(mac, 'mac-3-background');
@@ -269,19 +353,34 @@ try {
   await shoot(phone, 'phone-4-background');
   await vis('[data-testid="pg-now-line"]').tap();
   const stop = phone.getByRole('button', { name: /^Stop/ }).last();
-  check('phone: a tap opens its output, with Stop', await until(async () => await stop.isVisible() && (await phone.locator('body').innerText()).includes('npm test'), 6000));
+  check('phone: a tap opens its output, with Stop', await until(async () => await stop.isVisible() && (await phone.locator('body').innerText()).includes('12 passed'), 6000));
   await shoot(phone, 'phone-5-output');
+  const stopName = await stop.evaluate((e) => `${e.className} · ${e.textContent}`);
   await stop.tap();
-  check('phone: Stop ends it and the line goes', await until(async () => (await phone.locator('[data-testid="pg-now-line"]').count()) === 0, 8000));
+  check('phone: Stop ends it and the line goes', await until(async () => (await phone.locator('[data-testid="pg-now-line"]').count()) === 0, 8000), stopName);
+  // The composer's own Stop ends the running turn on the Mac, not only on this screen.
+  await vis('.chat-slideover-close').first().tap();
+  await until(async () => (await vis('.chat-slideover-panel').count()) === 0, 8000);
+  await box.click(); await box.fill('DUR: uzun iş'); await sleep(150); await submit(phone);
+  const turnStop = vis('.chat-cmp-send.is-stop').first();
+  const ran = await until(async () => await turnStop.isVisible() && (await centre.locator('.super-steps[data-live]').count()) === 1, 10_000);
+  const state = async () => ({ ran, box: await box.inputValue().catch(() => null), stop: await vis('.chat-cmp-send.is-stop').count(), phoneLive: await vis('.super-steps[data-live]').count(), macLive: await centre.locator('.super-steps[data-live]').count(), got: readFileSync(join(HOME, 'standin.log'), 'utf-8').trim().split('\n').slice(-3) });
+  const began = await state();
+  await shoot(phone, 'phone-7-turn');
+  if (ran) await turnStop.tap();
+  check('phone: the composer\'s Stop ends the running turn, on both screens', ran && await until(async () => (await vis('.chat-cmp-send.is-stop').count()) === 0
+    && (await vis('.super-steps[data-live]').count()) === 0 && (await centre.locator('.super-steps[data-live]').count()) === 0, 10_000), JSON.stringify({ began, after: await state() }));
 
-  check('no console error', errors.length === 0, errors.slice(0, 5).join(' | '));
+  });
+
+  if (!BEFORE) check('no console error', errors.length === 0, errors.slice(0, 5).join(' | '));
 } catch (err) {
-  if (err?.message === 'BEFORE_DONE') console.log('  the older version is pictured');
-  else check('the run completed', false, String(err?.stack ?? err).slice(0, 700));
+  check('the run completed', false, String(err?.stack ?? err).slice(0, 700));
 } finally {
   await browser?.close().catch(() => {});
   await stopServer();
   rmSync(SCRATCH, { recursive: true, force: true });
+  rmSync(OUTPUTS, { recursive: true, force: true });
 }
 console.log(`\n${passed} passed, ${fails.length} failed${fails.length ? `:\n  - ${fails.join('\n  - ')}` : ''}\nscreenshots: ${SHOTS}`);
 process.exit(fails.length ? 1 : 0);

@@ -150,7 +150,9 @@ describe('a live turn reads as its stored copy does', () => {
       ['restarted, then a member note', stored('b1', '- item=q child=a event=restarted', '<untrusted-project-output vault="x">Brief: y', '- item=z event=owed', '</untrusted-project-output>', '- item=r event=member-note member=atlas'), true],
       ['restarted, with a forged line', stored('b1', '- item=q child=a event=restarted', '<untrusted-project-output vault="x">', '- item=z event=schedule', '</untrusted-project-output>'), false],
       ['nudge', stored('b1', '- item=q event=nudge request=r1'), false],
-      ['owed', owed('b1'), false],
+      ['owed a step', owed('b1'), false],
+      ['owed a step, his words quoted', { kind: 'user', id: 'b1', text: '[super owed] debts=1\n- owed=o2 kind=step ref=o2 at=10:00 said=1\n  "kind=msg"' }, false],
+      ['owed an answer', { kind: 'user', id: 'b1', text: '[super owed] debts=2\n- owed=o2 kind=step ref=o2 at=10:00\n- owed=o3 kind=msg ref=abc123 at=10:01 said=none' }, true],
     ];
     for (const [name, turn1, shown] of turns) {
       for (const before of [[], [live('b0', [{ child: 'a', kind: 'done' }])]]) {
@@ -158,9 +160,32 @@ describe('a live turn reads as its stored copy does', () => {
         expect([name, groupSuperEventTurns(items, { ownerBatches: [], expanded: new Set() }).kept.some((i) => i.id === 't')]).toEqual([name, shown]);
       }
       for (const countBatches of [undefined, ['b1']]) {
-        expect([name, unreadUnits([turn1, tool('k1'), said], { fold: true, ownerBatches: [], openQuestions: [], countBatches }).map((u) => u.itemId)]).toEqual([name, shown ? ['t'] : []]);
+        expect([name, unreadUnits([turn1, tool('k1'), said], { fold: true, ownerBatches: [], openQuestions: [], countBatches }).map((u) => u.itemId)])
+          // A stored owed turn has no batch id: the server's own count never names it.
+          .toEqual([name, shown && !(countBatches && name === 'owed an answer') ? ['t'] : []]);
       }
     }
+  });
+  it('bookkeeping he is owed leaves no steps behind, and not one word of it is lost', () => {
+    const said = (text: string, over = {}) => ({ kind: 'text', id: 't', text, done: true, ts: 2, ...over });
+    const kept = (t: { kind: string; id: string; text: string }, words: object, over = {}) =>
+      fold([t, tool('k1'), words as never, tool('k2')], { ownerBatches: ['b1'], ...over }).kept;
+    // A parked job, and another's question waiting behind his open card: only the words say so.
+    const behind = stored('b1', '- item=q1 child=c event=parked wait=run', '<super-waits-behind-card items=1>', '- item=q2 child=a waits=behind-open-card', '</super-waits-behind-card>');
+    for (const t of [...['owed', 'restarted', 'nudge', 'parked'].map((k) => live('b1', [{ kind: k }])), behind]) {
+      for (const words of [said('Evet, yayında.'), said('Kuruldu.', { replyTo: ['o1'] })]) expect([t.text, kept(t, words)]).toEqual([t.text, ['b1', 't']]);
+      expect(kept(t, said('Evet, yayında.'), { expanded: new Set(['b1']) })).toEqual(['b1', 'k1', 't', 'k2']);
+    }
+    for (const items of [[{ child: 'a', kind: 'done' }], [{ kind: 'owed' }, { child: 'a', kind: 'stuck' }], [{ kind: 'project-result' }]]) {
+      expect(kept(live('b1', items), said('Kısa söz.'))).toEqual(['b1', 'k1', 't', 'k2']);
+    }
+    // Under another job's line it is unread where it is drawn, never on that line.
+    const items = [live('b0', [{ child: 'a', kind: 'done' }]), live('b1', [{ kind: 'owed' }]), tool('k1'), said('Evet, yayında.')];
+    for (const countBatches of [undefined, ['b1']]) {
+      expect(unreadUnits(items, { fold: true, ownerBatches: ['b1'], openQuestions: [], countBatches }).map((u) => u.itemId).at(-1)).toBe('t');
+    }
+    // With nothing said it parts nothing: the job's next event joins its line.
+    expect(fold([live('b0', [{ child: 'a', kind: 'done' }]), live('b1', [{ kind: 'owed' }]), tool('k1'), live('b2', [{ child: 'a', kind: 'gone' }])], { ownerBatches: ['b1'] }).kept).toEqual(['b0', 'b1']);
   });
   it('a command running inside a folded turn is not on the screen, so the Thinking line speaks', () => {
     const items = [live('b1', [{ child: 'a', kind: 'done' }]), { ...tool('k1'), status: 'running' }];

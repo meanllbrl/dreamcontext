@@ -89,7 +89,7 @@ const { emptySuperState } = await import('../../src/lib/super/types.js');
 const { MAC_CLOSE_MODE_ENDED } = await import('../../src/lib/handsfree/mac/contract.js');
 const { _resetSuperInbox, _superInboxFor, isSuperEventTurn, markSuperEventTurn, pushSuperState } = await import('../../src/lib/super/inbox.js');
 const {
-  MAX_MIRRORS, MIRROR_CLOSE_ENDED, MIRROR_CLOSE_REPLACED, MIRROR_CLOSE_REVOKED, MirrorSet, mirrorCarriesLine, mirrorOwnerText, PHONE_JOB_DONE_MS, PHONE_JOB_STARTING_MS, PHONE_JOBS_MAX, phoneLiveChats, phoneSuperOpen,
+  MAX_MIRRORS, MIRROR_CLOSE_ENDED, MIRROR_CLOSE_REPLACED, MIRROR_CLOSE_REVOKED, MirrorSet, mirrorCarriesLine, mirrorStopFrame, mirrorOwnerText, PHONE_JOB_DONE_MS, PHONE_JOB_STARTING_MS, PHONE_JOBS_MAX, phoneLiveChats, phoneSuperOpen,
 } = await import('../../src/lib/super/phone-mirror.js');
 
 class FakeWs extends EventEmitter {
@@ -319,6 +319,18 @@ describe('the mirror\'s frame rules (AC3)', () => {
     expect(mirrorOwnerText('not json')).toBeNull();
   });
 
+  it('beside his words only the two Stops go up, with their own fields alone', () => {
+    expect(mirrorStopFrame(JSON.stringify({ type: 'interrupt', model: 'opus' }))).toBe('{"type":"interrupt"}');
+    expect(mirrorStopFrame(JSON.stringify({ type: 'stopTask', taskId: 'b1', x: 1 }))).toBe('{"type":"stopTask","taskId":"b1"}');
+    for (const f of [
+      { type: 'stopTask' }, { type: 'stopTask', taskId: 7 }, { type: 'stopTask', taskId: '' }, { type: 'stopTask', taskId: 'x'.repeat(500) },
+      { type: 'user', text: 'interrupt' }, { type: 'answer', requestId: 'r', behavior: 'allow' }, { type: 'setModel', model: 'opus' },
+      { type: 'setPermissionMode', mode: 'bypass' }, { type: 'setEffort', effort: 'high' }, { type: 'rewind', targetUuid: SUPER },
+      { type: 'super_command_result', id: 'x', ok: true }, { type: 'window_command_result', id: 'x', ok: true }, { type: 'end' }, [], null,
+    ]) expect(mirrorStopFrame(JSON.stringify(f))).toBeNull();
+    expect(mirrorStopFrame('not json')).toBeNull();
+  });
+
   it('the CLI\'s prompts never come down; everything else does', () => {
     expect(mirrorCarriesLine(JSON.stringify({ type: 'control_request', request_id: 'r', request: { subtype: 'can_use_tool' } }))).toBe(false);
     expect(mirrorCarriesLine(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'control_request' }] } }))).toBe(true);
@@ -337,6 +349,37 @@ describe('a phone mirror on the live super chat (AC2-AC5)', () => {
     expect(sent(phone)).toContainEqual({ type: '_meta', subtype: 'reattached', adopted: true, busy: false });
   });
 
+  it('his two Stops from the phone reach the chat, rebuilt clean; a bad id, or a signed-out phone, stops nothing', async () => {
+    await record({ enabled: true });
+    const { child, ws } = startSuper();
+    const phone = mirror();
+    const requests = () => child.stdin.write.mock.calls.map((c) => JSON.parse(String(c[0])) as { type?: string; request?: Record<string, unknown> }).filter((o) => o.type === 'control_request').map((o) => o.request);
+    const before = requests().length;
+    phone.emit('message', JSON.stringify({ type: 'stopTask', taskId: '../b1' }));
+    phone.emit('message', JSON.stringify({ type: 'stopTask', taskId: 7 }));
+    phone.emit('message', JSON.stringify({ type: 'stopTask', taskId: 'b1', subtype: 'set_model' }));
+    phone.emit('message', JSON.stringify({ type: 'interrupt', model: 'opus' }));
+    await vi.waitFor(() => expect(requests().slice(before)).toEqual([{ subtype: 'stop_task', task_id: 'b1' }, { subtype: 'interrupt' }]), { timeout: 10_000 });
+    expect(sent(ws).filter((f) => f.subtype === 'owner_echo')).toEqual([]);
+    signedIn.delete(DEVICE.idHash);
+    phone.emit('message', JSON.stringify({ type: 'interrupt' }));
+    expect(phone.close).toHaveBeenCalledWith(MIRROR_CLOSE_REVOKED, expect.any(String));
+    expect(requests()).toHaveLength(before + 2);
+    // The CLI answered: no watchdog is left to kill the stand-in.
+    line(child, { type: 'result' });
+  });
+
+  it('a watch-only mirror sends no Stop either', () => {
+    const onOwnerFrame = vi.fn();
+    const set = new MirrorSet<string>({ valid: () => true, onOwnerFrame, readOnly: true, holder: () => null, key: (d) => d });
+    const ws = new FakeWs();
+    set.add(ws as never, 'a');
+    ws.emit('message', JSON.stringify({ type: 'interrupt' }));
+    ws.emit('message', JSON.stringify({ type: 'stopTask', taskId: 'b1' }));
+    expect(onOwnerFrame).not.toHaveBeenCalled();
+    set.closeAll(MIRROR_CLOSE_ENDED, 'end');
+  });
+
   it('the phone\'s text reaches the chat; its other frames act on nothing', async () => {
     await record({ enabled: true });
     const { child } = startSuper();
@@ -344,9 +387,9 @@ describe('a phone mirror on the live super chat (AC2-AC5)', () => {
     const writes = () => child.stdin.write.mock.calls.length;
     const before = writes();
     for (const f of [
-      { type: 'answer', requestId: 'r1', behavior: 'allow' }, { type: 'interrupt' }, { type: 'setModel', model: 'opus' },
+      { type: 'answer', requestId: 'r1', behavior: 'allow' }, { type: 'setModel', model: 'opus' },
       { type: 'setPermissionMode', mode: 'bypass' }, { type: 'setEffort', effort: 'high' }, { type: 'rewind', targetUuid: SUPER },
-      { type: 'stopTask', taskId: 'b1' },
+      { type: 'super_command_result', id: 'x', ok: true }, { type: 'window_command_result', id: 'x', ok: true }, { type: 'end' },
     ]) phone.emit('message', JSON.stringify(f));
     expect(writes()).toBe(before);
     phone.emit('message', JSON.stringify({ type: 'user', text: 'what is running?' }));

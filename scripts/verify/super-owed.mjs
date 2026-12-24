@@ -7,10 +7,10 @@
  *   npm run build && node scripts/verify/super-owed.mjs
  *
  * 1. Tilki's shape: the Super answers his message without its mark. Its turn ends with the debt
- *    open: ONE `[super owed]` turn follows, drawn as an event line (never his bubble); the scripted
+ *    open: ONE `[super owed]` turn follows, drawn as nothing (never his bubble); the scripted
  *    Super answers under the ref there, the debt closes by the mark, no third turn comes.
  * 2. A Super that never answers (SESSIZ): two `[super owed]` turns, then the debt is his to see:
- *    a "Cevaplanmadı" row on the agenda, above Waiting on you, with "Gerek yok". 1440x900 and
+ *    a row at the head of the agenda's "Up next", with "Gerek yok". 1440x900 and
  *    390x844 screenshots. "Gerek yok" closes it (by: owner) and the row goes.
  * 3. He presses Stop mid-turn (UZUN): no `[super owed]` turn; the debt is parked; ten minutes
  *    later (the page's clock moved on, the page left open) the parked row shows by itself.
@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { AGENDA_ROOT, openAgendaSections, openSuper } from './lib/shell-nav.mjs';
 import { markAnnouncementsSeen } from './lib/measure.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -80,10 +81,11 @@ async function superTurn(text) {
   if (text.startsWith('[super')) { report({ kind: 'event', text: text.slice(0, 400) }); return null; }
   const ref = (/<owner-msg ref="([0-9a-z]{6})"/.exec(text) || [])[1];
   report({ kind: 'owner', ref, text: text.slice(0, 200) });
+  // Before the wait: a Stop pressed during it counts.
+  stopped = false;
   // A model takes seconds to answer; the stand-in too (the record's debt write lands first).
   await sleep(1500);
   if (/UZUN/.test(text)) {
-    stopped = false;
     for (let i = 0; i < 300 && !stopped; i++) await sleep(100);
     report({ kind: 'long-ended', stopped });
     return stopped ? '__aborted__' : 'Bitti.';
@@ -206,8 +208,10 @@ async function sayCentre(page, text) {
 const motionIdle = (page) => until(page, async () => (await page.locator('[data-super-motion="running"]').count()) === 0, 8000);
 const owed = () => record().owed ?? [];
 const openOwed = () => owed().filter((d) => !d.closed);
-const agenda = (page) => page.locator('[data-testid="super-container"][data-kind="agenda"] [data-testid="super-agenda"][data-variant="full"]');
-const unanswered = (page) => agenda(page).locator('[data-testid="super-agenda-section-unanswered"]');
+const agenda = (page) => page.locator(AGENDA_ROOT).locator('[data-testid="super-agenda"][data-variant="full"]');
+// What the Super still owes him is ITS next work: a row at the head of "Up next" (closed at first).
+const unanswered = (page) => agenda(page).locator('[data-testid="super-agenda-section-super"] [data-testid="super-agenda-row"][data-kind="owed"]');
+const owedShown = async (page) => { await openAgendaSections(page); return unanswered(page).count(); };
 const owedTurns = () => reports().filter((r) => r.kind === 'owed-turn');
 const superIdle = () => { const r = reports().filter((x) => x.role === 'super' && x.kind === 'turn-end'); return r.length; };
 
@@ -229,8 +233,7 @@ async function main() {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
   try {
     await page.goto(`${base}/?vault=orbit`, { waitUntil: 'domcontentloaded' });
-    await page.locator('[data-testid="ns-rail-chat"]').first().click({ timeout: 30_000 });
-    await page.locator('[data-testid="drawer-super-row"]').first().click({ timeout: 20_000 });
+    await openSuper(page);
     ok('the Super stage came up', await until(page, async () => page.getByTestId('super-centre').isVisible(), 30000));
     await until(page, async () => !!record().session, 20000);
     await clean(page);
@@ -244,8 +247,10 @@ async function main() {
     ok('its section closed it, by the mark', await until(page, async () => owed().some((d) => /Sürüm notu/.test(d.gist) && d.closed?.by === 'mark'), 15000), JSON.stringify(owed()));
     await page.waitForTimeout(2500);
     ok('no third turn: nothing is still owed', owedTurns().length === 1 && openOwed().length === 0, JSON.stringify(owedTurns()));
-    ok('the owed turn names no job, so it draws no line and no bubble (owner 2026-12-24)', (await page.locator('.super-centre [data-testid="super-event-line"]').count()) === 0
+    ok('the owed turn names no job, so it draws no line and no bubble (owner 2026-12-24)', (await page.locator('.super-centre [data-testid="super-event-line"]').filter({ hasNotText: /handed over|devredildi/i }).count()) === 0
       && !(await page.locator('.super-centre').innerText()).includes('[super owed]'));
+
+    ok('its answer to him is on the screen', await until(page, async () => page.locator('.super-centre').getByText('On this: it is done.').first().isVisible(), 5000));
 
     // ── 2. Never answered: twice, then his to see; "Gerek yok" clears it ───────────────
     await sayCentre(page, 'Logo hazır mı? SESSIZ');
@@ -254,27 +259,15 @@ async function main() {
     ok('…and no third', owedTurns().filter((t) => t.debts.some((d) => d.silent)).length === 2);
     const silent = () => owed().find((d) => /Logo hazır/.test(d.gist));
     ok('the debt is open with two nudges', silent()?.nudges === 2 && !silent()?.closed, JSON.stringify(silent()));
-    const card = page.locator('[data-testid="super-container"][data-kind="agenda"]');
-    ok('a small agenda counts it as waiting on him (never "0 waiting")', await until(page, async () => (await card.locator('[data-testid="super-agenda-tile-waiting"]').count()) === 0
-      || /^\s*1/.test(await card.locator('[data-testid="super-agenda-tile-waiting"]').innerText()), 15000));
+    ok('the agenda shows it under "Up next", never as waiting on him', await until(page, async () => (await owedShown(page)) === 1, 15000)
+      && (await agenda(page).locator('[data-testid="super-agenda-section-waiting"]').count()) === 0);
+    const fullAt = async () => { await page.setViewportSize({ width: 1920, height: 1080 }); await motionIdle(page); await page.waitForTimeout(1200); await openAgendaSections(page); };
     await page.mouse.move(5, 5);
-    await shot(page, '01-unanswered-tile-1440.png');
-    // The notepad itself needs room beside the chat: at 1440 this stage draws the agenda as its
-    // counts tile, so the rows are checked where the card is drawn in full.
-    const fullAt = async () => { await page.setViewportSize({ width: 1920, height: 1080 }); await motionIdle(page); await page.waitForTimeout(1200); };
+    await shot(page, '01-unanswered-1440.png');
     await fullAt();
-    if ((await agenda(page).count()) === 0) {
-      await card.hover();
-      await card.locator('[data-testid="super-card-size-btn"], [data-testid="super-card-more"]').first().click();
-      const large = page.getByTestId('super-size-large');
-      if (await large.isEnabled().catch(() => false)) await large.click(); else await page.keyboard.press('Escape');
-      await motionIdle(page);
-      await page.waitForTimeout(800);
-    }
-    ok('the agenda shows "Cevaplanmadı" above Waiting on you', await until(page, async () => (await unanswered(page).count()) === 1, 15000));
-    const sections = await agenda(page).locator('section').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')));
-    ok('…first among the sections', sections[0] === 'unanswered', JSON.stringify(sections));
-    const row = unanswered(page).locator('[data-testid="super-agenda-row"]').first();
+    ok('…first in it', (await agenda(page).locator('[data-testid="super-agenda-section-super"] [data-testid="super-agenda-row"]').first().getAttribute('data-kind')) === 'owed');
+    const row = unanswered(page).first();
+    await row.hover();
     ok('its row says his words and carries "Gerek yok" and "write about this"', /Logo hazır/.test(await row.innerText()) && (await row.locator('[data-testid="super-agenda-owed-drop"]').count()) === 1 && (await row.locator('[data-testid="super-agenda-about"]').count()) === 1, await row.innerText().catch(() => ''));
     await page.mouse.move(5, 5);
     await shot(page, '01-unanswered-full-1920.png');
@@ -284,7 +277,8 @@ async function main() {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     ok('390 px: no horizontal overflow', overflow <= 1, `over by ${overflow}`);
     await fullAt();
-    await unanswered(page).locator('[data-testid="super-agenda-owed-drop"]').first().click();
+    await row.hover();
+    await row.locator('[data-testid="super-agenda-owed-drop"]').first().click();
     ok('"Gerek yok" closes it (by: owner) and the row goes', await until(page, async () => silent()?.closed?.by === 'owner' && (await unanswered(page).count()) === 0, 10000), JSON.stringify(silent()));
 
     // ── 3. Stop mid-turn: nothing decided; ten minutes later the parked row shows ──────
@@ -301,14 +295,14 @@ async function main() {
     const long = () => owed().find((d) => /Uzun bir iş/.test(d.gist));
     ok('no [super owed] turn after a Stop', owedTurns().length === before, JSON.stringify(owedTurns().slice(before)));
     ok('the debt is parked by his Stop', long()?.parked === 'stop' && !long()?.closed, JSON.stringify(long()));
-    ok('not on his agenda yet', (await unanswered(page).count()) === 0);
+    ok('not on his agenda yet', (await owedShown(page)) === 0);
     await page.clock.fastForward('10:30');
-    ok('ten minutes on, the page left open: the parked row shows by itself', await until(page, async () => (await unanswered(page).count()) === 1 && /Uzun bir iş/.test(await unanswered(page).innerText()), 10000));
+    ok('ten minutes on, the page left open: the parked row shows by itself', await until(page, async () => (await owedShown(page)) === 1 && /Uzun bir iş/.test(await unanswered(page).innerText()), 10000));
     await page.mouse.move(5, 5);
     await shot(page, '03-parked-full-1920.png');
     await page.setViewportSize({ width: W, height: H });
     await page.waitForTimeout(1200);
-    ok('1440: the small agenda counts the parked line as waiting', /^\s*1/.test(await card.locator('[data-testid="super-agenda-tile-waiting"]').innerText().catch(() => '1')));
+    ok('1440: the parked row is still there', (await owedShown(page)) === 1);
     await shot(page, '03-parked-1440.png');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(1200);

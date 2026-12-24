@@ -619,7 +619,15 @@ const BOOKKEEPING_KINDS: ReadonlySet<string> = new Set(['owed', 'restarted', 'pa
  * result from another project or a reminder must never vanish with its line.
  */
 function wordsFold(text: string, turn: EventTurn): boolean {
-  if (eventTells(turn) || superEventOf(text)?.prefix === '[super owed]') return true;
+  // A stored `[super owed]` names its debts: a message or a result he waits on is answered in it.
+  if (superEventOf(text)?.prefix === '[super owed]' && /^- owed=\S+ kind=(?:msg|result)\b/m.test(text)) return false;
+  return eventTells(turn) || isBookkeepingTurn(text, turn);
+}
+
+/** The Super's own bookkeeping and nothing else: a turn that draws no line and names no news. */
+function isBookkeepingTurn(text: string, turn: EventTurn): boolean {
+  if (eventTells(turn)) return false;
+  if (superEventOf(text)?.prefix === '[super owed]') return true;
   // Fenced blocks out: what a job wrote is never the server's word (an unclosed one runs to the end).
   const own = text.replace(/^<untrusted-project-output[\s\S]*?(?:<\/untrusted-project-output>|$(?![\s\S]))/gm, '');
   const kinds = [...own.matchAll(/^- item=\S+(?: child=\S*)? event=(\S+)/gm)].map((m) => m[1]);
@@ -677,7 +685,8 @@ function isSuperCommand(it: EventItemLike): boolean {
  * Fold each event turn of a slice into ONE line (pure). A turn runs from its injected item to
  * the next user item (an owner message, steered or not, ends it and renders as his bubble) or
  * the next injected one. A turn whose batch is in `ownerBatches`, or that the owner expanded,
- * keeps every item; a folded one still keeps its owner prose ({@link isOwnerProse}). A recap is never kept flat: its whole turn is drawn inside the recap card,
+ * keeps every item (of bookkeeping alone only the words: with no line above them its steps would
+ * stay behind as a label about nothing); a folded one still keeps its owner prose ({@link isOwnerProse}). A recap is never kept flat: its whole turn is drawn inside the recap card,
  * which is open by default (owner 2026-10-23). Built per windowed slice, so a group never
  * straddles a window edge.
  */
@@ -714,6 +723,15 @@ export function groupSuperEventTurns<T extends EventItemLike>(
     if (ev) {
       const teams = superTeamItems(it.text ?? '');
       folds = wordsFold(it.text ?? '', { ...ev, teams });
+      // His to read, with no line of its own: its steps fold, and every word stays (the server told
+      // the Super to say something in it, which its item lines do not show). It parts no line.
+      if (ev.batch !== null && owner.has(ev.batch) && !opts.whole?.has(it.id) && !opts.expanded.has(it.id) && isBookkeepingTurn(it.text ?? '', { ...ev, teams })) {
+        folds = false;
+        open = { anchor: it.id, kind: ev.kind, batch: ev.batch, items: ev.items, commands: 0, full: false, folded: [] };
+        groups.set(it.id, open);
+        kept.push(it);
+        continue;
+      }
       const full = ev.kind !== 'recap' && (!joinable(it.id, ev.batch) || opts.expanded.has(it.id));
       // The same jobs again with nothing said to him between: ONE line, this turn and its steps
       // fold under the first (drawn there while he holds that line open).

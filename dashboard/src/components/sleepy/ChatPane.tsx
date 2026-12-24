@@ -833,6 +833,9 @@ function scrollMirrorsWait(): boolean {
   try { return typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none)').matches; } catch { return false; }
 }
 
+/** What a press opened has its height by now. */
+const OPEN_SETTLE_MS = 400;
+
 export function ChatPane({
   session, modelConfig, model, effort, onModelChange, onEffortChange, onAccountChange,
   taskSlug, onContinueInTerminal,
@@ -2638,6 +2641,32 @@ export function ChatPane({
     upIntentAtRef.current = performance.now();
     setStick(false);
   }, [setStick]);
+  /** Something opened on a computer is read THERE. The view may still follow (it stands at the end,
+   *  or the keyboard's focus brought the row into view without a scroll gesture), and what opens
+   *  under the press would throw it to the end of the chat. A view that followed at the end follows
+   *  again, from the same anchor, once a press leaves it at the end: what opened was small (a
+   *  menu, a short row), or he closed it. */
+  const openedAtEndRef = useRef<SuperAnchor | null>(null);
+  const onOpenPress = useCallback((e: React.MouseEvent) => {
+    const el = scrollRef.current;
+    const press = (e.target as Element).closest('[aria-expanded]');
+    if (glass || !el || !press) return;
+    if (stickRef.current) {
+      const fromEnd = isAtBottom(el);
+      if (fromEnd && press.getAttribute('aria-expanded') !== 'false') return;
+      openedAtEndRef.current = fromEnd ? superAnchorRef.current : null;
+      setStick(false);
+      captureAnchor();
+    }
+    if (!openedAtEndRef.current) return;
+    window.setTimeout(() => {
+      const anchor = openedAtEndRef.current;
+      if (!anchor || scrollRef.current !== el || stickRef.current || jumpHeldRef.current || glideRef.current || !isAtBottom(el)) return;
+      openedAtEndRef.current = null;
+      setStick(true);
+      superAnchorRef.current = anchor;
+    }, OPEN_SETTLE_MS);
+  }, [glass, setStick, captureAnchor]);
 
   // ── State 3/4: a clicked file reference either opens the Lightbox (an image) or the
   //    file SlideOver (everything else, including a board — no rasterizer exists, so a
@@ -3872,6 +3901,7 @@ export function ChatPane({
                 <div
           className="chat-scroll"
           ref={scrollRef}
+          onClickCapture={onOpenPress}
           onScroll={(e) => {
             const el = e.currentTarget;
             // A scroll with the box as last measured is a real move of the view: its bottom edge
