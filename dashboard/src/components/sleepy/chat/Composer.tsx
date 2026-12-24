@@ -1,7 +1,7 @@
 import { useEmbed } from '../../embed/embedMode';
 import { softFocus } from '../../../lib/softFocus';
 import { haptic } from '../../../lib/haptics';
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useMemo, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useMemo, type ReactNode } from 'react';
 import { McpPicker } from './McpPicker';
 import { asMcpHost } from './useMcpLive';
 import { pickFiles, pickFolders, pickerError, isDesktop } from '../../../lib/desktop';
@@ -55,7 +55,7 @@ import {
   effortLabel, effortsForModel, modelLabelFor, quotePath, isSignInCommand, isMcpCommand, contextLimitFor, usageLimits,
   fmtTokens, CONTEXT_TIGHT_PCT, contextBands, bandEdgesOf, contextReading, fitLadderToWindow, type ContextUsage,
   slashQueryAt, filterSlashCommands, applySlashCommand, type ModelConfig,
-  mentionQueryAt, filterPeerMentions, applyPeerMention, addressedPeer,
+  mentionQueryAt, filterPeerMentions, groupPeerMentions, mentionListFit, applyPeerMention, addressedPeer,
   type PeerMention,
 } from '../../../lib/agentComposer';
 import { agentFileUrl, peerLogoUrl } from '../../../api/client';
@@ -277,6 +277,9 @@ function useStableHandler<A extends unknown[], R>(fn: (...args: A) => R): (...ar
   ref.current = fn;
   return useCallback((...args: A) => ref.current(...args), []);
 }
+
+/** The line under a grouped `@` list (`.chat-cmp-mention-more`): its height and gap, fixed in composer.css. */
+const MENTION_MORE_PX = 41;
 
 const MemoModeMenu = memo(ModeMenu);
 const MemoModelMenu = memo(ModelMenu);
@@ -516,7 +519,7 @@ export function Composer({
   quote, onClearQuote, permissionMode = 'auto', projectPermissionMode,
   onPermissionModeChange, onSignIn, mcpPicker, onPeerMessage,
   mode = DEFAULT_CHAT_MODE, onModeChange, agent = '', hidePermission = false, idle = false, toolPick, onSetModelDefault, shelved = false, checkoutChip,
-  mentions, renderMentionFace, renderMentionRow, mentionsLabel = 'Connected projects',
+  mentions, renderMentionFace, renderMentionRow, mentionsLabel = 'Connected projects', mentionsMore,
   idlePlaceholder, busyPlaceholder, unavailable, sendVia,
   showModel = true,
   modelMenu,
@@ -694,6 +697,8 @@ export function Composer({
   /** The `@` listbox's accessible name. Absent = "Connected projects", which is what the chat
    *  offers; a caller whose `mentions` are something else names them. */
   mentionsLabel?: string;
+  /** The line that stays under a grouped `@` list with more in it than is on screen. */
+  mentionsMore?: string;
   /**
    * Replaces the IDLE placeholder only — the busy and connecting arms are saying something
    * more urgent than where to find a feature and are never overridden.
@@ -1372,7 +1377,7 @@ export function Composer({
   const peers = mentions ?? fetchedPeers;
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
-  const mentionMatches = mentionQuery === null ? [] : filterPeerMentions(peers, mentionQuery);
+  const mentionMatches = mentionQuery === null ? [] : groupPeerMentions(filterPeerMentions(peers, mentionQuery));
   const mentionOpen = mentionQuery !== null && mentionMatches.length > 0;
   const mentionListRef = useRef<HTMLDivElement | null>(null);
   // The two listboxes' ids, so the textarea can say which one it drives and which row is
@@ -1389,6 +1394,28 @@ export function Composer({
     if (!mentionOpen) return;
     mentionListRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [mentionOpen, mentionIndex]);
+
+  // A list with headings (`PeerMention.group`, Threads) is cut at a whole row, and says so under
+  // it. The CSS `max-height` is its cap; the room above the box can only make it shorter.
+  const mentionGrouped = mentionMatches.some((p) => p.group);
+  const [mentionFit, setMentionFit] = useState<{ height: number; more: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const list = mentionListRef.current;
+    const menu = list?.parentElement;
+    if (!mentionOpen || !mentionGrouped || !list || !menu) return undefined;
+    const fit = () => {
+      const top = list.getBoundingClientRect().top - list.scrollTop;
+      const rows = Array.from(list.querySelectorAll('[role="option"]'), (r) => r.getBoundingClientRect().bottom - top);
+      const chrome = menu.offsetHeight - list.offsetHeight - (menu.querySelector('.chat-cmp-mention-more') ? MENTION_MORE_PX : 0);
+      const cap = parseFloat(getComputedStyle(menu).maxHeight) || Infinity;
+      const above = menu.getBoundingClientRect().bottom - (window.visualViewport?.offsetTop ?? 0) - 8;
+      const next = mentionListFit(rows, list.scrollHeight > list.clientHeight ? list.scrollHeight : rows[rows.length - 1] ?? 0, Math.min(cap, above) - chrome, MENTION_MORE_PX);
+      setMentionFit((cur) => (cur && cur.height === next.height && cur.more === next.more ? cur : next));
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [mentionOpen, mentionGrouped, mentionQuery, peers]);
 
   // ── Mention highlight layer ──────────────────────────────────────────────────────
   // A textarea cannot color a span of itself, so the picked `@peer` gets its emphasis from
@@ -3507,7 +3534,36 @@ export function Composer({
           slash menu below it. Two lines per row, because picking a project you have not
           touched in a month is a recall problem: the name alone does not tell you which one
           it is, and the one-liner underneath does. */}
-      {mentionOpen && (
+      {mentionOpen && mentionGrouped && (
+        <>
+          <div className="chat-cmp-mention-under" aria-hidden />
+          <div className="chat-cmp-slash chat-cmp-mention chat-cmp-mention--grouped" onMouseDown={(e) => e.preventDefault()}>
+            <div className="chat-cmp-mention-list" role="listbox" id={mentionListId} aria-label={mentionsLabel} ref={mentionListRef}
+              style={mentionFit ? { height: mentionFit.height } : undefined}>
+              {mentionMatches.map((p, i) => (
+                <Fragment key={p.vault}>
+                  {p.group && p.group !== mentionMatches[i - 1]?.group && <div className="chat-cmp-mention-group" role="presentation">{p.group}</div>}
+                  <button
+                    id={`${mentionListId}-${i}`}
+                    type="button"
+                    role="option"
+                    aria-selected={i === mentionIndex}
+                    data-active={i === mentionIndex}
+                    className="chat-cmp-slash-row chat-cmp-mention-row chat-cmp-mention-row--line"
+                    onMouseDown={(e) => { e.preventDefault(); acceptMention(p.vault); }}
+                    onMouseEnter={() => setMentionIndex(i)}
+                  >
+                    {renderMentionRow ? renderMentionRow(p) : `@${p.vault}`}
+                    {i === mentionIndex && <span className="chat-cmp-mention-key" aria-hidden>↵</span>}
+                  </button>
+                </Fragment>
+              ))}
+            </div>
+            {mentionFit?.more && mentionsMore && <div className="chat-cmp-mention-more">{mentionsMore}</div>}
+          </div>
+        </>
+      )}
+      {mentionOpen && !mentionGrouped && (
         <div className="chat-cmp-slash chat-cmp-mention" role="listbox" id={mentionListId} aria-label={mentionsLabel} ref={mentionListRef}>
           {mentionMatches.map((p, i) => (
             <button

@@ -300,7 +300,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     { target: 'super:Orchard', kind: 'super', name: 'Super Agent', project: 'Orchard', group: 'thread', available: true },
   ];
 
-  it('the picker has no group headers, ordered this thread, Super Agents, team, global team', () => {
+  it('the rows keep one order and one token each: this thread, Super Agents, team, global team', () => {
     const rows = mentionRows(targets, t);
     expect(rows.map((r) => r.target)).toEqual(['super:Orchard', 'super:Lighthouse', 'member:Lighthouse/ledger', 'global:quill']);
     expect(rows.map((r) => r.token)).toEqual(['SuperAgent-Orchard', 'SuperAgent-Lighthouse', 'Ledger', 'Quill']);

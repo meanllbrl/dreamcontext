@@ -224,6 +224,7 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
       renderMentionFace={mentions.renderFace}
       renderMentionRow={mentions.renderRow}
       mentionsLabel={t('threads.mention.label')}
+      mentionsMore={t('threads.mention.more')}
       onSignIn={() => {}}
     />
   );

@@ -453,6 +453,12 @@ export interface MentionRow {
   display: string;
   /** The project it belongs to (a Super's, a member's), null for a global agent with none. */
   project?: string | null;
+  /** The heading it is listed under in the picker. */
+  heading: string;
+  /** Its name without its job ("Fisher" of "Fisher · Test hakemi"). */
+  short: string;
+  /** The quiet words beside the name: its job, or its project where the heading does not say it. */
+  beside: string;
   face?: AgentFace;
   photo?: { slug: string; stamp: number };
   logo?: number;
@@ -463,8 +469,18 @@ function tokenPart(s: string): string {
   return s.trim().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}._-]/gu, '');
 }
 
-/** The picker's order (format decision: no group headers): this thread, Super Agents, team
- *  members, the global team. Stable inside a group. */
+/** "Fisher · Test hakemi" or "Dwight - Compliance Manager" as name and job (the first " · ", else
+ *  the first " - "); a name with neither has no job. Only the picker's row: the token stays. */
+export function nameAndJob(name: string): { short: string; job: string } {
+  for (const sep of [' · ', ' - ']) {
+    const i = name.indexOf(sep);
+    if (i > 0 && name.slice(i + sep.length).trim()) return { short: name.slice(0, i).trim(), job: name.slice(i + sep.length).trim() };
+  }
+  return { short: name, job: '' };
+}
+
+/** The order tokens are given in: this thread, Super Agents, team members, the global team.
+ *  Stable inside a group. */
 const GROUP_ORDER: Record<TargetGroup, number> = { thread: 0, super: 1, team: 2, global: 3 };
 
 /**
@@ -479,7 +495,12 @@ export function mentionRows(targets: readonly ThreadTarget[], t: Translate, near
   for (const x of sorted) if (x.kind !== 'super') nameCount.set(tokenPart(x.name).toLowerCase(), (nameCount.get(tokenPart(x.name).toLowerCase()) ?? 0) + 1);
   const used = new Set<string>();
   const out: MentionRow[] = [];
+  const recent = near.recent ?? [];
   for (const x of sorted) {
+    const lately = x.group !== 'thread' && recent.includes(x.target);
+    const home = x.kind === 'global' ? t('threads.from.global') : x.project ?? '';
+    const heading = x.group === 'thread' ? t('threads.mention.group.thread') : lately ? t('threads.mention.group.recent') : home;
+    const { short, job } = nameAndJob(x.name);
     let token = x.kind === 'super'
       ? `SuperAgent-${tokenPart(x.project ?? '')}`
       : (nameCount.get(tokenPart(x.name).toLowerCase()) ?? 0) > 1 && x.project
@@ -500,6 +521,7 @@ export function mentionRows(targets: readonly ThreadTarget[], t: Translate, near
     out.push({
       token: unique, target: x.target, label: x.name, where: `${where}${thread}`, available: x.available, ...(x.reason ? { reason: x.reason } : {}),
       kind: x.kind, name: x.name, display: x.kind === 'super' && x.project ? `${x.name} · ${x.project}` : x.name, project: x.project,
+      heading, short, beside: x.group === 'thread' || lately || x.kind === 'super' ? home : job,
       ...(x.face ? { face: x.face } : {}), ...(x.photo ? { photo: x.photo } : {}), ...(x.logo !== undefined ? { logo: x.logo } : {}),
     });
   }
@@ -515,7 +537,7 @@ export interface MentionNear { project?: string | null; recent?: readonly string
  * The picker's order, nearest first (Slack's @ menu): whoever is in this thread, then whoever he
  * named lately (newest first), then the post's own project (its Super, then its team), then
  * everyone else in the fixed order (Super Agents, team members, the global team). Stable inside
- * each rank.
+ * each rank; `groupPeerMentions` then keeps each heading's rows together.
  */
 function byNearness(rows: MentionRow[], targets: readonly ThreadTarget[], near: MentionNear): MentionRow[] {
   const group = new Map(targets.map((x) => [x.target, x.group]));
@@ -524,7 +546,7 @@ function byNearness(rows: MentionRow[], targets: readonly ThreadTarget[], near: 
     if (group.get(r.target) === 'thread') return 0;
     const i = recent.indexOf(r.target);
     if (i >= 0) return 1 + i / (recent.length + 1);
-    if (near.project && r.project === near.project) return 2 + (r.kind === 'super' ? 0 : 0.5);
+    if (near.project && r.kind !== 'global' && r.project === near.project) return 2 + (r.kind === 'super' ? 0 : 0.5);
     return 3 + GROUP_ORDER[group.get(r.target) ?? 'global'];
   };
   return rows.map((r, i) => ({ r, i, k: rank(r) })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.r);
@@ -821,6 +843,7 @@ export function rowsAsPeerMentions(rows: readonly MentionRow[]): PeerMention[] {
     vault: r.token,
     agent: r.target,
     whatItIs: r.where,
+    group: r.heading,
     // Found by the agent's name and its project as well as its token: "@doc" finds "Doc", "@har"
     // a Harbor row.
     aliases: [r.name, ...(r.project ? [r.project] : []), ...(r.kind === 'super' ? [r.where] : [])],
