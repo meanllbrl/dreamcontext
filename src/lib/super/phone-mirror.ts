@@ -32,6 +32,7 @@ import { appPongFrame } from '../handsfree/mac/contract.js';
 import { getAutomation } from '../automations/store.js';
 import { OWNER_WAIT_KINDS } from './owner-wait.js';
 import { cleanPadRefs } from './pad.js';
+import type { WhereAt, WhereTarget } from './where.js';
 import { shownQuestion } from './question-text.js';
 import { MAX_DIGEST_PAD_REFS } from './types.js';
 import { ownerBrief } from './owner-brief.js';
@@ -493,7 +494,7 @@ export const DIGEST_MAX_OWED_GIST = 160;
 
 /** The slice of the super record a digest reads (`SuperState` satisfies it). */
 export interface SuperDigestSource {
-  pad?: ReadonlyArray<{ id: string; section: string; text: string; at: number; for?: string; by?: 'auto' | 'owner'; bornAt?: number; stage?: string; author?: 'owner'; refs?: ReadonlyArray<{ ref: string; at: number }> }>;
+  pad?: ReadonlyArray<{ id: string; section: string; text: string; at: number; for?: string; by?: 'auto' | 'owner'; bornAt?: number; stage?: string; author?: 'owner'; refs?: ReadonlyArray<{ ref: string; at: number }>; left?: string; toldAt?: number; askedAt?: number }>;
   queue: ReadonlyArray<{
     id: string; kind: string; state: string; createdAt: number; sessionId: string; ownerText?: string; direct?: true; workOrigin?: string; toSuper?: true; member?: string; of?: string;
     /** A team job's item: the job id (ajanda-filtre C5: a team row's key names no child). */
@@ -511,9 +512,9 @@ export interface SuperDigestSource {
   /** A member Super's main-origin turns (plan-r10 1); absent = none. */
   mainBatches?: readonly string[];
   containers: ReadonlyArray<{ kind: string; ref: string; title?: string }>;
-  children: Readonly<Record<string, { brief: string; startedAt: number; workOrigin?: string }>>;
+  children: Readonly<Record<string, { brief: string; startedAt: number; workOrigin?: string; step?: string; row?: string; endedAt?: number; finishedAt?: number }>>;
   /** What the Super still owes him (owed.ts); absent = none. */
-  owed?: ReadonlyArray<{ id: string; kind: string; ref: string; seq: number; at: number; gist: string; nudges: number; parked?: 'stop' | 'limit'; parkedAt?: number; closed?: unknown; child?: string }>;
+  owed?: ReadonlyArray<{ id: string; kind: string; ref: string; seq: number; at: number; gist: string; nudges: number; parked?: 'stop' | 'limit'; parkedAt?: number; closed?: unknown; child?: string; target?: WhereTarget; where?: WhereAt; unchecked?: string }>;
   /** Rows he put in Later (later.ts); only main's record holds any. Absent = none. */
   later?: ReadonlyArray<{ key: string; until: number; at: number }>;
   /** A member Super's record: never any Later. */
@@ -532,7 +533,9 @@ export interface SuperDigest {
    *  way the desktop does (pad.ts: the owner's own move stays, a linked line is not stale). */
   pad: Array<{ id: string; section: string; text: string; at: number; for?: string; by?: 'auto' | 'owner'; bornAt?: number; stage?: 'todo' | 'almost'; author?: 'owner';
     /** The owner messages that moved the line (ajanda-filtre C1): the newest MAX_DIGEST_PAD_REFS. */
-    refs?: Array<{ ref: string; at: number }> }>;
+    refs?: Array<{ ref: string; at: number }>;
+    /** What is left of a line whose job ended; when the Super was first asked about the line. */
+    left?: string; askedAt?: number }>;
   /** What waits on the owner (`needsOwner`) and the questions queued behind an open one. `text`
    *  is the item's `ownerText` (an `owner` item's is the child's card: untrusted plain text),
    *  '' on a permission. */
@@ -562,7 +565,9 @@ export interface SuperDigest {
    *  phone only reads them: no drop door is there. */
   owed: Array<{ id: string; kind: 'msg' | 'result' | 'step' | 'room'; ref: string; seq: number; at: number; gist: string; nudges: number; parked?: 'stop' | 'limit'; parkedAt?: number;
     /** A result's job (ajanda-filtre C5: the owed row's thread). */
-    child?: string }>;
+    child?: string;
+    /** A last step: where he wants it, where it stands, what nobody looked at, the job on it now. */
+    target?: WhereTarget; where?: WhereAt; unchecked?: string; runs?: string }>;
   /** The rows in Later now (task bekleyen-sonra C5): the phone leaves the pad lines among them out
    *  of Waiting (queue rows are left out here already). Soonest back first. */
   later: Array<{ key: string; until: number }>;
@@ -626,6 +631,8 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
       ...(typeof p.bornAt === 'number' && Number.isFinite(p.bornAt) ? { bornAt: p.bornAt } : {}),
       ...(p.stage === 'todo' || p.stage === 'almost' ? { stage: p.stage as 'todo' | 'almost' } : {}),
       ...(p.author === 'owner' ? { author: 'owner' as const } : {}),
+      ...(p.section === 'now' && p.left ? { left: digestText(p.left, DIGEST_MAX_PAD_TEXT) } : {}),
+      ...(p.section === 'now' && typeof (p.askedAt ?? p.toldAt) === 'number' ? { askedAt: p.askedAt ?? p.toldAt } : {}),
       ...(digestRefs(p.refs) ? { refs: digestRefs(p.refs) } : {}),
     }))
     .filter((p) => p.id && p.text);
@@ -677,10 +684,14 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
     const name = childDigestName(state, sid);
     if (name) names[sid] = name;
   }
+  // The job started for a last step and still on it (the phone's record carries no children).
+  const stepRuns = (d: { id: string; child?: string }) => Object.entries(state.children).find(([sid, c]) => (c.step === d.id || sid === d.child)
+    && c.endedAt === undefined && (c.row ? c.row !== 'done' && c.row !== 'gone' : c.finishedAt === undefined))?.[0];
   const owed = (state.owed ?? []).filter((d) => d.closed === undefined && (d.kind === 'msg' || d.kind === 'result' || d.kind === 'step' || d.kind === 'room')).slice(-DIGEST_MAX_OWED).map((d) => ({
     id: digestText(d.id, 12), kind: d.kind as 'msg' | 'result' | 'step' | 'room', ref: digestText(d.ref, 6), seq: d.seq, at: d.at, gist: digestText(d.gist, DIGEST_MAX_OWED_GIST), nudges: d.nudges,
     ...(d.parked === 'stop' || d.parked === 'limit' ? { parked: d.parked, ...(typeof d.parkedAt === 'number' ? { parkedAt: d.parkedAt } : {}) } : {}),
     ...(typeof d.child === 'string' && d.child ? { child: digestText(d.child, 80) } : {}),
+    ...(d.kind === 'step' ? { ...(d.target ? { target: d.target } : {}), ...(d.where ? { where: d.where } : {}), ...(d.unchecked ? { unchecked: digestText(d.unchecked, DIGEST_MAX_PAD_TEXT) } : {}), ...(stepRuns(d) ? { runs: stepRuns(d) } : {}) } : {}),
   }));
   const body = { pad, waiting, ownerBatches, mainBatches, names, owed, later: laterRows };
   return { ...body, key: fnv(JSON.stringify(body)) };

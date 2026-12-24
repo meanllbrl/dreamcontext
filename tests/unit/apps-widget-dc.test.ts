@@ -14,6 +14,7 @@ vi.mock('../../dashboard/src/context/I18nContext.js', () => ({
 
 const { digestToNotepadInput } = await import('../../dashboard/src/components/sleepy/super/phoneDigest.js');
 const { superNotepad, superUnanswered } = await import('../../dashboard/src/components/sleepy/super/superHandover.js');
+const { todayGroups } = await import('../../dashboard/src/components/sleepy/super/agendaGroups.js');
 const { agendaWaiting } = await import('../../dashboard/src/components/phone/PhoneSuperDoors.js');
 const { readSuperDigest } = await import('../../dashboard/src/lib/superTypes.js');
 const { superDigest, superDigestFor, superDigestFrame } = await import('../../src/lib/super/phone-mirror.js');
@@ -51,7 +52,7 @@ function dashboardRows(s: SuperState): { labels: string[]; count: number; now: s
   const { state, look } = digestToNotepadInput(d, TITLE);
   const pad = superNotepad(state, look, NOW);
   const rows = [
-    ...superUnanswered(state, NOW).map((r) => ({ text: r.text, line: '' })),
+    ...todayGroups({ notepad: pad, unanswered: superUnanswered(state, NOW), pad: [], now: NOW }).waiting.filter((e) => e.kind === 'owed').map((e) => e.row!).sort((a, b) => a.at - b.at).map((r) => ({ text: r.text, line: '' })),
     ...pad.waiting.filter((r) => r.laterUntil === undefined).map((r) => ({ text: r.text, line: r.line ?? '' })),
   ];
   const label = (r: { text: string; line: string }) => agendaRowLabel({ key: '', ...r }, TITLE);
@@ -102,6 +103,19 @@ const FIXTURES: Array<[string, Partial<SuperState>]> = [
       { id: 'o2', kind: 'result', ref: 'def456', seq: 2, at: 2, gist: 'Not yet nudged', nudges: 0 },
     ],
   } as Partial<SuperState>],
+  ['last steps: one a job is on, an old one with no place, one with its result untold, a plain one', {
+    children: {
+      c1: { sessionId: 'c1', brief: '', adopted: false, startedAt: 1, row: 'done', finishedAt: 2 },
+      c2: { sessionId: 'c2', brief: 'Publish it', adopted: false, startedAt: 2, row: 'working', step: 'o1' },
+    },
+    owed: [
+      { id: 'o1', kind: 'step', ref: 'abc123', seq: 1, at: TODAY, gist: 'A job is on it', nudges: 2, child: 'c1', target: 'live', where: 'test' },
+      { id: 'o2', kind: 'step', ref: 'abc124', seq: 2, at: YESTERDAY, gist: 'Nobody said where', nudges: 2, child: 'x2', target: 'live', where: 'unknown' },
+      { id: 'o3', kind: 'step', ref: 'abc125', seq: 3, at: TODAY + 1, gist: 'Not told either', nudges: 2, child: 'x3', target: 'live', where: 'unknown' },
+      { id: 'o4', kind: 'result', ref: 'abc126', seq: 4, at: TODAY + 2, gist: 'Not told either', nudges: 2, child: 'x3' },
+      { id: 'o5', kind: 'step', ref: 'abc127', seq: 5, at: TODAY + 3, gist: 'On test', nudges: 2, child: 'x5', target: 'live', where: 'test' },
+    ],
+  } as unknown as Partial<SuperState>],
   ['more than 40 waiting', {
     queue: Array.from({ length: 45 }, (_, i) => ({ id: `q${i}`, sessionId: i % 2 ? 'c1' : 'c2', kind: 'question', state: 'escalated', createdAt: i + 1, ownerText: `Question ${i}`, direct: true })) as SuperState['queue'],
   }],

@@ -1057,7 +1057,7 @@ export async function writeSuper(
     settlePad(out);
     // A line of his agenda entered Done or Waiting, not by his own hand (okunmadi-sayisi C2):
     // the Super's turn that carries it is news for him.
-    padEntered = (out.pad ?? []).some((p) => (p.section === 'done' || p.section === 'waiting') && p.by !== 'owner' && padBefore.get(p.id) !== p.section);
+    padEntered = (out.pad ?? []).some((p) => (p.section === 'done' || p.section === 'waiting') && p.by !== 'owner' && p.why !== 'told' && padBefore.get(p.id) !== p.section);
     return out;
   };
   const sanitize = { ...superSanitizeOpts(), ...(opts.onDemoted ? { onDemoted: opts.onDemoted } : {}), ...(opts.onPadRefused ? { onPadRefused: opts.onPadRefused } : {}) };
@@ -2648,6 +2648,18 @@ function stepItem(s: SuperState, item: SuperQueueItem): boolean {
   if (item.kind !== 'done' || item.partial) return false;
   const t = jobTarget(s, item);
   return !!t.target || !!t.step || openDebts(s).some((d) => d.kind === 'step' && (item.team ? d.team === item.team : d.child === item.sessionId));
+}
+
+/** Where each finished child's result stands, kept on the child (pad.ts `padToldAt` reads it). A
+ *  newer finish starts untold; the same one delivered again stays told. Mutates `s`. */
+export function noteOutcomes(s: SuperState, items: readonly SuperQueueItem[], wheres: ReadonlyMap<string, Where>): void {
+  for (const q of items) {
+    const where = wheres.get(q.id);
+    const ch = s.children[q.sessionId];
+    if (!where || q.team || q.kind !== 'done' || q.partial || !ch) continue;
+    const told = ch.outcome?.item === q.id ? ch.outcome.told : undefined;
+    ch.outcome = { item: q.id, doneAt: q.createdAt, at: where.at, ...(where.unchecked ? { unchecked: true as const } : {}), ...(told !== undefined ? { told } : {}) };
+  }
 }
 
 /**
@@ -5046,10 +5058,11 @@ async function pumpOnce(key: string): Promise<void> {
     let opened: ReturnType<typeof openResultDebts> | null = null;
     // K1, K2: where each finished job stands, read before the write (a reply, a member's answer).
     const wheres = new Map<string, Where>();
-    if (!solo) for (const q of items) { if (stepItem(state, q)) { const w = doneWhere(key, state, q); if (w) wheres.set(q.id, w); } }
+    if (!solo) for (const q of items) { if (stepItem(state, q) || (q.kind === 'done' && !q.partial && !q.team)) { const w = doneWhere(key, state, q); if (w) wheres.set(q.id, w); } }
     const heard = solo ? new Map<string, string>() : roomResults(key, state, items);
     if (!solo && (wheres.size || heard.size || items.some((q) => owesItem(state, q)))) {
       state = await writeSuper(key, (s) => {
+        noteOutcomes(s, items, wheres);
         const steps = settleStepDebts(s, items, wheres, Date.now());
         opened = openResultDebts(s, items, Date.now());
         opened.debts.push(...steps, ...openRoomDebts(s, items, heard, Date.now()));

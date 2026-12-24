@@ -888,6 +888,17 @@ export interface AgendaRow {
   auto?: boolean;
   /** A note no job keeps true, unchanged for PAD_STALE_MS: a Now note, or a Waiting note from an earlier day. */
   stale?: boolean;
+  /** A Now line whose job is over and which nobody has settled yet, and what is left of it. */
+  ended?: true;
+  left?: string;
+  /** The Super's started line no job keeps true, which the Super was asked about on an earlier day
+   *  and left alone: it rests under "From earlier days" (nothing is closed or lost). */
+  resting?: true;
+  /** An unanswered line's job; a last step's place, and the jobs on it right now. */
+  child?: string;
+  step?: { at?: SuperOwed['where']; target?: SuperOwed['target']; unchecked?: string; runs: string[] };
+  /** A last step whose job's result he was not told yet (that debt has no row of its own). */
+  untold?: true;
   /** A child's own question (`directChildQuestion`): pressing it opens that child's chat. */
   direct?: boolean;
   /** An AI Team member waiting on him (a `member` mirror): its slug. Named by the member, and
@@ -1049,10 +1060,23 @@ export function agendaUpdatedAt(row: Pick<AgendaRow, 'note' | 'at' | 'for'>, chi
  * open for ten minutes. One row each, oldest first; the agenda draws them above Waiting on you as
  * "Cevaplanmadı". `now` decides the parked ones (the card arms one timer for the next).
  */
-export function superUnanswered(state: Pick<SuperState, 'owed'>, now = Date.now()): AgendaRow[] {
-  return (state.owed ?? []).filter((d) => owedVisible(d, now)).sort((a, b) => a.seq - b.seq).map((d) => {
+export function superUnanswered(state: Pick<SuperState, 'owed'> & Partial<Pick<SuperState, 'children'>>, now = Date.now()): AgendaRow[] {
+  const shown = (state.owed ?? []).filter((d) => owedVisible(d, now));
+  // One row per job: its last step stands for its result too, and says so while he was not told it
+  // (`untold`): such a row neither rests nor hides behind the job on the step.
+  const steps = new Set(shown.filter((d) => d.kind === 'step' && d.child).map((d) => d.child!));
+  const untold = new Set(shown.filter((d) => d.kind === 'result' && d.child).map((d) => d.child!));
+  const kids = Object.values(state.children ?? {}).filter((c) => c.endedAt === undefined && (c.row ? c.row !== 'done' && c.row !== 'gone' : c.finishedAt === undefined));
+  return shown.filter((d) => !(d.kind === 'result' && d.child && steps.has(d.child))).sort((a, b) => a.seq - b.seq).map((d) => {
     const thread = threadKeyOf({ owed: d });
-    return { key: `o:${d.id}`, section: 'unanswered' as const, text: d.gist, owed: d.id, owedKind: d.kind, at: d.at, ...(thread ? { thread } : {}) };
+    return { key: `o:${d.id}`, section: 'unanswered' as const, text: d.gist, owed: d.id, owedKind: d.kind, at: d.at, ...(d.child ? { child: d.child } : {}),
+      ...(d.kind === 'step' ? { step: {
+        ...(d.where ? { at: d.where } : {}), ...(d.target ? { target: d.target } : {}), ...(d.unchecked ? { unchecked: d.unchecked } : {}),
+        runs: [...(d.runs ? [d.runs] : []), ...kids.filter((c) => c.step === d.id || c.sessionId === d.child).map((c) => c.sessionId)],
+      } } : {}),
+      // Nobody ever said where it is, and a day went by: it rests, it does not wait on him.
+      ...(d.kind === 'step' && d.child && untold.has(d.child) ? { untold: true as const } : d.kind === 'step' && d.where === 'unknown' && d.at < new Date(now).setHours(0, 0, 0, 0) ? { resting: true as const } : {}),
+      ...(thread ? { thread } : {}) };
   });
 }
 export interface JobLook {
@@ -1166,6 +1190,7 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
     if (p.section === 'done' && p.at < dayStart) continue;
     // Mirrors padUnconfirmed: the Super's Waiting line from an earlier day, not kept again today.
     const unconfirmed = p.author !== 'owner' && p.section === 'waiting' && p.at < dayStart;
+    const asked = p.askedAt ?? p.toldAt;
     const stale = unconfirmed || (p.author !== 'owner' && (!p.for || p.by === 'owner' || p.by === 'auto') && now - p.at >= PAD_STALE_MS && p.section === 'now');
     (unconfirmed ? out.unconfirmed : out[p.section]).push({
       key: `n:${p.id}`, section: p.section, text: p.text, note: p.id, at: p.at, status: padStatusOf(p),
@@ -1175,6 +1200,10 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
       ...(p.by === 'owner' ? { byOwner: true as const } : {}),
       ...(p.section === 'done' && p.by === 'auto' ? { auto: true } : {}),
       ...(stale ? { stale: true } : {}),
+      ...(p.section === 'now' && p.by === 'auto' ? { ended: true as const } : {}),
+      ...(p.section === 'now' && p.left ? { left: p.left } : {}),
+      ...(p.section === 'now' && p.author !== 'owner' && p.by !== 'owner' && p.stage !== 'todo' && (p.by === 'auto' || !p.for)
+        && asked !== undefined && asked >= p.at && asked < dayStart ? { resting: true as const } : {}),
       ...(p.section === 'waiting' ? lat(`n:${p.id}`) : {}),
       thread: threadKeyOf({ line: p })!,
     });
@@ -1186,8 +1215,10 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
 /** What waits on the owner everywhere a count is drawn (the tile, the phone chip, the Agenda
  *  button and pill): Waiting on you plus what the Super left unanswered. One rule, so no surface
  *  reads "nothing" while a line is unanswered. */
-export function agendaWaitingCount(state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later'>>, look: JobLook, now = Date.now()): number {
-  return superNotepad(state, look, now).waiting.filter((r) => r.laterUntil === undefined).length + superUnanswered(state, now).length;
+export function agendaWaitingCount(state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later' | 'children'>>, look: JobLook, now = Date.now()): number {
+  return superNotepad(state, look, now).waiting.filter((r) => r.laterUntil === undefined).length
+    // A last step a job is on now, or one that rests, is not in Waiting on you (todayGroups).
+    + superUnanswered(state, now).filter((r) => !r.resting && (r.untold || !r.step?.runs.length)).length;
 }
 
 // ─── Writing about one agenda line (owner 2026-10-23) ────────────────────────────

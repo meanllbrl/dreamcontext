@@ -406,6 +406,10 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     // Where the owner wants its result, and the step debt it carries out (K1, K2).
     if (isWhereTarget(c.target)) child.target = c.target;
     if (typeof c.step === 'string' && OWED_ID_RE.test(c.step)) child.step = c.step;
+    if (isRecord(c.outcome) && typeof c.outcome.item === 'string' && c.outcome.item && finite(c.outcome.doneAt) !== undefined && (isWhereTarget(c.outcome.at) || c.outcome.at === 'unknown')) {
+      const told = finite(c.outcome.told);
+      child.outcome = { item: c.outcome.item.slice(0, 200), doneAt: finite(c.outcome.doneAt)!, at: c.outcome.at, ...(c.outcome.unchecked === true ? { unchecked: true as const } : {}), ...(told !== undefined && told >= 0 ? { told } : {}) };
+    }
     const sent = cleanSent(c.sent);
     if (sent.length) child.sent = sent;
     // A migration child (`delegate --migration`) keeps its marker: one such child per project.
@@ -981,6 +985,8 @@ export function sanitizePad(raw: unknown, max: number = MAX_PAD): SuperPadItem[]
     const born = finite(p.bornAt);
     const refs = cleanPadRefs(p.refs);
     const reached = p.section === 'done' ? cleanPadText(p.reached) : '';
+    const left = p.section === 'now' ? cleanPadText(p.left) : '';
+    const askedAt = finite(p.askedAt);
     out.push({
       id: p.id, section: p.section, text, at,
       bornAt: born !== undefined && born >= 0 && born <= at ? born : at,
@@ -990,7 +996,9 @@ export function sanitizePad(raw: unknown, max: number = MAX_PAD): SuperPadItem[]
       ...(by ? { by } : {}),
       ...(by === 'auto' && oneOf(PAD_AUTO_WHY, p.why) ? { why: p.why } : {}),
       ...(reached ? { reached } : {}),
+      ...(left ? { left } : {}),
       ...(toldAt !== undefined && toldAt >= 0 ? { toldAt } : {}),
+      ...(askedAt !== undefined && askedAt >= 0 ? { askedAt } : {}),
       ...(refs ? { refs } : {}),
     });
   }

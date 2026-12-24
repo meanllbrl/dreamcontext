@@ -11,9 +11,11 @@ import { agendaUpdatedAt, padStatusOf, threadKeyOf, type AgendaRow } from './sup
 
 /**
  * The groups of today's view, in the order he reads them (decision: by who acts next). An open
- * line never leaves its group when the day turns (owner 26 Nov: "from earlier days neden
- * working'in üstünde"); "From earlier days" holds only lines finished on an earlier day that the
- * live pad still carries, last and folded.
+ * line keeps its group when the day turns (owner 26 Nov: "from earlier days neden working'in
+ * üstünde"). "From earlier days", last and folded, holds lines finished on an earlier day that the
+ * live pad still carries, and the Super's lines nobody confirmed since: a Waiting one, or a started
+ * one no job keeps true that the Super was asked about on an earlier day and left alone
+ * (`resting`, 24 Dec); touching one (`note keep`) brings it back.
  */
 export type AgendaGroup = 'earlier' | 'waiting' | 'super' | 'later' | 'mine' | 'done';
 export const TODAY_GROUPS: readonly AgendaGroup[] = ['waiting', 'super', 'later', 'mine', 'done', 'earlier'];
@@ -162,13 +164,23 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
   const today = localDay(input.now);
   const out: Record<AgendaGroup, AgendaEntry[]> = { earlier: [], waiting: [], super: [], later: [], mine: [], done: [] };
   const time = (r: AgendaRow) => agendaUpdatedAt(r, input.children);
-  for (const r of input.unanswered) out.waiting.push({ key: r.key, kind: 'owed', group: 'waiting', at: Number.isFinite(r.at) ? r.at : null, row: r, live: false });
+  // One row per piece of work (a teammate, 24 Dec: finished jobs stood under "Up next" as if not
+  // started): what is owed of a job that ended stands for its line, and is named by it. A last step
+  // some job is on now is the Super's work; one that rests is an earlier day's.
+  const stands = new Set(input.unanswered.map((r) => r.child).filter((x): x is string => !!x));
+  const lineOf = new Map(input.notepad.now.filter((r) => r.ended && r.for).map((r) => [r.for!, r.text]));
+  for (const r of input.unanswered) {
+    const group: AgendaGroup = r.untold ? 'waiting' : r.step?.runs.length ? 'super' : r.resting ? 'earlier' : 'waiting';
+    const text = (r.child && lineOf.get(r.child)) || r.text;
+    out[group].push({ key: r.key, kind: 'owed', group, at: Number.isFinite(r.at) ? r.at : null, row: { ...r, text }, live: false });
+  }
   for (const r of [...input.notepad.waiting, ...input.notepad.now]) {
+    if (r.ended && r.for && stands.has(r.for)) continue;
     if (!r.note) { out.waiting.push({ key: r.key, kind: 'question', group: 'waiting', at: Number.isFinite(r.at) ? r.at : null, row: r, live: false }); continue; }
     const born = localDay(r.bornAt ?? r.at);
     // An open line keeps its own group across midnight (`fromDay` says which day it was born). A Super
     // Waiting line here is confirmed today (superNotepad keeps the unconfirmed apart), so it waits on him.
-    const group: AgendaGroup = r.author === 'owner' ? 'mine' : r.section === 'waiting' ? 'waiting' : 'super';
+    const group: AgendaGroup = r.author === 'owner' ? 'mine' : r.section === 'waiting' ? 'waiting' : r.resting ? 'earlier' : 'super';
     out[group].push({ key: r.key, kind: 'line', group, at: time(r), row: r, live: true, ...(born < today ? { fromDay: born } : {}) });
   }
   // The Super's Waiting lines from an earlier day not confirmed today wait on nobody (owner 26
@@ -289,6 +301,23 @@ export function bindJobs(groups: Record<AgendaGroup, AgendaEntry[]>, jobs: reado
   return { agents, bound };
 }
 
+/** What an open row says is left, as message keys the view joins (`·`); null = nothing to add. Pure. */
+export function leftWords(row: Pick<AgendaRow, 'left' | 'ended' | 'step' | 'owedKind' | 'untold'>): Array<{ key: string; en: string; vars?: Record<string, string> }> | null {
+  if (row.left) return [{ key: 'super.agenda.left', en: 'Left: {text}', vars: { text: row.left } }];
+  if (row.ended) return [{ key: 'super.agenda.left.check', en: 'Job finished, the Super still has to check the result' }];
+  if (row.owedKind === 'result' || row.untold) return [{ key: 'super.agenda.left.tell', en: 'Job finished, the Super has not told you the result yet' }];
+  if (!row.step) return null;
+  if (row.step.runs.length) return [{ key: 'super.agenda.left.runs', en: 'A job is on the last step now' }];
+  const { at = 'unknown', target, unchecked } = row.step;
+  const EN: Record<string, string> = { draft: 'Ready as a draft', test: 'On test', live: 'Live', device: 'Seen on the device', unknown: 'Finished, but where the result is was not said' };
+  const TO: Record<string, string> = { test: 'not on test yet', live: 'not live yet', device: 'not seen on the phone or Mac yet' };
+  return [
+    { key: `super.agenda.left.at.${at}`, en: EN[at] },
+    ...(at !== 'unknown' && target && TO[target] ? [{ key: `super.agenda.left.to.${target}`, en: TO[target] }] : []),
+    ...(unchecked ? [{ key: 'super.agenda.left.unchecked', en: 'not checked: {what}', vars: { what: unchecked } }] : []),
+  ];
+}
+
 /**
  * ONE row per job in Today's Waiting section (field 2026-11-26: a job whose command the safety
  * check stopped sat there twice, its question row and its line reading "Waiting on your answer",
@@ -324,12 +353,18 @@ export type AgendaFilter = 'waiting' | 'onit' | 'done';
 export function filterEntries(groups: Record<AgendaGroup, AgendaEntry[]>, f: AgendaFilter): AgendaEntry[] {
   if (f === 'waiting') return groups.waiting;
   if (f === 'done') return groups.done;
-  return sortEntries([...groups.super, ...groups.mine]);
+  return sortEntries(onIt(groups));
+}
+
+/** Every open line that is not waiting on him, for the sizes that draw no "From earlier days"
+ *  (board, medium, small): a resting row stays in reach there, last. */
+export function onIt(groups: Record<AgendaGroup, AgendaEntry[]>): AgendaEntry[] {
+  return [...groups.super, ...groups.mine, ...groups.earlier.filter((e) => e.row?.resting)];
 }
 
 /** The small widget's lines: Waiting on you first, then Super is on it, each by the sort. */
 export function smallEntries(groups: Record<AgendaGroup, AgendaEntry[]>, n = 3): AgendaEntry[] {
-  return [...groups.waiting, ...groups.super, ...groups.mine].slice(0, n);
+  return [...groups.waiting, ...onIt(groups)].slice(0, n);
 }
 
 // ─── C8: what a row may do ─────────────────────────────────────────────

@@ -2421,7 +2421,7 @@ function putPadNote(s: SuperState, asked: PadSection, text: string, forChild?: s
   if (same) {
     if (!forChild || (same.for === forChild && (!later || same.then === 'waiting'))) return same;
     // The same Waiting line given its job now: it sits with that job again until it ends.
-    const { by: _b, why: _w, toldAt: _t, ...rest } = same;
+    const { by: _b, why: _w, toldAt: _t, askedAt: _a, ...rest } = same;
     const linked: SuperPadItem = later ? { ...rest, section: 'now', for: forChild, then: 'waiting', at: Date.now() } : { ...(same.by === 'auto' ? rest : same), for: forChild };
     s.pad = pad.map((p) => (p.id === same.id ? linked : p));
     return linked;
@@ -4460,17 +4460,23 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // A Now line that still holds: stamped now, so it is not stale for another PAD_STALE_MS.
     const id = str(b.id);
     if (!id || !(c.state.pad ?? []).some((p) => p.id === id)) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
+    const left = b.left === undefined ? '' : cleanPadText(b.left);
+    if (b.left !== undefined && !left) { refuse(res, 400, 'invalid_args', '--left is one line: what is left, and who does it'); return; }
     let note: SuperPadItem | null = null;
+    let needs: SuperPadItem | null = null;
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
       s.pad = (s.pad ?? []).map((p) => {
         if (p.id !== id) return p;
+        // Its job ended: kept only with what is left, so finished work never reads as unstarted.
+        if (!left && !p.left && !ownerLine(p) && p.section === 'now' && p.for && p.then !== 'waiting' && padJobOver(s, p.for)) { needs = p; return p; }
         // Kept by the Super: a line the server moved is its own now (like `note done`), so the
         // "moved by itself" notice is never told again; the owner's hand mark stays.
-        const { toldAt: _t, by, why: _w, ...rest } = p;
-        note = { ...unlinkIfJobOver(s, rest), ...(by === 'owner' ? { by } : {}), at: Date.now() };
+        const { toldAt: _t, askedAt: _a, by, why: _w, ...rest } = p;
+        note = { ...unlinkIfJobOver(s, rest), ...(by === 'owner' ? { by } : {}), ...(left ? { left } : {}), at: Date.now() };
         return note;
       });
     });
+    if (needs) { refuse(res, 409, 'needs_left', `The job of "${(needs as SuperPadItem).text}" has ended. Something is left? \`super note keep ${id} --left "<what is left, who does it>"\`. Nothing is left? \`super note done ${id} --reached "<what is true for him now>"\`.`); return; }
     ok(res, { note });
   },
 
@@ -4488,7 +4494,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (!reached && padDoneNeedsReached(have)) { needs = have; return; }
       // Done goes to the end of the pad (the newest finished line), stamped now. The super moved
       // it itself: no longer the server's or the owner's move.
-      const { by: _b, why: _w, toldAt: _t, reached: had, ...mine } = have;
+      const { by: _b, why: _w, toldAt: _t, askedAt: _a, reached: had, ...mine } = have;
       const said = reached || (have.section === 'done' ? had : undefined);
       note = { ...mine, ...(have.section === 'done' ? {} : { section: 'done' as const, at: Date.now() }), ...(said ? { reached: said } : {}) };
       s.pad = [...(s.pad ?? []).filter((p) => p.id !== id), note];
@@ -4521,7 +4527,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (status === 'done' && !reached && padDoneNeedsReached(have)) { needs = have; return; }
       // The super set it itself: no longer the server's move. His own line keeps `by: 'owner'`.
       // A line already Done keeps the words it was closed with; one leaving Done drops them.
-      const { why: _w, toldAt: _t, by, reached: had, ...mine } = have;
+      const { why: _w, toldAt: _t, askedAt: _a, by, reached: had, ...mine } = have;
       const said = reached || (status === 'done' && have.section === 'done' ? had : undefined);
       note = { ...unlinkIfJobOver(s, withPadStatus(mine, status as PadStatus, Date.now())), ...(ownerLine(have) && by ? { by } : {}), ...(said ? { reached: said } : {}) };
       s.pad = [...(s.pad ?? []).filter((p) => p.id !== id), note];

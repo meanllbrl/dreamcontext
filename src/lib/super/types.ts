@@ -1020,6 +1020,11 @@ export interface SuperChild {
   /** The step debt this child was started to carry out (`delegate --step <owed id>`): its done at
    *  that debt's target closes it. */
   step?: string;
+  /** Its last finished reply (the queue item that carried it, and when it finished): where it says the result is (where.ts),
+   *  whether it named something nobody looked at, and when the Super told the owner THAT result (a
+   *  section closed its debt). The agenda closes the job's line by itself only on this evidence
+   *  (pad.ts `padToldAt`). */
+  outcome?: { item: string; doneAt: number; at: WhereAt; unchecked?: true; told?: number };
 }
 
 /** Ended children the record keeps (newest first); older ones drop out of it, except one that
@@ -2171,8 +2176,13 @@ export interface SuperPadItem {
    *  `note done` while its child had reported it could not be done, and the super later blamed the
    *  system). Kept only on a Done line: a line that leaves Done loses it. */
   reached?: string;
+  /** A Now line kept after its job ended (`note keep --left`): what is left and who does it, in the
+   *  Super's words; the card shows it under the line. */
+  left?: string;
   /** When an event batch last told the super about this line (its auto move or its stale flag). */
   toldAt?: number;
+  /** When it was FIRST asked about the line as it stands (`toldAt` moves with each day's question). */
+  askedAt?: number;
   /** When it was first written (ms): its day. Absent = `at` (stamped once by the store). */
   bornAt?: number;
   /** A Now line's stage (the five statuses, `padStatus`): `todo` = Not started, `almost` =
@@ -2221,7 +2231,8 @@ export type OwnerMarkKind = typeof OWNER_MARK_KINDS[number];
 export const OWNER_MARK_KEY_RE = new RegExp(`^(pad:n[1-9][0-9]{0,5}|task:[a-z0-9][a-z0-9._-]{0,${MAX_TASK_SLUG_LENGTH - 1}})$`);
 /** Stored marks are bounded by bytes, not count: past this the oldest are dropped. */
 export const MAX_OWNER_MARKS_BYTES = 64 * 1024;
-export const PAD_AUTO_WHY = ['done', 'ended', 'gone', 'answered'] as const;
+/** `told`: closed by the server, the job's result reached its place and the owner was told it. */
+export const PAD_AUTO_WHY = ['done', 'ended', 'gone', 'answered', 'told'] as const;
 export type PadAutoWhy = typeof PAD_AUTO_WHY[number];
 /** A Now line with no job behind it that has not changed for this long is stale: `super state`
  *  flags it and the next event batch asks the super to keep (`note keep`) or close it. */

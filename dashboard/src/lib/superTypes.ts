@@ -389,6 +389,8 @@ export interface SuperChild {
   mode?: string;
   model?: string;
   effort?: string;
+  /** The last step it was started to carry out (`SuperOwed.id`). */
+  step?: string;
   /** The MCP servers it runs with (`delegate --mcp`): a delegated child is LEAN, only these. */
   mcp?: string[];
   /** The tool it runs on (`delegate --tool`), its wire id (`/api/agent-runtime/tools`); absent = the default tool. */
@@ -935,6 +937,8 @@ export interface SuperOwed {
   where?: 'draft' | 'test' | 'live' | 'device' | 'unknown';
   unchecked?: string;
   card?: string;
+  /** The job on that step now (the phone's digest names it; the Mac reads its children). */
+  runs?: string;
   ref: string;
   parts?: string[];
   seq: number;
@@ -988,6 +992,7 @@ export function readOwed(raw: unknown, max = 200): SuperOwed[] {
       if (place(d.where) || d.where === 'unknown') o.where = d.where;
       if (typeof d.unchecked === 'string') o.unchecked = d.unchecked;
       if (typeof d.card === 'string') o.card = d.card;
+      if (typeof d.runs === 'string') o.runs = d.runs;
     }
     if (typeof d.item === 'string') o.item = d.item;
     if (typeof d.child === 'string') o.child = d.child;
@@ -1010,6 +1015,10 @@ export interface SuperPadItem {
   /** The owner messages that moved the line's work: his message ref + when it arrived, oldest
    *  first (MIRRORED from the server; ajanda-filtre C1). The chat's line filter reads them. */
   refs?: PadRef[];
+  /** What is left of a line whose job ended, and when the Super was first asked about the line as
+   *  it stands (MIRRORED from the server). */
+  left?: string;
+  askedAt?: number;
 }
 export interface PadRef { ref: string; at: number }
 /** MIRRORED from the server (`src/lib/super/types.ts`). */
@@ -1033,7 +1042,7 @@ export type PadStage = typeof PAD_STAGES[number];
 /** The five statuses a line shows (MIRRORED from the server). */
 export const PAD_STATUSES = ['not-started', 'in-progress', 'almost-done', 'waiting', 'done'] as const;
 export type PadStatus = typeof PAD_STATUSES[number];
-export const PAD_AUTO_WHY = ['done', 'ended', 'gone', 'answered'] as const;
+export const PAD_AUTO_WHY = ['done', 'ended', 'gone', 'answered', 'told'] as const;
 export type PadAutoWhy = typeof PAD_AUTO_WHY[number];
 /** A Now line with no job behind it, unchanged this long, is stale (the card flags it). */
 export const PAD_STALE_MS = 2 * 60 * 60 * 1000;
@@ -1559,6 +1568,8 @@ export function readSuperDigest(v: unknown): SuperDigestWire | null {
         ...(typeof p.bornAt === 'number' && Number.isFinite(p.bornAt) ? { bornAt: p.bornAt } : {}),
         ...(oneOf(PAD_STAGES, p.stage) ? { stage: p.stage } : {}),
         ...(p.author === 'owner' ? { author: 'owner' as const } : {}),
+        ...(typeof p.left === 'string' && p.left ? { left: p.left } : {}),
+        ...(typeof p.askedAt === 'number' && Number.isFinite(p.askedAt) ? { askedAt: p.askedAt } : {}),
         ...(refs ? { refs } : {}),
       };
     }),

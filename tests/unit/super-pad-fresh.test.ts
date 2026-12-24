@@ -67,7 +67,7 @@ describe('settlePad: a linked Now line follows its job', () => {
     const text = n.lines.join('\n');
     expect(text).toContain(`note=n1: its job (child=${KID}) is done, and the line stays in Now`);
     expect(text).toContain('`dreamcontext super note done n1 --reached');
-    expect(text).toContain('`dreamcontext super note keep n1`');
+    expect(text).toContain('`dreamcontext super note keep n1 --left');
     markPadTold(s, n.ids, NOW + 1);
     expect(padNotice(s, NOW + 2).ids).toEqual([]);
   });
@@ -510,8 +510,12 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
   it('`note keep` on a line whose job ended: the work goes on past that job, the line is never marked or told again', async () => {
     await verb('note-add', { section: 'now', text: 'Pictures on this Mac', for: KID });
     await writeSuper(root, (s) => { s.children[KID].row = 'done'; });
-    const kept = result(await verb('note-keep', { id: 'n1' })).note as SuperPadItem;
-    expect(kept).toMatchObject({ id: 'n1', section: 'now' });
+    // Finished work is kept only with what is left of it (24 Dec).
+    const refused = await verb('note-keep', { id: 'n1' });
+    expect(refused.json.error).toBe('needs_left');
+    expect((await readSuperState(root)).pad?.[0].for).toBe(KID);
+    const kept = result(await verb('note-keep', { id: 'n1', left: 'Copy the pictures over, the Super does it' })).note as SuperPadItem;
+    expect(kept).toMatchObject({ id: 'n1', section: 'now', left: 'Copy the pictures over, the Super does it' });
     expect(kept.for).toBeUndefined();
     expect(kept.by).toBeUndefined();
     const after = await writeSuper(root, (s) => { s.children[KID].brief = 'still done'; });

@@ -546,6 +546,10 @@ export function closeByMarks(s: SuperState, refs: readonly string[], ceiling: nu
     if (undecidedAsks(s, d).length) { d.marked = now; continue; }
     d.closed = { at: now, by: 'mark' };
     delete d.parked; delete d.parkedAt;
+    // He heard this job's result: kept on the job, closed debts are trimmed (pad.ts `padToldAt`).
+    // Only the finish this debt is about: a death's or an older finish's debt proves nothing.
+    const outcome = d.kind === 'result' && d.child ? s.children[d.child]?.outcome : undefined;
+    if (outcome && d.item === outcome.item) outcome.told = now;
     closed += 1;
   }
   if (closed) trimClosed(s);
