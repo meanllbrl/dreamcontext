@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { machineHeavySlots, machineStepLimit } from '../../src/lib/builder-tools.js';
-import { HEAT_HOT, clampLimit, heavyLimitFor, heavyLimitReading, readBagMode, lightStepsAllowed, memoryTight, parseReclaimable, readHeatLevel, readHeavyLimit, readMemoryCritical } from '../../src/lib/heat.js';
+import { HEAT_HOT, clampLimit, heavyLimitFor, heavyLimitReading, readBagMode, lightStepsAllowed, readHeatLevel, readHeavyLimit, readMemoryCritical } from '../../src/lib/heat.js';
 
 // Heat and the machine's heavy steps (AC1): very hot = one step machine-wide, else the machine's room.
 
@@ -54,42 +54,28 @@ describe('heavyLimitFor / heavyLimitReading / clampLimit', () => {
   });
 });
 
-// 2026-12-24: the app froze with swap full while the count of free memory (inactive app memory
-// included) still read as room for four steps.
+// 2026-12-24: the app froze with 0.1 GB free. The sample is that kind of moment as read on that Mac:
+// the counts of free memory still show room for more steps, only macOS's own warning tells.
 describe('tight memory', () => {
-  const PAGE = 16384;
-  const vm = (gb: { free: number; inactive: number; file: number }) => {
-    const p = (n: number) => Math.round((n * 1024 ** 3) / PAGE);
-    return `Mach Virtual Memory Statistics: (page size of ${PAGE} bytes)
-Pages free:                ${p(gb.free)}.
-Pages inactive:            ${p(gb.inactive)}.
+  const pages = (gb: number) => Math.round((gb * 1024 ** 3) / 16384);
+  const starved = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                ${pages(0.1)}.
+Pages inactive:            ${pages(6)}.
 Pages purgeable:           0.
-File-backed pages:         ${p(gb.file)}.
+File-backed pages:         ${pages(2.2)}.
 `;
-  };
-  const room = { cores: 8, totalGb: 16 };
-  const calm = { busy: false, saturated: false };
-  const read = (pressure: number | null, gb: Parameters<typeof vm>[0]) =>
-    readHeavyLimit({ pressure: async () => pressure, vmStat: async () => vm(gb), load: calm, room });
-  const starved = { free: 0.1, inactive: 6, file: 0.6 };
+  const read = (pressure: number | null, vmStat: () => Promise<string> = async () => starved) =>
+    readHeavyLimit({ pressure: async () => pressure, vmStat, load: { busy: false, saturated: false }, room: { cores: 8, totalGb: 16 } });
 
-  it('counts only what comes free without swapping', () => {
-    expect(parseReclaimable(vm(starved))! / 1024 ** 3).toBeCloseTo(0.7, 2);
-    expect(parseReclaimable('junk')).toBeNull();
-  });
-
-  it('one heavy step while macOS warns and there is no room for another; back by itself after', async () => {
-    expect(await read(2, starved)).toEqual({ limit: 1, why: 'tight' });
-    expect(await read(1, starved)).toEqual({ limit: 4, why: 'calm' });
-    expect(await read(2, { free: 2, inactive: 6, file: 1 })).toEqual({ limit: 4, why: 'calm' });
-    expect(await read(4, starved)).toEqual({ limit: 1, why: 'memory' });
+  it('one heavy step while macOS warns, whatever the counts say; back by itself after', async () => {
+    expect(await read(2)).toEqual({ limit: 1, why: 'tight' });
+    expect(await read(1)).toEqual({ limit: 4, why: 'calm' });
+    expect(await read(4)).toEqual({ limit: 1, why: 'memory' });
   });
 
   it('an unreadable signal never slows a check', async () => {
-    expect(await read(null, starved)).toEqual({ limit: 4, why: 'calm' });
-    expect(memoryTight(2, null)).toBe(false);
-    const r = await readHeavyLimit({ pressure: async () => 2, vmStat: async () => { throw new Error('no'); }, load: calm, room });
-    expect(r).toEqual({ limit: 4, why: 'calm' });
+    expect(await read(null)).toEqual({ limit: 4, why: 'calm' });
+    expect(await read(1, async () => { throw new Error('no'); })).toEqual({ limit: 4, why: 'calm' });
   });
 });
 

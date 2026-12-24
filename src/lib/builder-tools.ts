@@ -57,8 +57,8 @@ export function formatLoad(l: MachineLoad): string {
 
 /**
  * Why the heavy limit is what it is at one reading: the machine's own room (`calm`), a load past
- * the cores (`busy`, at most {@link HEAVY_SLOT_FLOOR}), past twice the cores (`saturated`, 1), no
- * memory for one more step without swapping (`tight`, 1), or a hard stop (`heat`, `memory`: 1, the whole machine, light steps included).
+ * the cores (`busy`, at most {@link HEAVY_SLOT_FLOOR}), past twice the cores (`saturated`, 1),
+ * macOS warning about memory (`tight`, 1), or a hard stop (`heat`, `memory`: 1, the whole machine, light steps included).
  */
 export type LimitWhy = 'calm' | 'busy' | 'saturated' | 'tight' | 'heat' | 'memory';
 export const LIMIT_WHYS: readonly LimitWhy[] = ['calm', 'busy', 'saturated', 'tight', 'heat', 'memory'];
@@ -207,7 +207,7 @@ const CORES_PER_SLOT = 2;
 /** The whole machine's share per check, and the room a new check needs right now. */
 const TOTAL_GB_PER_SLOT = 4;
 /** 2 -> 1.5 (owner, 2026-11-29: the line waited with the Mac idle enough). Measured here: 4 GB free = 2 slots either way; it matters below 4 GB. */
-export const FREE_GB_PER_SLOT = 1.5;
+const FREE_GB_PER_SLOT = 1.5;
 
 export interface MachineRoom { cores?: number; totalGb?: number; availGb?: number | null; held?: number }
 

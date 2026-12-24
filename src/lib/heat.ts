@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { freemem, homedir } from 'node:os';
-import { FREE_GB_PER_SLOT, HEAVY_SLOT_FLOOR, clampHeavyLimit, heavySlotDir, heavySlotsHeld, machineLoad, machineStepLimit, type LimitReading, type MachineLoad, type MachineRoom } from './builder-tools.js';
+import { HEAVY_SLOT_FLOOR, clampHeavyLimit, heavySlotDir, heavySlotsHeld, machineLoad, machineStepLimit, type LimitReading, type MachineLoad, type MachineRoom } from './builder-tools.js';
 import { HEAT_HOT, type MacThermalState } from './handsfree/mac/contract.js';
 import { readMacState } from './handsfree/mac/session.js';
 import { readThermalState } from './handsfree/mac/thermal.js';
@@ -12,8 +12,9 @@ import { readThermalState } from './handsfree/mac/thermal.js';
  *              an 8-core 16 GB Mac, up to 16 on a big one), plus the fast line's own 2 slots;
  *   busy       1-minute load past the cores: at most 2 (and the fast line's 2);
  *   saturated  load past twice the cores: 1 (owner, 2026-11-21: load 124, six steps at once);
- *   tight      macOS warns about memory AND no room for one more step is left without swapping
- *              ({@link memoryTight}): 1 heavy step, light ones go on (2026-12-24: the app froze);
+ *   tight      macOS itself warns about memory: 1 heavy step, light ones go on (2026-12-24: the
+ *              app froze). Its warning alone decides: counts of free memory misread a starved Mac
+ *              (~2 GB of file cache and 2-4 GB of inactive app memory stay there at 0.1 GB free);
  *   heat, memory  `thermalState` serious or critical, or critical memory pressure: the HARD STOP,
  *              one step for the whole machine, light steps included, running ones counted
  *              (owner, 2026-11-29).
@@ -48,28 +49,6 @@ export function parseVmStat(text: string): number | null {
   return total * Number(size[1]);
 }
 
-/**
- * Memory macOS can hand out WITHOUT swapping, from a `vm_stat` sample: free + purgeable +
- * file-backed pages. {@link parseVmStat} also counts inactive app memory, which only comes free by
- * going to swap, so it read 4-5 GB on 2026-12-24 with swap 95 % full. Null when not a sample.
- */
-export function parseReclaimable(text: string): number | null {
-  const size = /page size of (\d+) bytes/.exec(text);
-  const pages = (label: string): number | null => {
-    const m = new RegExp(`^${label}:\\s+(\\d+)\\.?\\s*$`, 'm').exec(text);
-    return m ? Number(m[1]) : null;
-  };
-  const free = pages('Pages free');
-  const file = pages('File-backed pages');
-  if (!size || free === null || file === null) return null;
-  return (free + file + (pages('Pages purgeable') ?? 0)) * Number(size[1]);
-}
-
-/** Both must hold: the kernel's own warning (a full swap alone is no sign), and less room than one step takes. */
-export function memoryTight(pressure: number | null, reclaimableGb: number | null): boolean {
-  return pressure !== null && pressure >= MEMORY_PRESSURE_WARN && reclaimableGb !== null && reclaimableGb < FREE_GB_PER_SLOT;
-}
-
 type LoadLevel = Pick<MachineLoad, 'busy' | 'saturated'>;
 const CALM_LOAD: LoadLevel = { busy: false, saturated: false };
 
@@ -89,19 +68,17 @@ export function heavyLimitFor(level: MacThermalState | null, memoryCritical = fa
   return heavyLimitReading(level, memoryCritical, slots, load).limit;
 }
 
-interface Memory { availGb: number | null; reclaimableGb: number | null }
-
-/** Free memory the way `capacity.ts` counts it, and what is free without swapping (macOS only), in GB; null when it cannot be read. */
-async function readMemory(vmStat?: () => Promise<string>): Promise<Memory> {
-  if (!vmStat && process.env.VITEST) return { availGb: null, reclaimableGb: null };
-  if (!vmStat && process.platform !== 'darwin') return { availGb: freemem() / 1024 ** 3, reclaimableGb: null };
+/** Free memory the way `capacity.ts` counts it, in GB; null when it cannot be read. */
+async function readAvailGb(vmStat?: () => Promise<string>): Promise<number | null> {
+  if (!vmStat && process.env.VITEST) return null;
+  if (!vmStat && process.platform !== 'darwin') return freemem() / 1024 ** 3;
   const read = vmStat ?? (() => new Promise<string>((done, fail) => {
     execFile('/usr/bin/vm_stat', { timeout: 2000 }, (err, out) => { if (err) fail(err); else done(String(out)); });
   }));
-  let sample: string;
-  try { sample = await read(); } catch { return { availGb: null, reclaimableGb: null }; }
-  const gb = (bytes: number | null): number | null => (bytes === null ? null : bytes / 1024 ** 3);
-  return { availGb: gb(parseVmStat(sample)), reclaimableGb: gb(parseReclaimable(sample)) };
+  try {
+    const bytes = parseVmStat(await read());
+    return bytes === null ? null : bytes / 1024 ** 3;
+  } catch { return null; }
 }
 
 /**
@@ -161,11 +138,11 @@ export interface HeavyLimitDeps { pressure?: () => Promise<number | null>; vmSta
 
 /** The heavy-step limit at the current reading, with its cause (what `builder heavy` / `builder test` use). */
 export async function readHeavyLimit(deps: HeavyLimitDeps = {}): Promise<LimitReading> {
-  const [level, pressure, mem] = await Promise.all([
-    readHeatLevel(), deps.pressure ? deps.pressure() : readMemoryPressure(), readMemory(deps.vmStat),
+  const [level, pressure, availGb] = await Promise.all([
+    readHeatLevel(), deps.pressure ? deps.pressure() : readMemoryPressure(), readAvailGb(deps.vmStat),
   ]);
-  const slots = machineStepLimit({ ...deps.room, availGb: mem.availGb, held: heavySlotsHeld(heavySlotDir()) });
-  return heavyLimitReading(level, pressure === MEMORY_PRESSURE_CRITICAL, slots, deps.load ?? machineLoad(), memoryTight(pressure, mem.reclaimableGb));
+  const slots = machineStepLimit({ ...deps.room, availGb, held: heavySlotsHeld(heavySlotDir()) });
+  return heavyLimitReading(level, pressure === MEMORY_PRESSURE_CRITICAL, slots, deps.load ?? machineLoad(), pressure !== null && pressure >= MEMORY_PRESSURE_WARN);
 }
 
 /** The heavy-step limit at the current reading. */
