@@ -231,6 +231,7 @@ import { readAgentUiSettings } from './launcher.js';
 import { linkedWritableRoots } from '../../lib/t3-bridge/roots.js';
 import { CODEX_THREAD_RE } from '../../lib/t3-bridge/codex-threads.js';
 const isCodexThreadId = (id: string): boolean => CODEX_THREAD_RE.test(id);
+import { workBesidesStep } from '../child-shells.js';
 import { registerParkable, parkFocusGraceMs, PARK_ANSWER_MS, type ParkOptions, type ParkOutcome } from '../chat-park.js';
 import {
   isLoopback, isSameOriginStrict, isCrossSiteRequest, requireLocalDesktop, requireOwnerWindow, rejectUpgrade, resolveVaultProjectRoot, projectRootOf,
@@ -4776,7 +4777,7 @@ export function startChatSession(
       open: () => (isSuperChild(chatRegistryId) ? backgroundTasks : 0),
       waiting: () => isSuperChild(chatRegistryId) && backgroundTasks > 0 && heavyStepOf(getChat(chatRegistryId)) !== null,
       note: (step) => noteHeavyStep(chatRegistryId, step),
-      besides: () => { const e = getChat(chatRegistryId); return parkBackgroundCount(e ? { ...e, heavyStep: undefined } : e, backgroundTasks); },
+      besides: () => workBesidesStep(getChat(chatRegistryId), backgroundTasks),
     } } : {}),
     idleSince: () => Math.max(spawnedAt, live.lastTurnEndedAt ?? 0),
     focusedAt: () => focusedAt,

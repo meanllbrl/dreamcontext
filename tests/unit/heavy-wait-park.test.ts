@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { BACKGROUND_SILENT_MS, HEAVY_SEEN_MS, _resetChatRegistry, getChat, heavyStepLeft, noteHeavyStep, openBackground, parkBackgroundCount, registerChat, type HeavyStep } from '../../src/lib/assistant/chat-registry.js';
-import { heavyStepUnder, parseTable } from '../../src/server/child-shells.js';
+import { heavyStepShells, heavyStepUnder, parseTable, workBesidesStep } from '../../src/server/child-shells.js';
 import { _resetChatParkForTests, registerParkable, sweepOnce, type Parkable, type SweepDeps } from '../../src/server/chat-park.js';
 import { noteSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
@@ -37,6 +37,32 @@ describe('heavyStepUnder', () => {
     expect(heavyStepUnder(parseTable(LOOP), 555)).toBeNull();
     const named = ['100 1 claude', '101 100 /bin/zsh -c dreamcontext builder heavy -- npx tsc; sleep 9999', '102 101 sleep 9999'].join('\n');
     expect(heavyStepUnder(parseTable(named), 100)).toBeNull();
+  });
+});
+
+describe('the work besides the step (what a critical park may not kill)', () => {
+  const now = Date.parse('2026-12-24T00:45:00Z');
+  const fresh = () => now - 5_000; // every shell prints: `--wait` says "still running" on each slice
+  const loop = 'while dreamcontext builder heavy --wait hmy0o578bkiepae; do :; done';
+  const table = [
+    '100 1 claude', `101 100 /bin/zsh -c eval '${loop}'`, `102 101 ${NODE} builder heavy --wait hmy0o578bkiepae`,
+    '110 100 /bin/zsh -c eval \'npm run build:site\'', '111 110 node build.js', RUNNER,
+  ].join('\n');
+  const shell = (id: string, command?: string) => ({ id, type: 'local_bash', ...(command ? { command } : {}), output: `/t/${id}`, since: new Date(now - 60_000).toISOString() });
+  const entry = (shells: ReturnType<typeof shell>[], rows = table) => ({
+    backgroundTasks: shells.length, backgroundShells: shells, heavyStep: { at: now, id: 'hmy0o578bkiepae', shells: heavyStepShells(parseTable(rows), 100) },
+  }) as never;
+  it('review: a wait that prints is the step itself, never other work', () => {
+    expect(workBesidesStep(entry([shell('w', loop)]), 1, now, fresh)).toBe(0);
+    // The roster named no command: the only open shell is the one the step hangs under.
+    expect(workBesidesStep(entry([shell('w')]), 1, now, fresh)).toBe(0);
+  });
+  it('a real build beside it still counts, and so does a shell nothing can tell apart', () => {
+    expect(workBesidesStep(entry([shell('w', loop), shell('b', 'npm run build:site')]), 2, now, fresh)).toBe(1);
+    expect(workBesidesStep(entry([shell('w'), shell('b')]), 2, now, fresh)).toBe(2);
+  });
+  it('an agent beside it still counts', () => {
+    expect(workBesidesStep(entry([shell('w', loop), { ...shell('a'), type: 'local_agent' }]), 2, now, fresh)).toBe(1);
   });
 });
 

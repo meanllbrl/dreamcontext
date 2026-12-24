@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { isDelegatedSuperChild } from '../lib/super/store.js';
 import { readMemoryCritical } from '../lib/heat.js';
-import { heavyStepUnder, parseTable } from './child-shells.js';
+import { heavyStepShells, heavyStepUnder, parseTable } from './child-shells.js';
 import {
   SOFT_AVAIL_MEM_GB, SOFT_DISK_GB, SOFT_SWAP_SHARE,
   machineRoom, readCapacityFactsFresh, type CapacityFacts, type MachineLimit, type MachineRoom,
@@ -76,7 +76,7 @@ export interface HeavyWait {
   open: () => number;
   /** A heavy step was seen under it lately. */
   waiting: () => boolean;
-  note: (step: { at: number; id?: string; what?: string }) => void;
+  note: (step: { at: number; id?: string; what?: string; shells?: string[][] }) => void;
   /** Its background work when the heavy step is left out (what a critical park may not kill). */
   besides: () => number;
 }
@@ -563,7 +563,7 @@ async function noteHeavySteps(deps: SweepDeps): Promise<Set<string>> {
   const rows = parseTable(table);
   for (const p of waiting) {
     const step = heavyStepUnder(rows, p.pid!);
-    if (step) { p.heavy!.note({ at: deps.now(), ...step }); seen.add(p.id); }
+    if (step) { p.heavy!.note({ at: deps.now(), ...step, shells: heavyStepShells(rows, p.pid!) }); seen.add(p.id); }
   }
   return seen;
 }

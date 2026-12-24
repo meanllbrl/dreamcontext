@@ -539,8 +539,9 @@ export interface BackgroundShell {
  *  and a watch that has nothing to say for that long is not what the child waits on. */
 export const BACKGROUND_SILENT_MS = 10 * 60_000;
 
-/** A heavy step a chat waits on or runs: its check id (`--wait h…`) and its command, when known. */
-export interface HeavyStep { at: number; id?: string; what?: string }
+/** A heavy step a chat waits on or runs: its check id (`--wait h…`) and its command, when known.
+ *  `shells`: the command lines each step seen hangs under, one list per shell (child-shells.ts). */
+export interface HeavyStep { at: number; id?: string; what?: string; shells?: string[][] }
 
 /** How long one sighting of a heavy step holds. The park sweep looks every minute; a `--wait` loop
  *  has a gap between two calls, and a look can be late on a loaded Mac. */

@@ -1261,7 +1261,8 @@ export interface SuperQueueItem {
    *  and the server could not bring it back: no result, the Super resumes it. Never on another kind. */
   cut?: true;
   /** A `gone` whose process the APP closed (a park, never the child's own end): why, and the heavy
-   *  step it was waiting on or running then, which may go on without it. Never on another kind. */
+   *  step it was waiting on or running then, which may go on without it. On a `parked` (its card waits on
+   *  the owner) only when a step was left. Never on another kind. */
   stopped?: SuperStopped;
   /** An `owed` item's debts (`SuperOwed.id`), fixed when it was queued. */
   owed?: string[];

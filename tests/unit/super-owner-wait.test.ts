@@ -37,7 +37,7 @@ import {
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState } from '../../src/lib/super/store.js';
 import { DONE_SETTLE_MS, STALE_SWEEP_MS, emptySuperState, type SuperState } from '../../src/lib/super/types.js';
 import {
-  BACKGROUND_DONE_LINE, BACKGROUND_WAKE_MS, CUT_LINE, STEP_LEFT_LINE, backgroundBusy, openShellCount, OWNER_WAIT_LINE, noteChatStarted, noteChildEnding, setCutChildResumer, _resetSuperInbox, _superInboxDrained, attachSuperInbox,
+  BACKGROUND_DONE_LINE, BACKGROUND_WAKE_MS, CUT_LINE, STEP_LEFT_LINE, PARKED_LINE, PARKED_STEP_LINE, backgroundBusy, openShellCount, OWNER_WAIT_LINE, noteChatStarted, noteChildEnding, setCutChildResumer, _resetSuperInbox, _superInboxDrained, attachSuperInbox,
   noteChildParking, reconcileRows, startSuperInbox, superQueueHead, superTurnEnded, syncOwnerDraft, writeSuper, type SuperEventFrame, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { _resetSuperSends, answeredBy, noteSuperSend, ownerCardsIn, refusalWait, refusalWaitId, stalledWait } from '../../src/lib/super/owner-wait.js';
@@ -446,6 +446,24 @@ describe('a child waiting on the owner is never done', { timeout: 60_000 }, () =
     expect((await state()).children.c1.row).toBe('waiting');
     expect(delivered.map((d) => d.text).join('\n')).toMatch(/child=c1 event=parked wait=run/);
     expect(delivered.map((d) => d.text).join('\n')).not.toMatch(/event=gone/);
+  });
+
+  it('review: PARKED with a card open AND a heavy step: the event names the step and asks for a resume, the child is told', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    say(hs[0], fence(RUN));
+    hs[0].observe({ type: 'result' });
+    await drain();
+    noteChildParking('c1', { reason: 'memory-critical', step: { id: 'hmy0o578bkiepae', what: 'npm run install:cut' } });
+    hs[0].exited();
+    await advance(60_000);
+    expect((await ofKind('owner', 'c1')).filter((q) => q.state !== 'done')).toHaveLength(1);
+    expect(await ofKind('gone', 'c1')).toHaveLength(0);
+    const text = delivered.map((d) => d.text).join('\n');
+    expect(text).toMatch(/child=c1 event=parked wait=run stopped=low-memory heavy=hmy0o578bkiepae/);
+    expect(text).toContain('Its heavy step: npm run install:cut');
+    expect(text).toContain(PARKED_STEP_LINE);
+    expect(text).not.toContain(PARKED_LINE);
+    expect((await readOutbox(root)).some((i) => i.child === 'c1' && i.text === STEP_LEFT_TEXT)).toBe(true);
   });
 
   // Owner 15 Nov (kart-alta-yapisma-2): a gone child's ▶ Run stood live in Waiting on you after

@@ -165,6 +165,19 @@ describe('super resume reopens without a sleeping window', () => {
     expect((await readSuperState(root)).children.c1).toMatchObject({ row: 'working', resuming: expect.any(Number) });
   });
 
+  it('review: another turn (his card, a send) does not make the kept step line moot, its own arrival does', async () => {
+    await keepWorkAcrossRelaunch(root, ['c1'], Date.now(), STEP_LEFT_TEXT);
+    const file = join(dir, 'turns.jsonl');
+    const line = (text: string) => `${JSON.stringify({ type: 'user', timestamp: new Date(Date.now() + 1000).toISOString(), message: { role: 'user', content: text } })}\n`;
+    const deps = { isIdle: () => false, isChild: () => true, superToken: () => null, transcript: () => file, send: async () => null };
+    writeFileSync(file, line('[ran in chat] ok'));
+    await pumpOutbox(root, undefined, deps);
+    expect(await readOutbox(root)).toHaveLength(1);
+    writeFileSync(file, line('[ran in chat] ok') + line(STEP_LEFT_TEXT));
+    await pumpOutbox(root, undefined, deps);
+    expect(await readOutbox(root)).toEqual([]);
+  });
+
   it('a send while a resume is on its way goes in as usual once the child is up', async () => {
     _setSendWakePollForTests(20);
     noteResuming('c1', true);

@@ -691,7 +691,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(q.wakeTold === true && (isRequest || isReply || isThreadJob || !!team) ? { wakeTold: true as const } : {}),
       ...(owedAt !== undefined && owedAt >= 0 ? { owedAt } : {}),
       ...(q.kind === 'gone' && q.cut === true ? { cut: true as const } : {}),
-      ...(q.kind === 'gone' ? cleanStopped(q.stopped) : {}),
+      ...(q.kind === 'gone' || q.kind === 'parked' ? cleanStopped(q.stopped) : {}),
       ...(owedIds.length ? { owed: owedIds } : {}),
       ...(mirrorOf ? { of: mirrorOf } : {}),
       // An own item (K1) is a question, a permission or an owner wait of the record's own session.

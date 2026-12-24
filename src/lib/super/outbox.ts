@@ -308,7 +308,8 @@ async function mootInTranscript(path: string | null, item: OutboxItem): Promise<
   if (item.first) return anyTurnInTranscript(path, item.at);
   const texts = await userTextsSince(path, item.at);
   // A slash command's echo (`/model` on resume) is no answer either.
-  return RELAUNCH_TEXTS.has(item.text)
+  // The step note is about one thing no other turn says (his card's result, a send): only itself.
+  return RELAUNCH_TEXTS.has(item.text) && item.text !== STEP_LEFT_TEXT
     ? texts.some((t) => !/^\s*<(command-name|local-command-[a-z]+|task-notification)>/.test(t))
     : texts.some((t) => t.trim() === item.text.trim());
 }
