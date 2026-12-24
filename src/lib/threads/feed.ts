@@ -860,6 +860,8 @@ function scanAll(opts: FeedOptions): { built: Built[]; failed: string[] } {
     // as a hidden line, which it cannot be unless it is read. Only exposed vaults can fail on it.
     try {
       const key = `${v.name}\0${v.path}`;
+      // The same line twice in a hand-edited registry is one project: `roots` and `kept` stay in step.
+      if (kept.has(key)) continue;
       kept.set(key, scanVault(v, home, pass, before?.get(key)));
       roots.push(root);
     } catch {

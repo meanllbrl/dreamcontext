@@ -4,7 +4,7 @@
  * nothing is ever answered stale or across views. Invented projects only.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -181,4 +181,13 @@ it('one folder registered under two names answers for both, as a hand-edited reg
   appendPostEntry(orbit, '_super', { title: 'Orbit post', text: '', now: at(20), home });
   register({ [ORBIT]: orbit, 'Orbit Again': orbit });
   for (let i = 0; i < 2; i++) expect(feed().map((p) => p.project).sort()).toEqual(['Orbit Again', ORBIT]);
+});
+
+it('the same registry line twice is one project, not a crash', () => {
+  appendPostEntry(orbit, '_super', { title: 'Orbit post', text: '', now: at(20), home });
+  const reg = join(home, '.dreamcontext', 'vaults.json');
+  register({ [ORBIT]: orbit });
+  const one = JSON.parse(readFileSync(reg, 'utf-8'));
+  writeFileSync(reg, JSON.stringify({ ...one, vaults: [...one.vaults, ...one.vaults] }));
+  for (let i = 0; i < 2; i++) expect(feed().map((p) => p.project)).toEqual([ORBIT]);
 });
