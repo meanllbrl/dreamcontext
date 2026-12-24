@@ -73,6 +73,17 @@ describe('a removal that was cut off', () => {
     expect(listed()).toBe(false);
   });
 
+  it('a record finished while the round waited never deletes the new worktree at that path', async () => {
+    await expect(removeWorktreeDurably({ repoPath: repo, path: wt, home, remove: cutOff('a.txt') })).rejects.toThrow();
+    await finishPendingRemovals({ home, busy: async () => {
+      await removeWorktreeDurably({ repoPath: repo, path: wt, home });
+      g(repo, 'worktree', 'add', '-q', wt, 'super/x');
+      return null;
+    } });
+    expect(existsSync(join(wt, 'a.txt'))).toBe(true);
+    expect(listed()).toBe(true);
+  });
+
   it('keeps a file written after it was cut off', async () => {
     await expect(removeWorktreeDurably({ repoPath: repo, path: wt, home, remove: cutOff('a.txt') })).rejects.toThrow();
     await new Promise((r) => setTimeout(r, 20));

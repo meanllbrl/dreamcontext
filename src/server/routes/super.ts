@@ -4851,6 +4851,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       else if (!co.elsewhere && !co.worktree && co.branch) {
         startStep('worktree');
         const r = await reattachChildWorktree({ projectRoot: dirname(root), child: ch, removing: removingWorktrees(), seedLater: true });
+        // Never a child on top of a removal: what it wrote there would be deleted with it.
+        if ('why' in r && ch.worktree && (removingWorktrees().has(ch.worktree) || pendingRemoval(ch.worktree))) {
+          refuse(res, 409, 'removing', `${r.why}; ${ch.worktree} is still being removed: resume it again once \`super worktree list\` no longer shows it`);
+          return;
+        }
         if ('why' in r) worktreeNote = `resumed without its worktree: ${r.why}`;
         else reattached = r;
       } else if (co.worktree && co.branch && co.repo) {

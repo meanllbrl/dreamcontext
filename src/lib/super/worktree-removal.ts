@@ -80,6 +80,13 @@ export function pendingRemoval(path: string, home: string = homedir()): boolean 
   return running.has(path) || running.has(key(path)) || readRecord(path, home) !== null;
 }
 
+async function writeRecord(record: RemovalRecord, home: string): Promise<void> {
+  await fsp.mkdir(recordsDir(home), { recursive: true });
+  const file = recordFile(record.path, home);
+  await fsp.writeFile(`${file}.tmp`, JSON.stringify(record));
+  await fsp.rename(`${file}.tmp`, file);
+}
+
 const forget = (path: string, home: string) => fsp.rm(recordFile(path, home), { force: true });
 
 const exists = async (p: string) => { try { await fsp.lstat(p); return true; } catch { return false; } };
@@ -123,8 +130,10 @@ async function finish(r: RemovalRecord, home: string): Promise<void> {
       const now = await status(r.path);
       // Whole and clean again (restored, or nothing was deleted): an ordinary removal, git checks.
       if (now?.clean && (await git(r.path, ['symbolic-ref', '--quiet', 'HEAD'])).code === 0) {
-        await forget(r.path, home);
+        // A record of its own, so THIS removal can be cut off and finished too.
+        await writeRecord({ ...r, startedAt: Date.now() }, home);
         const done = await git(r.repoPath, ['worktree', 'remove', r.path], { timeoutMs: REMOVE_TIMEOUT_MS });
+        if (done.code === 0 || done.code === 128) await forget(r.path, home);
         if (done.code !== 0) throw new RemovalFailed('git_failed', `git worktree remove: ${done.stderr.trim().slice(0, 300) || `exit ${done.code}`}; ask again`);
         return;
       }
@@ -173,11 +182,7 @@ export function removeWorktreeDurably(o: {
     if (started) return finish(started, home);
     const st = await fsp.lstat(o.path).catch(() => null);
     if (st?.isDirectory() && underRoot(o.path, home)) {
-      await fsp.mkdir(recordsDir(home), { recursive: true });
-      const record: RemovalRecord = { path: o.path, repoPath: o.repoPath, startedAt: checkedAt, ino: st.ino };
-      const file = recordFile(o.path, home);
-      await fsp.writeFile(`${file}.tmp`, JSON.stringify(record));
-      await fsp.rename(`${file}.tmp`, file);
+      await writeRecord({ path: o.path, repoPath: o.repoPath, startedAt: checkedAt, ino: st.ino }, home);
     }
     // No --force: git itself refuses a tree with changes or untracked files.
     const r = await (o.remove ?? ((repo, path) => git(repo, ['worktree', 'remove', path], { timeoutMs: REMOVE_TIMEOUT_MS })))(o.repoPath, o.path);
@@ -207,8 +212,13 @@ export async function finishPendingRemovals(o: { home?: string; only?: string; b
       if (!r) { await forget(raw.path, home); continue; }
       const why = o.busy ? await o.busy(r.path) : null;
       if (why) { out.failed.push({ path: r.path, message: `kept: ${why}` }); continue; }
-      await once(r.path, () => finish(r, home));
-      out.removed.push(r.path);
+      // Read AGAIN after that wait: finished meanwhile, a new worktree may stand at this path.
+      await once(r.path, async () => {
+        const now = readRecord(r.path, home);
+        if (!now) return;
+        await finish(now, home);
+        out.removed.push(now.path);
+      });
     } catch (err) {
       out.failed.push({ path: raw.path, message: (err as Error).message });
     }

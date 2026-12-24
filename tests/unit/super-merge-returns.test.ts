@@ -145,6 +145,21 @@ describe('super worktree remove / list (K5, K7)', () => {
     expect(existsSync(a.path)).toBe(false);
   });
 
+  it('a resume is refused while its worktree is half removed and cannot be finished', { timeout: 60_000 }, async () => {
+    const { removeWorktreeDurably } = await import('../../src/lib/super/worktree-removal.js');
+    const a = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'a', home });
+    commitIn(a.path, 'a.txt');
+    await expect(removeWorktreeDurably({ repoPath: repo, path: a.path, home, remove: async () => { rmSync(join(a.path, 'a.txt')); return { code: 1, stdout: '', stderr: '' }; } })).rejects.toThrow();
+    await new Promise((r) => setTimeout(r, 20));
+    writeFileSync(join(a.path, 'late.txt'), 'work');
+    const { call, state } = await harness({ a: { worktree: a.path, branch: a.branch, repo: 'product', endedAt: 2 } });
+    mkdirSync(join(home, '.claude', 'projects', 'product'), { recursive: true });
+    writeFileSync(join(home, '.claude', 'projects', 'product', 'a.jsonl'), '{}\n');
+    const r = await call('resume', { child: 'a' });
+    expect(r.status, JSON.stringify(r.json)).toBe(409);
+    expect((await state()).children.a.endedAt).toBe(2);
+  });
+
   it('review r2: a worktree moved to fix/x removed by the verb records movedTo; the next merge refuses naming fix/x instead of merging super/<slug> alone', { timeout: 60_000 }, async () => {
     const a = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'a', home });
     commitIn(a.path, 'a.txt');
