@@ -177,7 +177,7 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
   background: var(--color-accent-soft); color: var(--color-accent-ink); box-shadow: 0 0 0 2px var(--color-bg);
 }
 .threads-window .th-av--owner { background: var(--color-graphite); color: var(--color-snow); }
-.threads-window .th-tint-0, .threads-window .th-mface.th-tint-0 { background: var(--agent-tint-0); }
+.threads-window .th-tint-0 { background: var(--agent-tint-0); }
 .threads-window .th-tint-1 { background: var(--agent-tint-1); }
 .threads-window .th-tint-2 { background: var(--agent-tint-2); }
 .threads-window .th-tint-3 { background: var(--agent-tint-3); }
@@ -261,22 +261,6 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window .th-mi-a { font-weight: var(--font-weight-semibold); font-size: var(--font-size-base); }
 .threads-window .th-mi-b { font-size: var(--font-size-xs); color: var(--color-text-secondary); margin-top: 2px; line-height: 1.4; }
 .threads-window .th-mi-k { margin-left: auto; font-size: var(--font-size-xs); color: var(--color-text-tertiary); padding-top: 2px; white-space: nowrap; }
-
-/* ── The `@` picker faces (the Composer draws the rows) ──────────────────────────────────── */
-.th-mface {
-  width: 20px; height: 20px; border-radius: var(--radius-sm); display: inline-flex; align-items: center; justify-content: center;
-  font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); color: var(--color-text-on-brand);
-}
-.th-mface--gem { background: var(--color-accent-soft); color: var(--color-accent-ink); }
-.th-mface[data-unavailable] { opacity: .5; }
-.th-mface.th-tint-0 { background: var(--agent-tint-0); }
-.th-mface.th-tint-1 { background: var(--agent-tint-1); }
-.th-mface.th-tint-2 { background: var(--agent-tint-2); }
-.th-mface.th-tint-3 { background: var(--agent-tint-3); }
-.th-mface.th-tint-4 { background: var(--agent-tint-4); }
-.th-mface.th-tint-5 { background: var(--agent-tint-5); }
-.th-mface.th-tint-6 { background: var(--agent-tint-6); }
-.th-mface.th-tint-7 { background: var(--agent-tint-7); }
 
 /* ── Dialogs (Create a channel, channel details) ─────────────────────────────────────────── */
 .threads-window .th-scrim {
