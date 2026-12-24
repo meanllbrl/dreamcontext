@@ -88,6 +88,9 @@ describe('the waiting session', () => {
     // A take that failed never holds the live chat back: nothing would end that wait.
     const composer = readFileSync('dashboard/src/components/sleepy/chat/Composer.tsx', 'utf8');
     expect(composer).toMatch(/const holdsTake = [^\n]*\(!session\.waits && !!voice\.audio && \(voice\.state === 'garbled' \|\| voice\.state === 'error'\)\)/);
+    // A send waiting for its file's upload holds it as well, until the message is in the queue.
+    expect(composer).toMatch(/const holdsTake = \(!!session\.waits && awaitingUpload\) \|\| /);
+    expect(composer).toMatch(/setAwaitingUpload\(false\);\n\s+try \{ commit\(mode\); \}/);
   });
 
   it('what he sends is held as his bubble, never dropped', () => {

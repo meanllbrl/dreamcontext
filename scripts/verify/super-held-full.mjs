@@ -7,9 +7,10 @@
  * globex's Super row is clicked while every `/super/state` answer of globex is HELD, then let go:
  *   - held: the list reaches the composer, the composer stands at the pane's foot and takes text;
  *   - a message sent meanwhile shows as his bubble and goes out once, after the answer;
- *   - at the answer: the draft, the caret and the row he reads stay where they were.
+ *   - at the answer: the draft, the caret and the row he reads stay where they were;
+ *   - sent while its picture still uploads, the answer first: it goes out once, with the picture.
  *
- *   npm run build && node scripts/verify/super-held-full.mjs   (CLI_PATH=<other dist/index.js>, ENGINES=chromium,webkit)
+ *   npm run build && node scripts/verify/super-held-full.mjs   (CLI_PATH=<other dist/index.js>, ENGINES=chromium,webkit, UPLOAD_ONLY=1)
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -27,7 +28,7 @@ const { ok, result, summary } = reporter();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end;) { try { if (await fn()) return true; } catch { /* again */ } await sleep(100); } return false; };
 
-async function run(engine) {
+async function run(engine, upload = false) {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'dc-held-')));
   const home = join(scratch, 'home');
   const frames = join(scratch, 'frames.ndjson');
@@ -107,6 +108,32 @@ process.stdin.on('end', () => process.exit(0));
         rows: scroll?.querySelectorAll('[data-item-id]').length ?? 0, first: first?.textContent?.slice(0, 40) ?? null, at: first ? Math.round(first.getBoundingClientRect().top - fold) : null, end: scroll ? Math.round(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight) : null };
     });
     ok(`${engine}: the kept conversation is on screen while the answer is held`, await until(async () => (await box())?.rows > 5), JSON.stringify(await box()));
+    if (upload) {
+      let uploaded = () => {}; const dropGate = new Promise((r) => { uploaded = r; }); let dropping = false;
+      await page.route('**/api/agent/drop**', async (r) => { dropping = true; await dropGate; await r.continue().catch(() => {}); });
+      const input = page.locator('.project-instance:not([hidden]) .super-centre-clip .chat-cmp-input');
+      await input.click();
+      await input.evaluate((el) => {
+        const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+        const dt = new DataTransfer();
+        dt.items.add(new File([bytes], 'shot.png', { type: 'image/png' }));
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      });
+      ok(`${engine}: upload: the picture is on its way`, await until(async () => dropping, 5000));
+      await page.keyboard.type('Look at this picture');
+      await page.keyboard.press('Enter');
+      release();
+      await sleep(2500);
+      const got = () => (existsSync(frames) ? readFileSync(frames, 'utf-8').split('\n') : []).filter((l) => l.includes('Look at this picture') && !/\bowed=\S+ kind=/.test(l));
+      ok(`${engine}: upload: nothing goes out without its picture`, got().length === 0, got().join('\n').slice(0, 1000));
+      uploaded();
+      ok(`${engine}: upload: the message reaches the Super by itself`, await until(async () => got().length > 0, 12_000), JSON.stringify(await box()));
+      await sleep(2000);
+      ok(`${engine}: upload: once, with its picture`, got().length === 1 && got()[0].includes('shot'), got().join('\n').slice(0, 1000));
+      ok(`${engine}: upload: the box is empty after it`, await until(async () => (await box())?.value === '', 5000), JSON.stringify(await box()));
+      ok(`${engine}: upload: no page crash`, crashes.length === 0, crashes.join('\n'));
+      return;
+    }
     await sleep(1200);
     const held = await box();
     await page.screenshot({ path: join(SHOTS, `${engine}-loading.png`) });
@@ -155,6 +182,6 @@ process.stdin.on('end', () => process.exit(0));
     rmSync(scratch, { recursive: true, force: true });
   }
 }
-for (const engine of ENGINES) { console.log(`· ${engine} · ${CLI}`); await run(engine).catch((e) => ok(`${engine}: ran to the end`, false, e.stack)); }
+for (const engine of ENGINES) { console.log(`· ${engine} · ${CLI}`); for (const upload of process.env.UPLOAD_ONLY ? [true] : [false, true]) await run(engine, upload).catch((e) => ok(`${engine}: ran to the end`, false, e.stack)); }
 console.log(summary());
 process.exit(result.fails.length ? 1 : 0);

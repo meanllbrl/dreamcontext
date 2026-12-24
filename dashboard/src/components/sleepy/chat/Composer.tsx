@@ -2575,8 +2575,9 @@ export function Composer({
   const bubbleSaysIt = !!voice.audio && voice.audio === bubbleAudio && (voice.state === 'transcribing' || voice.state === 'garbled' || voice.state === 'error');
   // After the effect that publishes the bubbles: a take that became one is on the bus before this lets go.
   // A waiting chat (`waits`) is held only while the take runs: one that failed is kept with its
-  // recording and offered again in the live chat, which must not wait for it.
-  const holdsTake = !bubbleSaysIt && (voice.state === 'recording' || voice.state === 'transcribing' || (!session.waits && !!voice.audio && (voice.state === 'garbled' || voice.state === 'error')));
+  // recording and offered again in the live chat, which must not wait for it. A send that waits for
+  // its file's upload holds it too: the switch would drop that send without a word.
+  const holdsTake = (!!session.waits && awaitingUpload) || !bubbleSaysIt && (voice.state === 'recording' || voice.state === 'transcribing' || (!session.waits && !!voice.audio && (voice.state === 'garbled' || voice.state === 'error')));
   useEffect(() => { session.holdsTake?.(holdsTake); }, [session, holdsTake]);
   /** The recorder's one line for a streamed take. */
   const recStatus = !voice.link ? null

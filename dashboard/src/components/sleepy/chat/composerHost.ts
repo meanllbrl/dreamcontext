@@ -120,7 +120,8 @@ export interface ComposerHost {
    *  untouched): its frame carries `voice: true`, so the Super Agent answers aloud (K1). */
   armSpoken?(text: string): void;
   /** The microphone holds a take of his for this box (being recorded, written out into the box, or
-   *  kept with Try again): true until it is a bubble, a chip or words. */
+   *  kept with Try again): true until it is a bubble, a chip or words. In a waiting chat (`waits`)
+   *  also a send that waits for its file's upload. */
   holdsTake?(on: boolean): void;
   /** A message written with exactly this text is the dictated take `ref`, sent unchanged: its
    *  frame carries `voiceTake`, so the agent may retranscribe it (`dreamcontext voice retry`). */
