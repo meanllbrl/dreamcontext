@@ -121,7 +121,10 @@ beforeEach(() => {
   resetSuperIndex();
   _resetSuperInbox();
 });
-afterEach(() => {
+afterEach(async () => {
+  // Every test's Super has the same session id, so a write of this test that lands after the reset
+  // puts THIS project back under it, and the next test's message looks for its marks here.
+  await _superInboxDrained();
   _resetSuperInbox();
   rmSync(project, { recursive: true, force: true });
   vi.useRealTimers();
