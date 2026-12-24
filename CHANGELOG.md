@@ -2,6 +2,12 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.20] - 2026-12-24
+
+Local build: an App opened on an Android phone can be installed from its own page.
+
+- **Install an App on Android from the App itself.** After opening an App on your Android phone, the browser menu no longer says "This app cannot be installed". The App is added with its name and icon.
+
 ## [0.50.19] - 2026-12-24
 
 Local build: a replaced Telegram bot no longer makes the new one miss messages.
