@@ -139,7 +139,8 @@ import type { ThreadPress } from './super/SuperAgenda';
 import { holdSidebarCollapsed as holdClassicSidebar } from '../../hooks/useSidebarCollapse';
 import { readDeviceShell, readShellModeFrozen, useIsNewShell } from '../../lib/uxMode';
 import { mirrorSweep, superTap } from './phoneList';
-import { mirrorWakeOf, setMirrorWake, wakeSuperOnMac } from './superWake';
+import { lostMirrorStep, mirrorWakeOf, setMirrorWake, wakeSuperOnMac } from './superWake';
+import { RECONNECT_CHIP_DELAY_MS, macAnswers } from './chat/reconnectChip';
 import {
   addWindow, adoptWindowOrder, cleanWindowName, dropWindow, freshenWindow, freshWindowName, historyPickPlan, landsOnSuper, moveWindow, renameWindow, initialWindows, joinInto, neighbourOf, parkedHomes, placeTab, pruneParked,
   restoreWindows, rowsByWindow, savePlacement, splitOut, switchWindow, syncMinimized, unparkPanes, updateParked, windowOfTab,
@@ -3133,10 +3134,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const MEMBER_STARTING_SAID_MS = 1_500;
   /** Conversations the phone already started once on its own (the sweep's one auto-wake each). */
   const autoWokeRef = useRef(new Set<string>());
-  const wakePhoneSuper = useCallback((conversationId: string) => {
+  const wakePhoneSuper = useCallback((conversationId: string, superId?: string) => {
     const go = () => {
       setMirrorWake(conversationId, { state: 'starting' });
-      void wakeSuperOnMac(scopedApi).then((r) => {
+      void wakeSuperOnMac(scopedApi, superId).then((r) => {
         if (r === 'off' || r === 'failed') { setMirrorWake(conversationId, { state: r, retry: go }); return; }
         // A start the Mac took that never brings the mirror up (it died on the way) does not say
         // Starting for ever: the record is cleared once the mirror opens, so one still there is stale.
@@ -7393,6 +7394,41 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const tick = window.setInterval(() => { if (check()) window.clearInterval(tick); }, 500);
     return () => window.clearInterval(tick);
   }, [phoneMirror, dropMemberMirrorTab]);
+  // After that first attach: its idle process may end under the open chat. The Mac refuses the
+  // reconnects then, so the phone starts it once, and later offers Start (`lostMirrorStep`). Only
+  // while the Mac answers: a lost link heals by the reconnect alone.
+  useEffect(() => {
+    if (!phoneMirror) return undefined;
+    const { slug, session } = phoneMirror;
+    const statusNow = () => {
+      const meta = sessionListRef.current.find((m) => m.claudeId === session);
+      return meta ? sessions.current.get(meta.id)?.status : undefined;
+    };
+    let opened = false;
+    let downAt = 0;
+    let asking = false;
+    let gone = false;
+    const step = () => lostMirrorStep({
+      status: statusNow(), downMs: Date.now() - downAt, graceMs: RECONNECT_CHIP_DELAY_MS,
+      saying: !!mirrorWakeOf(session) || wakingMirrorsRef.current.has(session), woke: autoWokeRef.current.has(session),
+    });
+    const tick = window.setInterval(() => {
+      const status = statusNow();
+      if (status === 'open') opened = true;
+      if (status !== 'connecting') { downAt = 0; return; }
+      if (!downAt) downAt = Date.now();
+      if (!opened || asking || document.visibilityState === 'hidden' || step() === 'wait') return;
+      asking = true;
+      void macAnswers().then((ok) => {
+        asking = false;
+        if (!ok || gone) return;
+        const act = step();
+        const wake = () => wakePhoneSuper(session, memberSuperId(slug));
+        if (act === 'wake') { autoWokeRef.current.add(session); wake(); } else if (act === 'offer') setMirrorWake(session, { state: 'closed', retry: wake });
+      });
+    }, 1000);
+    return () => { gone = true; window.clearInterval(tick); };
+  }, [phoneMirror, wakePhoneSuper]);
   const phoneToastEl = phoneChatOn ? <PhoneWaitingToast row={phoneChatNav.toast} onOpen={phoneChatNav.openToast} /> : null;
   // Collapsed dock rows — one chip per session, in roster order. Never the Super Agent (it is
   // not a tab; its queue speaks through the hand-over button's dot and the queue head).

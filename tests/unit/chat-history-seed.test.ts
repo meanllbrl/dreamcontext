@@ -92,6 +92,28 @@ describe('the resume seed says when it has landed', () => {
     s.dispose();
   });
 
+  it('words written while an empty past is asked again show once, not from the history and live both (owner 2026-12-24)', async () => {
+    const { RESUME_EMPTY_RETRY_MS } = await import('../../dashboard/src/components/sleepy/chatSession');
+    const sockets: FakeWebSocket[] = [];
+    vi.stubGlobal('WebSocket', class extends FakeWebSocket { constructor(url: string) { super(url); sockets.push(this); } });
+    const s = await open(true, '6f1c2e9a-a001-4a5b-8c9d-0123456789b3');
+    await vi.advanceTimersByTimeAsync(0);
+    release([]);
+    await vi.advanceTimersByTimeAsync(0);
+    const live = (text: string) => sockets[0].onmessage?.({ data: JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } }) });
+    sockets[0].readyState = 1;
+    sockets[0].onopen?.();
+    live('ECHO merhaba');
+    await vi.advanceTimersByTimeAsync(RESUME_EMPTY_RETRY_MS[0]);
+    live('not written down yet');
+    release([{ kind: 'text', text: 'ECHO merhaba', ts: 1 }]);
+    await vi.advanceTimersByTimeAsync(0);
+    const m = s.getModel();
+    expect(m.historyPending).toBeUndefined();
+    expect([...m.history, ...m.items].map((it) => (it as { text?: string }).text)).toEqual(['ECHO merhaba', 'not written down yet']);
+    s.dispose();
+  });
+
   it('a fresh session has nothing pending', async () => {
     const s = await open(false);
     expect(s.getModel().historyPending).toBeUndefined();

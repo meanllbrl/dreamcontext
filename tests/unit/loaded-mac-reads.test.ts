@@ -13,6 +13,7 @@ import { _setOpenLogHomeForTests } from '../../src/lib/window-open-log.js';
 import { _resetTwinLooksForTests, awaitTwinsGone, noteOwnChatExit, noteOwnChatStart, withDeadline } from '../../src/server/orphan-chats.js';
 import { noteChatSocketCut, noteChatSocketOpen, noteSocketRefused, watchChatSocket } from '../../src/server/chat-socket-log.js';
 import { macAnswers } from '../../dashboard/src/components/sleepy/chat/reconnectChip.js';
+import { lostMirrorStep, wakeSuperOnMac } from '../../dashboard/src/components/sleepy/superWake.js';
 
 const A = '0557f4dc-402d-4653-9a7d-fbcf4be98f5f';
 const B = '23bbd17c-4a92-420e-82fd-364656a99687';
@@ -343,5 +344,23 @@ describe('what the phone says while it cannot connect', () => {
     expect(await macAnswers((async () => { throw new Error('offline'); }) as unknown as typeof fetch)).toBe(false);
     const hangs = ((_u: string, o: { signal: AbortSignal }) => new Promise((_r, fail) => { o.signal.addEventListener('abort', () => fail(new Error('aborted'))); })) as unknown as typeof fetch;
     expect(await macAnswers(hangs, 20)).toBe(false);
+  });
+});
+
+describe("a member's chat whose idle process ended while it was open", () => {
+  const at = { status: 'connecting', downMs: 5000, graceMs: 4000, saying: false, woke: false };
+  it('is started once by itself, then offers Start; never while connected, healing or already starting', () => {
+    expect(lostMirrorStep(at)).toBe('wake');
+    expect(lostMirrorStep({ ...at, woke: true })).toBe('offer');
+    expect(lostMirrorStep({ ...at, saying: true })).toBe('wait');
+    expect(lostMirrorStep({ ...at, downMs: 1000 })).toBe('wait');
+    expect(lostMirrorStep({ ...at, status: 'open' })).toBe('wait');
+  });
+  it("wakes that member, never the project's own Super", async () => {
+    const asked: string[] = [];
+    const api = { post: async <T,>(path: string): Promise<T> => { asked.push(path); return { state: 'live' } as T; } };
+    expect(await wakeSuperOnMac(api, 'm:rota')).toBe('live');
+    await wakeSuperOnMac(api);
+    expect(asked).toEqual(['/agent/super-wake?superId=m%3Arota', '/agent/super-wake']);
   });
 });

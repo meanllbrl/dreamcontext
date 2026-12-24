@@ -4060,6 +4060,13 @@ export function createChatSession(
       currentRaw = got;
       keepJoined();
       // Settled either way: an empty or unreadable transcript is a seed too (historyPending).
+      // Words written while this read was out (an empty first read is asked again for seconds) are
+      // in it AND live already: folded as a reconnect's replay is, never drawn twice.
+      if (items.length && conv.items.length) {
+        applyReplay(got);
+        applyAndNotify(() => { conv = { ...conv, historyPending: undefined, historyKept: undefined }; });
+        return;
+      }
       const joined = joinHistory(items);
       applyAndNotify(() => { conv = { ...conv, ...(joined.history.length ? joined : { historyMore: joined.historyMore }), historyPending: undefined, historyKept: undefined }; });
       return;

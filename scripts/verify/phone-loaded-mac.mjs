@@ -14,13 +14,14 @@
  *   1. The phone taps the member: how long until its chat takes words.
  *   2. The list reads the phone asks for: how long each takes.
  *   3. The app opened from nothing while it is slow: how long until the chat takes words.
- *   4. The chat socket cannot open while the Mac answers: the chat says so.
- *   5. Every chat socket left its line in window-open.log.
+ *   4. The member's idle process ends under the open chat: it comes back by itself.
+ *   5. The chat socket cannot open while the Mac answers: the chat says so.
+ *   6. Every chat socket left its line in window-open.log.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { markAnnouncementsSeen } from './lib/measure.mjs';
 import { back, drawerShown, expand, submit } from './lib/phone-shell.mjs';
@@ -39,6 +40,8 @@ const MEMBER = 'rota';
 const GIVE_UP_MS = 60_000;
 /** The same for the app opened from nothing. */
 const COLD_GIVE_UP_MS = 40_000;
+/** An unwatched process ends after this long: past what a phone needs to join a member just started. */
+const IDLE_MS = '20000';
 
 const STANDIN = `#!${process.execPath}
 const fs = require('node:fs'); const path = require('node:path'); const crypto = require('node:crypto');
@@ -68,9 +71,10 @@ process.stdin.on('data', (c) => {
 });
 process.stdin.on('end', () => process.exit(0));
 `;
-/** `ps` as the overloaded Mac gave it: the full table hangs, and a signal does not end it. */
+/** `ps` as the overloaded Mac gave it: the full table hangs, and a signal does not end it. A look at
+ *  one pid stays quick, as in the field (51 headless starts at loads up to 200, none past 5 s). */
 const SLOW_PS = `#!/bin/sh
-case "$*" in *lstart*) if [ -e "${SLOW}" ]; then trap '' TERM; sleep 25; fi;; esac
+case "$*" in *-ax*lstart*) if [ -e "${SLOW}" ]; then trap '' TERM; sleep 25; fi;; esac
 exec /bin/ps "$@"
 `;
 /** Every async file call waits 150 ms more while the flag file is there. */
@@ -104,7 +108,9 @@ try {
   const { chromium, devices } = await import('@playwright/test');
   for (const d of [join(HOME, '.dreamcontext'), join(HOME, '.local', 'bin'), PROJ, SHOTS]) mkdirSync(d, { recursive: true });
   spawnSync('git', ['init', '-q'], { cwd: PROJ });
-  mkdirSync(join(HOME, '.claude', 'projects', PROJ.replace(/[^a-zA-Z0-9]/g, '-')), { recursive: true });
+  // The project's own folder comes with the first turn, as Claude makes it: one that stood empty
+  // under a temp path is only looked into once a minute, and the member would read as never spoken to.
+  mkdirSync(join(HOME, '.claude', 'projects'), { recursive: true });
   for (const [name, text] of [['claude', STANDIN], ['ps', SLOW_PS]]) { const f = join(HOME, '.local', 'bin', name); writeFileSync(f, text); chmodSync(f, 0o755); }
   const shim = join(SCRATCH, 'slow-fs.mjs');
   writeFileSync(shim, SLOW_FS);
@@ -116,7 +122,7 @@ try {
   const port = await freePort();
   server = await startServer({
     cli: CLI, cwd: PROJ, home: HOME, port, logFile: join(SCRATCH, 'server.log'), nodeArgs: ['--import', pathToFileURL(shim).href],
-    extraEnv: { DREAMCONTEXT_MAC_VERIFY_POWER_LOG: join(SCRATCH, 'power.log'), DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL: '1', DREAMCONTEXT_CHAT_DETACH_IDLE_MS: '3000' },
+    extraEnv: { DREAMCONTEXT_MAC_VERIFY_POWER_LOG: join(SCRATCH, 'power.log'), DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL: '1', DREAMCONTEXT_CHAT_DETACH_IDLE_MS: IDLE_MS },
   });
   const api = async (method, path, body) => (await fetch(`http://127.0.0.1:${port}${path}`, {
     method, headers: { 'X-Dreamcontext-Vault': 'proj', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined,
@@ -134,26 +140,38 @@ try {
   const pane = async () => (await phone.locator('.chat-pane:visible').first().innerText().catch(() => '')).replace(/\s+/g, ' ');
   const said = async () => (await phone.locator('.chat-banner-reconnecting:visible').first().innerText({ timeout: 200 }).catch(() => '')).trim();
   const memberRow = () => phone.locator(`[data-testid="pg-row-member:proj:${MEMBER}"] .pg-chat-row`).first();
-  const takesWords = async () => /^Message/.test(await phone.locator('.chat-cmp-input:visible').first().getAttribute('placeholder', { timeout: 300 }) ?? '');
+  // No composer on screen (the list of chats) reads as not yet, never as an error.
+  // A connected member's composer asks for words by its name; until the socket is open it says "Connecting…".
+  const takesWords = async () => /^(Message|What should) rota\b/i.test(await phone.locator('.chat-cmp-input:visible').first().getAttribute('placeholder', { timeout: 300 }).catch(() => '') ?? '');
 
   await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45_000 });
   check('the phone is signed in, its chats list open', await until(() => drawerShown(phone), 25_000));
   await expand(phone, 'proj');
   await memberRow().click();
-  check('the member opens while the Mac is quiet', await until(takesWords, 30_000), await pane());
+  const quietAt = Date.now();
+  const quiet = await until(takesWords, 30_000);
+  timings.quietOpenMs = quiet ? Date.now() - quietAt : null;
+  await shot('quiet-open.png');
+  check(`the member opens while the Mac is quiet (${timings.quietOpenMs ?? '>30000'} ms)`, quiet, await pane());
+  // Without this nothing below measures the load.
+  if (!quiet) throw new Error('no chat on a quiet Mac: the slow numbers would mean nothing');
   const box = phone.locator('.chat-cmp-input:visible').first();
   await box.click(); await box.fill('merhaba Rota');
   await submit(phone);
   check('it answers', await until(async () => (await pane()).includes('ECHO merhaba Rota'), 15_000));
+  // The empty past is asked again in these seconds, and by now it holds the words just written.
+  await sleep(2_500);
+  const echoes = await phone.locator('.chat-pane:visible').getByText('ECHO merhaba Rota').count();
+  check(`the answer shows once (${echoes})`, echoes === 1);
   await back(phone);
   await until(() => drawerShown(phone), 10_000);
   const exits = () => readNd(OPEN_LOG).filter((l) => l.event === 'chat_exit').length;
-  check('its idle process is reaped', await until(() => exits() > 0, 20_000));
+  check('its idle process is reaped', await until(() => exits() > 0, 45_000));
 
   writeFileSync(SLOW, '');
   console.log('· the Mac is slow from here');
   const lists = phone.evaluate(async () => {
-    const one = async (path) => { const t = performance.now(); const r = await fetch(path, { headers: { 'X-Dreamcontext-Vault': 'proj' } }); await r.text(); return [path, r.status, Math.round(performance.now() - t)]; };
+    const one = async (path) => { const t = performance.now(); const r = await fetch(path, { cache: 'no-store', headers: { 'X-Dreamcontext-Vault': 'proj' } }); await r.text(); return [path, r.status, Math.round(performance.now() - t)]; };
     const paths = ['/api/agent/sessions', '/api/agent/sessions?summary=1', '/api/agent/live-chats', '/api/agents'];
     return Promise.all([...paths, ...paths, ...paths].map(one));
   });
@@ -179,7 +197,10 @@ try {
   timings.fullRosterMs = slowest(true);
   check(`the lists answer (${timings.slowestListMs} ms at the slowest, the full roster ${timings.fullRosterMs} ms)`, timings.lists.every((l) => l[1] === 200) && timings.slowestListMs < 5_000 && timings.fullRosterMs < 10_000, JSON.stringify(timings.lists));
 
-  // The app opened from nothing on the slow Mac: its boot waits for the full tab roster.
+  // The app opened from nothing on the slow Mac: its boot waits for the full tab roster. The member's
+  // idle process is gone again first, so both opens start from the same place.
+  const before = exits();
+  timings.reapedBeforeCold = opened && await until(() => exits() > before, 45_000);
   await phone.reload({ waitUntil: 'domcontentloaded' });
   const t1 = Date.now();
   const coldWords = new Set();
@@ -188,7 +209,7 @@ try {
     const w = await said();
     if (w) coldWords.add(w);
     if (await takesWords()) return true;
-    if (!tapped && await drawerShown(phone)) {
+    if (!tapped && await drawerShown(phone)) { // the owner's tap: without it no chat opens
       if (!await memberRow().isVisible().catch(() => false)) await expand(phone, 'proj').catch(() => {});
       tapped = await memberRow().click({ timeout: 1_000 }).then(() => true, () => false);
     }
@@ -200,6 +221,18 @@ try {
   check(`the app opened fresh on the slow Mac reaches the chat (${timings.coldOpenMs ?? `>${COLD_GIVE_UP_MS}`} ms)`, cold && timings.coldOpenMs < 15_000, await pane());
   check('a fresh open never says Reconnecting', ![...coldWords].some((w) => /Reconnecting/.test(w)), JSON.stringify(timings.coldSaid));
   rmSync(SLOW, { force: true });
+
+  // Its idle process ends while the owner looks at the chat: the phone starts it again by itself.
+  if (cold) {
+    const ended = exits();
+    check('its process ends under the open chat', await until(() => exits() > ended, 45_000));
+    const down = Date.now();
+    await until(async () => !(await takesWords()), 5_000);
+    const back = await until(takesWords, 30_000);
+    timings.selfHealMs = back ? Date.now() - down : null;
+    check(`the open chat comes back by itself (${timings.selfHealMs ?? '>30000'} ms)`, back, await said() || await pane());
+    await shot('self-heal.png');
+  }
 
   // The socket cannot open, the Mac answers everything else.
   await phone.routeWebSocket(/\/api\/agent\/chat/, (ws) => { ws.close(); });
@@ -217,6 +250,7 @@ try {
   await browser?.close().catch(() => {});
   server?.kill();
   await sleep(500);
+  for (const f of [OPEN_LOG, join(SCRATCH, 'server.log')]) { try { copyFileSync(f, join(SHOTS, basename(f))); } catch { /* never written */ } }
   rmSync(SCRATCH, { recursive: true, force: true });
 }
 writeFileSync(join(SHOTS, 'timings.json'), `${JSON.stringify({ ...timings, pass, fails }, null, 2)}\n`);
