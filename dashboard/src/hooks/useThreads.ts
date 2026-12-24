@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { getChangeHub } from '../lib/changeFeedHub';
+import { detailFromFeed, feedFor } from '../components/threads/threadsLocal';
 import {
-  detailPath, feedPath, targetsPath,
+  detailPath, EMPTY_FILTERS, feedPath, targetsPath,
   withCreatedChannel, withSeenCounted,
   type ChannelSel, type FeedFilterState, type FeedResult, type HandoffIntent, type ThreadDetail,
   type ThreadTarget, type UnreadSummary,
@@ -65,20 +66,44 @@ export function useThreadsUnreadQuery() {
   });
 }
 
+/** The one feed the window holds: All, no filter. */
+const ALL_PATH = feedPath('all', EMPTY_FILTERS);
+
+/**
+ * The feed of a channel and its filters, cut from the ONE All list the window holds (owner 24 Dec:
+ * a channel opened on "Loading…" each time, one request and one cache entry per channel and
+ * filter). A channel shows in the same frame it is chosen, by the server's own rule
+ * (`src/lib/threads/filter.ts`), and the All list refreshes behind it: the change hub asks when
+ * something moved, and choosing another view asks again when the list is past its stale time. The
+ * list is kept for the window's life (one entry, whatever he visits).
+ */
 export function useThreadsFeed(sel: ChannelSel, filters: FeedFilterState, enabled = true) {
-  const path = feedPath(sel, filters);
+  const qc = useQueryClient();
+  const { unreadOnly, priorityOnly, from, project } = filters;
+  const select = useMemo(() => feedFor(sel, { unreadOnly, priorityOnly, from, project }), [sel, unreadOnly, priorityOnly, from, project]);
+  useEffect(() => {
+    if (enabled) void qc.refetchQueries({ queryKey: keys.feed(ALL_PATH), exact: true, stale: true }, { cancelRefetch: false });
+  }, [qc, enabled, select]);
   return useQuery({
-    queryKey: keys.feed(path),
-    queryFn: () => api.get<FeedResult>(path),
+    queryKey: keys.feed(ALL_PATH),
+    queryFn: () => api.get<FeedResult>(ALL_PATH),
+    select,
     enabled,
     retry: false,
+    gcTime: Infinity,
   });
 }
 
+/** One post's page. Until the server answers it is drawn from the post the feed already holds. */
 export function useThreadDetail(ref: string | null) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: keys.detail(ref ?? ''),
     queryFn: () => api.get<ThreadDetail>(detailPath(ref ?? '')),
+    placeholderData: () => {
+      const post = qc.getQueryData<FeedResult>(keys.feed(ALL_PATH))?.posts.find((p) => p.ref === ref);
+      return post && detailFromFeed(post);
+    },
     enabled: !!ref,
     retry: false,
   });

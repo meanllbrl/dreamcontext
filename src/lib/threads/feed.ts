@@ -1,11 +1,11 @@
-import { lstatSync, readdirSync } from 'node:fs';
+import { lstatSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
-import { listVaults, type Vault } from '../vaults.js';
+import { listVaults, vaultsFilePath, type Vault } from '../vaults.js';
 import { safeVaultPath } from '../vault-read.js';
 import { readFileCachedSync } from '../live-data/file-cache.js';
-import { getAutomation, listAutomations } from '../automations/store.js';
-import { pendingQuestionOfRun } from '../automations/hitl.js';
+import { automationPhotosDir, getAutomation, listAutomations } from '../automations/store.js';
+import { hitlDir, pendingQuestionOfRun } from '../automations/hitl.js';
 import { superJobReader } from '../automations/super-quiet.js';
 import {
   isPostAuthor,
@@ -17,6 +17,7 @@ import {
   postsDir,
   SUPER_POST_AUTHOR,
   OWNER_POST_AUTHOR,
+  threadWatermarkPath,
 } from '../automations/threads.js';
 import {
   THREAD_POST_TITLE_MAX_CHARS,
@@ -26,6 +27,7 @@ import {
   type ThreadPostPriority,
 } from '../automations/types.js';
 import {
+  globalAgentHome,
   globalAgentsDir,
   globalProjectDir,
   isGlobalAgentHere,
@@ -36,11 +38,17 @@ import { getAgent } from '../agents/store.js';
 import { SCHEDULE_SLUG_PREFIX } from '../super/schedule-limit.js';
 import { faceOf, type AgentFace } from '../agents/figure.js';
 import { memberPhotoStamp, projectLogoStamp } from '../super/phone-pictures.js';
+import { superRecordPath } from '../super/store.js';
+import { vaultLogoCandidates } from '../vault-logo.js';
 import { resolveActivePerson } from '../people-resolve.js';
 import { readGitIdentity } from '../git-sync/git.js';
 import { formatRef, splitRef } from './ref.js';
-import { listChannels } from './channels.js';
-import { allPostReadMarks, isPostUnread } from './read.js';
+import { channelsPath, listChannels } from './channels.js';
+import { allPostReadMarks, isPostUnread, threadsReadPath } from './read.js';
+import { matchesFeedFilters, type FeedFilters } from './filter.js';
+import { StampPass } from './stamps.js';
+
+export type { FeedFilters } from './filter.js';
 
 /**
  * THE Threads feed (plan threads C2, C7): every registered vault's posts, newest first.
@@ -57,6 +65,12 @@ import { allPostReadMarks, isPostUnread } from './read.js';
  * PHONE VIEW (settled r3-security-1): posts of exposed vaults only, and inside them every reply
  * and hand-off line judged by its OWN vault: one from a vault not exposed becomes a bodyless
  * `{hidden: true, line}` with no author and no project, and never counts as unread.
+ *
+ * NOTHING IS SCANNED TWICE (owner, 24 Dec: Threads opened on "Loading…" every time). Every request
+ * asks the disk what changed (`stamps.ts`, one `lstat` per file) and reuses the rest: a day folder
+ * whose files are the same, a project whose folders are the same, and the whole assembled list when
+ * nothing it reads moved. So the feed, the counts and a post's page share ONE scan, and a new post,
+ * an answer, a read mark or a channel change shows in the very next answer.
  */
 
 export const PHONE_HIDDEN_LINE = 'An answer from a project not on this phone';
@@ -178,18 +192,6 @@ export interface FeedPost {
   ownerName?: string;
 }
 
-export interface FeedFilters {
-  /** A channel id; absent or `all`: every post. */
-  channel?: string;
-  unread?: boolean;
-  priority?: boolean;
-  /** A vault name. */
-  project?: string;
-  /** An author slug (`_super` included), an author kind, `<kind>:<slug>`, or `agent:<slug>` (the
-   *  agent, whichever automation it ran as); any of them may end `@<project>` to name one project's. */
-  from?: string;
-}
-
 export interface FeedOptions {
   phone?: { exposed: readonly string[] };
   filters?: FeedFilters;
@@ -279,16 +281,51 @@ interface VaultScan {
   runs: RawRun[];
 }
 
+/** A folder of day files, and whose posts or runs it holds. */
+type ScanFolder = { base: string; rel: string } & (
+  | { author: string; authorKind: RawRecord['authorKind'] }
+  | { run: string }
+);
+
+/** One project as last read. `plan` is the stamp of what decides its folders, `stamps` each
+ *  folder's own; a new scan object only when one of them moved. */
+interface KeptVault {
+  plan: string;
+  folders: ScanFolder[];
+  stamps: string[];
+  byRun: Map<string, ThreadEntry[]>[];
+  scan: VaultScan;
+}
+
+const isMd = (name: string): boolean => name.endsWith('.md');
+
 function isDir(p: string): boolean {
   try { return lstatSync(p).isDirectory(); } catch { return false; }
 }
 
+/** What decides which folders a project's posts sit in, and who its members are: the project, its
+ *  posts folders, every manifest and agent file, and this machine's global agents. */
+function planStamp(v: Vault, root: string, home: string, pass: StampPass): string {
+  return [
+    v.name, v.path, pass.node(v.path), pass.node(root), pass.nodes(postsDir(root)),
+    pass.files(join(root, 'automations'), isMd), pass.files(join(root, 'agents'), isMd), pass.files(globalAgentsDir(home), isMd),
+  ].join('\n');
+}
+
+/** A folder's day files, and every folder on the way to it: one swapped for a link reads again,
+ *  through the vault-read guard. */
+function folderStamp(f: ScanFolder, pass: StampPass): string {
+  const way = [pass.node(f.base)];
+  let abs = f.base;
+  for (const part of f.rel.split(sep)) { abs = join(abs, part); way.push(pass.node(abs)); }
+  return `${way.join('|')}\n${pass.files(abs, isThreadDayFile)}`;
+}
+
 /** Throws when the vault itself cannot be read (the caller reports it in `failed`). */
-function scanVault(v: Vault, home: string): VaultScan {
+function planVault(v: Vault, home: string): ScanFolder[] {
   const root = join(v.path, '_dream_context');
   if (!isDir(v.path) || !isDir(root)) throw new Error(`${v.name}: not readable`);
-  const records: RawRecord[] = [];
-  const runs: RawRun[] = [];
+  const folders: ScanFolder[] = [];
 
   // Authors: the project's posts folders, and every global agent present here (its posts sit in its
   // project folder under the global agents home).
@@ -309,16 +346,12 @@ function scanVault(v: Vault, home: string): VaultScan {
     try { abs = postAuthorDir(root, author, home); } catch { continue; }
     const where = guardedDir(root, abs, home);
     if (!where) continue;
-    const kind: RawRecord['authorKind'] = author === SUPER_POST_AUTHOR ? 'super' : author === OWNER_POST_AUTHOR ? 'owner' : globalsHere.includes(author) ? 'global' : 'member';
-    for (const [postId, entries] of groupByRun(readFolder(where.base, where.rel))) {
-      if (!isPostId(postId)) continue;
-      records.push({ vault: v.name, root, author, authorKind: kind, postId, entries });
-    }
+    const authorKind: RawRecord['authorKind'] = author === SUPER_POST_AUTHOR ? 'super' : author === OWNER_POST_AUTHOR ? 'owner' : globalsHere.includes(author) ? 'global' : 'member';
+    folders.push({ ...where, author, authorKind });
   }
 
   // Legacy run posts: every retained day file, like session posts (they live until the 90-day
-  // prune; C6 seeds the older ones read, it never hides them). Day files go through the shared
-  // file cache, so a repeat pass re-parses only what changed.
+  // prune; C6 seeds the older ones read, it never hides them).
   const slugs = new Set<string>();
   try { for (const m of listAutomations(root, home)) slugs.add(m.slug); } catch { /* none */ }
   for (const s of globalsHere) slugs.add(s);
@@ -327,12 +360,30 @@ function scanVault(v: Vault, home: string): VaultScan {
       ? join(globalProjectDir(slug, dirname(root), home), 'threads', slug)
       : join(root, 'automations', 'threads', slug);
     const where = guardedDir(root, abs, home);
-    if (!where) continue;
-    for (const [runId, entries] of groupByRun(readFolder(where.base, where.rel))) {
-      runs.push({ vault: v.name, root, slug, runId, entries });
-    }
+    if (where) folders.push({ ...where, run: slug });
   }
-  return { records, runs };
+  return folders;
+}
+
+/** One project's posts and runs, reading only the folders that changed since `kept`. */
+function scanVault(v: Vault, home: string, pass: StampPass, kept: KeptVault | undefined): KeptVault {
+  const root = join(v.path, '_dream_context');
+  const plan = planStamp(v, root, home, pass);
+  const samePlan = kept?.plan === plan;
+  const folders = samePlan ? kept.folders : planVault(v, home);
+  const stamps = folders.map((f) => folderStamp(f, pass));
+  if (samePlan && stamps.every((s, i) => s === kept.stamps[i])) return kept;
+
+  const had = new Map(kept?.stamps.map((s, i) => [s, kept.byRun[i]]));
+  const byRun = folders.map((f, i) => had.get(stamps[i]) ?? groupByRun(readFolder(f.base, f.rel)));
+  const scan: VaultScan = { records: [], runs: [] };
+  folders.forEach((f, i) => {
+    for (const [id, entries] of byRun[i]) {
+      if ('run' in f) scan.runs.push({ vault: v.name, root, slug: f.run, runId: id, entries });
+      else if (isPostId(id)) scan.records.push({ vault: v.name, root, author: f.author, authorKind: f.authorKind, postId: id, entries });
+    }
+  });
+  return { plan, folders, stamps, byRun, scan };
 }
 
 // ─── Assembly ────────────────────────────────────────────────────────────────
@@ -357,10 +408,16 @@ class Names {
   private cache = new Map<string, string>();
   private faces = new Map<string, FeedAuthor>();
   private real = new Map<string, boolean>();
+  private owners = new Map<string, string | null>();
   constructor(private home: string) {}
+  owner(root: string): string | null {
+    let hit = this.owners.get(root);
+    if (hit === undefined) { hit = ownerName(root); this.owners.set(root, hit); }
+    return hit;
+  }
   of(root: string, slug: string, kind: FeedAuthorKind): string {
     if (kind === 'super' || slug === SUPER_POST_AUTHOR) return 'Super Agent';
-    if (kind === 'owner' || slug === OWNER_POST_AUTHOR) return ownerName(root) ?? 'You';
+    if (kind === 'owner' || slug === OWNER_POST_AUTHOR) return this.owner(root) ?? 'You';
     const key = `${root}\0${slug}`;
     const hit = this.cache.get(key);
     if (hit !== undefined) return hit;
@@ -433,9 +490,22 @@ export function appFaceOf(root: string, slug: string, kind: FeedAuthorKind | 'gl
   return out;
 }
 
-/** How long a project's owner name is trusted before it is read again (the feed is polled). */
-const OWNER_NAME_TTL_MS = 60_000;
-const ownerNames = new Map<string, { at: number; name: string | null }>();
+/** How long a project's owner name is trusted while no file it comes from changed: only a git
+ *  config this list does not name (an include, the system's) waits that long. */
+const OWNER_NAME_TTL_MS = 60 * 60_000;
+const ownerNames = new Map<string, { at: number; stamp: string; name: string | null }>();
+
+/** The files an owner name is read from. Asking git takes a process each time, and it ran on the
+ *  server's one thread for every project every minute. A dotfile may be a link: followed. */
+function ownerNameStamp(root: string): string {
+  const home = homedir();
+  return [
+    join(root, 'people', 'people.json'), join(root, 'state', '.brain-local.json'), join(dirname(root), '.git', 'config'),
+    join(home, '.gitconfig'), join(home, '.config', 'git', 'config'),
+  ].map((p) => {
+    try { const st = statSync(p, { bigint: true, throwIfNoEntry: false }); return st ? `${st.ino}:${st.size}:${st.mtimeNs}` : '-'; } catch { return '!'; }
+  }).join('|');
+}
 
 /**
  * The owner's name in the project at `root`: the active person (`people/people.json`, the same
@@ -443,14 +513,15 @@ const ownerNames = new Map<string, { at: number; name: string | null }>();
  */
 export function ownerName(root: string, nowMs: number = Date.now()): string | null {
   const hit = ownerNames.get(root);
-  if (hit && nowMs - hit.at < OWNER_NAME_TTL_MS) return hit.name;
+  const stamp = ownerNameStamp(root);
+  if (hit && hit.stamp === stamp && nowMs - hit.at < OWNER_NAME_TTL_MS) return hit.name;
   let name: string | null = null;
   try { name = resolveActivePerson(root).name?.trim() || null; } catch { name = null; }
   if (!name) {
     try { name = readGitIdentity(dirname(root)).name?.trim() || null; } catch { name = null; }
   }
   if (name) name = name.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 80) || null;
-  ownerNames.set(root, { at: nowMs, name });
+  ownerNames.set(root, { at: nowMs, stamp, name });
   return name;
 }
 
@@ -668,7 +739,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         lastId: lastVisible.id,
         ...(b.run ? { run: b.run } : {}),
         ...(b.run && b.author.noAgent && runWaits(b.root, b.run) ? { runWaits: true as const } : {}),
-        ...(ownerName(b.root) ? { ownerName: ownerName(b.root)! } : {}),
+        ...(names.owner(b.root) ? { ownerName: names.owner(b.root)! } : {}),
       },
       entries: b.own,
       newestCountedId: newest?.id ?? null,
@@ -746,26 +817,70 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
   return built;
 }
 
+/** Each project as last read, per home (one home in the app; the tests make many). */
+const keptVaults = new Map<string, Map<string, KeptVault>>();
+/** The last assembled list for the Mac and for a phone. The stamp carries the view, so one list is
+ *  never answered to another view. */
+const keptLists = new Map<string, { stamp: string; at: number; built: Built[] }>();
+/** How long an assembled list may stand on what no stamp sees: the clock (a run's 14-day seeding)
+ *  and git's word on whose Super record this is. */
+const LIST_TTL_MS = 60_000;
+
+/** Everything the assembly reads beside the day files and manifests: what is read, the channels,
+ *  the questions a run left open, the Super's record, and the faces. */
+function sideStamp(scans: readonly VaultScan[], roots: readonly string[], home: string, pass: StampPass): string {
+  return [
+    pass.file(vaultsFilePath(home)), pass.file(channelsPath(home)), pass.file(threadsReadPath(home)), pass.file(threadWatermarkPath(home)),
+    ...listGlobalAgentSlugs(home).map((s) => pass.files(automationPhotosDir(globalAgentHome(s, home)))),
+    ...roots.flatMap((root, i) => [
+      pass.filesBelow(hitlDir(root)), pass.file(superRecordPath(root, 'main')), pass.files(automationPhotosDir(root)),
+      pass.node(join(root, 'assets')), ...vaultLogoCandidates(root).map((p) => pass.file(p)),
+      scans[i].records.length + scans[i].runs.length > 0 ? ownerName(root) ?? '' : '',
+    ]),
+  ].join('\n');
+}
+
 function scanAll(opts: FeedOptions): { built: Built[]; failed: string[] } {
   const home = opts.home ?? homedir();
   const nowMs = (opts.now ?? new Date()).getTime();
   const exposed = opts.phone ? new Set(opts.phone.exposed) : null;
   const failed: string[] = [];
-  const scans: VaultScan[] = [];
+  const pass = new StampPass();
+  const before = keptVaults.get(home);
+  // Rebuilt each pass, so a project that left the registry leaves the memory too.
+  const kept = new Map<string, KeptVault>();
+  const roots: string[] = [];
   for (const v of listVaults(home)) {
+    const root = join(v.path, '_dream_context');
     // A project whose folder or brain is gone (deleted, moved, a drive not mounted) has nothing
     // to show: it is skipped, never a red "couldn't load" on every opening (owner review, 16 Dec).
     // Only a brain that is there and cannot be read is reported.
-    if (!isDir(v.path) || !isDir(join(v.path, '_dream_context'))) continue;
+    if (!isDir(v.path) || !isDir(root)) continue;
     // A phone still reads the other vaults: a reply written there under an exposed post must show
     // as a hidden line, which it cannot be unless it is read. Only exposed vaults can fail on it.
     try {
-      scans.push(scanVault(v, home));
+      const key = `${v.name}\0${v.path}`;
+      kept.set(key, scanVault(v, home, pass, before?.get(key)));
+      roots.push(root);
     } catch {
       if (!exposed || exposed.has(v.name)) failed.push(v.name);
     }
   }
-  return { built: assemble(scans, opts, home, nowMs), failed };
+  keptVaults.set(home, kept);
+  const vaults = [...kept.values()];
+  const scans = vaults.map((k) => k.scan);
+
+  // A test's own clock is never answered from a list built on another one.
+  if (opts.now) return { built: assemble(scans, opts, home, nowMs), failed };
+  const slot = `${home}\0${opts.phone ? 'phone' : 'mac'}`;
+  const stamp = [
+    JSON.stringify(opts.phone?.exposed ?? null), ...vaults.flatMap((k) => [k.plan, ...k.stamps]), sideStamp(scans, roots, home, pass),
+  ].join('\n\n');
+  const list = keptLists.get(slot);
+  if (list && list.stamp === stamp && nowMs - list.at >= 0 && nowMs - list.at < LIST_TTL_MS) return { built: list.built, failed };
+  const built = assemble(scans, opts, home, nowMs);
+  keptLists.set(slot, { stamp, at: nowMs, built });
+  return { built, failed };
 }
 
 function runWaits(root: string, run: { slug: string; runId: string }): boolean {
@@ -803,33 +918,12 @@ export function dropSameDayRepeats<T extends { post: FeedPost }>(built: readonly
   return out;
 }
 
-function matches(p: FeedPost, f: FeedFilters | undefined): boolean {
-  if (!f) return true;
-  if (f.channel && f.channel !== 'all' && p.channel !== f.channel) return false;
-  if (f.unread && !p.unread) return false;
-  if (f.priority && p.priority !== 'priority') return false;
-  if (f.project && p.project !== f.project) return false;
-  if (f.from && !fromMatches(p, f.from)) return false;
-  return true;
-}
-
-/** The author filter. `agent:<slug>` is the agent behind a post: a member or global agent by its
- *  slug, and every run of an automation that calls it (the From menu's one row per agent). */
-function fromMatches(p: FeedPost, from: string): boolean {
-  const at = from.indexOf('@');
-  const who = at < 0 ? from : from.slice(0, at);
-  if (at >= 0 && p.project !== from.slice(at + 1)) return false;
-  const a = p.author;
-  if (who.startsWith('agent:')) return a.kind !== 'super' && a.kind !== 'owner' && (a.agent ?? a.slug) === who.slice(6);
-  return a.slug === who || a.kind === who || `${a.kind}:${a.slug}` === who;
-}
-
 // ─── Public ──────────────────────────────────────────────────────────────────
 
 /** `GET /api/threads`: every post, newest first, filtered; a phone gets its phone view. */
 export function buildThreadsFeed(opts: FeedOptions = {}): FeedResult {
   const { built, failed } = scanAll(opts);
-  return { posts: dropSameDayRepeats(built).map((b) => b.post).filter((p) => matches(p, opts.filters)), failed };
+  return { posts: dropSameDayRepeats(built).map((b) => b.post).filter((p) => matchesFeedFilters(p, opts.filters)), failed };
 }
 
 export interface UnreadSummary {

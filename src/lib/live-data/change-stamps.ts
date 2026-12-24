@@ -83,7 +83,7 @@ export const GLOBAL_KIND_FILES: Readonly<Record<GlobalKind, readonly StampRoot[]
   // home's `.claude/` is what `setup` installs there (skills, sub-agents): no `agents` reader reads it.
   agents: [tree('dc', 'agents', /^[^/]+\/projects\/[^/]+\/(posts|threads)(\/|$)/), tree('dc', 'global-team', /^\.claude(\/|$)/), tree('dc', 'approved-texts')],
   automations: [file('dc', 'automations.json'), file('dc', 'automations-queue.json'), file('dc', 'automations-cards.json'), file('dc', 'automations-tabs.json')],
-  threads: [file('dc', 'threads-read.json'), file('dc', 'automations-threads-read.json')],
+  threads: [file('dc', 'threads-read.json'), file('dc', 'automations-threads-read.json'), file('dc', 'threads/channels.json')],
   supers: [],
   connections: [file('dc', 'mcp-connectors.json'), file('dc', 'mcp.json'), file('dc', 'linked-repos.json')],
   live: [file('dc', 'parked-tabs.json')],
