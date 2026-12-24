@@ -104,7 +104,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
   // question that still asks has no word of his under it, so no agent of his either.
   const served = targetsQ.data?.replyTo ?? null;
   const named = post ?? ask;
-  const to = phone && named && (ask || targetsQ.isSuccess) && !(served && !served.author) ? superInstead(named) : undefined;
+  const to = phone && named && (ask || targetsQ.isSuccess) ? superInstead(named, served) : undefined;
   const replyTo = to ? targetsQ.data?.targets.find((r) => r.target === to) ?? null : served;
   const who = replyTo?.name ?? post?.author.name ?? '';
 

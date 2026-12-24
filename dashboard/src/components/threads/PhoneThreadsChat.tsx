@@ -81,7 +81,8 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
   const [recentKey, setRecentKey] = useState(0);
   const mentions = useThreadMentions(targetsQ.data?.targets, { project: row.vault }, recentKey);
   // Who the box reaches is the server's answer: another agent he gave a job under that post is named.
-  const who = replyName(row.name, target ? superInstead(target) : undefined, targetsQ.data?.replyTo);
+  const to = target ? superInstead(target, targetsQ.data?.replyTo) : undefined;
+  const who = replyName(row.name, to, targetsQ.data?.replyTo);
   const now = new Date();
   const repliedTo = (ref: string): ReactNode => {
     const p = byRef.get(ref);
@@ -142,7 +143,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
         </div>
         {target && (
           <ThreadSendBox place={{ ref: target.ref }} about={titleOf(target)} project={target.project} scratchId={bucket} title={row.name}
-            mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={superInstead(target)}
+            mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={to}
             placeholder={t('threads.chat.reply').replace('{name}', who)}
             onRecent={() => setRecentKey((k) => k + 1)} next={newest?.ref} onRest={onRest} onAnswered={onAnswered} testId="threads-chat-composer">
             <p className="th-note th-answering" data-testid="threads-chat-answering">{t('threads.chat.answering').replace('{title}', titleOf(target))}</p>

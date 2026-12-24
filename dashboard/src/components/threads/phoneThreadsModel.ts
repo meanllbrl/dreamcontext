@@ -407,9 +407,10 @@ export function replyTarget(posts: readonly FeedPost[]): FeedPost | null {
 
 /** Who answers what he writes under a post with no real agent behind it: its project's Super, named
  *  outright (the finished job or the deleted agent could not). Undefined: the post's own author,
- *  a run that still waits for his answer included. */
-export function superInstead(post: Pick<FeedPost, 'author' | 'project' | 'runWaits'>): string | undefined {
-  return post.author.noAgent && !post.runWaits ? `super:${post.project}` : undefined;
+ *  a run that still waits for his answer included. An agent he gave a job under that post keeps the
+ *  reply: `replyTo` is the server's answer, and one that is not the post's author wins. */
+export function superInstead(post: Pick<FeedPost, 'author' | 'project' | 'runWaits'>, replyTo?: { author?: boolean } | null): string | undefined {
+  return post.author.noAgent && !post.runWaits && !(replyTo && !replyTo.author) ? `super:${post.project}` : undefined;
 }
 
 /** Whom the conversation's box names (pure): the conversation's own agent, unless the server says a

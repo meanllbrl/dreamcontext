@@ -105,7 +105,7 @@ describe('no real agent behind a post: the project Super row', () => {
     expect(superInstead(post(SELF_NAMED, '2026-12-15T09:00:00Z', { runWaits: true }))).toBeUndefined();
     expect(superInstead(post(RUN_DOC, '2026-12-15T09:00:00Z'))).toBeUndefined();
     expect(src('ThreadSendBox.tsx')).toMatch(/live\.current\.to \? \[\{ target: live\.current\.to, intent \}\]/);
-    expect(src('PhoneThreadsChat.tsx')).toMatch(/to=\{superInstead\(target\)\}/);
+    expect(src('PhoneThreadsChat.tsx')).toContain('to={to}');
   });
 });
 
