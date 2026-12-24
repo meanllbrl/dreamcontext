@@ -25,7 +25,7 @@ import { postToSession } from './chat/postToSession';
 import type { TermStatus } from './agentSession';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { softFocus } from '../../lib/softFocus';
-import { APP_PING, APP_PONG, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, PAGE_PARAM, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
+import { APP_PING, APP_PONG, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, PAGE_PARAM, REATTACH_EVICT, REATTACH_PASSIVE, SAID, SAY_AGAIN } from '../handsfree/macContract';
 import { watchLink } from './chat/linkWatch';
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
@@ -1086,6 +1086,13 @@ export const RETURN_VERIFY_AFTER_MS = 2000;
 export const RETURN_RIVAL_MS = 600;
 /** How long a Stop pressed during that check is still meant for the turn he saw. */
 export const HELD_STOP_MS = 8000;
+/** At most this many messages wait for the server's answer. */
+const UNHEARD_MAX = 20;
+/** This page's server answers for his messages (it says so on every join). An older one takes them in
+ *  silence, so what it took is never kept: the update that replaces it would take them all again. */
+let serverAnswers = false;
+const newSayId = (): string => globalThis.crypto?.randomUUID?.()
+  ?? `say-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12).padEnd(10, '0')}`;
 /** A drop within this long of a return reconnects at once instead of on the backoff. */
 export const RETURN_FAST_MS = 5000;
 
@@ -2642,6 +2649,13 @@ export function createChatSession(
   /** What he did while the socket was under its check (a card's answer, Stop), by key: written the
    *  moment a socket carries the chat, never into one that may be dead. */
   const whenReady = new Map<string, () => void>();
+  /** His messages the server has not answered for yet, oldest first: the socket may have died with
+   *  them inside (iOS tells a frozen page of an open whose socket is long gone). */
+  const unheard = new Map<string, Record<string, unknown>>();
+  /** Said again on the socket that carries the chat now, under the same id: taken once. */
+  function sayUnheard(): void {
+    for (const frame of unheard.values()) { try { ws.send(JSON.stringify({ ...frame, type: SAY_AGAIN })); } catch { return; } }
+  }
   function runWhenReady(): void {
     const due = [...whenReady.values()];
     whenReady.clear();
@@ -2702,6 +2716,7 @@ export function createChatSession(
     // frame and not before (`passiveAdopt`), so the two never choose differently.
     if (isReconnect) { try { ws.send(JSON.stringify({ type: APP_PING, n: ++verifySeq })); } catch { /* the close decides */ } }
     if (isReconnect) void replayMissed();
+    sayUnheard();
     runWhenReady();
     // THE OPEN EDGE IS A DRAIN EDGE. Until this fires, `writeUser` refuses every frame
     // (`readyState !== OPEN`) — so anything queued before the socket came up would sit there
@@ -3005,6 +3020,9 @@ export function createChatSession(
     }
     // The answer to this side's liveness check (coming back to the screen): transport only.
     if (raw.length < 120 && raw.includes(`"${APP_PONG}"`)) { onAppPong(raw); return; }
+    if (raw.length < 200 && raw.includes(`"subtype":"${SAID}"`)) {
+      try { const m = JSON.parse(raw) as { type?: unknown; id?: unknown }; if (m.type === '_meta') { serverAnswers = true; unheard.delete(String(m.id)); return; } } catch { /* not it */ }
+    }
     // The chat's MCP status and sign-ins (task mcp-management): session state, never transcript.
     if (raw.includes('"subtype":"mcp_')) {
       if (applyMcpFrame(raw)) return;
@@ -3193,8 +3211,8 @@ export function createChatSession(
     const spoken = saidAloud && readAloudEnabled() && !isMacPhoneSurface();
     const take = voiceTakes.get(clean);
     voiceTakes.delete(clean);
-    const frame: ClientControl = {
-      type: 'user', text: clean, ...(spoken ? { voice: true as const } : {}), ...(take ? { voiceTake: take } : {}),
+    const frame: Extract<ClientControl, { type: 'user' }> = {
+      type: 'user', text: clean, sayId: newSayId(), ...(spoken ? { voice: true as const } : {}), ...(take ? { voiceTake: take } : {}),
     };
     // The Composer's mark (learning loop C3, contract D): only a draft he typed carries
     // `typed: true` and `own` (his words without any chip's block, quote or path). Nothing else
@@ -3202,6 +3220,8 @@ export function createChatSession(
     const own = opts.own?.trim();
     const wire = own ? { ...frame, typed: true as const, own } : frame;
     try { ws.send(JSON.stringify(wire)); } catch { return false; }
+    if (serverAnswers) unheard.set(frame.sayId as string, wire);
+    if (unheard.size > UNHEARD_MAX) unheard.delete(unheard.keys().next().value as string);
     turnTrace.mark(vault, 'sent');
     // The frame carried the text as it came (a resubmitted Telegram turn keeps its sentinel pair,
     // so the server honours its ref again, E1); the bubble shows the body and keeps the ref.

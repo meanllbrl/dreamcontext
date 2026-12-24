@@ -693,6 +693,23 @@ describe('one page, two sockets on the Super chat (the phone checks its link on 
     line(child, { type: 'result' }); // the CLI answered: no watchdog is left
   });
 
+  it('a message said again on the newer one is taken once, and answered', async () => {
+    await record({ enabled: true });
+    const { child, ws } = startSuper();
+    const id = '0b0e4c1a-7f1e-4b7e-9d55-2f5a0c9d1e11';
+    const old = join2('pageaaaa');
+    old.emit('message', JSON.stringify({ type: 'user', text: 'bir kez', sayId: id }));
+    const next = join2('pageaaaa');
+    next.emit('message', JSON.stringify({ type: 'app_ping', n: 1 }));
+    next.emit('message', JSON.stringify({ type: 'user_again', text: 'bir kez', sayId: id }));
+    await vi.waitFor(() => expect(heard(child, 'bir kez')).toBe(1));
+    expect(sent(next).filter((f) => f.subtype === 'said' && f.id)).toEqual([{ type: '_meta', subtype: 'said', id }]);
+    expect(sent(ws).filter((f) => f.subtype === 'owner_echo')).toHaveLength(1);
+    const other = '0b0e4c1a-7f1e-4b7e-9d55-2f5a0c9d1e12';
+    next.emit('message', JSON.stringify({ type: 'user_again', text: 'yolda kalan', sayId: other }));
+    await vi.waitFor(() => expect(heard(child, 'yolda kalan')).toBe(1));
+  });
+
   it('the newer one closing unused leaves the older one in place; another page replaces at once', async () => {
     await record({ enabled: true });
     const { child } = startSuper();

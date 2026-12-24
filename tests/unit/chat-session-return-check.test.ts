@@ -26,6 +26,7 @@ class FakeWebSocket {
   drop(code: number) { this.readyState = 3; this.onclose?.({ code }); }
   pings(): Array<{ type: string; n: number }> { return this.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'app_ping'); }
   users(): string[] { return this.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'user').map((f) => f.text); }
+  said(): Array<{ type: string; text: string; sayId: string }> { return this.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'user' || f.type === 'user_again'); }
 }
 
 const win = new EventTarget() as EventTarget & Record<string, unknown>;
@@ -418,6 +419,52 @@ describe('the chat client coming back to the screen', () => {
     ws.drop(1006);
     await vi.advanceTimersByTimeAsync(1);
     expect(FakeWebSocket.all).toHaveLength(2);
+    s.dispose();
+  });
+
+  it('a message written into a socket that opened and died while the app was frozen still arrives', async () => {
+    const s = await openChat();
+    FakeWebSocket.all[0].open();
+    FakeWebSocket.all[0].onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'said' }) });
+    await vi.advanceTimersByTimeAsync(6000);
+    FakeWebSocket.all[0].drop(1006);
+    await vi.advanceTimersByTimeAsync(1100);
+    const frozen = FakeWebSocket.all[1];
+    expect(s.send('donmadan önce')).toBe(true); // held: this one is still opening
+    goHidden();
+    vi.setSystemTime(Date.now() + 60_000); // iOS froze the page; the socket opened and died unheard
+    frozen.open(); // the open is told first on the way back, and the queue drains into it
+    goVisible();
+    await vi.advanceTimersByTimeAsync(700);
+    const last = FakeWebSocket.all[FakeWebSocket.all.length - 1];
+    expect(last).not.toBe(frozen);
+    last.open();
+    const [first] = frozen.said();
+    expect(last.said()).toEqual([{ ...first, type: 'user_again' }]);
+    // Answered: it is never said a third time.
+    last.onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'said', id: first.sayId }) });
+    last.drop(1006);
+    await vi.advanceTimersByTimeAsync(2100);
+    const third = FakeWebSocket.all[FakeWebSocket.all.length - 1];
+    expect(third).not.toBe(last);
+    third.open();
+    expect(third.said()).toEqual([]);
+    s.dispose();
+  });
+
+  it('what a server that never answers took is not said again to the one that replaces it', async () => {
+    vi.resetModules(); // a page of its own
+    const s = await openChat();
+    FakeWebSocket.all[0].open();
+    s.send('eski sunucu aldı');
+    expect(FakeWebSocket.all[0].said()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(6000);
+    FakeWebSocket.all[0].drop(1006);
+    await vi.advanceTimersByTimeAsync(1100);
+    const next = FakeWebSocket.all[1];
+    next.open();
+    next.onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'said' }) });
+    expect(next.said()).toEqual([]);
     s.dispose();
   });
 

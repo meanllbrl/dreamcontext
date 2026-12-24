@@ -136,6 +136,22 @@ describe('an idle member chat follows a level change at once', () => {
     expect(ws.close).not.toHaveBeenCalled();
   });
 
+  it('a message the old process took and then held reaches the new one once, its id and all', async () => {
+    const { ws, child: first } = memberChat();
+    expect(await dc(['agents', 'edit', 'desk', '--autonomy', 'balanced'])).toBe(0);
+    const say = JSON.stringify({ type: 'user', text: 'sana diyorum', sayId: '0b0e4c1a-7f1e-4b7e-9d55-2f5a0c9d1e21' });
+    ws.emit('message', say); // taken, and waiting in the switch gate as the level changes
+    notifyAgentLevel(ctx(), 'desk');
+    await vi.waitFor(() => expect(first.stdin.end).toHaveBeenCalledTimes(1));
+    first.emit('close', 0);
+    const heard = (c: FakeChild) => c.stdin.write.mock.calls.filter((w) => String(w[0]).includes('sana diyorum')).length;
+    await vi.waitFor(() => expect(heard(first) + heard(spawned[1])).toBe(1));
+    expect(heard(spawned[1])).toBe(1);
+    ws.emit('message', say);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(heard(spawned[1])).toBe(1);
+  });
+
   it('from the CLI alone (no route said a word): the watch on its file catches it, no owner message needed', async () => {
     const { child: first } = memberChat();
     expect(await dc(['agents', 'edit', 'desk', '--autonomy', 'balanced'])).toBe(0);

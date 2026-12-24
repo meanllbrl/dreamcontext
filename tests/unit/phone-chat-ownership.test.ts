@@ -166,6 +166,44 @@ describe('one chat, every screen writes (owner 2026-12-20)', () => {
     expect(findLiveChat(d.id)!.holder!()).toBe(asWs(d.ws));
   });
 
+  it('a message said again on the next socket is taken once, whichever copy comes first', async () => {
+    const d = desktopChat();
+    const phone = phoneSocket(mac.store.createDevice());
+    expect(await passiveAdopt(findLiveChat(d.id)!, asWs(phone))).toBe('peered');
+    const heard = (text: string) => d.child.stdin.write.mock.calls.filter((c) => String(c[0]).includes(text)).length;
+    const say = (ws: FakeWs, type: string, text: string, sayId: string) => ws.emit('message', JSON.stringify({ type, text, sayId }));
+    const said = (ws: FakeWs, id: string) => ws.frames().filter((f) => f.subtype === 'said' && f.id === id).length;
+    const [a, b] = [randomUUID(), randomUUID()];
+    // The first copy died with its socket: the second is the message.
+    say(phone, 'user_again', 'yolda kalan', a);
+    await flush();
+    expect(heard('yolda kalan')).toBe(1);
+    expect(said(phone, a)).toBe(1);
+    // It had arrived after all, late and on the older socket: only answered, shown nowhere twice.
+    say(d.ws, 'user', 'yolda kalan', a);
+    say(phone, 'user', 'varmıştı', b);
+    say(phone, 'user_again', 'varmıştı', b);
+    await flush();
+    expect(heard('yolda kalan')).toBe(1);
+    expect(heard('varmıştı')).toBe(1);
+    expect(d.ws.frames().filter((f) => f.subtype === 'owner_echo' && f.text === 'varmıştı')).toHaveLength(1);
+    expect(said(phone, b)).toBe(2);
+  });
+
+  it('a Stop said after a repeated message never passes it; an ordinary Stop never waits', async () => {
+    const d = desktopChat();
+    expect(d.ws.frames()).toContainEqual({ type: '_meta', subtype: 'said' });
+    const order = () => d.child.stdin.write.mock.calls.map((c) => String(c[0])).map((w) => (w.includes('"interrupt"') ? 'stop' : w.includes('önce bu') ? 'words' : '')).filter(Boolean);
+    d.ws.emit('message', JSON.stringify({ type: 'interrupt' }));
+    expect(order()).toEqual(['stop']);
+    d.child.stdout.emit('data', Buffer.from(`${JSON.stringify({ type: 'result' })}\n`));
+    d.ws.emit('message', JSON.stringify({ type: 'user_again', text: 'önce bu', sayId: randomUUID() }));
+    d.ws.emit('message', JSON.stringify({ type: 'interrupt' }));
+    await flush();
+    expect(order()).toEqual(['stop', 'words', 'stop']);
+    d.child.stdout.emit('data', Buffer.from(`${JSON.stringify({ type: 'result' })}\n`));
+  });
+
   it('the holder closes its tab: the open peer holds the chat and it keeps running', async () => {
     const d = desktopChat({ prompt: 'long job' });
     const phone = phoneSocket(mac.store.createDevice());

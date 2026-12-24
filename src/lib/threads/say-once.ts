@@ -18,7 +18,7 @@ import type { Outcome } from './handoff.js';
 
 /** Longer than a message waits on a phone nobody opens. */
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
-const SAY_ID = /^[A-Za-z0-9-]{16,64}$/;
+export const SAY_ID = /^[A-Za-z0-9-]{16,64}$/;
 
 type Taken = Extract<Outcome, { ok: true }>;
 interface Kept { at: number; status: number; result: Record<string, unknown> }

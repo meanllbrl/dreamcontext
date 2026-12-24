@@ -27,6 +27,9 @@ export const PAGE_PARAM = 'page';
 /** The client's own liveness check on coming back to the screen (contract.ts `APP_PING`). */
 export const APP_PING = 'app_ping';
 export const APP_PONG = 'app_pong';
+/** A message's own id, answered and said again (contract.ts). */
+export const SAID = 'said';
+export const SAY_AGAIN = 'user_again';
 
 /** Dashboard-only: the desktop's status poller (`macStore.ts`) fires this on `window` when a run
  *  ends, whoever pressed Return: a chat pane the phone had taken over reattaches by itself and

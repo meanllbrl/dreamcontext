@@ -58,6 +58,13 @@ export const PAGE_PARAM = 'page';
 export const APP_PING = 'app_ping';
 export const APP_PONG = 'app_pong';
 
+/** A chat message carries its own id (`sayId`); the server answers `{type: '_meta', subtype: SAID, id}`
+ *  once it has it, and the same frame with no id to every socket that joins: "this server answers",
+ *  so a page never keeps what an older server took in silence. A page that heard no answer says it again on its next socket as `SAY_AGAIN`, a
+ *  type of its own: a server that knows no ids ignores it instead of taking the message twice. */
+export const SAID = 'said';
+export const SAY_AGAIN = 'user_again';
+
 /** The server's answer to an app ping frame, or null when `msg` is not one. */
 export function appPongFrame(msg: { type?: unknown; n?: unknown }): string | null {
   if (msg.type !== APP_PING) return null;

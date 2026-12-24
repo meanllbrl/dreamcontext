@@ -30,6 +30,7 @@
 import { getAgent } from '../agents/store.js';
 import { appPongFrame } from '../handsfree/mac/contract.js';
 import { lateRound } from '../handsfree/mac/late-round.js';
+import { plainSay, repeatedSay } from '../handsfree/mac/said.js';
 import { getAutomation } from '../automations/store.js';
 import { OWNER_WAIT_KINDS } from './owner-wait.js';
 import { cleanPadRefs } from './pad.js';
@@ -89,14 +90,14 @@ interface Mirror<D> { ws: MirrorSocket; device: D; waiting: boolean }
 /** The one frame a mirror may send up, read: its text, and, when the phone's Composer marked it as
  *  a draft he typed (`typed: true`), his own words (`own`, learning loop C3) under the same cap.
  *  Null for anything else. */
-export function mirrorOwnerFrame(raw: Buffer | string): { text: string; own?: string } | null {
+export function mirrorOwnerFrame(raw: Buffer | string): { text: string; own?: string; sayId?: string; again?: true } | null {
   const str = typeof raw === 'string' ? raw : raw.toString('utf-8');
   // Room for the text and its `own` beside it, each under MIRROR_MAX_TEXT.
   if (str.length > 2 * MIRROR_MAX_TEXT + 400) return null;
   let msg: unknown;
   try { msg = JSON.parse(str); } catch { return null; }
   if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return null;
-  const m = msg as { type?: unknown; text?: unknown; typed?: unknown; own?: unknown };
+  const m = msg as { type?: unknown; text?: unknown; typed?: unknown; own?: unknown; sayId?: unknown; again?: unknown };
   if (m.type !== 'user' || typeof m.text !== 'string') return null;
   const text = m.text;
   // A slash command is not chat: `/effort`, `/model` and the like are run by the CLI itself.
@@ -104,7 +105,7 @@ export function mirrorOwnerFrame(raw: Buffer | string): { text: string; own?: st
   if (!text.trim() || text.length > MIRROR_MAX_TEXT) return null;
   const own = m.typed === true && typeof m.own === 'string' && m.own.trim() && m.own.length <= MIRROR_MAX_TEXT && !m.own.trimStart().startsWith('/')
     ? m.own : undefined;
-  return own ? { text, own } : { text };
+  return { text, ...(own ? { own } : {}), ...(typeof m.sayId === 'string' && m.sayId.length <= 64 ? { sayId: m.sayId, ...(m.again === true ? { again: true as const } : {}) } : {}) };
 }
 
 /** The text of the one frame a mirror may send up, or null. */
@@ -113,8 +114,8 @@ export function mirrorOwnerText(raw: Buffer | string): string | null {
 }
 
 /** The `user` frame a mirror hands the chat: rebuilt from what was read, the mark kept. */
-export function mirrorUserFrame(read: { text: string; own?: string }): string {
-  return JSON.stringify({ type: 'user', text: read.text, ...(read.own ? { typed: true, own: read.own } : {}) });
+export function mirrorUserFrame(read: { text: string; own?: string; sayId?: string; again?: true }): string {
+  return JSON.stringify({ type: 'user', text: read.text, ...(read.own ? { typed: true, own: read.own } : {}), ...(read.sayId ? { sayId: read.sayId } : {}), ...(read.again ? { again: true } : {}) });
 }
 
 /** A Stop from the phone, rebuilt with its own fields only: the running turn's `interrupt`, or one
@@ -237,7 +238,9 @@ export class MirrorSet<D> {
       if (!this.opts.valid(device)) { this.drop(m, MIRROR_CLOSE_REVOKED, 'device signed out'); return; }
       const stop = mirrorStopFrame(raw);
       if (stop) { this.opts.onOwnerFrame?.(stop); return; }
-      const read = mirrorOwnerFrame(raw);
+      const again = repeatedSay(raw);
+      if (again) { safeSend(ws, again); return; }
+      const read = mirrorOwnerFrame(plainSay(raw));
       if (read === null) return;
       // Echoed to the holder and the other mirrors BEFORE the chat sees it, so every surface
       // shows the owner's words in the order they were typed.

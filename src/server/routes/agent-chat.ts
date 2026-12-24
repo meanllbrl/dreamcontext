@@ -44,6 +44,7 @@ import { cutProcessGroups } from '../../lib/automations/runner.js';
 import { awaitTwinsGone, noteOwnChatStart } from '../orphan-chats.js';
 import { readMemoryPressure } from '../../lib/heat.js';
 import { lateRound } from '../../lib/handsfree/mac/late-round.js';
+import { ANSWERS_SAID, forgetSay, plainSay, repeatedSay, takeSay } from '../../lib/handsfree/mac/said.js';
 import { noteChatSocketCut, noteChatSocketOpen, watchChatSocket } from '../chat-socket-log.js';
 import { listedMemberSessions, listedMemberSummaries, listedReadMarks, listedSuperState } from '../../lib/super/last-known-reads.js';
 
@@ -4588,6 +4589,7 @@ export function startChatSession(
   function addPeer(sock: import('ws').WebSocket): boolean {
     if (!peers || !alive || handedOff || lingerTimer || lingerKillTimer || deviceRevoked) return false;
     if (!peers.add(sock)) return false;
+    tellSocket(sock, ANSWERS_SAID);
     try {
       sock.send(JSON.stringify({ type: '_meta', subtype: 'reattached', adopted: true, busy: turnsInFlight > 0 }));
       if (activeAccountId) sock.send(JSON.stringify({ type: '_meta', subtype: 'account_active', accountId: activeAccountId }));
@@ -4601,13 +4603,14 @@ export function startChatSession(
    *  it the holder and the screen it replaces stays on as a peer; anything else it sends on its
    *  own (visibility, focus) never moves the chat. A Super Agent's peer only talks: its words go
    *  in where they are, the window keeps the bridge. */
-  function onPeerFrame(sock: import('ws').WebSocket, raw: Buffer | string): void {
+  function onPeerFrame(sock: import('ws').WebSocket, frame: Buffer | string): void {
     if (!alive || !peers) return;
     const tag = socketDevice.get(sock);
     if (tag && !deviceStillValid(tag)) { peers.close(DEVICE_REVOKED_CLOSE, 'device signed out', (s2) => s2 === sock); return; }
     // A Super child now (its project was handed over): a phone only watches it.
     if (tag && pinId && isHandedOverChild(pinId)) { peers.close(MAC_CLOSE_HANDED_OVER, 'handed_over', (s2) => s2 === sock); return; }
-    if (answerAppPing(sock, raw)) return;
+    if (answerAppPing(sock, frame) || saidBefore(sock, frame)) return;
+    const raw = plainSay(frame);
     const kind = drivingFrameType(raw);
     if (kind === null) {
       try {
@@ -4652,6 +4655,7 @@ export function startChatSession(
     if (!mirrors || !alive || handedOff || lingerTimer || lingerKillTimer) return false;
     const set = mirrors;
     if (!set.add(sock, device)) return false;
+    tellSocket(sock, ANSWERS_SAID);
     try { sock.send(JSON.stringify({ type: '_meta', subtype: 'reattached', adopted: true, busy: turnsInFlight > 0 })); } catch { /* gone */ }
     // The next push tells every mirror in full (this one included), and a digest sent from here
     // on makes the snapshot below stale.
@@ -6112,6 +6116,7 @@ export function startChatSession(
     ws.on('message', onSocketFrame);
     ws.on('close', onSocketGone);
     ws.on('error', onSocketGone);
+    tellSocket(ws, ANSWERS_SAID);
     startPing();
   }
 
@@ -7726,6 +7731,7 @@ export function startChatSession(
   /** Hold one owner frame for the successor — or, if the successor already took over the
    *  socket, hand it straight to the successor's handler. */
   function holdForSuccessor(raw: Buffer | string): void {
+    forgetSay(raw);
     if (successorStarted) ws.emit('message', raw);
     else heldForSuccessor.push(raw);
   }
@@ -7819,12 +7825,26 @@ export function startChatSession(
   }
 
   // ── ws → claude stdin (client control frames) ──────────────────────────────────────
+  /** His messages said again on a new socket and still in the switch gate. */
+  let saidAgainInGate = 0;
+  function tellSocket(sock: import('ws').WebSocket, data: string): void {
+    if (sock.readyState === sock.OPEN) { try { sock.send(data); } catch { /* closing */ } }
+  }
+  /** A message the chat already took (said.ts), said again by a page that never heard so: it is
+   *  only answered, and no other screen hears it twice. */
+  function saidBefore(sock: import('ws').WebSocket, raw: Buffer | string): boolean {
+    const again = repeatedSay(raw);
+    if (again) tellSocket(sock, again);
+    return again !== null;
+  }
   /** A frame from the HOLDER's socket. The owner's words typed there are shown on the Super
    *  Agent's phone mirrors before the chat takes them; re-entries (`onWsMessage` on a held
    *  frame) never echo twice. */
-  function onSocketFrame(raw: Buffer | string): void {
+  function onSocketFrame(frame: Buffer | string): void {
     // The client's own liveness check (a phone back on screen): answered at once, transport only.
-    if (answerAppPing(ws, raw)) return;
+    if (answerAppPing(ws, frame)) return;
+    if (saidBefore(ws, frame)) return;
+    const raw = plainSay(frame);
     if (mirrors?.size && alive) {
       const text = mirrorOwnerText(raw);
       if (text !== null) mirrors.echo(text, ws);
@@ -7837,8 +7857,9 @@ export function startChatSession(
     onWsMessage(raw);
   }
 
-  function onWsMessage(raw: Buffer | string): void {
+  function onWsMessage(frame: Buffer | string): void {
     if (!alive) return;
+    const raw = plainSay(frame);
     // Defence in depth (AC3): a frame from a device that is no longer signed in acts on nothing.
     if (ownerDevice && !deviceStillValid(ownerDevice)) { revokeForDevice(); return; }
     const str = typeof raw === 'string' ? raw : raw.toString('utf-8');
@@ -7846,7 +7867,7 @@ export function startChatSession(
       type?: string; text?: string; requestId?: string; behavior?: string; updatedInput?: unknown;
       message?: string; model?: string; effort?: string; targetUuid?: string; mode?: string;
       taskId?: string; enabled?: boolean; visible?: boolean; voice?: boolean; voiceTake?: unknown; respawn?: unknown;
-      source?: string;
+      source?: string; sayId?: unknown; again?: unknown;
     };
     try { msg = JSON.parse(str); } catch { return; } // malformed control frame — ignore
 
@@ -7876,6 +7897,10 @@ export function startChatSession(
       // is for the successor — it must not run under the old permissions. (Only user frames:
       // an answer or an interrupt belongs to the turn in flight.)
       if (respawnTo !== null) { holdForSuccessor(raw); return; }
+      // Two copies of one message held for a respawn arrive here together: the first is taken.
+      if (saidBefore(ws, raw)) return;
+      const said = takeSay(msg);
+      if (said) { tellSocket(ws, said); peers?.send(said); mirrors?.frame(said); }
       // The Super Agent's owner message is never held behind an event turn: it is written at
       // once and folded into whatever turn runs (plan r4 D4), as Enter does in every chat.
       // A spoken message (the frame's `voice`) stays spoken through the account-switch gate.
@@ -7934,6 +7959,10 @@ export function startChatSession(
       if (source.writes && source.via === 'phone' && isOwnerWords(text)) noteOwnerOnPhone();
       if (source.writes) noteChatChannel(chatRegistryId, source.via === 'phone' || source.via === 'telegram' ? source.via : 'mac');
       admitOwnerFrame(raw, text, source, { fromMirror });
+      if (msg.again === true) {
+        saidAgainInGate += 1;
+        switchGate = switchGate.then(() => { saidAgainInGate -= 1; });
+      }
       return;
     }
 
@@ -8141,34 +8170,42 @@ export function startChatSession(
     }
 
     if (msg.type === 'interrupt') {
-      // Stop holds the window's queue: what the outbox kept for this child is held with it.
-      const stopRoot = pinId ? keyOfRef(superOfChild(pinId)) : null;
-      if (stopRoot) void dropFromOutbox(stopRoot, pinId).catch((err) => console.warn(`[super outbox] drop failed: ${(err as Error).message}`));
-      // Empirically verified against claude 2.1.218 (scratch-dir experiment): a
-      // control_request{subtype:'interrupt'} on stdin aborts the in-flight turn — the CLI
-      // echoes a control_response, emits a synthetic rejected tool_result + "[Request
-      // interrupted by user for tool use]", then a `result` frame with
-      // terminal_reason:"aborted_tools", all within ~4.1s API duration. `system:init`
-      // advertises this as the `interrupt_receipt_v1` capability.
-      interruptRequestId = randomUUID();
-      writeStdin({ type: 'control_request', request_id: interruptRequestId, request: { subtype: 'interrupt' } });
-      registry?.interrupted();
-      stopAskedThisTurn = true;
-      clearInterruptTimers();
-      interruptWatchdog = setTimeout(() => {
-        interruptWatchdog = null;
-        if (!alive) return;
-        try { child.kill('SIGINT'); } catch { /* already gone */ }
-        interruptKillTimer = setTimeout(() => {
-          interruptKillTimer = null;
-          if (!alive) return;
-          try { reapChild(child); } catch { /* already gone */ }
-        }, INTERRUPT_KILL_GRACE_MS);
-      }, INTERRUPT_WATCHDOG_MS);
+      // A page back on a new socket says its unheard message again and then his Stop, in one breath:
+      // the Stop waits for that message to leave the gate, or it would run after it was stopped.
+      if (saidAgainInGate > 0) { switchGate = switchGate.then(() => { if (alive) stopTurn(); }); return; }
+      stopTurn();
       return;
     }
     // Unrecognized frame shape — ignore rather than throw (a forward-compat client field
     // must never crash an established session).
+  }
+
+  /** Stop: the running turn ends, and what waited behind it is held. */
+  function stopTurn(): void {
+    // Stop holds the window's queue: what the outbox kept for this child is held with it.
+    const stopRoot = pinId ? keyOfRef(superOfChild(pinId)) : null;
+    if (stopRoot) void dropFromOutbox(stopRoot, pinId).catch((err) => console.warn(`[super outbox] drop failed: ${(err as Error).message}`));
+    // Empirically verified against claude 2.1.218 (scratch-dir experiment): a
+    // control_request{subtype:'interrupt'} on stdin aborts the in-flight turn — the CLI
+    // echoes a control_response, emits a synthetic rejected tool_result + "[Request
+    // interrupted by user for tool use]", then a `result` frame with
+    // terminal_reason:"aborted_tools", all within ~4.1s API duration. `system:init`
+    // advertises this as the `interrupt_receipt_v1` capability.
+    interruptRequestId = randomUUID();
+    writeStdin({ type: 'control_request', request_id: interruptRequestId, request: { subtype: 'interrupt' } });
+    registry?.interrupted();
+    stopAskedThisTurn = true;
+    clearInterruptTimers();
+    interruptWatchdog = setTimeout(() => {
+      interruptWatchdog = null;
+      if (!alive) return;
+      try { child.kill('SIGINT'); } catch { /* already gone */ }
+      interruptKillTimer = setTimeout(() => {
+        interruptKillTimer = null;
+        if (!alive) return;
+        try { reapChild(child); } catch { /* already gone */ }
+      }, INTERRUPT_KILL_GRACE_MS);
+    }, INTERRUPT_WATCHDOG_MS);
   }
 
   bindSocket();
