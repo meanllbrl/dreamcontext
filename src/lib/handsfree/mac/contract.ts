@@ -78,7 +78,8 @@ export type MacOpenedBy = typeof MAC_OPENED_BY[number];
 /** Why a start that should have used the dreamcontext.app address ran on a quick tunnel (D9).
  *  The values are `FALLBACK_REASONS` (address.ts); the panel shows their one line. */
 export type MacAddressReason =
-  | 'edge_unreachable' | 'edge_full' | 'banned' | 'client_too_old' | 'clock_skew' | 'lease_budget' | 'lease_unreachable' | 'edge_error';
+  | 'edge_unreachable' | 'edge_full' | 'banned' | 'client_too_old' | 'clock_skew' | 'lease_budget' | 'lease_unreachable' | 'edge_error'
+  | 'program_download' | 'tunnel_blocked' | 'tunnel_failed' | 'listener_failed' | 'slow';
 
 /** GET /api/handsfree/mac/address. `offer`: no address, no own domain, and the edge's health
  *  answered within ~3 s (D13): only then does "Telefonu bağla" register. */
@@ -169,6 +170,12 @@ export interface MacPhoneLinkStatus {
   /** The owner's "Telefon ekle" window is open (D10): its QR can be shown and used. The panel's
    *  wait for the permanent address ends when this goes false. */
   pairing: boolean;
+  /** Why the last try failed, kept until the link is up (a pairing that failed lets the link go,
+   *  and `reason` with it). */
+  failed?: MacAddressReason | null;
+  /** One line to copy and send while something does not work: version, system, where it stands and
+   *  why, no address and no name. Null while all is well. */
+  detail?: string | null;
 }
 
 /** One signed-in phone as the sheet lists it (never the session id). */

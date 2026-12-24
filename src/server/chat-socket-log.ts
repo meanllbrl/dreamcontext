@@ -12,6 +12,19 @@ interface Watch { at: number; phone: boolean; session: string; reattach: string;
 const bySocket = new WeakMap<Duplex, Watch>();
 const byWs = new WeakMap<object, Watch>();
 
+/** The phone's chats that did not open, in a row; one that opens starts it over. */
+let phoneMisses: { n: number; status: number | null; waitedMs: number; at: number } | null = null;
+/** One or two are a phone going in and out of a lift; this many in a row is a chat that does not open. */
+const PHONE_MISSES_SAID = 3;
+const PHONE_MISSES_KEPT_MS = 60 * 60_000;
+
+/** For the one line the Mac offers to copy: the phone's chat keeps not opening, and how. */
+export function phoneChatNote(now = Date.now()): string | null {
+  const m = phoneMisses;
+  if (!m || m.n < PHONE_MISSES_SAID || now - m.at > PHONE_MISSES_KEPT_MS) return null;
+  return `phone chat did not open ${m.n} times in a row (last: ${m.status ? `refused ${m.status}` : 'gave up waiting'} after ${m.waitedMs} ms)`;
+}
+
 const facts = (w: Watch) => ({ session: w.session, phone: w.phone, ...(w.reattach ? { reattach: w.reattach } : {}) });
 
 /** An upgrade arrived. Its line is written here when it ends with no WebSocket ever opened. */
@@ -20,6 +33,7 @@ export function watchChatSocket(socket: Duplex, o: { phone: boolean; session: st
   bySocket.set(socket, w);
   socket.once('close', () => {
     if (w.openedAt !== null) return;
+    if (w.phone) phoneMisses = { n: (phoneMisses?.n ?? 0) + 1, status: w.refused, waitedMs: Date.now() - w.at, at: Date.now() };
     // No status = the client left first (its connect timeout, a page gone).
     appendOpenLog('chat_socket', { ...facts(w), opened: false, status: w.refused, waitedMs: Date.now() - w.at });
   });
@@ -37,6 +51,7 @@ export function noteChatSocketOpen(socket: Duplex, ws: import('ws').WebSocket): 
   if (!w || w.openedAt !== null) return;
   const openedAt = Date.now();
   w.openedAt = openedAt;
+  if (w.phone) phoneMisses = null;
   byWs.set(ws, w);
   ws.once('close', (code: number, reason: Buffer) => {
     const why = w.cut ?? String(reason ?? '').slice(0, 60);

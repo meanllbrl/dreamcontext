@@ -105,6 +105,15 @@ export function MacPanel() {
     return () => { live = false; if (retry) clearTimeout(retry); };
   }, [waitPermanent, windowOpen, linkPhase, linkMode, t]);
 
+  // While a link comes up or a pairing runs, the panel reads often: a slow or failed step shows
+  // within seconds, never on the 30 s poll.
+  const settling = busy === 'pair' || linkPhase === 'starting' || linkPhase === 'retrying';
+  useEffect(() => {
+    if (!settling) return;
+    const id = setInterval(() => { void refreshMacStatus(); }, 5_000);
+    return () => clearInterval(id);
+  }, [settling]);
+
   if (!status) return <section className="hf-sheet-body hf-mac" data-testid="hf-mac-panel" data-phase="off" />;
 
   const call = async <T,>(key: string, method: 'post' | 'delete', path: string, body: Record<string, unknown> = {}, owner = false): Promise<T | null> => {
@@ -138,7 +147,11 @@ export function MacPanel() {
     setNotice(null);
     const fail = (msg: string) => { setError(fill(t('handsfree.mac.error'), { msg })); setBusy(null); };
     const r = await macAction<MacPairAnswer>('post', 'pair', {}, { owner: true });
-    if (!r.ok) { fail(r.message); return; }
+    if (!r.ok) {
+      const why = (await refreshMacStatus())?.phone?.failed;
+      if (why) { setError(fill(t('handsfree.mac.pairFailed'), { why: t(`handsfree.mac.phoneRowReason.${why}`) })); setBusy(null); } else fail(r.message);
+      return;
+    }
     const shown = r.value.passphrase;
     // The permanent address could not be had now: this pairing goes on a temporary address, and
     // the owner is told (D9).
@@ -256,6 +269,11 @@ export function MacPanel() {
     ? (link.reason ? t(`handsfree.mac.phoneRowReason.${link.reason}`) : t('handsfree.mac.phoneRowTrying'))
     : null;
 
+  // The one line to send when it does not work: copied, never read out on the screen.
+  const detailRow = link.detail
+    ? <div className="hf-actions"><CopyButton text={link.detail} testId="hf-mac-copy-detail" label="handsfree.mac.copyDetail" /></div>
+    : null;
+
   // Why the link is on a temporary address, in one line. A reason the Mac can still fix says it
   // keeps trying (and not to install the temporary address, unless the owner chose its QR); one
   // it cannot fix today says what to do.
@@ -294,6 +312,7 @@ export function MacPanel() {
           <button type="button" className="hf-btn hf-btn--primary hf-btn--block" data-testid="hf-mac-pair" disabled={!!busy} onClick={() => void pair()}>
             {busy === 'pair' ? t('handsfree.mac.pairBusy') : t('handsfree.mac.pair')}
           </button>
+          {busy === 'pair' && phoneWhy && <p className="hf-quiet" role="status" data-testid="hf-mac-pair-why">{phoneWhy}</p>}
         </>
       ) : (
         <>
@@ -305,6 +324,7 @@ export function MacPanel() {
             {phoneHost && <code className="hf-mono hf-url" data-testid="hf-mac-phone-host">{phoneHost}</code>}
             {phoneWhy && <p className="hf-quiet" data-testid="hf-mac-phone-why">{phoneWhy}</p>}
             {(link.phase === 'up' || link.phase === 'starting') && <p className="hf-quiet" data-testid="hf-mac-phone-line">{t('handsfree.mac.phoneRowLine')}</p>}
+            {detailRow}
           </div>
           <div className="hf-card hf-mac-state" data-testid="hf-mac-hero">
             <div className="hf-card-row">
@@ -449,6 +469,7 @@ export function MacPanel() {
       )}
 
       {error && <div className="hf-error" role="alert">{error}</div>}
+      {firstTime && detailRow}
     </section>
   );
 }

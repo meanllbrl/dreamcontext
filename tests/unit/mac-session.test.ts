@@ -972,6 +972,17 @@ describe('the verify thermal seam (the heat task, AC8)', () => {
   });
 });
 
+describe('a clean Mac whose first pairing fails (24 Dec)', () => {
+  it('tries once per press, says why, and has one line to copy', async () => {
+    const ensureBinary = vi.fn(async (): Promise<string> => { throw new Error('github.com stopped answering.'); });
+    const s = new MacSession(deps({ ensureBinary, edgeClient: () => ({ health: async () => false }) as never, phoneChatNote: () => null }));
+    await expect(s.pair()).rejects.toMatchObject({ code: 'mac_binary_failed' });
+    expect(ensureBinary).toHaveBeenCalledTimes(1);
+    expect(s.status().phone).toMatchObject({ phase: 'off', reason: null, failed: 'program_download' });
+    expect(s.status().phone.detail).toMatch(/program_download.*1 failed since.*stopped answering/);
+  });
+});
+
 describe('AC27: writing on the Mac closes no run (C7, 7 Dec)', () => {
   beforeEach(async () => { auth.store.setPassphrase(await hashPassphrase('a b c d e f')); });
 

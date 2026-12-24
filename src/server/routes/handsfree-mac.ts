@@ -23,6 +23,7 @@ import { isPhoneSocket, macExposedVaults, macPublicOrigin, setMacExposedVaults, 
 import { fromOwnerPage } from './assistant.js';
 import { EdgeClient, edgeOrigin } from '../../lib/handsfree/mac/edge-client.js';
 import { setMacPhoneSource } from '../handsfree-login.js';
+import { phoneChatNote } from '../chat-socket-log.js';
 import { phoneDeviceShowing, releasePhoneSessions } from './agent-chat.js';
 import { landPhoneRosterOnDesktop } from './agent-sessions.js';
 import { getChat, isBackgroundStep, listChats, onChatChange } from '../../lib/assistant/chat-registry.js';
@@ -233,6 +234,7 @@ export function macSession(): MacSession {
       edgeClient: () => new EdgeClient({ origin: edgeOrigin() }),
       releasePhoneSessions,
       landPhoneTabs,
+      phoneChatNote,
       // D8: a phone in use keeps an awake Mac awake, on the process's one caffeinate.
       awake: processAwakeHold(),
       notify,

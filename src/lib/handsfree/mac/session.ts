@@ -148,6 +148,8 @@ export interface MacSessionDeps {
   /** The phone's tabs of each project into the desktop's tab list (agent-sessions.ts
    *  `landPhoneRosterOnDesktop`): MOVED when the link goes down, COPIED at Return (D5). */
   landPhoneTabs?: (vaults: readonly string[], o: { waitMs: number; copy?: boolean }) => Promise<number>;
+  /** The phone reaches this Mac but its chat does not open: said in the line to copy, else null. */
+  phoneChatNote?: () => string | null;
   /** The process's one awake hold (shares/awake.ts): a phone in use keeps an awake Mac awake (D8). */
   awake?: { acquire(id: string): void; release(id: string): void };
   notify: (title: string, body: string) => void;
@@ -483,7 +485,7 @@ export class MacSession {
       addressReason: link.phase === 'up' && link.mode === 'quick' ? link.reason as MacAddressReason | null : null,
       fixedHostname: fixed?.hostname ?? null,
       url: link.url,
-      phone: { phase: link.phase, url: link.url, mode: link.mode, reason: link.reason, pairing: this.link.has('pairing') },
+      phone: { phase: link.phase, url: link.url, mode: link.mode, reason: link.reason, pairing: this.link.has('pairing'), failed: this.link.failedReason(), detail: this.link.detail(this.d.phoneChatNote?.() ?? null) },
       startedAt: this.state?.startedAt ?? null,
       battery: { percent: b.percent, charging: b.charging },
       sleepAllowed: this.battery?.sleepAllowed ?? false,
@@ -633,6 +635,9 @@ export class MacSession {
       } else if (offer.edgeDown) addressNote = true;
     }
     if (!this.d.auth().store.passphraseVerifier) passphrase = await this.setPassword({ ownerMinted: true });
+    // A new passphrase queued its own look at the link: let it find nothing wanted first, or it takes
+    // `pairing` for its own and a start that fails runs twice (his wait doubles).
+    await this.link.settle();
     const st = await this.link.want('pairing');
     if (st.phase !== 'up' || !st.url) {
       await this.link.drop('pairing');

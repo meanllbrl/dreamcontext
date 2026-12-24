@@ -28,6 +28,9 @@ export interface DownloadOptions {
   dest: string;
   onProgress?: (received: number, total: number | null) => void;
   signal?: AbortSignal;
+  /** Give up when nothing arrives for this long (a slow download that still moves goes on). None =
+   *  fetch's own limit, five minutes. */
+  stallMs?: number;
   fetchImpl?: typeof fetch;
   /** Accept plain http on 127.0.0.1 (the verify seam). Only set for a URL that came from `resolveTestSeamUrl`. */
   allowLoopback?: boolean;
@@ -106,6 +109,27 @@ export async function downloadVerified(
   if (isSymlink(folder) || isSymlink(o.dest)) {
     throw new DownloadError('refused', `Refusing to write through a symlink: ${o.dest}`);
   }
+  const stall = new AbortController();
+  let stallTimer: NodeJS.Timeout | null = null;
+  const moved = (): void => {
+    if (!o.stallMs) return;
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => stall.abort(), o.stallMs);
+  };
+  const signal = o.signal ? AbortSignal.any([o.signal, stall.signal]) : stall.signal;
+  moved();
+  try {
+    return await receive(url, { ...o, signal }, moved);
+  } catch (err) {
+    if (stall.signal.aborted && !o.signal?.aborted) throw new DownloadError('offline', `${new URL(url).host} stopped answering.`);
+    throw err;
+  } finally {
+    if (stallTimer) clearTimeout(stallTimer);
+  }
+}
+
+async function receive(url: string, o: DownloadOptions, moved: () => void): Promise<{ bytes: number; sha256: string }> {
+  const folder = dirname(o.dest);
   const res = await fetchWithSafeRedirects(url, o);
   const declared = Number(res.headers.get('content-length') ?? '');
   const total = Number.isFinite(declared) && declared > 0 ? declared : null;
@@ -124,6 +148,7 @@ export async function downloadVerified(
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      moved();
       received += value.byteLength;
       if (received > o.maxBytes) {
         await reader.cancel().catch(() => undefined);

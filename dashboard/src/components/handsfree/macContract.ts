@@ -41,7 +41,8 @@ export type MacOpenedBy = typeof MAC_OPENED_BY[number];
 
 /** Why a start that should have used the dreamcontext.app address ran on a quick tunnel. */
 export type MacAddressReason =
-  | 'edge_unreachable' | 'edge_full' | 'banned' | 'client_too_old' | 'clock_skew' | 'lease_budget' | 'lease_unreachable' | 'edge_error';
+  | 'edge_unreachable' | 'edge_full' | 'banned' | 'client_too_old' | 'clock_skew' | 'lease_budget' | 'lease_unreachable' | 'edge_error'
+  | 'program_download' | 'tunnel_blocked' | 'tunnel_failed' | 'listener_failed' | 'slow';
 
 /** GET /api/handsfree/mac/address. */
 export interface MacAddressInfo { registered: boolean; slug?: string; hostname?: string; offer: boolean; /** No address yet and the edge did not answer its health in ~3 s: the pairing goes on a quick tunnel and says so (D9). */ edgeDown?: boolean }
@@ -115,7 +116,7 @@ export interface MacStatus {
 }
 
 /** `pairing`: the owner's "Telefon ekle" window is open; absent from an older server. */
-export interface MacPhoneLinkStatus { phase: 'off' | 'starting' | 'up' | 'retrying'; url: string | null; mode: MacTunnelMode | null; reason: MacAddressReason | null; pairing?: boolean }
+export interface MacPhoneLinkStatus { phase: 'off' | 'starting' | 'up' | 'retrying'; url: string | null; mode: MacTunnelMode | null; reason: MacAddressReason | null; pairing?: boolean; /** Why the last try failed, kept until the link is up. */ failed?: MacAddressReason | null; /** One line to copy and send; null while all is well. */ detail?: string | null }
 
 /** POST /api/handsfree/mac/pair (D10): the status, the owner-minted QR URL, the passphrase when
  *  this tap minted one (shown once), and whether the permanent address could not be had now. */
