@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * The desktop's recorder row on the REAL `Composer` (harness/composer-voice), driven by mouse and
- * keys with Chromium's synthetic microphone, never this Mac's:
+ * keys. The take is the desktop shell's own (`mic_take_*`, lib/mac-mic-shell.mjs) over a synthetic
+ * tone: never this Mac's microphone, and nothing here waits for the Mac's sound service:
  *
  *   dreamcontext builder heavy -- node scripts/verify/composer-mac-recorder.mjs [tag]
  *
@@ -11,6 +12,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { macMicShell } from './lib/mac-mic-shell.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DASH = join(REPO, 'dashboard');
@@ -38,7 +40,7 @@ const server = await createServer({
 await server.listen();
 const base = server.resolvedUrls.local[0];
 const browser = await chromium.launch({
-  args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
+  args: ['--disable-audio-output', '--autoplay-policy=no-user-gesture-required'],
 });
 
 const results = [];
@@ -48,14 +50,15 @@ const check = (name, got, want) => {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`}`);
 };
 
-async function open(theme, width, chord = 'Shift%2BKeyV') {
-  const ctx = await browser.newContext({ viewport: { width, height: 420 }, permissions: ['microphone'] });
+async function open(theme, width, chord = 'Shift%2BKeyV', more = '') {
+  const ctx = await browser.newContext({ viewport: { width, height: 420 } });
   const page = await ctx.newPage();
+  await page.addInitScript(macMicShell, 'main');
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto(`${base}?mode=chat&theme=${theme}&lang=en&chord=${chord}`);
-  await page.waitForSelector('.chat-cmp-mic', { timeout: 20_000 });
+  await page.goto(`${base}?mode=chat&theme=${theme}&lang=en&chord=${chord}&shell=mac${more}`, { timeout: 120_000 });
+  await page.waitForSelector('.chat-cmp-mic', { timeout: 60_000 });
   await page.waitForTimeout(400);
   const face = () => page.evaluate(() => document.querySelector('.chat-cmp-card').dataset.take ?? null);
   const until = (want) => page.waitForFunction((w) => (document.querySelector('.chat-cmp-card').dataset.take ?? null) === w, want, { timeout: 5000 }).then(() => want, face);
@@ -167,6 +170,83 @@ async function gestures() {
   await ctx.close();
 }
 
+/** Where a take goes: sent, played back, added to what is in the box. */
+async function delivery() {
+  const { ctx, page, errors, until, mic, shot } = await open('light', 1440, 'Shift%2BKeyV', '&stt=words');
+  const at = await mic();
+  const sent = () => page.evaluate(() => window.__sent ?? []);
+  const sentIs = (n) => page.waitForFunction((x) => (window.__sent ?? []).length === x, n, { timeout: 8000 }).then(sent, sent);
+  const rest = () => page.waitForFunction(() => !document.querySelector('.chat-cmp-mic').disabled && !document.querySelector('.chat-cmp-card').dataset.take, null, { timeout: 8000 });
+  const hold = async (to) => {
+    await rest();
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await until('holding');
+    await page.waitForTimeout(1200);
+    if (to) await page.mouse.move(at.x + to[0], at.y + to[1], { steps: 5 });
+    check(`a hold${to ? ` dragged ${to}` : ''} is still held`, await until('holding'), 'holding');
+    await page.mouse.up();
+  };
+  await hold(null);
+  check('letting go on the mic sends', await sentIs(1), ['the spoken words']);
+  await hold([60, 70]);
+  check('letting go outside the button sends', (await sentIs(2)).length, 2);
+  await hold([-40, -30]);
+  check('…also short of both gestures', (await sentIs(3)).length, 3);
+  await rest();
+  await page.mouse.click(at.x, at.y);
+  await until('locked');
+  await page.waitForTimeout(1200);
+  await page.mouse.click(at.x, at.y);
+  check('the second click in the same place sends', (await sentIs(4)).length, 4);
+  // Played back for real: the time of its audio moves.
+  await rest();
+  await page.mouse.click(at.x, at.y);
+  await until('locked');
+  await page.waitForTimeout(1500);
+  await page.getByTestId('take-pause').click();
+  await until('paused');
+  await page.getByTestId('take-play').click();
+  check('Play plays the paused take', await page.waitForFunction(() => (document.querySelector('.chat-cmp-take-lead audio')?.currentTime ?? 0) > 0.2, null, { timeout: 8000 }).then(() => true, () => false), true);
+  await page.getByTestId('take-cancel').click();
+  await page.getByTestId('take-deleted-act').waitFor();
+  await page.waitForTimeout(6300);
+  // Words and a picture in the box: untouched while it records, and the take joins them.
+  await page.locator('.chat-cmp-input').fill('Look at this ');
+  await page.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 40; c.height = 40;
+    c.getContext('2d').fillRect(0, 0, 40, 40);
+    const blob = await new Promise((r) => { c.toBlob(r, 'image/png'); });
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], 'one.png', { type: 'image/png' }));
+    const el = document.querySelector('.chat-cmp-input');
+    el.focus(); el.setSelectionRange(el.value.length, el.value.length);
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  const chips = () => page.locator('.chat-cmp mark.chat-cmp-hl-img').count();
+  await page.waitForFunction(() => document.querySelector('.chat-cmp mark.chat-cmp-hl-img'), null, { timeout: 8000 }).catch(() => {});
+  check('the picture is in the box', await chips(), 1);
+  await page.waitForTimeout(500);
+  const box = await page.locator('.chat-cmp-input').inputValue();
+  const mic2 = await mic();
+  await page.mouse.click(mic2.x, mic2.y);
+  await until('locked');
+  await page.waitForTimeout(1200);
+  check('a take leaves the words and the picture alone', [await page.locator('.chat-cmp-input').inputValue(), await chips()], [box, 1]);
+  await shot('attachment');
+  await page.getByTestId('take-send').click();
+  await page.waitForFunction(() => /0:0\d/.test(document.querySelector('.chat-cmp-input').value), null, { timeout: 8000 }).catch(() => {});
+  const joined = await page.locator('.chat-cmp-input').inputValue();
+  check('Add puts the take beside the words and the picture, and sends nothing', [joined.includes('Look at this'), joined.includes('Picture'), /0:0\d/.test(joined), (await sent()).length], [true, true, true, 4]);
+  await shot('added');
+  await page.locator('.chat-cmp-input').press('Enter');
+  const whole = (await sentIs(5))[4] ?? '';
+  console.log('  the one message:', JSON.stringify(whole));
+  check('one message holds the words, the picture and what was spoken', [whole.includes('Look at this'), whole.includes('one.png'), whole.includes('the spoken words')], [true, true, true]);
+  check('delivery: no console errors', errors, []);
+  await ctx.close();
+}
+
 /** Caps Lock as macOS sends it: a keydown when the light goes on, a keyup when it goes off. */
 async function capsLock() {
   const { ctx, page, until, face } = await open('light', 1440, 'CapsLock');
@@ -215,7 +295,9 @@ async function capsLock() {
 }
 
 try {
-  await Promise.all([gestures(), capsLock(),...['light', 'dark'].flatMap((t) => [390, 460, 1440].map((w) => flow(t, w)))]);
+  // One page alone first: a cold server builds the modules once, not nine times over.
+  await (await open('light', 1440)).ctx.close();
+  await Promise.all([gestures(), delivery(), capsLock(), ...['light', 'dark'].flatMap((t) => [390, 460, 1440].map((w) => flow(t, w)))]);
 } catch (err) {
   check(`the run itself: ${err}`, false, true);
 } finally {
