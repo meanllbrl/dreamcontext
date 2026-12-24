@@ -138,7 +138,7 @@ describe('the composer wiring', () => {
     expect(session).toMatch(/voiceTake\?: \{ ref: string \}/);
   });
   it('while the Mac is away the mic says why instead of failing silently', () => {
-    expect(composer).toMatch(/voiceEnabled && glass && !connected && \(\s*<span className="chat-cmp-voice-note pg-mic-off"/);
+    expect(composer).toMatch(/voiceEnabled && glass && !connected && linkLost && \(\s*<span className="chat-cmp-voice-note pg-mic-off"/);
   });
   it('the own bubble draws the voice bubble only when audio is found, its text otherwise', () => {
     expect(transcript).toMatch(/PhoneVoiceBubble/);
