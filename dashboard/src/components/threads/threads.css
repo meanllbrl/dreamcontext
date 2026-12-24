@@ -230,11 +230,11 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window .th-cmpwrap.chat-pane:not([data-phone-cmp]) { position: relative; inset: auto; display: block; padding: 0 16px 16px; flex: none; background: var(--color-bg); }
 .threads-window .th-cmpwrap:not([data-phone-cmp]) .chat-cmp { position: relative; padding: 0; border-top: 0; background: none; }
 .threads-window .th-cmpwrap .chat-cmp-mention { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); }
-/* One @ row (Slack's menu): face, name, its job or its project quieter, "off" only when it cannot take it. */
+/* One @ row: face, name, its job or project. */
 .th-mrow { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; font-size: var(--font-size-base); }
 .th-mrow .th-mrow-name { font-weight: var(--font-weight-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .th-mrow .th-mrow-where { color: var(--color-text-secondary, var(--color-text-muted)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-/* A long job gives way to the name, never the other way round. */
+/* The job gives way, not the name. */
 .th-mrow .th-mrow-name:has(+ .th-mrow-where) { flex: none; max-width: 70%; }
 .th-mrow .th-mrow-off { margin-left: auto; font-size: var(--font-size-xs); color: var(--color-text-muted); flex: none; }
 .th-mrow[data-unavailable] .th-mface-wrap { opacity: 0.5; }
@@ -382,17 +382,11 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window .th-cmpwrap[data-phone-cmp] .th-pending .chat-queue-btn { min-height: 44px; min-width: 44px; }
 /* The @ list rows are finger-sized on the phone (they were 22 px). */
 .threads-window .th-cmpwrap[data-phone-cmp] .chat-cmp-mention-row { min-height: 44px; }
-/* Room for the header above it with the keyboard up; there is no Enter key to point at. */
+/* Keyboard up: keep the header; no Enter key. */
 .threads-window .th-cmpwrap[data-phone-cmp] .chat-cmp-mention--grouped { max-height: 300px; }
 .threads-window .th-cmpwrap[data-phone-cmp] .chat-cmp-mention-key { display: none; }
 
-/* ── Phone, a tab of the home (owner 12 Dec, Slack's way) ─────────────────────────────────────
-   The window fills the home's Threads page; the home's bar floats over its foot, so the feed
-   leaves the bar's height free and its box sits just above it (the box's own home-indicator inset
-   is the bar's now). With the keyboard up the bar steps away and the box rides the keyboard as in
-   a chat. A thread comes in from the right over the feed, which stays mounted under it (scroll
-   kept); back, or a finger from the left edge (usePhoneEdgeBack, `--pg-pull`), brings the feed
-   back over it the way the chat list comes back over a chat. iOS's sheet curve, transforms only. */
+/* ── Phone, a tab of the home: the home's bar floats over its foot (12 Dec) ── */
 .threads-instance--tab { position: absolute; inset: 0; display: flex; background: var(--color-bg); }
 .threads-window[data-tab] { --th-nav-ease: var(--pg-ease-spring); overflow: hidden; padding-bottom: 0; }
 .threads-window[data-tab] .th-layer { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; background: var(--color-bg); }
@@ -569,5 +563,5 @@ body[data-phone-glass] .threads-window[data-tab] .th-msg > .pg-swipe-reply {
 .threads-window .th-pending { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 0 16px 8px; max-height: 40vh; overflow-y: auto; }
 .threads-window .th-pending:empty { display: none; }
 
-/* The thread's messages and the chat's ↓ button over their lower edge. */
+/* The ↓ button's anchor. */
 .threads-window .th-tfollow { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
