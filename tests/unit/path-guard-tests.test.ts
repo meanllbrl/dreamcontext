@@ -71,6 +71,43 @@ describe('path guard index', () => {
     for (const named of [false, true]) expect(guardTestsFor(idx, ['skill-design/studio.md'], { named })).toEqual(['tests/unit/skill-hash.test.ts']);
   });
 
+  it('a bare folder name joined to the repo root counts: skill/ and agents/, in a named run too', () => {
+    put('skill/references/new.md', 'x');
+    put('agents/scout.md', 'x');
+    put('tests/unit/root-skill.test.ts', "import { readdirSync } from 'node:fs';\nconst dir = join(ROOT, 'skill');\nreaddirSync(dir);\n");
+    put('tests/unit/shipped.test.ts', "import { readdirSync } from 'node:fs';\nconst all = [...markdown('skill'), ...markdown('agents')];\nreaddirSync(x);\n");
+    put('tests/unit/prompts.test.ts', "import { readdirSync } from 'node:fs';\nreaddirSync(join(REPO, 'agents'));\n");
+    // 'agents' as a vault folder or a CLI word is not the repo's agents/.
+    put('tests/unit/vault.test.ts', "import { readdirSync } from 'node:fs';\nreaddirSync(join(tmp, 'agents'));\nrun(['agents', 'list']);\n");
+    const idx = buildGuardIndex(root);
+    for (const named of [false, true]) {
+      expect(guardTestsFor(idx, ['skill/references/new.md'], { named })).toEqual(['tests/unit/root-skill.test.ts', 'tests/unit/shipped.test.ts']);
+      expect(guardTestsFor(idx, ['agents/scout.md'], { named })).toEqual(['tests/unit/prompts.test.ts', 'tests/unit/shipped.test.ts']);
+    }
+  });
+
+  it('a walker that filters the repo root for skill folders watches every one of them', () => {
+    put('skill-video/references/recipes.md', 'x');
+    put('tests/unit/prefix.test.ts', "import { readdirSync } from 'node:fs';\nreaddirSync(ROOT).filter((n) => n.startsWith('skill-'));\n");
+    put('tests/unit/regex.test.ts', "import { readdirSync } from 'node:fs';\nreaddirSync(ROOT).filter((n) => /^skill(?:-|$)/.test(n));\n");
+    // A cache file's name is not a skill folder.
+    put('tests/unit/cache.test.ts', "import { readdirSync } from 'node:fs';\nreaddirSync(cache).find((n) => /^skills-[0-9a-f]+$/.test(n));\n");
+    const idx = buildGuardIndex(root);
+    for (const named of [false, true]) {
+      expect(guardTestsFor(idx, ['skill-video/references/recipes.md'], { named })).toEqual(['tests/unit/prefix.test.ts', 'tests/unit/regex.test.ts']);
+    }
+  });
+
+  it('a walker of the other shipped text folders stays in a named run', () => {
+    put('src/templates/feature.md', 'x');
+    put('assets/memory-v1/skill/SKILL.md', 'x');
+    put('tests/unit/templates.test.ts', "import { readdirSync } from 'node:fs';\nreaddirSync(join(ROOT, 'src', 'templates'));\n");
+    put('tests/unit/v1.test.ts', "import { readdirSync } from 'node:fs';\nreaddirSync(join(ROOT, 'assets', 'memory-v1'));\n");
+    const idx = buildGuardIndex(root);
+    expect(guardTestsFor(idx, ['src/templates/feature.md'], { named: true })).toEqual(['tests/unit/templates.test.ts']);
+    expect(guardTestsFor(idx, ['assets/memory-v1/skill/SKILL.md'], { named: true })).toEqual(['tests/unit/v1.test.ts']);
+  });
+
   it('addPathGuards puts them on the root package\'s explicit list', () => {
     const plan = { tsc: [], tests: [] as { pkg: string; runner: 'vitest' | 'jest'; related: string[]; explicit: string[] }[] };
     expect(addPathGuards(root, plan, ['skill/references/super-briefing.md'])).toEqual(['tests/unit/briefing.test.ts']);
