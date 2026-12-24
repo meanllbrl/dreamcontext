@@ -109,6 +109,47 @@ function speakers(file: string, code: string): { name: string; text: string }[] 
   return [...out].map(([name, text]) => ({ name, text }));
 }
 
+/** The functions whose every string is a line he reads. */
+const RECEIPT_FNS = new Set(['ownerLine', 'amendedReceipt', 'editReceipt']);
+/** The head line a command prints before the line it passes on to him. */
+const RECEIPT_HEAD = /^(?:LEARNED|UNDONE|DROPPED|MOVED-BACK|MOVED) /;
+
+/** Words written straight into a receipt line: the second element of a receipt's lines (a const
+ *  there is followed), or a returned string of a receipt function. */
+function bareReceipts(file: string, code: string): Hit[] {
+  const src = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+  const hits: Hit[] = [];
+  const words = (e: ts.Expression): boolean => {
+    if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return /\p{L}{2,}/u.test(e.text);
+    if (ts.isTemplateExpression(e)) return [e.head.text, ...e.templateSpans.map((s) => s.literal.text)].some((t) => /\p{L}{2,}/u.test(t));
+    if (ts.isConditionalExpression(e)) return words(e.whenTrue) || words(e.whenFalse);
+    return false;
+  };
+  const valueOf = (e: ts.Expression): ts.Expression => {
+    if (!ts.isIdentifier(e)) return e;
+    let found: ts.Expression = e;
+    const look = (n: ts.Node): void => {
+      if (ts.isVariableDeclaration(n) && n.name.getText() === e.text && n.initializer && n.pos < e.pos) found = n.initializer;
+      ts.forEachChild(n, look);
+    };
+    look(src);
+    return found;
+  };
+  const hit = (e: ts.Expression) => hits.push({ file, line: src.getLineAndCharacterOfPosition(e.getStart()).line + 1, text: e.getText().slice(0, 120) });
+  const visit = (n: ts.Node, fn: string): void => {
+    const at = ts.isFunctionDeclaration(n) && n.name ? n.name.text : fn;
+    if (ts.isArrayLiteralExpression(n) && n.elements.length > 1) {
+      const [head, line] = n.elements;
+      const first = ts.isTemplateExpression(head) ? head.head.text : ts.isStringLiteral(head) ? head.text : '';
+      if (RECEIPT_HEAD.test(first) && words(valueOf(line))) hit(line);
+    }
+    if (ts.isReturnStatement(n) && n.expression && RECEIPT_FNS.has(at) && words(n.expression)) hit(n.expression);
+    ts.forEachChild(n, (c) => visit(c, at));
+  };
+  visit(src, '');
+  return hits;
+}
+
 describe('the owner reads every Telegram line in his language', () => {
   it('a function elsewhere that hands him a line writes none in one language only', () => {
     const found = [...allTs('src/lib'), ...allTs('src/server')].filter((f) => !FILES.includes(f)).flatMap((f) => {
@@ -132,6 +173,19 @@ describe('the owner reads every Telegram line in his language', () => {
     const hits = ['src/cli/commands/learn.ts', 'src/cli/commands/agents.ts'].flatMap((f) => turkish(f, readFileSync(join(ROOT, f), 'utf8')));
     expect(hits.map((h) => `${h.file}:${h.line} ${h.text}`)).toEqual([]);
     expect(turkish('x.ts', 'const lines = [`Geri alındı: "${headline}"`];')).toHaveLength(1);
+  });
+
+  // The line after a `LEARNED x …` head is his; an English sentence there passes the check above.
+  it('no receipt line is written outside its two-language table', () => {
+    const found = ['src/cli/commands/learn.ts', 'src/cli/commands/agents.ts'].flatMap((f) => bareReceipts(f, readFileSync(join(ROOT, f), 'utf8')));
+    expect(found.map((h) => `${h.file}:${h.line} ${h.text}`)).toEqual([]);
+    const red = (code: string) => bareReceipts('x.ts', code).length;
+    expect(red('return { lines: [`UNDONE ${id} ${s}`, `Undone: "${h}"`] };')).toBe(1);
+    expect(red("const lines = [`LEARNED ${id} edited`, 'Your rule was updated'];")).toBe(1);
+    expect(red('function f() { const shown = `Updated: ${a}`; return [`LEARNED ${id}`, shown]; }')).toBe(1);
+    expect(red('function amendedReceipt() { return `My instructions were updated: ${x}`; }')).toBe(1);
+    expect(red('function ownerLine() { return `${W.saved}: ${rule} · ${where}`; }')).toBe(0);
+    expect(red('return { lines: [`DROPPED ${id} x`, `${RECEIPT[lang].dropped(h)}${more}`] };')).toBe(0);
   });
 
   it('the scan sees a new one-language line, in either language, wherever it is written', () => {

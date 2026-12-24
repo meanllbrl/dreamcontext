@@ -11,6 +11,8 @@
  * Hands-free itself (power, Telegram, push) is the session's; this link never needs sudo.
  * `paired` alone never opens or keeps a quick tunnel: an installed app knows only the fixed address.
  */
+import { HF_MAC, macOwnerLang } from './words.js';
+import type { RoomLang } from '../../telegram/room-lines.js';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -101,6 +103,7 @@ export interface PhoneLinkDeps {
   makeSupervisor?: (o: ConstructorParameters<typeof tunnel.TunnelSupervisor>[0], e: tunnel.SupervisorEvents) => LinkSupervisor;
   probe?: (url: string, nonce: string, o?: { mode: MacTunnelMode }) => Promise<boolean>;
   notify: (title: string, body: string) => void;
+  lang?: () => RoomLang;
   /** The process's one awake hold (shares/awake.ts), for D8. */
   awake?: { acquire(id: string): void; release(id: string): void };
   /** The link went down for good: phone-held chats let go (4411), then (after the listener
@@ -251,6 +254,8 @@ export class PhoneLink {
   }
 
   // ─── Reasons ─────────────────────────────────────────────────────────────────
+
+  private words(): (typeof HF_MAC)[RoomLang] { return HF_MAC[this.d.lang?.() ?? macOwnerLang()]; }
 
   private fixedRecord(): tunnel.FixedTunnelRecord | null { return tunnel.readFixedRecord(this.macDir); }
 
@@ -413,7 +418,7 @@ export class PhoneLink {
         this.d.setPublicOrigin(new URL(url).origin);
         this.emit('url', { url, restarted: true });
         // A quick restart is a new address: the phone signs in again from a new QR.
-        if (mode === 'quick') { try { this.d.notify('Hands-free: new address', 'The tunnel restarted. Show the new QR on your Mac to sign the phone in again.'); } catch { /* best-effort */ } }
+        if (mode === 'quick') { try { this.d.notify(this.words().newAddressTitle, this.words().newAddress); } catch { /* best-effort */ } }
       },
       onGiveUp: (why) => { if (current && this.sup === sup) this.lost(`the ${mode} tunnel gave up (${why})`); },
     });
@@ -482,7 +487,7 @@ export class PhoneLink {
     this.phase = 'retrying';
     if (!this.lostNoticed) {
       this.lostNoticed = true;
-      try { this.d.notify('Telefon bağlantısı koptu', "dreamcontext kendiliğinden yeniden bağlanmayı deniyor; durum Mac'teki Eller serbest panelinde."); } catch { /* best-effort */ }
+      try { this.d.notify(this.words().linkLostTitle, this.words().linkLost); } catch { /* best-effort */ }
     }
     this.retryDelay = 0;
     this.scheduleRetry();
@@ -520,7 +525,7 @@ export class PhoneLink {
       try { await old?.stop(); } catch { /* gone */ }
       this.setUp(fixed.url, fixed.mode, fixed.transport, null);
       console.warn('[phone-link] the permanent address is open again; the quick tunnel stopped');
-      try { this.d.notify('Hands-free: permanent address back', `${new URL(fixed.url).hostname} works again. The temporary address is closed.`); } catch { /* best-effort */ }
+      try { this.d.notify(this.words().addressBackTitle, this.words().addressBack(new URL(fixed.url).hostname)); } catch { /* best-effort */ }
     });
   }
 

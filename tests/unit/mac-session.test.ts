@@ -19,6 +19,8 @@ import { EdgeError, type EdgeClient, type LeaseHostsWant } from '../../src/lib/h
 const CUSTOM = 'Battery Power:\n lowpowermode         0\nAC Power:\n lowpowermode         1\n';
 
 let home: string;
+/** The owner's language the banners take; a test that reads a Turkish one sets it. */
+let said: 'tr' | 'en';
 let auth: HandsfreeAuth;
 let events: string[];
 let battText: string;
@@ -60,6 +62,7 @@ function deps(over: Partial<MacSessionDeps> = {}): MacSessionDeps {
     setPhoneSource: () => {},
     releasePhoneSessions: () => { events.push('release'); return 1; },
     notify: (t, b) => { notes.push([t, b]); },
+    lang: () => said,
     powerRun: powerRun(),
     ensureBinary: async () => join(home, '.dreamcontext', 'bin', 'cloudflared-2026.10.1'),
     makeSupervisor: (_o, e) => { const s = fakeSupervisor()(); const start = s.start; s.start = vi.fn(async () => { const r = await start(); e.onUrl(r.url, false); return r; }); return s; },
@@ -77,6 +80,7 @@ function deps(over: Partial<MacSessionDeps> = {}): MacSessionDeps {
   };
 }
 
+beforeEach(() => { said = 'en'; });
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'mac-session-'));
   const dir = ensureMacHandsfreeDir(home);
@@ -381,10 +385,12 @@ describe('crash recovery (AC12)', () => {
     const keeper = { want: vi.fn(async () => 'https://abcdefghij.dreamcontext.app'), drop: vi.fn(async () => {}), on: () => () => {}, recoverOnBoot: async () => ({ killedPids: [] }), setStandby: async () => {} };
     mkdirSync(join(home, '.dreamcontext', 'handsfree-mac'), { recursive: true });
     writeFileSync(resumePathOf(home), JSON.stringify({ exposedVaults: ['proj'] }), { mode: 0o600 });
+    said = 'tr';
     const a = new MacSession(deps({ keeper: keeper as never, listProjects: () => ['proj'] }));
     expect(await a.recoverOnBoot()).toBe(true);
     expect(a.status()).toMatchObject({ phase: 'off', phone: { phase: 'up' } });
     expect(notes.map((n) => n[0])).toEqual(['Eller serbest yeniden açılmadı']);
+    said = 'en';
     expect(events.some((e) => e.endsWith('disablesleep 1') && !e.includes(' -l '))).toBe(false);
     // A crash state of a phone-opened run: repaired (power restored), never resumed.
     notes = [];
@@ -716,7 +722,7 @@ describe('the tunnel gives up: the run stays on and the phone link retries (D3)'
     expect(s.status()).toMatchObject({ phase: 'on', phone: { phase: 'retrying' } });
     expect(auth.store.isValidDevice(id)).toBe(true);
     expect(events).not.toContain('/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0');
-    expect(notes.map((n) => n[0])).toEqual(['Telefon bağlantısı koptu']);
+    expect(notes.map((n) => n[0])).toEqual(['The phone connection dropped']);
     await vi.waitFor(() => expect(s.status().phone?.phase).toBe('up'), { timeout: 2000 });
     expect(sink.ev).toHaveLength(2);
     expect(s.status().phase).toBe('on');

@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { error, info, success, warn } from '../../lib/format.js';
+import { HF_MAC, macOwnerLang } from '../../lib/handsfree/mac/words.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 import { RELAYED_PTY_ENV, type MacDevice, type MacStatus } from '../../lib/handsfree/mac/contract.js';
 import { resolveContextRoot } from '../../lib/context-path.js';
 import { listVaults } from '../../lib/vaults.js';
@@ -129,27 +131,29 @@ export function bagModeLine(s: Pick<MacStatus, 'phase' | 'bagMode'>): string {
 }
 
 /** The phone link's line (plan telefon-handsfree-ayir D11): connected whatever hands-free does. */
-export function phoneLine(s: Pick<MacStatus, 'phone'>): string {
+export function phoneLine(s: Pick<MacStatus, 'phone'>, lang: RoomLang): string {
+  const W = HF_MAC[lang];
   const p = s.phone;
-  if (!p || p.phase === 'off') return 'Telefon: bağlı değil';
+  if (!p || p.phase === 'off') return W.phoneOff;
   if (p.phase === 'up') {
     let host = '';
     try { host = p.url ? new URL(p.url).host : ''; } catch { host = ''; }
-    return `Telefon: bağlı${host ? ` (${host})` : ''}`;
+    return W.phoneUp(host);
   }
-  if (p.phase === 'starting') return 'Telefon: bağlanıyor';
-  return `Telefon: bağlanamıyor${p.reason ? ` (${p.reason})` : ''}`;
+  if (p.phase === 'starting') return W.phoneStarting;
+  return W.phoneDown(p.reason ?? '');
 }
 
 /** Hands-free on its own line: power, Telegram and notifications, never the phone link (D4). */
-export function handsfreeLine(s: Pick<MacStatus, 'phase'>): string {
-  const word = s.phase === 'on' ? 'açık' : s.phase === 'off' ? 'kapalı' : s.phase === 'starting' ? 'açılıyor' : 'kapanıyor';
-  return `Eller serbest: ${word}`;
+export function handsfreeLine(s: Pick<MacStatus, 'phase'>, lang: RoomLang): string {
+  const W = HF_MAC[lang];
+  return W.handsfree(s.phase === 'on' ? W.on : s.phase === 'off' ? W.off : s.phase === 'starting' ? W.starting : W.stopping);
 }
 
 export function printStatus(s: MacStatus, io: MacCliIo): void {
-  io.out(`  ${phoneLine(s)}`);
-  io.out(`  ${handsfreeLine(s)}`);
+  const lang = macOwnerLang();
+  io.out(`  ${phoneLine(s, lang)}`);
+  io.out(`  ${handsfreeLine(s, lang)}`);
   io.out(`  setup: sleep permission ${s.setup.sudoers ? 'installed' : 'missing'}, passphrase ${s.setup.passphrase ? 'set' : 'not set'}`);
   io.out(`  address: ${addressLine(s)}`);
   if (s.exposedVaults?.length) io.out(`  projects on the phone: ${s.exposedVaults.join(', ')}`);

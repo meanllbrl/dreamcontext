@@ -27,6 +27,7 @@
  * Super (`ensureMemberSuper`, born on its first message), the Super's bot to the project's main
  * Super (`superOf`). The manager goes through `manager.ts`.
  */
+import { onOwnerLanguageMoved } from '../../lib/super/owner-lang.js';
 import { both } from '../../lib/telegram/both.js';
 import { phoneBound, phoneRoute, type PhoneRoute } from './route.js';
 import { appendOpenLog } from '../../lib/window-open-log.js';
@@ -560,6 +561,7 @@ export class TelegramHub implements TelegramHubApi {
       this.activate(row.scope, row.target, row.read.binding);
     }
     this.manager?.start();
+    this.unsubs.push(onOwnerLanguageMoved(() => this.syncProfileLanguages()));
     const tickMs = this.deps.sadeTickMs ?? 30_000;
     if (tickMs > 0) { this.sadeTimer = setInterval(() => { void this.tickSade().catch(() => {}); }, tickMs); this.sadeTimer.unref?.(); }
     // Every bot already bound is brought up to date once per start: a bot bound before a release
@@ -574,9 +576,19 @@ export class TelegramHub implements TelegramHubApi {
   private reachBannered = false;
   private identityChains = new Map<BindingKey, Promise<void>>();
 
-  /** Bots whose command menu this process has already set, by bot id and menu kind: once per
-   *  start (a bot rebound from the Super to a member, or back, gets the new menu). */
-  private commandsSet = new Set<string>();
+  /** The language of the command menu this process set, by bot id and menu kind: once per start
+   *  and language (a bot rebound from the Super to a member, or back, gets the new menu). */
+  private commandsSet = new Map<string, RoomLang>();
+  /** The language each binding's profile was last brought up to date in. */
+  private profileLang = new Map<BindingKey, RoomLang>();
+
+  /** His language moved (a message, a language rule): each bot set in the old one takes the new. */
+  syncProfileLanguages(): void {
+    for (const ab of this.active.values()) {
+      const was = this.profileLang.get(ab.key);
+      if (was && was !== langOf(ab)) void this.syncProfile(ab);
+    }
+  }
 
   /**
    * Brings a bound bot's Telegram profile up to date: its command menu, then its name,
@@ -589,6 +601,7 @@ export class TelegramHub implements TelegramHubApi {
     const next = prev.then(async () => {
       const live = () => this.active.get(ab.key) === ab && !ab.disabled && !ab.halted;
       if (!live()) return;
+      this.profileLang.set(ab.key, langOf(ab));
       await this.syncCommands(ab);
       if (!live()) return;
       const issue = await syncBotIdentity({
@@ -614,11 +627,11 @@ export class TelegramHub implements TelegramHubApi {
   private async syncCommands(ab: ActiveBinding): Promise<void> {
     const isSuper = ab.target === 'super';
     const lang = langOf(ab);
-    const done = `${ab.binding.botId}:${isSuper ? 'super' : 'member'}:${lang}`;
-    if (this.commandsSet.has(done)) return;
+    const done = `${ab.binding.botId}:${isSuper ? 'super' : 'member'}`;
+    if (this.commandsSet.get(done) === lang) return;
     try {
       await ab.transport.setMyCommands((isSuper ? TELEGRAM_COMMANDS : MEMBER_TELEGRAM_COMMANDS)[lang]);
-      this.commandsSet.add(done);
+      this.commandsSet.set(done, lang);
     } catch (err) {
       console.warn(`[telegram] could not set the command menu of the ${isSuper ? 'super' : 'member'} bot @${ab.binding.botUsername}: ${redactToken((err as Error)?.message ?? String(err), ab.binding.token)}`);
     }
@@ -2731,6 +2744,8 @@ export class TelegramHub implements TelegramHubApi {
 
   /** The pinned agenda and the night's results, looked at on a timer (and at a turn's end). */
   async tickSade(): Promise<void> {
+    // A language rule is written by another process: seen here.
+    this.syncProfileLanguages();
     for (const ab of [...this.active.values()]) {
       if (ab.disabled) continue;
       await this.retryStatusEdits(ab).catch(() => {});

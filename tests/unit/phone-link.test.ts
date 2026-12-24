@@ -98,6 +98,7 @@ function link(over: Partial<PhoneLinkDeps> = {}): PhoneLink {
     makeSupervisor: supervisorFactory(),
     probe: async () => true,
     notify: (t) => { events.push(`notify:${t}`); },
+    lang: () => 'en',
     awake,
     releasePhoneSessions: () => { events.push('release'); return 1; },
     landPhoneTabs: async (v, o) => { events.push(`land:${v.join(',')}:${o.copy ? 'copy' : 'move'}`); return 1; },
@@ -279,7 +280,7 @@ describe('one transport retry (D3, criterion 9)', () => {
     await l.sync();
     keeper.emitDown();
     expect(l.status().phase).toBe('retrying');
-    expect(events.filter((e) => e === 'notify:Telefon bağlantısı koptu')).toHaveLength(1);
+    expect(events.filter((e) => e === 'notify:The phone connection dropped')).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(KEEPER_RETRY_MS + 10);
     await l.settleRetry();
     expect(keeper.drop).toHaveBeenCalled();

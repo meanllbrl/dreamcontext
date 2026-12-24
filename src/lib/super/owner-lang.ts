@@ -22,6 +22,18 @@ let live: ((root: string, id: SuperId) => OwnerLanguage | null) | null = null;
 /** inbox.ts: what this process already knows, ahead of the record's write. */
 export function setLiveOwnerLanguage(fn: typeof live): void { live = fn; }
 
+const moved = new Set<() => void>();
+/** Told when a Super learns a new language of his, so what was set in the old one (a bot's
+ *  profile and command menu) is set again. Returns the unsubscribe. */
+export function onOwnerLanguageMoved(fn: () => void): () => void {
+  moved.add(fn);
+  return () => { moved.delete(fn); };
+}
+/** inbox.ts, once the new language can be read. */
+export function ownerLanguageMoved(): void {
+  for (const fn of moved) fn();
+}
+
 const MAX_RECORD_BYTES = 16n * 1024n * 1024n;
 const read = new Map<string, { stamp: string; lang: OwnerLanguage | null }>();
 

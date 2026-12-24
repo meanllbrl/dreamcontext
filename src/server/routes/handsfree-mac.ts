@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { pageLang, type PageLang } from '../apps/widget-install-page.js';
+import { HF_MAC, macOwnerLang } from '../../lib/handsfree/mac/words.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { carriesOwnOrigin } from '../owner-page.js';
 import { hasOwnerKey } from '../owner-key.js';
@@ -266,7 +267,8 @@ export function macSession(): MacSession {
     // closes the pairing window (the kept phone holds the link from here).
     onMacSignIn((label) => {
       if (session === s) s.phoneSignedIn();
-      notify('Hands-free: a phone signed in', `${label} signed in to this Mac. Not you? Open Hands-free and press "Hepsini çıkar".`);
+      const W = HF_MAC[macOwnerLang()];
+      notify(W.signedInTitle, W.signedIn(label));
     });
     // D7: the wake keys reach the edge on every change; the standby follows them.
     onWakeKeysChanged(() => { if (session === s) s.wakeKeysChanged(); });
@@ -456,7 +458,8 @@ export const handsfreeMacRoutes = {
     let loginUrl: string | null = null;
     const rec = await macSession().setupFixed(hostname, (u) => {
       loginUrl = u;
-      notify('Hands-free: sign in to Cloudflare', 'Your browser opened Cloudflare; pick the domain to authorise this Mac.');
+      const W = HF_MAC[macOwnerLang()];
+      notify(W.cloudflareTitle, W.cloudflare);
     }, { overwriteDns: b?.overwrite === true });
     sendJson(res, 200, { hostname: rec.hostname, loginUrl });
   }, 15 * 60_000),

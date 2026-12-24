@@ -1417,7 +1417,7 @@ export class RoomRunner {
     if (this.hub.now() - req.at > FOLLOW_UP_KEEP_MS) return { ok: false, status: 404, error: 'unknown_request', message: 'no such group request (older than 3 days)' };
     if (!c.live()) return { ok: false, status: 410, error: 'group_gone', message: 'that group is no longer connected' };
     if (!c.fetchFile) return { ok: false, status: 400, error: 'not_slack', message: 'only a Slack request has files to fetch: a Telegram file arrives with its message, its path is in the turn' };
-    const got = await c.fetchFile(fileId, { own: req.own === true, ...(req.thread ? { thread: req.thread } : {}), known: (req.files ?? []).map((f) => f.id) });
+    const got = await c.fetchFile(fileId, { own: req.own === true, ...(req.thread ? { thread: req.thread } : {}), known: (req.files ?? []).map((f) => f.id), lang: keptLang(req) });
     return got.ok ? got : { ok: false, status: got.error === 'not_in_room' ? 403 : 502, error: got.error, message: got.message };
   }
 

@@ -11,6 +11,8 @@
  * Reading a file needs the app's `files:read` scope: an install made before it answers
  * `missing_scope`, said once to the thread as a plain line by the caller.
  */
+import { both } from '../../lib/telegram/both.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { writeDrop } from '../../lib/telegram/inbound.js';
@@ -26,6 +28,8 @@ export const SLACK_FILE_MAX_BYTES = TG_UPLOAD_MAX_BYTES;
 export const SLACK_THREAD_CONTEXT_MAX_CHARS = 8000;
 
 export interface GatherDeps {
+  /** The asker's language: what a line about a file that did not come is written in. */
+  lang: RoomLang;
   web: Pick<SlackWeb, 'readFile' | 'replies'>;
   botToken: string;
   botUserId: string;
@@ -83,16 +87,31 @@ function extOf(f: SlackSharedFile): string {
 }
 
 /** Why a file is not on the Mac, and the one step that fixes it: read by the AGENT (its turn, `super
- *  room file`), never posted to the room as is. */
-export const SLACK_FILE_WHY: Record<SlackReadError | 'not_saved', string> = {
-  missing_scope: 'dosya izni yok, açılmadı; sahip Ayarlar › Slack\'te bu ajan için "Add to Slack"e bir kez basmalı',
-  too_large: "49 MB'tan büyük, açılmadı; küçültülüp yeniden gönderilmeli ya da bağlantısı yazılmalı",
-  gone: 'Slack\'ten silinmiş, açılmadı; yeniden gönderilmeli',
-  no_access: 'uygulama bu dosyayı göremiyor, açılmadı; dosya bu kanala doğrudan yüklenmeli',
-  not_ready: 'Slack dosyayı vermedi, indirilemedi; biraz sonra yeniden dene',
-  failed: 'indirilemedi; biraz sonra yeniden dene',
-  not_saved: "Mac'e yazılamadı",
-};
+ *  room file`) and passed on, never posted to the room as is. In the asker's language. */
+export const SLACK_FILE_WHY = both<Record<SlackReadError | 'not_saved', string>>({
+  tr: {
+    missing_scope: 'dosya izni yok, açılmadı; sahip Ayarlar › Slack\'te bu ajan için "Add to Slack"e bir kez basmalı',
+    too_large: "49 MB'tan büyük, açılmadı; küçültülüp yeniden gönderilmeli ya da bağlantısı yazılmalı",
+    gone: 'Slack\'ten silinmiş, açılmadı; yeniden gönderilmeli',
+    no_access: 'uygulama bu dosyayı göremiyor, açılmadı; dosya bu kanala doğrudan yüklenmeli',
+    not_ready: 'Slack dosyayı vermedi, indirilemedi; biraz sonra yeniden dene',
+    failed: 'indirilemedi; biraz sonra yeniden dene',
+    not_saved: "Mac'e yazılamadı",
+  },
+  en: {
+    missing_scope: 'no file permission, not opened; the owner presses "Add to Slack" for this agent in Settings › Slack, once',
+    too_large: 'larger than 49 MB, not opened; send a smaller one or write its link',
+    gone: 'deleted from Slack, not opened; send it again',
+    no_access: 'the app cannot see this file, not opened; upload the file straight into this channel',
+    not_ready: 'Slack did not hand the file over, not downloaded; try again shortly',
+    failed: 'not downloaded; try again shortly',
+    not_saved: 'could not be written to the Mac',
+  },
+});
+const COMING = both({
+  tr: 'hâlâ iniyor; inince yolu bu isteğin yeni bir mesajıyla kendiliğinden gelir, dosya yok deme',
+  en: 'still downloading; its path arrives by itself in a new message of this request, do not say there is no file',
+});
 
 export type FetchedFile = { ok: true; path: string; heard: string } | { ok: false; error: SlackReadError | 'not_saved'; why: string };
 type Got = { ok: true; path: string; heard?: string } | { ok: false; error: SlackReadError | 'not_saved'; why: string };
@@ -102,8 +121,8 @@ async function saveOnce(d: GatherDeps, f: SlackSharedFile): Promise<Got> {
   const hit = d.saved?.get(f.id);
   if (hit && existsSync(hit.path)) return { ok: true, path: hit.path, heard: hit.heard };
   const got = await d.web.readFile(d.botToken, f, SLACK_FILE_MAX_BYTES);
-  if (!got.ok) return { ok: false, error: got.error, why: SLACK_FILE_WHY[got.error] };
-  const w = writeDrop(d.contextRoot, got.data, `${SLACK_DROP_PREFIX}${d.now()}-${randomBytes(4).toString('hex')}${extOf(f)}`, SLACK_DROP_PREFIX, 'Slack');
+  if (!got.ok) return { ok: false, error: got.error, why: SLACK_FILE_WHY[d.lang][got.error] };
+  const w = writeDrop(d.contextRoot, got.data, `${SLACK_DROP_PREFIX}${d.now()}-${randomBytes(4).toString('hex')}${extOf(f)}`, SLACK_DROP_PREFIX, 'Slack', d.lang);
   return w.ok ? { ok: true, path: w.path } : { ok: false, error: 'not_saved', why: w.line };
 }
 
@@ -132,7 +151,7 @@ async function saveUntil(d: GatherDeps, f: SlackSharedFile, wait: FileWait): Pro
   const end = Date.now() + wait.giveUpMs;
   for (let pause = wait.retryMs; ; pause = Math.min(pause * 2, 30_000)) {
     // The pause below is outside the lane: a file not ready yet never holds up the next one.
-    const got = await d.downloads(() => saveOnce(d, f)).catch((): Got => ({ ok: false, error: 'failed', why: SLACK_FILE_WHY.failed }));
+    const got = await d.downloads(() => saveOnce(d, f)).catch((): Got => ({ ok: false, error: 'failed', why: SLACK_FILE_WHY[d.lang].failed }));
     if (got.ok || (got.error !== 'not_ready' && got.error !== 'failed') || Date.now() + pause > end) return got;
     await new Promise<void>((r) => { setTimeout(r, pause).unref?.(); });
   }
@@ -165,7 +184,7 @@ export async function savedFileLines(d: GatherDeps, files: readonly SlackSharedF
     clearTimeout(timer);
     if (!inTime && d.late) {
       d.late.push(saving.then(async (got) => ({ name: shownName(f), lines: linesOf(f, got.ok ? await heardOf(d, f, got) : got), missingScope: !got.ok && got.error === 'missing_scope' })));
-      return [`(${shownName(f)} · ${f.id}: hâlâ iniyor; inince yolu bu isteğin yeni bir mesajıyla kendiliğinden gelir, dosya yok deme)`];
+      return [`(${shownName(f)} · ${f.id}: ${COMING[d.lang]})`];
     }
     const got = inTime ?? await saving;
     if (!got.ok && got.error === 'missing_scope') missingScope = true;

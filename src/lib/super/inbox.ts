@@ -6,6 +6,7 @@ import { realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { eligible, realResolver, scriptForm, type EligibleCtx, type Resolver } from '../grants/eligible.js';
 import { canonicalInput } from '../grants/canonical.js';
+import { GRANT_WHY, NOT_CHECKED } from '../grants/words.js';
 import { grantRoots } from '../t3-bridge/policy.js';
 import { sessionCheckout } from '../session-cwd.js';
 import { cwdInRoots } from '../grants/binding.js';
@@ -64,7 +65,7 @@ import { migrationEventLine } from './migration-ids.js';
 import { ASK_HIS_KINDS } from '../ask-rules.js';
 import { detectOwnerLanguage, withOwnerLanguage, type OwnerLanguage } from './owner-language.js';
 import { ownerLanguageRule } from './owner-language-rule.js';
-import { ownerLangOf, setLiveOwnerLanguage } from './owner-lang.js';
+import { ownerLangOf, ownerLanguageMoved, setLiveOwnerLanguage } from './owner-lang.js';
 import { both } from '../telegram/both.js';
 import { isServerContinuationText, isServerTurnText } from '../usage-readers.js';
 import { MAX_LEAN_MCP, MCP_NAME_RE } from './lean-mcp.js';
@@ -1640,8 +1641,10 @@ export function superOwnerLanguage(sessionId: string, text: string): OwnerLangua
   if (!root) return detected;
   const key = keyOf(root);
   if (!detected) return languageOfKey(key);
+  const before = ownerLanguages.get(key) ?? lastStates.get(key)?.ownerLanguage;
   ownerLanguages.set(key, detected);
   if (detected !== lastStates.get(key)?.ownerLanguage) void track(writeSuper(key, (s) => { s.ownerLanguage = detected; }));
+  if (detected !== before) ownerLanguageMoved();
   return detected;
 }
 /** The language the super session `sessionId` already knows, read only (a server-written turn). */
@@ -4076,8 +4079,8 @@ export function grantCtx(contextRoot: string, category?: string, sessionId?: str
   return { project, roots, resolve, ...(cwd ? { cwd } : {}), ...(category ? { category } : {}) };
 }
 
-const NOT_WHOLE_REASON = 'The command was too long to keep whole, so no card can allow it: open the job and run it there yourself.';
-const MCP_OR_FILE_RULE = 'This tool can be allowed once or for this job, not always.';
+const NOT_WHOLE_REASON = GRANT_WHY.en.notWhole;
+const MCP_OR_FILE_RULE = GRANT_WHY.en.mcpOrFile;
 
 /**
  * What a surface may offer for one call (K3 "What an always-rule can be", G2 consent matches
@@ -4122,7 +4125,7 @@ export function notCheckedLine(scriptPath: string, roots: readonly string[]): st
   const rel = root === undefined ? basename(folder) : folder.slice(root.length).replace(/^\/+/, '');
   // The grant covers the pinned script with ANY arguments (match.ts): the card must say so, it
   // shows only the exact command the owner is looking at.
-  return rel ? `Any arguments. What it loads from ${rel}/ is not checked.` : 'Any arguments. What it loads from the project is not checked.';
+  return NOT_CHECKED.en(rel || null);
 }
 
 /** A pending permission's call as the registry holds it: Bash's whole command, else nothing whole. */
@@ -4188,7 +4191,7 @@ function ownerWaitFields(member: string | undefined, w: OwnerWait, root: string 
   const offer: GrantOffer = isSafetyRefusal(refusal)
     ? { sizes: [], rewrite: true, onceOnlyReason: SAFETY_REWRITE_REASON }
     : refusal.source === 'rule'
-    ? { sizes: [], onceOnlyReason: 'A rule in this Mac\'s Claude settings forbids this call; change that rule to allow it.' }
+    ? { sizes: [], onceOnlyReason: GRANT_WHY.en.settingsRule }
     : grantOffer(root, { tool: refusal.tool, input: refusal.input, whole: refusal.whole, ...(refusal.category ? { category: refusal.category } : {}) }, member, sessionId);
   return { wait: { kind: w.kind, id: w.id, ...key, refusal }, offer };
 }

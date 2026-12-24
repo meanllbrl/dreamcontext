@@ -28,6 +28,11 @@ import { newEventId, newRuleId, personalStoreRef, writeStore } from '../../src/l
 import { TelegramHub, type ActiveBinding } from '../../src/server/telegram/hub.js';
 import { ownerLanguageRule } from '../../src/lib/super/owner-language-rule.js';
 import { turkishRule } from '../helpers/owner-rule.js';
+import { GRANT_WHY, grantLineIn } from '../../src/lib/grants/words.js';
+import { notCheckedLine } from '../../src/lib/super/inbox.js';
+import { endedBody } from '../../src/lib/handsfree/mac/session.js';
+import { HF_MAC } from '../../src/lib/handsfree/mac/words.js';
+import { handsfreeLine, phoneLine } from '../../src/cli/commands/handsfree-mac.js';
 import type { ButtonRecord } from '../../src/lib/telegram/contract.js';
 import type { RoomLang } from '../../src/lib/telegram/room-lines.js';
 
@@ -220,6 +225,51 @@ describe('an app request', () => {
     expect(missing).toEqual([]);
     // The reading itself works: it saw the plan's words.
     expect(hits.title).toBeGreaterThan(5); expect(hits.label).toBeGreaterThan(25); expect(hits.value).toBeGreaterThan(10); expect(hits.warn).toBeGreaterThan(1);
+  });
+});
+
+describe('the lines beside the cards', () => {
+  it('why a call is once only, and what an always-choice does not check, in his language', () => {
+    for (const k of Object.keys(GRANT_WHY.en) as (keyof typeof GRANT_WHY.en)[]) {
+      expect(grantLineIn(GRANT_WHY.en[k], 'tr'), k).toBe(GRANT_WHY.tr[k]);
+      expect(grantLineIn(GRANT_WHY.en[k], 'en'), k).toBe(GRANT_WHY.en[k]);
+    }
+    expect(grantLineIn(notCheckedLine('/p/tools/a.mjs', ['/p']), 'tr')).toBe('Her argümanla. tools/ klasöründen yüklediği şeyler denetlenmedi.');
+    expect(grantLineIn(notCheckedLine('/p/a.mjs', ['/p']), 'tr')).toBe('Her argümanla. Projeden yüklediği şeyler denetlenmedi.');
+    expect(grantLineIn('something else', 'tr')).toBe('something else');
+  });
+
+  it('hands-free: the end banner and the terminal lines', () => {
+    const tr = endedBody(HF_MAC.tr.closedWhileOn, { revoked: true, powerRestored: false }, 'tr');
+    expect(tr).toBe('Mac modu açıkken dreamcontext kapandı. Bütün telefonların oturumu kapatıldı. Ama uyku henüz serbest bırakılamadı: dreamcontext bir sonraki açılışında yeniden dener.');
+    expect(phoneLine({ phone: undefined } as never, 'tr')).toBe('Telefon: bağlı değil');
+    expect(handsfreeLine({ phase: 'on' }, 'tr')).toBe('Eller serbest: açık');
+    expect(handsfreeLine({ phase: 'off' }, 'en')).toBe('Hands-free: off');
+  });
+
+  it("a bot's command menu is set again each time his language changes, also back", async () => {
+    let lang: RoomLang = 'tr';
+    const sent: string[] = [];
+    const home = mkdtempSync(join(tmpdir(), 'owner-lang-bot-'));
+    const hub = new TelegramHub({ home, vaults: () => [] });
+    const ab = {
+      key: 'k', target: 'super', scope: 's', contextRoot: null, projectName: 'p', lang: () => lang,
+      binding: { botId: 1, botUsername: 'b', token: 't' },
+      transport: { setMyCommands: async (c: readonly { description: string }[]) => { sent.push(c[0].description); }, call: async () => ({}), upload: async () => ({}) },
+    } as unknown as ActiveBinding;
+    hub.active.set('k' as never, ab);
+    try {
+      await hub.syncProfile(ab);
+      for (const next of ['en', 'tr'] as const) {
+        lang = next;
+        hub.syncProfileLanguages();
+        await hub.syncProfile(ab);
+      }
+      hub.syncProfileLanguages();
+      expect(sent).toHaveLength(3);
+      expect(sent[2]).toBe(sent[0]);
+      expect(sent[1]).not.toBe(sent[0]);
+    } finally { rmSync(home, { recursive: true, force: true }); }
   });
 });
 

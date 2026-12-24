@@ -35,6 +35,7 @@
  * (closes the item). A run card it can show whole also gets its folder and ▶ Çalıştır
  * (run-kart-telefon), pressed in runs.ts `pressChildRun`. Never a field.
  */
+import { grantLineIn } from '../../lib/grants/words.js';
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { buildAppLink } from '../../lib/app-link.js';
 import { laterKeyOf, laterKeys, onLaterReturned } from '../../lib/super/later.js';
@@ -763,8 +764,8 @@ export function allowRows(sizes: readonly GrantSize[], who: string | null, last:
 /** The rule an always choice writes, in the message itself (what a tap allows is what he read). */
 function ruleLine(offer: GrantOffer | undefined, sizes: readonly GrantSize[], lang: RoomLang, whyOnce = false): string {
   // A permission that can only be allowed once reads as it always did; a refused call says why.
-  if (!offer || sizes.length < 2) return whyOnce && offer?.onceOnlyReason ? `\n<i>${escapeHtml(offer.onceOnlyReason)}</i>` : '';
-  return `${offer.rule ? `\n${ASK_LINES[lang].rule}: <code>${escapeHtml(visibleCommand(offer.rule).slice(0, 300))}</code>` : ''}${offer.notChecked ? `\n<i>${escapeHtml(offer.notChecked)}</i>` : ''}`;
+  if (!offer || sizes.length < 2) return whyOnce && offer?.onceOnlyReason ? `\n<i>${escapeHtml(grantLineIn(offer.onceOnlyReason, lang))}</i>` : '';
+  return `${offer.rule ? `\n${ASK_LINES[lang].rule}: <code>${escapeHtml(visibleCommand(offer.rule).slice(0, 300))}</code>` : ''}${offer.notChecked ? `\n<i>${escapeHtml(grantLineIn(offer.notChecked, lang))}</i>` : ''}`;
 }
 
 async function buttons2(hub: TelegramHub, ab: ActiveBinding, html: string, rows: string[][], rec: Parameters<TelegramHub['sendButtons']>[3], data: Obj): Promise<CopyMessage> {

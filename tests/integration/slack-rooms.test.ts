@@ -854,7 +854,7 @@ describe('end review r1: wake and sweep never lose or destroy', () => {
     const web = (hubs as unknown as { web: { manifestUpdate: (...a: unknown[]) => Promise<unknown> } }).web;
     const spy = vi.spyOn(web, 'manifestUpdate').mockResolvedValue({ ok: false, error: 'url_verification_failed' });
     for (let i = 0; i < 3; i++) await hubs.reEnable();
-    expect(banners).toContain(SLACK_NOTICES.eventsOff);
+    expect(banners).toContain(SLACK_NOTICES.tr.eventsOff);
     spy.mockRestore();
     slack.history[CH] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: ts(5) }];
     answers.push({ say: 'Beş.' });
