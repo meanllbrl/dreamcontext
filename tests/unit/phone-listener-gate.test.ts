@@ -616,6 +616,13 @@ describe('the projects chosen at start (AC16)', () => {
         expect(liveRowLine({ ...idle, turnStartedAt: now }, entries(), context0())).toMatchObject({ lastLine: 'The newer Codex reply.' });
         expect(liveRowLine({ ...idle, turnStartedAt: now }, entries(), context0()).updatedAt).toBeGreaterThanOrEqual(now);
       } finally { chat.exited(); }
+      // Nothing answered there yet: the row may say his own words, the registry never as a reply.
+      writeFileSync(rollout, lines([
+        { timestamp: at, type: 'session_meta', payload: { id: THREAD, cwd } },
+        { timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Go on with the totals' }] } },
+      ]));
+      expect(liveRowLine({ conversationId: PIN, turnStartedAt: null, lastTurnEndedAt: null }, [], context0())).toEqual({ lastLine: 'Go on with the totals', updatedAt: Date.parse(at) });
+      expect(seedOfHeldChat(context0(), PIN, THREAD).lastAssistantText).toBeUndefined();
     } finally { for (const f of [roster, old, map, rollout]) rmSync(f, { force: true }); }
   });
 

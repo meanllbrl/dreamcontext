@@ -39,8 +39,9 @@ export function superRowFacts(state: FactsState, runsNow: (sid: string) => boole
 }
 
 /** A chat's newest reply as its transcript has it: its last line and when it was written. Both null
- *  = nothing was said there; `unknown` = there are words, but none a list may or can show. */
-export interface RowTail { line: string | null; at: number | null; unknown?: true }
+ *  = nothing was said there; `unknown` = there are words, but none a list may or can show;
+ *  `asked` = nothing answered yet, the line is the person's own. */
+export interface RowTail { line: string | null; at: number | null; unknown?: true; asked?: true }
 const NO_TAIL: RowTail = { line: null, at: null };
 
 /**

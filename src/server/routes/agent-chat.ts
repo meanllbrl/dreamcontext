@@ -1964,7 +1964,9 @@ export function seedOfHeldChat(contextRoot: string, held: string, mapped = ''): 
     return { ...rest, ...now };
   }
   const tail = chatTail(contextRoot, held);
-  return { ...rest, ...(tail.line ? { lastAssistantText: [tail.line] } : {}), ...(tail.at ? { lastAssistantAt: tail.at } : {}) };
+  // The person's own words are no reply: the Super would read a brief back as its child's answer.
+  if (!tail.line || tail.asked) return rest;
+  return { ...rest, lastAssistantText: [tail.line], ...(tail.at ? { lastAssistantAt: tail.at } : {}) };
 }
 
 /** Where a conversation's words are on this Mac: the session its pin runs now first (after a
@@ -2006,7 +2008,7 @@ function tailOfItems(items: readonly ChatHistoryItem[]): RowTail | null {
   for (const kind of ['text', 'user'] as const) {
     for (let i = items.length - 1; i >= 0; i--) {
       const line = items[i].kind === kind ? lastLineOf(items[i].text) : null;
-      if (line) return { line, at: items[i].at ?? null };
+      if (line) return { line, at: items[i].at ?? null, ...(kind === 'user' ? { asked: true as const } : {}) };
     }
   }
   return null;
