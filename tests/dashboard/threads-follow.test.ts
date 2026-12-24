@@ -61,7 +61,7 @@ describe('the thread follows as the Super chat does', () => {
   it('is the Super chat\'s own rule, wired in the panel', () => {
     expect(src('components/threads/useThreadFollow.ts')).toContain("import { followStep, ownAnchorIndex, ownSendLanding, INPUT_QUIET_MS } from '../sleepy/super/superScroll'");
     const panel = src('components/threads/ThreadPanel.tsx');
-    expect(panel).toContain('useThreadFollow(bodyRef, ids, ownIds)');
+    expect(panel).toContain('useThreadFollow(bodyRef, ids, ownIds, detailQ.isPlaceholderData)');
     expect(panel).toContain('ref={bodyRef} onScroll={follow.onScroll}');
     expect(panel).toContain('<JumpToLatest shown={!follow.atBottom}');
   });
