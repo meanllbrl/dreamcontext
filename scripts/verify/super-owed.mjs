@@ -244,8 +244,7 @@ async function main() {
     ok('its section closed it, by the mark', await until(page, async () => owed().some((d) => /Sürüm notu/.test(d.gist) && d.closed?.by === 'mark'), 15000), JSON.stringify(owed()));
     await page.waitForTimeout(2500);
     ok('no third turn: nothing is still owed', owedTurns().length === 1 && openOwed().length === 0, JSON.stringify(owedTurns()));
-    const eventLines = page.locator('.super-centre [data-testid="super-event-line"]');
-    ok('the owed turn is drawn as an event line, never his bubble', await until(page, async () => (await eventLines.count()) >= 1, 10000)
+    ok('the owed turn names no job, so it draws no line and no bubble (owner 2026-12-24)', (await page.locator('.super-centre [data-testid="super-event-line"]').count()) === 0
       && !(await page.locator('.super-centre').innerText()).includes('[super owed]'));
 
     // ── 2. Never answered: twice, then his to see; "Gerek yok" clears it ───────────────

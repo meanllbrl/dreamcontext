@@ -388,6 +388,8 @@ body[data-phone-glass] .pg-nav-id-tx small {
 }
 body[data-phone-glass] .pg-nav-id-tx small i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); flex: none; }
 body[data-phone-glass] .pg-nav-header--working .pg-nav-id-tx small i { background: var(--pg-success); }
+/* Working: a dot beside the name, no word (the chat's own line says what it does, owner 2026-12-24). */
+body[data-phone-glass] .pg-nav-id-dot { display: inline-block; width: 7px; height: 7px; margin-left: 7px; border-radius: 50%; background: var(--pg-success); vertical-align: 2px; }
 body[data-phone-glass] .pg-nav-header--asking .pg-nav-id-tx small i { background: var(--pg-waiting); }
 body[data-phone-glass] .pg-nav-header--asleep .pg-nav-id-tx small i { background: var(--pg-ink-faint); }
 body[data-phone-glass] .pg-nav-header--typing .pg-nav-id-tx small { color: var(--pg-primary-ink); }

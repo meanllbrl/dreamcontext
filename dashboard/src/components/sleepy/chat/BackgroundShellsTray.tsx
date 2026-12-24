@@ -6,7 +6,7 @@ import {
 import { AGENT_ROLES, identityForRole } from '../../../lib/agentRoles';
 
 /** A running teammate's name in the tray: the AI Team member it is, its registered role ("Planner"), else its own name. */
-function teammateLabel(run: SubAgentRun): string {
+export function teammateLabel(run: SubAgentRun): string {
   if (run.member) return run.member.title;
   const id = identityForRole(run.role);
   return id ? AGENT_ROLES[id.role].label : (run.name.trim() || 'Teammate');
@@ -14,7 +14,7 @@ function teammateLabel(run: SubAgentRun): string {
 
 /** The header's name for the working crew, counted per role: "3 Builders", "Planner, 2 Builders".
  *  Three identical names in a row ("Builder, Builder, Builder") said less than a number. */
-function crewLabel(mates: SubAgentRun[]): string {
+export function crewLabel(mates: SubAgentRun[]): string {
   const counts = new Map<string, number>();
   for (const m of mates) counts.set(teammateLabel(m), (counts.get(teammateLabel(m)) ?? 0) + 1);
   return [...counts].map(([label, n]) => (n === 1 ? label : `${n} ${label}s`)).join(', ');

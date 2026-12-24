@@ -1127,7 +1127,8 @@ export interface SuperEventFrame {
   /** The child (a solo handover/recap names the super session). */
   child: string;
   batch?: string;
-  items?: Array<{ item: string; child: string; kind: QueueKind }>;
+  /** `team`: an AI Team job, which has no chat of its own (its `child` is the Super's session). */
+  items?: Array<{ item: string; child: string; kind: QueueKind; team?: string }>;
   /** The owner-message refs this turn's results answer (a child's or item's `origin`, an owed
    *  debt's ref): the bridge asks the Telegram route with them (talimat-yuku K2). Server-side only,
    *  never sent to the window. */
@@ -5068,7 +5069,7 @@ async function pumpOnce(key: string): Promise<void> {
       ? { kind: items[0].kind as SuperEventKind, child: items[0].sessionId, batch }
       // A progress item is about the Super's own jobs, never one child: the window draws no child
       // chip for it (its session is the Super's own), so the frame does not name it.
-      : { kind: 'batch', child: items[0]?.sessionId ?? session, batch, items: items.filter((q) => !progressItem(q)).map((q) => ({ item: q.id, child: q.sessionId, kind: q.kind })) };
+      : { kind: 'batch', child: items[0]?.sessionId ?? session, batch, items: items.filter((q) => !progressItem(q)).map((q) => ({ item: q.id, child: q.sessionId, kind: q.kind, ...(q.team ? { team: q.team } : {}) })) };
     const refs = turnRefs(state, items, owedNow);
     if (refs.length) event.refs = refs;
     // Whose work this turn is (plan-r10 1): a request's or reply's `main:<item>`, a batch's one origin.

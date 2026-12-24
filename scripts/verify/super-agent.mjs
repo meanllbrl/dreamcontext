@@ -1607,14 +1607,15 @@ async function board(engineName, browserType, base, full) {
       ok('AC8: event turns are one line each in the centre', await until(page, async () => (await lines.count()) >= 1, 15000), `${await lines.count()}`);
       const steerBubbles = await page.locator('[data-super-slot="centre"]').getByText(/^STEER-(ONE|TWO|THREE)$/).count();
       ok('…a steered owner message renders as his bubble', steerBubbles >= 3, `${steerBubbles}`);
-      const name = page.locator('[data-super-slot="centre"] .super-event-line-name').first();
+      await page.locator('[data-super-slot="centre"] button[data-testid="super-event-line-toggle"]').first().click().catch(() => {});
+      const name = page.locator('[data-super-slot="centre"] [data-testid="super-event-job"]').first();
       if (await name.count()) {
         await name.click();
         ok('…a name in the line lights its agenda row', await until(page, async () => (await page.locator('[data-testid="super-agenda"] [data-focus="true"]').count()) === 1, 5000));
       } else ok('…a name in the line lights its agenda row', false, 'no name in any event line');
+      // The press that opened the jobs opened the super agent's steps with them.
       const toggle = page.locator('[data-super-slot="centre"] [data-testid="super-event-line-toggle"]').first();
       if (await toggle.count()) {
-        await toggle.click();
         ok('…a click expands the super agent\'s reply', await until(page, async () => (await page.locator('[data-super-slot="centre"] [data-testid="super-event-line"][data-expanded="true"]').count()) >= 1, 5000));
         await toggle.click().catch(() => {});
       }

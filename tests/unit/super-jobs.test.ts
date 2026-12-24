@@ -15,7 +15,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  OWNER_PROSE_MIN_CHARS, eventLine, groupSuperEventTurns, isOwnerProse, modelChip, plainJobName, rowOf, superNotepad, superBatchOf, superEventText, toneOfRow, toneOfStatus, type JobLook,
+  OWNER_PROSE_MIN_CHARS, groupSuperEventTurns, isOwnerProse, modelChip, plainJobName, rowOf, superNotepad, superBatchOf, superEventText, toneOfRow, toneOfStatus, type JobLook,
 } from '../../dashboard/src/components/sleepy/super/superHandover.js';
 import { toChatEvent } from '../../dashboard/src/lib/chatProtocol.js';
 import type { SuperState } from '../../dashboard/src/lib/superTypes.js';
@@ -134,13 +134,15 @@ describe('event turns fold into one line', () => {
     expect(kept.map((i) => i.id)).toEqual(['e1']);
     expect(groups.get('e1')).toMatchObject({ commands: 2, folded: ['k1', 'e2', 'k2', 't2'] });
     expect(groups.has('e2')).toBe(false);
-    // Something drawn between (a reply to him, his message), another job or another kind: two lines.
+    // Something drawn between (a reply to him, his message), or another job: two lines.
     const long = { kind: 'text', id: 't-long', text: 'x'.repeat(OWNER_PROSE_MIN_CHARS) };
     expect(groupSuperEventTurns([user('e1', done('b-1')), long, user('e2', done('b-2'))], { ownerBatches: [], expanded: new Set() }).kept.map((i) => i.id)).toEqual(['e1', 't-long', 'e2']);
     expect(groupSuperEventTurns([user('e1', done('b-1')), user('u', 'hi'), user('e2', done('b-2'))], { ownerBatches: [], expanded: new Set() }).kept.map((i) => i.id)).toEqual(['e1', 'u', 'e2']);
-    expect(groupSuperEventTurns([user('e1', done('b-1')), user('e2', batch('b-2'))], { ownerBatches: [], expanded: new Set() }).kept.map((i) => i.id)).toEqual(['e1', 'e2']);
-    // One he expanded (or one he is asked in) stays whole, and its repeat is its own line.
-    expect(groupSuperEventTurns([user('e1', done('b-1')), user('e2', done('b-2'))], { ownerBatches: [], expanded: new Set(['e1']) }).kept.map((i) => i.id)).toEqual(['e1', 'e2']);
+    const other = superEventText('batch', 'c9', { batch: 'b-2', items: [{ item: 'q-9', child: 'c9', kind: 'done' }] });
+    expect(groupSuperEventTurns([user('e1', done('b-1')), user('e2', other)], { ownerBatches: [], expanded: new Set() }).kept.map((i) => i.id)).toEqual(['e1', 'e2']);
+    // Opened, it is still ONE line with every step under it; one he is asked in keeps its repeat apart.
+    expect(groupSuperEventTurns(items, { ownerBatches: [], expanded: new Set(['e1']) }).kept.map((i) => i.id)).toEqual(['e1', 'k1', 'k2', 't2']);
+    expect(groupSuperEventTurns([user('e1', done('b-1')), user('e2', done('b-2'))], { ownerBatches: ['b-1'], expanded: new Set() }).kept.map((i) => i.id)).toEqual(['e1', 'e2']);
   });
 
   it('full when its batch is in ownerBatches, or when the owner expanded it', () => {
@@ -155,15 +157,6 @@ describe('event turns fold into one line', () => {
     expect(kept.map((i) => i.id)).toEqual(['e1', 'own', 't2', 'e2']);
     expect(groups.get('e1')?.folded).toEqual(['t1']);
     expect(groups.get('e2')?.folded).toEqual(['t3']);
-  });
-
-  it('the line names at most 3 jobs then "+N", and what happened', () => {
-    const g = { kind: 'batch', items: ['a', 'b', 'c', 'd', 'e'].map((c, i) => ({ child: c, kind: i % 2 ? 'question' : 'done' })) };
-    const w = eventLine(g, (c) => `job ${c}`);
-    expect(w.names.map((n) => n.title)).toEqual(['job a', 'job b', 'job c']);
-    expect(w.more).toBe(2);
-    expect(w.kinds).toEqual(['done', 'question']);
-    expect(eventLine({ kind: 'recap', items: [] }, () => '')).toEqual({ names: [], more: 0, kinds: ['recap'] });
   });
 
   it('ChatPane folds INSIDE each windowed piece and draws the line for a grouped anchor', () => {

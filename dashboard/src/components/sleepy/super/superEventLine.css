@@ -1,39 +1,7 @@
-/* ── An event turn as one line in the centre chat (plan r4 D2, D8) ─────────────────
-   Short by design: it never pushes the owner's conversation up. Tokens only. */
-.super-event-line {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 2px 6px;
-  width: fit-content;
-  max-width: min(100%, 520px);
-  margin: 10px auto;
-  padding: 4px 14px;
-  min-height: 26px;
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-text) 5%, transparent);
-  color: var(--color-text-tertiary);
-  font-size: var(--font-size-2xs, 11px);
-  letter-spacing: 0.01em;
-  line-height: 1.4;
-  text-align: center;
-}
-.super-event-line[data-full='true'] { background: none; padding-left: 0; padding-right: 0; justify-content: flex-start; width: auto; margin: 4px 0; }
-.super-event-line .super-event-chip-mark, .super-event-chip .super-event-chip-mark { font-size: 8px; opacity: 0.8; }
-.super-event-line-names { color: var(--color-text-secondary); font-weight: 500; min-width: 0; }
-.super-event-line-name {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-.super-event-line-name:hover { text-decoration: underline; }
-.super-event-line-more, .super-event-line-cmds { color: var(--color-text-tertiary); }
-.super-event-line-toggle {
+/* The event chip's mark, and the count and toggle of the recap card's head (the event line: quietLine.css). */
+.super-event-chip .super-event-chip-mark { font-size: 8px; opacity: 0.8; }
+.super-recap-card-cmds { color: var(--color-text-tertiary); }
+.super-recap-card-toggle {
   margin-left: 2px;
   padding: 0;
   border: 0;
@@ -43,8 +11,8 @@
   font-weight: 500;
   cursor: pointer;
 }
-.super-event-line-toggle:hover { text-decoration: underline; text-underline-offset: 2px; }
-.super-recap-card-head .super-event-line-toggle { margin-left: auto; font-size: var(--font-size-xs); }
+.super-recap-card-toggle:hover { text-decoration: underline; text-underline-offset: 2px; }
+.super-recap-card-head .super-recap-card-toggle { margin-left: auto; font-size: var(--font-size-xs); }
 
 /* ── The recap turn as its own card (owner 2026-10-23, mockup A) ────────────────────
    Open by default and tinted toward the accent, so it never reads as an ordinary answer.

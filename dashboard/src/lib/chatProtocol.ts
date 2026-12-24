@@ -1411,7 +1411,7 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
     const batchId = str(obj.batch);
     const items = Array.isArray(obj.items)
       ? (obj.items as unknown[]).filter(isRecord).slice(0, 8)
-        .map((i) => ({ item: str(i.item) ?? '', child: str(i.child) ?? '', kind: str(i.kind) ?? '' }))
+        .map((i) => ({ item: str(i.item) ?? '', child: str(i.child) ?? '', kind: str(i.kind) ?? '', ...(str(i.team) ? { team: str(i.team) as string } : {}) }))
         .filter((i) => i.item && i.child && i.kind)
       : [];
     return {

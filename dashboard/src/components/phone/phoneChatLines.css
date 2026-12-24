@@ -1,0 +1,23 @@
+/*
+ * The phone's live line and its lost wire, in the shape of the quiet row (super/quietLine.css,
+ * owner 2026-12-24, drawing A). Scoped to the phone's glass face; tokens only.
+ */
+/* The turn's own live line (SuperStepsLine.tsx): the same row, no dots, no step count. */
+body[data-phone-glass] .super-steps-line { height: 28px; }
+body[data-phone-glass] .super-steps[data-live] .super-steps-line { position: relative; width: 100%; padding: 0; line-height: 18px; }
+body[data-phone-glass] .super-steps[data-live] .super-steps-line:hover { border-color: transparent; }
+body[data-phone-glass] .super-steps[data-live] button.super-steps-line::after { content: ''; position: absolute; inset: -8px 0; }
+body[data-phone-glass] .super-steps[data-live] .super-steps-time { font-size: var(--font-size-sm); }
+body[data-phone-glass] .super-steps[data-live] :is(.super-steps-count, .super-steps-sep) { display: none; }
+body[data-phone-glass] .super-steps[data-live] .super-steps-caret { margin-left: auto; width: 20px; text-align: center; }
+body[data-phone-glass] .super-steps-ring { border-color: var(--mood-waiting); }
+
+/* The wire is down: the same quiet words, still floating so the chat never jumps under it. */
+body[data-phone-glass] .chat-banner-reconnecting:not(.chat-banner-mirror-refused) {
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--pg-glass-fade);
+  box-shadow: var(--pg-edge-shadow);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}

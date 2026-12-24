@@ -19,6 +19,7 @@ import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
 import { modelLabelFor, type ModelConfig } from '../../lib/agentComposer';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
+import { PhoneBackgroundLine } from '../phone/PhoneChatLines';
 import { glideFrom as kbCloseGlideFrom, keyboardShrink } from '../../hooks/useAppViewport';
 import { PhoneChatInfo, openComposerModel, publishSuperDoor, usePhonePaneEvent, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { PendingVoiceBubbles } from './chat/PendingVoiceBubbles';
@@ -109,6 +110,7 @@ import { MemberWaitCard, SuperAnswerReceipt, SuperQuestionCard, SuperQuestionTai
 import { OwnerCardSlot } from './super/OwnerCardSlot';
 import { anchorOwnerCards, NOTHING_TIMED, ownerCardItemsOf, placedByTime, placeOwnerCards, tailHolds, unplacedWaitingCards } from './super/cardPlacement';
 import { SuperEventLine } from './super/SuperEventLine';
+import { eventWords } from './super/superEventWords';
 import { SuperRecapCard } from './super/SuperRecapCard';
 import { SuperLiveLine, SuperStepsLine, type StepLineItem } from './super/SuperStepsLine';
 import { RunLiveLine } from './super/RunLiveLine';
@@ -2904,9 +2906,12 @@ export function ChatPane({
       const request = requestTurnOf(item.text, superCtx?.requests);
       if (request) return <SuperRequestBlock key={item.id} turn={request} itemId={item.id} />;
       if (group && superCtx) {
-        const line = <SuperEventLine key={item.id} group={group} titleFor={superCtx.titleFor} expanded={openEvents.has(item.id)} onToggle={toggleEvent} />;
+        const mainTurn = !!group.batch && !!superCtx.mainBatches?.includes(group.batch);
+        // Nothing to tell him: nothing drawn, not even the "Super için" mark.
+        if (!eventWords(group, superCtx.titleFor)) return null;
+        const line = <SuperEventLine key={item.id} group={group} titleFor={superCtx.titleFor} phone={glass} expanded={openEvents.has(item.id)} onToggle={toggleEvent} />;
         // A member's turn for main Super: marked "Super için" (never the owner's to answer).
-        if (group.batch && superCtx.mainBatches?.includes(group.batch)) {
+        if (mainTurn) {
           return (
             <div key={item.id} className="super-for-main-turn" data-testid="super-for-main">
               <span className="super-for-main">{t('superStage.member.forSuper')}</span>
@@ -2944,6 +2949,8 @@ export function ChatPane({
       const presented = presentRowOf(item);
       if (presented) return <PresentRow key={item.id} row={presented} session={session.claudeId} />;
     }
+    // The phone says it on the one live line under the chat (`compacting`), never on a card too.
+    if (glass && item.kind === 'compact' && item.status === 'running') return null;
     const shape = shapeOf(item);
     switch (shape.draw) {
       case 'nothing': return null;
@@ -3056,20 +3063,21 @@ export function ChatPane({
   const questionCards = new Map<string, Array<AskRef & { live: boolean }>>();
   /** Every item the Super chat draws, in reading order: where an owner card is placed. */
   const drawnForCards: ChatItem[] = [];
+  /** Steps inside a recap card he closed: in the list above, not on the screen. */
+  const inClosedRecap = new Set<string>();
   const foldSuper = <T extends ChatItem>(piece: T[]): T[] => {
     let kept = piece;
     let drawn = piece;
     if (superCtx) {
       // A request turn's answer is the member's reply to main Super: drawn, never folded away.
       const requests = piece.filter((it) => it.kind === 'user' && requestTurnOf((it as { text?: string }).text, superCtx.requests) !== null).map((it) => it.id);
-      const expanded = requests.length ? new Set([...openEvents, ...requests]) : openEvents;
-      const folded = groupSuperEventTurns(piece as Array<T & { text?: string }>, { ownerBatches: superCtx.ownerBatches, expanded, breaks: conversationBreaks });
+      const folded = groupSuperEventTurns(piece as Array<T & { text?: string }>, { ownerBatches: superCtx.ownerBatches, mainBatches: superCtx.mainBatches, expanded: openEvents, whole: new Set(requests), breaks: conversationBreaks });
       for (const [k, g] of folded.groups) superGroups.set(k, g);
       const inCard = new Set<string>();
       for (const [k, g] of folded.groups) {
         if (g.kind !== 'recap') continue;
         const ids = new Set(g.folded);
-        for (const id of ids) inCard.add(id);
+        for (const id of ids) { inCard.add(id); if (hiddenRecaps.has(k)) inClosedRecap.add(id); }
         const body = piece.filter((it) => ids.has(it.id));
         recapBodies.set(k, segmentSteps(body));
       }
@@ -3087,6 +3095,7 @@ export function ChatPane({
   // The member's closing words that repeat its answer to the Super Agent: drawn once (plan r4 E4).
   doneRepeats = teamDoneRepeats([...historySlice, ...liveSlice] as never);
   const historySegments = segmentSteps(foldSuper(historySlice));
+  const liveDrawnFrom = drawnForCards.length;
   // The handoff receipt and the account move are drawn WHERE THEY HAPPENED, not docked under
   // the newest message: the turns that followed belong below them (owner, 2026-10-10). The
   // live slice is cut at each one's place and segmented piece by piece, so a tool run never
@@ -3521,8 +3530,15 @@ export function ChatPane({
   // The turn is in flight but the transcript has nothing to show for it yet — before the
   // CLI's first frame (spawn + SessionStart brain preload), or in a gap between a tool
   // result and the next block. Without this the pane looks idle while it is working.
+  const compacting = glass && !ended && conv.items.some((it) => it.kind === 'compact' && it.status === 'running');
+  // In the Super view only what is DRAWN can show the turn is alive: a step folded into an event
+  // line runs unseen, and then the one Thinking line speaks for it.
+  const progressItems = superView && !thread ? drawnForCards.slice(liveDrawnFrom).filter((it) => !inClosedRecap.has(it.id)) : conv.items;
   const working = !ended && session.busy
-    && !turnHasVisibleProgress(conv.items, conv.pending.length, !superView);
+    && !turnHasVisibleProgress(progressItems, conv.pending.length, !superView);
+  /** The one live line at the chat's end: with no steps line at the tail, or while the phone compacts. */
+  const liveLineShown = compacting || (!stepsLineLive
+    && (superView ? working : workingPillShown(!ended && session.busy, conv.pending.length, askRouting != null)));
   // A resumed chat whose transcript is still on its way is not empty: "Say something to start"
   // flashed before every reopened chat's history (owner 2026-12-06, the Super row on the phone).
   const isEmpty = !working && !conv.historyPending
@@ -4121,11 +4137,16 @@ export function ChatPane({
                 quiet line stands in, one shape, so the first step only changes its words. The
                 plain Chat holds that slot for the whole turn (workingPillShown): popping it in
                 every gap between steps made the pinned transcript jump a row each time. */}
-            {!stepsLineLive && (superView ? working : workingPillShown(!ended && session.busy, conv.pending.length, askRouting != null)) && (
+            {liveLineShown && (
               <SuperLiveLine
-                label={session.opened ? undefined : t('super.steps.starting').replace('{tool}', toolName)}
+                label={compacting ? t('phone.now.compacting') : session.opened ? undefined : t('super.steps.starting').replace('{tool}', toolName)}
                 startedAt={conv.turnStartedAt}
               />
+            )}
+            {/* The phone: what still runs after the turn is a row here, never a box over the composer
+                (owner 2026-12-24). While the turn runs its own live line is the one that speaks. */}
+            {glass && !liveLineShown && !stepsLineLive && !session.busy && (
+              <PhoneBackgroundLine runs={conv.subAgents} teammates={runningTeammates} onOpenShell={handleOpenShell} onOpenMate={handleDrillIn} />
             )}
           </div>
         </div>
@@ -4184,12 +4205,14 @@ export function ChatPane({
           turn that started it, so its row must not scroll away while the process runs. Shown
           even when the session has ended — a shell dies with the CLI process, and its last
           output is still what the user wants to read. */}
-      <BackgroundShellsTray
-        runs={conv.subAgents}
-        onOpen={handleOpenShell}
-        onStop={handleStopShell}
-        teammates={runningTeammates}
-      />
+      {!glass && (
+        <BackgroundShellsTray
+          runs={conv.subAgents}
+          onOpen={handleOpenShell}
+          onStop={handleStopShell}
+          teammates={runningTeammates}
+        />
+      )}
       {/* Live peer sessions, docked with the rows above for the same reason: a session in
           another project can be sitting blocked on a permission prompt, and a blocking row
           that scrolls out of view is a session that hangs for reasons the user cannot see.

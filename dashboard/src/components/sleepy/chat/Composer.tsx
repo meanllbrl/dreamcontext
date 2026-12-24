@@ -3792,7 +3792,7 @@ export function Composer({
             // Blank while the meter has the slot: two things in one place, one of them a
             // sentence about how to start something that has already started.
             // The phone's glass row (D15) is one line beside its buttons: the short forms, no key hints.
-            placeholder={meterPhase && !meterAway ? '' : !connected ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy ? busyPlaceholder ?? (glass ? `${speaker} is working…` : `${speaker} is working — ⏎ queues your next message…`) : idlePlaceholder ?? (glass ? `Message ${speaker}…` : `Message ${speaker}…   ·   "/" for skills`)}
+            placeholder={meterPhase && !meterAway ? '' : !connected ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy && (busyPlaceholder || !glass) ? busyPlaceholder ?? `${speaker} is working — ⏎ queues your next message…` : idlePlaceholder ?? (glass ? `Message ${speaker}…` : `Message ${speaker}…   ·   "/" for skills`)}
             value={draft}
             disabled={disabled}
             onChange={(e) => {

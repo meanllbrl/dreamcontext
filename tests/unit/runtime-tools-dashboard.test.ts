@@ -151,7 +151,7 @@ describe('D16: a control the tool lacks stays, greyed, and says why', () => {
     expect(pane).toMatch(/missingTitle\(session\.tool, 'stopSubagent', t, /);
     expect(pane).toMatch(/onStop=\{stopMissing \? undefined : handleStopShell\}/);
     expect(pane).toMatch(/busyPlaceholder=\{turnNote \?\? undefined\}/);
-    expect(read('components/sleepy/chat/Composer.tsx')).toMatch(/busy \? busyPlaceholder \?\? /);
+    expect(read('components/sleepy/chat/Composer.tsx')).toMatch(/busy && \(busyPlaceholder \|\| !glass\) \? busyPlaceholder \?\? /);
     // Kept visible: the shared button style hides a non-danger button until hover.
     expect(read('components/sleepy/chat/cards.css')).toMatch(/\.chat-subagents-stop\.is-missing,[\s\S]*?opacity: 1;/);
   });

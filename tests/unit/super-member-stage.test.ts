@@ -216,7 +216,7 @@ describe("main Super's request on the member's stage (AC5)", () => {
   it('is drawn framed, with its text in full, and never folded away', () => {
     const pane = src('dashboard/src/components/sleepy/ChatPane.tsx');
     expect(pane).toMatch(/if \(request\) return <SuperRequestBlock key=\{item\.id\} turn=\{request\} itemId=\{item\.id\} \/>;/);
-    expect(pane).toMatch(/const expanded = requests\.length \? new Set\(\[\.\.\.openEvents, \.\.\.requests\]\) : openEvents;/);
+    expect(pane).toContain('expanded: openEvents, whole: new Set(requests),');
     expect(src('dashboard/src/components/sleepy/super/MemberStage.tsx')).toContain('data-testid="super-request-block"');
   });
 });

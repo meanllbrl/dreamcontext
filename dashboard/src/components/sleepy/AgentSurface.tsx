@@ -8609,7 +8609,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
               back={phoneLayout === 'phone' ? { count: phoneBackCount, onBack: () => window.history.back() } : null}
               avatar={<PhoneAvatar kind={phoneIdentity.avatar} initial={phoneIdentity.initial} src={phoneIdentity.picture} keep={phoneIdentity.keep} size={32} />}
               title={phoneIdentity.title}
-              sub={phoneHeadState === 'working' ? t('phone.row.working') : phoneHeadState === 'asking' ? t('phone.row.asking') : (vault ?? '')}
+              // Working is a dot, never the word again (the chat's live line says it); a name is never said twice.
+              sub={phoneHeadState === 'working' ? '' : phoneHeadState === 'asking' ? t('phone.row.asking') : vault && vault !== phoneIdentity.title ? vault : ''}
               state={phoneHeadState}
               onIdentity={mobileActive ? () => openChatInfo(mobileActive.id, phoneIdentity) : undefined}
               onSearch={mobileActive ? () => openChatFind(mobileActive.id) : undefined}
@@ -8620,7 +8621,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
                   {mobileActive && phoneSuperDoor !== null ? <PhoneSuperDoorButton waiting={phoneSuperDoor} onOpen={() => openSuperDoor(mobileActive.id)} /> : null}
                 </>
               ) : null}
-              labels={{ back: t('phone.nav.back'), search: t('phone.nav.search'), closeSearch: t('phone.nav.closeSearch'), info: t('phone.nav.info') }}
+              labels={{ back: t('phone.nav.back'), search: t('phone.nav.search'), closeSearch: t('phone.nav.closeSearch'), info: t('phone.nav.info'), working: t('phone.row.working') }}
             />
           )}
           {isMobile && phoneLayout === 'desktop' && (
