@@ -183,7 +183,8 @@ describe('a fresh V1 install equals 8a99127b4 (criterion 1)', () => {
     v2Only.add('skill-draw/references/whiteboards.md');
     // Which Studio comments a new version settles (0.50.11): no memory text; V1 installs the current file.
     v2Only.add('skill-design/studio.md');
-    // Memory-short heavy steps (0.50.16, 24 Dec): the heat line only, no memory-layer text; V1 installs the current file.
+    // hands-free.md: what `--project` does on the phone (0.50.13) and the memory-short heavy line
+    // (0.50.16); no memory-layer text, V1 installs the current file.
     v2Only.add('skill/references/hands-free.md');
     const overlayRel = (f: string): string => (f.startsWith('src/templates/') ? `templates/${f.slice('src/templates/'.length)}` : f);
     const v1Bytes = (f: string): string => execFileSync('git', ['-C', ROOT, 'show', `${V1_COMMIT}:${f}`], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });

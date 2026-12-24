@@ -122,50 +122,50 @@ describe('the project\'s main agent is named by its project (owner 2026-12-13, l
 
 describe('no row is a name alone (2026-12-23)', () => {
   const tails = { 'esen-hoca': { lastLine: 'Ders ekleme düzeldi.', updatedAt: 700 }, fresh: { lastLine: null, updatedAt: null } };
-  const liveNow: LiveChatsWire = { chats: [live('running', 'tilki', 'idle', 900), live('older', 'tilki', 'idle', 100)], draining: [], tails };
-  const rowsOfTilki = (l: LiveChatsWire, tabs: StackTab[], members: Parameters<typeof activityRows>[2] = []) =>
-    activityRows(homeRows({ vault: 'tilki', tabs, projects: ['tilki'], live: l }), l, members);
+  const liveNow: LiveChatsWire = { chats: [live('running', 'pusula', 'idle', 900), live('older', 'pusula', 'idle', 100)], draining: [], tails };
+  const rowsOfPusula = (l: LiveChatsWire, tabs: StackTab[], members: Parameters<typeof activityRows>[2] = []) =>
+    activityRows(homeRows({ vault: 'pusula', tabs, projects: ['pusula'], live: l }), l, members);
 
   it('an open tab the Mac does not run takes its transcript\'s last line and time, and its place', () => {
-    const rows = rowsOfTilki(liveNow, [tab('t1', 'esen-hoca')]);
-    expect(keys(rows)).toEqual(['tilki:mac:running', 'tilki:tab:t1', 'tilki:mac:older']);
+    const rows = rowsOfPusula(liveNow, [tab('t1', 'esen-hoca')]);
+    expect(keys(rows)).toEqual(['pusula:mac:running', 'pusula:tab:t1', 'pusula:mac:older']);
     expect(rows[1]).toMatchObject({ line: 'Ders ekleme düzeldi.', updatedAt: 700 });
     expect(phoneRowNote(rows[1], liveNow)).toBeNull();
   });
 
   it('once the Mac runs it, the running chat\'s own line wins', () => {
-    const l = { ...liveNow, chats: [live('esen-hoca', 'tilki', 'working', 950, 'now')] };
-    expect(rowsOfTilki(l, [tab('t1', 'esen-hoca')])[0]).toMatchObject({ line: 'now', updatedAt: 950 });
+    const l = { ...liveNow, chats: [live('esen-hoca', 'pusula', 'working', 950, 'now')] };
+    expect(rowsOfPusula(l, [tab('t1', 'esen-hoca')])[0]).toMatchObject({ line: 'now', updatedAt: 950 });
   });
 
   it('a member he never talked to: its routine\'s last run and time, else the quiet line', () => {
-    const rows = rowsOfTilki(liveNow, [], [{ vault: 'tilki', members: [
+    const rows = rowsOfPusula(liveNow, [], [{ vault: 'pusula', members: [
       { slug: 'deneme', lastAt: 0 }, { slug: 'paddle', lastAt: 0, lastRun: { at: 800, ok: true } },
       { slug: 'broken', lastAt: 0, lastRun: { at: 750, ok: false } }, { slug: 'pam', lastAt: 600, lastLine: 'Metin uygunsa yaz.', lastRun: { at: 990, ok: true } },
     ] }]);
-    const by = (slug: string) => rows.find((r) => r.key === `member:tilki:${slug}`)!;
+    const by = (slug: string) => rows.find((r) => r.key === `member:pusula:${slug}`)!;
     expect(by('paddle').updatedAt).toBe(800);
     expect(phoneRowNote(by('paddle'), liveNow)).toBe('run-finished');
     expect(phoneRowNote(by('broken'), liveNow)).toBe('run-failed');
     expect(phoneRowNote(by('deneme'), liveNow)).toBe('none');
     expect(by('pam').updatedAt).toBe(600);
     expect(phoneRowNote(by('pam'), liveNow)).toBeNull();
-    expect(rows[rows.length - 1].key).toBe('member:tilki:deneme');
+    expect(rows[rows.length - 1].key).toBe('member:pusula:deneme');
   });
 
   it('a tab with nothing said yet says so; one an older Mac says nothing of claims nothing', () => {
-    const [fresh] = rowsOfTilki({ chats: [], draining: [], tails }, [tab('t1', 'fresh')]);
+    const [fresh] = rowsOfPusula({ chats: [], draining: [], tails }, [tab('t1', 'fresh')]);
     expect(phoneRowNote(fresh, liveNow)).toBe('none');
-    const [unknown] = rowsOfTilki({ chats: [], draining: [] }, [tab('t1', 'esen-hoca')]);
+    const [unknown] = rowsOfPusula({ chats: [], draining: [] }, [tab('t1', 'esen-hoca')]);
     expect(phoneRowNote(unknown, { })).toBeNull();
     // A new chat the Mac runs, nothing sent yet; the same row from an older Mac claims nothing.
-    const l: LiveChatsWire = { chats: [live('just-opened', 'tilki', 'idle', null, '')], draining: [], tails: {} };
+    const l: LiveChatsWire = { chats: [live('just-opened', 'pusula', 'idle', null, '')], draining: [], tails: {} };
     for (const tabs of [[tab('t1', 'just-opened')], []]) {
-      const [opened] = rowsOfTilki(l, tabs);
+      const [opened] = rowsOfPusula(l, tabs);
       expect(phoneRowNote(opened, l)).toBe('none');
       expect(phoneRowNote(opened, { chats: l.chats })).toBeNull();
     }
-    const [working] = rowsOfTilki({ chats: [], draining: [] }, [tab('t1', undefined, 'working')]);
+    const [working] = rowsOfPusula({ chats: [], draining: [] }, [tab('t1', undefined, 'working')]);
     expect(phoneRowNote(working, liveNow)).toBeNull();
   });
 });
