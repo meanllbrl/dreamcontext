@@ -4,7 +4,7 @@
  * `/api/threads/say` records what was sent (`window.__said`). `?theme=dark|light`.
  * The microphone: WebKit has no fake device, so `getUserMedia` answers a quiet oscillator.
  */
-import { addUnread, detailFor, feedFor, markRead, say, unreadNow } from './feed';
+import { addAtlas, addChannel, addCoach, addUnread, detailFor, feedFor, markRead, say, unreadNow } from './feed';
 
 const w = window as unknown as Record<string, unknown>;
 const params = new URLSearchParams(location.search);
@@ -22,6 +22,24 @@ const targets = [
 const said: unknown[] = [];
 w.__said = said;
 w.__addUnread = addUnread;
+w.__addAtlas = addAtlas;
+w.__addCoach = addCoach;
+const TAKE = '2026-12-24T03-00-00-000Z-abcdef12';
+let takeBytes = 0;
+let takeDone = false;
+/** The Mac's side of a take streamed while it is recorded: its chunks, its finish, its words. */
+function voiceTake(path: string, init?: RequestInit): Response {
+  const chunk = /chunk\?at=(\d+)/.exec(path);
+  if (chunk) {
+    takeBytes = Math.max(takeBytes, Number(chunk[1]) + ((init?.body as ArrayBuffer | undefined)?.byteLength ?? 0));
+    return json({ bytes: takeBytes });
+  }
+  const at = { ref: TAKE, bytes: takeBytes, ms: Math.round(takeBytes / 32) };
+  if (path.endsWith('/finish')) { takeDone = true; return json({ ...at, state: 'transcribing', running: true }); }
+  if (init?.method === 'POST') { takeBytes = 0; takeDone = false; return json({ ref: TAKE }); }
+  // `window.__wordsHeld = true`: the take is still being written out.
+  return json(takeDone && !w.__wordsHeld ? { ...at, state: 'done', text: w.__voiceWords, quality: 'clean' } : { ...at, state: 'transcribing', running: true });
+}
 const realFetch = window.fetch.bind(window);
 window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -29,11 +47,17 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (!path.startsWith('/api/')) return realFetch(input, init);
   if (path.startsWith('/api/agent/capabilities')) return json({ dictation: true });
   if (path.startsWith('/api/threads/targets')) return json({ targets });
-  // `window.__failSay = true`: the send does not reach the server.
+  // `window.__sayDelay = ms`: the answer takes that long. `window.__failSay = true`: the send does not reach the server.
+  // `window.__sayHeld = ['text']`: a send of that text is on its way until the list lets it go.
+  if (path.startsWith('/api/threads/say') && Array.isArray(w.__sayHeld)) {
+    const { text } = JSON.parse(String(init?.body ?? '{}')) as { text?: string };
+    while ((w.__sayHeld as string[]).includes(text ?? '')) await new Promise((r) => setTimeout(r, 30));
+  }
+  if (path.startsWith('/api/threads/say') && w.__sayDelay) await new Promise((r) => setTimeout(r, Number(w.__sayDelay)));
   if (path.startsWith('/api/threads/say') && w.__failSay) return json({ error: 'write_failed' }, 500);
   if (path.startsWith('/api/threads/say')) { const b = JSON.parse(String(init?.body ?? 'null')); said.push(b); say(b); return json({ ok: true, handoffs: [] }, 202); }
   // `?view=window` (telefon A): the whole Threads window over a sample feed.
-  if (path.startsWith('/api/threads/unread')) return json(unreadNow());
+  if (path.startsWith('/api/threads/unread')) return params.get('fail') === 'unread' && !w.__feedOk ? json({ error: 'read_failed' }, 500) : json(unreadNow());
   if (path.startsWith('/api/threads/read')) {
     ((window as unknown as { __seen?: string[] }).__seen ??= []).push(String(init?.body ?? ''));
     // `?slowread=1`: the server answers 1.5 s later (a slow tunnel), so a mark that waits for it shows.
@@ -41,12 +65,23 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     markRead(String(init?.body ?? ''));
     return json({ ok: true });
   }
+  if (path.startsWith('/api/threads/channels') && init?.method === 'POST') return json({ ok: true, channel: addChannel(JSON.parse(String(init.body)).name) }, 201);
+  // `?fail=feed|project|cold|unread`: the feed request fails, one project cannot be read, no answer yet, the counts fail.
+  // `window.__feedOk = true` mends it (the Retry).
+  const fail = w.__feedOk ? null : params.get('fail');
+  if (path === '/api/threads' || path.startsWith('/api/threads?')) {
+    if (fail === 'cold') return new Promise<Response>(() => {});
+    if (fail === 'feed') return json({ error: 'read_failed' }, 500);
+    if (fail === 'project') return json({ ...feedFor(new URL(url, location.href).searchParams), failed: ['harbor'] });
+  }
   if (path === '/api/threads' || path.startsWith('/api/threads?')) return json(feedFor(new URL(url, location.href).searchParams));
   if (path.startsWith('/api/threads/')) {
     const ref = decodeURIComponent(path.slice('/api/threads/'.length).split('?')[0]);
     const d = detailFor(ref);
     return d ? json(d) : json({ error: 'not_found' }, 404);
   }
+  // `window.__voiceWords = 'text'`: a streamed take is written out as these words.
+  if (path.startsWith('/api/agent/voice/take') && w.__voiceWords) return voiceTake(path, init);
   if (path.startsWith('/api/agent/voice/stt')) return new Promise<Response>(() => {});
   return json({});
 }) as typeof fetch;

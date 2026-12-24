@@ -97,9 +97,32 @@ const QUESTIONS = flag('ask') === 'two' ? [
   { ...base, source: 'run', ref: 'orchard:p-night', author: doc('doc-night'), title: 'The judge is 1.8 s faster', body: 'The patch is ready. Take it into beta?',
     priority: 'normal', postKind: 'needs-yes', channel: null, at: day(0, 1, 50), unread: true, last: day(0, 1, 50), lastId: 'q2' },
 ] : [];
+
+// `?slack=1` (threads-telefon-slack): two more channels, an old post nobody answered (its words try
+// the Turkish search), a 30-line post, two unread posts taller than the screen, an unread post with
+// no channel (an agent's own badge). `?many=1`: 300 full posts, for the time to open them.
+const SLACK = flag('slack') === '1';
+const lines = (n: number, w: string) => Array.from({ length: n }, (_, i) => `${w} line ${i + 1} of ${n}: a full sentence, so a row takes the room a real report takes on a phone.`).join('\n\n');
+const atlas = { kind: 'member', slug: 'atlas', name: 'Atlas', face: { shape: 2, tone: 'teal' } };
+const EXTRA = SLACK ? [
+  { ...base, ref: 'orchard:p-kaldi', author: atlas, title: 'İstanbul deposu', body: `${'Eski not, burada durur. '.repeat(12)}Raftaki ürünlerden üçü **kaldı**, IŞIK bandı yarın gelir.`,
+    priority: 'normal', postKind: 'report', channel: 'pulse', at: day(-9, 9, 15), unread: false, last: day(-9, 9, 15), lastId: 'k1' },
+  { ...base, ref: 'orchard:p-thirty', author: atlas, title: 'Thirty lines', body: Array.from({ length: 30 }, (_, i) => `- point ${i + 1}`).join('\n'),
+    priority: 'normal', postKind: 'report', channel: 'pulse', at: day(-1, 9, 0), unread: false, last: day(-1, 9, 0), lastId: 'k2' },
+  { ...base, ref: 'orchard:p-tall2', author: atlas, title: 'A tall one', body: lines(15, 'Tall'),
+    priority: 'normal', postKind: 'report', channel: 'pulse', at: day(0, 6, 0), unread: true, last: day(0, 6, 0), lastId: 'k3' },
+  { ...base, ref: 'orchard:p-tall5', author: atlas, title: 'A very tall one', body: lines(40, 'Taller'),
+    priority: 'normal', postKind: 'report', channel: 'pulse', at: day(0, 6, 30), unread: true, last: day(0, 6, 30), lastId: 'k4' },
+  { ...base, ref: 'orchard:p-dm', author: atlas, title: 'Only for you', body: 'No channel fits this one.',
+    priority: 'normal', postKind: 'report', channel: null, at: day(0, 7, 0), unread: true, last: day(0, 7, 0), lastId: 'k5' },
+  ...(flag('many') === '1' ? Array.from({ length: 300 }, (_, i) => ({ ...base, ref: `orchard:p-many${i}`, author: i % 3 ? atlas : superAuthor, title: `Daily report ${i + 1}`, body: `${lines(4, 'Report')}\n\n- one\n- two\n- three`,
+    priority: 'normal', postKind: 'report', channel: 'support', at: day(-40 + Math.floor(i / 10), 8 + (i % 10), 0), unread: false, last: day(-40 + Math.floor(i / 10), 8 + (i % 10), 0), lastId: `y${i}` })) : []),
+] : [];
+if (SLACK) channels.push({ id: 'pulse', name: 'pulse', purpose: 'Pulse notes', archived: false, unread: 0 }, { id: 'support', name: 'support', purpose: '', archived: false, unread: 0 });
+export function addChannel(name: string) { const c = { id: name, name, purpose: '', archived: false, unread: 0 }; channels.push(c); return c; }
 const all = (flag('ask') === 'two'
   ? [...posts.filter((p) => p.postKind !== 'needs-yes'), ...QUESTIONS]
-  : LONG ? [...OLDER, ...posts, ...NEWER] : [...posts]) as typeof posts;
+  : LONG ? [...OLDER, ...posts, ...NEWER] : [...EXTRA, ...posts]) as typeof posts;
 
 // `?live=1`: the stub keeps what he does, as the server would: a reply lands under its post, a
 // channel message becomes his post with its hand-offs, a read stays read, the counts follow.
@@ -136,6 +159,19 @@ export function addUnread(): void {
     body: 'Posted after you read the channel.\n\n- first point\n- second point\n- third point',
     priority: 'normal', postKind: 'report', channel: 'design', at: day(0, 19, 10 + round * 6 + i), unread: true, last: day(0, 19, 10 + round * 6 + i), lastId: `l${round}-${i}`,
   })));
+}
+
+/** `window.__addAtlas()`: Atlas posts again, newer than everything it wrote (`?slack=1`). */
+export function addAtlas(): void {
+  all.push({ ...base, ref: 'orchard:p-atlas-late', author: atlas, title: 'A newer question', body: 'Written while you were typing.',
+    priority: 'normal', postKind: 'report', channel: null, at: day(0, 23, 0), unread: true, last: day(0, 23, 0), lastId: 'k9' } as never);
+}
+
+/** Coach, an agent of no one project: its n-th post, in `project`. */
+export function addCoach(n: number, project: string): void {
+  const at = day(0, 22, n);
+  all.push({ ...base, project, ref: `${project}:p-coach-${n}`, author: { kind: 'global', slug: 'coach', name: 'Coach' }, title: `Coach post ${n}`, body: `Written in ${project}.`,
+    priority: 'normal', postKind: 'report', channel: null, at, unread: false, last: at, lastId: `c${n}` } as never);
 }
 
 export function feedFor(search: URLSearchParams) {

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { haptic } from '../../lib/haptics';
-import { useAgentThreadHost } from '../agents/agentsChannelHost';
+import { threadBucketDraft, useAgentThreadHost } from '../agents/agentsChannelHost';
 import { Composer } from '../sleepy/chat/Composer';
-import { PendingVoiceBubbles } from '../sleepy/chat/PendingVoiceBubbles';
+import { PendingBubbles, PendingVoiceBubbles } from '../sleepy/chat/PendingVoiceBubbles';
+import { subscribeScratch } from '../sleepy/chat/composerScratch';
+import { readPendingVoice, subscribePendingVoice, type PendingVoice } from '../../lib/voice/pendingVoice';
 import { AppApiScope, useVaultId } from '../../context/VaultContext';
 import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { readAgentSettings } from '../../lib/agentSettings';
@@ -11,25 +13,26 @@ import { useThreadSay } from '../../hooks/useThreads';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
 import type { ThreadMentions } from './MentionPicker';
 import { boxReadyForQuotes, withoutQuotes } from './threadQuote';
-import { bindIntent, intentFor, rememberMentions, sayErrorKey, sayMentions, type HandoffIntent, type PendingIntent } from './threadsModel';
+import { boxAtRest, dropMessage, sendAgain, sendFailed, sendLanded, sendStarted, subscribeOutbox, useFailed, voiceLeftBehind, type SendPlace, type SentMessage } from './threadOutbox';
+import { SAY_TEXT_MAX, bindIntent, intentFor, rememberMentions, sayErrorKey, sayMentions, type HandoffIntent, type PendingIntent } from './threadsModel';
 
 /** The Composer's own send arrow (never Stop, never the phone recorder's send). */
 const SEND_DISC = '.chat-cmp-send:not(.is-stop):not(.pg-rec-send)';
 /** How long a finger holds the send arrow before Send ▾ opens on the phone. */
 const LONG_PRESS_MS = 450;
 
-/** Where a send goes: under a post (`ref`), or a new message of his in a channel (null = All). */
-export type SendPlace = { ref: string } | { channel: string | null };
-
 /**
  * THE owner's message box in Threads, shared by the thread panel and the channel (one part, never
  * a copy): the chat's real Composer with the `@` picker, and Send ▾ (Send gives each named agent a
  * job, Send as FYI only lets it know). What a send carries on every path: the text, the chosen
  * intent and the named targets. An `@word` that names no one here, or any `@word` while the
- * targets are not loaded, stops the send with a note and keeps the draft.
+ * targets are not loaded, stops the send with a note and keeps the draft. What becomes of a send is
+ * the outbox's (`threadOutbox`), never this box's: he may have gone back before the server answers.
  */
-export function ThreadSendBox({ place, project = null, scratchId, title, mentions, loaded, who, to, placeholder, onRecent, onSent, testId, children }: {
+export function ThreadSendBox({ place, about, project = null, scratchId, title, mentions, loaded, who, to, placeholder, onRecent, onSent, next, onRest, testId, children }: {
   place: SendPlace;
+  /** The post `place` names, for a box that can move: a message that did not go says it. */
+  about?: string;
   /** The project the box works under (its voice notes are recorded and written out there): the
    *  post's, or the one on screen. Threads itself belongs to no project, and a phone with several
    *  projects open refuses a voice take that names none (owner 2026-12-15: "ses kaydı bıraktım
@@ -49,6 +52,10 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
   onRecent?: () => void;
   /** His message was kept: its ref. */
   onSent?: (ref: string) => void;
+  /** Where the box would go next (a newer post's ref): a change asks again whether it may. */
+  next?: string;
+  /** The box holds nothing of his (`boxAtRest`): the ONLY moment `place` may change. */
+  onRest?: () => void;
   testId: string;
   /** Above the box (an error note about the targets). */
   children?: React.ReactNode;
@@ -56,48 +63,96 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
   const { t } = useI18n();
   const say = useThreadSay();
   const { vault: outerVault } = useVaultId();
-  // The box's project is pinned for its life (the first one it is given): its draft is kept by
-  // (project, box), so a project that changed under it (another tab, another chat on the phone)
-  // would keep a second copy of the draft and bring a sent message back when it changed again.
+  // The box's project is pinned for its life (the first one it is given), so a take being recorded
+  // never changes project under him. Its draft is the box's, not the project's (`draftHome`).
   const [boxVault, setBoxVault] = useState<string | null>(() => project ?? outerVault);
   useEffect(() => { if (boxVault == null && (project ?? outerVault)) setBoxVault(project ?? outerVault); }, [boxVault, project, outerVault]);
   // The Composer's own effects (it takes the kept draft back) run before this one.
   useEffect(() => (boxVault == null ? undefined : boxReadyForQuotes(scratchId)), [scratchId, boxVault]);
   // The intent the Send ▾ menu chose, bound to the message it was chosen for (see bindIntent).
   const pendingRef = useRef<PendingIntent | null>(null);
-  const live = useRef({ rows: mentions.rows, loaded, place, to });
-  live.current = { rows: mentions.rows, loaded, place, to };
+  const live = useRef({ rows: mentions.rows, loaded, place, about, to, title });
+  live.current = { rows: mentions.rows, loaded, place, about, to, title };
   const hostRef = useRef<ReturnType<typeof useAgentThreadHost> | null>(null);
   // The Send ▾ menu: whatever sends (a tap on the arrow, Enter, a menu row) closes it.
   const [menuOpen, setMenuOpen] = useState(false);
-  const send = useCallback((text: string) => {
+  const onSentRef = useRef(onSent);
+  onSentRef.current = onSent;
+  /** Hand one whole message to the server, to the post it carries. What becomes of it is the outbox's. */
+  const deliver = useCallback((m: SentMessage & { id: string }, onLanded?: () => void) => {
+    // The promise, never `mutate`'s own callbacks: those are dropped when the box unmounts, and for
+    // every send but the last one.
+    say.mutateAsync({ ...m.place, sayId: m.id, text: m.text, intent: m.intent, ...(m.mentions.length > 0 ? { mentions: [...m.mentions] } : {}) }).then(
+      (r) => { sendLanded(m.id); if (r.ref) onSentRef.current?.(r.ref); onLanded?.(); },
+      (err: unknown) => { sendFailed(m.id, sayErrorKey(err)); },
+    );
+  }, [say]);
+  /** `apart`: a voice note's words or a message that waited for its voice chip, never the field's. */
+  const send = useCallback((text: string, apart = false) => {
     setMenuOpen(false);
+    // Too long is said while the words are still in the field, where he can shorten them.
+    if (text.length > SAY_TEXT_MAX) { hostRef.current?.setNote({ kind: 'error', text: t('threads.say.tooLong') }); return false; }
     const intent: HandoffIntent = intentFor(text, pendingRef.current, Date.now());
-    pendingRef.current = null;
+    // A voice note that goes meanwhile does not use up what he chose for the message he is writing.
+    if (!apart || intent !== 'job') pendingRef.current = null;
     const { mentions: picked, refused, unknown } = sayMentions(withoutQuotes(text), live.current.rows, intent, live.current.loaded);
     if (unknown !== undefined || refused) {
       const note = unknown !== undefined
         ? t(live.current.loaded ? 'threads.panel.noOne' : 'threads.panel.targetsNotReady').replace('{name}', unknown)
         : refused?.reason ?? t('threads.panel.unavailable').replace('{name}', refused?.name ?? '');
       hostRef.current?.setNote({ kind: 'error', text: note });
-      hostRef.current?.restoreLastSent();
-      return;
+      // Not the field's, and the field is free: he can mend the words there.
+      if (apart && threadBucketDraft(scratchId) === '') { hostRef.current?.restoreLastSent(); return undefined; }
+      // Nothing left the box: the composer keeps the field (or the note's bubble) as it is.
+      return false;
     }
     const fallback = live.current.to ? [{ target: live.current.to, intent }] : [];
     const named = picked.length > 0 ? picked : fallback;
-    say.mutate({ ...live.current.place, text, intent, ...(named.length > 0 ? { mentions: named } : {}) }, {
-      onSuccess: (r) => {
-        if (r.ref) onSent?.(r.ref);
-        if (picked.length > 0) { rememberMentions(picked.map((m) => m.target)); onRecent?.(); }
-      },
-      onError: (err) => {
-        hostRef.current?.setNote({ kind: 'error', text: t(sayErrorKey(err)) });
-        hostRef.current?.restoreLastSent();
-      },
+    const { place: sentTo, title: where, about: post } = live.current;
+    const m: SentMessage = { text, place: sentTo, where, ...(post ? { about: post } : {}), intent, mentions: named };
+    deliver({ ...m, id: sendStarted(scratchId, m) }, () => {
+      if (picked.length > 0) { rememberMentions(picked.map((m) => m.target)); onRecent?.(); }
     });
-  }, [say, t, onRecent, onSent]);
-  const composer = useAgentThreadHost({ slug: 'threads', title, runId: scratchId }, send, [], { scratchId });
+    return undefined;
+  }, [t, onRecent, scratchId, deliver]);
+  // What did not go waits above the box, each with its own post and why; Try again sends that one.
+  const failed = useFailed(scratchId);
+  const unsent = useMemo(() => failed.map((m): PendingVoice => ({
+    id: m.id, audio: { ms: 0 }, status: 'failed', at: m.at, retryable: false, text: m.text, held: { draft: m.text, chips: [], quote: null },
+    note: [m.about && t('threads.chat.answering').replace('{title}', m.about), t(m.why)].filter(Boolean).join(' · '),
+  })), [failed, t]);
+  const unsentActions = useMemo(() => ({
+    retry: (id: string) => { const m = sendAgain(id); if (m) deliver(m); },
+    remove: dropMessage,
+  }), [deliver]);
+  // What only this box knows of what he holds: a take in the microphone, a finger on the box.
+  const handRef = useRef({ take: false, press: false });
+  const askRest = useRef<() => void>(() => {});
+  const composer = useAgentThreadHost({ slug: 'threads', title, runId: scratchId }, send, [], {
+    scratchId, draftHome: null, sendApart: (text) => send(text, true), onDraft: () => askRest.current(), onTake: (on) => { handRef.current.take = on; askRest.current(); },
+  });
   hostRef.current = composer;
+  const { host } = composer;
+  // Any change in what he holds, and a newer post, asks once the change is whole (a tick later).
+  const onRestRef = useRef(onRest);
+  onRestRef.current = onRest;
+  useEffect(() => {
+    let timer = 0;
+    const ask = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { if (boxAtRest(scratchId, host, handRef.current)) onRestRef.current?.(); }, 0);
+    };
+    askRest.current = ask;
+    const offs = [subscribeOutbox(ask), subscribeScratch(scratchId, ask), subscribePendingVoice(host, ask)];
+    return () => { window.clearTimeout(timer); askRest.current = () => {}; for (const off of offs) off(); };
+  }, [host, scratchId]);
+  useEffect(() => { askRest.current(); }, [next]);
+  // A voice note still being written out stops with its box (its bubble waits here, with Try again).
+  useEffect(() => () => {
+    const { place: at, title: where } = live.current;
+    queueMicrotask(() => { if (readPendingVoice(host).length) voiceLeftBehind(scratchId, where, at); });
+  }, [host, scratchId]);
+  const { note } = composer;
   const [model] = useState(() => readAgentSettings().chatDefaultModel);
   const [effort] = useState(() => readAgentSettings().chatDefaultEffort);
 
@@ -169,12 +224,14 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
     const inside = (n: EventTarget | null) => n instanceof Node && root.contains(n);
     const focusIn = (e: FocusEvent) => { if ((e.target as Element | null)?.classList?.contains('chat-cmp-input')) setBoxOpen(true); };
     const focusOut = (e: FocusEvent) => { if (!pressing && !inside(e.relatedTarget)) setBoxOpen(false); };
-    const down = () => { pressing = true; window.clearTimeout(release); };
+    const down = () => { pressing = true; handRef.current.press = true; window.clearTimeout(release); };
     // After the press's click has landed: still nothing of the box focused = it closes.
     const up = () => {
       window.clearTimeout(release);
       release = window.setTimeout(() => {
         pressing = false;
+        handRef.current.press = false;
+        askRest.current();
         if (!inside(document.activeElement)) setBoxOpen(false);
       }, 0);
     };
@@ -185,6 +242,7 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
     window.addEventListener('pointercancel', up, true);
     return () => {
       window.clearTimeout(release);
+      handRef.current.press = false;
       root.removeEventListener('focusin', focusIn);
       root.removeEventListener('focusout', focusOut);
       root.removeEventListener('pointerdown', down, true);
@@ -260,11 +318,11 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
       {/* His voice notes sent first, while their words are written out (or kept with Try again
           when they could not be): the chat draws them at its end (ChatPane), so the box that
           sends them draws them here, right above itself, at the end of the thread or channel. */}
-      <div className="th-pending" data-testid="threads-pending-voice"><PendingVoiceBubbles session={composer.host} /></div>
+      <div className="th-pending" data-testid="threads-pending-voice"><PendingBubbles items={unsent} actions={unsentActions} /><PendingVoiceBubbles session={composer.host} /></div>
       <AppApiScope vault={boxVault}>{composerEl}</AppApiScope>
       {!glass && <button type="button" className={`th-sendcar${menuOpen ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen}
         aria-label={t('threads.send.menu')} title={t('threads.send.menu')} onClick={() => setMenuOpen((o) => !o)} data-testid="threads-send-caret">▾</button>}
-      {composer.note && <p className={`th-note is-${composer.note.kind}`} role={composer.note.kind === 'error' ? 'alert' : undefined} data-testid="threads-composer-note">{composer.note.text}</p>}
+      {note && <p className={`th-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : undefined} data-testid="threads-composer-note">{note.text}</p>}
     </div>
   );
 }

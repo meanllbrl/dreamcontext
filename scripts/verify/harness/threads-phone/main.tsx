@@ -8,6 +8,7 @@
  * scripts/verify/threads-phone-composer.mjs and scripts/verify/threads-phone-a.mjs do.
  */
 import './stubs';
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '../../../../dashboard/src/styles/global.css';
@@ -16,6 +17,7 @@ import '../../../../dashboard/src/components/sleepy/ChatPane.css';
 import '../../../../dashboard/src/components/sleepy/AgentTerminal.css';
 import '../../../../dashboard/src/components/sleepy/MobileChat.css';
 import '../../../../dashboard/src/components/phone/phoneChat.css';
+import '../../../../dashboard/src/components/phone/phoneHome.css';
 import '../../../../dashboard/src/components/sleepy/chat/composer.css';
 import '../../../../dashboard/src/components/threads/threads.css';
 // The app loads these for every Threads row (the body's markdown face and the agents' faces).
@@ -28,7 +30,9 @@ import { ThreadSendBox } from '../../../../dashboard/src/components/threads/Thre
 import { ChannelComposer } from '../../../../dashboard/src/components/threads/ChannelComposer';
 import { useThreadMentions } from '../../../../dashboard/src/components/threads/MentionPicker';
 import { ThreadPostMessage } from '../../../../dashboard/src/components/threads/ThreadMessage';
-import { useChannelTargets } from '../../../../dashboard/src/hooks/useThreads';
+import { useChannelTargets, useThreadsUnread } from '../../../../dashboard/src/hooks/useThreads';
+import { PhoneTabBar } from '../../../../dashboard/src/components/phone/glass/PhoneTabBar';
+import type { ThreadsTarget } from '../../../../dashboard/src/components/threads/threadsModel';
 import { ThreadsInstance } from '../../../../dashboard/src/components/threads/ThreadsInstance';
 import { PhoneNavHeader } from '../../../../dashboard/src/components/phone/glass/PhoneNavHeader';
 
@@ -83,15 +87,33 @@ function ChannelView() {
   );
 }
 
+/** The phone's Threads TAB as the home holds it: the real window over the real bar, its count and its
+ *  press. `window.__open(target)` is a widget's or a notice's open. */
+function TabView() {
+  const [press, setPress] = useState<{ nonce: number; target: ThreadsTarget | null }>({ nonce: 1, target: null });
+  const [inside, setInside] = useState(false);
+  const count = useThreadsUnread()?.count ?? null;
+  const open = (target: ThreadsTarget | null) => setPress((p) => ({ nonce: p.nonce + 1, target }));
+  useEffect(() => { (window as unknown as { __open: typeof open }).__open = open; }, []);
+  return (
+    <div className="window-chrome" data-shell="new" data-touch="true" style={{ position: 'fixed', inset: 0, display: 'flex' }}>
+      <div className="pg-home" data-tab="threads" style={{ position: 'absolute', inset: 0 }}>
+        <ThreadsInstance tab shown nonce={press.nonce} target={press.target} onExit={() => {}} onInside={setInside} phone />
+        <PhoneTabBar tab="threads" onTab={() => {}} waiting={0} away={inside} labels={{ chats: 'Chats', widgets: 'Widgets', apps: 'Apps', bar: 'Main' }}
+          threads={{ label: 'Threads', count, aria: 'Threads', onOpen: () => open(null) }} />
+      </div>
+    </div>
+  );
+}
+
 function Harness() {
-  // `?view=tab`: the phone's Threads TAB as WindowChrome mounts it (threads-sohbet-listesi: the chat
-  // list -> one agent's conversation -> a thread). `?view=mac`: the Mac's Threads window (unchanged).
-  if (rawView === 'tab' || rawView === 'mac') {
+  // `?view=tab`: the phone's Threads TAB as the home holds it (threads-telefon-slack: the home -> a
+  // place -> a thread). `?view=mac`: the Mac's Threads window (unchanged).
+  if (rawView === 'tab') return <TabView />;
+  if (rawView === 'mac') {
     return (
-      <div className="window-chrome" data-shell="new" data-touch={rawView === 'tab' ? 'true' : undefined} style={{ position: 'fixed', inset: 0, display: 'flex' }}>
-        {rawView === 'tab'
-          ? <ThreadsInstance tab shown nonce={1} onExit={() => {}} phone />
-          : <ThreadsInstance shown nonce={1} onExit={() => {}} />}
+      <div className="window-chrome" data-shell="new" style={{ position: 'fixed', inset: 0, display: 'flex' }}>
+        <ThreadsInstance shown nonce={1} onExit={() => {}} />
       </div>
     );
   }

@@ -6,7 +6,7 @@ import { McpPicker } from './McpPicker';
 import { asMcpHost } from './useMcpLive';
 import { pickFiles, pickFolders, pickerError, isDesktop } from '../../../lib/desktop';
 import { useVoiceCapture, canRetryTake, PHONE_MAX_TAKE_MS, PHONE_LONG_TAKE_MS, LOCAL_COPY_MAX_MS, STT_RETRIES, type TakeAudio, type TakeEvent, type TakePreview } from '../../../lib/voice/useVoiceCapture';
-import { bubbleOnTakeEvent, dropPendingVoice, heldState, nextVoiceToSend, patchHeld, publishPendingVoice, readPendingVoice, stopPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
+import { addPendingVoice, bubbleOnTakeEvent, dropPendingVoice, heldState, nextVoiceToSend, patchHeld, publishPendingVoice, readPendingVoice, stopPendingVoice, takeNote, type PendingVoice } from '../../../lib/voice/pendingVoice';
 import { clockOf, deleteMacTake, settleMacTakes, takeAudioUrl } from '../../../lib/voice/liveTake';
 import {
   NO_TAKE, takeReducer, takeFace, takeStatus, sendIsDoubleClick, lockKeyOf, escCancelsHeld,
@@ -948,6 +948,8 @@ export function Composer({
   // because `''` is not a key, it is the ABSENCE of one, and two such hosts sharing it would
   // share a bucket (a file staged in one reappearing in the other).
   const convId = session.scratchId || session.claudeId;
+  /** The project the kept draft is stored under (`ComposerHost.draftHome`). */
+  const draftHome = session.draftHome === undefined ? vault : session.draftHome;
   const [attachments, setAttachments] = useState<Attachment[]>(() => readScratch(convId).attachments);
   /** Why the last Attach files…/folders… opened nothing (null: it opened, or was cancelled). */
   const [pickNotice, setPickNotice] = useState<string | null>(null);
@@ -1857,11 +1859,11 @@ export function Composer({
         pendingCaret.current = { pos: back.text.length, scrollToEnd: true };
       }
     };
-    take(readDraft(vault, convId));
-    return subscribeDraft(vault, convId, take);
+    take(readDraft(draftHome, convId));
+    return subscribeDraft(draftHome, convId, take);
     // `session` is stable for a mounted pane (a respawn remounts it).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vault, convId]);
+  }, [draftHome, convId]);
   /** Guards the window between "⏎ pressed" and "upload settled" against a second submit. */
   const sendingRef = useRef(false);
   /** The next commit is a push-to-talk take sent untouched: it arms the read-aloud with the
@@ -1962,8 +1964,8 @@ export function Composer({
     keptArmedRef.current = true;
     const held = pendingVoice.flatMap((p) => (p.held ? [p.held] : []));
     if (first && !draft.trim() && !attachments.some(wasSent) && !quote && !held.length) return;
-    persistDraft(vault, convId, withHeld({ text: draft, attachments, quote }, held));
-  }, [vault, convId, draft, attachments, quote, pendingVoice]);
+    persistDraft(draftHome, convId, withHeld({ text: draft, attachments, quote }, held));
+  }, [draftHome, convId, draft, attachments, quote, pendingVoice]);
   const activeVoiceIdRef = useRef<string | null>(null);
   /** A voice CHIP whose take the hook still reports on (it could not be detached in its tick, or
    *  it is being written out again): its id. */
@@ -2566,6 +2568,9 @@ export function Composer({
   }, [session]);
   /** A voice bubble in the chat already says what this take is doing: the box says it no more. */
   const bubbleSaysIt = !!voice.audio && voice.audio === bubbleAudio && (voice.state === 'transcribing' || voice.state === 'garbled' || voice.state === 'error');
+  // After the effect that publishes the bubbles: a take that became one is on the bus before this lets go.
+  const holdsTake = !bubbleSaysIt && (voice.state === 'recording' || voice.state === 'transcribing' || (!!voice.audio && (voice.state === 'garbled' || voice.state === 'error')));
+  useEffect(() => { session.holdsTake?.(holdsTake); }, [session, holdsTake]);
   /** The recorder's one line for a streamed take. */
   const recStatus = !voice.link ? null
     : voice.interrupted ? { text: t('phone.rec.interrupted'), warn: true }
@@ -3146,7 +3151,9 @@ export function Composer({
     const left = tokensOnly(draftNow, (sp) => stays.has(sp.id));
     const id = `hm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const about = superView ? threadFilterOf(session.claudeId)?.about : undefined;
-    setVoiceBubbles((list) => [...list, { id, audio: { ms: 0 }, status: 'transcribing', at: Date.now(), retryable: false, held: { draft: draftNow, chips, quote: quoteNow, ...(about ? { about } : {}) } }]);
+    const waits: PendingVoice = { id, audio: { ms: 0 }, status: 'transcribing', at: Date.now(), retryable: false, held: { draft: draftNow, chips, quote: quoteNow, ...(about ? { about } : {}) } };
+    addPendingVoice(session, waits);
+    setVoiceBubbles((list) => [...list, waits]);
     prefilledRef.current = null;
     setDraft(left);
     session.syncDraft(left);
@@ -3154,7 +3161,7 @@ export function Composer({
     setSlashQuery(null);
     onClearQuote();
     // Kept at once with the message he just sent folded in (the mirror effect keeps it so after).
-    persistDraft(vault, convId, withHeld(
+    persistDraft(draftHome, convId, withHeld(
       { text: left, attachments: readScratch(convId).attachments, quote: readScratch(convId).quote },
       [...pendingVoiceRef.current.flatMap((p) => (p.held ? [p.held] : [])), { draft: draftNow, chips, quote: quoteNow }],
     ));
@@ -3342,7 +3349,7 @@ export function Composer({
       // The kept draft follows the box NOW, not in the mirror effect: a send can unmount this
       // composer in the same commit (a parked tab's first message swaps it for the live chat's),
       // and the effect then never runs, so the live composer would restore the sent message.
-      persistDraft(vault, convId, { text: left, attachments: readScratch(convId).attachments, quote: readScratch(convId).quote });
+      persistDraft(draftHome, convId, { text: left, attachments: readScratch(convId).attachments, quote: readScratch(convId).quote });
       // The phone remembers the chat it last wrote in (C5): the off page's message goes there.
       if (phonePhotos && !slash) rememberPhoneChat(vault, session.claudeId, superView, session.getModel(), message);
       onSent?.();
@@ -3365,7 +3372,7 @@ export function Composer({
     deliver(() => {
       if (mode === 'queue') enqueue();
       else if (isBusy) { if (!session.steer(message)) enqueue({ steerWhenPossible: true }); }
-      else if (session.send(message) === false) refused = true;
+      else if ((voiceOnly && session.sendApart ? session.sendApart(message) : session.send(message)) === false) refused = true;
     });
     if (refused) return done(false);
     sent();

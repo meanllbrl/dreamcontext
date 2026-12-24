@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useRef, type ReactNode } from 'react';
 import { useSeenPosts, type SeenItem } from '../../hooks/useSeenPosts';
 import { useI18n } from '../../context/I18nContext';
-import { ThreadFace, ThreadPostMessage, type ThreadRowAuthor } from './ThreadMessage';
+import { ThreadFace, ThreadPostMessage, type ThreadRowActions, type ThreadRowAuthor } from './ThreadMessage';
 import {
   channelDisplay, handedLine, hhmm, initials, isHidden, kindLabel, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
   firstUnreadRef, justSentRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply, type QuestionState,
@@ -85,7 +85,7 @@ function OwnerSent({ post }: { post: FeedPost }) {
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, ownsComposer = false, onComment, sentRef = null, questions }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, ownsComposer = false, onComment, sentRef = null, questions, actionsOf }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -97,7 +97,8 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   error?: boolean;
   intro?: ReactNode;
   empty: string;
-  /** The channel's own message box (`ChannelComposer`); absent (an archived channel): the note bar. */
+  /** The channel's own message box (`ChannelComposer`); absent (an archived channel): the note bar;
+   *  null: neither (the phone tab's Unreads). */
   composer?: ReactNode;
   /** An Unreads-only list: rows he saw here stay (read) until he leaves the view. */
   holdSeen?: boolean;
@@ -117,6 +118,8 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   sentRef?: string | null;
   /** Where each question stands (`questionStates` over the whole feed). */
   questions?: ReadonlyMap<string, QuestionState>;
+  /** The phone tab: a row's swipe and long press. */
+  actionsOf?(post: FeedPost): ThreadRowActions;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -205,6 +208,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
                 seen={{ ref: post.ref, lastId: post.lastId }}
                 selected={post.ref === selectedRef}
                 onOpen={() => onOpen(post.ref)}
+                actions={actionsOf?.(post)}
                 footer={<PostFooter post={post} channels={channels} question={questions?.get(post.ref)} onOpen={() => onOpen(post.ref)} />}
               />
             );
@@ -212,7 +216,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
         </div>
       </div>
       </SelectionScope>
-      {composer ?? <div className="th-bar" data-testid="threads-feed-note"><b>{t('threads.note.lead')}</b> {t('threads.note.rest')}</div>}
+      {composer !== undefined ? composer : <div className="th-bar" data-testid="threads-feed-note"><b>{t('threads.note.lead')}</b> {t('threads.note.rest')}</div>}
     </div>
   );
 }

@@ -92,9 +92,12 @@ export function focusComposerOf(from: Element | null): void {
  * `row` the element it was opened on. Off (`enabled` false: the desktop) it hands back nothing and
  * the row is untouched.
  */
-export function usePhoneMessageGestures({ enabled, onReply, pressOk }: {
+export function usePhoneMessageGestures({ enabled, onReply, ownFocus = false, pressOk }: {
   enabled: boolean;
   onReply?: () => void;
+  /** `onReply` gives the focus itself (a Threads row opens its thread and focuses THAT box): the
+   *  composer beside the row must not take it, or the reply would go to the wrong place. */
+  ownFocus?: boolean;
   /** A control the gesture MAY start on (a selector): an agenda row is one press button, so its own
    *  button takes the swipe and the hold; every other control (the status circle) keeps its press. */
   pressOk?: string;
@@ -172,6 +175,8 @@ export function usePhoneMessageGestures({ enabled, onReply, pressOk }: {
         if (!p.mode) return;
         window.clearTimeout(p.timer);
         if (p.mode === 'scroll' || !replyRef.current) { end(); return; }
+        // Where the finger is on the row: a post taller than the screen shows its arrow there.
+        p.row.style.setProperty('--pg-press-y', `${p.y - p.row.getBoundingClientRect().top}px`);
         try { p.row.setPointerCapture(p.id); } catch { /* released already */ }
       }
       const off = swipeOffset(-dx - SWIPE_SLOP_PX);
@@ -195,7 +200,7 @@ export function usePhoneMessageGestures({ enabled, onReply, pressOk }: {
       end();
       if (reply) {
         replyRef.current?.();
-        focusComposerOf(p.row);
+        if (!ownFocus) focusComposerOf(p.row);
       }
     },
     onPointerCancel: (e: ReactPointerEvent<HTMLElement>) => {

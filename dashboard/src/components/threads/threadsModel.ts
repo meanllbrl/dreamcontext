@@ -640,6 +640,9 @@ export function justSentRef(sent: string | null, before: string | null, posts: r
   return sent && sent !== before && posts.some((p) => p.ref === sent) ? sent : null;
 }
 
+/** The longest text one message carries (the server's `THREAD_BODY_MAX`). */
+export const SAY_TEXT_MAX = 2000;
+
 /** The words for a refused `say`, by the route's error code (never its English). */
 export function sayErrorKey(err: unknown): string {
   const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';

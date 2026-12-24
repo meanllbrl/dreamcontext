@@ -15,9 +15,14 @@ import { stripTokens } from './composerRefs';
  * its words are there it is the real message, drawn by the transcript like any other.
  */
 export function PendingVoiceBubbles({ session }: { session: object }) {
+  const { items, actions } = usePendingVoice(session);
+  return <PendingBubbles items={items} actions={actions} />;
+}
+
+/** The same bubbles over a list the caller holds (a Threads box's messages that did not go). */
+export function PendingBubbles({ items, actions }: { items: readonly PendingVoice[]; actions: PendingVoiceActions | null }) {
   const { t } = useI18n();
   const glass = usePhoneGlass();
-  const { items, actions } = usePendingVoice(session);
   if (!items.length) return null;
   return (
     <>
@@ -91,7 +96,8 @@ function HeldBubble({ p, actions }: { p: PendingVoice; actions: PendingVoiceActi
   if (!held) return null;
   const hasWords = !!stripTokens(held.draft).trim() || held.chips.some((c) => c.kind !== 'page' && c.kind !== 'about');
   const busy = p.status === 'transcribing';
-  const note = busy ? (p.queued || typeof p.text === 'string' ? '' : t('voice.note.transcribing'))
+  const note = p.note ? p.note
+    : busy ? (p.queued || typeof p.text === 'string' ? '' : t('voice.note.transcribing'))
     : p.status === 'garbled' ? t('voice.note.garbled')
       : p.text ? t('voice.pending.unsent') : t('voice.pending.failed');
   return (

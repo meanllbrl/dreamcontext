@@ -53,6 +53,12 @@ export interface ComposerHost {
    * conversation that does not exist.
    */
   scratchId?: string;
+  /**
+   * Where the kept draft (`composerDrafts`) of this box lives, when it is not the project the box
+   * works under: a box that moves between projects has ONE draft, or a sent message would come
+   * back from the other project's copy. Absent = the project's. Read once, at mount.
+   */
+  readonly draftHome?: string | null;
   /** The live model, re-read on every render — never a snapshot (see Composer's header). */
   getModel(): ComposerHostModel;
   /** Mirror every keystroke back to the host, so an EXTERNAL append (a dropped file's path,
@@ -78,6 +84,15 @@ export interface ComposerHost {
    */
   send(text: string): void | boolean;
   /**
+   * Send a message that is NOT what the field shows: a voice note's words, or a message that was
+   * waiting for its voice chip. The field, and whatever he writes in it meanwhile, is none of its
+   * business. Same answer as {@link send}; a host without it gets these through `send`.
+   *
+   * NO send, this one or `send`, touches the host's draft: only `syncDraft` writes it (the
+   * composer empties the field after its own send), so the draft always equals the field.
+   */
+  sendApart?(text: string): void | boolean;
+  /**
    * The three BUSY-ONLY deliveries: steer into the running turn, hold for the next one, stop.
    * Every control that reaches them is drawn only while the `busy` prop is true, so a host
    * that has no turn to steer (one that reports `busy: false` — its agents' progress is not
@@ -98,6 +113,9 @@ export interface ComposerHost {
   /** The next message written with exactly this text was SPOKEN (a push-to-talk take sent
    *  untouched): its frame carries `voice: true`, so the Super Agent answers aloud (K1). */
   armSpoken?(text: string): void;
+  /** The microphone holds a take of his for this box (being recorded, written out into the box, or
+   *  kept with Try again): true until it is a bubble, a chip or words. */
+  holdsTake?(on: boolean): void;
   /** A message written with exactly this text is the dictated take `ref`, sent unchanged: its
    *  frame carries `voiceTake`, so the agent may retranscribe it (`dreamcontext voice retry`). */
   armVoiceTake?(text: string, ref: string): void;

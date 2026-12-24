@@ -14,7 +14,7 @@ import {
 import {
   channelDisplay, handedLine, hhmm, ownerAuthor, ownerWentLine, ownerWentState, postChannel, rowAuthor,
   threadsLines, threadsReplyCount,
-  type ChannelSummary,
+  type ChannelSummary, type FeedPost,
 } from './threadsModel';
 
 /**
@@ -29,7 +29,7 @@ import {
  * no one here, or any `@word` while the targets are not loaded, stops the send with a note and
  * keeps the draft: a name never falls through to the author.
  */
-export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false, project = null, width, edge, over = false }: {
+export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false, project = null, width, edge, over = false, seed = null, focusBox = false }: {
   threadRef: string;
   /** The project on screen, for a post that names none. */
   project?: string | null;
@@ -41,6 +41,11 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   edge?: ReactNode;
   /** No room beside the feed: laid over it. */
   over?: boolean;
+  /** The post as the feed already holds it: drawn on the first frame, its replies fill in. */
+  seed?: FeedPost | null;
+  /** Opened to answer (a swipe, the menu's Reply): THIS thread's box takes the focus as it mounts,
+   *  inside the gesture itself, or iOS keeps the keyboard down. */
+  focusBox?: boolean;
 }) {
   const { t } = useI18n();
   const detailQ = useThreadDetail(threadRef);
@@ -48,13 +53,21 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   const retryTargets = useRetryThreadTargets(threadRef);
   const markRead = useMarkThreadRead();
   const detail = detailQ.data ?? null;
-  const post = detail?.post ?? null;
+  const post = detail?.post ?? seed;
+  const panelRef = useRef<HTMLElement>(null);
+  // An effect, not a layout effect: the box's own focus listener (it unfolds the row) is on by then.
+  // The opener mounts this with `flushSync`, so it still runs inside his gesture.
+  useEffect(() => {
+    if (focusBox) panelRef.current?.querySelector<HTMLTextAreaElement>('.chat-cmp-input')?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as it opens
+  }, []);
   // Whom he named lately rises in the picker; bumped after a send so it re-reads them.
   const [recentKey, setRecentKey] = useState(0);
   const mentions = useThreadMentions(targetsQ.data?.targets, { project: post?.project ?? null }, recentKey);
 
   // Read on open, and again whenever something new lands under it while it is open.
-  const lastId = post?.lastId ?? '';
+  // The loaded thread's newest entry, never the seed's: a reply he was not shown stays unread.
+  const lastId = detail?.post.lastId ?? '';
   const markReadRef = useRef(markRead.mutate);
   markReadRef.current = markRead.mutate;
   useEffect(() => {
@@ -98,7 +111,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   }), [said, threadRef]);
 
   return (
-    <aside className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')} style={width ? { width } : undefined} data-over={over ? 'true' : undefined} data-composer-pane={phone ? undefined : ''}>
+    <aside ref={panelRef} className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')} style={width ? { width } : undefined} data-over={over ? 'true' : undefined} data-composer-pane={phone ? undefined : ''}>
       {edge}
       {phone ? (
         <PhoneNavHeader

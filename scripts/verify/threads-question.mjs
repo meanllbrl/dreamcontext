@@ -15,7 +15,7 @@ const app = await openThreadsPhone(process.argv[2] ? resolve(process.argv[2]) : 
 const { check } = app;
 try {
   const page = await app.page('view=tab&ask=two&live=1');
-  const row = page.locator('[data-testid="threads-row-member:doc@orchard"]').first();
+  const row = page.locator('[data-testid="threads-dm-member:doc@orchard"]').first();
   await row.waitFor({ timeout: 60_000 });
   check("the agent's row says it needs his yes", /Needs your yes/.test(await row.innerText()));
   await row.tap();

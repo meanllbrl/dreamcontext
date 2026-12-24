@@ -10,6 +10,11 @@ import { AnswerFiles } from '../sleepy/chat/AnswerFiles';
 import { ProjectFileViewer } from '../agents/BrainFileViewer';
 import { AppApiScope } from '../../context/VaultContext';
 import type { MentionRow, RowAuthor } from './threadsModel';
+import { PhoneMessageMenu, SwipeReplyMark, usePhoneMessageGestures, type MessageAction } from '../sleepy/chat/PhoneMessageActions';
+
+/** What a finger does with a row on the phone's Threads tab (the chat's own gestures): a swipe left
+ *  replies, a long press opens `menu` under the lifted row. */
+export interface ThreadRowActions { onReply(): void; menu: MessageAction[] }
 
 const NO_ROWS: readonly MentionRow[] = [];
 const NO_FILES: readonly string[] = [];
@@ -94,10 +99,11 @@ export function ThreadContent({ project, body, mentions = NO_ROWS, files = NO_FI
  * One Threads row (plan threads, W2), Slack's message shape: avatar, **name**, AGENT, from, time;
  * the TITLE as plain text in bold (never markdown, never HTML: a post is data, C1); the body
  * and its files (`ThreadContent`); and the caller's footer (kind · #channel,
- * the replies line). A Priority post carries the warning left border and tint.
+ * the replies line). A Priority post carries the warning left border and tint. With no `actions`
+ * (the Mac, the tablet) the row has no gesture and no extra markup.
  */
 export function ThreadPostMessage({
-  author, at, title, body, mentions = NO_ROWS, files, footer, priority = false, unread = false, selected = false, seen, onOpen, testId, itemId, children,
+  author, at, title, body, mentions = NO_ROWS, files, footer, priority = false, unread = false, selected = false, seen, onOpen, testId, itemId, children, actions, sub,
 }: {
   author: ThreadRowAuthor;
   /** hh:mm, already formatted. */
@@ -121,13 +127,27 @@ export function ThreadPostMessage({
   /** Names the row for selected words (Comment): which message they are in. */
   itemId?: string;
   children?: ReactNode;
+  /** The phone tab: swipe to reply, long press for the menu. */
+  actions?: ThreadRowActions;
+  /** A quiet line under the name ("replied to …"). */
+  sub?: ReactNode;
 }) {
   const { t } = useI18n();
   /** Words were selected when this press began: it only drops the selection. */
   const selectedAtPress = useRef(false);
   const hasSelection = () => !!window.getSelection?.()?.toString().trim();
+  const press = usePhoneMessageGestures({ enabled: !!actions, onReply: actions?.onReply, ownFocus: true });
+  const who = (
+    <div className="th-who">
+      <b>{author.name}</b>
+      {!author.owner && <span className="th-tag">{t('threads.agentTag')}</span>}
+      {author.from && <span className="th-from">{author.from}</span>}
+      <span className="th-time">{at}</span>
+    </div>
+  );
   return (
     <article
+      {...press.rowProps}
       className={`th-msg${priority ? ' is-priority' : ''}${unread ? ' is-unread' : ''}${selected ? ' is-sel' : ''}${onOpen ? ' is-openable' : ''}`}
       data-testid={testId}
       data-item-id={itemId}
@@ -149,17 +169,36 @@ export function ThreadPostMessage({
     >
       <ThreadFace author={author} />
       <div className="th-mb">
-        <div className="th-who">
-          <b>{author.name}</b>
-          {!author.owner && <span className="th-tag">{t('threads.agentTag')}</span>}
-          {author.from && <span className="th-from">{author.from}</span>}
-          <span className="th-time">{at}</span>
-        </div>
+        {who}
+        {sub}
         {title && <div className="th-title" data-testid="threads-post-title">{title}</div>}
         <ThreadContent project={author.project ?? null} body={body} mentions={mentions} files={files} title={title} />
         {footer}
         {children}
       </div>
+      {actions && <SwipeReplyMark />}
+      {actions && press.open && (
+        <PhoneMessageMenu
+          anchor={press.row.current}
+          side="start"
+          excerpt=""
+          testId="threads-row-menu"
+          actions={actions.menu}
+          onClose={() => press.setOpen(false)}
+          lift={(
+            <div className="threads-window th-lift" data-phone="true" data-lift="true" data-testid="threads-row-lift" inert>
+              <div className="th-msg">
+                <ThreadFace author={author} />
+                <div className="th-mb">
+                  {who}
+                  {title && <div className="th-title">{title}</div>}
+                  <ThreadContent project={author.project ?? null} body={body} mentions={mentions} files={files} title={title} />
+                </div>
+              </div>
+            </div>
+          )}
+        />
+      )}
     </article>
   );
 }

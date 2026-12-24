@@ -8,6 +8,7 @@ import { parseRef } from '../../lib/threads/ref.js';
 import { markPostRead, markPostsRead } from '../../lib/threads/read.js';
 import { writeChannel, type ChannelArgs, type ChannelOp } from '../../lib/threads/channels.js';
 import { listThreadTargets, replyTargetsOf, recordHandoffEvent, sayToChannel, sayToThread, type Outcome, type SayDeps } from '../../lib/threads/handoff.js';
+import { sayOnce } from '../../lib/threads/say-once.js';
 import { setThreadJobEventSink } from '../../lib/super/inbox.js';
 import { replyToAgent } from './automations.js';
 import { stopMemberSuper } from './super.js';
@@ -23,6 +24,7 @@ import { stopMemberSuper } from './super.js';
  *   POST /api/threads/read       {ref, lastId?}, or {items: [{ref, lastId}]} (posts seen in the feed)
  *   POST /api/threads/say        {ref, text, files?, mentions?} → 202 {handoffs}
  *                                {channel, text, mentions?} (no ref): his own channel message → 202 {ref, handoffs}
+ *                                `sayId` (either form): the message's own id, taken once (say-once.ts)
  *   POST /api/threads/channels   {op, id?, name?, purpose?}
  *
  * GATE: every POST needs owner proof (the desktop page with the shell's key, or a signed-in phone
@@ -196,7 +198,7 @@ export const THREADS_HANDLERS = {
     // hand-off path). It is kept in the project the request is for.
     if ((body.ref === undefined || body.ref === null) && body.channel !== undefined) {
       const header = req.headers['x-dreamcontext-vault'];
-      const out = await sayToChannel({
+      const out = await sayOnce(body.sayId, () => sayToChannel({
         channel: body.channel,
         vault: typeof header === 'string' && header ? header : null,
         text: typeof body.text === 'string' ? body.text : '',
@@ -204,11 +206,11 @@ export const THREADS_HANDLERS = {
         intent: body.intent,
         via: p.phone ? 'phone' : 'composer',
         ...(p.phone ? { phone: p.phone } : {}),
-      }, deps);
+      }, deps), deps.home);
       sendOutcome(res, out);
       return;
     }
-    const out = await sayToThread({
+    const out = await sayOnce(body.sayId, () => sayToThread({
       ref: typeof body.ref === 'string' ? body.ref : '',
       text: typeof body.text === 'string' ? body.text : '',
       files: body.files,
@@ -216,7 +218,7 @@ export const THREADS_HANDLERS = {
       intent: body.intent,
       via: p.phone ? 'phone' : 'composer',
       ...(p.phone ? { phone: p.phone } : {}),
-    }, deps);
+    }, deps), deps.home);
     sendOutcome(res, out);
   },
   async channels(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>): Promise<void> {

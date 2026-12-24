@@ -29,7 +29,8 @@ const READING = `<div class="answer-prose answer-reading">${body}</div>`;
 const HOSTS: Record<string, string> = {
   'the Threads feed': `<div class="threads-window"><div class="th-stream"><article class="th-msg"><div class="th-mb">${READING}</div></article></div></div>`,
   'the thread panel on the phone': `<div class="threads-window" data-phone="true"><aside class="th-thread"><div class="th-tbody"><article class="th-msg"><div class="th-mb">${READING}</div></article></div></aside></div>`,
-  'the phone conversation': `<div class="threads-window" data-tab="true"><div class="th-pchat-stream"><article class="th-pcard">${READING}</article></div></div>`,
+  'the phone conversation': `<div class="threads-window" data-phone="true" data-tab="true"><div class="th-pchat-stream"><article class="th-msg"><div class="th-mb">${READING}</div></article></div></div>`,
+  "the phone tab's feed": `<div class="threads-window" data-phone="true" data-tab="true"><div class="th-stream"><article class="th-msg"><div class="th-mb">${READING}</div></article></div></div>`,
   "an AI Team member's chat": `<section class="aiteam-convo chat-pane"><div class="aiteam-col"><article class="agent-msg"><div class="agent-msg-body"><div class="answer-prose answer-reading agent-msg-md--blocks">${body}</div></div></article></div></section>`,
 };
 
@@ -88,13 +89,13 @@ describe('one reading style, one place', () => {
   it('the three surfaces draw it, and none keeps a size of its own', () => {
     expect(src('components/sleepy/chat/TranscriptItem.tsx')).toContain('<AnswerBody className="chat-msg-assistant-body"');
     expect(src('components/threads/ThreadMessage.tsx')).toContain('<AnswerBody reading');
-    expect(src('components/threads/PhoneThreadsChat.tsx')).toContain('<ThreadContent project={p.project}');
+    expect(src('components/threads/PhoneThreadsChat.tsx')).toContain('<ThreadPostMessage');
     expect(src('components/aiteam/TeamConversation.tsx')).toContain('<AgentProse text={item.text} blocks reading />');
     expect(src('pages/AiTeamPage.css')).not.toMatch(/\.markdown-body/);
-    // The one exception is the phone feed's two-line preview, small on purpose.
+    // The one exception is the tablet window's two-line preview, small on purpose.
     const rules = src('components/threads/threads.css').split('\n').filter((l) => /\.markdown-body|--answer-/.test(l));
     expect(rules.length).toBeGreaterThan(0);
-    for (const l of rules) expect(l).toContain('.threads-window[data-phone] .th-stream');
+    for (const l of rules) expect(l).toContain('.threads-window[data-phone]:not([data-tab]) .th-stream');
     expect(src('components/sleepy/chat/cards.css')).toMatch(/\.chat-scroll,\n\.answer-reading \{\n\s+--answer-text:/);
   });
 });

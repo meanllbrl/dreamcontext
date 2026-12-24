@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { boxReadyForQuotes, conversationBoxId, quoteIntoThread, threadBoxId, threadQuoteAttachment, withoutQuotes } from '../../dashboard/src/components/threads/threadQuote.js';
+import { boxReadyForQuotes, quoteIntoThread, threadBoxId, threadQuoteAttachment, withoutQuotes } from '../../dashboard/src/components/threads/threadQuote.js';
 import { bindIntent, intentFor, mentionRows, sayMentions } from '../../dashboard/src/components/threads/threadsModel.js';
 import { insertTokenAt, refToken } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
 import { composeOutgoing, readScratch } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
@@ -72,15 +72,16 @@ describe('selected words in Threads', () => {
     vi.useFakeTimers();
     try {
       const ref = 'orchard:_super:both';
-      const leaveChat = boxReadyForQuotes(conversationBoxId(ref));
+      const chat = 'threads-dm:super';
+      const leaveChat = boxReadyForQuotes(chat);
       const leaveThread = boxReadyForQuotes(threadBoxId(ref));
       quoteIntoThread(ref, 'Super Agent', '11:53', 'the cover is wrong');
       expect(readScratch(threadBoxId(ref)).attachments).toHaveLength(1);
-      expect(readScratch(conversationBoxId(ref)).attachments).toHaveLength(0);
+      expect(readScratch(chat).attachments).toHaveLength(0);
       leaveChat(); leaveThread();
     } finally { vi.clearAllTimers(); vi.useRealTimers(); }
     // The two boxes never share a bucket: a chip staged for one is never taken by the other.
-    expect(src('components/threads/PhoneThreadsChat.tsx')).toContain('scratchId={conversationBoxId(target.ref)}');
+    expect(src('components/threads/PhoneThreadsChat.tsx')).toContain('const bucket = `threads-dm:${row.id}`');
   });
 
   it('a name inside the quote names no one; one he types does', () => {

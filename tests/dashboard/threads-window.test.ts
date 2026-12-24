@@ -346,7 +346,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(mentionWords('hi @Ledger, and @Quill.')).toEqual(['Ledger', 'Quill']);
     const box = src('components/threads/ThreadSendBox.tsx');
     expect(box).toMatch(/sayMentions\(withoutQuotes\(text\), live\.current\.rows, intent, live\.current\.loaded\)/);
-    expect(box).toMatch(/if \(unknown !== undefined \|\| refused\) \{[\s\S]*?restoreLastSent\(\);\n\s+return;/);
+    expect(box).toMatch(/if \(unknown !== undefined \|\| refused\) \{[\s\S]*?return false;/);
   });
 
   it('the chosen intent is bound to the message and rides every say, a plain reply too', () => {
@@ -362,11 +362,13 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(bindIntent('job', 'x', now)).toBeNull();
     const box = src('components/threads/ThreadSendBox.tsx');
     // The place (a post's ref, or his channel) rides with the text and the bound intent.
-    expect(box).toMatch(/say\.mutate\(\{ \.\.\.live\.current\.place, text, intent,/);
+    expect(box).toMatch(/const \{ place: sentTo, title: where, about: post \} = live\.current;/);
+    expect(box).toMatch(/const m: SentMessage = \{ text, place: sentTo, where, [^\n]*intent, mentions: named \};\s*deliver\(\{ \.\.\.m, id: sendStarted\(scratchId, m\) \}/);
+    expect(box).toMatch(/say\.mutateAsync\(\{ \.\.\.m\.place, sayId: m\.id, text: m\.text, intent: m\.intent, /);
     expect(box).toMatch(/pendingRef\.current = bindIntent\(intent, composer\.host\.getModel\(\)\.draft, Date\.now\(\)\);/);
     // No ref reset right after the press: the old bug read 'job' back once an upload finished.
     expect(box).not.toMatch(/disc\?\.click\(\);\s*\n\s*\w+Ref\.current = 'job'/);
-    expect(src('hooks/useThreads.ts')).toMatch(/say: \(body: \(\{ ref: string \} \| \{ channel: string \| null \}\) & \{ text: string; intent: HandoffIntent;/);
+    expect(src('hooks/useThreads.ts')).toMatch(/say: \(body: \(\{ ref: string \} \| \{ channel: string \| null \}\) & \{ sayId\?: string; text: string; intent: HandoffIntent;/);
   });
 
   it('a refused say is shown in his language, by its code', () => {
@@ -374,7 +376,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(sayErrorKey({ code: 'phone_unavailable' })).toBe('threads.say.phone');
     expect(sayErrorKey({ code: 'reply_unavailable' })).toBe('threads.say.noReply');
     expect(sayErrorKey(new Error('Internal English'))).toBe('threads.say.failed');
-    expect(src('components/threads/ThreadSendBox.tsx')).toMatch(/text: t\(sayErrorKey\(err\)\)/);
+    expect(src('components/threads/ThreadSendBox.tsx')).toMatch(/sendFailed\(m\.id, sayErrorKey\(err\)\)/);
   });
 
   it('the hand-off line reads "Handed to … as a job · on it hh:mm · answered hh:mm"', () => {
@@ -581,30 +583,48 @@ describe('the phone (criterion 16)', () => {
     const win = src('components/threads/ThreadsInstance.tsx');
     // No back on the tab's feed: the bar is the way out.
     expect(win).toMatch(/back=\{tab \? null : \{ count: 0, onBack: back \}\}/);
-    // A conversation comes in over the list, a thread over the conversation (each kept mounted
-    // under the next); the edge drag pulls back the one under it.
-    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: inside && shown && !\(list && chatRow && step === 'thread'\), hostRef: feedLayerRef, onBack: back \}\)/);
-    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: !!\(list && chatRow && step === 'thread' && shown\), hostRef: chatLayerRef, onBack: back \}\)/);
+    // A place comes in over the home, a thread over the place (each kept mounted under the next);
+    // the edge drag pulls back the one under it.
+    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: home && shown && !homeFront && !underIsPlace, hostRef: homeLayerRef, onBack: back \}\)/);
+    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: home && shown && underIsPlace, hostRef: placeLayerRef, onBack: back \}\)/);
   });
 
-  it("on a phone tab Threads is WhatsApp's chat list: one row per agent, its conversation over it (threads-sohbet-listesi)", () => {
+  it("on a phone tab Threads is Slack's phone app: a home, places over it, a thread over them (threads-telefon-slack)", () => {
     const win = src('components/threads/ThreadsInstance.tsx');
-    expect(win).toMatch(/const list = phone && tab;/);
-    // The list groups the whole feed itself: All, no filter.
-    expect(win).toMatch(/useThreadsFeed\(list \? 'all' : sel, list \? EMPTY_FILTERS : effective\)/);
-    // The strip is the channels (All, each open one, +), and a channel narrows the rows only.
-    expect(win).toMatch(/<PhoneThreadsList rows=\{listRows\} chips=\{phoneChannelChips\(summary, t\('threads\.all'\)\)\}/);
-    // A row in a bounded list never shrinks: the list scrolls (0.50.9, a long list crushed every row).
-    expect(src('styles/phoneGlass.css')).toMatch(/\.pg-chat-row-wrap \{[^}]*flex: none;/);
-    expect(win).toMatch(/<PhoneThreadsChat key=\{chatRow\.id\}/);
-    // The bar steps away inside a conversation too.
-    expect(win).toMatch(/const inside = tab && phone && \(step === 'thread' \|\| chatRow !== null\);/);
+    expect(win).toMatch(/const home = phone && tab;/);
+    // Every place is a slice of the whole feed: All, no filter, no request of its own.
+    expect(win).toMatch(/useThreadsFeed\(home \? 'all' : sel, home \? EMPTY_FILTERS : effective\)/);
+    expect(win).toMatch(/placePosts\(posts, at, kept\.current\.refs\)/);
+    // Leaving a place ends its visit: Unreads never opens on what an earlier visit showed (C2).
+    expect(win).toMatch(/if \(!at \|\| at\.kind === 'agent'\) \{ kept\.current = \{ visit: '', refs: new Set\(\) \}; return \[\]; \}/);
+    // The bar steps away in a thread only (C4).
+    expect(win).toMatch(/const inside = tab && phone && step === 'thread';/);
+    // A widget's Unreads opens the Unreads place; every other press of the tab, the home.
+    expect(win).toMatch(/setPlace\(home && target\?\.kind === 'unread' \? \{ kind: 'unreads' \} : null\);/);
+    // The focus is given inside the gesture, to the thread's OWN box (C8).
+    expect(win).toMatch(/const openToReply = \(ref: string\) => flushSync\(/);
+    const panel = src('components/threads/ThreadPanel.tsx');
+    expect(panel).toMatch(/if \(focusBox\) panelRef\.current\?\.querySelector/);
+    // The seed draws the post; only what the server returned is marked read.
+    expect(panel).toMatch(/const post = detail\?\.post \?\? seed;/);
+    expect(panel).toMatch(/const lastId = detail\?\.post\.lastId \?\? '';/);
     const chat = src('components/threads/PhoneThreadsChat.tsx');
     // Seen = read, the feed's own rule, only while the conversation is in front.
     expect(chat).toMatch(/useSeenPosts\(scrollRef, watching \? unreadSignature\(row\.posts\) : '', onSeen\)/);
     // The reply goes under the newest post through the thread's own box; the chat button opens the agent's chat.
     expect(chat).toMatch(/<ThreadSendBox place=\{\{ ref: target\.ref \}\}/);
     expect(chat).toMatch(/window\.location\.hash = chatHash\(row\.vault, row\.kind === 'super' \? null : row\.slug\)/);
+  });
+  it('a Threads row has the finger gestures only where the caller gives it actions (the phone tab)', () => {
+    const row = src('components/threads/ThreadMessage.tsx');
+    expect(row).toMatch(/usePhoneMessageGestures\(\{ enabled: !!actions, onReply: actions\?\.onReply, ownFocus: true \}\)/);
+    expect(row).toMatch(/\{actions && <SwipeReplyMark \/>\}/);
+    expect(src('components/threads/ThreadPanel.tsx')).not.toMatch(/actions=/);
+  });
+  it('the two-line cut is the tablet window\'s; the phone tab draws posts in full (D6)', () => {
+    const css = src('components/threads/threads.css');
+    for (const l of css.split('\n').filter((x) => /2lh|-webkit-line-clamp: 2/.test(x) && /markdown-body/.test(x))) expect(l).toContain('[data-phone]:not([data-tab])');
+    expect(css).not.toMatch(/th-plist|th-pcard|th-pbubble/);
   });
 });
 

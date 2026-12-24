@@ -108,11 +108,15 @@ describe('useAgentThreadHost refuses without clearing', () => {
     expect(host).toMatch(/function threadScratchId\(slug: string\)/);
   });
 
-  it('clears the draft only on the delivered path', () => {
+  it('never clears the draft: only the field writes it (its own send empties it, a voice note never)', () => {
     const fn = host.slice(host.indexOf('export function useAgentThreadHost'));
-    // The assignment must come AFTER the refusal returns — a clear above the guard would
-    // empty the field for a send that never happened.
-    expect(fn.indexOf('return false as const')).toBeLessThan(fn.indexOf("draft.current = ''"));
+    expect(fn).toContain('return false as const');
+    expect(fn).not.toMatch(/keep\(''\)/);
+    const composer = readFileSync(join(__dirname, '../../dashboard/src/components/sleepy/chat/Composer.tsx'), 'utf8');
+    const sent = composer.slice(composer.indexOf('const sent = () => {'), composer.indexOf('const prefill = prefilledRef.current;'));
+    // The note's send returns before the field's own clearing.
+    expect(sent.indexOf('if (voiceOnly) {')).toBeGreaterThan(-1);
+    expect(sent.indexOf('return;')).toBeLessThan(sent.indexOf('session.syncDraft(left)'));
   });
 });
 

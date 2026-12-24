@@ -8,9 +8,6 @@ import { selectionQuote } from '../sleepy/super/superHandover';
 
 /** The thread box's draft bucket (the one ThreadSendBox is given). */
 export const threadBoxId = (ref: string): string => `threads:${ref}`;
-/** The phone conversation's box under the same post. Its own bucket: the conversation stays drawn
- *  under the open thread, and two boxes on one bucket would race for a chip (the hidden one won). */
-export const conversationBoxId = (ref: string): string => `threads-chat:${ref}`;
 
 export function threadQuoteAttachment(who: string, at: string, selected: string) {
   const part = selectionQuote(selected);

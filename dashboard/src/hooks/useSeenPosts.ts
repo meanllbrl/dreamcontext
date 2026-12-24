@@ -23,6 +23,11 @@ export const SEEN_RETRY_MS = 1000;
 /** How much of a row must be in view: this share of the row, or of the view for a tall row. */
 export const SEEN_SHARE = 0.6;
 
+/** Where the observer reports a row: every twentieth of it. A tall post shows only a small share of
+ *  itself while it fills the view, so with coarse steps a post of a few view heights never reported
+ *  again after its first pixel and stayed unread. */
+export const SEEN_STEPS: readonly number[] = Array.from({ length: 21 }, (_, i) => i / 20);
+
 export interface SeenItem { ref: string; lastId: string }
 
 /** Is this much of a row in view to count (pure)? A row taller than the view counts once it
@@ -162,7 +167,7 @@ export function useSeenPosts(
           b.hide(ref);
         }
       }
-    }, { root, threshold: [0, 0.25, 0.5, SEEN_SHARE, 0.75, 1] });
+    }, { root, threshold: [...SEEN_STEPS] });
     for (const el of root.querySelectorAll<HTMLElement>('[data-seen-ref]')) io.observe(el);
     const onVisibility = () => {
       if (!visibleNow()) { b.hideAll(); return; }
