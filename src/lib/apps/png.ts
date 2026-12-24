@@ -2,7 +2,7 @@ import { deflateSync, inflateSync } from 'node:zlib';
 
 /**
  * Just enough PNG for app icons, with nothing but zlib (`apps new` and the Dock must work on any
- * install): read a non-interlaced PNG into RGBA, write RGBA back, and put a full-bleed icon into
+ * install): read a PNG into RGBA, write RGBA back, and put a full-bleed icon into
  * the one rounded tile every surface draws (app-paylasim-magaza r2, "Tek maske, her yerde").
  */
 
@@ -25,7 +25,10 @@ function paeth(a: number, b: number, c: number): number {
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-/** RGBA pixels of a PNG; null for what this reader does not handle (interlaced, broken, huge). */
+/** Where each Adam7 pass starts and how it steps: left, top, dx, dy. */
+const ADAM7 = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
+
+/** RGBA pixels of a PNG; null for what this reader does not handle (broken, huge, under 8 bit). */
 export function decodePng(buf: Buffer): Rgba | null {
   try {
     const size = pngSize(buf);
@@ -46,43 +49,50 @@ export function decodePng(buf: Buffer): Rgba | null {
       else if (type === 'IEND') break;
       i += 12 + len;
     }
-    if (interlace !== 0 || ![8, 16].includes(depth) && !(color === 3 && depth === 8)) return null;
+    if (interlace > 1 || ![8, 16].includes(depth) && !(color === 3 && depth === 8)) return null;
     const channels = ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 } as Record<number, number>)[color];
     if (!channels || (color === 3 && !palette)) return null;
     const bpp = channels * (depth / 8);
     const { width, height } = size;
-    const stride = width * bpp;
     const raw = inflateSync(Buffer.concat(idat));
-    if (raw.length < (stride + 1) * height) return null;
-    const cur = Buffer.alloc(stride);
-    const prev = Buffer.alloc(stride);
     const out = Buffer.alloc(width * height * 4);
-    for (let y = 0; y < height; y++) {
-      const f = raw[y * (stride + 1)];
-      const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
-      for (let x = 0; x < stride; x++) {
-        const a = x >= bpp ? cur[x - bpp] : 0;
-        const b = prev[x];
-        const c = x >= bpp ? prev[x - bpp] : 0;
-        const v = row[x];
-        cur[x] = (f === 0 ? v : f === 1 ? v + a : f === 2 ? v + b : f === 3 ? v + ((a + b) >> 1) : v + paeth(a, b, c)) & 0xff;
-      }
-      for (let x = 0; x < width; x++) {
-        const s = (k: number) => cur[(x * channels + k) * (depth / 8)];
-        const o = (y * width + x) * 4;
-        if (color === 3) {
-          const p = cur[x];
-          out[o] = palette![p * 3]; out[o + 1] = palette![p * 3 + 1]; out[o + 2] = palette![p * 3 + 2];
-          out[o + 3] = trns && p < trns.length ? trns[p] : 255;
-        } else if (color === 0 || color === 4) {
-          out[o] = out[o + 1] = out[o + 2] = s(0);
-          out[o + 3] = color === 4 ? s(1) : 255;
-        } else {
-          out[o] = s(0); out[o + 1] = s(1); out[o + 2] = s(2);
-          out[o + 3] = color === 6 ? s(3) : 255;
+    let pos = 0;
+    // A plain picture is one pass; an interlaced one is seven smaller pictures, each filtered alone.
+    for (const [left, top, dx, dy] of interlace ? ADAM7 : [[0, 0, 1, 1]]) {
+      const w = Math.ceil((width - left) / dx);
+      const h = Math.ceil((height - top) / dy);
+      if (w <= 0 || h <= 0) continue;
+      const stride = w * bpp;
+      if (raw.length < pos + (stride + 1) * h) return null;
+      const cur = Buffer.alloc(stride);
+      const prev = Buffer.alloc(stride);
+      for (let y = 0; y < h; y++, pos += stride + 1) {
+        const f = raw[pos];
+        const row = raw.subarray(pos + 1, pos + 1 + stride);
+        for (let x = 0; x < stride; x++) {
+          const a = x >= bpp ? cur[x - bpp] : 0;
+          const b = prev[x];
+          const c = x >= bpp ? prev[x - bpp] : 0;
+          const v = row[x];
+          cur[x] = (f === 0 ? v : f === 1 ? v + a : f === 2 ? v + b : f === 3 ? v + ((a + b) >> 1) : v + paeth(a, b, c)) & 0xff;
         }
+        for (let x = 0; x < w; x++) {
+          const s = (k: number) => cur[(x * channels + k) * (depth / 8)];
+          const o = ((top + y * dy) * width + left + x * dx) * 4;
+          if (color === 3) {
+            const p = cur[x];
+            out[o] = palette![p * 3]; out[o + 1] = palette![p * 3 + 1]; out[o + 2] = palette![p * 3 + 2];
+            out[o + 3] = trns && p < trns.length ? trns[p] : 255;
+          } else if (color === 0 || color === 4) {
+            out[o] = out[o + 1] = out[o + 2] = s(0);
+            out[o + 3] = color === 4 ? s(1) : 255;
+          } else {
+            out[o] = s(0); out[o + 1] = s(1); out[o + 2] = s(2);
+            out[o + 3] = color === 6 ? s(3) : 255;
+          }
+        }
+        cur.copy(prev);
       }
-      cur.copy(prev);
     }
     return { width, height, data: out };
   } catch {
@@ -144,6 +154,8 @@ const RADIUS = 185;
 const TILE_COVERAGE = 0.85;
 // How far from square that bounding box may be.
 const SQUARE_SLACK = 0.05;
+// How many pixels past its empty part a corner's soft rim reaches.
+const RIM_STEPS = 2;
 // What shows behind a see-through logo: white, or this dark under one whose visible pixels are light.
 const LIGHT_GROUND = [255, 255, 255];
 const DARK_GROUND = [28, 28, 30];
@@ -214,7 +226,7 @@ export function opaqueIcon(png: Buffer, size: number): Buffer | null {
       const a = data[(y * width + x) * 4 + 3];
       if (a < 255) clear = true;
       if (a < 128) continue;
-      solid++;
+      if (a >= 250) solid++;
       left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
     }
   }
@@ -227,20 +239,24 @@ export function opaqueIcon(png: Buffer, size: number): Buffer | null {
   const w = right - left + 1;
   const h = bottom - top + 1;
   const alpha = (x: number, y: number) => data[((y + top) * width + x + left) * 4 + 3];
-  // The see-through pixels that reach the tile's border are its corners; a hole inside it is not.
+  // The tile's rounded corners: the empty pixels that hang together with a corner of its box, and
+  // their soft rim. A cut-out that only runs off an edge is part of the logo and shows the ground.
   const outside = new Uint8Array(w * h);
-  const open: number[] = [];
-  const reach = (x: number, y: number) => {
-    if (x < 0 || y < 0 || x >= w || y >= h || outside[y * w + x] || alpha(x, y) >= 250) return;
+  const edge: number[] = [];
+  const reach = (x: number, y: number, under: number) => {
+    if (x < 0 || y < 0 || x >= w || y >= h || outside[y * w + x] || alpha(x, y) >= under) return;
     outside[y * w + x] = 1;
-    open.push(y * w + x);
+    edge.push(y * w + x);
+  };
+  const around = (i: number, under: number) => {
+    const x = i % w, y = (i - x) / w;
+    reach(x - 1, y, under); reach(x + 1, y, under); reach(x, y - 1, under); reach(x, y + 1, under);
   };
   if (tile) {
-    for (let x = 0; x < w; x++) { reach(x, 0); reach(x, h - 1); }
-    for (let y = 0; y < h; y++) { reach(0, y); reach(w - 1, y); }
-    for (let i = open.pop(); i !== undefined; i = open.pop()) {
-      const x = i % w, y = (i - x) / w;
-      reach(x - 1, y); reach(x + 1, y); reach(x, y - 1); reach(x, y + 1);
+    reach(0, 0, 128); reach(w - 1, 0, 128); reach(0, h - 1, 128); reach(w - 1, h - 1, 128);
+    for (let k = 0; k < edge.length; k++) around(edge[k], 128);
+    for (let step = 0; step < RIM_STEPS; step++) {
+      for (let k = 0, n = edge.length; k < n; k++) around(edge[k], 250);
     }
   }
   const flat = Buffer.alloc(w * h * 4, 255);
@@ -259,9 +275,9 @@ export function opaqueIcon(png: Buffer, size: number): Buffer | null {
     }
     for (let x = 0; x < w; x++) {
       const a = alpha(x, y) / 255;
-      const edge = tile && outside[y * w + x] ? at(x < w / 2 ? first : last) : -1;
+      const from = tile && outside[y * w + x] ? at(x < w / 2 ? first : last) : -1;
       for (let k = 0; k < 3; k++) {
-        const below = edge < 0 ? ground[k] : data[edge + k];
+        const below = from < 0 ? ground[k] : data[from + k];
         flat[(y * w + x) * 4 + k] = Math.round(data[at(x) + k] * a + below * (1 - a));
       }
     }

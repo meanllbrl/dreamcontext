@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { crc32, deflateSync } from 'node:zlib';
 import { renderDefaultIcon } from '../../src/lib/apps/icon.js';
 import { cornersTransparent, decodePng, encodePng, opaqueIcon } from '../../src/lib/apps/png.js';
 
@@ -59,6 +60,48 @@ describe('the home-screen icon iOS gets', () => {
     const cut = picture(64, (x, y) => (x >= 6 && x < 58 && y >= 6 && y < 58 && !(x >= 29 && x < 35 && y >= 20 && y < 44) ? [255, 255, 255, 255] : [0, 0, 0, 0]));
     const out = opaqueIcon(cut, 52)!;
     expect([px(out, 0, 0), px(out, 26, 26)]).toEqual([[255, 255, 255, 255], [28, 28, 30, 255]]);
+  });
+
+  /** A rounded blue tile in a margin, at `strength` alpha, with `mark` painted over part of it. */
+  const rounded = (strength: number, mark: (x: number, y: number) => number[] | null) => picture(128, (x, y) => {
+    const qx = Math.max(Math.abs(x + 0.5 - 64) - 29, 0), qy = Math.max(Math.abs(y + 0.5 - 64) - 29, 0);
+    if (Math.hypot(qx, qy) > 23) return [0, 0, 0, 0];
+    return mark(x, y) ?? [0, 80, 200, strength];
+  });
+
+  it('a cut-out that runs off the tile\'s edge stays visible; the rounded corners take the tile colour', () => {
+    const icon = rounded(255, (x, y) => (x >= 61 && x < 67 && y >= 40 ? [0, 0, 0, 0] : null));
+    const out = opaqueIcon(icon, 104)!;
+    expect(px(out, 52, 90)).toEqual([255, 255, 255, 255]);
+    for (const [x, y] of [[0, 0], [103, 0], [0, 103], [103, 103]]) expect(px(out, x, y), `${x},${y}`).toEqual([0, 80, 200, 255]);
+  });
+
+  it('a see-through tile is laid on the ground as it is, with no band across it', () => {
+    const out = opaqueIcon(rounded(150, (x, y) => (x >= 56 && x < 72 && y >= 56 && y < 72 ? [255, 255, 255, 255] : null)), 128)!;
+    expect(px(out, 20, 64)).toEqual(px(out, 64, 24));
+  });
+
+  it('an interlaced logo is read too', () => {
+    const side = 16;
+    const passes = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
+    const rows: number[] = [];
+    for (const [left, top, dx, dy] of passes) {
+      for (let y = top; y < side; y += dy) {
+        if (left >= side) continue;
+        rows.push(0);
+        for (let x = left; x < side; x += dx) rows.push(x * 16, y * 16, 7, x < 2 ? 0 : 255);
+      }
+    }
+    const chunk = (type: string, body: Buffer) => {
+      const head = Buffer.alloc(4), tail = Buffer.alloc(4), named = Buffer.concat([Buffer.from(type), body]);
+      head.writeUInt32BE(body.length);
+      tail.writeUInt32BE(crc32(named));
+      return Buffer.concat([head, named, tail]);
+    };
+    const header = Buffer.from([0, 0, 0, side, 0, 0, 0, side, 8, 6, 0, 0, 1]);
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.from(rows))), chunk('IEND', Buffer.alloc(0))]);
+    expect([px(png, 5, 3), px(png, 15, 15)]).toEqual([[80, 48, 7, 255], [240, 240, 7, 255]]);
+    expect(allOpaque(opaqueIcon(png, 16)!)).toBe(true);
   });
 
   it('an opaque picture, and what is not a PNG, are left as they are', () => {
