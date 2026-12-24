@@ -1223,6 +1223,14 @@ export function registerChat(init: {
     if (jobs > 0) e.backgroundJobs = jobs; else delete e.backgroundJobs;
   };
   const resultText = (raw: unknown): string => typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((x) => (x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' ? (x as { text: string }).text : '')).join('\n') : '';
+  /** The CLI's own word that a task was STOPPED (`stop_task`: the window's Stop, the idle server
+   *  sweep), sent just before the roster that drops it. It opens no turn for one (checked on CLI
+   *  2.1.357), so none is owed; one that ended or was killed from outside reads `failed`/`completed`. */
+  const noteStoppedTask = (frame: Record<string, unknown>): void => {
+    if (frame.subtype !== 'task_notification' || frame.status !== 'stopped' || typeof frame.task_id !== 'string') return;
+    remember(stoppedTasks, frame.task_id, '1');
+    countJobs();
+  };
   const noteBackgroundCommand = (frame: Record<string, unknown>): void => {
     if (frame.type === 'system' && frame.subtype === 'task_started') {
       const cmd = typeof frame.tool_use_id === 'string' ? bgByCall.get(frame.tool_use_id) : undefined;
@@ -1300,6 +1308,7 @@ export function registerChat(init: {
       }
       // K2: what this turn refused, and what it ran after all (a crew chat only).
       if (e.crew) noteRefusalFacts(e, refusals, frame);
+      if (frame.type === 'system') noteStoppedTask(frame);
       if (frame.type === 'system' && frame.subtype === 'background_tasks_changed') {
         const tasks = Array.isArray(frame.tasks) ? frame.tasks as unknown[] : [];
         const n = tasks.length;
@@ -2090,6 +2099,25 @@ export function registerRequestAnswerer(sessionId: string, answer: RequestAnswer
 /** The live process of chat `sessionId` answers its open request `requestId`; false when it cannot. */
 export function answerOpenRequest(sessionId: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
   return requestAnswerers.get(sessionId)?.(requestId, respond) === true;
+}
+
+// ─── Background stoppers: the server stops one background task of a chat ────
+//
+// Through the CLI's own `stop_task`, the frame the window's Stop sends. A task's process killed from
+// outside reads as a failed command, and the CLI opens a turn to tell the model (idle-dev-servers.ts).
+// Registered by agent-chat.ts at spawn, unregistered at exit. Only the server.
+export type BackgroundStopper = (taskId: string) => boolean;
+const backgroundStoppers = new Map<string, BackgroundStopper>();
+
+/** Returns the unregister, which removes only this stopper (a successor's stays). */
+export function registerBackgroundStopper(sessionId: string, stop: BackgroundStopper): () => void {
+  backgroundStoppers.set(sessionId, stop);
+  return () => { if (backgroundStoppers.get(sessionId) === stop) backgroundStoppers.delete(sessionId); };
+}
+
+/** Ask the live process of chat `sessionId` to stop its background task; false when it cannot be asked. */
+export function stopBackgroundTask(sessionId: string, taskId: string): boolean {
+  return backgroundStoppers.get(sessionId)?.(taskId) === true;
 }
 
 // ─── Chat injectors (plan "Injector", B1, D1) ───────────────────────────────

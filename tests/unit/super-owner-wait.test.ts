@@ -631,6 +631,20 @@ describe('a child whose turn ended with shells still open is done, and says so (
     expect(getChat('w2')?.wakeOwedAt).toBeUndefined();
   });
 
+  it('the registry: a shell the CLI was told to stop owes no turn; one that failed still does', () => {
+    const h = reg('w3');
+    h.userSent('go');
+    const tasks = [{ task_id: 'b1', task_type: 'local_bash', description: 'Start server' }, { task_id: 'b2', task_type: 'local_bash', description: 'Run tests' }];
+    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks });
+    h.observe({ type: 'result' });
+    h.observe({ type: 'system', subtype: 'task_notification', task_id: 'b1', status: 'stopped' });
+    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: tasks.slice(1) });
+    expect(getChat('w3')?.wakeOwedAt).toBeUndefined();
+    h.observe({ type: 'system', subtype: 'task_notification', task_id: 'b2', status: 'failed' });
+    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+    expect(getChat('w3')?.wakeOwedAt).toBeDefined();
+  });
+
   it('openBackground: a shell silent for BACKGROUND_SILENT_MS, a server and a stopped one never count; an agent always does', () => {
     const now = Date.parse('2026-12-03T19:00:00Z');
     const at = (ms: number) => new Date(now - ms).toISOString();

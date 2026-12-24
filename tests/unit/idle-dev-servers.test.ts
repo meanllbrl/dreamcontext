@@ -51,10 +51,13 @@ let pages: Set<number>;
 let kills: string[];
 let closed: string[][];
 let fail: string | null;
+/** `chat/task` asked of a chat's own CLI, and the file each shell writes to. */
+let stops: string[];
+let outputs: Record<number, string>;
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'dc-orphan-sweep-'));
-  t = 0; kills = []; closed = []; facts = LOW; pages = new Set(); fail = null;
+  t = 0; kills = []; closed = []; facts = LOW; pages = new Set(); fail = null; stops = []; outputs = {};
   rows = [...BASE, ...chatTree(100, uuid(1), 3071, 2000)];
   chats = [entry(uuid(1))];
 });
@@ -73,12 +76,13 @@ const run = async (cmd: string, args: readonly string[]): Promise<string> => {
   const mine = rows.filter((r) => want.has(r.pid));
   if (cmd === 'ps') return mine.map((r) => (args.includes('pid=,time=') ? `${r.pid} 0:${String(r.cpu ?? 0).padStart(2, '0')}.00` : `${r.pid} ${lstart(r)}    `)).join('\n');
   if (args.includes('cwd')) return `p${[...want][0]}\nfcwd\nn/Users/dev/app\n`;
+  if (args.includes('-d')) return [...want].map((pid) => `p${pid}\nf1\nn${outputs[pid] ?? '->0x461927019eb18a11'}\n`).join('');
   return mine.filter((r) => r.listen).map((r) => [`p${r.pid}`, 'f16', `n*:${r.listen}`, 'TST=LISTEN', ...(r.open ?? []).flatMap((o) => ['f20', `n127.0.0.1:${o.split(' ')[0]}`, `TST=${o.split(' ')[1]}`])].join('\n')).join('\n');
 };
 const sweeper = () => createOrphanSweeper({
   home, now: () => t, runPs, isPidAlive: () => false, selfPid: SELF, selfEnv: {}, uid: UID, worktreeRoot: '/Users/dev/.claude-worktrees',
   kill: (pid, sig) => { kills.push(`${pid} ${sig}`); },
-  idleServers: { run, chats: (ids) => chats.filter((e) => ids.includes(e.sessionId)), facts: async () => facts, openPages: () => pages, onClosed: (ids) => { closed.push([...ids]); }, wallNow: () => START + t },
+  idleServers: { run, chats: (ids) => chats.filter((e) => ids.includes(e.sessionId)), facts: async () => facts, openPages: () => pages, onClosed: (ids) => { closed.push([...ids]); }, stopTask: (chat, task) => { stops.push(`${chat}/${task}`); return true; }, wallNow: () => START + t },
 });
 /** Tick every 5 minutes from now, `n` times. */
 async function ticks(sw: { tick(): Promise<void> }, n: number): Promise<void> {
@@ -144,6 +148,56 @@ describe('an unused dev server under memory pressure', () => {
   });
 });
 
+describe('a server that is a background command of its chat', () => {
+  const task = (id: string) => ({ id, type: 'local_bash', since: '2026-12-23T00:00:00Z' });
+  const out = (id: string): string => `/private/tmp/claude-501/-a/${uuid(1)}/tasks/${id}.output`;
+
+  it('is stopped by the chat’s own CLI, never signalled: a killed command wakes the chat', async () => {
+    chats = [entry(uuid(1), { backgroundTasks: 1, backgroundShells: [task('b1')] })];
+    outputs[101] = out('b1');
+    const sw = sweeper();
+    await ticks(sw, 3);
+    expect(stops).toEqual([`${uuid(1)}/b1`]);
+    expect(kills).toEqual([]);
+    expect(ledger()).toEqual([expect.objectContaining({ kind: 'idle-dev-server', signal: 'stop_task', ports: [3071], memMb: 2080 })]);
+    expect(closed).toEqual([[uuid(1)]]);
+    expect(takeClosedServerLines([uuid(1)], home)).toHaveLength(1);
+    // Still there at the next look, still a task of the chat: asked again, not killed.
+    await ticks(sw, 1);
+    expect(stops).toHaveLength(2);
+    expect(kills).toEqual([]);
+    // The CLI let go of it and it still runs: now a signal tells nobody anything.
+    const again = sweeper();
+    await ticks(again, 3);
+    chats = [entry(uuid(1), { backgroundTasks: 0, backgroundShells: [] })];
+    await ticks(again, 1);
+    expect(kills).toEqual(['102 SIGKILL', '103 SIGKILL']);
+  });
+
+  it('of two servers, the one that is closed is the one that is stopped', async () => {
+    rows.push({ pid: 201, ppid: 100, args: `${SHELL}3072'` }, { pid: 202, ppid: 201, args: 'node /a/.bin/next dev -p 3072', memMb: 300, listen: 3072, open: ['3072->127.0.0.1:5 ESTABLISHED'] });
+    chats = [entry(uuid(1), { backgroundTasks: 2, backgroundShells: [task('b2'), task('b1')] })];
+    outputs = { 101: out('b1'), 201: out('b2') };
+    await ticks(sweeper(), 3);
+    expect(stops).toEqual([`${uuid(1)}/b1`]);
+  });
+
+  it('stays when its command also started a server that is in use', async () => {
+    rows.push({ pid: 202, ppid: 101, args: 'node /a/.bin/vite --port 5173', memMb: 300, listen: 5173, open: ['5173->127.0.0.1:5 ESTABLISHED'] });
+    chats = [entry(uuid(1), { backgroundTasks: 1, backgroundShells: [task('b1')] })];
+    outputs[101] = out('b1');
+    await ticks(sweeper(), 5);
+    expect([...kills, ...stops]).toEqual([]);
+  });
+
+  it('stays when it cannot be told which command it is', async () => {
+    chats = [entry(uuid(1), { backgroundTasks: 1, backgroundShells: [task('b1')] })];
+    await ticks(sweeper(), 5);
+    expect([...kills, ...stops]).toEqual([]);
+    expect(ledger()).toEqual([]);
+  });
+});
+
 describe('what keeps a server', () => {
   const kept = async (): Promise<void> => { await ticks(sweeper(), 5); expect(kills).toEqual([]); expect(ledger()).toEqual([]); };
   const server = (): Fx => rows.find((r) => r.pid === 103)!;
@@ -198,8 +252,9 @@ describe('what keeps a server', () => {
     shells({ id: 'a1', type: 'local_agent' });
     await kept();
     shells(own);
+    outputs[101] = '/private/tmp/claude-501/-a/s/tasks/b1.output';
     await ticks(sweeper(), 3);
-    expect(kills).toHaveLength(2);
+    expect(stops).toEqual([`${uuid(1)}/b1`]);
   });
 
   it('a background job, whatever its command says: judged by what runs, not by its text', async () => {
@@ -224,8 +279,9 @@ describe('what keeps a server', () => {
     // Two shells that hold only servers, one through npm and a filter: nothing else is going on.
     rows = [...tree, { pid: 200, ppid: 100, args: '/bin/zsh -c x' }, { pid: 201, ppid: 200, args: 'npm run dev' }, { pid: 202, ppid: 201, args: 'sh -c vite' }, { pid: 203, ppid: 202, args: 'node /a/.bin/vite' }, { pid: 204, ppid: 200, args: 'tail -40' }];
     shells(own, { id: 'b2', type: 'local_bash', command: 'npm run dev | tail -40' });
+    outputs[101] = '/private/tmp/claude-501/-a/s/tasks/b1.output';
     await ticks(sweeper(), 3);
-    expect(kills).toEqual(['102 SIGTERM', '103 SIGTERM']);
+    expect(stops).toEqual([`${uuid(1)}/b1`]);
   });
 
   it('a server of a job agent this chat assigned: its claude only inherits the chat’s env', async () => {

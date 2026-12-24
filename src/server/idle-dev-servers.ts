@@ -4,10 +4,10 @@
 
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { listChats, type ChatEntry } from '../lib/assistant/chat-registry.js';
+import { listChats, stopBackgroundTask, type ChatEntry } from '../lib/assistant/chat-registry.js';
 import { recordClosedServer } from '../lib/closed-servers.js';
 import {
-  chatAtRest, chatDevServers, devCommand, parseCpuTimes, parseLsofTcp, parseTopMem, serverUse, type ChatDevServer,
+  chatAtRest, chatDevServers, devCommand, parseCpuTimes, parseLsofTcp, parseTopMem, serverUse, taskOfOutput, type ChatDevServer,
 } from '../lib/idle-dev-servers.js';
 import type { ProcRow, Snapshot } from '../lib/orphan-processes.js';
 import { readCapacityFactsFresh, type CapacityFacts } from '../lib/super/capacity.js';
@@ -36,7 +36,8 @@ const runTool: RunTool = async (cmd, args) => {
 };
 
 export interface ClosingLine {
-  signal: NodeJS.Signals;
+  /** `stop_task`: asked of the chat's own CLI, no signal sent. */
+  signal: NodeJS.Signals | 'stop_task';
   what: string;
   ports: number[];
   /** The chat: its tab id and its name. */
@@ -52,6 +53,8 @@ export interface IdleServerDeps {
   facts?: () => Promise<CapacityFacts>;
   /** Ports of pages open in the app right now (the panel's tabs, a card's page). */
   openPages?: () => ReadonlySet<number>;
+  /** Ask a chat's CLI to stop one of its background tasks; false = it could not be asked. */
+  stopTask?: (sessionId: string, taskId: string) => boolean;
   /** The stage card of a Super's child goes with its server. */
   onClosed?: (ids: readonly string[]) => void;
   wallNow?: () => number;
@@ -82,6 +85,7 @@ export function createIdleServerSweeper(host: IdleServerHost, deps: IdleServerDe
   const chats = deps.chats ?? chatsOf;
   const facts = deps.facts ?? (() => readCapacityFactsFresh());
   const openPages = deps.openPages ?? (() => new Set([...panelTabPorts(), ...webSessionPorts()]));
+  const stopTask = deps.stopTask ?? stopBackgroundTask;
   const onClosed = deps.onClosed ?? ((ids) => { for (const id of ids) noteDevServerClosed(id); });
   const wallNow = deps.wallNow ?? (() => Date.now());
   let watches = new Map<string, Watch>();
@@ -98,10 +102,33 @@ export function createIdleServerSweeper(host: IdleServerHost, deps: IdleServerDe
     try { return /^n(\/.*)$/m.exec(await run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn']))?.[1] ?? null; } catch { return null; }
   };
 
-  /** The signals, ledger first. True when at least one process took it. */
-  function signal(s: ChatDevServer, sig: NodeJS.Signals, ports: number[], memMb: number | null): boolean {
+  /**
+   * The background task of its chat this server runs as; null = none (its shell ended, so the CLI
+   * waits for nothing), undefined = it has some and this one cannot be told, or its command holds
+   * another server too, which stopping the command would take down with it.
+   */
+  const taskOf = async (s: ChatDevServer): Promise<{ sessionId: string; taskId: string } | null | undefined> => {
+    const open = chats(s.ids).filter((e) => e.status !== 'gone').flatMap((e) => (e.backgroundShells ?? []).map((b) => ({ sessionId: e.sessionId, taskId: b.id })));
+    if (!open.length) return null;
+    const holder = s.chain[s.chain.length - 1] ?? s.top;
+    let id: string | null = null;
+    try { id = taskOfOutput(await run('lsof', ['-a', '-p', String(holder.pid), '-d', '1', '-Fn'])); } catch { /* cannot be told */ }
+    if (id) {
+      const task = open.find((t) => t.taskId === id);
+      return task && s.shellServers > 1 ? undefined : task ?? null;
+    }
+    return s.claudePid === null ? null : undefined;
+  };
+
+  /**
+   * Close it, ledger first; true when it was told. A server that is a background task of its chat is
+   * stopped by the chat's own CLI: a signal would read there as a failed command and open a turn
+   * (field 2026-12-24). Never signalled then, not even when it does not go.
+   */
+  function close(s: ChatDevServer, sig: NodeJS.Signals, task: { sessionId: string; taskId: string } | null, ports: number[], memMb: number | null): boolean {
     const chat = chats(s.ids)[0]?.title ?? null;
-    if (host.stopped() || !host.ledger({ signal: sig, what: devCommand(s.top.args), ports, tabId: s.ids[0], chat, memMb, pids: s.members.map((r) => r.pid) })) return false;
+    if (host.stopped() || !host.ledger({ signal: task ? 'stop_task' : sig, what: devCommand(s.top.args), ports, tabId: s.ids[0], chat, memMb, pids: s.members.map((r) => r.pid) })) return false;
+    if (task) return stopTask(task.sessionId, task.taskId);
     let sent = false;
     for (const r of s.members) { try { host.kill(r.pid, sig); sent = true; } catch { /* gone, or its parent took it down */ } }
     return sent;
@@ -134,7 +161,12 @@ export function createIdleServerSweeper(host: IdleServerHost, deps: IdleServerDe
         watches.set(key, w);
         if (!quiet) continue;
         // Told to stop on an earlier tick, still here and still unused.
-        if (w.termAt !== undefined) { signal(s, 'SIGKILL', use!.ports, null); watches.delete(key); continue; }
+        if (w.termAt !== undefined) {
+          const task = await taskOf(s);
+          if (task !== undefined && atRest(s, true)) close(s, 'SIGKILL', task, use!.ports, null);
+          watches.delete(key);
+          continue;
+        }
         if (w.quietMs >= IDLE_SERVER_MS) ripe.push(s);
       }
       if (!ripe.length) return;
@@ -152,10 +184,12 @@ export function createIdleServerSweeper(host: IdleServerHost, deps: IdleServerDe
         if (freedMb > 0 && freedMb >= pressure.deficitGb * 1024) break;
         // 3. Looked at again right before the signal: the reads above take seconds on a loaded Mac.
         const cwd = await cwdOf(s.top.pid);
+        const task = await taskOf(s);
+        if (task === undefined) continue;
         const use = serverUse(await tcp([s]), s.members);
         const same = new Set((await run('ps', ['-o', 'pid=,lstart=', '-p', s.members.map((r) => r.pid).join(',')])).split('\n').map((l) => l.trim().replace(/^(\d+)\s+/, '$1:')));
         if (!use || use.connected || use.ports.some((p) => openPages().has(p)) || !s.members.every((r) => same.has(keyOf(r)))) continue;
-        if (!atRest(s, pressure.level === 'hard') || !signal(s, 'SIGTERM', use.ports, memMb)) continue;
+        if (!atRest(s, pressure.level === 'hard') || !close(s, 'SIGTERM', task, use.ports, memMb)) continue;
         freedMb += memMb;
         const w = watches.get(keyOf(s.top));
         if (w) w.termAt = now;

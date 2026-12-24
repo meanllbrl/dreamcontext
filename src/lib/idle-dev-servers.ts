@@ -96,6 +96,8 @@ export interface ChatDevServer {
   claudePid: number | null;
   /** How many shells right under that claude hold a dev server and nothing else. */
   serverShells: number;
+  /** How many dev servers its own shell holds, this one included. */
+  shellServers: number;
 }
 
 function childrenOf(rows: ReadonlyMap<number, ProcRow>): Map<number, ProcRow[]> {
@@ -214,13 +216,14 @@ export function chatDevServers(snapshot: Snapshot, selfPid: number): ChatDevServ
     if (members.some((r) => r.uid !== uid || r.pid === selfPid || isOwnerClaude(r) || isHeavyStep(r))) continue;
     // Its shell runs something besides the server: closing the server would break that.
     const outer = chain[chain.length - 1];
-    if (outer && !serversOnly(kids, outer)) continue;
+    const shellServers = outer ? serversOnly(kids, outer) : 1;
+    if (!shellServers) continue;
 
     const markers = (claude ? [claude] : [...members, ...chain]).map((r) => env.get(r.pid)).filter((m): m is EnvMarkers => !!m);
     const ids = chatOf(markers, selfPid, !claude);
     if (!ids || ids.some((id) => heavyIds.has(id))) continue;
     const serverShells = claude ? (kids.get(claude.pid) ?? []).filter((r) => isShell(r) && !!serversOnly(kids, r)).length : 0;
-    out.push({ top, members, chain, ids, claudePid: claude?.pid ?? null, serverShells });
+    out.push({ top, members, chain, ids, claudePid: claude?.pid ?? null, serverShells, shellServers });
   }
   return out;
 }
@@ -248,6 +251,14 @@ export function chatAtRest(entries: readonly ChatEntry[], server: ChatDevServer,
     if (e.backgroundShells.some((b) => /agent|monitor/i.test(b.type ?? ''))) return false;
     return Math.max(e.backgroundTasks ?? 0, e.backgroundShells.length) <= server.serverShells;
   });
+}
+
+/**
+ * The CLI's background task a shell belongs to, from `lsof -d 1 -Fn` of that shell: the CLI points
+ * its output at `…/tasks/<task id>.output`. Null = the shell writes somewhere else.
+ */
+export function taskOfOutput(out: string): string | null {
+  return /^n\/.*\/tasks\/([A-Za-z0-9_-]{1,64})\.output$/m.exec(out)?.[1] ?? null;
 }
 
 // ─── What the tools print ────────────────────────────────────────────────────

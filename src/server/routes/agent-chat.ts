@@ -159,7 +159,7 @@ import { assistantContextRoot, assistantExists, isAssistantVault, readAssistantC
 import { listCards, onCardsChange } from '../../lib/cards/records.js';
 import { flushHeldReports } from '../runs/delivery.js';
 import { ensureCards } from './run-terminal.js';
-import { assistantText, getChat, heavyStepLeft, heavyStepOf, noteHeavyStep, parkBackgroundCount, registerChat, isDelegatedConversation, listChats, registerChatInjector, registerCrewHandle, registerRequestAnswerer, telegramRefs, type ChatEntry, type ChatHandle, type ChatStatus } from '../../lib/assistant/chat-registry.js';
+import { assistantText, getChat, heavyStepLeft, heavyStepOf, noteHeavyStep, parkBackgroundCount, registerChat, isDelegatedConversation, listChats, registerBackgroundStopper, registerChatInjector, registerCrewHandle, registerRequestAnswerer, telegramRefs, type ChatEntry, type ChatHandle, type ChatStatus } from '../../lib/assistant/chat-registry.js';
 import { openCrewSeat, serverTurnNotes } from './crew-binding.js';
 import { parseTelegramPrefix, withTelegramRef, type HubResult, type InjectedSource } from '../../lib/telegram/contract.js';
 import { appendOwnerTurn, newOwnerTurnId, type OwnerTurnLine, type OwnerTurnVia } from '../../lib/owner-words.js';
@@ -4224,6 +4224,14 @@ export function startChatSession(
       return true;
     })
     : () => { /* not a registry chat */ };
+  // The idle dev server sweep stops a server the way the window's Stop does (idle-dev-servers.ts).
+  const unregisterBackgroundStopper = registry
+    ? registerBackgroundStopper(chatRegistryId, (taskId) => {
+      if (!alive || stdinEnding() || handedOff) return false;
+      onWsMessage(JSON.stringify({ type: 'stopTask', taskId }));
+      return true;
+    })
+    : () => { /* not a registry chat */ };
   // Live edge (K6): what is held for this crew child (a card result, a cut-off notice) goes in
   // now that its process runs; every turn end is an edge too (inbox.ts onChange).
   if (handleable) {
@@ -5843,6 +5851,7 @@ export function startChatSession(
     crewSeat?.exited();
     unregisterCrewHandle();
     unregisterRequestAnswerer();
+    unregisterBackgroundStopper();
     // A card result still on its way never went in: it stays held for the next live edge (K6).
     for (const v of [...ownerReceiptTurns.values()]) v.resolve(false);
     ownerReceiptTurns.clear();
