@@ -13,6 +13,7 @@ Local build: the phone's Threads in Slack's shape, a phone link that says why it
 - **Finished work leaves the agenda by itself.** What still misses something stays under "Still open" and says what is left.
 - **A job's news is one quiet line**, on the phone and the Mac. Stop from the phone stops the running turn and the background command, and a step a job is carrying out is not asked again.
 - **Swiping between projects on the phone no longer slides the whole screen.** The top line, the strip and the tab bar stay where they are.
+- **A window open all day holds far less memory.** The live browser no longer keeps every picture it showed, and pictures an agent reads stay out of the chat window.
 - **The phone link never stays on "Connecting".** It connects, or says the reason within two minutes. A network that drops UDP is tried again over TCP.
 - **The Phone card has "Copy details"**: one line with the version, the state and the last error, with no address, name or folder in it.
 
@@ -26,7 +27,6 @@ Local build: the Mac recorder, a phone that opens on a busy Mac, and jobs and qu
 - **A teammate's question in Slack starts with an eyes reaction and never ends unanswered.**
 - **Threads open at once.** A channel, a filter and a thread show right away, and the server reads only what changed. A repeated line no longer takes the whole feed down.
 - **The thread panel opens at its newest message and follows it.** Selected words offer Comment and Copy, the @ list is grouped with faces, and the box says who an untagged reply reaches.
-- **A window open all day holds far less memory.** The live browser no longer keeps every picture it showed, and pictures an agent reads stay out of the chat window.
 - **Marks made by hand go with your next message**, also when the Mac is slow. An app's ignore list with a folder in it works on Windows.
 
 ## [0.50.14] - 2026-12-24
