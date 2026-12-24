@@ -678,6 +678,21 @@ describe('one page, two sockets on the Super chat (the phone checks its link on 
     await vi.waitFor(() => expect(heard(child, 'yeni hattan')).toBe(1));
   });
 
+  it('a Stop held on the phone reaches the Super once, from the socket that took over', async () => {
+    await record({ enabled: true });
+    const { child } = startSuper();
+    const stops = () => child.stdin.write.mock.calls.filter((c) => String(c[0]).includes('"subtype":"interrupt"')).length;
+    const old = join2('pageaaaa');
+    const next = join2('pageaaaa');
+    next.emit('message', JSON.stringify({ type: 'app_ping', n: 1 }));
+    next.emit('message', JSON.stringify({ type: 'interrupt' }));
+    old.emit('message', JSON.stringify({ type: 'interrupt' })); // the dropped one says nothing any more
+    await vi.waitFor(() => expect(stops()).toBe(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(stops()).toBe(1);
+    line(child, { type: 'result' }); // the CLI answered: no watchdog is left
+  });
+
   it('the newer one closing unused leaves the older one in place; another page replaces at once', async () => {
     await record({ enabled: true });
     const { child } = startSuper();

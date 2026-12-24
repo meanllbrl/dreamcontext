@@ -29,6 +29,7 @@
 
 import { getAgent } from '../agents/store.js';
 import { appPongFrame } from '../handsfree/mac/contract.js';
+import { lateRound } from '../handsfree/mac/late-round.js';
 import { getAutomation } from '../automations/store.js';
 import { OWNER_WAIT_KINDS } from './owner-wait.js';
 import { cleanPadRefs } from './pad.js';
@@ -294,8 +295,12 @@ export class MirrorSet<D> {
    *  socket — the phone locked without a FIN — must not hold a device's place for hours). */
   private arm(): void {
     if (this.pingTimer) return;
+    const every = this.opts.pingMs ?? MIRROR_PING_MS;
+    const isLate = lateRound(() => every);
     this.pingTimer = setInterval(() => {
+      const late = isLate();
       for (const m of [...this.mirrors]) {
+        if (m.waiting && late) continue;
         if (m.waiting) {
           this.mirrors.delete(m);
           try { m.ws.terminate?.(); } catch { /* gone */ }
@@ -305,7 +310,7 @@ export class MirrorSet<D> {
         try { m.ws.ping?.(); } catch { /* closing */ }
       }
       this.idle();
-    }, this.opts.pingMs ?? MIRROR_PING_MS);
+    }, every);
     this.pingTimer.unref?.();
   }
 

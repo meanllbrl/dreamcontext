@@ -263,6 +263,40 @@ describe('the chat client coming back to the screen', () => {
     s.dispose();
   });
 
+  it.each(['return', 'on screen'] as const)('Stop pressed while the link is taken up again (%s) goes out once, and the queue waits', async (how) => {
+    const s = await openChat();
+    const old = FakeWebSocket.all[0];
+    old.open();
+    await vi.advanceTimersByTimeAsync(6000);
+    if (how === 'return') { goHidden(); await vi.advanceTimersByTimeAsync(10_000); goVisible(); }
+    old.drop(1006);
+    s.enqueue('sırada');
+    s.interrupt();
+    expect(s.getModel().queuePaused).toBe(true);
+    await vi.advanceTimersByTimeAsync(1100);
+    const next = FakeWebSocket.all[1];
+    next.open();
+    expect(next.sent.filter((f) => f.includes('"interrupt"'))).toHaveLength(1);
+    expect(next.users()).toEqual([]);
+    s.dispose();
+  });
+
+  it('Stop on one background command waits the same way and goes out once', async () => {
+    const s = await openChat();
+    const old = FakeWebSocket.all[0];
+    old.open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    s.stopTask('b1');
+    s.stopTask('b1');
+    expect(old.sent.some((f) => f.includes('stopTask'))).toBe(false);
+    await vi.advanceTimersByTimeAsync(700);
+    FakeWebSocket.all[1].open();
+    expect(FakeWebSocket.all.flatMap((w) => w.sent).filter((f) => f.includes('stopTask'))).toEqual([JSON.stringify({ type: 'stopTask', taskId: 'b1' })]);
+    s.dispose();
+  });
+
   it('a Stop held through a long outage never ends a later turn', async () => {
     const s = await openChat();
     FakeWebSocket.all[0].open();

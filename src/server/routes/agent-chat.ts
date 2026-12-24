@@ -43,6 +43,7 @@ import { appPongFrame, HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_EN
 import { cutProcessGroups } from '../../lib/automations/runner.js';
 import { awaitTwinsGone, noteOwnChatStart } from '../orphan-chats.js';
 import { readMemoryPressure } from '../../lib/heat.js';
+import { lateRound } from '../../lib/handsfree/mac/late-round.js';
 import { noteChatSocketCut, noteChatSocketOpen, watchChatSocket } from '../chat-socket-log.js';
 import { listedMemberSessions, listedMemberSummaries, listedReadMarks, listedSuperState } from '../../lib/super/last-known-reads.js';
 
@@ -6092,16 +6093,13 @@ export function startChatSession(
     const sock = ws;
     if (typeof sock.ping !== 'function') return;
     let waiting = false;
-    let tickedAt = Date.now();
+    const isLate = lateRound(wsPingMs);
     const onPong = (): void => { waiting = false; };
     sock.on('pong', onPong);
     pongOff = () => { sock.off('pong', onPong); };
     pingTimer = setInterval(() => {
       if (sock !== ws || sock.readyState !== sock.OPEN) { stopPing(); return; }
-      // A tick that comes late is this process (or the Mac) having stood still: the answer may be
-      // waiting unread behind it, so a silent socket gets one more round, never the blame.
-      const late = Date.now() - tickedAt > wsPingMs() * 1.5;
-      tickedAt = Date.now();
+      const late = isLate();
       if (waiting && late) return;
       if (waiting) { noteChatSocketCut(sock, 'no_pong'); try { sock.terminate(); } catch { /* already gone */ } return; }
       waiting = true;

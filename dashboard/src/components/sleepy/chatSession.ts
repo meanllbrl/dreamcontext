@@ -3603,17 +3603,24 @@ export function createChatSession(
     return answer(requestId, { behavior: 'allow', updatedInput: buildQuestionAnswer(questions, picked, { input: item?.input, notes }) });
   }
 
+  /** Both of his Stops (the turn, one background command) leave here, once: now, or, with the link
+   *  being checked or taken up again, on the socket that carries the chat. */
+  function sendStop(key: string, frame: ClientControl, goodForMs = Infinity): void {
+    if (session.status === 'closed') return;
+    if (socketReady()) { sendControl(frame); return; }
+    const at = Date.now();
+    whenReady.set(key, () => { if (Date.now() - at < goodForMs) sendControl(frame); });
+  }
+
   function interrupt(): void {
     // Before the socket check, on purpose: Stop must silence the audio even when the socket
     // has already gone away, or a dead session keeps talking.
     silenceSpeech('stopped');
     // Stop turns a held, already-sent row back into one the owner can see and edit.
     if (conv.queued.some((q) => q.resubmit)) applyAndNotify(() => clearResubmit());
-    if (ws.readyState !== WebSocket.OPEN) return;
-    const stop = (): void => { try { ws.send(JSON.stringify({ type: 'interrupt' } as ClientControl)); } catch { /* best-effort */ } };
-    // A Stop is for the turn he saw: one held longer than this could end a later turn.
-    const at = Date.now();
-    if (verifying) whenReady.set('interrupt', () => { if (Date.now() - at < HELD_STOP_MS) stop(); }); else stop();
+    if (session.status === 'closed') return;
+    // It is for the turn he saw: one held longer than this could end a later turn.
+    sendStop('interrupt', { type: 'interrupt' }, HELD_STOP_MS);
     // Stop means stop — including whatever was lined up behind this turn. The queue is held,
     // not dropped: the interrupt's own `result` frame is a busy→idle edge, and without this the
     // next queued message would go out in the same breath as the interrupt.
@@ -3843,7 +3850,7 @@ export function createChatSession(
    *  reducer applies. Nothing is marked stopped locally on the strength of having asked. */
   function stopTask(taskId: string): void {
     if (!taskId) return;
-    sendControl({ type: 'stopTask', taskId });
+    sendStop(`stop:${taskId}`, { type: 'stopTask', taskId });
   }
 
   function setPermissionMode(mode: 'auto' | 'bypass', onFail?: () => void): void {

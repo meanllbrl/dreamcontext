@@ -3892,7 +3892,7 @@ export function ChatPane({
         // a scroll fires no click, and the draft stays where it is.
         onClickCapture={(e) => { if (!window.matchMedia('(hover: hover)').matches) blurTextField(e.target as Element); }}
       >
-        <MirrorStartLine connecting={session.superMirror && session.status === 'connecting'} claudeId={session.claudeId}
+        <MirrorStartLine connecting={session.superMirror && (session.status === 'connecting' || !!session.linkLost)} claudeId={session.claudeId}
           fallback={<ReconnectingChipWhenDue lost={!!session.linkLost} claudeId={session.claudeId} onMacAnswers={session.retryIfWaiting} />} />
         {!session.superMirror && <ReconnectingChipWhenDue lost={!!session.linkLost} claudeId={session.claudeId} onMacAnswers={session.retryIfWaiting} />}
                 <div
