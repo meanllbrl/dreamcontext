@@ -47,6 +47,19 @@ vi.mock('../../src/lib/claude-usage-probe.js', async (importOriginal) => {
   const probe = vi.fn(async () => ({ status: 'healthy-unmeasured', reason: 'test' }));
   return { ...real, probeAccountUsage: probe, probeAccountForDecision: probe };
 });
+/** The next lock-free read of a Super record, held after it read the file: a slow disk's late answer. */
+let holdNext: { got: () => void; until: Promise<void> } | null = null;
+vi.mock('../../src/lib/super/store.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../src/lib/super/store.js')>();
+  const readSuperState = async (...args: Parameters<typeof real.readSuperState>) => {
+    const hold = holdNext;
+    holdNext = null;
+    const state = await real.readSuperState(...args);
+    if (hold) { hold.got(); await hold.until; }
+    return state;
+  };
+  return { ...real, readSuperState };
+});
 
 const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
 const { tmpdir } = await import('node:os');
@@ -55,7 +68,7 @@ const { startChatSession, continueWithTelegramRef } = await import('../../src/se
 const reg = await import('../../src/lib/assistant/chat-registry.js');
 const { SUPER_STATE_REL, readSuperState, resetSuperIndex } = await import('../../src/lib/super/store.js');
 const { emptySuperState, ownerMsgBlock, partRefs, msgRef, TELEGRAM_OWNER_BLOCK_RE } = await import('../../src/lib/super/types.js');
-const { _resetSuperInbox, writeSuper } = await import('../../src/lib/super/inbox.js');
+const { _resetSuperInbox, _superInboxDrained, superSocketAttached, writeSuper } = await import('../../src/lib/super/inbox.js');
 const { applyOwnerMark } = await import('../../src/lib/super/owner-marks.js');
 const { RESET_CONTINUE_TEXT } = await import('../../src/lib/resume-at-reset.js');
 const { TG_SENTINEL, withTelegramRef, TG_PENDING_REF_TTL_MS } = await import('../../src/lib/telegram/contract.js');
@@ -156,6 +169,27 @@ describe('the hand marks ride his next message', () => {
     await inj.sendOwnerText(withTelegramRef('tg0m01', 'Acme from the phone'), { ref: 'tg0m01', source: 'telegram-text' });
     await vi.waitFor(() => expect(userFrames(child)).toHaveLength(1), { timeout: 10_000 });
     expect(marksBlock(userFrames(child)[0])).toContain('pad:n3');
+  });
+
+  it('a slow read begun before the mark never puts the older record back', async () => {
+    await record({ enabled: true });
+    const { ws, child } = start();
+    await _superInboxDrained();
+    let release!: () => void;
+    let got!: () => void;
+    const read = new Promise<void>((r) => { got = r; });
+    holdNext = { got, until: new Promise<void>((r) => { release = r; }) };
+    superSocketAttached(SUPER); // the window attaches: it reads the record
+    await read;
+    await mark('pad:n6');
+    release();
+    await _superInboxDrained();
+    const pushed = metas(ws).filter((f) => f.subtype === 'super_state');
+    owner(ws, 'Acme: and now?');
+    await vi.waitFor(() => expect(userFrames(child)).toHaveLength(1), { timeout: 10_000 });
+    expect(marksBlock(userFrames(child)[0]) ?? '').toContain('pad:n6');
+    // Nor was the window's last picture before that message the older record.
+    expect(JSON.stringify(pushed[pushed.length - 1] ?? null)).toContain('pad:n6');
   });
 
   it('a mark made after the block was built stays for the next message', async () => {
