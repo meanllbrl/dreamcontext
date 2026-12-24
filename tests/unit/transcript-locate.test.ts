@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -26,6 +26,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   rmSync(projectDir, { recursive: true, force: true });
 });
 
@@ -229,6 +230,18 @@ describe('findInProjectsBase', () => {
     expect(locateStats.listings).toBe(1);
     rmSync(p);
     expect(findInProjectsBase(projectDir, ID)).toBeNull();
+  });
+
+  it('a project folder made in the clock step of the listing is found, though the mtime of the base stays', () => {
+    const step = new Date();
+    utimesSync(projectDir, step, step);
+    // The clock stands still: a slow machine never moves the listing out of that step.
+    vi.useFakeTimers({ toFake: ['Date'], now: step });
+    expect(findInProjectsBase(projectDir, ID)).toBeNull();
+    mkdirSync(join(projectDir, '-Users-a-proj'));
+    const p = writeFlat(ID, join(projectDir, '-Users-a-proj'));
+    utimesSync(projectDir, step, step);
+    expect(findInProjectsBase(projectDir, ID)).toBe(p);
   });
 
   it('exact mode (every decision) probes every folder on every miss, however many folders', () => {

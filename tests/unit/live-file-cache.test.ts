@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, symlinkSync, utimesSync, statSync, mkdirSync, openSync, writeSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -14,7 +14,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'dc-file-cache-'));
   resetFileCacheForTests();
 });
-afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }); });
 
 const parseJson = (t: string): unknown => JSON.parse(t);
 
@@ -110,6 +110,8 @@ describe('listDirCached', () => {
   it('lists again only when the folder changed, with file types', async () => {
     writeFileSync(join(dir, 'x.txt'), '1');
     mkdirSync(join(dir, 'sub'));
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(dir, old, old);
     const a = await listDirCached(dir);
     expect(a.map((d) => d.name).sort()).toEqual(['sub', 'x.txt']);
     expect(a.find((d) => d.name === 'sub')?.isDirectory).toBe(true);
@@ -117,6 +119,17 @@ describe('listDirCached', () => {
     writeFileSync(join(dir, 'y.txt'), '2');
     const b = await listDirCached(dir);
     expect(b.map((d) => d.name).sort()).toEqual(['sub', 'x.txt', 'y.txt']);
+  });
+
+  it('never keeps a listing taken right after the folder changed: a name added in the same clock step moves no mtime', async () => {
+    writeFileSync(join(dir, 'x.txt'), '1');
+    const step = new Date();
+    utimesSync(dir, step, step);
+    // The clock stands still: a slow machine never moves the listing out of that step.
+    vi.useFakeTimers({ toFake: ['Date'], now: step });
+    await listDirCached(dir);
+    listDirCachedSync(dir);
+    expect(fileCacheStats()).toMatchObject({ entries: 0, reads: 2 });
   });
 
   it('refuses a folder that is a link', async () => {

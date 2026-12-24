@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync, type BigIntStats } from 'node:fs';
 import { open, lstat, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { stampDev } from '../file-identity.js';
+import { settledMtime, stampDev } from '../file-identity.js';
 
 /**
  * The server's live-data layer, part one: a file is read and parsed again only when it CHANGED
@@ -18,6 +18,8 @@ import { stampDev } from '../file-identity.js';
  * Invariants:
  *  - Staleness: what a call returns is never older than the file at the call's `lstat`. A file
  *    that changed while it was read is returned but not kept, so the next call reads it again.
+ *  - A folder's listing is kept only when the folder's last change is clearly older than it: the
+ *    clock behind mtimes moves in steps, and a name added in the listing's own step moves nothing.
  *  - One input: a kept value comes from that one file's bytes and `parse`, nothing else. A value
  *    derived from several inputs (an approval verdict, a summary) is never kept here.
  *  - Path safety: a symbolic link is refused (`FileCacheRefused('link')`), and the file is opened
@@ -62,6 +64,9 @@ function fileStamp(st: BigIntStats): string {
 function dirStamp(st: BigIntStats): string {
   return `${st.dev}:${st.ino}:${st.mtimeNs}:${st.ctimeNs}`;
 }
+
+/** May a listing begun at `listedAt` be kept under this folder stat ({@link settledMtime})? */
+const dirSettled = (st: BigIntStats, listedAt: number): boolean => !Number.isNaN(settledMtime(Number(st.mtimeMs), listedAt));
 
 function deepFreeze<T>(v: T): T {
   if (v && typeof v === 'object' && !Object.isFrozen(v)) {
@@ -172,6 +177,7 @@ export interface CachedDirent { name: string; isFile: boolean; isDirectory: bool
 /** A folder's entries (name and type), listed again only when the folder changed. A folder that
  *  is a symbolic link is refused. The returned array is shared: never mutate it. */
 export async function listDirCached(dir: string): Promise<readonly CachedDirent[]> {
+  const listedAt = Date.now();
   const st = await lstat(dir, { bigint: true });
   if (st.isSymbolicLink()) throw new FileCacheRefused('link');
   const key = keyOf('dir', dir);
@@ -182,12 +188,13 @@ export async function listDirCached(dir: string): Promise<readonly CachedDirent[
   const list = (await readdir(dir, { withFileTypes: true })).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory(), isSymbolicLink: d.isSymbolicLink() }));
   const again = dirStamp(await lstat(dir, { bigint: true }));
   // Names only: a listing is weighed by its names (no file size bound applies).
-  if (again === stamp) keep(key, stamp, list, list.reduce((n, d) => n + d.name.length + 16, 0), true);
+  if (again === stamp && dirSettled(st, listedAt)) keep(key, stamp, list, list.reduce((n, d) => n + d.name.length + 16, 0), true);
   return list;
 }
 
 /** `listDirCached`, synchronously. */
 export function listDirCachedSync(dir: string): readonly CachedDirent[] {
+  const listedAt = Date.now();
   const st = lstatSync(dir, { bigint: true });
   if (st.isSymbolicLink()) throw new FileCacheRefused('link');
   const key = keyOf('dir', dir);
@@ -197,7 +204,7 @@ export function listDirCachedSync(dir: string): readonly CachedDirent[] {
   reads += 1;
   const list = readdirSync(dir, { withFileTypes: true }).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory(), isSymbolicLink: d.isSymbolicLink() }));
   const again = dirStamp(lstatSync(dir, { bigint: true }));
-  if (again === stamp) keep(key, stamp, list, list.reduce((n, d) => n + d.name.length + 16, 0), true);
+  if (again === stamp && dirSettled(st, listedAt)) keep(key, stamp, list, list.reduce((n, d) => n + d.name.length + 16, 0), true);
   return list;
 }
 

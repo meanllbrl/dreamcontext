@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -159,11 +159,13 @@ describe('transcript index (C1)', () => {
       const p = writeFlat(id, d);
       expect(findInProjectsBase(base, id)).toBe(p);
       expect(locateStats.fullScans).toBe(0);
-      // Misses at the same base mtime share that one listing.
-      syncCalls.readdir = 0;
+      // Misses at the same, settled base mtime share one listing.
+      const settled = new Date(Date.now() - 60_000);
+      utimesSync(base, settled, settled);
+      locateStats.listings = 0;
       expect(findInProjectsBase(base, MISSING)).toBeNull();
       expect(findInProjectsBase(base, '88888888-8888-4888-8888-888888888888')).toBeNull();
-      expect(syncCalls.readdir).toBe(0);
+      expect(locateStats.listings).toBe(1);
     } finally { idx.stop(); rmSync(d, { recursive: true, force: true }); }
   });
 

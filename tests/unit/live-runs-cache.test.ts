@@ -67,6 +67,17 @@ describe('goalLiveRunFor cache', () => {
     expect(goalLiveRunFor(root, SESSION)?.phase).toBe('plan');
   });
 
+  it('a live file added in the clock step of the listing is seen, though the folder mtime stays', () => {
+    const step = new Date();
+    utimesSync(tmp, step, step);
+    // The clock stands still: a slow machine never moves the listing out of that step.
+    vi.useFakeTimers({ toFake: ['Date'], now: step });
+    expect(goalLiveRunFor(root, SESSION)).toBeNull();
+    writeGoal('plan');
+    utimesSync(tmp, step, step);
+    expect(goalLiveRunFor(root, SESSION)?.phase).toBe('plan');
+  });
+
   it('the 3 h staleness check runs on every call, not once', () => {
     writeGoal('plan');
     expect(goalLiveRunFor(root, SESSION)).not.toBeNull();

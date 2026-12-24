@@ -24,6 +24,7 @@ import { geminiHistory } from './agent-runtime/adapters/gemini/history.js';
 import type { HistoryApi } from './agent-runtime/contract.js';
 import { listVaults } from './vaults.js';
 import { canonicalPath } from './paths.js';
+import { settledMtime } from './file-identity.js';
 import { realPath } from './real-path.js';
 
 export interface TranscriptLocation {
@@ -210,7 +211,7 @@ export const TRANSCRIPT_FRESH_MAX = 256;
 const LOCATE_MEMO_MAX = 4_096;
 
 interface ProjectsIndex {
-  /** The `projects` folder's mtime the listing was taken at: a new project folder moves it. */
+  /** The `projects` folder's mtime the listing was taken at (`settledMtime`): a new project folder moves it. */
   mtimeMs: number;
   dirs: string[];
   /** Real projects' folders (not a temp cwd): bounded by the projects on this Mac. */
@@ -259,6 +260,7 @@ export interface TranscriptIndexHost {
 
 /** {@link TranscriptIndexHost.hotFolders}' answer. */
 export interface HostFolders {
+  /** The base's mtime at that listing, as `settledMtime` gives it. */
   mtimeMs: number;
   /** Every folder name of that listing. */
   names: ReadonlySet<string>;
@@ -282,6 +284,7 @@ export function resetTranscriptLocateMemo(): void {
 }
 
 function projectsIndex(base: string, now: number): ProjectsIndex | null {
+  const listedAt = Date.now();
   let mtimeMs: number;
   try {
     const st = statSync(base);
@@ -308,7 +311,7 @@ function projectsIndex(base: string, now: number): ProjectsIndex | null {
     // Bounded: 150 new temp folders a minute must not grow the per-call probe without end.
     while (fresh.size > TRANSCRIPT_FRESH_MAX) fresh.delete(fresh.keys().next().value as string);
   }
-  const idx: ProjectsIndex = { mtimeMs, dirs, real, fresh, hits, lastColdScan: had?.lastColdScan ?? Number.NEGATIVE_INFINITY };
+  const idx: ProjectsIndex = { mtimeMs: settledMtime(mtimeMs, listedAt), dirs, real, fresh, hits, lastColdScan: had?.lastColdScan ?? Number.NEGATIVE_INFINITY };
   projectIndexes.set(base, idx);
   return idx;
 }
@@ -402,6 +405,7 @@ function hostAnswer(base: string, id: string, key: string, now: number, mode: Tr
   if (!view) return undefined;
   let unseen: string[] = [];
   if (mode === 'exact') {
+    const listedAt = Date.now();
     let mtimeMs: number;
     try { mtimeMs = statSync(base).mtimeMs; } catch { return null; }
     if (mtimeMs !== view.mtimeMs) {
@@ -411,7 +415,7 @@ function hostAnswer(base: string, id: string, key: string, now: number, mode: Tr
       else {
         try { unseen = readdirSync(base).filter((d) => !view.names.has(d)); } catch { return null; }
         locateStats.listings++;
-        exactUnseen.set(base, { mtimeMs, view, unseen });
+        exactUnseen.set(base, { mtimeMs: settledMtime(mtimeMs, listedAt), view, unseen });
       }
     }
   }
