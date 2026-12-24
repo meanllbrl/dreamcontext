@@ -95,6 +95,16 @@ describe('the phone\'s rows are fed honestly (AC19-AC20)', () => {
     expect(surface).toMatch(/if \(live && saved\.length === 0 && readRemoteDesktop\(\)\) \{[\s\S]{0,300}?\/agent\/sessions\?of=desktop[\s\S]{0,200}?saved = phoneRestorable\(seededRoster\(/);
     // A carried chat reopens on its stored settings whichever way it was opened, never by `reattach`.
     expect(surface).toMatch(/const kept = unrestoredRef\.current\.find\(\(m\) => m\.kind === 'chat' && m\.sessionId === past\.id\);[\s\S]{0,2500}?reattach \|\| kept \? spawn\(kept \? kept\.bypass : bypass,/);
+    // An unread roster is never an empty one: asked again, nothing saved over it, and neither a tap
+    // nor a notification starts a chat that may be stopped without it.
+    expect(surface).toMatch(/if \(!cancelled && !answered && isMacPhoneSurface\(\)\) retry = window\.setTimeout\(\(\) => setRosterRetry\([\s\S]{0,60}?ROSTER_RETRY_MS\);\s*else if \(!cancelled\) \{ hydratedRef\.current = true;/);
+    expect(surface).toMatch(/const owed = phoneRosterOwed\(\) && mayStartStoppedChat\([^;]*;\s*if \(!ready && \(owed \|\|/);
+    expect(surface).toMatch(/!ready && \(phoneRosterOwed\(\) \|\| Date\.now\(\) - since < LINKED_SESSION_WAIT_MS\)/);
+    // A tab opened before the roster gets the stored model, effort and account too.
+    expect(surface).toMatch(/withStoredSettings\(sessionListRef\.current, settings, pickedBypassRef\.current\)[\s\S]{0,600}?\.adoptLaunch\(\{ bypass: m\.bypass, mode: m\.mode, agent: m\.agent, \.\.\.launchFromSaved\(s\) \}\);/);
+    // A notification's link carries no tool and no title: the stored ones are used, the tool bound
+    // before the spawn (else a Codex chat starts on Claude).
+    expect(surface).toMatch(/const tool = past\.tool \|\| kept\?\.tool;\s*if \(tool\) bindChatTool\(past\.id, tool\);[\s\S]{0,400}?const s = reattach \|\| kept \? spawn\([\s\S]{0,1200}?: past\.title \|\| kept\?\.title;/);
     // An explicit close drops the conversation from the carry.
     expect(surface).toMatch(/const closeSessionById = useCallback[\s\S]{0,2500}?if \(claudeId\) unrestoredRef\.current = unrestoredRef\.current\.filter\(\(m\) => m\.sessionId !== claudeId\);/);
     expect(surface).toMatch(/\.\.\.carriedUnrestored\(unrestoredRef\.current, new Set\(sessionList\.map\(\(m\) => m\.claudeId\)\)\)\]/);

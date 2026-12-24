@@ -103,7 +103,7 @@ import { useAssistantDoorbell } from '../assistant/useAssistantDoorbell';
 import { pastDeadline, runWindowVerb, type WindowVerbDeps } from './windowVerbs';
 import { useChrome } from '../layout/WindowChrome';
 import { ChatHistoryPicker, type PastSession } from './ChatHistoryPicker';
-import { carriedUnrestored, generationOf, mergeStoredRoster, phoneRestorable, putOutcome, seededRoster, stoppedOnPhone, withBaseGeneration, type DesktopSeedTab } from '../handsfree/rosterRehydrate';
+import { carriedUnrestored, generationOf, mergeStoredRoster, phoneRestorable, putOutcome, seededRoster, stoppedOnPhone, withBaseGeneration, withStoredSettings, type DesktopSeedTab } from '../handsfree/rosterRehydrate';
 import { PhoneBagNote } from '../handsfree/phone/PhoneBagNote';
 import { MAC_MODE_ENDED_EVENT, type LiveChatWire, type LiveChatsWire, type SuperChatWire } from '../handsfree/macContract';
 import { isSuperMirrorId, rememberSuperMirrorIds } from './superMirrorIds';
@@ -160,7 +160,7 @@ import { PhoneSuperDoorButton } from '../phone/PhoneSuperDoors';
 import { markClosed } from './phoneClosed';
 import { dropParked } from './chat/parkedQueueStore';
 import { homeRows, linkedHomeRow, type HomeRow } from './phoneHome';
-import { arrivalCovers, landsOnChat, runsOnKeptFacts, startsStoppedChat, STOPPED_CHAT_WAIT_MS, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
+import { arrivalCovers, landsOnChat, runsOnKeptFacts, mayStartStoppedChat, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { planSuperRow, runSuperRow, SUPER_ROW_SPAWN } from './super/superRow';
 import { ownerBrief } from '../../../../src/lib/super/owner-brief.js';
 /** The first-read refusals the offer line words (C17); any other reads 'other'. */
@@ -572,6 +572,8 @@ const ARRIVAL_SLACK_MS = 12_000;
 /** How long a fresh chat tries to take the keys while its pane lands (about a second). */
 const FOCUS_SETTLE_FRAMES = 60;
 const LINKED_SESSION_POLL_MS = 150;
+/** Between two reads of the phone's roster while the Mac does not answer. */
+const ROSTER_RETRY_MS = 3_000;
 /** The onboarding start intent's wait for caps, settings and roster: the plan's 10 s bound. */
 const START_INTENT_WAIT_MS = 10_000;
 
@@ -1163,6 +1165,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const unrestoredRef = useRef<SavedMeta[]>([]);
   // Bumped to pull the roster again (a stale PUT, or Mac mode's Return).
   const [rehydrateNonce, setRehydrateNonce] = useState(0);
+  /** Bumped when the phone's roster read failed, to read it again. */
+  const [rosterRetry, setRosterRetry] = useState(0);
+  /** Tabs whose permission mode was picked here, by tab id: `withStoredSettings` leaves it. */
+  const pickedBypassRef = useRef(new Set<string>());
   const rehydrateRoster = useCallback(() => {
     hydratedRef.current = false;
     setRehydrateNonce((n) => n + 1);
@@ -1580,10 +1586,13 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // setup checklist.
     if (hydratedRef.current || !chatRestorable || !settingsReady) return;
     let cancelled = false;
+    let retry: number | undefined;
     (async () => {
       let rosterUnread = false;
+      let answered = false;
       try {
         const res = await scopedApi.get<SavedSurface>('/agent/sessions');
+        answered = true;
         if (!cancelled) rosterGenRef.current = generationOf(res);
         // The phone keeps its own rule (no poll either): a member mirror it opens is its tab.
         if (!cancelled && !isMacPhoneSurface()) setRosterHeld(readMemberHeld(res));
@@ -1651,6 +1660,19 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         // Only the run still current writes it: a cancelled run landing late must not wipe the
         // newer run's carry (its next save would then delete the stored tabs after all).
         if (!cancelled) unrestoredRef.current = unrestored;
+        if (!cancelled && rehydrateNonce === 0 && isMacPhoneSurface()) {
+          // A Super's conversation is a mirror here, never a chat of its own mode.
+          const settings = stored.filter((m) => m.mode !== 'super').map((m) => ({ ...m, mode: knownChatMode(m.mode) }));
+          for (const m of withStoredSettings(sessionListRef.current, settings, pickedBypassRef.current)) {
+            const s = m.kind === 'chat' ? settings.find((x) => x.kind === 'chat' && x.sessionId === m.claudeId) : undefined;
+            if (!s) continue;
+            // On the session too: a save, a reconnect and a respawn of that tab read them there.
+            if (m.agent) bindChatAgent(m.claudeId, m.agent);
+            const live = sessions.current.get(m.id);
+            if (live?.kind === 'chat') (live as ChatSession).adoptLaunch({ bypass: m.bypass, mode: m.mode, agent: m.agent, ...launchFromSaved(s) });
+          }
+          setSessionList((prev) => withStoredSettings(prev, settings, pickedBypassRef.current));
+        }
         // WHAT IS ALREADY ON SCREEN WHEN THE ROSTER LANDS, and why that is not rare.
         // Any tab present at this point was opened between this effect starting and its
         // fetch returning. The D7 automation-attention opener is the case that made this
@@ -1881,10 +1903,18 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         }
       } catch { /* no saved roster (or non-desktop 403) — just start fresh */ rosterUnread = true; }
       // An unread roster is no answer: the drawer offers no New window over chats it could not see.
-      finally { if (!cancelled) { hydratedRef.current = true; if (!rosterUnread) setRosterKnown(true); openOnRestoreRef.current(); } }
+      finally {
+        // The phone's tunnel drops reads, and its roster is the only record of its stopped chats:
+        // unread is never empty. Nothing is saved over it, and it is asked for until it answers.
+        if (!cancelled && !answered && isMacPhoneSurface()) retry = window.setTimeout(() => setRosterRetry((n) => n + 1), ROSTER_RETRY_MS);
+        else if (!cancelled) { hydratedRef.current = true; if (!rosterUnread) setRosterKnown(true); openOnRestoreRef.current(); }
+      }
     })();
-    return () => { cancelled = true; };
-  }, [chatRestorable, settingsReady, agentSettings.restoreTabs, agentSettings.chatView, scopedApi, rehydrateNonce, windowed]);
+    return () => { cancelled = true; window.clearTimeout(retry); };
+  }, [chatRestorable, settingsReady, agentSettings.restoreTabs, agentSettings.chatView, scopedApi, rehydrateNonce, rosterRetry, windowed]);
+  /** The phone's stored tabs are still on their way: a chat that may be stopped starts only with
+   *  the settings they hold, however long the Mac takes. */
+  const phoneRosterOwed = () => isMacPhoneSurface() && !hydratedRef.current && (chatRestorable || caps === null);
 
   // Persist on every roster OR LAYOUT change (post-hydrate), debounced. AGENTS and CHATS are
   // remembered — plain TERMINALS are session-local and never reopened on launch (the server
@@ -2813,6 +2843,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // Optimistic on purpose: both routes below — the live switch and the respawn fallback —
     // land on exactly `mode`, and the respawn's own roster remap re-states it from the new
     // session a beat later.
+    pickedBypassRef.current.add(sid);
     setSessionList((prev) => prev.map((m) => (m.id === sid ? { ...m, bypass: mode === 'bypass' } : m)));
     const s = sessions.current.get(sid);
     if (!s || s.kind !== 'chat') return;
@@ -3092,7 +3123,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // '1' (Mac mode's drawer): adopt the live chat even from the screen holding it.
     if (!admitTab()) return;
     // A chat on another tool reopens as a chat on it: it has no terminal surface.
-    if (past.tool) bindChatTool(past.id, past.tool);
+    // A notification's link names neither tool nor title: the stored chat does.
+    const tool = past.tool || kept?.tool;
+    if (tool) bindChatTool(past.id, tool);
     const launch = kept ? launchFromSaved(kept) : {};
     const keptMode = knownChatMode(kept?.mode) ?? DEFAULT_CHAT_MODE;
     if (kept) bindChatAgent(past.id, kept.agent ?? '');
@@ -3101,7 +3134,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // resumed tabs apart. A remembered tab name (`named`) comes back whole — it was a tab title
     // once, and clipping it would also overwrite the stored name with its stub; a first prompt
     // is clipped. Either falls outside DEFAULT_TAB_TITLE_RE, so auto-titling leaves it alone.
-    const title = !past.named && past.title.length > 34 ? `${past.title.slice(0, 33).trimEnd()}…` : past.title;
+    const title = !past.named && past.title.length > 34 ? `${past.title.slice(0, 33).trimEnd()}…` : past.title || kept?.title;
     const row: SessionMeta = {
       id: s.id, title: title || titleFor(s), kind: s.kind, bypass: s.bypass, claudeId: s.claudeId,
       ...(kept ? { mode: keptMode, ...(kept.agent ? { agent: kept.agent } : {}), ...(kept.titleByAgent ? { titleByAgent: true } : {}) } : {}),
@@ -3509,7 +3542,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // The super record too: a link to the handed-over Super Agent opens its stage, and only the
     // record says which session that is (a resume would fork it as a plain tab).
     const ready = caps !== null && settingsReady && hydratedRef.current && superKnownRef.current;
-    if (!(existing && !existing.dormant) && !ready && Date.now() - since < LINKED_SESSION_WAIT_MS) {
+    if (!(existing && !existing.dormant) && !ready && (phoneRosterOwed() || Date.now() - since < LINKED_SESSION_WAIT_MS)) {
       const timer = window.setTimeout(bumpLinkWait, LINKED_SESSION_POLL_MS);
       return () => window.clearTimeout(timer);
     }
@@ -6502,11 +6535,10 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // claude CLI removed since would otherwise refuse one start before the answer corrects it).
     // A phone's chat row opens a conversation that exists: the kept capabilities and the local
     // settings seed are enough, never the roster's round trips (runsOnKeptFacts).
-    const kept = runsOnKeptFacts(drawerIntent.intent, isMacPhoneSurface()) && caps !== null && superKnownRef.current;
+    const kept = runsOnKeptFacts(drawerIntent.intent, isMacPhoneSurface(), windowChrome.deviceChats) && caps !== null && superKnownRef.current;
     const ready = kept || (caps !== null && settingsReady && superKnownRef.current && (showsStage || (hydratedRef.current && capsLiveRef.current)));
-    // A stopped chat's settings are in the roster: its start waits longer for a slow Mac to send it.
-    const waitMs = startsStoppedChat(drawerIntent.intent) && !hydratedRef.current ? STOPPED_CHAT_WAIT_MS : LINKED_SESSION_WAIT_MS;
-    if (!ready && Date.now() - drawerIntent.since < waitMs) {
+    const owed = phoneRosterOwed() && mayStartStoppedChat(drawerIntent.intent, windowChrome.deviceChats);
+    if (!ready && (owed || Date.now() - drawerIntent.since < LINKED_SESSION_WAIT_MS)) {
       const timer = window.setTimeout(() => setDrawerWait((n) => n + 1), LINKED_SESSION_POLL_MS);
       return () => window.clearTimeout(timer);
     }

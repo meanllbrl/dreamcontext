@@ -128,6 +128,26 @@ export function mergeStoredRoster<O extends OpenTabLike, S extends SavedTabLike>
   return { fresh, open: changed ? open.map((m) => (titles.has(m.claudeId) ? { ...m, title: titles.get(m.claudeId) as string } : m)) : null };
 }
 
+/**
+ * The stored settings, put back on the tabs the phone opened before its roster was read (a running
+ * chat's row opens at once, `runsOnKeptFacts`): such a tab was made on the defaults, and its next
+ * save would write those over the ones the chat runs on. What the tab already says for itself
+ * stays, and so does a permission mode picked in it (`picked`, by tab id).
+ */
+export function withStoredSettings<O extends { id: string; claudeId: string; kind: string; bypass: boolean; mode?: string; agent?: string }>(
+  open: readonly O[],
+  saved: ReadonlyArray<{ sessionId?: string; kind?: string; bypass: boolean; mode?: O['mode']; agent?: string }>,
+  picked: ReadonlySet<string>,
+): O[] {
+  return open.map((m) => {
+    const s = m.kind === 'chat' ? saved.find((x) => x.kind === 'chat' && x.sessionId === m.claudeId) : undefined;
+    if (!s) return m;
+    const mode = m.mode ?? s.mode;
+    const agent = m.agent ?? s.agent;
+    return { ...m, bypass: picked.has(m.id) ? m.bypass : s.bypass, ...(mode ? { mode } : {}), ...(agent ? { agent } : {}) };
+  });
+}
+
 /** A roster entry a seed opens (the surface's `SavedMeta` shape, kind chat). */
 export interface SeedMeta { title: string; bypass: boolean; minimized: boolean; size: number; sessionId: string; kind: 'chat'; pane: number; active?: boolean; tool?: 'codex' | 'antigravity'; model?: string }
 

@@ -68,6 +68,7 @@ export function createTranscriptSession(
     model: '',
     effort: '',
     accountId: '',
+    adoptLaunch: () => {},
     mode: DEFAULT_CHAT_MODE,
     agent: '',
     tool: '',

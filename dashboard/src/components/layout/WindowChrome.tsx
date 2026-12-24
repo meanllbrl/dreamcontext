@@ -1498,8 +1498,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     if (!deviceShell) return NO_DEVICE_CHATS;
     const tabsByVault: Record<string, DrawerFacts['chats']> = {};
     for (const [v, f] of Object.entries(drawerFacts)) tabsByVault[v] = f.chats;
-    return deviceChatsOf({ activeVault, projects: projectOrder, tabsByVault, live: liveChats, tunnel, liveAnswered, closed: recentlyClosed(), isMirror: isSuperMirrorId });
-  }, [deviceShell, activeVault, projectOrder, drawerFacts, liveChats, tunnel, liveAnswered]);
+    return { ...deviceChatsOf({ activeVault, projects: projectOrder, tabsByVault, live: liveChats, tunnel, liveAnswered, closed: recentlyClosed(), isMirror: isSuperMirrorId }), current: refreshState === undefined };
+  }, [deviceShell, activeVault, projectOrder, drawerFacts, liveChats, tunnel, liveAnswered, refreshState]);
   const drawerProjects = useMemo(() => {
     if (!newShell) return [];
     const byName = new Map((launcherStatus?.vaults ?? []).map((v) => [v.name, v] as const));

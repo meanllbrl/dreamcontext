@@ -623,6 +623,10 @@ export interface ChatSession {
   /** This pane shows the Super Agent's conversation although its mode is not `super`: the
    *  hands-free phone's mirror (AgentSurface `openSuperOnPhone`). Client-only, never sent. */
   readonly superMirror: boolean;
+  /** The settings the conversation really runs on, told to a tab that joined its running process
+   *  before the phone's roster (which holds them) was read. The process is not touched: what this
+   *  object says, and what a reconnect or a respawn of it asks for, stop being the defaults. */
+  adoptLaunch: (launch: { bypass: boolean; mode?: ChatMode; agent?: string; model?: string; effort?: string; account?: string }) => void;
   ensureOpen: () => void;
   fitAndResize: () => void;
   applyZoom: (zoom: number) => void;
@@ -1307,17 +1311,17 @@ export function createChatSession(
   const firstReattach = resume ? reattach : '';
   const idParam = (resume ? `&resume=${encodeURIComponent(claudeId)}` : `&sessionId=${encodeURIComponent(claudeId)}`)
     + (firstReattach ? `&reattach=${firstReattach}` : '');
-  const modelParam = (model ? `&model=${encodeURIComponent(model)}` : '') + chatModelSourceParam(claudeId);
-  const effortParam = effort ? `&effort=${encodeURIComponent(effort)}` : '';
+  let modelParam = (model ? `&model=${encodeURIComponent(model)}` : '') + chatModelSourceParam(claudeId);
+  let effortParam = effort ? `&effort=${encodeURIComponent(effort)}` : '';
   // Omitted for `basic`, not sent as `&mode=basic`: the server's `sanitizeChatMode` already
   // resolves an absent param to the same value, so the default costs no bytes and every
   // pre-mode caller's URL is unchanged byte-for-byte. A mode that IS in the URL therefore
   // always means somebody asked for one.
-  const modeParam = mode !== DEFAULT_CHAT_MODE ? `&mode=${encodeURIComponent(mode)}` : '';
+  let modeParam = mode !== DEFAULT_CHAT_MODE ? `&mode=${encodeURIComponent(mode)}` : '';
   // Omitted when empty, like `mode`: an absent `account` means "resolve the default" on the
   // server (the preferred account, else account #0), so a single-account machine's URL is
   // unchanged byte-for-byte and an `account` in the URL always means somebody chose one.
-  const accountParam = accountId ? `&account=${encodeURIComponent(accountId)}` : '';
+  let accountParam = accountId ? `&account=${encodeURIComponent(accountId)}` : '';
   // Set only for a chat the Assistant started in this project (the doorbell's openChat). The
   // server reads it as "delegated": cheaper recall and a medium effort default — it grants no
   // capability, so a forged one costs nothing. A respawn of this chat re-derives the marker on
@@ -1328,7 +1332,7 @@ export function createChatSession(
   const cardParam = card ? `&cardAgent=${encodeURIComponent(card.agent)}&cardBoard=${encodeURIComponent(card.board)}` : '';
   // The agent this Chat tab speaks as, on BOTH URLs for the same reason. Never beside a card.
   const agent = card ? '' : chatAgentFor(claudeId);
-  const agentParam = agent ? `&chatAgent=${encodeURIComponent(agent)}` : '';
+  let agentParam = agent ? `&chatAgent=${encodeURIComponent(agent)}` : '';
   // An agent's stage conversation: the server records its first accepted one as the stage's home.
   const stageParam = agent && isStageChat(claudeId) ? '&stage=1' : '';
   // On BOTH URLs too: a reconnect that respawns a lean child must respawn it lean.
@@ -1625,6 +1629,18 @@ export function createChatSession(
     tool: chatToolFor(claudeId),
     superMirror,
     accountId,
+    adoptLaunch: (l) => {
+      // A read-only field changes here alone: the process was started with these, this object was not.
+      Object.assign(session, {
+        bypass: l.bypass, ...(l.mode ? { mode: l.mode } : {}), ...(l.agent ? { agent: l.agent } : {}),
+        ...(l.model ? { model: l.model } : {}), ...(l.effort ? { effort: l.effort } : {}), ...(l.account ? { accountId: l.account } : {}),
+      });
+      if (l.model) modelParam = `&model=${encodeURIComponent(l.model)}` + chatModelSourceParam(claudeId);
+      if (l.effort) effortParam = `&effort=${encodeURIComponent(l.effort)}`;
+      if (l.mode) modeParam = l.mode !== DEFAULT_CHAT_MODE ? `&mode=${encodeURIComponent(l.mode)}` : '';
+      if (l.account) accountParam = `&account=${encodeURIComponent(l.account)}`;
+      if (l.agent) agentParam = `&chatAgent=${encodeURIComponent(l.agent)}`;
+    },
     ensureOpen: () => { /* no DOM-open step — the AgentSurface portal mount IS "open" */ },
     // No terminal grid to refit — the transcript's equivalent is "you were just moved or
     // resized; put the view back where it belongs" (see `setTranscriptRepin`).

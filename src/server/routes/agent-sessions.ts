@@ -909,7 +909,11 @@ export async function handleAgentSessionsGet(
   })];
   for (const m of body.sessions as SessionRosterEntry[]) {
     const hold = m.sessionId ? superRestoreHold(superState, m.sessionId, parkedSince(m.sessionId) !== null) : null;
-    if (hold) m.superHold = hold;
+    // An adopted chat its Super ended is the owner's again (`phone-mirror.ts`): the phone keeps it,
+    // running or stopped, and never starts it by itself. A Mac window would resume it, so it is
+    // still told `ended`.
+    const ownersAgain = phone && hold === 'ended' && !!m.sessionId && superState.children[m.sessionId]?.adopted === true;
+    if (hold && !ownersAgain) m.superHold = hold;
     const launch = restoredLaunch(m, superState, (id) => getClaudeAccount(id, home) !== null);
     delete m.model; delete m.effort; delete m.account;
     Object.assign(m, launch);

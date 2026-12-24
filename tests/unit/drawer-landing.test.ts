@@ -162,23 +162,29 @@ describe('runsOnKeptFacts', () => {
       kind: 'open', key: 'k', vault: 'proj', section: 'idle', title: '', line: '', updatedAt: null,
       row: { kind: 'mac', key: 'mac:c', id: 'c', chat: { conversationId: 'c', vault: 'proj', ...(stopped ? { stopped } : {}) } },
     }) as unknown as Extract<Parameters<typeof runsOnKeptFacts>[0], { kind: 'open-chat' }>['row'];
-    expect(runsOnKeptFacts({ kind: 'open-chat', row: mac(true) }, true)).toBe(false);
-    expect(runsOnKeptFacts({ kind: 'open-chat', row: mac() }, true)).toBe(true);
+    expect(runsOnKeptFacts({ kind: 'open-chat', row: mac(true) }, true, { rows: [mac(true)], current: true })).toBe(false);
+    expect(runsOnKeptFacts({ kind: 'open-chat', row: mac() }, true, { rows: [mac()], current: true })).toBe(true);
+    // Tapped on the phone's kept list, drawn while the chat still ran: the Mac's word decides.
+    expect(runsOnKeptFacts({ kind: 'open-chat', row: mac() }, true, { rows: [mac()] })).toBe(false);
+    expect(runsOnKeptFacts({ kind: 'open-chat', row: mac() }, true, { rows: [mac(true)], current: true })).toBe(false);
+    expect(runsOnKeptFacts({ kind: 'open-chat', row: mac() }, true, { rows: [], current: true })).toBe(false);
+    expect(src('dashboard/src/components/layout/WindowChrome.tsx')).toMatch(/\.\.\.deviceChatsOf\([\s\S]{0,260}?current: refreshState === undefined \}/);
   });
 
+  const list = { rows: [] };
   const row = { kind: 'chat', id: 'c1' } as never;
   it('a phone chat row opens on what the phone keeps', () => {
-    expect(runsOnKeptFacts({ kind: 'open-chat', row }, true)).toBe(true);
+    expect(runsOnKeptFacts({ kind: 'open-chat', row }, true, list)).toBe(true);
   });
   it('the Mac, and anything that may start a chat, still waits for the live answer', () => {
-    expect(runsOnKeptFacts({ kind: 'open-chat', row }, false)).toBe(false);
+    expect(runsOnKeptFacts({ kind: 'open-chat', row }, false, list)).toBe(false);
     for (const intent of [{ kind: 'new-window' }, { kind: 'new-tab' }, { kind: 'super' }, { kind: 'open-session', sessionId: 's' }, { kind: 'member', slug: 'm', title: 'M' }] as const) {
-      expect(runsOnKeptFacts(intent, true)).toBe(false);
+      expect(runsOnKeptFacts(intent, true, list)).toBe(false);
     }
   });
   it('the surface asks it before the roster and the live capabilities', () => {
     const surface = src('dashboard/src/components/sleepy/AgentSurface.tsx');
-    expect(surface).toMatch(/const kept = runsOnKeptFacts\(drawerIntent\.intent, isMacPhoneSurface\(\)\) && caps !== null && superKnownRef\.current;/);
+    expect(surface).toMatch(/const kept = runsOnKeptFacts\(drawerIntent\.intent, isMacPhoneSurface\(\), windowChrome\.deviceChats\) && caps !== null && superKnownRef\.current;/);
     expect(surface).toMatch(/const ready = kept \|\| \(/);
   });
   it('a landing on kept facts is not marked loading while the roster is on its way', () => {

@@ -161,6 +161,25 @@ describe('GET /api/agent/sessions?of=desktop', () => {
     rmSync(phoneRoster(), { force: true });
   });
 
+  it('a chat a Super adopted and ended is the owner\'s again: the phone keeps it, a Mac window still drops it', async () => {
+    const tab = (title: string, sessionId: string) => ({ title, bypass: false, minimized: false, size: 1, sessionId, kind: 'chat' });
+    const roster = JSON.stringify({ generation: 1, chatPermissionMode: 'auto', sessions: [tab('Mine', A), tab('Its job', B)] });
+    const child = (sessionId: string, adopted: boolean) => ({ sessionId, brief: sessionId, adopted, startedAt: 1, endedAt: 5 });
+    writeFileSync(phoneRoster(), roster);
+    writeFileSync(join(root, 'state', '.agent-sessions.json'), roster);
+    await seed({ session: SUPER, children: { [A]: child(A, true), [B]: child(B, false) } } as never);
+    const holds = (body: string) => JSON.parse(body).sessions.map((x: { title: string; superHold?: string }) => [x.title, x.superHold]);
+    try {
+      expect(holds((await phone('GET', '/api/agent/sessions')).body)).toEqual([['Mine', undefined], ['Its job', 'ended']]);
+      const mac = await request(mainPort, 'GET', '/api/agent/sessions', { accept: 'application/json', 'x-dreamcontext-vault': PROJECT });
+      expect(holds(mac.body)).toEqual([['Mine', 'ended'], ['Its job', 'ended']]);
+    } finally {
+      rmSync(phoneRoster(), { force: true });
+      rmSync(join(root, SUPER_STATE_REL), { force: true });
+      resetSuperIndex();
+    }
+  });
+
   it('handed over: nothing to seed', async () => {
     await seed({ enabled: true, session: SUPER } as never);
     const r = await phone('GET', '/api/agent/sessions?of=desktop');

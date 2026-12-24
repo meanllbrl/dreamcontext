@@ -31,7 +31,7 @@ describe('phone drawer (AC9) = the new shell\'s drawer', () => {
     expect(chrome).toMatch(/const openChatRow = useCallback\(\(vault: string, row: HomeRow\) => \{\s*void trackedIntent\(vault, \{ kind: 'open-chat', row \}\);/);
     expect(surface).toMatch(/else if \(plan\.kind === 'adopt'\) \{ setSuperView\('panes'\); adoptLiveChat\(plan\.chat\); \}/);
     expect(surface).toMatch(/const adoptLiveChat = useCallback\(\(chat: LiveChatWire\) => \{\s*resumePastSession\([\s\S]*?'1'\)/);
-    expect(surface).toMatch(/spawn\(bypass, past\.id, true, 'chat', '', '', true, '', false, '', false, DEFAULT_CHAT_MODE, '', '', reattach\)/);
+    expect(surface).toMatch(/reattach \|\| kept \? spawn\(kept \? kept\.bypass : bypass, past\.id, true, 'chat', [^;]*?'', reattach\) :/);
     expect(surface).toMatch(/createChatSession\(vault \?\? '', [\s\S]{0,200}origin, null, reattach, lean, mirror\)/);
   });
 

@@ -276,6 +276,9 @@ export interface DeviceChats {
   /** The live read has answered (always true where nothing is read): the waiting toast's
    *  baseline. Nothing waits for it: every chosen project may start a chat at once. */
   liveAnswered: boolean;
+  /** The rows are the Mac's present word: not the phone's kept copy, nor a list from before the
+   *  phone went away or lost the Mac. */
+  current?: boolean;
   /** Conversations History must not list here: running, draining, or a Super's or its child's. */
   hiddenIds: ReadonlySet<string>;
   /** Each project's members (`live-chats` `members`), for the phone's Ekip rows. */
