@@ -2,6 +2,16 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.14] - 2026-12-24
+
+Local build: phone notifications and chat rows, more lines in your language, and idle test servers that give memory back.
+
+- **A pressed phone notification opens the live chat**, also with the app closed, never a dead copy of it. The notification shows who it is from.
+- **Every chat row on the phone has its last line and time**, also a chat the Mac does not run or reopened. The older-server notice moves the page down instead of covering the header.
+- **More Slack, Telegram, hands-free and terminal lines speak the reader's language.**
+- **A test server an idle chat left unused is closed when memory is short.** The agent is told once which one.
+- **The review gate reads a reviewer's verdict however it is delivered.** A passed job is no longer sent back, and a failed one is no longer missed.
+
 ## [0.50.13] - 2026-12-24
 
 Local build: the Threads boxes and side menu, and more of the phone in your language.
