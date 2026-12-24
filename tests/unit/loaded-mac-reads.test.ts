@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -207,6 +207,34 @@ describe('opening a chat while `ps` hangs', () => {
     expect(await awaitTwinsGone(root, A, '', 0, o)).toBe(false);
     expect(seen.reads).toBe(1);
     theirs();
+  });
+
+  it('a brand-new chat opens at once, also behind another chat\'s slow look; one a server has open is looked for', async () => {
+    const root = join(dir, '_dream_context');
+    mkdirSync(join(root, 'state'), { recursive: true });
+    const { seen, runPs } = slowPs(60, copyOf(B).replace('--resume', '--session-id'));
+    const o = { ...deps, runPs, transcriptOf: () => null, lookMs: 20 };
+    const other = awaitTwinsGone(root, A, '', 0, o); // another chat's look is in flight
+    expect(await awaitTwinsGone(root, '', B, 0, { ...o, newGoesAhead: true })).toBe(true);
+    expect(seen.reads).toBe(1); // only the other chat's
+    expect(await other).toBe(false);
+    // A headless start does not take that way: its first turn may run elsewhere, unwritten yet.
+    expect(await awaitTwinsGone(root, '', B, 0, { ...o, lookMs: 1_000 })).toBe(false);
+    _resetTwinLooksForTests();
+    const theirs = noteOwnChatStart(root, [B]);
+    expect(await awaitTwinsGone(root, '', B, 0, { ...o, lookMs: 1_000, newGoesAhead: true })).toBe(false);
+    theirs();
+  });
+
+  it('a mark a killed server left long ago is cleared', () => {
+    const root = join(dir, '_dream_context');
+    mkdirSync(join(root, 'state'), { recursive: true });
+    noteOwnChatStart(root, [A]); // never ends: its server was killed
+    const mark = join(root, 'state', '.agent-session-map', `${A}.open`);
+    const old = Date.now() / 1000 - 31 * 24 * 3600;
+    utimesSync(mark, old, old);
+    noteOwnChatStart(root, [B])();
+    expect(existsSync(mark)).toBe(false);
   });
 
   it('a `ps` that never exits is given up on at its deadline', async () => {

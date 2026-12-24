@@ -108,6 +108,10 @@ export interface TwinDeps {
   /** The longest this caller stands waiting for one slow look (absent = until it ends). Past it
    *  the answer is false ("ask again") and the look goes on for the next ask. */
   lookMs?: number;
+  /** A window's or the phone's open: a brand-new chat goes ahead at once ({@link neverRan}). The
+   *  headless starts do not say this: a Super's record names its id before its first turn ran, so
+   *  they look even when nothing knows the id yet. */
+  newGoesAhead?: boolean;
 }
 
 /** The table, asked twice before giving up: one slow `ps` must not let a twin spawn. */
@@ -321,6 +325,13 @@ function lastRanHere(contextRoot: string, id: string, ids: readonly string[], tr
   return writtenAt !== null && writtenAt <= at + OWN_EXIT_GRACE_MS;
 }
 
+/** A new chat's own id that nothing knows: no transcript, no server has it open, no look saw it. So
+ *  there is no copy to wait for, and an open that carries the chat's first words (their ticket works
+ *  once) is never turned away over a slow process table. */
+function neverRan(contextRoot: string, ids: readonly string[], transcriptOf: (root: string, id: string) => string | null): boolean {
+  return !ids.some((id) => doubted.has(id) || openMarkAt(contextRoot, id) !== null) && lastWrittenAt(contextRoot, ids, transcriptOf) === null;
+}
+
 /** Tests only. */
 export function _resetTwinLooksForTests(): void { flying = null; queued = null; landed = null; ownExits.clear(); doubted.clear(); }
 
@@ -339,6 +350,7 @@ export async function awaitTwinsGone(contextRoot: string, resumeId: string, sess
   const ids = resumeIds(contextRoot, resumeId, sessionId);
   if (!ids.length) return true;
   if (resumeId && !sessionId && lastRanHere(contextRoot, resumeId, ids, deps.transcriptOf ?? liveTranscriptPath)) return true;
+  if (!resumeId && deps.newGoesAhead && neverRan(contextRoot, ids, deps.transcriptOf ?? liveTranscriptPath)) return true;
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((m: string) => console.warn(m));
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); }));

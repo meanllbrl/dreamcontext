@@ -2543,7 +2543,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
       // It is waited for, never ended (orphan-chats.ts): one look, and while it runs this open is
       // refused at once; the window's reconnect backoff (1-30 s) is the wait, so no open is held
       // past the client's 15 s connect timeout (review r2).
-      if (!adoptable && (resumeId || sessionId) && !(await awaitTwinsGone(join(projectRoot, '_dream_context'), resumeId, sessionId, WINDOW_TWIN_WAIT_MS, { lookMs: WINDOW_LOOK_MS }))) {
+      if (!adoptable && (resumeId || sessionId) && !(await awaitTwinsGone(join(projectRoot, '_dream_context'), resumeId, sessionId, WINDOW_TWIN_WAIT_MS, { lookMs: WINDOW_LOOK_MS, newGoesAhead: true }))) {
         settleSupersede(false); releaseOpening(); rejectUpgrade(socket, 409); return;
       }
 

@@ -340,13 +340,24 @@ export function resolveAgentSession(contextRoot: string, tabId: string): string 
   return current;
 }
 
+/** How long a mark nobody took away is kept. */
+const OPEN_MARK_MAX_MS = 30 * 24 * 60 * 60_000;
 /** The mark that some server has a chat process open on this conversation right now
  *  (server/orphan-chats.ts), beside the map's entries: machine-local, never in git. */
 const openMark = (contextRoot: string, id: string): string => join(mapDir(contextRoot), `${id}.open`);
 
 export function writeOpenMark(contextRoot: string, id: string, token: string): void {
   if (!UUID_RE.test(id)) return;
-  try { if (ensureMapDir(contextRoot)) writeFileSync(openMark(contextRoot, id), token, 'utf-8'); } catch { /* best-effort: the process table still knows */ }
+  try {
+    const dir = ensureMapDir(contextRoot);
+    if (!dir) return;
+    writeFileSync(openMark(contextRoot, id), token, 'utf-8');
+    // A server that was killed leaves its marks: the old ones go here.
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.open')) continue;
+      try { const p = join(dir, f); if (Date.now() - statSync(p).mtimeMs > OPEN_MARK_MAX_MS) unlinkSync(p); } catch { /* gone meanwhile */ }
+    }
+  } catch { /* best-effort: the process table still knows */ }
 }
 
 /** Takes the mark away only while it is still this child's. */
