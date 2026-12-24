@@ -1791,6 +1791,13 @@ const index = new Map<string, IndexEntry>();
  *  saw a different value when it started is older than the index and is not indexed. */
 const generation = new Map<string, number>();
 
+/** One super's {@link generation} now: a reader that keeps what it read compares it before and
+ *  after, so a slow read never replaces a newer record it kept (inbox.ts `readHead`). */
+export function superGeneration(rootOrKey: string): number {
+  const { root, superId } = splitSuperRoot(rootOrKey);
+  return generation.get(superKey(root, superId)) ?? 0;
+}
+
 /** Notes delivered and cleared in memory whose persist has not finished: key → session →
  *  the note that was delivered. Until that persist lands, disk still holds the note, so NO
  *  index of the vault — a read, another locked write that loaded it, the boot prime — may put
