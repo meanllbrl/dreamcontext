@@ -2,7 +2,7 @@
  * Send while the Mac is asleep (plan pwa-liquid-glass D13): on the glass phone a message written
  * while the chat's socket is down is parked in the chat's own queue with `steerWhenPossible`,
  * drawn as the queued row (which the disc's "unsent" count reads), and drained on reconnect by
- * the existing queue. The Mac's composer is unchanged: parking is the glass phone's only.
+ * the existing queue. The Mac parks the same way only while its chat connects (sohbet-yarim).
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -13,13 +13,13 @@ const disc = readFileSync('dashboard/src/components/phone/PhoneMacDisc.tsx', 'ut
 
 describe('parking a message while the Mac is away', () => {
   it('only the glass phone parks, and only with the socket down and the chat not gone', () => {
-    expect(composer).toMatch(/const parkable = glass && !connected && !unavailable;/);
+    expect(composer).toMatch(/const parkable = !connected && !unavailable && \(glass \|\| session\.status === 'connecting'\);/);
     expect(composer).toMatch(/const canWrite = canCompose \|\| parkable;/);
   });
   // sohbet-anlik-acilis: parked as his outbox bubble (drawn at once), sent on reconnect.
   it('Send while parked goes to the queue with steerWhenPossible as his outbox bubble, then the field clears', () => {
-    expect(composer).toMatch(/if \(parked && !isConnected\) \{ deliver\(\(\) => enqueue\(\{ steerWhenPossible: true, outbox: true \}\)\); sent\(\); return done\(true\); \}/);
-    expect(composer).toMatch(/const enqueue = \(opts\?: \{ steerWhenPossible: true; outbox\?: true \}\): void => \{ session\.enqueue\(message, opts\); onQueued\?\.\(\); \};/);
+    expect(composer).toMatch(/if \(parked && !isConnected\) \{\s*let waits = true;\s*deliver\(\(\) => void \(waits = enqueue\(\{ steerWhenPossible: true, outbox: true \}\) !== false\)\);\s*if \(!waits\) return done\(false\);\s*sent\(\);\s*return done\(true\);\s*\}/);
+    expect(composer).toMatch(/const enqueue = \(opts\?: \{ steerWhenPossible: true; outbox\?: true \}\): void \| boolean => \{ const took = session\.enqueue\(message, opts\); if \(took !== false\) onQueued\?\.\(\); return took; \};/);
   });
   it('the field and Send stay usable while parked (canWrite), the Mac keeps canCompose', () => {
     expect(composer).toMatch(/const disabled = !canWrite;/);

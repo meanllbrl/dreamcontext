@@ -320,7 +320,7 @@ describe('ONE scroll owner in the Super pane', () => {
     expect(session).toMatch(/\.\.\.\(draining \? \{ queued: true as const \} : \{\}\)/);
     expect(session).toMatch(/draining = true;\n\s+try \{ flushOne\(\); \} finally \{ draining = was; \}/);
     // Every Composer enqueue goes through the one helper that tells the pane.
-    expect(composer).toMatch(/const enqueue = \(opts\?: \{ steerWhenPossible: true; outbox\?: true \}\): void => \{ session\.enqueue\(message, opts\); onQueued\?\.\(\); \};/);
+    expect(composer).toMatch(/const enqueue = \(opts\?: \{ steerWhenPossible: true; outbox\?: true \}\): void \| boolean => \{ const took = session\.enqueue\(message, opts\); if \(took !== false\) onQueued\?\.\(\); return took; \};/);
     expect(composer.match(/session\.enqueue\(message/g)).toHaveLength(1);
     expect(pane).toMatch(/onQueued=\{onQueued\}/);
   });

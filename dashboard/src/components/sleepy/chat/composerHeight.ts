@@ -174,12 +174,13 @@ export function fieldContentHeight(ta: MeasurableField, border: number, last: nu
  * height would need a second frame to converge. Called only when a chip row changes or the
  * pane resizes; the keystroke path reuses the last figure.
  */
-export function measureBodyChrome(body: HTMLElement, fieldRow: HTMLElement): number {
+export function measureBodyChrome(body: HTMLElement, fieldRow: HTMLElement, unstyledPad = 0): number {
   const cs = getComputedStyle(body);
   const px = (v: string) => parseFloat(v) || 0;
   const gap = px(cs.rowGap) || px(cs.gap);
   const kids = Array.from(body.children) as HTMLElement[];
-  let extra = px(cs.paddingTop) + px(cs.paddingBottom);
+  // In a container that is not in the page yet no style resolves: `unstyledPad` stands in.
+  let extra = px(cs.paddingTop) + (cs.paddingBottom === '' ? unstyledPad : px(cs.paddingBottom));
   // Out-of-flow kids (the screen-reader mirror of the chips) take no room and no flex gap.
   const flow = kids.filter((kid) => kid === fieldRow || getComputedStyle(kid).position !== 'absolute');
   flow.forEach((kid, idx) => {

@@ -1522,7 +1522,9 @@ export function Composer({
   };
   const bodyChrome = (body: HTMLElement, row: HTMLElement): number => {
     if (needChromeRef.current || chromeRef.current == null) {
-      chromeRef.current = measureBodyChrome(body, row);
+      // The Super's waiting chat and the live one that takes its place in the same frame: the
+      // stylesheet's 8px, or the box opens 8px short and moves once homed (sohbet-yarim).
+      chromeRef.current = measureBodyChrome(body, row, session.waits || session.tookOver ? 8 : 0);
       needChromeRef.current = false;
     }
     return chromeRef.current;
@@ -1729,12 +1731,13 @@ export function Composer({
   const canCompose = connected && !unavailable;
   // The phone's glass face (plan pwa-liquid-glass D13): with the chat's socket down (the Mac
   // asleep, the link waking) a message is still written and parked in the chat's own queue,
-  // which sends it when the socket returns. The Mac keeps its gate: nothing changes there.
+  // which sends it when the socket returns. On the Mac the same while its chat CONNECTS (an opening
+  // chat, a return): the box is his from the first frame and the row goes on the open edge.
   const glass = usePhoneGlass();
   minLinesRef.current = glass ? 1 : undefined;
   // The face changing (a rotation into or out of glass) re-measures with the new floor.
   useLayoutEffect(() => { resizeRef.current(); }, [glass]);
-  const parkable = glass && !connected && !unavailable;
+  const parkable = !connected && !unavailable && (glass || session.status === 'connecting');
   const canWrite = canCompose || parkable;
 
   // Polled only until the stream has supplied usage of its own (`lastResult`): from then on
@@ -2571,7 +2574,9 @@ export function Composer({
   /** A voice bubble in the chat already says what this take is doing: the box says it no more. */
   const bubbleSaysIt = !!voice.audio && voice.audio === bubbleAudio && (voice.state === 'transcribing' || voice.state === 'garbled' || voice.state === 'error');
   // After the effect that publishes the bubbles: a take that became one is on the bus before this lets go.
-  const holdsTake = !bubbleSaysIt && (voice.state === 'recording' || voice.state === 'transcribing' || (!!voice.audio && (voice.state === 'garbled' || voice.state === 'error')));
+  // A waiting chat (`waits`) is held only while the take runs: one that failed is kept with its
+  // recording and offered again in the live chat, which must not wait for it.
+  const holdsTake = !bubbleSaysIt && (voice.state === 'recording' || voice.state === 'transcribing' || (!session.waits && !!voice.audio && (voice.state === 'garbled' || voice.state === 'error')));
   useEffect(() => { session.holdsTake?.(holdsTake); }, [session, holdsTake]);
   /** The recorder's one line for a streamed take. */
   const recStatus = !voice.link ? null
@@ -3361,7 +3366,7 @@ export function Composer({
     // (`sendVia`: a member channel), a slash command, or a draft that still holds an app's prefill.
     const prefill = prefilledRef.current;
     const own = slash || (prefill && text.includes(prefill)) ? '' : ownWords(text);
-    const enqueue = (opts?: { steerWhenPossible: true; outbox?: true }): void => { session.enqueue(message, opts); onQueued?.(); };
+    const enqueue = (opts?: { steerWhenPossible: true; outbox?: true }): void | boolean => { const took = session.enqueue(message, opts); if (took !== false) onQueued?.(); return took; };
     const deliver = (fn: () => void): void => {
       if (own) armTypedSend(message, own);
       try { fn(); } finally { disarmTypedSend(); }
@@ -3369,7 +3374,13 @@ export function Composer({
     if (sendVia) { const ok = !!sendVia(message); if (ok) sent(); return done(ok); }
     // The socket is down on the phone (D13): parked and sent on reconnect, drawn meanwhile as his
     // sent bubble from this frame (`outbox`, sohbet-anlik-acilis), never a row of the queue strip.
-    if (parked && !isConnected) { deliver(() => enqueue({ steerWhenPossible: true, outbox: true })); sent(); return done(true); }
+    if (parked && !isConnected) {
+      let waits = true;
+      deliver(() => void (waits = enqueue({ steerWhenPossible: true, outbox: true }) !== false));
+      if (!waits) return done(false);
+      sent();
+      return done(true);
+    }
     let refused = false;
     deliver(() => {
       if (mode === 'queue') enqueue();
@@ -3794,8 +3805,8 @@ export function Composer({
             // Blank while the meter has the slot: two things in one place, one of them a
             // sentence about how to start something that has already started.
             // The phone's glass row (D15) is one line beside its buttons: the short forms, no key hints.
-            // On the phone the box takes words with the socket down (`parkable`), so it never says
-            // "Connecting…": a lost link is said once, over the chat.
+            // On the phone, and on the Mac while its chat connects, the box takes words with the socket
+            // down (`parkable`), so it never says "Connecting…": a lost link is said once, over the chat.
             data-link={connected ? 'open' : 'down'}
             placeholder={meterPhase && !meterAway ? '' : !connected && !parkable ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy && (busyPlaceholder || !glass) ? busyPlaceholder ?? `${speaker} is working — ⏎ queues your next message…` : idlePlaceholder ?? (glass ? `Message ${speaker}…` : `Message ${speaker}…   ·   "/" for skills`)}
             value={draft}

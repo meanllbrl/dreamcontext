@@ -29,6 +29,11 @@ export interface ComposerHost {
   readonly tool?: string;
   /** A turn runs right now. */
   readonly busy?: boolean;
+  /** Where the transport stands. `connecting` ⇒ a send is held and goes on the open edge. */
+  readonly status?: string;
+  /** The Super's chat before its record is confirmed, and the live one that took its place. */
+  readonly waits?: true;
+  readonly tookOver?: true;
   /**
    * Stable id for everything keyed by CONVERSATION rather than by component: the attachment
    * chips and reply quote in `composerScratch`, and the session-stats poll.
@@ -99,7 +104,8 @@ export interface ComposerHost {
    * a turn) can implement them as no-ops that are never called.
    */
   steer(text: string): boolean;
-  enqueue(text: string, opts?: { steerWhenPossible?: boolean }): void;
+  /** `false` = refused, as for {@link send}: a waiting chat whose live one already took over. */
+  enqueue(text: string, opts?: { steerWhenPossible?: boolean }): void | boolean;
   interrupt(): void;
   /**
    * Silence spoken audio and bank the browser's autoplay activation, both synchronously.
