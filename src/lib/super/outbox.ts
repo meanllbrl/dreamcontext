@@ -210,9 +210,10 @@ export async function keepWorkAcrossRelaunch(contextRoot: string, children: read
   return added;
 }
 
-/** Does a kept line of the server's own ("go on", "your step runs on") still wait for this child? */
-export async function relaunchTextWaits(contextRoot: string, child: string): Promise<boolean> {
-  return (await readOutbox(contextRoot)).some((i) => i.child === child && RELAUNCH_TEXTS.has(i.text));
+/** Does something the SERVER sends still wait for this child: a line of its own ("go on", "your
+ *  step runs on") or a message it kept because the child was still coming up? Its turn is ahead. */
+export async function serverKeptWaits(contextRoot: string, child: string): Promise<boolean> {
+  return (await readOutbox(contextRoot)).some((i) => i.child === child && (i.boot === SERVER_KEPT_BOOT || RELAUNCH_TEXTS.has(i.text)));
 }
 
 /**

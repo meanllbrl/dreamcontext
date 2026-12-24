@@ -33,7 +33,7 @@ import { _setOpenLogHomeForTests } from '../../src/lib/window-open-log.js';
 import { _setHeadlessChildStartForTests } from '../../src/server/headless-child.js';
 import { registerLiveChat, unregisterLiveChat, type LiveChatEntry } from '../../src/server/routes/agent-chat-live.js';
 import { _resetStartClaimsForTests } from '../../src/lib/super/start-claim.js';
-import { STEP_LEFT_TEXT, _resetSuperOutbox, keepWorkAcrossRelaunch, pumpOutbox, readOutbox } from '../../src/lib/super/outbox.js';
+import { STEP_LEFT_TEXT, _resetSuperOutbox, addToOutbox, keepWorkAcrossRelaunch, pumpOutbox, readOutbox } from '../../src/lib/super/outbox.js';
 
 describe('super resume reopens without a sleeping window', () => {
   let dir: string;
@@ -145,6 +145,8 @@ describe('super resume reopens without a sleeping window', () => {
       expect(headless).toHaveLength(0);
       expect(commands().filter((f) => f.verb === 'resume')).toHaveLength(0);
       expect((await readOutbox(root)).map((i) => [i.child, i.text])).toEqual([['c1', 'read devam.md']]);
+      // Review: its next turn is that message, so its idle start is no `done`.
+      expect((await readSuperState(root)).children.c1.resuming).toEqual(expect.any(Number));
     } finally { noteResuming('c1', false); }
   });
 
@@ -163,6 +165,12 @@ describe('super resume reopens without a sleeping window', () => {
     await keepWorkAcrossRelaunch(root, ['c1'], Date.now(), STEP_LEFT_TEXT);
     await resume({ child: 'c1' });
     expect((await readSuperState(root)).children.c1).toMatchObject({ row: 'working', resuming: expect.any(Number) });
+  });
+
+  it('review: a send kept before the resume wrote an ENDED child back: the resume marks it working on that turn', async () => {
+    await addToOutbox(root, 'c2', 'read devam.md', Date.now(), { server: true });
+    await resume({ child: 'c2' });
+    expect((await readSuperState(root)).children.c2).toMatchObject({ row: 'working', resuming: expect.any(Number) });
   });
 
   it('review: another turn (his card, a send) does not make the kept step line moot, its own arrival does', async () => {

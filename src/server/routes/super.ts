@@ -162,7 +162,7 @@ import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome
 import { findChildShells, signalShells, type ClosedShell, type FoundShells } from '../child-shells.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
 import { SUCCESSOR_STOP_TEXT, ownershipWarnings, succeedChild } from '../../lib/super/succession.js';
-import { addToOutbox, keepFirstPrompt, relaunchTextWaits } from '../../lib/super/outbox.js';
+import { addToOutbox, keepFirstPrompt, serverKeptWaits } from '../../lib/super/outbox.js';
 import { cachedLeftovers, defaultPlaces, diskUsage, forgetLeftovers, scanTestTmp } from '../../lib/super/disk-leftovers.js';
 import { heldBranches, lastAutoClean, lockedRound, oldRunScratch, startAutoClean, startCleanJob } from '../../lib/super/auto-clean.js';
 import { planBranchPrune } from '../../lib/super/branch-prune.js';
@@ -341,6 +341,12 @@ function storeRefusal(res: ServerResponse, err: unknown): void {
  *  the message sat behind the child's open question until he answered it. Last in the answer, so
  *  a `tail` of it still shows this line. */
 export const SEND_QUEUED_WAITS = 'NOT read yet: the child is stopped on an open question or permission card, and your message goes in only after that card is answered. Never tell the owner the job has it or works on it: say it waits until that card is answered. A question the brief and the project settle: answer it yourself with `dreamcontext super answer`; a permission handed to you: `dreamcontext super allow`. Your message goes in right after.';
+/** A message the server keeps is this child's next turn: its row stays `working` until that turn
+ *  ran, so its idle start is never read as `done` with the reply it gave before. Not on a child
+ *  whose resume has not written it back yet (ended, gone): that write reads the outbox itself. */
+function markKeptTurn(x: SuperChild): void {
+  if (x.endedAt === undefined && x.row !== 'gone' && x.row !== 'done') x.resuming = Date.now();
+}
 /** The same for a child whose resume is still on its way. */
 export const SEND_RESUMING_WAITS = 'NOT read yet: the child is still coming back from its resume. Your message is kept and goes in by itself once it is up; do not send it again (only if an event=start-failed says the resume failed: resume it, then send it again). Never tell the owner the job has it yet.';
 
@@ -4032,7 +4038,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!isLiveChat(child) && isResuming(child)) {
       await addToOutbox(superKey(c.who.contextRoot, c.superId), child, text, Date.now(), { server: true });
       const sentAt = Date.now();
-      await writeSuper(c.who.contextRoot, callerSuper(c), (s) => { const x = s.children[child]; if (x) x.sentAt = sentAt; })
+      await writeSuper(c.who.contextRoot, callerSuper(c), (s) => { const x = s.children[child]; if (x) { x.sentAt = sentAt; markKeptTurn(x); } })
         .catch((err) => console.warn(`[super] could not stamp ${child}'s send: ${(err as Error).message}`));
       await markOwnersJob(c, child, b);
       ok(res, { child, delivered: 'queued', waits: SEND_RESUMING_WAITS });
@@ -4892,8 +4898,8 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const used = usedSettings(r.result, { mode, model, effort });
       let container: string | null = null;
       let startError: string | null = null;
-      // A kept line tells it to pick its work up: working until that turn runs, never `done` before.
-      const goesOn = await relaunchTextWaits(resumeKey, child).catch(() => false);
+      // A kept line or message is its next turn: working until that turn runs, never `done` before.
+      const goesOn = await serverKeptWaits(resumeKey, child).catch(() => false);
       const after = await writeSuper(root, c.superId, (s) => {
         const x = s.children[child];
         if (!x) return;
@@ -4912,6 +4918,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         if (policyCtx?.policy) x.context = { ...policyCtx, policy: { ...policyCtx.policy, model: used.model ?? policyCtx.policy.model, effort: used.effort ?? policyCtx.policy.effort } };
         container = ensureChatContainer(s, child, x.brief, true);
       });
+      // A `super send` kept between that read and this write found the child still ended, so it
+      // could not mark it itself.
+      if (!startError && !goesOn && await serverKeptWaits(resumeKey, child).catch(() => false)) {
+        await writeSuper(root, c.superId, (s) => { const x = s.children[child]; if (x) markKeptTurn(x); });
+      }
       if (startError) void pumpSuper(root, c.superId); else if (!isLiveChat(child)) expectChild(root, child);
       await markOwnersJob(c, child, b, turnAtCall);
       const asked = { mode: str(b.mode), model: str(b.model), effort: str(b.effort) };
