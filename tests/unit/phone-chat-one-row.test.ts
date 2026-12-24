@@ -119,7 +119,7 @@ describe('a member\'s chat opens at once', () => {
     const watcher = surface.slice(surface.indexOf("The member mirror's first attach"), surface.indexOf('const phoneToastEl'));
     expect(watcher).toContain('dropMemberMirrorTab(phoneMirror.session)');
     expect(watcher).not.toContain('closeSessionById(meta.id)');
-    expect(open).toMatch(/wakingMirrorsRef\.current\.add\(known\);[\s\S]*?finally \{\s*if \(known\) wakingMirrorsRef\.current\.delete\(known\);/);
+    expect(open).toMatch(/wakingMirrorsRef\.current\.add\(known\);[\s\S]*?finally \{\s*window\.clearTimeout\(sayStarting\);\s*if \(known\) \{ wakingMirrorsRef\.current\.delete\(known\);/);
   });
 });
 
