@@ -22,7 +22,7 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = process.env.OUT || join(REPO, 'tmp', 'verify', 'phone-ekran-kayma');
 const LABEL = process.env.LABEL || 'sonra';
 mkdirSync(OUT, { recursive: true });
-const NAMES = ['kader-matematik', 'Genevous', 'Kader-finance', 'Rovo'];
+const NAMES = ['orchard-math', 'Meridian', 'Harbor-finance', 'Lumen'];
 const LAST = NAMES.at(-1);
 
 const app = await openApp({ suite: 'phone-ekran-kayma' });
