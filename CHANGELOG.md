@@ -2,6 +2,15 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.15] - 2026-12-24
+
+Local build: the Mac recorder, a phone that opens on a busy Mac, and jobs and questions that no longer get stuck.
+
+- **A voice take on the Mac can be locked, paused, cancelled and sent**, from the composer or the notch. The take is written to disk while you speak, and one left unfinished is offered back once in its own chat.
+- **A chat opens on the phone while the Mac is busy.** The phone says the Mac is reachable and the chat is opening. A member's chat that lost its process comes back by itself, and a message just written stays on screen.
+- **A job waiting for a heavy step is not closed as idle.** A step left behind wakes a stopped Super.
+- **A teammate's question in Slack starts with an eyes reaction and never ends unanswered.**
+
 ## [0.50.14] - 2026-12-24
 
 Local build: phone notifications and chat rows, more lines in your language, and idle test servers that give memory back.
