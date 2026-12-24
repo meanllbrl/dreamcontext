@@ -2,6 +2,12 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.18] - 2026-12-24
+
+Local build: a Telegram message no longer arrives twice after a restart.
+
+- **A Telegram message already delivered to the Super no longer comes a second time** when the app starts or the Mac wakes.
+
 ## [0.50.17] - 2026-12-24
 
 Local build: a waiting question on the phone is answered in its own post, and the Super chat opens whole.
