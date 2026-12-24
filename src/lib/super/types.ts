@@ -2047,6 +2047,9 @@ export interface SuperOwed {
   request?: string;
   room?: string;
   result?: string;
+  /** A `room` debt of the request itself (slack-cevapsiz): a person's request reached the Super and
+   *  no `room say` has answered it yet. Closed as any `room` debt. */
+  asked?: true;
   /** A `step` debt: where he wants it, where it stands, and what nobody looked at. */
   target?: WhereTarget;
   where?: WhereAt;

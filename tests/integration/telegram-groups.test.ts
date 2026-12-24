@@ -368,7 +368,7 @@ describe('a room turn (D4, D5, criterion 3)', () => {
     tg.push(TOKEN, groupMsg(CAN, 'peki ya bu?', { extra: { reply_to_message: { message_id: 1, from: { id: 123456, is_bot: true } } } }));
     await vi.waitFor(() => expect(groupTexts()).toContain('Tamam.'), { timeout: 5000 });
     for (const c of groupSends()) {
-      expect(['sendMessage', 'sendChatAction']).toContain(c.method);
+      expect(['sendMessage', 'sendChatAction', 'setMessageReaction']).toContain(c.method);
       expect(c.params.reply_markup).toBeUndefined();
     }
   });
@@ -438,11 +438,16 @@ describe('a room turn (D4, D5, criterion 3)', () => {
     expect(String(lastCard().params.text)).toContain('yabancı soru');
   });
 
-  it('anything but the schema answer tells the group it could not answer, and makes no request', async () => {
-    answers.push('garbage');
+  it('anything but the schema answer, twice: the question waits on the owner\'s card and the group hears once that it was passed on', async () => {
+    answers.push('garbage', 'garbage');
     tg.push(TOKEN, groupMsg(CAN, 'ne?', { at: true }));
-    await vi.waitFor(() => expect(groupTexts()).toContain('Şu an cevap veremedim.'), { timeout: 5000 });
-    expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests).toEqual([]);
+    const passed = () => groupTexts().filter((t) => t.startsWith('Bu soruyu henüz cevaplayamadım.'));
+    await vi.waitFor(() => expect(passed()).toHaveLength(1), { timeout: 5000 });
+    expect(passed()[0]).toMatch(/ilettim, cevap buraya gelecek\.$/);
+    expect(calls).toHaveLength(2);
+    expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests).toMatchObject([{ status: 'open', unanswered: true }]);
+    expect(String(lastCard().params.text)).toContain('ne?');
+    expect(groupTexts()).not.toContain('Şu an cevap veremedim.');
   });
 
   it('a member\'s owner-only command gets one fixed line; the owner\'s answers in his private chat (D8)', async () => {
@@ -459,7 +464,7 @@ describe('a room turn (D4, D5, criterion 3)', () => {
   it('a line answers in the message\'s language: English to an English question, a file with no words in English', async () => {
     answers.push('garbage', 'garbage');
     tg.push(TOKEN, groupMsg(CAN, 'what is our DAU this week?', { at: true }));
-    await vi.waitFor(() => expect(groupTexts()).toContain("I couldn't answer just now."), { timeout: 5000 });
+    await vi.waitFor(() => expect(groupTexts().some((t) => /^I couldn't answer this yet\. I passed it to .+; the answer will come here\.$/.test(t))).toBe(true), { timeout: 5000 });
     tg.push(TOKEN, groupMsg(OWNER, '', { extra: { document: { file_id: 'big', file_size: 30 * 1024 * 1024 }, reply_to_message: { message_id: 1, from: { id: 123456, is_bot: true, username: BOT } } } }));
     await vi.waitFor(() => expect(groupTexts().some((t) => t.startsWith('This file is over 20 MB'))).toBe(true), { timeout: 5000 });
     expect(groupTexts().filter((t) => !t.startsWith('Bu grup bağlandı')).some((t) => /[ğışİ]/.test(t))).toBe(false);

@@ -56,6 +56,9 @@ const quiet = () => new Promise((r) => setTimeout(r, 80));
 
 function fakeExec(args: string[], opts: ClaudeExecOptions): Promise<ClaudeExecution> {
   calls.push({ args, opts });
+  onExec?.();
+  const bad = raw.shift();
+  if (bad) return Promise.resolve({ spawned: true, timedOut: false, exitCode: 0, stdout: '', stderrTail: '', startedAt: new Date(), finishedAt: new Date(), result: null, ...bad });
   const a = answers.shift() ?? { say: 'Bilmiyorum.' };
   const out = JSON.stringify({ type: 'result', is_error: false, session_id: ROOM_SID, structured_output: a });
   return Promise.resolve({ spawned: true, timedOut: false, exitCode: 0, stdout: out, stderrTail: '', startedAt: new Date(), finishedAt: new Date(), result: null });
@@ -66,6 +69,13 @@ function allow(user: string, label: string, lines: string[]): void {
   writeAccess(scope, { op: 'seen', person, label, carrier: 'slack', where: '#urun' }, { owner: false, via: 'observed' }, home);
   for (const l of lines) expect(writeAccess(scope, { op: 'add-line', person, kind: 'grant', text: l }, { owner: true, via: 'page' }, home).ok).toBe(true);
 }
+
+/** Runs that end without an answer, before `answers`; the log lines they leave. */
+let raw: Partial<ClaudeExecution>[] = [];
+let logs: string[] = [];
+let onExec: (() => void) | null = null;
+/** The messages a 👀 landed on, by ts. */
+const reactions = () => slack.calls.filter((c) => c.method === 'reactions.add').map((c) => String(c.params.timestamp));
 
 /** What each turn carried beside its text (`own`, `ownVia`): the owner-words ledger's input. */
 let metas: Array<{ own?: string; ownVia?: string }> = [];
@@ -134,11 +144,11 @@ beforeEach(async () => {
   forgetHeldSlackHashes();
   tg = new FakeTelegram();
   tg.addBot(TOKEN, BOT);
-  answers = []; calls = []; banners = [];
+  answers = []; calls = []; banners = []; raw = []; logs = []; onExec = null;
   scopeSays = () => ({ kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside', domains: ['data'] });
   egressSays = () => ({ pass: true, why: '' });
   hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300 });
-  rooms = wireTelegramRooms(hub, { exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge, fileRoots: () => [project], isGitIgnored: () => false, mcpServers: () => new Map() });
+  rooms = wireTelegramRooms(hub, { log: (l) => logs.push(l), exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge, fileRoots: () => [project], isGitIgnored: () => false, mcpServers: () => new Map() });
   await hub.start();
   writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerLanguage: 'Turkish' }));
   resetSuperIndex();
@@ -651,8 +661,104 @@ describe('a granted domain is never asked again (rule 2juqp6yltw, owner 2026-12-
     await slack.say(CH, msg('U0CAN', '<@U0BOTA> web appte retention tablosu hazırla', ts(1)));
     await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
     expect(openCards(scope, home)).toEqual([]);
-    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('Tamam, bakıyorum.'), { timeout: 5000 });
-    expect(postsBy(appId).map((p) => p.text).some((t) => t.includes('onayladı'))).toBe(false);
+    // 👀 on the person's own message, as on the owner's, never the line (owner 2026-12-24).
+    await vi.waitFor(() => expect(reactions()).toContain(ts(1)), { timeout: 5000 });
+    await quiet();
+    expect(postsBy(appId)).toEqual([]);
+  });
+
+  describe('a question the room agent cannot answer never ends there (slack-cevapsiz, owner 2026-12-24)', () => {
+    const PASSED = 'Bu soruyu henüz cevaplayamadım. Deniz\'e ilettim, cevap bu konuya gelecek.';
+    const lost = { stdout: '', stderrTail: 'No conversation found with session ID: x', exitCode: 1 };
+
+    it('a lost conversation (said on stderr) is answered in a fresh one', async () => {
+      const appId = await install('super', 'acme Super');
+      grantDomain('U0CAN', 'Can', 'data');
+      answers.push({ say: 'Bir.' });
+      await slack.say(CH, msg('U0CAN', '<@U0BOTA> ilk soru ne', ts(1)));
+      await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toEqual(['Bir.']), { timeout: 5000 });
+      raw.push(lost);
+      answers.push({ say: 'İki.' });
+      await slack.say(CH, msg('U0CAN', '<@U0BOTA> ikinci soru ne', ts(2)));
+      await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toEqual(['Bir.', 'İki.']), { timeout: 5000 });
+      expect(calls[1].args).toContain('--resume');
+      expect(calls[2].args).not.toContain('--resume');
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toContain('why=no-session try=1');
+    });
+
+    it('a passing error is tried once more and only one answer goes', async () => {
+      const appId = await install('super', 'acme Super');
+      grantDomain('U0CAN', 'Can', 'data');
+      raw.push({ stdout: '', stderrTail: 'socket hang up', exitCode: 1 });
+      answers.push({ say: 'Tek cevap.' });
+      await slack.say(CH, msg('U0CAN', '<@U0BOTA> dün kaç abone geldi', ts(1)));
+      await vi.waitFor(() => expect(postsBy(appId)).toHaveLength(1), { timeout: 5000 });
+      await quiet();
+      expect(postsBy(appId).map((p) => p.text)).toEqual(['Tek cevap.']);
+      expect(calls).toHaveLength(2);
+      expect(reactions()).toContain(ts(1));
+    });
+
+    it('failed twice in a granted domain: the Super gets it as that person\'s request, the thread hears one line, and the answer is owed until room say', async () => {
+      const appId = await install('super', 'acme Super');
+      grantDomain('U0CAN', 'Can', 'data');
+      const sent = superListens();
+      raw.push({ timedOut: true, exitCode: null }, { stdout: 'x', exitCode: 0 });
+      await slack.say(CH, msg('U0CAN', '<@U0BOTA> dün kaç abone geldi', ts(1)));
+      await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+      expect(sent[0]).toContain('dün kaç abone geldi');
+      expect(sent[0]).toContain('kişisinin izni');
+      // Not his word: no owner words ride with it.
+      expect(metas[0]).toEqual({ own: undefined, ownVia: undefined });
+      await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toEqual([PASSED]), { timeout: 5000 });
+      expect(postsBy(appId)[0].thread).toBe(ts(1));
+      expect(logs.map((l) => /why=(\S+) try=(\d)/.exec(l)!.slice(1).join(' '))).toEqual(['timeout 1', 'bad-output 2']);
+      expect(logs.join(' ')).not.toContain('abone');
+      const [req] = readRoom(scope, 'super', `slack-${CH}`, home).requests;
+      const owed = (await readSuperState(root)).owed ?? [];
+      expect(owed).toMatchObject([{ kind: 'room', asked: true, request: req.id }]);
+      expect(owed[0].closed).toBeUndefined();
+    });
+
+    it('no granted domain (only a line of his): nothing reaches the Super before his Onayla', async () => {
+      const appId = await install('super', 'acme Super');
+      allow('U0CAN', 'Can', ['uygulama metrikleri verilebilir']);
+      const sent = superListens();
+      raw.push(lost, lost);
+      await slack.say(CH, msg('U0CAN', '<@U0BOTA> dün kaç abone geldi', ts(1)));
+      await vi.waitFor(() => expect(openCards(scope, home, { card: 'request' })).toHaveLength(1), { timeout: 5000 });
+      await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toEqual([PASSED]), { timeout: 5000 });
+      expect(sent).toEqual([]);
+    });
+
+    it('a domain refused while it was tried: the answer is judged by the permission as it is now', async () => {
+      await install('super', 'acme Super');
+      grantDomain('U0CAN', 'Can', 'data');
+      onExec = () => { writeAccess(scope, { op: 'domain', person: 'slack:T0ACME:U0CAN', domain: 'data', state: 'refusal' }, { owner: true, via: 'page' }, home); };
+      let kinds: string[] = [];
+      egressSays = (a) => { kinds = a.lines.map((l) => l.kind); return { pass: false, why: 'x' }; };
+      answers.push({ say: 'Kırk.' });
+      await slack.say(CH, msg('U0CAN', '<@U0BOTA> dün kaç abone geldi', ts(1)));
+      await vi.waitFor(() => expect(openCards(scope, home, { card: 'draft' })).toHaveLength(1), { timeout: 5000 });
+      expect(kinds).toEqual(['refusal']);
+    });
+
+    it('a person silenced while it was tried hears nothing and opens nothing, and it is not tried again', async () => {
+      const appId = await install('super', 'acme Super');
+      grantDomain('U0CAN', 'Can', 'data');
+      const sent = superListens();
+      onExec = () => { writeAccess(scope, { op: 'status', person: 'slack:T0ACME:U0CAN', status: 'silent' }, { owner: true, via: 'page' }, home); };
+      raw.push(lost);
+      answers.push({ say: 'Kırk.' });
+      await slack.say(CH, msg('U0CAN', '<@U0BOTA> dün kaç abone geldi', ts(1)));
+      await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 5000 });
+      await quiet();
+      expect(calls).toHaveLength(1);
+      expect(postsBy(appId)).toEqual([]);
+      expect(sent).toEqual([]);
+      expect(openCards(scope, home)).toEqual([]);
+    });
   });
 
   it('a domain not granted keeps the card, and its "Hep yap" grants it for good: the next one in that domain is not asked', async () => {

@@ -30,7 +30,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
-import { executeClaudeDetached, type ClaudeExecution, type ClaudeExecOptions } from '../../lib/automations/runner.js';
+import { executeClaudeDetached, parseClaudeJson, type ClaudeExecution, type ClaudeExecOptions } from '../../lib/automations/runner.js';
 import { accountEnvFor, resolveConfigDir } from '../../lib/claude-accounts.js';
 import { ensureSandbox } from '../../lib/claude-account-sandbox.js';
 import { chatSpawnAccount } from '../../lib/automations/account.js';
@@ -54,7 +54,7 @@ import type { UploadFile } from '../../lib/telegram/transport.js';
 import { voiceAnswer } from '../../lib/telegram/voice-block.js';
 import { cardAbout, closedCardHtml, voiceCaptionHtml } from '../../lib/telegram/system-lines.js';
 import { speakSummary, type SpeakSummaryResult } from '../voice-speak.js';
-import { causeFromError, voiceFailureWhy } from '../../lib/failure-cause.js';
+import { causeFromError, cleanDetail, voiceFailureWhy } from '../../lib/failure-cause.js';
 import { VOICE_DEADLINE_MS } from '../telegram/voice-reply.js';
 import { ROOM_SCHEMA, readRoomAnswer, roomSystemPrompt, roomUserMessage, type RoomAnswer } from '../../lib/telegram/room-prompt.js';
 import {
@@ -67,7 +67,7 @@ import { appChatRefusal } from '../../lib/apps/chat-store.js';
 import { telegramOwnText, type ActiveBinding, type TelegramHub } from '../telegram/hub.js';
 import type { SuperId } from '../../lib/super/types.js';
 import { memberOfSuperId } from '../../lib/super/store.js';
-import type { RoomRequestState } from '../../lib/super/inbox.js';
+import { superRoomAsked, type RoomRequestState } from '../../lib/super/inbox.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
 import { ACCESS_SCOPE_RE, personOf, readAccess, writeAccess, type AccessLine } from '../../lib/access/profiles.js';
 import { coveredByGrants, domainNames, gateVerdict, isDomainId, judgeLines, missingDomains, scopeLines, type DomainId, type DomainMap, type MessageDomain } from '../../lib/access/domains.js';
@@ -181,7 +181,41 @@ export function parseRoomOutput(stdout: string): { answer: RoomAnswer | null; se
   return { answer: null, sessionId, noSession };
 }
 
+/** Why a room run gave no answer (slack-cevapsiz): written to the server's log every time. */
+export type NoAnswerWhy = 'not-started' | 'timeout' | 'no-session' | 'limit' | 'error' | 'bad-output' | 'brain-path';
+export interface NoAnswer { why: NoAnswerWhy; exit?: number | null; ms?: number; detail?: string }
+export interface RoomRun { answer: RoomAnswer | null; sessionId: string | null; noAnswer: NoAnswer | null }
+
+/**
+ * A finished room run read once: its answer, or why there is none. Claude Code says a lost
+ * conversation on STDERR with an empty stdout (measured on 2.1.357), so both streams are read:
+ * reading only stdout left a person whose conversation was gone unanswered on every question.
+ */
+export function readRoomRun(r: ClaudeExecution): RoomRun {
+  const ms = r.finishedAt.getTime() - r.startedAt.getTime();
+  const none = (why: NoAnswerWhy, detail?: string): RoomRun => ({ answer: null, sessionId: null, noAnswer: { why, exit: r.exitCode, ms, ...(detail?.trim() ? { detail: detail.trim() } : {}) } });
+  if (!r.spawned) return none('not-started', r.stderrTail);
+  if (r.timedOut) return none('timeout');
+  const parsed = parseRoomOutput(r.stdout);
+  if (parsed.answer) return { answer: parsed.answer, sessionId: parsed.sessionId, noAnswer: null };
+  if (parsed.noSession || /no conversation found/i.test(r.stderrTail)) return none('no-session');
+  const env = parseClaudeJson(resultLine(r.stdout));
+  if (env.limit) return none('limit');
+  if ((env.parsed && env.isError) || r.exitCode !== 0) return none('error', r.stderrTail || env.result || env.subtype || '');
+  // What it wrote instead is the person's data: only that it had no shape is kept.
+  return none('bad-output');
+}
+
+/** The one log line of a run with no answer: never the question, a secret or the answer's text. */
+export function noAnswerLine(where: { agent: string; room: string }, n: NoAnswer, attempt: number, said: string): string {
+  const detail = n.detail ? cleanDetail(n.detail) : '';
+  const quotes = said.split('\n').map((l) => l.trim()).some((l) => l.length > 3 && detail.includes(l.slice(0, 24)));
+  return `[rooms] no answer: at=${new Date().toISOString()} agent=${where.agent} room=${where.room} why=${n.why} try=${attempt}${n.exit !== undefined ? ` exit=${n.exit}` : ''}${n.ms !== undefined ? ` ms=${n.ms}` : ''}${detail && !quotes ? ` detail="${detail.replace(/"/g, "'")}"` : ''}`;
+}
+
 export interface RoomDeps {
+  /** Where the line of a run with no answer goes (default: the server's log). */
+  log?: (line: string) => void;
   exec?: (args: string[], opts: ClaudeExecOptions) => Promise<ClaudeExecution>;
   /** The brain's real path (default `quickBrainRoot`); null refuses the turn. */
   brain?: (root: string) => string | null;
@@ -215,7 +249,7 @@ const waitsOnOwner = (q: RoomRequest): boolean => (q.status === 'open' || q.stat
 interface RequestGrant { domains: readonly MessageDomain[]; pressed: boolean }
 /** A waiting item of a room, in arrival order: a person's text, their voice note (heard in the
  *  drain), or work an owner's card answer queued behind the room's running turn. */
-type Who = { authorId: number; author: string; personId: string; thread?: string };
+type Who = { authorId: number; author: string; personId: string; thread?: string; msgId?: string };
 type Pending = (Who & { text: string; context?: string; files?: RoomLine['files']; lang?: RoomLang | null }) | (Who & { voice: VoiceNote }) | { job: () => Promise<void> };
 
 interface RoomState {
@@ -332,7 +366,7 @@ export class RoomRunner {
     const voice = msg.voice as VoiceNote | undefined;
     // His own message (his bound Telegram id, never a name): his Super's turn, never the room agent's.
     if (from.id === ab.binding.userId) { this.own(c, msg, from); return; }
-    const who: Who = { authorId: from.id, author: authorLabel(from), personId: tgPerson(from.id) };
+    const who: Who = { authorId: from.id, author: authorLabel(from), personId: tgPerson(from.id), ...(typeof msg.message_id === 'number' ? { msgId: String(msg.message_id) } : {}) };
     // A member's voice note (a reply to the bot) is heard into the turn (D4); never kept anywhere.
     if (!text.trim() && voice?.file_id) { this.queue(c, { ...who, voice }); return; }
     if (!text.trim()) return;
@@ -363,7 +397,7 @@ export class RoomRunner {
     const lang = m.lang !== undefined ? m.lang : roomLang(m.own ?? m.text);
     const context = { lang, ...(m.context?.trim() ? { context: m.context.trim() } : {}), ...(m.files?.length ? { files: m.files } : {}) };
     if (c.isOwner(m.personId)) { this.ownText(c, { authorId: m.authorId ?? 0, author: m.author, text, personId: m.personId, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}), ...(m.own?.trim() ? { own: m.own.trim() } : {}), ...(m.late ? { late: m.late } : {}), ...context }); return; }
-    this.queue(c, { authorId: m.authorId ?? 0, author: m.author, personId: m.personId, text, ...(m.thread ? { thread: m.thread } : {}), ...context });
+    this.queue(c, { authorId: m.authorId ?? 0, author: m.author, personId: m.personId, text, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}), ...context });
   }
 
   /**
@@ -473,7 +507,7 @@ export class RoomRunner {
       if (!heard) continue;
       const lang = roomLang(heard);
       this.noteLang(c, lang);
-      lines.push({ authorId: p.authorId, author: p.author, text: heard, lang, personId: p.personId, ...(p.thread ? { thread: p.thread } : {}) });
+      lines.push({ authorId: p.authorId, author: p.author, text: heard, lang, personId: p.personId, ...(p.thread ? { thread: p.thread } : {}), ...(p.msgId ? { msgId: p.msgId } : {}) });
     }
     return { lines, rest: [] };
   }
@@ -561,7 +595,7 @@ export class RoomRunner {
     const words = asShown(batchWords(batch));
     // Their earlier message already waits on a card: these words join it.
     const waiting = openCards(scope, this.hub.home, { bot: c.agent.key, room: c.key, person: personId, card: 'access' })[0];
-    if (waiting) { updateCard(scope, waiting.id, (x) => { x.words = [...x.words, words]; if (lang) x.lang = lang; }, this.hub.home); return; }
+    if (waiting) { updateCard(scope, waiting.id, (x) => { x.words = [...x.words, words]; if (lang) x.lang = lang; if (last.msgId) x.msgId = last.msgId; }, this.hub.home); return; }
     // Slack (slack-uye-botlari D7): ONE access card per person per project, whichever agents they
     // mention; another room's words do not open a second card, the room hears the owner is asked.
     // These words are not kept (the card answers its own room), so the room promises nothing: it
@@ -571,7 +605,7 @@ export class RoomRunner {
       return;
     }
     const verdict = await this.scopeOf(last.author, p, words);
-    if (p.status === 'asked') { await this.openAccessCard(c, personId, last.author, [words], verdict, p, true, lang, thread); return; }
+    if (p.status === 'asked') { await this.openAccessCard(c, personId, last.author, [words], verdict, p, true, lang, thread, last.msgId); return; }
     await this.dispatch(c, personId, batch, p, verdict, st);
   }
 
@@ -596,7 +630,7 @@ export class RoomRunner {
     if (verdict.kind === 'change') { await this.newRequest(c, batch, verdict.topic, undefined, grant); return; }
     if (verdict.verdict === 'refused') { await c.line(roomSays(batchLang(batch)).cannotShare, last.thread); return; }
     if (verdict.verdict !== 'inside' && once === undefined) {
-      await this.openAccessCard(c, personId, last.author, [asShown(batchWords(batch))], verdict, p, false, batchLang(batch), last.thread);
+      await this.openAccessCard(c, personId, last.author, [asShown(batchWords(batch))], verdict, p, false, batchLang(batch), last.thread, last.msgId);
       return;
     }
     await this.answerTurn(c, personId, batch, p, st, once, grant);
@@ -639,12 +673,16 @@ export class RoomRunner {
     const brainReal = root ? (this.deps.brain ?? quickBrainRoot)(root) : null;
     const title = c.title();
     // No brain a rule can hold: refused, never a wider envelope or a run in the brain.
-    if (!root || !brainReal || title === null) { await c.line(roomSays(lang).cannotAnswer, thread); return; }
+    if (!root || title === null) { await c.line(roomSays(lang).cannotAnswer, thread); return; }
+    const said = batch.map((l) => l.text).join('\n');
+    const failed = (n: NoAnswer, attempt: number) => (this.deps.log ?? ((l: string) => console.warn(l)))(noAnswerLine({ agent: ab.target, room: String(c.key) }, n, attempt, said));
+    if (!brainReal) { failed({ why: 'brain-path' }, 1); await this.passOn(c, personId, batch, grant); return; }
+    // The room sees it was heard (owner 2026-12-24). Not landed: nothing is said, as before.
+    if (last.msgId) void c.react(last.msgId).catch(() => false);
     const typing = setInterval(() => { c.typing(); }, TYPING_EVERY_MS);
     typing.unref?.();
     c.typing();
     try {
-      const said = batch.map((l) => l.text).join('\n');
       const memory = await (this.deps.memory ?? roomRecallBlock)(root, said, brainReal).catch(() => '');
       const who = roomIdentity({ scope: ab.scope, target: ab.target, contextRoot: root, projectName: ab.projectName ?? '' }, this.hub.home);
       const dirs = roomDirs(ab.scope, ab.target, c.key, this.hub.home);
@@ -662,24 +700,49 @@ export class RoomRunner {
       let record = readRoom(ab.scope, ab.target, c.key, this.hub.home);
       const resume = record.sessions?.[personId] ?? null;
       const state = st ?? { pending: [], running: true, child: null, stopped: false };
-      let run = await this.spawn(root, dirs, system, user, resume, state, brainReal, mcp);
-      // A conversation the account no longer has: once more, fresh.
-      if (!run.answer && run.noSession && resume) run = await this.spawn(root, dirs, system, user, null, state, brainReal, mcp);
-      if (state.stopped || !c.live()) return;
+      const gone = () => state.stopped || !c.live();
+      // Silenced while a run went on: no new run, no answer, no line.
+      const over = async () => gone() || (await this.personNow(c, personId)).status === 'silent';
+      let attempt = 0;
+      const tryRun = async (from: string | null): Promise<RoomRun> => {
+        attempt++;
+        const r = await this.spawn(root, dirs, system, user, from, state, brainReal, mcp)
+          .catch((e: unknown): RoomRun => ({ answer: null, sessionId: null, noAnswer: { why: 'not-started', detail: (e as Error)?.message ?? '' } }));
+        if (r.noAnswer && !gone()) failed(r.noAnswer, attempt);
+        return r;
+      };
+      let run = await tryRun(resume);
+      // A conversation the account no longer has: fresh, and that is no failure of the question.
+      if (run.noAnswer?.why === 'no-session' && resume && !(await over())) run = await tryRun(null);
+      // Anything a second try can fix, tried ONCE more in a fresh conversation (a broken one fails
+      // every time). An account at its limit answers no sooner the second time.
+      if (run.noAnswer && run.noAnswer.why !== 'limit' && !(await over())) run = await tryRun(null);
+      if (await over()) return;
       record = readRoom(ab.scope, ab.target, c.key, this.hub.home);
       if (run.sessionId) { record.sessions = { ...(record.sessions ?? {}), [personId]: run.sessionId }; writeRoom(ab.scope, ab.target, record, this.hub.home); }
-      if (!run.answer) { await c.line(roomSays(lang).cannotAnswer, thread); return; }
+      if (!run.answer) { await this.passOn(c, personId, batch, grant); return; }
       const paths = this.privatePaths(root, brainReal);
       if (run.answer.request) {
         await this.newRequest(c, batch, redactPaths(run.answer.request.summary, paths), undefined, grant);
         return;
       }
       const say = redactPaths(run.answer.say, paths).trim();
-      if (!say) { await c.line(roomSays(lang).cannotAnswer, thread); return; }
-      await this.releaseToPerson(c, { personId, label: last.author, words: asShown(batchWords(batch)), person: p, say, lang, ...(once ? { once } : {}), ...(thread ? { thread } : {}) });
+      if (!say) { failed({ why: 'bad-output' }, attempt); await this.passOn(c, personId, batch, grant); return; }
+      await this.releaseToPerson(c, { personId, label: last.author, words: asShown(batchWords(batch)), person: await this.personNow(c, personId), say, lang, ...(once ? { once } : {}), ...(thread ? { thread } : {}) });
     } finally {
       clearInterval(typing);
     }
+  }
+
+  /**
+   * A question the room agent could not answer goes to the owner's Super as this person's request,
+   * by the request's own rules (G0): at once when the owner's press or the granted domains cover
+   * it, else behind his Onayla card. The Super's answer passes the same egress judge. A person
+   * silenced meanwhile hears nothing.
+   */
+  private async passOn(c: RoomCarrier, personId: string, batch: RoomLine[], grant?: RequestGrant): Promise<void> {
+    if (!c.live() || (await this.personNow(c, personId)).status === 'silent') return;
+    await this.newRequest(c, batch, (await this.ownerSays(c.agent)).unansweredSummary, undefined, grant, true);
   }
 
   /**
@@ -696,7 +759,7 @@ export class RoomRunner {
 
   private async spawn(
     root: string, dirs: { cwd: string; bin: string }, system: string, user: string, resume: string | null, st: RoomState, brainReal: string, mcp: { tools: string[]; path: string | null },
-  ): Promise<{ answer: RoomAnswer | null; sessionId: string | null; noSession: boolean }> {
+  ): Promise<RoomRun> {
     const args = roomAgentArgs({ system, user, brainReal, resume, home: this.hub.home, tools: mcp.tools, mcpConfig: mcp.path });
     let env: Record<string, string | undefined>;
     if (this.deps.env) env = this.deps.env();
@@ -728,8 +791,7 @@ export class RoomRunner {
       },
     });
     st.child = null;
-    if (!r.spawned || r.timedOut) return { answer: null, sessionId: null, noSession: false };
-    return parseRoomOutput(r.stdout);
+    return readRoomRun(r);
   }
 
   private killChild(child: ChildProcess): void {
@@ -742,7 +804,7 @@ export class RoomRunner {
 
   // ── The owner's access and draft cards (slack-izin-profili C4, D11) ──
 
-  private async openAccessCard(c: RoomCarrier, personId: string, label: string, words: string[], verdict: ScopeResult, p: PersonNow, isNew: boolean, lang: RoomLang | null, thread?: string): Promise<void> {
+  private async openAccessCard(c: RoomCarrier, personId: string, label: string, words: string[], verdict: ScopeResult, p: PersonNow, isNew: boolean, lang: RoomLang | null, thread?: string, msgId?: string): Promise<void> {
     const scope = c.agent.scope;
     const title = c.title() ?? '';
     // D15: at most this many unanswered people per room; past it, new messages are dropped.
@@ -757,7 +819,7 @@ export class RoomRunner {
       id: newCardId(), card: 'access', bot: c.agent.key, target: c.agent.target, room: c.key, roomTitle: title, carrier: c.kind,
       person: personId, personLabel: label, isNew, firstInRoom: first, words, topic: verdict.topic, kind: verdict.kind,
       domains: missingDomains(verdict.domains, p), lang: lang ?? 'en',
-      ...(thread ? { thread } : {}), at: this.hub.now(),
+      ...(thread ? { thread } : {}), ...(msgId ? { msgId } : {}), at: this.hub.now(),
     };
     putCard(scope, card, this.hub.home);
     await this.sendAccessCopy(c.agent, card);
@@ -939,7 +1001,7 @@ export class RoomRunner {
     if (!c.live()) return;
     const authorId = c.kind === 'telegram' && /^tg:\d+$/.test(card.person) ? Number(card.person.slice(3)) : 0;
     const lang = keptLang(card);
-    const batch: RoomLine[] = card.words.map((w) => ({ authorId, author: card.personLabel, text: w, personId: card.person, lang, ...(card.thread ? { thread: card.thread } : {}) }));
+    const batch: RoomLine[] = card.words.map((w) => ({ authorId, author: card.personLabel, text: w, personId: card.person, lang, ...(card.thread ? { thread: card.thread } : {}), ...(card.msgId ? { msgId: card.msgId } : {}) }));
     if (card.card === 'draft') {
       if (choice === 'send') await this.sendDraft(c, card);
       else await c.line(roomSays(lang).cannotShare, card.thread);
@@ -1013,7 +1075,7 @@ export class RoomRunner {
    * no card: anything else (an `other` domain, a domain not granted, no domain read) gets the
    * Onayla card, whose "Hep yap" grants the missing domains for good.
    */
-  private async newRequest(c: RoomCarrier, batch: RoomLine[], summary: string, arrivedAt?: number, grant?: RequestGrant): Promise<void> {
+  private async newRequest(c: RoomCarrier, batch: RoomLine[], summary: string, arrivedAt?: number, grant?: RequestGrant, unanswered = false): Promise<void> {
     const ab = c.agent;
     const last = batch[batch.length - 1];
     const thread = last.thread;
@@ -1051,7 +1113,8 @@ export class RoomRunner {
     if (ownWords) req.ownWords = ownWords;
     if (last.personId) req.personId = last.personId;
     if (thread) req.thread = thread;
-    if (own && last.msgId) req.msgId = last.msgId;
+    if (last.msgId) req.msgId = last.msgId;
+    if (unanswered) req.unanswered = true;
     if (last.context) req.context = last.context;
     // The files the batch's messages carried, by id: what `super room file` may fetch for it.
     const files = batch.flatMap((l) => l.files ?? []);
@@ -1089,13 +1152,13 @@ export class RoomRunner {
       return;
     }
     if (held) {
-      await c.line(roomSays(lang).heldBehind, thread);
+      await c.line(unanswered ? roomSays(lang).passedOn(owner, !!thread) : roomSays(lang).heldBehind, thread);
       // The one ahead may have lost its card (a restart, a failed send): it is offered again.
       await this.reofferHead(c);
       return;
     }
     const r = await this.offer(c, req);
-    if (r === 'sent') await c.line(roomSays(lang).askedOwner(owner), thread);
+    if (r === 'sent') await c.line(unanswered ? roomSays(lang).passedOn(owner, !!thread) : roomSays(lang).askedOwner(owner), thread);
     else if (r === 'failed') await c.line(roomSays(lang).notDelivered, thread);
   }
 
@@ -1308,6 +1371,13 @@ export class RoomRunner {
     // G0: a non-owner's words reach a Super only after his press on the card that showed them.
     if (!req.own && !req.pressed) return;
     const lang = keptLang(req);
+    // Silenced while it waited in line: a standing grant carries nothing for that person any more.
+    if (req.pressed?.via === 'grant' && req.personId && (await this.personNow(c, req.personId)).status === 'silent') {
+      req.status = 'refused'; req.words = ''; delete req.context; writeRoom(ab.scope, ab.target, record, this.hub.home);
+      this.inFlight.delete(requestId);
+      await this.promoteHeld(c);
+      return;
+    }
     // Consent matches display for a CARD; his own message had none, and goes as he wrote it.
     if (!req.own && !consentable(req, title)) {
       req.status = 'refused'; req.words = ''; delete req.context; writeRoom(ab.scope, ab.target, record, this.hub.home);
@@ -1356,9 +1426,15 @@ export class RoomRunner {
     const notice = cur.own && now.ownNoticed !== true;
     if (notice) now.ownNoticed = true;
     writeRoom(ab.scope, ab.target, now, this.hub.home);
-    // His own: a reaction on his message says it started; only when it does not land is it said in words.
-    // A request his granted domains covered had no card: the room hears it started, not a press.
-    if (!cur.own) await c.line(cur.pressed?.via === 'grant' ? roomSays(lang).started : roomSays(lang).approved(owner), cur.thread);
+    // A person's request is owed an answer in the room until a `room say` goes through: the Super is
+    // reminded by its own owed turns, never the room by this server.
+    const sup = !cur.own ? ab.superRef() : null;
+    if (sup) await superRoomAsked(sup.root, sup.id, { request: requestId, room: title, gist: `${oneLine(title)} · ${oneLine(cur.authorLabel)}: ${oneLine(cur.summary === '—' ? cur.words : cur.summary, 200)}` });
+    // A reaction on the message says it started; only when it does not land is it said in words. His
+    // press on a card is said (the asker waited for it); a question the room agent could not answer
+    // hears once that it was passed on (a card's request already heard it).
+    if (!cur.own && cur.pressed?.via !== 'grant') await c.line(roomSays(lang).approved(owner), cur.thread);
+    else if (cur.unanswered) await c.line(roomSays(lang).passedOn(owner, !!cur.thread), cur.thread);
     else if (!(cur.msgId && await c.react(cur.msgId).catch(() => false))) await c.line(roomSays(lang).started, cur.thread);
     if (notice) await c.line(roomSays(lang).ownVisible, cur.thread);
     this.inFlight.delete(requestId);
@@ -1399,6 +1475,8 @@ export class RoomRunner {
     const { carrier: c, req } = found;
     if (req.superId !== superId || req.status === 'refused') return 'gone';
     if (this.hub.now() - req.at > FOLLOW_UP_KEEP_MS || c.title() === null) return 'gone';
+    // Silenced since: nobody is reminded to write to that person.
+    if (!req.own && req.personId && personOf(c.agent.scope, req.personId, this.hub.home).person?.status === 'silent') return 'gone';
     // `open` / `held`: its turn is being delivered this moment, or it waits on his press.
     return (req.status === 'approved' || req.status === 'done') && c.live() && this.requestOf({ root, superId }, requestId).ok ? 'open' : 'wait';
   }

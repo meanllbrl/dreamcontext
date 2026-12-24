@@ -72,7 +72,7 @@ import { isServerContinuationText, isServerTurnText } from '../usage-readers.js'
 import { MAX_LEAN_MCP, MCP_NAME_RE } from './lean-mcp.js';
 import { appendRelayLine, learnedOnRelay, ownerRelayBlock, type RelayedOwnerWords } from './owner-relay.js';
 import {
-  closeByMarks, closeRoomDebts, closeStepsByCard, closeStepsReached, closeStepsSent, cutGist, decideOwed, dropDebt, mergeSent, openDebts, noteRoomRef, openMessageDebt, openResultDebt, openRoomDebt, openStepDebt, roomOfJob, owedClock, owedForMessage, owedRef, owedStillOpen, replyMarkRefs, noteSaid, saidHead, stampOwedSince,
+  closeByMarks, closeRoomDebts, closeStepsByCard, closeStepsReached, closeStepsSent, cutGist, decideOwed, dropDebt, mergeSent, openDebts, noteRoomRef, openMessageDebt, openResultDebt, openRoomAskDebt, openRoomDebt, openStepDebt, roomOfJob, owedClock, owedForMessage, owedRef, owedStillOpen, replyMarkRefs, noteSaid, saidHead, stampOwedSince,
   type OwedEnd,
 } from './owed.js';
 import { recordStepWords } from './step-card.js';
@@ -2258,7 +2258,7 @@ export function superOwedBlock(sessionId: string, text: string, tgRef?: string |
       wrapUntrusted(vault, `${owedWhat(d)}: ${d.gist}`),
     ]),
     ...(debts.some((d) => d.kind === 'step') ? [STEP_LINE] : []),
-    ...(debts.some((d) => d.kind === 'room') ? [ROOM_OWED_LINE] : []),
+    ...roomOwedLines(debts),
     debts.every((d) => d.kind === 'room') ? 'Still owed from before. Answer his new message first.' : 'Still owed to him from before. Answer his new message first; then each of these in its own section opening `<!-- re:<ref> -->` (a result: tell it; a send: say what went out), unless a section of yours already answered it.',
     '</super-owed>',
   ].join('\n');
@@ -2411,11 +2411,11 @@ export const OWED_ASKS_LINE = 'A line with asks=<items> is a message of his writ
 
 /** A step debt's own fields on its owed line (K2): where he wants it, where it is, its card. */
 function stepFields(d: SuperOwed): string {
-  if (d.kind === 'room') return ` room="${d.room ?? ''}" request=${d.request}`;
+  if (d.kind === 'room') return ` room="${d.room ?? ''}" request=${d.request}${d.asked ? ' asked=yes' : ''}`;
   if (d.kind !== 'step') return '';
   return ` target=${d.target ?? 'unknown'} where=${d.where ?? 'unknown'}${d.unchecked ? ` unchecked="${d.unchecked}"` : ''} card=${d.card ?? 'none'}`;
 }
-const owedWhat = (d: SuperOwed): string => d.kind === 'msg' ? 'His message' : d.kind === 'step' ? 'The job short of its target' : d.kind === 'room' ? 'The result the channel waits for' : 'The result';
+const owedWhat = (d: SuperOwed): string => d.kind === 'msg' ? 'His message' : d.kind === 'step' ? 'The job short of its target' : d.kind === 'room' ? (d.asked ? 'The request the channel has no answer to' : 'The result the channel waits for') : 'The result';
 
 /** Told wherever a step debt is named (an owed turn, his message's block, the done that opened it). */
 export const STEP_LINE = `kind=step (or step=<owed id> on a done) is a job that finished SHORT of the place the owner wants it (target= against at=/where=): its last step (publish, merge, deploy, look on the real phone) is owed to him, and no text of yours closes it. Never call such a job done or correct: say in one line where it really is and what nobody checked (unchecked=). Then, in this same turn, either start that step (\`super delegate --step <owed id> --target <target> …\`, or \`super send\` it to the same child), or open ONE card for it: \`super ask --step <owed id> --body "<before/after, what goes out>" --option "Publish::…" --option "Hold::…"\`. It closes only when the job reaches its target, its merge, publish or deploy goes out, he answers that card, or he drops it on his agenda.`;
@@ -2425,6 +2425,13 @@ export const ROOM_DONE_LINE = 'A done whose own server line says room="…" requ
 
 /** Told wherever a channel debt is named (an owed turn, his message's block). */
 export const ROOM_OWED_LINE = 'kind=room is a finished result the channel in room= has not heard: write it there now with `dreamcontext super room say <request> "<the result>"`. Only that command closes it: write no section for it here, and nothing you told the owner privately counts.';
+
+/** The same for a person's request the channel has heard nothing about (`asked=yes`). */
+export const ROOM_ASKED_LINE = 'kind=room with asked=yes is a request somebody wrote in the channel in room=, already allowed and handed to you, and the channel has had no word from you: write its answer there now with `dreamcontext super room say <request> "<the answer>"`; if the work still runs, write one line there that says so (its result is written there later the same way). Only that command closes it: write no section for it here, and nothing you told the owner privately counts.';
+const roomOwedLines = (debts: readonly SuperOwed[]): string[] => [
+  ...(debts.some((d) => d.kind === 'room' && !d.asked) ? [ROOM_OWED_LINE] : []),
+  ...(debts.some((d) => d.kind === 'room' && d.asked) ? [ROOM_ASKED_LINE] : []),
+];
 
 /** The text of a `[super owed]` turn: only the debts still open. Exported for tests. */
 export function owedTurnText(contextRoot: string, debts: readonly SuperOwed[], form: EventForm = 'full'): string {
@@ -2438,7 +2445,7 @@ export function owedTurnText(contextRoot: string, debts: readonly SuperOwed[], f
     ]),
     ...(debts.some((d) => d.asks?.length) ? [OWED_ASKS_LINE] : []),
     ...(debts.some((d) => d.kind === 'step') ? [STEP_LINE] : []),
-    ...(debts.some((d) => d.kind === 'room') ? [ROOM_OWED_LINE] : []),
+    ...roomOwedLines(debts),
     ...(debts.every((d) => d.kind === 'room') ? ['Nothing else in this turn, and no text here.'] : [OWED_LAST_LINE]),
   ].join('\n'), form);
 }
@@ -2720,6 +2727,13 @@ function openRoomDebts(s: SuperState, items: readonly SuperQueueItem[], results:
 export async function superRoomSaid(contextRoot: string, superId: SuperId, request: string, ceiling: number): Promise<void> {
   await writeSuper(contextRoot, superId, (s) => { closeRoomDebts(s, request, 'done', ceiling); })
     .catch((err) => { console.warn(`[super] a channel result was said but stays owed: ${(err as Error).message}`); });
+}
+
+/** A person's request of a channel reached this Super (runner.ts `deliver`): owed there until a
+ *  `room say` goes through. Never throws: the request itself was delivered. */
+export async function superRoomAsked(contextRoot: string, superId: SuperId, r: { request: string; room: string; gist: string }): Promise<void> {
+  await writeSuper(contextRoot, superId, (s) => { if (s.enabled) openRoomAskDebt(s, r); })
+    .catch((err) => { console.warn(`[super] a channel request was delivered but no reminder is kept: ${(err as Error).message}`); });
 }
 
 /** Open one result debt per owed item (stamped `owedAt`, its child's sends moved into it).

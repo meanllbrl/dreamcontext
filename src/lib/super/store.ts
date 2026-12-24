@@ -1185,6 +1185,7 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
       out.request = d.request as string;
       out.room = cleanRoomTitle(d.room);
       if (typeof d.result === 'string' && MSG_REF_RE.test(d.result)) out.result = d.result;
+      if (d.asked === true) out.asked = true;
     }
     // A step debt's place (K2): malformed fields drop one by one, never the debt.
     if (d.kind === 'step') {

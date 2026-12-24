@@ -22,8 +22,8 @@ export function isGroupKind(kind: unknown): kind is GroupKind {
   return (GROUP_KINDS as readonly unknown[]).includes(kind);
 }
 
-/** The reaction on the owner's own room message that says "I'm on it" (owner 2026-12-14: an emoji
- *  instead of the "Tamam, bakıyorum." line). Telegram takes the emoji; Slack takes its name. */
+/** The reaction on a room message, the owner's or anyone's, that says "I'm on it" (owner 2026-12-14
+ *  and 2026-12-24: an emoji instead of the "Tamam, bakıyorum." line). Telegram takes the emoji; Slack takes its name. */
 export const ROOM_WORKING_EMOJI = '👀';
 export const ROOM_WORKING_SLACK = 'eyes';
 
@@ -45,6 +45,8 @@ const OWNER_TR = {
   joined: (title: string, who: string) => `«${title}» grubuna ${who} katıldı.`,
   cardHead: (author: string, title: string) => `${author} · ${title} grupta istedi`,
   understood: 'Anladığım',
+  /** The summary of a question the room agent could not answer (his card, the Super's turn). */
+  unansweredSummary: 'Bir bilgi sorusu. Odanın yardımcı ajanı cevaplayamadı; cevabı Super yazacak.',
   sayEcho: (title: string) => `«${title}» grubuna yazıldı:`,
   /** To the owner: the result's voice could not be made or sent, its words went as text. */
   voiceAsText: (title: string) => `«${title}» grubuna sesli mesaj gidemedi; aynı sözler yazı olarak gitti.`,
@@ -90,6 +92,7 @@ const OWNER_EN: typeof OWNER_TR = {
   joined: (title, who) => `${who} joined «${title}».`,
   cardHead: (author, title) => `${author} · asked in ${title}`,
   understood: 'What I understood',
+  unansweredSummary: 'A question for information. The room\'s helper agent could not answer it; the Super will write the answer.',
   sayEcho: (title) => `Posted in «${title}»:`,
   voiceAsText: (title) => `The voice message could not go to «${title}»; the same words went as text.`,
   notSentEcho: (parts) => `Not sent: ${parts}. The request is open; only these can be sent again.`,

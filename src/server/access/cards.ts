@@ -68,6 +68,8 @@ export interface AccessCard {
   kind: 'info' | 'change';
   /** A Slack thread the answer lands in. */
   thread?: string;
+  /** An access card: the person's newest message, where the working reaction goes. */
+  msgId?: string;
   /** The language of the person's words: what the room's fixed lines about the card are written in. */
   lang?: RoomLang;
   /** A draft card: exactly what would be sent, and why the judge stopped it. */
@@ -113,7 +115,7 @@ function isCard(v: unknown): v is AccessCard {
     && isStr(c.bot) && (c.copyBot === undefined || isStr(c.copyBot)) && isStr(c.target) && (typeof c.room === 'number' || isStr(c.room)) && isStr(c.roomTitle)
     && (c.carrier === 'telegram' || c.carrier === 'slack') && isStr(c.person) && PERSON_ID_RE.test(c.person) && isStr(c.personLabel)
     && Array.isArray(c.words) && (c.words as unknown[]).every(isStr) && isStr(c.topic) && (c.kind === 'info' || c.kind === 'change')
-    && typeof c.at === 'number' && (c.lang === undefined || c.lang === 'tr' || c.lang === 'en')
+    && typeof c.at === 'number' && (c.msgId === undefined || isStr(c.msgId)) && (c.lang === undefined || c.lang === 'tr' || c.lang === 'en')
     && (c.answered === undefined || (!!c.answered && typeof c.answered === 'object' && CHOICES.has(String((c.answered as Record<string, unknown>).choice))));
 }
 

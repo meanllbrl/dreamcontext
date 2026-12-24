@@ -478,6 +478,13 @@ export function openRoomDebt(s: SuperState, r: { room: SuperRoomRef; item: strin
   }, now);
 }
 
+/** A person's channel request reached this Super: one `room` debt of the request itself, until a
+ *  `room say` answers it (a later job's result owes its own). Mutates `s`; null when already owed. */
+export function openRoomAskDebt(s: SuperState, r: { request: string; room: string; gist: string }, now = Date.now()): SuperOwed | null {
+  if ((s.owed ?? []).some((d) => d.kind === 'room' && d.asked && d.request === r.request)) return null;
+  return openDebt(s, { kind: 'room', asked: true, ref: owedRef(`room:${r.request}`), at: now, gist: cutGist(r.gist, MAX_OWED_RESULT_GIST), request: r.request, room: r.room }, now);
+}
+
 /** Close the open channel debts of `request` at or under `ceiling`. Mutates `s`; how many closed. */
 export function closeRoomDebts(s: SuperState, request: string, by: 'done' | 'gone', ceiling = Number.POSITIVE_INFINITY, now = Date.now()): number {
   let n = 0;
