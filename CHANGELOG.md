@@ -11,6 +11,8 @@ Local build: phone notifications and chat rows, more lines in your language, and
 - **More Slack, Telegram, hands-free and terminal lines speak the reader's language.**
 - **A test server an idle chat left unused is closed when memory is short.** The agent is told once which one.
 - **The review gate reads a reviewer's verdict however it is delivered.** A passed job is no longer sent back, and a failed one is no longer missed.
+- **Removing a job folder that started always finishes**, also after the app or git was closed half way. The branch is kept.
+- **A local install builds the interface again when it is older than its sources.**
 
 ## [0.50.13] - 2026-12-24
 
