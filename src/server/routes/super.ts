@@ -168,7 +168,8 @@ import { heldBranches, lastAutoClean, lockedRound, oldRunScratch, startAutoClean
 import { planBranchPrune } from '../../lib/super/branch-prune.js';
 import { readLinkedRepoRegistry } from '../../lib/linked-repos.js';
 import { listVaults as listAllVaults } from '../../lib/vaults.js';
-import { holdForResume, machineGuards, noteWorkBranch, planSweep, publicPlan, readSuperRecords, removingWorktrees, sweepEnded } from '../../lib/super/worktree-sweep.js';
+import { claimForRemoval, holdForResume, machineGuards, noteWorkBranch, planSweep, publicPlan, readSuperRecords, removingWorktrees, sweepEnded } from '../../lib/super/worktree-sweep.js';
+import { RemovalFailed, pendingRemoval, removeWorktreeDurably } from '../../lib/super/worktree-removal.js';
 import { readMachineFacts } from './machine.js';
 import { homedir, tmpdir } from 'node:os';
 import { picturesToPull, planImageGroup, type ImageChain, type ImageGroupPlan } from '../../lib/super/image-group.js';
@@ -4566,16 +4567,37 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
 
   'worktree-list': async (c, _b, res) => {
     const root = c.who.contextRoot;
-    const rows = [];
-    for (const [sid, ch] of Object.entries(c.state.children)) {
-      if (!ch.worktree && !ch.branch) continue;
+    const kids = Object.entries(c.state.children).filter(([, ch]) => ch.worktree || ch.branch);
+    const read = new Array<Record<string, unknown> | null | undefined>(kids.length);
+    const row = async (sid: string, ch: SuperChild): Promise<Record<string, unknown> | null> => {
+      const removal = removalState(root, sid, ch);
       const co = await childCheckout(dirname(root), ch, { removing: removingWorktrees() });
-      if (!co.branch) continue;
+      if (!co.branch) return null;
       // A dal-yalnız child: its branch only, merged and resumed from it (D15).
       const st = co.repo && co.worktree ? await worktreeStatus(co.repo.path, co.worktree, co.branch) : { listed: false, dirty: null, merged: null };
-      rows.push({ child: sid, worktree: co.worktree, branch: co.branch, repo: co.repo?.name ?? null, ...st, ...(co.why ? { why: co.why } : {}), ...(co.elsewhere ? { elsewhere: co.elsewhere.message } : {}) });
-    }
-    ok(res, { worktrees: rows });
+      return { child: sid, worktree: co.worktree, branch: co.branch, repo: co.repo?.name ?? null, ...st, ...(co.why ? { why: co.why } : {}), ...(co.elsewhere ? { elsewhere: co.elsewhere.message } : {}), ...removal };
+    };
+    // Under load git is slow and the socket closes at 30 s (field 2026-12-24): read several at a
+    // time, and past the budget answer with what was read, saying which were not.
+    const until = Date.now() + worktreeWaits.listMs;
+    let next = 0;
+    let over = false;
+    const worker = async () => {
+      while (!over && next < kids.length && Date.now() < until) {
+        const i = next++;
+        try { read[i] = await row(...kids[i]); }
+        catch (err) { read[i] = { child: kids[i][0], unread: true, why: String((err as Error)?.message ?? err).slice(0, 300) }; }
+      }
+    };
+    await bounded(() => Promise.all(Array.from({ length: 6 }, worker)), worktreeWaits.listMs);
+    over = true;
+    const rows = kids.flatMap(([sid, ch], i) => {
+      const r = read[i];
+      if (r === null) return [];
+      return [r ?? { child: sid, worktree: ch.worktree ?? null, branch: ch.lastBranch ?? ch.branch ?? null, repo: ch.repo ?? null, unread: true, ...removalState(root, sid, ch) }];
+    });
+    const unread = rows.filter((r) => r.unread).length;
+    ok(res, { worktrees: rows, ...(unread ? { partial: true, note: `PARTIAL: ${unread} of ${rows.length} rows are marked unread (git did not answer in time); their fields are the record's, not git's. Ask again when the Mac is less busy.` } : {}) });
   },
 
   clean: async (c, b, res) => {
@@ -4629,24 +4651,38 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const child = childArg(c, b, res);
     if (!child) return;
     const root = c.who.contextRoot;
-    const ch = c.state.children[child];
-    try {
-      const co = await childCheckout(dirname(root), ch, { removing: removingWorktrees() });
-      // A listed worktree on a detached HEAD is still its worktree: removeChildWorktree's own rule
-      // (D13) decides whether its commits are kept elsewhere.
-      const wt = co.worktree ?? (co.elsewhere?.kind === 'detached' ? co.elsewhere.where : null);
-      if (!wt || !co.branch) { refuse(res, 409, 'no_branch', 'that child has no worktree'); return; }
-      if (!co.repo) { refuse(res, 409, 'worktree_not_listed', `${wt} is not a worktree of a linked repo`); return; }
-      // Before (D15): the record learns the branch the worktree is on, as the janitor's removal does.
-      if (co.liveBranch) await writeSuper(root, c.superId, (s) => { const x = s.children[child]; if (x) noteWorkBranch(x, co.liveBranch); });
-      await removeChildWorktree({ repoPath: co.repo.path, worktree: wt, branch: co.branch });
-      // K5: the worktree goes from the record, never the branch.
-      await writeSuper(root, c.superId, (s) => { const x = s.children[child]; if (x && x.worktree === wt) delete x.worktree; });
-      ok(res, { child, removed: wt, branchKept: co.branch });
-    } catch (err) {
-      if (err instanceof WorktreeRefused) { refuse(res, 409, err.code, err.message, err.details); return; }
-      throw err;
+    const k = removalKey(root, child);
+    let job = removeJobs.get(k);
+    if (!job) {
+      const fresh: RemoveJob = { done: Promise.resolve(null as never), path: c.state.children[child].worktree ?? null, branch: c.state.children[child].branch ?? null };
+      removeFailures.delete(k);
+      removeJobs.set(k, fresh);
+      fresh.done = removeChild(c, child, fresh)
+        .then((r) => {
+          if (r.status !== 200) removeFailures.set(k, r.message);
+          return r;
+        }, (err: unknown): RemoveOutcome => {
+          const message = String((err as Error)?.message ?? err).slice(0, 400);
+          removeFailures.set(k, message);
+          return { status: 500, error: 'git_failed', message };
+        })
+        .finally(() => removeJobs.delete(k));
+      job = fresh;
     }
+    // The deletion goes on whatever this request does: past the wait, say it is running.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const r = await Promise.race([job.done, new Promise<null>((done) => { timer = setTimeout(() => done(null), worktreeWaits.removeMs); })]);
+    clearTimeout(timer);
+    if (!r) {
+      const deleting = !!job.path && pendingRemoval(job.path);
+      ok(res, {
+        child, state: deleting ? 'removing' : 'checking', removing: job.path, branchKept: job.branch,
+        do: `${deleting ? 'DELETING in the background; it finishes on its own' : 'still CHECKING the worktree; it is deleted in the background if it passes'}. Do not repeat it: \`dreamcontext super worktree list\` shows \`removing\` while it runs, \`removeFailed\` if it did not go.`,
+      });
+      return;
+    }
+    if (r.status !== 200) { refuse(res, r.status, r.error, r.message, r.details ?? {}); return; }
+    ok(res, { child, state: 'removed', removed: r.removed, branchKept: r.branchKept });
   },
 
   end: async (c, b, res) => {
@@ -6246,6 +6282,68 @@ async function detachableVerb(verb: 'delegate' | 'resume', c: SuperCaller, b: Re
       if (added) void pumpSuper(root, c.superId);
     },
   });
+}
+
+/** How long `worktree remove` and `worktree list` wait before answering with what they have: both
+ *  under the server's 30 s socket limit. Exported so tests shorten them. */
+export const worktreeWaits = { removeMs: 15_000, listMs: 20_000 };
+
+type RemoveOutcome =
+  | { status: 200; removed: string; branchKept: string }
+  | { status: 409 | 500; error: string; message: string; details?: Record<string, unknown> };
+interface RemoveJob { done: Promise<RemoveOutcome>; path: string | null; branch: string | null }
+/** Removals this process is running, and why the last one of a child did not go. */
+const removeJobs = new Map<string, RemoveJob>();
+const removeFailures = new Map<string, string>();
+const removalKey = (root: string, child: string) => `${root}\n${child}`;
+
+/** What `worktree list` says about a child's removal. */
+function removalState(root: string, sid: string, ch: SuperChild): Record<string, unknown> {
+  const k = removalKey(root, sid);
+  if (removeJobs.has(k)) return { removing: true };
+  const failed = removeFailures.get(k);
+  const half = !!ch.worktree && pendingRemoval(ch.worktree);
+  return { ...(half ? { halfRemoved: ch.worktree, do: 'run `super worktree remove` again to finish it' } : {}), ...(failed ? { removeFailed: failed } : {}) };
+}
+
+/** The whole of `worktree remove`, apart from its request. */
+async function removeChild(c: SuperCaller, child: string, job: RemoveJob): Promise<RemoveOutcome> {
+  const root = c.who.contextRoot;
+  const ch = c.state.children[child];
+  try {
+    const co = await childCheckout(dirname(root), ch, { removing: removingWorktrees() });
+    // Started earlier and cut off: the record of that start says so, and it is finished.
+    const half = ch.worktree && pendingRemoval(ch.worktree) ? ch.worktree : null;
+    // A listed worktree on a detached HEAD is still its worktree: removeChildWorktree's own rule
+    // (D13) decides whether its commits are kept elsewhere.
+    const wt = half ?? co.worktree ?? (co.elsewhere?.kind === 'detached' ? co.elsewhere.where : null);
+    if (!wt || !co.branch) return { status: 409, error: 'no_branch', message: 'that child has no worktree' };
+    if (!co.repo) return { status: 409, error: 'worktree_not_listed', message: `${wt} is not a worktree of a linked repo` };
+    job.path = wt;
+    job.branch = co.branch;
+    const resumed = { status: 409 as const, error: 'resumed', message: 'that child is being resumed; its worktree stays' };
+    const unclaim = claimForRemoval(child, wt);
+    if (!unclaim) return resumed;
+    try {
+      // Read again after the claim: a resume that finished since the request began is running in it.
+      const nowChild = (await readSuperState(root, c.superId)).children[child];
+      if (ch.endedAt !== undefined && nowChild && nowChild.endedAt === undefined) return resumed;
+      if (half) {
+        await removeWorktreeDurably({ repoPath: co.repo.path, path: wt });
+      } else {
+        // Before (D15): the record learns the branch the worktree is on, as the janitor's removal does.
+        if (co.liveBranch) await writeSuper(root, c.superId, (s) => { const x = s.children[child]; if (x) noteWorkBranch(x, co.liveBranch); });
+        await removeChildWorktree({ repoPath: co.repo.path, worktree: wt, branch: co.branch });
+      }
+    } finally { unclaim(); }
+    // K5: the worktree goes from the record, never the branch.
+    await writeSuper(root, c.superId, (s) => { const x = s.children[child]; if (x && x.worktree === wt) delete x.worktree; });
+    return { status: 200, removed: wt, branchKept: co.branch };
+  } catch (err) {
+    if (err instanceof WorktreeRefused) return { status: 409, error: err.code, message: err.message, details: err.details };
+    if (err instanceof RemovalFailed) return { status: 409, error: err.code, message: err.message };
+    throw err;
+  }
 }
 
 /** POST /api/super/v/:verb */

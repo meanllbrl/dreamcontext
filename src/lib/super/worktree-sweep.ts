@@ -3,6 +3,7 @@ import { promises as fsp, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { childCheckout, git, homeContains, listedWorktreesFor, refsAreHome } from './worktrees.js';
+import { finishPendingRemovals, isRemovalRunning, removeWorktreeDurably } from './worktree-removal.js';
 import { distDirs, diskUsage, rustTargets, testTmpKind } from './disk-leftovers.js';
 import { listVaults, vaultsFilePath } from '../vaults.js';
 import { MEMBER_SUPER_DIR, okMember, readSuperState, superIdOfMember, superRecordPath, withSuperState } from './store.js';
@@ -508,6 +509,15 @@ async function recheckBeforeActing(a: {
   return null;
 }
 
+/** Why a half-removed folder must wait: the same process listing every removal passes. */
+export function busyCheck(uses?: UsesFn, roundUses?: { inUse: readonly string[] | null; commands: readonly string[] }) {
+  return async (path: string): Promise<string | null> => {
+    const u = uses ? await uses(path) : roundUses ?? await runningUses(path, await fsp.realpath(path).catch(() => path));
+    if (u.inUse === null) return 'could not list running processes';
+    return usedBy(path, u.inUse, u.commands) ? 'a running process works in it' : null;
+  };
+}
+
 /** The record names `path` in either spelling (the one it was made with, or the real one). */
 const namesPathIn = (root: string, path: string, also?: string) => (w: string | undefined) =>
   !!w && (w === path || w === also || join(root, basename(w)) === path);
@@ -547,6 +557,7 @@ export async function applySweep(plan: SweepPlan, guards: SweepGuards, o: {
         // In `removing` FIRST (a resume from here waits), then the one recheck, then act.
         removing.add(item.path);
         try {
+          const checkedAt = Date.now();
           const f = await inspect(item.path);
           const v = classify(f, guards, o.now ?? Date.now());
           const same = item.category === 'build-output' ? v.action === 'strip' : v.action === 'remove';
@@ -566,9 +577,7 @@ export async function applySweep(plan: SweepPlan, guards: SweepGuards, o: {
             }
           } else {
             if (!f.repo) throw new Error('no repository to remove it from');
-            // No --force: git itself refuses a tree with changes or untracked files.
-            const r = await git(f.repo, ['worktree', 'remove', item.path]);
-            if (r.code !== 0) throw new Error(`git worktree remove: ${r.stderr.trim().slice(0, 300) || `exit ${r.code}`}`);
+            await removeWorktreeDurably({ repoPath: f.repo, path: item.path, home, checkedAt });
             // After: only the worktree goes from that child's own record.
             if (child) {
               await withSuperState(child.contextRoot, child.superId, (st) => {
@@ -617,7 +626,19 @@ export function renderPlan(plan: SweepPlan): string {
 /** Worktrees the janitor is removing right now (D15): `childCheckout` reads them as gone, so a
  *  merge or a resume racing the removal goes through the branch. In-process only. */
 const removing = new Set<string>();
-export function removingWorktrees(): ReadonlySet<string> { return removing; }
+/** A live view: a caller that waits on `has` sees the removal end. */
+const removingView: ReadonlySet<string> = new (class extends Set<string> {
+  override has(path: string): boolean { return removing.has(path) || isRemovalRunning(path); }
+})();
+export function removingWorktrees(): ReadonlySet<string> { return removingView; }
+
+/** `worktree remove` marks its path BEFORE its checks, as the janitor does: a resume from then on
+ *  waits. null: the child is being resumed right now. Returns the unmark. */
+export function claimForRemoval(child: string, path: string): (() => void) | null {
+  if (resumingChildren.has(child)) return null;
+  removing.add(path);
+  return () => { removing.delete(path); };
+}
 
 /** Vaults (context roots) with a round running, and the `only` paths each skipped meanwhile: one
  *  vault's round never makes another vault's hourly round skip. */
@@ -712,10 +733,17 @@ async function sweepEndedRound(o: { root: string; contextRoot: string; only?: st
   const { guards, warnings, root } = o.guards ? await o.guards() : await machineGuards(o.root, o.contextRoot, home);
   out.warnings.push(...warnings);
   const inspect = o.inspect ?? inspectWorktree;
+  // Removals cut off earlier (a killed git, a restart) are finished by every full round.
+  if (!o.only) {
+    const done = await finishPendingRemovals({ home, busy: busyCheck(o.uses, o.guards ? guards : undefined) });
+    out.removed.push(...done.removed);
+    out.failed.push(...done.failed);
+  }
   const realOnly = o.only ? await fsp.realpath(o.only).catch(() => o.only!) : undefined;
   const onlyKey = realOnly && (dirname(realOnly) === root ? realOnly : join(root, basename(realOnly)));
   for (const [path, row] of guards.ended) {
     if (o.only && path !== o.only && path !== realOnly && path !== onlyKey) continue;
+    const checkedAt = Date.now();
     const f = await inspect(path);
     const v = classify(f, guards, o.now ?? Date.now());
     if (v.action === 'keep') continue;
@@ -757,9 +785,7 @@ async function sweepEndedRound(o: { root: string; contextRoot: string; only?: st
       // resume racing the removal reaches the branch. `branch` itself never changes.
       const why = await stillOurs((c) => noteWorkBranch(c, f.branch));
       if (why) { out.warnings.push(`${path} kept: ${why}`); continue; }
-      // No --force: git itself refuses a tree with changes or untracked files.
-      const r = await git(f.repo, ['worktree', 'remove', path]);
-      if (r.code !== 0) throw new Error(`git worktree remove: ${r.stderr.trim().slice(0, 300) || `exit ${r.code}`}`);
+      await removeWorktreeDurably({ repoPath: f.repo, path, home, checkedAt });
       // After: only the worktree goes from the record.
       await writeChild((c) => { if (namesPath(c.worktree)) delete c.worktree; });
       out.removed.push(path); out.bytesFreed += size;

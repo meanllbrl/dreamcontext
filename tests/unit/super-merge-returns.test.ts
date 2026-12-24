@@ -129,6 +129,22 @@ describe('super worktree remove / list (K5, K7)', () => {
     ]);
   });
 
+  it('a removal slower than the request answers at once and finishes on its own', { timeout: 60_000 }, async () => {
+    const { worktreeWaits } = await import('../../src/server/routes/super.js');
+    const a = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'a', home });
+    commitIn(a.path, 'a.txt');
+    const { call, state } = await harness({ a: { worktree: a.path, branch: a.branch, repo: 'product', endedAt: 2 } });
+    const before = worktreeWaits.removeMs;
+    worktreeWaits.removeMs = 0;
+    try {
+      const r = await call('worktree-remove', { child: 'a' });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      expect((r.json.result as { state: string }).state).toMatch(/^(removing|checking)$/);
+    } finally { worktreeWaits.removeMs = before; }
+    await expect.poll(async () => (await state()).children.a.worktree, { timeout: 30_000 }).toBeUndefined();
+    expect(existsSync(a.path)).toBe(false);
+  });
+
   it('review r2: a worktree moved to fix/x removed by the verb records movedTo; the next merge refuses naming fix/x instead of merging super/<slug> alone', { timeout: 60_000 }, async () => {
     const a = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'a', home });
     commitIn(a.path, 'a.txt');

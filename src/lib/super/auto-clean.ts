@@ -5,7 +5,8 @@ import { readLinkedRepoRegistry } from '../linked-repos.js';
 import { diskUsage, oldTestTmp } from './disk-leftovers.js';
 import { applyBranchPrune, planBranchPrune } from './branch-prune.js';
 import type { BranchPruneResult } from './branch-prune.js';
-import { applySweep, machineGuards, planSweep, readSuperRecords, runningUses } from './worktree-sweep.js';
+import { applySweep, busyCheck, machineGuards, planSweep, readSuperRecords, runningUses } from './worktree-sweep.js';
+import { finishPendingRemovals } from './worktree-removal.js';
 import type { SweepPlan, SweepResult } from './worktree-sweep.js';
 import { superWorktreeRoot } from './store.js';
 
@@ -149,6 +150,8 @@ export async function autoCleanRound(o: AutoCleanDeps): Promise<AutoCleanRecord 
   try {
     const freeBefore = await freeBytes(home);
     const take = () => machineGuards(wtRoot, o.contextRoot, home, o.liveWorktrees ?? new Map());
+    // First the removals that were cut off: the plan below then sees the disk as it should be.
+    const finished = await finishPendingRemovals({ home, busy: busyCheck() });
     const { guards, warnings, root } = await take();
     const plan = await planSweep({ root, guards, testTmp: await oldTestTmp(tmp, o.now), warnings, now: o.now });
     const sweep = await applySweep(plan, (await take()).guards, { contextRoot: o.contextRoot, home, now: o.now });
@@ -166,7 +169,8 @@ export async function autoCleanRound(o: AutoCleanDeps): Promise<AutoCleanRecord 
     }
     const freeAfter = await freeBytes(home);
     const rec: AutoCleanRecord = {
-      at: o.now ?? Date.now(), trigger: o.trigger ?? 'manual', line: autoCleanLine(sweep, plan, branches, scratchGone.removed.length),
+      at: o.now ?? Date.now(), trigger: o.trigger ?? 'manual',
+      line: autoCleanLine(sweep, plan, branches, scratchGone.removed.length) + (finished.removed.length ? `, ${finished.removed.length} half-removed worktrees finished` : ''),
       bytesFreed: sweep.bytesFreed, freeBefore, freeAfter,
     };
     await writeRecord(home, rec);
