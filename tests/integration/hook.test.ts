@@ -14,6 +14,7 @@ import {
 } from '../../src/lib/sleep-consolidation.js';
 import { runCliWithStdin } from '../helpers/cli-stdin.js';
 import { writeMemoryV2Mark } from '../../src/lib/memory-version.js';
+import { PART_WAIT_MS } from '../../src/lib/hook-delivery.js';
 
 /** What the shipped scorer gives this transcript — derived, never hardcoded, so
  *  a deliberate retune updates the expectation instead of failing the wiring. */
@@ -2283,14 +2284,14 @@ describe('hook delivery: a session that moved out of the brain, and the snapshot
     expect(run(['session-start'], brain, { session_id: sid, source: 'compact' }).stdout.length).toBeLessThanOrEqual(9_800);
     const started = Date.now();
     expect(run(['session-start-part', '2'], brain, { session_id: sid }).stdout).toBe('');
-    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(Date.now() - started).toBeLessThan(PART_WAIT_MS - 500);
   });
 
   it.skipIf(!existsSync(CLI_PATH))('a part hook exits at once where there is no brain', () => {
     const { code } = brainAndCode();
     const started = Date.now();
     expect(run(['session-start-part', '2'], code, { session_id: 's' }).stdout).toBe('');
-    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(Date.now() - started).toBeLessThan(PART_WAIT_MS - 500);
   });
 });
 

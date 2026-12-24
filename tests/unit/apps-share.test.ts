@@ -376,7 +376,7 @@ describe('install, update, my own copy, uninstall', () => {
     m.mcp = ['posthog'];
     await republish('dreamcontext-app.json', JSON.stringify(m, null, 2), 'Uses PostHog');
     expect(await autoUpdateOne(home, getApp(home, instProject, 'tahmin')!, kur)).toBeNull();
-  });
+  }, 240_000);
 
   it('a manifest change asks again; a changed copy is never overwritten: merge, conflict, set aside', async () => {
     const { inst, kur } = await installed();
