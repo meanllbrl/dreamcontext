@@ -28,6 +28,9 @@ const HOME = vi.hoisted(() => {
   return home;
 });
 
+/** The CHAT processes only. The server also starts short helper processes on its own clock (the auth
+ *  watch asks `claude auth status` once, 2 s after the first pane): counted here, one landing in a
+ *  slow run read as a second pane. */
 const spawned: Array<{ child: FakeChild; env: Record<string, string | undefined> }> = [];
 
 class FakeChild extends EventEmitter {
@@ -42,9 +45,9 @@ vi.mock('node:child_process', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:child_process')>();
   return {
     ...real,
-    spawn: vi.fn((_cmd: string, _args: string[], o?: { env?: Record<string, string | undefined> }) => {
+    spawn: vi.fn((_cmd: string, args: string[], o?: { env?: Record<string, string | undefined> }) => {
       const child = new FakeChild();
-      spawned.push({ child, env: o?.env ?? {} });
+      if (args.some((a) => a.includes('stream-json'))) spawned.push({ child, env: o?.env ?? {} });
       return child as unknown as import('node:child_process').ChildProcess;
     }),
   };
