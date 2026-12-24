@@ -387,6 +387,8 @@ export interface ActiveBinding {
   /** His language on this bot (`langOf`, rooms/owner-lang.ts); set by `activate`. */
   lang?: () => RoomLang;
   disabled?: TelegramStatusRow['disabledReason'];
+  /** Its poll record once another bot (or none) holds its place (`pollIO`). */
+  detachedPoll?: PollStateIO;
 }
 
 interface LivePairing {
@@ -676,9 +678,16 @@ export class TelegramHub implements TelegramHubApi {
     return null;
   }
 
-  private pollIO(scope: TelegramScope, target: TelegramTarget): PollStateIO {
-    const dir = bindingDir(scope, target, this.home);
-    return { read: () => readPollState(dir, this.home), write: (s) => writePollState(dir, s, this.home) };
+  /** A binding's poll.json, for its poller and its journal. The file belongs to the bot bound there
+   *  NOW: a bot replaced or removed while it still handles an update goes on in memory. Its last
+   *  write would leave its own offset (every bot counts its own update ids) to the next bot, whose
+   *  messages below that offset would never come. The same bot bound again keeps the file. */
+  private pollIO(ab: ActiveBinding): PollStateIO {
+    const dir = bindingDir(ab.scope, ab.target, this.home);
+    const io = (): PollStateIO => (this.active.get(ab.key)?.binding.botId === ab.binding.botId
+      ? { read: () => readPollState(dir, this.home), write: (s) => writePollState(dir, s, this.home) }
+      : (ab.detachedPoll ??= memoryPollState()));
+    return { read: () => io().read(), write: (s) => io().write(s) };
   }
 
   /** Starts serving one hub-written binding. */
@@ -706,7 +715,7 @@ export class TelegramHub implements TelegramHubApi {
     ab.poller = new TelegramPoller({
       transport: ab.transport,
       token: binding.token,
-      state: this.pollIO(scope, target),
+      state: this.pollIO(ab),
       allowedUpdates: TG_ALLOWED_UPDATES,
       onUpdate: (u) => this.onUpdate(key, u),
       onStop: (why) => { reported = true; if (why !== 'stopped') void this.loseBinding(key, why === 'conflict' ? 'conflict' : 'unauthorized'); },
@@ -1507,7 +1516,7 @@ export class TelegramHub implements TelegramHubApi {
   }
 
   private journal(ab: ActiveBinding, fn: (pending: JournalEntry[]) => JournalEntry[]): void {
-    const io = this.pollIO(ab.scope, ab.target);
+    const io = this.pollIO(ab);
     const s = io.read();
     io.write({ ...s, pending: fn(s.pending) });
   }
@@ -1520,7 +1529,7 @@ export class TelegramHub implements TelegramHubApi {
    * or kept without its words) gets one notice per kind, as before. Then cleared.
    */
   private recoverJournal(ab: ActiveBinding): void {
-    const io = this.pollIO(ab.scope, ab.target);
+    const io = this.pollIO(ab);
     const s = io.read();
     if (!s.pending.length) return;
     const replay = s.pending.filter((e) => this.replayable(ab, e));
@@ -1623,7 +1632,7 @@ export class TelegramHub implements TelegramHubApi {
     const head = this.turnPrefix ? this.turnPrefix(ab, msg) : '';
     if (head) text = `${head}\n\n${text}`;
     // His own words beside the turn (C3): the header, quotes, forwards and file paths stay out.
-    const arrivedAt = this.pollIO(ab.scope, ab.target).read().pending.find((e) => e.updateId === updateId)?.at ?? this.now();
+    const arrivedAt = this.pollIO(ab).read().pending.find((e) => e.updateId === updateId)?.at ?? this.now();
     const ref = await this.injectText(ab, updateId, text, sessionId, null, telegramOwnText(msg, spoken), { arrivedAt });
     // A hold cut short by a stop or a replaced binding keeps its journal entry: the next start
     // reports it (recoverJournal) instead of it vanishing.
@@ -2032,7 +2041,7 @@ export class TelegramHub implements TelegramHubApi {
 
   private onRefWritten(chatRegistryId: string, ref: string): void {
     for (const ab of this.active.values()) {
-      const s = this.pollIO(ab.scope, ab.target).read();
+      const s = this.pollIO(ab).read();
       if (!s.pending.some((e) => e.ref === ref && e.chatRegistryId === chatRegistryId && !e.written)) continue;
       this.journal(ab, (p) => p.map((e) => (e.ref === ref && e.chatRegistryId === chatRegistryId ? { ...e, written: true } : e)));
     }
@@ -2043,7 +2052,7 @@ export class TelegramHub implements TelegramHubApi {
     const t = this.turns.get(ref);
     if (t && (!written || getChat(chatRegistryId)?.status === 'gone' || !getChat(chatRegistryId))) this.endTurn(ref);
     for (const ab of this.active.values()) {
-      const s = this.pollIO(ab.scope, ab.target).read();
+      const s = this.pollIO(ab).read();
       const hit = s.pending.find((e) => e.ref === ref && e.chatRegistryId === chatRegistryId);
       if (!hit) continue;
       this.journal(ab, (p) => p.filter((e) => e !== hit && !(e.ref === ref && e.chatRegistryId === chatRegistryId)));
@@ -3259,7 +3268,7 @@ export function isGroupUpdate(u: Obj): boolean {
   return !!chat && chat.type !== 'private';
 }
 
-/** A pairing poll keeps no file (nothing is bound yet). */
+/** A poll that keeps no file: a pairing (nothing is bound yet), a bot no longer bound. */
 function memoryPollState(): PollStateIO {
   let s = { v: 1 as const, offset: 0, seenIds: [] as number[], notifiedIds: [] as number[], pending: [] as JournalEntry[] };
   return { read: () => s, write: (n) => { s = { ...n, v: 1 }; } };

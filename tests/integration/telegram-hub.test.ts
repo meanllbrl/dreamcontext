@@ -132,6 +132,36 @@ describe('the Super target', () => {
     await vi.waitFor(() => expect(tg.texts()).toContain("ℹ️ <i>Bu projede Super kapalı; Mac'te açınca yazabilirsin.</i>"));
   });
 
+  it.each(['replaced by', 'removed, then'])('the bot %s another bot while the old one still handles an update: the new bot misses nothing', async (how) => {
+    const OTHER = '654321:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+    const OFF = 'Bu projede Super kapalı';
+    const scope = scopeOfContextRoot(root);
+    tg.addBot(OTHER, 'acme_other_bot');
+    // The old bot's update is held in its answer ("Super kapalı"), its confirmation still to be written.
+    await superOn(false);
+    tg.slowSends.set(OFF, 600);
+    tg.push(TOKEN, textUpdate(OWNER, 'eski bota'));
+    await vi.waitFor(() => expect(tg.texts().some((t) => t.includes(OFF))).toBe(true), { timeout: 5000 });
+    const old = hub.active.get(keyOf(scope, 'super'))!;
+    if (how === 'removed, then') await hub.unbind(scope, 'super', { keyed: false });
+    // Every bot counts its own update ids: the new one's are far below the old one's.
+    (tg as unknown as { nextUpdate: number }).nextUpdate = 10;
+    const start = await hub.beginPairing({ scope, target: 'super', token: OTHER, projectName: 'acme', contextRoot: root });
+    tg.push(OTHER, textUpdate(OWNER, `/start ${new URL(start.deepLink).searchParams.get('start')}`));
+    await vi.waitFor(() => expect(hub.pairingPreview(start.pairingId)).not.toBeNull(), { timeout: 5000 });
+    if (how === 'removed, then') await old.done; // the old bot is quite finished before the new one is confirmed
+    else expect(tg.delivered.some((t) => t.includes(OFF))).toBe(false); // still at work when the new one is confirmed
+    expect(await hub.confirmPairing(start.pairingId, { botId: 654321, userId: OWNER })).toBe('ok');
+    await old.done;
+    await superOn(true);
+    reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
+    const { inj, sent } = fakeInjector();
+    reg.registerChatInjector(SID, inj);
+    tg.push(OTHER, textUpdate(OWNER, 'yeni bota'));
+    await vi.waitFor(() => expect(sent.map((x) => parseTelegramPrefix(x).body)).toEqual(['yeni bota']), { timeout: 3000 });
+    expect(readPollState(bindingDir(scope, 'super', home), home).offset).toBeLessThan(100);
+  });
+
   it('a stranger gets nothing and is counted', async () => {
     const before = tg.sent().length;
     tg.push(TOKEN, textUpdate(555, 'merhaba'));
