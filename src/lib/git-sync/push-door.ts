@@ -25,6 +25,9 @@ export interface Leaving<S> {
   onto: string | null;
   /** The commit to send. Null: there is none. */
   commit: () => string | null;
+  /** THE ONE RULE for files two people changed (`unproven` in `held-files.ts`): non-null where the commit
+   *  would put a version of the team's out of sight that nobody is known to have seen. No caller goes without. */
+  proven: (what: git.Unsent) => S | null;
   /** The caller's own gates over what is about to leave. Non-null stops it. */
   gate?: (what: git.Unsent) => S | null;
   /** Which hits stop a push, and what the caller makes of them. */
@@ -54,7 +57,7 @@ export async function sendCommit<S>(o: Leaving<S>): Promise<Left<S>> {
   // A push address of its own: what counts is what THAT place has of the branch, if it is known here.
   const team = there.sameAddress ? o.onto : there.team && git.isAncestor(o.cwd, there.team, tip) ? there.team : null;
   const what: git.Unsent = { tip, team, has: there.has };
-  const stop = o.gate?.(what) ?? null;
+  const stop = o.gate?.(what) ?? o.proven(what);
   if (stop !== null) return { state: 'stopped', stop };
   const scrub = summarizeScrub(io.scrubCommitRange(o.cwd, what));
   if (o.blocks(scrub)) return { state: 'stopped', stop: o.found(scrub, what) };

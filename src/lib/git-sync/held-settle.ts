@@ -73,7 +73,13 @@ interface Decision extends Ground {
   /** Its text is the team's only: one of the versions the hold met was taken, or this Mac has no text
    *  of the file to join (deleted here, a folder, a picture). It lands as `team` does. */
   alone?: boolean;
+  /** Which of the versions the hold met is taken, as `<mode> <id>` (`team`; none: the one it stands against). */
+  pick?: string;
 }
+
+/** The version a `team` decision writes. */
+const chosen = (h: HeldFile, d: Decision): { mode: string; sha: string } | null =>
+  (d.pick ? { mode: d.pick.split(' ')[0]!, sha: d.pick.split(' ')[1]! } : h.teamSha === null ? null : { mode: h.teamMode ?? '100644', sha: h.teamSha });
 
 export type HeldKind = 'note' | 'json' | 'code';
 
@@ -250,14 +256,15 @@ function prepareOne(contextRoot: string, top: string, h: HeldFile, disk: 'none' 
   };
   const code = (result: Decision['result'], how: string, bytes: Buffer | null = null, absent = false): HeldDraft | null =>
     (result === 'team' && met ? joinAll(null, how) : settled(result, how, bytes, absent ? { absent: true } : {}));
-  // Two submodule commits are one or the other; a submodule beside texts is one of the versions.
-  const mixed = teamMode === '160000' && disk === 'other' && h.mineSha !== null ? [] : metMixed(top, h.teamPath, h.met ?? []);
-  if (mixed.length) {
+  /** Versions that cannot be joined: sleep takes one of them, or mine, as it is. */
+  const oneOf = (list: ReadonlyArray<{ sha: string; text: string | null }>): HeldDraft => {
     const mineIs = h.mineSha === null ? [] : [`<<<<<<< mine\nthis Mac's ${h.path}\n`];
-    const teams = mixed.map((v, i) => `${i || mineIs.length ? '=======' : '<<<<<<<'} team, ${i + 1} of ${mixed.length}\n${v.text === null ? 'NOT text that can be compared' : 'text'}: git cat-file -p ${v.sha}\n`);
-    const text = `${[...mineIs, ...teams].join('')}>>>>>>> team\nThese cannot be joined: take one as it is (${mineIs.length ? '--take mine, ' : ''}--take team-1 to team-${mixed.length}).\n`;
+    const teams = list.map((v, i) => `${i || mineIs.length ? '=======' : '<<<<<<<'} team, ${i + 1} of ${list.length}\n${v.text === null ? 'NOT text that can be compared' : 'text'}: git cat-file -p ${v.sha}\n`);
+    const text = `${[...mineIs, ...teams].join('')}>>>>>>> team\nThese cannot be joined: take one as it is (${mineIs.length ? '--take mine, ' : ''}--take team-1 to team-${list.length}).\n`;
     return writeDraft(contextRoot, h, box, { text, places: 1 }, { whole: true, ...(h.mineSha === null ? { alone: true } : {}) });
-  }
+  };
+  const mixed = metMixed(top, h.teamPath, h.met ?? []);
+  if (mixed.length) return oneOf(mixed);
   if (disk === 'none' && h.teamSha === null) return code('team', 'both sides deleted it', null, true);
   if (disk === 'other' && h.mineSha === null) return code('team', 'one side made a folder of it, the other changed the file: both stay, the file beside the folder');
   if (disk === 'none') return code('team', 'one side deleted it, the other changed it: the changed file stays');
@@ -265,6 +272,8 @@ function prepareOne(contextRoot: string, top: string, h: HeldFile, disk: 'none' 
 
   const cls = classifyPath(h.newPath);
   const newer = (): HeldDraft | null => {
+    // Mine is a submodule, a picture: it cannot be joined with several texts of the team's, and none of them is picked.
+    if (met) return oneOf(met.map((text, i) => ({ sha: h.met![i]!.split(' ')[1]!, text })));
     const mineIsNewer = Date.parse(h.mineAt ?? '') > Date.parse(h.teamAt ?? '') || (h.teamAt === null && h.mineAt !== null);
     return code(mineIsNewer ? 'mine' : 'team', `it cannot be joined, so the newer change stays (${mineIsNewer ? 'this Mac\'s' : 'the team\'s'})`);
   };
@@ -420,13 +429,13 @@ export async function settleHeld(contextRoot: string, id: string, o: { draft?: b
     const problem = problemOf(contextRoot, h, rec, text);
     if (problem) return { ok: false, why: `${h.newPath} stays held: ${problem}.` };
     decide(contextRoot, h, { result: 'draft', ...base }, Buffer.from(text, 'utf-8'));
-  } else if (picked?.startsWith('160000') && picked.split(' ')[1] === h.teamSha) {
-    decide(contextRoot, h, { result: 'team', ...base }, null);
   } else if (picked) {
     const top = git.topLevel(dirname(contextRoot));
-    const bytes = top && picked.startsWith('100') ? git.readBlob(top, picked.split(' ')[1]!) : null;
-    if (!bytes) return { ok: false, why: `Version ${nth} of ${h.path} cannot be taken: it is no plain file, or git does not have it here.` };
-    decide(contextRoot, h, { result: 'draft', ...base }, bytes);
+    const sha = picked.split(' ')[1]!;
+    // A submodule's commit can only be checked out from what is here: said now, not a decision that waits for ever.
+    const here = top !== null && (!picked.startsWith('160000') ? git.readBlob(top, sha) !== null : submoduleCommit(top, h.path) === null || hasCommit(join(top, h.path), sha));
+    if (!here) return { ok: false, why: `Version ${nth} of ${h.path} cannot be taken: git does not have it here${picked.startsWith('160000') ? ` (fetch it in ${h.path} first)` : ''}.` };
+    decide(contextRoot, h, { result: 'team', pick: picked, ...base }, null);
   } else {
     decide(contextRoot, h, { result: o.take as Side, ...base }, null);
   }
@@ -500,8 +509,9 @@ function applyOne(contextRoot: string, top: string, h: HeldFile, d: Decision, no
   const teams = d.result === 'team' || d.alone === true; // nothing of mine is in it
   const stampOf = (p: string): string => { try { const s = lstatSync(join(top, p)); return `${s.ino} ${s.size} ${s.mtimeMs} ${s.ctimeMs}`; } catch { return 'none'; } };
   const before = [h.path, target].map(stampOf).join('|');
-  // No submodule here, and the team's is not what was chosen: a file like any other.
-  if (submoduleCommit(top, h.path) !== null || (h.teamMode === '160000' && d.result === 'team')) return applySubmodule(contextRoot, top, h, d, now, h.teamMode === '160000');
+  // A submodule is what stays or what was chosen. A text that was chosen is a file like any other.
+  const to = d.result === 'team' ? chosen(h, d) : null;
+  if (to?.mode === '160000' || (d.result === 'mine' && submoduleCommit(top, h.path) !== null)) return applySubmodule(contextRoot, top, h, d, now, to?.sha ?? null);
   const disk = diskShas(top, [...new Set([h.path, target])]);
   const mineNow = disk.get(h.path) ?? null;
   const want = d.absent ? null : resultOf(contextRoot, top, h, d);
@@ -545,7 +555,8 @@ function applyOne(contextRoot: string, top: string, h: HeldFile, d: Decision, no
     const there = old === h.path ? mineNow : diskShas(top, [old]).get(old) ?? null;
     if (there !== null && (old === h.path ? there === d.mineSha : there === h.teamSha)) { try { unlinkSync(join(top, old)); } catch { /* gone */ } }
   }
-  return endSettled(contextRoot, h, d, now, wantSha);
+  // Beside a folder of mine, mine is where it was: nothing of it can come back.
+  return endSettled(contextRoot, h, d, now, place === target ? wantSha : undefined, git.blobId(top, `${head}:${h.teamPath}`));
 }
 
 /** The changelog's line, before anything is written: a kill after it says a file twice (one id), never not at all. */
@@ -554,11 +565,9 @@ function noteSettled(contextRoot: string, h: HeldFile, path: string, d: Decision
   appendFileSync(settledPath(contextRoot), `${JSON.stringify({ id: h.id, path, how: d.how, at: now.toISOString() })}\n`, { mode: 0o600 });
 }
 
-/** The hold is over. Where the `result` is not my text, an old buffer or a stash may bring mine back: it is watched for. */
-function endSettled(contextRoot: string, h: HeldFile, d: Decision, now: Date, result: string | null | undefined): 'applied' {
-  // The disk had the result already (my text is in a stash): then it is my last text of my own that may come back.
-  const mine = d.mineSha === result && h.heldSha ? h.heldSha : d.mineSha;
-  dropHeld(contextRoot, { ...h, mineSha: mine }, now, { answered: true, watch: result !== undefined && result !== mine, result });
+/** The hold is over, with its receipt: what the `result` was made from, and every text that may still come back. */
+function endSettled(contextRoot: string, h: HeldFile, d: Decision, now: Date, result: string | null | undefined, had: string | null = null): 'applied' {
+  dropHeld(contextRoot, h, now, { answered: true, watch: result !== undefined, result, had });
   try { rmSync(join(ownFolder(contextRoot, 'tmp', 'sleep', 'held'), h.id), { recursive: true, force: true }); } catch { /* the next sleep */ }
   logSync(contextRoot, `settled ${h.newPath}: ${d.how.slice(0, 120)}`);
   return 'applied';
@@ -570,7 +579,7 @@ function endSettled(contextRoot: string, h: HeldFile, d: Decision, now: Date, re
  * under the brain lock); while it is not here the decision waits. Where I have a file, it makes room
  * for the submodule's empty folder, as a clone has it (the file is among the originals kept).
  */
-function applySubmodule(contextRoot: string, top: string, h: HeldFile, d: Decision, now: Date, teamHasIt: boolean): keyof Applied {
+function applySubmodule(contextRoot: string, top: string, h: HeldFile, d: Decision, now: Date, to: string | null): keyof Applied {
   const at = diskEntry(join(top, h.path));
   if (at.kind === 'file' || at.kind === 'link') {
     if (h.path !== h.teamPath) return 'waiting';
@@ -579,35 +588,46 @@ function applySubmodule(contextRoot: string, top: string, h: HeldFile, d: Decisi
     noteSettled(contextRoot, h, h.path, d, now);
     keepAside(contextRoot, join(top, h.path), h.path, 'mine', now);
     mkdirSync(join(top, h.path));
+    pointAt(top, h.path, to!);
     return endSettled(contextRoot, h, d, now, undefined);
   }
   const mine = submoduleCommit(top, h.path);
   if (mine !== d.mineSha) return 'dropped';
-  if ((d.result === 'team' || d.alone) && mine !== h.teamSha) {
-    if (!teamHasIt || h.teamSha === null || h.path !== h.teamPath) return 'waiting';
+  if (to !== null && mine !== to) {
+    if (h.path !== h.teamPath) return 'waiting';
     if (mine === null) {
       // Never checked out here: only its pointer, the team's. Without its folder the next checkpoint would delete it.
       if (at.kind === 'none') mkdirSync(join(top, h.path), { recursive: true });
+      pointAt(top, h.path, to);
       return endSettled(contextRoot, h, d, now, undefined);
     }
     if (h.mineAt !== null && now.getTime() - Date.parse(h.mineAt) < QUIET_MS) return 'waiting';
-    try { runGit(top, ['-c', 'core.hooksPath=/dev/null', 'submodule', 'update', '--no-fetch', '--checkout', '--', h.path], { file: h.path }); } catch { rethrowBroken(); return 'waiting'; }
-    if (submoduleCommit(top, h.path) !== h.teamSha) return 'waiting';
+    // The commit chosen, by its id: the branch's own pointer may be another version's, or a text.
+    try { runGit(join(top, h.path), ['-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '--detach', to], { file: h.path }); } catch { rethrowBroken(); return 'waiting'; }
+    if (submoduleCommit(top, h.path) !== to) return 'waiting';
   }
   noteSettled(contextRoot, h, h.path, d, now);
   return endSettled(contextRoot, h, d, now, undefined);
+}
+
+/** The checkpoint sends the pointer the index has for an empty submodule folder: the chosen one. */
+function pointAt(top: string, repoPath: string, commit: string): void {
+  runGit(top, ['update-index', '--add', '--cacheinfo', `160000,${commit},${repoPath}`], { file: repoPath });
+}
+
+function hasCommit(dir: string, commit: string): boolean {
+  try { runGit(dir, ['cat-file', '-e', `${commit}^{commit}`]); return true; } catch { rethrowBroken(); return false; }
 }
 
 interface Result extends FileContent { sha: string }
 
 /** The bytes a decision puts on disk, with the mode, and the id git gives them. */
 function resultOf(contextRoot: string, top: string, h: HeldFile, d: Decision): Result | null {
-  const idOf = (bytes: Buffer): string => runGit(top, ['hash-object', '--stdin', `--path=${h.newPath}`], { stdin: bytes, file: h.newPath }).trim();
+  const idOf = (bytes: Buffer): string => runGit(top, ['hash-object', '-w', '--stdin', `--path=${h.newPath}`], { stdin: bytes, file: h.newPath }).trim();
   const mineAt = diskEntry(join(top, h.path));
   if (d.result === 'team') {
-    if (h.teamSha === null) return null;
-    const mode = h.teamMode ?? '100644';
-    return mode === '160000' ? null : { ...entryContent(top, h.teamPath, { mode, sha: h.teamSha }), sha: h.teamSha };
+    const to = chosen(h, d);
+    return to === null || to.mode === '160000' ? null : { ...entryContent(top, h.teamPath, to), sha: to.sha };
   }
   if (d.result === 'mine') {
     if (d.mineSha === null) return null;

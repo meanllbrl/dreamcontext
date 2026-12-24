@@ -10,6 +10,7 @@ import { COMMENTS_SUFFIX, mergeCommentsJson } from '../whiteboards/comments.js';
 import { GITHUB_FILE_LIMIT_BYTES } from '../whiteboards/files.js';
 import { GitSyncError, fetch, updateIndexInfo } from './git.js';
 import { mergeWhiteboardMd } from './semantic-merge.js';
+import { unproven } from './held-files.js';
 import { sendCommit } from './push-door.js';
 import type { ScrubHit } from './scrub.js';
 import { rethrowBroken, runGitBuffer, type RunGitOptions } from './sync-run.js';
@@ -407,6 +408,10 @@ async function exchangeOnce(io: BoardExchangeIo, retry: boolean): Promise<BoardE
   const blocksPush = io.blocksPush ?? ((x: { blocks: ScrubHit[] }) => x.blocks.length > 0);
   const left = await sendCommit<BoardExchangeResult>({
     cwd: gitCwd, remote, branch, network: (fn) => io.network((netEnv) => fn(netEnv)), onto: tip, commit: () => commit,
+    proven: (what) => {
+      const hit = unproven(io.contextRoot, gitCwd, branch, what.team, what.tip)[0];
+      return hit ? { sent: 0, received, waiting, note: `No board was sent: the team's version of ${hit.path} may not have been seen here. The next sync sorts it out.`, ...(trashed ? { trashed } : {}) } : null;
+    },
     blocks: blocksPush,
     found: (scrub) => ({ sent: 0, received, waiting, scrub, stopped: 'secret', note: 'A board looks like it holds a secret, so no board was sent. Remove it and sync again.', ...(trashed ? { trashed } : {}) }),
   });

@@ -15,7 +15,7 @@ import { brainPrefix, holdsSecret } from '../agents/agent-sync.js';
 import { SESSION_FILES_HELD_NOTE, SUPER_RECORD_PULL_NOTE, dropMachineLocalFromPushRange, incomingSuperRecords, joinPushRange, machineLocalInPushRange, superStagePass } from '../super/pull-guard.js';
 import { restoreLeftoverSessionPark } from './session-merge.js';
 import { GitSyncError } from './git-errors.js';
-import { entryContent, foreignHeldPaths, gateBranch, heldDiff, heldOn, heldPaths, keepBytes, makeHolds, pruneKept, putFile, readHeld, refreshHolds, treeEntries, type HeldFile, type NewHold } from './held-files.js';
+import { entryContent, foreignHeldPaths, gateBranch, heldDiff, heldOn, heldPaths, keepBytes, makeHolds, pruneKept, putFile, holdUnproven, readHeld, recheckHolds, refreshHolds, treeEntries, unproven, type HeldFile, type NewHold } from './held-files.js';
 import { applyDecisions } from './held-settle.js';
 import { carriesMachineLocal, closeSide, dropMachineLocal, landMerge, openSide, settleUnmerged, takeTeamEntries, type Side } from './side-merge.js';
 import { withSyncRun } from './sync-hold.js';
@@ -270,6 +270,10 @@ export interface SyncEngineDeps {
   /** Held files (C6, C7): the decisions sleep made, the holds of this branch, the held gate. */
   applyDecisions: typeof applyDecisions;
   refreshHolds: typeof refreshHolds;
+  recheckHolds: typeof recheckHolds;
+  /** The one rule the push door asks, and the hold of what it stopped. */
+  unproven: typeof unproven;
+  holdUnproven: typeof holdUnproven;
   foreignHeldPaths: typeof foreignHeldPaths;
   gateBranch: typeof gateBranch;
   heldDiff: typeof heldDiff;
@@ -330,6 +334,9 @@ const defaultDeps: SyncEngineDeps = {
   carriesMachineLocal,
   applyDecisions,
   refreshHolds,
+  recheckHolds,
+  unproven,
+  holdUnproven,
   foreignHeldPaths,
   gateBranch,
   heldDiff,
@@ -1341,11 +1348,25 @@ async function pushWithRetry(
   };
   // The held gate, strict: at every held path exactly what the team has (C6).
   const heldGate = (what: git.Unsent): SyncResult | null => {
+    // Asked again now: somebody may have merged by hand since this sync read the holds.
+    if (ctx.holds.length) { d.recheckHolds(ctx.contextRoot, topOf(ctx), ctx.branch); loadHolds(ctx); }
     const unsure = ctx.holds.find((h) => h.unsure);
     if (unsure) return branchWaits(ctx, unsure.path);
     const wrong = ctx.holds.length ? d.heldDiff(topOf(ctx), what.tip, ctx.holds) : [];
     if (wrong.length) throw new GitSyncError(`Nothing was pushed: ${wrong[0]} was committed here while the team's version of it waits for the next sleep. The next sync puts it right.`);
     return null;
+  };
+  let heldNow = false;
+  const proven = (what: git.Unsent): SyncResult | 'again' | null => {
+    if (ctx.mode !== 'full-repo') return null;
+    const news = d.unproven(ctx.contextRoot, topOf(ctx), ctx.branch, what.team, what.tip);
+    if (!news.length) return null;
+    if (heldNow) throw new GitSyncError(`Nothing was pushed: the team's version of ${news[0]!.path} is not known to have been seen here. The next sync looks at it again.`);
+    heldNow = true;
+    d.holdUnproven(ctx.contextRoot, topOf(ctx), ctx.branch, what.team!, news);
+    loadHolds(ctx);
+    gateHeld(ctx, what.team);
+    return 'again';
   };
   let joined = false;
   const secretFound = (range: { blocks: ScrubHit[]; warns: ScrubHit[] }, what: git.Unsent): SyncResult | 'again' => {
@@ -1371,6 +1392,7 @@ async function pushWithRetry(
         cwd: gitCwd, remote: REMOTE_NAME, branch: ctx.branch, network: (fn) => s.run(async (env) => fn(env)),
         onto: teamCommit(ctx),
         commit: () => d.git.revParse(gitCwd, 'HEAD'),
+        proven,
         gate: (what) => appDataHeld(what) ?? sessionFilesHeld(what) ?? heldGate(what),
         blocks: (range) => isBlockingScrub(range, ctx.strict),
         found: secretFound,

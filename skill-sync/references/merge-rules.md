@@ -162,7 +162,14 @@ the drafts' decisions and the landing record live in the checkout's own git fold
   secret is gone); `busy` (somebody kept writing the file while the merge landed).
 - A hold ends in two ways: this disk equals the team's version at two syncs in a row, or sleep
   settles it. The old text coming back within 30 days (a stash, an open editor), as it was or with an
-  edit on top, is held again.
+  edit on top, is held again. Every text this disk had while the file was held is watched for, whoever wrote it:
+  with mine in a stash the disk shows one of the team's.
+- **THE ONE RULE, asked at the one door every push goes through** (`unproven`): a push puts a version of
+  the team's of such a file out of sight only when that version is PROVEN seen. When a hold ends it leaves
+  a receipt: the team's versions that were on the table, and the result. A commit that brings an old text
+  of the question back over a version that is in no receipt, and does not have that version's change in
+  it, is not sent: the file is held again. It asks the two commits and the receipts, never how a text got there
+  (a stash, a branch, a pull or a merge by hand). An edit that brings none of those texts back is sent.
 - **The question is about the text, not the branch** (`followQuestions`, the one place that decides it):
   my held text on another branch that has the team's version (merged, renamed, a new branch) is held
   there too, committed or not; the first branch keeps its own hold, which ends when that branch is
@@ -188,8 +195,10 @@ the drafts' decisions and the landing record live in the checkout's own git fold
   writer of a settled file ask again what got into the branch since the team's commit the hold was last
   compared with (`teamFrom`), so a branch merged, pulled or pushed by hand after the last sync, or while
   the sleep works, is seen; a draft made without it is dropped and the next sleep
-  starts over. A commit is mine only when this Mac's own
-  git log says it was committed here. If the note speaks of a secret, that comes out of the file first. It is never guessed from the
+  starts over. Where no such commit is known (a hold of an earlier version), what the remote's branch has
+  now counts as not met. A commit is mine only when this Mac's own
+  git log says it was committed here. A merge the log does not know whose text is the one on this disk
+  is mine or a teammate's (mine is in a stash): it counts as a version, and hides none. If the note speaks of a secret, that comes out of the file first. It is never guessed from the
   text which version a branch should have: a guess could take a teammate's line off the remote.
 - A joined text is written only on top of the exact state it was computed from (branch, both originals,
   the file on the disk, checked as it is written, under the lock); anything else keeps both and waits
@@ -200,8 +209,10 @@ the drafts' decisions and the landing record live in the checkout's own git fold
 - A submodule both sides moved is held by its commit; sleep takes the newer one. Where the team put a
   submodule in place of a file I changed, the newer of the two stays; the file is in `kept/`. Text that is not
   UTF-8 is never joined: the newer change stays, both originals are kept. Where the hold met several
-  versions of the team's and only some are such text, none is picked: the draft names every one, and
-  `--take mine` or `--take team-<n>` ends it.
+  versions of the team's and only some are such text, or mine is none (a submodule, a picture), none is
+  picked: the draft names every one, and `--take mine` or `--take team-<n>` ends it. What is taken is
+  what is written: a submodule's commit is checked out (refused at once when it is not on this Mac), a
+  text goes beside my submodule as `<name>~team`.
 - Both originals and the base are in `state/.brain-merge/kept/<day>/` for 30 days after it settles.
 
 **Sleep settles it.** `sleep start` settles what code can (a merge with no question left, a picture:

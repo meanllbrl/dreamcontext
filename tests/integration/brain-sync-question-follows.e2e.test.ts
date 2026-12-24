@@ -89,11 +89,14 @@ describe('my held text, committed on the branch I switched to', () => {
       expect(has(m.b, rel) ? read(m.b, rel) : null).toBe(mine);
       expect(holds(m.b)).toEqual([`feature ${rel}`, `main ${rel}`]);
     };
-    const sleepJoins = async (m: Macs, text: string): Promise<void> => {
+    const settleAll = async (m: Macs, text: string): Promise<void> => {
       const d = (await prepareHeld(ctx(m.b))).drafts;
       expect(d).toHaveLength(1);
       writeFileSync(d[0]!.draft, text);
       expect(await settleHeld(ctx(m.b), d[0]!.id, { draft: true, how: 'x' })).toEqual({ ok: true, state: 'applied' });
+    };
+    const sleepJoins = async (m: Macs, text: string): Promise<void> => {
+      await settleAll(m, text);
       await sync(m.b);
       expect(read(m.b, CODE)).toBe(text);
       expect(on(m, 'main', 'src/bwork.ts')).toBe('b\n');
@@ -152,9 +155,14 @@ describe('my held text, committed on the branch I switched to', () => {
       write(m.b, CODE, long('30 (B)', KEY));
       await waitsForSleep(m, { says: 'take that out' });
       write(m.b, CODE, long('30 (B)')); await sync(m.b);
-      await sleepJoins(m, long('20 and 30'));
+      await settleAll(m, long('20 and 30'));
+      await sync(m.b);
       expect(on(m, 'main')).toBe(long('15 (main)')); // against the joined text: a question of main's own
       expect(holds(m.b)).toEqual([`feature ${CODE}`, `main ${CODE}`]);
+      // Known price: feature's 20 is still only on this Mac, so main waits for that sleep too; then all goes out.
+      await sleepJoins(m, long('15, 20 and 30'));
+      expect(on(m, 'main')).toBe(long('15, 20 and 30'));
+      expect(holds(m.b)).toEqual([`feature ${CODE}`]);
     });
 
     it('a file born on feature that I deleted', async () => {
@@ -401,10 +409,10 @@ describe('my held text, committed on the branch I switched to', () => {
 
     /** The remote's own mark moves with these: what the hold was last compared with does not. */
     it.each([
-      ['pulled', false, false], ['pulled between the draft and the settle', true, false], ['feature merged here and there', false, false], ['merged and pushed by hand', false, false], ['pulled while main waits, and a sync', false, true],
+      ['pulled', false, false], ['pulled between the draft and the settle', true, false], ['feature merged here and there', false, false], ['merged and pushed by hand', false, false], ['merged and pushed by hand, and a sync', false, true], ['pulled while main waits, and a sync', false, true],
     ])('the team\'s newer text comes in by hand, %s: the sleep sees it', async (how, drafted, waits) => {
       const m = await heldOnMain(long('25 (A)', LINE));
-      if (waits) { mergeHere(m, true); expect((await sync(m.b)).note).toContain('main waits'); }
+      if (waits && !how.includes('merged')) { mergeHere(m, true); expect((await sync(m.b)).note).toContain('main waits'); }
       const viaFeature = how.includes('merged');
       if (viaFeature) { if (how.includes('there')) { git(m.a, 'switch', '-q', 'main'); git(m.a, 'pull', '-q', '--no-edit', 'origin', 'main'); git(m.a, 'merge', '-q', '--no-edit', 'feature'); git(m.a, 'push', '-q', 'origin', 'main'); } } else { git(m.a, 'switch', '-q', 'main'); write(m.a, CODE, long('22 (A)', '// more on main\n')); await sync(m.a); }
       const old = drafted ? (await prepareHeld(ctx(m.b))).drafts[0]! : null;
@@ -421,7 +429,7 @@ describe('my held text, committed on the branch I switched to', () => {
       expect(drafts).toHaveLength(1);
       const draft = readFileSync(drafts[0]!.draft, 'utf-8');
       const parts = viaFeature ? ['25 (A)', LINE] : ['22 (A)', '// more on main'];
-      for (const part of [...parts, ...(waits ? ['25 (A)', LINE] : []), '30 (B)']) expect(draft).toContain(part);
+      for (const part of [...parts, ...(waits && !viaFeature ? ['25 (A)', LINE] : []), '30 (B)']) expect(draft).toContain(part);
       await settleAll(m, drafts[0]!.id, drafts[0]!.draft, long('all of them'));
     });
 
@@ -533,6 +541,82 @@ describe('my held text, committed on the branch I switched to', () => {
       expect(git(m.b, 'status', '--porcelain')).toBe('');
       if (newer === 'mine') expect(on(m, 'main')).toBe(long('30 (B)'));
       expect(keptTexts(m.b)).toContain(long('30 (B)'));
+    });
+
+    it('A wrote his text in a merge, a sync runs while mine is in a stash: his merge is not taken for mine', async () => {
+      const m = await twoMacs({ [CODE]: long('10') });
+      git(m.a, 'branch', 'feature');
+      write(m.a, CODE, long('20 (A)')); await sync(m.a);
+      write(m.b, CODE, long('30 (B)')); await sync(m.b);
+      git(m.a, 'switch', '-q', 'feature'); write(m.a, 'src/x.ts', 'x\n'); commitAll(m.a);
+      git(m.a, 'merge', '-q', '--no-commit', '--no-ff', 'main'); write(m.a, CODE, long('22 (A)', LINE)); commitAll(m.a);
+      git(m.a, 'push', '-q', 'origin', 'feature');
+      mergeHere(m, false);
+      expect(read(m.b, CODE)).toBe(long('22 (A)', LINE));
+      for (let k = 0; k < 2; k++) expect((await sync(m.b)).note).toContain('main waits');
+      write(m.b, CODE, long('30 (B)'));
+      const { drafts } = await prepareHeld(ctx(m.b));
+      const draft = readFileSync(drafts[0]!.draft, 'utf-8');
+      for (const part of ['20 (A)', '22 (A)', LINE, '30 (B)']) expect(draft).toContain(part);
+      await settleAll(m, drafts[0]!.id, drafts[0]!.draft, long('all of them', LINE));
+    });
+
+    it.each([['the team went on', false], ['feature was merged here', true]])('my text is in a stash while %s and sleep settles: back from it, it is held again', async (_n, waits) => {
+      const m = await heldOnMain(long('25 (A)', LINE));
+      const text = waits ? long('20 and 25 (A)', LINE) : long('22 (A)', LINE);
+      if (waits) mergeHere(m, false);
+      else { git(m.b, 'stash', '-q'); git(m.a, 'switch', '-q', 'main'); write(m.a, CODE, text); await sync(m.a); }
+      for (let k = 0; k < 2; k++) await sync(m.b);
+      const { drafts } = await prepareHeld(ctx(m.b));
+      if (drafts[0]) { writeFileSync(drafts[0].draft, text); await settleHeld(ctx(m.b), drafts[0].id, { draft: true, how: 'x' }); }
+      for (let k = 0; k < 2; k++) await sync(m.b);
+      expect(on(m, 'main')).toBe(text);
+      expect(holds(m.b)).toEqual([]);
+      write(m.b, CODE, long('30 (B)'));
+      for (let k = 0; k < 2; k++) await sync(m.b);
+      expect(holds(m.b)).toEqual([`main ${CODE}`]);
+      expect(on(m, 'main')).toBe(text);
+    });
+
+    it.each([['a branch the remote did not have yet', true], ['a waiting hold of an earlier version', false]])('%s, then pulled by hand before a sync: the draft has what came', async (_n, fresh) => {
+      const m = await heldOnMain(long('25 (A)'));
+      const branch = fresh ? 'work' : 'main';
+      if (fresh) { git(m.b, 'switch', '-q', '-c', 'work'); await sync(m.b); git(m.a, 'fetch', '-q'); git(m.a, 'switch', '-q', '-c', 'work', 'origin/work'); }
+      else {
+        mergeHere(m, true); await sync(m.b);
+        const { teamFrom: _gone, ...old } = held(m.b)[0]!;
+        saveHeld(ctx(m.b), old); git(m.a, 'switch', '-q', 'main'); git(m.a, 'pull', '-q', '--no-edit', 'origin', 'main');
+      }
+      write(m.a, CODE, long('20 (A)', LINE)); git(m.a, 'commit', '-qam', 'more'); git(m.a, 'push', '-q', 'origin', branch);
+      git(m.b, 'stash', '-q'); git(m.b, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', branch); write(m.b, CODE, long('30 (B)'));
+      const { drafts } = await prepareHeld(ctx(m.b));
+      expect(drafts).toHaveLength(1);
+      expect(readFileSync(drafts[0]!.draft, 'utf-8')).toContain(LINE);
+    });
+
+    it.each(['submodule', 'text', 'mine'] as const)('my own submodule is checked out, a commit of it and a text of the team\'s meet: sleep is asked, --take %s is what lands', async (choice) => {
+      const SUB = 'src/lib';
+      const later = new Date(Date.now() + 3 * 3600_000);
+      const m = await twoMacs({});
+      const src = join(m.a, '..', 'lib-src'); git(m.a, 'init', '-q', '-b', 'main', src);
+      const c = ['v0\n', 'v1\n', 'v2\n'].map((v) => { write(src, 'f.txt', v); commitAll(src); return git(src, 'rev-parse', 'HEAD').trim(); });
+      git(m.a, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', src, SUB); git(join(m.a, SUB), 'checkout', '-q', c[0]!); commitAll(m.a); git(m.a, 'push', '-q', 'origin', 'main'); git(m.a, 'branch', 'feature');
+      git(m.b, 'pull', '-q', 'origin', 'main'); git(m.b, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init'); git(join(m.b, SUB), 'checkout', '-q', c[1]!);
+      git(join(m.a, SUB), 'checkout', '-q', c[2]!); git(m.a, 'commit', '-qam', 'c2'); git(m.a, 'push', '-q', 'origin', 'main');
+      git(m.a, 'switch', '-q', 'feature'); git(m.a, 'rm', '-q', '-f', '--cached', SUB); rmSync(join(m.a, SUB), { recursive: true }); write(m.a, SUB, long('25 (A)')); git(m.a, 'add', SUB); git(m.a, 'commit', '-qm', 'a text there'); git(m.a, 'push', '-q', 'origin', 'feature');
+      await sync(m.b);
+      git(m.b, 'fetch', '-q'); git(m.b, 'merge', '-q', '-s', 'ours', '--no-commit', 'origin/feature'); git(m.b, 'update-index', '--force-remove', SUB);
+      git(m.b, 'update-index', '--add', '--cacheinfo', `100644,${git(m.b, 'rev-parse', `origin/feature:${SUB}`).trim()},${SUB}`); git(m.b, 'commit', '-qm', 'merge');
+      expect((await sync(m.b)).note).toContain('main waits');
+      const { drafts } = await prepareHeld(ctx(m.b), { now: later });
+      expect(drafts).toHaveLength(1);
+      const met = held(m.b)[0]!.met!;
+      const take = choice === 'mine' ? 'mine' : `team-${met.findIndex((v) => v.startsWith(choice === 'text' ? '100644' : '160000')) + 1}` as const;
+      expect(await settleHeld(ctx(m.b), drafts[0]!.id, { take, how: 'x', now: later })).toEqual({ ok: true, state: 'applied' });
+      for (let k = 0; k < 2; k++) await sync(m.b);
+      expect(git(m.bare, 'rev-parse', `main:${SUB}`).trim()).toBe(choice === 'submodule' ? c[2] : c[1]);
+      if (choice === 'text') expect(on(m, 'main', `${SUB}~team`)).toBe(long('25 (A)'));
+      expect(holds(m.b)).toEqual([]);
     });
   });
 
