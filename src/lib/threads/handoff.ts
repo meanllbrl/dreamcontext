@@ -139,7 +139,7 @@ export async function threadPostVerb(c: ThreadCaller, b: Record<string, unknown>
   try { prunePosts(root, undefined, author); } catch { /* pruning never costs the post */ }
   // C8: the server's post write is the only caller of the priority push.
   if (priority === 'priority') {
-    try { notifyPriorityPost({ vault: c.who.vault, author: authorName(root, author), ref }); } catch { /* a banner never costs the post */ }
+    try { notifyPriorityPost({ vault: c.who.vault, author: authorName(root, author), slug: author, ref }); } catch { /* a banner never costs the post */ }
   }
   return okOut({ ref, channel: placed.channel, ...(placed.notice ? { notice: placed.notice } : {}) });
 }

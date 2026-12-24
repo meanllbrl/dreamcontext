@@ -43,6 +43,8 @@ import { watchMacSleep } from '../../lib/handsfree/mac/sleep-watch.js';
 import { postReadMark } from '../../lib/threads/read.js';
 import { sendOwnerNotice } from '../../lib/telegram/owner-notice.js';
 import { sessionSpeaker } from '../../lib/agent-identity.js';
+import { SUPER_POST_AUTHOR } from '../../lib/threads/ref-shape.js';
+import { noticeFace } from '../../lib/super/notice-face.js';
 import { MacModeError, MacSession, type MacSessionDeps } from '../../lib/handsfree/mac/session.js';
 import { isValidHostname } from '../../lib/handsfree/mac/tunnel.js';
 import { MAC_THERMAL_STATES, type MacErrorCode, type MacThermalState, type MacTunnelMode } from '../../lib/handsfree/mac/contract.js';
@@ -440,7 +442,7 @@ export const handsfreeMacRoutes = {
     let conversationId: string | null = null;
     try { conversationId = superEntry(join(vault.path, '_dream_context'), member ? `m:${member}` : 'main').session ?? null; } catch { /* the project page */ }
     const r = armPushNotifier().pushOwnerNotice({
-      vault: vault.name, conversationId, title: b.title, body: typeof b.body === 'string' ? b.body : '', who: member ? 'member' : 'super', from: callerChats(b.from),
+      vault: vault.name, conversationId, title: b.title, body: typeof b.body === 'string' ? b.body : '', who: member ? 'member' : 'super', member, from: callerChats(b.from),
       // Held while he is at the Mac, and no phone to take it once he leaves: his bot does.
       ...(b.telegramLater === true ? { instead: () => {
         void sendOwnerNotice({ contextRoot: join(vault.path, '_dream_context'), member, title: b.title as string, body: typeof b.body === 'string' ? b.body : '' })
@@ -593,6 +595,10 @@ export function armPushNotifier(): PushNotifier {
       if (!who) return null;
       return who.who === 'member' ? { name: who.name, mainWork: isMainWork(memberTurnOrigin(sid)), who: 'member' } : { name: who.name, mainWork: false, who: 'super' };
     },
+    faceOf: ({ vault, chat, member }) => {
+      const v = listVaults().find((x) => x.name === vault);
+      return v ? noticeFace(join(v.path, '_dream_context'), vault, member ?? (chat ? sessionSpeaker(chat)?.slug ?? null : null)) : {};
+    },
     telegramCarries: (sid) => superTelegramCarries(sid),
     childTelegramCarries: (sid) => childTelegramCarries(sid),
     front: phoneFront,
@@ -623,8 +629,9 @@ export function armPushNotifier(): PushNotifier {
   });
   // A Threads Priority post (plan threads C8): the server's post write is the one caller.
   setThreadPrioritySink((p) => {
-    const { ref } = p;
-    const r = n.pushThreadPriority({ vault: p.vault, author: p.author, ...(ref ? { key: ref, seen: () => postReadMark(ref) !== null } : {}) });
+    const { ref, slug } = p;
+    const face = !slug ? {} : slug === SUPER_POST_AUTHOR ? { who: 'super' as const } : { who: 'member' as const, member: slug };
+    const r = n.pushThreadPriority({ vault: p.vault, author: p.author, ...face, ...(ref ? { key: ref, seen: () => postReadMark(ref) !== null } : {}) });
     void r.done.catch((err) => { console.warn('[handsfree-push] thread priority failed:', (err as Error)?.message ?? err); });
     return r.targeted;
   });
