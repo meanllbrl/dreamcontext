@@ -105,7 +105,7 @@ export function createIdleServerSweeper(host: IdleServerHost, deps: IdleServerDe
   /**
    * The background task of its chat this server runs as; null = none (its shell ended, so the CLI
    * waits for nothing), undefined = it has some and this one cannot be told, or its command holds
-   * another server too, which stopping the command would take down with it.
+   * something else too, which stopping the command would take down with it.
    */
   const taskOf = async (s: ChatDevServer): Promise<{ sessionId: string; taskId: string } | null | undefined> => {
     const open = chats(s.ids).filter((e) => e.status !== 'gone').flatMap((e) => (e.backgroundShells ?? []).map((b) => ({ sessionId: e.sessionId, taskId: b.id })));
@@ -115,7 +115,7 @@ export function createIdleServerSweeper(host: IdleServerHost, deps: IdleServerDe
     try { id = taskOfOutput(await run('lsof', ['-a', '-p', String(holder.pid), '-d', '1', '-Fn'])); } catch { /* cannot be told */ }
     if (id) {
       const task = open.find((t) => t.taskId === id);
-      return task && s.shellServers > 1 ? undefined : task ?? null;
+      return task && s.sharedCommand ? undefined : task ?? null;
     }
     return s.claudePid === null ? null : undefined;
   };

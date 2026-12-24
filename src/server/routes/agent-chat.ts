@@ -7986,6 +7986,7 @@ export function startChatSession(
     if (msg.type === 'stopTask' && typeof msg.taskId === 'string') {
       const taskId = sanitizeBackgroundTaskId(msg.taskId);
       if (taskId) {
+        registry?.stopAsked(taskId);
         writeStdin({
           type: 'control_request',
           request_id: randomUUID(),

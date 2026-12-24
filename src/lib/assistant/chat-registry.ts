@@ -260,6 +260,8 @@ export interface ChatHandle {
   answered(requestId?: string, answers?: unknown): void;
   /** The owner interrupted the running turn (the bridge wrote the interrupt request). */
   interrupted(): void;
+  /** The bridge asked the CLI to stop this background task (`stop_task`). */
+  stopAsked(taskId: string): void;
   /** The running (or just-ended) turn was refused on a usage limit and an account switch is
    *  under way: its end is not an error worth reporting. */
   markLimited(): void;
@@ -1223,11 +1225,14 @@ export function registerChat(init: {
     if (jobs > 0) e.backgroundJobs = jobs; else delete e.backgroundJobs;
   };
   const resultText = (raw: unknown): string => typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((x) => (x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' ? (x as { text: string }).text : '')).join('\n') : '';
-  /** The CLI's own word that a task was STOPPED (`stop_task`: the window's Stop, the idle server
-   *  sweep), sent just before the roster that drops it. It opens no turn for one (checked on CLI
-   *  2.1.357), so none is owed; one that ended or was killed from outside reads `failed`/`completed`. */
+  /** The tasks this server asked the CLI to stop (`stop_task`: the window's Stop, the idle server sweep). */
+  const stopAsked = new Map<string, string>();
+  /** The CLI's word that such a shell was stopped, sent just before the roster that drops it. It opens
+   *  no turn for one (checked on CLI 2.1.357), so none is owed. Only for one asked here: a command
+   *  that reached its background time limit reads `stopped` too, and that one does open a turn. */
   const noteStoppedTask = (frame: Record<string, unknown>): void => {
     if (frame.subtype !== 'task_notification' || frame.status !== 'stopped' || typeof frame.task_id !== 'string') return;
+    if (!stopAsked.has(frame.task_id) || (e.backgroundShells ?? []).some((b) => b.id === frame.task_id && /agent/i.test(b.type ?? ''))) return;
     remember(stoppedTasks, frame.task_id, '1');
     countJobs();
   };
@@ -1509,6 +1514,7 @@ export function registerChat(init: {
       if (pendingRequestIds(e).length) setStatus(e, 'asking');
       else setStatus(e, 'working');
     },
+    stopAsked(taskId) { remember(stopAsked, taskId, '1'); },
     interrupted() {
       if (dead) return;
       interruptAsked = true;

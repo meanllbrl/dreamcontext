@@ -96,8 +96,9 @@ export interface ChatDevServer {
   claudePid: number | null;
   /** How many shells right under that claude hold a dev server and nothing else. */
   serverShells: number;
-  /** How many dev servers its own shell holds, this one included. */
-  shellServers: number;
+  /** Its command holds something else too: a second server, or a process that left the shell but
+   *  not its group. Stopping the command (`stop_task`) ends the whole group. */
+  sharedCommand: boolean;
 }
 
 function childrenOf(rows: ReadonlyMap<number, ProcRow>): Map<number, ProcRow[]> {
@@ -216,14 +217,16 @@ export function chatDevServers(snapshot: Snapshot, selfPid: number): ChatDevServ
     if (members.some((r) => r.uid !== uid || r.pid === selfPid || isOwnerClaude(r) || isHeavyStep(r))) continue;
     // Its shell runs something besides the server: closing the server would break that.
     const outer = chain[chain.length - 1];
-    const shellServers = outer ? serversOnly(kids, outer) : 1;
-    if (!shellServers) continue;
+    const inShell = outer ? serversOnly(kids, outer) : 1;
+    if (!inShell) continue;
+    const tree = new Set(under(kids, outer ?? top).map((r) => r.pid));
+    const sharedCommand = inShell > 1 || [...rows.values()].some((r) => r.pgid === (outer ?? top).pgid && !tree.has(r.pid));
 
     const markers = (claude ? [claude] : [...members, ...chain]).map((r) => env.get(r.pid)).filter((m): m is EnvMarkers => !!m);
     const ids = chatOf(markers, selfPid, !claude);
     if (!ids || ids.some((id) => heavyIds.has(id))) continue;
     const serverShells = claude ? (kids.get(claude.pid) ?? []).filter((r) => isShell(r) && !!serversOnly(kids, r)).length : 0;
-    out.push({ top, members, chain, ids, claudePid: claude?.pid ?? null, serverShells, shellServers });
+    out.push({ top, members, chain, ids, claudePid: claude?.pid ?? null, serverShells, sharedCommand });
   }
   return out;
 }

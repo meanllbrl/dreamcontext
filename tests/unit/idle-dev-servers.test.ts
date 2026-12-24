@@ -190,6 +190,21 @@ describe('a server that is a background command of its chat', () => {
     expect([...kills, ...stops]).toEqual([]);
   });
 
+  it('stays when its command left something running outside the shell, on the first and the second look', async () => {
+    const stray = { pid: 202, ppid: 1, pgid: 101, args: 'node /a/.bin/vite --port 5173', memMb: 300, listen: 5173, open: ['5173->127.0.0.1:5 ESTABLISHED'] };
+    chats = [entry(uuid(1), { backgroundTasks: 1, backgroundShells: [task('b1')] })];
+    outputs[101] = out('b1');
+    const sw = sweeper();
+    await ticks(sw, 3);
+    expect(stops).toHaveLength(1);
+    rows.push(stray);
+    await ticks(sw, 1);
+    expect(stops).toHaveLength(1);
+    await ticks(sweeper(), 5);
+    expect(stops).toHaveLength(1);
+    expect(kills).toEqual([]);
+  });
+
   it('stays when it cannot be told which command it is', async () => {
     chats = [entry(uuid(1), { backgroundTasks: 1, backgroundShells: [task('b1')] })];
     await ticks(sweeper(), 5);
