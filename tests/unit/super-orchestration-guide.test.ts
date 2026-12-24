@@ -330,7 +330,7 @@ describe('heat and the heavy lock (the heat task, AC5)', () => {
     // the old "per project, at most 2 projects" line described neither.
     expect(FLAT).toContain('Heavy steps run one at a time per checkout (each worktree has its own lock)');
     // 2026-12-05 (plan hiz-agir-sira): memory-sized slots again, load levels, the fast line's own slots.
-    expect(FLAT).toContain('as many as cores and free RAM allow, 2 at load past the cores, 1 past twice; short checks get 2 fast slots; hot or critical memory: ONE step machine-wide');
+    expect(FLAT).toContain('as many as cores and free RAM allow, 2 at load past the cores, 1 past twice or when RAM is short; short checks get 2 fast slots; hot or critical memory: ONE step machine-wide');
     expect(FLAT).not.toContain('at most 2 at once machine-wide');
     expect(FLAT).not.toContain('at most 2 projects at once');
     expect(FLAT).toContain('Heat limits heavy STEPS, never children');

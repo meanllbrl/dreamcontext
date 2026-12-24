@@ -17,6 +17,14 @@ describe('the heavy-step gate', () => {
     expect(heavySuggestion('npx vitest run tests/a.test.ts | grep FAIL | tail -5')).toBe(`dreamcontext builder heavy -- 'npx vitest run tests/a.test.ts | grep FAIL | tail -5'`);
     expect(heavySuggestion('npm run build')).toBe("dreamcontext builder heavy -- 'npm run build'");
   });
+  // 2026-12-24: booted apart, a simulator sat open beside a 16-minute test run while its check waited.
+  it('offers a simulator boot and its work as one step', () => {
+    const filled = `dreamcontext builder heavy -- 'xcrun simctl boot "iPhone 17"; <what you run on it>'`;
+    expect(heavySuggestion('xcrun simctl boot "iPhone 17" && node a.mjs')).toBe(`dreamcontext builder heavy -- 'xcrun simctl boot "iPhone 17" && node a.mjs'`);
+    expect(heavySuggestion('xcrun simctl boot "iPhone 17" 2>&1')).toBe(filled);
+    // The command of that day: a builder call inside the step would wait for the slot the step holds.
+    expect(heavySuggestion('xcrun simctl boot "iPhone 17"; dreamcontext builder heavy --detach -- node a.mjs')).toBe(filled);
+  });
   // A full suite starts detached, its command alone (so its exit is its own and its record can
   // be red); while a red record is open, only its files rerun (plan C2, 2026-11-08).
   it('starts a full suite detached, alone, and offers --failed while a red is open', () => {

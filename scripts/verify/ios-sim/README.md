@@ -8,6 +8,9 @@ phone width is not evidence: earlier phone fixes passed there and failed on the 
     dreamcontext builder heavy -- env DC_VERIFY_DIST=installed node scripts/verify/ios-sim/bar.mjs --label before
     npm run build && dreamcontext builder heavy -- node scripts/verify/ios-sim/bar.mjs --cli dist/index.js --label after
 
+- No simulator booted? Boot it in the SAME step as the bar, so it never sits open while the bar waits
+  in line (the step shuts it down when it ends): `dreamcontext builder heavy -- 'xcrun simctl boot
+  "iPhone 17"; node scripts/verify/ios-sim/bar.mjs --cli dist/index.js'`
 - Default build: the globally installed `dreamcontext` (the cut on this Mac). `--cli` for a branch build.
 - Device: `$SIM_UDID`, else the booted Simulator named `$SIM_NAME` (default `iPhone 17`). Other
   sessions may drive other Simulators; pick your own.

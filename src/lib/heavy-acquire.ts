@@ -159,7 +159,7 @@ export async function acquireHeavyReporting(opts: HeavyAcquireOpts): Promise<Hea
       waits.lockMs = tick - queued;
       if (o.job) {
         slotPlace = QueuePlace.enter(heavySlotQueueDir(o.slotDir), o.job, Date.now(), () => runningByProject(heavySlotPaths(o.slotDir)));
-        slotNotes = waitNotes(o, slotPlace, null, 'heavy slot');
+        slotNotes = waitNotes(o, slotPlace, null, 'heavy slot', () => (cur.why && LIMIT_CAUSE[cur.why] ? `; ${LIMIT_CAUSE[cur.why]}, so at most ${cur.limit} heavy at once` : ''));
       }
     },
     turn: place ? (now) => { const mine = turnOf(place, now, o.job?.ready); if (!mine) tell(now); return mine; } : undefined,
@@ -169,7 +169,7 @@ export async function acquireHeavyReporting(opts: HeavyAcquireOpts): Promise<Hea
       tick = now;
       if (!slotPlace) return true;
       const mine = turnOf(slotPlace, now, o.job?.ready, free);
-      if (!mine) slotNotes(now);
+      if (!mine || free <= 0) slotNotes(now); // the first in line waits too while the machine is full
       return mine;
     } : undefined,
   });
@@ -273,12 +273,12 @@ function standing(place: QueuePlace, lockPath: string | null, o: HeavyAcquireOpt
   return `place ${position} in line${rows ? `, ahead: ${rows}` : ''}${holder}`;
 }
 
-function waitNotes(o: HeavyAcquireOpts, place: QueuePlace | null, lockPath: string | null, line: QueueLine | 'heavy slot'): (now: number) => void {
+function waitNotes(o: HeavyAcquireOpts, place: QueuePlace | null, lockPath: string | null, line: QueueLine | 'heavy slot', cause: () => string = () => ''): (now: number) => void {
   let next = 0;
   return (now) => {
     if (!place || !o.note || now < next) return;
     next = now + WAIT_NOTE_MS;
-    o.note(`waiting in the ${line} line: ${standing(place, lockPath, o)}`);
+    o.note(`waiting in the ${line} line: ${standing(place, lockPath, o)}${cause()}`);
   };
 }
 
@@ -312,6 +312,7 @@ const LIMIT_CAUSE: Record<LimitWhy, string> = {
   heat: 'macOS reports serious or critical heat',
   memory: 'macOS reports critical memory pressure',
   saturated: 'the 1-minute load is past twice the cores',
+  tight: 'macOS warns that memory is short',
   busy: 'the 1-minute load is past the cores',
   calm: '',
 };

@@ -131,6 +131,30 @@ function xcrun(args: string[], timeout: number): Promise<string> {
   });
 }
 
+async function listBootedNow(): Promise<BootedSim[] | null> {
+  try { return parseBootedSims(await xcrun(['simctl', 'list', 'devices', 'booted', '-j'], 15_000)); } catch { return null; }
+}
+async function shutdownNow(udid: string): Promise<void> { await xcrun(['simctl', 'shutdown', udid], 60_000); }
+
+/**
+ * Shut down the simulators `command` booted itself since `since` (`builder heavy`, when the step
+ * that used them ends, killed or not). One that was already open is left alone: it is someone
+ * else's. Returns the names it shut down; never throws.
+ */
+export async function shutdownBootedBy(command: string, since: number, deps: Pick<SimulatorSweepDeps, 'listBooted' | 'shutdown'> = {}): Promise<string[]> {
+  const targets = simBootTargets(command);
+  if (targets.length === 0) return [];
+  const names: string[] = [];
+  try {
+    for (const d of await (deps.listBooted ?? listBootedNow)() ?? []) {
+      // `lastBootedAt` has whole seconds: a boot in the step's first second reads up to 1 s early.
+      if (!(d.bootedAt >= since - 1000) || !targets.some((t) => t === d.name || t.toLowerCase() === d.udid.toLowerCase())) continue;
+      try { await (deps.shutdown ?? shutdownNow)(d.udid); names.push(d.name || d.udid); } catch { /* the sweep's record still stands */ }
+    }
+  } catch { /* the sweep's record still stands */ }
+  return names;
+}
+
 export interface SimulatorSweepDeps {
   home?: string;
   /** Booted devices, or null when they cannot be read (the tick then changes nothing). */
@@ -162,10 +186,8 @@ function validRecord(v: unknown): v is SimRecord {
 export function createSimulatorSweeper(deps: SimulatorSweepDeps = {}): SimulatorSweeper {
   const home = deps.home ?? homedir();
   const dir = simulatorRecordDir(home);
-  const listBooted = deps.listBooted ?? (async () => {
-    try { return parseBootedSims(await xcrun(['simctl', 'list', 'devices', 'booted', '-j'], 15_000)); } catch { return null; }
-  });
-  const shutdown = deps.shutdown ?? (async (udid: string) => { await xcrun(['simctl', 'shutdown', udid], 60_000); });
+  const listBooted = deps.listBooted ?? listBootedNow;
+  const shutdown = deps.shutdown ?? shutdownNow;
   const wallNow = deps.wallNow ?? Date.now;
   /** udid → awake ms its owners have been gone. */
   let grace = new Map<string, number>();

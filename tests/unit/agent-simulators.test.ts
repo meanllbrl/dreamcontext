@@ -8,7 +8,7 @@ import {
   createSimulatorSweeper,
   noteSimulatorBoot,
   parseBootedSims,
-  simBootTargets,
+  shutdownBootedBy, simBootTargets,
   simulatorRecordDir,
   type BootedSim,
 } from '../../src/lib/agent-simulators.js';
@@ -165,5 +165,23 @@ describe('the simulator sweep', () => {
     gone.add(TAB);
     await sweeper().tick(liveness, SIM_GRACE_MS);
     expect(shut).toEqual([]);
+  });
+});
+
+describe('shutdownBootedBy', () => {
+  const sim = (name: string, udid: string, bootedAt: number) => ({ name, udid, bootedAt });
+  const A = '11111111-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-8222-222222222222';
+  const run = async (command: string, booted: Array<ReturnType<typeof sim>> | null) => {
+    const off: string[] = [];
+    const names = await shutdownBootedBy(command, 10_000, { listBooted: async () => booted, shutdown: async (u) => { off.push(u); } });
+    return { names, off };
+  };
+  it('closes only what the step itself booted: not one already open, not another device', async () => {
+    const cmd = 'xcrun simctl boot "iPhone 17"; node a.mjs';
+    expect(await run(cmd, [sim('iPhone 17', A, 10_500), sim('iPad', B, 10_500)])).toEqual({ names: ['iPhone 17'], off: [A] });
+    expect((await run(cmd, [sim('iPhone 17', A, 5_000)])).off).toEqual([]);
+    expect((await run(cmd, null)).off).toEqual([]);
+    expect((await run('node a.mjs', [sim('iPhone 17', A, 10_500)])).off).toEqual([]);
   });
 });

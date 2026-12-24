@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { freemem, homedir } from 'node:os';
-import { HEAVY_SLOT_FLOOR, clampHeavyLimit, heavySlotDir, heavySlotsHeld, machineLoad, machineStepLimit, type LimitReading, type MachineLoad } from './builder-tools.js';
+import { FREE_GB_PER_SLOT, HEAVY_SLOT_FLOOR, clampHeavyLimit, heavySlotDir, heavySlotsHeld, machineLoad, machineStepLimit, type LimitReading, type MachineLoad, type MachineRoom } from './builder-tools.js';
 import { HEAT_HOT, type MacThermalState } from './handsfree/mac/contract.js';
 import { readMacState } from './handsfree/mac/session.js';
 import { readThermalState } from './handsfree/mac/thermal.js';
@@ -12,6 +12,8 @@ import { readThermalState } from './handsfree/mac/thermal.js';
  *              an 8-core 16 GB Mac, up to 16 on a big one), plus the fast line's own 2 slots;
  *   busy       1-minute load past the cores: at most 2 (and the fast line's 2);
  *   saturated  load past twice the cores: 1 (owner, 2026-11-21: load 124, six steps at once);
+ *   tight      macOS warns about memory AND no room for one more step is left without swapping
+ *              ({@link memoryTight}): 1 heavy step, light ones go on (2026-12-24: the app froze);
  *   heat, memory  `thermalState` serious or critical, or critical memory pressure: the HARD STOP,
  *              one step for the whole machine, light steps included, running ones counted
  *              (owner, 2026-11-29).
@@ -22,6 +24,7 @@ import { readThermalState } from './handsfree/mac/thermal.js';
  */
 
 /** `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical. */
+const MEMORY_PRESSURE_WARN = 2;
 const MEMORY_PRESSURE_CRITICAL = 4;
 
 export { HEAT_HOT };
@@ -45,14 +48,37 @@ export function parseVmStat(text: string): number | null {
   return total * Number(size[1]);
 }
 
+/**
+ * Memory macOS can hand out WITHOUT swapping, from a `vm_stat` sample: free + purgeable +
+ * file-backed pages. {@link parseVmStat} also counts inactive app memory, which only comes free by
+ * going to swap, so it read 4-5 GB on 2026-12-24 with swap 95 % full. Null when not a sample.
+ */
+export function parseReclaimable(text: string): number | null {
+  const size = /page size of (\d+) bytes/.exec(text);
+  const pages = (label: string): number | null => {
+    const m = new RegExp(`^${label}:\\s+(\\d+)\\.?\\s*$`, 'm').exec(text);
+    return m ? Number(m[1]) : null;
+  };
+  const free = pages('Pages free');
+  const file = pages('File-backed pages');
+  if (!size || free === null || file === null) return null;
+  return (free + file + (pages('Pages purgeable') ?? 0)) * Number(size[1]);
+}
+
+/** Both must hold: the kernel's own warning (a full swap alone is no sign), and less room than one step takes. */
+export function memoryTight(pressure: number | null, reclaimableGb: number | null): boolean {
+  return pressure !== null && pressure >= MEMORY_PRESSURE_WARN && reclaimableGb !== null && reclaimableGb < FREE_GB_PER_SLOT;
+}
+
 type LoadLevel = Pick<MachineLoad, 'busy' | 'saturated'>;
 const CALM_LOAD: LoadLevel = { busy: false, saturated: false };
 
 /** The heavy limit at this reading, with its cause. `load` defaults to calm: never a live read here. */
-export function heavyLimitReading(level: MacThermalState | null, memoryCritical = false, slots: number = machineStepLimit(), load: LoadLevel = CALM_LOAD): LimitReading {
+export function heavyLimitReading(level: MacThermalState | null, memoryCritical = false, slots: number = machineStepLimit(), load: LoadLevel = CALM_LOAD, tight = false): LimitReading {
   if (level === 'critical' || isHot(level)) return { limit: 1, why: 'heat' };
   if (memoryCritical) return { limit: 1, why: 'memory' };
   if (load.saturated) return { limit: 1, why: 'saturated' };
+  if (tight) return { limit: 1, why: 'tight' };
   const room = clampHeavyLimit(slots);
   if (load.busy) return { limit: Math.min(room, HEAVY_SLOT_FLOOR), why: 'busy' };
   return { limit: room, why: 'calm' };
@@ -63,29 +89,41 @@ export function heavyLimitFor(level: MacThermalState | null, memoryCritical = fa
   return heavyLimitReading(level, memoryCritical, slots, load).limit;
 }
 
-/** Free memory the way `capacity.ts` counts it, in GB; null when it cannot be read. */
-async function readAvailGb(): Promise<number | null> {
-  if (process.env.VITEST) return null;
-  if (process.platform !== 'darwin') return freemem() / 1024 ** 3;
-  const sample = await new Promise<string | null>((done) => {
-    execFile('/usr/bin/vm_stat', { timeout: 2000 }, (err, out) => { done(err ? null : String(out)); });
-  });
-  const bytes = sample === null ? null : parseVmStat(sample);
-  return bytes === null ? null : bytes / 1024 ** 3;
+interface Memory { availGb: number | null; reclaimableGb: number | null }
+
+/** Free memory the way `capacity.ts` counts it, and what is free without swapping (macOS only), in GB; null when it cannot be read. */
+async function readMemory(vmStat?: () => Promise<string>): Promise<Memory> {
+  if (!vmStat && process.env.VITEST) return { availGb: null, reclaimableGb: null };
+  if (!vmStat && process.platform !== 'darwin') return { availGb: freemem() / 1024 ** 3, reclaimableGb: null };
+  const read = vmStat ?? (() => new Promise<string>((done, fail) => {
+    execFile('/usr/bin/vm_stat', { timeout: 2000 }, (err, out) => { if (err) fail(err); else done(String(out)); });
+  }));
+  let sample: string;
+  try { sample = await read(); } catch { return { availGb: null, reclaimableGb: null }; }
+  const gb = (bytes: number | null): number | null => (bytes === null ? null : bytes / 1024 ** 3);
+  return { availGb: gb(parseVmStat(sample)), reclaimableGb: gb(parseReclaimable(sample)) };
 }
 
 /**
- * Is macOS's memory pressure critical right now? Asks the kernel, not swap or free memory: swap
- * sat 89 % full on 2026-11-01 with the kernel saying only "warn". False off macOS, under vitest
- * unless a reader is injected, and on any doubt: a failed probe never slows a check.
+ * macOS's memory pressure level right now. Asks the kernel, not swap or free memory: swap sat 89 %
+ * full on 2026-11-01 with the kernel saying only "warn". Null off macOS, under vitest unless a
+ * reader is injected, and on any doubt: a failed probe never slows a check.
  */
-export async function readMemoryCritical(deps: { platform?: NodeJS.Platform; read?: () => Promise<string> } = {}): Promise<boolean> {
-  if ((deps.platform ?? process.platform) !== 'darwin') return false;
-  if (!deps.read && process.env.VITEST) return false;
+export async function readMemoryPressure(deps: { platform?: NodeJS.Platform; read?: () => Promise<string> } = {}): Promise<number | null> {
+  if ((deps.platform ?? process.platform) !== 'darwin') return null;
+  if (!deps.read && process.env.VITEST) return null;
   const read = deps.read ?? (() => new Promise<string>((done, fail) => {
     execFile('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 2000 }, (err, out) => { if (err) fail(err); else done(String(out)); });
   }));
-  try { return Number((await read()).trim()) === MEMORY_PRESSURE_CRITICAL; } catch { return false; }
+  try {
+    const n = Number((await read()).trim());
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch { return null; }
+}
+
+/** Is it critical? False on any doubt. */
+export async function readMemoryCritical(deps: { platform?: NodeJS.Platform; read?: () => Promise<string> } = {}): Promise<boolean> {
+  return (await readMemoryPressure(deps)) === MEMORY_PRESSURE_CRITICAL;
 }
 
 /**
@@ -118,10 +156,16 @@ export async function readHeatLevel(deps: { platform?: NodeJS.Platform; read?: (
   try { return await (deps.read ?? (() => readThermalState()))(); } catch { return null; }
 }
 
+/** Tests hand in the memory readings (and the load and cores beside them), never a full machine. */
+export interface HeavyLimitDeps { pressure?: () => Promise<number | null>; vmStat?: () => Promise<string>; load?: LoadLevel; room?: Pick<MachineRoom, 'cores' | 'totalGb'> }
+
 /** The heavy-step limit at the current reading, with its cause (what `builder heavy` / `builder test` use). */
-export async function readHeavyLimit(): Promise<LimitReading> {
-  const [level, memoryCritical, availGb] = await Promise.all([readHeatLevel(), readMemoryCritical(), readAvailGb()]);
-  return heavyLimitReading(level, memoryCritical, machineStepLimit({ availGb, held: heavySlotsHeld(heavySlotDir()) }), machineLoad());
+export async function readHeavyLimit(deps: HeavyLimitDeps = {}): Promise<LimitReading> {
+  const [level, pressure, mem] = await Promise.all([
+    readHeatLevel(), deps.pressure ? deps.pressure() : readMemoryPressure(), readMemory(deps.vmStat),
+  ]);
+  const slots = machineStepLimit({ ...deps.room, availGb: mem.availGb, held: heavySlotsHeld(heavySlotDir()) });
+  return heavyLimitReading(level, pressure === MEMORY_PRESSURE_CRITICAL, slots, deps.load ?? machineLoad(), memoryTight(pressure, mem.reclaimableGb));
 }
 
 /** The heavy-step limit at the current reading. */

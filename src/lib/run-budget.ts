@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { simBootTargets } from './agent-simulators.js';
 import { heavyRepoDir } from './builder-tools.js';
 import type { LanePick } from './run-lane.js';
 import { inAgentSession } from './session-id.js';
@@ -50,7 +51,8 @@ export const BUDGET_LIMITS = { browser: 2, build: 1, suite: 1 } as const;
 
 export type BudgetKind = keyof typeof BUDGET_LIMITS;
 /** `check`: a type-check or a scoped test run, which takes the lock but no budget. */
-export type HeavyKind = BudgetKind | 'check';
+/** `simulator`: booting an iOS Simulator (~7.5 GB with its ~185 processes): it waits in line, no repeat limit. */
+export type HeavyKind = BudgetKind | 'simulator' | 'check';
 /**
  * `target` is what repeats: two different builds or browser scripts are two limits. `scoped` is
  * how many things it provably touches: named test files, 0 for a related run (its `related` source
@@ -261,6 +263,7 @@ function stepOfSegment(raw: string, scripts: Record<string, string>, cwd?: strin
     return { kind: 'browser', target, ...(target === 'scripts/verify/look.mjs' && !/\s--build\b/.test(s) ? { scoped: 1 } : {}) };
   }
   if (/^(?:npx\s+)?playwright\s+test\b/.test(s)) return { kind: 'browser', target: 'playwright' };
+  if (/^(?:\S*\/)?(?:xcrun|simctl)\s/.test(s) && simBootTargets(s).length > 0) return { kind: 'simulator', target: 'simulator' };
   const cli = /^(?:npx\s+(?:--yes\s+)?)?playwright\s+(screenshot|pdf|open|codegen)\b/.exec(s);
   if (cli) return { kind: 'browser', target: `playwright ${cli[1]}` };
   // Any node script that loads a browser driver is a browser run, wherever it was written.
@@ -330,7 +333,7 @@ export function shellSegments(raw: string): string[] {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
-const RANK: readonly HeavyKind[] = ['browser', 'build', 'suite', 'check'];
+const RANK: readonly HeavyKind[] = ['browser', 'build', 'suite', 'simulator', 'check'];
 
 /** A command line's heaviest step, or null when it holds none. */
 export function heavyStep(command: string, scripts: Record<string, string> = {}, cwd?: string): HeavyStep | null {
@@ -517,6 +520,14 @@ export function leadingCd(command: string): { cd: string | undefined; rest: stri
   return { cd: dir === undefined ? undefined : `cd ${dir}`, rest };
 }
 
+/** What may stand beside a boot that is asked for on its own: nothing that uses the simulator. */
+const BESIDE_BOOT = /^(?:cd|export|echo|sleep|tail|head|grep)\s|^true$|\bsimctl\s+(?:list|bootstatus)\b|^open\s.*\bSimulator\b/;
+
+/** Does this command only boot simulators (to use them over several calls), with no work of its own? */
+export function bootsOnly(command: string): boolean {
+  return shellSegments(command).every((seg) => stepOfSegment(seg, {})?.kind === 'simulator' || BESIDE_BOOT.test(seg));
+}
+
 /**
  * The `builder heavy` line the hook offers for a check run straight. A trailing `| tail -N`
  * hides the check's exit code, so that run could never keep a receipt (lib/check-receipt.ts):
@@ -526,6 +537,14 @@ export function leadingCd(command: string): { cd: string | undefined; rest: stri
  */
 export function heavySuggestion(command: string, ctx: { redOpen?: boolean } = {}): string {
   const segments = shellSegments(command);
+  // Boot and work are ONE step, which shuts it down after: booted apart, a simulator sat idle beside
+  // a 16-min test run while its own check stood in line (2026-12-24).
+  const boots = segments.filter((seg) => stepOfSegment(seg, {})?.kind === 'simulator');
+  if (boots.length > 0) {
+    // A `builder` call inside the step would wait for the slot the step holds: the agent names the work.
+    const whole = !bootsOnly(command) && !/\bdreamcontext\s+builder\s/.test(command);
+    return `dreamcontext builder heavy -- ${shellQuote(whole ? command : `${boots.map((b) => b.replace(REDIRECT, '')).join('; ')}; <what you run on it>`)}`;
+  }
   const suite = segments.find((seg) => stepOfSegment(seg, {})?.kind === 'suite' && !stepOfSegment(seg, {})?.partial);
   if (suite) {
     // The leading `cd <bare dir> &&` is where the suite runs: kept. ANY other folder change (mid-chain, `;`,
