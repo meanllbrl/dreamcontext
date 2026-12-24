@@ -21,6 +21,7 @@ import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
 import { PhoneThreadsList } from './PhoneThreadsList';
 import { PhoneThreadsChat } from './PhoneThreadsChat';
 import { useThreadPanelEdge } from './useThreadPanelEdge';
+import { quoteIntoThread } from './threadQuote';
 import { superInstead, threadsByAgent, type ThreadsAgentRow } from './phoneThreadsModel';
 import {
   EMPTY_FILTERS, THREAD_OVERLAY_PX, feedInFront, isNewView, localDay, pendingYes, phoneBack, phoneChannelChips, sayErrorKey, selectionGone,
@@ -292,6 +293,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow || !!panelEdge?.over })}
         viewEpoch={viewEpoch}
         ownsComposer={!phone}
+        onComment={(ref, who, at, selected) => { open(ref); quoteIntoThread(ref, who, at, selected); }}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
         composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} project={project} />}
       />

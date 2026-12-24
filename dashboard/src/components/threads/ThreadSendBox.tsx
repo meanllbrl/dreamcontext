@@ -10,6 +10,7 @@ import { useI18n } from '../../context/I18nContext';
 import { useThreadSay } from '../../hooks/useThreads';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
 import type { ThreadMentions } from './MentionPicker';
+import { withoutQuotes } from './threadQuote';
 import { bindIntent, intentFor, rememberMentions, sayErrorKey, sayMentions, type HandoffIntent, type PendingIntent } from './threadsModel';
 
 /** The Composer's own send arrow (never Stop, never the phone recorder's send). */
@@ -69,7 +70,7 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
     setMenuOpen(false);
     const intent: HandoffIntent = intentFor(text, pendingRef.current, Date.now());
     pendingRef.current = null;
-    const { mentions: picked, refused, unknown } = sayMentions(text, live.current.rows, intent, live.current.loaded);
+    const { mentions: picked, refused, unknown } = sayMentions(withoutQuotes(text), live.current.rows, intent, live.current.loaded);
     if (unknown !== undefined || refused) {
       const note = unknown !== undefined
         ? t(live.current.loaded ? 'threads.panel.noOne' : 'threads.panel.targetsNotReady').replace('{name}', unknown)

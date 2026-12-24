@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MarkdownPreview } from '../core/MarkdownPreview';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { projectLogoUrl } from '../../api/client';
@@ -97,7 +97,7 @@ export function ThreadContent({ project, body, mentions = NO_ROWS, files = NO_FI
  * the replies line). A Priority post carries the warning left border and tint.
  */
 export function ThreadPostMessage({
-  author, at, title, body, mentions = NO_ROWS, files, footer, priority = false, unread = false, selected = false, seen, onOpen, testId, children,
+  author, at, title, body, mentions = NO_ROWS, files, footer, priority = false, unread = false, selected = false, seen, onOpen, testId, itemId, children,
 }: {
   author: ThreadRowAuthor;
   /** hh:mm, already formatted. */
@@ -118,13 +118,20 @@ export function ThreadPostMessage({
   /** The row opens its thread (the feed); absent in the thread panel. */
   onOpen?: () => void;
   testId?: string;
+  /** Names the row for selected words (Comment): which message they are in. */
+  itemId?: string;
   children?: ReactNode;
 }) {
   const { t } = useI18n();
+  /** Words were selected when this press began: it only drops the selection. */
+  const selectedAtPress = useRef(false);
+  const hasSelection = () => !!window.getSelection?.()?.toString().trim();
   return (
     <article
       className={`th-msg${priority ? ' is-priority' : ''}${unread ? ' is-unread' : ''}${selected ? ' is-sel' : ''}${onOpen ? ' is-openable' : ''}`}
       data-testid={testId}
+      data-item-id={itemId}
+      onMouseDown={onOpen ? () => { selectedAtPress.current = hasSelection(); } : undefined}
       data-priority={priority ? 'true' : undefined}
       data-unread={unread ? 'true' : undefined}
       data-seen-ref={unread && seen ? seen.ref : undefined}
@@ -134,6 +141,7 @@ export function ThreadPostMessage({
         // clicks reach this row through React though it is not inside it).
         const el = e.target as HTMLElement;
         if (!e.currentTarget.contains(el) || el.closest('a, button, [role="button"], img, video, .chat-md-audio-host')) return;
+        if (selectedAtPress.current || hasSelection()) { selectedAtPress.current = false; return; }
         onOpen();
       } : undefined}
       onKeyDown={onOpen ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(); } : undefined}

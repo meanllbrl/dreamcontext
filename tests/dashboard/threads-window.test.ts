@@ -344,7 +344,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(sayMentions('see `@nobody` and mail a@b.co', rows, 'job')).toEqual({ mentions: [], refused: null });
     expect(mentionWords('hi @Ledger, and @Quill.')).toEqual(['Ledger', 'Quill']);
     const box = src('components/threads/ThreadSendBox.tsx');
-    expect(box).toMatch(/sayMentions\(text, live\.current\.rows, intent, live\.current\.loaded\)/);
+    expect(box).toMatch(/sayMentions\(withoutQuotes\(text\), live\.current\.rows, intent, live\.current\.loaded\)/);
     expect(box).toMatch(/if \(unknown !== undefined \|\| refused\) \{[\s\S]*?restoreLastSent\(\);\n\s+return;/);
   });
 

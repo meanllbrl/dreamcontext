@@ -3,6 +3,8 @@ import { useI18n } from '../../context/I18nContext';
 import { ThreadPostMessage } from './ThreadMessage';
 import { useThreadMentions } from './MentionPicker';
 import { ThreadSendBox } from './ThreadSendBox';
+import { SelectionScope } from '../sleepy/chat/SelectionBar';
+import { quoteIntoThread } from './threadQuote';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import {
   useMarkThreadRead, useRetryThreadTargets, useThreadDetail, useThreadTargets,
@@ -62,9 +64,30 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   const count = threadsReplyCount(lines);
   const channel = post ? postChannel(post, channels) : null;
 
-  const who = post?.author.name ?? '';
   const author = post ? rowAuthor(post.author, post.project, t) : null;
   const owner = ownerAuthor(post, t);
+
+  const who = post?.author.name ?? '';
+
+  // The messages as rows, for selected words.
+  const said = useMemo(() => {
+    const out = new Map<string, { who: string; at: string }>();
+    if (!post) return out;
+    out.set('post', { who: post.author.name, at: hhmm(post.at) });
+    for (const l of lines) {
+      if (l.kind === 'owner') out.set(l.key, { who: ownerAuthor(post, t).name, at: hhmm(l.at) });
+      else if (l.kind === 'agent') out.set(l.key, { who: post.author.name, at: hhmm(l.at) });
+      else if (l.kind === 'reply') out.set(l.key, { who: l.reply.author.name, at: hhmm(l.reply.at) });
+    }
+    return out;
+  }, [post, lines, t]);
+  const selection = useMemo(() => ({
+    canComment: (id: string | null) => !!id && said.has(id),
+    comment: (text: string, id: string | null) => {
+      const m = id ? said.get(id) : undefined;
+      if (m) quoteIntoThread(threadRef, m.who, m.at, text);
+    },
+  }), [said, threadRef]);
 
   return (
     <aside className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')} style={width ? { width } : undefined} data-over={over ? 'true' : undefined} data-composer-pane={phone ? undefined : ''}>
@@ -85,6 +108,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
           </button>
         </header>
       )}
+      <SelectionScope handler={selection}>
       <div className="th-tbody" data-testid="threads-thread-body">
         {detailQ.isError && <p className="th-empty" role="status">{t('threads.panel.failed')}</p>}
         {!post && !detailQ.isError && <p className="th-empty" role="status">{t('threads.loading')}</p>}
@@ -92,6 +116,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
           <>
             <ThreadPostMessage
               testId="threads-thread-post"
+              itemId="post"
               author={author}
               at={hhmm(post.at)}
               title={post.titleInBody ? undefined : post.title}
@@ -117,7 +142,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
               }
               if (l.kind === 'owner') {
                 return (
-                  <ThreadPostMessage key={l.key} testId="threads-thread-owner"
+                  <ThreadPostMessage key={l.key} testId="threads-thread-owner" itemId={l.key}
                     author={owner}
                     at={hhmm(l.at)} body={l.text} mentions={mentions.rows}>
                     {l.went && (
@@ -131,7 +156,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
               }
               if (l.kind === 'agent') {
                 return (
-                  <ThreadPostMessage key={l.key} testId="threads-thread-reply"
+                  <ThreadPostMessage key={l.key} testId="threads-thread-reply" itemId={l.key}
                     author={author}
                     at={hhmm(l.at)} body={l.text} mentions={mentions.rows}
                     files={l.files} />
@@ -139,7 +164,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
               }
               const r = l.reply;
               return (
-                <ThreadPostMessage key={l.key} testId="threads-thread-reply"
+                <ThreadPostMessage key={l.key} testId="threads-thread-reply" itemId={l.key}
                   author={rowAuthor(r.author, r.project, t)}
                   at={hhmm(r.at)} body={r.text} mentions={mentions.rows}
                   files={r.files} />
@@ -148,6 +173,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
           </>
         )}
       </div>
+      </SelectionScope>
       <ThreadSendBox place={{ ref: threadRef }} project={post ? post.project || project : null} scratchId={`threads:${threadRef}`} title={post?.author.name ?? ''}
         mentions={mentions} loaded={targetsQ.isSuccess} who={who} placeholder={t(phone ? 'threads.panel.placeholderShort' : 'threads.panel.placeholder')}
         onRecent={() => setRecentKey((k) => k + 1)} testId="threads-composer">

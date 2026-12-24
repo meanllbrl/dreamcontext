@@ -7,6 +7,7 @@ import {
   firstUnreadRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply,
 } from './threadsModel';
 import { useUnreadLanding } from '../../hooks/useChatScroller';
+import { SelectionScope } from '../sleepy/chat/SelectionBar';
 
 /** A Threads author as a row's face and words (pure). */
 export function threadRowAuthor(author: FeedAuthor, project: string, t: (k: string) => string): ThreadRowAuthor {
@@ -84,7 +85,7 @@ function OwnerSent({ post }: { post: FeedPost }) {
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, ownsComposer = false }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, ownsComposer = false, onComment }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -110,6 +111,8 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   viewEpoch?: number;
   /** The computer's column: the box under the list may grow to half of it. */
   ownsComposer?: boolean;
+  /** Comment on selected words of a post: opens its thread with the quote in the box. */
+  onComment?(ref: string, who: string, at: string, selected: string): void;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -146,8 +149,16 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   // Each opening lands on the "New" line, else at the newest end; later a new post follows only
   // if he was at the bottom (the one opening, shared with the phone conversation).
   const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch });
+  const selection = useMemo(() => ({
+    canComment: (id: string | null) => !!onComment && posts.some((p) => p.ref === id),
+    comment: (text: string, id: string | null) => {
+      const post = posts.find((p) => p.ref === id);
+      if (post) onComment?.(post.ref, post.author.name, hhmm(post.at), text);
+    },
+  }), [posts, onComment]);
   return (
     <div className="th-main-body" data-composer-pane={ownsComposer ? '' : undefined}>
+      <SelectionScope handler={selection}>
       <div className="th-stream" ref={scrollRef} onScroll={onScroll} data-testid="threads-feed">
         <div className="th-stream-inner">
           {error && (
@@ -175,6 +186,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
               <ThreadPostMessage
                 key={it.key}
                 testId="threads-post"
+                itemId={post.ref}
                 author={threadRowAuthor(post.author, post.project, t)}
                 at={hhmm(post.at)}
                 title={post.titleInBody ? undefined : post.title}
@@ -191,6 +203,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
           })}
         </div>
       </div>
+      </SelectionScope>
       {composer ?? <div className="th-bar" data-testid="threads-feed-note"><b>{t('threads.note.lead')}</b> {t('threads.note.rest')}</div>}
     </div>
   );
