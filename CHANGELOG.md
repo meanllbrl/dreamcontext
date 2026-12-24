@@ -2,6 +2,12 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.19] - 2026-12-24
+
+Local build: a replaced Telegram bot no longer makes the new one miss messages.
+
+- **A new Telegram bot no longer misses your messages** when you replace or remove the old one while it is still working on a message. A bot that already got stuck this way before this version does not repair itself.
+
 ## [0.50.18] - 2026-12-24
 
 Local build: a Telegram message no longer arrives twice after a restart.
