@@ -37,8 +37,8 @@ const SKILL_NAME = /^skill(-[a-z0-9-]+)?$/;
 const ROOT_AGENTS = /\b(?:ROOT|REPO|REPO_ROOT|repoRoot)\s*,\s*['"`]agents['"`]\s*\)/;
 
 /** A walker that finds the skill folders by filtering the repo root (`startsWith('skill-')`,
- *  `/^skill(…)/`) names none of them. */
-const SKILL_FILTER = /startsWith\(\s*['"`]skill-?['"`]\s*\)|\/\^skill(?=[(\-$\/])/;
+ *  `/^skill(…)/`) or takes them from an imported table names none of them. */
+const SKILL_FILTER = /startsWith\(\s*['"`]skill-?['"`]\s*\)|\/\^skill(?=[(\-$\/])|\b(?:TOOL_SKILL_SOURCES|GUARDED_SKILLS|FIRST_READ_SKILLS)\b/;
 
 const toPosix = (p: string) => p.split(sep).join('/');
 

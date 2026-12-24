@@ -98,6 +98,15 @@ describe('path guard index', () => {
     }
   });
 
+  it('on this repo, the walkers that take skill folders from an imported table watch each of them', () => {
+    const idx = buildGuardIndex(join(import.meta.dirname, '..', '..'));
+    for (const named of [false, true]) {
+      const got = guardTestsFor(idx, ['skill-council/SKILL.md'], { named });
+      expect(got).toContain('tests/unit/built-in-skills.test.ts');
+      expect(got).toContain('tests/unit/tool-text.test.ts');
+    }
+  });
+
   it('a walker of the other shipped text folders stays in a named run', () => {
     put('src/templates/feature.md', 'x');
     put('assets/memory-v1/skill/SKILL.md', 'x');
