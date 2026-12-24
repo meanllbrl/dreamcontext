@@ -310,6 +310,8 @@ describe('sessionState: valid, paused, unknown', () => {
     expect(w.touched).toEqual(['dev1']);
     expect(w.served[0].ctx.access).toBe('edit');
     expect(w.served[0].ctx.cookiePrefix).toMatch(/^__Host-[a-z2-7]{10}\.$/);
+    // Every page of the App links the door's manifest: a phone can install it from the page itself.
+    expect(w.served[0].ctx.manifestHref).toBe('/__share/manifest.webmanifest');
     w.exposed.clear();
     expect(w.listener.sessionState(a.key, o.session.idSha256)).toBe('paused');
     w.exposed.add('app1');

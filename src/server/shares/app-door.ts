@@ -35,6 +35,8 @@ import {
 import { pageLang, type PageLang } from '../apps/widget-install-page.js';
 
 export const SESSION_COOKIE = '__Host-dcs';
+/** The App's web manifest on its fixed host: the install page links it, and so does every page of the App itself. */
+export const MANIFEST_PATH = '/__share/manifest.webmanifest';
 export const PASSWORD_TICKET_COOKIE = '__Host-dct';
 export const PASSWORD_TICKET_TTL_MS = 5 * 60_000;
 const FORM_BODY_MAX = 4096;
@@ -571,7 +573,7 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
   const installPage = (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, ticket: string, _kind: 'guest' | 'owner', withSession: boolean): void => {
     const name = deps.appName(ctx.appHash) ?? 'dreamcontext';
     const q = `?i=${ticket}`;
-    const head = `<link rel="manifest" href="/__share/manifest.webmanifest${q}"><link rel="apple-touch-icon" href="/__share/icon-180.png${q}">`
+    const head = `<link rel="manifest" href="${MANIFEST_PATH}${q}"><link rel="apple-touch-icon" href="/__share/icon-180.png${q}">`
       + `<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="${escapeHtml(name)}">`;
     const inApp = inAppBrowser(req) !== null;
     const lang = pageLang(req);
@@ -766,7 +768,7 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
         if (path === '/__share/closed') { req.resume(); sendClosedPage(req, res); return; }
         if (path === '/__share/busy') { req.resume(); sendDoc(req, res, 429, PAGES[pageLang(req)].busy, { script: false, extra: { 'Retry-After': '60' } }); return; }
         if (path === '/__share/open-once') { openOnce(ctx, req, res, url); return; }
-        if (path === '/__share/manifest.webmanifest') { manifest(ctx, req, res, url); return; }
+        if (path === MANIFEST_PATH) { manifest(ctx, req, res, url); return; }
         if (path === '/__share/sw.js') { worker(req, res); return; }
         const m = /^\/__share\/icon-(\d+)\.png$/.exec(path);
         if (m && ICON_SIZES.has(Number(m[1]))) { await icon(ctx, req, res, Number(m[1])); return; }

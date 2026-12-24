@@ -34,6 +34,7 @@ import { extname, join, relative, sep } from 'node:path';
 import type { Duplex, Transform } from 'node:stream';
 import { carriesCloudflareHeaders } from '../phone-origin.js';
 import { gzipStream } from '../tunnel-gzip.js';
+import { manifestInjector } from './page-manifest.js';
 import { guestFrameFilter } from './guest-ws-filter.js';
 import { claimOwnedPort } from '../owned-ports.js';
 import { HOP, ownCookies, rewriteLocation, rewriteSetCookie, upstreamHeaders } from '../proxy-shared.js';
@@ -214,8 +215,30 @@ export interface GuestContext {
   access: 'view' | 'edit';
   /** The owner's own phone session (not a live-link guest): it may read why the App did not start. */
   owner?: boolean;
+  /** The App's fixed host only: the door's manifest, linked from every page so a phone can install it. */
+  manifestHref?: string;
   upstream: Set<Duplex>;
   live: () => boolean;
+}
+
+/**
+ * The manifest link one answer needs: an HTML page a guest navigated to on the App's fixed host. An
+ * answer the backend encoded itself is left alone. The answer grows, so its `Content-Length` goes.
+ */
+function installLink(req: IncomingMessage, guest: GuestContext | null, status: number, headers: Record<string, unknown>): Transform | null {
+  if (!guest?.manifestHref || status !== 200 || !navigatesHere(req)) return null;
+  const key = (name: string): string | undefined => Object.keys(headers).find((k) => k.toLowerCase() === name);
+  const type = key('content-type');
+  if (!type || !/^text\/html\b/i.test(String(headers[type])) || key('content-encoding')) return null;
+  const length = key('content-length');
+  if (length) delete headers[length];
+  return manifestInjector(guest.manifestHref);
+}
+
+/** A GET of a whole page: not a HEAD, and not a script's fetch of an HTML piece. */
+function navigatesHere(req: IncomingMessage): boolean {
+  const mode = req.headers['sec-fetch-mode'];
+  return req.method === 'GET' && wantsPage(req, req.url ?? '/') && (mode === undefined || mode === 'navigate');
 }
 
 /** A quick share's guest as a {@link GuestContext} (its origin must be set). */
@@ -795,7 +818,7 @@ export class AppGateway {
   private async toApp(req: IncomingMessage, res: ServerResponse, guest: GuestContext | null = null): Promise<void> {
     const rt = this.runtime;
     if (guest && rt.rec.stoppedByOwner) { req.resume(); this.stoppedPage(req, res); return; }
-    if (!rt.manifest?.backend && rt.state !== 'stopped') { this.serveStatic(req, res); return; }
+    if (!rt.manifest?.backend && rt.state !== 'stopped') { this.serveStatic(req, res, guest); return; }
     const openPath = (req.url ?? '/').split('?')[0];
     const page = wantsPage(req, openPath);
     if (rt.rec.stoppedByOwner && (rt.state === 'starting' || rt.state === 'stopped')) {
@@ -811,7 +834,7 @@ export class AppGateway {
       if (page) await Promise.race([up, new Promise((r) => setTimeout(r, OPEN_PAGE_WAIT_MS))]);
       else await up;
     }
-    if (!rt.manifest?.backend && rt.state !== 'starting') { this.serveStatic(req, res); return; }
+    if (!rt.manifest?.backend && rt.state !== 'starting') { this.serveStatic(req, res, guest); return; }
     const b = rt.backend;
     if (!b) {
       this.runtime.log.push('[gateway] request while the backend is down');
@@ -824,6 +847,8 @@ export class AppGateway {
     let headers: Record<string, string | string[]>;
     if (guest) {
       headers = guestUpstreamHeaders(req.headers, { origin, cookiePrefix: prefix }, b.port, rt.gatewaySecret);
+      // The page comes plain so the manifest link can go in; the phone still gets it gzipped below.
+      if (guest.manifestHref && navigatesHere(req)) headers['accept-encoding'] = 'identity';
     } else {
       headers = upstreamHeaders(req.headers, this.origin, '127.0.0.1', b.port, { identity: false, prefix });
       delete headers.authorization;
@@ -844,15 +869,17 @@ export class AppGateway {
         if (k === 'set-cookie') { out[k] = (Array.isArray(v) ? v : [v]).map((l) => rewriteSetCookie(l, reqPath, prefix).line); continue; }
         out[k] = v;
       }
+      const link = installLink(req, guest, ur.statusCode ?? 502, out);
+      const body = link ? ur.pipe(link) : ur;
       // Over a tunnel a text answer goes gzipped (tunnel-gzip.ts), unless the backend encoded it.
       const z = req.method === 'HEAD' ? null : gzipStream(req, ur.statusCode ?? 502, out);
       if (z) {
         res.writeHead(ur.statusCode ?? 502, ur.statusMessage, z.headers);
         z.gz.on('error', () => res.destroy());
-        ur.pipe(z.gz).pipe(res);
+        body.pipe(z.gz).pipe(res);
       } else {
         res.writeHead(ur.statusCode ?? 502, ur.statusMessage, out);
-        ur.pipe(res);
+        body.pipe(res);
       }
       res.on('close', () => { if (!res.writableFinished) ur.destroy(); });
     });
@@ -979,7 +1006,7 @@ export class AppGateway {
     sock.once('close', () => u.destroy());
   }
 
-  private serveStatic(req: IncomingMessage, res: ServerResponse): void {
+  private serveStatic(req: IncomingMessage, res: ServerResponse, guest: GuestContext | null = null): void {
     const pub = join(this.runtime.rec.root, 'public');
     let rel: string;
     try { rel = decodeURIComponent((req.url ?? '/').split('?')[0]); } catch { errorPage(res, 400, GATEWAY_WORDS[pageLang(req)].badPathTitle, '', pageLang(req)); return; }
@@ -995,16 +1022,19 @@ export class AppGateway {
       if (!r || r.startsWith('..') || r.split(sep).some((s) => s.startsWith('.'))) { notFound(); return; }
       const st = statSync(real);
       if (!st.isFile()) { notFound(); return; }
-      const headers = { 'Content-Type': MIME[extname(real).toLowerCase()] ?? 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+      const headers: Record<string, string | number> = { 'Content-Type': MIME[extname(real).toLowerCase()] ?? 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+      const link = installLink(req, guest, 200, headers);
+      const file = createReadStream(real);
+      const body = link ? file.pipe(link) : file;
       // Over a tunnel a text file goes gzipped (tunnel-gzip.ts).
       const z = gzipStream(req, 200, headers);
       if (z) {
         res.writeHead(200, z.headers);
         z.gz.on('error', () => res.destroy());
-        createReadStream(real).pipe(z.gz).pipe(res);
+        body.pipe(z.gz).pipe(res);
       } else {
         res.writeHead(200, headers);
-        createReadStream(real).pipe(res);
+        body.pipe(res);
       }
     } catch {
       notFound();
