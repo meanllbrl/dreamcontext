@@ -8,7 +8,7 @@
 // Pure. Every doubt keeps the server.
 
 import { basename } from 'node:path';
-import { persistentBackground, type ChatEntry } from './assistant/chat-registry.js';
+import type { ChatEntry } from './assistant/chat-registry.js';
 import { isOwnerClaude, type EnvMarkers, type ProcRow, type Snapshot } from './orphan-processes.js';
 
 // ─── What a process is ───────────────────────────────────────────────────────
@@ -70,6 +70,8 @@ const program = (row: Pick<ProcRow, 'args'>): string => {
   return basename(tokens[Math.max(0, programAt(tokens))] ?? '');
 };
 const isShell = (r: ProcRow): boolean => SHELL_RE.test(basename(tokensOf(r.args)[0] ?? ''));
+/** `tail -f`: somebody waits for what it prints. */
+const isFollow = (r: ProcRow): boolean => /\s(?:-\w*[fF]\w*|--follow\S*)(?=\s|$)/.test(r.args) && program(r) === 'tail';
 const isRunner = (r: ProcRow): boolean => RUNNER_RE.test(program(r).replace(/(?:-cli)?\.c?js$/, '')) || RUNNER_RE.test(tokensOf(r.args)[0] ?? '');
 
 const HEAVY_RE = /\bdreamcontext\S*\s+builder\s+(?:heavy|test)(?=\s|$)/;
@@ -92,6 +94,8 @@ export interface ChatDevServer {
   ids: string[];
   /** The claude it runs under; null when the shell that started it is gone. */
   claudePid: number | null;
+  /** How many shells right under that claude hold a dev server and nothing else. */
+  serverShells: number;
 }
 
 function childrenOf(rows: ReadonlyMap<number, ProcRow>): Map<number, ProcRow[]> {
@@ -109,6 +113,26 @@ function under(kids: ReadonlyMap<number, ProcRow[]>, root: ProcRow): ProcRow[] {
   return out;
 }
 
+/**
+ * The dev servers a shell holds, or null when anything else runs in it too: a job, a wait, a
+ * followed log, a package runner with no dev server under it (`npm install`). Read from the
+ * process tree, never from the command's text, which names a server and a test alike.
+ */
+function serversOnly(kids: ReadonlyMap<number, ProcRow[]>, root: ProcRow, seen: Set<number> = new Set()): number | null {
+  if (isDevServer(root)) return 1;
+  if (seen.has(root.pid)) return null;
+  seen.add(root.pid);
+  const runner = isRunner(root);
+  if (!runner && !isShell(root) && (!FILTER_RE.test(program(root)) || isFollow(root))) return null;
+  let n = 0;
+  for (const k of kids.get(root.pid) ?? []) {
+    const under = serversOnly(kids, k, seen);
+    if (under === null) return null;
+    n += under;
+  }
+  return runner && n === 0 ? null : n;
+}
+
 /** The one chat these markers name, or null (none, several, or another app server's chat). */
 function chatOf(markers: readonly EnvMarkers[], selfPid: number, needSession: boolean): string[] | null {
   const readable = markers.filter((m) => m.readable);
@@ -122,8 +146,10 @@ function chatOf(markers: readonly EnvMarkers[], selfPid: number, needSession: bo
 
 /**
  * The dev servers chats of THIS app server started. One belongs to a chat only when
- *  - it runs under that chat's claude, with nothing but shells and package runners between (a
- *    server a test script, `builder heavy` or any other program holds is that program's), or
+ *  - it runs under the claude this app server spawned for that chat, with nothing but shells and
+ *    package runners between (a server a test script, `builder heavy` or any other program holds is
+ *    that program's; a claude something else started, a job agent's or a `claude -p`, inherits the
+ *    chat's env but is not the chat), or
  *  - its shell is gone (launchd holds it) and its env still names the chat AND the claude session
  *    that ran the command. What the owner starts himself (a terminal, a `run` card, an app window)
  *    has no claude above it and no session id.
@@ -141,6 +167,18 @@ export function chatDevServers(snapshot: Snapshot, selfPid: number): ChatDevServ
       seen.add(cur.pid);
     }
     return null;
+  };
+
+  const spawnedHere = (claude: ProcRow): boolean => {
+    const seen = new Set<number>();
+    for (let pid = claude.ppid; !seen.has(pid); ) {
+      if (pid === selfPid) return true;
+      seen.add(pid);
+      const r = rows.get(pid);
+      if (!r || !isShell(r)) return false;
+      pid = r.ppid;
+    }
+    return false;
   };
 
   const heavyIds = new Set<string>();
@@ -169,54 +207,46 @@ export function chatDevServers(snapshot: Snapshot, selfPid: number): ChatDevServ
       if (!isShell(cur) && !isRunner(cur)) { held = true; break; }
       chain.push(cur);
     }
-    if (held || taken.has(top.pid)) continue;
+    if (held || taken.has(top.pid) || (claude && !spawnedHere(claude))) continue;
     taken.add(top.pid);
 
     const members = under(kids, top);
     if (members.some((r) => r.uid !== uid || r.pid === selfPid || isOwnerClaude(r) || isHeavyStep(r))) continue;
     // Its shell runs something besides the server: closing the server would break that.
-    const mine = new Set(members.map((r) => r.pid));
     const outer = chain[chain.length - 1];
-    const beside = outer ? under(kids, outer).filter((r) => !mine.has(r.pid)) : [];
-    if (beside.some((r) => !isShell(r) && !isRunner(r) && !FILTER_RE.test(program(r)))) continue;
+    if (outer && !serversOnly(kids, outer)) continue;
 
     const markers = (claude ? [claude] : [...members, ...chain]).map((r) => env.get(r.pid)).filter((m): m is EnvMarkers => !!m);
     const ids = chatOf(markers, selfPid, !claude);
     if (!ids || ids.some((id) => heavyIds.has(id))) continue;
-    out.push({ top, members, chain, ids, claudePid: claude?.pid ?? null });
+    const serverShells = claude ? (kids.get(claude.pid) ?? []).filter((r) => isShell(r) && !!serversOnly(kids, r)).length : 0;
+    out.push({ top, members, chain, ids, claudePid: claude?.pid ?? null, serverShells });
   }
   return out;
 }
 
 // ─── Is the chat at rest? ────────────────────────────────────────────────────
 
-/** The pid a background shell of the chat runs as, or null when it cannot be told. */
-export type ShellPid = (shell: { id: string; command?: string }) => number | null;
-
 /**
  * Does this chat leave its server unused? Every live entry of it must be idle, its last turn over
- * for `idleMs`, no turn owed, and nothing running in the background but the server itself (a test
- * or an install, a wait, a sub-agent). An open owner card (`Open localhost:3071 and tell me`)
+ * for `idleMs`, no turn owed, and nothing running in the background but dev servers: every entry of
+ * its roster (one just stopped too) must be answered by a shell that holds only those, so a test, an
+ * install, a wait or a sub-agent keeps the server whatever its command says. A server whose shell is
+ * gone must name a session of this chat. An open owner card (`Open localhost:3071 and tell me`)
  * keeps the server until the pressure is hard, as it keeps the chat itself from being parked.
  */
-export function chatAtRest(entries: readonly ChatEntry[], server: ChatDevServer, shellPid: ShellPid, opts: { now: number; idleMs: number; hard: boolean }): boolean {
+export function chatAtRest(entries: readonly ChatEntry[], server: ChatDevServer, opts: { now: number; idleMs: number; hard: boolean }): boolean {
   const live = entries.filter((e) => e.status !== 'gone');
   if (!live.length) return false;
-  const own = new Set([...server.members, ...server.chain].map((r) => r.pid));
+  if (server.claudePid === null && !server.ids.every((id) => live.some((e) => e.sessionId === id || e.conversationId === id))) return false;
   return live.every((e) => {
     if (e.status !== 'idle' || e.toolsInFlight > 0 || e.pendingQuestion || e.wakeOwedAt) return false;
     const ended = e.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
     if (!(opts.now - ended >= opts.idleMs)) return false;
     if (e.ownerWaits?.length && !opts.hard) return false;
-    if (!e.backgroundShells) return !e.backgroundTasks;
-    return e.backgroundShells.every((b) => {
-      if (b.stopped) return true;
-      if (/agent/i.test(b.type ?? '')) return false;
-      // By its command only: "run e2e on the dev server" describes a test, not a server.
-      if (b.command && persistentBackground({ task_type: b.type, command: b.command })) return true;
-      const pid = shellPid(b);
-      return pid !== null && own.has(pid);
-    });
+    if (!e.backgroundShells) return !e.backgroundTasks; // counted, but of an unknown kind
+    if (e.backgroundShells.some((b) => /agent|monitor/i.test(b.type ?? ''))) return false;
+    return Math.max(e.backgroundTasks ?? 0, e.backgroundShells.length) <= server.serverShells;
   });
 }
 

@@ -202,6 +202,42 @@ describe('what keeps a server', () => {
     expect(kills).toHaveLength(2);
   });
 
+  it('a background job, whatever its command says: judged by what runs, not by its text', async () => {
+    const own = { id: 'b1', type: 'local_bash', command: 'cd app && node ./node_modules/.bin/next dev -p 3071' };
+    const tree = rows;
+    // Its text starts as the server's own does, names a server, or follows a log; each runs its job.
+    const jobs: Array<[string, Fx[]]> = [
+      ['cd app\nnpm run build && npx playwright test', [{ pid: 201, ppid: 200, args: 'npm run build' }]],
+      ['npx vite --port 4173 & sleep 3; npx playwright test', [{ pid: 201, ppid: 200, args: 'node /a/.bin/vite --port 4173' }, { pid: 202, ppid: 200, args: 'node /a/.bin/playwright test' }]],
+      ['npx vite --port 4173 & tail -f /tmp/b.log | grep -m1 done', [{ pid: 201, ppid: 200, args: 'node /a/.bin/vite --port 4173' }, { pid: 202, ppid: 200, args: 'tail -f /tmp/b.log' }]],
+      ['next dev -p 9 & npm install', [{ pid: 201, ppid: 200, args: 'node /a/.bin/next dev -p 9' }, { pid: 202, ppid: 200, args: 'npm install' }]],
+    ];
+    for (const [command, run] of jobs) {
+      rows = [...tree, { pid: 200, ppid: 100, args: '/bin/zsh -c job' }, ...run];
+      shells(own, { id: 'b2', type: 'local_bash', command });
+      await ticks(sweeper(), 5);
+      expect(kills, command).toEqual([]);
+    }
+    rows = tree;
+    shells({ id: 'm1', type: 'monitor', command: 'tail -f /tmp/b.log' });
+    await kept();
+    // Two shells that hold only servers, one through npm and a filter: nothing else is going on.
+    rows = [...tree, { pid: 200, ppid: 100, args: '/bin/zsh -c x' }, { pid: 201, ppid: 200, args: 'npm run dev' }, { pid: 202, ppid: 201, args: 'sh -c vite' }, { pid: 203, ppid: 202, args: 'node /a/.bin/vite' }, { pid: 204, ppid: 200, args: 'tail -40' }];
+    shells(own, { id: 'b2', type: 'local_bash', command: 'npm run dev | tail -40' });
+    await ticks(sweeper(), 3);
+    expect(kills).toEqual(['102 SIGTERM', '103 SIGTERM']);
+  });
+
+  it('a server of a job agent this chat assigned: its claude only inherits the chat’s env', async () => {
+    const tree = chatTree(100, uuid(1), 3071, 2000);
+    const chat = { pid: 90, ppid: SELF, args: 'claude', env: marks(uuid(1)) };
+    rows = [...BASE, chat, { pid: 95, ppid: 1, args: 'node /n/bin/dreamcontext tasks run-job j1', env: marks(uuid(1)) }, { ...tree[0], ppid: 95 }, ...tree.slice(1)];
+    await kept();
+    // Its shell gone: the env names a session this chat never had.
+    rows = [...BASE, chat, { ...tree[3], ppid: 1, env: marks(uuid(1), uuid(7)) }];
+    await kept();
+  });
+
   it('a heavy step of the chat, waiting in line or detached; another chat’s does not', async () => {
     const heavy = 'node /n/bin/dreamcontext builder heavy --run-id h1 -- npx vitest run';
     rows.push({ pid: 500, ppid: 1, args: heavy, env: marks(uuid(9), uuid(1)) });

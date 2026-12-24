@@ -12,7 +12,6 @@ import {
 import type { ProcRow, Snapshot } from '../lib/orphan-processes.js';
 import { readCapacityFactsFresh, type CapacityFacts } from '../lib/super/capacity.js';
 import { parkPressure, type ParkPressure } from './chat-park.js';
-import { findChildShells } from './child-shells.js';
 import { panelTabPorts } from './panel-browser.js';
 import { noteDevServerClosed } from './super-signals.js';
 import { webSessionPorts } from './web-session-proxy.js';
@@ -87,12 +86,7 @@ export function createIdleServerSweeper(host: IdleServerHost, deps: IdleServerDe
   const wallNow = deps.wallNow ?? (() => Date.now());
   let watches = new Map<string, Watch>();
 
-  const atRest = (s: ChatDevServer, rows: ReadonlyMap<number, ProcRow>, hard: boolean): boolean => {
-    const table = [...rows.values()];
-    const shellPid = (b: { id: string; command?: string }): number | null =>
-      (s.claudePid === null ? null : findChildShells(s.claudePid, [b], { table: () => table }).closed[0]?.pid ?? null);
-    return chatAtRest(chats(s.ids), s, shellPid, { now: wallNow(), idleMs: IDLE_SERVER_MS, hard });
-  };
+  const atRest = (s: ChatDevServer, hard: boolean): boolean => chatAtRest(chats(s.ids), s, { now: wallNow(), idleMs: IDLE_SERVER_MS, hard });
 
   const tcp = async (servers: readonly ChatDevServer[]) =>
     parseLsofTcp(await run('lsof', ['-nP', '-a', '-p', servers.flatMap((s) => s.members.map((r) => r.pid)).join(','), '-iTCP', '-FpnT']));
@@ -135,7 +129,7 @@ export function createIdleServerSweeper(host: IdleServerHost, deps: IdleServerDe
         const prev = watches.get(key);
         const gap = prev ? now - prev.at : 0;
         const busy = !!prev && gap > 0 && (total - prev.cpu) / (gap / 1000) >= IDLE_CPU_SHARE;
-        const quiet = !!use && cpu.has(s.top.pid) && !use.connected && !use.ports.some((p) => pages.has(p)) && !busy && atRest(s, snapshot.rows, true);
+        const quiet = !!use && cpu.has(s.top.pid) && !use.connected && !use.ports.some((p) => pages.has(p)) && !busy && atRest(s, true);
         const w: Watch = { cpu: total, at: now, quietMs: quiet && prev ? prev.quietMs + Math.min(gap, maxGapMs) : 0, ...(quiet && prev?.termAt !== undefined ? { termAt: prev.termAt } : {}) };
         watches.set(key, w);
         if (!quiet) continue;
@@ -161,7 +155,7 @@ export function createIdleServerSweeper(host: IdleServerHost, deps: IdleServerDe
         const use = serverUse(await tcp([s]), s.members);
         const same = new Set((await run('ps', ['-o', 'pid=,lstart=', '-p', s.members.map((r) => r.pid).join(',')])).split('\n').map((l) => l.trim().replace(/^(\d+)\s+/, '$1:')));
         if (!use || use.connected || use.ports.some((p) => openPages().has(p)) || !s.members.every((r) => same.has(keyOf(r)))) continue;
-        if (!atRest(s, snapshot.rows, pressure.level === 'hard') || !signal(s, 'SIGTERM', use.ports, memMb)) continue;
+        if (!atRest(s, pressure.level === 'hard') || !signal(s, 'SIGTERM', use.ports, memMb)) continue;
         freedMb += memMb;
         const w = watches.get(keyOf(s.top));
         if (w) w.termAt = now;
