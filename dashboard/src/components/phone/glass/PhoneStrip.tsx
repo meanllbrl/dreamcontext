@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PHONE_HOLD_CLASS, noContextMenu } from '../../../lib/phoneHold';
 import { haptic } from '../../../lib/haptics';
+import { centerInRow } from '../../../lib/centerInRow';
 import { dropSlot, placeAt, sameOrder } from '../stripOrder';
 import { PgIcon, type PgIconName } from './icons';
 
@@ -55,7 +56,7 @@ export function PhoneStrip({ items, selected, onSelect, label, onReorder, onOpen
 
   useEffect(() => {
     const el = ref.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(selected)}"]`);
-    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+    if (ref.current && el) centerInRow(ref.current, el);
   }, [selected]);
 
   const movable = new Set(items.filter((it) => it.movable).map((it) => it.key));
