@@ -624,13 +624,12 @@ export async function sweepOnce(deps: SweepDeps = sweepDeps ?? defaultSweepDeps(
       if (outcome === 'parked' || outcome === 'drained') parked.push(id);
     }
     // Nothing else left to free and macOS itself calls memory critical: the longest-waiting child
-    // on a heavy step goes, one a sweep. Its step may go on without it; its Super hears both.
+    // on a heavy step goes, one a sweep (one whose window refuses, a draft say, is passed over). Its step may go on without it; its Super hears both.
     if (!parked.length && !longIdle && deps.critical && await deps.critical().catch(() => false)) {
       const waiters = pickChatsToPark(all.filter((p) => onStep.has(p.id) && p.heavy?.waiting()).map(candidateOf), { ...policy, deficitGb: Infinity }, now, { ...pick, critical: true });
-      const id = waiters.find(quietEnough);
-      if (id) {
+      for (const id of waiters.filter(quietEnough)) {
         const outcome = await parkChat(id, 'memory-critical', { overShells: true }, { pressure: pressure.level, critical: true }).catch((): ParkOutcome => 'refused');
-        if (outcome === 'parked' || outcome === 'drained') parked.push(id);
+        if (outcome === 'parked' || outcome === 'drained') { parked.push(id); break; }
       }
     }
     if (parked.length && longIdle) console.log(`[chat-park] ${parked.length} chat(s) idle ${LONG_IDLE_MS / 3_600_000} h+ parked (their MCP servers end with them)`);

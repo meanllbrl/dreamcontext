@@ -5654,6 +5654,8 @@ function childMail(s: SuperState, q: SuperQueueItem): boolean {
   // One that is no longer true (its child moved on, came back, stopped asking) wakes nothing.
   if (staleItem(s, q)) return false;
   if (q.kind === 'restarted' || q.kind === 'question' || q.kind === 'stuck') return true;
+  // Parked over its own heavy step: only this Super brings it back, whether or not he waits on it.
+  if ((q.kind === 'gone' || q.kind === 'parked') && q.stopped?.step) return true;
   if (q.kind !== 'done' && q.kind !== 'gone') return false;
   if (awaitedItem(s, q) || itemSent(s, q).length > 0) return true;
   return q.kind === 'done' && !!s.member && s.queue.some((r) => r.kind === 'request' && r.state !== 'done');

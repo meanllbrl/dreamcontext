@@ -371,6 +371,12 @@ describe('the wake for team mail: what wakes and how often', () => {
     const quiet = { ...kids[CH], awaited: undefined, origin: undefined, row: 'done' };
     expect(inboxMod.wakeCause(only({ id: 'q-don-00000025', kind: 'done' }, quiet))).toBeNull();
     expect(inboxMod.wakeCause(only({ id: 'q-gon-00000026', kind: 'gone' }, { ...quiet, row: 'gone' }))).toBeNull();
+    // Parked over its own heavy step (2026-12-24): only its Super brings it back, awaited or not.
+    const stopped = { why: 'low-memory', step: { id: 'hmy0o578bkiepae' } };
+    expect(inboxMod.wakeCause(only({ id: 'q-gon-00000030', kind: 'gone', stopped }, { ...kids[CH], row: 'gone' }))).toBe('child');
+    expect(inboxMod.wakeCause(only({ id: 'q-gon-00000031', kind: 'gone', stopped }, { ...quiet, row: 'gone' }))).toBe('child');
+    expect(inboxMod.wakeCause(only({ id: 'q-prk-00000032', kind: 'parked', wait: { kind: 'run', id: 'signin' }, stopped }, { ...quiet, row: 'waiting' }))).toBe('child');
+    expect(inboxMod.wakeCause(only({ id: 'q-prk-00000033', kind: 'parked', wait: { kind: 'run', id: 'signin' } }, { ...quiet, row: 'waiting' }))).toBeNull();
     // No longer true (the child moved on, its question no longer asked): wakes nothing.
     expect(inboxMod.wakeCause(only({ id: 'q-stk-00000029', kind: 'stuck' }))).toBeNull();
     expect(inboxMod.wakeCause(only({ id: 'q-qst-00000021', kind: 'question', text: 'Which shade?' }))).toBeNull();

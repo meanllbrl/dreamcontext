@@ -109,7 +109,7 @@ describe('the sweep and a child waiting on a heavy step', () => {
   const calm: CapacityFacts = { availMemGb: 6, diskFreeGb: 80, load1: 1, totalMemGb: 16, swapUsedGb: 1, swapTotalGb: 4, claudeSessions: 3 };
   const hard: CapacityFacts = { ...calm, swapUsedGb: 18.4, swapTotalGb: 19 };
 
-  function chat(id: string, pid: number, idleMin: number, opts: { shells?: number; besides?: number } = {}) {
+  function chat(id: string, pid: number, idleMin: number, opts: { shells?: number; besides?: number; refuses?: boolean } = {}) {
     const parked: string[] = [];
     let step: { at: number } | null = null;
     const p: Parkable = {
@@ -117,7 +117,7 @@ describe('the sweep and a child waiting on a heavy step', () => {
       backgroundTasks: () => (step ? opts.shells ?? 0 : opts.besides ?? 0),
       heavy: { open: () => opts.shells ?? 0, waiting: () => step !== null, note: (s) => { step = s; }, besides: () => opts.besides ?? 0 },
       idleSince: () => NOW - idleMin * MIN, focusedAt: () => 0,
-      park: async (reason) => { parked.push(reason); off(); return 'drained'; },
+      park: async (reason) => { if (opts.refuses) return 'focused'; parked.push(reason); off(); return 'drained'; },
     };
     const off = registerParkable(p);
     return parked;
@@ -166,5 +166,17 @@ describe('the sweep and a child waiting on a heavy step', () => {
     const working = chat('waiter', 100, 40, { shells: 2, besides: 1 });
     await sweepOnce(deps(hard, critical));
     expect(working).toEqual([]);
+  });
+
+  it('review: a waiter whose window refuses (a draft) is passed over; still only one goes a sweep', async () => {
+    const table = [LOOP, `200 1 claude`, `201 200 ${NODE} builder heavy --wait hmy0o578bkiepae`, `300 1 claude`, `301 300 ${NODE} builder heavy --wait hmy0o578bkiepae`].join('\n');
+    const over = { critical: async () => true, psArgs: async () => table };
+    const drafting = chat('waiter', 100, 40, { shells: 1, refuses: true });
+    const second = chat('second', 200, 30, { shells: 1 });
+    const third = chat('third', 300, 20, { shells: 1 });
+    await sweepOnce(deps(hard, over));
+    expect([drafting, second, third]).toEqual([[], ['memory-critical'], []]);
+    await sweepOnce(deps(hard, over));
+    expect(third).toEqual(['memory-critical']);
   });
 });
