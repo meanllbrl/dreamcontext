@@ -195,6 +195,9 @@ function teamCommit(v: Vault, files: Record<string, string | Buffer>, rm: string
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────
+/** What a push of HEAD to a remote whose `main` was just fetched sends. */
+const TO_MAIN = { tip: 'HEAD', team: 'origin/main', has: ['origin/main'] };
+
 describe('criterion 3: outbound (real git)', { timeout: 120_000 }, () => {
   it('3a: the approved path goes; everything else stays here, counted with its reason', () => {
     const a = vaultA();
@@ -372,7 +375,7 @@ describe('criterion 4: dirtyPaths', { timeout: 120_000 }, () => {
 
 // ─────────────────────────────────────────────────────────────────────────────────
 describe('criterion 5: the push gate (back door)', { timeout: 120_000 }, () => {
-  const refusals = (v: Vault) => appDataPushRefusals(v.root, v.ctx, 'origin/main', { home: v.home });
+  const refusals = (v: Vault) => appDataPushRefusals(v.root, v.ctx, TO_MAIN, { home: v.home });
 
   it('5a: a hand-committed unapproved path, a symlink blob, a DB blob, a delete with no tombstone: app_data_held; a blob over 5 MB is no reason', async () => {
     const a = vaultA();
@@ -850,7 +853,7 @@ describe('criterion 8: conflicts and merges', { timeout: 120_000 }, () => {
     // A hand commit putting mine over the team's copy on the conflict path is held by the gate.
     git(b.top, 'add', '-f', AP('favorites/a.json'));
     git(b.top, 'commit', '-q', '-m', 'mine over theirs');
-    expect(appDataPushRefusals(b.root, b.ctx, 'origin/main', { home: b.home })).toContainEqual({ path: AP('favorites/a.json'), rule: 'conflict' });
+    expect(appDataPushRefusals(b.root, b.ctx, TO_MAIN, { home: b.home })).toContainEqual({ path: AP('favorites/a.json'), rule: 'conflict' });
     git(b.top, 'reset', '-q', '--soft', 'HEAD~1');
     git(b.top, 'reset', '-q', '--', AP('favorites/a.json'));
     expect(resolveConflict(b.home, bApp.rec.hash, bApp.data, 'favorites/a.json', 'theirs')).toEqual({ ok: true });

@@ -93,6 +93,7 @@ function makeFakeGit(state: FakeState): typeof git {
       }
     },
     fetchAll: () => {},
+    remoteHas: () => ({ team: state.remoteExists ? 'teamsha' : null, has: [], sameAddress: true }),
     remoteBranchExists: (_cwd: string, _remote: string, branch: string) => {
       state.branchCalls.push(branch);
       return state.remoteExists;
@@ -104,10 +105,10 @@ function makeFakeGit(state: FakeState): typeof git {
     },
     listConflictedFiles: () => state.mergeConflicts ?? [],
     revParse: (_cwd: string, rev: string) => (rev === 'HEAD' ? (state.shaSequence[0] === null ? null : 'headsha') : state.remoteExists ? 'teamsha' : null),
-    isAncestor: () => false,
+    // Behind the team when the state says so, or once the remote refused a push.
+    isAncestor: () => state.aheadCount === 0 && state.pushCalls === 0,
     topLevel: (cwd: string) => cwd,
     mergeHeadSha: () => 'teamsha',
-    commitsToPush: () => ['somebody-elses-commit'],
     indexPaths: () => [],
     resetIndexToHead: () => {},
     readOursTheirsBase: () => ({ base: 'b', ours: 'o', theirs: 't' }),
@@ -654,7 +655,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
     const result = await runBrainSync({ cwd: contextRoot, mode: 'push-only' }, baseDeps(state));
     expect(result.action).toBe('pushed');
     expect(state.pushCalls).toBe(2);
-    expect(state.fetchCalls).toBe(1);
+    expect(state.fetchCalls).toBe(2); // before the first push (what the remote has now), and after the refusal
   });
 
   it('C4: a non-FF push still rejected after the one retry surfaces loudly (throws)', async () => {

@@ -293,7 +293,7 @@ export function hasGitIdentity(cwd: string): boolean {
 
 /** Networked. Must be called with the env from `withGitCredentials`. */
 export function fetch(cwd: string, remote: string, branch: string, env: NodeJS.ProcessEnv): void {
-  run(cwd, [...CREDENTIAL_HELPER_DISABLE_ARGS, 'fetch', remote, branch], { env, timeoutMs: NETWORK_OP_TIMEOUT_MS });
+  run(cwd, [...CREDENTIAL_HELPER_DISABLE_ARGS, 'fetch', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { env, timeoutMs: NETWORK_OP_TIMEOUT_MS });
 }
 
 /**
@@ -316,10 +316,37 @@ export function remoteBranchExists(cwd: string, remote: string, branch: string, 
   return out.trim().length > 0;
 }
 
-/** Networked. Must be called with the env from `withGitCredentials`. */
-export function push(cwd: string, remote: string, branch: string, env: NodeJS.ProcessEnv, commit = 'HEAD'): void {
-  // By its id when the caller checked one commit: `HEAD` could move between the gate and the push.
-  run(cwd, [...CREDENTIAL_HELPER_DISABLE_ARGS, 'push', remote, `${commit}:refs/heads/${branch}`], { env, timeoutMs: PUSH_TIMEOUT_MS });
+/**
+ * Networked. What the address a push of `remote` goes to has NOW: every branch's commit, asked of the
+ * address itself, never of `refs/remotes/`. `team`: its commit of `branch`, or null. `sameAddress`:
+ * a fetch reads the same place (no `pushurl` of its own). With several push addresses only what each
+ * of them has counts. THROWS when one does not answer.
+ */
+export function remoteHas(cwd: string, remote: string, branch: string, env: NodeJS.ProcessEnv): { team: string | null; has: string[]; sameAddress: boolean } {
+  // Every address with git's own rewriting done: `<name>\t<address> (fetch|push)`, a partial clone's
+  // filter after it.
+  const all = run(cwd, ['remote', '-v']).split('\n').map((l) => /^(\S+)\t(.+) \((fetch|push)\)(?: \[[^\]]*\])?$/.exec(l));
+  const addresses = (use: string): string[] => all.flatMap((m) => (m && m[1] === remote && m[3] === use ? [m[2]!] : []));
+  const to = addresses('push');
+  if (!to.length) throw new GitSyncError(`This project has no remote called ${remote}.`);
+  const sameAddress = to.length === 1 && to[0] === addresses('fetch')[0];
+  const answers = (sameAddress ? [remote] : to).map((at) => {
+    const heads = new Map<string, string>();
+    for (const l of run(cwd, [...CREDENTIAL_HELPER_DISABLE_ARGS, 'ls-remote', '--heads', at], { env, timeoutMs: NETWORK_OP_TIMEOUT_MS }).split('\n')) {
+      const m = /^([0-9a-f]{40,64})\t(\S+)$/.exec(l);
+      if (m) heads.set(m[2]!, m[1]!);
+    }
+    return heads;
+  });
+  const [first, ...rest] = answers.map((a) => new Set(a.values()));
+  return { team: answers[0]?.get(`refs/heads/${branch}`) ?? null, has: [...(first ?? [])].filter((c) => rest.every((r) => r.has(c))), sameAddress };
+}
+
+/** Networked. Must be called with the env from `withGitCredentials`. Only `sendCommit` calls it. */
+export function push(cwd: string, remote: string, branch: string, env: NodeJS.ProcessEnv, commit: string): void {
+  // By its id: `HEAD` could move between the gate and the push. Nothing beside it, whatever this
+  // Mac's git settings add to a push: a tag or a submodule's commits were read by no gate.
+  run(cwd, [...CREDENTIAL_HELPER_DISABLE_ARGS, 'push', '--no-follow-tags', '--recurse-submodules=no', remote, `${commit}:refs/heads/${branch}`], { env, timeoutMs: PUSH_TIMEOUT_MS });
 }
 
 /**
@@ -881,13 +908,21 @@ export function isIgnored(cwd: string, relPath: string): boolean | null {
   }
 }
 
-/** The commits a push to `origin` would send: `HEAD --not <remoteRef>`, or what no branch of `origin` has
- *  yet. Another remote (a backup, a fork) having them says nothing about `origin`. THROWS. */
-export function commitsToPush(cwd: string, remoteRef: string | null): string[] {
-  const args = remoteRef ? ['rev-list', 'HEAD', '--not', remoteRef] : ['rev-list', 'HEAD', '--not', '--remotes=origin'];
-  return run(cwd, args).split('\n').map((l) => l.trim()).filter(Boolean);
+/** One commit about to be sent, and what the remote has. */
+export interface Unsent {
+  tip: string;
+  /** The remote's commit of this branch; null: it has no such branch. */
+  team: string | null;
+  /** Every commit the remote answered with: what they reach is there already. Nothing else is. */
+  has: readonly string[];
 }
 
+/** What `rev-list` prints for the commits a push would send. One the remote named and this clone does
+ *  not know covers nothing here. THROWS. */
+export function unsent(cwd: string, what: Pick<Unsent, 'tip' | 'has'>, flags: string[] = []): string[] {
+  const stdin = [what.tip, ...what.has.map((c) => `^${c}`)].map((l) => `${l}\n`).join('');
+  return run(cwd, ['rev-list', '--ignore-missing', ...flags, '--stdin'], { stdin }).split('\n').filter(Boolean);
+}
 
 /**
  * Every changed path of `range` (`HEAD...<remote>`) with its modes on both sides, renames split

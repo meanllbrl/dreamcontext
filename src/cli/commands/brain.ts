@@ -6,7 +6,7 @@ import { readSetupConfig, updateSetupConfig, readBrainLocal } from '../../lib/se
 import { runBrainSync, type SyncResult } from '../../lib/git-sync/sync-engine.js';
 import { largeDataLine } from '../../lib/apps/data-share.js';
 import { readHeld } from '../../lib/git-sync/held-files.js';
-import { settleHeld, showHeld } from '../../lib/git-sync/held-settle.js';
+import { isTake, settleHeld, showHeld, type Take } from '../../lib/git-sync/held-settle.js';
 import { readSyncHealth, syncProblems } from '../../lib/git-sync/sync-health.js';
 import { RUN_LIMIT_MS, startSyncWatchdog } from '../../lib/git-sync/sync-run.js';
 import { runTeamFetch } from '../../lib/git-sync/team-fetch.js';
@@ -54,12 +54,12 @@ function registerHeldCommands(brain: Command): void {
     .command('settle <id>')
     .description('Settle one held file: the edited draft, or one side as it is')
     .option('--draft', 'Take the draft you edited')
-    .option('--take <side>', 'Take one side as it is: mine or team')
+    .option('--take <side>', 'Take one side as it is: mine, team, or team-2 (one of several versions, as the draft numbers them)')
     .requiredOption('--how <line>', 'One line: how it was settled (the changelog shows it)')
     .action(async (id: string, opts: { draft?: boolean; take?: string; how: string }) => {
-      if (opts.take !== undefined && opts.take !== 'mine' && opts.take !== 'team') { error('--take must be mine or team.'); process.exitCode = 1; return; }
+      if (opts.take !== undefined && !isTake(opts.take)) { error('--take must be mine, team or team-<n>.'); process.exitCode = 1; return; }
       let r;
-      try { r = await settleHeld(ensureContextRoot(), id, { draft: opts.draft, take: opts.take as 'mine' | 'team' | undefined, how: opts.how }); } catch (err) { r = { ok: false as const, why: (err as Error).message }; }
+      try { r = await settleHeld(ensureContextRoot(), id, { draft: opts.draft, take: opts.take as Take | undefined, how: opts.how }); } catch (err) { r = { ok: false as const, why: (err as Error).message }; }
       if (!r.ok) { error(r.why); process.exitCode = 1; return; }
       if (r.state === 'applied') success(`Settled ${id}.`);
       else if (r.state === 'waiting') info(`Decided ${id}: your copy was touched within the hour, so the next sync after a quiet hour writes it.`);
@@ -268,7 +268,8 @@ function jsonNote(result: SyncResult): string | null {
 export function renderBrainSyncResult(result: SyncResult): void {
   switch (result.action) {
     case 'noop':
-      info('Brain sync: nothing to do.');
+      // A branch that waits, a pull that was skipped: the reason, never "nothing to do".
+      info(`Brain sync: ${(!result.healedStaleProjectToken && result.note) || 'nothing to do.'}`);
       break;
     case 'pushed':
       success('Brain sync: pushed.');

@@ -57,17 +57,16 @@ export function sessionPathspecs(prefix: string): string[] {
  * `!` line had un-ignored one would otherwise leave with it. THROWS when git cannot answer: the
  * caller holds the push.
  */
-export function machineLocalInPushRange(gitCwd: string, contextRoot: string, remoteRef: string | null): string | null {
+export function machineLocalInPushRange(gitCwd: string, contextRoot: string, what: git.Unsent): string | null {
   const at = superPathspecs(gitCwd, contextRoot);
   if (!at) return null;
-  const ref = remoteRef && git.revParse(gitCwd, remoteRef) ? remoteRef : null;
-  if (!ref) {
-    // No remote-tracking ref (a first push to an empty remote): every commit ever made would be
+  if (!what.team) {
+    // The remote has no such branch (a first push): every commit ever made would be
     // "to push", and an old install's history would hold the push for good (edge-case review r2).
     // That history is the owner's to clean (taking it out rewrites it); the tip sent is checked.
-    return git.treePathsMatching(at.top, 'HEAD', at.specs).length > 0 ? (git.revParse(gitCwd, 'HEAD') ?? 'HEAD') : null;
+    return git.treePathsMatching(at.top, what.tip, at.specs).length > 0 ? what.tip : null;
   }
-  for (const c of git.commitsToPush(gitCwd, ref)) {
+  for (const c of git.unsent(gitCwd, what)) {
     if (git.commitEntries(at.top, c, at.specs).some((e) => e.newMode !== '000000')) return c;
   }
   return null;

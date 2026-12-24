@@ -1,3 +1,4 @@
+import { unsent, type Unsent } from './git.js';
 import { getStagedFiles } from '../marketing/git-guard.js';
 import { rethrowBroken, runGit, runGitBuffer } from './sync-run.js';
 
@@ -133,32 +134,24 @@ function shown(cwd: string, spec: string): string | null {
   }
 }
 
-/** The canonical empty tree: `<it>..<commit>` is a branch the remote does not have. */
+/** The canonical empty tree: what a branch the remote does not have is compared with. */
 const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 /**
- * Scrub what a push of `<remote>..<commit>` sends: every file that differs at the range's end, and
+ * Scrub what a push sends ({@link Unsent}): every file that differs at the range's end, and
  * every EARLIER version of any file its commits bring along. This is the pre-push gate for commits
  * that never went through our staged-commit scrub: a human-finished merge, or any locally-committed
- * work being pushed. A missing range or ref (an unborn remote branch) yields no hits.
+ * work being pushed. THROWS when git cannot answer: what was not read is not sent.
  *
  * The earlier versions (2026-12-23): a key typed in, committed and taken out again is in no file at
  * the end, yet it is on the remote for good once the commits are. Such a hit carries `past`. The
  * disk is not read: a secret in no commit goes nowhere.
  */
-export function scrubCommitRange(cwd: string, range: string): ScrubHit[] {
-  const [from, tip = 'HEAD'] = range.split(/\.{2,3}/) as [string, string?];
-  let raw: string;
-  try {
-    raw = runGit(cwd, ['diff', '--raw', '-z', '--no-abbrev', '--no-renames', range]);
-  } catch {
-    rethrowBroken();
-    return [];
-  }
+export function scrubCommitRange(cwd: string, what: Unsent): ScrubHit[] {
+  const raw = runGit(cwd, ['diff', '--raw', '-z', '--no-abbrev', '--no-renames', what.team ?? EMPTY_TREE_SHA, what.tip]);
   const past = new Map<string, string>();
   // Exactly the objects the remote lacks, each once, however the commits are merged.
-  const not = from === EMPTY_TREE_SHA ? ['--remotes=origin'] : [from];
-  for (const line of runGit(cwd, ['rev-list', '--objects', tip || 'HEAD', '--not', ...not]).split('\n')) {
+  for (const line of unsent(cwd, what, ['--objects'])) {
     const m = /^([0-9a-f]{40,64}) (.+)$/.exec(line);
     if (m) past.set(m[1]!, m[2]!);
   }
@@ -170,10 +163,11 @@ export function scrubCommitRange(cwd: string, range: string): ScrubHit[] {
     if (m && m[1] !== '000000' && past.delete(m[2]!)) end.set(m[2]!, parts[i + 1]!);
   }
   const hits: ScrubHit[] = [];
-  readBlobs(cwd, end, (path, text) => { hits.push(...scrubContent(path, text)); });
-  const known = new Set(hits.map((h) => `${h.file} ${h.excerpt}`));
-  readBlobs(cwd, past, (path, text) => {
+  const known = new Set<string>();
+  // The end's files come first, so a secret still there is never told as a past one.
+  readBlobs(cwd, new Map([...end, ...past]), (path, text, id) => {
     for (const h of scrubContent(path, text)) {
+      if (end.has(id)) { known.add(`${h.file} ${h.excerpt}`); hits.push(h); continue; }
       if (known.has(`${h.file} ${h.excerpt}`)) continue;
       known.add(`${h.file} ${h.excerpt}`);
       hits.push({ ...h, past: true });
@@ -185,7 +179,7 @@ export function scrubCommitRange(cwd: string, range: string): ScrubHit[] {
 const BATCH_BYTES = 64 * 1024 * 1024;
 
 /** The text of every BLOB of `ids` (id → its path), a few git calls for any number. THROWS. */
-function readBlobs(cwd: string, ids: ReadonlyMap<string, string>, each: (path: string, text: string) => void): void {
+function readBlobs(cwd: string, ids: ReadonlyMap<string, string>, each: (path: string, text: string, id: string) => void): void {
   if (!ids.size) return;
   const lines = (list: readonly string[]): string => list.map((id) => `${id}\n`).join('');
   const sized = runGit(cwd, ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { stdin: lines([...ids.keys()]) }).split('\n').filter(Boolean).map((l) => l.split(' '));
@@ -199,7 +193,7 @@ function readBlobs(cwd: string, ids: ReadonlyMap<string, string>, each: (path: s
       const nl = out.indexOf(10, at);
       const size = Number(out.subarray(at, nl).toString('utf-8').split(' ')[2]);
       if (nl === -1 || !Number.isFinite(size)) throw new Error(`git did not answer for ${ids.get(id)}: it could not be checked for secrets.`);
-      each(ids.get(id)!, out.subarray(nl + 1, nl + 1 + size).toString('utf-8'));
+      each(ids.get(id)!, out.subarray(nl + 1, nl + 1 + size).toString('utf-8'), id);
       at = nl + 1 + size + 1;
     }
     batch = [];

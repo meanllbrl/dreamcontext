@@ -116,11 +116,11 @@ describe('the held gate on the branch', () => {
     const before = git(r.top, 'rev-parse', 'HEAD').trim();
     write(r.top, 'src/other.ts', 'staged by somebody\n');
     git(r.top, 'add', 'src/other.ts');
-    expect(heldDiff(r.top, 'HEAD', r.team, [h])).toEqual([F]);
+    expect(heldDiff(r.top, 'HEAD', [h])).toEqual([F]);
     const fixed = gateBranch(r.top, 'main', r.team, [h]);
     expect(git(r.top, 'rev-parse', 'HEAD^').trim()).toBe(before);
     expect(git(r.top, 'rev-parse', 'HEAD').trim()).toBe(fixed);
-    expect(heldDiff(r.top, 'HEAD', r.team, [h])).toEqual([]);
+    expect(heldDiff(r.top, 'HEAD', [h])).toEqual([]);
     expect(readFileSync(join(r.top, F), 'utf-8')).toBe('mine\n');
     expect(git(r.top, 'diff', '--cached', '--name-only').trim()).toBe('src/other.ts');
     expect(gateBranch(r.top, 'main', r.team, [h])).toBeNull();

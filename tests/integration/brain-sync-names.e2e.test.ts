@@ -106,6 +106,9 @@ describe.runIf(oneName)('a name that changes only in its letters\' case', () => 
   });
 });
 
+/** The branches where `src/app.ts` is held on B. */
+const branches = (m: Macs): string[] => held(m.b).map((h) => h.branch).sort();
+
 describe('a hold and its branch', () => {
   const onFeature = async (): Promise<Macs> => {
     const m = await twoMacs();
@@ -122,7 +125,7 @@ describe('a hold and its branch', () => {
     const m = await onFeature();
     if (gone) git(m.b, 'branch', '-qD', 'feature');
     await sync(m.b);
-    expect(held(m.b)).toMatchObject([{ path: CODE, branch: 'main' }]);
+    expect(branches(m)).toEqual(gone ? ['main'] : ['feature', 'main']);
     expect(readSyncHealth(m.b).held?.count).toBe(1);
     expect(remote(m, CODE)).toBe(code('20 (A)'));
     const d = (await prepareHeld(ctx(m.b))).drafts[0]!;
@@ -136,7 +139,7 @@ describe('a hold and its branch', () => {
     write(m.b, CODE, `${code('30 (B)')}// one more line\n`);
     write(m.a, 'src/n.ts', 'n\n'); await sync(m.a);
     await sync(m.b);
-    expect(held(m.b)).toMatchObject([{ path: CODE, branch: 'main' }]);
+    expect(branches(m)).toEqual(['feature', 'main']);
     expect(remote(m, CODE)).toBe(code('20 (A)'));
     expect(read(m.b, CODE)).toBe(`${code('30 (B)')}// one more line\n`);
   });
@@ -144,7 +147,7 @@ describe('a hold and its branch', () => {
     const m = await onFeature();
     write(m.a, CODE, `${code('20 (A)')}// theirs\n`); await sync(m.a);
     await sync(m.b);
-    expect(held(m.b)).toMatchObject([{ path: CODE, branch: 'main' }]);
+    expect(branches(m)).toEqual(['feature', 'main']);
     expect(remote(m, CODE)).toBe(`${code('20 (A)')}// theirs\n`);
   });
   it('the remote branch is deleted (merged there), I am still on mine: the rest is sent, what is held waits for sleep', async () => {
@@ -192,9 +195,9 @@ describe('a hold where my side is a delete', () => {
     for (let i = 0; i < 2; i++) await sync(m.b);
     expect(remote(m, 'src/more.ts')).toBe('x\n');
     expect(remote(m, CODE)).toBe(code('20 (A)'));
-    expect(held(m.b)).toMatchObject([{ path: CODE, branch: 'main' }]);
+    expect(branches(m)).toEqual(gone ? ['main'] : ['feature', 'main']);
     await prepareHeld(ctx(m.b));
-    expect(held(m.b)).toEqual([]);
+    expect(branches(m)).toEqual(gone ? [] : ['feature']);
     await sync(m.b);
     expect(read(m.b, CODE)).toBe(code('20 (A)'));
     expect(remote(m, CODE)).toBe(code('20 (A)'));

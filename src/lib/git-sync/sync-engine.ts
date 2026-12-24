@@ -11,7 +11,7 @@ import {
 } from '../apps/data-exchange.js';
 import { pauseForSync, resumeAfterSync } from '../apps/client.js';
 import { backupAppData } from '../apps/data-backup.js';
-import { brainPrefix } from '../agents/agent-sync.js';
+import { brainPrefix, holdsSecret } from '../agents/agent-sync.js';
 import { SESSION_FILES_HELD_NOTE, SUPER_RECORD_PULL_NOTE, dropMachineLocalFromPushRange, incomingSuperRecords, joinPushRange, machineLocalInPushRange, superStagePass } from '../super/pull-guard.js';
 import { restoreLeftoverSessionPark } from './session-merge.js';
 import { GitSyncError } from './git-errors.js';
@@ -20,6 +20,7 @@ import { applyDecisions } from './held-settle.js';
 import { carriesMachineLocal, closeSide, dropMachineLocal, landMerge, openSide, settleUnmerged, takeTeamEntries, type Side } from './side-merge.js';
 import { withSyncRun } from './sync-hold.js';
 import { APP_STEP_LIMIT_MS, extendLease, inFreshScope, logStep, logSync, rethrowBroken, setStage } from './sync-run.js';
+import { sendCommit } from './push-door.js';
 import { scrubStagedFiles, scrubCommitRange, summarizeScrub, type ScrubHit } from './scrub.js';
 import { resolveConflicts } from './semantic-merge.js';
 import { commandsDir, syncPatternShims } from '../patterns.js';
@@ -72,8 +73,6 @@ import { ensureAppsMergeAttributes } from '../apps/data-dir.js';
 
 const REMOTE_NAME = 'origin';
 const DEFAULT_BRANCH = 'main';
-/** git's canonical empty-tree sha — the base for scrubbing a never-pushed branch's whole tree. */
-const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const MERGE_COMMIT_MESSAGE = 'chore(brain): merge team updates';
 const AGENT_MERGE_COMMIT_MESSAGE = 'chore(brain): merge team updates (agent-resolved)';
 const AUTO_MERGE_COMMIT_MESSAGE = 'chore(brain): merge team updates (auto-merged, nobody waiting)';
@@ -946,8 +945,15 @@ function checkpoint(ctx: Ctx, team: string | null, how: CheckpointHow, dirty = d
   return { stop: null, scrub, sha };
 }
 
+/** A held file got a version here that the remote's branch never had: nothing of this branch is
+ *  written, merged or sent until sleep joined the file. */
+function branchWaits(ctx: Ctx, path: string): SyncResult {
+  const secret = ctx.holds.some((h) => heldPaths([h]).includes(path) && holdsSecret(join(topOf(ctx), h.path), h.path));
+  return { action: 'noop', scrub: EMPTY_SCRUB, note: `${ctx.branch} waits: ${path} is held here, and this branch got another version of it that is only on this Mac. ${secret ? 'The file holds something that looks like a secret: take that out, then the next sleep joins them.' : 'The next sleep joins them, then the sync goes on.'} Nothing is lost.` };
+}
+
 function gateHeld(ctx: Ctx, team: string | null): void {
-  if (!ctx.holds.length) return;
+  if (!ctx.holds.length || ctx.holds.some((h) => h.unsure)) return;
   const fixed = ctx.d.gateBranch(topOf(ctx), ctx.branch, team, ctx.holds, authorFor(ctx));
   if (fixed) logStep('the held gate put the team\'s version back on the branch');
 }
@@ -1054,6 +1060,8 @@ interface SideMade { target: string; holds: NewHold[]; parks: { path: string; co
 async function mergeInSide(ctx: Ctx, head: string, team: string, effectiveStrict: boolean): Promise<SideMade | { blocked: SyncResult }> {
   const { d, gitCwd, contextRoot } = ctx;
   setStage('merge');
+  const unsure = ctx.holds.find((h) => h.unsure);
+  if (unsure) return { blocked: branchWaits(ctx, unsure.path) };
   // The line that keeps git from text-merging app data is in place before any merge.
   if (ensureAppsMergeAttributes(gitCwd, contextRoot) === 'failed') {
     return { blocked: { action: 'noop', scrub: EMPTY_SCRUB, note: 'Skipped the pull: the line that keeps git from text-merging app data could not be written to .git/info/attributes. It is retried at the next sync.' } };
@@ -1100,7 +1108,7 @@ async function mergeInSide(ctx: Ctx, head: string, team: string, effectiveStrict
       if (isBlockingScrub(scrub, effectiveStrict || ctx.strict)) return { blocked: { action: 'blocked-scrub', scrub, note: MERGE_SCRUB_NOTE } };
       const target = d.git.commit(side.dir, note ? AUTO_MERGE_COMMIT_MESSAGE : MERGE_COMMIT_MESSAGE, authorFor(ctx));
       if (!target) throw new GitSyncError('The team merge could not be committed.');
-      const wrong = d.heldDiff(side.dir, target, team, ctx.holds);
+      const wrong = d.heldDiff(side.dir, target, ctx.holds);
       if (wrong.length) throw new GitSyncError(`The team merge does not carry the team's version of ${wrong[0]}, which is held here.`);
       return { target, holds: rest.holds, parks, needsTaskSync: computeNeedsTaskSync(ctx.config, resolved), ...(note ? { note } : {}) };
     } finally {
@@ -1309,106 +1317,109 @@ async function pushWithRetry(
     return { action: 'no-remote', scrub, note: NO_TOKEN_NOTE };
   }
 
-  // The one door every push goes through (autoSync, push-only, --continue): a commit of
-  // the range whose tree holds app data holds the push. A gate that cannot answer holds it too.
-  const appDataHeld = (): SyncResult | null => {
+  // This sync's gates, over the very commit the door is about to send. One that cannot answer holds it.
+  const appDataHeld = (what: git.Unsent): SyncResult | null => {
     let hit: string | null;
-    try { hit = d.appDataInPushRange(gitCwd, ctx.contextRoot, ctx.remoteRef, { home: ctx.home }); } catch { hit = 'unknown'; }
+    try { hit = d.appDataInPushRange(gitCwd, ctx.contextRoot, what, { home: ctx.home }); } catch { hit = 'unknown'; }
     return hit ? { action: 'app-data-held', scrub, note: `${APP_DATA_HELD_NOTE} (${hit === 'unknown' ? 'git could not answer' : hit})` } : null;
   };
-  // The same door for a Super or session file in a commit made outside the sync (2026-11-07).
+  // The same for a Super or session file in a commit made outside the sync (2026-11-07).
   // Repaired once when the unpushed commits are the brain's own: they become one without those
   // files (an old install's checkpoints would otherwise hold every sync). Code commits are never
   // squashed: the push waits for the owner.
-  const sessionFilesHeld = (): SyncResult | null => {
+  let repaired = false;
+  const sessionFilesHeld = (what: git.Unsent): SyncResult | 'again' | null => {
     let hit: string | null;
-    try { hit = d.machineLocalInPushRange(gitCwd, ctx.contextRoot, ctx.remoteRef); } catch { hit = 'unknown'; }
-    if (hit && hit !== 'unknown') {
-      try {
-        if (d.dropMachineLocalFromPushRange(gitCwd, ctx.contextRoot, ctx.remoteRef, authorFor(ctx))) hit = d.machineLocalInPushRange(gitCwd, ctx.contextRoot, ctx.remoteRef);
-      } catch { hit = 'unknown'; }
-    }
+    try {
+      hit = d.machineLocalInPushRange(gitCwd, ctx.contextRoot, what);
+      if (hit && !repaired) {
+        repaired = true;
+        if (d.dropMachineLocalFromPushRange(gitCwd, ctx.contextRoot, what.team, authorFor(ctx))) return 'again';
+      }
+    } catch { hit = 'unknown'; }
     return hit ? { action: 'session-files-held', scrub, note: SESSION_FILES_HELD_NOTE } : null;
   };
-
-  /**
-   * Every gate over ONE commit, then that commit is sent by its id: a commit somebody makes
-   * meanwhile waits for the next sync, never leaves unread. True: the remote has it. False: it
-   * was refused as not a fast-forward.
-   */
-  const pushOnce = async (): Promise<boolean | SyncResult> => {
-    const held = appDataHeld() ?? sessionFilesHeld();
-    if (held) return held;
-    if (d.git.currentBranch(gitCwd) !== ctx.branch) return switchedResult(ctx, scrub);
-    const commit = d.git.revParse(gitCwd, 'HEAD');
-    if (!commit) return { action: 'noop', scrub };
-    const team = teamCommit(ctx);
-    // The held gate, strict: at every held path exactly what the team has (C6).
-    if (ctx.holds.length) {
-      const wrong = d.heldDiff(topOf(ctx), commit, team, ctx.holds);
-      if (wrong.length) throw new GitSyncError(`Nothing was pushed: ${wrong[0]} was committed here while the team's version of it waits for the next sleep. The next sync puts it right.`);
-    }
-    // The scrub is MANDATORY before ANY push, over exactly what `origin` lacks, whoever made the
-    // commits. Never skipped because this run staged them: one made meanwhile would ride along.
-    const range = summarizeScrub(d.scrubCommitRange(gitCwd, `${team ?? EMPTY_TREE_SHA}..${commit}`));
-    if (isBlockingScrub(range, ctx.strict)) {
-      const stop: SyncResult = { action: 'blocked-scrub', scrub: range };
-      const now = { blocks: range.blocks.filter((h) => !h.past), warns: range.warns.filter((h) => !h.past) };
-      if (isBlockingScrub(now, ctx.strict)) return stop;
-      // Only an earlier version has it: no file is wrong any more, the commits are. One of a file
-      // still held stops the push (C6); once sleep settled it, it is a file like any other.
-      const stillHeld = [...range.blocks, ...range.warns].some((h) => h.past && heldPaths(ctx.holds).includes(h.file));
-      const joined = !stillHeld && d.joinPushRange(gitCwd, ctx.contextRoot, team ? ctx.remoteRef : null, commit, authorFor(ctx));
-      if (!joined) return { ...stop, note: pastSecretNote((range.blocks.find((h) => h.past) ?? range.warns.find((h) => h.past))?.file ?? 'a file', team ? ctx.remoteRef : null) };
+  // The held gate, strict: at every held path exactly what the team has (C6).
+  const heldGate = (what: git.Unsent): SyncResult | null => {
+    const unsure = ctx.holds.find((h) => h.unsure);
+    if (unsure) return branchWaits(ctx, unsure.path);
+    const wrong = ctx.holds.length ? d.heldDiff(topOf(ctx), what.tip, ctx.holds) : [];
+    if (wrong.length) throw new GitSyncError(`Nothing was pushed: ${wrong[0]} was committed here while the team's version of it waits for the next sleep. The next sync puts it right.`);
+    return null;
+  };
+  let joined = false;
+  const secretFound = (range: { blocks: ScrubHit[]; warns: ScrubHit[] }, what: git.Unsent): SyncResult | 'again' => {
+    const stop: SyncResult = { action: 'blocked-scrub', scrub: range };
+    const now = { blocks: range.blocks.filter((h) => !h.past), warns: range.warns.filter((h) => !h.past) };
+    if (isBlockingScrub(now, ctx.strict)) return stop;
+    // Only an earlier version has it: no file is wrong any more, the commits are. One of a file
+    // still held stops the push (C6); once sleep settled it, it is a file like any other.
+    const stillHeld = [...range.blocks, ...range.warns].some((h) => h.past && heldPaths(ctx.holds).includes(h.file));
+    if (!stillHeld && !joined && d.joinPushRange(gitCwd, ctx.contextRoot, what.team, what.tip, authorFor(ctx))) {
+      joined = true;
       logStep('an earlier version with a secret in it was left out: the unpushed commits became one');
-      return pushOnce();
+      return 'again';
     }
-    if (range.blocks.length > 0 || range.warns.length > 0) scrub = range;
-    setStage('push');
-    // A rejection is presumed non-fast-forward, except the host's per-file size refusal: no merge
-    // fixes that, so it ends the sync with the file and the way out (never "non-fast-forward twice").
-    try {
-      await s.run(async (env) => {
-        d.git.push(gitCwd, REMOTE_NAME, ctx.branch, env, commit);
+    return { ...stop, note: pastSecretNote((range.blocks.find((h) => h.past) ?? range.warns.find((h) => h.past))?.file ?? 'a file', what.team ? ctx.remoteRef : null) };
+  };
+
+  /** True: the remote has it. 'moved': this was not computed on what the remote has now. 'refused': not a fast-forward. */
+  const pushOnce = async (): Promise<true | 'moved' | 'refused' | SyncResult> => {
+    for (;;) {
+      if (d.git.currentBranch(gitCwd) !== ctx.branch) return switchedResult(ctx, scrub);
+      const out = await sendCommit<SyncResult | 'again'>({
+        cwd: gitCwd, remote: REMOTE_NAME, branch: ctx.branch, network: (fn) => s.run(async (env) => fn(env)),
+        onto: teamCommit(ctx),
+        commit: () => d.git.revParse(gitCwd, 'HEAD'),
+        gate: (what) => appDataHeld(what) ?? sessionFilesHeld(what) ?? heldGate(what),
+        blocks: (range) => isBlockingScrub(range, ctx.strict),
+        found: secretFound,
+        sending: () => setStage('push'),
+        io: { remoteHas: d.git.remoteHas, push: d.git.push, scrubCommitRange: d.scrubCommitRange },
       });
-      return true;
-    } catch (e) {
+      if (out.state === 'nothing') return { action: 'noop', scrub };
+      if (out.state === 'moved') return 'moved';
+      if (out.state === 'stopped') { if (out.stop === 'again') continue; return out.stop; }
+      if (out.state === 'sent') {
+        if (out.scrub.blocks.length > 0 || out.scrub.warns.length > 0) scrub = out.scrub;
+        return true;
+      }
       rethrowBroken();
-      const text = `${(e as Error)?.message ?? ''}\n${(e as GitSyncError)?.stderr ?? ''}`;
-      const big = hostFileSizeRefusal(text);
-      if (big !== null) throw new GitSyncError(hostFileSizeNote(big, ctx.remoteRef), (e as GitSyncError)?.stderr);
-      return false;
+      // A rejection is presumed non-fast-forward, except the host's per-file size refusal: no merge
+      // fixes that, so it ends the sync with the file and the way out (never "non-fast-forward twice").
+      const big = hostFileSizeRefusal(`${out.error?.message ?? ''}\n${out.error?.stderr ?? ''}`);
+      if (big !== null) throw new GitSyncError(hostFileSizeNote(big, ctx.remoteRef), out.error?.stderr);
+      return 'refused';
     }
   };
-  const pushed = (needsTaskSync = false): SyncResult => {
-    d.afterAppDataPush(pullCtx(ctx));
-    return { action: 'pushed', scrub, pushed: true, ...(needsTaskSync ? { needsTaskSync } : {}) };
-  };
-
-  const first = await pushOnce();
-  if (first !== false) return first === true ? pushed() : first;
-
-  // Rejected (presumed non-FF): fetch → merge → retry ONCE. But non-FF only
-  // makes sense when the remote branch exists — a failed push to an EMPTY
-  // remote failed for some other reason (auth, protection, network), and the
-  // fetch would just die with `couldn't find remote ref main` on top of it.
-  const remoteExists = await fetchRemoteIfExists(ctx, s);
-  if (!remoteExists) {
-    throw new GitSyncError('Push to the empty brain remote failed — check the token has Contents read/write on that repo and the remote URL is correct.');
-  }
-  const team = teamCommit(ctx);
   let needsTaskSync = false;
-  if (team) {
-    readHolds(ctx, team);
-    gateHeld(ctx, team);
-    const taken = await takeTeam(ctx, team, syncCheckpoint(ctx), false);
-    if (taken.result) return taken.result;
-    needsTaskSync = taken.needsTaskSync;
+  // `--push-only` and `--continue` come without a fetch, so they read the remote first: what is held
+  // and what is sent are judged by what it has now. The others do it when the remote moved, or
+  // refused the push (presumed non-FF): fetch → merge → once more.
+  let last: 'moved' | 'refused' | null = session ? null : 'moved';
+  for (let round = 0; ; round++) {
+    if (last !== null) {
+      const team = await fetchRemoteIfExists(ctx, s) ? teamCommit(ctx) : null;
+      // Non-FF only makes sense when the remote branch exists: an EMPTY remote that refused a push
+      // did it for some other reason (auth, protection, network).
+      if (!team && last === 'refused') throw new GitSyncError('Push to the empty brain remote failed — check the token has Contents read/write on that repo and the remote URL is correct.');
+      readHolds(ctx, team);
+      gateHeld(ctx, team);
+      if (team) {
+        const taken = await takeTeam(ctx, team, syncCheckpoint(ctx), false);
+        if (taken.result) return taken.result;
+        needsTaskSync = needsTaskSync || taken.needsTaskSync;
+      }
+    }
+    const out = await pushOnce();
+    if (out === true) {
+      d.afterAppDataPush(pullCtx(ctx));
+      return { action: 'pushed', scrub, pushed: true, ...(needsTaskSync ? { needsTaskSync } : {}) };
+    }
+    if (typeof out === 'object') return out;
+    if (round === 1) throw new GitSyncError('Push rejected (non-fast-forward) twice — the remote is still ahead after a merge + one retry. Run `dreamcontext brain sync` again or resolve manually.');
+    last = out;
   }
-  const second = await pushOnce();
-  if (second !== false) return second === true ? pushed(needsTaskSync) : second;
-
-  throw new GitSyncError('Push rejected (non-fast-forward) twice — the remote is still ahead after a merge + one retry. Run `dreamcontext brain sync` again or resolve manually.');
 }
 
 /** The checkpoint of a sync that pushes: only a real secret stops it (and every hit under --strict). */

@@ -381,7 +381,7 @@ function sideArgs(cwd: string, args: string[]): string[] {
   return ['-c', `core.sparseCheckout=${gitHasSparse()}`, '-c', 'core.sparseCheckoutCone=false', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args];
 }
 
-const gitEnv = (env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv => ({ ...(env ?? process.env), GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no' });
+const gitEnv = (env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv => ({ ...(env ?? process.env), GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', GIT_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no' });
 
 // ─── the one door to git ───────────────────────────────────────────────────────────────────────
 
@@ -789,7 +789,7 @@ async function recoverWaiting(held: Held, recover: Recover, mayWait: boolean): P
  */
 export function tryHold<T>(contextRoot: string, meta: SyncRunMeta, recover: Recover, fn: () => T): { value: T } | null {
   const first = firstLooks.get(contextRoot);
-  const a = attempt(contextRoot, meta, first && Date.now() - first.at >= SECOND_LOOK_MS ? first.text : null);
+  const a = attempt(contextRoot, meta, first && Date.now() - first.at >= (meta.lookMs ?? SECOND_LOOK_MS) ? first.text : null);
   if ('look' in a) {
     if (first?.text !== a.look) firstLooks.set(contextRoot, { text: a.look, at: Date.now() });
     return null;

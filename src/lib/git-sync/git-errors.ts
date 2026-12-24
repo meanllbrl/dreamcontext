@@ -3,10 +3,17 @@
  * which needs these classes, so neither can own them without an import circle.
  */
 
+/** A remote's address can carry a password or a token, and an error is shown and stored: it says the
+ *  address without them. */
+const withoutLogin = (text: string): string =>
+  text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(\S+)/gi, (_all, scheme: string, rest: string) => scheme + rest.slice(rest.lastIndexOf('@') + 1).replace(/[?#].*$/, ''));
+
 export class GitSyncError extends Error {
-  constructor(message: string, public readonly stderr?: string) {
-    super(message);
+  readonly stderr?: string;
+  constructor(message: string, stderr?: string) {
+    super(withoutLogin(message));
     this.name = 'GitSyncError';
+    if (stderr !== undefined) this.stderr = withoutLogin(stderr);
   }
 }
 

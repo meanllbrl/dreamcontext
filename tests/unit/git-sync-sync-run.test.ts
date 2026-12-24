@@ -160,12 +160,14 @@ describe('the lock: taking and losing it', () => {
     const { root } = brain();
     const c = spawn('sleep', ['60']); children.push(c);
     putLock(root, { pid: c.pid!, startedAt: Date.now() + 1000, leaseUntil: Date.now() - FOREIGN_GRACE_MS - 1000 });
-    const t0 = Date.now();
-    expect((await withSyncRun(root, { kind: 'button', mayWait: false, lookMs: 300 }, () => 1)).ok).toBe(false);
-    expect((await withSyncRun(root, { kind: 'button', mayWait: false, lookMs: 300 }, () => 1)).ok).toBe(false);
-    expect(Date.now() - t0).toBeLessThan(300);
-    await new Promise((r) => { setTimeout(r, 350); });
-    expect((await withSyncRun(root, { kind: 'button', mayWait: false, lookMs: 300 }, () => 1)).ok).toBe(true);
+    // The look is ten minutes away: a try that waited for it would never come back here. (A short one,
+    // 300 ms, could fall due between two tries: each asks `ps`, which alone may take longer.)
+    const far = { kind: 'button', mayWait: false, lookMs: 600_000 };
+    expect((await withSyncRun(root, far, () => 1)).ok).toBe(false);
+    expect((await withSyncRun(root, far, () => 1)).ok).toBe(false);
+    expect(tryHoldSync(root, far, () => 1)).toBeNull();
+    // Once it is due, the next try takes the lock.
+    expect((await withSyncRun(root, { ...far, lookMs: 0 }, () => 1)).ok).toBe(true);
     expect(alive(c.pid!)).toBe(true); // never signalled
   });
 });

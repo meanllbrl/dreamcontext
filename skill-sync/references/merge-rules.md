@@ -47,8 +47,8 @@ peer mail) also leave the INDEX: in every sync's stage pass and on `dreamcontext
 line; the file stays on disk), matched in any letter case. A push whose commits still carry one
 is repaired when those commits touch only the brain folder and the top `.gitignore` (an old
 install's checkpoints): they become one commit on top of the remote without the files. A code
-commit is never squashed: the push waits (`session-files-held`). With no remote-tracking ref (a
-first push to an empty remote) only the tip is checked; older history is the owner's to clean. A
+commit is never squashed: the push waits (`session-files-held`). When the remote has no such
+branch (a first push) only the tip is checked; older history is the owner's to clean. A
 pull never stops for them, since an old install rewrites its tracked copy on every sync: under
 the sleep-state lock, the merge parks this Mac's copies, takes every session path out of the
 index (a modify/delete conflict on one included) and the other Mac's copy off the disk, then
@@ -155,21 +155,47 @@ the drafts' decisions and the landing record live in the checkout's own git fold
 
 - **Mine stays on this disk**, where it was. **The branch carries the team's version.** Everything
   else syncs on.
-- **The held gate:** a commit that leaves this Mac carries, at every held path, exactly what the
-  fetched remote commit has there. An agent's `git add -A && git commit` is put right with one more
+- **The held gate:** a commit that leaves this Mac carries, at every held path, exactly the team's
+  version the hold stands against (read from the remote at that sync). An agent's `git add -A && git commit` is put right with one more
   commit; a push that would still break it is refused.
 - Reasons: `both-changed`; `kept-out` (this Mac's copy holds a secret; sleep leaves it until the
   secret is gone); `busy` (somebody kept writing the file while the merge landed).
 - A hold ends in two ways: this disk equals the team's version at two syncs in a row, or sleep
-  settles it. The very same old text coming back within 30 days (a stash, an open editor) is held again.
-- It counts on its own branch, and comes along when that branch is renamed, deleted, or merged into the
-  one checked out, with a text, a delete or a later edit of mine alike. A record nobody can read stops
-  the sync.
+  settles it. The old text coming back within 30 days (a stash, an open editor), as it was or with an
+  edit on top, is held again.
+- **The question is about the text, not the branch** (`followQuestions`, the one place that decides it):
+  my held text on another branch that has the team's version (merged, renamed, a new branch) is held
+  there too, committed or not; the first branch keeps its own hold, which ends when that branch is
+  gone. An edit that already has the team's change in it is an ordinary edit and is sent. When the very
+  line in question was written anew and nobody can tell from which text, it is held until the next
+  sleep, unless a sync saw the team's text there since the last switch. A branch that never had the
+  team's version is not asked: an edit there is sent.
+- **What the hold stands against** is always the version this branch has on the remote; the gate never
+  writes another one there.
+- **When the branch got another version of a held file on this Mac** (feature merged, squashed or
+  cherry-picked into it here, not sent yet), nothing of that branch is written, merged or sent: `noop`,
+  the note says `<branch> waits` and names the file. The next sleep joins the file, then the sync goes
+  on: the versions of the team's the branch met (`met`) are in the draft; all of
+  them and mine are compared with the base at once, and a place where any two differ shows every one
+  under its own name (`mine`, `before`, `team, 1 of 2`, `team, 2 of 2`): join it like any other. A file
+  I deleted gets such a draft too, of the team's versions alone. Every file is
+  compared line by line here, a note's frontmatter and a JSON of ours too: a field two versions set
+  differently is marked, never picked (a JSON field two versions ADD at different lines is not seen: both lines stay). `--take team` is refused when there is more than one version: `--take team-2` takes that one as it is.
+  Where no place is in question code writes the join itself. Not seen yet, so look at `git log -m -p` of the file when one
+  of these happened: a text a teammate wrote while resolving a merge, a branch merged here after the
+  last sync or while the sleep works, a teammate's step back to the file's older text. A commit is mine only when this Mac's own
+  git log says it was committed here. If the note speaks of a secret, that comes out of the file first. It is never guessed from the
+  text which version a branch should have: a guess could take a teammate's line off the remote.
+- A joined text is written only on top of the exact state it was computed from (branch, both originals,
+  the file on the disk, checked as it is written, under the lock); anything else keeps both and waits
+  for the next sleep. A record nobody can read stops the sync.
 - **A file where the other side has a folder** cannot be held: both stay whole, mine beside it as
   `<name>~mine` (or the team's as `<name>~team` when sleep settles it). What git ignores and is in the
   way of a team file goes to `kept/`, never under a name that would be sent.
 - A submodule both sides moved is held by its commit; sleep takes the newer one. Text that is not
-  UTF-8 is never joined: the newer change stays, both originals are kept.
+  UTF-8 is never joined: the newer change stays, both originals are kept. Where the hold met several
+  versions of the team's and only some are such text, none is picked: the draft names every one, and
+  `--take mine` or `--take team-<n>` ends it.
 - Both originals and the base are in `state/.brain-merge/kept/<day>/` for 30 days after it settles.
 
 **Sleep settles it.** `sleep start` settles what code can (a merge with no question left, a picture:
@@ -195,8 +221,10 @@ touched in the last hour. `sleep done` writes one changelog entry naming the fil
    merge, the holds, the scrub, the merge commit.
 6. **Lands it in one step**: files, index and branch move together. A file edited since the
    checkpoint, or a new commit, starts it again; after three starts such a file is held.
-7. Pushes the checked commit by its id, after the scrub read EVERY version its unsent commits carry,
-   not only how the files look at the end. A secret only in an earlier version (of a file no longer held): the unsent commits
+7. Pushes the checked commit by its id through **the one door** (`push-door.ts`: sync, `--push-only`,
+   `--continue`, the retry and the boards). The door asks the address it pushes to, at that moment,
+   which commits it has, never `refs/remotes/`; the scrub then reads EVERY version of every commit it
+   does not have, not only how the files look at the end. No answer: nothing is sent. A secret only in an earlier version (of a file no longer held): the unsent commits
    become one without it, as long as the project's code is the team's in the end; with code still to
    send the push waits and the note says how (`git reset --soft <remote>/<branch>`, one new commit).
    Every git call has a time limit; the whole run has one.
@@ -223,7 +251,7 @@ folder is left as it is and the pull is skipped (a held file does not make it di
 
 ## 13. Non-fast-forward push race (C4)
 
-`push` rejected → `fetch` → the same side merge and landing → retry the push **at most once**.
+`push` rejected, or the remote's branch is not the one just fetched → `fetch` → the same side merge and landing → retry the push **at most once**.
 Still rejected → a loud `GitSyncError` (this is the one case that's allowed to surface as a thrown
 error rather than a typed `SyncResult`, since two failed pushes in a row means something
 operationally wrong, not a normal conflict).
@@ -284,9 +312,8 @@ token-shaped `no-remote`) maps to a SPECIFIC failure + recovery, never a generic
 that every failure is surfaced clearly and offers a concrete next step.
 
 **Scrub is MANDATORY over EVERYTHING pushed.** In addition to the staged-commit scrub, EVERY pushing
-path runs a pre-push **`scrubCommitRange`** over the commits about to leave: `autoSync` scrubs
-`origin/main..HEAD` when HEAD is locally ahead; `pushOnlySync` (the `--push-only` CLI path) scrubs
-`(revParse(origin/main) ?? EMPTY_TREE)..HEAD`. So commits made OUTSIDE our staged-commit path (a
+path goes through `sendCommit` (`push-door.ts`), which runs **`scrubCommitRange`** over exactly the
+commits the remote says it does not have (a new address or a branch deleted there: all of them). So commits made OUTSIDE our staged-commit path (a
 human-finished code-conflict merge, any locally-ahead work) can never reach the remote unscrubbed. A
 block there aborts the push, loudly.
 

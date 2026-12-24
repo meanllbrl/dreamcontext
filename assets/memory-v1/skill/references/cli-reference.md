@@ -779,7 +779,7 @@ Sync the WHOLE brain (`_dream_context/`) — tasks, knowledge, features, sleep s
 | `brain disable` | Turn cloud sync OFF — revert to `in-tree` (the brain is still committed locally, never pushed). |
 | `brain sync` | Fetch → semantic-merge-on-conflict → commit → push (or, in `in-tree` mode, commit-only — never auto-pushes). `--pull-only` (take team content in, never push), `--push-only`, `--strict` (WARN scrub hits block too), `--resume` / `--continue` (only for a merge an older version left open). |
 | `brain held list` | Files two people changed at the same place: held here until the next sleep joins them. |
-| `brain held show <id>` / `brain held settle <id> (--draft \| --take mine\|team) --how "<one line>"` | The sleep agent's: the places in question of one draft, and settling it (refused while a marker, broken JSON or a lost side is in it). |
+| `brain held show <id>` / `brain held settle <id> (--draft \| --take mine\|team\|team-2) --how "<one line>"` | The sleep agent's: the places in question of one draft, and settling it (refused while a marker, broken JSON or a lost side is in it; `team-2`: that one of several team versions, as the draft numbers them). |
 | `brain scrub` | Dry-run the secrets/absolute-path scrub gate against the current staged tree. |
 
 **Automatic sync:** every `dreamcontext sleep done` runs a brain sync (fetch/merge/commit/push); failure never fails sleep. Session-start does a non-blocking background pull. **When two people changed the same place** no sync stops: notes are merged on the spot (a model, else git's line union, nothing dropped), anything else is held on this Mac and joined by the next sleep, while everything else keeps syncing.

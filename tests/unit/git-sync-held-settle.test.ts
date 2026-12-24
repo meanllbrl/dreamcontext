@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { applyDecisions, draftOf, heldPacketBlock, prepareHeld, recordSettled, settleHeld, settleProblem, showHeld, takeSettled, type HeldDraft } from '../../src/lib/git-sync/held-settle.js';
+import { applyDecisions, draftOf, formatProblem, heldPacketBlock, isTake, prepareHeld, recordSettled, settleHeld, settleProblem, showHeld, takeSettled, type HeldDraft } from '../../src/lib/git-sync/held-settle.js';
 import { heldDir, saveHeld } from '../../src/lib/git-sync/held-files.js';
+import { joinVersions } from '../../src/lib/git-sync/held-join.js';
 import { withSyncRun } from '../../src/lib/git-sync/sync-hold.js';
 import { CODE, JSON_FILE, NOTE, bothChanged, cleanUp, code, ctx, git, has, held, heldNames, json, keptTexts, noNetwork, note, read, remote, remove, sync, twoMacs, write, type Macs } from '../setup/two-macs.js';
 
@@ -55,6 +56,69 @@ describe('the checks a settled text must pass (criterion 5)', () => {
     expect(d.places).toBe(1);
     expect(d.text).toContain('<<<<<<< mine\n- mine\n||||||| before\n- old\n=======\n- team\n>>>>>>> team\n');
     expect(d.text.match(/^updated:/gm)).toHaveLength(1);
+  });
+});
+
+describe('more than two versions are joined in one step', () => {
+  const abc = (a: string, b: string, c: string): string => `top\n${a}\n${b}\n${c}\nend\n`;
+  it('my line inside a block both of the team\'s versions changed is shown as mine, never as the old text', () => {
+    const r = joinVersions(abc('1', '1', '1'), abc('1', '7', '1'), [abc('2', '2', '2'), abc('3', '3', '3')], 'marked');
+    expect(r).toEqual({ places: 1, text: 'top\n<<<<<<< mine\n1\n7\n1\n||||||| before\n1\n1\n1\n======= team, 1 of 2\n2\n2\n2\n======= team, 2 of 2\n3\n3\n3\n>>>>>>> team\nend\n' });
+  });
+  it('a third version\'s change never lands in an older mark; a place where the team agrees has one team side', () => {
+    const far = (a: string, b: string): string => `${a}\n-\n-\n-\n${b}\n`;
+    const r = joinVersions(far('1', '1'), far('7', '1'), [far('2', '2'), far('2', '3'), far('2', '4')], 'marked');
+    expect(r.places).toBe(2);
+    expect(r.text).toContain('<<<<<<< mine\n7\n||||||| before\n1\n=======\n2\n>>>>>>> team\n');
+    expect(r.text).toContain('<<<<<<< mine\n1\n||||||| before\n1\n======= team, 1 of 3\n2\n======= team, 2 of 3\n3\n======= team, 3 of 3\n4\n>>>>>>> team\n');
+  });
+  it('different places, the same change twice, an insert, a last line without its end, CRLF: joined as they are', () => {
+    const base = 'a\r\nb\nc\nd\ne\nf\ng';
+    expect(joinVersions(base, base.replace('b', 'B'), [base.replace('d', 'D\nnew'), base.replace('d', 'D\nnew').replace('g', 'g\nh')], 'marked')).toEqual({ places: 0, text: 'a\r\nB\nc\nD\nnew\ne\nf\ng\nh' });
+    expect(joinVersions(base, null, [base.replace('\r', ''), base.replace('c\n', '')], 'marked')).toEqual({ places: 0, text: 'a\nb\nd\ne\nf\ng' });
+    expect(joinVersions('', null, ['x\n', 'y'], 'marked')).toEqual({ places: 1, text: '<<<<<<< team, 1 of 2\nx\n||||||| before\n======= team, 2 of 2\ny\n>>>>>>> team\n' });
+  });
+  it('`both` has every line and no marker', () => {
+    expect(joinVersions(abc('1', '1', '1'), null, [abc('1', '2', '1'), abc('1', '3', '1')], 'both').text).toBe('top\n1\n2\n3\n1\nend\n');
+  });
+  it('a field two versions set differently is a place, in a note\'s frontmatter and in a file with entries: no side is picked in silence', () => {
+    const n = (status: string, l = '- old'): string => note(l).replace('name: plan', `name: plan\nstatus: ${status}`);
+    for (const mine of [null, n('todo', '- mine')]) {
+      const r = joinVersions(n('todo'), mine, [n('doing'), n('done')], 'marked');
+      expect(r.places).toBe(1); // the field; my own line, which no team version touched, is simply in
+      expect(r.text.includes('- mine\n')).toBe(mine !== null);
+      for (const v of ['status: doing', 'status: done']) expect(r.text).toContain(v);
+    }
+    const c = (v: string): string => `{\n  "autoSync": true,\n  "mode": "${v}"\n}\n`;
+    expect(joinVersions(c('a'), null, [c('b'), c('c')], 'marked')).toMatchObject({ places: 1, text: expect.stringMatching(/"b"[\s\S]*"c"/) });
+  });
+  it('a settled text is asked against every version as it was written', () => {
+    const s = { base: '{}', ours: null, theirs: 'no JSON', team: ['{"a":1}', '{"a":2}'] };
+    expect(settleProblem('a.json', s, '{"a":1 "a":2}')).toMatch(/JSON/);
+    expect(settleProblem('a.json', s, '{"a":2}')).toBeNull();
+    expect(settleProblem('a.ts', s, 'x\n======= team, 1 of 2\ny\n')).toMatch(/marker/);
+    const l = (x: string): string => note(`- ${x} is a long enough line`);
+    expect(settleProblem('a.md', { base: note('- old'), ours: l('mine'), theirs: '', team: [l('one'), l('two')] }, l('two'))).toMatch(/word for word/);
+  });
+  it('a join nothing is in question in is asked for its format only: one version may have grown from the other, or cut it', () => {
+    const [old, one] = [note('- old'), note('- old\n- one is a long enough line')];
+    for (const two of [`${one}- and two after it\n`, note('- old')]) {
+      const s = { base: old, ours: null, theirs: '', team: [one, two] };
+      expect(formatProblem('a.md', s, two)).toBeNull();
+    }
+    expect(formatProblem('a.md', { base: old, ours: null, theirs: '', team: [one, old] }, one.replace('name: plan', 'name: "plan'))).toMatch(/frontmatter/);
+    expect(formatProblem('a.json', { base: '{}', ours: null, theirs: '', team: ['{"a":1}', '{"b":1}'] }, '{"a":1"b":1}')).toMatch(/JSON/);
+  });
+  it('several versions: a heading only some keep may go, and a joined text may be as short as the shortest', () => {
+    const n = (...l: string[]): string => note(l.join('\n'));
+    const long = Array.from({ length: 12 }, (_, i) => `- line number ${i} of the long version`);
+    const s = { base: n('## A', '## B', ...long), ours: n('## B', ...long, '- mine'), theirs: '', team: [n('## A', '## B', ...long, '- one'), n('## A', '## B', '- one')] };
+    expect(settleProblem('a.md', s, n('## B', '- one', '- mine'))).toBeNull();
+    expect(settleProblem('a.md', s, n('- one', '- mine', '- and more of it'))).toMatch(/heading "## B"/);
+  });
+  it('--take knows mine, team and one of several', () => {
+    expect(['mine', 'team', 'team-1', 'team-12'].every(isTake)).toBe(true);
+    expect(['', 'team-', 'team-0', 'team-x', 'mine-1', 'theirs'].some(isTake)).toBe(false);
   });
 });
 
@@ -301,13 +365,15 @@ describe('fences', () => {
     expect((await prepareHeld(ctx(m.b))).drafts).toHaveLength(1); // the secret is gone: joined like any other
   });
 
-  it('on another branch nothing is settled', async () => {
+  it('on another branch a hold is not settled; one that starts from the team\'s version has the question for itself', async () => {
     const m = await heldMac([CODE]);
     const d = (await prepareHeld(ctx(m.b))).drafts[0];
     git(m.b, 'switch', '-q', '-c', 'side');
-    expect((await prepareHeld(ctx(m.b))).drafts).toEqual([]);
+    const there = (await prepareHeld(ctx(m.b))).drafts;
+    expect(there).toHaveLength(1);
+    expect(there[0]!.id).not.toBe(d.id);
     expect(await settleHeld(ctx(m.b), d.id, { take: 'mine', how: 'x' })).toEqual({ ok: true, state: 'waiting' });
-    expect(heldNames(m.b)).toEqual([CODE]);
+    expect(held(m.b).map((h) => h.branch).sort()).toEqual(['main', 'side']);
     git(m.b, 'switch', '-q', 'main');
     expect(applyDecisions(ctx(m.b)).applied).toEqual([d.id]);
   });

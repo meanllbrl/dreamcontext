@@ -223,25 +223,32 @@ export function modelMergePrompt(sides: ProseSides): string {
  * merge and of what sleep settles (`held-settle.ts`).
  */
 export function proseProblem(sides: Pick<ProseSides, 'base' | 'ours' | 'theirs'>, text: string): string | null {
+  return noteProblem(sides.base, [sides.ours, sides.theirs], text);
+}
+
+/** The same for any number of versions somebody joined into `text`. */
+export function noteProblem(base: string, originals: readonly string[], text: string): string | null {
   if (hasConflictMarkers(text)) return 'a conflict marker is still in it';
   if (text.trim() === '') return 'it is empty';
-  // Asked for only where both originals have it: one with a broken frontmatter could never be joined.
-  if (!validMarkdown(text) && validMarkdown(sides.ours) && validMarkdown(sides.theirs)) return 'its frontmatter does not parse';
-  // One side word for word while the other changed: the other side was dropped.
+  // Asked for only where every original has it: one with a broken frontmatter could never be joined.
+  if (!validMarkdown(text) && originals.every(validMarkdown)) return 'its frontmatter does not parse';
+  // One side word for word while another changed: the other side was dropped.
   const same = (a: string, c: string): boolean => a.trim() === c.trim();
-  if (!same(sides.ours, sides.theirs) && ((same(text, sides.ours) && !same(sides.theirs, sides.base)) || (same(text, sides.theirs) && !same(sides.ours, sides.base)))) {
+  const asItIs = originals.find((o) => same(text, o));
+  if (asItIs !== undefined && originals.some((o) => !same(o, asItIs) && !same(o, base))) {
     return 'it is one side word for word, and what the other side changed is gone';
   }
-  // Far shorter than the longer side: something was dropped (or summarised away).
-  const longer = Math.max(sides.ours.length, sides.theirs.length);
-  if (text.length < longer * 0.8) return 'it is far shorter than the longer side: something was dropped';
-  // Every heading both sides keep stays.
-  const headings = (s: string): string[] => s.split('\n').filter((l) => /^#{1,6}\s/.test(l)).map((l) => l.trim());
-  const theirsHeads = new Set(headings(sides.theirs));
+  // Far shorter than the longer side: something was dropped (or summarised away). Of several, one may
+  // have cut on purpose what the others grew from: then the shortest says how short it may be.
+  const lengths = originals.map((o) => o.length);
+  if (text.length < (originals.length > 2 ? Math.min(...lengths) : Math.max(...lengths)) * 0.8) return 'it is far shorter than the longer side: something was dropped';
+  // Every heading all of them keep stays.
+  const headings = (t: string): string[] => t.split('\n').filter((l) => /^#{1,6}\s/.test(l)).map((l) => l.trim());
+  const others = originals.slice(1).map((o) => new Set(headings(o)));
   const lines = new Set(text.split('\n').map((l) => l.trim()));
-  for (const h of headings(sides.ours)) if (theirsHeads.has(h) && !lines.has(h)) return `the heading "${h}", which both sides keep, is gone`;
-  // Frontmatter that both sides open with stays first.
-  if (sides.ours.startsWith('---\n') && sides.theirs.startsWith('---\n') && !text.startsWith('---\n')) return 'the frontmatter is gone';
+  for (const h of headings(originals[0]!)) if (others.every((o) => o.has(h)) && !lines.has(h)) return `the heading "${h}", which both sides keep, is gone`;
+  // Frontmatter that all of them open with stays first.
+  if (originals.every((o) => o.startsWith('---\n')) && !text.startsWith('---\n')) return 'the frontmatter is gone';
   return null;
 }
 

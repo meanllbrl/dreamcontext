@@ -8,9 +8,10 @@ import { BOARD_SUFFIX, WHITEBOARDS_DIR, trashWhiteboard } from '../whiteboards/s
 import { mergeGroupOrderJson } from '../whiteboards/group-order.js';
 import { COMMENTS_SUFFIX, mergeCommentsJson } from '../whiteboards/comments.js';
 import { GITHUB_FILE_LIMIT_BYTES } from '../whiteboards/files.js';
-import { CREDENTIAL_HELPER_DISABLE_ARGS, GitSyncError, NETWORK_OP_TIMEOUT_MS, PUSH_TIMEOUT_MS, updateIndexInfo } from './git.js';
+import { GitSyncError, fetch, updateIndexInfo } from './git.js';
 import { mergeWhiteboardMd } from './semantic-merge.js';
-import { scrubContent, summarizeScrub, type ScrubHit } from './scrub.js';
+import { sendCommit } from './push-door.js';
+import type { ScrubHit } from './scrub.js';
 import { rethrowBroken, runGitBuffer, type RunGitOptions } from './sync-run.js';
 
 /**
@@ -288,14 +289,13 @@ async function exchangeOnce(io: BoardExchangeIo, retry: boolean): Promise<BoardE
   const { gitCwd, remote, branch, prefix } = io;
   const dir = `${prefix}${WHITEBOARDS_DIR}`;
   await io.network((env) => {
-    git(gitCwd, [...CREDENTIAL_HELPER_DISABLE_ARGS, 'fetch', remote, branch], { env, timeoutMs: NETWORK_OP_TIMEOUT_MS });
+    fetch(gitCwd, remote, branch, env);
   });
-  const tip = text(gitCwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${branch}^{commit}`]);
-  const head = text(gitCwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
-  if (!tip || !head) return { sent: 0, received: 0, waiting: 0 };
+  // One git call for the four: the exchange starts 20 at most, however many boards there are.
+  const at = `refs/remotes/${remote}/${branch}`;
+  const [gitDir, tip, tipTree, head] = text(gitCwd, ['rev-parse', '--absolute-git-dir', `${at}^{commit}`, `${at}^{tree}`, 'HEAD^{commit}'])?.split('\n') ?? [];
+  if (!gitDir || !tip || !head) return { sent: 0, received: 0, waiting: 0 };
   const mergeBase = text(gitCwd, ['merge-base', head, tip]);
-  const gitDir = text(gitCwd, ['rev-parse', '--absolute-git-dir']);
-  if (!gitDir) return { sent: 0, received: 0, waiting: 0, stopped: 'no-git' };
   const format: ObjectFormat = head.length === 64 ? 'sha256' : 'sha1';
   const agreed = readAgreed(gitDir, head, mergeBase);
 
@@ -363,30 +363,19 @@ async function exchangeOnce(io: BoardExchangeIo, retry: boolean): Promise<BoardE
   // disk bytes now equal the tip's IS agreed, whatever the out half does next (a secret, a failed
   // push, a moved remote). After a push it is recorded again against the pushed commit.
   const readOurs = (rel: string) => readDisk(io.contextRoot, prefix, rel);
-  const agreedNow = writeAgreed(gitDir, head, mergeBase, agreed, gitCwd, tip, dir, readOurs, paths);
-  const done = (r: BoardExchangeResult, remoteTip: string): BoardExchangeResult => {
-    if (remoteTip !== tip) writeAgreed(gitDir, head, mergeBase, agreedNow, gitCwd, remoteTip, dir, readOurs, paths);
+  const agreedNow = writeAgreed(gitDir, head, mergeBase, agreed, theirsTree, readOurs, paths);
+  const done = (r: BoardExchangeResult, sentTree: ReadonlyMap<string, TreeEntry> = theirsTree): BoardExchangeResult => {
+    if (sentTree !== theirsTree) writeAgreed(gitDir, head, mergeBase, agreedNow, sentTree, readOurs, paths);
     return trashed ? { ...r, trashed } : r;
   };
-  if (out.size === 0) return done({ sent: 0, received, waiting }, tip);
+  if (out.size === 0) return done({ sent: 0, received, waiting });
 
   // GitHub refuses the whole push for one file over its limit: say which, before any push.
   const tooBig = [...out].find(([, bytes]) => bytes.length > (io.fileLimitBytes ?? GITHUB_FILE_LIMIT_BYTES));
   if (tooBig) {
     const mb = Math.ceil(tooBig[1].length / (1024 * 1024));
     const name = boardSlugOf(prefix, tooBig[0]) ?? tooBig[0].split('/').pop();
-    return done({ sent: 0, received, waiting, stopped: 'too-large', note: `The board "${name}" is ${mb} MB, over GitHub's 100 MB file limit, so no board was sent. It is saved on this Mac; make it smaller to send it.` }, tip);
-  }
-
-  // Every text going out is scrubbed first, through the sync's own gate (strict included).
-  const hits: ScrubHit[] = [];
-  for (const [relPath, bytes] of out) {
-    if (looksLikeText(bytes)) hits.push(...scrubContent(relPath, bytes.toString('utf-8')));
-  }
-  const scrub = summarizeScrub(hits);
-  const blocksPush = io.blocksPush ?? ((s: { blocks: ScrubHit[] }) => s.blocks.length > 0);
-  if (blocksPush(scrub)) {
-    return { sent: 0, received, waiting, scrub, stopped: 'secret', note: 'A board looks like it holds a secret, so no board was sent. Remove it and sync again.', ...(trashed ? { trashed } : {}) };
+    return done({ sent: 0, received, waiting, stopped: 'too-large', note: `The board "${name}" is ${mb} MB, over GitHub's 100 MB file limit, so no board was sent. It is saved on this Mac; make it smaller to send it.` });
   }
 
   const idx = join(gitDir, `dc-board-exchange-${process.pid}-${Date.now()}.idx`);
@@ -394,15 +383,17 @@ async function exchangeOnce(io: BoardExchangeIo, retry: boolean): Promise<BoardE
   // Exactly the scrubbed bytes, in files of our own: git reads them all in one call.
   const box = mkdtempSync(join(tmpdir(), 'dc-boards-'));
   let commit: string;
+  const sentTree = new Map(theirsTree);
   try {
     git(gitCwd, ['read-tree', tip], { env });
     const sending = [...out];
     const files = sending.map(([, bytes], n) => { const f = join(box, String(n)); writeFileSync(f, bytes, { mode: 0o600, flag: 'wx' }); return f; });
     const ids = git(gitCwd, ['hash-object', '-w', '--no-filters', '--stdin-paths'], { stdin: `${files.join('\n')}\n`, file: sending[0]![0] }).toString('utf-8').split('\n').filter(Boolean);
     if (ids.length !== sending.length) throw new GitSyncError('git stored fewer boards than it was given.');
+    sending.forEach(([relPath], n) => sentTree.set(relPath, { mode: theirsTree.get(relPath)?.mode ?? '100644', sha: ids[n]! }));
     updateIndexInfo(gitCwd, sending.map(([relPath], n) => `${theirsTree.get(relPath)?.mode ?? '100644'} ${ids[n]} 0\t${relPath}`), env);
     const tree = git(gitCwd, ['write-tree'], { env }).toString('utf-8').trim();
-    if (tree === text(gitCwd, ['rev-parse', `${tip}^{tree}`])) return done({ sent: 0, received, waiting }, tip);
+    if (tree === tipTree) return done({ sent: 0, received, waiting });
     const who = io.author
       ? { GIT_AUTHOR_NAME: io.author.name, GIT_AUTHOR_EMAIL: io.author.email, GIT_COMMITTER_NAME: io.author.name, GIT_COMMITTER_EMAIL: io.author.email }
       : {};
@@ -412,19 +403,21 @@ async function exchangeOnce(io: BoardExchangeIo, retry: boolean): Promise<BoardE
     rmSync(box, { recursive: true, force: true });
   }
 
-  try {
-    await io.network((netEnv) => {
-      git(gitCwd, [...CREDENTIAL_HELPER_DISABLE_ARGS, 'push', remote, `${commit}:refs/heads/${branch}`], { env: netEnv, timeoutMs: PUSH_TIMEOUT_MS });
-    });
-  } catch (err) {
-    const stderr = (err as GitSyncError).stderr ?? '';
+  // Out through the sync's one door: scrubbed there with everything else the remote does not have.
+  const blocksPush = io.blocksPush ?? ((x: { blocks: ScrubHit[] }) => x.blocks.length > 0);
+  const left = await sendCommit<BoardExchangeResult>({
+    cwd: gitCwd, remote, branch, network: (fn) => io.network((netEnv) => fn(netEnv)), onto: tip, commit: () => commit,
+    blocks: blocksPush,
+    found: (scrub) => ({ sent: 0, received, waiting, scrub, stopped: 'secret', note: 'A board looks like it holds a secret, so no board was sent. Remove it and sync again.', ...(trashed ? { trashed } : {}) }),
+  });
+  if (left.state === 'stopped') return left.stop;
+  if (left.state !== 'sent') {
     // The remote moved between the fetch and the push: once more on the new tip.
-    if (!retry && /non-fast-forward|fetch first|rejected/i.test(stderr)) return { sent: 0, received, waiting, moved: true, ...(trashed ? { trashed } : {}) };
-    throw err;
+    if (!retry && (left.state !== 'refused' || /non-fast-forward|fetch first|rejected/i.test(left.error.stderr ?? ''))) return { sent: 0, received, waiting, moved: true, ...(trashed ? { trashed } : {}) };
+    throw left.state === 'refused' ? left.error : new GitSyncError('The remote kept changing, so no board was sent. The next sync sends them.');
   }
-  // The remote-tracking ref follows (git does this on a named remote; kept explicit).
-  try { git(gitCwd, ['update-ref', `refs/remotes/${remote}/${branch}`, commit, tip]); } catch { /* already moved by the push */ }
-  return done({ sent: out.size, received, waiting, ...(scrub.warns.length ? { scrub } : {}) }, commit);
+  const { scrub } = left;
+  return done({ sent: out.size, received, waiting, ...(scrub.warns.length ? { scrub } : {}) }, sentTree);
 }
 
 /** The per-path state this Mac and the remote last agreed on, in the git dir (never synced). */
@@ -450,9 +443,8 @@ function readAgreed(gitDir: string, head: string, mergeBase: string | null): Map
 /** After a finished exchange: every path whose disk bytes equal the remote's is agreed now. */
 function writeAgreed(
   gitDir: string, head: string, mergeBase: string | null, prev: Map<string, string | null>,
-  cwd: string, remoteTip: string, dir: string, readOurs: (rel: string) => Buffer | null, paths: Set<string>,
+  remote: ReadonlyMap<string, TreeEntry>, readOurs: (rel: string) => Buffer | null, paths: Set<string>,
 ): Map<string, string | null> {
-  const remote = treeFiles(cwd, remoteTip, dir);
   const next = new Map(prev);
   for (const rel of paths) {
     const theirs = remote.get(rel)?.sha ?? null;

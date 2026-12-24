@@ -117,6 +117,10 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
+/** What a push of HEAD to a remote whose `main` was just fetched sends. */
+const TO_MAIN = { tip: 'HEAD', team: 'origin/main', has: ['origin/main'] };
+const FIRST = { tip: 'HEAD', team: null, has: [] };
+
 describe('the leak, reproduced: a committed sleep state carries the Super\'s lines to a teammate', () => {
   it('before any fix runs, the teammate\'s clone holds the owner\'s waiting-on-you line', () => {
     const { mateCtx } = team();
@@ -268,7 +272,7 @@ describe('S2: a negated session line is countered, and a commit made outside the
     // The removal (a sync commit) passes.
     git(owner, 'add', '-A'); superStagePass(owner, ctx); git(owner, 'commit', '-q', '-m', 'sync');
     git(owner, 'fetch', '-q', 'origin');
-    expect(machineLocalInPushRange(owner, ctx, 'origin/main')).toBeNull();
+    expect(machineLocalInPushRange(owner, ctx, TO_MAIN)).toBeNull();
     git(owner, 'push', '-q', 'origin', 'main');
     // A hand commit that force-adds it back is held.
     writeFileSync(join(ctx, 'state', '.sleep.json'), sleepState('a hand commit'));
@@ -276,7 +280,7 @@ describe('S2: a negated session line is countered, and a commit made outside the
     git(owner, 'commit', '-q', '-m', 'by hand');
     const sha = git(owner, 'rev-parse', 'HEAD').trim();
     git(owner, 'fetch', '-q', 'origin');
-    expect(machineLocalInPushRange(owner, ctx, 'origin/main')).toBe(sha);
+    expect(machineLocalInPushRange(owner, ctx, TO_MAIN)).toBe(sha);
   });
 });
 
@@ -356,9 +360,9 @@ describe('M1: the push gate never holds a sync for good on old history', () => {
     writeFileSync(join(ctx, 'knowledge', 'k2.md'), '# k2\n');
     git(owner, 'add', '-A'); git(owner, 'commit', '-q', '-m', 'checkpoint');
     git(owner, 'fetch', '-q', 'origin');
-    expect(machineLocalInPushRange(owner, ctx, 'origin/main')).not.toBeNull();
+    expect(machineLocalInPushRange(owner, ctx, TO_MAIN)).not.toBeNull();
     expect(dropMachineLocalFromPushRange(owner, ctx, 'origin/main')).toBe(true);
-    expect(machineLocalInPushRange(owner, ctx, 'origin/main')).toBeNull();
+    expect(machineLocalInPushRange(owner, ctx, TO_MAIN)).toBeNull();
     // The rest of the work rode along, and this Mac's sleep state is untouched on disk.
     expect(git(owner, 'ls-tree', '-r', '--name-only', 'HEAD')).toContain('_dream_context/knowledge/k2.md');
     expect(readFileSync(join(ctx, 'state', '.sleep.json'), 'utf-8')).toContain('checkpoint line');
@@ -373,7 +377,7 @@ describe('M1: the push gate never holds a sync for good on old history', () => {
     const before = git(owner, 'rev-parse', 'HEAD').trim();
     expect(dropMachineLocalFromPushRange(owner, ctx, 'origin/main')).toBe(false);
     expect(git(owner, 'rev-parse', 'HEAD').trim()).toBe(before);
-    expect(machineLocalInPushRange(owner, ctx, 'origin/main')).toBe(before);
+    expect(machineLocalInPushRange(owner, ctx, TO_MAIN)).toBe(before);
   });
 
   it('with no remote ref (a first push to an empty remote) only the tip is checked', () => {
@@ -381,9 +385,9 @@ describe('M1: the push gate never holds a sync for good on old history', () => {
     // History holds the old leak; the tip, after a sync, does not.
     git(owner, 'add', '-A'); superStagePass(owner, ctx); git(owner, 'commit', '-q', '-m', 'sync');
     git(owner, 'remote', 'remove', 'origin');
-    expect(machineLocalInPushRange(owner, ctx, null)).toBeNull();
+    expect(machineLocalInPushRange(owner, ctx, FIRST)).toBeNull();
     git(owner, 'add', '-f', '--', '_dream_context/state/.sleep.json'); git(owner, 'commit', '-q', '-m', 'by hand');
-    expect(machineLocalInPushRange(owner, ctx, null)).toBe(git(owner, 'rev-parse', 'HEAD').trim());
+    expect(machineLocalInPushRange(owner, ctx, FIRST)).toBe('HEAD');
   });
 });
 
