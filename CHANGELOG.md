@@ -2,6 +2,20 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.16] - 2026-12-24
+
+Local build: the phone's Threads in Slack's shape, a phone link that says why it cannot connect, and an idle server that closes quietly.
+
+- **Threads on the phone is laid out like Slack's phone app.** A message that did not go says why and offers Try again, and it is never sent twice.
+- **An answered question closes on every screen**, and a routine's older question stays closed.
+- **Closing an idle chat's dev server no longer wakes the chat**, and takes nothing else with it.
+- **Heavy steps no longer stack when the Mac is short of memory.** macOS's own memory warning, or a booting simulator, lowers how many run at once.
+- **Finished work leaves the agenda by itself.** What still misses something stays under "Still open" and says what is left.
+- **A job's news is one quiet line**, on the phone and the Mac. Stop from the phone stops the running turn and the background command, and a step a job is carrying out is not asked again.
+- **Swiping between projects on the phone no longer slides the whole screen.** The top line, the strip and the tab bar stay where they are.
+- **The phone link never stays on "Connecting".** It connects, or says the reason within two minutes. A network that drops UDP is tried again over TCP.
+- **The Phone card has "Copy details"**: one line with the version, the state and the last error, with no address, name or folder in it.
+
 ## [0.50.15] - 2026-12-24
 
 Local build: the Mac recorder, a phone that opens on a busy Mac, and jobs and questions that no longer get stuck.
