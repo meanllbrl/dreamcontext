@@ -8,6 +8,7 @@ import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { GlassButton } from '../phone/glass/GlassButton';
 import { useThreadMentions } from './MentionPicker';
 import { ThreadSendBox } from './ThreadSendBox';
+import { conversationBoxId } from './threadQuote';
 import { NeedsYesCard, type YesWord } from './NeedsYesCard';
 import { ThreadContent } from './ThreadMessage';
 import { dayLabel, hhmm, kindLabel, replyFoot, unreadSignature, type ChannelSummary, type FeedPost } from './threadsModel';
@@ -142,7 +143,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
           </div>
         </div>
         {target && (
-          <ThreadSendBox place={{ ref: target.ref }} scratchId={`threads:${target.ref}`} title={row.name}
+          <ThreadSendBox place={{ ref: target.ref }} scratchId={conversationBoxId(target.ref)} title={row.name}
             mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={superInstead(target)}
             placeholder={t('threads.chat.reply').replace('{name}', who)}
             onRecent={() => setRecentKey((k) => k + 1)} testId="threads-chat-composer" />
