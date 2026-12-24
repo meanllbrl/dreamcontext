@@ -3473,7 +3473,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   };
   const [linkedSession, setLinkedSession] = useState<{ claudeId: string; since: number; pick?: boolean; title?: string; superId?: string } | null>(null);
   const linkSeq = useRef(0);
-  const [, bumpLinkWait] = useReducer((x: number) => x + 1, 0);
+  // A dependency of the wait below on purpose: `hydratedRef` flips without a render, so on a phone
+  // with no saved tab only this tick re-runs it (else a cold start's link stayed parked for ever).
+  const [linkWaitTick, bumpLinkWait] = useReducer((x: number) => x + 1, 0);
   useInstanceEvent<OpenSessionDetail>(OPEN_SESSION_EVENT, (detail) => {
     if (!detail?.claudeId) return;
     const seq = ++linkSeq.current;
@@ -3555,7 +3557,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (pick) openPickedPastRef.current(past);
     else resumePastSession(past);
     return undefined;
-  }, [linkedSession, sessionList, caps, settingsReady, claudeReady, agentSettings.enabled, resumePastSession, adoptLiveChat, scopedApi]);
+  }, [linkedSession, linkWaitTick, sessionList, caps, settingsReady, claudeReady, agentSettings.enabled, resumePastSession, adoptLiveChat, scopedApi]);
 
   // ── Start the initializer chat from the onboarding hand-off ("Start with Claude") ──
   //

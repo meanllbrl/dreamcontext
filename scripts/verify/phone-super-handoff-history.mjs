@@ -24,7 +24,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
 import { appendFileSync, chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
+import { loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { markAnnouncementsSeen } from './lib/measure.mjs';
@@ -126,6 +126,8 @@ async function startServer(port) {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   srv.stderr.on('data', (d) => { const s = String(d); if (/error/i.test(s)) process.stderr.write(`[server] ${s}`); });
+  // Gone before the run ended it: whatever fails after this is the harness, not the phone.
+  srv.on('exit', (code, signal) => { if (!ending) console.log(`  ! the scratch server ended by itself at ${new Date().toISOString()} (code ${code}, signal ${signal})`); });
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) return srv; } catch { /* not up yet */ }
@@ -162,6 +164,7 @@ function simulateHandoff(pane, from) {
 }
 
 let server = null;
+let ending = false;
 let browser = null;
 let failShot = null;
 const sockets = [];
@@ -277,10 +280,13 @@ try {
   });
   const landed = async (how) => {
     // The live chat: a composer to write in, and nothing that says the session ended.
-    const live = await until(async () => (await vis('.chat-cmp-input').count()) > 0 && !(await paneText()).includes('Resume session'), 15000);
+    const t0 = Date.now();
+    const live = await until(async () => (await vis('.chat-cmp-input').count()) > 0 && !(await paneText()).includes('Resume session'), 45000);
+    console.log(`  · ${how}: ${live ? 'live' : 'not live'} after ${Date.now() - t0} ms (load ${loadavg()[0].toFixed(0)})`);
+    if (!live) await phone.screenshot({ path: join(SHOTS, `${PREFIX}fail.png`) });
     await sleep(2500); // the tab list is saved a moment after a tab opens
     const text = await paneText();
-    report.check(`${how}: the live Super chat, ready to write in`, live && (await vis('.chat-cmp-input').count()) > 0 && !/Session ended|Resume session/.test(text), text.slice(-200));
+    report.check(`${how}: the live Super chat, ready to write in`, live && (await vis('.chat-cmp-input').count()) > 0 && !/Session ended|Resume session/.test(text), text.slice(-200) || `nothing in the chat pane, at ${phone.url()}`);
     const tabs = await phoneTabs();
     report.check(`${how}: no second tab of the same conversation`, tabs.every((id) => id === SUPER), JSON.stringify(tabs));
   };
@@ -298,6 +304,7 @@ try {
   await failShot?.().catch(() => {});
   report.check('the run completed', false, String(err?.stack ?? err).slice(0, 600));
 } finally {
+  ending = true;
   for (const s of sockets) { try { s.close(); } catch { /* gone */ } }
   await browser?.close().catch(() => {});
   server?.kill();
