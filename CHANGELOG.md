@@ -2,6 +2,14 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.17] - 2026-12-24
+
+Local build: a waiting question on the phone is answered in its own post, and the Super chat opens whole.
+
+- **A question on the phone's Threads is a plain row.** It opens its post, which says what Yes and No would do, with Yes, No and your own answer above the box. An answer that did not go stays there with its reason and Try again.
+- **A reply without a tag goes to the agent you gave the job to**, from the post and from the agent's conversation.
+- **The Super chat no longer opens half loaded.** The message box is there from the first moment, and what you send while it loads goes once, with its files.
+
 ## [0.50.16] - 2026-12-24
 
 Local build: the phone's Threads in Slack's shape, a phone link that says why it cannot connect, and an idle server that closes quietly.
