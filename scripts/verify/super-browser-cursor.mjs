@@ -327,7 +327,7 @@ async function main() {
     console.log(`  · opened large via: ${how}`);
     await dumpStage(page, 'after opening large');
     ok('the browser card shows large (super-browser-large)', !!how && (await large(page).count()) > 0);
-    ok('…with a live frame drawn', await until(page, async () => (await page.locator('[data-testid="super-browser-large"] img.bcard-picture[src]').count()) > 0, 20000));
+    ok('…with a live frame drawn', await until(page, async () => (await page.locator('[data-testid="super-browser-large"] canvas.bcard-picture[data-frame]').count()) > 0, 20000));
     const tabName = await page.locator('[role="tab"]').filter({ hasText: /tarayıcı|browser/i }).first().innerText().catch(() => '');
     ok('the tab is named "Claude · tarayıcı"', /Claude · tarayıcı/.test(tabName), tabName);
     const using = await page.locator('[data-testid="super-browser-using"]:visible').first().innerText().catch(() => '');
@@ -355,8 +355,8 @@ async function main() {
       const svg = document.querySelector('[data-testid="super-browser-cursor"] .bcard-agent-arrow svg');
       const sr = svg?.getBoundingClientRect();
       const cs = svg ? getComputedStyle(svg) : null;
-      const img = document.querySelector('[data-testid="super-browser-large"] img.bcard-picture');
-      return { svg: sr && { rect: [sr.left, sr.top, sr.width, sr.height].map(Math.round), display: cs.display, vis: cs.visibility, op: cs.opacity, fill: getComputedStyle(svg.querySelector('path')).fill }, natural: img && [img.naturalWidth, img.naturalHeight], fit: fit && [fit.left, fit.top, fit.width, fit.height].map(Math.round), arrow: arrow && [arrow.left, arrow.top].map(Math.round), box: box && [box.left, box.top, box.width, box.height].map(Math.round), ring: !!ring, tag };
+      const img = document.querySelector('[data-testid="super-browser-large"] canvas.bcard-picture');
+      return { svg: sr && { rect: [sr.left, sr.top, sr.width, sr.height].map(Math.round), display: cs.display, vis: cs.visibility, op: cs.opacity, fill: getComputedStyle(svg.querySelector('path')).fill }, natural: img && (img.dataset.page ?? '').split('x').map(Number), fit: fit && [fit.left, fit.top, fit.width, fit.height].map(Math.round), arrow: arrow && [arrow.left, arrow.top].map(Math.round), box: box && [box.left, box.top, box.width, box.height].map(Math.round), ring: !!ring, tag };
     });
     console.log(`  · cursor geometry: ${JSON.stringify(geo)}`);
     console.log(`  · page size (child): ${JSON.stringify(reports().find((r) => r.kind === 'page-size')?.size)}`);

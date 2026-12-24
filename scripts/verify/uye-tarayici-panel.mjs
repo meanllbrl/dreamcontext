@@ -175,19 +175,19 @@ async function desk(browser, base) {
   await pickBtn.click();
   ok('(3b) …pressed, Inspect is on', (await pickBtn.getAttribute('aria-pressed')) === 'true');
   const pic = st.locator('.panel-browser-picture:visible').first();
-  const before = await pic.getAttribute('src');
+  const before = await pic.getAttribute('data-frame');
   // The page's CSS viewport follows the tab body (D10), so the drawn picture is ~1:1 with the page:
   // the first coloured box sits 28 px in and ~120-260 px down.
   const bar = await pic.evaluate((img) => {
     const r = img.getBoundingClientRect();
-    const s = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
-    const w = img.naturalWidth * s, h = img.naturalHeight * s;
+    const s = Math.min(r.width / img.width, r.height / img.height);
+    const w = img.width * s, h = img.height * s;
     const left = r.left + (r.width - w) / 2, top = r.top + (r.height - h) / 2;
     return { x: left + Math.min(128, w * 0.2), y: top + Math.min(200, h * 0.4) };
   });
   await page.mouse.move(bar.x - 30, bar.y + 10);
   await page.mouse.move(bar.x, bar.y, { steps: 4 });
-  ok('(3b) hovering outlines an element in the live page (a new frame arrives)', await until(page, async () => (await pic.getAttribute('src')) !== before, 10000));
+  ok('(3b) hovering outlines an element in the live page (a new frame arrives)', await until(page, async () => (await pic.getAttribute('data-frame')) !== before, 10000));
   await page.waitForTimeout(1200);
   await shot(4);
   const chips = st.locator('mark[data-ref-id]');

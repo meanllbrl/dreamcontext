@@ -206,13 +206,13 @@ async function inspectFlow(page, vis, until, { composer, scene }) {
   ok(`${scene}: …pressed, Inspect is on`, (await btn.getAttribute('aria-pressed')) === 'true');
   const pic = vis('.panel-browser-picture').first();
   const box = await pic.boundingBox();
-  const before = await pic.getAttribute('src');
+  const before = await pic.getAttribute('data-frame');
   // The button's middle, found on the page's own layout: the drawn picture is the page scaled
   // into the img box (letterboxed), so aim at its fraction of the drawn content.
   const target = await pic.evaluate((img) => {
     const r = img.getBoundingClientRect();
-    const s = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
-    const w = img.naturalWidth * s, h = img.naturalHeight * s;
+    const s = Math.min(r.width / img.width, r.height / img.height);
+    const w = img.width * s, h = img.height * s;
     const left = r.left + (r.width - w) / 2, top = r.top + (r.height - h) / 2;
     // Page: content column centred in the viewport; the button's centre sits 25 CSS px below it.
     return { x: left + w / 2, y: top + h / 2 + 0.12 * h, w, h };
@@ -220,7 +220,7 @@ async function inspectFlow(page, vis, until, { composer, scene }) {
   await page.mouse.move(target.x - 40, target.y - 20);
   await page.mouse.move(target.x, target.y, { steps: 4 });
   // The outline is drawn IN the page: a new frame comes with it.
-  ok(`${scene}: hovering draws the outline in the live page (a new frame arrives)`, await until(async () => (await pic.getAttribute('src')) !== before, 10000));
+  ok(`${scene}: hovering draws the outline in the live page (a new frame arrives)`, await until(async () => (await pic.getAttribute('data-frame')) !== before, 10000));
   await page.waitForTimeout(1500);
   await shot(page, `${scene}: Inspect on, the button outlined`);
   const chips = page.locator(`${composer} mark[data-ref-id]`);
@@ -296,17 +296,17 @@ async function scene(chromium, which) {
       ok('super: the Browser tab opens', await until(async () => (await addr.count()) === 1));
       await addr.fill('https://example.com');
       await page.keyboard.press('Enter');
-      ok('super: the page is live in the panel browser', await until(async () => (await vis('.panel-browser-picture').count()) === 1 && (await vis('.panel-browser-picture').first().evaluate((i) => i.naturalWidth > 0)), 60000));
+      ok('super: the page is live in the panel browser', await until(async () => (await vis('.panel-browser-picture').count()) === 1 && (await vis('.panel-browser-picture').first().evaluate((i) => !!i.dataset.frame)), 60000));
       await page.waitForTimeout(3000);
       const btn = vis('[data-testid="panel-browser-inspect"]').first();
       ok('super: the toolbar has "Pick element"', (await btn.count()) === 1);
       await btn.click();
       const pic = vis('.panel-browser-picture').first();
       const box = await pic.boundingBox();
-      const before = await pic.getAttribute('src');
+      const before = await pic.getAttribute('data-frame');
       // example.com: the heading sits near the top, centred.
       await page.mouse.move(box.x + box.width / 2, box.y + 150, { steps: 4 });
-      ok('super: hovering draws the outline in the live page', await until(async () => (await pic.getAttribute('src')) !== before, 10000));
+      ok('super: hovering draws the outline in the live page', await until(async () => (await pic.getAttribute('data-frame')) !== before, 10000));
       await page.waitForTimeout(1500);
       await shot(page, 'super: Inspect on in the Super panel browser');
       const chips = page.locator('mark[data-ref-id]');

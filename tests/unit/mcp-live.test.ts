@@ -67,6 +67,37 @@ describe('interception — the head of the chat stdout loop', () => {
     expect(r.control).toHaveBeenCalledTimes(2);
   });
 
+  it('the bytes of a picture or a PDF an agent read stay on the server; its own frame stays whole', () => {
+    const data = 'A'.repeat(400_000);
+    const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data } };
+    const read = {
+      type: 'user', session_id: 's',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'shot.png' }, picture] }] },
+      tool_use_result: { type: 'image', file: { base64: data } },
+    };
+    const pdf = { type: 'user', message: { role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }] } };
+    const r = relay([JSON.stringify(read), JSON.stringify(pdf)]);
+    for (const sink of [r.send, r.mirror]) {
+      const got = sink.mock.calls.map((c) => c[0] as string);
+      expect(got.map((l) => l.length < 1000)).toEqual([true, true]);
+      expect(JSON.parse(got[0])).toEqual({
+        type: 'user', session_id: 's',
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [
+          { type: 'text', text: 'shot.png' }, { type: 'image', source: { type: 'base64', media_type: 'image/png' } },
+        ] }] },
+      });
+    }
+    expect(r.rest).toEqual([read, pdf]);
+  });
+
+  it('a sub-agent\'s own result and a line with nothing to drop go out exactly as they came', () => {
+    const content = [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }];
+    const agent = JSON.stringify({ type: 'user', message: { content }, tool_use_result: { agentId: 'a1', resolvedModel: 'm', totalTokens: 9 } });
+    const plain = '{ "type":"user",  "message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}';
+    const r = relay([agent, plain]);
+    expect(r.send.mock.calls.map((c) => c[0])).toEqual([agent, plain]);
+  });
+
   it('other control_responses, ordinary frames and non-JSON lines still relay', () => {
     const interruptAck = JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'int-1', response: {} } });
     const frame = JSON.stringify({ type: 'assistant', message: {} });
