@@ -20,6 +20,9 @@ vi.mock('../../src/lib/git-sync/git.js', async (importOriginal) => {
   return { ...actual, readGitIdentity: () => ({ name: git.name, email: git.email }) };
 });
 
+// The setup files load `people-resolve.js` before the mock above (capacity → heat → … → rules-store),
+// and it would keep the real git identity: load the three below afresh.
+vi.resetModules();
 const { migration0230 } = await import('../../src/migrations/0.23.0.js');
 const { readPeople } = await import('../../src/lib/people-store.js');
 const { readSetupConfig } = await import('../../src/lib/setup-config.js');
