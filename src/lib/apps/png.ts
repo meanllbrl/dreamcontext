@@ -144,6 +144,23 @@ const RADIUS = 185;
 const TILE_COVERAGE = 0.85;
 // How far from square that bounding box may be.
 const SQUARE_SLACK = 0.05;
+// What shows behind a see-through logo: white, or this dark under one whose visible pixels are light.
+const LIGHT_GROUND = [255, 255, 255];
+const DARK_GROUND = [28, 28, 30];
+const LIGHT_LOGO_LUMINANCE = 0.5;
+
+/** The ground this picture reads on, from the relative luminance of what it shows (alpha-weighted). */
+function groundFor({ data }: Rgba): number[] {
+  const linear = (v: number) => (v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  let sum = 0, weight = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3];
+    if (!a) continue;
+    sum += a * (0.2126 * linear(data[i]) + 0.7152 * linear(data[i + 1]) + 0.0722 * linear(data[i + 2]));
+    weight += a;
+  }
+  return weight && sum / weight > LIGHT_LOGO_LUMINANCE ? DARK_GROUND : LIGHT_GROUND;
+}
 
 /**
  * A full-bleed square icon placed in the rounded tile, as a 1024 PNG. An icon that already draws
@@ -183,8 +200,8 @@ export function maskToTile(img: Rgba): Buffer | null {
  * The home-screen icon iOS gets: opaque to its edges, `size` x `size`. iOS rounds it itself and
  * paints every see-through pixel black, so an icon that draws its own tile (the default letter:
  * a rounded tile with a margin) came out inside a black frame. A tile is cut to its edges and its
- * corners take their row's edge colour, a hole inside it shows white; a free shape goes onto white,
- * uncut. Null when the picture is
+ * corners take their row's edge colour, a hole inside it shows the ground; a free shape goes onto
+ * the ground uncut. The ground is white, or dark under a light logo. Null when the picture is
  * opaque already (or unreadable): it is served as it is.
  */
 export function opaqueIcon(png: Buffer, size: number): Buffer | null {
@@ -202,6 +219,7 @@ export function opaqueIcon(png: Buffer, size: number): Buffer | null {
     }
   }
   if (!clear) return null;
+  const ground = groundFor(img);
   // A tile is about square and mostly filled. A bar or a wide band is a free shape, whatever it fills.
   const bw = right - left + 1, bh = bottom - top + 1;
   const tile = right >= 0 && Math.abs(bw - bh) <= SQUARE_SLACK * Math.max(bw, bh) && solid / (bw * bh) >= TILE_COVERAGE;
@@ -243,7 +261,7 @@ export function opaqueIcon(png: Buffer, size: number): Buffer | null {
       const a = alpha(x, y) / 255;
       const edge = tile && outside[y * w + x] ? at(x < w / 2 ? first : last) : -1;
       for (let k = 0; k < 3; k++) {
-        const below = edge < 0 ? 255 : data[edge + k];
+        const below = edge < 0 ? ground[k] : data[edge + k];
         flat[(y * w + x) * 4 + k] = Math.round(data[at(x) + k] * a + below * (1 - a));
       }
     }

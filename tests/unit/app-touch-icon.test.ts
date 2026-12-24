@@ -50,6 +50,17 @@ describe('the home-screen icon iOS gets', () => {
     expect([px(cut, 0, 0), px(cut, 26, 26)]).toEqual([blue, white]);
   });
 
+  it('a light logo gets a dark ground, a dark or a coloured one keeps white', () => {
+    const dot = (rgb: number[]) => picture(64, (x, y) => (Math.hypot(x - 32, y - 32) < 12 ? [...rgb, 255] : [0, 0, 0, 0]));
+    const ground = (rgb: number[]) => px(opaqueIcon(dot(rgb), 64)!, 0, 0);
+    for (const light of [[255, 255, 255], [255, 230, 120]]) expect(ground(light), `${light}`).toEqual([28, 28, 30, 255]);
+    for (const other of [[0, 0, 0], [200, 0, 0], [0, 110, 220]]) expect(ground(other), `${other}`).toEqual([255, 255, 255, 255]);
+    // A white tile with a cut-out glyph: the hole reads against the tile.
+    const cut = picture(64, (x, y) => (x >= 6 && x < 58 && y >= 6 && y < 58 && !(x >= 29 && x < 35 && y >= 20 && y < 44) ? [255, 255, 255, 255] : [0, 0, 0, 0]));
+    const out = opaqueIcon(cut, 52)!;
+    expect([px(out, 0, 0), px(out, 26, 26)]).toEqual([[255, 255, 255, 255], [28, 28, 30, 255]]);
+  });
+
   it('an opaque picture, and what is not a PNG, are left as they are', () => {
     expect(opaqueIcon(picture(8, () => [1, 2, 3, 255]), 180)).toBeNull();
     expect(opaqueIcon(Buffer.from('LOGO180'), 180)).toBeNull();
