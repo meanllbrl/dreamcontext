@@ -3,12 +3,14 @@
  * The Super chat's OWN rule (`super/superScroll.ts`), not a second one: the thread opens at its
  * newest end; his own send lands on the end; while the view follows, an arriving answer is followed
  * until its start reaches the top; a view he scrolled up never moves and a button counts what waits.
- * The rows are the messages (`[data-item-id]`), in order.
+ * The rows are the messages (`[data-item-id]`), in order. Put away with its window (another page in
+ * front) and shown again, it is where he left it (owner 24 Dec): at the end, the end with what came
+ * since; further up, the same message at the same height.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { followStep, ownAnchorIndex, ownSendLanding, INPUT_QUIET_MS } from '../sleepy/super/superScroll';
 import { isAtBottom, nextStickToBottom } from '../sleepy/chat/chatEntities';
-import { boxChanged, glideScrollTo, gliding, noteViewEdge, setScrollTop, stopGlide, touchScreen } from '../../hooks/useChatScroller';
+import { BARE_WAIT_MS, boxChanged, captureRowAnchor, glideScrollTo, gliding, holdRow, noteViewEdge, setScrollTop, stopGlide, touchScreen, type RowAnchor } from '../../hooks/useChatScroller';
 
 /** How far below the view's top an answer's start rests (the date row's clearance). */
 export const THREAD_CLEARANCE = 8;
@@ -82,6 +84,12 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
   const [, wake] = useState(0);
   const waitTimer = useRef<number | undefined>(undefined);
   const box = useRef<{ w: number; h: number } | null>(null);
+  /** The row he reads, for a view that is not at the end. */
+  const reading = useRef<RowAnchor | null>(null);
+  const noteReading = (el: HTMLElement) => { if (el.clientHeight > 0) reading.current = captureRowAnchor(el, el.children); };
+  /** The panel was put away; when it came back (until he touches it: what arrives was written while he was away). */
+  const away = useRef(false);
+  const backAt = useRef(-Infinity);
   const noteBox = (el: HTMLElement) => { box.current = { w: el.clientWidth, h: el.clientHeight }; };
 
   const toBottom = useCallback((el: HTMLElement) => {
@@ -95,7 +103,8 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
 
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || ids.length === 0) return;
+    // Put away: nothing can be measured, so the rows stay new until it is shown again.
+    if (!el || ids.length === 0 || el.clientHeight === 0) return;
     if (known.current === null) {
       const first = threadFirstDraw(state.current, ids, provisional);
       known.current = first.seen;
@@ -103,6 +112,8 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
       if (first.toEnd) toBottom(el);
       return;
     }
+    // A line that changed above the message he reads never moves it.
+    if (!wasBottom.current && performance.now() - inputAt.current >= INPUT_QUIET_MS && holdRow(el, reading.current)) prevTop.current = el.scrollTop;
     const added = ids.filter((id) => !known.current!.has(id));
     if (added.length === 0) {
       known.current = new Set(ids);
@@ -110,12 +121,20 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
       if (state.current.stick && wasBottom.current && !gliding(el) && el.scrollHeight - el.clientHeight - el.scrollTop >= 1) toBottom(el);
       return;
     }
+    const returned = performance.now() - backAt.current < BARE_WAIT_MS;
+    if (returned && wasBottom.current) {
+      known.current = new Set(ids);
+      state.current = { stick: true, anchor: ids[ids.length - 1] ?? null, mine: false };
+      toBottom(el);
+      return;
+    }
     const box = el.getBoundingClientRect();
     const rows: Row[] = Array.from(el.querySelectorAll<HTMLElement>('[data-item-id]'), (r) => {
       const b = r.getBoundingClientRect();
       return { id: r.dataset.itemId as string, top: b.top - box.top + el.scrollTop, height: b.height };
     });
-    const own = [...added].reverse().find((id) => ownIds.has(id)) ?? null;
+    // Words of his from the phone, written while this was away, are no send from this box.
+    const own = returned ? null : [...added].reverse().find((id) => ownIds.has(id)) ?? null;
     // His own gesture in flight owns the view: the rows stay new, and the follow looks again once it ends.
     window.clearTimeout(waitTimer.current);
     const wait = followWait(state.current.stick, own, performance.now() - inputAt.current);
@@ -142,6 +161,9 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
     setUnseen((n) => (bottom ? 0 : n + next.unseen));
   });
 
+  // After every commit's own writes: the row he reads now.
+  useLayoutEffect(() => { if (ref.current) noteReading(ref.current); });
+
   // His input, and the box changing height (the composer growing a line): a view at the end stays there.
   useEffect(() => {
     const el = ref.current;
@@ -149,13 +171,31 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
     const mine = () => { inputAt.current = performance.now(); };
     const events = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown'] as const;
     for (const ev of events) el.addEventListener(ev, mine, { passive: true });
-    const keep = () => { if (wasBottom.current && el.clientHeight > 0 && !gliding(el)) toBottom(el); else noteBox(el); };
+    // A press or a key anywhere in the panel (his send too) ends the return.
+    const host = el.closest('.th-thread') ?? el;
+    const settled = () => { backAt.current = -Infinity; };
+    const settles = ['wheel', 'pointerdown', 'keydown'] as const;
+    for (const ev of settles) host.addEventListener(ev, settled, { passive: true });
+    const keep = () => {
+      if (el.clientHeight === 0) { away.current = true; noteBox(el); return; }
+      const back = away.current;
+      away.current = false;
+      if (back) backAt.current = performance.now();
+      if (wasBottom.current && !gliding(el)) toBottom(el);
+      else {
+        if (holdRow(el, reading.current)) prevTop.current = el.scrollTop;
+        noteBox(el);
+      }
+      noteReading(el);
+      if (back) wake((n) => n + 1);
+    };
     // A picture that loads late grows the content without a new row.
     el.addEventListener('load', keep, true);
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(keep);
     ro?.observe(el);
     return () => {
       for (const ev of events) el.removeEventListener(ev, mine);
+      for (const ev of settles) host.removeEventListener(ev, settled);
       el.removeEventListener('load', keep, true);
       ro?.disconnect();
       window.clearTimeout(waitTimer.current);
@@ -166,13 +206,14 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
   const onScroll = useCallback(() => {
     const el = ref.current;
     // A scroll the layout made (the box changed size) is not his: the observer puts the place back.
-    if (!el || boxChanged(box.current, el.clientWidth, el.clientHeight)) return;
+    if (!el || el.clientHeight === 0 || boxChanged(box.current, el.clientWidth, el.clientHeight)) return;
     if (!gliding(el)) noteViewEdge(el);
     const metrics = {
       scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight,
       prevScrollTop: prevTop.current, userDriven: performance.now() - inputAt.current < 600,
     };
     prevTop.current = el.scrollTop;
+    noteReading(el);
     const was = state.current.stick;
     let stick = nextStickToBottom(was, metrics);
     // The follow comes back only when HE brings the view to the end (rule C).

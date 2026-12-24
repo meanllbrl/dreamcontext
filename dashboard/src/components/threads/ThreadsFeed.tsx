@@ -4,7 +4,7 @@ import { useI18n } from '../../context/I18nContext';
 import { ThreadFace, ThreadPostMessage, type ThreadRowActions, type ThreadRowAuthor } from './ThreadMessage';
 import {
   channelDisplay, handedLine, hhmm, initials, isHidden, kindLabel, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
-  firstUnreadRef, justSentRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply, type QuestionState,
+  justSentRef, newLineRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply, type QuestionState,
 } from './threadsModel';
 import { useUnreadLanding } from '../../hooks/useChatScroller';
 import { SelectionScope } from '../sleepy/chat/SelectionBar';
@@ -85,7 +85,7 @@ function OwnerSent({ post }: { post: FeedPost }) {
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, ownsComposer = false, onComment, sentRef = null, questions, actionsOf }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, resumed = false, ownsComposer = false, onComment, sentRef = null, questions, actionsOf }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -110,6 +110,8 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   watching?: boolean;
   /** Bumped each time Threads is opened again: this view's own state starts fresh. */
   viewEpoch?: number;
+  /** This opening brings him back from another page: the place and the rows held are as he left them. */
+  resumed?: boolean;
   /** The computer's column: the box under the list may grow to half of it. */
   ownsComposer?: boolean;
   /** Comment on selected words of a post: opens its thread with the quote in the box. */
@@ -133,10 +135,10 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   const epochRef = useRef(viewEpoch);
   if (epochRef.current !== viewEpoch) {
     epochRef.current = viewEpoch;
-    seenRefs.current.clear();
-    held.current.clear();
+    if (!resumed) seenRefs.current.clear();
+    if (!resumed) held.current.clear();
     newRef.current = null;
-    sentBefore.current = sentRef;
+    if (!resumed) sentBefore.current = sentRef;
   }
   // Seen on screen = read (no click): the unread rows in view long enough go read in one batch.
   useSeenPosts(scrollRef, onSeen && watching ? unreadSignature(posts) : '', (batch: SeenItem[]) => {
@@ -151,15 +153,16 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   }, [posts, holdSeen, viewEpoch]);
   // The "New" line stays where it was when the view opened (rows going read never move it);
   // a view that opened with nothing unread takes the first unread post that arrives.
-  if (newRef.current === null) newRef.current = firstUnreadRef(shown);
+  newRef.current = newLineRef(newRef.current, shown);
   const anchor = newRef.current;
   const items = useMemo(() => streamItems(shown, new Date(), t, locale, anchor), [shown, t, locale, anchor]);
   const lastRef = posts.reduce<string>((m, p) => (p.at > m ? p.at : m), '');
-  // Each opening lands on the "New" line, else at the newest end; later a new post follows only
+  // Each opening lands on the "New" line, else at the newest end, and one that brings him back
+  // where he left it; later a new post follows only
   // if he was at the bottom (the one opening, shared with the phone conversation), or it is the
   // message he just sent from the box below.
   const sent = justSentRef(sentRef, sentBefore.current, posts);
-  const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, sent });
+  const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, resume: resumed, sent });
   const selection = useMemo(() => ({
     canComment: (id: string | null) => !!onComment && shown.some((p) => p.ref === id),
     comment: (text: string, id: string | null) => {
@@ -202,6 +205,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
                 at={hhmm(post.at)}
                 title={post.titleInBody ? undefined : post.title}
                 body={post.body}
+                attachedProject={post.attachedIn}
                 files={post.files}
                 priority={post.priority === 'priority'}
                 unread={post.unread}

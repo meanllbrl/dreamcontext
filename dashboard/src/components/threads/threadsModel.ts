@@ -117,6 +117,8 @@ export interface FeedPost {
   runWaits?: true;
   /** The title is only the body's first line cut short: the row draws no title line. */
   titleInBody?: true;
+  /** The project his attached things were saved in, when it is not the post's. */
+  attachedIn?: string;
   /** The owner's name in this project when known; absent: "You". */
   ownerName?: string;
 }
@@ -364,6 +366,12 @@ export function firstUnreadRef(posts: readonly FeedPost[]): string | null {
   let best: FeedPost | null = null;
   for (const p of posts) if (p.unread && (!best || p.at < best.at)) best = p;
   return best ? best.ref : null;
+}
+
+/** Where the "New" line stands now: `kept`, the post it was put above, while the list has it; that post
+ *  gone (the same report posted again the same day folds the older one), the first unread one. */
+export function newLineRef(kept: string | null, posts: readonly FeedPost[]): string | null {
+  return kept !== null && posts.some((p) => p.ref === kept) ? kept : firstUnreadRef(posts) ?? kept;
 }
 
 /** What the feed's seen-tracker watches: every unread row's ref and newest entry, in one string
@@ -1000,6 +1008,18 @@ export function feedInFront(v: { shown: boolean; phone: boolean; step: string; o
  *  again while it was there (`nonce`): the feed's "New" line and held rows start fresh. */
 export function isNewView(prev: { shown: boolean; nonce: number }, now: { shown: boolean; nonce: number }): boolean {
   return now.shown && (!prev.shown || prev.nonce !== now.nonce);
+}
+
+/** Does this press bring him back to where he left Threads (pure)? From another page or a
+ *  restart, with no post or Unreads named: a notice or a link always wins. The Mac and the phone. */
+export function comesBack(v: { target: ThreadsTarget | null; wasFront: boolean }): boolean {
+  return !v.target && !v.wasFront;
+}
+
+/** The view as last told (pure). A press counts once Threads is in front: on a phone its number rises
+ *  a moment before the tab comes, and what it names must still be there to win. */
+export function viewNow(prev: { shown: boolean; nonce: number }, now: { shown: boolean; nonce: number }): { shown: boolean; nonce: number } {
+  return { shown: now.shown, nonce: now.shown ? now.nonce : prev.nonce };
 }
 
 /** The unread summary less the posts that just went read (pure; the refetch brings the server's). */

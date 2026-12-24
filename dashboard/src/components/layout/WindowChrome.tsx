@@ -1628,11 +1628,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
    *  here, no reload): its chat lands as a tap on its row does; a Threads notice opens Threads;
    *  one without a chat opens its project. */
   const openInAppNotice = useCallback((e: NoticeTap) => {
-    if (e.kind === 'thread') { openThreads(); return; }
+    // It says a Priority post came, not which one: Unreads holds it, wherever he left Threads.
+    if (e.kind === 'thread') { openThreadsAt({ kind: 'unread' }); return; }
     const link = noticeLink(e.url);
     if (link) { void landLinkRef.current(link); return; }
     if (e.vault) switchToRef.current(e.vault);
-  }, [openThreads]);
+  }, [openThreadsAt]);
   const openNoticeRef = useRef(openInAppNotice);
   openNoticeRef.current = openInAppNotice;
   useEffect(() => {

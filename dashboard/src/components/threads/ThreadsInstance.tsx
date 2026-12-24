@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createInstanceQueryClient, registerInstanceClient, setInstanceActive } from '../../lib/instanceQueryClient';
 import { useChangeFeed } from '../../hooks/useChangeFeed';
 import { useI18n } from '../../context/I18nContext';
+import { readLayoutPrefs, writeLayoutPrefs } from '../../lib/launcherPrefs';
 import { useMarkThreadsSeen, useRetryThreadsFeed, useRetryThreadsUnread, useThreadSay, useThreadsFeed, useThreadsUnreadQuery } from '../../hooks/useThreads';
 import { ThreadsFeed } from './ThreadsFeed';
 import { ThreadsThreadPanel } from './ThreadPanel';
@@ -30,7 +31,7 @@ import { quoteIntoThread } from './threadQuote';
 import { unsentClosed, unsentShown, useUnsent, type Unsent } from './threadOutbox';
 import { chatOf, globalSlugs, homeModel, placePosts, superInstead, type ThreadsAgentRow, type ThreadsPlace } from './phoneThreadsModel';
 import {
-  EMPTY_FILTERS, THREAD_OVERLAY_PX, channelDisplay, feedInFront, isNewView, localDay, pendingYes, phoneBack, questionStates, phoneChannelChips, sayErrorKey, selectionGone,
+  EMPTY_FILTERS, THREAD_OVERLAY_PX, channelDisplay, comesBack, feedInFront, isNewView, localDay, pendingYes, phoneBack, questionStates, phoneChannelChips, sayErrorKey, selectionGone, viewNow,
   type ChannelSel, type FeedFilterState, type FeedPost, type PhoneStep, type ThreadsTarget,
 } from './threadsModel';
 import '../sleepy/ChatPane.css';
@@ -41,8 +42,8 @@ type Dialog = null | { kind: 'create' } | { kind: 'details'; edit: null | 'name'
 
 /**
  * The Threads window (plan threads, W2), the `GlobalTeamInstance` pattern: its own query cache,
- * mounted at its first open and kept; in front while `shown`, every press bumps `nonce` (the
- * column lands on All again). Every read goes through the app's `api` client and every write is
+ * mounted at its first open and kept; in front while `shown`, every press bumps `nonce` (from
+ * another page it comes back to where he left it, pressed again in front it lands on All). Every read goes through the app's `api` client and every write is
  * an owner POST (`hooks/useThreads.ts`), so the owner key rides each `say`, `read` and channel
  * change; without it the server answers 403 `owner_page_only`.
  *
@@ -91,18 +92,20 @@ export function ThreadsInstance({ shown, nonce, onExit, phone = false, target = 
 
 function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onInside, project }: { shown: boolean; nonce: number; onExit(): void; phone: boolean; target: ThreadsTarget | null; tab?: boolean; onInside?(inside: boolean): void; project: string | null }) {
   const { t } = useI18n();
-  const [sel, setSel] = useState<ChannelSel>('all');
-  const [filters, setFilters] = useState<FeedFilterState>(EMPTY_FILTERS);
+  // Where he left Threads before the app closed (a press that names a post wins).
+  const [left] = useState(() => (comesBack({ target, wasFront: false }) ? readLayoutPrefs().threadsPlace : null));
+  const [sel, setSel] = useState<ChannelSel>(left?.sel ?? 'all');
+  const [filters, setFilters] = useState<FeedFilterState>(left?.filters ?? EMPTY_FILTERS);
   // His last message from the channel box: the feed goes to it when it arrives.
   const [sentRef, setSentRef] = useState<string | null>(null);
-  const [openRef, setOpenRef] = useState<string | null>(null);
+  const [openRef, setOpenRef] = useState<string | null>(left?.thread ?? null);
   const [dialog, setDialog] = useState<Dialog>(null);
-  const [showArchived, setShowArchived] = useState(false);
-  const [step, setStep] = useState<PhoneStep>('feed');
+  const [showArchived, setShowArchived] = useState(left?.archived ?? false);
+  const [step, setStep] = useState<PhoneStep>(phone && left?.thread ? 'thread' : 'feed');
   // A phone tab (threads-telefon-slack): Slack's phone home, and the place he opened over it
   // (null: the home). The tablet and the Mac keep their window and select with `sel`.
   const home = phone && tab;
-  const [place, setPlace] = useState<ThreadsPlace | null>(null);
+  const [place, setPlace] = useState<ThreadsPlace | null>((home && left?.phone) || null);
   // The thread was opened to answer (a swipe, the menu's Reply): its box takes the focus.
   const [focusBox, setFocusBox] = useState(false);
   // The Yes / No card's answer lives HERE, not in the card: a card unmounted by a thread or a
@@ -114,13 +117,28 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const [held, setHeld] = useState<{ post: FeedPost; word: YesWord } | null>(null);
   const [yesError, setYesError] = useState<{ ref: string; text: string } | null>(null);
 
-  // Every Threads press lands on All again, nothing open (the Global team rule, Decision 8). A
+  // A press from another page brings him back to the list, the filter and the thread he
+  // left (owner 24 Dec); the scroll places are the feed's and the panel's own (`resumed`).
+  // Any other Threads press lands on All, nothing open (the Global team rule, Decision 8). A
   // widget's press (threads-widget T5) then opens its post, or turns Unreads on; a plain press after
   // a widget turned Unreads on turns it off again, so the tab bar opens Threads as before.
   const widgetUnread = useRef(false);
-  useEffect(() => {
-    setSel('all');
+  const opened = useRef(viewNow({ shown: false, nonce: -1 }, { shown, nonce }));
+  const pressed = useRef<number | null>(null);
+  // The thread he came back to: one that is gone closes by itself, with no error.
+  const returnedTo = useRef<string | null>(left?.thread ?? null);
+  useLayoutEffect(() => {
+    if (pressed.current === nonce) return;
+    const wasFront = pressed.current !== null && opened.current.shown;
+    pressed.current = nonce;
     setDialog(null);
+    const dropWidgetUnread = () => {
+      if (!widgetUnread.current) return;
+      widgetUnread.current = false;
+      setFilters((f) => ({ ...f, unreadOnly: false }));
+    };
+    if (comesBack({ target, wasFront })) { returnedTo.current = openRef; dropWidgetUnread(); return; }
+    setSel('all');
     setHeld(null);
     setPlace(home && target?.kind === 'unread' ? { kind: 'unreads' } : null);
     setFocusBox(false);
@@ -135,10 +153,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
     if (target?.kind === 'unread') {
       widgetUnread.current = true;
       setFilters((f) => ({ ...f, unreadOnly: true }));
-    } else if (widgetUnread.current) {
-      widgetUnread.current = false;
-      setFilters((f) => ({ ...f, unreadOnly: false }));
-    }
+    } else dropWidgetUnread();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a press is its nonce; target rides with it
   }, [nonce]);
 
@@ -149,12 +164,21 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const panelEdge = useThreadPanelEdge(windowRef, !phone && !overlayNarrow);
   // Each opening of Threads (or press on it) is a new view for the feed (its "New" line, the Unreads-only rows
   // held): Threads stays mounted between openings, so the feed is told rather than remounted.
-  const [viewEpoch, setViewEpoch] = useState(0);
-  const opened = useRef({ shown, nonce });
-  useEffect(() => {
-    if (isNewView(opened.current, { shown, nonce })) setViewEpoch((e) => e + 1);
-    opened.current = { shown, nonce };
+  // Before the paint: the place he left is on screen from the first frame.
+  // `visit` counts only the openings that start fresh.
+  const [{ epoch: viewEpoch, resumed, visit }, setView] = useState({ epoch: 0, resumed: false, visit: 0 });
+  useLayoutEffect(() => {
+    if (isNewView(opened.current, { shown, nonce })) {
+      // A phone's tab comes forward with no press: an older press's target says nothing about it.
+      const back = comesBack({ target: opened.current.nonce === nonce ? null : target, wasFront: opened.current.shown });
+      setView((v) => ({ epoch: v.epoch + 1, resumed: back, visit: back ? v.visit : v.visit + 1 }));
+    }
+    opened.current = viewNow(opened.current, { shown, nonce });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a press is its nonce; target rides with it
   }, [shown, nonce]);
+  useEffect(() => {
+    writeLayoutPrefs({ threadsPlace: { sel, filters, thread: openRef, archived: showArchived, ...(place ? { phone: place } : {}) } });
+  }, [sel, filters, openRef, showArchived, place]);
   const retryUnread = useRetryThreadsUnread();
   const summary = unreadQ.data;
   const channels = useMemo(() => summary?.channels ?? [], [summary]);
@@ -162,7 +186,8 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   // A channel that WENT AWAY (it was in a summary this window saw, and is not any more) falls
   // back to All. An id never seen yet is left alone: a channel just created is put in the cache
   // before it is selected (useChannelOp), and a summary still on its way must not undo that.
-  const seenRef = useRef(new Set<string>());
+  // The channel he came back to counts as seen: gone since, it falls back too.
+  const seenRef = useRef(new Set<string>(left ? [left.sel, ...(left.phone?.kind === 'channel' ? [left.phone.id] : [])] : []));
   useEffect(() => {
     if (summary && selectionGone(sel, summary.channels, seenRef.current)) setSel('all');
     if (summary && place?.kind === 'channel' && selectionGone(place.id, summary.channels, seenRef.current)) setPlace(null);
@@ -197,12 +222,12 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const placed = useMemo(() => {
     // Leaving a place ends its visit: the next opening keeps nothing of this one.
     if (!at || at.kind === 'agent') { kept.current = { visit: '', refs: new Set() }; return []; }
-    const visit = `${placeKey}@${viewEpoch}`;
-    if (kept.current.visit !== visit) kept.current = { visit, refs: new Set() };
+    const at1 = `${placeKey}@${visit}`;
+    if (kept.current.visit !== at1) kept.current = { visit: at1, refs: new Set() };
     if (at.kind === 'unreads') for (const p of posts) if (p.unread) kept.current.refs.add(p.ref);
     return placePosts(posts, at, kept.current.refs);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `placeKey` is `at`
-  }, [posts, placeKey, viewEpoch]);
+  }, [posts, placeKey, visit]);
 
   // "N posts today" in the details counts the channel's whole feed, whatever the Unread toggle
   // shows (the same query as the feed when the toggle is off, so no second request then).
@@ -380,6 +405,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         onSeen={markSeen.mutateAsync}
         watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow || !!panelEdge?.over })}
         viewEpoch={viewEpoch}
+        resumed={resumed}
         ownsComposer={!phone}
         sentRef={sentRef}
         onComment={(ref, who, at, selected) => { open(ref); quoteIntoThread(ref, who, at, selected); }}
@@ -441,6 +467,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
           onSeen={markSeen.mutateAsync}
           watching={shown && step === 'feed'}
           viewEpoch={viewEpoch}
+          resumed={resumed}
           questions={questions}
           empty={t(at.kind === 'unreads' ? 'threads.feed.noUnread' : at.kind === 'sent' ? 'threads.home.sentEmpty' : 'threads.feed.empty')}
           composer={box}
@@ -451,6 +478,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   };
   const thread = openRef ? (
     <ThreadsThreadPanel key={openRef} seed={home ? posts.find((p) => p.ref === openRef) ?? null : null} focusBox={focusBox} threadRef={openRef} channels={channels} phone={phone} project={project} width={panelEdge?.width} edge={panelEdge?.edge} over={panelEdge?.over}
+      onGone={openRef === returnedTo.current ? () => { setOpenRef(null); setStep('feed'); } : undefined}
       onClose={() => { if (phone) back(); else setOpenRef(null); }} />
   ) : null;
 

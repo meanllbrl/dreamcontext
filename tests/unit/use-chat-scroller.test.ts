@@ -85,7 +85,7 @@ describe('a Threads opening lands on the first unread (owner 2026-12-16, "okunma
     expect(end.scrollTop).toBe(3000);
   });
   it('both Threads views open through the one hook, the channel feed and the phone conversation', () => {
-    expect(read('dashboard/src/components/threads/ThreadsFeed.tsx')).toContain(`useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, sent })`);
+    expect(read('dashboard/src/components/threads/ThreadsFeed.tsx')).toContain(`useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, resume: resumed, sent })`);
     expect(read('dashboard/src/components/threads/PhoneThreadsChat.tsx')).toContain(`useUnreadLanding(scrollRef, { last: row.at, anchor: pin?.ref ?? null, divider: '[data-testid="threads-chat-unread"]' })`);
   });
   it('an opening that found no New line lands on the first one that appears, until he scrolls (review r1: a cached all-read feed, then fresh unread posts)', () => {
@@ -446,13 +446,13 @@ describe('a Threads list keeps its place when its box changes (owner 18 Dec: "th
     expect(boxChanged({ w: 1171, h: 700 }, 611, 700)).toBe(true);
     expect(boxChanged({ w: 1171, h: 700 }, 1171, 700)).toBe(false);
     expect(boxChanged(null, 611, 700)).toBe(false);
-    expect(read('dashboard/src/hooks/useChatScroller.ts')).toContain('if (!el || !noteAnchor(true)) return;');
+    expect(read('dashboard/src/hooks/useChatScroller.ts')).toContain('if (!el || !place.note(true)) return;');
     expect(read('dashboard/src/components/threads/threads.css')).toMatch(/\.th-stream-inner > \*,[\s\S]{0,140}overflow-anchor: none;/);
   });
   it('both Threads lists get it through the one opening hook, which notes the row after its own writes', () => {
     const hook = read('dashboard/src/hooks/useChatScroller.ts');
-    expect(hook).toContain('const noteAnchor = useHoldPlace(ref, atBottom);');
+    expect(hook).toContain('const place = useHoldPlace(ref, atBottom);');
     expect(hook).toMatch(/ro\.observe\(el\);\s*if \(el\.firstElementChild\) ro\.observe\(el\.firstElementChild\);/);
-    expect(hook).toMatch(/if \(atBottom\.current\) followBottom\(el, \{ drawn: true \}\);\s*noteAnchor\(\);/);
+    expect(hook).toMatch(/if \(atBottom\.current\) followBottom\(el, \{ drawn: true \}\);\s*else place\.hold\(\);\s*place\.note\(\);/);
   });
 });

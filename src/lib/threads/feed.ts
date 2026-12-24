@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { listVaults, vaultsFilePath, type Vault } from '../vaults.js';
@@ -47,6 +47,7 @@ import { channelsPath, listChannels } from './channels.js';
 import { allPostReadMarks, isPostUnread, threadsReadPath } from './read.js';
 import { matchesFeedFilters, type FeedFilters } from './filter.js';
 import { StampPass } from './stamps.js';
+import { takesDir } from '../voice/voiceLog.js';
 
 export type { FeedFilters } from './filter.js';
 
@@ -166,6 +167,9 @@ export interface FeedPost {
   /** The title is only the body's own first line cut short (an untitled run post whose first
    *  line is too long): the row draws no separate title line. */
   titleInBody?: true;
+  /** His message only: the project what he attached was saved in, when it is not `project` (the box
+   *  saves under the project on screen, the post is kept with the agent he named). */
+  attachedIn?: string;
   files?: string[];
   priority: ThreadPostPriority;
   postKind: ThreadPostKind | null;
@@ -635,13 +639,39 @@ export function titleOfUntitled(text: string): { title: string; body: string; ti
   if (at < 0) return { title: '', body: text, titleInBody: true };
   const first = lines[at];
   if (/^\s*(`{3,}|~{3,})/.test(first)) return { title: titleFromText(text), body: text, titleInBody: true };
+  // A picture, video or voice note first: the row draws the thing itself, so its line is never a title.
+  if (ATTACHED_LINE.test(first)) return { title: titleFromText(text), body: text, titleInBody: true };
   const plain = plainPostText(first);
   if (!plain || plain.length > THREAD_POST_TITLE_MAX_CHARS) return { title: titleFromText(text), body: text, titleInBody: true };
   return { title: plain, body: lines.slice(at + 1).join('\n').replace(/^\s*\n/, ''), titleInBody: false };
 }
 
+/** The line the message box writes for an attached thing (`[Picture 1: <path>]`). */
+const ATTACHED_LINE = /^\[(Picture|Video|Voice) \d+: [^\n]+\]$/;
+
+/** The registered project his attached things were saved in: the one that holds the first picture's
+ *  or video's file, or a voice note's take record. Null when there is none. */
+export function attachedVault(text: string, vaults: readonly Vault[], home: string): string | null {
+  const hit = /^\[(?:(?:Picture|Video) \d+: '?(\/[^\n]+?)'?|Voice \d+: (vt_[0-9a-f]{32}))\]$/m.exec(text.replace(/\r\n?/g, '\n'));
+  if (!hit) return null;
+  let at = hit[1] ?? '';
+  if (hit[2]) {
+    try { at = readFileCachedSync(join(takesDir(home), `${hit[2]}.json`), 'take-root', (t) => String((JSON.parse(t) as { contextRoot?: unknown }).contextRoot ?? '')); } catch { return null; }
+  }
+  const real = (p: string): string => { try { return realpathSync.native(p); } catch { return p; } };
+  let best: { name: string; length: number } | null = null;
+  for (const v of vaults) {
+    for (const root of [v.path, real(v.path)]) {
+      if (at.startsWith(root + sep) && (!best || root.length > best.length)) best = { name: v.name, length: root.length };
+    }
+  }
+  return best?.name ?? null;
+}
+
 function titleFromText(text: string): string {
-  const plain = plainPostText(text);
+  const lines = text.split('\n');
+  const words = lines.filter((l) => !ATTACHED_LINE.test(l)).join('\n');
+  const plain = plainPostText(words) || (ATTACHED_LINE.exec(lines.find((l) => ATTACHED_LINE.test(l)) ?? '')?.[1] ?? '');
   if (plain.length <= THREAD_POST_TITLE_MAX_CHARS) return plain;
   return `${plain.slice(0, THREAD_POST_TITLE_MAX_CHARS - 1).trimEnd()}…`;
 }
@@ -714,6 +744,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
       ...rawReplies.filter((r) => visible(r.project)).flatMap((r) => r.entries),
     ]) ?? b.first;
     const ch = b.first.channel ? channels.get(b.first.channel) : undefined;
+    const from = b.author.kind === 'owner' ? attachedVault(b.first.text, listVaults(home), home) : null;
     built.push({
       post: {
         ref: b.ref,
@@ -723,6 +754,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         title: b.title,
         body: b.body ?? b.first.text,
         ...(b.titleInBody ? { titleInBody: true as const } : {}),
+        ...(from && from !== b.project && visible(from) ? { attachedIn: from } : {}),
         ...(b.first.files ? { files: b.first.files } : {}),
         priority: b.first.priority === 'priority' ? 'priority' : 'normal',
         postKind: b.first.postKind ?? null,

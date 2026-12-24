@@ -130,7 +130,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
                 return (
                   <ThreadPostMessage key={it.key} testId={it.kind === 'mine' ? 'threads-chat-mine' : 'threads-chat-post'}
                     author={rowAuthor(p.author, p.project, t)} at={hhmm(p.at)}
-                    title={p.titleInBody ? undefined : p.title} body={p.body} files={p.files}
+                    title={p.titleInBody ? undefined : p.title} body={p.body} attachedProject={p.attachedIn} files={p.files}
                     priority={p.priority === 'priority'}
                     unread={!!seen} seen={seen && { ref: seen.ref, lastId: seen.last }}
                     onOpen={() => onThread(p.ref)}

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
+import { RequestError } from '../../api/client';
 import { ThreadPostMessage } from './ThreadMessage';
 import { useThreadMentions } from './MentionPicker';
 import { ThreadSendBox } from './ThreadSendBox';
@@ -29,12 +30,14 @@ import {
  * no one here, or any `@word` while the targets are not loaded, stops the send with a note and
  * keeps the draft: a name never falls through to the author.
  */
-export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false, project = null, width, edge, over = false, seed = null, focusBox = false }: {
+export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone = false, project = null, width, edge, over = false, seed = null, focusBox = false }: {
   threadRef: string;
   /** The project on screen, for a post that names none. */
   project?: string | null;
   channels: readonly ChannelSummary[];
   onClose(): void;
+  /** The post no longer exists, and he did not ask for it now (a thread he came back to). */
+  onGone?(): void;
   phone?: boolean;
   /** The panel's chosen width and its draggable left edge (desktop, beside the feed). */
   width?: number;
@@ -61,6 +64,11 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
     if (focusBox) panelRef.current?.querySelector<HTMLTextAreaElement>('.chat-cmp-input')?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as it opens
   }, []);
+  const gone = !!onGone && detailQ.error instanceof RequestError && detailQ.error.status === 404;
+  useLayoutEffect(() => {
+    if (gone) onGone?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it is found gone
+  }, [gone]);
   // Whom he named lately rises in the picker; bumped after a send so it re-reads them.
   const [recentKey, setRecentKey] = useState(0);
   const mentions = useThreadMentions(targetsQ.data?.targets, { project: post?.project ?? null }, recentKey);
@@ -80,7 +88,8 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   const channel = post ? postChannel(post, channels) : null;
 
   const author = post ? rowAuthor(post.author, post.project, t) : null;
-  const owner = ownerAuthor(post, t);
+  // His words carry their post's project: a picture in them is read from there.
+  const owner = { ...ownerAuthor(post, t), ...(post ? { project: post.project } : {}) };
 
   // Who a reply that names no one reaches is the SERVER's answer (`replyTo`), never guessed here.
   const replyTo = targetsQ.data?.replyTo ?? null;
@@ -143,6 +152,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
               at={hhmm(post.at)}
               title={post.titleInBody ? undefined : post.title}
               body={post.body}
+              attachedProject={post.attachedIn}
               mentions={mentions.rows}
               files={post.files}
               priority={post.priority === 'priority'}

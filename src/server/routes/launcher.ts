@@ -92,6 +92,7 @@ import {
   type ConsolidationDepth,
 } from '../../lib/sleep-consolidation.js';
 import { appendEcoPlusHistory } from '../../lib/context-watch.js';
+import { coerceThreadsPlace, type ThreadsPlace } from '../../lib/threads/place.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -1290,6 +1291,8 @@ interface LauncherUiSettings {
   teamListWidth?: number;
   /** The Threads thread panel's dragged width (0 = back to the default). */
   threadPanelWidth?: number;
+  /** The list, filters and thread Threads was left on. */
+  threadsPlace?: ThreadsPlace;
   /** Projects whose Team list hides teammates' members. */
   teamHideTeammates?: string[];
   /** The dashboard theme, kept app-global so dreamcontext App windows (their own processes and
@@ -1363,6 +1366,8 @@ export function coerceLauncherUiPartial(raw: Record<string, unknown>): Partial<L
   if (typeof raw.threadPanelWidth === 'number' && Number.isFinite(raw.threadPanelWidth)) {
     out.threadPanelWidth = raw.threadPanelWidth <= 0 ? 0 : Math.max(THREAD_PANEL_WIDTH_MIN, Math.round(raw.threadPanelWidth));
   }
+  const place = coerceThreadsPlace(raw.threadsPlace);
+  if (place) out.threadsPlace = place;
   if (raw.theme === 'light' || raw.theme === 'dark' || raw.theme === 'system') out.theme = raw.theme;
   return out;
 }

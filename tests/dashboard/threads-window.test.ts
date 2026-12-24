@@ -278,7 +278,8 @@ describe('a post is data (C1)', () => {
     const msg = src('components/threads/ThreadMessage.tsx');
     const block = msg.slice(msg.indexOf('export function ThreadContent'));
     expect(block).toMatch(/\{title && <div className="th-title"[^>]*>\{title\}<\/div>\}/);
-    expect(block).toMatch(/const shown = useMemo\(\(\) => threadsBody\(body, mentions\), \[body, mentions\]\);/);
+    expect(block).toMatch(/useMemo\(\(\) => attachedIn\(body\), \[body\]\);/);
+    expect(block).toMatch(/const shown = useMemo\(\(\) => threadsBody\(text, mentions\), \[text, mentions\]\);/);
     expect(block).toMatch(/<MarkdownPreview content=\{shown\} \/>/);
     expect(block).not.toMatch(/dangerouslySetInnerHTML/);
     // Callers hand the body as written; no caller escapes on its own (one place, every surface).

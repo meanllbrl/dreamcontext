@@ -3,10 +3,12 @@ import { MarkdownPreview } from '../core/MarkdownPreview';
 import { AgentAvatar } from '../agents/AgentAvatar';
 import { projectLogoUrl } from '../../api/client';
 import { useI18n } from '../../context/I18nContext';
-import { threadsBody } from './threadsBody';
+import { attachedIn, threadsBody } from './threadsBody';
 import { threadFilePath } from './threadsModel';
 import { AnswerBody } from '../sleepy/chat/AnswerBody';
 import { AnswerFiles } from '../sleepy/chat/AnswerFiles';
+import { SentMediaChip } from '../sleepy/chat/SentMediaChip';
+import { takeAudioUrl } from '../../lib/voice/liveTake';
 import { ProjectFileViewer } from '../agents/BrainFileViewer';
 import { AppApiScope } from '../../context/VaultContext';
 import type { MentionRow, RowAuthor } from './threadsModel';
@@ -65,10 +67,13 @@ export function ThreadFace({ author, size = 36 }: { author: ThreadRowAuthor; siz
  * What a Threads message says and carries, the one piece the feed, the thread panel and the phone's
  * conversation draw: the body made safe HERE and only here (`threadsBody`: a post is data, C1) in the
  * chat's own reading style (`AnswerBody`), then its files as the chat draws them (`AnswerFiles`). A
+ * picture he put in his message (`[Picture 1: <path>]` as the agent reads it) is one of its files. A
  * file, named in the words or attached, is read from the project the post came from and opens there.
  */
-export function ThreadContent({ project, body, mentions = NO_ROWS, files = NO_FILES, title }: {
+export function ThreadContent({ project, attachedProject = project, body, mentions = NO_ROWS, files = NO_FILES, title }: {
   project: string | null;
+  /** Where what he put in the message was saved, when it is not `project`. */
+  attachedProject?: string | null;
   /** The body as its author wrote it: never pre-escaped by a caller. */
   body: string;
   mentions?: readonly MentionRow[];
@@ -76,21 +81,29 @@ export function ThreadContent({ project, body, mentions = NO_ROWS, files = NO_FI
   files?: readonly string[];
   title?: string;
 }) {
-  const shown = useMemo(() => threadsBody(body, mentions), [body, mentions]);
+  const { text, paths: put, voices } = useMemo(() => attachedIn(body), [body]);
+  const shown = useMemo(() => threadsBody(text, mentions), [text, mentions]);
   const paths = useMemo(() => files.map((f) => threadFilePath(f)), [files]);
-  const [open, setOpen] = useState<{ path: string; group: readonly string[] } | null>(null);
+  const [open, setOpen] = useState<{ project: string | null; path: string; group: readonly string[] } | null>(null);
   // Stable: the body's path chips bind it once.
-  const openNamed = useCallback((p: string) => setOpen({ path: threadFilePath(p, true), group: [] }), []);
+  const openNamed = useCallback((p: string) => setOpen({ project, path: threadFilePath(p, true), group: [] }), [project]);
   const inner = (
     <>
       {shown && <AnswerBody reading onOpenFile={openNamed}><MarkdownPreview content={shown} /></AnswerBody>}
-      <AnswerFiles paths={paths} title={title ?? ''} onOpen={(path, group) => setOpen({ path, group })} />
+      <AnswerFiles paths={paths} title={title ?? ''} onOpen={(path, group) => setOpen({ project, path, group })} />
+    </>
+  );
+  const attached = put.length + voices.length > 0 && (
+    <>
+      {voices.map((ref, i) => <SentMediaChip key={`${ref}:${i}`} media="voice" src={ref === 'words' ? undefined : takeAudioUrl(ref, attachedProject)} />)}
+      <AnswerFiles paths={put} title={title ?? ''} onOpen={(path, group) => setOpen({ project: attachedProject, path, group })} />
     </>
   );
   return (
     <>
       {project ? <AppApiScope vault={project}>{inner}</AppApiScope> : inner}
-      {open && <ProjectFileViewer project={project} path={open.path} group={open.group} onClose={() => setOpen(null)} />}
+      {attached && (attachedProject ? <AppApiScope vault={attachedProject}>{attached}</AppApiScope> : attached)}
+      {open && <ProjectFileViewer project={open.project} path={open.path} group={open.group} onClose={() => setOpen(null)} />}
     </>
   );
 }
@@ -103,7 +116,7 @@ export function ThreadContent({ project, body, mentions = NO_ROWS, files = NO_FI
  * (the Mac, the tablet) the row has no gesture and no extra markup.
  */
 export function ThreadPostMessage({
-  author, at, title, body, mentions = NO_ROWS, files, footer, priority = false, unread = false, selected = false, seen, onOpen, testId, itemId, children, actions, sub,
+  author, at, title, body, attachedProject, mentions = NO_ROWS, files, footer, priority = false, unread = false, selected = false, seen, onOpen, testId, itemId, children, actions, sub,
 }: {
   author: ThreadRowAuthor;
   /** hh:mm, already formatted. */
@@ -111,6 +124,8 @@ export function ThreadPostMessage({
   title?: string;
   /** The body as its author wrote it: never pre-escaped by a caller. */
   body: string;
+  /** Where his attached things were saved, when it is not the author's project (`FeedPost.attachedIn`). */
+  attachedProject?: string;
   /** The thread's mention rows, so `@<token>` draws as its chip. */
   mentions?: readonly MentionRow[];
   files?: readonly string[];
@@ -172,7 +187,7 @@ export function ThreadPostMessage({
         {who}
         {sub}
         {title && <div className="th-title" data-testid="threads-post-title">{title}</div>}
-        <ThreadContent project={author.project ?? null} body={body} mentions={mentions} files={files} title={title} />
+        <ThreadContent project={author.project ?? null} attachedProject={attachedProject} body={body} mentions={mentions} files={files} title={title} />
         {footer}
         {children}
       </div>

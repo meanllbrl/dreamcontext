@@ -14,6 +14,7 @@
  */
 import { keep, readKept } from './keptAnswer';
 import { api } from '../api/client';
+import { coerceThreadsPlace, type ThreadsPlace } from '../../../src/lib/threads/place.js';
 
 /** Which surface the launcher opens on. */
 export type LauncherView = 'space' | 'list';
@@ -112,11 +113,13 @@ export interface LayoutPrefs {
   teamListWidth: number | null;
   /** The Threads thread panel's dragged width (null or 0 = the default); `threadPanelWidth.ts` reads it. */
   threadPanelWidth: number | null;
+  /** Where Threads was left: its list, filters and open thread (`ThreadsInstance`). */
+  threadsPlace: ThreadsPlace | null;
   /** Projects whose Team list leaves out teammates' members (view only, this Mac). */
   teamHideTeammates: string[];
 }
 
-const NO_LAYOUT: LayoutPrefs = { lastVault: null, projectOrder: [], drawerExpanded: [], hiddenProjects: [], drawerWidth: null, drawerOpen: null, teamListWidth: null, threadPanelWidth: null, teamHideTeammates: [] };
+const NO_LAYOUT: LayoutPrefs = { lastVault: null, projectOrder: [], drawerExpanded: [], hiddenProjects: [], drawerWidth: null, drawerOpen: null, teamListWidth: null, threadPanelWidth: null, threadsPlace: null, teamHideTeammates: [] };
 
 /** What "never chosen" means since W3: the new shell. Re-exported by `uxMode.ts` as
  *  `DEFAULT_SHELL`; kept here so the Settings row and the gate cannot disagree. */
@@ -147,6 +150,7 @@ function applyServerPrefs(raw: Record<string, unknown>): void {
     drawerOpen: typeof raw.drawerOpen === 'boolean' ? raw.drawerOpen : null,
     teamListWidth: typeof raw.teamListWidth === 'number' ? raw.teamListWidth : null,
     threadPanelWidth: typeof raw.threadPanelWidth === 'number' ? raw.threadPanelWidth : null,
+    threadsPlace: coerceThreadsPlace(raw.threadsPlace),
     teamHideTeammates: names(raw.teamHideTeammates),
   };
 }
@@ -230,10 +234,13 @@ export async function fetchShellMode(): Promise<ShellPref> {
 
 /** A device shell (the tunnel, a phone on the laptop listener) drives another machine's project
  *  set: its layout lives in memory for this page only, never read from or written to the Mac's
- *  file. Set by `uxMode.settleShellMode`, which owns the answer (one import direction). */
+ *  file. Where Threads was left there is kept in the device's own storage, so it outlives a reopen
+ *  and never moves the Mac's. Set by `uxMode.settleShellMode`, which owns the answer (one import direction). */
 let deviceShellPrefs = false;
+const DEVICE_THREADS_PLACE = 'device-threads-place';
 export function markDeviceShellPrefs(): void {
   deviceShellPrefs = true;
+  layout = { ...layout, threadsPlace: coerceThreadsPlace(readKept(DEVICE_THREADS_PLACE)) };
   pendingLayout = {};
   if (layoutTimer) clearTimeout(layoutTimer);
   layoutTimer = null;
@@ -294,8 +301,10 @@ export function writeLayoutPrefs(partial: Partial<LayoutPrefs>): void {
   // The kept copy mirrors every write, so the next window (or a reload) opens on it.
   const kept = readKept<Record<string, unknown>>(KEPT_PREFS);
   if (kept && !deviceShellPrefs) keep(KEPT_PREFS, { ...kept, ...layoutToRaw(partial) });
-  // A device shell keeps its layout in memory only, except the project order (shared, above).
+  // A device shell keeps its layout in memory only, except the project order (shared, above) and
+  // where Threads was left (its own).
   if (deviceShellPrefs) {
+    if (partial.threadsPlace) keep(DEVICE_THREADS_PLACE, partial.threadsPlace);
     if (partial.projectOrder) writeDeviceProjectOrder(partial.projectOrder);
     return;
   }
