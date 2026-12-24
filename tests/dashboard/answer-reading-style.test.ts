@@ -106,11 +106,13 @@ describe("a message's files go to the chat's own parts", () => {
     const g = answerFileGroups(files, false);
     expect(g.group.map((x) => x.path)).toEqual(['a/1.png', 'a/2.JPG']);
     expect(g.media).toEqual(['a/clip.mp4', 'a/voice.mp3']);
+    expect(g.pages).toEqual([]);
     expect(g.chips.map((x) => [x.path, x.kind])).toEqual([['a/report.pdf', 'pdf'], ['a/plan.excalidraw.md', 'board'], ['a/page.html', 'html'], ['a/notes.md', 'doc']]);
   });
-  it('the glass phone: a PDF, a board and a page sit with the pictures, as under a Super answer there', () => {
+  it('the glass phone: a PDF and a board sit with the pictures, a page is a row that names it', () => {
     const g = answerFileGroups(files, true);
-    expect(g.group.map((x) => x.path)).toEqual(['a/1.png', 'a/report.pdf', 'a/2.JPG', 'a/plan.excalidraw.md', 'a/page.html']);
+    expect(g.group.map((x) => x.path)).toEqual(['a/1.png', 'a/report.pdf', 'a/2.JPG', 'a/plan.excalidraw.md']);
+    expect(g.pages).toEqual(['a/page.html']);
     expect(g.chips.map((x) => x.path)).toEqual(['a/notes.md']);
   });
   it('a picture that did not load keeps its room in the group and says so there', () => {

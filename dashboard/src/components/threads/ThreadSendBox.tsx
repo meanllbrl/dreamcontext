@@ -13,7 +13,7 @@ import { useThreadSay } from '../../hooks/useThreads';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
 import type { ThreadMentions } from './MentionPicker';
 import { boxReadyForQuotes, withoutQuotes } from './threadQuote';
-import { boxAtRest, dropMessage, sendAgain, sendFailed, sendLanded, sendStarted, subscribeOutbox, useFailed, voiceLeftBehind, type SendPlace, type SentMessage } from './threadOutbox';
+import { boxAtRest, dropMessage, keptAnswer, sendAgain, sendFailed, sendLanded, sendStarted, subscribeOutbox, useFailed, useSending, voiceLeftBehind, type SendPlace, type SentMessage } from './threadOutbox';
 import { SAY_TEXT_MAX, bindIntent, intentFor, rememberMentions, sayErrorKey, sayMentions, type HandoffIntent, type PendingIntent } from './threadsModel';
 
 /** The Composer's own send arrow (never Stop, never the phone recorder's send). */
@@ -29,7 +29,7 @@ const LONG_PRESS_MS = 450;
  * targets are not loaded, stops the send with a note and keeps the draft. What becomes of a send is
  * the outbox's (`threadOutbox`), never this box's: he may have gone back before the server answers.
  */
-export function ThreadSendBox({ place, about, project = null, scratchId, title, mentions, loaded, who, to, placeholder, onRecent, onSent, next, onRest, testId, children }: {
+export function ThreadSendBox({ place, about, project = null, scratchId, title, mentions, loaded, who, to, placeholder, onRecent, onSent, next, onRest, ask = false, onAnswered, testId, children }: {
   place: SendPlace;
   /** The post `place` names, for a box that can move: a message that did not go says it. */
   about?: string;
@@ -56,6 +56,11 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
   next?: string;
   /** The box holds nothing of his (`boxAtRest`): the ONLY moment `place` may change. */
   onRest?: () => void;
+  /** The post waits on his yes (the phone's thread): Yes and No stand over the box. Each is a reply
+   *  under the post, sent the way his typed one goes, so one that did not go waits with its reason. */
+  ask?: boolean;
+  /** The server took a message of his under this post (the post's ref), said even once he left the box. */
+  onAnswered?: (ref: string) => void;
   testId: string;
   /** Above the box (an error note about the targets). */
   children?: React.ReactNode;
@@ -71,8 +76,8 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
   useEffect(() => (boxVault == null ? undefined : boxReadyForQuotes(scratchId)), [scratchId, boxVault]);
   // The intent the Send ▾ menu chose, bound to the message it was chosen for (see bindIntent).
   const pendingRef = useRef<PendingIntent | null>(null);
-  const live = useRef({ rows: mentions.rows, loaded, place, about, to, title });
-  live.current = { rows: mentions.rows, loaded, place, about, to, title };
+  const live = useRef({ rows: mentions.rows, loaded, place, about, to, title, onAnswered });
+  live.current = { rows: mentions.rows, loaded, place, about, to, title, onAnswered };
   const hostRef = useRef<ReturnType<typeof useAgentThreadHost> | null>(null);
   // The Send ▾ menu: whatever sends (a tap on the arrow, Enter, a menu row) closes it.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -86,7 +91,7 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
     // The promise, never `mutate`'s own callbacks: those are dropped when the box unmounts, and for
     // every send but the last one.
     say.mutateAsync({ ...m.place, sayId: m.id, text: m.text, intent: m.intent, ...(m.mentions.length > 0 ? { mentions: [...m.mentions] } : {}) }).then(
-      (r) => { sendLanded(m.id); if (r.ref) onSentRef.current?.(r.ref); onLanded?.(); },
+      (r) => { sendLanded(m.id); if (r.ref) onSentRef.current?.(r.ref); if ('ref' in m.place) live.current.onAnswered?.(m.place.ref); onLanded?.(); },
       (err: unknown) => { sendFailed(m.id, sayErrorKey(err)); },
     );
   }, [say]);
@@ -128,6 +133,16 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
     retry: (id: string) => { const m = sendAgain(id); if (m) deliver(m); },
     remove: dropMessage,
   }), [deliver]);
+  const askedRef = ask && 'ref' in place ? place.ref : null;
+  const sending = useSending(askedRef);
+  const answers = [t('threads.yes.yes'), t('threads.yes.no')];
+  /** Yes or No. The same word pressed again is the message that waits, never a second one (the server
+   *  may have it already); the other word is a new message, and the first stays in sight. */
+  const answer = (word: string) => {
+    const kept = askedRef === null ? null : keptAnswer(askedRef, word);
+    if (kept) unsentActions.retry(kept);
+    else send(word, true);
+  };
   // What only this box knows of what he holds: a take in the microphone, a finger on the box.
   const handRef = useRef({ take: false, press: false });
   const askRest = useRef<() => void>(() => {});
@@ -314,6 +329,19 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
     <div className="th-cmpwrap chat-pane" ref={cmpRef} data-testid={testId} data-phone-cmp={glass ? 'true' : undefined}
       data-open={glass && (boxOpen || menuOpen) ? 'true' : undefined}>
       {children}
+      {ask && (
+        <div className="th-askbar" role="group" aria-label={t('threads.kind.needs-yes')} data-testid="threads-ask-bar">
+          <small>{t('threads.kind.needs-yes')}</small>
+          <div>
+            {answers.map((word, i) => (
+              <button key={i} type="button" className={`pg-filter-chip${i === 0 ? ' pg-filter-chip--on' : ''}`} disabled={sending}
+                onClick={() => answer(word)} data-testid={i === 0 ? 'threads-ask-yes' : 'threads-ask-no'}>
+                <span className="pg-filter-chip-l">{word}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {menuOpen && (
         <div className="th-popover th-sendmenu" role="menu" data-testid="threads-send-menu">
           <button type="button" role="menuitem" className="th-mi is-on" onClick={() => sendWith('job')} data-testid="threads-send-job">

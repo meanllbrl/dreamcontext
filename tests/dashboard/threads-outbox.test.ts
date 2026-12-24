@@ -244,3 +244,31 @@ describe('he writes while a message of his is on its way', () => {
     expect(chat).not.toMatch(/target\.ref !== newest\.ref && \(/);
   });
 });
+
+describe('an answer to a question is one message (soru-2)', () => {
+  const say = (text: string, ref = 'orchard:p1', intent: 'job' | 'fyi' = 'job') => ({ text, place: { ref }, where: 'Atlas', intent, mentions: [] });
+  beforeEach(async () => { disk.clear(); full = false; await reload(); });
+  it('the same answer that was not heard of goes again as itself, from whichever box it left', () => {
+    const id = m.sendStarted(BOX, say('Yes'));
+    expect(m.keptAnswer('orchard:p1', 'Yes')).toBeNull();
+    expect(m.readSending('orchard:p1')).toBe(true);
+    expect(m.readSending('orchard:p2')).toBe(false);
+    expect(m.readSending(null)).toBe(false);
+    m.sendFailed(id, 'why');
+    expect(m.readSending('orchard:p1')).toBe(false);
+    expect(m.keptAnswer('orchard:p1', 'Yes')).toBe(id);
+    expect(m.keptAnswer('orchard:p1', 'No')).toBeNull();
+    expect(m.keptAnswer('orchard:p2', 'Yes')).toBeNull();
+    expect(m.sendAgain(id)?.id).toBe(id);
+  });
+  it('an FYI of the same word is another message', () => {
+    m.sendFailed(m.sendStarted(BOX, say('Yes', 'orchard:p1', 'fyi')), 'why');
+    expect(m.keptAnswer('orchard:p1', 'Yes')).toBeNull();
+  });
+  it('Yes and No never let go of a message by themselves, and a send with no signal fails at once', () => {
+    const answer = /const answer = \(word: string\) => \{[\s\S]*?\n  \};/.exec(src('ThreadSendBox.tsx'))![0];
+    expect(answer).toMatch(/keptAnswer\(askedRef, word\)/);
+    expect(answer).not.toMatch(/dropMessage/);
+    expect(src('../../hooks/useThreads.ts')).toMatch(/mutationFn: threadsWrite\.say,[\s\S]{0,140}networkMode: 'always'/);
+  });
+});

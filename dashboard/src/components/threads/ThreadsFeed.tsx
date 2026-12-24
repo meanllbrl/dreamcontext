@@ -208,6 +208,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
                 attachedProject={post.attachedIn}
                 files={post.files}
                 priority={post.priority === 'priority'}
+                asks={post.postKind === 'needs-yes'}
                 unread={post.unread}
                 seen={{ ref: post.ref, lastId: post.lastId }}
                 selected={post.ref === selectedRef}

@@ -217,6 +217,8 @@ export function useThreadSay() {
   const invalidate = useInvalidateThreads();
   return useMutation({
     mutationFn: threadsWrite.say,
+    // With no signal it fails at once and says so (the outbox keeps it), never waits unsaid.
+    networkMode: 'always',
     onSettled: invalidate,
   });
 }

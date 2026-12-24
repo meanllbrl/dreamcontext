@@ -10,7 +10,6 @@ import { useThreadMentions } from './MentionPicker';
 import { ThreadSendBox } from './ThreadSendBox';
 import { boxAtRest } from './threadOutbox';
 import { threadBucketHost } from '../agents/agentsChannelHost';
-import { NeedsYesCard, type YesWord } from './NeedsYesCard';
 import { ThreadFace, ThreadPostMessage, type ThreadRowActions } from './ThreadMessage';
 import { PostFooter } from './ThreadsFeed';
 import { dayLabel, hhmm, ownerAuthor, rowAuthor, unreadSignature, type ChannelSummary, type FeedAuthor, type FeedPost, type QuestionState } from './threadsModel';
@@ -32,9 +31,10 @@ export interface RowSubject { ref: string; author: FeedAuthor | null; project: s
  * the bottom). An inline reply says which post it answers. A press on a row opens that post's thread.
  * A post on screen long enough goes read (the feed's own seen rule), so the badge and the tab count
  * drop at once and the Mac shows them read. The box answers the newest post (the thread's own send
- * path); the header's chat button opens the agent's own chat. A post waiting on his yes keeps its card.
+ * path); the header's chat button opens the agent's own chat. A post waiting on his yes says so under
+ * it, and is answered in its thread or from the box.
  */
-export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watching, yes, questions, actionsOf }: {
+export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watching, questions, onAnswered, actionsOf }: {
   row: ThreadsAgentRow;
   channels: readonly ChannelSummary[];
   onBack(): void;
@@ -46,15 +46,8 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
   questions: ReadonlyMap<string, QuestionState>;
   /** A row's swipe and long press. */
   actionsOf(subject: RowSubject): ThreadRowActions;
-  /** The Yes / No card's state, held by the window (it outlives this screen). */
-  yes: {
-    post: FeedPost | null;
-    sent: YesWord | null;
-    pending: boolean;
-    error: string | null;
-    onAnswer(post: FeedPost, word: YesWord): void;
-    onDone(): void;
-  };
+  /** The server took his words under a post. */
+  onAnswered(ref: string): void;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -90,7 +83,6 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
   // Who the box reaches is the server's answer: another agent he gave a job under that post is named.
   const who = replyName(row.name, target ? superInstead(target) : undefined, targetsQ.data?.replyTo);
   const now = new Date();
-  const waiting = yes.post && row.posts.some((p) => p.ref === yes.post!.ref) ? yes.post : null;
   const repliedTo = (ref: string): ReactNode => {
     const p = byRef.get(ref);
     if (!p) return null;
@@ -112,10 +104,6 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
         )}
         labels={{ back: t('threads.back'), search: '', closeSearch: '', info: row.name }}
       />
-      {waiting && (
-        <NeedsYesCard key={waiting.ref} post={waiting} channels={channels} sent={yes.sent} pending={yes.pending} error={yes.error}
-          onAnswer={(word) => yes.onAnswer(waiting, word)} onOpen={() => onThread(waiting.ref)} onDone={yes.onDone} />
-      )}
       <div className="th-main-body">
         <div className="th-pchat-stream" ref={scrollRef} data-testid="threads-chat-stream"
           onScroll={onScroll}>
@@ -132,6 +120,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
                     author={rowAuthor(p.author, p.project, t)} at={hhmm(p.at)}
                     title={p.titleInBody ? undefined : p.title} body={p.body} attachedProject={p.attachedIn} files={p.files}
                     priority={p.priority === 'priority'}
+                    asks={p.postKind === 'needs-yes'}
                     unread={!!seen} seen={seen && { ref: seen.ref, lastId: seen.last }}
                     onOpen={() => onThread(p.ref)}
                     actions={actionsOf({ ref: p.ref, author: p.author, project: p.project, text: postText(p) })}
@@ -155,7 +144,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
           <ThreadSendBox place={{ ref: target.ref }} about={titleOf(target)} project={target.project} scratchId={bucket} title={row.name}
             mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={superInstead(target)}
             placeholder={t('threads.chat.reply').replace('{name}', who)}
-            onRecent={() => setRecentKey((k) => k + 1)} next={newest?.ref} onRest={onRest} testId="threads-chat-composer">
+            onRecent={() => setRecentKey((k) => k + 1)} next={newest?.ref} onRest={onRest} onAnswered={onAnswered} testId="threads-chat-composer">
             <p className="th-note th-answering" data-testid="threads-chat-answering">{t('threads.chat.answering').replace('{title}', titleOf(target))}</p>
           </ThreadSendBox>
         )}

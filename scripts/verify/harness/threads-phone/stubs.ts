@@ -57,7 +57,15 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (path.startsWith('/api/threads/say') && w.__sayDelay) await new Promise((r) => setTimeout(r, Number(w.__sayDelay)));
   if (path.startsWith('/api/threads/say') && w.__failSay) return json({ error: 'write_failed' }, 500);
-  if (path.startsWith('/api/threads/say')) { const b = JSON.parse(String(init?.body ?? 'null')); said.push(b); say(b); return json({ ok: true, handoffs: [] }, 202); }
+  if (path.startsWith('/api/threads/say')) { const b = JSON.parse(String(init?.body ?? 'null'));
+    // One id is taken once, as the server does (say-once.ts); `window.__sayIds` is every send that arrived.
+    const ids = ((w.__sayIds as string[] | undefined) ?? (w.__sayIds = [])) as string[];
+    if (!b?.sayId || !ids.includes(b.sayId)) { said.push(b); say(b); }
+    ids.push(b?.sayId);
+    // `window.__loseSay = true`: the server took it, its answer was lost on the way.
+    if (w.__loseSay) throw new TypeError('Failed to fetch');
+    return json({ ok: true, handoffs: [] }, 202);
+  }
   // `?view=window` (telefon A): the whole Threads window over a sample feed.
   if (path.startsWith('/api/threads/unread')) return params.get('fail') === 'unread' && !w.__feedOk ? json({ error: 'read_failed' }, 500) : json(unreadNow());
   if (path.startsWith('/api/threads/read')) {
@@ -72,6 +80,8 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   // `window.__feedOk = true` mends it (the Retry).
   const fail = w.__feedOk ? null : params.get('fail');
   if (path === '/api/threads' || path.startsWith('/api/threads?')) {
+    // `window.__feedDown = true`: the feed cannot be read for now.
+    if (w.__feedDown) return json({ error: 'read_failed' }, 500);
     if (fail === 'cold') return new Promise<Response>(() => {});
     if (fail === 'feed') return json({ error: 'read_failed' }, 500);
     if (fail === 'project') return json({ ...feedFor(new URL(url, location.href).searchParams), failed: ['harbor'] });

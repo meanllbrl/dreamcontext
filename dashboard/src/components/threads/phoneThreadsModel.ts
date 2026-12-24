@@ -12,7 +12,7 @@
  */
 import { foldCase, highlight } from '../sleepy/phoneList';
 import {
-  channelDisplay, initials, isHidden, localDay, postChannel, questionStates, stillAsks, tintSlot,
+  channelDisplay, initials, isHidden, localDay, openQuestions, postChannel, questionStates, stillAsks, tintSlot,
   type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply, type QuestionState, type UnreadSummary,
 } from './threadsModel';
 
@@ -198,6 +198,8 @@ export function threadsByAgent(posts: readonly FeedPost[], states: ReadonlyMap<s
 export interface HomeDm extends ThreadsAgentRow { badge: number }
 export interface HomeChannel { id: string; name: string; unread: number }
 export interface HomeModel {
+  /** Every question that waits on his yes, newest first. */
+  asks: FeedPost[];
   /** Agents with a badge, newest activity first; an agent here is not drawn again in `dms`. */
   unreadDms: HomeDm[];
   /** Every open channel, in the server's order (as on the Mac). */
@@ -222,12 +224,14 @@ export function homeModel(
   const known = summary?.channels ?? [];
   // Before the summary comes, a channel's own post is still a channel's, never an agent's badge.
   const inChannel = (p: FeedPost): boolean => (summary ? postChannel(p, known) !== null : !!p.channel && !p.channelArchived);
-  const { rows, total } = threadsByAgent(list, states ?? questionStates(list));
+  const asked = states ?? questionStates(list);
+  const { rows, total } = threadsByAgent(list, asked);
   const dms = rows.map((r): HomeDm => ({ ...r, badge: r.posts.filter((p) => p.unread && !inChannel(p)).length }));
   const perChannel = new Map<string, number>();
   for (const p of list) if (p.unread && p.channel) perChannel.set(p.channel, (perChannel.get(p.channel) ?? 0) + 1);
   const today = localDay(now.toISOString());
   return {
+    asks: openQuestions(list, asked),
     unreadDms: dms.filter((d) => d.badge > 0),
     channels: known.filter((c) => !c.archived).map((c) => ({ id: c.id, name: channelDisplay(c.name), unread: posts ? perChannel.get(c.id) ?? 0 : c.unread })),
     dms: dms.filter((d) => d.badge === 0),
@@ -413,6 +417,36 @@ export function superInstead(post: Pick<FeedPost, 'author' | 'project' | 'runWai
  *  A send that names its target outright (`to`, {@link superInstead}) is never the server's pick. */
 export function replyName(rowName: string, to: string | undefined, replyTo: { name: string; author?: boolean } | null | undefined): string {
   return to || !replyTo || replyTo.author ? rowName : replyTo.name;
+}
+
+/** What Yes and No bring, in the post's own words, and the rest of its body. */
+export interface YesNoMeans { yes: string; no: string; rest: string }
+
+const ANSWER = '(yes|evet|no|hayır|HAYIR)';
+/** `Yes: …`, `**Yes:** …`, `**Yes**: …` and a line that is bold as a whole; a list mark is let go. */
+const MEANS = [
+  new RegExp(`^(?:[-*]\\s+)?\\*\\*${ANSWER}(?:\\s*:\\s*\\*\\*|\\*\\*\\s*:)\\s*(\\S.*)$`, 'i'),
+  new RegExp(`^(?:[-*]\\s+)?\\*\\*${ANSWER}\\s*:\\s*((?:(?!\\*\\*).)+)\\*\\*$`, 'i'),
+  new RegExp(`^(?:[-*]\\s+)?${ANSWER}\\s*:\\s*(\\S.*)$`, 'i'),
+];
+
+function meaning(line: string | undefined): { yes: boolean; says: string } | null {
+  for (const form of MEANS) {
+    const m = form.exec(line?.trim() ?? '');
+    if (m) return { yes: /^(yes|evet)$/i.test(m[1]!), says: m[2]!.trim() };
+  }
+  return null;
+}
+
+/** The two lines a question ends with ("Yes: …", then "No: …", as the posting prompt teaches).
+ *  Anything else is null: the body stays as written, and nothing is made up. */
+export function yesNoMeans(body: string): YesNoMeans | null {
+  const lines = body.replace(/\r\n?/g, '\n').trimEnd().split('\n');
+  const no = meaning(lines.pop());
+  while (lines.length && !lines[lines.length - 1]!.trim()) lines.pop();
+  const yes = meaning(lines.pop());
+  if (!yes?.yes || !no || no.yes) return null;
+  return { yes: yes.says, no: no.says, rest: lines.join('\n').trimEnd() };
 }
 
 /** A face for a row with no photo: its initials on a stable tint (the Threads face rule). */

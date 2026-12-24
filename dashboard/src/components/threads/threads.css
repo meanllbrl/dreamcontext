@@ -339,20 +339,8 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .threads-window[data-phone]:not([data-tab]) .th-stream .th-title { font-size: var(--font-size-base); line-height: 1.3; margin-bottom: 0; }
 /* ...and it stays the small preview it is: the reading size is the thread's. */
 .threads-window[data-phone]:not([data-tab]) .th-stream .answer-reading { --answer-text: var(--font-size-sm); --answer-lh: var(--line-height-relaxed); }
-/* The "Needs your yes" card (C's card): the post waiting on him, Yes / No / Open as strip chips. */
-.threads-window[data-phone] .th-yes {
-  flex: none; margin: 0 16px 8px; padding: 12px 14px; border-radius: var(--radius-xl);
-  border: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent); background: var(--color-warning-subtle);
-}
-.threads-window[data-phone] .th-yes-k { display: block; margin-bottom: 4px; font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); color: var(--color-warning-ink); }
-.threads-window[data-phone] .th-yes-who { display: block; margin-bottom: 4px; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
-.threads-window[data-phone] .th-yes-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-bottom: 10px; font-size: var(--font-size-base); line-height: 1.3; color: var(--color-text); }
-.threads-window[data-phone] .th-yes-row { display: flex; gap: 8px; }
-.threads-window[data-phone] .th-yes-row .pg-filter-chip { flex: 1; height: 44px; justify-content: center; font-size: var(--font-size-base); }
-.threads-window[data-phone] .th-yes-row .pg-filter-chip:disabled { opacity: .5; cursor: default; }
-.threads-window[data-phone] .th-yes.is-sent { border-color: var(--color-border); background: var(--color-bg-secondary); }
-.threads-window[data-phone] .th-yes.is-sent .th-yes-k { color: var(--color-success-ink); }
-.threads-window[data-phone] .th-yes-err { margin: 8px 0 0; font-size: var(--font-size-sm); color: var(--color-error-ink); }
+/* A question lies flat: on the phone its orange is the words "Needs your yes" and the home's dot. */
+.threads-window[data-phone] .th-msg.is-priority[data-asks] { background: none; box-shadow: none; }
 /* The phone's box is the phone chat's box (`data-phone-cmp`, phoneChat.css): docked at the bottom,
    it clears the home indicator itself, so the window adds no bottom inset under it. */
 .threads-window[data-phone]:has(.th-cmpwrap) { padding-bottom: 0; }
@@ -410,7 +398,7 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 body[data-edge-pull] .threads-window[data-tab] :is(.th-stream, .th-pchat-stream, .th-tbody, .th-home-body) { overflow-y: hidden; }
 
 /* ── Phone Threads as Slack's phone app (threads-telefon-slack, mockups 1 to 7) ───────────────
-   The home: search, three shortcuts, the card that waits on him, then sections of 44 px rows. */
+   The home: search, three shortcuts, the questions that wait on him, then sections of 44 px rows. */
 .threads-window[data-tab] .th-home-search { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; }
 .threads-window[data-tab] .th-home-search .pg-search { flex: 1; min-width: 0; }
 .threads-window[data-tab] .th-home-search[data-searching] { padding-top: calc(env(safe-area-inset-top, 0px) + 6px); border-bottom: 1px solid var(--color-border); }
@@ -430,7 +418,6 @@ body[data-edge-pull] .threads-window[data-tab] :is(.th-stream, .th-pchat-stream,
 .threads-window[data-tab] .th-tile-tx small { font-size: var(--font-size-xs); line-height: 1.4; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .threads-window[data-tab] .th-tile.is-hot { background: var(--color-accent-soft); border-color: transparent; color: var(--color-accent-ink); }
 .threads-window[data-tab] .th-tile.is-hot small { color: var(--color-text); font-weight: var(--font-weight-semibold); }
-.threads-window[data-tab] .th-home .th-yes { margin-bottom: 12px; }
 .threads-window[data-tab] .th-hsec { border-top: 1px solid var(--color-border); padding: 4px 0 8px; }
 .threads-window[data-tab] .th-hsec-h { display: flex; align-items: center; }
 .threads-window[data-tab] .th-hsec-b {
@@ -448,14 +435,27 @@ body[data-edge-pull] .threads-window[data-tab] :is(.th-stream, .th-pchat-stream,
 .threads-window[data-tab] .th-hrow.is-unread, .threads-window[data-tab] .th-hrow.is-unread .th-hrow-hash { color: var(--color-text); }
 .threads-window[data-tab] .th-hrow.is-unread .th-hrow-n { font-weight: var(--font-weight-bold); }
 .threads-window[data-tab] .th-hrow-ask { flex: none; font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); color: var(--color-warning-ink); }
+/* A question that waits on him: whose, where and when, small; the question itself under it. */
+.threads-window[data-tab] .th-hsec-n { margin-left: 6px; font-weight: var(--font-weight-bold); font-variant-numeric: tabular-nums; color: var(--color-warning-ink); }
+.threads-window[data-tab] .th-ask { display: flex; gap: 12px; width: 100%; padding: 8px 16px; text-align: left; }
+.threads-window[data-tab] .th-ask-t { flex: 1; min-width: 0; }
+.threads-window[data-tab] .th-ask-w { display: flex; align-items: baseline; gap: 5px; font-size: var(--font-size-sm); line-height: 20px; white-space: nowrap; color: var(--color-text-tertiary); }
+.threads-window[data-tab] .th-ask-w :is(b, span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.threads-window[data-tab] .th-ask-w b { font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); }
+.threads-window[data-tab] .th-ask-w time { flex: none; }
+.threads-window[data-tab] .th-ask-q {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; margin-top: 2px;
+  font-size: var(--chat-reading-size); line-height: 22px; font-weight: var(--font-weight-semibold); color: var(--color-text); overflow-wrap: anywhere;
+}
+.threads-window[data-tab] .th-ask-o { flex: none; align-self: center; width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--color-warning); }
 .threads-window[data-tab] .th-hbadge {
   min-width: 24px; height: 20px; padding: 0 7px; border-radius: var(--radius-full); flex: none;
   display: inline-flex; align-items: center; justify-content: center; font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); font-variant-numeric: tabular-nums;
   background: var(--color-accent-strong, var(--color-accent)); color: var(--color-accent-text);
 }
-.threads-window[data-tab] :is(.th-tile, .th-hrow, .th-hsec-b, .th-hsec-add, .th-result) { -webkit-tap-highlight-color: transparent; }
-.threads-window[data-tab] :is(.th-hrow, .th-hsec-b, .th-hsec-add, .th-result):active { background: color-mix(in srgb, var(--color-text) 7%, transparent); }
-.threads-window[data-tab] :is(.th-tile, .th-hrow, .th-hsec-b, .th-hsec-add, .th-result):focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.threads-window[data-tab] :is(.th-tile, .th-hrow, .th-ask, .th-hsec-b, .th-hsec-add, .th-result) { -webkit-tap-highlight-color: transparent; }
+.threads-window[data-tab] :is(.th-hrow, .th-ask, .th-hsec-b, .th-hsec-add, .th-result):active { background: color-mix(in srgb, var(--color-text) 7%, transparent); }
+.threads-window[data-tab] :is(.th-tile, .th-hrow, .th-ask, .th-hsec-b, .th-hsec-add, .th-result):focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
 .threads-window[data-tab] .th-home .pg-skel-row { height: 44px; }
 .threads-window[data-tab] .th-home .pg-skel-c { width: 28px; height: 28px; border-radius: var(--radius-sm); }
 .threads-window[data-tab] .th-home .pg-skel-b i + i { display: none; }
