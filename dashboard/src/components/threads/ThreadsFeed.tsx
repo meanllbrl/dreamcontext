@@ -4,7 +4,7 @@ import { useI18n } from '../../context/I18nContext';
 import { ThreadFace, ThreadPostMessage, type ThreadRowAuthor } from './ThreadMessage';
 import {
   channelDisplay, handedLine, hhmm, initials, isHidden, kindLabel, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
-  firstUnreadRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply,
+  firstUnreadRef, justSentRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply,
 } from './threadsModel';
 import { useUnreadLanding } from '../../hooks/useChatScroller';
 import { SelectionScope } from '../sleepy/chat/SelectionBar';
@@ -124,12 +124,14 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   const seenRefs = useRef(new Set<string>());
   const held = useRef(new Map<string, FeedPost>());
   const newRef = useRef<string | null>(null);
+  const sentBefore = useRef(sentRef);
   const epochRef = useRef(viewEpoch);
   if (epochRef.current !== viewEpoch) {
     epochRef.current = viewEpoch;
     seenRefs.current.clear();
     held.current.clear();
     newRef.current = null;
+    sentBefore.current = sentRef;
   }
   // Seen on screen = read (no click): the unread rows in view long enough go read in one batch.
   useSeenPosts(scrollRef, onSeen && watching ? unreadSignature(posts) : '', (batch: SeenItem[]) => {
@@ -151,7 +153,7 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   // Each opening lands on the "New" line, else at the newest end; later a new post follows only
   // if he was at the bottom (the one opening, shared with the phone conversation), or it is the
   // message he just sent from the box below.
-  const sent = sentRef && posts.some((p) => p.ref === sentRef) ? sentRef : null;
+  const sent = justSentRef(sentRef, sentBefore.current, posts);
   const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, sent });
   const selection = useMemo(() => ({
     canComment: (id: string | null) => !!onComment && shown.some((p) => p.ref === id),

@@ -1,9 +1,11 @@
 /** Comment / Copy on selected words in Threads (owner 2026-12-24). */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { threadBoxId, threadQuoteAttachment, withoutQuotes } from '../../dashboard/src/components/threads/threadQuote.js';
-import { mentionRows, sayMentions } from '../../dashboard/src/components/threads/threadsModel.js';
+import { boxReadyForQuotes, quoteIntoThread, threadBoxId, threadQuoteAttachment, withoutQuotes } from '../../dashboard/src/components/threads/threadQuote.js';
+import { bindIntent, intentFor, mentionRows, sayMentions } from '../../dashboard/src/components/threads/threadsModel.js';
+import { insertTokenAt, refToken } from '../../dashboard/src/components/sleepy/chat/composerRefs.js';
+import { composeOutgoing, readScratch } from '../../dashboard/src/components/sleepy/chat/composerScratch.js';
 
 const src = (rel: string) => readFileSync(join(__dirname, '../../dashboard/src', rel), 'utf8');
 
@@ -35,6 +37,35 @@ describe('selected words in Threads', () => {
     expect(threadBoxId('orchard:_super:x')).toBe('threads:orchard:_super:x');
     expect(src('components/threads/ThreadPanel.tsx')).toContain('scratchId={`threads:${threadRef}`}');
     expect(src('components/threads/ThreadsInstance.tsx')).toContain('open(ref); quoteIntoThread(ref, who, at, selected);');
+  });
+
+  it('a quote sent as FYI goes as FYI, with words or alone', () => {
+    const att = threadQuoteAttachment('Super Agent', '11:53', 'the cover is wrong')!;
+    const quoted = insertTokenAt('', 0, refToken(att)).draft;
+    const draft = `${quoted}good to know`;
+    const text = composeOutgoing(draft, [att], null, (p) => p, {}).message;
+    expect(text).toContain('> Super Agent, 11:53');
+    expect(text).not.toContain(draft);
+    expect(intentFor(text, bindIntent('fyi', draft, 1), 2)).toBe('fyi');
+    expect(intentFor('something else', bindIntent('fyi', draft, 1), 2)).toBe('job');
+    // With nothing to send yet, the press binds nothing: his next Enter is a job again.
+    expect(src('components/threads/ThreadSendBox.tsx')).toMatch(/if \(!disc\?\.classList\.contains\('is-enabled'\)\) \{ pendingRef\.current = null; return; \}\n\s+pendingRef\.current = bindIntent/);
+    expect(intentFor(composeOutgoing(quoted, [att], null, (p) => p, {}).message, bindIntent('fyi', quoted, 1), 2)).toBe('fyi');
+  });
+
+  it('waits for the box to take its kept draft back before it goes in', () => {
+    vi.useFakeTimers();
+    try {
+      const box = threadBoxId('orchard:_super:kept');
+      quoteIntoThread('orchard:_super:kept', 'Super Agent', '11:53', 'the cover is wrong');
+      expect(readScratch(box).attachments).toHaveLength(0);
+      const leave = boxReadyForQuotes(box);
+      expect(readScratch(box).attachments).toHaveLength(1);
+      quoteIntoThread('orchard:_super:kept', 'Super Agent', '11:54', 'the line is cut');
+      expect(readScratch(box).attachments).toHaveLength(2);
+      leave();
+    } finally { vi.clearAllTimers(); vi.useRealTimers(); }
+    expect(src('components/threads/ThreadSendBox.tsx')).toContain('boxVault == null ? undefined : boxReadyForQuotes(scratchId)');
   });
 
   it('a name inside the quote names no one; one he types does', () => {

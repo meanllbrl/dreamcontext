@@ -10,7 +10,7 @@ import { useI18n } from '../../context/I18nContext';
 import { useThreadSay } from '../../hooks/useThreads';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
 import type { ThreadMentions } from './MentionPicker';
-import { withoutQuotes } from './threadQuote';
+import { boxReadyForQuotes, withoutQuotes } from './threadQuote';
 import { bindIntent, intentFor, rememberMentions, sayErrorKey, sayMentions, type HandoffIntent, type PendingIntent } from './threadsModel';
 
 /** The Composer's own send arrow (never Stop, never the phone recorder's send). */
@@ -61,6 +61,8 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
   // would keep a second copy of the draft and bring a sent message back when it changed again.
   const [boxVault, setBoxVault] = useState<string | null>(() => project ?? outerVault);
   useEffect(() => { if (boxVault == null && (project ?? outerVault)) setBoxVault(project ?? outerVault); }, [boxVault, project, outerVault]);
+  // The Composer's own effects (it takes the kept draft back) run before this one.
+  useEffect(() => (boxVault == null ? undefined : boxReadyForQuotes(scratchId)), [scratchId, boxVault]);
   // The intent the Send ▾ menu chose, bound to the message it was chosen for (see bindIntent).
   const pendingRef = useRef<PendingIntent | null>(null);
   const live = useRef({ rows: mentions.rows, loaded, place, to });
@@ -204,9 +206,11 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
   const sendWith = (intent: HandoffIntent) => {
     setMenuOpen(false);
     swallowRef.current = false;
-    pendingRef.current = bindIntent(intent, composer.host.getModel().draft, Date.now());
     const disc = cmpRef.current?.querySelector<HTMLButtonElement>(SEND_DISC);
-    disc?.click();
+    // Nothing to send (a quote with no words yet): nothing is bound, or his next Enter would carry it.
+    if (!disc?.classList.contains('is-enabled')) { pendingRef.current = null; return; }
+    pendingRef.current = bindIntent(intent, composer.host.getModel().draft, Date.now());
+    disc.click();
   };
 
   const composerEl = (

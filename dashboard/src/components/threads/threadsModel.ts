@@ -8,6 +8,7 @@
 
 import type { PeerMention } from '../../lib/agentComposer';
 import { mentionWords } from './threadsBody';
+import { parseRefTokens, stripTokens } from '../sleepy/chat/composerRefs';
 import type { AgentFace } from '../../../../src/lib/agents/figure.js';
 
 // ─── Wire types (mirrors of src/lib/threads/feed.ts and src/lib/automations/types.ts) ────────
@@ -613,9 +614,29 @@ export function bindIntent(intent: HandoffIntent, draft: string, now: number): P
   return intent === 'job' || !text ? null : { intent, draft: text, at: now };
 }
 
+/** His own words in a draft, chip by chip (pure): a chip's token leaves as other text (a quote as
+ *  its `> ...` lines, a picture as its path), so only the words around it can be found again. */
+function draftWords(draft: string): string[] {
+  const out: string[] = [];
+  let at = 0;
+  for (const s of [...parseRefTokens(draft), null]) {
+    const part = stripTokens(draft.slice(at, s ? s.start : draft.length)).trim();
+    if (part) out.push(part);
+    if (s) at = s.end;
+  }
+  return out;
+}
+
 /** The intent a sent text carries: the bound one when this is the message it was bound to. */
 export function intentFor(text: string, pending: PendingIntent | null, now: number): HandoffIntent {
-  return pending && now - pending.at <= PENDING_INTENT_MS && text.includes(pending.draft) ? pending.intent : 'job';
+  return pending && now - pending.at <= PENDING_INTENT_MS && draftWords(pending.draft).every((w) => text.includes(w)) ? pending.intent : 'job';
+}
+
+/** The message he just sent from a feed's own box, once the list holds it (pure). `before`: the ref
+ *  already sent when this view of the feed opened (another channel's send, an earlier visit's): the
+ *  view opens at its "New" line and that message moves nothing. */
+export function justSentRef(sent: string | null, before: string | null, posts: readonly Pick<FeedPost, 'ref'>[]): string | null {
+  return sent && sent !== before && posts.some((p) => p.ref === sent) ? sent : null;
 }
 
 /** The words for a refused `say`, by the route's error code (never its English). */

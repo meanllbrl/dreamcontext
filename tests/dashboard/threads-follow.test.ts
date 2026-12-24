@@ -9,6 +9,8 @@ import { followWait, threadFollowStep, THREAD_CLEARANCE, type Row, type ThreadFo
 
 import { replyName } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 
+import { justSentRef } from '../../dashboard/src/components/threads/threadsModel.js';
+
 const src = (rel: string) => readFileSync(join(__dirname, '../../dashboard/src', rel), 'utf8');
 /** Rows stacked from the top, by height. */
 function stack(...hs: [string, number][]): Row[] {
@@ -83,8 +85,19 @@ describe('the thread follows as the Super chat does', () => {
 });
 
 describe('a send from the channel box', () => {
+  it('moves only the feed it was sent from: another channel, or the next opening, keeps its New line', () => {
+    const list = [{ ref: 'a' }, { ref: 'mine' }];
+    expect(justSentRef('mine', null, list)).toBe('mine');
+    expect(justSentRef('mine', null, [{ ref: 'a' }])).toBeNull();
+    // Sent in #design, then All opens: the refetch that brings it moves nothing there.
+    expect(justSentRef('mine', 'mine', list)).toBeNull();
+    const feed = src('components/threads/ThreadsFeed.tsx');
+    expect(feed).toContain('const sentBefore = useRef(sentRef);');
+    expect(feed).toMatch(/epochRef\.current = viewEpoch;[\s\S]*?sentBefore\.current = sentRef;\n  \}/);
+  });
+
   it('brings the feed to the bottom, wherever he was reading', () => {
-    expect(src('components/threads/ThreadsFeed.tsx')).toContain('const sent = sentRef && posts.some((p) => p.ref === sentRef) ? sentRef : null;');
+    expect(src('components/threads/ThreadsFeed.tsx')).toContain('const sent = justSentRef(sentRef, sentBefore.current, posts);');
     expect(src('components/threads/ThreadsInstance.tsx')).toContain('onSent={setSentRef}');
     const hook = src('hooks/useChatScroller.ts');
     expect(hook).toContain('const justSent = sent !== null && sent !== sentRef.current;');
