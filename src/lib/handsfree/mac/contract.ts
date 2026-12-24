@@ -45,16 +45,18 @@ export type ReattachValue = typeof REATTACH_EVICT | typeof REATTACH_PASSIVE;
  * (15 000 ms, dashboard/src/components/sleepy/chatSession.ts).
  */
 export const HOLDER_PROBE_MS = 3000;
+/** The upgrade's `page=` value: which page load a chat socket belongs to. A page picks between its
+ *  own two sockets itself: the new one takes the chat on its first frame, never on a probe. */
+export const PAGE_PARAM = 'page';
 
 // ─── The client's own liveness check (a phone coming back to the screen) ─────
 
 /** A browser cannot send a WebSocket ping, and iOS keeps a frozen app's dead socket `OPEN`:
  *  coming back, the client sends `{type: APP_PING, n}` and the server answers at once with
- *  `{type: '_meta', subtype: APP_PONG, n}`. No answer within {@link APP_PING_TIMEOUT_MS} =
- *  a dead socket, replaced at once instead of waiting for its close. */
+ *  `{type: '_meta', subtype: APP_PONG, n}`. A late answer is not a dead
+ *  link: the client opens a second socket beside the first and keeps whichever works. */
 export const APP_PING = 'app_ping';
 export const APP_PONG = 'app_pong';
-export const APP_PING_TIMEOUT_MS = 2500;
 
 /** The server's answer to an app ping frame, or null when `msg` is not one. */
 export function appPongFrame(msg: { type?: unknown; n?: unknown }): string | null {

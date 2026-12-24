@@ -77,6 +77,8 @@ export interface MirrorOpts<D> {
   holder: () => MirrorSocket | null;
   /** Which device a mirror belongs to (one mirror per device). */
   key: (device: D) => string;
+  /** Which page load a socket came from. A page picks between its own two sockets itself. */
+  page?: (ws: MirrorSocket) => string | undefined;
   /** Ping interval (tests shorten it). */
   pingMs?: number;
 }
@@ -195,14 +197,26 @@ export class MirrorSet<D> {
     return this.mirrors.size < MAX_MIRRORS || [...this.mirrors].some((m) => this.opts.key(m.device) === k);
   }
 
-  /** Join `ws` as a mirror owned by `device`, replacing that device's earlier one. False when
-   *  the set is full of other devices (the caller refuses). */
+  /** Join `ws` as a mirror owned by `device`, replacing that device's earlier one. The SAME page's
+   *  earlier one goes only on the new one's first frame: until then the page may still write into
+   *  it, and words written into a dropped mirror are lost. False when the set is full of other
+   *  devices (the caller refuses). */
   add(ws: MirrorSocket, device: D): boolean {
     if (!this.room(device)) return false;
     const k = this.opts.key(device);
-    for (const old of [...this.mirrors]) if (this.opts.key(old.device) === k) this.drop(old, MIRROR_CLOSE_REPLACED, 'replaced');
+    const page = this.opts.page?.(ws);
+    const own: Mirror<D>[] = [];
+    for (const old of [...this.mirrors]) {
+      if (this.opts.key(old.device) !== k) continue;
+      if (page && this.opts.page?.(old.ws) === page) own.push(old); else this.drop(old, MIRROR_CLOSE_REPLACED, 'replaced');
+    }
     const m: Mirror<D> = { ws, device, waiting: false };
     this.mirrors.add(m);
+    if (own.length) {
+      ws.on('message', () => {
+        for (const old of own.splice(0)) if (this.mirrors.has(m) && this.mirrors.has(old)) this.drop(old, MIRROR_CLOSE_REPLACED, 'replaced');
+      });
+    }
     const gone = (): void => { this.mirrors.delete(m); this.idle(); };
     ws.on('close', gone);
     ws.on('error', gone);

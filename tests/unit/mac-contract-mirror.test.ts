@@ -15,7 +15,7 @@ describe('mac contract mirror', () => {
     expect(dash.HOLDER_PROBE_MS).toBe(server.HOLDER_PROBE_MS);
     expect(dash.APP_PING).toBe(server.APP_PING);
     expect(dash.APP_PONG).toBe(server.APP_PONG);
-    expect(dash.APP_PING_TIMEOUT_MS).toBe(server.APP_PING_TIMEOUT_MS);
+    expect(dash.PAGE_PARAM).toBe(server.PAGE_PARAM);
     expect(dash.MAC_ROUTES).toEqual(server.MAC_ROUTES);
   });
 

@@ -20,11 +20,13 @@ export const REATTACH_PASSIVE = 'passive';
 
 /** The longest a passive upgrade waits on the holder's pong (under the 15 s connect timeout). */
 export const HOLDER_PROBE_MS = 3000;
+/** The upgrade's `page=` value: which page load a chat socket belongs to. A page picks between its
+ *  own two sockets itself: the new one takes the chat on its first frame, never on a probe. */
+export const PAGE_PARAM = 'page';
 
 /** The client's own liveness check on coming back to the screen (contract.ts `APP_PING`). */
 export const APP_PING = 'app_ping';
 export const APP_PONG = 'app_pong';
-export const APP_PING_TIMEOUT_MS = 2500;
 
 /** Dashboard-only: the desktop's status poller (`macStore.ts`) fires this on `window` when a run
  *  ends, whoever pressed Return: a chat pane the phone had taken over reattaches by itself and

@@ -80,7 +80,7 @@ vi.mock('../../src/server/handsfree-auth.js', async (importOriginal) => {
 const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
 const { tmpdir } = await import('node:os');
 const { join } = await import('node:path');
-const { startChatSession, revokeStaleDeviceSessions, releasePhoneSessions } = await import('../../src/server/routes/agent-chat.js');
+const { startChatSession, tagSocketPage, revokeStaleDeviceSessions, releasePhoneSessions } = await import('../../src/server/routes/agent-chat.js');
 const { findLiveChat } = await import('../../src/server/routes/agent-chat-live.js');
 const { _resetChatRegistry } = await import('../../src/lib/assistant/chat-registry.js');
 type PhoneSuperRecord = import('../../src/lib/super/phone-mirror.js').PhoneSuperRecord;
@@ -652,5 +652,40 @@ describe('the agenda digest on a phone mirror (task hands-free-telefonda-super-a
     const texts = digests(phone).map((d) => (d.pad as Array<{ text: string }>)[0].text);
     // The held snapshot (old) is dropped: the newer push is all the phone got.
     expect(texts).toEqual(['new']);
+  });
+});
+
+describe('one page, two sockets on the Super chat (the phone checks its link on a return)', () => {
+  const join2 = (page: string) => {
+    const phone = new FakeWs();
+    tagSocketPage(phone, page);
+    expect(findLiveChat(SUPER)?.mirror?.(phone as unknown as import('ws').WebSocket, DEVICE)).toBe(true);
+    return phone;
+  };
+  const heard = (child: FakeChild, text: string) => child.stdin.write.mock.calls.filter((c) => String(c[0]).includes(text)).length;
+
+  it('words written into the older one are heard until the newer one speaks; then the older one goes', async () => {
+    await record({ enabled: true });
+    const { child } = startSuper();
+    const old = join2('pageaaaa');
+    const next = join2('pageaaaa');
+    expect(old.close).not.toHaveBeenCalled();
+    old.emit('message', JSON.stringify({ type: 'user', text: 'eski hattan' }));
+    await vi.waitFor(() => expect(heard(child, 'eski hattan')).toBe(1));
+    next.emit('message', JSON.stringify({ type: 'app_ping', n: 1 }));
+    expect(old.close).toHaveBeenCalledWith(MIRROR_CLOSE_REPLACED, expect.anything());
+    next.emit('message', JSON.stringify({ type: 'user', text: 'yeni hattan' }));
+    await vi.waitFor(() => expect(heard(child, 'yeni hattan')).toBe(1));
+  });
+
+  it('the newer one closing unused leaves the older one in place; another page replaces at once', async () => {
+    await record({ enabled: true });
+    const { child } = startSuper();
+    const old = join2('pageaaaa');
+    join2('pageaaaa').emit('close');
+    old.emit('message', JSON.stringify({ type: 'user', text: 'hala burada' }));
+    await vi.waitFor(() => expect(heard(child, 'hala burada')).toBe(1));
+    join2('pagebbbb');
+    expect(old.close).toHaveBeenCalledWith(MIRROR_CLOSE_REPLACED, expect.anything());
   });
 });

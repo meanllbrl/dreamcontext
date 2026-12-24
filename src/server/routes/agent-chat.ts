@@ -39,9 +39,10 @@ import { phoneMediaRoots, phoneMediaVerdict } from '../../lib/handsfree/mac/phon
 import { addPhoneFileGrant, hasPhoneFileGrant } from '../phone-file-grants.js';
 import { sniffImageType } from '../../lib/image-sniff.js';
 import { listVaults } from '../../lib/vaults.js';
-import { appPongFrame, HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type ChatTailWire, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
+import { appPongFrame, HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER, PAGE_PARAM, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type ChatTailWire, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
 import { cutProcessGroups } from '../../lib/automations/runner.js';
 import { awaitTwinsGone, noteOwnChatStart } from '../orphan-chats.js';
+import { readMemoryPressure } from '../../lib/heat.js';
 import { noteChatSocketCut, noteChatSocketOpen, watchChatSocket } from '../chat-socket-log.js';
 import { listedMemberSessions, listedMemberSummaries, listedReadMarks, listedSuperState } from '../../lib/super/last-known-reads.js';
 
@@ -215,7 +216,7 @@ import { deliverHubResult, deliverSuperResult, deliverWindowResult, mintWindowTo
 import { dropChatStage, noteChatBrowserTabs, noteChatTurnEnd, registerChatBrowser } from '../chat-panel.js';
 import { runningAutomations, unreadAutomationPosts } from '../assistant-inbox.js';
 import {
-  CUT_KILL_GRACE_MS, chatEndingHeld, detachBusyCapMs, detachIdleMs, findLiveChat, liveChatsSnapshot, markLiveChatDraining, markTurnEnded, markTurnStarted, registerLiveChat,
+  CUT_KILL_GRACE_MS, chatEndingHeld, detachBusyCapMs, detachIdleMs, PHONE_KEEP_MS, findLiveChat, liveChatsSnapshot, markLiveChatDraining, markTurnEnded, markTurnStarted, registerLiveChat,
   signalGroup, unregisterLiveChat, wsPingMs, type LiveChatEntry,
 } from './agent-chat-live.js';
 import { scanChunk } from '../../lib/transcript-sessions.js';
@@ -1328,6 +1329,12 @@ export const DELEGATED_ELSEWHERE_CLOSE = 4420;
 export interface DeviceTag { store: 'mac'; idHash: string }
 
 const socketDevice = new WeakMap<object, DeviceTag>();
+/** The page load each chat socket came from (`page=`): a socket and its own replacement share it. */
+const socketPage = new WeakMap<object, string>();
+/** Note the page a socket came from; anything but the client's own short id is ignored. */
+export function tagSocketPage(ws: object, page: string | null): void {
+  if (page && /^[a-z0-9]{4,16}$/.test(page)) socketPage.set(ws, page);
+}
 /** How long a chat waits on a browser sign-in (5 min), and how often it asks meanwhile. The env
  *  knob exists for the browser verify script, which cannot wait five minutes for the fallback;
  *  it is never shorter than 5 s. */
@@ -2137,6 +2144,10 @@ export function answerAppPing(ws: { readyState: number; OPEN: number; send(d: st
   return true;
 }
 
+const closed = (sock: import('ws').WebSocket): Promise<'gone'> => new Promise((done) => {
+  if (sock.readyState !== sock.OPEN) done('gone'); else sock.once('close', () => done('gone'));
+});
+
 const holderProbes = new WeakMap<object, Promise<'alive' | 'dead' | 'gone'>>();
 export function probeHolder(holder: import('ws').WebSocket, ms: number = HOLDER_PROBE_MS): Promise<'alive' | 'dead' | 'gone'> {
   const running = holderProbes.get(holder);
@@ -2189,9 +2200,11 @@ export async function passiveAdopt(
   ws.on('error', () => { /* the close that follows is what we act on */ });
   const held: Array<Buffer | string> = [];
   // The client's liveness check is answered at once even here: the holder probe can take up to
-  // HOLDER_PROBE_MS, longer than the client waits (APP_PING_TIMEOUT_MS) before it gives up on a
-  // socket, so a held ping would make it close this healthy one (review r1, baglanti-kopuyor).
-  const hold = (d: Buffer | string): void => { if (answerAppPing(ws, d)) return; if (held.length < 64) held.push(d); };
+  // HOLDER_PROBE_MS, longer than the client waits before it opens another socket beside this one
+  // (review r1, baglanti-kopuyor).
+  let picked: () => void = () => { /* set below */ };
+  const wasPicked = new Promise<'dead'>((done) => { picked = () => done('dead'); });
+  const hold = (d: Buffer | string): void => { picked(); if (answerAppPing(ws, d)) return; if (held.length < 64) held.push(d); };
   ws.on('message', hold);
   const adoptNow = (): 'adopted' | 'unadoptable' | 'handed_over' => {
     ws.off('message', hold);
@@ -2205,7 +2218,13 @@ export async function passiveAdopt(
       if (ws.readyState !== ws.OPEN) return 'aborted';
       const holder = entry.holder ? entry.holder() : null;
       if (!holder || holder === ws) return adoptNow();
-      const verdict = await probeHolder(holder);
+      const page = socketPage.get(ws);
+      // The page's own older socket: only the page knows which of its two it will use, and it may
+      // still write into the old one. It speaks on the new one once it picked it; until then nothing
+      // here may end the old one, however long that is silent.
+      const verdict = page && page === socketPage.get(holder)
+        ? await Promise.race([wasPicked, closed(holder), closed(ws)])
+        : await probeHolder(holder);
       if (ws.readyState !== ws.OPEN) return 'aborted';
       const now = entry.holder ? entry.holder() : null;
       if (now !== holder) continue;            // someone else adopted meanwhile: probe the new one
@@ -2396,6 +2415,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
           ws.on('error', () => { /* the close that follows is what counts */ });
           noteChatSocketOpen(socket, ws);
           tagDeviceSocket(ws, mirrorTag);
+          tagSocketPage(ws, url.searchParams.get(PAGE_PARAM));
           // The child may have ended meanwhile: the client reconnects and is decided again.
           if (!liveSuper.mirror?.(ws, mirrorTag)) {
             try { ws.close(MIRROR_CLOSE_ENDED, 'super ended'); } catch { /* gone */ }
@@ -2621,6 +2641,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
         const port = opts.windowControlPort ?? (address && typeof address === 'object' ? address.port : 0);
         if (port) setWindowControlBase(`http://127.0.0.1:${port}`);
         if (deviceTag) tagDeviceSocket(ws, deviceTag);
+        tagSocketPage(ws, url.searchParams.get(PAGE_PARAM));
         socketLoopback.set(ws, !phone && isLoopback(req));
         // A Super end is closing this child right now: no automatic open binds or resumes it.
         if (passive && endingNow()) { refuseRevive(ws); return; }
@@ -4011,6 +4032,7 @@ export function startChatSession(
   let mirrors: MirrorSet<DeviceTag> | null = isSuper
     ? new MirrorSet<DeviceTag>({
       valid: deviceStillValid,
+      page: (sock) => socketPage.get(sock),
       onOwnerFrame: (raw) => {
         // Never into a stdin that is ending (a drain or respawn closes the mirrors, this is the
         // race before it).
@@ -4584,6 +4606,7 @@ export function startChatSession(
     if (tag && !deviceStillValid(tag)) { peers.close(DEVICE_REVOKED_CLOSE, 'device signed out', (s2) => s2 === sock); return; }
     // A Super child now (its project was handed over): a phone only watches it.
     if (tag && pinId && isHandedOverChild(pinId)) { peers.close(MAC_CLOSE_HANDED_OVER, 'handed_over', (s2) => s2 === sock); return; }
+    if (answerAppPing(sock, raw)) return;
     const kind = drivingFrameType(raw);
     if (kind === null) {
       try {
@@ -5980,8 +6003,21 @@ export function startChatSession(
     if (!detachIdleTimer) {
       // A pane armed to resume at a reset ends like any other: its resume is on disk
       // (resume-record.ts) and the server's waker starts it again at the reset.
-      detachIdleTimer = setTimeout(() => { detachIdleTimer = null; if (quiet()) serverDrain('detached-idle'); else armDetachReap(); }, detachIdleMs());
+      detachIdleTimer = setTimeout(() => { detachIdleTimer = null; void endIdleDetached(); }, detachIdleMs());
     }
+  }
+
+  /** The idle clock ran out. A child a phone left stays ready while macOS itself says memory is
+   *  fine (level 1); any doubt ends it, as it always did. */
+  async function endIdleDetached(): Promise<void> {
+    if (ownerDevice?.store === 'mac' && quiet() && Date.now() - detachedAt < PHONE_KEEP_MS) {
+      const since = detachedAt;
+      const roomy = (await readMemoryPressure()) === 1;
+      // Adopted, ended or let go again while macOS was asked: that path armed its own clock.
+      if (!alive || !detached || detachedAt !== since || detachIdleTimer || detachCapTimer) return;
+      if (roomy) { armDetachReap(); return; }
+    }
+    if (quiet()) serverDrain('detached-idle'); else armDetachReap();
   }
 
   /**
@@ -6056,11 +6092,17 @@ export function startChatSession(
     const sock = ws;
     if (typeof sock.ping !== 'function') return;
     let waiting = false;
+    let tickedAt = Date.now();
     const onPong = (): void => { waiting = false; };
     sock.on('pong', onPong);
     pongOff = () => { sock.off('pong', onPong); };
     pingTimer = setInterval(() => {
       if (sock !== ws || sock.readyState !== sock.OPEN) { stopPing(); return; }
+      // A tick that comes late is this process (or the Mac) having stood still: the answer may be
+      // waiting unread behind it, so a silent socket gets one more round, never the blame.
+      const late = Date.now() - tickedAt > wsPingMs() * 1.5;
+      tickedAt = Date.now();
+      if (waiting && late) return;
       if (waiting) { noteChatSocketCut(sock, 'no_pong'); try { sock.terminate(); } catch { /* already gone */ } return; }
       waiting = true;
       try { sock.ping(); } catch { /* closing */ }

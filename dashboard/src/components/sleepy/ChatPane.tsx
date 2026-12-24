@@ -83,7 +83,7 @@ import { openExternalUrl } from '../../lib/desktop';
 import {
   AccountSwitchBanner, HandoffCard,
   BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, MirrorStartLine, ReconnectingChip, SessionEndedBanner, HandedOverBanner,
-  SignInBanner, WorkingIndicator, MAC_CHECK_EVERY_MS, RECONNECT_CHIP_DELAY_MS, macAnswers, reconnectChipDue, FallbackLine, SuperToolLine,
+  SignInBanner, WorkingIndicator, MAC_CHECK_EVERY_MS, macAnswers, FallbackLine, SuperToolLine,
 } from './chat/Banners';
 import { surveyDraftKey } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
@@ -661,17 +661,13 @@ function AutomationQuestionComposerLock() {
  * goes through `t()`, unlike this directory's older English-only components: the hand-over
  * ships TR + EN from day one.
  */
-/** "Reconnecting…" only once the session has been connecting for {@link RECONNECT_CHIP_DELAY_MS}:
- *  a drop that heals in a second never flashes it. A flap back to open hides it at once. */
-function ReconnectingChipWhenDue({ connecting, claudeId }: { connecting: boolean; claudeId: string }) {
-  const [due, setDue] = useState(false);
-  useEffect(() => {
-    if (!connecting) { setDue(false); return; }
-    const since = Date.now();
-    const id = setTimeout(() => setDue(reconnectChipDue(since, Date.now())), RECONNECT_CHIP_DELAY_MS);
-    return () => clearTimeout(id);
-  }, [connecting]);
-  const shown = connecting && due;
+/** "Reconnecting…" only for a link the session itself calls lost (`linkLost`, chat/linkWatch.ts):
+ *  a drop that heals in a moment never flashes it, and an open hides it at once. `onMacAnswers`
+ *  runs when the Mac answers while this chat still waits: there is nothing left to wait for. */
+function ReconnectingChipWhenDue({ lost, claudeId, onMacAnswers }: { lost: boolean; claudeId: string; onMacAnswers?: () => void }) {
+  const shown = lost;
+  const answersRef = useRef(onMacAnswers);
+  answersRef.current = onMacAnswers;
   const wasShown = useRef(false);
   useEffect(() => {
     if (shown === wasShown.current) return;
@@ -689,6 +685,7 @@ function ReconnectingChipWhenDue({ connecting, claudeId }: { connecting: boolean
       const answers = await macAnswers();
       if (gone) return;
       setBusy(answers);
+      if (answers) answersRef.current?.();
       timer = setTimeout(() => { void ask(); }, MAC_CHECK_EVERY_MS);
     };
     void ask();
@@ -3896,8 +3893,8 @@ export function ChatPane({
         onClickCapture={(e) => { if (!window.matchMedia('(hover: hover)').matches) blurTextField(e.target as Element); }}
       >
         <MirrorStartLine connecting={session.superMirror && session.status === 'connecting'} claudeId={session.claudeId}
-          fallback={<ReconnectingChipWhenDue connecting={session.status === 'connecting'} claudeId={session.claudeId} />} />
-        {!session.superMirror && <ReconnectingChipWhenDue connecting={session.status === 'connecting'} claudeId={session.claudeId} />}
+          fallback={<ReconnectingChipWhenDue lost={!!session.linkLost} claudeId={session.claudeId} onMacAnswers={session.retryIfWaiting} />} />
+        {!session.superMirror && <ReconnectingChipWhenDue lost={!!session.linkLost} claudeId={session.claudeId} onMacAnswers={session.retryIfWaiting} />}
                 <div
           className="chat-scroll"
           ref={scrollRef}
@@ -4316,6 +4313,7 @@ export function ChatPane({
           onContextHandoffChange={session.setContextHandoff}
           busy={session.busy}
           connected={session.status === 'open'}
+          linkLost={!!session.linkLost}
           quote={replyQuote}
           onClearQuote={() => setQuote(convId, null)}
           // THIS SESSION's permission mode, not the project's remembered default (the

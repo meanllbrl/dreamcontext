@@ -26,6 +26,10 @@ describe('parking a message while the Mac is away', () => {
     // The touch tap keeps the button live until its click lands (ca0e86e11), so `sendTapAt` rides along.
     expect(composer).toMatch(/disabled=\{\(!canWrite \|\| !hasSendableContent \|\| awaitingUpload\) && sendTapAt === null\}/);
   });
+  it('the phone box never says "Connecting…": it takes words, and a lost link is said over the chat', () => {
+    expect(composer).toMatch(/!connected && !parkable \? 'Connecting…'/);
+    expect(composer).toMatch(/voiceEnabled && glass && !connected && linkLost &&/);
+  });
   it('the queued row carries its text for the disc\'s unsent count', () => {
     expect(queued).toMatch(/<li className="chat-queue-row" data-queued-text=\{text\}>/);
     expect(disc).toMatch(/\[data-queued-text\]/);

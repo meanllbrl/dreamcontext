@@ -141,8 +141,8 @@ try {
   const said = async () => (await phone.locator('.chat-banner-reconnecting:visible').first().innerText({ timeout: 200 }).catch(() => '')).trim();
   const memberRow = () => phone.locator(`[data-testid="pg-row-member:proj:${MEMBER}"] .pg-chat-row`).first();
   // No composer on screen (the list of chats) reads as not yet, never as an error.
-  // A connected member's composer asks for words by its name; until the socket is open it says "Connecting…".
-  const takesWords = async () => /^(Message|What should) rota\b/i.test(await phone.locator('.chat-cmp-input:visible').first().getAttribute('placeholder', { timeout: 300 }).catch(() => '') ?? '');
+  // The composer says whether its chat's socket is open (`data-link`); its words no longer do.
+  const takesWords = async () => (await phone.locator('.chat-cmp-input:visible').first().getAttribute('data-link', { timeout: 300 }).catch(() => '')) === 'open';
 
   await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45_000 });
   check('the phone is signed in, its chats list open', await until(() => drawerShown(phone), 25_000));

@@ -642,7 +642,7 @@ export function AccountMismatchBanner({ accountId, email, signedInAs, onDismiss 
   );
 }
 
-export { MAC_CHECK_EVERY_MS, RECONNECT_CHIP_DELAY_MS, macAnswers, reconnectChipDue } from './reconnectChip';
+export { MAC_CHECK_EVERY_MS, macAnswers } from './reconnectChip';
 
 /** Floats over the transcript (`.chat-transcript` is its positioning context) and takes no
  *  layout: as a flex child above the transcript it shrank the viewport by its own height on

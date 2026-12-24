@@ -358,6 +358,21 @@ describe('agent-chat detach / reattach', () => {
     expect(findLiveChat(id)).toBeNull();
   });
 
+  it('a ping tick that comes late is the server having stood still: a live phone is not cut for it', () => {
+    const { ws } = startPinned();
+    ws.ping.mockImplementation(() => { /* its answer waits unread behind the stall */ });
+    vi.advanceTimersByTime(WS_PING_MS);
+    vi.setSystemTime(Date.now() + 60_000); // the process stood still
+    vi.advanceTimersByTime(WS_PING_MS);
+    expect(ws.terminate).not.toHaveBeenCalled();
+    ws.emit('pong');
+    vi.advanceTimersByTime(WS_PING_MS);
+    expect(ws.terminate).not.toHaveBeenCalled();
+    // Really gone: the next on-time tick still ends it.
+    vi.advanceTimersByTime(WS_PING_MS);
+    expect(ws.terminate).toHaveBeenCalledTimes(1);
+  });
+
   it('pings the bound socket every 25 s and terminates one that stopped answering', () => {
     const { ws } = startPinned();
     ws.ping.mockImplementation(() => { /* a peer that answers only by hand */ });

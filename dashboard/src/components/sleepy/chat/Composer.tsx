@@ -515,7 +515,7 @@ function ChatTerminalButton() {
 /** The phone recorder's press: where it began, whether it went hands free, when, and which finger. */
 
 export function Composer({
-  session, model, effort, modelConfig, onModelChange, onEffortChange, busy, connected,
+  session, model, effort, modelConfig, onModelChange, onEffortChange, busy, connected, linkLost = false,
   quote, onClearQuote, permissionMode = 'auto', projectPermissionMode,
   onPermissionModeChange, onSignIn, mcpPicker, onPeerMessage,
   mode = DEFAULT_CHAT_MODE, onModeChange, agent = '', hidePermission = false, idle = false, toolPick, onSetModelDefault, shelved = false, checkoutChip,
@@ -560,6 +560,8 @@ export function Composer({
   onEffortChange: (level: string) => void;
   busy: boolean;
   connected: boolean;
+  /** The link is really gone (`ChatSession.linkLost`), not just being taken up again. */
+  linkLost?: boolean;
   /**
    * THIS SESSION's permission mode — what the running `claude` process is actually under, not
    * the project's remembered default for the NEXT one.
@@ -3792,7 +3794,10 @@ export function Composer({
             // Blank while the meter has the slot: two things in one place, one of them a
             // sentence about how to start something that has already started.
             // The phone's glass row (D15) is one line beside its buttons: the short forms, no key hints.
-            placeholder={meterPhase && !meterAway ? '' : !connected ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy && (busyPlaceholder || !glass) ? busyPlaceholder ?? `${speaker} is working — ⏎ queues your next message…` : idlePlaceholder ?? (glass ? `Message ${speaker}…` : `Message ${speaker}…   ·   "/" for skills`)}
+            // On the phone the box takes words with the socket down (`parkable`), so it never says
+            // "Connecting…": a lost link is said once, over the chat.
+            data-link={connected ? 'open' : 'down'}
+            placeholder={meterPhase && !meterAway ? '' : !connected && !parkable ? 'Connecting…' : unavailable ? unavailable.reason : aboutOnly ? aboutPlaceholder : busy && (busyPlaceholder || !glass) ? busyPlaceholder ?? `${speaker} is working — ⏎ queues your next message…` : idlePlaceholder ?? (glass ? `Message ${speaker}…` : `Message ${speaker}…   ·   "/" for skills`)}
             value={draft}
             disabled={disabled}
             onChange={(e) => {
@@ -4144,7 +4149,7 @@ export function Composer({
         {voiceEnabled && !voiceNotice && !bubbleSaysIt && voice.state === 'garbled' && voice.heard && (
           <span className="chat-cmp-voice-heard" title={voice.heard}>{voice.heard}</span>
         )}
-        {voiceEnabled && glass && !connected && (
+        {voiceEnabled && glass && !connected && linkLost && (
           <span className="chat-cmp-voice-note pg-mic-off" data-testid="pg-mic-off">{t('phone.chat.micOff')}</span>
         )}
         {/* A take this phone left unfinished (a reload, iOS closing the app): kept on the Mac,

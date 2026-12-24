@@ -8,7 +8,6 @@ import {
   DROP_RETRY_MS, DROPS_BEFORE_UNREACHABLE, dropsMeanUnreachable, nextPollDelay,
 } from '../../dashboard/src/components/handsfree/phone/phoneState';
 import { answerAppPing, appPongOf } from '../../src/server/routes/agent-chat.js';
-import { APP_PING_TIMEOUT_MS, HOLDER_PROBE_MS } from '../../src/lib/handsfree/mac/contract.js';
 import { MirrorSet, type MirrorSocket } from '../../src/lib/super/phone-mirror.js';
 
 describe('the phone link and a dropped request', () => {
@@ -44,10 +43,6 @@ describe('the server answers the app ping', () => {
     // A closing socket is not written to, but the ping is still not held for later.
     expect(answerAppPing({ ...sock, readyState: 2 }, JSON.stringify({ type: 'app_ping', n: 1 }))).toBe(true);
     expect(sent).toHaveLength(1);
-  });
-
-  it('answers well inside the client wait, which itself stays under the holder probe', () => {
-    expect(APP_PING_TIMEOUT_MS).toBeLessThan(HOLDER_PROBE_MS);
   });
 
   it('on a Super mirror, read-only too, and never as the owner\'s words', () => {
