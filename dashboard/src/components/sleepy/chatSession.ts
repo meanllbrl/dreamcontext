@@ -4030,6 +4030,7 @@ export function createChatSession(
     // Still pending while the read is out: the server's answer is what settles it. A failed read
     // with a kept copy on screen keeps it, says so, and is asked again (slower each time) until
     // the server answers; with nothing kept it settles empty, as before.
+    let readEmpty = false;
     for (let attempt = 0; ; attempt++) {
       const page = await readTranscriptPage();
       if (disposed) return;
@@ -4046,6 +4047,7 @@ export function createChatSession(
       // arriving meanwhile end the wait.
       if (resume && got.length === 0 && !keptShown && attempt < RESUME_EMPTY_RETRY_MS.length
         && conv.items.length === 0 && conv.pending.length === 0) {
+        if (page) readEmpty = true;
         await new Promise((r) => setTimeout(r, RESUME_EMPTY_RETRY_MS[attempt]));
         if (disposed) return;
         continue;
@@ -4060,10 +4062,11 @@ export function createChatSession(
       currentRaw = got;
       keepJoined();
       // Settled either way: an empty or unreadable transcript is a seed too (historyPending).
-      // Words written while this read was out (an empty first read is asked again for seconds) are
-      // in it AND live already: folded as a reconnect's replay is, never drawn twice.
-      if (items.length && conv.items.length) {
-        applyReplay(got);
+      // A conversation read empty a moment ago holds only what was written since, which is live
+      // already: folded, never drawn twice. One that had a past is never folded here: a repeated
+      // "devam" would match the old one and take the new bubble off the screen (review 0792eae82).
+      if (readEmpty && items.length && conv.items.length) {
+        applyReplay(got, items);
         applyAndNotify(() => { conv = { ...conv, historyPending: undefined, historyKept: undefined }; });
         return;
       }
@@ -4111,13 +4114,15 @@ export function createChatSession(
     }
   }
 
-  function applyReplay(entries: HistoryEntry[]): void {
+  /** `matchIn`: the only rows a live item may be matched with (absent: the whole joined chain). */
+  function applyReplay(entries: HistoryEntry[], matchIn?: ChatItem[]): void {
     const current = entries.map(toChatItem).filter((x): x is ChatItem => !!x);
     if (!current.length) return;
     // Matched against the whole chain: a live row of the conversation before a handoff is in an
     // earlier page now, and must not stay behind as a second copy at the bottom.
     const { history: transcript, historyMore, historyBreaks } = joinHistory(current);
-    const { history, kept } = mergeReplay(transcript, conv.items);
+    const { kept } = mergeReplay(matchIn ?? transcript, conv.items);
+    const history = transcript;
     const remap = new Map<number, number>();
     kept.forEach((oldPos, newPos) => remap.set(oldPos, newPos));
     // Live position bookkeeping follows the items that stayed; a block whose item went to the

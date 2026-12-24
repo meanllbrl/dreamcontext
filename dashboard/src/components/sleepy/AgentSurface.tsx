@@ -7415,13 +7415,14 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const tick = window.setInterval(() => {
       const status = statusNow();
       if (status === 'open') opened = true;
-      if (status !== 'connecting') { downAt = 0; return; }
+      // Time out of sight is not time down: a return first gets its ordinary reconnect.
+      if (status !== 'connecting' || document.visibilityState === 'hidden') { downAt = 0; return; }
       if (!downAt) downAt = Date.now();
-      if (!opened || asking || document.visibilityState === 'hidden' || step() === 'wait') return;
+      if (!opened || asking || step() === 'wait') return;
       asking = true;
       void macAnswers().then((ok) => {
         asking = false;
-        if (!ok || gone) return;
+        if (!ok || gone || !downAt) return;
         const act = step();
         const wake = () => wakePhoneSuper(session, memberSuperId(slug));
         if (act === 'wake') { autoWokeRef.current.add(session); wake(); } else if (act === 'offer') setMirrorWake(session, { state: 'closed', retry: wake });

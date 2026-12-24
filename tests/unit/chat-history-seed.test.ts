@@ -114,6 +114,21 @@ describe('the resume seed says when it has landed', () => {
     s.dispose();
   });
 
+  it('a chat with a past keeps the words written during its first read, even said before (review 0792eae82)', async () => {
+    const sockets: FakeWebSocket[] = [];
+    vi.stubGlobal('WebSocket', class extends FakeWebSocket { constructor(url: string) { super(url); sockets.push(this); } });
+    const s = await open(true, '6f1c2e9a-a001-4a5b-8c9d-0123456789b4');
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0].readyState = 1;
+    sockets[0].onopen?.();
+    sockets[0].onmessage?.({ data: JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Tamam' }] } }) });
+    release([{ kind: 'text', text: 'Tamam', ts: 1 }, { kind: 'text', text: 'older end', ts: 2 }]);
+    await vi.advanceTimersByTimeAsync(0);
+    const m = s.getModel();
+    expect([...m.history, ...m.items].map((it) => (it as { text?: string }).text)).toEqual(['Tamam', 'older end', 'Tamam']);
+    s.dispose();
+  });
+
   it('a fresh session has nothing pending', async () => {
     const s = await open(false);
     expect(s.getModel().historyPending).toBeUndefined();
