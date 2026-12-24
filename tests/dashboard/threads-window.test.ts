@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   channelErrorKey, channelNameError, channelPurposeError, columnCounts, detailPath, EMPTY_FILTERS, feedPath,
-  filterOptions, handedLine, isHidden, kindLabel, mentionRows, mentionsIn, openedOn, pendingYes, questionStates, phoneBack, phoneChannelChips, postChannel,
+  filterOptions, handedLine, isHidden, kindLabel, mentionRows, mentionsIn, openedOn, openQuestions, questionStates, phoneBack, phoneChannelChips, postChannel,
   replyFoot, rowsAsPeerMentions, sayMentions, streamItems, threadsLines, threadsReplyCount, threadsRowState,
   bindIntent, intentFor, PENDING_INTENT_MS, sayErrorKey, selectionGone, threadsCountLabel, withCreatedChannel,
   type ChannelSummary, type FeedHanded, type FeedPost, type ThreadDetail, type ThreadTarget,
@@ -280,12 +280,14 @@ describe('a post is data (C1)', () => {
     expect(block).toMatch(/\{title && <div className="th-title"[^>]*>\{title\}<\/div>\}/);
     expect(block).toMatch(/useMemo\(\(\) => attachedIn\(body\), \[body\]\);/);
     expect(block).toMatch(/const shown = useMemo\(\(\) => threadsBody\(text, mentions\), \[text, mentions\]\);/);
-    expect(block).toMatch(/<MarkdownPreview content=\{shown\} \/>/);
+    // Every word of a post reaches the preview through `words`, and only as `threadsBody` made it.
+    expect(block).toMatch(/<MarkdownPreview content=\{content\} \/>/);
+    expect(block.match(/words\((?!shown\)|threadsBody\()/g)).toBeNull();
     expect(block).not.toMatch(/dangerouslySetInnerHTML/);
     // Callers hand the body as written; no caller escapes on its own (one place, every surface).
     expect(src('components/threads/ThreadsFeed.tsx')).toMatch(/body=\{post\.body\}/);
     const panel = src('components/threads/ThreadPanel.tsx');
-    for (const b of ['body={post.body}', 'body={l.text}', 'body={r.text}']) expect(panel).toContain(b);
+    for (const b of ['body={asked ? asked.rest : post.body}', 'body={l.text}', 'body={r.text}']) expect(panel).toContain(b);
     for (const f of ['components/threads/ThreadsFeed.tsx', 'components/threads/ThreadPanel.tsx']) {
       expect(src(f), f).not.toMatch(/threadsBody\(|postAsData\(|withMentionChips\(/);
     }
@@ -347,7 +349,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(mentionWords('hi @Ledger, and @Quill.')).toEqual(['Ledger', 'Quill']);
     const box = src('components/threads/ThreadSendBox.tsx');
     expect(box).toMatch(/sayMentions\(withoutQuotes\(text\), live\.current\.rows, intent, live\.current\.loaded\)/);
-    expect(box).toMatch(/if \(unknown !== undefined \|\| refused\) \{[\s\S]*?return false;/);
+    expect(box).toMatch(/if \(unknown !== undefined \|\| refused \|\| held\) \{[\s\S]*?return false;/);
   });
 
   it('the chosen intent is bound to the message and rides every say, a plain reply too', () => {
@@ -513,26 +515,27 @@ describe('the phone (criterion 16)', () => {
     expect(win).toMatch(/<PhoneNavHeader/);
     expect(win).not.toMatch(/step === 'channels'/);
   });
-  it("C's card: the newest needs-yes an agent wrote that he has not answered; Yes / No are a reply", () => {
+  it('every needs-yes an agent wrote that he has not answered waits, newest first; Yes / No are a reply', () => {
     const base = post({ ref: 'a', at: '2026-12-07T10:00:00Z' });
     const yes = (o: Record<string, unknown>) => ({ ...base, postKind: 'needs-yes' as const, ...o });
-    expect(pendingYes([base])).toBeNull();
+    const refs = (...a: Parameters<typeof openQuestions>) => openQuestions(...a).map((p) => p.ref);
+    expect(refs([base])).toEqual([]);
     const older = yes({ ref: 'y1', at: '2026-12-07T09:00:00Z' });
     const newer = yes({ ref: 'y2', at: '2026-12-07T11:00:00Z' });
-    expect(pendingYes([newer, older])?.ref).toBe('y2');
-    expect(pendingYes([newer, older], questionStates([newer, older], new Set(['y2'])))?.ref).toBe('y1');
-    expect(pendingYes([yes({ said: [{ kind: 'owner', at: '2026-12-07T12:00:00Z' }] })])).toBeNull();
-    expect(pendingYes([yes({ said: [{ kind: 'agent', at: '2026-12-07T12:00:00Z' }] })])?.ref).toBe('a');
-    expect(pendingYes([yes({ channelArchived: true })])).toBeNull();
-    expect(pendingYes([yes({ author: { kind: 'owner', slug: 'me', name: 'Me' } })])).toBeNull();
-    const win = src('components/threads/ThreadsInstance.tsx');
-    expect(win).toMatch(/yesSay\.mutate\(\{ ref: post\.ref, text: t\(word === 'yes' \? 'threads\.yes\.yes' : 'threads\.yes\.no'\), intent: 'job', \.\.\.\(to \? \{ mentions: \[\{ target: to, intent: 'job' as const \}\] \} : \{\}\) \}/);
-    // Named outright only where no real agent wrote the post (superInstead); else its author gets it.
-    expect(win).toMatch(/const to = superInstead\(post\);/);
-    // After an answer the window holds that post and its word ("Yes sent", OK), whatever unmounts
-    // the card; the next one only after OK.
-    expect(win).toMatch(/held\?\.post \?\? pendingYes\(posts, questions\)/);
-    expect(win).toMatch(/sent=\{held && held\.post\.ref === waiting\.ref \? held\.word : null\}/);
+    expect(refs([older, newer])).toEqual(['y2', 'y1']);
+    expect(refs([newer, older], questionStates([newer, older], new Set(['y2'])))).toEqual(['y1']);
+    expect(refs([yes({ said: [{ kind: 'owner', at: '2026-12-07T12:00:00Z' }] })])).toEqual([]);
+    expect(refs([yes({ said: [{ kind: 'agent', at: '2026-12-07T12:00:00Z' }] })])).toEqual(['a']);
+    expect(refs([yes({ channelArchived: true })])).toEqual([]);
+    expect(refs([yes({ author: { kind: 'owner', slug: 'me', name: 'Me' } })])).toEqual([]);
+    // Both chips go the way his typed answer goes (the outbox keeps one that did not go, with its
+    // reason), and only what the server took closes the question.
+    const box = src('components/threads/ThreadSendBox.tsx');
+    expect(box).toMatch(/onClick=\{\(\) => answer\(word\)\}/);
+    expect(box).toMatch(/send\(word, true\);/);
+    expect(box).toMatch(/sendLanded\(m\.id\); if \(r\.ref\) onSentRef\.current\?\.\(r\.ref\); if \('ref' in m\.place\) live\.current\.onAnswered\?\.\(m\.place\.ref\);/);
+    // Never on the Mac, whose Threads look stays as it was.
+    expect(src('components/threads/ThreadsInstance.tsx')).toMatch(/ask=\{phone && openPost && stillAsks\(openPost, questions\) \? openPost : null\}/);
   });
   it('two questions of one routine agent: his answer to the newer closes both, everywhere (owner 23 Dec)', () => {
     const doc = (slug: string) => ({ kind: 'run' as const, slug, name: 'Doc', agent: 'doc' });
@@ -542,7 +545,7 @@ describe('the phone (criterion 16)', () => {
     const night = ask({ ref: 'night', author: doc('doc-night'), at: '2026-12-22T22:50:00Z', said: no });
     const states = questionStates([night, morning]);
     expect(Object.fromEntries(states)).toEqual({ night: 'answered', morning: 'passed' });
-    expect(pendingYes([night, morning])).toBeNull();
+    expect(openQuestions([night, morning])).toEqual([]);
     expect(threadsByAgent([night, morning]).rows.map((r) => r.asking)).toEqual([false]);
     // The mark on each post says how it closed; neither vanishes.
     const say = (k: string) => k;
@@ -550,19 +553,16 @@ describe('the phone (criterion 16)', () => {
     expect(kindLabel('needs-yes', say, states.get('morning'))).toBe('threads.question.passed');
     // Closed the moment the answer is sent, before the feed brings it back.
     const unsaid = { ...night, said: [] } as FeedPost;
-    expect(pendingYes([unsaid, morning], questionStates([unsaid, morning], new Set(['night'])))).toBeNull();
+    expect(openQuestions([unsaid, morning], questionStates([unsaid, morning], new Set(['night'])))).toEqual([]);
 
     // Truly separate questions stay open: a newer one he has not answered, an answer to the OLDER
     // one, another agent's, the same agent in another project, and posts written from a session.
-    expect(pendingYes([unsaid, morning])?.ref).toBe('night');
-    expect(pendingYes([unsaid, { ...morning, said: no } as FeedPost])?.ref).toBe('night');
-    expect(pendingYes([night, { ...morning, author: { ...doc('x'), agent: 'muse' } } as FeedPost])?.ref).toBe('morning');
-    expect(pendingYes([night, { ...morning, project: 'elsewhere' } as FeedPost])?.ref).toBe('morning');
+    expect(openQuestions([unsaid, morning])[0]?.ref).toBe('night');
+    expect(openQuestions([unsaid, { ...morning, said: no } as FeedPost])[0]?.ref).toBe('night');
+    expect(openQuestions([night, { ...morning, author: { ...doc('x'), agent: 'muse' } } as FeedPost])[0]?.ref).toBe('morning');
+    expect(openQuestions([night, { ...morning, project: 'elsewhere' } as FeedPost])[0]?.ref).toBe('morning');
     const sup = { kind: 'super' as const, slug: '_super', name: 'Super Agent' };
-    expect(pendingYes([{ ...night, source: 'post', author: sup } as FeedPost, { ...morning, source: 'post', author: sup } as FeedPost])?.ref).toBe('morning');
-  });
-  it('the card names whose question it is and its day', () => {
-    expect(src('components/threads/NeedsYesCard.tsx')).toMatch(/\{post\.author\.name\} · \{dayLabel\(post\.at, new Date\(\), t, locale\)\}/);
+    expect(openQuestions([{ ...night, source: 'post', author: sup } as FeedPost, { ...morning, source: 'post', author: sup } as FeedPost])[0]?.ref).toBe('morning');
   });
   it('the phone home has a Threads tab in its bar (owner 8 Dec), and the window mounts on the phone', () => {
     expect(src('components/phone/PhoneHome.tsx')).not.toMatch(/pg-threads-entry/);

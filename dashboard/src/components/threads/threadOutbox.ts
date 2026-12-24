@@ -254,6 +254,24 @@ export function useFailed(box: string): readonly OutMessage[] {
   return useSyncExternalStore(subscribeOutbox, read, read);
 }
 
+const under = (m: OutMessage, ref: string): boolean => 'ref' in m.place && m.place.ref === ref;
+
+/** Is a message of his under this post on its way, from whichever box? */
+export function readSending(ref: string | null): boolean {
+  return ref !== null && [...records.values()].some((m) => m.state === 'waiting' && under(m, ref));
+}
+
+export function useSending(ref: string | null): boolean {
+  const read = useCallback(() => readSending(ref), [ref]);
+  return useSyncExternalStore(subscribeOutbox, read, read);
+}
+
+/** This very answer under this post, when it is kept as not sent. "Not sent" only means nobody heard
+ *  that it was taken, so the same answer goes again as THIS record, under its own id. */
+export function keptAnswer(ref: string, text: string): string | null {
+  return [...records.values()].find((m) => m.state === 'failed' && m.intent === 'job' && m.text === text && under(m, ref))?.id ?? null;
+}
+
 export function useUnsent(): readonly Unsent[] {
   return useSyncExternalStore(subscribeOutbox, readUnsent, readUnsent);
 }

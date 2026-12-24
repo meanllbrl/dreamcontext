@@ -133,6 +133,9 @@ export interface ChatUserItem {
   /** Sent by the queue's own drain (`maybeFlushQueue`), minutes after his press: the press moved
    *  the Super view (ChatPane `onQueued`), so this arrival never moves it again (scroll rule 1). */
   queued?: true;
+  /** His own send that waited on the wire as his bubble (`outbox`): the press moved the view, so this
+   *  arrival keeps a reader who scrolled away since where he is (ChatPane). */
+  waited?: true;
   /** An opening prompt the server submitted for this chat (`prompt_echo`: sleep, a delegate run,
    *  brain-resolve): drawn as his message so the run shows what it was asked, but no send of his,
    *  so it never stops the view at its answer (ChatPane `lastOwnItem`). */
@@ -901,6 +904,18 @@ export interface ChatSession {
   retry: (assistantItemId: string) => Promise<void>;
   /** A saved transcript with no process behind it: nothing here can be rewound or resent. */
   savedOnly?: true;
+  /** The Super's chat before the server confirmed its record (transcriptSession.ts): no process yet,
+   *  what he sends is held for the live chat that takes over. */
+  waits?: true;
+  /** This live chat took a waiting one's place on screen. */
+  tookOver?: true;
+  /** `ComposerHost.holdsTake`: only a waiting chat asks. */
+  holdsTake?: (on: boolean) => void;
+  /** The pane that drew this conversation before this one hands its view over here; the new pane
+   *  opens on it (ChatPane), once. */
+  openAt?: ChatViewAt | null;
+  /** Set by the pane that draws this session: where its view stands now ({@link ChatViewAt}). */
+  viewAt?: (() => ChatViewAt | null) | null;
   /** Session-scoped "Always allow this session" (state 6's permission card checkbox):
    *  every future permission request for this EXACT tool name auto-allows without ever
    *  pushing a card. Client-side only — no protocol change. Never applies to an
@@ -1058,6 +1073,43 @@ export function historyChatItem(h: HistoryEntry, idStr: string): ChatItem | null
   }
   return null;
 }
+
+/** A replayed Super row as the Super chat draws it: its words and which messages it answers, never the mark. */
+export function superHistoryItem(it: ChatItem | null): ChatItem | null {
+  if (!it || it.kind !== 'text') return it;
+  const split = splitReplyMark(it.text);
+  if (split.pending) return it;
+  return {
+    ...it, text: split.body,
+    ...(split.refs.length ? { replyTo: split.refs } : {}),
+    ...(split.sections.length ? { replySections: split.sections } : {}),
+  };
+}
+
+/** What makes a replayed row the same row in another read of the same transcript. */
+export function historyRowKey(it: ChatItem): string {
+  if (it.kind === 'tool') return `tool|${it.toolUseId}`;
+  if (it.kind === 'user' && it.uuid) return `user|${it.uuid}`;
+  const at = 'ts' in it ? it.ts : 0;
+  return `${it.kind}|${at}|${'text' in it && typeof it.text === 'string' ? it.text : ''}`;
+}
+
+/** The server's read of a transcript whose kept tail is already drawn: a row that is in both keeps
+ *  the id it was drawn under, so React keeps its element and the reader stays on it. */
+export function keepRowIds(drawn: readonly ChatItem[], next: ChatItem[]): ChatItem[] {
+  if (!drawn.length) return next;
+  const ids = new Map<string, string[]>();
+  for (const it of drawn) { const k = historyRowKey(it); const l = ids.get(k); if (l) l.push(it.id); else ids.set(k, [it.id]); }
+  // From the end: the kept copy is the transcript's tail, so a repeated row pairs with the newest.
+  const out = [...next];
+  for (let i = out.length - 1; i >= 0; i--) { const id = ids.get(historyRowKey(out[i]))?.pop(); if (id) out[i] = { ...out[i], id }; }
+  return out;
+}
+
+/** Where a chat's view stood when another pane of the SAME conversation took over from it: the row
+ *  at the top (its {@link historyRowKey}) and how far under the edge; no `row` = it was at the end.
+ *  `landed`: the opening's jump to the first unread was already made there. */
+export interface ChatViewAt { row?: string; offset?: number; landed: boolean }
 
 // ─── Reconnect + replay (pure helpers) ─────────────────────────────────────────────────
 
@@ -3231,6 +3283,7 @@ export function createChatSession(
         kind: 'user', id: nextItemId(), text: claim.body.trim() || clean, ts: Date.now(),
         ...(opts.steered ? { steered: true as const } : {}),
         ...(draining ? { queued: true as const } : {}),
+        ...(waitedSend ? { waited: true as const } : {}),
         ...(claim.ref ? { ref: claim.ref, source: 'telegram' as const } : {}),
         ...(take ? { voiceTake: { ref: take } } : {}),
       };
@@ -3529,6 +3582,8 @@ export function createChatSession(
 
   /** True only while the queue's drain writes a row (the `queued` mark on its item). */
   let draining = false;
+  /** True only while an outbox row is written (the `waited` mark on its item). */
+  let waitedSend = false;
   /**
    * Send the next queued message if this is the moment for it. Called after every applied
    * socket frame (i.e. wherever a busy→idle edge can be observed) rather than from inside the
@@ -3550,7 +3605,8 @@ export function createChatSession(
     if (!row.outbox) return write();
     const was = draining;
     draining = false;
-    try { return write(); } finally { draining = was; }
+    waitedSend = true;
+    try { return write(); } finally { draining = was; waitedSend = false; }
   }
   function maybeFlushQueue(): void {
     const was = draining;
@@ -4187,16 +4243,7 @@ export function createChatSession(
   function toChatItem(h: HistoryEntry): ChatItem | null {
     const it = historyChatItem(h, `hist-${++itemSeq}`);
     if (!it || it.kind !== 'text') return it;
-    // A replayed Super block keeps its words and which messages it answers, never the mark.
-    if (superView) {
-      const split = splitReplyMark(it.text);
-      if (split.pending) return it;
-      return {
-        ...it, text: split.body,
-        ...(split.refs.length ? { replyTo: split.refs } : {}),
-        ...(split.sections.length ? { replySections: split.sections } : {}),
-      };
-    }
+    if (superView) return superHistoryItem(it);
     // A replayed Assistant block keeps its words, never its notch cue (lib/notchCue.ts).
     return mode === 'assistant' ? { ...it, text: stripNotchCue(it.text) } : it;
   }
@@ -4249,7 +4296,7 @@ export function createChatSession(
         if (disposed) return;
         continue;
       }
-      const items = got.map(toChatItem).filter((x): x is ChatItem => !!x);
+      const items = keepRowIds(keptShown ? conv.history : [], got.map(toChatItem).filter((x): x is ChatItem => !!x));
       // A conversation that took over another by a handoff: the earlier one comes along before the
       // first paint whenever this one alone is too short to read (super-gecmis-kayip).
       if (page) { noteChainHead(page); await fillOlder(items.length); }

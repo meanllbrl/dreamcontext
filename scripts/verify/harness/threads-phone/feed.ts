@@ -118,6 +118,11 @@ const EXTRA = SLACK ? [
   ...(flag('many') === '1' ? Array.from({ length: 300 }, (_, i) => ({ ...base, ref: `orchard:p-many${i}`, author: i % 3 ? atlas : superAuthor, title: `Daily report ${i + 1}`, body: `${lines(4, 'Report')}\n\n- one\n- two\n- three`,
     priority: 'normal', postKind: 'report', channel: 'support', at: day(-40 + Math.floor(i / 10), 8 + (i % 10), 0), unread: false, last: day(-40 + Math.floor(i / 10), 8 + (i % 10), 0), lastId: `y${i}` })) : []),
 ] : [];
+// His phone's question that says what Yes and No bring, with its report (the other one says neither).
+if (SLACK) Object.assign(posts.find((p) => p.ref === 'orchard:p-price')!, {
+  body: 'The test ran 14 days: conversion held (-0.4 pt), revenue per visitor +11%.\n\nYes: 9.99 goes live in both markets.\nNo: the price goes back tomorrow at 09:00.',
+  files: ['knowledge/price-test.html'],
+});
 if (SLACK) channels.push({ id: 'pulse', name: 'pulse', purpose: 'Pulse notes', archived: false, unread: 0 }, { id: 'support', name: 'support', purpose: '', archived: false, unread: 0 });
 export function addChannel(name: string) { const c = { id: name, name, purpose: '', archived: false, unread: 0 }; channels.push(c); return c; }
 const all = (flag('ask') === 'two'
@@ -134,7 +139,11 @@ export function say(body: { ref?: string; channel?: string | null; text: string;
   const id = `z${String(++said).padStart(4, '0')}`;
   const i = all.findIndex((p) => p.ref === body.ref);
   if (i >= 0) {
-    all[i] = { ...all[i], said: [...all[i].said, { kind: 'owner', at, text: body.text }], last: at, lastId: id } as never;
+    // Handed to the post's author, as the server does (a run's post resumes its run instead).
+    const p = all[i]! as unknown as { source: string; author: { kind: string; slug: string }; handed: unknown[] };
+    const handed = p.source === 'post' && p.author.kind !== 'owner'
+      ? [...p.handed, { id, target: p.author.kind === 'super' ? 'super:orchard' : `member:orchard/${p.author.slug}`, intent: 'job', at, state: 'sent', events: [] }] : p.handed;
+    all[i] = { ...all[i], handed, said: [...all[i].said, { kind: 'owner', at, text: body.text, ...(handed !== p.handed ? { handoffs: [{ id }] } : {}) }], last: at, lastId: id } as never;
     return;
   }
   all.push({
@@ -192,7 +201,7 @@ export function feedFor(search: URLSearchParams) {
 export function detailFor(ref: string) {
   const post = (LIVE ? feedFor(new URLSearchParams()).posts : posts).find((p) => p.ref === ref);
   if (!post) return null;
-  const his = (LIVE ? post.said as { kind: string; at: string; text: string }[] : []).map((s, i) => ({ id: `zz${i}`, runId: 'r', kind: s.kind === 'owner' ? 'user' : 'agent', at: s.at, text: s.text, via: 'dashboard' }));
+  const his = (LIVE ? post.said as { kind: string; at: string; text: string; handoffs?: unknown[] }[] : []).map((s, i) => ({ id: `zz${i}`, runId: 'r', kind: s.kind === 'owner' ? 'user' : 'agent', at: s.at, text: s.text, via: 'dashboard', ...(s.handoffs ? { handoffs: s.handoffs } : {}) }));
   return { post, entries: [{ id: LIVE ? 'a' : post.lastId, runId: 'r', kind: post.author.kind === 'owner' ? 'user' : 'agent', at: post.at, text: post.body, via: 'post' }, ...his], replies: LIVE ? post.replies : [], handed: LIVE ? post.handed : [] };
 }
 

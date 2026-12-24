@@ -112,3 +112,18 @@ body .answer-files .pg-present-preview-missing .chat-md-blocked { max-width: 100
 /* One or two are seen whole (a wide chart, a tall page); three or four show their tops. */
 body .answer-files .pg-present-preview:is([data-count='1'], [data-count='2']) .pg-present-preview-cell { background: var(--color-bg); }
 body .answer-files .pg-present-preview:is([data-count='1'], [data-count='2']) .pg-present-preview-cell :is(img, video) { height: 100%; object-fit: contain; object-position: center; }
+
+/* A page that came with a message, on the phone: a row that names it, and a press opens it. */
+.answer-files button.answer-file-page {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 12px; text-align: left;
+  border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-secondary); color: var(--color-text);
+  -webkit-tap-highlight-color: transparent;
+}
+.answer-files button.answer-file-page:active { background: var(--color-bg-tertiary); }
+.answer-file-page:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.answer-files > * + .answer-file-page { margin-top: 8px; }
+.answer-file-page-i { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius-md); background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.answer-file-page-t { min-width: 0; }
+.answer-file-page-t :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.answer-file-page-t b { font-size: var(--font-size-base); line-height: 1.35; font-weight: var(--font-weight-semibold); }
+.answer-file-page-t small { font-size: var(--font-size-sm); line-height: 1.35; color: var(--color-text-tertiary); }

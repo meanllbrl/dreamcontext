@@ -360,7 +360,8 @@ function threadChannelsNow(): ThreadChannelRef[] {
  * the owner's words, fenced as data so a channel name can never read as an instruction.
  */
 export function threadsPostSentence(channels: readonly ThreadChannelRef[]): string {
-  const head = ' For the owner\'s Threads, give a post `--title "<short title>"` and `--kind report|announcement|needs-yes|routine`';
+  const head = ' For the owner\'s Threads, give a post `--title "<short title>"` and `--kind report|announcement|needs-yes|routine`' +
+    ' (needs-yes: the title is the question, and the text ends with two lines, `Yes: <what happens>` then `No: <what happens>`, those two words as they are)';
   const live = channels.filter((c) => c && !c.archived && c.id);
   if (live.length === 0) return `${head}; No channels yet: post without --channel.`;
   const rows = live.map((c) => `${oneDataLine(c.id, 60)} "${oneDataLine(c.name, 40)}": ${oneDataLine(c.purpose, 120) || '(no purpose)'}`);

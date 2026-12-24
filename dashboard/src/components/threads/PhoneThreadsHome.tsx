@@ -7,9 +7,9 @@ import { rowTimeLabel } from '../phone/PhoneChatList';
 import { highlight, queryTokens } from '../sleepy/phoneList';
 import { ThreadFace } from './ThreadMessage';
 import { channelDisplay, postChannel, rowAuthor, type ChannelSummary, type FeedPost } from './threadsModel';
-import { hitSnippet, matchesWords, searchPosts, type HomeChannel, type HomeDm, type HomeModel, type ThreadsPlace } from './phoneThreadsModel';
+import { hitSnippet, matchesWords, searchPosts, snippetOf, type HomeChannel, type HomeDm, type HomeModel, type ThreadsPlace } from './phoneThreadsModel';
 
-type Section = 'unread' | 'channels' | 'dms';
+type Section = 'asks' | 'unread' | 'channels' | 'dms';
 const FOLD_KEY = 'dreamcontext-threads-folded';
 
 function readFolded(): ReadonlySet<Section> {
@@ -34,20 +34,19 @@ const Tile = ({ icon, name, line, hot, onPress, testId }: { icon: 'unread' | 'li
 
 /**
  * The phone's Threads home (threads-telefon-slack, mockups 1, 5 and 6): Slack's phone home. Search on
- * top, the shortcuts (Unreads, All posts, Sent), the card that waits on his yes, then Unread DMs,
+ * top, the shortcuts (Unreads, All posts, Sent), a row for every question that waits on his yes (a
+ * press opens its post, where it is answered), then Unread DMs,
  * Channels and Direct messages, each one press from its place. One unread post has one badge here
  * (`homeModel`). With words in the search it lists the channels, agents and posts that hold them, and
  * a post opens its own thread. Every state of the feed is drawn: loading, failed, empty, no match.
  */
-export function PhoneThreadsHome({ home, posts, channels, channelsState, card, notice, loading, error, failed, onRetry, onPlace, onPost, onCompose, onAddChannel }: {
+export function PhoneThreadsHome({ home, posts, channels, channelsState, notice, loading, error, failed, onRetry, onPlace, onPost, onCompose, onAddChannel }: {
   home: HomeModel;
   /** The whole feed, for the search. */
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   /** The channels' own request: "no channels" and "no match" are said only from an answer. */
   channelsState: 'loading' | 'failed' | 'ready';
-  /** The "Needs your yes" card, when a post waits on him. */
-  card: ReactNode;
   /** The line about a message of his that did not go. */
   notice: ReactNode;
   loading: boolean;
@@ -91,7 +90,21 @@ export function PhoneThreadsHome({ home, posts, channels, channelsState, card, n
       {c.unread > 0 && <b className="th-hbadge">{c.unread}</b>}
     </button>
   );
-  const section = (key: Section, name: string, rows: ReactNode, add?: ReactNode) => (
+  const askRow = (p: FeedPost) => {
+    const c = postChannel(p, channels);
+    const author = rowAuthor(p.author, p.project, t);
+    return (
+      <button key={p.ref} type="button" className="th-ask" onClick={() => onPost(p.ref)} data-testid="threads-ask">
+        <ThreadFace author={author} />
+        <span className="th-ask-t">
+          <span className="th-ask-w"><b>{author.name}</b><span>{c ? `#${channelDisplay(c.name)}` : p.project}</span><time>· {rowTimeLabel(Date.parse(p.at), now, t('phone.row.yesterday'), locale)}</time></span>
+          <span className="th-ask-q">{p.title.trim() || snippetOf(p).snippet}</span>
+        </span>
+        <i className="th-ask-o" aria-hidden="true" />
+      </button>
+    );
+  };
+  const section = (key: Section, name: ReactNode, rows: ReactNode, add?: ReactNode) => (
     <section className="th-hsec" data-testid={`threads-section-${key}`}>
       <div className="th-hsec-h">
         <button type="button" className="th-hsec-b" aria-expanded={!folded.has(key)} onClick={() => fold(key)}>
@@ -189,7 +202,7 @@ export function PhoneThreadsHome({ home, posts, channels, channelsState, card, n
               <Tile icon="sent" name={t('threads.home.sent')} onPress={() => onPlace({ kind: 'sent' })} testId="threads-tile-sent"
                 line={home.tiles.onIt === null ? '' : t('threads.home.onIt').replace('{n}', String(home.tiles.onIt))} />
             </div>
-            {card}
+            {home.asks.length > 0 && section('asks', <span>{t('threads.kind.needs-yes')}<b className="th-hsec-n">{home.asks.length}</b></span>, home.asks.map(askRow))}
             {home.unreadDms.length > 0 && section('unread', t('threads.home.unreadDms'), home.unreadDms.map(dmRow))}
             {section('channels', t('threads.channels'), home.channels.length
               ? home.channels.map(channelRow)

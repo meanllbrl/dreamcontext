@@ -5,7 +5,7 @@ import { createInstanceQueryClient, registerInstanceClient, setInstanceActive } 
 import { useChangeFeed } from '../../hooks/useChangeFeed';
 import { useI18n } from '../../context/I18nContext';
 import { readLayoutPrefs, writeLayoutPrefs } from '../../lib/launcherPrefs';
-import { useMarkThreadsSeen, useRetryThreadsFeed, useRetryThreadsUnread, useThreadSay, useThreadsFeed, useThreadsUnreadQuery } from '../../hooks/useThreads';
+import { useMarkThreadsSeen, useRetryThreadsFeed, useRetryThreadsUnread, useThreadsFeed, useThreadsUnreadQuery } from '../../hooks/useThreads';
 import { ThreadsFeed } from './ThreadsFeed';
 import { ThreadsThreadPanel } from './ThreadPanel';
 import { ChannelComposer } from './ChannelComposer';
@@ -14,7 +14,6 @@ import { ChannelList } from './ChannelList';
 import { ChannelHeader, ChannelIntro } from './ChannelHeader';
 import { ChannelDetailsDialog, CreateChannelDialog } from './ChannelDialog';
 import { FeedFilters } from './FeedFilters';
-import { NeedsYesCard, type YesWord } from './NeedsYesCard';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { PhoneStrip } from '../phone/glass/PhoneStrip';
 import { GlassButton } from '../phone/glass/GlassButton';
@@ -29,10 +28,10 @@ import { chatHash } from '../../lib/phoneDeepLink';
 import { useThreadPanelEdge } from './useThreadPanelEdge';
 import { quoteIntoThread } from './threadQuote';
 import { unsentClosed, unsentShown, useUnsent, type Unsent } from './threadOutbox';
-import { chatOf, globalSlugs, homeModel, placePosts, superInstead, type ThreadsAgentRow, type ThreadsPlace } from './phoneThreadsModel';
+import { chatOf, globalSlugs, homeModel, placePosts, type ThreadsAgentRow, type ThreadsPlace } from './phoneThreadsModel';
 import {
-  EMPTY_FILTERS, THREAD_OVERLAY_PX, channelDisplay, comesBack, feedInFront, isNewView, localDay, pendingYes, phoneBack, questionStates, phoneChannelChips, sayErrorKey, selectionGone, viewNow,
-  type ChannelSel, type FeedFilterState, type FeedPost, type PhoneStep, type ThreadsTarget,
+  EMPTY_FILTERS, THREAD_OVERLAY_PX, channelDisplay, comesBack, feedInFront, isNewView, localDay, phoneBack, questionStates, phoneChannelChips, selectionGone, stillAsks, viewNow,
+  type ChannelSel, type FeedFilterState, type PhoneStep, type ThreadsTarget,
 } from './threadsModel';
 import '../sleepy/ChatPane.css';
 import '../sleepy/chat/composer.css';
@@ -50,8 +49,8 @@ type Dialog = null | { kind: 'create' } | { kind: 'details'; edit: null | 'name'
  * Desktop: three columns (drawings 2 and 3): channels, the feed, and the thread on the right.
  * Phone (390 px, telefon A): the feed first, its channels a chip strip on top (the phone home's
  * own `PhoneStrip`), a one-line glass header (44 px back, the Unreads-only bell), posts cut to two
- * lines, the phone chat's box folded to one row until typed in; a thread is the next screen. A
- * needs-yes post waiting on him rides on top as a Yes / No / Open card (C's card). As a tab of the
+ * lines, the phone chat's box folded to one row until typed in; a thread is the next screen, where
+ * a question that waits on him has Yes and No over the box. As a tab of the
  * phone's home (`tab`, threads-telefon-slack) it is Slack's phone app: a home, the place he opened
  * from it (a channel, Unreads, All posts, Sent, an agent), and a thread, each a layer over the last. The server
  * answers the phone view, so a phone only ever sees exposed projects.
@@ -108,14 +107,10 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const [place, setPlace] = useState<ThreadsPlace | null>((home && left?.phone) || null);
   // The thread was opened to answer (a swipe, the menu's Reply): its box takes the focus.
   const [focusBox, setFocusBox] = useState(false);
-  // The Yes / No card's answer lives HERE, not in the card: a card unmounted by a thread or a
-  // channel never forgets what was sent, and its send's error is never lost. `answered`: posts he
-  // answered from the card (hidden before the feed catches up); `held`: the one just answered,
-  // kept on the card ("Yes sent") until his OK, so the next waiting post never slides under a tap.
-  const yesSay = useThreadSay();
+  // The questions the server just took his answer to (Yes, No or his own words), closed on every
+  // screen before the feed catches up.
   const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
-  const [held, setHeld] = useState<{ post: FeedPost; word: YesWord } | null>(null);
-  const [yesError, setYesError] = useState<{ ref: string; text: string } | null>(null);
+  const onAnswered = (ref: string) => setAnswered((s) => (s.has(ref) ? s : new Set(s).add(ref)));
 
   // A press from another page brings him back to the list, the filter and the thread he
   // left (owner 24 Dec); the scroll places are the feed's and the panel's own (`resumed`).
@@ -139,7 +134,6 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
     };
     if (comesBack({ target, wasFront })) { returnedTo.current = openRef; dropWidgetUnread(); return; }
     setSel('all');
-    setHeld(null);
     setPlace(home && target?.kind === 'unread' ? { kind: 'unreads' } : null);
     setFocusBox(false);
     if (target?.kind === 'post') {
@@ -282,7 +276,6 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const select = (next: ChannelSel) => {
     setSel(next);
     setOpenRef(null);
-    setHeld(null);
     if (phone) setStep('feed');
   };
   const open = (ref: string) => {
@@ -297,7 +290,6 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
     setPlace(next);
     setStep('feed');
     setOpenRef(null);
-    setHeld(null);
   };
   const compose = () => {
     flushSync(() => openPlace({ kind: 'all' }));
@@ -344,17 +336,6 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
     <ChannelList summary={summary} failed={unreadQ.isError && !summary} onRetry={retryUnread} sel={sel} onSelect={select}
       onAdd={() => setDialog({ kind: 'create' })} showArchived={showArchived} onToggleArchived={() => setShowArchived((s) => !s)} />
   );
-  // A tab's feed stays mounted under a thread: the card stays too, so the way back finds the feed
-  // exactly as it was left (no card coming back on top and shifting the list).
-  const waiting = phone && (step === 'feed' || tab) ? held?.post ?? pendingYes(posts, questions) : null;
-  const answerYes = (post: FeedPost, word: YesWord) => {
-    setYesError(null);
-    const to = superInstead(post);
-    yesSay.mutate({ ref: post.ref, text: t(word === 'yes' ? 'threads.yes.yes' : 'threads.yes.no'), intent: 'job', ...(to ? { mentions: [{ target: to, intent: 'job' as const }] } : {}) }, {
-      onSuccess: () => { setAnswered((s) => new Set(s).add(post.ref)); setHeld({ post, word }); },
-      onError: (err) => setYesError({ ref: post.ref, text: t(sayErrorKey(err)) }),
-    });
-  };
   const feed = (
     <section className="th-main" data-testid="threads-main" aria-label={channel ? `# ${channel.name}` : t('threads.all')}>
       {phone ? (
@@ -375,15 +356,6 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
               label={t('threads.column.label')} onOpenReorder={() => setDialog({ kind: 'create' })}
               reorderLabel={t('threads.addChannel')} reorderIcon="plus" />
           </div>
-          {waiting && (
-            <NeedsYesCard key={waiting.ref} post={waiting} channels={channels}
-              sent={held && held.post.ref === waiting.ref ? held.word : null}
-              pending={yesSay.isPending}
-              error={yesError && yesError.ref === waiting.ref ? yesError.text : null}
-              onAnswer={(word) => answerYes(waiting, word)}
-              onOpen={() => open(waiting.ref)}
-              onDone={() => setHeld(null)} />
-          )}
         </>
       ) : (
         <ChannelHeader channel={channel} onDetails={() => setDialog({ kind: 'details', edit: null })}>
@@ -415,32 +387,14 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
       />
     </section>
   );
-  const yesCard = home && waiting ? (
-    <NeedsYesCard key={waiting.ref} post={waiting} channels={channels}
-      sent={held && held.post.ref === waiting.ref ? held.word : null}
-      pending={yesSay.isPending}
-      error={yesError && yesError.ref === waiting.ref ? yesError.text : null}
-      onAnswer={(word) => answerYes(waiting, word)}
-      onOpen={() => open(waiting.ref)}
-      onDone={() => setHeld(null)} />
-  ) : null;
   // The place he opened: an agent's conversation, or the feed itself over its slice of the posts.
   const placeScreen = () => {
     if (!at) return null;
     if (at.kind === 'agent') {
       if (!chatRow) return null;
-      const asks = held?.post ?? pendingYes(chatRow.posts, questions);
       return (
         <PhoneThreadsChat key={chatRow.id} row={chatRow} channels={channels} onBack={back} onThread={open}
-          onSeen={markSeen.mutateAsync} watching={shown && step === 'feed'} questions={questions} actionsOf={actionsOf}
-          yes={{
-            post: asks,
-            sent: held ? held.word : null,
-            pending: yesSay.isPending,
-            error: yesError && yesError.ref === asks?.ref ? yesError.text : null,
-            onAnswer: answerYes,
-            onDone: () => setHeld(null),
-          }} />
+          onSeen={markSeen.mutateAsync} watching={shown && step === 'feed'} questions={questions} actionsOf={actionsOf} onAnswered={onAnswered} />
       );
     }
     const ch = at.kind === 'channel' ? channels.find((c) => c.id === at.id) ?? null : null;
@@ -476,8 +430,9 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
       </section>
     );
   };
+  const openPost = openRef ? whole.find((p) => p.ref === openRef) : undefined;
   const thread = openRef ? (
-    <ThreadsThreadPanel key={openRef} seed={home ? posts.find((p) => p.ref === openRef) ?? null : null} focusBox={focusBox} threadRef={openRef} channels={channels} phone={phone} project={project} width={panelEdge?.width} edge={panelEdge?.edge} over={panelEdge?.over}
+    <ThreadsThreadPanel key={openRef} seed={home ? posts.find((p) => p.ref === openRef) ?? null : null} focusBox={focusBox} ask={phone && openPost && stillAsks(openPost, questions) ? openPost : null} onAnswered={onAnswered} threadRef={openRef} channels={channels} phone={phone} project={project} width={panelEdge?.width} edge={panelEdge?.edge} over={panelEdge?.over}
       onGone={openRef === returnedTo.current ? () => { setOpenRef(null); setStep('feed'); } : undefined}
       onClose={() => { if (phone) back(); else setOpenRef(null); }} />
   ) : null;
@@ -502,7 +457,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         <>
           <div className="th-layer th-layer--home" ref={homeLayerRef} data-shown={homeFront ? 'true' : 'false'}
             inert={!homeFront || undefined} aria-hidden={!homeFront || undefined}>
-            <PhoneThreadsHome key={nonce} home={homeRows} posts={posts} channels={channels} card={yesCard} notice={homeFront ? unsentLine : null}
+            <PhoneThreadsHome key={nonce} home={homeRows} posts={posts} channels={channels} notice={homeFront ? unsentLine : null}
               channelsState={summary ? 'ready' : unreadQ.isError ? 'failed' : 'loading'}
               loading={feedQ.isPending} error={feedQ.isError} failed={failed} onRetry={retryHome}
               onPlace={openPlace} onPost={open} onCompose={compose} onAddChannel={() => setDialog({ kind: 'create' })} />

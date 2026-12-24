@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * A question he answered is closed everywhere (owner 23 Dec): one agent's two routines each asked
- * him something. He answers the newer one from the phone's card: the card, the mark on both posts
- * and the mark on the agent's row close, the older one is not asked, and the Mac says the same.
- * A send that fails says so and the card stays. The real ThreadsInstance over the threads-phone
+ * him something. He answers the newer one in its thread on the phone: the home's two rows, the mark on
+ * both posts and the mark on the agent's row close, and the Mac says the same. A send that fails says
+ * so and the question stays. The real ThreadsInstance over the threads-phone
  * harness (stubbed server that keeps his answers). No build.
  *
  *   node scripts/verify/threads-question.mjs [outDir]
@@ -18,26 +18,34 @@ try {
   const row = page.locator('[data-testid="threads-dm-member:doc@orchard"]').first();
   await row.waitFor({ timeout: 60_000 });
   check("the agent's row says it needs his yes", /Needs your yes/.test(await row.innerText()));
-  await row.tap();
-  const chat = page.locator('[data-testid="threads-chat"]');
-  const card = chat.locator('[data-testid="threads-needs-yes"]');
-  await card.waitFor();
-  check('the card asks the newer question', /1\.8 s faster/.test(await card.innerText()));
-  check('…and says whose it is and the day', /Doc · Today/.test(await card.innerText()), await card.locator('[data-testid="threads-yes-who"]').innerText());
+  const asks = page.locator('[data-testid="threads-ask"]');
+  const titles = await asks.allInnerTexts();
+  check('both questions wait as rows, the newer first', titles.length === 2 && /1\.8 s faster/.test(titles[0]) && /Fixes are stuck/.test(titles[1]), titles.join(' | '));
+  check('…and say whose they are and from where', /^Doc/.test(titles[0]) && /orchard/.test(titles[0]));
   await app.shot(page, 'question-1-open');
+  await asks.first().tap();
+  const thread = page.locator('[data-testid="threads-thread-panel"]');
+  const bar = thread.locator('[data-testid="threads-ask-bar"]');
+  await bar.waitFor();
+  await sleep(500);
 
   await page.evaluate(() => { window.__failSay = true; });
-  await card.locator('[data-testid="threads-yes-no"]').tap();
-  await card.locator('[data-testid="threads-yes-error"]').waitFor();
-  check('a failed send says so, the question stays', /didn't send/.test(await card.innerText()) && await card.locator('[data-testid="threads-yes-no"]').isEnabled());
+  await bar.locator('[data-testid="threads-ask-no"]').tap();
+  const kept = thread.locator('[data-testid="pending-voice"]');
+  await kept.waitFor();
+  check('a failed send says so, the question stays', /didn't send/.test(await kept.innerText()) && await bar.locator('[data-testid="threads-ask-no"]').isEnabled());
 
   await page.evaluate(() => { window.__failSay = false; });
-  await card.locator('[data-testid="threads-yes-no"]').tap();
-  await card.locator('[data-testid="threads-yes-ok"]').waitFor();
-  check('the card says "No sent"', /No sent/.test(await card.innerText()));
-  await card.locator('[data-testid="threads-yes-ok"]').tap();
+  await kept.locator('[data-testid="pending-voice-retry"]').tap();
+  await bar.waitFor({ state: 'detached' });
+  check('Try again sends it and the question closes', await kept.count() === 0);
+  await thread.locator('[data-testid="pg-nav-back"]').tap();
   await sleep(600);
-  check('no older question comes up after OK', await card.count() === 0);
+  check('both rows left the home', await asks.count() === 0);
+  await row.tap();
+  const chat = page.locator('[data-testid="threads-chat"]');
+  await chat.waitFor();
+  await sleep(500);
   const words = await chat.innerText();
   check('the answered post says so', /You answered/.test(words));
   check('the older one is still there and says why it closed', /Fixes are stuck/.test(words) && /Closed by your newer answer/.test(words));

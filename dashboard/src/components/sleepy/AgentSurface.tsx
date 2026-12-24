@@ -25,6 +25,8 @@ import { usePhoneSuperQuestions } from './super/usePhoneSuperQuestions';
 import { openMemberMirrors, openOwnerQuestions, sendToSuper, trimOwnerAnswers } from './super/superQuestions';
 import { ChatPaneHost, type ChatSurfaceActions } from './ChatPaneHost';
 import { ChildTranscript } from './super/ChildTranscript';
+import { HeldSuperChat, putCaret } from './super/HeldSuperChat';
+import { createTranscriptSession, handOverWaiting, keepWaitingAsDraft, type TranscriptSession } from './transcriptSession';
 import { ParkedChat } from './ParkedChat';
 import { ChatLanding, type ChatLandingPick } from './ChatLanding';
 import { TeamJobConversation } from './super/TeamJobConversation';
@@ -87,7 +89,7 @@ import { ReadinessChecklist } from '../../pages/onboarding/ReadinessChecklist';
 import { clearPins } from '../../lib/pinStore';
 import { allDrafts, clearDraft, seedAllDrafts, subscribeAnyDrafts, type SavedDraft } from './chat/composerDrafts';
 import { traceRespawn, traceOrphan, clearOrphan, installRespawnTraceGlobal } from '../../lib/respawnTrace';
-import { addAttachments, dropComposerKey, dropScratch, nextAttachmentId, insertRef, setPageContext, stageDroppedFiles, type DropTab } from './chat/composerScratch';
+import { addAttachments, pendingUploads, readScratch, setQuote, settleAttachment, trackUpload, dropComposerKey, dropScratch, nextAttachmentId, insertRef, setPageContext, stageDroppedFiles, type DropTab } from './chat/composerScratch';
 import { stageElementChip } from './chat/elementChip';
 import type { WebPick } from '../../lib/webPick';
 import { deliverToChat, postToSession } from './chat/postToSession';
@@ -543,6 +545,12 @@ function removeFromPane(p: PaneState, sid: string): PaneState {
  */
 function carryDraftInto(next: ChatSession, draft: string): void {
   if (draft) next.sendText(draft);
+}
+
+/** A session's own waiting rows as {@link carryQueueInto} takes them; read BEFORE its dispose. */
+function queueToCarry(chat: ChatSession): Parameters<typeof carryQueueInto>[2] {
+  const oldQueued = chat.getModel().queued;
+  return { rows: oldQueued.filter((q) => !q.resubmit).map((q) => ({ text: q.text, ...(q.steerWhenPossible ? { steerWhenPossible: true as const } : {}), ...(q.outbox ? { outbox: true as const } : {}) })), paused: !!chat.getModel().queuePaused };
 }
 
 /**
@@ -1100,10 +1108,24 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // unmount an instance. Empty deps so it runs on unmount ONLY, never on a re-render.
   // `dispose()` is internally try/caught per teardown step, but wrap per SESSION too so one
   // throw cannot abort the loop and strand the rest.
-  useEffect(() => () => {
+  const mountedRef = useRef(false);
+  useEffect(() => { mountedRef.current = true; return () => {
+    mountedRef.current = false;
+    // The waiting Super chat is in no roster: what he sent in it is kept, and written now, while the
+    // sessions the roster reads are still here (the debounced save dies with this surface).
+    const held = heldChatRef.current;
+    if (held?.getModel().queued.length) {
+      heldChatRef.current = null;
+      keepWaitingAsDraft(held, vault);
+      saveRosterRef.current();
+    } else if (held) {
+      // Nothing sent yet: a send still waiting on its upload is refused, so its words stay in the
+      // kept draft. A tick later, so StrictMode's second mount keeps the chat it shows.
+      setTimeout(() => { if (!mountedRef.current) held.takeQueued(); }, 0);
+    }
     sessions.current.forEach((s) => { try { s.dispose(); } catch { /* best-effort */ } });
     sessions.current.clear();
-  }, []);
+  }; }, []);
   // ── The remembered chat permission mode — PER VAULT, not part of `agentSettings` ────
   //
   // Everything in `agentSettings` is a surface preference that is genuinely the same in every
@@ -2597,7 +2619,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // queues behind the very message the server is holding.
     // A row still held from an EARLIER switch stays held: it rides ahead with this switch's.
     const oldQueued = cs.getModel().queued;
-    const carriedQueue = { rows: oldQueued.filter((q) => !q.resubmit).map((q) => ({ text: q.text, ...(q.steerWhenPossible ? { steerWhenPossible: true as const } : {}), ...(q.outbox ? { outbox: true as const } : {}) })), paused: !!cs.getModel().queuePaused };
+    const carriedQueue = queueToCarry(cs);
     const held = [...oldQueued.filter((q) => q.resubmit).map((q) => q.text), ...heldTexts];
     recordPhoneEvent('respawn', cs.claudeId, { reason: targetAccountId ? 'account' : targetBypass !== undefined ? 'mode' : 'resume' });
     traceRespawn('resumeChatSession', 'begin', {
@@ -2681,8 +2703,12 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const chat = cs as ChatSession;
     if (chat.mode === mode) return; // picking the mode you are already in is not a restart
     const carried = chat.getModel().draft;  // BEFORE dispose — see `carryDraftInto`
+    // What waits to be sent too: a message sent while the chat still connects lives only there.
+    const carriedQueue = queueToCarry(chat);
+    const held = chat.getModel().queued.filter((q) => q.resubmit).map((q) => q.text);
     traceRespawn('changeChatMode', 'begin', { from: chat.id, claudeId: chat.claudeId, detail: { fromMode: chat.mode, toMode: mode } });
     try { chat.dispose({ respawn: true }); } catch { /* best-effort */ }
+    if (vault) dropParked(vault, chat.claudeId); // the carry writes the phone's stored copy again
     sessions.current.delete(chat.id);
     // Same B3 call shape as `resumeChatSession` above — `explicitBypass` with `bp = cs.bypass`,
     // so switching Basic → Develop can never also switch `auto` → `bypass`.
@@ -2694,6 +2720,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       throw err;
     }
     carryDraftInto(s as ChatSession, carried);  // union → chat arm, as above (kept adjacent to the spawn)
+    carryQueueInto(s as ChatSession, held, carriedQueue);
     carryPendingVoice(chat, s);
     traceRespawn('changeChatMode', 'spawned', { from: chat.id, to: s.id, claudeId: chat.claudeId, detail: { mode } });
     setSessionList((prev) => {
@@ -2708,7 +2735,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
         active: p.active === chat.id ? s.id : p.active,
       }));
     });
-  }, [spawn, modelForSession, effortForSession]);
+  }, [spawn, modelForSession, effortForSession, vault]);
 
   /**
    * The model picker's cross-tool pick (Track T W4). A chat with history CONTINUES on the other
@@ -4581,7 +4608,8 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const capsLoaded = caps !== null;
   /** Main's record drawn from what this window kept, until the server's answer confirms it: while
    *  it shows, its chat is NOT started (a stale record, rotated by a hand-over or turned off from
-   *  the phone, would open a live composer on an old conversation). Its kept tail shows read only. */
+   *  the phone, would open a live composer on an old conversation). It shows whole meanwhile, on a
+   *  session that waits (HeldSuperChat), and what he writes there goes to the live chat. */
   const [keptMain, setKeptMain] = useState<SuperStateView | null>(null);
   /** The kept record's conversation while unconfirmed: `ensureSuperSession` never starts it as
    *  main's chat, whichever path asks (super/superKept.ts `heldBack`). Only a server answer ends it. */
@@ -4641,11 +4669,51 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   /** Held: the shown record is still the kept one's conversation and no answer has come. A server
    *  write naming another session (a hand-over, a new conversation) is an answer of its own. */
   const mainHeld = !!keptMain && !!mainSuperState && mainSuperState.session === keptMain.session;
-  const heldSession = mainHeld && keptMain?.enabled ? keptMain.session : null;
+  /** The waiting chat's conversation while his voice is being taken or written out in it: the answer
+   *  may be here, but the swap would cut the take off, so the live chat starts after it. */
+  const [heldVoice, setHeldVoice] = useState<string | null>(null);
+  const heldVoiceRef = useRef(heldVoice);
+  heldVoiceRef.current = heldVoice;
+  const heldSession = mainHeld && keptMain?.enabled ? keptMain.session : heldVoice;
   const heldItems = useMemo(() => (heldSession && vault ? readKeptSuperTranscript(vault, heldSession) ?? undefined : undefined), [heldSession, vault]);
-  const heldTranscript = useMemo(() => (heldSession
-    ? <ChildTranscript key={heldSession} claudeId={heldSession} kept={heldItems ?? null} />
-    : null), [heldSession, heldItems]);
+  const heldChat = useMemo(() => (heldSession ? createTranscriptSession(heldSession, undefined, { waits: true }) : null), [heldSession]);
+  /** The waiting chat until the live one took what it holds (`takeOverHeld`). */
+  const heldChatRef = useRef<TranscriptSession | null>(null);
+  if (heldChat) heldChatRef.current = heldChat;
+  const onHeldVoice = useCallback((on: boolean) => setHeldVoice(on && heldSession ? heldSession : null), [heldSession]);
+  useEffect(() => { if (!mainHeld) heldChat?.answered(); }, [mainHeld, heldChat]);
+  /** His caret, for the live chat's box once it stands in the waiting one's place. */
+  const heldCaretRef = useRef<{ sid: string; at: { start: number; end: number } } | null>(null);
+  const takeOverHeld = useCallback((live: ChatSession) => {
+    const held = heldChatRef.current;
+    if (!held) return;
+    heldChatRef.current = null;
+    // The server named another conversation (a hand-over): his chips and quote move to it.
+    if (held.claudeId !== live.claudeId) {
+      const staged = readScratch(held.claudeId);
+      if (staged.attachments.length) addAttachments(live.claudeId, staged.attachments);
+      // A chip still uploading settles under the old id: its path follows it.
+      const uploads = pendingUploads(held.claudeId);
+      if (uploads.length) trackUpload(live.claudeId, Promise.allSettled(uploads).then(() => {
+        for (const a of readScratch(held.claudeId).attachments) settleAttachment(live.claudeId, a.id, a.path ?? null, a.note);
+      }));
+      if (staged.quote) setQuote(live.claudeId, staged.quote);
+      clearDraft(vault, held.claudeId);
+    }
+    handOverWaiting(held, live);
+    if (held.leftCaret) heldCaretRef.current = { sid: live.id, at: held.leftCaret };
+  }, [vault]);
+  /** What he picks in the waiting chat's model menu: the live chat starts on it. */
+  const [heldPick, setHeldPick] = useState<{ model?: string; effort?: string }>({});
+  const heldPickRef = useRef(heldPick);
+  heldPickRef.current = heldPick;
+  // The Super was turned off meanwhile: no chat takes his words, so they stay as this chat's draft.
+  useEffect(() => {
+    const held = heldChatRef.current;
+    if (!held || heldChat || !mainSuperState || mainSuperState.enabled) return;
+    heldChatRef.current = null;
+    keepWaitingAsDraft(held, vault);
+  }, [heldChat, mainSuperState, vault]);
   // Every record main shows is kept for the next open of this project (the GET and each push).
   useEffect(() => { if (vault && mainSuperState) keepSuperRecord(vault, mainSuperState); }, [vault, mainSuperState]);
 
@@ -4728,13 +4796,24 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     const meta = sessionListRef.current.find((m) => m.claudeId === cid);
     if (meta) dropStrayTabOfSuper(meta.id);
   }, [dropStrayTabOfSuper]);
+  /** The tool, model and effort main's chat starts on (the waiting chat shows the same). */
+  const mainSuperStart = useCallback((session: string, fresh: boolean): SuperStart => {
+    const { superModel, superEffort, superTool } = agentSettingsRef.current;
+    const start = superStartRule({ livesOn: superLivesOn(session, MAIN_SUPER, fresh), saved: { tool: superTool, model: superModel, effort: superEffort }, fallback: { model: DEFAULT_AGENT_SETTINGS.superModel, effort: DEFAULT_AGENT_SETTINGS.superEffort } });
+    const pick = heldPickRef.current;
+    return { ...start, model: pick.model || start.model, effort: pick.effort || start.effort };
+  }, [superLivesOn]);
   const ensureSuperSession = useCallback((session: string, superId: SuperId = MAIN_SUPER): ChatSession | null => {
     // A kept record the server has not confirmed starts nothing (its tail shows read only).
     if (heldBack(heldMainRef.current, superId === MAIN_SUPER, session)) return null;
+    if (superId === MAIN_SUPER && heldVoiceRef.current) return null;
     const open = sessionListRef.current.find((m) => m.claudeId === session);
     if (open) {
       const live = sessions.current.get(open.id);
-      if (open.mode === 'super' && live && live.kind === 'chat') return live as ChatSession;
+      if (open.mode === 'super' && live && live.kind === 'chat') {
+        if (superId === MAIN_SUPER) takeOverHeld(live as ChatSession);
+        return live as ChatSession;
+      }
       // A tab that holds this Super's conversation but is no Super pane: a plain chat tab a
       // session link opened before this window held the member's record, then parked or dormant
       // (owner 2026-11-16, Ege: the member's stage stayed blank, his Telegram messages unanswered).
@@ -4767,25 +4846,27 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // Its own default (Settings -> Chat -> Super Agent; Opus at high unless the owner saved
     // another pair, or "Set as default" in its composer saved a tool), never the chat default. A
     // hand-over's successor opens here too. D12: the tool its conversation lives in first.
-    const { superModel, superEffort, superTool } = agentSettingsRef.current;
-    const start = superStartRule({ livesOn: superLivesOn(session, superId, fresh), saved: { tool: superTool, model: superModel, effort: superEffort }, fallback: { model: DEFAULT_AGENT_SETTINGS.superModel, effort: DEFAULT_AGENT_SETTINGS.superEffort } });
+    const start = mainSuperStart(session, fresh);
     bindChatTool(session, start.tool);
     noteSuperCannotLead(session, start.cannotLead);
     const s = spawn(false, session, !fresh, 'chat', '', start.model, true, '', false, start.effort, false, 'super', '', '', superPaneReattach(fresh, isMacPhoneSurface())) as ChatSession;
+    takeOverHeld(s);
+    setHeldPick({});
     // Registered in the roster (so it is portaled and homed) but NEVER in a pane.
     const meta: SessionMeta = { id: s.id, title: 'Claude', kind: 'chat', bypass: s.bypass, claudeId: session, mode: 'super' };
     sessionListRef.current = [...sessionListRef.current, meta];
     // admitTab: exempt (the Super Agent's own session; `handOver` checked the cap first).
     setSessionList((prev) => (prev.some((m) => m.claudeId === session) ? prev : [...prev, meta]));
     return s;
-  }, [canSpawn, spawn, dropStrayTabOfSuper, superLivesOn]);
-  useEffect(() => {
+  }, [canSpawn, spawn, dropStrayTabOfSuper, superLivesOn, mainSuperStart, takeOverHeld]);
+  // Before the paint: the live chat takes the waiting one's place in the same frame.
+  useLayoutEffect(() => {
     // A remote computer joins the Super's chat as a mirror, only while the Mac runs it.
     if (isMacPhoneSurface() && !(remoteDesktop && remoteSuperRow?.live)) return;
     // Main's chat, whichever stage shows (it is never closed by a switch).
     // Re-run when the hold ends (`mainHeld`): `ensureSuperSession` refused it until then.
-    if (mainSuperState?.enabled && mainSuperState.session && canSpawn && !mainHeld) ensureSuperSession(mainSuperState.session);
-  }, [mainSuperState?.enabled, mainSuperState?.session, canSpawn, ensureSuperSession, remoteDesktop, remoteSuperRow?.live, mainHeld]);
+    if (mainSuperState?.enabled && mainSuperState.session && canSpawn && !mainHeld && !heldVoice) ensureSuperSession(mainSuperState.session);
+  }, [mainSuperState?.enabled, mainSuperState?.session, canSpawn, ensureSuperSession, remoteDesktop, remoteSuperRow?.live, mainHeld, heldVoice]);
   // ── Spawning a cold member (plan-r10 1): main gave it work that waits for delivery and no chat
   // of this window holds its Super. Started ONCE per member per window (the server delivers on
   // attach, so two windows starting it never deliver twice); a member whose chat ended may be
@@ -5969,6 +6050,18 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // A parked chat's pickers: nothing runs, so each choice is written onto the parked tab's
   // roster entry and the resume its first message triggers starts on it (`resumePlan` reads
   // `parked` first). Permission mode is the project's, so it goes through the live handler.
+  // The waiting Super chat (HeldSuperChat): its picks go to the chat that takes over.
+  const heldActions = useMemo<ChatSurfaceActions>(() => ({
+    ...chatActions,
+    changeModel: (_sid, model) => setHeldPick((p) => ({ ...p, model })),
+    changeEffort: (_sid, effort) => setHeldPick((p) => ({ ...p, effort })),
+    changeAccount: () => { /* nothing runs yet */ },
+    continueInTerminal: () => { /* nothing runs yet */ },
+    resumeChat: () => { /* nothing runs yet */ },
+    handoffToDevelop: () => { /* nothing runs yet */ },
+    pickTool: undefined,
+  }), [chatActions]);
+  const heldStart = heldChat ? mainSuperStart(heldChat.claudeId, false) : null;
   const parkedActions = useMemo<ChatSurfaceActions>(() => {
     const setParked = (sid: string, patch: Partial<NonNullable<SessionMeta['parked']>>, extra: Partial<SessionMeta> = {}) =>
       setSessionList((prev) => prev.map((m) => (m.id === sid && m.dormant && m.parked ? { ...m, ...extra, parked: { ...m.parked, ...patch } } : m)));
@@ -6096,6 +6189,15 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // `superSlotEpoch` re-runs it when the hand-over screen recreates its slots.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownPanes, expanded, handedOver, superSid, superShownSid, superSlotEpoch, dockOpen, dockSlotEpoch]);
+
+  // The live chat stands where the waiting one stood: he types on, at his caret, with no key lost.
+  useLayoutEffect(() => {
+    const caret = heldCaretRef.current;
+    if (!caret || caret.sid !== superSid) return;
+    heldCaretRef.current = null;
+    const live = sessions.current.get(caret.sid);
+    if (live) putCaret(live.container, caret.at);
+  }, [superSid]);
 
   // Keep activePaneId pointing at a real pane (panes shrink as tabs close/move).
   useEffect(() => {
@@ -8414,7 +8516,21 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             vault={vault ?? ''}
             sessionFor={chatByClaudeId}
             childTranscript={renderChildTranscript}
-            heldTranscript={activeSuperId === MAIN_SUPER ? heldTranscript : undefined}
+            heldChat={activeSuperId === MAIN_SUPER && heldChat ? (
+              <HeldSuperChat
+                key={heldChat.id}
+                session={heldChat}
+                onVoice={onHeldVoice}
+                kept={heldItems ?? null}
+                actions={heldActions}
+                modelConfig={modelConfig}
+                model={heldStart?.model ?? ''}
+                effort={heldStart?.effort ?? ''}
+                permissionMode={chatPermissionMode}
+                idlePlaceholder={t('super.empty.placeholder')}
+                emptyHero={superHero}
+              />
+            ) : undefined}
             // Kept through the shrink to the dock (its card keeps the talk), handed back once folded.
             teamConversation={(expanded || closing) && !windowActivity.hidden ? renderTeamJob : undefined}
             titleFor={superTitleFor}

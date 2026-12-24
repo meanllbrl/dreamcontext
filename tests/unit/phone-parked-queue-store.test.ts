@@ -161,6 +161,10 @@ describe('the phone parked queue store (r1 parked-message-not-durable, r2 restor
     const resume = surface.slice(surface.indexOf('const oldQueued = cs.getModel().queued;'));
     expect(resume.indexOf('cs.dispose({ respawn: true })')).toBeLessThan(resume.indexOf('if (vault) dropParked(vault, cs.claudeId)'));
     expect(resume.indexOf('if (vault) dropParked(vault, cs.claudeId)')).toBeLessThan(resume.indexOf('carryQueueInto('));
-    expect((surface.match(/carryQueueInto\(s/g) ?? []).length).toBe(1);
+    // Resume and a mode change: both drop the stored copy after the dispose, then carry.
+    expect((surface.match(/carryQueueInto\(s/g) ?? []).length).toBe(2);
+    const mode = surface.slice(surface.indexOf('const changeChatMode'));
+    expect(mode.indexOf('chat.dispose({ respawn: true })')).toBeLessThan(mode.indexOf('if (vault) dropParked(vault, chat.claudeId)'));
+    expect(mode.indexOf('if (vault) dropParked(vault, chat.claudeId)')).toBeLessThan(mode.indexOf('carryQueueInto('));
   });
 });

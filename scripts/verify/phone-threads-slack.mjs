@@ -20,6 +20,7 @@ const macOnly = args.includes('--mac-only');
 const boxOnly = args.includes('--box-only');
 const durableOnly = args.includes('--durable-only');
 const notSentOnly = args.includes('--not-sent-only');
+const asksOnly = args.includes('--asks-only');
 const outArg = args.find((a) => !a.startsWith('--'));
 const app = await openThreadsPhone(outArg ? resolve(outArg) : join(REPO, 'tmp', 'verify-phone-threads-slack'));
 const { check } = app;
@@ -234,12 +235,7 @@ async function homeControls() {
   await page.locator(id('threads-section-dms')).waitFor();
   await settle();
   await app.shot(page, 'result-5-light-home');
-  console.log('\n· the card, the search, the controls (8, 9, 14)');
-  const card = page.locator(id('threads-needs-yes'));
-  await card.locator(id('threads-yes-yes')).tap();
-  await card.locator(id('threads-yes-ok')).waitFor();
-  const said = await page.evaluate(() => window.__said.at(-1));
-  check('one press on Yes answers under the post, the card says so', said?.ref === 'orchard:p-price' && said.text === 'Yes' && /Yes sent/.test(await card.innerText()), JSON.stringify(said));
+  console.log('\n· the search, the controls (9, 14)');
   const search = page.locator(id('threads-search'));
   await search.tap();
   await search.fill('kaldı');
@@ -294,6 +290,132 @@ async function homeControls() {
   await page.reload();
   await page.locator(id('threads-section-dms')).waitFor({ timeout: 30_000 });
   check('…and is still folded after a reload', (await page.locator(id('threads-channel-growth')).count()) === 0);
+  await page.context().close();
+}
+
+/** The questions that wait on him (soru-1, soru-2): plain rows on the home, answered in the post. */
+async function questions(scheme) {
+  const page = await ready(Q, { scheme });
+  await page.locator(id('threads-section-dms')).waitFor();
+  await settle();
+  console.log(`\n· the questions that wait on him, ${scheme}`);
+  const sec = page.locator(id('threads-section-asks'));
+  const rows = page.locator(id('threads-ask'));
+  const bar = page.locator(id('threads-ask-bar'));
+  const input = page.locator(`${id('threads-composer')} .chat-cmp-input`);
+  const open = async (i) => { await rows.nth(i).tap(); await page.locator(id('threads-thread-post')).waitFor(); await settle(); };
+  const home = async () => { await back(page, 'thread'); await settle(); };
+  const texts = await rows.allInnerTexts();
+  check('two waiting: two rows, the newest first', texts.length === 2 && /9\.99/.test(texts[0]) && /10% of new users/.test(texts[1]), texts.join(' | '));
+  check('…each says who, where and when', /#growth\s+· \d/.test(texts[0]) && /#design\s+· /.test(texts[1]));
+  check('the section says how many, first under the tiles, with no button in it', /Needs your yes\s*2/.test(await sec.innerText()) && (await page.evaluate(() => document.querySelector('.th-tiles').nextElementSibling.getAttribute('data-testid'))) === 'threads-section-asks' && (await page.locator('.th-home .pg-filter-chip').count()) === 0);
+  await fits(page, 'home with questions');
+  await app.shot(page, `result-soru-1-home-${scheme}`);
+
+  await open(1);
+  check('a post that did not say what Yes and No bring draws no such lines', (await page.locator(id('threads-means')).count()) === 0 && (await bar.count()) === 1);
+  await app.shot(page, `result-soru-5-no-meanings-${scheme}`);
+  await home();
+  await open(0);
+  check('a press opens the post: its words, what Yes and No bring, the two answers', /ran 14 days/.test(await page.locator(id('threads-thread-post')).innerText()) && (await page.locator(`${id('threads-means')} dd`).allInnerTexts()).join('|') === '9.99 goes live in both markets.|the price goes back tomorrow at 09:00.' && (await bar.locator('button').allInnerTexts()).join('|') === 'Yes|No');
+  const lines = await page.evaluate(() => [...document.querySelectorAll('.th-means > div')].map((row) => {
+    const top = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects()[0].top; };
+    const one = [...row.querySelectorAll('div')].filter((d) => parseFloat(getComputedStyle(d).borderBottomWidth) > 0 || parseFloat(getComputedStyle(d).paddingTop) > 0).length;
+    return { inner: one, off: Math.abs(top(row.querySelector('dt')) - top(row.querySelector('dd p'))), high: Math.round(row.getBoundingClientRect().height) };
+  }));
+  check('…each on one row, level with its Yes or No, one hairline under it', lines.length === 2 && lines.every((l) => l.inner === 0 && l.off < 2 && l.high <= 72), JSON.stringify(lines));
+  check('…those lines are not said twice', !/Yes:|No:/.test(await page.locator(id('threads-thread-post')).innerText()));
+  check('the box asks for his own answer', /Or write your own answer/.test(await input.getAttribute('placeholder') ?? ''), await input.getAttribute('placeholder'));
+  const ground = await page.locator(id('threads-thread-post')).evaluate((e) => { const c = getComputedStyle(e); return `${e.dataset.priority} ${c.backgroundColor} ${c.boxShadow}`; });
+  check('a Priority question lies flat: no orange ground, no orange edge', ground === 'true rgba(0, 0, 0, 0) none', ground);
+  const file = page.locator(`${id('threads-thread-post')} ${id('answer-file-page')}`);
+  const tall = Math.round((await file.boundingBox())?.height ?? 0);
+  check('its page is one row that names it, with no preview box', /price-test\.html\s+Report/.test(await file.innerText()) && tall >= 44 && tall <= 72 && (await page.locator(`${id('threads-thread-post')} ${id('chat-present-preview')}`).count()) === 0, `${tall}`);
+  await fits(page, 'a question');
+  await app.shot(page, `result-soru-2-post-${scheme}`);
+
+  await file.tap();
+  const close = page.locator('.chat-slideover-close');
+  check('…and a press opens the page', await close.waitFor({ timeout: 9000 }).then(() => true, () => false));
+  await close.tap();
+  await close.waitFor({ state: 'detached', timeout: 4000 });
+  await settle();
+
+  await page.evaluate(() => { window.__failSay = true; });
+  await bar.locator(id('threads-ask-yes')).tap();
+  const kept = page.locator(`${id('threads-composer')} ${id('pending-voice')}`);
+  await kept.waitFor({ timeout: 9000 });
+  check('a Yes that did not go says why, and the two answers stay', /didn't send/.test(await kept.innerText()) && (await bar.locator(id('threads-ask-no')).isEnabled()));
+  await app.shot(page, `result-soru-4-not-sent-${scheme}`);
+  await home();
+  check('…its row stays on the home', (await rows.count()) === 2);
+  await open(0);
+  await bar.locator(id('threads-ask-no')).tap();
+  await kept.nth(1).waitFor({ timeout: 9000 });
+  check('…a No pressed after it stands beside it, the Yes does not vanish', (await page.locator(`${id('threads-composer')} ${id('held-words')}`).allInnerTexts()).map((x) => x.trim()).join('|') === 'Yes|No', await kept.allInnerTexts().then((l) => l.join(' | ')));
+  await kept.nth(1).locator(id('pending-voice-remove')).tap();
+  await kept.nth(1).waitFor({ state: 'detached' });
+  await page.evaluate(() => { window.__failSay = false; window.__sayHeld = ['Yes']; });
+  await input.fill('A draft of mine');
+  await bar.locator(id('threads-ask-yes')).tap();
+  await sleep(200);
+  check('on its way: neither answer can be pressed again', (await bar.locator('button:disabled').count()) === 2 && (await kept.count()) === 0);
+  await page.evaluate(() => { window.__sayHeld = []; });
+  await bar.waitFor({ state: 'detached', timeout: 9000 });
+  await page.locator(id('threads-thread-owner')).waitFor({ timeout: 9000 });
+  const said = await page.evaluate(() => window.__said);
+  check('one Yes went, under that post, as a job', said.length === 1 && said[0].ref === 'orchard:p-price' && said[0].text === 'Yes' && said[0].intent === 'job' && !!said[0].sayId, JSON.stringify(said));
+  check('…what he was writing is still in the box', (await input.inputValue()) === 'A draft of mine');
+  await input.fill('');
+  check('…his answer stands under the post with where it went, the box is the plain one', (await page.locator(id('threads-handed-line')).count()) === 1 && /^Reply/.test(await input.getAttribute('placeholder') ?? ''));
+  await page.evaluate(() => document.activeElement?.blur());
+  await sleep(300);
+  const slid = await page.evaluate(() => [...document.querySelectorAll('.pg-home, .threads-window, .th-layer')].filter((e) => e.scrollTop !== 0).map((e) => `${e.className} ${e.scrollTop}`));
+  check('…and the screen stands where it stood', slid.length === 0, slid.join(' | '));
+  await app.shot(page, `result-soru-3-answered-${scheme}`);
+  await home();
+  check('…and its row left the home', (await rows.count()) === 1 && /10% of new users/.test(await rows.innerText()));
+
+  await open(0);
+  await send(page, 'threads-composer', 'Only 5%, and tell me on Friday');
+  check('his own words close a question too', await bar.waitFor({ state: 'detached', timeout: 9000 }).then(() => true, () => false) && (await page.evaluate(() => window.__said.at(-1)))?.ref === 'orchard:p-onboard');
+  await home();
+  check('nothing waits: no section', (await sec.count()) === 0);
+  await page.reload();
+  await page.locator(id('threads-section-dms')).waitFor({ timeout: 20_000 });
+  await page.context().close();
+}
+
+/** An answer nobody heard back about (a lost answer, no signal) is never taken twice, and says so. */
+async function lostAnswer() {
+  const page = await ready(Q);
+  await page.locator(id('threads-section-dms')).waitFor();
+  await settle();
+  console.log('\n· an answer that was not heard of');
+  const bar = page.locator(id('threads-ask-bar'));
+  const yes = bar.locator(id('threads-ask-yes'));
+  const kept = page.locator(`${id('threads-composer')} ${id('pending-voice')}`);
+  const count = () => page.evaluate(() => ({ taken: window.__said.length, ids: [...(window.__sayIds ?? [])] }));
+  await page.locator(id('threads-ask')).nth(0).tap();
+  await bar.waitFor();
+  await settle();
+  await page.evaluate(() => { window.__failSay = true; });
+  await page.context().setOffline(true);
+  await yes.tap();
+  check('no signal: it says so at once, and Yes can be pressed again', await kept.waitFor({ timeout: 4000 }).then(() => true, () => false) && /didn't send/.test(await kept.innerText()) && (await yes.isEnabled()));
+  await page.context().setOffline(false);
+  await page.evaluate(() => { window.__failSay = false; window.__loseSay = true; window.__feedDown = true; });
+  await yes.tap();
+  await page.waitForFunction(() => (window.__sayIds ?? []).length === 1, null, { timeout: 9000 }).catch(() => {});
+  await kept.waitFor({ timeout: 9000 });
+  check('taken, but the answer was lost: it still waits, once', (await kept.count()) === 1 && (await count()).taken === 1, JSON.stringify(await count()));
+  await page.evaluate(() => { window.__loseSay = false; });
+  await yes.tap();
+  await bar.waitFor({ state: 'detached', timeout: 9000 });
+  const end = await count();
+  check('Yes pressed again is the same message: taken once, one id', end.taken === 1 && end.ids.length === 2 && new Set(end.ids).size === 1, JSON.stringify(end));
+  check('…and nothing is left above the box', (await kept.count()) === 0);
+  await page.evaluate(() => { window.__feedDown = false; });
   await page.context().close();
 }
 
@@ -674,12 +796,13 @@ async function statesAndSizes() {
 
 try {
   if (macOnly) await macShots();
+  else if (asksOnly) await whole([questions('dark'), questions('light'), lostAnswer()]);
   else if (notSentOnly) await whole([longNotSent(), agentGone()]);
   else if (durableOnly) await whole([survivesReload(), neverComesBack()]);
   else if (boxOnly) await whole([boxKeepsItsPost()]);
-  // Five independent walks, each in its own browser context.
+  // Independent walks, each in its own browser context.
   else {
-    await whole([homeAndPlaces(), homeControls(), sendsAndVisits(), boxKeepsItsPost(), statesAndSizes()]);
+    await whole([homeAndPlaces(), questions('dark'), questions('light'), lostAnswer(), homeControls(), sendsAndVisits(), boxKeepsItsPost(), statesAndSizes()]);
     await macShots();
     // The failed feed of `fail=feed` is a 500 the page logs itself.
     const real = app.errors.filter((e) => !/status of 500/.test(e));

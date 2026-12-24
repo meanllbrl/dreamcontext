@@ -793,7 +793,7 @@ export function phoneChannelChips(summary: UnreadSummary | undefined, allLabel: 
 export type QuestionState = 'open' | 'answered' | 'passed';
 
 /**
- * Every needs-yes post an agent wrote, with where it stands: THE one rule the card, the mark on the
+ * Every needs-yes post an agent wrote, with where it stands: THE one rule the home's rows, the thread's Yes / No bar, the mark on the
  * post and the mark on the agent's row all read, on the phone and the Mac, so an answer closes a
  * question everywhere at once.
  *
@@ -831,13 +831,11 @@ export function stillAsks(post: FeedPost, states: ReadonlyMap<string, QuestionSt
 }
 
 /**
- * The post the phone's "Needs your yes" card asks about (telefon A + C's card): the newest open
- * question among `posts`. `states` come from the whole feed ({@link questionStates}). Null: no card.
+ * Every question still waiting on him among `posts`, newest first: the rows of the phone home's
+ * "Needs your yes" section. `states` come from the whole feed ({@link questionStates}).
  */
-export function pendingYes(posts: readonly FeedPost[], states: ReadonlyMap<string, QuestionState> = questionStates(posts)): FeedPost | null {
-  let best: FeedPost | null = null;
-  for (const p of posts) if (stillAsks(p, states) && (!best || p.at > best.at)) best = p;
-  return best;
+export function openQuestions(posts: readonly FeedPost[], states: ReadonlyMap<string, QuestionState> = questionStates(posts)): FeedPost[] {
+  return posts.filter((p) => stillAsks(p, states)).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
 
 // ─── The drawer row ─────────────────────────────────────────────────────────

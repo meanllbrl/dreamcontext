@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { followWait, threadFirstDraw, threadFollowStep, THREAD_CLEARANCE, type Row, type ThreadFollowState } from '../../dashboard/src/components/threads/useThreadFollow.js';
 
-import { replyName } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
+import { superInstead, replyName } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 
 import { justSentRef } from '../../dashboard/src/components/threads/threadsModel.js';
 
@@ -80,6 +80,13 @@ describe('the thread follows as the Super chat does', () => {
 
   it('the empty box names who a plain reply reaches, as the server said it', () => {
     expect(src('components/threads/ThreadPanel.tsx')).toContain("replyTo ? t('threads.panel.replyTo').replace('{name}', replyTo.name)");
+    // The phone names the Super only when the server names no other agent of his under the post.
+    expect(src('components/threads/ThreadPanel.tsx')).toContain('superInstead(named, served)');
+    expect(src('components/threads/PhoneThreadsChat.tsx')).toContain('replyRoute(target, targetsQ.data)');
+    const gone = { author: { kind: 'run', slug: 'daily', name: 'Daily', noAgent: true }, project: 'orchard' } as Parameters<typeof superInstead>[0];
+    expect(superInstead(gone, null)).toBe('super:orchard');
+    expect(superInstead(gone, { author: true })).toBe('super:orchard');
+    expect(superInstead(gone, { author: false })).toBeUndefined();
     expect(src('context/I18nContext.tsx')).toContain('"threads.panel.replyTo": "Reply to {name}…"');
   });
 });

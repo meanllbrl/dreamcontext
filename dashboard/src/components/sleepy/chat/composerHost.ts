@@ -29,6 +29,11 @@ export interface ComposerHost {
   readonly tool?: string;
   /** A turn runs right now. */
   readonly busy?: boolean;
+  /** Where the transport stands. `connecting` ⇒ a send is held and goes on the open edge. */
+  readonly status?: string;
+  /** The Super's chat before its record is confirmed, and the live one that took its place. */
+  readonly waits?: true;
+  readonly tookOver?: true;
   /**
    * Stable id for everything keyed by CONVERSATION rather than by component: the attachment
    * chips and reply quote in `composerScratch`, and the session-stats poll.
@@ -99,7 +104,8 @@ export interface ComposerHost {
    * a turn) can implement them as no-ops that are never called.
    */
   steer(text: string): boolean;
-  enqueue(text: string, opts?: { steerWhenPossible?: boolean }): void;
+  /** `false` = refused, as for {@link send}: a waiting chat whose live one already took over. */
+  enqueue(text: string, opts?: { steerWhenPossible?: boolean }): void | boolean;
   interrupt(): void;
   /**
    * Silence spoken audio and bank the browser's autoplay activation, both synchronously.
@@ -114,7 +120,8 @@ export interface ComposerHost {
    *  untouched): its frame carries `voice: true`, so the Super Agent answers aloud (K1). */
   armSpoken?(text: string): void;
   /** The microphone holds a take of his for this box (being recorded, written out into the box, or
-   *  kept with Try again): true until it is a bubble, a chip or words. */
+   *  kept with Try again): true until it is a bubble, a chip or words. In a waiting chat (`waits`)
+   *  also a send that waits for its file's upload. */
   holdsTake?(on: boolean): void;
   /** A message written with exactly this text is the dictated take `ref`, sent unchanged: its
    *  frame carries `voiceTake`, so the agent may retranscribe it (`dreamcontext voice retry`). */

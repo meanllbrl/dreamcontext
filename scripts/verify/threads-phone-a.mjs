@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Threads on the phone, telefon A + C's Yes / No card (owner 2026-12-07: "threads kısmı mobilde
+ * Threads on the phone, telefon A (owner 2026-12-07: "threads kısmı mobilde
  * daha kullanışlı olmalı daha hızlı olmalı"; picked "A, sonra C'nin Evet/Hayır kartı"). The real
  * `ThreadsInstance` (phone) over the sample feed of the threads-phone harness (Vite dev, real CSS,
  * stubbed /api/threads*), WebKit at 390x844, dark and light. No build.
@@ -13,9 +13,8 @@
  *   - every target on the feed screen (header, chips, card, box) is at least 44x44;
  *   - a feed post's text is at most two lines; no AGENT tag in the feed;
  *   - the empty box is one row, 52 px (± 2), and opens whole when the field is tapped;
- *   - the Needs-your-yes card shows the priority post with Yes / No / Open; Yes sends the reply
- *     "Yes" under that post with intent job; the card stays on it ("Yes sent", OK) and only OK
- *     brings the next waiting post; Open opens the thread;
+ *   - a question's thread has Yes and No over its box; Yes sends the reply
+ *     "Yes" under that post with intent job, and it is not asked again;
  *   - a press on Attach in the open empty box keeps it open; a tap outside folds it;
  *   - a chip switches the channel (only its posts show);
  *   - a thread is its own screen with the same 44 px back; its whole post text shows;
@@ -87,7 +86,7 @@ try {
     await page.waitForSelector('[data-testid="threads-post"]', { timeout: 30_000 });
     await sleep(900);
 
-    // 1 · the feed with its chips and the Yes / No card
+    // 1 · the feed with its chips
     await shot(page, `a1-feed-${theme}`);
     check('Threads opens on the feed; there is no channel screen', await page.locator('[data-testid="threads-channels"]').count() === 0);
     const chips = await page.locator('.th-phonestrip [role="tab"]').allInnerTexts();
@@ -99,7 +98,7 @@ try {
     check('the Unreads-only bell is in the header', await page.locator('.th-main .pg-nav-header [data-testid="threads-filter-unread"]').count() === 1);
     const small = await page.evaluate(() => {
       const out = [];
-      for (const el of document.querySelectorAll('.th-main .pg-nav-header button, .th-phonestrip button, .th-yes button, .th-cmpwrap .chat-cmp-card button')) {
+      for (const el of document.querySelectorAll('.th-main .pg-nav-header button, .th-phonestrip button, .th-cmpwrap .chat-cmp-card button')) {
         const r = el.getBoundingClientRect();
         if (r.width === 0 || r.height === 0) continue;
         if (r.height < 44 || r.width < 44) out.push(`${el.getAttribute('aria-label') || el.textContent?.trim() || el.className} ${Math.round(r.width)}x${Math.round(r.height)}`);
@@ -116,9 +115,6 @@ try {
     check('no file card and no AGENT tag in the feed', hidden === 0, `${hidden} shown`);
     const card = await box(page, '[data-testid="threads-channel-composer"] .chat-cmp-card');
     check('the empty box is one row, 52 px', !!card && Math.abs(card.height - 52) <= 2, card ? `${card.height} px` : 'none');
-    const yes = page.locator('[data-testid="threads-needs-yes"]');
-    check('the Needs-your-yes card shows the priority post', /Raise the trial price/.test(await yes.innerText().catch(() => '')));
-    check('…with Yes, No and Open', await yes.locator('[data-testid="threads-yes-yes"], [data-testid="threads-yes-no"], [data-testid="threads-yes-open"]').count() === 3);
     const posts = await page.locator('[data-testid="threads-post"]').count();
     console.log(`  · ${posts} posts in the feed`);
 
@@ -157,8 +153,8 @@ try {
     await page.locator('[data-testid="pg-chip-all"]').tap();
     await sleep(700);
 
-    // 4 · Open on the card opens the thread; the thread is its own screen
-    await page.locator('[data-testid="threads-yes-open"]').tap();
+    // 4 · a press on the question opens its thread; the thread is its own screen
+    await page.locator('[data-testid="threads-post-title"]', { hasText: 'trial price' }).tap();
     await page.waitForSelector('[data-testid="threads-thread-panel"]', { timeout: 10_000 });
     await sleep(600);
     const tback = await box(page, '[data-testid="threads-thread-panel"] [data-testid="pg-nav-back"]');
@@ -177,33 +173,13 @@ try {
     await page.keyboard.press('Escape');
     await page.locator('[data-testid="threads-composer"] .chat-cmp-input').fill('');
 
-    // 6 · back to the feed, then Yes is a reply under that post
-    await page.locator('[data-testid="threads-thread-panel"] [data-testid="pg-nav-back"]').tap();
-    await page.waitForSelector('[data-testid="threads-needs-yes"]', { timeout: 10_000 });
-    await page.locator('[data-testid="threads-yes-yes"]').tap();
+    // 6 · Yes over the box is a reply under that post
+    await page.locator('[data-testid="threads-ask-yes"]').tap();
     await sleep(800);
-    const said = await page.evaluate(() => window.__said);
-    const last = said?.[said.length - 1];
+    const last = await page.evaluate(() => window.__said.at(-1));
     check('Yes sends the reply "Yes" under that post, intent job', !!last && last.ref === 'orchard:p-price' && last.text === 'Yes' && last.intent === 'job', JSON.stringify(last));
-    const held = page.locator('[data-testid="threads-needs-yes"]');
-    const heldText = await held.innerText().catch(() => '');
-    check('…the card stays on that post and says "Yes sent", with OK (no Yes / No to tap again)',
-      /Yes sent/.test(heldText) && /trial price/.test(heldText) && await page.locator('[data-testid="threads-yes-yes"]').count() === 0 && await page.locator('[data-testid="threads-yes-ok"]').count() === 1, heldText.replace(/\n/g, ' / '));
-    await shot(page, `a6-yes-sent-${theme}`);
-    // Leave the feed for a post's thread and come back: the card still says "Yes sent", never asks again.
-    await page.locator('[data-testid="threads-post-title"]', { hasText: 'Release 0.9' }).tap();
-    await page.waitForSelector('[data-testid="threads-thread-panel"]', { timeout: 10_000 });
-    await page.locator('[data-testid="threads-thread-panel"] [data-testid="pg-nav-back"]').tap();
-    await page.waitForSelector('[data-testid="threads-needs-yes"]', { timeout: 10_000 });
-    check('back from a thread, the answered card still says "Yes sent" (no Yes / No again)',
-      /Yes sent/.test(await held.innerText().catch(() => '')) && await page.locator('[data-testid="threads-yes-yes"]').count() === 0);
-    const okBox = await box(page, '[data-testid="threads-yes-ok"]');
-    check('OK is not where Yes was (right half of the card)', !!okBox && okBox.x > 150, okBox ? `x ${Math.round(okBox.x)}` : 'none');
-    await page.locator('[data-testid="threads-yes-ok"]').tap();
-    await sleep(400);
-    check('OK brings the next waiting post, unanswered', /onboarding to 10%/.test(await held.innerText().catch(() => '')) && await page.locator('[data-testid="threads-yes-yes"]').count() === 1);
-    check('…and nothing else was sent', (await page.evaluate(() => window.__said.length)) === said.length);
-    await shot(page, `a7-next-card-${theme}`);
+    check('…and is not asked again', await page.locator('[data-testid="threads-ask-bar"]').count() === 0);
+    await shot(page, `a6-answered-${theme}`);
     await ctx.close();
   }
   check('no console errors', errors.length === 0, errors.slice(0, 4).join(' | '));

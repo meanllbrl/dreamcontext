@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import {
-  chatOf, conversationItems, conversationOf, globalSlugs, hitSnippet, homeModel, matchesWords, placePosts, replyTarget, searchPosts, snippetOf, superInstead, threadsByAgent, unreadMark, SNIPPET_MAX,
+  chatOf, conversationItems, conversationOf, globalSlugs, hitSnippet, homeModel, matchesWords, placePosts, replyRoute, replyTarget, searchPosts, snippetOf, superInstead, threadsByAgent, unreadMark, yesNoMeans, SNIPPET_MAX,
 } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 import type { ChannelSummary, FeedAuthor, FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
 
@@ -104,8 +104,14 @@ describe('no real agent behind a post: the project Super row', () => {
     // A job that stopped to ask him gets his answer itself.
     expect(superInstead(post(SELF_NAMED, '2026-12-15T09:00:00Z', { runWaits: true }))).toBeUndefined();
     expect(superInstead(post(RUN_DOC, '2026-12-15T09:00:00Z'))).toBeUndefined();
+    // Not loaded or failed: nothing is guessed, the reply is held. A real author needs no answer.
+    expect(replyRoute(post(SELF_NAMED, '2026-12-15T09:00:00Z'), undefined)).toEqual({ to: undefined, holds: true });
+    expect(replyRoute(post(SUPER, '2026-12-15T09:00:00Z'), undefined)).toEqual({ to: undefined, holds: false });
+    expect(replyRoute(post(SELF_NAMED, '2026-12-15T09:00:00Z'), { replyTo: null })).toEqual({ to: 'super:orchard', holds: false });
+    expect(replyRoute(post(SELF_NAMED, '2026-12-15T09:00:00Z'), { replyTo: { author: false } })).toEqual({ to: undefined, holds: false });
+    for (const f of ['PhoneThreadsChat.tsx', 'ThreadPanel.tsx']) expect(src(f)).toContain('holds={route?.holds}');
     expect(src('ThreadSendBox.tsx')).toMatch(/live\.current\.to \? \[\{ target: live\.current\.to, intent \}\]/);
-    expect(src('PhoneThreadsChat.tsx')).toMatch(/to=\{superInstead\(target\)\}/);
+    expect(src('PhoneThreadsChat.tsx')).toContain('to={to}');
   });
 });
 
@@ -297,5 +303,18 @@ describe('review r1 fixes', () => {
   it('his own reply under an agent post is his row', () => {
     const p = post(ADA, '2026-12-15T08:00:00Z', { replies: [{ ref: 'rz', project: 'orchard', author: OWNER, id: 'e2', at: '2026-12-15T08:05:00Z', text: 'Thanks', entries: [] }] });
     expect(conversationItems([p]).filter((i) => i.kind !== 'day').map((i) => i.kind)).toEqual(['post', 'mine']);
+  });
+});
+
+describe('what Yes and No bring', () => {
+  it('two lines at the end of the body, in the post\'s own words', () => {
+    expect(yesNoMeans('It held for two weeks.\n\nYes: 149 stays.\nNo: back to 129 tomorrow.\n')).toEqual({ yes: '149 stays.', no: 'back to 129 tomorrow.', rest: 'It held for two weeks.' });
+    expect(yesNoMeans('**Evet:** kalır\n\n- **Hayır**: döner')).toEqual({ yes: 'kalır', no: 'döner', rest: '' });
+    // The words after the colon keep their own marks; a line bold as a whole loses both of its own.
+    expect(yesNoMeans('**Yes: go live**\nNo: **stop** `v2`')).toEqual({ yes: 'go live', no: '**stop** `v2`', rest: '' });
+    expect(yesNoMeans('EVET: a\nHAYIR: b')).toEqual({ yes: 'a', no: 'b', rest: '' });
+  });
+  it('anything else draws no such lines and leaves the body as written', () => {
+    for (const body of ['', 'Yes: only one', 'No: a\nYes: b', 'Yes: a\nNo:', 'Yes: a\nNo: b\nMore words', 'Yes or no is up to you.\nNo: b', 'Yes: a\nEvet: b']) expect(yesNoMeans(body), body).toBeNull();
   });
 });

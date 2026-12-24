@@ -138,6 +138,7 @@ import './chat/overlays.css';
 import type {
   ChatSession, ChatItem, ChatUserItem, ChatTextItem, ChatToolItem, PendingPermission, PendingQuestion, PendingPlan,
 } from './chatSession';
+import { historyRowKey } from './chatSession';
 import { CLICK_KEEPS_FOCUS, paintReplyLines } from './replyLines';
 import './ChatPane.css';
 import { PhoneSuperSheet, agendaWaiting, jobRuns, postPhoneLater, postPhonePadStatus, usePhoneAgendaRequest, type AgendaFocus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
@@ -202,6 +203,8 @@ const ANCHOR_GONE = Number.NEGATIVE_INFINITY;
 
 /** A user message younger than this when it appears is his send, not a resumed history row. */
 const FRESH_SEND_MS = 60_000;
+/** Past this a chat he looks at is open: another pane taking over never lands it elsewhere. */
+const OPENING_MS = 1000;
 /** How long a jumped-to sub-agent row stays flashed. */
 const FLASH_MS = 1600;
 /** How long a reply strip's smooth scroll takes before its target becomes the scroll hold. */
@@ -3696,12 +3699,59 @@ export function ChatPane({
   // mount put it (the bottom). It waits, unspent, until the read marks are in and a resumed
   // transcript has landed; skipped once the reader has moved.
   const unreadReady = superUnread.ready;
-  const historyPending = !!conv.historyPending;
+  const openAtTried = useRef(false);
+  useEffect(() => {
+    session.viewAt = () => {
+      const el = scrollRef.current;
+      if (!el || el.clientHeight === 0) return null;
+      // Opened long enough to be read, or touched: the opening is over, nothing lands elsewhere.
+      const landed = landedRef.current || lastActivityAtRef.current > openedAtRef.current || performance.now() - openedAtRef.current > OPENING_MS;
+      if (stickRef.current || isAtBottom(el)) return { landed };
+      const fold = el.scrollTop;
+      const row = itemRows().find((r) => contentTopOf(r, el) + r.getBoundingClientRect().height / (screenScaleOf(el) || 1) > fold);
+      const m = session.getModel();
+      const it = row && [...m.history, ...m.items].find((x) => x.id === row.dataset.itemId);
+      return it ? { row: historyRowKey(it), offset: contentTopOf(row, el) - fold, landed } : { landed };
+    };
+    return () => { session.viewAt = null; };
+  }, [session, itemRows]);
+  // A waiting chat's kept rows are all it will have: it lands on the first unread by itself.
+  const historyPending = !!conv.historyPending && !(session.waits && conv.history.length > 0);
   const firstUnread = superUnread.units[0] ?? null;
-  const landedRef = useRef(false);
+  // Another pane of this conversation stood here and gave its view (`session.openAt`): this one
+  // opens on it. A view it moved to is his: the opening's own landing never takes it away.
+  const openAtRef = useRef(session.openAt ?? null);
+  const landedRef = useRef(!!openAtRef.current && (openAtRef.current.landed || !!openAtRef.current.row));
+  const [, drawOpenAt] = useReducer((n: number) => n + 1, 0);
+  useLayoutEffect(() => {
+    const at = openAtRef.current;
+    if (!at) return;
+    session.openAt = null;
+    const it = at.row ? [...viewHistory, ...viewItems].find((x) => historyRowKey(x) === at.row) : undefined;
+    if (!it) { openAtRef.current = null; return; }
+    const el = scrollRef.current;
+    const row = el && el.clientHeight > 0 ? itemRows().find((r) => r.dataset.itemId === it.id) : undefined;
+    if (!el || !row) {
+      // First pass: not homed yet, or above the window. Released (and mounted) here, placed by the
+      // redraw this asks for, still before the paint.
+      if (releaseToItem(it.id) === null) { openAtRef.current = null; return; }
+      if (!openAtTried.current) { openAtTried.current = true; drawOpenAt(); }
+      return;
+    }
+    openAtRef.current = null;
+    setStick(false);
+    jumpHeldRef.current = true;
+    setScrollTop(el, contentTopOf(row, el) - (at.offset ?? 0));
+    prevTopRef.current = el.scrollTop;
+    restoreTopRef.current = el.scrollTop;
+    setAtBottom(isAtBottom(el));
+    captureAnchor();
+  });
   const openedAtRef = useRef(performance.now());
   useLayoutEffect(() => {
     if (!superView || landedRef.current || !unreadReady || historyPending) return;
+    // Nothing unread in the kept rows: the full read may still hold some, so the opening goes on.
+    if (session.waits && !firstUnread) return;
     landedRef.current = true;
     // A chat that opens filtered (reopened, unfolded) stays on its thread: no landing elsewhere.
     if (thread) return;
@@ -3711,7 +3761,7 @@ export function ChatPane({
     setStick(false);
     jumpHeldRef.current = true;
     goToUnread(firstUnread, { instant: true });
-  }, [superView, unreadReady, historyPending, firstUnread, releaseToItem, unreadRowOf, setStick, goToUnread, thread]);
+  }, [superView, unreadReady, historyPending, firstUnread, releaseToItem, unreadRowOf, setStick, goToUnread, thread, session]);
   // The doors to a question (the agenda's waiting row): showQuestionCard asks this pane through
   // the event, and the pane goes straight to the card.
   useEffect(() => {
@@ -3796,6 +3846,8 @@ export function ChatPane({
       if (stickRef.current) takeAnchor(lastUserItemId);
       return;
     }
+    // It stood here as his bubble since his press, and he scrolled away after it: he stays.
+    if (sent && lastOwnItem?.waited && !stickRef.current) return;
     // The Super chat moves for his send only (rule 1): the mount is no send, and an echo of a
     // message typed elsewhere never counts as one (lastOwnItem skips it).
     // An ordinary chat opening lands at its end (the follow, uncapped: nothing new is taken yet).
