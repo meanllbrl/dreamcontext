@@ -413,6 +413,14 @@ export function superInstead(post: Pick<FeedPost, 'author' | 'project' | 'runWai
   return post.author.noAgent && !post.runWaits && !(replyTo && !replyTo.author) ? `super:${post.project}` : undefined;
 }
 
+/** Both reply boxes' route (pure). `targets` is the server's answer about the post, undefined until
+ *  it arrives (or when it failed). Until then a post with no real agent behind it cannot say who a
+ *  reply reaches, so a reply that names no one is held, never handed to the Super on a guess. */
+export function replyRoute(post: Pick<FeedPost, 'author' | 'project' | 'runWaits'>, targets: { replyTo?: { author?: boolean } | null } | undefined): { to: string | undefined; holds: boolean } {
+  if (!targets) return { to: undefined, holds: !!post.author.noAgent && !post.runWaits };
+  return { to: superInstead(post, targets.replyTo), holds: false };
+}
+
 /** Whom the conversation's box names (pure): the conversation's own agent, unless the server says a
  *  reply that names no one reaches someone else there (he gave another agent a job under that post).
  *  A send that names its target outright (`to`, {@link superInstead}) is never the server's pick. */

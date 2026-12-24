@@ -349,7 +349,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(mentionWords('hi @Ledger, and @Quill.')).toEqual(['Ledger', 'Quill']);
     const box = src('components/threads/ThreadSendBox.tsx');
     expect(box).toMatch(/sayMentions\(withoutQuotes\(text\), live\.current\.rows, intent, live\.current\.loaded\)/);
-    expect(box).toMatch(/if \(unknown !== undefined \|\| refused\) \{[\s\S]*?return false;/);
+    expect(box).toMatch(/if \(unknown !== undefined \|\| refused \|\| held\) \{[\s\S]*?return false;/);
   });
 
   it('the chosen intent is bound to the message and rides every say, a plain reply too', () => {

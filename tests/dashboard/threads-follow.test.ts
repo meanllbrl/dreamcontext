@@ -82,7 +82,7 @@ describe('the thread follows as the Super chat does', () => {
     expect(src('components/threads/ThreadPanel.tsx')).toContain("replyTo ? t('threads.panel.replyTo').replace('{name}', replyTo.name)");
     // The phone names the Super only when the server names no other agent of his under the post.
     expect(src('components/threads/ThreadPanel.tsx')).toContain('superInstead(named, served)');
-    expect(src('components/threads/PhoneThreadsChat.tsx')).toContain('superInstead(target, targetsQ.data?.replyTo)');
+    expect(src('components/threads/PhoneThreadsChat.tsx')).toContain('replyRoute(target, targetsQ.data)');
     const gone = { author: { kind: 'run', slug: 'daily', name: 'Daily', noAgent: true }, project: 'orchard' } as Parameters<typeof superInstead>[0];
     expect(superInstead(gone, null)).toBe('super:orchard');
     expect(superInstead(gone, { author: true })).toBe('super:orchard');

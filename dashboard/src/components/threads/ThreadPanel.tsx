@@ -3,7 +3,7 @@ import { useI18n } from '../../context/I18nContext';
 import { RequestError } from '../../api/client';
 import { ThreadPostMessage } from './ThreadMessage';
 import { useThreadMentions } from './MentionPicker';
-import { ThreadSendBox } from './ThreadSendBox';
+import { TargetsError, ThreadSendBox } from './ThreadSendBox';
 import { SelectionScope } from '../sleepy/chat/SelectionBar';
 import { JumpToLatest } from '../sleepy/chat/JumpToLatest';
 import { quoteIntoThread } from './threadQuote';
@@ -17,7 +17,7 @@ import {
   threadsLines, threadsReplyCount,
   type ChannelSummary, type FeedPost,
 } from './threadsModel';
-import { superInstead, yesNoMeans } from './phoneThreadsModel';
+import { replyRoute, superInstead, yesNoMeans } from './phoneThreadsModel';
 import './ThreadPanel.css';
 
 /**
@@ -104,7 +104,8 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
   // question that still asks has no word of his under it, so no agent of his either.
   const served = targetsQ.data?.replyTo ?? null;
   const named = post ?? ask;
-  const to = phone && named && (ask || targetsQ.isSuccess) ? superInstead(named, served) : undefined;
+  const route = phone && named && !ask ? replyRoute(named, targetsQ.data) : null;
+  const to = phone && named && ask ? superInstead(named, served) : route?.to;
   const replyTo = to ? targetsQ.data?.targets.find((r) => r.target === to) ?? null : served;
   const who = replyTo?.name ?? post?.author.name ?? '';
 
@@ -225,16 +226,10 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
       <JumpToLatest shown={!follow.atBottom} below={follow.unseen} testId="threads-thread-jump" onClick={follow.jump} />
       </div>
       <ThreadSendBox place={{ ref: threadRef }} project={post ? post.project || project : null} scratchId={`threads:${threadRef}`} title={post?.author.name ?? ''}
-        mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={to} ask={!!ask} onAnswered={onAnswered}
+        mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={to} holds={route?.holds} ask={!!ask} onAnswered={onAnswered}
         placeholder={ask ? t('threads.yes.own') : replyTo ? t('threads.panel.replyTo').replace('{name}', replyTo.name) : t(phone ? 'threads.panel.placeholderShort' : 'threads.panel.placeholder')}
         onRecent={() => setRecentKey((k) => k + 1)} testId="threads-composer">
-        {targetsQ.isError && (
-          <p className="th-note is-error" role="alert" data-testid="threads-targets-error">
-            {t('threads.panel.targetsFailed')}
-            {' · '}
-            <button type="button" className="th-link" onClick={retryTargets} data-testid="threads-targets-retry">{t('threads.retry')}</button>
-          </p>
-        )}
+        {targetsQ.isError && <TargetsError onRetry={retryTargets} />}
       </ThreadSendBox>
     </aside>
   );

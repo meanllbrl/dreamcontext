@@ -29,7 +29,7 @@ const LONG_PRESS_MS = 450;
  * targets are not loaded, stops the send with a note and keeps the draft. What becomes of a send is
  * the outbox's (`threadOutbox`), never this box's: he may have gone back before the server answers.
  */
-export function ThreadSendBox({ place, about, project = null, scratchId, title, mentions, loaded, who, to, placeholder, onRecent, onSent, next, onRest, ask = false, onAnswered, testId, children }: {
+export function ThreadSendBox({ place, about, project = null, scratchId, title, mentions, loaded, who, to, holds = false, placeholder, onRecent, onSent, next, onRest, ask = false, onAnswered, testId, children }: {
   place: SendPlace;
   /** The post `place` names, for a box that can move: a message that did not go says it. */
   about?: string;
@@ -48,6 +48,8 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
   who: string;
   /** Who gets a message that names no one, when it is not the post's own author. */
   to?: string;
+  /** Who it would reach is not known yet ({@link replyRoute}): a message that names no one stays. */
+  holds?: boolean;
   placeholder: string;
   onRecent?: () => void;
   /** His message was kept: its ref. */
@@ -76,8 +78,8 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
   useEffect(() => (boxVault == null ? undefined : boxReadyForQuotes(scratchId)), [scratchId, boxVault]);
   // The intent the Send ▾ menu chose, bound to the message it was chosen for (see bindIntent).
   const pendingRef = useRef<PendingIntent | null>(null);
-  const live = useRef({ rows: mentions.rows, loaded, place, about, to, title, onAnswered });
-  live.current = { rows: mentions.rows, loaded, place, about, to, title, onAnswered };
+  const live = useRef({ rows: mentions.rows, loaded, place, about, to, holds, title, onAnswered });
+  live.current = { rows: mentions.rows, loaded, place, about, to, holds, title, onAnswered };
   const hostRef = useRef<ReturnType<typeof useAgentThreadHost> | null>(null);
   // The Send ▾ menu: whatever sends (a tap on the arrow, Enter, a menu row) closes it.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -104,8 +106,9 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
     // A voice note that goes meanwhile does not use up what he chose for the message he is writing.
     if (!apart || intent !== 'job') pendingRef.current = null;
     const { mentions: picked, refused, unknown } = sayMentions(withoutQuotes(text), live.current.rows, intent, live.current.loaded);
-    if (unknown !== undefined || refused) {
-      const note = unknown !== undefined
+    const held = live.current.holds && picked.length === 0;
+    if (unknown !== undefined || refused || held) {
+      const note = held ? t('threads.panel.replyNotReady') : unknown !== undefined
         ? t(live.current.loaded ? 'threads.panel.noOne' : 'threads.panel.targetsNotReady').replace('{name}', unknown)
         : refused?.reason ?? t('threads.panel.unavailable').replace('{name}', refused?.name ?? '');
       hostRef.current?.setNote({ kind: 'error', text: note });
@@ -368,5 +371,17 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
         aria-label={t('threads.send.menu')} title={t('threads.send.menu')} onClick={() => setMenuOpen((o) => !o)} data-testid="threads-send-caret">▾</button>}
       {note && <p className={`th-note is-${note.kind}`} role={note.kind === 'error' ? 'alert' : undefined} data-testid="threads-composer-note">{note.text}</p>}
     </div>
+  );
+}
+
+/** The targets did not arrive: said over the box, with its retry. */
+export function TargetsError({ onRetry }: { onRetry(): void }) {
+  const { t } = useI18n();
+  return (
+    <p className="th-note is-error" role="alert" data-testid="threads-targets-error">
+      {t('threads.panel.targetsFailed')}
+      {' · '}
+      <button type="button" className="th-link" onClick={onRetry} data-testid="threads-targets-retry">{t('threads.retry')}</button>
+    </p>
   );
 }

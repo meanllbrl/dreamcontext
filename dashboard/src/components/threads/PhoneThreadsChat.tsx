@@ -1,19 +1,19 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useSeenPosts, type SeenItem } from '../../hooks/useSeenPosts';
-import { useThreadTargets } from '../../hooks/useThreads';
+import { useRetryThreadTargets, useThreadTargets } from '../../hooks/useThreads';
 import { useUnreadLanding } from '../../hooks/useChatScroller';
 import { chatHash } from '../../lib/phoneDeepLink';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { GlassButton } from '../phone/glass/GlassButton';
 import { useThreadMentions } from './MentionPicker';
-import { ThreadSendBox } from './ThreadSendBox';
+import { TargetsError, ThreadSendBox } from './ThreadSendBox';
 import { boxAtRest } from './threadOutbox';
 import { threadBucketHost } from '../agents/agentsChannelHost';
 import { ThreadFace, ThreadPostMessage, type ThreadRowActions } from './ThreadMessage';
 import { PostFooter } from './ThreadsFeed';
 import { dayLabel, hhmm, ownerAuthor, rowAuthor, unreadSignature, type ChannelSummary, type FeedAuthor, type FeedPost, type QuestionState } from './threadsModel';
-import { conversationItems, replyName, replyTarget, snippetOf, superInstead, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
+import { conversationItems, replyName, replyRoute, replyTarget, snippetOf, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
 
 /** The post each agent's box is writing to, by its draft bucket: it outlives the screen, as the draft does. */
 const answering = new Map<string, FeedPost>();
@@ -78,10 +78,12 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
     if (newest && newest.ref !== target?.ref) setPost(newest);
   };
   const targetsQ = useThreadTargets(target?.ref ?? null);
+  const retryTargets = useRetryThreadTargets(target?.ref ?? null);
   const [recentKey, setRecentKey] = useState(0);
   const mentions = useThreadMentions(targetsQ.data?.targets, { project: row.vault }, recentKey);
   // Who the box reaches is the server's answer: another agent he gave a job under that post is named.
-  const to = target ? superInstead(target, targetsQ.data?.replyTo) : undefined;
+  const route = target ? replyRoute(target, targetsQ.data) : null;
+  const to = route?.to;
   const who = replyName(row.name, to, targetsQ.data?.replyTo);
   const now = new Date();
   const repliedTo = (ref: string): ReactNode => {
@@ -143,10 +145,11 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
         </div>
         {target && (
           <ThreadSendBox place={{ ref: target.ref }} about={titleOf(target)} project={target.project} scratchId={bucket} title={row.name}
-            mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={to}
+            mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={to} holds={route?.holds}
             placeholder={t('threads.chat.reply').replace('{name}', who)}
             onRecent={() => setRecentKey((k) => k + 1)} next={newest?.ref} onRest={onRest} onAnswered={onAnswered} testId="threads-chat-composer">
             <p className="th-note th-answering" data-testid="threads-chat-answering">{t('threads.chat.answering').replace('{title}', titleOf(target))}</p>
+            {targetsQ.isError && <TargetsError onRetry={retryTargets} />}
           </ThreadSendBox>
         )}
       </div>

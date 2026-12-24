@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import {
-  chatOf, conversationItems, conversationOf, globalSlugs, hitSnippet, homeModel, matchesWords, placePosts, replyTarget, searchPosts, snippetOf, superInstead, threadsByAgent, unreadMark, yesNoMeans, SNIPPET_MAX,
+  chatOf, conversationItems, conversationOf, globalSlugs, hitSnippet, homeModel, matchesWords, placePosts, replyRoute, replyTarget, searchPosts, snippetOf, superInstead, threadsByAgent, unreadMark, yesNoMeans, SNIPPET_MAX,
 } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 import type { ChannelSummary, FeedAuthor, FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
 
@@ -104,6 +104,12 @@ describe('no real agent behind a post: the project Super row', () => {
     // A job that stopped to ask him gets his answer itself.
     expect(superInstead(post(SELF_NAMED, '2026-12-15T09:00:00Z', { runWaits: true }))).toBeUndefined();
     expect(superInstead(post(RUN_DOC, '2026-12-15T09:00:00Z'))).toBeUndefined();
+    // Not loaded or failed: nothing is guessed, the reply is held. A real author needs no answer.
+    expect(replyRoute(post(SELF_NAMED, '2026-12-15T09:00:00Z'), undefined)).toEqual({ to: undefined, holds: true });
+    expect(replyRoute(post(SUPER, '2026-12-15T09:00:00Z'), undefined)).toEqual({ to: undefined, holds: false });
+    expect(replyRoute(post(SELF_NAMED, '2026-12-15T09:00:00Z'), { replyTo: null })).toEqual({ to: 'super:orchard', holds: false });
+    expect(replyRoute(post(SELF_NAMED, '2026-12-15T09:00:00Z'), { replyTo: { author: false } })).toEqual({ to: undefined, holds: false });
+    for (const f of ['PhoneThreadsChat.tsx', 'ThreadPanel.tsx']) expect(src(f)).toContain('holds={route?.holds}');
     expect(src('ThreadSendBox.tsx')).toMatch(/live\.current\.to \? \[\{ target: live\.current\.to, intent \}\]/);
     expect(src('PhoneThreadsChat.tsx')).toContain('to={to}');
   });
