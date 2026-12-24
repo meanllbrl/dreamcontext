@@ -164,6 +164,28 @@ describe('a restart in place waits for background agents, never for a shell (fie
     expect(restartWaits(s)).toBe(true);
   });
 
+  it('critical memory (`overShells`): a waiting shell lets the park through, an agent and a queued row still refuse', async () => {
+    const { s, ws } = await open();
+    const over = (id: string) => ws.onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'park', id, reason: 'memory-critical', overShells: true }) });
+    const answer = (id: string) => frames(ws).find((f) => f.type === 'park_result' && f.id === id);
+    const handler = vi.fn(() => ({ ok: true as const, commit: () => {} }));
+    s.setParkHandler(handler);
+    roster(ws, [{ task_id: 'b1', task_type: 'local_bash', description: 'Wait for the check' }, { task_id: 'a4', task_type: 'local_agent', description: 'Reviewer' }]);
+    over('c1');
+    expect(answer('c1')).toMatchObject({ ok: false, error: 'background' });
+    ws.onmessage?.({ data: JSON.stringify({ type: 'system', subtype: 'task_notification', task_id: 'a4', status: 'completed', summary: 'done' }) + '\n' });
+    over('c2');
+    expect(answer('c2')).toMatchObject({ ok: true });
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ overShells: true }));
+    s.send('first');
+    s.enqueue('later');
+    s.interrupt();
+    ws.onmessage?.({ data: JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1, session_id: 's' }) + '\n' });
+    vi.advanceTimersByTime(5000);
+    over('c3');
+    expect(answer('c3')).toMatchObject({ ok: false });
+  });
+
   it('a turn or a card holds it, as always', async () => {
     const { restartWaits } = await import('../../dashboard/src/components/sleepy/chatSession');
     expect(restartWaits({ busy: true, asking: false, agentWork: false })).toBe(true);

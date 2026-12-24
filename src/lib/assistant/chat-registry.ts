@@ -172,6 +172,9 @@ export interface ChatEntry {
    *  KillShell). What counts as background work NOW is {@link openBackground}, never the raw
    *  roster length. Absent until the first roster frame. */
   backgroundShells?: BackgroundShell[];
+  /** The heavy step (`builder heavy`, `builder test`) last seen in this chat's own process tree,
+   *  and when ({@link noteHeavyStep}). While fresh, its silent shell still counts as work. */
+  heavyStep?: HeavyStep;
   /** When that roster last SHRANK since the latest turn began: background work ended, and its
    *  CLI owes a turn for its notification. That turn is invisible here until its first output:
    *  the CLI runs the prompt hooks and waits for the first token first (field 2026-11-08: 14-21 s
@@ -536,6 +539,35 @@ export interface BackgroundShell {
  *  and a watch that has nothing to say for that long is not what the child waits on. */
 export const BACKGROUND_SILENT_MS = 10 * 60_000;
 
+/** A heavy step a chat waits on or runs: its check id (`--wait h…`) and its command, when known. */
+export interface HeavyStep { at: number; id?: string; what?: string }
+
+/** How long one sighting of a heavy step holds. The park sweep looks every minute; a `--wait` loop
+ *  has a gap between two calls, and a look can be late on a loaded Mac. */
+export const HEAVY_SEEN_MS = 5 * 60_000;
+
+/** The park sweep saw a heavy step running under this chat's process (server/chat-park.ts). */
+export function noteHeavyStep(sessionId: string, step: HeavyStep): void {
+  const e = entries.get(sessionId);
+  if (!e || e.status === 'gone') return;
+  // A look that could not read the table names no step: what the last one named still stands.
+  const named = step.id || step.what ? step : { ...heavyStepOf(e, step.at), at: step.at };
+  e.heavyStep = { ...named };
+}
+
+/** The heavy step this chat waits on now, or null (none seen, or the last sighting is old). */
+export function heavyStepOf(e: Pick<ChatEntry, 'heavyStep'> | null | undefined, now = Date.now()): HeavyStep | null {
+  const h = e?.heavyStep;
+  return h && now - h.at < HEAVY_SEEN_MS ? h : null;
+}
+
+/** The step a park of this chat leaves behind: one that was named, with its background work still
+ *  open. A step that is over (its shell closed) is never told as one that goes on. */
+export function heavyStepLeft(e: Pick<ChatEntry, 'heavyStep' | 'backgroundShells'> | null | undefined, now = Date.now()): HeavyStep | null {
+  const h = heavyStepOf(e, now);
+  return h && (h.id || h.what) && (e?.backgroundShells ?? []).some((b) => !b.stopped) ? h : null;
+}
+
 /** The silence bar; a verify run shortens it (`DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS`). */
 function backgroundSilentMs(): number {
   const n = Number(process.env.DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS);
@@ -557,19 +589,25 @@ function outputMtime(path: string): number {
  *  - a server or a follow left running (`persistentBackground`): it has no result to wait for,
  *  - a shell silent for {@link BACKGROUND_SILENT_MS}: its output file untouched that long, or,
  *    when the CLI named no file (a Monitor), no turn since (a Monitor's event wakes a turn).
+ *    Not while a heavy step runs or waits in line under the chat ({@link heavyStepOf}): a wait on
+ *    one says nothing for as long as the line is (field 2026-12-24: three children waiting on
+ *    `builder heavy --wait` were read as idle after ten minutes and parked, and nobody was left to
+ *    wake when their step ended).
  * A background AGENT always counts: it is no shell, and it answers with a turn when it ends.
  * Every reader of "background" (the done event's count, `super state`, park, `super end`) reads
  * this, so they never disagree.
  */
-export function openBackground(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'>, now = Date.now(), mtime: (path: string) => number = outputMtime): BackgroundShell[] {
+export function openBackground(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn' | 'heavyStep'>, now = Date.now(), mtime: (path: string) => number = outputMtime): BackgroundShell[] {
   const all = e.backgroundShells;
   if (!all) return [];
   const silentMs = backgroundSilentMs();
+  const heavy = heavyStepOf(e, now) !== null;
   const turnEnd = e.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
   return all.filter((b) => {
     if (b.stopped) return false;
     if (/agent/i.test(b.type ?? '')) return true;
     if (persistentBackground({ task_type: b.type, description: b.description, command: b.command })) return false;
+    if (heavy) return true;
     const seen = Date.parse(b.since);
     const wrote = b.output ? mtime(b.output) : turnEnd;
     const last = Math.max(Number.isFinite(seen) ? seen : -Infinity, Number.isFinite(wrote) ? wrote : -Infinity);
@@ -579,7 +617,7 @@ export function openBackground(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroun
 
 /** Did this chat only take note of one background step ending while others still run? Its turn is a
  *  step of a job, not its end: the last one is (field 2026-12-22: 31 of 77 "turn finished" were wakes). */
-export function isBackgroundStep(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'>): boolean {
+export function isBackgroundStep(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn' | 'heavyStep'>): boolean {
   return e.lastTurn?.woken === true && !e.lastTurn.prompted && openBackground(e).length > 0;
 }
 
@@ -587,7 +625,7 @@ export function isBackgroundStep(e: Pick<ChatEntry, 'backgroundTasks' | 'backgro
  *  take down the page the owner may be looking at; it was never parked over before). A stopped
  *  shell, a silent job and a follow (`tail -f`, a Monitor) keep nothing alive. The CLI's raw
  *  roster length when the registry holds no shells for this chat. */
-export function parkBackgroundCount(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'> | null | undefined, raw: number, now = Date.now(), mtime?: (path: string) => number): number {
+export function parkBackgroundCount(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn' | 'heavyStep'> | null | undefined, raw: number, now = Date.now(), mtime?: (path: string) => number): number {
   if (!e?.backgroundShells) return raw;
   const servers = e.backgroundShells.filter((b) => !b.stopped && !/agent|monitor/i.test(b.type ?? '')
     && !/\btail\s+-[fF]\b/.test(b.command ?? '')
@@ -645,6 +683,7 @@ const clone = (e: ChatEntry): ChatEntry => ({
   ...(e.ownerWaits ? { ownerWaits: e.ownerWaits.map(cloneWait) } : {}),
   ...(e.ownerAnswered ? { ownerAnswered: [...e.ownerAnswered] } : {}),
   ...(e.backgroundShells ? { backgroundShells: e.backgroundShells.map((b) => ({ ...b })) } : {}),
+  ...(e.heavyStep ? { heavyStep: { ...e.heavyStep } } : {}),
 });
 
 const cloneWait = (w: OwnerWait): OwnerWait => ({ ...w, ...(w.refusal ? { refusal: { ...w.refusal } } : {}) });
@@ -1139,6 +1178,9 @@ export function registerChat(init: {
         ...(stoppedTasks.has(id) ? { stopped: true as const } : {}),
       };
     });
+    // A background task ended: it may have been the heavy step. The next sweep looks again before
+    // it judges anyone, so a step that still runs is noted again in time.
+    if ([...prior.keys()].some((id) => !shells.some((b) => b.id === id))) delete e.heavyStep;
     e.backgroundShells = shells;
     const jobs = roster.filter((t, i) => {
       if (!t || typeof t !== 'object') return true;

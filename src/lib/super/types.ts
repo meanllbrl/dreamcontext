@@ -1260,6 +1260,9 @@ export interface SuperQueueItem {
   /** A `gone` whose process ended while its background work still ran (the work died with it)
    *  and the server could not bring it back: no result, the Super resumes it. Never on another kind. */
   cut?: true;
+  /** A `gone` whose process the APP closed (a park, never the child's own end): why, and the heavy
+   *  step it was waiting on or running then, which may go on without it. Never on another kind. */
+  stopped?: SuperStopped;
   /** An `owed` item's debts (`SuperOwed.id`), fixed when it was queued. */
   owed?: string[];
   /** A `recap` / `handover` / `fresh` item: when the absence it sums up began (ms), captured when it
@@ -2941,6 +2944,10 @@ export const SUPER_EVENT_PREFIXES = ['[super event]', '[super recap]', '[super h
 
 /** What a `super_event` frame says about the turn it opened: `batch` since plan r4 (the other
  *  kinds stay for replay of older transcripts). */
+/** Why the app closed a child's process. */
+export const STOP_WHYS = ['low-memory', 'low-disk', 'idle', 'time-cap', 'app'] as const;
+export interface SuperStopped { why: (typeof STOP_WHYS)[number]; step?: { id?: string; what?: string } }
+
 export const SUPER_EVENT_KINDS = ['question', 'idle', 'gone', 'recap', 'handover', 'batch', 'fresh'] as const;
 export type SuperEventKind = typeof SUPER_EVENT_KINDS[number];
 

@@ -1,0 +1,144 @@
+/**
+ * A Super child waiting on a heavy step is at work (field 2026-12-24). Three children ended their
+ * turn over a silent `builder heavy --wait` loop; after ten minutes the silence rule read each as
+ * idle, the park closed it (one for memory, two as "done"), and when the step ended nobody was
+ * there to wake. The step is read from the child's process tree, since one of the three waited
+ * through a script of its own.
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { BACKGROUND_SILENT_MS, HEAVY_SEEN_MS, _resetChatRegistry, getChat, heavyStepLeft, noteHeavyStep, openBackground, parkBackgroundCount, registerChat, type HeavyStep } from '../../src/lib/assistant/chat-registry.js';
+import { heavyStepUnder, parseTable } from '../../src/server/child-shells.js';
+import { _resetChatParkForTests, registerParkable, sweepOnce, type Parkable, type SweepDeps } from '../../src/server/chat-park.js';
+import { noteSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
+import { emptySuperState } from '../../src/lib/super/types.js';
+import type { CapacityFacts } from '../../src/lib/super/capacity.js';
+
+const NODE = '/Users/x/.nvm/versions/node/v22/bin/node /Users/x/.nvm/versions/node/v22/bin/dreamcontext';
+const RUNNER = `900 1 ${NODE} builder heavy --run-id hmy0o578bkiepae --max-wait 1500 -- npm run install:cut`;
+/** The child's `claude` is 100. */
+const LOOP = [
+  '100 1 claude -p --output-format stream-json',
+  '101 100 /bin/zsh -c eval \'while dreamcontext builder heavy --wait hmy0o578bkiepae 2>&1 | grep -q "still running"; do :; done\'',
+  `102 101 ${NODE} builder heavy --wait hmy0o578bkiepae`,
+  RUNNER,
+].join('\n');
+
+describe('heavyStepUnder', () => {
+  it('a --wait loop: the detached step\'s id, and its command from the runner outside the tree', () => {
+    expect(heavyStepUnder(parseTable(LOOP), 100)).toEqual({ id: 'hmy0o578bkiepae', what: 'npm run install:cut' });
+  });
+  it('a wait through the child\'s own script, and a foreground step', () => {
+    const script = ['100 1 claude', '101 100 bash /tmp/x/wait.sh hmy0ku3xx5gnrc0 80', `102 101 ${NODE} builder heavy --wait hmy0ku3xx5gnrc0`].join('\n');
+    expect(heavyStepUnder(parseTable(script), 100)).toEqual({ id: 'hmy0ku3xx5gnrc0' });
+    const fg = ['100 1 claude', '101 100 bash /tmp/x/runs.sh', `102 101 ${NODE} builder heavy -- node scripts/verify/a.mjs`].join('\n');
+    expect(heavyStepUnder(parseTable(fg), 100)).toEqual({ what: 'node scripts/verify/a.mjs' });
+  });
+  it('none: another child\'s step, a shell that only names one, a plain silent shell', () => {
+    expect(heavyStepUnder(parseTable(LOOP), 555)).toBeNull();
+    const named = ['100 1 claude', '101 100 /bin/zsh -c dreamcontext builder heavy -- npx tsc; sleep 9999', '102 101 sleep 9999'].join('\n');
+    expect(heavyStepUnder(parseTable(named), 100)).toBeNull();
+  });
+});
+
+describe('openBackground over a heavy step', () => {
+  const now = Date.parse('2026-12-24T00:45:00Z');
+  const old = new Date(now - 3 * BACKGROUND_SILENT_MS).toISOString();
+  const entry = (heavyStep?: HeavyStep) => ({
+    backgroundTasks: 1, lastTurn: { endedAt: old, interrupted: false, resultSeq: 1 }, ...(heavyStep ? { heavyStep } : {}),
+    backgroundShells: [{ id: 'b', type: 'local_bash', command: 'bash wait.sh', output: '/t/b', since: old }],
+  });
+  const silent = () => now - 2 * BACKGROUND_SILENT_MS;
+  it('a silent shell counts while the step was seen lately, and stops counting after', () => {
+    expect(openBackground(entry(), now, silent)).toHaveLength(0);
+    expect(openBackground(entry({ at: now - 60_000 }), now, silent)).toHaveLength(1);
+    expect(parkBackgroundCount(entry({ at: now - 60_000 }), 1, now, silent)).toBe(1);
+    expect(openBackground(entry({ at: now - HEAVY_SEEN_MS - 1 }), now, silent)).toHaveLength(0);
+  });
+});
+
+describe('the step a park leaves behind', () => {
+  const roster = (n: number) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: Array.from({ length: n }, (_, i) => ({ task_id: `t${i}`, task_type: 'local_bash' })) });
+  it('review: a step whose shell closed is over, so a finished child is never told as cut', () => {
+    _resetChatRegistry();
+    const h = registerChat({ sessionId: 'k', conversationId: null, vault: 'acme', mode: 'basic' });
+    h.observe(roster(1));
+    noteHeavyStep('k', { at: Date.now(), id: 'hmy0o578bkiepae' });
+    expect(heavyStepLeft(getChat('k'))).toMatchObject({ id: 'hmy0o578bkiepae' });
+    // A look that read no table keeps the name it had.
+    noteHeavyStep('k', { at: Date.now() });
+    expect(heavyStepLeft(getChat('k'))).toMatchObject({ id: 'hmy0o578bkiepae' });
+    h.observe(roster(0));
+    expect(heavyStepLeft(getChat('k'))).toBeNull();
+    // Unknown (no table was ever read) keeps a child, and names no step.
+    h.observe(roster(1));
+    noteHeavyStep('k', { at: Date.now() });
+    expect(heavyStepLeft(getChat('k'))).toBeNull();
+    _resetChatRegistry();
+  });
+});
+
+describe('the sweep and a child waiting on a heavy step', () => {
+  const NOW = 10_000_000;
+  const MIN = 60_000;
+  const calm: CapacityFacts = { availMemGb: 6, diskFreeGb: 80, load1: 1, totalMemGb: 16, swapUsedGb: 1, swapTotalGb: 4, claudeSessions: 3 };
+  const hard: CapacityFacts = { ...calm, swapUsedGb: 18.4, swapTotalGb: 19 };
+
+  function chat(id: string, pid: number, idleMin: number, opts: { shells?: number; besides?: number } = {}) {
+    const parked: string[] = [];
+    let step: { at: number } | null = null;
+    const p: Parkable = {
+      id, kind: 'chat', projectRoot: '/p', pid, exempt: () => null, busy: () => false, asking: () => false,
+      backgroundTasks: () => (step ? opts.shells ?? 0 : opts.besides ?? 0),
+      heavy: { open: () => opts.shells ?? 0, waiting: () => step !== null, note: (s) => { step = s; }, besides: () => opts.besides ?? 0 },
+      idleSince: () => NOW - idleMin * MIN, focusedAt: () => 0,
+      park: async (reason) => { parked.push(reason); off(); return 'drained'; },
+    };
+    const off = registerParkable(p);
+    return parked;
+  }
+  const deps = (facts: CapacityFacts, over: Partial<SweepDeps> = {}): SweepDeps => ({
+    now: () => NOW, enabled: () => true, readFacts: async () => facts, ps: async () => '', psArgs: async () => LOOP,
+    critical: async () => false, activity: () => ({ readable: true, at: 0, subagentAt: 0 }), notice: () => undefined, ...over,
+  });
+
+  beforeEach(() => {
+    _resetChatParkForTests();
+    resetSuperIndex();
+    const kid = (sessionId: string) => ({ sessionId, brief: '', adopted: false, startedAt: 1 });
+    noteSuperState('/vault/_dream_context', { ...emptySuperState(), session: 'sup', enabled: true, children: { waiter: kid('waiter'), done: kid('done') } });
+  });
+  afterEach(() => { _resetChatParkForTests(); resetSuperIndex(); });
+
+  it('neither the done-child rule nor hard pressure parks it; the finished one beside it goes', async () => {
+    const waiter = chat('waiter', 100, 40, { shells: 1 });
+    const done = chat('done', 200, 40, { shells: 1 });
+    await sweepOnce(deps(calm));
+    expect(done).toEqual(['super-done']);
+    await sweepOnce(deps(hard));
+    expect(waiter).toEqual([]);
+  });
+
+  it('a process table that cannot be read keeps it: unknown is not idle', async () => {
+    const waiter = chat('waiter', 100, 40, { shells: 1 });
+    const unread = { psArgs: async () => { throw new Error('ps timed out'); } };
+    await sweepOnce(deps(hard, unread));
+    expect(waiter).toEqual([]);
+    // Nor under critical memory: only a step really seen makes it a waiter.
+    await sweepOnce(deps(hard, { ...unread, critical: async () => true }));
+    expect(waiter).toEqual([]);
+  });
+
+  it('critical memory: every other idle chat first, then the waiter; never one with other work open', async () => {
+    const critical = { critical: async () => true };
+    const waiter = chat('waiter', 100, 40, { shells: 1 });
+    const other = chat('owner-chat', 300, 15);
+    await sweepOnce(deps(hard, critical));
+    expect(other).toEqual(['machine-hard']);
+    expect(waiter).toEqual([]);
+    await sweepOnce(deps(hard, critical));
+    expect(waiter).toEqual(['memory-critical']);
+    const working = chat('waiter', 100, 40, { shells: 2, besides: 1 });
+    await sweepOnce(deps(hard, critical));
+    expect(working).toEqual([]);
+  });
+});

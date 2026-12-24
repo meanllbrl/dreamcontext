@@ -4,8 +4,9 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { activityOf, crewHandle, getChat, onChatChange } from '../assistant/chat-registry.js';
 import { noteSuperSend } from './owner-wait.js';
+import { isResuming } from './resuming.js';
 import { liveTranscriptPath } from '../transcript-locate.js';
-import { sendWindowCommand, tokenOfSession, windowLacksChild } from '../window-control.js';
+import { sendWindowCommand, tokenOfSession, windowDeadline, windowLacksChild } from '../window-control.js';
 import { keyOfRef, parseSuperKey, superEntry, superOfChild, superOfSession } from './store.js';
 import { readTail } from './transcript-tail.js';
 import { MAX_READ_BYTES, type SuperState } from './types.js';
@@ -91,6 +92,8 @@ export const SERVER_KEPT_BOOT = 'server';
 export async function addToOutbox(contextRoot: string, child: string, text: string, now = Date.now(), opts: { server?: boolean } = {}): Promise<OutboxItem> {
   const item: OutboxItem = { id: `o-${now.toString(36)}-${randomBytes(3).toString('hex')}`, child, text, at: now, boot: opts.server ? SERVER_KEPT_BOOT : OUTBOX_BOOT };
   await updateOutbox(contextRoot, (items) => [...items, item]);
+  // No window will ever drain it, and a resumed chat that starts no turn has no idle edge.
+  if (opts.server) { waiting.add(resolve(contextRoot)); armRetry(); }
   return item;
 }
 
@@ -175,7 +178,10 @@ export const RESUME_TEXT = '[dreamcontext] The app was restarted while you were 
 /** A child whose process ended while its own background work ran (owner 2026-11-23: three
  *  children came back saying they still waited on work that had died with their session). */
 export const BACKGROUND_CUT_TEXT = '[dreamcontext] Your session ended while your background work was still running (a shell, a Monitor or a background agent), and that work was stopped with it: it is NOT running now and no notification will come for it. Do not wait for it. Check what it had produced (its output files, your worktree, your task log), start again only what did not finish, then carry on with your job and report as your brief says.';
-const RELAUNCH_TEXTS = new Set([REASK_TEXT, RESUME_TEXT, BACKGROUND_CUT_TEXT]);
+/** The same for a child the app parked while it waited on a heavy step: a detached step runs on
+ *  without its session, so it is told to pick that up, never to start it a second time. */
+export const STEP_LEFT_TEXT = '[dreamcontext] The app closed your session to free memory while a heavy step of yours (`dreamcontext builder heavy` or `builder test`) was running or waiting in line. The shell that waited for it is gone, so no notification will come. A step started with `--detach` goes on without you: follow it with `dreamcontext builder heavy --wait <its id>` and do not start it again. One you ran in the foreground stopped with your session: run it again. Then carry on with your job and report as your brief says.';
+const RELAUNCH_TEXTS = new Set([REASK_TEXT, RESUME_TEXT, BACKGROUND_CUT_TEXT, STEP_LEFT_TEXT]);
 
 /**
  * A relaunch: each of `children` was mid-job when the app went down (the caller decides which:
@@ -186,7 +192,7 @@ const RELAUNCH_TEXTS = new Set([REASK_TEXT, RESUME_TEXT, BACKGROUND_CUT_TEXT]);
  * before) gets none: an asking child is never told to go on without its answer.
  */
 export async function keepWorkAcrossRelaunch(contextRoot: string, children: readonly string[], now = Date.now(), text: string = RESUME_TEXT): Promise<number> {
-  if (!RELAUNCH_TEXTS.has(text)) throw new Error('a relaunch message is RESUME_TEXT, REASK_TEXT or BACKGROUND_CUT_TEXT');
+  if (!RELAUNCH_TEXTS.has(text)) throw new Error('a relaunch message is RESUME_TEXT, REASK_TEXT, BACKGROUND_CUT_TEXT or STEP_LEFT_TEXT');
   if (!children.length) return 0;
   let added = 0;
   await updateOutbox(contextRoot, (items) => {
@@ -198,7 +204,15 @@ export async function keepWorkAcrossRelaunch(contextRoot: string, children: read
     }
     return next;
   });
+  // A resumed chat that starts no turn has no idle edge of its own: the retry finds it.
+  waiting.add(resolve(contextRoot));
+  armRetry();
   return added;
+}
+
+/** Does a kept line of the server's own ("go on", "your step runs on") still wait for this child? */
+export async function relaunchTextWaits(contextRoot: string, child: string): Promise<boolean> {
+  return (await readOutbox(contextRoot)).some((i) => i.child === child && RELAUNCH_TEXTS.has(i.text));
 }
 
 /**
@@ -313,7 +327,8 @@ export interface OutboxDeps {
 
 const defaultDeps: OutboxDeps = {
   // The index holds only children not ended (store.ts); a succeeded child is ended too.
-  isChild: (root, sid) => superEntry(root).children.has(sid),
+  // One being resumed is still written as ended until it is up: its message waits with it.
+  isChild: (root, sid) => superEntry(root).children.has(sid) || isResuming(sid),
   // A resumed chat sits in `starting` until its first turn: past the grace that reads idle.
   isIdle: (sid) => { const e = getChat(sid); return !!e && activityOf(e) === 'idle'; },
   superToken: (root) => {
@@ -325,12 +340,14 @@ const defaultDeps: OutboxDeps = {
   send: async (token, child, text) => {
     // The Super's words, not the owner's: they answer no wait he owes (owner-wait.ts).
     noteSuperSend(child, text);
-    const r = await sendWindowCommand(token, 'send', { tab: child, text }, { noted: true });
+    // `deadline`: a window that wakes after this gave up refuses it, so the server may send it.
+    const r = await sendWindowCommand(token, 'send', { tab: child, text, deadline: windowDeadline() }, { noted: true });
     const how = r.ok ? (r.result as { delivered?: unknown } | undefined)?.delivered : undefined;
     if (typeof how === 'string') return how;
-    // A child the window has no tab for hears it from the server, as `super send` does. Not on a
-    // window that only went quiet: it may still deliver it, and the next pump asks again.
-    return !r.ok && windowLacksChild(r.error) && crewHandle(child)?.sendServerTurn(text) ? 'sent' : null;
+    // A child the window has no tab for, or with no window there, hears it from the server, as
+    // `super send` does (`serverDelivers`, answer.ts, which imports this file).
+    const server = !r.ok && (r.error === 'no_window' || r.error === 'expired' || windowLacksChild(r.error));
+    return server && crewHandle(child)?.sendServerTurn(text) ? 'sent' : null;
   },
 };
 

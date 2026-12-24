@@ -4,6 +4,8 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { isDelegatedSuperChild } from '../lib/super/store.js';
+import { readMemoryCritical } from '../lib/heat.js';
+import { heavyStepUnder, parseTable } from './child-shells.js';
 import {
   SOFT_AVAIL_MEM_GB, SOFT_DISK_GB, SOFT_SWAP_SHARE,
   machineRoom, readCapacityFactsFresh, type CapacityFacts, type MachineLimit, type MachineRoom,
@@ -34,8 +36,11 @@ export type ParkKind = 'chat' | 'terminal';
 /** What a caller asks beyond a plain park. `end` (`super end`): the window CLOSES the tab
  *  instead of keeping it dormant, so it is gone from the roster and no relaunch restores it;
  *  the transcript stays on disk. `force` (only when the owner asked): a turn, a question or
- *  background work does not keep the tab; the Assistant, the Super Agent and the phone still do. */
-export interface ParkOptions { end?: boolean; force?: boolean }
+ *  background work does not keep the tab; the Assistant, the Super Agent and the phone still do.
+ *  `overShells` (critical memory, a child that only waits on a heavy step): the window counts every
+ *  running shell as work and would refuse; its other guards (a turn, a question, an agent, a
+ *  queued message, a draft, focus) stay. */
+export interface ParkOptions { end?: boolean; force?: boolean; overShells?: boolean }
 
 /** Why a parkable is never parked, whatever the load. */
 export type ParkExempt = 'assistant' | 'super' | 'phone';
@@ -53,11 +58,28 @@ export type ParkOutcome =
  * `end: true`; the end event names the card). The done-child backstop passes `'none'`, the
  * pressure sweep its level.
  */
-export interface ParkContext { pressure: 'none' | 'soft' | 'hard'; end?: boolean }
+export interface ParkContext {
+  pressure: 'none' | 'soft' | 'hard'; end?: boolean;
+  /** macOS itself calls memory critical and no other chat was left to park: a child waiting on a
+   *  heavy step may go too ({@link HeavyWait}). */
+  critical?: boolean;
+}
 /** What `super end`, succession and retire pass (lane A's callers in routes/super.ts). */
 export const END_PARK_CONTEXT: ParkContext = Object.freeze({ pressure: 'none', end: true }) as ParkContext;
 /** What the done-child backstop and any other un-forced caller passes. */
 export const NO_PRESSURE_CONTEXT: ParkContext = Object.freeze({ pressure: 'none' }) as ParkContext;
+
+/** A Super child's heavy step (`builder heavy`), for the sweep: it looks for one in the child's
+ *  process tree and notes it, and the child then counts as working while it runs or waits. */
+export interface HeavyWait {
+  /** Everything the CLI lists running in the background, silent shells included. */
+  open: () => number;
+  /** A heavy step was seen under it lately. */
+  waiting: () => boolean;
+  note: (step: { at: number; id?: string; what?: string }) => void;
+  /** Its background work when the heavy step is left out (what a critical park may not kill). */
+  besides: () => number;
+}
 
 export interface Parkable {
   /** The tab's pinned conversation id (the roster id Resume uses). */
@@ -80,6 +102,9 @@ export interface Parkable {
   /** Of those, the background AGENTS (a sub-agent the CLI runs): an end never closes them for the
    *  owner's child, it waits for them. Absent = none known. */
   backgroundAgents?: () => number;
+  /** A Super child's heavy step. Absent = never looked for (the owner's own chat keeps the CLI's
+   *  raw roster, so a quiet long job of it is kept anyway). */
+  heavy?: HeavyWait;
   /** The last sign of the owner or the agent (a turn edge, terminal IO, the spawn). */
   idleSince: () => number;
   /** The last `focus` frame from the window (0 = never). */
@@ -171,6 +196,8 @@ export interface ParkCandidate {
   backgroundTasks: number;
   /** Of those, background agents (absent = 0). */
   backgroundAgents?: number;
+  /** It waits on a heavy step: its other background work (absent = it waits on none). */
+  besidesHeavy?: number;
   idleSince: number;
   focusedAt: number;
 }
@@ -191,7 +218,8 @@ export function keepReason(
   if (c.asking) return 'asking';
   // An END (`super end`, succession, retire) closes the child's background SHELLS itself
   // (owner 2026-12-03) and lists them; a background AGENT still refuses it.
-  if (ctx.end ? (c.backgroundAgents ?? 0) > 0 : c.backgroundTasks > 0) return 'background';
+  const background = ctx.end ? c.backgroundAgents ?? 0 : ctx.critical ? c.besidesHeavy ?? c.backgroundTasks : c.backgroundTasks;
+  if (background > 0) return 'background';
   if (c.ownerWait && ctx.pressure !== 'hard' && !ctx.end) return 'owner';
   if (c.focusedAt > 0 && now - c.focusedAt < focusGraceMs) return 'focused';
   if (now - c.idleSince < minIdleMs) return 'busy';
@@ -205,11 +233,11 @@ export function keepReason(
  */
 export function pickChatsToPark(
   cands: readonly ParkCandidate[], pressure: ParkPressure, now: number,
-  opts: { minIdleMs?: number; focusGraceMs?: number } = {},
+  opts: { minIdleMs?: number; focusGraceMs?: number; critical?: boolean } = {},
 ): string[] {
   if (pressure.level === 'none') return [];
   const minIdle = opts.minIdleMs ?? minIdleFor(pressure.level);
-  const ctx: ParkContext = { pressure: pressure.level };
+  const ctx: ParkContext = { pressure: pressure.level, ...(opts.critical ? { critical: true } : {}) };
   const eligible = cands.filter((c) => keepReason(c, minIdle, now, opts.focusGraceMs, ctx) === null).sort((a, b) => a.idleSince - b.idleSince);
   const budget = Math.max(1, Math.ceil(pressure.deficitGb / PARK_FREES_GB));
   return eligible.slice(0, budget).map((c) => c.id);
@@ -284,6 +312,11 @@ export interface SweepDeps {
   readFacts: () => Promise<CapacityFacts>;
   /** `ps -axo pid=,ppid=,comm=`, read only when a terminal is a candidate. */
   ps: () => Promise<string>;
+  /** `ps -A -o pid=,ppid=,args=`, read only when an idle Super child has background work open.
+   *  Null = no such table here (Windows). */
+  psArgs?: () => Promise<string | null>;
+  /** Does macOS call memory critical now? Asked only when a sweep under pressure freed nothing. */
+  critical?: () => Promise<boolean>;
   activity: (p: Parkable) => TranscriptActivity;
   notice: (parked: number, pressure: ParkPressure) => void;
 }
@@ -319,6 +352,9 @@ const defaultSweepDeps = (): SweepDeps => ({
   enabled: () => parkIdleChatsEnabled(),
   readFacts: () => readCapacityFactsFresh(),
   ps: async () => (await run('ps', ['-axo', 'pid=,ppid=,comm='], { timeout: 5_000, maxBuffer: 8 * 1024 * 1024 })).stdout,
+  psArgs: async () => (process.platform === 'win32' ? null
+    : (await run('ps', ['-A', '-o', 'pid=,ppid=,args='], { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 })).stdout),
+  critical: () => readMemoryCritical(),
   activity: (p) => transcriptActivity(p.transcriptPath?.() ?? null),
   // Parking is never shown to the owner (2026-11-03: a parked chat looks like any chat), so it
   // leaves a log line, not a notification.
@@ -464,6 +500,7 @@ function candidateOf(p: Parkable): ParkCandidate {
     ownerWait: !!p.ownerWait?.(),
     backgroundTasks: p.backgroundTasks(),
     backgroundAgents: p.backgroundAgents?.() ?? 0,
+    ...(p.heavy?.waiting() ? { besidesHeavy: p.heavy.besides() } : {}),
     idleSince: p.idleSince(),
     focusedAt: p.focusedAt(),
   };
@@ -506,11 +543,38 @@ async function parkDoneChildren(now: number, activity: SweepDeps['activity']): P
   return out;
 }
 
+/**
+ * Look for a heavy step under every idle Super child with background work open, and note it. A
+ * table that could not be read (a loaded Mac, exactly when this matters) keeps those children:
+ * unknown is not idle, as for a terminal. Returns the children a step was really seen under in
+ * this look: only those may go under critical memory, never one that is merely unknown.
+ */
+async function noteHeavySteps(deps: SweepDeps): Promise<Set<string>> {
+  const seen = new Set<string>();
+  if (!deps.psArgs) return seen;
+  const waiting = [...parkables.values()].filter((p) => p.heavy && p.pid && !p.busy() && p.heavy.open() > 0);
+  if (!waiting.length) return seen;
+  let table: string | null;
+  try { table = await deps.psArgs(); } catch {
+    for (const p of waiting) p.heavy!.note({ at: deps.now() });
+    return seen;
+  }
+  if (table === null) return seen;
+  const rows = parseTable(table);
+  for (const p of waiting) {
+    const step = heavyStepUnder(rows, p.pid!);
+    if (step) { p.heavy!.note({ at: deps.now(), ...step }); seen.add(p.id); }
+  }
+  return seen;
+}
+
 /** One sweep. Exported for tests (with injected deps) and the verify route. */
 export async function sweepOnce(deps: SweepDeps = sweepDeps ?? defaultSweepDeps()): Promise<{ parked: string[]; pressure: ParkPressure | null }> {
   if (sweeping || parkables.size === 0) return { parked: [], pressure: null };
   sweeping = true;
   try {
+    // First, for every rule below: who waits on a heavy step (field 2026-12-24).
+    const onStep = await noteHeavySteps(deps);
     // The done-child backstop (orchestration plan r5 D13): a Super Agent's DELEGATED child idle
     // this long has handed in its result; it is parked whatever the load, by the same primitive
     // (so this, the pressure policy and `super end` never fight). Not behind the load switch:
@@ -535,7 +599,7 @@ export async function sweepOnce(deps: SweepDeps = sweepDeps ?? defaultSweepDeps(
     if (terminalPids.length) {
       try { shellBusy = pidsWithShellDescendant(await deps.ps(), terminalPids); } catch { shellBusy = new Set(terminalPids); }
     }
-    const clear = new Set(picked.filter((id) => {
+    const quietEnough = (id: string): boolean => {
       const p = parkables.get(id);
       if (!p) return false;
       // Not started yet: kept (the never-park-unstarted note above parkDoneChildren).
@@ -549,13 +613,25 @@ export async function sweepOnce(deps: SweepDeps = sweepDeps ?? defaultSweepDeps(
         if (act.subagentAt > 0 && act.subagentAt >= (p.lastTurnStartedAt?.() ?? 0)) return false;
       }
       return now - act.at >= minIdle;
-    }));
+    };
+    const clear = new Set(picked.filter(quietEnough));
     const order = pickChatsToPark(all.filter((p) => clear.has(p.id)).map(candidateOf), policy, now, pick);
-    const reason = longIdle ? 'long-idle' : pressure.level === 'hard' ? 'machine-hard' : 'machine';
+    const diskOnly = pressure.limits.length > 0 && pressure.limits.every((l) => l === 'disk');
+    const reason = longIdle ? 'long-idle' : diskOnly ? 'machine-disk' : pressure.level === 'hard' ? 'machine-hard' : 'machine';
     const parked: string[] = [];
     for (const id of order) {
       const outcome = await parkChat(id, reason, {}, longIdle ? NO_PRESSURE_CONTEXT : { pressure: pressure.level }).catch((): ParkOutcome => 'refused');
       if (outcome === 'parked' || outcome === 'drained') parked.push(id);
+    }
+    // Nothing else left to free and macOS itself calls memory critical: the longest-waiting child
+    // on a heavy step goes, one a sweep. Its step may go on without it; its Super hears both.
+    if (!parked.length && !longIdle && deps.critical && await deps.critical().catch(() => false)) {
+      const waiters = pickChatsToPark(all.filter((p) => onStep.has(p.id) && p.heavy?.waiting()).map(candidateOf), { ...policy, deficitGb: Infinity }, now, { ...pick, critical: true });
+      const id = waiters.find(quietEnough);
+      if (id) {
+        const outcome = await parkChat(id, 'memory-critical', { overShells: true }, { pressure: pressure.level, critical: true }).catch((): ParkOutcome => 'refused');
+        if (outcome === 'parked' || outcome === 'drained') parked.push(id);
+      }
     }
     if (parked.length && longIdle) console.log(`[chat-park] ${parked.length} chat(s) idle ${LONG_IDLE_MS / 3_600_000} h+ parked (their MCP servers end with them)`);
     else if (parked.length) deps.notice(parked.length, pressure);

@@ -157,7 +157,7 @@ import { assistantContextRoot, assistantExists, isAssistantVault, readAssistantC
 import { listCards, onCardsChange } from '../../lib/cards/records.js';
 import { flushHeldReports } from '../runs/delivery.js';
 import { ensureCards } from './run-terminal.js';
-import { assistantText, getChat, parkBackgroundCount, registerChat, isDelegatedConversation, listChats, registerChatInjector, registerCrewHandle, registerRequestAnswerer, telegramRefs, type ChatEntry, type ChatHandle, type ChatStatus } from '../../lib/assistant/chat-registry.js';
+import { assistantText, getChat, heavyStepLeft, heavyStepOf, noteHeavyStep, parkBackgroundCount, registerChat, isDelegatedConversation, listChats, registerChatInjector, registerCrewHandle, registerRequestAnswerer, telegramRefs, type ChatEntry, type ChatHandle, type ChatStatus } from '../../lib/assistant/chat-registry.js';
 import { openCrewSeat, serverTurnNotes } from './crew-binding.js';
 import { parseTelegramPrefix, withTelegramRef, type HubResult, type InjectedSource } from '../../lib/telegram/contract.js';
 import { appendOwnerTurn, newOwnerTurnId, type OwnerTurnLine, type OwnerTurnVia } from '../../lib/owner-words.js';
@@ -4689,6 +4689,8 @@ export function startChatSession(
   let parkAsk: { id: string; settle: (o: ParkOutcome) => void; promise: Promise<ParkOutcome> } | null = null;
   /** The park asked of the window is an END (`super end`, retire): its exit is no park (K2). */
   let parkEnding = false;
+  /** Why it was asked (`machine-hard`, `super-done`...): the Super hears it with the exit. */
+  let parkReason = '';
   const PARK_REFUSALS: readonly ParkOutcome[] = ['busy', 'asking', 'background', 'queued', 'focused'];
   const parkThis = (reason: string, opts: ParkOptions = {}): Promise<ParkOutcome> => {
     if (!alive || lingerTimer || lingerKillTimer) return Promise.resolve('already');
@@ -4697,17 +4699,18 @@ export function startChatSession(
     // The park is recorded BEFORE it drains (sahip-karti-yerinde K2): its exit reads `parked`,
     // never `gone`, while a card waits on the owner. An end is no park.
     if (detached || ws.readyState !== ws.OPEN) {
-      if (!opts.end && registry) noteChildParking(chatRegistryId);
+      if (!opts.end && registry) noteChildParking(chatRegistryId, { reason, step: heavyStepLeft(getChat(chatRegistryId)) });
       unregisterPark(); drain(opts.end ? 'end' : `park:${reason}`); return Promise.resolve('drained');
     }
     parkEnding = opts.end === true;
+    parkReason = reason;
     const id = randomUUID();
     let settle!: (o: ParkOutcome) => void;
     const promise = new Promise<ParkOutcome>((res) => { settle = res; });
     const timer = setTimeout(() => { if (parkAsk?.id === id) { parkAsk = null; settle(endUnanswered(reason, opts)); } }, PARK_ANSWER_MS);
     timer.unref?.();
     parkAsk = { id, promise, settle: (o) => { clearTimeout(timer); parkAsk = null; settle(o); } };
-    try { ws.send(JSON.stringify({ type: '_meta', subtype: 'park', id, reason, focusGraceMs: parkFocusGraceMs(), ...(opts.end ? { end: true } : {}), ...(opts.force ? { force: true } : {}) })); }
+    try { ws.send(JSON.stringify({ type: '_meta', subtype: 'park', id, reason, focusGraceMs: parkFocusGraceMs(), ...(opts.end ? { end: true } : {}), ...(opts.force ? { force: true } : {}), ...(opts.overShells ? { overShells: true } : {}) })); }
     catch { parkAsk.settle(endUnanswered(reason, opts)); }
     return promise;
   };
@@ -4740,7 +4743,7 @@ export function startChatSession(
     if (!parkAsk || r.id !== parkAsk.id) return;
     if (r.ok === true) {
       // Parked (not ended): recorded before the close that ends the process (K2).
-      if (!parkEnding && registry) noteChildParking(chatRegistryId);
+      if (!parkEnding && registry) noteChildParking(chatRegistryId, { reason: parkReason, step: heavyStepLeft(getChat(chatRegistryId)) });
       endOnSocketGone = true;
       unregisterPark();
       const t = setTimeout(() => { if (alive && !detached) drain('parked'); }, 5_000);
@@ -4768,6 +4771,13 @@ export function startChatSession(
     // r2). The raw roster also stays the guard of the detached reap and the account move (`quiet()`).
     backgroundTasks: () => (registry && isSuperChild(chatRegistryId) ? parkBackgroundCount(getChat(chatRegistryId), backgroundTasks) : backgroundTasks),
     backgroundAgents: () => backgroundAgents,
+    // A Super child waiting on a heavy step is at work, however silent its shell (field 2026-12-24).
+    ...(registry ? { heavy: {
+      open: () => (isSuperChild(chatRegistryId) ? backgroundTasks : 0),
+      waiting: () => isSuperChild(chatRegistryId) && backgroundTasks > 0 && heavyStepOf(getChat(chatRegistryId)) !== null,
+      note: (step) => noteHeavyStep(chatRegistryId, step),
+      besides: () => { const e = getChat(chatRegistryId); return parkBackgroundCount(e ? { ...e, heavyStep: undefined } : e, backgroundTasks); },
+    } } : {}),
     idleSince: () => Math.max(spawnedAt, live.lastTurnEndedAt ?? 0),
     focusedAt: () => focusedAt,
     transcriptPath: () => liveTranscriptPath(contextRoot, live.conversationId),
@@ -5873,7 +5883,7 @@ export function startChatSession(
    *  change): nobody chose to end the job, so it is a park (K2), never a real exit. A card it
    *  holds for the owner stays open (kart-alta-yapisma-2: only a real exit withdraws one). */
   function serverDrain(why: string): void {
-    if (registry) noteChildParking(chatRegistryId);
+    if (registry) noteChildParking(chatRegistryId, { reason: why, step: heavyStepLeft(getChat(chatRegistryId)) });
     drain(why);
   }
   /** Nothing of the child's own still runs: no turn, and no background work the CLI reports (a

@@ -1139,7 +1139,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   /** When the owner last looked at or typed in each tab (by session id). */
   const ownerTouchRef = useRef(new Map<string, number>());
   /** Decides a park request for one tab; replaced every render (see its assignment). */
-  const parkVerdictRef = useRef<(sid: string, req: { focusGraceMs: number; end?: boolean; force?: boolean }) => ParkVerdict>(() => ({ ok: false, error: 'refused' }));
+  const parkVerdictRef = useRef<(sid: string, req: { focusGraceMs: number; end?: boolean; force?: boolean; overShells?: boolean }) => ParkVerdict>(() => ({ ok: false, error: 'refused' }));
   // True once the saved roster has been fetched (or the fetch failed/was empty). Gates
   // the persist effect so a pre-hydrate render can't PUT [] and clobber the saved names.
   const hydratedRef = useRef(false);
@@ -2403,7 +2403,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   const ownerLooking = (): boolean => isActive && expanded && document.visibilityState === 'visible' && document.hasFocus();
   const ownerLookingRef = useRef(ownerLooking);
   ownerLookingRef.current = ownerLooking;
-  parkVerdictRef.current = (sid, { focusGraceMs, end, force }) => {
+  parkVerdictRef.current = (sid, { focusGraceMs, end, force, overShells }) => {
     const s = sessions.current.get(sid);
     const meta = sessionListRef.current.find((m) => m.id === sid);
     if (!s || !meta || meta.dormant) return { ok: false, error: 'refused' };
@@ -2413,7 +2413,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (s.kind === 'chat' && (s as ChatSession).mode === 'super') return { ok: false, error: 'refused' };
     // `force` (`super end --force`) is the owner's own word: nothing below keeps the tab.
     if (!force) {
-      if (s.hasLiveWork()) return { ok: false, error: 'liveWorkError' in s ? s.liveWorkError() : s.asking ? 'asking' : s.busy ? 'busy' : 'background' };
+      if (s.kind === 'chat' ? (s as ChatSession).hasLiveWork(overShells) : s.hasLiveWork()) return { ok: false, error: 'liveWorkError' in s ? s.liveWorkError() : s.asking ? 'asking' : s.busy ? 'busy' : 'background' };
       if (Date.now() - (ownerTouchRef.current.get(sid) ?? 0) < focusGraceMs) return { ok: false, error: 'focused' };
       if (ownerLooking() && focusedSessionId === sid) return { ok: false, error: 'focused' };
       // A terminal on screen is never parked: it has no transcript a pane could draw, so it

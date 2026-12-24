@@ -38,6 +38,11 @@ function readTable(): ProcRow[] {
   let out: string;
   try { out = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf-8', timeout: 5_000, maxBuffer: 16 * 1024 * 1024 }); }
   catch { return []; }
+  return parseTable(out);
+}
+
+/** `ps -A -o pid=,ppid=,args=` as rows. */
+export function parseTable(out: string): ProcRow[] {
   const rows: ProcRow[] = [];
   for (const line of out.split('\n')) {
     const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
@@ -67,6 +72,31 @@ export function descendants(rows: readonly ProcRow[], root: number): Map<number,
     }
   }
   return out;
+}
+
+const HEAVY_CALL = /\bdreamcontext\S*\s+builder\s+(?:heavy|test)(?=\s|$)/;
+const SHELL_PROGRAM = /^-?(?:\S*\/)?(?:sh|bash|zsh|fish|dash|ksh)(?=\s|$)/;
+const MAX_HEAVY_WHAT = 160;
+
+/**
+ * The heavy step running or waiting in line under `root`, or null. Read from the process tree,
+ * never from the shell's own command: a child often waits through a script of its own (`bash
+ * wait.sh`), and that names no step. A shell's own line is skipped (its text may name a step that
+ * is long over). A `--wait <id>` names a detached runner, which is outside the tree on purpose (it
+ * outlives the child): its command is read from the runner's own row.
+ */
+export function heavyStepUnder(rows: readonly ProcRow[], root: number): { id?: string; what?: string } | null {
+  for (const p of descendants(rows, root).values()) {
+    if (SHELL_PROGRAM.test(p.args) || !HEAVY_CALL.test(p.args)) continue;
+    const id = /\s--wait[ =](h[0-9a-z]{6,24})(?=\s|$)/.exec(p.args)?.[1];
+    const row = id ? rows.find((r) => HEAVY_CALL.test(r.args) && new RegExp(`\\s--run-id[ =]${id}(?=\\s|$)`).test(r.args)) : p;
+    const cut = row ? row.args.indexOf(' -- ') : -1;
+    // No ` -- `: `builder test <slug>` is its own name.
+    const named = cut >= 0 ? row!.args.slice(cut + 4) : !id && row ? row.args.slice(row.args.search(/\bbuilder\s/)) : '';
+    const what = named.replace(/\s+/g, ' ').trim().slice(0, MAX_HEAVY_WHAT);
+    return { ...(id ? { id } : {}), ...(what ? { what } : {}) };
+  }
+  return null;
 }
 
 /** The shells found in the child's tree, and the pids to signal for them. */

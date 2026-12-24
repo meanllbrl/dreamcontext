@@ -443,7 +443,7 @@ export type ChatEvent =
    *  dormant (src/server/chat-park.ts). Never a window verb, so no agent can name another tab.
    *  `end` (`super end`): close the tab instead of keeping it dormant. `force`: the owner asked,
    *  a running turn or background work does not refuse it. */
-  | { kind: 'park-request'; id: string; reason: string; focusGraceMs?: number; end?: boolean; force?: boolean }
+  | { kind: 'park-request'; id: string; reason: string; focusGraceMs?: number; end?: boolean; force?: boolean; overShells?: boolean }
   /** The vault's Super Agent state, pushed by the server on every change (never polled). The
    *  payload is read with `readSuperStateView` (lib/superTypes.ts) where it is used. */
   | { kind: 'super-state'; state: Record<string, unknown> }
@@ -1352,6 +1352,7 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
     return {
       kind: 'park-request', id, reason: str(obj.reason) ?? 'machine', ...(grace !== undefined ? { focusGraceMs: grace } : {}),
       ...(obj.end === true ? { end: true } : {}), ...(obj.force === true ? { force: true } : {}),
+      ...(obj.overShells === true ? { overShells: true } : {}),
     };
   }
   if (subtype === 'super_command') {

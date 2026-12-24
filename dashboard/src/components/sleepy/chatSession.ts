@@ -274,7 +274,7 @@ export type ParkVerdict =
   | { ok: false; error: 'busy' | 'asking' | 'background' | 'queued' | 'focused' | 'refused' };
 /** `focusGraceMs`: how recently looked-at or typed-in counts as the owner's, as the server
  *  applies it (2 min; a verify run shortens it), capped at 2 min here. */
-export type ParkHandler = (req: { reason: string; focusGraceMs: number; end?: boolean; force?: boolean }) => ParkVerdict;
+export type ParkHandler = (req: { reason: string; focusGraceMs: number; end?: boolean; force?: boolean; overShells?: boolean }) => ParkVerdict;
 export const PARK_FOCUS_GRACE_MS = 2 * 60_000;
 /** The grace a park frame asks for, never longer than {@link PARK_FOCUS_GRACE_MS}. */
 export function parkGraceOf(asked: unknown): number {
@@ -767,7 +767,8 @@ export interface ChatSession {
   markFocus: () => void;
   /** Something a park would lose: a turn, a card waiting, agents this conversation started,
    *  a background shell, or queued messages not sent yet. */
-  hasLiveWork: () => boolean;
+  /** `overShells`: a running background shell does not count (a park under critical memory). */
+  hasLiveWork: (overShells?: boolean) => boolean;
   /** What a park refusal names while {@link hasLiveWork}. */
   liveWorkError: () => 'asking' | 'busy' | 'background' | 'queued';
   /** The Super Agent's window-side verbs (`delegate`, `answer`). Only the super chat gets one;
@@ -3539,11 +3540,11 @@ export function createChatSession(
   // ── Parking under load (src/server/chat-park.ts) ──────────────────────────────────
   let parkHandler: ParkHandler | null = null;
   function setParkHandler(fn: ParkHandler | null): void { parkHandler = fn; }
-  function hasLiveWork(): boolean {
+  function hasLiveWork(overShells = false): boolean {
     // Queued composer rows (a paused queue included) die with the process: they count as work.
     return session.busy || session.asking || session.agentsWorking
       || conv.queued.length > 0
-      || conv.subAgents.some((r) => r.status === 'running');
+      || (!overShells && conv.subAgents.some((r) => r.status === 'running'));
   }
   /** Why a park is refused. A waiting composer row is no background job: said as what it is. */
   function liveWorkError(): 'asking' | 'busy' | 'background' | 'queued' {
@@ -3551,14 +3552,15 @@ export function createChatSession(
     if (session.busy) return 'busy';
     return session.agentsWorking || conv.subAgents.some((r) => r.status === 'running') ? 'background' : 'queued';
   }
-  function runPark(req: { id: string; reason: string; focusGraceMs?: number; end?: boolean; force?: boolean }): void {
+  function runPark(req: { id: string; reason: string; focusGraceMs?: number; end?: boolean; force?: boolean; overShells?: boolean }): void {
     let verdict: ParkVerdict;
     // `force` (`super end --force`, only on the owner's word): live work does not refuse it.
-    if (!req.force && hasLiveWork()) verdict = { ok: false, error: liveWorkError() };
+    // `overShells` (critical memory, a child that only waits on a heavy step): its shell does not.
+    if (!req.force && hasLiveWork(req.overShells)) verdict = { ok: false, error: liveWorkError() };
     else {
       try {
         verdict = parkHandler
-          ? parkHandler({ reason: req.reason, focusGraceMs: parkGraceOf(req.focusGraceMs), ...(req.end ? { end: true } : {}), ...(req.force ? { force: true } : {}) })
+          ? parkHandler({ reason: req.reason, focusGraceMs: parkGraceOf(req.focusGraceMs), ...(req.end ? { end: true } : {}), ...(req.force ? { force: true } : {}), ...(req.overShells ? { overShells: true } : {}) })
           : { ok: false, error: 'refused' };
       }
       catch { verdict = { ok: false, error: 'refused' }; }

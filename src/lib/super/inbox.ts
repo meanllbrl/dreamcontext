@@ -42,7 +42,8 @@ import { superRestoreHold } from './restore.js';
 import { sanitizeModel } from '../claude-args.js';
 import { makeRoom } from './room.js';
 import { bringLiveCard, floatLiveChildren } from './live.js';
-import { BACKGROUND_CUT_TEXT, REASK_TEXT, addToOutbox, firstPromptsLost, keepQuestionsAcrossRelaunch, keepWorkAcrossRelaunch } from './outbox.js';
+import { _resetResuming, isResuming, noteResuming } from './resuming.js';
+import { BACKGROUND_CUT_TEXT, REASK_TEXT, STEP_LEFT_TEXT, addToOutbox, firstPromptsLost, keepQuestionsAcrossRelaunch, keepWorkAcrossRelaunch } from './outbox.js';
 import { liveTranscriptPath } from '../transcript-locate.js';
 import { turnEndedInTranscript } from './transcript-tail.js';
 import { REVIEW_NUDGE_FAILED_LINE, REVIEW_RERUN_TEXT, REVIEW_STALE_LINE, transcriptHandedBack, transcriptReviewNotRerun } from './review-gate.js';
@@ -81,7 +82,7 @@ import {
   updateSuperState, type SanitizeOpts,
 } from './store.js';
 import {
-  CHILD_ARRIVE_MS, DONE_SETTLE_MS, MAX_START_ERROR, STOPPED_SETTLE_MS, MAX_BATCH, MAX_CONTAINERS, MAX_FLOAT, MAX_WAIT_KEY, MAX_OWNER_BATCHES, OWNER_LEASE_MS, READOPT_GRACE_MS, READOPT_RESUME_GRACE_MS, STALE_SWEEP_MS, SUPER_PERMISSION_GRACE_MS,
+  type SuperStopped, CHILD_ARRIVE_MS, DONE_SETTLE_MS, MAX_START_ERROR, STOPPED_SETTLE_MS, MAX_BATCH, MAX_CONTAINERS, MAX_FLOAT, MAX_WAIT_KEY, MAX_OWNER_BATCHES, OWNER_LEASE_MS, READOPT_GRACE_MS, READOPT_RESUME_GRACE_MS, STALE_SWEEP_MS, SUPER_PERMISSION_GRACE_MS,
   SUPER_FRAME_STATE, floatCount, leaveGroups, AGENDA_REF, AGENDA_SIZE, MEMBER_CARD_DEFAULTS, MEMBER_CARD_REFS, missingMemberCards,
   MEMBER_ITEM_OF, type MemberItemOf, type ChildRow, type QueueKind, type StuckReason, type SuperChild, type SuperContainer, type SuperEventKind,
   MAX_HELD, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MSG_REF_RE, MAX_OWED_MSG_GIST, PAD_ID_RE, QUEUE_ID_RE, aboutHeads, msgRef as msgRefOf, splitPageContext, type SuperHeldEvent, type SuperOwed, type SuperRoomRef, type SuperId, type SuperQueueItem, type SuperState, type SuperStateView, type SuperWorkOrigin,
@@ -1430,7 +1431,8 @@ async function settleCarried(key: string): Promise<boolean> {
           // The owner's job stays his until the child is gone: its second and later results reach
           // him too (field d8b7741d: the done after his notes went in came as a plain event=done).
           const ch = s.children[it.sessionId];
-          if (ch?.awaited && it.kind === 'gone') delete ch.awaited;
+          // Parked over its own heavy step: the job is not over, his result is still to come.
+          if (ch?.awaited && it.kind === 'gone' && !it.stopped?.step) delete ch.awaited;
           continue;
         }
         if (!stillAsking(it)) { it.state = 'done'; continue; }
@@ -2517,7 +2519,7 @@ function awaitedItem(s: SuperState, item: SuperQueueItem): boolean {
   if (item.team) return awaitedTeamItem(s, item);
   if (firstReadDoneItem(s, item)) return true;
   // A child cut off mid-background-work: no result (owner 2026-11-23), it is resumed.
-  if (item.cut) return false;
+  if (item.cut || item.stopped?.step) return false;
   if (item.kind === 'gone' && item.afterDone) return false;
   return (item.kind === 'done' || item.kind === 'stuck' || item.kind === 'gone') && s.children[item.sessionId]?.awaited === true;
 }
@@ -2894,6 +2896,9 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
   if (hung) head += ` tool=${hung.name} waited=${hung.min}m`;
   if (item.kind === 'owner' && item.wait) head += ` wait=${item.wait.kind}`;
   if (item.kind === 'gone' && item.cut) head += ' background=cut';
+  // The app closed it, and why (field 2026-12-24: a bare `gone` over a step still in line).
+  const stopped = item.kind === 'gone' ? item.stopped : undefined;
+  if (stopped) head += ` stopped=${stopped.why}${stopped.step ? ` heavy=${stopped.step.id ?? 'running'}` : ''}`;
   if (awaitedItem(s, item)) head += ` awaited=owner${ch?.origin ? ` origin=${ch.origin}` : ''}`;
   if (firstReadDoneItem(s, item)) head += ' first-read';
   if (item.kind === 'done' && item.reviewStale) head += item.reviewNudgeFailed ? ' review=not-rerun nudge=not-sent' : ' review=not-rerun';
@@ -2931,6 +2936,7 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
   if (item.kind === 'owner' && item.ownerText) lines.push(wrapUntrusted(vault, `Waits on the owner for: ${item.ownerText}`));
   if (item.kind === 'owner' && item.wait?.refusal?.reason) lines.push(wrapUntrusted(vault, `Refused because: ${item.wait.refusal.reason}`));
   if (shells.length) lines.push(wrapUntrusted(vault, `Still open in the background: ${shells.length} shell${shells.length === 1 ? '' : 's'}: ${shells.map((b) => (b.command || b.description || b.id).replace(/\s+/g, ' ').slice(0, 120)).join(' | ')}`));
+  if (stopped?.step?.what) lines.push(wrapUntrusted(vault, `Its heavy step: ${stopped.step.what}`));
   if (item.kind === 'stuck' && ch?.startError) lines.push(wrapUntrusted(vault, `It never started: ${ch.startError}`));
   if (hung) lines.push(hungToolLine(hung));
   // Only beside a `done`: a question, a permission, an owner wait, stuck or gone asks it to act.
@@ -2992,6 +2998,7 @@ export function superBatchText(contextRoot: string, state: SuperState, items: re
     ...(items.some((it) => it.kind === 'schedule') ? [SCHEDULE_LINE] : []),
     ...(items.some((it) => it.kind === 'restarted') ? [RESTARTED_LINE] : []),
     ...(items.some((it) => it.kind === 'gone' && it.cut) ? [CUT_LINE] : []),
+    ...(items.some((it) => it.kind === 'gone' && it.stopped?.step) ? [STEP_LEFT_LINE] : []),
     batchLastLine(form),
     // The agenda lines the server moved, or that went stale (pad.ts): keep or close each.
     ...padNotice(state, now, form).lines,
@@ -3488,7 +3495,20 @@ function cardHandleFor(s: Pick<SuperState, 'member'>, sid: string, e: ChatEntry,
 
 /** Children noted parking by THIS process before their process drains (agent-chat `parkThis`),
  *  and the park list that survives a restart (chat-park `parkedSince`, given at boot). */
-const parkingNoted = new Map<string, number>();
+const parkingNoted = new Map<string, ParkNote | null>();
+/** Why the app parked a child, and the heavy step it was on (agent-chat.ts hands both). */
+export interface ParkNote { reason: string; step?: { id?: string; what?: string } | null }
+
+/** The park as the `gone` item says it. */
+function stoppedOf(note: ParkNote | null | undefined): SuperStopped | undefined {
+  if (!note) return undefined;
+  const why = note.reason === 'machine-disk' ? 'low-disk'
+    : note.reason.startsWith('machine') || note.reason === 'memory-critical' ? 'low-memory'
+      : note.reason === 'detached-busy-cap' ? 'time-cap'
+        : note.reason === 'super-done' || note.reason === 'long-idle' || note.reason === 'detached-idle' ? 'idle' : 'app';
+  const step = note.step ? { ...(note.step.id ? { id: note.step.id } : {}), ...(note.step.what ? { what: note.step.what } : {}) } : undefined;
+  return { why, ...(step ? { step } : {}) };
+}
 let parkedProbe: ((sessionId: string) => boolean) | null = null;
 const MAX_PARKING_NOTED = 200;
 
@@ -3502,9 +3522,9 @@ export function noteChildEnding(sessionId: string): void {
   endingNoted.set(sessionId, Date.now());
   while (endingNoted.size > MAX_PARKING_NOTED) endingNoted.delete(endingNoted.keys().next().value as string);
 }
-export function noteChildParking(sessionId: string): void {
+export function noteChildParking(sessionId: string, note: ParkNote | null = null): void {
   parkingNoted.delete(sessionId);
-  parkingNoted.set(sessionId, Date.now());
+  parkingNoted.set(sessionId, note);
   while (parkingNoted.size > MAX_PARKING_NOTED) parkingNoted.delete(parkingNoted.keys().next().value as string);
 }
 /** The park did not happen: a later exit of this process is its own again. */
@@ -5124,7 +5144,7 @@ export function promiseEnd(item: SuperQueueItem, ch: SuperChild | undefined, e: 
     return { end: shells ? 'partial' : 'final', shells };
   }
   if (item.kind === 'stuck') return ch.stuckReason === 'stale' ? null : { end: 'final', shells: 0 };
-  if (item.kind === 'gone') return item.cut || item.afterDone ? null : { end: 'final', shells: 0 };
+  if (item.kind === 'gone') return item.cut || item.afterDone || item.stopped?.step ? null : { end: 'final', shells: 0 };
   return null;
 }
 
@@ -6763,9 +6783,14 @@ export function setCutChildResumer(fn: CutChildResumer | null): void { cutResume
 /** The line a `gone` with `cut` carries: no result, the Super brings it back. */
 export const CUT_LINE = 'An item whose own server line says event=gone background=cut is a child whose process ended while its own background work still ran: that work stopped with it, and the server could not reopen it. It is no result and nothing to tell the owner: resume it (`dreamcontext super resume <child>`); it is told on its own that its background work stopped and must be started again.';
 
+/** The line a `gone` with a heavy step carries: no result, and nobody else wakes the child. */
+export const STEP_LEFT_LINE = 'An item whose own server line says event=gone with heavy= is a child the APP closed (stopped= says why) while a heavy step of its own was running or waiting in line. It is no result and nothing to tell the owner. A detached step goes on without it (heavy= is its id), but nothing wakes the child when it ends: resume it (`dreamcontext super resume <child>`) as soon as the machine has room (`super state`, `machine`); it is told on its own to pick that step up, never to start it twice.';
+
 async function addGone(root: string, sid: string, seenExit = false): Promise<void> {
   let added = false;
   const parked = wasParked(sid);
+  const stopped = parked ? stoppedOf(parkingNoted.get(sid)) : undefined;
+  let stepLeft = false;
   const ended = endingNoted.delete(sid);
   const reopenedAt = cutReopened.get(sid);
   // Reopened for a cut within the hour and gone again (it never came, or it was cut again): still
@@ -6844,21 +6869,24 @@ async function addGone(root: string, sid: string, seenExit = false): Promise<voi
     // It finished and its done is not told yet: the done says it all (its chat closing is no news).
     const wasDone = ch.row === 'done';
     const doneWaits = wasDone && s.queue.some((q) => q.sessionId === sid && q.kind === 'done' && q.state === 'pending');
-    const afterDone = goneAfterDone(s, sid);
+    // Not over a heavy step it still waited on: that turn's end was no end of the job.
+    stepLeft = !!stopped?.step && ch.endedAt === undefined;
+    const afterDone = !stepLeft && goneAfterDone(s, sid);
     resolveAnswered(s, sid, null);
     closeOwnerItems(s, sid);
     setRow(s.children[sid], 'gone');
-    if (doneWaits) return;
+    if (doneWaits && !stepLeft) return;
     if (s.queue.some((q) => q.sessionId === sid && q.kind === 'gone' && q.state === 'pending')) return;
     // A finished child is no cut (review r2: its job would run twice): its roster at the exit held
     // no open job (stopped, silent past the bar), so `cut` is false for it.
     plainCut = cut && ch.endedAt === undefined;
-    s.queue.push({ id: newQueueId(), sessionId: sid, kind: 'gone', state: 'pending', createdAt: Date.now(), ...(plainCut ? { cut: true as const } : {}), ...(afterDone ? { afterDone: true as const } : {}) });
+    s.queue.push({ id: newQueueId(), sessionId: sid, kind: 'gone', state: 'pending', createdAt: Date.now(), ...(plainCut ? { cut: true as const } : {}), ...(afterDone ? { afterDone: true as const } : {}), ...(stopped && ch.endedAt === undefined ? { stopped } : {}) });
     countEvent(s);
     added = true;
   });
   // A cut the Super resumes by hand: the child is told on its own that its work stopped.
   if (plainCut) await keepWorkAcrossRelaunch(root, [sid], Date.now(), BACKGROUND_CUT_TEXT).catch(() => 0);
+  if (stepLeft) await keepWorkAcrossRelaunch(root, [sid], Date.now(), STEP_LEFT_TEXT).catch(() => 0);
   // After the write (never inside the mutator): the records close, the registry forgets the waits.
   for (const d of dropped) dropOwnerWait(sid, d.kind, d.id, d.postingSession ? { postingSession: d.postingSession } : {});
   if (reopen) {
@@ -7022,15 +7050,7 @@ function armGone(root: string, sid: string, ms: number, map: Map<string, ReturnT
   map.set(sid, t);
 }
 
-/** Children `super resume` is reopening right now: their new process is the super's doing. */
-const resuming = new Map<string, number>();
-
-/** `super resume` brackets its window command with this, so the child's new process is not
- *  taken for the owner reopening it. Counted: two resumes in flight both hold it. */
-export function noteResuming(sessionId: string, on: boolean): void {
-  const n = (resuming.get(sessionId) ?? 0) + (on ? 1 : -1);
-  if (n > 0) resuming.set(sessionId, n); else resuming.delete(sessionId);
-}
+export { isResuming, noteResuming };
 
 /**
  * A chat process was just registered (agent-chat.ts). A NEW process of an ended child that
@@ -7049,7 +7069,7 @@ export function noteChatStarted(sessionId: string): Promise<void> {
   // resumes it again (restore.ts) and its next exit is news again (addGone).
   const live = superKeyOfChild(sessionId);
   if (live) return track(startedAgain(live, sessionId));
-  if (resuming.has(sessionId)) return Promise.resolve();
+  if (isResuming(sessionId)) return Promise.resolve();
   const root = keyOfRef(superOfEnded(sessionId));
   return root ? track(reopenedByOwner(root, sessionId)) : Promise.resolve();
 }
@@ -7471,7 +7491,7 @@ export function _resetSuperInbox(): void {
   for (const r of retry.values()) clearTimeout(r.t);
   retry.clear();
   inboxes.clear();
-  resuming.clear();
+  _resetResuming();
   cutAtGone.clear();
   cutReopened.clear();
   endingNoted.clear();

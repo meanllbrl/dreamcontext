@@ -18,7 +18,7 @@ import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receip
 import { JOB_RISKS, MAIN_MEMBER_CARD_REF, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
-import { forgetChildParking, noteChildParking, ownerCardLiveEdge, setBootChildReopener, setCutChildResumer, setSuperToolResolver } from '../../lib/super/inbox.js';
+import { forgetChildParking, isResuming, noteChildParking, ownerCardLiveEdge, setBootChildReopener, setCutChildResumer, setSuperToolResolver } from '../../lib/super/inbox.js';
 import { ownerBrief } from '../../lib/super/owner-brief.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
 import { firstReadLockHeld, mintCrewTicket, mintFirstReadTicket, noteDelegating, releaseFirstReadLock, takeFirstReadLock, vaultDelegating } from '../../lib/super/delegating.js';
@@ -162,7 +162,7 @@ import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome
 import { findChildShells, signalShells, type ClosedShell, type FoundShells } from '../child-shells.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
 import { SUCCESSOR_STOP_TEXT, ownershipWarnings, succeedChild } from '../../lib/super/succession.js';
-import { addToOutbox, keepFirstPrompt } from '../../lib/super/outbox.js';
+import { addToOutbox, keepFirstPrompt, relaunchTextWaits } from '../../lib/super/outbox.js';
 import { cachedLeftovers, defaultPlaces, diskUsage, forgetLeftovers, scanTestTmp } from '../../lib/super/disk-leftovers.js';
 import { heldBranches, lastAutoClean, lockedRound, oldRunScratch, startAutoClean, startCleanJob } from '../../lib/super/auto-clean.js';
 import { planBranchPrune } from '../../lib/super/branch-prune.js';
@@ -341,6 +341,8 @@ function storeRefusal(res: ServerResponse, err: unknown): void {
  *  the message sat behind the child's open question until he answered it. Last in the answer, so
  *  a `tail` of it still shows this line. */
 export const SEND_QUEUED_WAITS = 'NOT read yet: the child is stopped on an open question or permission card, and your message goes in only after that card is answered. Never tell the owner the job has it or works on it: say it waits until that card is answered. A question the brief and the project settle: answer it yourself with `dreamcontext super answer`; a permission handed to you: `dreamcontext super allow`. Your message goes in right after.';
+/** The same for a child whose resume is still on its way. */
+export const SEND_RESUMING_WAITS = 'NOT read yet: the child is still coming back from its resume. Your message is kept and goes in by itself once it is up; do not send it again (only if an event=start-failed says the resume failed: resume it, then send it again). Never tell the owner the job has it yet.';
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 const refuse = (res: ServerResponse, status: number, error: string, message: string, extra: Record<string, unknown> = {}) =>
@@ -4008,7 +4010,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!child) return;
     // A child another super now holds is never this one's to write to (plan-r10 1).
     if (heldByAnotherSuper(c, superOfChild(child))) { refuse(res, 409, 'other_super', otherSuperText(otherHolder(c, child) ?? 'another Super')); return; }
-    if (c.state.children[child].endedAt !== undefined && !isLiveChat(child)) {
+    if (c.state.children[child].endedAt !== undefined && !isLiveChat(child) && !isResuming(child)) {
       refuse(res, 409, 'ended', 'that child was ended; `dreamcontext super resume <child>` reopens the same conversation');
       return;
     }
@@ -4023,6 +4025,19 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     let woke = false;
     // A woken child whose card could not open says so in this answer too (task super-kart-kaydi).
     let notOpened: Record<string, unknown> | undefined;
+    // A resume of it is still on its way (`started: "starting"`): the words ride on that one. A
+    // second resume beside it was refused by the cap or lost the race for the conversation, and
+    // the message with it. Still not up after a few seconds: kept on disk, sent once it is.
+    for (let i = 0; !isLiveChat(child) && isResuming(child) && i < WAKE_TRIES; i++) await new Promise((done) => setTimeout(done, wakePollMs));
+    if (!isLiveChat(child) && isResuming(child)) {
+      await addToOutbox(superKey(c.who.contextRoot, c.superId), child, text, Date.now(), { server: true });
+      const sentAt = Date.now();
+      await writeSuper(c.who.contextRoot, callerSuper(c), (s) => { const x = s.children[child]; if (x) x.sentAt = sentAt; })
+        .catch((err) => console.warn(`[super] could not stamp ${child}'s send: ${(err as Error).message}`));
+      await markOwnersJob(c, child, b);
+      ok(res, { child, delivered: 'queued', waits: SEND_RESUMING_WAITS });
+      return;
+    }
     if (!isLiveChat(child)) {
       const w = await wakeChild(c, child);
       if (!w.ok) { refuse(res, w.status, w.error, w.message); return; }
@@ -4877,12 +4892,15 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const used = usedSettings(r.result, { mode, model, effort });
       let container: string | null = null;
       let startError: string | null = null;
+      // A kept line tells it to pick its work up: working until that turn runs, never `done` before.
+      const goesOn = await relaunchTextWaits(resumeKey, child).catch(() => false);
       const after = await writeSuper(root, c.superId, (s) => {
         const x = s.children[child];
         if (!x) return;
         if (phoneHeld(child)) throw new PhoneHeldError(child);
         delete x.endedAt;
         setRow(x, 'working');
+        if (goesOn) x.resuming = Date.now();
         // The re-attached worktree goes back into the record (the grant index reads it there).
         if (reattached) { x.worktree = reattached.worktree; x.repo ??= reattached.repo; }
         startError = takeStartError(child);

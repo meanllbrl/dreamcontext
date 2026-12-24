@@ -37,14 +37,14 @@ import {
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState } from '../../src/lib/super/store.js';
 import { DONE_SETTLE_MS, STALE_SWEEP_MS, emptySuperState, type SuperState } from '../../src/lib/super/types.js';
 import {
-  BACKGROUND_DONE_LINE, BACKGROUND_WAKE_MS, CUT_LINE, backgroundBusy, openShellCount, OWNER_WAIT_LINE, noteChatStarted, noteChildEnding, setCutChildResumer, _resetSuperInbox, _superInboxDrained, attachSuperInbox,
+  BACKGROUND_DONE_LINE, BACKGROUND_WAKE_MS, CUT_LINE, STEP_LEFT_LINE, backgroundBusy, openShellCount, OWNER_WAIT_LINE, noteChatStarted, noteChildEnding, setCutChildResumer, _resetSuperInbox, _superInboxDrained, attachSuperInbox,
   noteChildParking, reconcileRows, startSuperInbox, superQueueHead, superTurnEnded, syncOwnerDraft, writeSuper, type SuperEventFrame, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { _resetSuperSends, answeredBy, noteSuperSend, ownerCardsIn, refusalWait, refusalWaitId, stalledWait } from '../../src/lib/super/owner-wait.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
 import { superBriefing } from '../../src/server/chat-modes.js';
 import { ToWire } from '../../src/lib/t3-bridge/to-wire.js';
-import { BACKGROUND_CUT_TEXT, readOutbox } from '../../src/lib/super/outbox.js';
+import { BACKGROUND_CUT_TEXT, STEP_LEFT_TEXT, readOutbox } from '../../src/lib/super/outbox.js';
 import { buildRunReport } from '../../dashboard/src/components/sleepy/chat/runReport.js';
 import { buildSubmitMarkdown } from '../../dashboard/src/lib/checklistMarkdown.js';
 import { secretReceipt } from '../../src/lib/env-secrets.js';
@@ -769,6 +769,44 @@ describe('a child whose turn ended with shells still open is done, and says so (
     expect(text).toMatch(/child=c1 event=gone background=cut/);
     expect(text).not.toMatch(/child=c1 event=gone[^\n]*awaited=owner/);
     expect(text).toContain(CUT_LINE);
+  });
+
+  // Field 2026-12-24: three children parked over a heavy step came to the Super as a bare `gone`.
+  it('parked over a heavy step: the gone says why and which step, is no result, and the child hears it on its return', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    await writeSuper(root, (s) => { s.children.c1.awaited = true; });
+    say(hs[0], 'Testler sırada, bitince commit atacağım.');
+    hs[0].observe({ type: 'result' });
+    await advance(60_000);
+    expect((await state()).children.c1.row).toBe('done');
+    noteChildParking('c1', { reason: 'memory-critical', step: { id: 'hmy0o578bkiepae', what: 'npm run install:cut' } });
+    hs[0].exited();
+    await advance(60_000);
+    const gone = await ofKind('gone', 'c1');
+    expect(gone).toHaveLength(1);
+    expect(gone[0].stopped).toEqual({ why: 'low-memory', step: { id: 'hmy0o578bkiepae', what: 'npm run install:cut' } });
+    expect(gone[0].afterDone).toBeUndefined();
+    const text = delivered.map((d) => d.text).join('\n');
+    expect(text).toMatch(/child=c1 event=gone stopped=low-memory heavy=hmy0o578bkiepae/);
+    expect(text).not.toMatch(/child=c1 event=gone[^\n]*awaited=owner/);
+    expect(text).toContain('Its heavy step: npm run install:cut');
+    expect(text).toContain(STEP_LEFT_LINE);
+    expect((await state()).children.c1.awaited).toBe(true);
+    expect((await readOutbox(root)).some((i) => i.child === 'c1' && i.text === STEP_LEFT_TEXT)).toBe(true);
+  });
+
+  it('parked idle with no heavy step: the reason only, and a finished child stays finished', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    say(hs[0], 'Bitti.');
+    hs[0].observe({ type: 'result' });
+    await advance(60_000);
+    noteChildParking('c1', { reason: 'super-done', step: null });
+    hs[0].exited();
+    await advance(60_000);
+    const gone = await ofKind('gone', 'c1');
+    expect(gone).toHaveLength(1);
+    expect(gone[0]).toMatchObject({ stopped: { why: 'idle' }, afterDone: true });
+    expect(delivered.map((d) => d.text).join('\n')).not.toContain(STEP_LEFT_LINE);
   });
 
   it('review 2026-11-23: the owner closing the tab (its end frame) is never a cut, whatever still ran', async () => {
