@@ -11,6 +11,8 @@ Local build: the phone's Threads in Slack's shape, a phone link that says why it
 - **Closing an idle chat's dev server no longer wakes the chat**, and takes nothing else with it.
 - **Heavy steps no longer stack when the Mac is short of memory.** macOS's own memory warning, or a booting simulator, lowers how many run at once.
 - **Finished work leaves the agenda by itself.** What still misses something stays under "Still open" and says what is left.
+- **The tab row on top of Today is no longer cut off** by a long list; in a narrow column it scrolls and says when more tabs wait.
+- **A chat the Mac stopped running stays on the phone's list** after a reload, and opens with its own settings when you tap it, also from a notification. A reload never starts one by itself.
 - **A job's news is one quiet line**, on the phone and the Mac. Stop from the phone stops the running turn and the background command, and a step a job is carrying out is not asked again.
 - **Swiping between projects on the phone no longer slides the whole screen.** The top line, the strip and the tab bar stay where they are.
 - **A window open all day holds far less memory.** The live browser no longer keeps every picture it showed, and pictures an agent reads stay out of the chat window.
