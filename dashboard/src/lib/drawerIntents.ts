@@ -132,10 +132,21 @@ export function landsOnChat(intent: DrawerIntent): boolean {
  * roster restores later is deduped against the one this opened (`mergeStoredRoster`). The roster
  * read is two sequential round trips over the tunnel (sessions, then live-chats; 0.6 s median,
  * 5 s at p90 on a busy Mac), and the tap's skeleton stood for all of it. Anything that may START
- * a chat still waits for the live answer.
+ * a chat still waits for the live answer: a stopped chat's row too, whose mode, model and account
+ * are in the roster (without them it would start as a plain chat, and the next save keep that).
  */
 export function runsOnKeptFacts(intent: DrawerIntent, phone: boolean): boolean {
-  return phone && intent.kind === 'open-chat';
+  return phone && intent.kind === 'open-chat' && !startsStoppedChat(intent);
+}
+
+/** How long a stopped chat's tap waits for the roster (5 s at p90 on a busy Mac). */
+export const STOPPED_CHAT_WAIT_MS = 30_000;
+
+/** A tap on a chat row no process runs (`stoppedChatsOf`): opening it starts it on the Mac. */
+export function startsStoppedChat(intent: DrawerIntent): boolean {
+  if (intent.kind !== 'open-chat') return false;
+  const r = intent.row;
+  return r.kind === 'open' && r.row.kind === 'mac' && !!r.row.chat.stopped;
 }
 
 /** One chat tab a mounted project publishes for the drawer's chat rows: the phone stack's tab

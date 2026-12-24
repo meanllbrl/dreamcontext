@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { SuperState } from '../../lib/super/types.js';
 import { isOpenRouterId } from '../../lib/model-id.js';
 import { appendOpenLog } from '../../lib/window-open-log.js';
 import { claimDelegatedChild, delegatedChildIsSleep } from '../../lib/super/start-claim.js';
@@ -1822,7 +1823,7 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
     const idx = superEntry(ctx);
     const on = !!idx.session && idx.enabled;
     const [state, marks, held, members] = await Promise.all([
-      on ? listedSuperState(ctx, superSanitizeOpts()).catch((err: unknown) => { console.warn(`[live-chats] the Super record of ${name} did not read:`, (err as Error)?.message ?? err); return null; }) : null,
+      listedSuperState(ctx, superSanitizeOpts()).catch((err: unknown) => { console.warn(`[live-chats] the Super record of ${name} did not read:`, (err as Error)?.message ?? err); return null; }),
       on ? listedReadMarks(ctx).catch(() => null) : null,
       listedMemberSessions(ctx, superSanitizeOpts()).catch(() => new Set<string>()),
       listedMemberSummaries(ctx, superSanitizeOpts()).catch(() => [] as SuperMemberSummary[]),
@@ -1896,13 +1897,18 @@ export async function handleAgentLiveChats(req: IncomingMessage, res: ServerResp
   for (const [path, name] of byPath) {
     if (!visible(name)) continue;
     const ctx = join(path, '_dream_context');
-    for (const id of phoneRosterChats(ctx)) {
-      if (running.has(id)) continue;
+    const stopped = phoneRosterChats(ctx).filter((m) => !running.has(m.id));
+    if (!stopped.length) continue;
+    // A Super's own chats are no rows of his: handed over, the phone knows them by `supers`; taken
+    // back, the record says it here. A record that did not read (null): no row rather than a wrong one.
+    const record = reads.get(path)?.state ?? null;
+    const theirs = !record ? null : superEntry(ctx).enabled ? new Set<string>() : takenBackSuperIds(record);
+    for (const { id, title, tool } of stopped) {
       // The roster is the phone's own words: an id of a project he did not choose says nothing (AC16).
       const file = chatFileOf(ctx, id);
       if (file?.store === 'claude' && phoneTranscriptRefused(req, ctx, file.path)) continue;
       const tail = chatTail(ctx, id);
-      if (!tail.unknown) tails[id] = { lastLine: tail.line, updatedAt: tail.at };
+      if (!tail.unknown) tails[id] = { lastLine: tail.line, updatedAt: tail.at, ...(!theirs || theirs.has(id) || memberHeld.has(id) ? {} : { vault: name, title, ...(tool ? { tool } : {}) }) };
     }
   }
   const ownChats = memberHeld.size ? view.chats.filter((c) => !memberHeld.has((c as { conversationId: string }).conversationId)) : view.chats;
@@ -2072,11 +2078,25 @@ export function chatTail(contextRoot: string, sessionId: string | null | undefin
   });
 }
 
+/** What a taken-back Super's record still names as the Super's: its session and its jobs, never a
+ *  chat of the owner's it had adopted, nor one released to him at take-back. */
+function takenBackSuperIds(s: SuperState): Set<string> {
+  const his = new Set([...(s.released ?? []), ...(s.formerAdopted ?? [])]);
+  return new Set([
+    ...(s.session ? [s.session] : []),
+    ...Object.entries(s.children).flatMap(([id, c]) => (c.adopted ? [] : [id])),
+    ...(s.formerChildren ?? []),
+  ].filter((id) => !his.has(id)));
+}
+
 /** The conversations the phone's own roster holds open in one project (never a shell or a run). */
-function phoneRosterChats(contextRoot: string): string[] {
+function phoneRosterChats(contextRoot: string): Array<{ id: string; title: string; tool?: 'codex' | 'antigravity' }> {
   try {
-    const roster = JSON.parse(readFileSync(join(contextRoot, 'state', '.agent-sessions.phone.json'), 'utf-8')) as { sessions?: Array<{ sessionId?: unknown; kind?: unknown }> };
-    return (roster.sessions ?? []).flatMap((m) => (m && typeof m.sessionId === 'string' && m.sessionId && m.kind !== 'shell' && m.kind !== 'automation' ? [m.sessionId] : []));
+    const roster = JSON.parse(readFileSync(join(contextRoot, 'state', '.agent-sessions.phone.json'), 'utf-8')) as { sessions?: Array<{ sessionId?: unknown; kind?: unknown; title?: unknown; tool?: unknown }> };
+    return (roster.sessions ?? []).flatMap((m) => (m && typeof m.sessionId === 'string' && m.sessionId && m.kind !== 'shell' && m.kind !== 'automation' ? [{
+      id: m.sessionId, title: typeof m.title === 'string' ? m.title.slice(0, 120) : '',
+      ...(m.tool === 'codex' || m.tool === 'antigravity' ? { tool: m.tool } : {}),
+    }] : []));
   } catch { return []; /* absent or unreadable */ }
 }
 

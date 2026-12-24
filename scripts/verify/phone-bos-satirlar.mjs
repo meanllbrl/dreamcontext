@@ -219,8 +219,11 @@ try {
     const res = await route.fetch();
     await route.fulfill({ response: res, json: { ...(await res.json().catch(() => ({}))), version: '0.50.6' } });
   });
+  const ran = spawns().length;
   await page.reload({ waitUntil: 'domcontentloaded' });
   await settle();
+  report.check('the stopped chat is still a row after a reload', await has('Lesson adding bug', 'Adding a lesson works again', true), (await list.allTextContents()).join(' | '));
+  report.check('the reload started nothing for it', spawns().length === ran, JSON.stringify(spawns().slice(ran)));
   const banner = page.locator('.stale-server-banner');
   report.check('the banner shows', await until(async () => banner.isVisible(), 15000));
   await page.waitForTimeout(800);
@@ -242,6 +245,14 @@ try {
   const n = await nav.boundingBox().catch(() => null);
   report.check('an open chat keeps its header under the banner', !!n && n.y >= b.y + b.height - 1, JSON.stringify(n));
   await page.screenshot({ path: join(OUT, 'serit-sohbet.png') });
+  // The save after a restore keeps it: a second reload still lists it, and a tap opens it.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await settle();
+  report.check('and after a second reload', await has('Lesson adding bug', 'Adding a lesson works again', true), (await list.allTextContents()).join(' | '));
+  await row('Lesson adding bug').first().click().catch(() => {});
+  report.check('a tap opens it: one start, for that chat', await until(() => spawns().slice(ran).filter((x) => x.sid === TAB).length === 1, 15000), JSON.stringify(spawns().slice(ran)));
+  report.check('its words are on screen', await until(async () => page.getByText('the date was read in the wrong time zone').last().isVisible(), 10000));
+  await page.screenshot({ path: join(OUT, 'dokununca.png') });
   report.check('no console error', errors.length === 0, errors.join('\n      '));
 } catch (e) {
   report.check('the run completed', false, String(e?.stack ?? e));

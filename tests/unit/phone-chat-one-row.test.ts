@@ -12,7 +12,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { homeRows } from '../../dashboard/src/components/sleepy/phoneHome.js';
+import { homeRows, swipeRows } from '../../dashboard/src/components/sleepy/phoneHome.js';
 import { deviceChatsOf } from '../../dashboard/src/components/layout/newshell/drawerModel.js';
 import { bubbleOnTakeEvent, nextVoiceToSend, takeNote, type PendingVoice } from '../../dashboard/src/lib/voice/pendingVoice.js';
 import { summarizeMember } from '../../src/lib/super/member-summary.js';
@@ -51,6 +51,31 @@ describe('one conversation, one row', () => {
       isMirror: (id) => id === 'sess-new',
     });
     expect(d.rows.map((r) => (r.kind === 'open' ? r.row.id : r.kind))).toEqual(['own']);
+  });
+
+  // 2026-12-24: after a reload no window holds the tab of a chat whose process ended, and its row
+  // was gone: from the project on screen, and from every other chosen project.
+  it('an open chat the Mac stopped running stays one row in every chosen project, with its line and time', () => {
+    const said = (vault: string, title: string) => ({ vault, title, lastLine: `${title} is done.`, updatedAt: 7 });
+    const live = {
+      chats: [], draining: ['ending'], parked: ['parked'],
+      supers: [{ vault: 'Tilki', conversationId: 'sup', childIds: ['kid'], live: true, state: 'idle', lastLine: null, updatedAt: null }],
+      tails: {
+        lesson: said('Tilki', 'Lesson bug'), other: said('Acme', 'Invoice'), held: said('Tilki', 'Held here'),
+        blank: { vault: 'Tilki', title: 'Chat 3', lastLine: null, updatedAt: null }, member: { lastLine: 'Hi.', updatedAt: 7 },
+        mirror: said('Tilki', 'Old Super'), closed: said('Tilki', 'Closed'), kid: said('Tilki', 'Job'), sup: said('Tilki', 'Tilki'), ending: said('Tilki', 'Ending'), parked: said('Acme', 'Parked'),
+      },
+    } as unknown as LiveChatsWire;
+    const d = deviceChatsOf({
+      activeVault: 'Tilki', projects: ['Tilki', 'Acme'], tunnel: true, liveAnswered: true, live,
+      tabsByVault: { Tilki: [tab('t', 'held')] }, closed: ['closed'], isMirror: (id) => id === 'mirror',
+    });
+    const open = d.rows.filter((r) => r.kind === 'open');
+    expect(open.map((r) => [r.vault, r.row.id])).toEqual([['Tilki', 't'], ['Tilki', 'lesson'], ['Acme', 'other']]);
+    expect(open[1]).toMatchObject({ title: 'Lesson bug', line: 'Lesson bug is done.', updatedAt: 7, section: 'idle' });
+    // It starts on the Mac when it opens, so a swipe goes past it; History still lists it.
+    expect(swipeRows(open).map((r) => (r.kind === 'open' ? r.row.id : r.kind))).toEqual(['t']);
+    expect(d.hiddenIds.has('lesson')).toBe(false);
   });
 
   it('an owner chat stays a row (by its live or its roster id)', () => {

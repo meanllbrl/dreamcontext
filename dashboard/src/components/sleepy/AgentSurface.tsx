@@ -103,7 +103,7 @@ import { useAssistantDoorbell } from '../assistant/useAssistantDoorbell';
 import { pastDeadline, runWindowVerb, type WindowVerbDeps } from './windowVerbs';
 import { useChrome } from '../layout/WindowChrome';
 import { ChatHistoryPicker, type PastSession } from './ChatHistoryPicker';
-import { carriedUnrestored, generationOf, mergeStoredRoster, phoneRestorable, putOutcome, seededRoster, withBaseGeneration, type DesktopSeedTab } from '../handsfree/rosterRehydrate';
+import { carriedUnrestored, generationOf, mergeStoredRoster, phoneRestorable, putOutcome, seededRoster, stoppedOnPhone, withBaseGeneration, type DesktopSeedTab } from '../handsfree/rosterRehydrate';
 import { PhoneBagNote } from '../handsfree/phone/PhoneBagNote';
 import { MAC_MODE_ENDED_EVENT, type LiveChatWire, type LiveChatsWire, type SuperChatWire } from '../handsfree/macContract';
 import { isSuperMirrorId, rememberSuperMirrorIds } from './superMirrorIds';
@@ -160,7 +160,7 @@ import { PhoneSuperDoorButton } from '../phone/PhoneSuperDoors';
 import { markClosed } from './phoneClosed';
 import { dropParked } from './chat/parkedQueueStore';
 import { homeRows, linkedHomeRow, type HomeRow } from './phoneHome';
-import { arrivalCovers, landsOnChat, runsOnKeptFacts, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
+import { arrivalCovers, landsOnChat, runsOnKeptFacts, startsStoppedChat, STOPPED_CHAT_WAIT_MS, DRAWER_INTENT_EVENT, DRAWER_SURFACE_EVENT, type DrawerChatFact, type DrawerIntent, type DrawerSurfaceState, type PendingDrawerIntent } from '../../lib/drawerIntents';
 import { planSuperRow, runSuperRow, SUPER_ROW_SPAWN } from './super/superRow';
 import { ownerBrief } from '../../../../src/lib/super/owner-brief.js';
 /** The first-read refusals the offer line words (C17); any other reads 'other'. */
@@ -451,6 +451,8 @@ interface SavedMeta {
   account?: string;
   /** The named chat window this tab sits in (W3, D8). Unknown or absent = the first window. */
   window?: string;
+  /** The phone's roster only: kept on its list, no process runs it (`stoppedOnPhone`). */
+  stopped?: boolean;
 }
 
 /** The whole `GET /api/agent/sessions` body: the roster plus the two surface-level facts that
@@ -1625,7 +1627,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
           ? res.sessions.filter((m) => m.kind !== 'shell' && !/^Terminal \d+$/.test((m.title ?? '').trim()) && superRestorePlan(m.superHold) !== 'drop')
           : [];
         // Mac mode's phone brings back only the chats the Mac is running now, adopted below with
-        // no spawn; every other stored tab stays a closed chat (rosterRehydrate.ts `phoneRestorable`).
+        // no spawn; every other stored tab stays a row that starts on a tap (`stoppedOnPhone`).
         // A tunnel's passing 502 gets one more try. Still no answer restores nothing, and the
         // stored tabs ride along on every save until a restore can judge them (`carriedUnrestored`).
         let saved = stored;
@@ -1637,7 +1639,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
             return null;
           });
           saved = phoneRestorable(stored, live);
-          if (!live) unrestored = stored;
+          unrestored = live ? stoppedOnPhone(stored, live, isSuperMirrorId) : stored;
           // A computer or landscape tablet opening this project with no live tab of its own gets
           // the Mac window's live tabs, in the same panes and order (D3): attached PASSIVELY
           // below, so the Mac keeps every socket until this screen sends in one.
@@ -3063,6 +3065,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
   // CLIs `--resume`d onto one transcript would interleave their appends, and neither
   // would see the other's turns.
   const resumePastSession = useCallback((past: PastSession, reattach: '' | '1' | 'passive' = '') => {
+    // A stored chat the phone's restore left alone (only a phone fills this) reopens the way it last
+    // ran, as a restore does, whichever way it was opened: its row, a notification, History.
+    const kept = unrestoredRef.current.find((m) => m.kind === 'chat' && m.sessionId === past.id);
     setHistoryOpen(false);
     setExpanded(true);
     if (openInSuperWindowRef.current(past)) return;
@@ -3088,13 +3093,19 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     if (!admitTab()) return;
     // A chat on another tool reopens as a chat on it: it has no terminal surface.
     if (past.tool) bindChatTool(past.id, past.tool);
-    const s = reattach ? spawn(bypass, past.id, true, 'chat', '', '', true, '', false, '', false, DEFAULT_CHAT_MODE, '', '', reattach) : spawn(bypass, past.id, true, chatToolFor(past.id) ? 'chat' : claudeKind);
+    const launch = kept ? launchFromSaved(kept) : {};
+    const keptMode = knownChatMode(kept?.mode) ?? DEFAULT_CHAT_MODE;
+    if (kept) bindChatAgent(past.id, kept.agent ?? '');
+    const s = reattach || kept ? spawn(kept ? kept.bypass : bypass, past.id, true, 'chat', '', launch.model ?? '', true, '', false, launch.effort ?? '', !!kept, keptMode, launch.account ?? '', '', reattach) : spawn(bypass, past.id, true, chatToolFor(past.id) ? 'chat' : claudeKind);
     // Titled with the row's own label rather than "Chat 7": it is the only thing that tells two
     // resumed tabs apart. A remembered tab name (`named`) comes back whole — it was a tab title
     // once, and clipping it would also overwrite the stored name with its stub; a first prompt
     // is clipped. Either falls outside DEFAULT_TAB_TITLE_RE, so auto-titling leaves it alone.
     const title = !past.named && past.title.length > 34 ? `${past.title.slice(0, 33).trimEnd()}…` : past.title;
-    const row = { id: s.id, title: title || titleFor(s), kind: s.kind, bypass: s.bypass, claudeId: s.claudeId };
+    const row: SessionMeta = {
+      id: s.id, title: title || titleFor(s), kind: s.kind, bypass: s.bypass, claudeId: s.claudeId,
+      ...(kept ? { mode: keptMode, ...(kept.agent ? { agent: kept.agent } : {}), ...(kept.titleByAgent ? { titleByAgent: true } : {}) } : {}),
+    };
     sessionListRef.current = [...sessionListRef.current, row];
     setSessionList((prev) => [...prev, row]);
     const panesNow = panesRef.current;
@@ -6493,7 +6504,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // settings seed are enough, never the roster's round trips (runsOnKeptFacts).
     const kept = runsOnKeptFacts(drawerIntent.intent, isMacPhoneSurface()) && caps !== null && superKnownRef.current;
     const ready = kept || (caps !== null && settingsReady && superKnownRef.current && (showsStage || (hydratedRef.current && capsLiveRef.current)));
-    if (!ready && Date.now() - drawerIntent.since < LINKED_SESSION_WAIT_MS) {
+    // A stopped chat's settings are in the roster: its start waits longer for a slow Mac to send it.
+    const waitMs = startsStoppedChat(drawerIntent.intent) && !hydratedRef.current ? STOPPED_CHAT_WAIT_MS : LINKED_SESSION_WAIT_MS;
+    if (!ready && Date.now() - drawerIntent.since < waitMs) {
       const timer = window.setTimeout(() => setDrawerWait((n) => n + 1), LINKED_SESSION_POLL_MS);
       return () => window.clearTimeout(timer);
     }

@@ -223,10 +223,11 @@ export function PhoneHome({ chats, live, refreshState, projects, layout, readVau
   }, [query, tab, projectsKey]);
   // Hidden chats are filtered at render: the hidden set is rebuilt on every live poll, and keying the
   // search on it re-ran the whole past-chat search every 3 s (r1 D).
-  const earlierShown = useMemo(
-    () => (earlier ? { ...earlier, hits: earlier.hits.filter((h) => !chats.hiddenIds.has(h.id)) } : null),
-    [earlier, chats.hiddenIds],
-  );
+  // A stopped chat's row that the search itself shows is not said twice.
+  const earlierShown = useMemo(() => {
+    const rows = new Set(shown.flatMap((r) => (r.kind === 'open' && r.row.kind === 'mac' ? [r.row.id] : [])));
+    return earlier ? { ...earlier, hits: earlier.hits.filter((h) => !chats.hiddenIds.has(h.id) && !rows.has(h.id)) } : null;
+  }, [earlier, chats.hiddenIds, shown]);
 
   const [lastOpened, setLastOpened] = useState<string | null>(() => readSession(PEN_KEY));
   const noteOpened = (vault: string) => { setLastOpened(vault); writeSession(PEN_KEY, vault); };

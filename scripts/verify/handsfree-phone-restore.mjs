@@ -17,8 +17,9 @@
  * listener dressed as the phone surface (no tunnel); the client code under test is the same.
  *
  * CHECKS (new shell, W2): no spawn while the phone opens; the Mac still runs exactly the one chat;
- * the drawer lists only it; both stopped chats are in History; a History pick still resumes one
- * (one spawn, then); the stored roster no longer holds the other stopped chat. Then the Mac does
+ * the drawer lists it and the stopped chats (2026-12-24: a stopped chat no longer falls off the
+ * list); both stopped chats are in History; a History pick still resumes one (one spawn, then);
+ * the stored roster keeps the other stopped chat. Then the Mac does
  * not answer live-chats: nothing starts by itself, the stored tabs are kept.
  *
  * `DC_CLI=<dist/index.js>` runs another build (the pre-fix one must fail the spawn checks).
@@ -262,16 +263,18 @@ try {
   report.check('opening the phone started NO claude on the Mac', after.length === 0, JSON.stringify(after.map((s) => TITLES[s.sid] ?? s.sid)));
   report.check('the Mac still runs exactly the one chat', JSON.stringify(await liveIds(port)) === JSON.stringify([LIVE]), JSON.stringify(await liveIds(port)));
 
-  /** The drawer's chat rows of proj, by title (a stopped chat is History's, never a row). */
+  /** The drawer's chat rows of proj, by title. A stopped chat of the phone's roster is a row too
+   *  (2026-12-24); --local is no phone listener, so the Mac names it none. */
   const rowTitles = () => phone.locator('[data-drawer-project="proj"] [data-testid="drawer-chat-row"] .ns-dr-t').allTextContents();
   let v = await rowTitles();
-  report.check('the drawer holds only the running chat', await until(async () => {
+  const wanted = LOCAL ? [LIVE] : [LIVE, OLD1, OLD2];
+  report.check('the drawer holds the running chat and the stopped ones, once each', await until(async () => {
     v = await rowTitles();
-    return v.length === 1 && v[0].includes(TITLES[LIVE]);
+    return v.length === wanted.length && wanted.every((id) => v.some((x) => x.includes(TITLES[id])));
   }, 15000), JSON.stringify(v));
   await phone.screenshot({ path: join(SHOTS, '390x844-drawer.png') });
 
-  // The stored roster forgets the stopped chats once the phone saves its tabs (it does on any change).
+  // The stored roster keeps the stopped chats when the phone saves its tabs (it does on any change).
   const rosterFile = join(PROJ, '_dream_context', 'state', LOCAL ? '.agent-sessions.json' : '.agent-sessions.phone.json');
   // Both stopped chats are in History; a pick still resumes one: one spawn, for that chat only.
   await phone.getByTestId('drawer-history').click();
@@ -286,7 +289,7 @@ try {
   await phone.waitForTimeout(2500);
   await phone.screenshot({ path: join(SHOTS, '390x844-resumed.png') });
   const stored = (() => { try { return JSON.parse(readFileSync(rosterFile, 'utf-8')).sessions.map((m) => m.sessionId); } catch { return null; } })();
-  report.check('the stored roster holds the running chat and the resumed one, not the other stopped one', !!stored && stored.includes(LIVE) && stored.includes(OLD1) && !stored.includes(OLD2), JSON.stringify(stored));
+  report.check('the stored roster holds the running chat, the resumed one and the other stopped one', !!stored && [LIVE, OLD1, OLD2].every((id) => stored.includes(id)), JSON.stringify(stored));
 
   // --local: the main listener serves no phone service worker, so its registration 404s.
   const errs = errors.filter((e) => !/__TAURI|status of 401/.test(e) && !(LOCAL && /404/.test(e)));

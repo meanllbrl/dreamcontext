@@ -157,6 +157,15 @@ describe('a project is a job, the first project is the only job', () => {
 
 // sohbet-anlik-acilis: a phone tap on an existing chat runs on the kept facts, never the roster's round trips.
 describe('runsOnKeptFacts', () => {
+  it('a stopped chat starts on the tap, so it waits for the roster that holds its mode and model', () => {
+    const mac = (stopped?: true) => ({
+      kind: 'open', key: 'k', vault: 'proj', section: 'idle', title: '', line: '', updatedAt: null,
+      row: { kind: 'mac', key: 'mac:c', id: 'c', chat: { conversationId: 'c', vault: 'proj', ...(stopped ? { stopped } : {}) } },
+    }) as unknown as Extract<Parameters<typeof runsOnKeptFacts>[0], { kind: 'open-chat' }>['row'];
+    expect(runsOnKeptFacts({ kind: 'open-chat', row: mac(true) }, true)).toBe(false);
+    expect(runsOnKeptFacts({ kind: 'open-chat', row: mac() }, true)).toBe(true);
+  });
+
   const row = { kind: 'chat', id: 'c1' } as never;
   it('a phone chat row opens on what the phone keeps', () => {
     expect(runsOnKeptFacts({ kind: 'open-chat', row }, true)).toBe(true);

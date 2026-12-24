@@ -42,7 +42,8 @@ export interface SavedTabLike { sessionId?: string; title: string }
  * spawn. A restore used to `--resume` every stored tab, so opening the phone started a `claude`
  * on the Mac for each chat it had ever opened (six at once in the owner's report, 2026-10-17,
  * the oldest from the day before) and listed them all as open. A stored tab that is not running
- * stays a closed chat, under Kapalı, and opens only on a tap. A draining conversation is not
+ * is never spawned: it stays a row of the phone's list ({@link stoppedOnPhone}) and opens only on
+ * a tap. A draining conversation is not
  * adoptable, an entry with no conversation id has nothing to adopt, and `live: null` (the Mac
  * did not answer) restores nothing: the list still shows the Mac's running chats.
  */
@@ -57,10 +58,31 @@ export function phoneRestorable<S extends { sessionId?: string }>(
 }
 
 /**
+ * The stored tabs a phone restore leaves alone because the Mac runs no process for them, kept on
+ * every save (`carriedUnrestored`) so the chat stays on the phone's list: an idle chat's process
+ * ends by itself, and a reload used to drop the row and then delete it from the stored roster.
+ * The row itself comes from the Mac (`live-chats` `tails`), so nothing is spawned here. Left out:
+ * a run, a Super's mirror (its own row) and a chat the Mac says nobody ever wrote in.
+ */
+export function stoppedOnPhone<S extends { sessionId?: string; kind?: string }>(
+  saved: readonly S[],
+  live: { chats: ReadonlyArray<{ conversationId: string }>; tails?: Readonly<Record<string, { lastLine: string | null; updatedAt: number | null }>> },
+  isMirror: (conversationId: string) => boolean,
+): Array<S & { stopped: true }> {
+  const restored = new Set(phoneRestorable(saved, live).map((m) => m.sessionId));
+  return saved.flatMap((m) => {
+    if (!m.sessionId || restored.has(m.sessionId) || m.kind === 'shell' || m.kind === 'automation' || isMirror(m.sessionId)) return [];
+    const tail = live.tails?.[m.sessionId];
+    return tail && !tail.lastLine && !tail.updatedAt ? [] : [{ ...m, stopped: true as const }];
+  });
+}
+
+/**
  * The stored phone tabs a restore could not judge because the Mac did not answer
  * `live-chats`, carried on every save until a restore can: an unreachable Mac must not read as
  * "every chat closed", so a save never deletes their title, mode or agent (pattern
- * a-delete-is-never-inferred-from-absence). Each conversation once; one now on screen is the
+ * a-delete-is-never-inferred-from-absence). So do the chats that merely stopped
+ * ({@link stoppedOnPhone}). Each conversation once; one now on screen is the
  * screen's to write; placement and the GET-only `bound` are dropped.
  */
 export function carriedUnrestored<S extends { sessionId?: string; pane?: number; active?: boolean; bound?: boolean }>(

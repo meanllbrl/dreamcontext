@@ -142,7 +142,7 @@ export function isHotState(s: MacThermalState | null | undefined): boolean {
   return s != null && (HEAT_HOT as readonly string[]).includes(s);
 }
 
-export interface LiveChatWire { conversationId: string; vault: string | null; title: string | null; busy: boolean; state: 'working' | 'asking' | 'idle'; lastLine: string | null; updatedAt: number | null; tool?: 'codex' | 'antigravity' }
+export interface LiveChatWire { conversationId: string; vault: string | null; title: string | null; busy: boolean; state: 'working' | 'asking' | 'idle'; lastLine: string | null; updatedAt: number | null; tool?: 'codex' | 'antigravity'; /** Never on the wire: a row made from `tails`, a chat no process runs (`stoppedChatsOf`). */ stopped?: true }
 
 export interface LiveChatsWire {
   chats: LiveChatWire[];
@@ -161,8 +161,10 @@ export interface LiveChatsWire {
   tails?: Record<string, ChatTailWire>;
 }
 
-/** An open chat's newest reply: its last line (as `LiveChatWire.lastLine`) and when, epoch ms. */
-export interface ChatTailWire { lastLine: string | null; updatedAt: number | null }
+/** An open chat's newest reply: its last line (as `LiveChatWire.lastLine`) and when, epoch ms.
+ *  `vault` (with its title and tool) = the phone lists it as a row of that project even when no
+ *  window there holds its tab; absent for an AI Team member's chat, which is its member row. */
+export interface ChatTailWire { lastLine: string | null; updatedAt: number | null; vault?: string; title?: string; tool?: 'codex' | 'antigravity' }
 
 /** The Super Agent row of a handed-over project; `live` false = the Mac runs no super chat now. */
 /** The work a Super Agent gave out, as the phone is told it: a name (the Mac's job card title, never

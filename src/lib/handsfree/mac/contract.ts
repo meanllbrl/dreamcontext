@@ -250,8 +250,10 @@ export interface LiveChatsWire {
   tails?: Record<string, ChatTailWire>;
 }
 
-/** An open chat's newest reply: its last line (as {@link LiveChatWire.lastLine}) and when, epoch ms. */
-export interface ChatTailWire { lastLine: string | null; updatedAt: number | null }
+/** An open chat's newest reply: its last line (as {@link LiveChatWire.lastLine}) and when, epoch ms.
+ *  `vault` (with its title and tool) = the phone lists it as a row of that project even when no
+ *  window there holds its tab; absent for an AI Team member's chat, which is its member row. */
+export interface ChatTailWire { lastLine: string | null; updatedAt: number | null; vault?: string; title?: string; tool?: 'codex' | 'antigravity' }
 
 /** The work a Super Agent gave out, as the phone is told it: a name (the Mac's job card title, never
  *  the prompt), a state, no prompt or path. `done`: the Super ended it. `stopped`: not ended, but

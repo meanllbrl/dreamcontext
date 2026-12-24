@@ -145,6 +145,9 @@ export interface SavedMeta {
   model?: string;
   effort?: string;
   account?: string;
+  /** The phone's own file only: a chat the phone keeps on its list while the Mac runs no process
+   *  for it. Return never lands it on the desktop, whose window would start it. */
+  stopped?: boolean;
   /**
    * Which named chat WINDOW of the project this tab belongs to (the new shell's W3, D8): an id
    * from the surface's {@link SavedSurface.windows}. An unknown or missing id reads as
@@ -394,6 +397,7 @@ function coerceMeta(raw: unknown): SavedMeta {
     ...(pane !== undefined ? { pane } : {}),
     ...(o.active === true ? { active: true } : {}),
     ...(o.titleByAgent === true ? { titleByAgent: true } : {}),
+    ...(o.stopped === true ? { stopped: true } : {}),
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
     ...(account ? { account } : {}),
@@ -732,7 +736,8 @@ async function acquireRosterLockWithin(contextRoot: string, waitMs: number, phon
  * never travels from the phone's file into the desktop's), up to {@link MAX_SESSIONS}. A landed
  * tab MOVES (the phone keeps it no longer, so a tab later closed on the desktop never comes back
  * from a stale phone file); a tab the desktop already has is the desktop's. A shell, an entry
- * with no conversation and a tab with no room left stay where they are.
+ * with no conversation, a chat nothing runs (`stopped`) and a tab with no room left stay where
+ * they are.
  */
 export function phoneTabsLanding(desktop: readonly SavedMeta[], phone: readonly SavedMeta[]): { land: SavedMeta[]; keep: SavedMeta[] } {
   const onDesktop = new Set(desktop.map((m) => m.sessionId).filter((id): id is string => !!id));
@@ -741,7 +746,7 @@ export function phoneTabsLanding(desktop: readonly SavedMeta[], phone: readonly 
   const land: SavedMeta[] = [];
   const keep: SavedMeta[] = [];
   for (const m of phone) {
-    if (!m.sessionId || m.kind === 'shell') { keep.push(m); continue; }
+    if (!m.sessionId || m.kind === 'shell' || m.stopped) { keep.push(m); continue; }
     if (onDesktop.has(m.sessionId)) continue;
     if (room === 0) { keep.push(m); continue; }
     onDesktop.add(m.sessionId);

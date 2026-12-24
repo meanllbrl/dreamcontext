@@ -120,9 +120,10 @@ export function linkedHomeRow(rows: readonly HomeRow[], vault: string, conversat
   return null;
 }
 
-/** The OPEN rows a swipe moves through, in the list's order across projects. */
+/** The OPEN rows a swipe moves through, in the list's order across projects. A stopped chat starts
+ *  on the Mac when it opens, so only a tap opens it, never a swipe past it. */
 export function swipeRows(rows: readonly HomeRow[]): HomeRow[] {
-  return rows.filter((r) => !(r.kind === 'super' && !r.row.live));
+  return rows.filter((r) => !(r.kind === 'super' ? !r.row.live : r.row.kind === 'mac' && r.row.chat.stopped));
 }
 
 /**

@@ -561,16 +561,16 @@ describe('the projects chosen at start (AC16)', () => {
       mkdirSync(join(thread, '..'), { recursive: true });
       writeFileSync(thread, [{ cwd: join(dir, PROJECT), account: 'primary' }, { role: 'user', text: 'hi', at: 1 }, { role: 'assistant', text: 'Agy says hi.', at: 1766480000000 }].map((x) => JSON.stringify(x)).join('\n'));
       const first = await tails();
-      expect(first[AGY]).toEqual({ lastLine: 'Agy says hi.', updatedAt: 1766480000000 });
-      expect(first[TAB]).toEqual({ lastLine: 'Adding a lesson works again.', updatedAt: Date.parse('2026-12-23T07:11:00.000Z') });
-      expect(first[NEVER]).toEqual({ lastLine: null, updatedAt: null });
+      expect(first[AGY]).toEqual({ lastLine: 'Agy says hi.', updatedAt: 1766480000000, vault: PROJECT, title: 'agy' });
+      expect(first[TAB]).toEqual({ lastLine: 'Adding a lesson works again.', updatedAt: Date.parse('2026-12-23T07:11:00.000Z'), vault: PROJECT, title: 'Lesson bug' });
+      expect(first[NEVER]).toMatchObject({ lastLine: null, updatedAt: null });
       expect(JSON.stringify(first)).not.toContain('RUN-WORDS');
       // Never a run (also behind a pin), never another project's chat, though the phone names it.
       expect(JSON.stringify(first)).not.toContain('OTHER-SECRET');
       expect(Object.keys(first).sort()).toEqual([TAB, NEVER, AGY].sort());
       // It went on and stopped again: the new words, not the first ones read.
       writeFileSync(join(folder, `${TAB}.jsonl`), said('Live now.', '2026-12-23T08:00:00.000Z'), { flag: 'a' });
-      expect((await tails())[TAB]).toEqual({ lastLine: 'Live now.', updatedAt: Date.parse('2026-12-23T08:00:00.000Z') });
+      expect((await tails())[TAB]).toMatchObject({ lastLine: 'Live now.', updatedAt: Date.parse('2026-12-23T08:00:00.000Z') });
     } finally { rmSync(roster, { force: true }); rmSync(join(folder, `${TAB}.jsonl`), { force: true }); rmSync(map, { force: true }); rmSync(thread, { force: true }); }
   });
 
@@ -598,7 +598,7 @@ describe('the projects chosen at start (AC16)', () => {
       writeFileSync(map, JSON.stringify({ current: THREAD }));
       writeFileSync(roster, JSON.stringify({ sessions: [{ title: 'Totals', kind: 'chat', sessionId: PIN }] }));
       const { tails } = JSON.parse((await request(phonePort, 'GET', '/api/agent/live-chats', H(PROJECT))).body);
-      expect(tails[PIN]).toEqual({ lastLine: 'The newer Codex reply.', updatedAt: Date.parse(at) });
+      expect(tails[PIN]).toMatchObject({ lastLine: 'The newer Codex reply.', updatedAt: Date.parse(at) });
       // The Mac opens it again: the same line and time until something is said, never the opening
       // moment; and while the first answer is on its way, still not the old Claude reply.
       const { liveRowLine, seedOfHeldChat } = await import('../../src/server/routes/agent-chat.js');
@@ -659,6 +659,19 @@ describe('the projects chosen at start (AC16)', () => {
       const { members: parkedMembers, ...parkedRest } = parkedLive;
       expect(parkedRest).toEqual({ chats: [], draining: [], tails: {}, parked: [SUPER_ID] });
       expectMemberRows(parkedMembers);
+      // Its finished job, once a tab of the phone, is no chat of the owner's after take-back.
+      const [JOB, OWN, LENT] = ['12121212', '34343434', '56565656'].map((x) => `${x}-1111-4111-8111-111111111111`);
+      const phoneRoster = join(ctx, 'state', '.agent-sessions.phone.json');
+      writeFileSync(phoneRoster, JSON.stringify({ sessions: [{ title: 'Job', kind: 'chat', sessionId: JOB }, { title: 'Mine', kind: 'chat', sessionId: OWN }, { title: 'Lent', kind: 'chat', sessionId: LENT }] }));
+      writeFileSync(join(ctx, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SUPER_ID, enabled: false, formerChildren: [JOB, LENT], formerAdopted: [LENT] }));
+      try {
+        await primeSuperIndex([ctx]);
+        const { tails } = JSON.parse((await request(phonePort, 'GET', '/api/agent/live-chats', H(PROJECT))).body);
+        expect(tails[JOB].vault).toBeUndefined();
+        expect(tails[OWN]).toMatchObject({ vault: PROJECT, title: 'Mine' });
+        // His own chat, lent to the Super and ended since: his again.
+        expect(tails[LENT]).toMatchObject({ vault: PROJECT, title: 'Lent' });
+      } finally { rmSync(phoneRoster, { force: true }); }
       for (const q of [`resume=${SUPER_ID}&reattach=passive`, `resume=${SUPER_ID}`]) {
         expect(await upgrade(phonePort, `/api/agent/chat?vault=${PROJECT}&${q}`, { cookie, origin: ORIGIN })).toBe(403);
       }

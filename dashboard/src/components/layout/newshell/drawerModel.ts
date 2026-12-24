@@ -288,6 +288,17 @@ export interface DeviceChats {
 
 export const NO_DEVICE_CHATS: DeviceChats = { rows: [], liveAnswered: true, hiddenIds: new Set() };
 
+/** The phone's open chats the Mac runs no process for (`live-chats` `tails`), as idle chats: each
+ *  stays a row after a reload, in every chosen project, mounted here or not. A chat nobody wrote
+ *  in, and a parked Super's, is no row. Nothing starts until a tap. */
+export function stoppedChatsOf(live: LiveChatsWire): LiveChatWire[] {
+  const known = new Set([...live.chats.map((c) => c.conversationId), ...live.draining, ...(live.parked ?? [])]);
+  return Object.entries(live.tails ?? {}).flatMap(([id, x]) => (x.vault && (x.lastLine || x.updatedAt) && !known.has(id) ? [{
+    conversationId: id, vault: x.vault, title: x.title || null, busy: false, state: 'idle' as const,
+    lastLine: x.lastLine, updatedAt: x.updatedAt, ...(x.tool ? { tool: x.tool } : {}), stopped: true as const,
+  }] : []));
+}
+
 /** The device shell's published fact, from the live read and the mounted projects' tabs. Pure. */
 export function deviceChatsOf(o: {
   activeVault: string;
@@ -308,7 +319,10 @@ export function deviceChatsOf(o: {
   // row), never a second row beside it (owner 2026-12-07: "duplike mesaj oluşuyor").
   const memberSessions = new Set(members.flatMap((e) => e.members.map((m) => m.session).filter((x): x is string => typeof x === 'string' && !!x)));
   const superHeld = (id: string) => memberSessions.has(id) || !!o.isMirror?.(id);
-  const live = o.live ? { ...o.live, chats: o.live.chats.filter((c) => !closed.has(c.conversationId)) } : undefined;
+  const live = o.live ? { ...o.live, chats: [
+    ...o.live.chats.filter((c) => !closed.has(c.conversationId)),
+    ...stoppedChatsOf(o.live).filter((c) => !closed.has(c.conversationId) && !superHeld(c.conversationId)),
+  ] } : undefined;
   const otherTabs: Record<string, readonly DrawerChatFact[] | undefined> = {};
   for (const [v, tabs] of Object.entries(o.tabsByVault)) if (v !== o.activeVault) otherTabs[v] = tabs;
   const rows = homeRows({
