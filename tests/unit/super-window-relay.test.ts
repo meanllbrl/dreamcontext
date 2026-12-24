@@ -5,10 +5,21 @@
  * that dies without a word is let go for the next one, and another project's window never hears it.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { SUPER_PAGE_SEND_EVENT, publishSuperPresence, readSuperPresence, sendFromPage, sendFromPageAwait, type SuperPageSendDetail } from '../../dashboard/src/lib/superPageBridge.js';
+import { SUPER_PAGE_SEND_EVENT, publishSuperPresence, readSuperPresence, sendFromPage, sendFromPageAwait, subscribeSuperPresence, type SuperPageSendDetail, type SuperPresence } from '../../dashboard/src/lib/superPageBridge.js';
 import { hostSuperRelay, joinSuperRelay } from '../../dashboard/src/lib/superWindowRelay.js';
 
-const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+/** Resolves when `bus`'s mirrored presence says so: the relay's own signal, never a guessed wait
+ *  (a busy machine delivers a channel message later than any fixed one). */
+function presence(bus: EventTarget, ok: (p: SuperPresence | null) => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    let stop = () => {};
+    const look = () => { if (ok(readSuperPresence(bus))) { stop(); resolve(); } };
+    stop = subscribeSuperPresence(bus, look);
+    look();
+  });
+}
+const isOn = (p: SuperPresence | null) => p?.on === true;
+const isGone = (p: SuperPresence | null) => p === null;
 const ON = { on: true, connected: true, busy: false, mark: null, dockOpen: true, children: [] };
 
 const stops: (() => void)[] = [];
@@ -35,7 +46,7 @@ describe('the board window relay to the Super', () => {
     stops.push(hostSuperRelay(a, 'lumen'), hostSuperRelay(b, 'lumen'));
     const win = new EventTarget();
     stops.push(joinSuperRelay(win, 'lumen'));
-    await wait();
+    await presence(win, isOn);
     expect(readSuperPresence(win)).toMatchObject({ on: true, connected: true, dockOpen: false });
     expect(await sendFromPageAwait(win, 'tahtaya başlık ekle')).toEqual({ accepted: true });
     expect([...gotA, ...gotB]).toEqual(['tahtaya başlık ekle']);
@@ -47,7 +58,7 @@ describe('the board window relay to the Super', () => {
     stops.push(hostSuperRelay(a, 'lumen'));
     const win = new EventTarget();
     stops.push(joinSuperRelay(win, 'lumen', { ackMs: 150 }));
-    await wait();
+    await presence(win, isOn);
     expect(await sendFromPageAwait(win, 'x')).toEqual({ accepted: false, reason: 'closed' });
     // The sync path never claims a relayed send it cannot confirm.
     expect(sendFromPage(win, 'y').accepted).toBe(false);
@@ -56,18 +67,16 @@ describe('the board window relay to the Super', () => {
   it('lets a host that died without a word go, and takes the next one on', async () => {
     const ghost = new BroadcastChannel('dreamcontext-super-relay');
     const win = new EventTarget();
-    stops.push(joinSuperRelay(win, 'lumen', { staleMs: 120, ackMs: 150 }));
+    stops.push(joinSuperRelay(win, 'lumen', { staleMs: 120 }));
     ghost.postMessage({ t: 'presence', vault: 'lumen', host: 'ghost', presence: { ...ON, dockOpen: false } });
-    await wait();
-    expect(readSuperPresence(win)?.on).toBe(true);
+    await presence(win, isOn);
     ghost.close(); // a reload: no "off", no more beats
-    await wait(250);
-    expect(readSuperPresence(win)).toBeNull();
+    await presence(win, isGone);
     const got: string[] = [];
     const fresh = mainBus(got);
     publishSuperPresence(fresh, ON);
     stops.push(hostSuperRelay(fresh, 'lumen'));
-    await wait();
+    await presence(win, isOn);
     expect(await sendFromPageAwait(win, 'yeni ana pencere')).toEqual({ accepted: true });
     expect(got).toEqual(['yeni ana pencere']);
   });
@@ -78,19 +87,21 @@ describe('the board window relay to the Super', () => {
     stops.push(hostSuperRelay(a, 'other'));
     const win = new EventTarget();
     stops.push(joinSuperRelay(win, 'lumen'));
+    // Once the other project's own window heard it, this one (joined first) still has nothing.
+    const theirs = new EventTarget();
+    stops.push(joinSuperRelay(theirs, 'other'));
     publishSuperPresence(a, ON);
-    await wait();
+    await presence(theirs, isOn);
     expect(readSuperPresence(win)).toBeNull();
     expect(await sendFromPageAwait(win, 'x')).toEqual({ accepted: false, reason: 'off' });
 
     const c = mainBus(got);
     stops.push(hostSuperRelay(c, 'lumen'));
     publishSuperPresence(c, { ...ON, connected: false });
-    await wait();
+    await presence(win, isOn);
     expect(await sendFromPageAwait(win, 'y')).toEqual({ accepted: false, reason: 'connecting' });
     publishSuperPresence(c, { ...ON, on: false });
-    await wait();
-    expect(readSuperPresence(win)).toBeNull();
+    await presence(win, isGone);
     expect(got).toEqual([]);
   });
 });
