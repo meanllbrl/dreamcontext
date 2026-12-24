@@ -57,7 +57,7 @@ describe('a message on its way has one record', () => {
     m.sendFailed(id, 'threads.say.failed');
     await reload();
     expect(m.readFailed(BOX)).toMatchObject([{ id, text: 'Ship it on Friday', place: UNDER_A, about: 'Post A', intent: 'job', why: 'threads.say.failed' }]);
-    expect(m.readUnsent()).toEqual([{ id: BOX, where: 'Atlas', place: UNDER_A }]);
+    expect(m.readUnsent()).toEqual([{ id: BOX, where: 'Atlas', place: UNDER_A, text: 'Ship it on Friday' }]);
   });
   it('the window reloaded while it was on its way: shown as not sent, and goes again under the same id', async () => {
     const id = m.sendStarted(BOX, msg('Ship it on Friday'));
@@ -106,6 +106,18 @@ describe('a message on its way has one record', () => {
     m.unsentShown(BOX);
     expect(m.readUnsent()).toEqual([]);
     expect(m.readFailed(BOX)).toHaveLength(1);
+  });
+  it('he closed the line: a reload does not say it again, the message still waits, a new failure is said', async () => {
+    const id = m.sendStarted(BOX, msg('Ship it'));
+    m.sendFailed(id, 'threads.say.failed');
+    m.unsentClosed(BOX);
+    expect(m.readUnsent()).toEqual([]);
+    await reload();
+    expect(m.readUnsent()).toEqual([]);
+    expect(m.readFailed(BOX)).toMatchObject([{ id, text: 'Ship it' }]);
+    m.sendAgain(id);
+    m.sendFailed(id, 'threads.say.failed');
+    expect(m.readUnsent().map((u) => u.id)).toEqual([BOX]);
   });
   it('every box sends by the promise and with the record\'s id', () => {
     const box = src('ThreadSendBox.tsx');

@@ -2308,6 +2308,10 @@
 /* A message held for its voice notes' words: his words with their chips and a quiet line. */
 .chat-held-bubble { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .chat-held-words { margin: 0; white-space: pre-wrap; }
+.chat-held-fold { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.chat-held-fold[role='button'] { cursor: pointer; }
+.chat-held-fold[role='button']:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.chat-held-fold[data-open] { display: block; }
 .chat-held-note { font-size: var(--font-size-xs, 12px); color: var(--color-text-secondary); }
 .chat-cmp-ref-pop-audio { display: block; width: 100%; margin-top: 4px; }
 

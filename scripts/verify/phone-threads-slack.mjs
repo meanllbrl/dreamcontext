@@ -18,7 +18,8 @@ import { openThreadsPhone, REPO, sleep } from './lib/threadsPhone.mjs';
 const args = process.argv.slice(2);
 const macOnly = args.includes('--mac-only');
 const boxOnly = args.includes('--box-only');
-const durableOnly = process.argv.includes('--durable-only');
+const durableOnly = args.includes('--durable-only');
+const notSentOnly = args.includes('--not-sent-only');
 const outArg = args.find((a) => !a.startsWith('--'));
 const app = await openThreadsPhone(outArg ? resolve(outArg) : join(REPO, 'tmp', 'verify-phone-threads-slack'));
 const { check } = app;
@@ -479,6 +480,8 @@ async function boxKeepsItsPost() {
     })(),
     survivesReload(),
     neverComesBack(),
+    longNotSent(),
+    agentGone(),
   ]);
 }
 
@@ -544,6 +547,80 @@ async function neverComesBack() {
   await page.context().close();
 }
 
+/** On screen with no scroll: inside its list and the window, and nothing drawn over it. */
+const inSight = (loc) => loc.evaluate((el) => {
+  const r = el.getBoundingClientRect();
+  const list = el.closest('.th-pending')?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight };
+  const over = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return r.height > 0 && r.top >= Math.max(0, list.top) - 1 && r.bottom <= Math.min(innerHeight, list.bottom) + 1 && !!over && (el.contains(over) || over.contains(el));
+}).catch(() => false);
+const LONG = 'A full sentence he wrote with some care. '.repeat(18).slice(0, 700).trim();
+
+/** A long message that did not go, then more: the reason and Try again are in sight, whatever the length. */
+async function longNotSent() {
+  const page = await ready(Q);
+  await page.locator('[data-testid^="threads-dm-member:atlas"]').tap();
+  await page.locator(id('threads-chat')).waitFor();
+  await settle();
+  await page.evaluate(() => { window.__failSay = true; });
+  const rows = page.locator(id('pending-voice'));
+  const seen = async (row) => (await inSight(row.locator(id('pending-voice-note')))) && (await inSight(row.locator(id('pending-voice-retry'))));
+  await send(page, 'threads-chat-composer', LONG);
+  await rows.first().waitFor({ timeout: 9000 });
+  await sleep(300);
+  check('700 characters did not go: the reason and Try again are in sight', await seen(rows.first()));
+  await app.shot(page, 'result-13-long-not-sent');
+  await send(page, 'threads-chat-composer', 'And a short one');
+  await sleep(500);
+  check('a second one fails after it: its reason and Try again are in sight', (await rows.count()) === 2 && (await seen(rows.nth(1))));
+  check('…and the first one\'s still are', await seen(rows.first()));
+  await app.shot(page, 'result-14-two-not-sent');
+  await send(page, 'threads-chat-composer', LONG);
+  await sleep(500);
+  check('a third, long: the newest is the one in sight', (await rows.count()) === 3 && (await seen(rows.nth(2))));
+  await fits(page, 'three that did not go');
+  const fold = rows.nth(2).locator(id('held-fold'));
+  const short = await fold.evaluate((e) => e.clientHeight).catch(() => 0);
+  await fold.tap({ timeout: 3000 }).catch(() => {});
+  await sleep(200);
+  const whole_ = await fold.evaluate((e) => [e.clientHeight, e.scrollHeight]).catch(() => [0, 1]);
+  check('a press on the words opens them whole', short > 0 && whole_[0] > short * 2 && whole_[1] <= whole_[0] + 1, `${short} -> ${whole_}`);
+  await page.evaluate(() => { window.__failSay = false; });
+  for (let i = 0; i < 3; i++) { await rows.first().locator(id('pending-voice-retry')).tap({ timeout: 5000 }).catch(() => {}); await sleep(500); }
+  check('Try again sends each, whole', (await rows.count()) === 0 && (await page.evaluate((l) => window.__said.filter((s) => s.text === l).length, LONG)) >= 2);
+  await page.context().close();
+}
+
+/** The agent a failed message was for is not in the feed any more: the home's line can be closed. */
+async function agentGone() {
+  const page = await ready(Q);
+  const lost = page.locator(id('threads-unsent'));
+  await page.locator('[data-testid^="threads-dm-member:atlas"]').tap();
+  await page.locator(id('threads-chat')).waitFor();
+  await settle();
+  await page.evaluate(() => { window.__failSay = true; });
+  await send(page, 'threads-chat-composer', 'Words for one who left');
+  await sleep(500);
+  await page.addInitScript(() => { window.__gone = 'atlas'; });
+  await page.reload();
+  await lost.waitFor({ timeout: 20_000 });
+  await page.locator(id('threads-section-dms')).waitFor();
+  await settle();
+  check('its agent has no row now', (await page.locator('[data-testid^="threads-dm-member:atlas"]').count()) === 0);
+  check('the line does not cover the search', await inSight(page.locator(id('threads-search'))));
+  check('it offers no Open that opens nothing, and shows his words', (await page.locator(id('threads-unsent-open')).count()) === 0 && /Words for one who left/.test(await lost.innerText()));
+  await fits(page, 'the line, its agent gone');
+  await app.shot(page, 'result-15-agent-gone');
+  await page.locator(id('threads-unsent-close')).tap({ timeout: 3000 }).catch(() => {});
+  await sleep(300);
+  check('it can be closed', (await lost.count()) === 0);
+  await page.reload();
+  await page.locator(id('threads-section-dms')).waitFor({ timeout: 20_000 });
+  await sleep(500);
+  check('…and a reload does not bring it back', (await lost.count()) === 0);
+  await page.context().close();
+}
+
 async function statesAndSizes() {
   console.log('\n· every state (1)');
   const cold = await ready(`${Q}&fail=cold`);
@@ -597,6 +674,7 @@ async function statesAndSizes() {
 
 try {
   if (macOnly) await macShots();
+  else if (notSentOnly) await whole([longNotSent(), agentGone()]);
   else if (durableOnly) await whole([survivesReload(), neverComesBack()]);
   else if (boxOnly) await whole([boxKeepsItsPost()]);
   // Five independent walks, each in its own browser context.

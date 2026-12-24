@@ -4,7 +4,7 @@ import { threadBucketDraft, useAgentThreadHost } from '../agents/agentsChannelHo
 import { Composer } from '../sleepy/chat/Composer';
 import { PendingBubbles, PendingVoiceBubbles } from '../sleepy/chat/PendingVoiceBubbles';
 import { subscribeScratch } from '../sleepy/chat/composerScratch';
-import { readPendingVoice, subscribePendingVoice, type PendingVoice } from '../../lib/voice/pendingVoice';
+import { readPendingVoice, subscribePendingVoice, usePendingVoice, type PendingVoice } from '../../lib/voice/pendingVoice';
 import { AppApiScope, useVaultId } from '../../context/VaultContext';
 import { FALLBACK_MODEL_CONFIG } from '../../lib/agentComposer';
 import { readAgentSettings } from '../../lib/agentSettings';
@@ -133,6 +133,19 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
   });
   hostRef.current = composer;
   const { host } = composer;
+  // Several can wait above the box, more than its short list shows: the one that just failed is
+  // brought into sight, its reason and Try again first.
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const { items: voice } = usePendingVoice(host);
+  const seenRef = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const down = [...unsent, ...voice].filter((p) => p.status !== 'transcribing').map((p) => p.id);
+    const fresh = down.filter((id) => !seenRef.current.has(id)).at(-1);
+    seenRef.current = new Set(down);
+    const list = listRef.current;
+    const row = fresh && list ? [...list.children].find((el) => (el as HTMLElement).dataset.id === fresh) : null;
+    if (list && row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  }, [unsent, voice]);
   // Any change in what he holds, and a newer post, asks once the change is whole (a tick later).
   const onRestRef = useRef(onRest);
   onRestRef.current = onRest;
@@ -318,7 +331,7 @@ export function ThreadSendBox({ place, about, project = null, scratchId, title, 
       {/* His voice notes sent first, while their words are written out (or kept with Try again
           when they could not be): the chat draws them at its end (ChatPane), so the box that
           sends them draws them here, right above itself, at the end of the thread or channel. */}
-      <div className="th-pending" data-testid="threads-pending-voice"><PendingBubbles items={unsent} actions={unsentActions} /><PendingVoiceBubbles session={composer.host} /></div>
+      <div className="th-pending" ref={listRef} data-testid="threads-pending-voice"><PendingBubbles items={unsent} actions={unsentActions} reasonFirst /><PendingVoiceBubbles session={composer.host} reasonFirst /></div>
       <AppApiScope vault={boxVault}>{composerEl}</AppApiScope>
       {!glass && <button type="button" className={`th-sendcar${menuOpen ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen}
         aria-label={t('threads.send.menu')} title={t('threads.send.menu')} onClick={() => setMenuOpen((o) => !o)} data-testid="threads-send-caret">▾</button>}

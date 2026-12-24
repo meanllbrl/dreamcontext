@@ -17,6 +17,7 @@ import { NeedsYesCard, type YesWord } from './NeedsYesCard';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { PhoneStrip } from '../phone/glass/PhoneStrip';
 import { GlassButton } from '../phone/glass/GlassButton';
+import { PgIcon } from '../phone/glass/icons';
 import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
 import { PhoneThreadsHome } from './PhoneThreadsHome';
@@ -26,7 +27,7 @@ import { writeClipboard } from '../../lib/clipboard';
 import { chatHash } from '../../lib/phoneDeepLink';
 import { useThreadPanelEdge } from './useThreadPanelEdge';
 import { quoteIntoThread } from './threadQuote';
-import { unsentShown, useUnsent, type Unsent } from './threadOutbox';
+import { unsentClosed, unsentShown, useUnsent, type Unsent } from './threadOutbox';
 import { chatOf, globalSlugs, homeModel, placePosts, superInstead, type ThreadsAgentRow, type ThreadsPlace } from './phoneThreadsModel';
 import {
   EMPTY_FILTERS, THREAD_OVERLAY_PX, channelDisplay, feedInFront, isNewView, localDay, pendingYes, phoneBack, questionStates, phoneChannelChips, sayErrorKey, selectionGone,
@@ -234,8 +235,18 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const unsent = useUnsent();
   const boxPlace = home ? (at?.kind === 'agent' ? `threads-dm:${at.id}` : at && at.kind !== 'unreads' ? `threads-channel:${at.kind === 'channel' ? at.id : 'all'}` : '') : `threads-channel:${sel}`;
   const boxes = [step === 'feed' || !phone ? boxPlace : '', openRef && (step === 'thread' || !phone) ? `threads:${openRef}` : ''];
-  const lost = unsent.find((u) => !boxes.includes(u.id));
-  useEffect(() => { if (shown) for (const u of unsent) if (boxes.includes(u.id)) unsentShown(u.id); });
+  // Its box can still be opened: the agent has a row, the channel is there. Until the answers are in, yes.
+  const hasBox = (u: Unsent) => {
+    if (u.id.startsWith('threads-dm:')) {
+      const agent = u.id.slice('threads-dm:'.length);
+      return !!home && (!feedQ.data || !homeRows || [...homeRows.unreadDms, ...homeRows.dms].some((r) => r.id === agent));
+    }
+    if ('ref' in u.place || u.place.channel === null || !summary) return true;
+    const { channel: at } = u.place;
+    return channels.some((c) => c.id === at && !c.archived);
+  };
+  const lost = unsent.find((u) => !boxes.includes(u.id) || !hasBox(u));
+  useEffect(() => { if (shown) for (const u of unsent) if (boxes.includes(u.id) && hasBox(u)) unsentShown(u.id); });
   const openUnsent = (u: Unsent) => {
     if (u.id.startsWith('threads-dm:')) openPlace({ kind: 'agent', id: u.id.slice('threads-dm:'.length) });
     else if ('ref' in u.place) open(u.place.ref);
@@ -443,13 +454,27 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
       onClose={() => { if (phone) back(); else setOpenRef(null); }} />
   ) : null;
 
+  // On the phone's home it has its own place under the search; over any other screen it floats.
+  const unsentLine = lost ? (
+    <div className="th-failed th-unsent" role="alert" data-testid="threads-unsent">
+      <div className="th-unsent-tx">
+        <span>{t('threads.unsent').replace('{where}', lost.where)}</span>
+        {hasBox(lost)
+          ? <><span aria-hidden="true">·</span><button type="button" className="th-link" onClick={() => openUnsent(lost)} data-testid="threads-unsent-open">{t('threads.unsent.open')}</button></>
+          : lost.text ? <span className="th-unsent-words" data-testid="threads-unsent-words">{lost.text}</span> : null}
+      </div>
+      <button type="button" className="th-x" aria-label={t('threads.unsent.close')} onClick={() => unsentClosed(lost.id)} data-testid="threads-unsent-close">
+        <PgIcon name="close" size={16} />
+      </button>
+    </div>
+  ) : null;
   return (
     <div ref={windowRef} className="threads-window" data-phone={phone ? 'true' : undefined} data-step={phone ? step : undefined} data-tab={tab ? 'true' : undefined} data-testid="threads-window">
       {home && homeRows ? (
         <>
           <div className="th-layer th-layer--home" ref={homeLayerRef} data-shown={homeFront ? 'true' : 'false'}
             inert={!homeFront || undefined} aria-hidden={!homeFront || undefined}>
-            <PhoneThreadsHome key={nonce} home={homeRows} posts={posts} channels={channels} card={yesCard}
+            <PhoneThreadsHome key={nonce} home={homeRows} posts={posts} channels={channels} card={yesCard} notice={homeFront ? unsentLine : null}
               channelsState={summary ? 'ready' : unreadQ.isError ? 'failed' : 'loading'}
               loading={feedQ.isPending} error={feedQ.isError} failed={failed} onRetry={retryHome}
               onPlace={openPlace} onPost={open} onCompose={compose} onAddChannel={() => setDialog({ kind: 'create' })} />
@@ -474,12 +499,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
           {thread}
         </>
       )}
-      {lost && (
-        <div className="th-failed th-unsent" role="alert" data-testid="threads-unsent">
-          <span>{t('threads.unsent').replace('{where}', lost.where)}</span><span aria-hidden="true">·</span>
-          <button type="button" className="th-link" onClick={() => openUnsent(lost)} data-testid="threads-unsent-open">{t('threads.unsent.open')}</button>
-        </div>
-      )}
+      {!(home && homeRows && homeFront) && unsentLine}
       {dialog?.kind === 'create' && (
         <CreateChannelDialog onClose={() => setDialog(null)} onCreated={(id) => { setDialog(null); if (home) openPlace({ kind: 'channel', id }); else select(id); }} />
       )}

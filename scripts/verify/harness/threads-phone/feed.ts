@@ -174,6 +174,11 @@ export function addCoach(n: number, project: string): void {
     priority: 'normal', postKind: 'report', channel: null, at, unread: false, last: at, lastId: `c${n}` } as never);
 }
 
+/** Every post of one agent leaves the feed: it has no row any more. */
+export function dropAgent(slug: string): void {
+  for (let i = all.length - 1; i >= 0; i--) if ((all[i]!.author as { slug?: string }).slug === slug) all.splice(i, 1);
+}
+
 export function feedFor(search: URLSearchParams) {
   const ch = search.get('channel');
   const unread = search.get('unread') === '1';

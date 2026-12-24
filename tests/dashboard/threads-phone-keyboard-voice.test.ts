@@ -68,6 +68,6 @@ describe('the Threads box sends voice notes under a project and shows them', () 
   });
 
   it('draws the voice notes sent first, as the chat does', () => {
-    expect(box).toMatch(/<PendingVoiceBubbles session=\{composer\.host\} \/>/);
+    expect(box).toMatch(/<PendingVoiceBubbles session=\{composer\.host\} reasonFirst \/>/);
   });
 });

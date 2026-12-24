@@ -48,10 +48,16 @@ export interface OutMessage extends SentMessage {
   readonly state: 'waiting' | 'failed';
   /** Why it did not go (an i18n key). */
   readonly why: string;
+  /** He closed the window's line about it: it still waits above its box. */
+  readonly closed?: boolean;
 }
 
 /** A box holding something of his that did not go and that he has not been shown yet. */
-export interface Unsent { readonly id: string; readonly where: string; readonly place: SendPlace }
+export interface Unsent {
+  readonly id: string; readonly where: string; readonly place: SendPlace;
+  /** Its words, for a line whose box cannot be opened any more. */
+  readonly text?: string;
+}
 
 const KEY = 'dreamcontext:threads-out:';
 const NOT_SENT = 'threads.say.failed';
@@ -112,7 +118,7 @@ function changed(): void {
   for (const m of all) {
     if (m.state !== 'failed') continue;
     failedOf.set(m.box, [...(failedOf.get(m.box) ?? []), m]);
-    if (!shown.has(m.id)) says.set(m.box, { id: m.box, where: m.where, place: m.place });
+    if (!shown.has(m.id) && !m.closed) says.set(m.box, { id: m.box, where: m.where, place: m.place, text: m.text });
   }
   unsent = [...says.values()];
   for (const fn of [...subs]) fn();
@@ -177,7 +183,7 @@ export function sendFailed(id: string, why: string): void {
   const m = records.get(id);
   if (!m) return;
   shown.delete(id);
-  put({ ...m, state: 'failed', why });
+  put({ ...m, state: 'failed', why, closed: false });
 }
 
 /** Try again: the same message, on its way once more. Null = it is on its way already, or gone. */
@@ -216,6 +222,13 @@ export function unsentShown(box: string): void {
   if (!unsent.some((u) => u.id === box)) return;
   left.delete(box);
   for (const m of readFailed(box)) shown.add(m.id);
+  changed();
+}
+
+/** He closed the window's line. Kept with the record, so a reload does not say it again. */
+export function unsentClosed(box: string): void {
+  left.delete(box);
+  for (const m of readFailed(box)) if (!m.closed) { const next = { ...m, closed: true }; records.set(m.id, next); write(next); }
   changed();
 }
 

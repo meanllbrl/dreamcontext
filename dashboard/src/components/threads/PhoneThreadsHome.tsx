@@ -39,7 +39,7 @@ const Tile = ({ icon, name, line, hot, onPress, testId }: { icon: 'unread' | 'li
  * (`homeModel`). With words in the search it lists the channels, agents and posts that hold them, and
  * a post opens its own thread. Every state of the feed is drawn: loading, failed, empty, no match.
  */
-export function PhoneThreadsHome({ home, posts, channels, channelsState, card, loading, error, failed, onRetry, onPlace, onPost, onCompose, onAddChannel }: {
+export function PhoneThreadsHome({ home, posts, channels, channelsState, card, notice, loading, error, failed, onRetry, onPlace, onPost, onCompose, onAddChannel }: {
   home: HomeModel;
   /** The whole feed, for the search. */
   posts: readonly FeedPost[];
@@ -48,6 +48,8 @@ export function PhoneThreadsHome({ home, posts, channels, channelsState, card, l
   channelsState: 'loading' | 'failed' | 'ready';
   /** The "Needs your yes" card, when a post waits on him. */
   card: ReactNode;
+  /** The line about a message of his that did not go. */
+  notice: ReactNode;
   loading: boolean;
   error: boolean;
   failed: readonly string[];
@@ -163,6 +165,7 @@ export function PhoneThreadsHome({ home, posts, channels, channelsState, card, l
         </label>
         {searching && <GlassButton icon="close" label={t('phone.search.clear')} onClick={stopSearch} testId="threads-search-close" />}
       </div>
+      {notice}
       <div className="th-home-body" data-testid="threads-home-body">
         {error && (
           <div className="th-failed" role="alert" data-testid="threads-feed-error">

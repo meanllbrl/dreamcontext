@@ -4,7 +4,7 @@
  * `/api/threads/say` records what was sent (`window.__said`). `?theme=dark|light`.
  * The microphone: WebKit has no fake device, so `getUserMedia` answers a quiet oscillator.
  */
-import { addAtlas, addChannel, addCoach, addUnread, detailFor, feedFor, markRead, say, unreadNow } from './feed';
+import { addAtlas, addChannel, addCoach, dropAgent, addUnread, detailFor, feedFor, markRead, say, unreadNow } from './feed';
 
 const w = window as unknown as Record<string, unknown>;
 const params = new URLSearchParams(location.search);
@@ -24,6 +24,8 @@ w.__said = said;
 w.__addUnread = addUnread;
 w.__addAtlas = addAtlas;
 w.__addCoach = addCoach;
+// An agent that left the feed (a walk sets it before the page loads).
+if (typeof w.__gone === 'string') dropAgent(w.__gone);
 const TAKE = '2026-12-24T03-00-00-000Z-abcdef12';
 let takeBytes = 0;
 let takeDone = false;
