@@ -28,7 +28,7 @@ export type SendPlace = { ref: string } | { channel: string | null };
  * intent and the named targets. An `@word` that names no one here, or any `@word` while the
  * targets are not loaded, stops the send with a note and keeps the draft.
  */
-export function ThreadSendBox({ place, project = null, scratchId, title, mentions, loaded, who, to, placeholder, onRecent, testId, children }: {
+export function ThreadSendBox({ place, project = null, scratchId, title, mentions, loaded, who, to, placeholder, onRecent, onSent, testId, children }: {
   place: SendPlace;
   /** The project the box works under (its voice notes are recorded and written out there): the
    *  post's, or the one on screen. Threads itself belongs to no project, and a phone with several
@@ -47,6 +47,8 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
   to?: string;
   placeholder: string;
   onRecent?: () => void;
+  /** His message was kept: its ref. */
+  onSent?: (ref: string) => void;
   testId: string;
   /** Above the box (an error note about the targets). */
   children?: React.ReactNode;
@@ -82,7 +84,8 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
     const fallback = live.current.to ? [{ target: live.current.to, intent }] : [];
     const named = picked.length > 0 ? picked : fallback;
     say.mutate({ ...live.current.place, text, intent, ...(named.length > 0 ? { mentions: named } : {}) }, {
-      onSuccess: () => {
+      onSuccess: (r) => {
+        if (r.ref) onSent?.(r.ref);
         if (picked.length > 0) { rememberMentions(picked.map((m) => m.target)); onRecent?.(); }
       },
       onError: (err) => {
@@ -90,7 +93,7 @@ export function ThreadSendBox({ place, project = null, scratchId, title, mention
         hostRef.current?.restoreLastSent();
       },
     });
-  }, [say, t, onRecent]);
+  }, [say, t, onRecent, onSent]);
   const composer = useAgentThreadHost({ slug: 'threads', title, runId: scratchId }, send, [], { scratchId });
   hostRef.current = composer;
   const [model] = useState(() => readAgentSettings().chatDefaultModel);

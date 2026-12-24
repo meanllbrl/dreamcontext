@@ -5,7 +5,9 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { threadFollowStep, THREAD_CLEARANCE, type Row, type ThreadFollowState } from '../../dashboard/src/components/threads/useThreadFollow.js';
+import { followWait, threadFollowStep, THREAD_CLEARANCE, type Row, type ThreadFollowState } from '../../dashboard/src/components/threads/useThreadFollow.js';
+
+import { replyName } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 
 const src = (rel: string) => readFileSync(join(__dirname, '../../dashboard/src', rel), 'utf8');
 /** Rows stacked from the top, by height. */
@@ -44,12 +46,34 @@ describe('the thread follows as the Super chat does', () => {
     expect(answered.top).toBe(1000);
   });
 
+  it('an answer that lands during his gesture waits for its end, never dropped', () => {
+    expect(followWait(true, null, 100)).toBeGreaterThanOrEqual(200);
+    expect(followWait(true, null, 400)).toBe(0);
+    expect(followWait(true, 'me', 0)).toBe(0);
+    expect(followWait(false, null, 0)).toBe(0);
+    // The rows stay new until the follow has taken them.
+    const hook = src('components/threads/useThreadFollow.ts');
+    expect(hook).toMatch(/if \(wait > 0\) \{[^\n]*wake[^\n]*return; \}\n    known\.current = new Set\(ids\);/);
+  });
+
   it('is the Super chat\'s own rule, wired in the panel', () => {
     expect(src('components/threads/useThreadFollow.ts')).toContain("import { followStep, ownAnchorIndex, ownSendLanding, INPUT_QUIET_MS } from '../sleepy/super/superScroll'");
     const panel = src('components/threads/ThreadPanel.tsx');
     expect(panel).toContain('useThreadFollow(bodyRef, ids, ownIds)');
     expect(panel).toContain('ref={bodyRef} onScroll={follow.onScroll}');
     expect(panel).toContain('<JumpToLatest shown={!follow.atBottom}');
+  });
+
+  it('a line under an older message keeps the post\'s author, whoever got a job since', () => {
+    expect(src('components/threads/ThreadPanel.tsx')).toContain('ownerWentLine(l.went, post.author.name, t)');
+  });
+
+  it('the phone conversation names whom its box reaches: its own agent, or the one he gave a job there', () => {
+    expect(replyName('Doc', undefined, { name: 'Doc of orchard', author: true })).toBe('Doc');
+    expect(replyName('Doc', undefined, { name: 'Fisher', author: false })).toBe('Fisher');
+    expect(replyName('Doc', undefined, null)).toBe('Doc');
+    expect(replyName('Doc', 'super:orchard', { name: 'Fisher', author: false })).toBe('Doc');
+    expect(src('components/threads/PhoneThreadsChat.tsx')).toContain("t('threads.chat.reply').replace('{name}', who)");
   });
 
   it('the empty box names who a plain reply reaches, as the server said it', () => {
@@ -60,9 +84,10 @@ describe('the thread follows as the Super chat does', () => {
 
 describe('a send from the channel box', () => {
   it('brings the feed to the bottom, wherever he was reading', () => {
-    expect(src('components/threads/ThreadsFeed.tsx')).toContain("const own = posts.some((p) => p.at === lastRef && p.author.kind === 'owner');");
+    expect(src('components/threads/ThreadsFeed.tsx')).toContain('const sent = sentRef && posts.some((p) => p.ref === sentRef) ? sentRef : null;');
+    expect(src('components/threads/ThreadsInstance.tsx')).toContain('onSent={setSentRef}');
     const hook = src('hooks/useChatScroller.ts');
-    expect(hook).toContain('const sent = own && last > lastRef.current;');
-    expect(hook).toMatch(/if \(sent\) \{ bare\.current = false; atBottom\.current = true; \}[\s\S]*if \(atBottom\.current\) followBottom\(el, \{ drawn: true \}\);/);
+    expect(hook).toContain('const justSent = sent !== null && sent !== sentRef.current;');
+    expect(hook).toMatch(/if \(justSent\) \{ bare\.current = false; atBottom\.current = true; \}[\s\S]*if \(atBottom\.current\) followBottom\(el, \{ drawn: true \}\);/);
   });
 });

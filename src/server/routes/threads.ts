@@ -155,7 +155,7 @@ export const THREADS_HANDLERS = {
     const targets = await listThreadTargets({ ...(p.phone ? { phone: p.phone } : {}), postRef: ref, inThread: reply?.handed });
     // Who a reply with no `@` reaches, by name, so the box can say it before he sends.
     const rows = (reply?.targets ?? []).map((x) => targets.find((row) => row.target === x));
-    const replyTo = rows[0] && rows.every(Boolean) ? { target: rows[0].target, name: rows.map((r) => r?.name).join(', ') } : null;
+    const replyTo = rows[0] && rows.every(Boolean) ? { target: rows[0].target, name: rows.map((r) => r?.name).join(', '), author: rows.length === 1 && rows[0].target === reply?.authorTarget } : null;
     sendJson(res, 200, { targets, replyTo });
   },
   async detail(req: IncomingMessage, res: ServerResponse, ref: string): Promise<void> {

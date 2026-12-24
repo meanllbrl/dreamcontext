@@ -157,7 +157,7 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
                     {l.went && (
                       <p className={`th-handed th-went is-${ownerWentState(l.went)}`} data-testid="threads-owner-went">
                         <span className="th-handed-dot" aria-hidden="true" />
-                        {ownerWentLine(l.went, who, t)}
+                        {ownerWentLine(l.went, post.author.name, t)}
                       </p>
                     )}
                   </ThreadPostMessage>

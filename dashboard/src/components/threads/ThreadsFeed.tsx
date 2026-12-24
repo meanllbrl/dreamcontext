@@ -85,7 +85,7 @@ function OwnerSent({ post }: { post: FeedPost }) {
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, ownsComposer = false, onComment }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, ownsComposer = false, onComment, sentRef = null }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -113,6 +113,8 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   ownsComposer?: boolean;
   /** Comment on selected words of a post: opens its thread with the quote in the box. */
   onComment?(ref: string, who: string, at: string, selected: string): void;
+  /** The message he just sent from the box below: the feed goes to it once it is in the list. */
+  sentRef?: string | null;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -149,15 +151,15 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   // Each opening lands on the "New" line, else at the newest end; later a new post follows only
   // if he was at the bottom (the one opening, shared with the phone conversation), or it is the
   // message he just sent from the box below.
-  const own = posts.some((p) => p.at === lastRef && p.author.kind === 'owner');
-  const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, own });
+  const sent = sentRef && posts.some((p) => p.ref === sentRef) ? sentRef : null;
+  const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, sent });
   const selection = useMemo(() => ({
-    canComment: (id: string | null) => !!onComment && posts.some((p) => p.ref === id),
+    canComment: (id: string | null) => !!onComment && shown.some((p) => p.ref === id),
     comment: (text: string, id: string | null) => {
-      const post = posts.find((p) => p.ref === id);
+      const post = shown.find((p) => p.ref === id);
       if (post) onComment?.(post.ref, post.author.name, hhmm(post.at), text);
     },
-  }), [posts, onComment]);
+  }), [shown, onComment]);
   return (
     <div className="th-main-body" data-composer-pane={ownsComposer ? '' : undefined}>
       <SelectionScope handler={selection}>

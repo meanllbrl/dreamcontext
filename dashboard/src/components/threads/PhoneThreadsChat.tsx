@@ -11,7 +11,7 @@ import { ThreadSendBox } from './ThreadSendBox';
 import { NeedsYesCard, type YesWord } from './NeedsYesCard';
 import { ThreadContent } from './ThreadMessage';
 import { dayLabel, hhmm, kindLabel, replyFoot, unreadSignature, type ChannelSummary, type FeedPost } from './threadsModel';
-import { conversationItems, globalSlugs, isOtherSpeaker, replyTarget, superInstead, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
+import { conversationItems, globalSlugs, isOtherSpeaker, replyName, replyTarget, superInstead, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
 import { threadsRowAvatar } from './PhoneThreadsList';
 
 /**
@@ -56,6 +56,8 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
   const targetsQ = useThreadTargets(target?.ref ?? null);
   const [recentKey, setRecentKey] = useState(0);
   const mentions = useThreadMentions(targetsQ.data?.targets, { project: row.vault }, recentKey);
+  // Who the box reaches is the server's answer: another agent he gave a job under that post is named.
+  const who = replyName(row.name, target ? superInstead(target) : undefined, targetsQ.data?.replyTo);
   const now = new Date();
   const waiting = yes.post && row.posts.some((p) => p.ref === yes.post!.ref) ? yes.post : null;
 
@@ -141,8 +143,8 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
         </div>
         {target && (
           <ThreadSendBox place={{ ref: target.ref }} scratchId={`threads:${target.ref}`} title={row.name}
-            mentions={mentions} loaded={targetsQ.isSuccess} who={row.name} to={superInstead(target)}
-            placeholder={t('threads.chat.reply').replace('{name}', row.name)}
+            mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={superInstead(target)}
+            placeholder={t('threads.chat.reply').replace('{name}', who)}
             onRecent={() => setRecentKey((k) => k + 1)} testId="threads-chat-composer" />
         )}
       </div>

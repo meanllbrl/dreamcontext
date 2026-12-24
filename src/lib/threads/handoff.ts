@@ -289,7 +289,8 @@ export async function listThreadTargets(opts: { phone?: { exposed: readonly stri
   const home = opts.home;
   const exposed = opts.phone ? new Set(opts.phone.exposed) : null;
   const post = opts.postRef ? parseRef(opts.postRef) : null;
-  const authorTarget = post ? (post.author === '_super' ? `super:${post.vault}` : `member:${post.vault}/${post.author}`) : null;
+  const postVault = post ? vaultNamed(post.vault, home) : null;
+  const authorTarget = post && postVault ? authorTargetOf(contextOf(postVault), post.vault, post.author, home) : null;
   const out: ThreadTarget[] = [];
   const vaults = listVaults(home).filter((v) => !exposed || exposed.has(v.name));
   for (const v of vaults) {

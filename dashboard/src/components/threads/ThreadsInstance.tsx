@@ -85,6 +85,8 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const { t } = useI18n();
   const [sel, setSel] = useState<ChannelSel>('all');
   const [filters, setFilters] = useState<FeedFilterState>(EMPTY_FILTERS);
+  // His last message from the channel box: the feed goes to it when it arrives.
+  const [sentRef, setSentRef] = useState<string | null>(null);
   const [openRef, setOpenRef] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -293,9 +295,10 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow || !!panelEdge?.over })}
         viewEpoch={viewEpoch}
         ownsComposer={!phone}
+        sentRef={sentRef}
         onComment={(ref, who, at, selected) => { open(ref); quoteIntoThread(ref, who, at, selected); }}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
-        composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} project={project} />}
+        composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} project={project} onSent={setSentRef} />}
       />
     </section>
   );

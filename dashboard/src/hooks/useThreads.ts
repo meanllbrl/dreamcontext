@@ -29,7 +29,7 @@ export const threadsWrite = {
    *  to the post's author with THIS intent (Send as FYI is FYI there too). */
   /** `channel` with no `ref`: his own message in that channel (null = All). */
   say: (body: ({ ref: string } | { channel: string | null }) & { text: string; intent: HandoffIntent; files?: string[]; mentions?: { target: string; intent: HandoffIntent }[] }) =>
-    api.ownerPost<{ ok: boolean; handoffs: { id: string; target: string; state: string }[] }>('/threads/say', body),
+    api.ownerPost<{ ok: boolean; ref?: string; handoffs: { id: string; target: string; state: string }[] }>('/threads/say', body),
   channels: (body: { op: ChannelOp; id?: string; name?: string; purpose?: string }) =>
     api.ownerPost<{ ok: boolean; channel: { id: string; name: string; purpose: string; archived: boolean; createdAt?: string } }>('/threads/channels', body),
 };
@@ -112,8 +112,8 @@ export function useThreadDetail(ref: string | null) {
 export function useThreadTargets(ref: string | null) {
   return useQuery({
     queryKey: keys.targets(ref ?? ''),
-    // `replyTo`: who a reply with no `@` reaches (an older server sends none).
-    queryFn: () => api.get<{ targets: ThreadTarget[]; replyTo?: { target: string; name: string } | null }>(targetsPath(ref ?? '')),
+    // `replyTo`: who a reply with no `@` reaches (an older server sends none); `author`: that is the post's own author.
+    queryFn: () => api.get<{ targets: ThreadTarget[]; replyTo?: { target: string; name: string; author?: boolean } | null }>(targetsPath(ref ?? '')),
     enabled: !!ref,
     staleTime: 30_000,
     retry: false,

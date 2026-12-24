@@ -15,7 +15,7 @@ vi.hoisted(() => {
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { resetSuperIndex, SUPER_STATE_REL } from '../../src/lib/super/store.js';
+import { resetSuperIndex, superIdOfMember, SUPER_STATE_REL } from '../../src/lib/super/store.js';
 import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 import { createAgent } from '../../src/lib/agents/store.js';
@@ -101,6 +101,17 @@ describe('a reply that names no one', () => {
     const ref = await superPost();
     await say(ref, 'look', [{ target: 'super:lantern', intent: 'job' }]);
     expect(await say(ref, 'go on', undefined, { exposed: ['orchard'] })).toBe('phone_unavailable');
+  });
+
+  it('a global agent\'s own post lists that agent in "this thread", and the server says it is the author', async () => {
+    mkdirSync(join(HOME, '.dreamcontext', 'agents'), { recursive: true });
+    writeFileSync(join(HOME, '.dreamcontext', 'agents', 'scribe.md'), '---\nname: scribe\n---\nA global helper.\n');
+    const out = await threadPostVerb({ who: { vault: 'orchard', contextRoot: root }, superId: superIdOfMember('scribe'), state: emptySuperState() }, { title: 'Draft is up' });
+    if (!out.ok) throw new Error(out.message);
+    const ref = String(out.result.ref);
+    expect(handoff.replyTargetsOf(ref)).toMatchObject({ targets: ['global:scribe'], authorTarget: 'global:scribe' });
+    const rows = await listThreadTargets({ postRef: ref });
+    expect(rows.filter((r) => r.group === 'thread').map((r) => r.target)).toEqual(['global:scribe']);
   });
 
   it('the server says who that is, and puts everyone he talked to in "this thread"', async () => {

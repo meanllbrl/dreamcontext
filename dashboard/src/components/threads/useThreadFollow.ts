@@ -51,6 +51,12 @@ export function threadFollowStep(state: ThreadFollowState, input: {
   };
 }
 
+/** How long the new rows wait before the follow may write (0: now). A gesture of his in flight owns a
+ *  view that follows; his own send, and a view that stays put anyway, wait for nothing. */
+export function followWait(stick: boolean, own: string | null, sinceInput: number): number {
+  return stick && !own && sinceInput < INPUT_QUIET_MS ? INPUT_QUIET_MS - sinceInput + 20 : 0;
+}
+
 export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonly string[], ownIds: ReadonlySet<string>): {
   atBottom: boolean; unseen: number; onScroll(): void; jump(): void;
 } {
@@ -61,6 +67,8 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
   const wasBottom = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
   const [unseen, setUnseen] = useState(0);
+  const [, wake] = useState(0);
+  const waitTimer = useRef<number | undefined>(undefined);
   const box = useRef<{ w: number; h: number } | null>(null);
   const noteBox = (el: HTMLElement) => { box.current = { w: el.clientWidth, h: el.clientHeight }; };
 
@@ -83,8 +91,8 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
       return;
     }
     const added = ids.filter((id) => !known.current!.has(id));
-    known.current = new Set(ids);
     if (added.length === 0) {
+      known.current = new Set(ids);
       // A line under a message that changed ("answered 11:53") grows the list without a new row.
       if (state.current.stick && wasBottom.current && !gliding(el) && el.scrollHeight - el.clientHeight - el.scrollTop >= 1) toBottom(el);
       return;
@@ -95,8 +103,11 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
       return { id: r.dataset.itemId as string, top: b.top - box.top + el.scrollTop, height: b.height };
     });
     const own = [...added].reverse().find((id) => ownIds.has(id)) ?? null;
-    // His own gesture in flight owns the view: nothing is written over it.
-    if (!own && performance.now() - inputAt.current < INPUT_QUIET_MS) { if (!state.current.stick) setUnseen((n) => n + added.length); return; }
+    // His own gesture in flight owns the view: the rows stay new, and the follow looks again once it ends.
+    window.clearTimeout(waitTimer.current);
+    const wait = followWait(state.current.stick, own, performance.now() - inputAt.current);
+    if (wait > 0) { waitTimer.current = window.setTimeout(() => wake((n) => n + 1), wait); return; }
+    known.current = new Set(ids);
     const next = threadFollowStep(state.current, {
       rows, added: added.length, own, scrollTop: el.scrollTop, maxTop: el.scrollHeight - el.clientHeight, view: el.clientHeight,
     });
@@ -134,6 +145,7 @@ export function useThreadFollow(ref: RefObject<HTMLElement | null>, ids: readonl
       for (const ev of events) el.removeEventListener(ev, mine);
       el.removeEventListener('load', keep, true);
       ro?.disconnect();
+      window.clearTimeout(waitTimer.current);
       stopGlide(el);
     };
   }, [ref, toBottom]);

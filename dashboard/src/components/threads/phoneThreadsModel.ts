@@ -309,6 +309,13 @@ export function superInstead(post: Pick<FeedPost, 'author' | 'project' | 'runWai
   return post.author.noAgent && !post.runWaits ? `super:${post.project}` : undefined;
 }
 
+/** Whom the conversation's box names (pure): the conversation's own agent, unless the server says a
+ *  reply that names no one reaches someone else there (he gave another agent a job under that post).
+ *  A send that names its target outright (`to`, {@link superInstead}) is never the server's pick. */
+export function replyName(rowName: string, to: string | undefined, replyTo: { name: string; author?: boolean } | null | undefined): string {
+  return to || !replyTo || replyTo.author ? rowName : replyTo.name;
+}
+
 /** A face for a row with no photo: its initials on a stable tint (the Threads face rule). */
 export function rowInitials(name: string): { initials: string; tint: number } {
   return { initials: initials(name), tint: tintSlot(name) };

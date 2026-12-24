@@ -17,6 +17,8 @@ describe('selected words in Threads', () => {
     }
     expect(feed.indexOf('</SelectionScope>')).toBeLessThan(feed.indexOf('{composer ??'));
     expect(panel.indexOf('</SelectionScope>')).toBeLessThan(panel.indexOf('<ThreadSendBox'));
+    // A post he read stays on screen in Unreads only: its words can be commented on too.
+    expect(feed).toContain('const post = shown.find((p) => p.ref === id);');
     const row = src('components/threads/ThreadMessage.tsx');
     expect(row).toContain('data-item-id={itemId}');
     // A press that only drops a selection never opens the thread.
