@@ -507,3 +507,6 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
    at the end of the thread or channel; nothing is drawn while there are none. */
 .threads-window .th-pending { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 0 16px 8px; max-height: 40vh; overflow-y: auto; }
 .threads-window .th-pending:empty { display: none; }
+
+/* The thread's messages and the chat's ↓ button over their lower edge. */
+.threads-window .th-tfollow { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }

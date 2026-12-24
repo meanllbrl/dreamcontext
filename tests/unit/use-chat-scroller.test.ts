@@ -38,6 +38,7 @@ const ALLOWLIST = [
   'dashboard/src/components/sleepy/ChatPane.tsx',
   'dashboard/src/components/threads/ThreadsFeed.tsx',
   'dashboard/src/components/threads/ThreadPanel.tsx',
+  'dashboard/src/components/threads/useThreadFollow.ts',
   'dashboard/src/components/threads/PhoneThreadsChat.tsx',
   'dashboard/src/components/agents/AgentsFeed.tsx',
   'dashboard/src/components/aiteam/TeamConversation.tsx',
@@ -84,7 +85,7 @@ describe('a Threads opening lands on the first unread (owner 2026-12-16, "okunma
     expect(end.scrollTop).toBe(3000);
   });
   it('both Threads views open through the one hook, the channel feed and the phone conversation', () => {
-    expect(read('dashboard/src/components/threads/ThreadsFeed.tsx')).toContain(`useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch })`);
+    expect(read('dashboard/src/components/threads/ThreadsFeed.tsx')).toContain(`useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, own })`);
     expect(read('dashboard/src/components/threads/PhoneThreadsChat.tsx')).toContain(`useUnreadLanding(scrollRef, { last: row.at, anchor: pin?.ref ?? null, divider: '[data-testid="threads-chat-unread"]' })`);
   });
   it('an opening that found no New line lands on the first one that appears, until he scrolls (review r1: a cached all-read feed, then fresh unread posts)', () => {

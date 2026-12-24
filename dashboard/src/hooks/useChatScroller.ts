@@ -312,16 +312,18 @@ export function useHoldPlace(ref: RefObject<HTMLElement | null>, atBottom: { cur
  * feed was all read, the fresh posts are still on the way) lands again on the first line that
  * appears (`anchor` goes from null to a ref) within BARE_WAIT_MS, until he scrolls himself: his
  * own input ends it.
- * After that a new post (`last`) follows only if he was at the bottom. Returns the list's onScroll.
+ * After that a new post (`last`) follows only if he was at the bottom, or when it is the message
+ * he just sent himself (`own`, owner 2026-12-24). Returns the list's onScroll.
  */
 export function useUnreadLanding(
   ref: RefObject<HTMLElement | null>,
-  { last, anchor, divider, epoch = 0 }: { last: string; anchor: string | null; divider: string; epoch?: number },
+  { last, anchor, divider, epoch = 0, own = false }: { last: string; anchor: string | null; divider: string; epoch?: number; own?: boolean },
 ): () => void {
   const landed = useRef(false);
   const bare = useRef(false);
   const landedAt = useRef(0);
   const atBottom = useRef(true);
+  const lastRef = useRef(last);
   const epochRef = useRef(epoch);
   if (epochRef.current !== epoch) { epochRef.current = epoch; landed.current = false; }
   const measure = (el: HTMLElement) => { atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= FEED_AT_BOTTOM_PX; };
@@ -341,6 +343,8 @@ export function useUnreadLanding(
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !last) return;
+    const sent = own && last > lastRef.current;
+    lastRef.current = last;
     if (!landed.current) {
       landed.current = true;
       const line = el.querySelector(divider);
@@ -351,6 +355,7 @@ export function useUnreadLanding(
       noteAnchor();
       return;
     }
+    if (sent) { bare.current = false; atBottom.current = true; }
     if (bare.current && performance.now() - landedAt.current > BARE_WAIT_MS) bare.current = false;
     if (bare.current && anchor) {
       const line = el.querySelector(divider);
@@ -358,7 +363,7 @@ export function useUnreadLanding(
     }
     if (atBottom.current) followBottom(el, { drawn: true });
     noteAnchor();
-  }, [ref, last, anchor, divider, epoch]);
+  }, [ref, last, anchor, divider, epoch, own]);
   return () => {
     const el = ref.current;
     // A scroll the layout made (the box changed size) is not his: the observer puts the place back.

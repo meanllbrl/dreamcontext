@@ -7,7 +7,7 @@ import { buildThreadsFeed, readThreadDetail, threadsViewOpts, unreadSummary, typ
 import { parseRef } from '../../lib/threads/ref.js';
 import { markPostRead, markPostsRead } from '../../lib/threads/read.js';
 import { writeChannel, type ChannelArgs, type ChannelOp } from '../../lib/threads/channels.js';
-import { listThreadTargets, recordHandoffEvent, sayToChannel, sayToThread, type Outcome, type SayDeps } from '../../lib/threads/handoff.js';
+import { listThreadTargets, replyTargetsOf, recordHandoffEvent, sayToChannel, sayToThread, type Outcome, type SayDeps } from '../../lib/threads/handoff.js';
 import { setThreadJobEventSink } from '../../lib/super/inbox.js';
 import { replyToAgent } from './automations.js';
 import { stopMemberSuper } from './super.js';
@@ -150,7 +150,13 @@ export const THREADS_HANDLERS = {
   async targets(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const ref = queryOf(req).get('ref');
     const p = phoneOpts(req);
-    sendJson(res, 200, { targets: await listThreadTargets({ ...(p.phone ? { phone: p.phone } : {}), postRef: ref }) });
+    let reply: ReturnType<typeof replyTargetsOf> | null = null;
+    try { reply = ref ? replyTargetsOf(ref) : null; } catch { reply = null; }
+    const targets = await listThreadTargets({ ...(p.phone ? { phone: p.phone } : {}), postRef: ref, inThread: reply?.handed });
+    // Who a reply with no `@` reaches, by name, so the box can say it before he sends.
+    const rows = (reply?.targets ?? []).map((x) => targets.find((row) => row.target === x));
+    const replyTo = rows[0] && rows.every(Boolean) ? { target: rows[0].target, name: rows.map((r) => r?.name).join(', ') } : null;
+    sendJson(res, 200, { targets, replyTo });
   },
   async detail(req: IncomingMessage, res: ServerResponse, ref: string): Promise<void> {
     const parsed = parseRef(ref);

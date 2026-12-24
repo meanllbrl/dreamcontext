@@ -283,8 +283,9 @@ export async function planTarget(target: string, postVault: string | null, home?
 }
 
 /** The mention picker's rows (`GET /api/threads/targets`). A phone sees exposed projects only and
- *  no global agent. `postRef` puts the post's own author in the "This thread" group. */
-export async function listThreadTargets(opts: { phone?: { exposed: readonly string[] }; postRef?: string | null; home?: string } = {}): Promise<ThreadTarget[]> {
+ *  no global agent. `postRef` puts the post's own author in the "This thread" group, `inThread`
+ *  the agents he handed something to under it (`replyTargetsOf`). */
+export async function listThreadTargets(opts: { phone?: { exposed: readonly string[] }; postRef?: string | null; inThread?: readonly string[]; home?: string } = {}): Promise<ThreadTarget[]> {
   const home = opts.home;
   const exposed = opts.phone ? new Set(opts.phone.exposed) : null;
   const post = opts.postRef ? parseRef(opts.postRef) : null;
@@ -310,8 +311,41 @@ export async function listThreadTargets(opts: { phone?: { exposed: readonly stri
       out.push({ target: `global:${slug}`, kind: 'global', name, project: plan.vault, group: 'global', available: plan.ok, ...(plan.ok ? {} : { reason: plan.line }), ...(plan.ok ? appFaceOf(plan.contextRoot, slug, 'global', home) : {}) });
     }
   }
-  if (authorTarget) for (const row of out) if (row.target === authorTarget) row.group = 'thread';
+  for (const row of out) if (row.target === authorTarget || opts.inThread?.includes(row.target)) row.group = 'thread';
   return out;
+}
+
+// ─── Who a reply that names no one reaches ──────────────────────────────────
+
+/** Everyone he handed something to in the thread, and the agents of his LATEST message there that
+ *  gave a job (an `fyi` moves nothing). */
+function threadHandedOf(ref: string, home?: string): { jobs: string[]; handed: string[] } {
+  let entries: ReturnType<typeof readThreadDetail> = null;
+  try { entries = readThreadDetail(ref, home ? { home } : {}); } catch { entries = null; }
+  let last: string[] = [];
+  const handed = new Set<string>();
+  for (const e of entries?.entries ?? []) {
+    if (e.kind !== 'user' || !e.handoffs) continue;
+    for (const h of e.handoffs) handed.add(h.target);
+    const jobs = e.handoffs.filter((h) => h.intent === 'job').map((h) => h.target);
+    if (jobs.length) last = [...new Set(jobs)];
+  }
+  return { jobs: last, handed: [...handed] };
+}
+
+/**
+ * The server's one rule for a reply with no `@` (owner 2026-12-24): whoever he last gave a job in
+ * this thread; else the post's own author; else (his own message, a run's post) no one. A closed
+ * or deleted target is refused as itself, never swapped for another.
+ */
+export function replyTargetsOf(ref: string, home?: string): { targets: string[]; authorTarget: string | null; handed: string[] } {
+  const parsed = parseRef(ref, home);
+  const where = parsed ? resolvePostRef(ref, home) : null;
+  if (!parsed || !where) return { targets: [], authorTarget: null, handed: [] };
+  const authorTarget = parsed.author === OWNER_POST_AUTHOR ? null : authorTargetOf(where.root, parsed.vault, parsed.author, home);
+  const { jobs, handed } = threadHandedOf(ref, home);
+  if (jobs.length) return { targets: jobs, authorTarget, handed };
+  return { targets: where.source === 'run' || !authorTarget ? [] : [authorTarget], authorTarget, handed };
 }
 
 // ─── C5: say ─────────────────────────────────────────────────────────────────
@@ -436,17 +470,18 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
   if (!mentions) return no(400, 'invalid_args', 'mentions are [{target, intent: job|fyi}]');
   const isRun = where.source === 'run';
 
-  // A plain reply on a session post goes to its author with the chosen intent (C5, default job); on
-  // a run post it resumes the run with his text as typed, whatever the intent; under his own channel
-  // message it goes to no one (there is no author to answer it: an @ names who it is for).
-  const wanted: SayMention[] = mentions.length ? mentions : isRun || parsed.author === OWNER_POST_AUTHOR ? [] : [{ target: authorTargetOf(where.root, parsed.vault, parsed.author, home), intent }];
+  // A reply that names no one goes to `replyTargetsOf` with the chosen intent (C5, default job). A
+  // run post with no job given in it resumes the run with his text as typed, whatever the intent.
+  const fallback = mentions.length ? null : replyTargetsOf(ref, home);
+  const wanted: SayMention[] = fallback ? fallback.targets.map((target) => ({ target, intent })) : mentions;
   const plans: { m: SayMention; plan: TargetPlan }[] = [];
   for (const m of wanted) plans.push({ m, plan: await planTarget(m.target, parsed.vault, home) });
   // A phone reaches only exposed projects and no global agent: refused whole, before any write.
   if (input.phone) {
     const exposed = input.phone.exposed;
     for (const { m, plan } of plans) {
-      if (m.target.startsWith('global:') && mentions.length) return no(403, 'phone_unavailable', 'Global agents are not on this phone');
+      // A phone reaches a global agent only as the post's own author.
+      if (m.target.startsWith('global:') && (mentions.length || m.target !== fallback?.authorTarget)) return no(403, 'phone_unavailable', 'Global agents are not on this phone');
       if (plan.vault && !exposed.includes(plan.vault)) return no(403, 'phone_unavailable', 'That project is not on this phone');
     }
   }
@@ -463,7 +498,7 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
     appendOwnerTurn({ at, turn: relay.turn, vault: projectReal, surface: 'threads', via: input.via, keys: [occasion], session: occasion, own: text, ref: relay.ref }, { home });
   };
 
-  if (isRun && !mentions.length) {
+  if (isRun && !mentions.length && !wanted.length) {
     const reply = deps.replyToRun?.(where.root, { slug: parsed.author, runId: parsed.postId, text });
     if (!reply) return no(409, 'reply_unavailable', 'this run cannot take a reply here');
     if (!reply.ok) return no(reply.status, reply.code, reply.message);

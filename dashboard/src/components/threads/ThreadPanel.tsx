@@ -4,7 +4,9 @@ import { ThreadPostMessage } from './ThreadMessage';
 import { useThreadMentions } from './MentionPicker';
 import { ThreadSendBox } from './ThreadSendBox';
 import { SelectionScope } from '../sleepy/chat/SelectionBar';
+import { JumpToLatest } from '../sleepy/chat/JumpToLatest';
 import { quoteIntoThread } from './threadQuote';
+import { useThreadFollow } from './useThreadFollow';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import {
   useMarkThreadRead, useRetryThreadTargets, useThreadDetail, useThreadTargets,
@@ -67,20 +69,26 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
   const author = post ? rowAuthor(post.author, post.project, t) : null;
   const owner = ownerAuthor(post, t);
 
-  const who = post?.author.name ?? '';
+  // Who a reply that names no one reaches is the SERVER's answer (`replyTo`), never guessed here.
+  const replyTo = targetsQ.data?.replyTo ?? null;
+  const who = replyTo?.name ?? post?.author.name ?? '';
 
-  // The messages as rows, for selected words.
+  // The messages as rows, for the follow and for selected words.
   const said = useMemo(() => {
-    const out = new Map<string, { who: string; at: string }>();
+    const out = new Map<string, { who: string; at: string; own: boolean }>();
     if (!post) return out;
-    out.set('post', { who: post.author.name, at: hhmm(post.at) });
+    out.set('post', { who: post.author.name, at: hhmm(post.at), own: false });
     for (const l of lines) {
-      if (l.kind === 'owner') out.set(l.key, { who: ownerAuthor(post, t).name, at: hhmm(l.at) });
-      else if (l.kind === 'agent') out.set(l.key, { who: post.author.name, at: hhmm(l.at) });
-      else if (l.kind === 'reply') out.set(l.key, { who: l.reply.author.name, at: hhmm(l.reply.at) });
+      if (l.kind === 'owner') out.set(l.key, { who: ownerAuthor(post, t).name, at: hhmm(l.at), own: true });
+      else if (l.kind === 'agent') out.set(l.key, { who: post.author.name, at: hhmm(l.at), own: false });
+      else if (l.kind === 'reply') out.set(l.key, { who: l.reply.author.name, at: hhmm(l.reply.at), own: l.reply.author.kind === 'owner' });
     }
     return out;
   }, [post, lines, t]);
+  const ids = useMemo(() => [...said.keys()], [said]);
+  const ownIds = useMemo(() => new Set([...said].filter(([, v]) => v.own).map(([k]) => k)), [said]);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const follow = useThreadFollow(bodyRef, ids, ownIds);
   const selection = useMemo(() => ({
     canComment: (id: string | null) => !!id && said.has(id),
     comment: (text: string, id: string | null) => {
@@ -108,8 +116,9 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
           </button>
         </header>
       )}
+      <div className="th-tfollow">
       <SelectionScope handler={selection}>
-      <div className="th-tbody" data-testid="threads-thread-body">
+      <div className="th-tbody" data-testid="threads-thread-body" ref={bodyRef} onScroll={follow.onScroll}>
         {detailQ.isError && <p className="th-empty" role="status">{t('threads.panel.failed')}</p>}
         {!post && !detailQ.isError && <p className="th-empty" role="status">{t('threads.loading')}</p>}
         {post && author && (
@@ -174,8 +183,11 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, phone = false
         )}
       </div>
       </SelectionScope>
+      <JumpToLatest shown={!follow.atBottom} below={follow.unseen} testId="threads-thread-jump" onClick={follow.jump} />
+      </div>
       <ThreadSendBox place={{ ref: threadRef }} project={post ? post.project || project : null} scratchId={`threads:${threadRef}`} title={post?.author.name ?? ''}
-        mentions={mentions} loaded={targetsQ.isSuccess} who={who} placeholder={t(phone ? 'threads.panel.placeholderShort' : 'threads.panel.placeholder')}
+        mentions={mentions} loaded={targetsQ.isSuccess} who={who}
+        placeholder={replyTo ? t('threads.panel.replyTo').replace('{name}', replyTo.name) : t(phone ? 'threads.panel.placeholderShort' : 'threads.panel.placeholder')}
         onRecent={() => setRecentKey((k) => k + 1)} testId="threads-composer">
         {targetsQ.isError && (
           <p className="th-note is-error" role="alert" data-testid="threads-targets-error">

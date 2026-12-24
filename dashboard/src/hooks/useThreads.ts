@@ -112,7 +112,8 @@ export function useThreadDetail(ref: string | null) {
 export function useThreadTargets(ref: string | null) {
   return useQuery({
     queryKey: keys.targets(ref ?? ''),
-    queryFn: () => api.get<{ targets: ThreadTarget[] }>(targetsPath(ref ?? '')),
+    // `replyTo`: who a reply with no `@` reaches (an older server sends none).
+    queryFn: () => api.get<{ targets: ThreadTarget[]; replyTo?: { target: string; name: string } | null }>(targetsPath(ref ?? '')),
     enabled: !!ref,
     staleTime: 30_000,
     retry: false,

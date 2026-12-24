@@ -147,8 +147,10 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   const items = useMemo(() => streamItems(shown, new Date(), t, locale, anchor), [shown, t, locale, anchor]);
   const lastRef = posts.reduce<string>((m, p) => (p.at > m ? p.at : m), '');
   // Each opening lands on the "New" line, else at the newest end; later a new post follows only
-  // if he was at the bottom (the one opening, shared with the phone conversation).
-  const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch });
+  // if he was at the bottom (the one opening, shared with the phone conversation), or it is the
+  // message he just sent from the box below.
+  const own = posts.some((p) => p.at === lastRef && p.author.kind === 'owner');
+  const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, own });
   const selection = useMemo(() => ({
     canComment: (id: string | null) => !!onComment && posts.some((p) => p.ref === id),
     comment: (text: string, id: string | null) => {
