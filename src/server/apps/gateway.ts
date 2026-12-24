@@ -230,9 +230,26 @@ function installLink(req: IncomingMessage, guest: GuestContext | null, status: n
   const key = (name: string): string | undefined => Object.keys(headers).find((k) => k.toLowerCase() === name);
   const type = key('content-type');
   if (!type || !/^text\/html\b/i.test(String(headers[type])) || key('content-encoding')) return null;
-  const length = key('content-length');
-  if (length) delete headers[length];
+  // The page's bytes change, so nothing that names the App's own bytes goes with them: with its
+  // validator the phone would be told "304, keep your copy" about a page it was never given.
+  for (const name of ['content-length', 'etag', 'last-modified']) {
+    const k = key(name);
+    if (k) delete headers[k];
+  }
   return manifestInjector(guest.manifestHref);
+}
+
+/**
+ * Before a page that may get the manifest link is asked for: the phone's validator never reaches the
+ * App, because its copy may be from before the link (or from an App update that only the App's
+ * validator knows nothing about), and a 304 would keep it. A file whose extension says it is not a
+ * page is never changed, so it keeps its 304.
+ */
+function askForWholePage(path: string, headers: Record<string, unknown>): void {
+  const ext = extname(path).toLowerCase();
+  if (ext in MIME && ext !== '.html') return;
+  delete headers['if-none-match'];
+  delete headers['if-modified-since'];
 }
 
 /** A GET of a whole page: not a HEAD, and not a script's fetch of an HTML piece. */
@@ -848,7 +865,10 @@ export class AppGateway {
     if (guest) {
       headers = guestUpstreamHeaders(req.headers, { origin, cookiePrefix: prefix }, b.port, rt.gatewaySecret);
       // The page comes plain so the manifest link can go in; the phone still gets it gzipped below.
-      if (guest.manifestHref && navigatesHere(req)) headers['accept-encoding'] = 'identity';
+      if (guest.manifestHref && navigatesHere(req)) {
+        headers['accept-encoding'] = 'identity';
+        askForWholePage((req.url ?? '/').split('?')[0], headers);
+      }
     } else {
       headers = upstreamHeaders(req.headers, this.origin, '127.0.0.1', b.port, { identity: false, prefix });
       delete headers.authorization;

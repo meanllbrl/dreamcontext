@@ -74,18 +74,33 @@ describe('an App page over the gateway', () => {
 
   /** One guest request: `on` picks the App, `fixed: false` a quick link instead of the App's fixed host. */
   const get = (on: 'files' | 'backend', path: string, headers: Record<string, string>, o: { fixed?: boolean; method?: string } = {}) =>
-    new Promise<{ headers: http.IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+    new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
       const r = http.request({
         host: '127.0.0.1', port: (front.address() as { port: number }).port, path, method: o.method ?? 'GET',
         headers: { ...headers, 'x-t-app': on, 'x-t-fixed': o.fixed === false ? '0' : '1' }, agent: false,
       }, (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer) => chunks.push(c));
-        res.on('end', () => resolve({ headers: res.headers, body: Buffer.concat(chunks) }));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
       });
       r.on('error', reject);
       r.end();
     });
+
+  it('a phone holding the old copy with its validator gets the new page on a normal open, not a 304', async () => {
+    for (const old of [{ 'if-none-match': '"v1"' }, { 'if-modified-since': 'Mon, 01 Jan 2024 00:00:00 GMT' }]) {
+      const page = await get('backend', '/tagged', { ...NAV, ...old });
+      expect(page.status).toBe(200);
+      expect(page.body.toString('utf8')).toBe(WITH);
+      expect(page.headers.etag).toBeUndefined();
+      expect(page.headers['last-modified']).toBeUndefined();
+    }
+    // What is not changed keeps its own validator and its 304: a file, and a quick link's page.
+    for (const [path, o] of [['/data.json', {}], ['/tagged', { fixed: false }]] as const) {
+      expect((await get('backend', path, { ...NAV, 'if-none-match': '"v1"' }, o)).status).toBe(304);
+      expect((await get('backend', path, NAV, o)).headers.etag).toBe('"v1"');
+    }
+  });
 
   beforeAll(async () => {
     process.env.DREAMCONTEXT_DESKTOP = '1';
@@ -115,6 +130,11 @@ describe('an App page over the gateway', () => {
 const PAGE = ${JSON.stringify(PAGE)};
 http.createServer((q, s) => {
   if (q.url === '/health') { if (q.headers['x-dc-gateway-secret'] !== process.env.DC_GATEWAY_SECRET) s.statusCode = 401; s.end('ok'); return; }
+  if (q.url === '/tagged' || q.url === '/data.json') {
+    const own = { etag: '"v1"', 'last-modified': 'Mon, 01 Jan 2024 00:00:00 GMT' };
+    if (q.headers['if-none-match'] === own.etag || q.headers['if-modified-since'] === own['last-modified']) { s.writeHead(304, own); s.end(); return; }
+    s.writeHead(200, { ...own, 'content-type': q.url === '/tagged' ? 'text/html' : 'application/json' }); s.end(q.url === '/tagged' ? PAGE : '{}'); return;
+  }
   const zip = q.url === '/packed' || /gzip/.test(q.headers['accept-encoding'] ?? '');
   const b = zip ? gzipSync(PAGE) : Buffer.from(PAGE);
   s.writeHead(q.url === '/missing' ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'content-length': b.length, ...(zip ? { 'content-encoding': 'gzip' } : {}) });
