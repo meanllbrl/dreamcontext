@@ -69,7 +69,7 @@ describe('the store', () => {
       expect(bytes.includes(Buffer.from(creds.token))).toBe(false);
       expect(bytes.toString('latin1')).not.toContain(creds.token);
     }
-    expect(statSync(join(shareEdgeDir(home), 'seal.key')).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(join(shareEdgeDir(home), 'seal.key')).mode & 0o777).toBe(0o600); // Windows has no POSIX mode bits
     // Two writes seal with fresh ivs, and each still reads back.
     const first = readFileSync(join(shareEdgeDir(home), 'credentials.json'), 'utf8');
     writeCredentials(creds, home);
@@ -115,7 +115,7 @@ describe('the write budget (D8)', () => {
     // 00:00 UTC resets.
     const next = Date.UTC(2026, 10, 28, 0, 0, 1);
     expect(usageToday(home, next)).toEqual({ day: utcDay(next), writes: 0 });
-    expect(statSync(join(shareEdgeDir(home), 'usage.json')).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(join(shareEdgeDir(home), 'usage.json')).mode & 0o777).toBe(0o600); // Windows has no POSIX mode bits
     expect(JSON.parse(readFileSync(join(shareEdgeDir(home), 'usage.json'), 'utf8')).writes).toBe(1000);
   });
 });

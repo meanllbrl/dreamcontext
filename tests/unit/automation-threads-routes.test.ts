@@ -42,6 +42,7 @@ const { createWhiteboard } = await import('../../src/lib/whiteboards/store.js');
 const { emptyWhiteboard, serializeWhiteboard } = await import('../../src/lib/whiteboards/format.js');
 const { makeWidgetElement } = await import('../../src/lib/whiteboards/widgets.js');
 const { onOwnerAtMac } = await import('../../src/lib/telegram/back-at-mac.js');
+const { followUpNotesSettledForTests } = await import('../../src/server/routes/super.js');
 const { markPhoneSocket } = await import('../../src/server/phone-origin.js');
 
 /**
@@ -107,7 +108,9 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A reply is noted for the Super after its 202: that write ends before its project goes.
+  await followUpNotesSettledForTests();
   if (realHome === undefined) delete process.env.HOME; else process.env.HOME = realHome;
   rmSync(projectRoot, { recursive: true, force: true });
   rmSync(home, { recursive: true, force: true });

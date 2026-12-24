@@ -20,6 +20,8 @@ import { applyStoreEdits, parseStoreReadme, TAGLINE_MAX } from '../store-readme.
 import { readAppConfig } from '../app-config.js';
 import { parseDotenv } from '../redact.js';
 import { listVaults } from '../../vaults.js';
+import { relPosix } from '../../paths.js';
+import { realPath } from '../../real-path.js';
 import { readLinkedRepoRegistry } from '../../linked-repos.js';
 import { sdkSource } from '../../../server/apps/gateway-w3.js';
 import { APP_TOPIC, HostError, type AppHost, type HostUser } from './host.js';
@@ -268,7 +270,8 @@ export function buildPublishTree(home: string, rec: AppRecord, opts: { visibilit
   const all = [...byPath.values()];
 
   const terms = collectTerms(home, rec);
-  const report = runGate(all, { mode, terms, approvals: new Set(opts.approvals ?? []), include: m.manifest.share.include, icon: m.manifest.icon ? rel(rec.root, m.manifest.icon) : null, sdk: sdkOrNull(), generated });
+  // The icon by its git name: the manifest gives its real path, with `\` between folders on Windows.
+  const report = runGate(all, { mode, terms, approvals: new Set(opts.approvals ?? []), include: m.manifest.share.include, icon: m.manifest.icon ? relPosix(realPath(rec.root), m.manifest.icon) : null, sdk: sdkOrNull(), generated });
   // The repo name, the description and the commit message are published too.
   const repoName = opts.repoName ?? rec.publish?.fullName.split('/')[1] ?? `${m.manifest.slug}-app`;
   const META = '(repo name and message).txt';
@@ -279,10 +282,6 @@ export function buildPublishTree(home: string, rec: AppRecord, opts: { visibilit
   const files = all.filter((f) => sent.has(f.path));
   files.push({ path: '.gitignore', mode: '100644', data: Buffer.from(GITIGNORE) });
   return { manifest: m.manifest, visibility: opts.visibility, mode, repoName, fullName: rec.publish?.fullName ?? null, license, files, report, digest: treeDigest(files), storeReadme, sourceReadme: src.files.find((f) => f.path === 'README.md')?.data ?? null };
-}
-
-function rel(root: string, abs: string): string {
-  return abs.startsWith(root + '/') ? abs.slice(root.length + 1) : abs;
 }
 
 function sdkOrNull(): string | undefined {

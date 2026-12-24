@@ -86,7 +86,7 @@ describe('the served record (C9)', () => {
     expect(isPathServed(ctx, 's1', MAIN_AGENT, 'design/ui', home)).toBe(false);
     expect(isPathServed(ctx, 's1', 'sub-1', 'design/ui', home)).toBe(true);
     const file = join(home, '.dreamcontext', 'guide-served', 's1.json');
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600); // Windows has no POSIX mode bits
     writeFileSync(file, '{ broken');
     expect(isPathServed(ctx, 's1', 'sub-1', 'design/ui', home)).toBe(false);
     expect(markServed(ctx, '', MAIN_AGENT, ['design'], home)).toBe(false);

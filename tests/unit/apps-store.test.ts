@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { applyStoreEdits, parseStoreReadme, readmeSkeleton, storeReadiness, storeWarnings } from '../../src/lib/apps/store-readme.js';
 import { canLines, imageDataUrl, readAppFile, scheduleText, storePage } from '../../src/lib/apps/store-facts.js';
 import { cornersTransparent, decodePng, encodePng, maskToTile, pngSize } from '../../src/lib/apps/png.js';
@@ -11,6 +11,7 @@ import { allowedPath, runGate } from '../../src/lib/apps/share/gate.js';
 import { addVault } from '../../src/lib/vaults.js';
 import { registerApp, getApp } from '../../src/lib/apps/registry.js';
 import { LocalHost } from '../../src/lib/apps/share/host.js';
+import { relPosix } from '../../src/lib/paths.js';
 import { buildPublishTree, publishApp, writeBackStoreReadme } from '../../src/lib/apps/share/publish.js';
 import { previewInstall } from '../../src/lib/apps/share/install.js';
 import { clearSharedCache, listShared } from '../../src/lib/apps/share/shared.js';
@@ -252,6 +253,12 @@ describe('the publish writes the store words, the install preview reads them', (
     clearSharedCache();
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  it('the icon is matched by its git name, whatever the OS puts between folders', () => {
+    expect(relPosix('D:\\apps\\hava', 'D:\\apps\\hava\\art\\icon.png', win32)).toBe('art/icon.png');
+    const rec = registerApp(home, { projectRoot: project, vault: 'ornek', slug: 'hava-notu', name: 'Hava Notu', root });
+    expect(buildPublishTree(home, rec, { visibility: 'private', login: 'ornek-yayinci' }).files.map((f) => f.path)).toContain('icon.png');
+  });
 
   it('publishes the tagline and the note into the README, writes it back and commits it, and the next note is version 2', async () => {
     const rec = registerApp(home, { projectRoot: project, vault: 'ornek', slug: 'hava-notu', name: 'Hava Notu', root });

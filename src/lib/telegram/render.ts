@@ -90,7 +90,10 @@ export function sealedFramePage(srcdoc: string, opts: { background: string; widt
  * layout, every box that clips content wider than itself (its own `overflow:auto|hidden`, the
  * author's or the kit's) stops clipping on BOTH axes (one axis alone turns back into auto), the
  * innermost first and again until nothing changes (a parent only sees what its children let
- * out), and when the page is then wider than the frame it is zoomed down to fit.
+ * out), and when the page is then wider than the frame it is zoomed down to fit. Text does not
+ * shrink in proportion where glyph widths are whole pixels (Linux font hinting), so the zoomed page
+ * is measured again and zoomed a little more; when that never closes the spill (a decoration placed
+ * past a full-width card's edge moves with it) the first zoom stays.
  * `window.__dcFit` does it; a measuring page sets `__dcNoFit` and calls it itself, after it read
  * whether the page overflowed at its width.
  */
@@ -100,8 +103,11 @@ const FIT_SCRIPT = '<script>(function(){window.__dcFit=function(){'
   + 'var c=getComputedStyle(e);if(c.overflowX==="visible"&&c.overflowY==="visible"&&c.textOverflow!=="ellipsis")continue;'
   + 'e.style.setProperty("overflow","visible","important");e.style.setProperty("text-overflow","clip","important");ch=1;}'
   + 'if(!ch)break;}'
-  + 'var d=document.documentElement;d.style.zoom="";var w=Math.max(d.scrollWidth,document.body?document.body.scrollWidth:0);'
-  + 'if(w>window.innerWidth+1)d.style.zoom=String(window.innerWidth/w);};'
+  + 'var d=document.documentElement,iw=window.innerWidth,z=1;d.style.zoom="";'
+  + 'var w=Math.max(d.scrollWidth,document.body?document.body.scrollWidth:0);if(w>iw+1){var first=z=iw/w;d.style.zoom=String(z);'
+  // Zoomed, only a ratio of the root's own two widths is safe to read: both are in one unit.
+  + 'for(var n=0;n<12&&d.scrollWidth>d.clientWidth;n++){z*=Math.min(d.clientWidth/d.scrollWidth,0.99);d.style.zoom=String(z);}'
+  + 'if(d.scrollWidth>d.clientWidth)d.style.zoom=String(first);}};'
   + 'window.addEventListener("load",function(){setTimeout(function(){if(!window.__dcNoFit)window.__dcFit();},300);});})();</script>';
 
 export function fitDrawing(html: string): string {
