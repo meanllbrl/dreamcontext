@@ -29,6 +29,7 @@ import { AgendaFind } from './AgendaFind';
 import type { AgendaDay } from './superApi';
 import { MemberDoneRow, MemberMark, TodayJobs, WorkRow, type JobAsk, type TodayJob, type TodayMember } from './TodayJobs';
 import type { TodayCtl } from './TodayTabActions';
+import { TodayStrip } from './TodayStrip';
 import './SuperAgenda.css';
 import './TodayColumn.css';
 import { superAgentName } from '../../../lib/agentName';
@@ -1088,7 +1089,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
           </div>
         )}
         {(filterOn || !!scoreTab) && !browsing && (
-          <div className="today-seg" role="group" aria-label={tr(t, 'super.agenda.view.label', 'View')}>
+          <TodayStrip label={tr(t, 'super.agenda.view.label', 'View')} fitKey={`${filterOn}|${counts.waiting}|${counts.working}|${!!scoreTab}|${colFilter}|${tr(t, 'super.today.filter.all', 'all')}`}>
             {filterOn && (['all', 'waiting', 'working'] as const).map((f) => (
               <button key={f} type="button" className="today-seg-btn" data-testid={`today-filter-${f}`} aria-pressed={colFilter === f} data-on={colFilter === f ? 'true' : undefined} onClick={() => setColFilter(f)}>
                 {tr(t, `super.today.filter.${f}`, f)}
@@ -1096,7 +1097,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
               </button>
             ))}
             {scoreTab}
-          </div>
+          </TodayStrip>
         )}
         <div className="today-scroll agenda-scroll" {...listHandlers}>
           {errorLine}

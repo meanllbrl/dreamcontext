@@ -134,6 +134,19 @@ async function readColumn(page) {
   })));
 }
 
+/** The tab strip above the lists: is its whole height drawn, which tabs are cut, does it say so. */
+const readStrip = (page) => page.evaluate(() => {
+  const seg = document.querySelector('.today-col .today-seg');
+  const box = seg.getBoundingClientRect();
+  const tabs = [...seg.querySelectorAll('.today-seg-btn')].map((b) => ({ name: b.innerText.replace(/\s+/g, ' ').trim(), r: b.getBoundingClientRect() }));
+  return {
+    room: Math.round(box.width),
+    squeezed: tabs.some((x) => x.r.bottom > box.bottom || x.r.top < box.top),
+    cut: tabs.filter((x) => x.r.right > box.right + 0.5 || x.r.left < box.left - 0.5).map((x) => x.name),
+    more: seg.hasAttribute('data-more'),
+  };
+});
+
 async function main() {
   let srv = null;
   let browser = null;
@@ -205,6 +218,20 @@ async function main() {
     await open();
     await page.waitForTimeout(5000);
     const pile = await shoot('pile');
+    const strip = await readStrip(page);
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await page.waitForTimeout(1200);
+    await page.locator('.today-col').first().screenshot({ path: join(OUT, `${PREFIX}-narrow.png`) });
+    const narrow = await readStrip(page);
+    await page.locator('.today-col .today-seg').evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+    await page.waitForTimeout(300);
+    const end = await readStrip(page);
+    console.log('  strip:', JSON.stringify({ strip, narrow, end }));
+    if (must) {
+      ok('a long list never squeezes the tab strip', !strip.squeezed && !narrow.squeezed);
+      ok('every tab is in sight in the usual column', strip.cut.length === 0 && !strip.more, JSON.stringify(strip));
+      ok('narrower: a cut tab is announced, and the end shows the last one', narrow.more === (narrow.cut.length > 0) && !end.more && !end.cut.some((n) => /Scorecard/.test(n)), JSON.stringify({ narrow, end }));
+    }
     dump();
     if (must) {
       const [openRows, earlierRows] = [rowsIn(pile, 'Still open'), rowsIn(pile, 'From earlier days')];
