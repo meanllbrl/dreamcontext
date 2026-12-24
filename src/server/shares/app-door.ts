@@ -742,9 +742,11 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
         deps.log(`[app-door] ${ctx.key} icon ${size}: ${(e as Error).message}; the dreamcontext icon instead`);
       }
     }
+    // Whose picture this is: the default is one buffer for every App, so nothing of this App's goes with it.
+    const own = png ? logo : null;
     png ??= deps.defaultIcon();
     // 180 is the size only iOS asks for (the manifest names 192 and 512): no see-through pixel.
-    if (png && size === 180) png = await touchIcon(logo, png);
+    if (png && size === 180) png = await touchIcon(own, png);
     if (!png) { sendClosedPage(req, res, 404); return; }
     res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': String(png.length), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : png);

@@ -32,9 +32,12 @@ let resized: Array<{ src: string; size: number }>;
 let logo: string | null;
 /** A real picture for the resize to answer with (null: the `LOGO<size>` stand-in). */
 let picture: ((size: number) => Buffer) | null;
+/** The default icon: one buffer for every App, as in the server. */
+let fallback: Buffer;
 
 beforeEach(async () => {
   picture = null;
+  fallback = Buffer.from('DEFAULT');
   home = mkdtempSync(join(tmpdir(), 'dc-door-'));
   now = Date.UTC(2026, 11, 3, 12);
   kept = new Set();
@@ -55,7 +58,7 @@ beforeEach(async () => {
     touchDevice: () => {},
     appName: () => 'Yük İzleme',
     logoPath: () => logo,
-    defaultIcon: () => Buffer.from('DEFAULT'),
+    defaultIcon: () => fallback,
     resize: async (src, size) => { resized.push({ src, size }); return picture ? picture(size) : Buffer.from(`LOGO${size}`); },
     widgetSummary: (_h, req, res) => { req.resume(); res.writeHead(404); res.end(); },
     widgetImage: (_h, _n, req, res) => { req.resume(); res.writeHead(404); res.end(); },
@@ -605,6 +608,24 @@ describe('manifest, icons, worker and open-once', () => {
     };
     for (const p of ['/__share/icon-180.png', '/apple-touch-icon.png', '/__share/icon-192.png']) expect((await send(a, p)).status).toBe(200);
     expect(resized.map((r) => r.size)).toEqual([180, 512, 192]);
+  });
+
+  it('a failed 180 resize never puts one App\'s logo into the default icon every other App shows', async () => {
+    const a = app();
+    const b = app('app2');
+    const tile = (n: number, rgb: number[]): Buffer => {
+      const data = Buffer.alloc(n * n * 4);
+      for (let y = 2; y < n - 2; y++) for (let x = 2; x < n - 2; x++) data.set([...rgb, 255], (y * n + x) * 4);
+      return encodePng({ width: n, height: n, data });
+    };
+    fallback = tile(64, [10, 120, 200]);
+    picture = (n) => { if (n === 180) throw new Error('sips timed out'); return tile(64, [255, 0, 0]); };
+    logo = '/fake/logo.png';
+    await send(a, '/__share/icon-180.png');
+    logo = null;
+    const r = await send(b, '/__share/icon-180.png');
+    expect(r.text).toBe((await send(a, '/__share/icon-180.png')).text);
+    expect(resized.map((x) => x.size)).toEqual([180]);
   });
 
   it('the host-root apple-touch-icon is the App\'s 180 logo from the door, with or without a session, and never reaches the App', async () => {
