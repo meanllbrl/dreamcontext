@@ -76,6 +76,13 @@ describe('the home-screen icon iOS gets', () => {
     for (const [x, y] of [[0, 0], [103, 0], [0, 103], [103, 103]]) expect(px(out, x, y), `${x},${y}`).toEqual([0, 80, 200, 255]);
   });
 
+  it('a big cut-out inside a tile does not bring the frame back, and a soft straight edge draws no line', () => {
+    const big = opaqueIcon(rounded(255, (x, y) => (Math.abs(x - 63.5) < 24 && Math.abs(y - 63.5) < 24 ? [0, 0, 0, 0] : null)), 104)!;
+    expect([px(big, 0, 52), px(big, 52, 52)]).toEqual([[0, 80, 200, 255], [255, 255, 255, 255]]);
+    const soft = opaqueIcon(rounded(255, (_x, y) => (y === 12 ? [0, 80, 200, 180] : null)), 104)!;
+    expect(px(soft, 52, 0)).toEqual([0, 80, 200, 255]);
+  });
+
   it('a see-through tile is laid on the ground as it is, with no band across it', () => {
     const out = opaqueIcon(rounded(150, (x, y) => (x >= 56 && x < 72 && y >= 56 && y < 72 ? [255, 255, 255, 255] : null)), 128)!;
     expect(px(out, 20, 64)).toEqual(px(out, 64, 24));

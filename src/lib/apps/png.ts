@@ -150,7 +150,7 @@ export function cornersTransparent(img: Rgba): boolean {
 const SIDE = 1024;
 const TILE = 824;
 const RADIUS = 185;
-// How much of its bounding box a picture fills to count as a tile (a rounded one: 96 %, a circle: 79 %).
+// How much of its bounding box a picture's outline fills to count as a tile (a rounded one: 96 %, a circle: 79 %).
 const TILE_COVERAGE = 0.85;
 // How far from square that bounding box may be.
 const SQUARE_SLACK = 0.05;
@@ -232,33 +232,47 @@ export function opaqueIcon(png: Buffer, size: number): Buffer | null {
   }
   if (!clear) return null;
   const ground = groundFor(img);
-  // A tile is about square and mostly filled. A bar or a wide band is a free shape, whatever it fills.
+  // A tile is about square and filled to its outline. A bar or a wide band is a free shape.
   const bw = right - left + 1, bh = bottom - top + 1;
-  const tile = right >= 0 && Math.abs(bw - bh) <= SQUARE_SLACK * Math.max(bw, bh) && solid / (bw * bh) >= TILE_COVERAGE;
-  if (!tile) { left = 0; top = 0; right = width - 1; bottom = height - 1; }
-  const w = right - left + 1;
-  const h = bottom - top + 1;
+  const square = right >= 0 && Math.abs(bw - bh) <= SQUARE_SLACK * Math.max(bw, bh);
+  let w = bw, h = bh;
   const alpha = (x: number, y: number) => data[((y + top) * width + x + left) * 4 + 3];
-  // The tile's rounded corners: the empty pixels that hang together with a corner of its box, and
-  // their soft rim. A cut-out that only runs off an edge is part of the logo and shows the ground.
-  const outside = new Uint8Array(w * h);
-  const edge: number[] = [];
-  const reach = (x: number, y: number, under: number) => {
-    if (x < 0 || y < 0 || x >= w || y >= h || outside[y * w + x] || alpha(x, y) >= under) return;
-    outside[y * w + x] = 1;
-    edge.push(y * w + x);
-  };
-  const around = (i: number, under: number) => {
-    const x = i % w, y = (i - x) / w;
-    reach(x - 1, y, under); reach(x + 1, y, under); reach(x, y - 1, under); reach(x, y + 1, under);
-  };
-  if (tile) {
-    reach(0, 0, 128); reach(w - 1, 0, 128); reach(0, h - 1, 128); reach(w - 1, h - 1, 128);
-    for (let k = 0; k < edge.length; k++) around(edge[k], 128);
-    for (let step = 0; step < RIM_STEPS; step++) {
-      for (let k = 0, n = edge.length; k < n; k++) around(edge[k], 250);
+  /** The pixels under `under` alpha that hang together with `seeds`, then `rim` soft steps further. */
+  const spread = (seeds: Array<[number, number]>, under: number, rim: number) => {
+    const marked = new Uint8Array(w * h);
+    const list: number[] = [];
+    const reach = (x: number, y: number, limit: number) => {
+      if (x < 0 || y < 0 || x >= w || y >= h || marked[y * w + x] || alpha(x, y) >= limit) return;
+      marked[y * w + x] = 1;
+      list.push(y * w + x);
+    };
+    const around = (i: number, limit: number) => {
+      const x = i % w, y = (i - x) / w;
+      reach(x - 1, y, limit); reach(x + 1, y, limit); reach(x, y - 1, limit); reach(x, y + 1, limit);
+    };
+    for (const [x, y] of seeds) reach(x, y, under);
+    for (let k = 0; k < list.length; k++) around(list[k], under);
+    for (let step = 0; step < rim; step++) {
+      for (let k = 0, n = list.length; k < n; k++) around(list[k], 250);
     }
+    return marked;
+  };
+  let tile = false;
+  if (square) {
+    const border: Array<[number, number]> = [];
+    for (let x = 0; x < w; x++) border.push([x, 0], [x, h - 1]);
+    for (let y = 0; y < h; y++) border.push([0, y], [w - 1, y]);
+    const open = spread(border, 128, 0);
+    // A hole the outline closes around is part of the tile, however big its glyph.
+    let holes = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (alpha(x, y) < 128 && !open[y * w + x]) holes++;
+    tile = (solid + holes) / (w * h) >= TILE_COVERAGE;
   }
+  // A free shape is not cut: the whole picture goes onto the ground.
+  if (!tile) { left = 0; top = 0; w = width; h = height; }
+  // The tile's rounded corners, and their soft rim: only these take the tile's colour. A cut-out
+  // that runs off an edge is part of the logo and shows the ground.
+  const outside = tile ? spread([[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]], 128, RIM_STEPS) : null;
   const flat = Buffer.alloc(w * h * 4, 255);
   for (let y = 0; y < h; y++) {
     const at = (x: number) => ((y + top) * width + x + left) * 4;
@@ -274,8 +288,10 @@ export function opaqueIcon(png: Buffer, size: number): Buffer | null {
       }
     }
     for (let x = 0; x < w; x++) {
-      const a = alpha(x, y) / 255;
-      const from = tile && outside[y * w + x] ? at(x < w / 2 ? first : last) : -1;
+      const from = outside?.[y * w + x] ? at(x < w / 2 ? first : last) : -1;
+      // A tile's own soft straight edge keeps its colour: mixed with the ground it drew a faint line.
+      const softEdge = tile && from < 0 && alpha(x, y) >= 128 && Math.min(x, y, w - 1 - x, h - 1 - y) < RIM_STEPS;
+      const a = softEdge ? 1 : alpha(x, y) / 255;
       for (let k = 0; k < 3; k++) {
         const below = from < 0 ? ground[k] : data[from + k];
         flat[(y * w + x) * 4 + k] = Math.round(data[at(x) + k] * a + below * (1 - a));
