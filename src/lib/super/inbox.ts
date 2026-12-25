@@ -2885,20 +2885,22 @@ export const POOL_LINE = 'An item whose own server line says event=pool lists jo
  *  none coming: one `pool` event at the app's start (it wakes the member). */
 async function queueHeldPool(key: string, s: SuperState): Promise<void> {
   if (!s.enabled || !s.session || !s.member || !heldPoolRows(s).length || memberBlocked(rootOf(key), s.member)) return;
-  let added = false;
+  let due = false;
   await writeSuper(key, (d) => {
     if (!d.enabled || !d.session) return;
     const open = d.queue.find((q) => q.kind === 'pool' && q.state !== 'done');
     if (open) {
       // Delivered into a turn a dead server never closed: no turn owns it now, so it goes again.
-      if (open.state === 'delivered') { open.state = 'pending'; delete open.batch; added = true; }
+      if (open.state === 'delivered') { open.state = 'pending'; delete open.batch; }
+      // One still pending from an earlier start is pumped again: its wake died with that process.
+      due = open.state === 'pending';
       return;
     }
     d.queue.push({ id: newQueueId(), sessionId: d.session, kind: 'pool', state: 'pending', createdAt: Date.now() });
     countEvent(d);
-    added = true;
+    due = true;
   });
-  if (added) void pumpSuper(rootOf(key), idOf(key));
+  if (due) void pumpSuper(rootOf(key), idOf(key));
 }
 
 /** The pool line a member Super's child-finished event carries (plan-r10 1): its waiting jobs, or ''. */

@@ -38,7 +38,9 @@ function writeMember(pool: SuperPoolItem[]): void {
   writeFileSync(file, JSON.stringify({ ...emptySuperState(), member: 'rota', session: 'sess-rota', enabled: true, pool }));
 }
 const rota = () => readSuperState(root, 'm:rota');
-const boot = async () => { _resetSuperInbox(); resetSuperIndex(); await startSuperInbox([root]); await _superInboxDrained(); };
+type Waker = Parameters<typeof setSuperWaker>[0];
+// The reset drops the waker, so a start that should have one sets it after.
+const boot = async (waker: Waker = null) => { _resetSuperInbox(); setSuperWaker(waker); resetSuperIndex(); await startSuperInbox([root]); await _superInboxDrained(); };
 
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'super-pool-wake-')));
@@ -46,13 +48,11 @@ beforeEach(() => {
   mkdirSync(join(root, 'state'), { recursive: true });
   _resetChatRegistry();
   setMemberGateForTest(() => null);
-  setSuperWaker(async () => 'live');
   writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sess-main', enabled: true }));
   createAgent(root, { slug: 'rota', title: 'Rota', prompt: 'You keep the routes.' }, { approve: { now: new Date() } });
 });
 afterEach(async () => {
   await _superInboxDrained();
-  setSuperWaker(null);
   setMemberGateForTest(null);
   _resetSuperInbox();
   rmSync(dir, { recursive: true, force: true });
@@ -74,6 +74,19 @@ describe('a member\'s held pool jobs after a restart', () => {
     // Nothing held left: the event is moot and wakes nobody.
     expect(wakeCause({ ...s, pool: [job('p-later')] })).toBeNull();
     expect((await readSuperState(root)).queue.filter((q) => q.kind === 'pool')).toEqual([]);
+  });
+
+  it('an event still pending from an earlier start reaches the waker at the next one', async () => {
+    writeMember([job('p-held', { held: true })]);
+    await boot();
+    // Older than the child grace, so the wake is due at once.
+    const file = superRecordPath(root, 'm:rota');
+    const raw = JSON.parse(readFileSync(file, 'utf-8'));
+    for (const q of raw.queue) q.createdAt -= 60_000;
+    writeFileSync(file, JSON.stringify(raw));
+    const woken: string[] = [];
+    await boot(async (o) => { woken.push(o.superId); return 'live'; });
+    await vi.waitFor(() => expect(woken).toContain('m:rota'), { timeout: 5_000 });
   });
 
   it('an event a dead server left delivered goes again, never stranded', async () => {
