@@ -21,10 +21,13 @@ const TR = {
   askedOwner: (owner: string) => `${dative(owner)} özelden sordum.`,
   heldBehind: 'Önceki istek hâlâ onay bekliyor; bu istek ondan sonra sorulacak.',
   approved: (owner: string) => `${owner} onayladı, iş başladı.`,
-  /** The work on a message started (the owner's own, or a person's he already allowed). Said only
-   *  when the ROOM_WORKING_EMOJI reaction on his message did not land (an old Slack install
-   *  without `reactions:write`, a group that turned reactions off). */
+  /** The message reached the agent (anyone's but a silenced person's). Said only when the
+   *  ROOM_WORKING_EMOJI reaction on it did not land (an old Slack install without
+   *  `reactions:write`, a group that turned reactions off). */
   started: 'Tamam, bakıyorum.',
+  /** It reached the agent more than ROOM_LATE_MS after it was written (the Mac or its connection
+   *  was away): a delay is never taken for work. */
+  arrivedLate: 'Mesajın bana geç ulaştı, şimdi gördüm.',
   /** Said once per group, with his first own message there: his answers here are public to it. */
   ownVisible: 'Not: bu grupta bana yazdıklarına verdiğim cevapları gruptaki herkes görür. Gizli bir şey için bana özelden yaz.',
   refused: (owner: string) => `${owner} onaylamadı.`,
@@ -76,6 +79,7 @@ const EN: typeof TR = {
   heldBehind: 'The previous request is still waiting for approval; I\'ll ask about this one after it.',
   approved: (owner) => `${who(owner, true)} approved it, work has started.`,
   started: 'OK, I\'m on it.',
+  arrivedLate: 'Your message reached me late; I\'ve only just seen it.',
   ownVisible: 'Note: everyone in this group sees my answers to what you write to me here. For anything private, message me directly.',
   refused: (owner) => `${who(owner, true)} didn't approve it.`,
   notDelivered: 'I couldn\'t pass this on just now, I\'ll ask again.',

@@ -22,10 +22,12 @@ export function isGroupKind(kind: unknown): kind is GroupKind {
   return (GROUP_KINDS as readonly unknown[]).includes(kind);
 }
 
-/** The reaction on a room message, the owner's or anyone's, that says "I'm on it" (owner 2026-12-14
+/** The reaction on a room message, the owner's or anyone's, that says "it reached me, I'm on it", placed as it arrives (owner 2026-12-14
  *  and 2026-12-24: an emoji instead of the "Tamam, bakıyorum." line). Telegram takes the emoji; Slack takes its name. */
 export const ROOM_WORKING_EMOJI = '👀';
 export const ROOM_WORKING_SLACK = 'eyes';
+/** A message that reached its agent this long after it was written says so in its thread (`arrivedLate`). */
+export const ROOM_LATE_MS = 2 * 60_000;
 
 /** The fixed lines the OWNER reads about a room, in his private chat and on his cards, in both
  *  languages: always HIS language (`ownerLangOf`, server/rooms/owner-lang.ts), never the asker's.
@@ -392,7 +394,7 @@ export function approvedTurnText(o: {
     : '';
   const header = roomRequestHeader({ id: o.requestId, via: o.slack ? 'slack' : 'telegram', room: o.group, from: o.author });
   const slackLine = o.slack
-    ? `Slack MCP aracıyla yazılan mesaj ${owner || 'sahibin'} kendi hesabından, onun adıyla gider; senin kendi uygulaman olduğu için o araçla yazmak durdurulur${o.own ? ' (yalnız sahip bu sohbette kendi adıyla isterse geçer)' : ''}. Bu isteğin cevabını kendi adınla \`super room say\` ile yaz.${o.own ? ` ${owner || 'Sahip'} başka bir kanala yazmanı isterse: \`dreamcontext super room post <#kanal> "<metin>"\` (dosya: \`--file <yol>\`; birini etiketlemek için \`<@U…>\`); kanalı söylemesi yeter, ayrıca onay sorma.` : ' Bu kişinin isteğiyle başka bir kanala yazılmaz.'}${o.channel ? ` Bir rutinin sonucu bu kanala senin uygulamanla gitsin istenirse: \`--post slack:${o.channel}\` (rutini kurarken ya da \`automations edit <rutin>\` ile).` : ''}`
+    ? `Slack MCP aracıyla yazılan mesaj ${owner || 'sahibin'} kendi hesabından, onun adıyla gider; senin kendi uygulaman olduğu için o araçla yazmak durdurulur${o.own ? ' (bir kişiye özel mesaj geçer; kanala yazmak yalnız sahip kendi adıyla isterse geçer, nasıl söylediği fark etmez)' : ''}. Bu isteğin cevabını kendi adınla \`super room say\` ile yaz.${o.own ? ` ${owner || 'Sahip'} başka bir kanala yazmanı isterse: \`dreamcontext super room post <#kanal> "<metin>"\` (dosya: \`--file <yol>\`; birini etiketlemek için \`<@U…>\`); kanalı söylemesi yeter, ayrıca onay sorma.` : ' Bu kişinin isteğiyle başka bir kanala yazılmaz.'}${o.channel ? ` Bir rutinin sonucu bu kanala senin uygulamanla gitsin istenirse: \`--post slack:${o.channel}\` (rutini kurarken ya da \`automations edit <rutin>\` ile).` : ''}`
     : '';
   const fileLine = o.slack
     ? `${o.files?.length ? `İsteğin dosyaları henüz bu Mac'te değil: ${o.files.map((f) => `${oneLine(f.name, 120)} (${f.id})`).join(', ')}. ` : ''}Bu isteğin bir Slack dosyasını (kimliği F ile başlar) bu Mac'e yalnız \`dreamcontext super room file ${o.requestId} <F…>\` indirir ve yolunu yazar; Slack anahtarı arama, kullanma.`

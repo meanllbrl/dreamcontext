@@ -297,7 +297,9 @@ function Install-Dreamcontext {
     }
     Say 'Installing the dreamcontext desktop app (Windows)...'
     # Best-effort, as on macOS: a missing release or a failed download never aborts the CLI install.
-    & $Dc app install
+    # A newer app already on this PC stays. Unset after: the variable would outlive the script.
+    $env:DREAMCONTEXT_APP_KEEP_NEWER = '1'
+    try { & $Dc app install } finally { Remove-Item Env:DREAMCONTEXT_APP_KEEP_NEWER -ErrorAction SilentlyContinue }
     if ($LASTEXITCODE -ne 0) { Say "Desktop app not installed yet. Run 'dreamcontext app install' later." }
   }
 

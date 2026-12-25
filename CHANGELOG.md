@@ -2,6 +2,21 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.26] - 2026-12-25
+
+Local build: an update never puts an older Mac app over a newer one, and an AI Team member is no longer held back by its own job limit.
+
+- **A newer app stays.** Updating, or running the installer again, leaves the desktop app alone when the copy on your Mac is the same version or newer.
+- **A broken app is repaired.** If the app is missing the file it starts from, the install command puts it back.
+- **An AI Team member has no job limit of its own.** A member starts another job at once; only the project's limit of 15 running jobs stays.
+
+## [0.50.25] - 2026-12-25
+
+Local build: asking an agent to write on Slack in your name no longer needs a set phrase.
+
+- **Ask in your own words.** A direct message to a person goes when you ask for it. A channel post goes in your name when you say you want that, or say yes after the agent tells you it goes from your account.
+- **A no still holds.** If you say not to use your name, neither a direct message nor a channel post goes from your account. Nothing goes on somebody else's request.
+
 ## [0.50.24] - 2026-12-25
 
 Local build: opening Studio or the first page no longer makes the rest of the app wait.

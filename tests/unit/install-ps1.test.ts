@@ -60,7 +60,7 @@ describe('install.ps1 static rules', () => {
     for (const sw of ['DREAMCONTEXT_INSTALL_NO_NODE', 'DREAMCONTEXT_INSTALL_NO_APP', 'DREAMCONTEXT_INSTALL_NO_SETUP']) {
       expect(SCRIPT).toContain(`'${sw}'`);
     }
-    expect(SCRIPT).toMatch(/& \$Dc app install/);
+    expect(SCRIPT).toMatch(/\$env:DREAMCONTEXT_APP_KEEP_NEWER = '1'\s+try \{ & \$Dc app install \} finally \{ Remove-Item Env:DREAMCONTEXT_APP_KEEP_NEWER/);
     expect(SCRIPT).toMatch(/& \$Dc update/);
     expect(SCRIPT).toMatch(/& \$Dc setup/);
   });

@@ -69,7 +69,7 @@ export class FakeSlack {
   nextBotUsers = ['U0BOTA', 'U0BOTB', 'U0BOTC', 'U0BOTD'];
 
   private inWindow(m: SlackMessageLike, p: Record<string, string>): boolean {
-    return Number(m.ts) > Number(p.oldest) && (p.latest === undefined || Number(m.ts) <= Number(p.latest));
+    return Number(m.ts) > Number(p.oldest ?? 0) && (p.latest === undefined || Number(m.ts) <= Number(p.latest));
   }
 
   private page(p: Record<string, string>, all: SlackMessageLike[]): Record<string, unknown> {
@@ -210,7 +210,7 @@ export class FakeSlack {
         const a = this.appOfToken(token);
         return a ? { ok: true, channels: a.channels, response_metadata: { next_cursor: '' } } : { ok: false, error: 'invalid_auth' };
       }
-      case 'conversations.history': return this.page(p, (this.history[p.channel] ?? []).filter((m) => this.inWindow(m, p)));
+      case 'conversations.history': return this.page(p, (this.history[p.channel] ?? []).filter((m) => this.inWindow(m, p)).sort((x, y) => Number(y.ts) - Number(x.ts)));
       case 'conversations.replies': return this.page(p, (this.replies[`${p.channel}:${p.ts}`] ?? []).filter((m) => m.ts === p.ts || this.inWindow(m, p)));
       case 'reactions.add': return this.apps.size ? { ok: true } : { ok: false, error: 'invalid_auth' };
       case 'chat.postMessage': {

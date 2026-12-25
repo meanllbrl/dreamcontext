@@ -201,6 +201,7 @@ import {
 } from '../../lib/super/inbox.js';
 import { SUPER_ANSWER_PREFIX, answerOwnerItem } from '../../lib/super/answer.js';
 import { noteSlackAsOwner } from '../../lib/slack/as-owner.js';
+import { scopeOfContextRoot } from '../../lib/telegram/config.js';
 import { registerOwnerCardLookup, registerOwnerItemCloser, registerOwnerReceiptDeliverer } from '../owner-receipts.js';
 import { isOwnerCardKind, noteSuperSend, takeSuperSend } from '../../lib/super/owner-wait.js';
 import type { OwnerReceiptMark } from '../../lib/assistant/chat-registry.js';
@@ -4201,6 +4202,8 @@ export function startChatSession(
   /** Owner-proven card results on their way in (sahip-karti-yerinde K6), by text: the frame that
    *  carries one is marked `ownerReceipt` for the registry; each entry dies on its frame or its
    *  timeout (every store key needs a death). */
+  /** The end of the agent's last words in this chat: what the owner's plain "evet" answers (slack/as-owner.ts). */
+  let lastSaidTail = '';
   const ownerReceiptTurns = new Map<string, { mark: OwnerReceiptMark; resolve: (ok: boolean) => void; pause: () => void; rearm: () => void }>();
   // How the server writes ITS OWN turn into any live crew process, window or not (the owner's
   // Allow once, K3): the injector's path, the turn noted as the server's so it is never read as
@@ -4312,6 +4315,8 @@ export function startChatSession(
    *  `tabSessionEnv` hands the child), the resumed or pinned session, the tool's mapped thread, the
    *  registry id and the session the last init named. Read per turn: `observedConversation` moves. */
   const ledgerKeys = (): string[] => [pinId, chatRegistryId, resumeTarget, freshPin, mappedId, observedConversation].filter((k): k is string => !!k);
+  /** The project a lasting Slack word of his is kept for (slack/as-owner.ts); null with no brain. */
+  const slackProject = ledgerVault ? scopeOfContextRoot(contextRoot) : null;
   /** The occasion (C3): the live session last observed, else the id pinned at spawn. A bridge
    *  pane's pin is the pane, never a session, so it is no fallback there. */
   const ledgerSession = (): string => observedConversation || resumeTarget || (bridgeTool ? '' : freshPin) || '';
@@ -5490,13 +5495,12 @@ export function startChatSession(
       } catch (err) { console.warn(`[agent-chat] owner turn not written to the ledger: ${(err as Error).message}`); }
     }
     // Whose turn this is, for what goes out to other people: the same proof as the ledger, in every
-    // chat. His request for a Slack message in his own name lets his connector write, this turn only.
+    // chat. His Slack connector goes by it too (noted below, once the turn's owner is known).
     const ownerProof = serverWritten ? null : settleOwnerTurnSource(source, {
       text, serverText: serverContinue || isServerTurnText(text), ledgerChat: true, ...(tgSource ? { telegram: tgSource } : {}),
     });
     // His, with no words of his in it: a forward or a file on Telegram, or his Slack request's late files.
     const hisData = !ownerProof?.writes && (tg.entry?.ownFiles === true || (tgSource === 'telegram-text' && !serverWritten && !text.startsWith('/')));
-    if (!hisData || (!midTurn && tg.entry?.ownFiles !== true)) noteSlackAsOwner(ledgerKeys(), ownerProof?.writes ? ownerProof.own : null);
     // The Assistant hears what is happening right now with every owner turn: a second,
     // server-written block whose only project text is each chat's fenced `topic:`
     // (live-context.ts), dropped from the replay because it starts with `<`.
@@ -5667,6 +5671,13 @@ export function startChatSession(
         else if (ownWords) noteNoticeDelivery(chatRegistryId, 'owner', [own ?? `msg:${Date.now()}`]);
       }
     }
+    // His Slack connector writes only in a turn of his: a Super's by the same record `super room post`
+    // goes by (his words that joined somebody else's request leave that turn theirs).
+    noteSlackAsOwner(ledgerKeys(), {
+      own: ownerProof?.writes ? ownerProof.own : null,
+      turn: isSuper ? superOwnerMsgEntry(chatRegistryId)?.own === true : ownerProof?.writes === true,
+      said: lastSaidTail, project: slackProject,
+    });
     // The Telegram rules ride only a turn whose answer can reach his phone (talimat-yuku C2a), last,
     // after every server block, decided by the hub's own route (after his channel was noted above).
     const tgTurn = isSuper && !text.startsWith('/') ? telegramTurnFor([tgRef ?? msgRef(text), ...partRefs(text, tgRef ?? undefined)], content.map((c) => (c.type === 'text' ? c.text : null))) : null;
@@ -6459,6 +6470,7 @@ export function startChatSession(
       // The CLI's own line (a limit refusal, an API error: `<synthetic>`) is no word of the Super's
       // and closes nothing (owner 2026-11-25: the limit line was counted as his answer).
       if (isSuper && obj.type === 'assistant' && !obj.parent_tool_use_id && !limit && !isCliOwnLine(obj)) void superSaid(chatRegistryId, assistantText(obj));
+      if (obj.type === 'assistant' && !obj.parent_tool_use_id && !limit && !isCliOwnLine(obj)) lastSaidTail = assistantText(obj).slice(-4000) || lastSaidTail;
       if (mcpGrantable && obj.type === 'assistant' && !obj.parent_tool_use_id && !handedOff) grantAskedMcp(assistantText(obj));
       if (obj.type === 'assistant' && !obj.parent_tool_use_id) {
         const used = contextTokensFromUsage((obj.message as { usage?: Record<string, unknown> } | undefined)?.usage);
@@ -7503,8 +7515,8 @@ export function startChatSession(
             // Its results can reach his phone (a Telegram message's job, hands-free, he is on Telegram):
             // the Telegram rules ride last (talimat-yuku C2a), by the hub's own route.
             const tgTurn = telegramTurnFor(event.refs ?? [], [text, reactions]);
-            // Not his turn: what he allowed in his own name ended with the turn he said it in.
-            noteSlackAsOwner(ledgerKeys(), null);
+            // Not his turn: his Slack connector is closed until he writes again; what he said holds.
+            noteSlackAsOwner(ledgerKeys(), { own: null, turn: false });
             const wrote = writeStdin({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }, ...(reactions ? [{ type: 'text' as const, text: reactions }] : []), ...(models.block ? [{ type: 'text' as const, text: models.block }] : []), ...(tgTurn ? [{ type: 'text' as const, text: tgTurn.text }] : [])] } });
             if (wrote) models.commit();
             if (tgTurn && wrote) telegramTurnHeld = tgTurn.hash;

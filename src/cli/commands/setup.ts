@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import chalk from 'chalk';
 import { input, checkbox, confirm } from '@inquirer/prompts';
 import { error, info, miniBox } from '../../lib/format.js';
-import { readAppManifest, detectPlatform } from './app.js';
+import { readAppManifest, detectPlatform, KEEP_NEWER_ENV } from './app.js';
 import { getInitPath } from '../../lib/context-path.js';
 import {
   DEFAULT_PLATFORMS,
@@ -224,7 +224,7 @@ async function maybeInstallApp(opts: SetupOptions): Promise<void> {
   info('Installing the desktop app...');
   try {
     (opts.appInstaller ?? (() =>
-      execFileSync('npx', ['dreamcontext', 'app', 'install'], { stdio: 'inherit' })))();
+      execFileSync('npx', ['dreamcontext', 'app', 'install'], { stdio: 'inherit', env: { ...process.env, [KEEP_NEWER_ENV]: '1' } })))();
   } catch (e) {
     info(chalk.yellow(`Desktop app install skipped: ${(e as Error).message}`));
   }

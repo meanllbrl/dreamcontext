@@ -22,7 +22,7 @@ import { resetWindowControl } from '../../src/lib/window-control.js';
 import { _resetAccessMemory, personOf, writeAccess } from '../../src/lib/access/profiles.js';
 import { openCards } from '../../src/server/access/cards.js';
 import { SLACK_BOT_SCOPES } from '../../src/lib/slack/contract.js';
-import { readCursor, readSlackApps, readSlackConfig, forgetHeldSlackHashes } from '../../src/lib/slack/store.js';
+import { readCursor, updateCursor, readSlackApps, readSlackConfig, forgetHeldSlackHashes } from '../../src/lib/slack/store.js';
 import { configAccess, saveConfigToken } from '../../src/lib/slack/config-token.js';
 import { setMuted, setUpAgentApp } from '../../src/lib/slack/apps.js';
 import { agentAbsent, createAgent, removeAgent } from '../../src/lib/agents/store.js';
@@ -945,6 +945,154 @@ describe('the Mac was away (criterion 9)', () => {
     await hubs.catchUp();
     await quiet();
     expect(postsBy(appId).filter((p) => p.text === 'İki.')).toHaveLength(1);
+  });
+});
+
+describe('seen late or never, and the sign that it arrived (slack-gec-gorme, 2026-12-25)', () => {
+  const LATE = 'Mesajın bana geç ulaştı, şimdi gördüm.';
+  const ago = (min: number) => `${Math.floor(Date.now() / 1000) - min * 60}.000100`;
+  /** The awake Mac's own tick, its two minutes gone by. */
+  const sweep = async () => {
+    const h = hubs as unknown as { lastSweep: number; sweep: () => Promise<void> };
+    h.lastSweep = 0;
+    await h.sweep();
+  };
+  /** The channel was last read back an hour ago. */
+  const readAt = (t: string) => updateCursor(scope, 'super', (c) => { c.channels[CH] = t; }, home);
+  const linesIn = (appId: string, thread: string) => postsBy(appId).filter((p) => p.thread === thread).map((p) => p.text);
+
+  it('awake, the event never came (tunnel down past Slack\'s retries): the next sweep answers it once, says it is late in its thread, and points the events here again', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    readAt(ago(60));
+    const t = ago(40);
+    slack.history[CH] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> bugünkü raporu gönder', ts: t }];
+    answers.push({ say: 'Kırk.' });
+    const updates = slack.calls.filter((c) => c.method === 'apps.manifest.update').length;
+    await sweep();
+    await vi.waitFor(() => expect(linesIn(appId, t)).toEqual([LATE, 'Kırk.']), { timeout: 5000 });
+    expect(reactions()).toEqual([t]);
+    expect(slack.calls.filter((c) => c.method === 'apps.manifest.update').length).toBe(updates + 1);
+    // Slack's own late copy, and the next sweeps: nothing twice.
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> bugünkü raporu gönder', t));
+    await sweep();
+    await quiet();
+    expect(linesIn(appId, t)).toEqual([LATE, 'Kırk.']);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('a tag missed inside a thread the agent never answered in is found by the thread\'s newest reply; a thread with nothing new is not read', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    readAt(ago(30));
+    const [parent, quietOne, reply] = [ago(600), ago(500), ago(10)];
+    slack.history[CH] = [
+      { type: 'message', user: 'U0ECE', text: 'plan', ts: parent, thread_ts: parent, latest_reply: reply },
+      { type: 'message', user: 'U0ECE', text: 'eski', ts: quietOne, thread_ts: quietOne, latest_reply: ago(400) },
+    ];
+    slack.replies[`${CH}:${parent}`] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: reply, thread_ts: parent }];
+    answers.push({ say: 'Konuda.' });
+    await sweep();
+    await vi.waitFor(() => expect(linesIn(appId, parent)).toContain('Konuda.'), { timeout: 5000 });
+    expect(slack.calls.filter((c) => c.method === 'conversations.replies').map((c) => c.params.ts)).not.toContain(quietOne);
+  });
+
+  it('a window longer than one page is still read whole', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    readAt(ago(60));
+    slack.pageSize = 2;
+    slack.history[CH] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: ago(50) }, ...[40, 30, 20, 10].map((m) => ({ type: 'message', user: 'U0ECE', text: 'laf', ts: ago(m) }))];
+    answers.push({ say: 'Uzun.' });
+    await sweep();
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('Uzun.'), { timeout: 5000 });
+  });
+
+  it('a long window: a tag in a thread whose parent is past the newest page is still found', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    readAt(ago(60));
+    slack.pageSize = 2;
+    const [parent, reply] = [ago(50), ago(5)];
+    slack.history[CH] = [{ type: 'message', user: 'U0ECE', text: 'plan', ts: parent, thread_ts: parent, latest_reply: reply }, ...[40, 30, 20, 10].map((m) => ({ type: 'message', user: 'U0ECE', text: 'laf', ts: ago(m) }))];
+    slack.replies[`${CH}:${parent}`] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: reply, thread_ts: parent }];
+    answers.push({ say: 'Derinde.' });
+    await sweep();
+    await vi.waitFor(() => expect(linesIn(appId, parent)).toContain('Derinde.'), { timeout: 5000 });
+  });
+
+  it('a live event Slack retried minutes later says it is late; an old message tagged by an edit just now does not', async () => {
+    const appId = await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    const t = ago(6);
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> how many users today?', t));
+    await vi.waitFor(() => expect(linesIn(appId, t)).toContain('Your message reached me late; I\'ve only just seen it.'), { timeout: 5000 });
+    const old = ago(90);
+    await slack.event(appId, { type: 'message', subtype: 'message_changed', channel: CH, channel_type: 'channel', ts: ago(0), previous_message: { user: 'U0CAN', text: 'DAU?', ts: old }, message: { type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: old } });
+    await vi.waitFor(() => expect(reactions()).toContain(old), { timeout: 5000 });
+    await vi.waitFor(() => expect(linesIn(appId, old)).toEqual(['Bilmiyorum.']), { timeout: 5000 });
+  });
+
+  it('the sign comes before any model: for a stranger waiting for a yes, and for one queued behind another person\'s turn; a silenced person gets none', async () => {
+    await install('super', 'acme Super');
+    let free = () => {};
+    const held = new Promise<void>((r) => { free = r; });
+    const plain = judge.scope;
+    judge.scope = async (a) => { await held; return plain(a); };
+    try {
+      await slack.say(CH, msg('U0CAN', '<@U0BOTA> DAU?', ts(1)));
+      await slack.say(CH, msg('U0ECE', '<@U0BOTA> retention?', ts(2)));
+      await vi.waitFor(() => expect(reactions()).toEqual([ts(1), ts(2)]), { timeout: 5000 });
+      expect(openCards(scope, home)).toEqual([]);
+      expect(calls).toEqual([]);
+    } finally { judge.scope = plain; free(); }
+    await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(2), { timeout: 5000 });
+    expect(writeAccess(scope, { op: 'status', person: 'slack:T0ACME:U0CAN', status: 'silent' }, { owner: true, via: 'page' }, home).ok).toBe(true);
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> orada mısın?', ts(3)));
+    await quiet();
+    expect(reactions()).toEqual([ts(1), ts(2)]);
+  });
+
+  it('an old install with no reactions:write: the line says it once, for a teammate and for the owner', async () => {
+    const appId = await install('super', 'acme Super');
+    superListens();
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    slack.refuse.set('reactions.add', 'missing_scope');
+    answers.push({ say: 'Bir.' });
+    await slack.say(CH, msg('U0CAN', '<@U0BOTA> bugünkü rapor nerede?', ts(1)));
+    await vi.waitFor(() => expect(linesIn(appId, ts(1))).toEqual(['Tamam, bakıyorum.', 'Bir.']), { timeout: 5000 });
+    await slack.say(CH, msg('U0DENIZ', '<@U0BOTA> bugünkü raporu hazırla', ts(2)));
+    await vi.waitFor(() => expect(linesIn(appId, ts(2)).length).toBeGreaterThan(1), { timeout: 5000 });
+    expect(linesIn(appId, ts(2)).filter((x) => x === 'Tamam, bakıyorum.')).toHaveLength(1);
+  });
+
+  it('a message whose channel list could not be read is taken by the next sweep, not lost', async () => {
+    const appId = await install('super', 'acme Super', []);
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    slack.refuse.set('users.conversations', 'internal_error');
+    const m = msg('U0CAN', '<@U0BOTA> DAU?', ago(0));
+    slack.apps.get(appId)!.channels = [{ id: CH, name: 'urun' }];
+    await slack.say(CH, m);
+    await quiet();
+    expect(calls).toEqual([]);
+    slack.refuse.delete('users.conversations');
+    slack.history[CH] = [{ type: 'message', ...m }];
+    hubs.forgetChannels(scope, 'super');
+    answers.push({ say: 'Buldum.' });
+    await sweep();
+    await vi.waitFor(() => expect(postsBy(appId).map((p) => p.text)).toContain('Buldum.'), { timeout: 5000 });
+  });
+
+  it('what was written while a channel was muted stays unanswered after it is let speak again', async () => {
+    await install('super', 'acme Super');
+    allow('U0CAN', 'Can', ['uygulama metrikleri']);
+    readAt(ago(60));
+    slack.history[CH] = [{ type: 'message', user: 'U0CAN', text: '<@U0BOTA> DAU?', ts: ago(1) }];
+    hubs.unmuted(scope, 'super', CH);
+    await sweep();
+    await quiet();
+    expect(calls).toEqual([]);
+    expect(reactions()).toEqual([]);
   });
 });
 

@@ -59,7 +59,7 @@ import { causeFromError, cleanDetail, voiceFailureWhy } from '../../lib/failure-
 import { VOICE_DEADLINE_MS } from '../telegram/voice-reply.js';
 import { ROOM_SCHEMA, readRoomAnswer, roomSystemPrompt, roomUserMessage, type RoomAnswer } from '../../lib/telegram/room-prompt.js';
 import {
-  ROOM_LINES, approvedTurnText, asShown, authorLabel, batchWords, consentable, foldBatch, lateFilesTurnText, oneLine, redactPaths, requestIdFrom, roomCard, stripHidden, type RoomLine,
+  ROOM_LATE_MS, ROOM_LINES, approvedTurnText, asShown, authorLabel, batchWords, consentable, foldBatch, lateFilesTurnText, oneLine, redactPaths, requestIdFrom, roomCard, stripHidden, type RoomLine,
 } from '../../lib/telegram/rooms.js';
 import { batchLang, keptLang, roomLang, roomSays, type RoomLang } from '../../lib/telegram/room-lines.js';
 import { type ButtonRecord } from '../../lib/telegram/contract.js';
@@ -96,6 +96,8 @@ export const ROOM_MODEL = 'opus';
 export const ROOM_EFFORT = 'medium';
 /** How long one room turn may take. */
 export const ROOM_TIMEOUT_MS = 120_000;
+/** The messages whose arrival sign is remembered. */
+const SIGNS_MAX = 2000;
 /** How long an answered request still takes a follow-up `room say` (its later result). */
 export const FOLLOW_UP_KEEP_MS = 3 * 24 * 3_600_000;
 /** How long the room's recall block may take before the turn goes on without it. */
@@ -382,6 +384,33 @@ export class RoomRunner {
   /** Is a turn running for this room (tests). */
   busy(ab: ActiveBinding, chatId: RoomKey): boolean { return !!this.rooms.get(`${ab.key}:${chatId}`)?.running; }
 
+  /** The messages told they arrived, by room and message id. */
+  private signs = new Map<string, Promise<boolean>>();
+
+  /**
+   * A room message reached its agent: the 👀 on it, before any model runs, whoever wrote it, so no
+   * sign means it did not arrive. `late`: its thread hears that too. A reaction that does not land
+   * is said in words. Once per message (a failed one may be tried again); a silenced person gets none.
+   */
+  received(c: RoomCarrier, m: { personId?: string; msgId?: string; thread?: string; lang?: RoomLang | null; late?: boolean }): Promise<boolean> {
+    const { msgId } = m;
+    if (!msgId || !c.live()) return Promise.resolve(false);
+    const key = `${this.keyOf(c)}:${msgId}`;
+    const have = this.signs.get(key);
+    if (have) return have;
+    const says = roomSays(m.lang);
+    const sign = (async () => {
+      if (m.personId && !c.isOwner(m.personId) && (await this.personNow(c, m.personId)).status === 'silent') return true;
+      const landed = await c.react(msgId).catch(() => false);
+      if (m.late) return (await c.line(says.arrivedLate, m.thread)) || landed;
+      return landed || c.line(says.started, m.thread);
+    })().catch(() => false);
+    this.signs.set(key, sign);
+    if (this.signs.size > SIGNS_MAX) { const first = this.signs.keys().next().value; if (first !== undefined) this.signs.delete(first); }
+    void sign.then((ok) => { if (!ok && this.signs.get(key) === sign) this.signs.delete(key); });
+    return sign;
+  }
+
   /** One addressed Telegram message (G1 already passed: a permitted group, not a stranger, addressed). */
   onMessage(ab: ActiveBinding, chatId: number, msg: Obj): void {
     const from = msg.from as { id: number; first_name?: string; last_name?: string; username?: string } | undefined;
@@ -389,12 +418,15 @@ export class RoomRunner {
     if (!from) return;
     const c = this.tg(ab, chatId);
     const voice = msg.voice as VoiceNote | undefined;
+    const sentAt = Number(msg.edit_date ?? msg.date) * 1000;
+    const arrived = { personId: tgPerson(from.id), ...(typeof msg.message_id === 'number' ? { msgId: String(msg.message_id) } : {}), lang: roomLang(text), late: sentAt > 0 && this.hub.now() - sentAt > ROOM_LATE_MS };
     // His own message (his bound Telegram id, never a name): his Super's turn, never the room agent's.
-    if (from.id === ab.binding.userId) { this.own(c, msg, from); return; }
+    if (from.id === ab.binding.userId) { void this.received(c, arrived); this.own(c, msg, from); return; }
     const who: Who = { authorId: from.id, author: authorLabel(from), personId: tgPerson(from.id), ...(typeof msg.message_id === 'number' ? { msgId: String(msg.message_id) } : {}) };
     // A member's voice note (a reply to the bot) is heard into the turn (D4); never kept anywhere.
-    if (!text.trim() && voice?.file_id) { this.queue(c, { ...who, voice }); return; }
+    if (!text.trim() && voice?.file_id) { void this.received(c, arrived); this.queue(c, { ...who, voice }); return; }
     if (!text.trim()) return;
+    void this.received(c, arrived);
     const lang = roomLang(text);
     this.noteLang(c, lang);
     this.queue(c, { ...who, text: text.trim(), lang });
@@ -736,8 +768,6 @@ export class RoomRunner {
     const said = batch.map((l) => l.text).join('\n');
     const failed = (n: NoAnswer, attempt: number) => (this.deps.log ?? ((l: string) => console.warn(l)))(noAnswerLine({ agent: ab.target, room: String(c.key) }, n, attempt, said));
     if (!brainReal) { failed({ why: 'brain-path' }, 1); await this.passOn(c, personId, batch, grant); return; }
-    // The room sees it was heard (owner 2026-12-24). Not landed: nothing is said, as before.
-    if (last.msgId) void c.react(last.msgId).catch(() => false);
     const typing = setInterval(() => { c.typing(); }, TYPING_EVERY_MS);
     typing.unref?.();
     c.typing();
@@ -1839,15 +1869,15 @@ export class RoomRunner {
     return domainNames((req.check?.named ?? []).flatMap((d): GrantId[] => (isGrantId(d) ? [d] : [])), lang);
   }
 
-  /** Once per request, a reaction on the message says it started; only when it does not land is it
-   *  said in words. His press on a card is said (the asker waited for it); a question the room agent
+  /** Once per request, the sign placed when the message arrived says it started (`received`). His press on a card is said (the asker waited for it); a question the room agent
    *  could not answer hears that it was passed on. */
   private async sayStarted(c: RoomCarrier, req: RoomRequest, owner: string): Promise<void> {
     this.patchRequest(c, req.id, (q) => { q.started = true; });
     const lang = keptLang(req);
     if (req.yes?.card) await c.line(roomSays(lang).approved(owner), req.thread);
     else if (req.unanswered) await c.line(roomSays(lang).passedOn(owner, !!req.thread), req.thread);
-    else if (!(req.msgId && await c.react(req.msgId).catch(() => false))) await c.line(roomSays(lang).started, req.thread);
+    else if (req.msgId) await this.received(c, req);
+    else await c.line(roomSays(lang).started, req.thread);
   }
 
   /** His yes no longer stands: a person silenced or deleted gets nothing and nobody is asked; a
@@ -1894,7 +1924,9 @@ export class RoomRunner {
     const notice = now.ownNoticed !== true;
     if (notice) now.ownNoticed = true;
     writeRoom(ab.scope, ab.target, now, this.hub.home);
-    if (!(cur.msgId && await c.react(cur.msgId).catch(() => false))) await c.line(roomSays(lang).started, cur.thread);
+    // The sign placed when the message arrived says it started (`received`; once per message).
+    if (cur.msgId) await this.received(c, cur);
+    else await c.line(roomSays(lang).started, cur.thread);
     if (notice) await c.line(roomSays(lang).ownVisible, cur.thread);
     this.inFlight.delete(requestId);
     // Answered: the next waiting request is asked now (D9), never left behind a later one.

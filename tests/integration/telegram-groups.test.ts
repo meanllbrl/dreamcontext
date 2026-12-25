@@ -977,6 +977,19 @@ describe('the owner in his own group (owner 2026-11-19: "ben oyum ya zaten niye 
     expect(reactions()[0].params.message_id).toBe((m.message as { message_id: number }).message_id);
   });
 
+  it('a member hears it arrived before any model runs, and a message that came late says so (slack-gec-gorme)', async () => {
+    let free = () => {};
+    gate = new Promise<void>((r) => { free = r; });
+    const m = groupMsg(CAN, 'bugünkü rapor nerede?', { at: true });
+    const late = groupMsg(CAN, 'dünkü rapor nerede?', { at: true, extra: { date: sentAt() - 600 } });
+    tg.push(TOKEN, m);
+    tg.push(TOKEN, late);
+    const id = (x: Record<string, unknown>) => (x.message as { message_id: number }).message_id;
+    await vi.waitFor(() => expect(reactions().map((r) => r.params.message_id)).toEqual([id(m), id(late)]), { timeout: 5000 });
+    await vi.waitFor(() => expect(groupTexts().filter((t) => t === 'Mesajın bana geç ulaştı, şimdi gördüm.')).toHaveLength(1), { timeout: 5000 });
+    free();
+  });
+
   it('his question in the group is a turn of the SAME Super session as his private chat (same tools and MCP servers), even a plain question', async () => {
     const sent = superListens();
     tg.push(TOKEN, groupMsg(OWNER, 'dünkü funnel verisi ne durumda?', { at: true }));

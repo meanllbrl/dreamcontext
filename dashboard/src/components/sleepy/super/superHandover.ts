@@ -604,14 +604,14 @@ const EVENT_STATES: Readonly<Record<string, EventJobState>> = {
 /** Server kinds with no line of a job's own; `automation` alone, and a session's own turns, have theirs. */
 export const SILENT_KINDS: ReadonlySet<string> = new Set([
   'recap', 'handover', 'fresh', 'automation', 'approval', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine',
-  'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result',
+  'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result', 'pool',
 ]);
 export function eventStateOf(kind: string): EventJobState | null {
   return Object.hasOwn(EVENT_STATES, kind) ? EVENT_STATES[kind] : null;
 }
 
 /** Turns whose own rule says there is nothing to tell him (a job the server resumes, a debt asked again, a member told to close its job). */
-const BOOKKEEPING_KINDS: ReadonlySet<string> = new Set(['owed', 'restarted', 'parked', 'nudge']);
+const BOOKKEEPING_KINDS: ReadonlySet<string> = new Set(['owed', 'restarted', 'parked', 'nudge', 'pool']);
 
 /**
  * May the short words written in this turn fold away? Under a line, yes: the line leads to them.

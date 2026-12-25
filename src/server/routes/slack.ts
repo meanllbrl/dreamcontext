@@ -179,6 +179,8 @@ const mute: Handler = async (req, res, _p, contextRoot) => {
     const rooms = hub.tg.rooms;
     if (rooms) for (const c of hub.carriersOf(scope, target)) if (c.key === `slack-${channel}`) rooms.stopRoom(c);
   }
+  const was = readSlackApps(scope).apps?.agents[target]?.muted.includes(channel);
+  if (!muted && was) hub?.unmuted(scope, target, channel);
   if (!setMuted(scope, target, channel, muted)) { sendError(res, 404, 'unknown_agent', 'This agent is not in Slack.'); return; }
   sendJson(res, 200, { ok: true });
 };

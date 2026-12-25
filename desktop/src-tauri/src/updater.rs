@@ -20,6 +20,11 @@
 //! endpoint, exactly as before. Both URLs are compiled in: the record can only pick between
 //! them, never name one. Both feeds are checked against the same pubkey, and only a strictly
 //! higher version installs, so leaving Beta never downgrades.
+//!
+//! "Higher" means higher than the running version AND than the bundle on disk: an app left open
+//! for days is older than what a local install or `dreamcontext app update` put there meanwhile
+//! (2026-12-25: a running 0.50.11 wrote 0.50.22 over an installed 0.50.23). The disk is read when
+//! an update is found and again right before the write.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -164,6 +169,82 @@ fn opted_out(home: Option<&Path>) -> bool {
     off("DREAMCONTEXT_APP_AUTO_UPDATE") || off("DREAMCONTEXT_VERSION_CHECK") || home.is_some_and(persisted_opt_out)
 }
 
+/// The version of the installed app this process would replace. None when it cannot be read (the
+/// app is missing or broken): the update then goes on, so a broken install can repair itself.
+fn version_on_disk() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return bundle_version(&crate::app_manifest::bundle_of(&std::env::current_exe().ok()?)?);
+    #[cfg(windows)]
+    return crate::win::installed_version();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    None
+}
+
+/// `CFBundleShortVersionString` of a bundle that still has the executable it names.
+#[cfg(target_os = "macos")]
+fn bundle_version(app: &Path) -> Option<String> {
+    let contents = app.join("Contents");
+    let info = plist::Value::from_file(contents.join("Info.plist")).ok()?;
+    let text = |key: &str| info.as_dictionary()?.get(key)?.as_string();
+    if !contents.join("MacOS").join(text("CFBundleExecutable")?).is_file() {
+        return None;
+    }
+    text("CFBundleShortVersionString").filter(|v| crate::node_runtime::is_version_name(v)).map(str::to_string)
+}
+
+/// The version on disk when it is the published one or newer, so nothing may be written over it.
+fn kept_on_disk(on_disk: Option<String>, published: &str) -> Option<String> {
+    on_disk.filter(|v| crate::node_runtime::version_at_least(v, published))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Install {
+    Written,
+    /// The disk already holds this version, the published one or newer: nothing was written.
+    Kept(String),
+    Failed(String),
+}
+
+/// Run `write` unless the disk, read at this moment, already holds `published` or newer: a local
+/// install can land while the update downloads, or while it waits for the app to quit.
+fn install_over_older(
+    published: &str,
+    on_disk: impl FnOnce() -> Option<String>,
+    write: impl FnOnce() -> Result<(), String>,
+) -> Install {
+    if let Some(v) = kept_on_disk(on_disk(), published) {
+        return Install::Kept(v);
+    }
+    match write() {
+        Ok(()) => Install::Written,
+        Err(e) => Install::Failed(e),
+    }
+}
+
+fn log_kept(on_disk: &str, published: &str) {
+    crate::applog::log(&format!("[updater] {published} not installed: {on_disk} is already on disk; it starts on the next launch"));
+}
+
+fn notify_ready<R: Runtime>(app: &AppHandle<R>, version: &str) {
+    let _ = app
+        .notification()
+        .builder()
+        .title(format!("dreamcontext-beta {version} is ready"))
+        .body("Quit and reopen the app to start the new version.")
+        .show();
+}
+
+/// The disk is ahead of this process, so only a restart is missing. Said once per version: the
+/// check comes back every six hours.
+fn notify_kept<R: Runtime>(app: &AppHandle<R>, on_disk: String) {
+    static TOLD: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    let Ok(mut told) = TOLD.lock() else { return };
+    if told.as_deref() != Some(on_disk.as_str()) {
+        notify_ready(app, &on_disk);
+        *told = Some(on_disk);
+    }
+}
+
 /// Start the background check loop. A no-op in any build CI did not mark.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     if !compiled_in() {
@@ -265,6 +346,11 @@ async fn check_and_install<R: Runtime>(app: &AppHandle<R>, channel: Channel, rec
         }
     };
     let version = update.version.clone();
+    if let Some(on_disk) = kept_on_disk(version_on_disk(), &version) {
+        log_kept(&on_disk, &version);
+        notify_kept(app, on_disk);
+        return false;
+    }
     crate::applog::log(&format!("[updater] {version} is available; downloading"));
     #[cfg(not(windows))]
     {
@@ -275,20 +361,24 @@ async fn check_and_install<R: Runtime>(app: &AppHandle<R>, channel: Channel, rec
                 return false;
             }
         };
-        // The app stays open on the old version: its bundle must outlive the swap.
+        // The app stays open on the old version: its bundle must outlive the swap. Before the
+        // last look at the disk, so nothing slow stands between that look and the write.
         #[cfg(target_os = "macos")]
         crate::running_copy::keep_before_update();
-        if let Err(e) = update.install(bytes) {
-            crate::applog::log(&format!("[updater] {version} failed to install: {e}"));
-            return false;
+        match install_over_older(&version, version_on_disk, || update.install(bytes).map_err(|e| e.to_string())) {
+            Install::Written => {}
+            Install::Kept(on_disk) => {
+                log_kept(&on_disk, &version);
+                notify_kept(app, on_disk);
+                return false;
+            }
+            Install::Failed(e) => {
+                crate::applog::log(&format!("[updater] {version} failed to install: {e}"));
+                return false;
+            }
         }
         crate::applog::log(&format!("[updater] {version} installed; it starts on the next launch"));
-        let _ = app
-            .notification()
-            .builder()
-            .title(format!("dreamcontext-beta {version} is ready"))
-            .body("Quit and reopen the app to start the new version.")
-            .show();
+        notify_ready(app, &version);
     }
     #[cfg(windows)]
     {
@@ -341,8 +431,12 @@ pub fn install_parked_on_exit() {
         if let Some((update, bytes)) = parked {
             let version = update.version.clone();
             let reopen = RESTARTING.load(std::sync::atomic::Ordering::Relaxed);
-            if let Err(e) = update.restart_after_install(reopen).install(bytes) {
-                crate::applog::log(&format!("[updater] {version} failed to start its installer: {e}"));
+            match install_over_older(&version, version_on_disk, || {
+                update.restart_after_install(reopen).install(bytes).map_err(|e| e.to_string())
+            }) {
+                Install::Written => {}
+                Install::Kept(on_disk) => log_kept(&on_disk, &version),
+                Install::Failed(e) => crate::applog::log(&format!("[updater] {version} failed to start its installer: {e}")),
             }
         }
     }
@@ -361,6 +455,73 @@ mod tests {
 
     fn mac_state(home: &Path, raw: &str) {
         std::fs::write(home.join(".dreamcontext").join("handsfree-mac").join("state.json"), raw).unwrap();
+    }
+
+    #[test]
+    fn the_published_or_a_newer_version_on_disk_is_kept() {
+        let disk = |v: &str| Some(v.to_string());
+        assert_eq!(kept_on_disk(disk("0.50.23"), "0.50.22"), disk("0.50.23"));
+        assert_eq!(kept_on_disk(disk("0.50.22"), "0.50.22"), disk("0.50.22"));
+        assert_eq!(kept_on_disk(disk("0.50.9"), "0.50.22"), None, "numbers, not text");
+        assert_eq!(kept_on_disk(None, "0.50.22"), None, "an unreadable app is replaced");
+    }
+
+    #[test]
+    fn the_write_runs_only_over_an_older_or_unreadable_app() {
+        let run = |on_disk: Option<&str>| {
+            let mut wrote = false;
+            let out = install_over_older("0.50.22", || on_disk.map(str::to_string), || {
+                wrote = true;
+                Ok(())
+            });
+            (out, wrote)
+        };
+        assert_eq!(run(Some("0.50.23")), (Install::Kept("0.50.23".into()), false));
+        assert_eq!(run(Some("0.50.22")), (Install::Kept("0.50.22".into()), false));
+        assert_eq!(run(Some("0.50.11")), (Install::Written, true));
+        assert_eq!(run(None), (Install::Written, true));
+        assert_eq!(install_over_older("0.50.22", || None, || Err("x".into())), Install::Failed("x".into()));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn fake_app(root: &Path, version: &str) -> PathBuf {
+        let app = root.join("X.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        std::fs::write(app.join("Contents/MacOS/x"), "code").unwrap();
+        std::fs::write(
+            app.join("Contents/Info.plist"),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>x</string><key>CFBundleShortVersionString</key><string>{version}</string></dict></plist>"#
+            ),
+        )
+        .unwrap();
+        app
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_local_install_that_lands_during_the_download_is_not_overwritten() {
+        let h = home("race");
+        let app = fake_app(&h, "0.50.11");
+        assert_eq!(kept_on_disk(bundle_version(&app), "0.50.22"), None, "the check starts: the update is newer");
+        fake_app(&h, "0.50.23");
+        let out = install_over_older("0.50.22", || bundle_version(&app), || panic!("wrote over a newer app"));
+        assert_eq!(out, Install::Kept("0.50.23".into()));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_missing_or_broken_app_has_no_version() {
+        let h = home("broken");
+        assert_eq!(bundle_version(&h.join("Gone.app")), None);
+        let app = fake_app(&h, "0.50.23");
+        assert_eq!(bundle_version(&app).as_deref(), Some("0.50.23"));
+        std::fs::remove_file(app.join("Contents/MacOS/x")).unwrap();
+        assert_eq!(bundle_version(&app), None, "no executable");
+        let app = fake_app(&h, "not a version");
+        assert_eq!(bundle_version(&app), None);
+        std::fs::write(app.join("Contents/Info.plist"), "<plist").unwrap();
+        assert_eq!(bundle_version(&app), None);
     }
 
     #[test]

@@ -146,7 +146,7 @@ export function slackIdentityBlock(input: { contextRoot: string; slug: string; a
   if (!app) return '';
   const places = input.post.filter((p) => p.startsWith('slack:'));
   return [
-    `SLACK: you have your own Slack app, "${app.name}". A Slack MCP tool posts under the OWNER's own Slack account, in his name, never yours: do not use one to post this routine's result or to speak as yourself. One that writes is stopped before it runs, unless this routine's approved prompt asks for a message in the owner's own name.`,
+    `SLACK: you have your own Slack app, "${app.name}". A Slack MCP tool posts under the OWNER's own Slack account, in his name, never yours: do not use one to post this routine's result or to speak as yourself. One that writes is stopped before it runs, unless this routine's approved prompt asks for a message in the owner's own name, in any wording.`,
     places.length
       ? `Your result reaches ${places.join(', ')} through your own app by itself when the run ends: just write it.`
       : `This routine posts to no Slack channel yet. To send its result through your own app, set it with \`dreamcontext automations edit ${input.slug} --post slack:<channel id>\` (the owner approves it on its card once); never post it with a Slack MCP tool meanwhile.`,

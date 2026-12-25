@@ -1119,7 +1119,7 @@ rides its own one-item turn; the post and thread are quoted as data. `thread` na
 hand-off and its intent; `owner` is his relayed words. It stays open (delivered, `acceptedAt` once
 its turn ended = on it) until the Super's `threads reply` closes it (`closeThreadJob`).
  */
-export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result', 'start-failed'] as const;
+export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result', 'start-failed', 'pool'] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
 
 /** A thread-job's hand-off id. (Its post ref's shape is `splitRef` in threads/ref-shape.ts, the one
@@ -1649,9 +1649,8 @@ export function parseWorkOrigin(raw: unknown): SuperWorkOrigin | null {
   return typeof raw === 'string' && WORK_ORIGIN_RE.test(raw) ? raw as SuperWorkOrigin : null;
 }
 
-/** A member Super's live children (the owner's brief: at most two at once; more wait in its pool). */
-export const MAX_MEMBER_LIVE_CHILDREN = 2;
-/** The vault-wide ceiling: every super record's live children together (a safety bound). */
+/** The vault-wide ceiling: every super record's live children together (a safety bound). A
+ *  member has no cap of its own (owner 2026-12-25: no count caps). */
 export const MAX_VAULT_LIVE_CHILDREN = 15;
 /** Open `request` items one member's queue may hold (`team ask` answers 429 `member_queue_full`). */
 export const MAX_OPEN_REQUESTS = 20;

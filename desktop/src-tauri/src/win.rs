@@ -103,6 +103,29 @@ pub(crate) fn write_app_manifest(home: &Path) {
     let _ = std::fs::write(&file, format!("{text}\n"));
 }
 
+/// The version NSIS recorded for the installed app: `DisplayVersion` of the per-user uninstall
+/// entry, the same one the CLI reads (`readWindowsInstall`, src/lib/app-windows.ts).
+pub(crate) fn installed_version() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let out = std::process::Command::new(PathBuf::from(root).join("System32").join("reg.exe"))
+        .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\dreamcontext-beta", "/v", "DisplayVersion"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    display_version(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `    DisplayVersion    REG_SZ    0.50.23` → `0.50.23`.
+fn display_version(reg_output: &str) -> Option<String> {
+    reg_output.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        let named = words.next() == Some("DisplayVersion") && words.next() == Some("REG_SZ");
+        words.next().filter(|v| named && crate::node_runtime::is_version_name(v)).map(str::to_string)
+    })
+}
+
 /// The npm-global CLI entry, if installed: `%APPDATA%\npm\node_modules\dreamcontext\dist\index.js`.
 pub(crate) fn global_cli_entry() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
@@ -131,6 +154,14 @@ pub(crate) fn focus_existing(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_installed_version_from_reg_output() {
+        let out = "\r\nHKEY_CURRENT_USER\\Software\\X\r\n    DisplayVersion    REG_SZ    0.50.23\r\n\r\n";
+        assert_eq!(display_version(out).as_deref(), Some("0.50.23"));
+        assert_eq!(display_version(""), None);
+        assert_eq!(display_version("    DisplayVersion    REG_SZ    unknown"), None);
+    }
 
     #[test]
     fn plain_path_strips_only_the_verbatim_prefix() {

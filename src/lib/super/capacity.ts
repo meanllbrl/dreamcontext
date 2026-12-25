@@ -9,7 +9,7 @@ import type { MacThermalState } from '../handsfree/mac/contract.js';
 import { heavyLimitFor, parseVmStat, readBagMode, readHeatLevel } from '../heat.js';
 
 export { parseVmStat };
-import { MAX_LIVE_CHILDREN, MAX_MEMBER_LIVE_CHILDREN, MAX_VAULT_LIVE_CHILDREN, type SuperState } from './types.js';
+import { MAX_LIVE_CHILDREN, MAX_VAULT_LIVE_CHILDREN, type SuperState } from './types.js';
 import { listMemberSupers, readSuperState, superIdOfMember, superWorktreeRoot, type SanitizeOpts } from './store.js';
 
 /**
@@ -429,14 +429,10 @@ export function liveChildren(state: SuperState, now = Date.now()): string[] {
   });
 }
 
-/** One super's own cap (plan-r10 1): the project's Super 15, a member's Super 2. */
-export function superChildCap(state: Pick<SuperState, 'member'>): number {
-  return state.member ? MAX_MEMBER_LIVE_CHILDREN : MAX_LIVE_CHILDREN;
-}
-
 /**
- * May `super delegate` start one more child? Adoption never asks this. Two caps (plan-r10 1): the
- * super's own (`superChildCap`), and, when `vaultLive` is given, the vault-wide safety ceiling: the
+ * May `super delegate` start one more child? Adoption never asks this. Two bounds, the same for
+ * main's Super and a member's: MAX_LIVE_CHILDREN of its own, and, when `vaultLive` is given, the
+ * vault-wide safety ceiling: the
  * live children of EVERY super record of the vault together (a young unregistered child counts:
  * read from the records, `liveChildren`) stay at most MAX_VAULT_LIVE_CHILDREN.
  */
@@ -444,7 +440,7 @@ export function delegationAllowed(state: SuperState, now = Date.now(), vaultLive
   ok: boolean; live: number; max: number; vaultLive: number; vaultMax: number; bound: 'own' | 'vault' | null;
 } {
   const live = liveChildren(state, now).length;
-  const max = superChildCap(state);
+  const max = MAX_LIVE_CHILDREN;
   const vault = vaultLive ?? live;
   const bound = live >= max ? 'own' : vaultLive !== undefined && vault >= MAX_VAULT_LIVE_CHILDREN ? 'vault' : null;
   return { ok: bound === null, live, max, vaultLive: vault, vaultMax: MAX_VAULT_LIVE_CHILDREN, bound };
