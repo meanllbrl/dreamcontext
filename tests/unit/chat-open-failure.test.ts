@@ -157,6 +157,9 @@ afterAll(async () => {
   process.chdir(cwd);
   await new Promise<void>((r) => server.close(() => r()));
   rmSync(home, { recursive: true, force: true });
+  // A child's "start failure not recorded" warning can land after the last test; one that reaches
+  // vitest while the worker closes fails the whole run. The worker dies with this file.
+  console.warn = () => { /* this file is over */ };
 });
 beforeEach(async () => {
   broken.at = '';
