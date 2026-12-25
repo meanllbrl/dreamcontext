@@ -83,8 +83,8 @@ export async function startChildHeadless(o: HeadlessChildOpts): Promise<Headless
   const sessionId = o.resumeId ?? o.sessionId ?? randomUUID();
   if (o.resumeId && findLiveChat(o.resumeId)) return { ok: true, sessionId };
   if (o.resumeId) {
-    // A copy an earlier server left running this conversation is waited for, never ended, as a
-    // window's resume does (orphan-chats.ts): one conversation never has two writers.
+    // A copy an earlier server left running this conversation is waited for (ended only when its
+    // turn is over), as a window's resume does (orphan-chats.ts): one conversation never has two writers.
     if (!(await awaitTwinsGone(contextRoot, o.resumeId, '', HEADLESS_TWIN_WAIT_MS))) {
       appendOpenLog('child_headless_failed', { session: o.resumeId.slice(0, 8), refusal: 'earlier_copy_running' }, o.home);
       return { ok: false, why: 'an earlier copy of it is still running' };

@@ -42,6 +42,10 @@ import { listVaults } from '../../lib/vaults.js';
 import { appPongFrame, HOLDER_PROBE_MS, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER, PAGE_PARAM, REATTACH_EVICT, REATTACH_PASSIVE, SUPER_STAGE_FRAME, type ChatTailWire, type LiveChatWire } from '../../lib/handsfree/mac/contract.js';
 import { cutProcessGroups } from '../../lib/automations/runner.js';
 import { awaitTwinsGone, noteOwnChatStart } from '../orphan-chats.js';
+import { takeCut } from '../orphan-close.js';
+import { currentLaunchToken } from '../desktop-server-file.js';
+import { keepWindowKey } from '../window-keys.js';
+import { WINDOW_SERVER_ENV } from '../../lib/window-hello.js';
 import { readMemoryPressure } from '../../lib/heat.js';
 import { lateRound } from '../../lib/handsfree/mac/late-round.js';
 import { ANSWERS_SAID, forgetSay, plainSay, repeatedSay, takeSay } from '../../lib/handsfree/mac/said.js';
@@ -135,7 +139,7 @@ import {
 } from '../../lib/claude-account-switch.js';
 import { isCliOwnLine, readLimitSignal, type LimitSignal } from '../../lib/claude-limit-signal.js';
 import { clearSignedOut, isAuthFailureFrame, recordSignedOut } from '../../lib/claude-signed-out.js';
-import { dropFromOutbox } from '../../lib/super/outbox.js';
+import { BACKGROUND_CUT_TEXT, RESUME_TEXT, dropFromOutbox, keepWorkAcrossRelaunch } from '../../lib/super/outbox.js';
 import { clipLine, firstLineOf, lastLineOf } from '../../lib/super/last-line.js';
 import { clearAccountRejection, readAccountRejections, recordAccountRejection } from '../../lib/claude-limit-rejections.js';
 import { meterEndsRefusal, meterShowsRoomSince, readUsageMeter, readUsageMeterFrame, recordUsageMeter } from '../../lib/claude-usage-meter.js';
@@ -2655,7 +2659,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
       if (!adoptable) await awaitResumeHandoff(join(projectRoot, '_dream_context'), resumeId);
       // A conversation this server does not hold may still be running in a child a previous
       // server left behind: the spawn below waits until it ended, so it is the only writer.
-      // It is waited for, never ended (orphan-chats.ts): one look, and while it runs this open is
+      // It is waited for, ended only when its turn is over (orphan-chats.ts): one look, and while it runs this open is
       // refused at once; the window's reconnect backoff (1-30 s) is the wait, so no open is held
       // past the client's 15 s connect timeout (review r2).
       if (!adoptable && (resumeId || sessionId) && !(await awaitTwinsGone(join(projectRoot, '_dream_context'), resumeId, sessionId, WINDOW_TWIN_WAIT_MS, { lookMs: WINDOW_LOOK_MS, newGoesAhead: true }))) {
@@ -4202,7 +4206,7 @@ function openChatSession(
   const ordinaryWork = superCrewEnv === '1' && !bridgeCommand && !adapterChat && !app && !scopedCard && !card && !isAssistant
     && spawnModeAt >= 0 && ordinaryWorkMode(argv[spawnModeAt + 1]);
   const ordinaryRoots = ordinaryWork ? linkedWritableRoots(projectRoot) : [];
-  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), DREAMCONTEXT_WINDOW_KEY_MISSING: windowKeyMissing ? '1' : '', DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(firstReadEnv ? { [FIRST_READ_ENV]: '1' } : {}), ...spawnProfileEnv(spawnProfile, idArg), [SPAWN_MODEL_ENV]: bridgeTool && !claudeEngineTool(bridgeTool) ? '' : spawnModel || '', ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && !claudeEngineTool(bridgeTool) ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
+  const childEnv = { PATH: claudeAwarePath(), ...CHAT_QUESTION_ENV, ...tabEnv, ...deferredEnv, ...(windowControl?.env ?? {}), [WINDOW_SERVER_ENV]: windowControl && currentLaunchToken() ? 'desktop' : '', DREAMCONTEXT_WINDOW_KEY_MISSING: windowKeyMissing ? '1' : '', DREAMCONTEXT_CHAT_TAB: isAssistant || card ? '' : '1', DREAMCONTEXT_TEAM_ROUTE: teamRoute, [SUPER_CREW_ENV]: superCrewEnv, [MEMBER_SUPER_ENV]: memberSuperEnv, [MEMBER_CREW_ENV]: memberCrewEnv, ...(firstReadEnv ? { [FIRST_READ_ENV]: '1' } : {}), ...spawnProfileEnv(spawnProfile, idArg), [SPAWN_MODEL_ENV]: bridgeTool && !claudeEngineTool(bridgeTool) ? '' : spawnModel || '', ...(isAssistant ? opts.assistantEnv ?? {} : {}), ...recallEnv, ...storeMcp.env, ...launchRef.env, ...(envelope?.env ?? {}), ...(app?.env ?? {}), ...ecoPlusKeepEnv(bridgeTool && !claudeEngineTool(bridgeTool) ? null : spawnModel, ecoPlusDefault()) } as Record<string, string | undefined>;
   // An app chat's hook and listed verbs call `dreamcontext` with no login-shell PATH behind them.
   if (app) childEnv.PATH = cliAwarePath(childEnv.PATH ?? '');
   // On the app's own Node the CLI lives only in its launcher folder: every chat's hooks need it.
@@ -4227,6 +4231,12 @@ function openChatSession(
     // inherited can never leak into another mode; the Assistant has no tab to name.
     env: spawnEnv,
   });
+
+  // Who this chat's window token speaks for, kept for the server after this one: should this server
+  // die hard, the process lives on and its `super`/`window` verbs must reach the next (window-keys.ts).
+  const forgetWindowKey = windowControl && child.pid && currentLaunchToken() && vaultName && pinId && pinned
+    ? keepWindowKey(windowControl.token, { vault: vaultName, contextRoot, sessionId: chatRegistryId, mode, ...(isSuper ? { superId: opts.agent ? superIdOfMember(opts.agent) : 'main' as const } : {}), pid: child.pid })
+    : () => { /* no key to keep */ };
 
   // Every chat but the Assistant's own is listed in the Assistant's chat registry, its status
   // derived from the frames this bridge already parses (see chat-registry.ts). A resumed
@@ -6026,6 +6036,7 @@ function openChatSession(
       // A respawn in place hands the notch's surface to its successor on the same socket.
       () => { if (!handedOff) disposeSurface(); },
       () => windowControl?.release(),
+      () => forgetWindowKey(),
       () => detachInbox(),
       () => unlistenAutonomy(),
       () => unlistenLevel(),
@@ -8352,8 +8363,24 @@ function openChatSession(
     }, INTERRUPT_WATCHDOG_MS);
   }
 
+  /** An earlier server's process of this conversation was closed for it to go on (orphan-close.ts):
+   *  the agent is told what stopped with it, in a turn of the server's, so it picks its work up. */
+  function tellCut(): void {
+    const cut = bridgeTool || !(handleable || isSuper) ? null : takeCut(ledgerKeys());
+    if (!cut) return;
+    const text = cut === 'background' ? BACKGROUND_CUT_TEXT : RESUME_TEXT;
+    const childOf = superChildPane && pinId ? keyOfRef(superOfChild(pinId)) : null;
+    if (childOf) {
+      void keepWorkAcrossRelaunch(childOf, [pinId], Date.now(), text).catch((err) => console.warn(`[super outbox] cut notice failed: ${(err as Error).message}`));
+      return;
+    }
+    turnNotes.noteServerTurn(text);
+    onWsMessage(serverBuiltFrame({ type: 'user', text }, 'crew-server-turn'));
+  }
+
   bindSocket();
   opts.onAccepted?.();
+  tellCut();
 }
 
 // ─── Transcript history (GET /api/agent/chat-history) ─────────────────────────────────

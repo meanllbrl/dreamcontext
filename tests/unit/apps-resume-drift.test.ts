@@ -20,7 +20,7 @@ const GUARDED: Record<string, RegExp> = {
 /** Their ids are tool threads, the flag is another program's, or (claude-launch) the file only names it to refuse it. */
 const NOT_A_CLAUDE_RESUME = new Set([
   'src/lib/claude-launch.ts',
-  'src/server/orphan-chats.ts', 'src/cli/commands/tasks.ts', 'src/cli/commands/brain.ts', 'src/cli/commands/t3-chat.ts', 'src/lib/task-objection.ts',
+  'src/server/orphan-chats.ts', 'src/server/orphan-close.ts', 'src/cli/commands/tasks.ts', 'src/cli/commands/brain.ts', 'src/cli/commands/t3-chat.ts', 'src/lib/task-objection.ts',
   'src/lib/t3-bridge/spawn.ts', 'src/lib/t3-bridge/headless-envelope.ts',
   // The argv vocabulary C7 reads (a list of flag names), never a resume.
   'src/lib/agent-runtime/core/surface-policy.ts',

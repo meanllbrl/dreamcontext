@@ -199,6 +199,8 @@ export function isServerTurnText(text: string): boolean {
 export const SERVER_CONTINUATION_OPENINGS = [
   'The usage limit that stopped this chat has reset.',
   '[dreamcontext] The app was restarted while you were',
+  '[dreamcontext] Your session ended while your background work',
+  '[dreamcontext] The app closed your session to free memory',
   '[server] ',
   '[secret submitted',
   'Checklist: ',

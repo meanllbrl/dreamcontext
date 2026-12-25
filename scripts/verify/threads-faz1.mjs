@@ -227,7 +227,7 @@ async function main() {
         : mk;
       if (ps.status === 0) console.log('  · routine post written through `automations post --title --kind --channel`');
       else console.log(`  · WARN routine post not written (not counted): ${(ps.stderr || ps.stdout).slice(0, 300)}`);
-      // The two oldest are read already: the "New" line sits above today's posts.
+      // The two oldest are read, so S2 sees read and unread posts side by side.
       for (const ref of [refs.member, refs.lhReport]) {
         const r = await ownerFetch(page, 'POST', '/threads/read', { ref });
         check(`POST /api/threads/read marks ${ref.split(':')[0]}'s older post read`, r.status === 200, JSON.stringify(r));
@@ -249,7 +249,8 @@ async function main() {
       check('All lists the Super\'s release note', await until(page, async () => (await postCard(page, SUPER_TITLE).count()) === 1, 15000));
       check('…and lighthouse\'s report (cross-project)', (await postCard(page, 'Search quality check').count()) === 1);
       check('…and the post once stored as a Priority question, plain, with no "Needs your yes"', (await page.locator('[data-testid="threads-post"]:not([data-priority])').filter({ hasText: 'Raise the trial price' }).count()) === 1 && !/Needs your yes/i.test(await page.locator('body').innerText()));
-      check('the "New" line shows above the unread posts', (await page.locator('[data-testid="threads-new-line"]').count()) === 1);
+      // None of the unread posts is one that counts for him (the old question is an ordinary post now).
+      check('no "New" line: nothing left unread counts for him', (await page.locator('[data-testid="threads-new-line"]').count()) === 0);
       check('the channel column lists engineering, design and growth', (await page.locator('[data-testid="threads-channel-engineering"]').count()) === 1
         && (await page.locator('[data-testid="threads-channel-design"]').count()) === 1 && (await page.locator('[data-testid="threads-channel-growth"]').count()) === 1);
       await applyTheme(page, 'dark');

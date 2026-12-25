@@ -14,7 +14,7 @@ import { AUTH_CONTINUE_TEXT, LIMIT_CONTINUE_TEXT } from '../../src/server/routes
 import { RESET_CONTINUE_TEXT } from '../../src/lib/resume-at-reset.js';
 import { CODEX_LIMIT_CONTINUE_TEXT, toolSwitchFor } from '../../src/lib/tool-switch.js';
 import { ALLOW_TURN_HEAD, REWRITE_TURN_HEAD, OWED_PREFIX } from '../../src/lib/super/inbox.js';
-import { REASK_TEXT, RESUME_TEXT } from '../../src/lib/super/outbox.js';
+import { BACKGROUND_CUT_TEXT, REASK_TEXT, RESUME_TEXT, STEP_LEFT_TEXT } from '../../src/lib/super/outbox.js';
 import { CARD_OVERFLOW_TEXT } from '../../src/lib/assistant/chat-registry.js';
 import { buildInterruptedReport } from '../../src/lib/run-report.js';
 import { SUPER_ANSWER_PREFIX } from '../../src/lib/super/answer.js';
@@ -37,6 +37,8 @@ const SERVER_TEXTS: Array<[string, string]> = [
   ['rewrite turn', `${REWRITE_TURN_HEAD} stopped it.`],
   ['re-ask after relaunch', REASK_TEXT],
   ['resume after relaunch', RESUME_TEXT],
+  ['background work cut with its process', BACKGROUND_CUT_TEXT],
+  ['parked during a heavy step', STEP_LEFT_TEXT],
   ['card overflow', CARD_OVERFLOW_TEXT({ kind: 'question', id: 'c1' } as Parameters<typeof CARD_OVERFLOW_TEXT>[0])],
   ['interrupted run report', buildInterruptedReport('npm test')],
   ['Super answer', `${SUPER_ANSWER_PREFIX} item=q1 yes`],
@@ -78,12 +80,13 @@ describe('server texts continue (D3 rule 3)', () => {
  * entry names what that site writes and its class.
  */
 const SITES: Array<{ file: string; re: RegExp; count: number; writes: string }> = [
-  { file: 'src/server/routes/agent-chat.ts', re: /type: 'user'/g, count: 14, writes:
+  { file: 'src/server/routes/agent-chat.ts', re: /type: 'user'/g, count: 15, writes:
     'telegram injector (his words: ask) · crew server turn (sendServerTurn texts above: continuation) · owner receipt (card receipts: continuation) · '
     + 'undelivered card feedback (continuation) · spawn opening prompt (first: ask) · socket turn (his words: ask; a server-written one per its text) · '
     + 'handoff writeUserTurn (/clear: none; continue prompt: the new transcript\'s first: ask) · turn-end card feedback (continuation) · '
     + 'held texts replayed when the socket opens (ilk-mesaj-kesilme: his words, held, then sent: ask) · '
-    + 'account-switch resend (resubmit of the last ask: continuation) · window send (ask) · MCP grant receipt (continuation) · /effort (none by outcome)' },
+    + 'account-switch resend (resubmit of the last ask: continuation) · window send (ask) · MCP grant receipt (continuation) · /effort (none by outcome) · '
+    + 'an earlier process of the chat was closed (BACKGROUND_CUT_TEXT / RESUME_TEXT: continuation)' },
   { file: 'src/lib/t3-bridge/stdio.ts', re: /handle\(\{ type: 'user'/g, count: 2, writes: 'the bridge\'s queued turn (the text it was given) · Stop hook feedback (continuation)' },
   { file: 'src/server/routes/handoff-rotation.ts', re: /input\.writeUserTurn\(/g, count: 2, writes: '/clear (none) · the handoff continue prompt (first entry of the new transcript: ask)' },
   { file: 'src/lib/t3-bridge/replace-session.ts', re: /handoffContinuePrompt\(/g, count: 1, writes: 'the bridge pane\'s continue prompt (first entry of the new thread: ask)' },

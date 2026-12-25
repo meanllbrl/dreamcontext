@@ -50,7 +50,7 @@ import { startSuperSchedule } from './super-schedule.js';
 import { startResumeWaker } from './resume-waker.js';
 import { parkedSince } from './chat-park.js';
 import { armSuperOutbox } from '../lib/super/outbox.js';
-import { handleWindowCommand } from './routes/window-control.js';
+import { handleWindowCommand, handleWindowHello } from './routes/window-control.js';
 import { handleChatPanelBrowser, handleChatPanelState, handlePanelVerb } from './routes/panel.js';
 import { handleBrowserImportImport, handleBrowserImportRemove, handleBrowserImportSites, handleBrowserImportSources, handleBrowserImportState } from './routes/browser-import.js';
 import { setWindowControlBase } from '../lib/window-control.js';
@@ -412,6 +412,7 @@ import { closeMcpClients } from '../lib/apps/mcp-bridge.js';
 import { readLauncherTheme } from './routes/launcher.js';
 import { startParentDeathWatch, startVersionDriftWatch, startUpgradeReadyWatch, registerShutdownHandler, killTrackedChildren, publishDesktopServer } from './lifecycle.js';
 import { startOrphanSweep } from './orphan-sweep.js';
+import { handleEarlierCopy, handleEarlierCopyClose } from './routes/earlier-copy.js';
 import { sweepEnded } from '../lib/super/worktree-sweep.js';
 import { superWorktreeRoot } from '../lib/super/store.js';
 import { startTaskJobLoop } from './task-job-loop.js';
@@ -765,6 +766,7 @@ export function buildRouter(): Router {
   router.post('/api/assistant/ui/:verb', handleAssistantUi);
   // A project chat's agent drives its own window (dreamcontext window …); token-gated per chat.
   router.post('/api/window/:verb', handleWindowCommand);
+  router.get('/api/window/hello', handleWindowHello);
   // A normal chat's right panel (dreamcontext present): token-gated per chat; the window's doors.
   router.post('/api/panel/v/:verb', handlePanelVerb);
   router.get('/api/chat-panel/state', handleChatPanelState);
@@ -941,6 +943,9 @@ export function buildRouter(): Router {
   // Every chat child running in this process (names, never paths): the phone drawer's
   // "Mac'te açık" section. Gated by isAgentRequest like its neighbours.
   router.get('/api/agent/live-chats', handleAgentLiveChats);
+  // Why a chat waits after a server died hard, and the owner's one button for it.
+  router.get('/api/agent/earlier-copy', handleEarlierCopy);
+  router.post('/api/agent/earlier-copy/close', handleEarlierCopyClose);
   router.get('/api/agent/chat-of', handleAgentChatOf);
   // The request project's own logo, for the phone's Super rows (`<img>`, `?vault=`).
   router.get('/api/project-logo', handleProjectLogo);
@@ -1980,8 +1985,7 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         // 1.5 s after its SIGTERM: anything left for after an await below (the Mac-mode stop
         // can take seconds) was skipped, and the children lived on under launchd, writing
         // beside the next server's resumed copy. A SIGKILL from the parent still skips this;
-        // `reapOrphanCopies` (orphan-chats.ts) ends such a leftover before its conversation
-        // is resumed.
+        // the resume of its conversation then waits for such a leftover (orphan-chats.ts).
         killTrackedChildren();
         // The recall worker goes too (its `disconnect` and the shell's group signal back this up).
         shutdownRecallWorker();

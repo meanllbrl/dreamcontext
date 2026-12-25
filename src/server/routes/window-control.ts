@@ -2,7 +2,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { isLoopback } from './agent-spawn-shared.js';
 import { sanitizeModel } from '../../lib/claude-args.js';
-import { WINDOW_TOKEN_HEADER, channelFor, identityOf, sendWindowCommand } from '../../lib/window-control.js';
+import { identityOf, sendWindowCommand, tokenWhere } from '../../lib/window-control.js';
+import { NONCE_RE, helloProof, windowTokenId } from '../../lib/window-hello.js';
+import { currentLaunchToken } from '../desktop-server-file.js';
+import { callerToken } from '../window-keys.js';
 import { superIndex } from '../../lib/super/store.js';
 import { getChat, listChats } from '../../lib/assistant/chat-registry.js';
 import { noteSuperSend, takeSuperSend } from '../../lib/super/owner-wait.js';
@@ -176,11 +179,29 @@ export function omitSuperTabs(result: unknown, superTabs: ReadonlySet<string>): 
   return result;
 }
 
+/**
+ * GET /api/window/hello?id=<sha256 of a window token>&n=<nonce>: this server proves who it is
+ * before a chat sends it a token (lib/window-hello.ts). It answers with proofs only, over the port
+ * it was reached on: `token` when it knows that token, `server` when it is the app's own.
+ */
+export async function handleWindowHello(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const q = new URL(req.url || '/', 'http://localhost').searchParams;
+  const nonce = q.get('n') ?? '';
+  const port = req.socket.localPort ?? 0;
+  if (!isLoopback(req) || !NONCE_RE.test(nonce) || !port) { sendError(res, 400, 'invalid_args', 'hello takes an id and a nonce.'); return; }
+  const token = tokenWhere((t) => windowTokenId(t) === q.get('id'));
+  const launch = currentLaunchToken();
+  sendJson(res, 200, {
+    ...(token ? { token: helloProof(token, port, nonce) } : {}),
+    ...(launch ? { server: helloProof(launch, port, nonce) } : {}),
+  });
+}
+
 /** POST /api/window/:verb */
 export async function handleWindowCommand(req: IncomingMessage, res: ServerResponse, params: Params): Promise<void> {
   if (!isLoopback(req)) { sendError(res, 403, 'window_local_only', 'Window control is only reachable from this machine.'); return; }
-  const token = channelFor(req.headers[WINDOW_TOKEN_HEADER]);
-  if (!token) { sendError(res, 401, 'not_a_chat', 'only an agent running in a dreamcontext chat can drive its window (or that chat has ended)'); return; }
+  const token = await callerToken(req, res, 'only an agent running in a dreamcontext chat can drive its window (or that chat has ended)');
+  if (!token) return;
   const verb = params.verb as WindowVerb;
   if (!(WINDOW_VERBS as readonly string[]).includes(verb)) { sendError(res, 404, 'unknown_verb', `No window verb "${params.verb}". Verbs: ${WINDOW_VERBS.join(', ')}.`); return; }
   const args = pickWindowArgs(verb, (await parseJsonBody(req)) ?? {});

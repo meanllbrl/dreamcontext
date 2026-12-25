@@ -199,8 +199,8 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
   // A record whose first turn never ran has no transcript yet: started under its id, never resumed.
   // A bridge Super always names its pane: the bridge resumes the thread its tab map recorded.
   const resumed = tool ? true : claudeConversationExists(o.sessionId);
-  // A copy an earlier server left running this conversation is waited for, never ended, as a
-  // window's resume does (orphan-chats.ts): one conversation never has two writers. A first turn
+  // A copy an earlier server left running this conversation is waited for (ended only when its
+  // turn is over), as a window's resume does (orphan-chats.ts): one conversation never has two writers. A first turn
   // still running elsewhere has no transcript yet: its `--session-id` is looked for too.
   if (!(await awaitTwinsGone(contextRoot, resumed ? o.sessionId : '', resumed ? '' : o.sessionId, HEADLESS_SUPER_TWIN_WAIT_MS))) {
     appendOpenLog('telegram_headless_refused', { session: short, status: 'earlier_copy_running', cause }, o.home);

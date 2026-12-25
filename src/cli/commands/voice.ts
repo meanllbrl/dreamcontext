@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { request } from 'node:http';
+import { callFromChat, type CallResult } from '../lib/window-call.js';
 import { notAChat, windowEnv } from './window.js';
 
 /**
@@ -17,35 +17,10 @@ import { notAChat, windowEnv } from './window.js';
 
 const NOT_A_CHAT = 'voice retry works only from an agent running in a dreamcontext chat tab';
 
-interface CallResult { status: number; body: Record<string, unknown> }
-
 export function callRetranscribe(body: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<CallResult> {
   const e = windowEnv(env);
   if (!e) return Promise.resolve({ status: 401, body: notAChat(NOT_A_CHAT, env) });
-  const url = new URL('/api/agent/voice/retranscribe', e.url);
-  const payload = JSON.stringify(body);
-  return new Promise((resolve) => {
-    const req = request(url, {
-      method: 'POST',
-      headers: {
-        'x-dreamcontext-window-token': e.token,
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(payload),
-      },
-    }, (res) => {
-      let data = '';
-      res.setEncoding('utf-8');
-      res.on('data', (c: string) => { data += c; });
-      res.on('end', () => {
-        let parsed: Record<string, unknown> = {};
-        try { parsed = JSON.parse(data) as Record<string, unknown>; } catch { parsed = { message: data }; }
-        resolve({ status: res.statusCode ?? 0, body: parsed });
-      });
-    });
-    req.on('error', (err) => resolve({ status: 0, body: { error: 'unreachable', message: `the app is not reachable: ${err.message}` } }));
-    req.write(payload);
-    req.end();
-  });
+  return callFromChat(e, '/api/agent/voice/retranscribe', body, (err) => ({ error: 'unreachable', message: `the app is not reachable: ${err.message}` }), env);
 }
 
 /** JSON is the contract. A refusal exits 1 with the reason on stderr. */

@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { request } from 'node:http';
+import { callFromChat, type CallResult } from '../lib/window-call.js';
 import { notAChat, windowEnv } from './window.js';
 import { callSuper, droppedOrUnreachable } from './super.js';
 import { isWebRef, panelKindOf } from '../../lib/panel-ref.js';
@@ -15,33 +15,12 @@ import { isWebRef, panelKindOf } from '../../lib/panel-ref.js';
  * `super open <kind> … --present` instead, so one command works in both.
  */
 
-interface CallResult { status: number; body: Record<string, unknown> }
-
 const NOT_A_CHAT = '`dreamcontext present` works only from an agent running in a dreamcontext chat';
 
 export function callPanel(verb: string, body: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<CallResult> {
   const e = windowEnv(env);
   if (!e) return Promise.resolve({ status: 401, body: { ok: false, ...notAChat(NOT_A_CHAT, env) } });
-  const url = new URL(`/api/panel/v/${verb}`, e.url);
-  const payload = JSON.stringify(body);
-  return new Promise((resolve) => {
-    const req = request(url, {
-      method: 'POST',
-      headers: { 'x-dreamcontext-window-token': e.token, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
-    }, (res) => {
-      let data = '';
-      res.setEncoding('utf-8');
-      res.on('data', (c: string) => { data += c; });
-      res.on('end', () => {
-        let parsed: Record<string, unknown> = {};
-        try { parsed = JSON.parse(data) as Record<string, unknown>; } catch { parsed = { message: data }; }
-        resolve({ status: res.statusCode ?? 0, body: parsed });
-      });
-    });
-    req.on('error', (err) => resolve({ status: 0, body: droppedOrUnreachable(err) }));
-    req.write(payload);
-    req.end();
-  });
+  return callFromChat(e, `/api/panel/v/${verb}`, body, droppedOrUnreachable, env);
 }
 
 /** The Super's `open` kind a ref goes to: pictures, PDFs and clips present; a page or a file card opens. */
