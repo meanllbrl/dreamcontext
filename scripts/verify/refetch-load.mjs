@@ -705,6 +705,13 @@ async function whyNotFull() {
 // ─── main ───────────────────────────────────────────────────────────────────────────────
 let server = null;
 let side = null;
+async function stopServer() {
+  if (!server) return;
+  server.kill('SIGTERM');
+  await sleep(CPU_PROF ? 6000 : 800);
+  try { server.kill('SIGKILL'); } catch { /* gone */ }
+  server = null;
+}
 let exitCode = 0;
 try {
   console.log(`[refetch-load] phase=${numbers.phase} dist=${REAL ? '(installed app)' : DIST_INDEX}`);
@@ -715,11 +722,14 @@ try {
     else {
       console.log('      fixture …');
       await setupScratch();
-      const port = await freePort();
-      server = await startServer({ cli: DIST_INDEX, cwd: BIG, home: HOME, port, logFile: join(SCRATCH, 'server.log'), extraEnv: { DC_VERIFY: '1' }, nodeArgs: CPU_PROF ? ['--cpu-prof', `--cpu-prof-dir=${CPU_PROF}`] : [] });
-      const base = `http://127.0.0.1:${port}`;
-      // The measurement starts once the transcript index is built (it sweeps 17,600 folders).
-      await sleep(20_000);
+      const boot = async () => {
+        const port = await freePort();
+        server = await startServer({ cli: DIST_INDEX, cwd: BIG, home: HOME, port, logFile: join(SCRATCH, 'server.log'), extraEnv: { DC_VERIFY: '1' }, nodeArgs: CPU_PROF ? ['--cpu-prof', `--cpu-prof-dir=${CPU_PROF}`] : [] });
+        // The measurement starts once the transcript index is built (it sweeps 17,600 folders).
+        await sleep(20_000);
+        return `http://127.0.0.1:${port}`;
+      };
+      let base = await boot();
       const all = (n) => SECTIONS.has(n);
       await desktopPart(browser, base, { idle: all('idle'), covered: all('covered'), open: all('open'), server: true });
       if (SECTIONS.has('live')) await sectionLive(browser, base);
@@ -728,8 +738,10 @@ try {
       if (again) {
         console.log(`      over the limit by a hair, measured once more by itself: ${results.filter((r) => !r.ok).map((r) => `${r.name} (${r.detail})`).join('; ')}`);
         const ids = (kind) => { const x = again.filter((p) => p.startsWith(`${kind}:`)).map((p) => p.slice(kind.length + 1)); return x.length ? new Set(x) : false; };
-        // The server's rows are a maximum over the whole desktop part: they repeat all of it.
+        // The server's rows are a maximum over the whole desktop part: they repeat all of it, on a
+        // server that starts again (a pause that comes once per start must be able to come again).
         const whole = again.includes('server');
+        if (whole) { await stopServer(); base = await boot(); }
         const desktop = whole ? { idle: all('idle'), covered: all('covered'), open: all('open'), server: true } : { idle: ids('idle'), covered: ids('covered'), open: again.includes('open'), server: false };
         if (desktop.idle || desktop.covered || desktop.open) await desktopPart(browser, base, desktop);
         if (again.includes('live')) await sectionLive(browser, base);
@@ -742,7 +754,7 @@ try {
   exitCode = 2;
 } finally {
   if (side) await side.stop().catch(() => {});
-  if (server) { server.kill('SIGTERM'); await sleep(CPU_PROF ? 6000 : 800); try { server.kill('SIGKILL'); } catch { /* gone */ } }
+  await stopServer();
   spawnSync('pkill', ['-f', join(HOME, '.local', 'bin', 'claude')]);
   numbers.checks = results;
   writeFileSync(join(OUT, 'numbers.json'), `${JSON.stringify(numbers, null, 2)}\n`);

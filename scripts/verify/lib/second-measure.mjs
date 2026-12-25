@@ -8,8 +8,8 @@
  *   - only when EVERY red row missed by a hair: one real miss and the run is red at once;
  *   - every row of the repeated part is judged by its second value, also one that was green before;
  *   - a row is repeated under the load it was measured with. The server's rows (the longest pause
- *     among them) are a maximum over the whole desktop part, so they repeat that whole part: a
- *     shorter look would find fewer pauses.
+ *     among them) are a maximum over the whole desktop part, so they repeat that whole part, on
+ *     a server started again: a shorter look, or a warm server, would find fewer pauses.
  */
 
 /** Over the limit by at most this share of it. */
