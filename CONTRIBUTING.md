@@ -160,8 +160,8 @@ The checks run when a version is installed, not when it is published:
 
 1. `npm run install:cut` installs the version and starts its release checks in the background
    (type checks, the tests changed since the last stable release and those that read a changed
-   source, the Rust tests, a project
-   made by that release opened in this build, the load measurement when its surface changed).
+   source, the Rust tests, a project made by that release opened in this build, the load measurement
+   when its surface changed). A release that changed 80 test files or more runs only its changed tests.
    `npm run release:checks -- --status` says what this code has passed.
 2. `node scripts/release/publish.mjs <version>` from branch `release/<version>` sends it: both pull
    requests, the tag, the build. It needs no `node_modules`. It refuses code whose checks have not

@@ -65,7 +65,7 @@ export function prBody({ version, changelog, receipt }) {
     `## ${version} stable`,
     `Everything since ${since}.`,
     changelog,
-    `Release checks on this code: both type checks, the ${steps.tests.files} test files changed since ${since}${alone}, the Rust tests, a project made by ${since} opened in this build, ${load}. No full suite here: CI runs it on the tag after the build.`,
+    `Release checks on this code: both type checks, ${steps.tests.files} test files chosen by what changed since ${since}${alone}, the Rust tests, a project made by ${since} opened in this build, ${load}. No full suite here: CI runs it on the tag after the build.`,
     'Migration: none - a release pull request; each feature carried its own decision',
     '🤖 Generated with [Claude Code](https://claude.com/claude-code)',
   ].join('\n\n') + '\n';

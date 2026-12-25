@@ -65,15 +65,12 @@ export function touchedTests(root, since) {
 }
 
 /**
- * The list a release runs: the changed tests, and with them the tests that read a changed source
- * (`builder guards --named`), so a small release that changed no test still runs some. Only while
- * both fit in two parts: for a release as large as 0.50.22 they are 1,299 files, over half the
- * suite, and there the 228 changed tests are the list, as before.
+ * The list a release runs: the changed tests, and with them every test that reads a changed source
+ * (`builder guards --named`): a fix that changed no test must not pass with none run. Only a release
+ * that itself changed a whole part of tests or more runs those alone, as before: 0.50.22 changed 228,
+ * and its readers were 1,299 files, half the suite.
  */
-export const testList = (changed, readers) => {
-  const both = [...new Set([...changed, ...readers])].sort();
-  return both.length <= 2 * TEST_PART ? both : changed;
-};
+export const testList = (changed, readers) => (changed.length < TEST_PART ? [...new Set([...changed, ...readers])].sort() : changed);
 
 /** The tests that read a source changed since `since`; null when the list could not be made. */
 function readersOf(root, since) {

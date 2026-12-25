@@ -96,10 +96,12 @@ describe('the checks', () => {
   it('run the test files changed since the last stable release', () => {
     expect(touchedTests(dir, 'v1.2.2')).toEqual(['tests/new.test.ts']);
   });
-  it('add the tests that read a changed source, while the list stays small', () => {
+  it('add every test that reads a changed source, unless the release changed a whole part of tests itself', () => {
     expect(testList(['tests/b.test.ts'], ['tests/a.test.ts', 'tests/b.test.ts'])).toEqual(['tests/a.test.ts', 'tests/b.test.ts']);
-    const many = Array.from({ length: 2 * TEST_PART }, (_, i) => `tests/r${i}.test.ts`);
-    expect(testList(['tests/b.test.ts'], many)).toEqual(['tests/b.test.ts']);
+    const many = Array.from({ length: 4 * TEST_PART }, (_, i) => `tests/r${i}.test.ts`);
+    expect(testList([], many)).toHaveLength(many.length);
+    const changed = many.slice(0, TEST_PART);
+    expect(testList(changed, many)).toEqual(changed);
   });
   it('read the red files of a report, and nothing from a broken one', () => {
     expect(redFiles({ testResults: [{ name: '/r/tests/a.test.ts', status: 'failed' }, { name: '/r/tests/b.test.ts', status: 'passed' }] }, '/r')).toEqual(['tests/a.test.ts']);
