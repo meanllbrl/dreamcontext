@@ -298,6 +298,14 @@ export class SlackWeb {
     return { ok: false, error: 'too_long' };
   }
 
+  /** A channel's newest page (thread parents only, each with its `latest_reply`); `whole` = the
+   *  channel holds nothing older. */
+  async recent(botToken: string, channel: string): Promise<SlackResult<{ messages: SlackMessageLike[]; whole: boolean }>> {
+    const r = await this.call<{ messages?: SlackMessageLike[]; response_metadata?: { next_cursor?: string } }>('conversations.history', botToken, { channel, limit: 200 });
+    if (!r.ok) return r;
+    return { ok: true, messages: r.messages ?? [], whole: !r.response_metadata?.next_cursor };
+  }
+
   /** A channel's messages in (`oldest`, `latest`] (thread parents only), oldest first. */
   async history(botToken: string, channel: string, oldest: string, latest?: string): Promise<SlackResult<{ messages: SlackMessageLike[] }>> {
     const r = await this.pages('conversations.history', botToken, { channel, oldest, latest });
