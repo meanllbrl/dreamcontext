@@ -19,6 +19,7 @@ import { ClaudeUpdateChatNotice } from '../settings/SystemDependencies';
 import { anchorsBySession, launchedSessionIds, withTeammates } from './chat/teammates';
 import { modelLabelFor, type ModelConfig } from '../../lib/agentComposer';
 import { usePhoneGlass } from '../../hooks/usePhoneLayout';
+import { PhoneBackgroundLine } from '../phone/PhoneChatLines';
 import { glideFrom as kbCloseGlideFrom, keyboardShrink } from '../../hooks/useAppViewport';
 import { PhoneChatInfo, openComposerModel, publishSuperDoor, usePhonePaneEvent, type PhoneChatIdentity } from '../phone/PhoneChatInfo';
 import { PendingVoiceBubbles } from './chat/PendingVoiceBubbles';
@@ -82,10 +83,11 @@ import { openExternalUrl } from '../../lib/desktop';
 import {
   AccountSwitchBanner, HandoffCard,
   BranchStartBanner, EmptyState, type EmptyHero, StreamErrorBanner, MirrorStartLine, ReconnectingChip, SessionEndedBanner, HandedOverBanner,
-  SignInBanner, WorkingIndicator, RECONNECT_CHIP_DELAY_MS, reconnectChipDue, FallbackLine, SuperToolLine,
+  SignInBanner, WorkingIndicator, MAC_CHECK_EVERY_MS, macAnswers, FallbackLine, SuperToolLine,
 } from './chat/Banners';
 import { surveyDraftKey } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
+import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { Composer } from './chat/Composer';
 import { SelectionScope } from './chat/SelectionBar';
 import { chatReplyRef, insertRef, nextAttachmentId, readScratch, setQuote, subscribeScratch } from './chat/composerScratch';
@@ -108,6 +110,7 @@ import { MemberWaitCard, SuperAnswerReceipt, SuperQuestionCard, SuperQuestionTai
 import { OwnerCardSlot } from './super/OwnerCardSlot';
 import { anchorOwnerCards, NOTHING_TIMED, ownerCardItemsOf, placedByTime, placeOwnerCards, tailHolds, unplacedWaitingCards } from './super/cardPlacement';
 import { SuperEventLine } from './super/SuperEventLine';
+import { eventWords } from './super/superEventWords';
 import { SuperRecapCard } from './super/SuperRecapCard';
 import { SuperLiveLine, SuperStepsLine, type StepLineItem } from './super/SuperStepsLine';
 import { RunLiveLine } from './super/RunLiveLine';
@@ -135,6 +138,7 @@ import './chat/overlays.css';
 import type {
   ChatSession, ChatItem, ChatUserItem, ChatTextItem, ChatToolItem, PendingPermission, PendingQuestion, PendingPlan,
 } from './chatSession';
+import { historyRowKey } from './chatSession';
 import { CLICK_KEEPS_FOCUS, paintReplyLines } from './replyLines';
 import './ChatPane.css';
 import { PhoneSuperSheet, agendaWaiting, jobRuns, postPhoneLater, postPhonePadStatus, usePhoneAgendaRequest, type AgendaFocus, type SuperSheetTab } from '../phone/PhoneSuperDoors';
@@ -199,6 +203,8 @@ const ANCHOR_GONE = Number.NEGATIVE_INFINITY;
 
 /** A user message younger than this when it appears is his send, not a resumed history row. */
 const FRESH_SEND_MS = 60_000;
+/** Past this a chat he looks at is open: another pane taking over never lands it elsewhere. */
+const OPENING_MS = 1000;
 /** How long a jumped-to sub-agent row stays flashed. */
 const FLASH_MS = 1600;
 /** How long a reply strip's smooth scroll takes before its target becomes the scroll hold. */
@@ -658,24 +664,37 @@ function AutomationQuestionComposerLock() {
  * goes through `t()`, unlike this directory's older English-only components: the hand-over
  * ships TR + EN from day one.
  */
-/** "Reconnecting…" only once the session has been connecting for {@link RECONNECT_CHIP_DELAY_MS}:
- *  a drop that heals in a second never flashes it. A flap back to open hides it at once. */
-function ReconnectingChipWhenDue({ connecting, claudeId }: { connecting: boolean; claudeId: string }) {
-  const [due, setDue] = useState(false);
-  useEffect(() => {
-    if (!connecting) { setDue(false); return; }
-    const since = Date.now();
-    const id = setTimeout(() => setDue(reconnectChipDue(since, Date.now())), RECONNECT_CHIP_DELAY_MS);
-    return () => clearTimeout(id);
-  }, [connecting]);
-  const shown = connecting && due;
+/** "Reconnecting…" only for a link the session itself calls lost (`linkLost`, chat/linkWatch.ts):
+ *  a drop that heals in a moment never flashes it, and an open hides it at once. `onMacAnswers`
+ *  runs when the Mac answers while this chat still waits: there is nothing left to wait for. */
+function ReconnectingChipWhenDue({ lost, claudeId, onMacAnswers }: { lost: boolean; claudeId: string; onMacAnswers?: () => void }) {
+  const shown = lost;
+  const answersRef = useRef(onMacAnswers);
+  answersRef.current = onMacAnswers;
   const wasShown = useRef(false);
   useEffect(() => {
     if (shown === wasShown.current) return;
     wasShown.current = shown;
     recordPhoneEvent('chip', claudeId, { reason: shown ? 'shown' : 'hidden' });
   }, [shown, claudeId]);
-  return shown ? <ReconnectingChip /> : null;
+  // On the phone, which of the two it is: the link is gone, or the Mac answers and is only slow to
+  // open the chat.
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!shown || !isMacPhoneSurface()) { setBusy(false); return undefined; }
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      const answers = await macAnswers();
+      if (gone) return;
+      setBusy(answers);
+      if (answers) answersRef.current?.();
+      timer = setTimeout(() => { void ask(); }, MAC_CHECK_EVERY_MS);
+    };
+    void ask();
+    return () => { gone = true; clearTimeout(timer); };
+  }, [shown]);
+  return shown ? <ReconnectingChip busy={busy} /> : null;
 }
 
 function SuperReadOnlyLine({ finished }: { finished: boolean }) {
@@ -813,6 +832,9 @@ const FINGER_STALE_MS = 4000;
 function scrollMirrorsWait(): boolean {
   try { return typeof window !== 'undefined' && !!window.matchMedia?.('(hover: none)').matches; } catch { return false; }
 }
+
+/** What a press opened has its height by now. */
+const OPEN_SETTLE_MS = 400;
 
 export function ChatPane({
   session, modelConfig, model, effort, onModelChange, onEffortChange, onAccountChange,
@@ -2619,6 +2641,32 @@ export function ChatPane({
     upIntentAtRef.current = performance.now();
     setStick(false);
   }, [setStick]);
+  /** Something opened on a computer is read THERE. The view may still follow (it stands at the end,
+   *  or the keyboard's focus brought the row into view without a scroll gesture), and what opens
+   *  under the press would throw it to the end of the chat. A view that followed at the end follows
+   *  again, from the same anchor, once a press leaves it at the end: what opened was small (a
+   *  menu, a short row), or he closed it. */
+  const openedAtEndRef = useRef<SuperAnchor | null>(null);
+  const onOpenPress = useCallback((e: React.MouseEvent) => {
+    const el = scrollRef.current;
+    const press = (e.target as Element).closest('[aria-expanded]');
+    if (glass || !el || !press) return;
+    if (stickRef.current) {
+      const fromEnd = isAtBottom(el);
+      if (fromEnd && press.getAttribute('aria-expanded') !== 'false') return;
+      openedAtEndRef.current = fromEnd ? superAnchorRef.current : null;
+      setStick(false);
+      captureAnchor();
+    }
+    if (!openedAtEndRef.current) return;
+    window.setTimeout(() => {
+      const anchor = openedAtEndRef.current;
+      if (!anchor || scrollRef.current !== el || stickRef.current || jumpHeldRef.current || glideRef.current || !isAtBottom(el)) return;
+      openedAtEndRef.current = null;
+      setStick(true);
+      superAnchorRef.current = anchor;
+    }, OPEN_SETTLE_MS);
+  }, [glass, setStick, captureAnchor]);
 
   // ── State 3/4: a clicked file reference either opens the Lightbox (an image) or the
   //    file SlideOver (everything else, including a board — no rasterizer exists, so a
@@ -2887,9 +2935,12 @@ export function ChatPane({
       const request = requestTurnOf(item.text, superCtx?.requests);
       if (request) return <SuperRequestBlock key={item.id} turn={request} itemId={item.id} />;
       if (group && superCtx) {
-        const line = <SuperEventLine key={item.id} group={group} titleFor={superCtx.titleFor} expanded={openEvents.has(item.id)} onToggle={toggleEvent} />;
+        const mainTurn = !!group.batch && !!superCtx.mainBatches?.includes(group.batch);
+        // Nothing to tell him: nothing drawn, not even the "Super için" mark.
+        if (!eventWords(group, superCtx.titleFor)) return null;
+        const line = <SuperEventLine key={item.id} group={group} titleFor={superCtx.titleFor} phone={glass} expanded={openEvents.has(item.id)} onToggle={toggleEvent} />;
         // A member's turn for main Super: marked "Super için" (never the owner's to answer).
-        if (group.batch && superCtx.mainBatches?.includes(group.batch)) {
+        if (mainTurn) {
           return (
             <div key={item.id} className="super-for-main-turn" data-testid="super-for-main">
               <span className="super-for-main">{t('superStage.member.forSuper')}</span>
@@ -2927,6 +2978,8 @@ export function ChatPane({
       const presented = presentRowOf(item);
       if (presented) return <PresentRow key={item.id} row={presented} session={session.claudeId} />;
     }
+    // The phone says it on the one live line under the chat (`compacting`), never on a card too.
+    if (glass && item.kind === 'compact' && item.status === 'running') return null;
     const shape = shapeOf(item);
     switch (shape.draw) {
       case 'nothing': return null;
@@ -3039,20 +3092,21 @@ export function ChatPane({
   const questionCards = new Map<string, Array<AskRef & { live: boolean }>>();
   /** Every item the Super chat draws, in reading order: where an owner card is placed. */
   const drawnForCards: ChatItem[] = [];
+  /** Steps inside a recap card he closed: in the list above, not on the screen. */
+  const inClosedRecap = new Set<string>();
   const foldSuper = <T extends ChatItem>(piece: T[]): T[] => {
     let kept = piece;
     let drawn = piece;
     if (superCtx) {
       // A request turn's answer is the member's reply to main Super: drawn, never folded away.
       const requests = piece.filter((it) => it.kind === 'user' && requestTurnOf((it as { text?: string }).text, superCtx.requests) !== null).map((it) => it.id);
-      const expanded = requests.length ? new Set([...openEvents, ...requests]) : openEvents;
-      const folded = groupSuperEventTurns(piece as Array<T & { text?: string }>, { ownerBatches: superCtx.ownerBatches, expanded, breaks: conversationBreaks });
+      const folded = groupSuperEventTurns(piece as Array<T & { text?: string }>, { ownerBatches: superCtx.ownerBatches, mainBatches: superCtx.mainBatches, expanded: openEvents, whole: new Set(requests), breaks: conversationBreaks });
       for (const [k, g] of folded.groups) superGroups.set(k, g);
       const inCard = new Set<string>();
       for (const [k, g] of folded.groups) {
         if (g.kind !== 'recap') continue;
         const ids = new Set(g.folded);
-        for (const id of ids) inCard.add(id);
+        for (const id of ids) { inCard.add(id); if (hiddenRecaps.has(k)) inClosedRecap.add(id); }
         const body = piece.filter((it) => ids.has(it.id));
         recapBodies.set(k, segmentSteps(body));
       }
@@ -3070,6 +3124,7 @@ export function ChatPane({
   // The member's closing words that repeat its answer to the Super Agent: drawn once (plan r4 E4).
   doneRepeats = teamDoneRepeats([...historySlice, ...liveSlice] as never);
   const historySegments = segmentSteps(foldSuper(historySlice));
+  const liveDrawnFrom = drawnForCards.length;
   // The handoff receipt and the account move are drawn WHERE THEY HAPPENED, not docked under
   // the newest message: the turns that followed belong below them (owner, 2026-10-10). The
   // live slice is cut at each one's place and segmented piece by piece, so a tool run never
@@ -3504,8 +3559,15 @@ export function ChatPane({
   // The turn is in flight but the transcript has nothing to show for it yet — before the
   // CLI's first frame (spawn + SessionStart brain preload), or in a gap between a tool
   // result and the next block. Without this the pane looks idle while it is working.
+  const compacting = glass && !ended && conv.items.some((it) => it.kind === 'compact' && it.status === 'running');
+  // In the Super view only what is DRAWN can show the turn is alive: a step folded into an event
+  // line runs unseen, and then the one Thinking line speaks for it.
+  const progressItems = superView && !thread ? drawnForCards.slice(liveDrawnFrom).filter((it) => !inClosedRecap.has(it.id)) : conv.items;
   const working = !ended && session.busy
-    && !turnHasVisibleProgress(conv.items, conv.pending.length, !superView);
+    && !turnHasVisibleProgress(progressItems, conv.pending.length, !superView);
+  /** The one live line at the chat's end: with no steps line at the tail, or while the phone compacts. */
+  const liveLineShown = compacting || (!stepsLineLive
+    && (superView ? working : workingPillShown(!ended && session.busy, conv.pending.length, askRouting != null)));
   // A resumed chat whose transcript is still on its way is not empty: "Say something to start"
   // flashed before every reopened chat's history (owner 2026-12-06, the Super row on the phone).
   const isEmpty = !working && !conv.historyPending
@@ -3637,12 +3699,59 @@ export function ChatPane({
   // mount put it (the bottom). It waits, unspent, until the read marks are in and a resumed
   // transcript has landed; skipped once the reader has moved.
   const unreadReady = superUnread.ready;
-  const historyPending = !!conv.historyPending;
+  const openAtTried = useRef(false);
+  useEffect(() => {
+    session.viewAt = () => {
+      const el = scrollRef.current;
+      if (!el || el.clientHeight === 0) return null;
+      // Opened long enough to be read, or touched: the opening is over, nothing lands elsewhere.
+      const landed = landedRef.current || lastActivityAtRef.current > openedAtRef.current || performance.now() - openedAtRef.current > OPENING_MS;
+      if (stickRef.current || isAtBottom(el)) return { landed };
+      const fold = el.scrollTop;
+      const row = itemRows().find((r) => contentTopOf(r, el) + r.getBoundingClientRect().height / (screenScaleOf(el) || 1) > fold);
+      const m = session.getModel();
+      const it = row && [...m.history, ...m.items].find((x) => x.id === row.dataset.itemId);
+      return it ? { row: historyRowKey(it), offset: contentTopOf(row, el) - fold, landed } : { landed };
+    };
+    return () => { session.viewAt = null; };
+  }, [session, itemRows]);
+  // A waiting chat's kept rows are all it will have: it lands on the first unread by itself.
+  const historyPending = !!conv.historyPending && !(session.waits && conv.history.length > 0);
   const firstUnread = superUnread.units[0] ?? null;
-  const landedRef = useRef(false);
+  // Another pane of this conversation stood here and gave its view (`session.openAt`): this one
+  // opens on it. A view it moved to is his: the opening's own landing never takes it away.
+  const openAtRef = useRef(session.openAt ?? null);
+  const landedRef = useRef(!!openAtRef.current && (openAtRef.current.landed || !!openAtRef.current.row));
+  const [, drawOpenAt] = useReducer((n: number) => n + 1, 0);
+  useLayoutEffect(() => {
+    const at = openAtRef.current;
+    if (!at) return;
+    session.openAt = null;
+    const it = at.row ? [...viewHistory, ...viewItems].find((x) => historyRowKey(x) === at.row) : undefined;
+    if (!it) { openAtRef.current = null; return; }
+    const el = scrollRef.current;
+    const row = el && el.clientHeight > 0 ? itemRows().find((r) => r.dataset.itemId === it.id) : undefined;
+    if (!el || !row) {
+      // First pass: not homed yet, or above the window. Released (and mounted) here, placed by the
+      // redraw this asks for, still before the paint.
+      if (releaseToItem(it.id) === null) { openAtRef.current = null; return; }
+      if (!openAtTried.current) { openAtTried.current = true; drawOpenAt(); }
+      return;
+    }
+    openAtRef.current = null;
+    setStick(false);
+    jumpHeldRef.current = true;
+    setScrollTop(el, contentTopOf(row, el) - (at.offset ?? 0));
+    prevTopRef.current = el.scrollTop;
+    restoreTopRef.current = el.scrollTop;
+    setAtBottom(isAtBottom(el));
+    captureAnchor();
+  });
   const openedAtRef = useRef(performance.now());
   useLayoutEffect(() => {
     if (!superView || landedRef.current || !unreadReady || historyPending) return;
+    // Nothing unread in the kept rows: the full read may still hold some, so the opening goes on.
+    if (session.waits && !firstUnread) return;
     landedRef.current = true;
     // A chat that opens filtered (reopened, unfolded) stays on its thread: no landing elsewhere.
     if (thread) return;
@@ -3652,7 +3761,7 @@ export function ChatPane({
     setStick(false);
     jumpHeldRef.current = true;
     goToUnread(firstUnread, { instant: true });
-  }, [superView, unreadReady, historyPending, firstUnread, releaseToItem, unreadRowOf, setStick, goToUnread, thread]);
+  }, [superView, unreadReady, historyPending, firstUnread, releaseToItem, unreadRowOf, setStick, goToUnread, thread, session]);
   // The doors to a question (the agenda's waiting row): showQuestionCard asks this pane through
   // the event, and the pane goes straight to the card.
   useEffect(() => {
@@ -3737,6 +3846,8 @@ export function ChatPane({
       if (stickRef.current) takeAnchor(lastUserItemId);
       return;
     }
+    // It stood here as his bubble since his press, and he scrolled away after it: he stays.
+    if (sent && lastOwnItem?.waited && !stickRef.current) return;
     // The Super chat moves for his send only (rule 1): the mount is no send, and an echo of a
     // message typed elsewhere never counts as one (lastOwnItem skips it).
     // An ordinary chat opening lands at its end (the follow, uncapped: nothing new is taken yet).
@@ -3833,12 +3944,13 @@ export function ChatPane({
         // a scroll fires no click, and the draft stays where it is.
         onClickCapture={(e) => { if (!window.matchMedia('(hover: hover)').matches) blurTextField(e.target as Element); }}
       >
-        <MirrorStartLine connecting={session.superMirror && session.status === 'connecting'} claudeId={session.claudeId}
-          fallback={<ReconnectingChipWhenDue connecting={session.status === 'connecting'} claudeId={session.claudeId} />} />
-        {!session.superMirror && <ReconnectingChipWhenDue connecting={session.status === 'connecting'} claudeId={session.claudeId} />}
+        <MirrorStartLine connecting={session.superMirror && (session.status === 'connecting' || !!session.linkLost)} claudeId={session.claudeId}
+          fallback={<ReconnectingChipWhenDue lost={!!session.linkLost} claudeId={session.claudeId} onMacAnswers={session.retryIfWaiting} />} />
+        {!session.superMirror && <ReconnectingChipWhenDue lost={!!session.linkLost} claudeId={session.claudeId} onMacAnswers={session.retryIfWaiting} />}
                 <div
           className="chat-scroll"
           ref={scrollRef}
+          onClickCapture={onOpenPress}
           onScroll={(e) => {
             const el = e.currentTarget;
             // A scroll with the box as last measured is a real move of the view: its bottom edge
@@ -4104,11 +4216,16 @@ export function ChatPane({
                 quiet line stands in, one shape, so the first step only changes its words. The
                 plain Chat holds that slot for the whole turn (workingPillShown): popping it in
                 every gap between steps made the pinned transcript jump a row each time. */}
-            {!stepsLineLive && (superView ? working : workingPillShown(!ended && session.busy, conv.pending.length, askRouting != null)) && (
+            {liveLineShown && (
               <SuperLiveLine
-                label={session.opened ? undefined : t('super.steps.starting').replace('{tool}', toolName)}
+                label={compacting ? t('phone.now.compacting') : session.opened ? undefined : t('super.steps.starting').replace('{tool}', toolName)}
                 startedAt={conv.turnStartedAt}
               />
+            )}
+            {/* The phone: what still runs after the turn is a row here, never a box over the composer
+                (owner 2026-12-24). While the turn runs its own live line is the one that speaks. */}
+            {glass && !liveLineShown && !stepsLineLive && !session.busy && (
+              <PhoneBackgroundLine runs={conv.subAgents} teammates={runningTeammates} onOpenShell={handleOpenShell} onOpenMate={handleDrillIn} />
             )}
           </div>
         </div>
@@ -4167,12 +4284,14 @@ export function ChatPane({
           turn that started it, so its row must not scroll away while the process runs. Shown
           even when the session has ended — a shell dies with the CLI process, and its last
           output is still what the user wants to read. */}
-      <BackgroundShellsTray
-        runs={conv.subAgents}
-        onOpen={handleOpenShell}
-        onStop={handleStopShell}
-        teammates={runningTeammates}
-      />
+      {!glass && (
+        <BackgroundShellsTray
+          runs={conv.subAgents}
+          onOpen={handleOpenShell}
+          onStop={handleStopShell}
+          teammates={runningTeammates}
+        />
+      )}
       {/* Live peer sessions, docked with the rows above for the same reason: a session in
           another project can be sitting blocked on a permission prompt, and a blocking row
           that scrolls out of view is a session that hangs for reasons the user cannot see.
@@ -4246,6 +4365,7 @@ export function ChatPane({
           onContextHandoffChange={session.setContextHandoff}
           busy={session.busy}
           connected={session.status === 'open'}
+          linkLost={!!session.linkLost}
           quote={replyQuote}
           onClearQuote={() => setQuote(convId, null)}
           // THIS SESSION's permission mode, not the project's remembered default (the

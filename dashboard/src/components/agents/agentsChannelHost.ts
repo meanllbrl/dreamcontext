@@ -4,6 +4,7 @@ import type { ComposerHost, ComposerHostModel } from '../sleepy/chat/composerHos
 import type { PeerMention } from '../../lib/agentComposer';
 import { automationPhotoUrl } from '../../api/client';
 import { dropScratch } from '../sleepy/chat/composerScratch';
+import { carryPendingVoice } from '../../lib/voice/pendingVoice';
 import { mentionedIn, withoutMention, type ComposerAgent } from '../../lib/agentChannelMention';
 
 /**
@@ -83,6 +84,11 @@ export interface AgentsChannelComposer {
    * composer's own signal to adopt the host's draft wholesale.
    */
   restoreLastSent: () => void;
+}
+
+/** Words that come back to a field: ahead of what it shows, never in place of it. */
+function aheadOf(text: string, since: string): string {
+  return since.trim() ? `${text}\n\n${since}` : text;
 }
 
 /** Two notes that say the same thing, so `setNote` can hand back the previous object and let
@@ -210,7 +216,6 @@ export function useAgentsChannelHost(
         return refuse(tRef.current('agents.composer.noBody').replace('{name}', target.title));
       }
       lastSent.current = text;
-      draft.current = '';
       setNote(null);
       live.current.send(target, body);
       // Delivered — the composer may clear the field, the chips and the quote.
@@ -230,7 +235,7 @@ export function useAgentsChannelHost(
 
   const restoreLastSent = () => {
     if (!lastSent.current) return;
-    draft.current = lastSent.current;
+    draft.current = aheadOf(lastSent.current, draft.current);
     epoch.current += 1;
     rerender();
   };
@@ -342,17 +347,39 @@ function threadBucket(slug: string, runId: string, ownId: string | undefined): T
 export function dropThreadBucket(id: string): void {
   dropScratch(id);
   ownBucketDrafts.delete(id);
+  ownBucketHosts.delete(id);
 }
+
+/** The unsent words in a bucket a caller owns ('' for none). */
+export function threadBucketDraft(id: string): string {
+  return ownBucketDrafts.get(id) ?? '';
+}
+
+/** The host a bucket's box has, or had last (its voice notes hang on it). */
+export function threadBucketHost(id: string): ComposerHost | null {
+  return ownBucketHosts.get(id) ?? null;
+}
+
+/** The last host of each bucket a caller owns: a voice note still waiting when its box closed is
+ *  handed to the bucket's next box (the chat keeps its own by its session, which outlives the pane). */
+const ownBucketHosts = new Map<string, ComposerHost>();
 
 export function useAgentThreadHost(
   target: { slug: string; title: string; runId: string },
-  send: (text: string) => void,
+  /** `false` refuses the message: the composer keeps all of it (`ComposerHost.send`). */
+  send: (text: string) => void | boolean,
   slashCommands: string[] = [],
-  /** `scratchId`: a bucket id the caller owns (a board's agent card), used for the chips
-   *  AND the draft instead of the per-slug page bucket. Read once, at mount. */
-  opts?: { scratchId?: string },
+  /** `sendApart`: takes what is not the field's own (`ComposerHost.sendApart`); absent = `send`.
+   *  `scratchId`: a bucket id the caller owns (a board's agent card), used for the chips
+   *  AND the draft instead of the per-slug page bucket. Read once, at mount.
+   *  `onDraft`: the box's words changed (typed, sent, put back). `onTake`: the microphone holds a
+   *  take for this box, or let it go (`ComposerHost.holdsTake`). `draftHome`: `ComposerHost.draftHome`. */
+  opts?: { scratchId?: string; sendApart?: (text: string) => void | boolean; onDraft?: (text: string) => void; onTake?: (on: boolean) => void; draftHome?: string | null },
 ): AgentsChannelComposer {
-  const live = useRef({ target, send, slashCommands });
+  const live = useRef({ target, send, sendApart: opts?.sendApart, slashCommands, onDraft: opts?.onDraft, onTake: opts?.onTake });
+  live.current.sendApart = opts?.sendApart;
+  live.current.onDraft = opts?.onDraft;
+  live.current.onTake = opts?.onTake;
   live.current.target = target;
   live.current.send = send;
   live.current.slashCommands = slashCommands;
@@ -368,30 +395,15 @@ export function useAgentThreadHost(
   const focusTarget = useRef<HTMLElement | null>(null);
   const [note, setNote] = useState<ChannelNote | null>(null);
 
-  const host = useMemo<ComposerHost>(() => ({
-    claudeId: '',
-    // Computed ONCE, in `threadBucket`. Minting a page bucket through `threadScratchId` is what
-    // puts it on the page's revoke list — see that function for why the drop does NOT hang off
-    // this hook's own unmount; a caller's own id is dropped by that caller.
-    scratchId: bucket.scratchId,
-    getModel: (): ComposerHostModel => ({
-      draft: draft.current,
-      draftEpoch: epoch.current,
-      history: [],
-      // Same reasoning as the channel: the transcript is rendered ABOVE this composer by the
-      // panel itself, as thread entries. Handing them over as `items` would put other
-      // people's posts into ↑/↓ prompt history.
-      items: [],
-      slashCommands: live.current.slashCommands,
-      context: null,
-    }),
-    syncDraft: (text) => {
-      draft.current = text;
-      if (text) bucket.drafts.set(bucket.draftKey, text);
-      else bucket.drafts.delete(bucket.draftKey);
-    },
-    setFocusTarget: (el) => { focusTarget.current = el; },
-    send: (text) => {
+  /** The one place this box's words change: its draft, its bucket's copy, and the caller's word. */
+  const keep = (text: string) => {
+    draft.current = text;
+    if (text) bucket.drafts.set(bucket.draftKey, text);
+    else bucket.drafts.delete(bucket.draftKey);
+    live.current.onDraft?.(text);
+  };
+  const host = useMemo<ComposerHost>(() => {
+    const hand = (text: string, to: (body: string) => void | boolean) => {
       const body = text.trim();
       if (!body) {
         setNote({ kind: 'error', text: 'A reply needs something to say.' });
@@ -400,21 +412,47 @@ export function useAgentThreadHost(
         return false as const;
       }
       lastSent.current = text;
-      draft.current = '';
-      bucket.drafts.delete(bucket.draftKey);
       setNote(null);
-      live.current.send(body);
-      return undefined;
-    },
-    steer: () => false,
-    enqueue: () => {},
-    interrupt: () => {},
-  }), []);
+      return to(body) === false ? false as const : undefined;
+    };
+    const made: ComposerHost = {
+      claudeId: '',
+      // Computed ONCE, in `threadBucket`. Minting a page bucket through `threadScratchId` is what
+      // puts it on the page's revoke list — see that function for why the drop does NOT hang off
+      // this hook's own unmount; a caller's own id is dropped by that caller.
+      scratchId: bucket.scratchId,
+      ...(opts?.draftHome !== undefined ? { draftHome: opts.draftHome } : {}),
+      getModel: (): ComposerHostModel => ({
+        draft: draft.current,
+        draftEpoch: epoch.current,
+        history: [],
+        // Same reasoning as the channel: the transcript is rendered ABOVE this composer by the
+        // panel itself, as thread entries. Handing them over as `items` would put other
+        // people's posts into ↑/↓ prompt history.
+        items: [],
+        slashCommands: live.current.slashCommands,
+        context: null,
+      }),
+      syncDraft: keep,
+      holdsTake: (on) => { live.current.onTake?.(on); },
+      setFocusTarget: (el) => { focusTarget.current = el; },
+      send: (text) => hand(text, (body) => live.current.send(body)),
+      sendApart: (text) => hand(text, (body) => (live.current.sendApart ?? live.current.send)(body)),
+      steer: () => false,
+      enqueue: () => {},
+      interrupt: () => {},
+    };
+    if (bucket.drafts === ownBucketDrafts) {
+      const before = ownBucketHosts.get(bucket.scratchId);
+      if (before) carryPendingVoice(before, made);
+      ownBucketHosts.set(bucket.scratchId, made);
+    }
+    return made;
+  }, []);
 
   const restoreLastSent = () => {
     if (!lastSent.current) return;
-    draft.current = lastSent.current;
-    bucket.drafts.set(bucket.draftKey, lastSent.current);
+    keep(aheadOf(lastSent.current, draft.current));
     epoch.current += 1;
     rerender();
   };

@@ -25,14 +25,15 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
-import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, noteResuming } from '../../src/lib/super/inbox.js';
 import { resetCapacityForTests } from '../../src/lib/super/capacity.js';
-import { handleSuperVerb, _setDelegateWaitsForTests } from '../../src/server/routes/super.js';
-import { deliverSuperResult, mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
+import { SEND_RESUMING_WAITS, handleSuperVerb, _setDelegateWaitsForTests, _setSendWakePollForTests } from '../../src/server/routes/super.js';
+import { deliverSuperResult, deliverWindowResult, mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { _setOpenLogHomeForTests } from '../../src/lib/window-open-log.js';
 import { _setHeadlessChildStartForTests } from '../../src/server/headless-child.js';
 import { registerLiveChat, unregisterLiveChat, type LiveChatEntry } from '../../src/server/routes/agent-chat-live.js';
 import { _resetStartClaimsForTests } from '../../src/lib/super/start-claim.js';
+import { STEP_LEFT_TEXT, _resetSuperOutbox, addToOutbox, keepWorkAcrossRelaunch, pumpOutbox, readOutbox } from '../../src/lib/super/outbox.js';
 
 describe('super resume reopens without a sleeping window', () => {
   let dir: string;
@@ -92,6 +93,9 @@ describe('super resume reopens without a sleeping window', () => {
   });
   afterEach(() => {
     _setHeadlessChildStartForTests(null);
+    _setSendWakePollForTests(null);
+    _resetSuperOutbox();
+    rmSync(join(process.env.HOME as string, '.dreamcontext', 'super-outbox'), { recursive: true, force: true });
     for (const e of lives.splice(0)) unregisterLiveChat(e);
     headless.length = 0;
     _setDelegateWaitsForTests(null);
@@ -106,11 +110,11 @@ describe('super resume reopens without a sleeping window', () => {
     setImmediate(() => { (r as unknown as PassThrough).end(JSON.stringify(body)); });
     return r;
   }
-  async function resume(body: Record<string, unknown>) {
+  async function resume(body: Record<string, unknown>, verb = 'resume') {
     const out = { status: 0, json: {} as Record<string, unknown> } as ServerResponse & { status: number; json: Record<string, unknown> };
     (out as unknown as { writeHead: (s: number) => void }).writeHead = (s: number) => { out.status = s; };
     (out as unknown as { end: (b?: string) => void }).end = (b?: string) => { out.json = b ? JSON.parse(b) : {}; };
-    await handleSuperVerb(req(body), out, { verb: 'resume' });
+    await handleSuperVerb(req(body), out, { verb });
     return out;
   }
   const commands = () => frames.filter((f) => f.subtype === 'super_command');
@@ -129,6 +133,70 @@ describe('super resume reopens without a sleeping window', () => {
     expect(headless[0]).toMatchObject({ resumeId: 'c1', mode: 'plan', model: 'opus', effort: 'high', initialPrompt: '' });
     const s = await readSuperState(root);
     expect(s.children.c1.endedAt).toBeUndefined();
+  });
+
+  // Brief 2026-12-24: a `super send` right after a `super resume` that is still coming up.
+  it('a send while a resume is on its way starts no second one: kept on disk when it is not up in time', async () => {
+    _setSendWakePollForTests(1);
+    noteResuming('c1', true);
+    try {
+      const r = await resume({ child: 'c1', text: 'read devam.md' }, 'send');
+      expect(r.json.result).toMatchObject({ child: 'c1', delivered: 'queued', waits: SEND_RESUMING_WAITS });
+      expect(headless).toHaveLength(0);
+      expect(commands().filter((f) => f.verb === 'resume')).toHaveLength(0);
+      expect((await readOutbox(root)).map((i) => [i.child, i.text])).toEqual([['c1', 'read devam.md']]);
+      // Review: its next turn is that message, so its idle start is no `done`.
+      expect((await readSuperState(root)).children.c1.resuming).toEqual(expect.any(Number));
+    } finally { noteResuming('c1', false); }
+  });
+
+  it('review: the same for an ENDED child being reopened: kept, never refused as ended nor dropped by the pump', async () => {
+    _setSendWakePollForTests(1);
+    noteResuming('c2', true);
+    try {
+      const r = await resume({ child: 'c2', text: 'read devam.md' }, 'send');
+      expect(r.json.result).toMatchObject({ child: 'c2', delivered: 'queued' });
+      await pumpOutbox(root);
+      expect(await readOutbox(root)).toHaveLength(1);
+    } finally { noteResuming('c2', false); }
+  });
+
+  it('review: a resumed child with a kept "your step runs on" line stays working until that turn runs', async () => {
+    await keepWorkAcrossRelaunch(root, ['c1'], Date.now(), STEP_LEFT_TEXT);
+    await resume({ child: 'c1' });
+    expect((await readSuperState(root)).children.c1).toMatchObject({ row: 'working', resuming: expect.any(Number) });
+  });
+
+  it('review: a send kept before the resume wrote an ENDED child back: the resume marks it working on that turn', async () => {
+    await addToOutbox(root, 'c2', 'read devam.md', Date.now(), { server: true });
+    await resume({ child: 'c2' });
+    expect((await readSuperState(root)).children.c2).toMatchObject({ row: 'working', resuming: expect.any(Number) });
+  });
+
+  it('review: another turn (his card, a send) does not make the kept step line moot, its own arrival does', async () => {
+    await keepWorkAcrossRelaunch(root, ['c1'], Date.now(), STEP_LEFT_TEXT);
+    const file = join(dir, 'turns.jsonl');
+    const line = (text: string) => `${JSON.stringify({ type: 'user', timestamp: new Date(Date.now() + 1000).toISOString(), message: { role: 'user', content: text } })}\n`;
+    const deps = { isIdle: () => false, isChild: () => true, superToken: () => null, transcript: () => file, send: async () => null };
+    writeFileSync(file, line('[ran in chat] ok'));
+    await pumpOutbox(root, undefined, deps);
+    expect(await readOutbox(root)).toHaveLength(1);
+    writeFileSync(file, line('[ran in chat] ok') + line(STEP_LEFT_TEXT));
+    await pumpOutbox(root, undefined, deps);
+    expect(await readOutbox(root)).toEqual([]);
+  });
+
+  it('a send while a resume is on its way goes in as usual once the child is up', async () => {
+    _setSendWakePollForTests(20);
+    noteResuming('c1', true);
+    setTimeout(() => { liveChat('c1'); noteResuming('c1', false); }, 40);
+    answer = (f) => {
+      if (f.verb === 'send') deliverWindowResult(token, f.id, { ok: true, result: { delivered: 'sent' } });
+    };
+    const r = await resume({ child: 'c1', text: 'read devam.md' }, 'send');
+    expect(r.json.result).toMatchObject({ child: 'c1', delivered: 'sent' });
+    expect(headless).toHaveLength(0);
+    expect(await readOutbox(root)).toEqual([]);
   });
 
   it('an ended (gone) child is reopened the same way', async () => {

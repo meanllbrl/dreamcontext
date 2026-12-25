@@ -225,7 +225,11 @@ function expectMemberRows(members: unknown): void {
     expect(typeof row.vault).toBe('string');
     expect(row.members.length).toBeGreaterThan(0);
     for (const m of row.members) {
-      expect(Object.keys(m).sort()).toEqual(['approval', 'asking', 'enabled', 'global', 'lastAt', 'ownerWorking', 'slug', 'superOnly', 'unread']);
+      // Its routine ran and nobody ever talked to it: the row says that run (2026-12-23).
+      const { lastRun, ...facts } = m;
+      if (m.slug === 'run-watcher') expect(lastRun).toEqual({ at: Date.parse(RUN_AT), ok: true });
+      if (m.slug === 'lookout') expect(lastRun).toBeUndefined();
+      expect(Object.keys(facts).sort()).toEqual(['approval', 'asking', 'enabled', 'global', 'lastAt', 'ownerWorking', 'slug', 'superOnly', 'unread']);
     }
   }
 }
@@ -532,14 +536,100 @@ describe('the projects chosen at start (AC16)', () => {
     const live = JSON.parse((await request(phonePort, 'GET', '/api/agent/live-chats', H(PROJECT))).body);
     // plan-r10 2.4: one entry per project with members, each member's owner-facing state; the rest unchanged.
     const { members, ...rest } = live;
-    expect(rest).toEqual({ chats: [], draining: [] });
+    expect(rest).toEqual({ chats: [], draining: [], tails: {} });
     expectMemberRows(members);
+  });
+
+  it('live-chats carries the last line and time of the open tabs the Mac does not run', async () => {
+    const roster = join(context0(), 'state', '.agent-sessions.phone.json');
+    const folder = join(dir, '.claude', 'projects', claudeProjectDirName(join(dir, PROJECT)));
+    const [TAB, NEVER, PINNED, AGY] = ['aaaaaaaa', 'bbbbbbbb', 'dddddddd', 'eeeeeeee'].map((x) => `${x}-1111-4111-8111-111111111111`);
+    const map = join(context0(), 'state', '.agent-session-map', `${PINNED}.json`);
+    const thread = join(dir, '.dreamcontext', 't3', 'threads', `${AGY}.jsonl`);
+    const said = (text: string, timestamp: string) => `${JSON.stringify({ type: 'assistant', timestamp, cwd: join(dir, PROJECT), sessionId: TAB, message: { role: 'assistant', content: [{ type: 'text', text }] } })}\n`;
+    const tails = async () => JSON.parse((await request(phonePort, 'GET', '/api/agent/live-chats', H(PROJECT))).body).tails;
+    try {
+      writeFileSync(join(folder, `${TAB}.jsonl`), JSON.stringify({ type: 'user', cwd: join(dir, PROJECT), sessionId: TAB, message: { role: 'user', content: 'Adding a lesson fails' } }) + '\n' + said('Looking.\n\nAdding a lesson works again.', '2026-12-23T07:11:00.000Z'));
+      writeFileSync(roster, JSON.stringify({ sessions: [
+        { title: 'Lesson bug', kind: 'chat', sessionId: TAB }, { title: 'New', kind: 'chat', sessionId: NEVER },
+        { title: 'run', kind: 'chat', sessionId: RUN_ID }, { title: 'pinned', kind: 'chat', sessionId: PINNED },
+        { title: 'theirs', kind: 'chat', sessionId: OTHER_ID }, { title: 'agy', kind: 'chat', sessionId: AGY }, { title: 'sh', kind: 'shell', sessionId: 'cccccccc-1111-4111-8111-111111111111' },
+      ] }));
+      // A tab whose pin now runs a run, and an Antigravity thread of this project.
+      mkdirSync(join(map, '..'), { recursive: true });
+      writeFileSync(map, JSON.stringify({ current: RUN_ID }));
+      mkdirSync(join(thread, '..'), { recursive: true });
+      writeFileSync(thread, [{ cwd: join(dir, PROJECT), account: 'primary' }, { role: 'user', text: 'hi', at: 1 }, { role: 'assistant', text: 'Agy says hi.', at: 1766480000000 }].map((x) => JSON.stringify(x)).join('\n'));
+      const first = await tails();
+      expect(first[AGY]).toEqual({ lastLine: 'Agy says hi.', updatedAt: 1766480000000, vault: PROJECT, title: 'agy' });
+      expect(first[TAB]).toEqual({ lastLine: 'Adding a lesson works again.', updatedAt: Date.parse('2026-12-23T07:11:00.000Z'), vault: PROJECT, title: 'Lesson bug' });
+      expect(first[NEVER]).toMatchObject({ lastLine: null, updatedAt: null });
+      expect(JSON.stringify(first)).not.toContain('RUN-WORDS');
+      // Never a run (also behind a pin), never another project's chat, though the phone names it.
+      expect(JSON.stringify(first)).not.toContain('OTHER-SECRET');
+      expect(Object.keys(first).sort()).toEqual([TAB, NEVER, AGY].sort());
+      // It went on and stopped again: the new words, not the first ones read.
+      writeFileSync(join(folder, `${TAB}.jsonl`), said('Live now.', '2026-12-23T08:00:00.000Z'), { flag: 'a' });
+      expect((await tails())[TAB]).toMatchObject({ lastLine: 'Live now.', updatedAt: Date.parse('2026-12-23T08:00:00.000Z') });
+    } finally { rmSync(roster, { force: true }); rmSync(join(folder, `${TAB}.jsonl`), { force: true }); rmSync(map, { force: true }); rmSync(thread, { force: true }); }
+  });
+
+  it('a tab moved from Claude to Codex says its Codex reply, not the older Claude one', async () => {
+    const [PIN, THREAD] = ['abcdabcd', 'cdefcdef'].map((x) => `${x}-1111-4111-8111-111111111111`);
+    const cwd = join(dir, PROJECT);
+    const roster = join(context0(), 'state', '.agent-sessions.phone.json');
+    const old = join(dir, '.claude', 'projects', claudeProjectDirName(cwd), `${PIN}.jsonl`);
+    const map = join(context0(), 'state', '.agent-session-map', `${PIN}.json`);
+    const rollout = join(dir, '.codex', 'sessions', '2026', '10', '30', `rollout-2026-10-30T12-00-00-${THREAD}.jsonl`);
+    const lines = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
+    const at = '2026-12-23T09:30:00.000Z';
+    try {
+      const said = { cwd, sessionId: PIN, timestamp: '2026-12-19T09:00:00.000Z' };
+      writeFileSync(old, lines([
+        { ...said, type: 'user', message: { role: 'user', content: 'Fix the totals' } },
+        { ...said, type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'The old Claude reply.' }] } },
+      ]));
+      writeFileSync(rollout, lines([
+        { timestamp: at, type: 'session_meta', payload: { id: THREAD, cwd } },
+        { timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Go on with the totals' }] } },
+        { timestamp: at, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'The newer Codex reply.' }] } },
+      ]));
+      mkdirSync(join(map, '..'), { recursive: true });
+      writeFileSync(map, JSON.stringify({ current: THREAD }));
+      writeFileSync(roster, JSON.stringify({ sessions: [{ title: 'Totals', kind: 'chat', sessionId: PIN }] }));
+      const { tails } = JSON.parse((await request(phonePort, 'GET', '/api/agent/live-chats', H(PROJECT))).body);
+      expect(tails[PIN]).toMatchObject({ lastLine: 'The newer Codex reply.', updatedAt: Date.parse(at) });
+      // The Mac opens it again: the same line and time until something is said, never the opening
+      // moment; and while the first answer is on its way, still not the old Claude reply.
+      const { liveRowLine, seedOfHeldChat } = await import('../../src/server/routes/agent-chat.js');
+      const { registerChat, listChats } = await import('../../src/lib/assistant/chat-registry.js');
+      const seed = seedOfHeldChat(context0(), PIN, THREAD);
+      expect(seed.lastAssistantText).toEqual(['The newer Codex reply.']);
+      const chat = registerChat({ sessionId: PIN, conversationId: PIN, vault: PROJECT, resumed: true, mode: 'chat', seed });
+      try {
+        const entries = () => listChats().filter((c) => c.sessionId === PIN);
+        const idle = { conversationId: PIN, turnStartedAt: null, lastTurnEndedAt: null };
+        expect(entries()).toHaveLength(1);
+        expect(liveRowLine(idle, entries(), context0())).toEqual({ lastLine: 'The newer Codex reply.', updatedAt: Date.parse(at) });
+        chat.userSent('and now?');
+        const now = Date.now();
+        expect(liveRowLine({ ...idle, turnStartedAt: now }, entries(), context0())).toMatchObject({ lastLine: 'The newer Codex reply.' });
+        expect(liveRowLine({ ...idle, turnStartedAt: now }, entries(), context0()).updatedAt).toBeGreaterThanOrEqual(now);
+      } finally { chat.exited(); }
+      // Nothing answered there yet: the row may say his own words, the registry never as a reply.
+      writeFileSync(rollout, lines([
+        { timestamp: at, type: 'session_meta', payload: { id: THREAD, cwd } },
+        { timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Go on with the totals' }] } },
+      ]));
+      expect(liveRowLine({ conversationId: PIN, turnStartedAt: null, lastTurnEndedAt: null }, [], context0())).toEqual({ lastLine: 'Go on with the totals', updatedAt: Date.parse(at) });
+      expect(seedOfHeldChat(context0(), PIN, THREAD).lastAssistantText).toBeUndefined();
+    } finally { for (const f of [roster, old, map, rollout]) rmSync(f, { force: true }); }
   });
 
   it('a handed-over Super Agent: live-chats lists its one row and no chat; the phone may not reopen or take its session', async () => {
     const { SUPER_STATE_REL, primeSuperIndex, resetSuperIndex } = await import('../../src/lib/super/store.js');
     const { emptySuperState } = await import('../../src/lib/super/types.js');
-    const SUPER_ID = '55555555-5555-4555-8555-555555555555';
+    const SUPER_ID = 'abababab-5555-4555-8555-555555555555';
     const ctx = join(dir, PROJECT, '_dream_context');
     setMacExposedVaults([PROJECT]);
     try {
@@ -548,6 +638,15 @@ describe('the projects chosen at start (AC16)', () => {
       const live = JSON.parse((await request(phonePort, 'GET', '/api/agent/live-chats', H(PROJECT))).body);
       expect(live.chats).toEqual([]);
       expect(live.supers).toEqual([expect.objectContaining({ conversationId: SUPER_ID, vault: PROJECT, live: false })]);
+      // Stopped, and no line stored in its read marks: its transcript gives the line AND the time.
+      const spoken = join(dir, '.claude', 'projects', claudeProjectDirName(join(dir, PROJECT)), `${SUPER_ID}.jsonl`);
+      const spokenAt = '2026-12-23T07:40:00.000Z';
+      const line = { cwd: join(dir, PROJECT), sessionId: SUPER_ID, timestamp: spokenAt };
+      writeFileSync(spoken, [{ ...line, type: 'user', message: { role: 'user', content: 'Write the notes' } }, { ...line, type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'The notes are ready.' }] } }].map((x) => JSON.stringify(x)).join('\n') + '\n');
+      try {
+        const [row] = JSON.parse((await request(phonePort, 'GET', '/api/agent/live-chats', H(PROJECT))).body).supers;
+        expect(row).toMatchObject({ lastLine: 'The notes are ready.', updatedAt: Date.parse(spokenAt) });
+      } finally { rmSync(spoken, { force: true }); }
       // No super child runs: nothing to mirror, and never a plain resume or reattach of it.
       for (const q of [`resume=${SUPER_ID}`, `resume=${SUPER_ID}&reattach=1`, `sessionId=${SUPER_ID}`, `mode=super&sessionId=${SUPER_ID}`]) {
         expect(await upgrade(phonePort, `/api/agent/chat?vault=${PROJECT}&${q}`, { cookie, origin: ORIGIN })).toBe(403);
@@ -558,8 +657,21 @@ describe('the projects chosen at start (AC16)', () => {
       await primeSuperIndex([ctx]);
       const parkedLive = JSON.parse((await request(phonePort, 'GET', '/api/agent/live-chats', H(PROJECT))).body);
       const { members: parkedMembers, ...parkedRest } = parkedLive;
-      expect(parkedRest).toEqual({ chats: [], draining: [], parked: [SUPER_ID] });
+      expect(parkedRest).toEqual({ chats: [], draining: [], tails: {}, parked: [SUPER_ID] });
       expectMemberRows(parkedMembers);
+      // Its finished job, once a tab of the phone, is no chat of the owner's after take-back.
+      const [JOB, OWN, LENT] = ['12121212', '34343434', '56565656'].map((x) => `${x}-1111-4111-8111-111111111111`);
+      const phoneRoster = join(ctx, 'state', '.agent-sessions.phone.json');
+      writeFileSync(phoneRoster, JSON.stringify({ sessions: [{ title: 'Job', kind: 'chat', sessionId: JOB }, { title: 'Mine', kind: 'chat', sessionId: OWN }, { title: 'Lent', kind: 'chat', sessionId: LENT }] }));
+      writeFileSync(join(ctx, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SUPER_ID, enabled: false, formerChildren: [JOB, LENT], formerAdopted: [LENT] }));
+      try {
+        await primeSuperIndex([ctx]);
+        const { tails } = JSON.parse((await request(phonePort, 'GET', '/api/agent/live-chats', H(PROJECT))).body);
+        expect(tails[JOB].vault).toBeUndefined();
+        expect(tails[OWN]).toMatchObject({ vault: PROJECT, title: 'Mine' });
+        // His own chat, lent to the Super and ended since: his again.
+        expect(tails[LENT]).toMatchObject({ vault: PROJECT, title: 'Lent' });
+      } finally { rmSync(phoneRoster, { force: true }); }
       for (const q of [`resume=${SUPER_ID}&reattach=passive`, `resume=${SUPER_ID}`]) {
         expect(await upgrade(phonePort, `/api/agent/chat?vault=${PROJECT}&${q}`, { cookie, origin: ORIGIN })).toBe(403);
       }

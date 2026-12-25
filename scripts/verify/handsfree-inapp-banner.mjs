@@ -13,6 +13,8 @@
  *   banner    the in-app banner drops from the top, under the status bar, within a few change asks
  *   merge     the two notices read as ONE banner with a "+1" count
  *   tap       tapping it opens that chat on the phone (no reload)
+ *   face      a notice shows who it is from: a member's photo, the project's logo (owner
+ *             2026-12-23), in the banner and as the pushed notification's icon
  *   away      `POST /api/handsfree/phone/away` answers for the signed-in phone
  *
  * Screenshots (light, dark): DC_SHOTS (default /tmp/hf-inapp-shots).
@@ -23,6 +25,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
 import { setTheme } from './lib/measure.mjs';
 import { drawerShown } from './lib/phone-shell.mjs';
 
@@ -97,6 +100,34 @@ function setupScratch() {
   cli(['init', '-y', '--name', 'lantern', '--description', 'A scratch project for the in-app notice check'], PROJ);
   const r = cli(['vaults', 'add', 'lantern', PROJ], PROJ);
   if (r.status !== 0) throw new Error(`vaults add: ${r.stderr || r.stdout}`);
+  // The faces: the project's logo, and a member with a photo.
+  mkdirSync(join(PROJ, '_dream_context', 'assets'), { recursive: true });
+  writeFileSync(join(PROJ, '_dream_context', 'assets', 'logo.png'), disc([255, 176, 32], [40, 28, 8]));
+  writeFileSync(join(SCRATCH, 'pam.png'), disc([245, 214, 190], [46, 125, 110]));
+  for (const args of [['agents', 'create', 'pam', '--title', 'Pam', '--prompt', 'You write the release notes.'], ['agents', 'edit', 'pam', '--photo', join(SCRATCH, 'pam.png')]]) {
+    const a = cli(args, PROJ);
+    if (a.status !== 0) throw new Error(`${args.slice(0, 3).join(' ')}: ${a.stderr || a.stdout}`);
+  }
+}
+
+/** A made-up 128 px picture: a disc of one colour on another. */
+function disc(fg, bg) {
+  const N = 128;
+  const rows = [];
+  for (let y = 0; y < N; y++) {
+    const row = [0];
+    for (let x = 0; x < N; x++) row.push(...(Math.hypot(x - N / 2, y - N / 2) < N / 3 ? fg : bg));
+    rows.push(Buffer.from(row));
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(N, 0); head.writeUInt32BE(N, 4); head[8] = 8; head[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
 }
 
 function freePort() {
@@ -145,6 +176,36 @@ async function laptopTurn(port, text) {
   // The conversation id this laptop chat runs (the stand-in's init), so a tap can be checked by id.
   ws.send(JSON.stringify({ type: 'user', text }));
   return ws;
+}
+
+/** Who a notice is from: a member's photo, the project's logo, in the banner and in the push. */
+async function faces(page, ctx, banner) {
+  for (const [who, body, face] of [
+    ['member', { title: 'Pam', body: 'The release notes are ready.', member: 'pam' }, '/api/agents/pam/photo'],
+    ['project', { title: 'lantern', body: 'Two jobs finished.' }, '/api/project-logo'],
+  ]) {
+    await until(async () => (await banner.count()) === 0, 8000);
+    const r = await mac(port, 'POST', 'notify', { vault: 'lantern', ...body });
+    const src = () => banner.locator('img.pg-avatar-img').last().evaluate((el) => (el.naturalWidth > 0 ? new URL(el.src).pathname + new URL(el.src).search : ''), null, { timeout: 1000 });
+    const drawn = await until(async () => (await src()).startsWith(face), 12000, 100);
+    report.check(`the ${who}'s notice draws ${face}`, drawn, JSON.stringify(r.json));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(SHOTS, `result-face-${who}.png`), clip: { x: 0, y: 0, width: W, height: 260 } });
+    if (!drawn) continue;
+    // The same picture as the notification's icon: the real push handler, a push handed to it.
+    const icon = await src();
+    // Headless Chromium shows no notification: the worker's own call is read instead.
+    const sw = ctx.serviceWorkers()[0];
+    await sw.evaluate(() => { self.registration.showNotification = async (title, o) => { self.__shown = { title, icon: o.icon }; }; });
+    const cdp = await ctx.newCDPSession(page);
+    const regs = new Promise((res) => cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => { if (e.registrations.length) res(e.registrations[0]); }));
+    await cdp.send('ServiceWorker.enable');
+    const reg = await regs;
+    await cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(page.url()).origin, registrationId: reg.registrationId, data: JSON.stringify({ kind: 'notice', vault: 'lantern', conversationId: null, title: body.title, body: body.body, url: '/?vault=lantern', icon }) });
+    const shown = () => sw.evaluate(() => self.__shown ?? null);
+    report.check(`the ${who}'s push shows a notification with that icon`, await until(async () => { const x = await shown(); return x?.title === body.title && x.icon === icon; }, 5000), JSON.stringify(await shown()));
+    await cdp.detach();
+  }
 }
 
 let server = null;
@@ -230,13 +291,14 @@ try {
       const liveN = await page.evaluate(async () => ((await fetch('/api/agent/live-chats?vault=lantern', { credentials: 'same-origin' }).then((x) => x.json()))?.chats ?? []).length);
       await page.waitForTimeout(700); // the home's slide-in ends
       // The rows on screen (the home keeps its All and per-project pages mounted side by side).
-      const rows = await page.locator('[data-testid="pg-list"] .pg-chat-row').evaluateAll((els) => els.filter((el) => {
+      const rows = await page.locator('[data-testid="pg-list"] [data-testid^="pg-row-"]:not([data-testid^="pg-row-member:"]) .pg-chat-row').evaluateAll((els) => els.filter((el) => {
         const r = el.getBoundingClientRect();
         return r.width > 0 && r.left >= -1 && r.right <= window.innerWidth + 1;
       }).length);
       report.check(`${theme}: the list holds that chat ONCE after both taps (${rows} rows, ${liveN} live chats)`, rows === liveN && liveN > 0);
       if (n === 2) await page.screenshot({ path: join(SHOTS, 'result-6.png') });
     }
+    if (n === 1) await faces(page, ctx, banner);
     const away = await page.evaluate(async () => (await fetch('/api/handsfree/phone/away', { method: 'POST', credentials: 'same-origin' })).status);
     report.check(`${theme}: the away beacon answers for the signed-in phone (${away})`, away === 200);
     await ctx.close();

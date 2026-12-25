@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import {
   AGENDA_REF, isMemberCardRef, MAIN_MEMBER_CARD_REF, MAX_PAD, PAD_AUTO_WHY, PAD_ID_RE, PAD_SECTIONS, PAD_STAGES, cleanPadText, MAX_OWNER_MARKS_BYTES, OWNER_MARK_KEY_RE, OWNER_MARK_KINDS, type OwnerMark, CHILD_ROWS, CONTAINER_ID_RE, CONTAINER_KINDS, CONTAINER_PLACES, CONTAINER_SHAPES, MAX_BRIEF, MAX_WAIT_KEY, MAX_CONTAINERS, MAX_DISMISSED, MAX_ENDED_CHILDREN,
   MAX_OWNER_BATCHES, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MAX_OWNER_TEXT, MAX_REQUEST_TEXT, MAX_REQUEST_RESULT, THREAD_HANDOFF_RE, MEMBER_SUPER_PREFIX, TEAM_JOB_CONCLUSIONS, TEAM_SAID_NOTES, type TeamJobConclusion, type TeamSaidNote, parseWorkOrigin, MAX_POOL, MAX_POOL_BYTES, MAX_POOL_PROMPT, MAX_QUEUE, MAX_REF, MAX_TEAM_JOBS, MAX_TITLE,
-  CONTAINER_SIZES, MAX_START_ERROR, MSG_REF_RE, POOL_ID_RE, QUEUE_ID_RE, QUEUE_KINDS, QUEUE_STATES, STUCK_REASONS, TASK_SLUG_RE, TEAM_JOB_ID_RE, VIEW_MODES, askLine, cleanAskOptions, cleanAskSpec, defaultShape, isMediaKind, MAX_HELD,
+  CONTAINER_SIZES, STOP_WHYS, type SuperStopped, MAX_START_ERROR, MSG_REF_RE, POOL_ID_RE, QUEUE_ID_RE, QUEUE_KINDS, QUEUE_STATES, STUCK_REASONS, TASK_SLUG_RE, TEAM_JOB_ID_RE, VIEW_MODES, askLine, cleanAskOptions, cleanAskSpec, defaultShape, isMediaKind, MAX_HELD,
   MAX_OWED_CLOSED, MAX_OWED_MSG_GIST, MAX_OWED_OPEN, MAX_OWED_SAID, MAX_OWED_SAID_HEAD, MAX_SENT, MEMBER_ITEM_OF, OWED_ID_RE, MAX_ROOM_SETTLED, ROOM_REF_KEEP_MS, SENT_RE, type SuperOwed, type SuperRoomRef,
   MAX_REFUSAL_INPUT, MAX_REFUSAL_REASON, REFUSAL_SOURCES, REFUSAL_WORD_RE, ROUTINE_FACT_RE, MAX_PROGRESS_JOBS, type ProgressJob, GRANT_SIZES, type GrantOffer, type GrantSize, type RefusalFact,
   OWNER_DELIVERY_STATES, cleanOwnerCardHandle, cleanOwnerResultFact,
@@ -406,6 +406,10 @@ function sanitizeChildren(raw: unknown, session: string | null, opts: SanitizeOp
     // Where the owner wants its result, and the step debt it carries out (K1, K2).
     if (isWhereTarget(c.target)) child.target = c.target;
     if (typeof c.step === 'string' && OWED_ID_RE.test(c.step)) child.step = c.step;
+    if (isRecord(c.outcome) && typeof c.outcome.item === 'string' && c.outcome.item && finite(c.outcome.doneAt) !== undefined && (isWhereTarget(c.outcome.at) || c.outcome.at === 'unknown')) {
+      const told = finite(c.outcome.told);
+      child.outcome = { item: c.outcome.item.slice(0, 200), doneAt: finite(c.outcome.doneAt)!, at: c.outcome.at, ...(c.outcome.unchecked === true ? { unchecked: true as const } : {}), ...(told !== undefined && told >= 0 ? { told } : {}) };
+    }
     const sent = cleanSent(c.sent);
     if (sent.length) child.sent = sent;
     // A migration child (`delegate --migration`) keeps its marker: one such child per project.
@@ -691,6 +695,7 @@ function sanitizeQueue(raw: unknown, session: string | null): SuperQueueItem[] {
       ...(q.wakeTold === true && (isRequest || isReply || isThreadJob || !!team) ? { wakeTold: true as const } : {}),
       ...(owedAt !== undefined && owedAt >= 0 ? { owedAt } : {}),
       ...(q.kind === 'gone' && q.cut === true ? { cut: true as const } : {}),
+      ...(q.kind === 'gone' || q.kind === 'parked' ? cleanStopped(q.stopped) : {}),
       ...(owedIds.length ? { owed: owedIds } : {}),
       ...(mirrorOf ? { of: mirrorOf } : {}),
       // An own item (K1) is a question, a permission or an owner wait of the record's own session.
@@ -980,6 +985,8 @@ export function sanitizePad(raw: unknown, max: number = MAX_PAD): SuperPadItem[]
     const born = finite(p.bornAt);
     const refs = cleanPadRefs(p.refs);
     const reached = p.section === 'done' ? cleanPadText(p.reached) : '';
+    const left = p.section === 'now' ? cleanPadText(p.left) : '';
+    const askedAt = finite(p.askedAt);
     out.push({
       id: p.id, section: p.section, text, at,
       bornAt: born !== undefined && born >= 0 && born <= at ? born : at,
@@ -989,7 +996,9 @@ export function sanitizePad(raw: unknown, max: number = MAX_PAD): SuperPadItem[]
       ...(by ? { by } : {}),
       ...(by === 'auto' && oneOf(PAD_AUTO_WHY, p.why) ? { why: p.why } : {}),
       ...(reached ? { reached } : {}),
+      ...(left ? { left } : {}),
       ...(toldAt !== undefined && toldAt >= 0 ? { toldAt } : {}),
+      ...(askedAt !== undefined && askedAt >= 0 ? { askedAt } : {}),
       ...(refs ? { refs } : {}),
     });
   }
@@ -1184,6 +1193,7 @@ function sanitizeOwed(raw: unknown): SuperOwed[] {
       out.request = d.request as string;
       out.room = cleanRoomTitle(d.room);
       if (typeof d.result === 'string' && MSG_REF_RE.test(d.result)) out.result = d.result;
+      if (d.asked === true) out.asked = true;
     }
     // A step debt's place (K2): malformed fields drop one by one, never the debt.
     if (d.kind === 'step') {
@@ -1789,6 +1799,13 @@ const index = new Map<string, IndexEntry>();
  *  saw a different value when it started is older than the index and is not indexed. */
 const generation = new Map<string, number>();
 
+/** One super's {@link generation} now: a reader that keeps what it read compares it before and
+ *  after, so a slow read never replaces a newer record it kept (inbox.ts `readHead`). */
+export function superGeneration(rootOrKey: string): number {
+  const { root, superId } = splitSuperRoot(rootOrKey);
+  return generation.get(superKey(root, superId)) ?? 0;
+}
+
 /** Notes delivered and cleared in memory whose persist has not finished: key → session →
  *  the note that was delivered. Until that persist lands, disk still holds the note, so NO
  *  index of the vault — a read, another locked write that loaded it, the boot prime — may put
@@ -2143,6 +2160,15 @@ export function sanitizeJobContext(raw: unknown): JobContext | undefined {
     };
   }
   return out.origin || out.pictures.length || out.policy ? out : undefined;
+}
+
+/** Why the app closed a child (`SuperQueueItem.stopped`), re-checked: an unknown reason drops it. */
+function cleanStopped(raw: unknown): { stopped?: SuperStopped } {
+  if (!isRecord(raw) || !oneOf(STOP_WHYS, raw.why)) return {};
+  if (!isRecord(raw.step)) return { stopped: { why: raw.why } };
+  const id = typeof raw.step.id === 'string' && /^h[0-9a-z]{6,24}$/.test(raw.step.id) ? raw.step.id : undefined;
+  const what = stripControls(cap(raw.step.what, 160) ?? '').trim();
+  return { stopped: { why: raw.why, step: { ...(id ? { id } : {}), ...(what ? { what } : {}) } } };
 }
 
 /** A step card's record (K4, step-card.ts), re-checked whole: a command no card may show, or an

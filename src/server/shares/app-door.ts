@@ -26,14 +26,18 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CLOSED_BODY, CLOSED_TITLE, DOOR_PAGE_STYLE, escapeHtml } from '../../lib/shares/edge/contract.js';
+import { closedBody, DOOR_PAGE_STYLE, DOOR_WORDS, escapeHtml } from '../../lib/shares/edge/contract.js';
 import { clientIp, cookieOf, limiterKey, LoginLimiter, LOGIN_PER_MINUTE, MINT_PER_IP_MINUTE, MINT_PER_SHARE_MINUTE, SHARE_LOGIN_PER_MINUTE, TICKET_CAP } from './door.js';
 import {
   AppHostStoreError, checkShareVerifier, deviceLabel, GUEST_SESSION_TTL_MS,
   type AppHostRecord, type AppHostSession, type AppHostStore,
 } from './app-hosts.js';
+import { pageLang, type PageLang } from '../apps/widget-install-page.js';
+import { opaqueIcon } from '../../lib/apps/png.js';
 
 export const SESSION_COOKIE = '__Host-dcs';
+/** The App's web manifest on its fixed host: the install page links it, and so does every page of the App itself. */
+export const MANIFEST_PATH = '/__share/manifest.webmanifest';
 export const PASSWORD_TICKET_COOKIE = '__Host-dct';
 export const PASSWORD_TICKET_TTL_MS = 5 * 60_000;
 const FORM_BODY_MAX = 4096;
@@ -149,8 +153,9 @@ function docHeaders(length: number, opts: { script: boolean; install?: boolean; 
 
 interface ShellOpts { mode?: string; strip?: string; head?: string; script?: boolean }
 
-function shell(title: string, body: string, o: ShellOpts = {}): string {
-  return '<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+function shell(lang: PageLang, title: string, body: string, o: ShellOpts = {}): string {
+  return `<!doctype html><html lang="${lang}"><head>`
+    + '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
     + `<meta name="referrer" content="strict-origin">${o.head ?? ''}<title>${escapeHtml(title)}</title><style>${DOOR_PAGE_STYLE}${EXTRA_STYLE}</style></head>`
     + `<body${o.mode ? ` data-mode="${escapeHtml(o.mode)}"` : ''}${o.strip ? ` data-strip="${escapeHtml(o.strip)}"` : ''}><main>${body}</main>`
     + `<footer>dreamcontext</footer>${o.script ? `<script>${DOOR_SCRIPT}</script>` : ''}</body></html>`;
@@ -174,33 +179,100 @@ function see(res: ServerResponse, location: string, cookies: string[] = []): voi
 
 // ─── the token-free pages ───────────────────────────────────────────────────
 
-export const OFF_TEXT = 'Bu app şu an açılamıyor';
-const OFF_BODY = `<h1>${OFF_TEXT}</h1><p class="sub">Uygulama kapalı ya da Mac şu an ulaşılamıyor. Biraz sonra yeniden dene.</p>`
-  + '<p><a href="/">Yeniden dene</a></p><p class="warn">Sahibiysen: Mac\'te dreamcontext açık olmalı.</p>';
-/** The off page (D10): script-free, a "Yeniden dene" link to `/`. The worker carries the same page. */
-export const OFF_PAGE_HTML = shell(OFF_TEXT, OFF_BODY);
-const CLOSED_PAGE_HTML = shell(CLOSED_TITLE, CLOSED_BODY);
-const BUSY_TITLE = 'Çok fazla deneme';
-const BUSY_PAGE_HTML = shell(BUSY_TITLE, `<h1>${BUSY_TITLE}</h1><p class="sub">Bu linke kısa sürede çok fazla açılış geldi. Bir dakika sonra yeniden dene.</p>`);
-const OPEN_ONCE_TEXT = 'Bu cihazda bu app henüz açılmadı. Ana ekrandaki simgesi eskiyse sil, dreamcontext uygulamasından "Telefonda aç" ile aç ve yeniden ana ekrana ekle; ya da sana gelen linki buraya yapıştır.';
-const OPEN_ONCE_HTML = shell('Bir kez aç', `<h1>Bir kez aç</h1><p class="sub">${escapeHtml(OPEN_ONCE_TEXT)}</p>`
-  + '<form method="get" action="/__share/open-once" autocomplete="off"><label for="l">Bağlantı</label>'
-  + '<input id="l" name="link" type="url" inputmode="url" required maxlength="300"><button type="submit">Aç</button></form>',
-{ mode: 'open-once', strip: '/__share/open-once', script: true });
+export const APP_DOOR_WORDS = {
+  en: {
+    offTitle: 'This app cannot be opened right now',
+    offLine: 'The app is off, or the Mac cannot be reached right now. Try again in a while.',
+    retry: 'Try again',
+    offOwner: 'If it is yours: dreamcontext has to be open on the Mac.',
+    busyTitle: 'Too many tries',
+    busyLine: 'Too many visits to this link in a short time. Try again in a minute.',
+    onceTitle: 'Open it once',
+    onceLine: 'This app has not been opened on this device yet. If the icon on your Home Screen is old, delete it, open it from the dreamcontext app with "Open on phone" and add it to the Home Screen again; or paste the link you were sent here.',
+    link: 'Link',
+    open: 'Open',
+    thisApp: 'This app',
+    shared: 'This app was shared with you. Enter the password to open it.',
+    password: 'Password',
+    wrong: 'Wrong password.',
+    tooMany: 'Too many tries. Try again in a minute.',
+    inChrome: 'Open in Chrome (menu at the top right), then add to Home Screen.',
+    inSafari: 'Open in Safari (compass at the bottom right), then add to Home Screen.',
+    noAdd: 'No "Add to Home Screen"? Open in Safari (compass at the bottom right)',
+    once: 'The icon on your Home Screen opens it straight away every time.',
+    useNow: 'Use it now',
+    addFirst: 'Add it to your Home Screen first',
+    thenOpen: ', then open it from its icon.',
+    iosShare: 'In Safari, tap the Share button, then "Add to Home Screen".',
+    add: 'Add to Home Screen',
+    warn: 'Do not share this page\'s address with anyone.',
+    opening: 'Opening',
+    openingHeading: 'Opening…',
+    go: 'Continue',
+  },
+  tr: {
+    offTitle: 'Bu app şu an açılamıyor',
+    offLine: 'Uygulama kapalı ya da Mac şu an ulaşılamıyor. Biraz sonra yeniden dene.',
+    retry: 'Yeniden dene',
+    offOwner: 'Sahibiysen: Mac\'te dreamcontext açık olmalı.',
+    busyTitle: 'Çok fazla deneme',
+    busyLine: 'Bu linke kısa sürede çok fazla açılış geldi. Bir dakika sonra yeniden dene.',
+    onceTitle: 'Bir kez aç',
+    onceLine: 'Bu cihazda bu app henüz açılmadı. Ana ekrandaki simgesi eskiyse sil, dreamcontext uygulamasından "Telefonda aç" ile aç ve yeniden ana ekrana ekle; ya da sana gelen linki buraya yapıştır.',
+    link: 'Bağlantı',
+    open: 'Aç',
+    thisApp: 'Bu app',
+    shared: 'Bu app seninle paylaşıldı. Açmak için şifreyi gir.',
+    password: 'Şifre',
+    wrong: 'Şifre yanlış.',
+    tooMany: 'Çok fazla deneme. Bir dakika sonra yeniden dene.',
+    inChrome: 'Chrome\'da aç (sağ üstteki menü), sonra ana ekrana ekle.',
+    inSafari: 'Safari\'de aç (sağ alttaki pusula), sonra ana ekrana ekle.',
+    noAdd: 'Ana ekrana ekle görünmüyorsa: Safari\'de aç (sağ alttaki pusula)',
+    once: 'Ana ekrandaki simgesi her seferinde doğrudan açılır.',
+    useNow: 'Şimdi kullan',
+    addFirst: 'Önce ana ekrana ekle',
+    thenOpen: ', sonra simgesinden aç.',
+    iosShare: 'Safari\'de Paylaş düğmesine dokun, sonra "Ana Ekrana Ekle".',
+    add: 'Ana ekrana ekle',
+    warn: 'Bu sayfanın adresini kimseyle paylaşma.',
+    opening: 'Açılıyor',
+    openingHeading: 'Açılıyor…',
+    go: 'Devam',
+  },
+} as const;
+
+/** The token-free pages of one language: the same words for every visitor who reads it. */
+function staticPages(lang: PageLang): { off: string; closed: string; busy: string; openOnce: string } {
+  const w = APP_DOOR_WORDS[lang];
+  return {
+    // The off page (D10): script-free, a retry link to `/`. The worker carries the same page.
+    off: shell(lang, w.offTitle, `<h1>${w.offTitle}</h1><p class="sub">${w.offLine}</p>`
+      + `<p><a href="/">${w.retry}</a></p><p class="warn">${w.offOwner}</p>`),
+    closed: shell(lang, DOOR_WORDS[lang].closedTitle, closedBody(lang)),
+    busy: shell(lang, w.busyTitle, `<h1>${w.busyTitle}</h1><p class="sub">${w.busyLine}</p>`),
+    openOnce: shell(lang, w.onceTitle, `<h1>${w.onceTitle}</h1><p class="sub">${escapeHtml(w.onceLine)}</p>`
+      + `<form method="get" action="/__share/open-once" autocomplete="off"><label for="l">${w.link}</label>`
+      + `<input id="l" name="link" type="url" inputmode="url" required maxlength="300"><button type="submit">${w.open}</button></form>`,
+    { mode: 'open-once', strip: '/__share/open-once', script: true }),
+  };
+}
+
+const PAGES: Record<PageLang, ReturnType<typeof staticPages>> = { en: staticPages('en'), tr: staticPages('tr') };
 
 /** The off page (paused session, a stopped App, a host that is not live). */
 export function sendOffPage(req: IncomingMessage, res: ServerResponse, status = 503): void {
-  sendDoc(req, res, status, OFF_PAGE_HTML, { script: false, extra: { 'Retry-After': '30' } });
+  sendDoc(req, res, status, PAGES[pageLang(req)].off, { script: false, extra: { 'Retry-After': '30' } });
 }
 
 /** The one closed page (no oracle). */
 export function sendClosedPage(req: IncomingMessage, res: ServerResponse, status = 401): void {
-  sendDoc(req, res, status, CLOSED_PAGE_HTML, { script: false });
+  sendDoc(req, res, status, PAGES[pageLang(req)].closed, { script: false });
 }
 
 /** The open-once page (an installed App whose session is gone, or a first visit with no link). */
 export function sendOpenOncePage(req: IncomingMessage, res: ServerResponse, status = 200): void {
-  sendDoc(req, res, status, OPEN_ONCE_HTML, { script: true });
+  sendDoc(req, res, status, PAGES[pageLang(req)].openOnce, { script: true });
 }
 
 // ─── the service worker (D10) ───────────────────────────────────────────────
@@ -212,8 +284,9 @@ export function sendOpenOncePage(req: IncomingMessage, res: ServerResponse, stat
  * instead, so no page without a strip ever sits at a door URL. No Cache Storage, no `message`
  * handler, no `clients` calls.
  */
-export const SW_SCRIPT = [
-  `var OFF=${JSON.stringify(OFF_PAGE_HTML)};`,
+function swScript(lang: PageLang): string {
+  return [
+  `var OFF=${JSON.stringify(PAGES[lang].off)};`,
   'var BAD=[421,502,530,1033];',
   'function off(req){var u=new URL(req.url);',
   "if(u.pathname.indexOf('/k/')===0||u.pathname==='/__share/install'||u.searchParams.has('i')||u.searchParams.has('link')){",
@@ -222,7 +295,11 @@ export const SW_SCRIPT = [
   "self.addEventListener('install',function(){self.skipWaiting();});",
   "self.addEventListener('fetch',function(e){var r=e.request;if(r.mode!=='navigate'){return;}",
   'e.respondWith(fetch(r).then(function(res){return BAD.indexOf(res.status)>=0?off(r):res;},function(){return off(r);}));});',
-].join('\n');
+  ].join('\n');
+}
+
+/** The worker in each language: the phone that fetches it gets the off page it can read. */
+export const SW_SCRIPTS: Record<PageLang, string> = { en: swScript('en'), tr: swScript('tr') };
 
 // ─── request helpers ────────────────────────────────────────────────────────
 
@@ -286,7 +363,8 @@ export function sipsResize(src: string, size: number): Promise<Buffer> {
 
 // ─── the door ───────────────────────────────────────────────────────────────
 
-interface PasswordTicket { exp: number; error: string | null }
+/** The error a wrong attempt left behind: a key, worded by the request that shows it. */
+interface PasswordTicket { exp: number; error: 'wrong' | 'tooMany' | null }
 interface Limiters { perIp: LoginLimiter; perShare: LoginLimiter; mintIp: LoginLimiter; mintShare: LoginLimiter }
 
 export interface AppDoor {
@@ -350,20 +428,23 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
   };
 
   /** The password page; a detected in-app browser gets its "Safari'de aç" / "Chrome'da aç" line first (C6). */
-  const passwordPage = (ctx: DoorContext, req: IncomingMessage, error: string | null): string => {
-    const name = deps.appName(ctx.appHash) ?? 'Bu app';
-    return shell(name, `${hintLine(req)}<h1>${escapeHtml(name)}</h1><p class="sub">Bu app seninle paylaşıldı. Açmak için şifreyi gir.</p>`
+  const passwordPage = (ctx: DoorContext, req: IncomingMessage, error: PasswordTicket['error']): string => {
+    const lang = pageLang(req);
+    const w = APP_DOOR_WORDS[lang];
+    const name = deps.appName(ctx.appHash) ?? w.thisApp;
+    return shell(lang, name, `${hintLine(req)}<h1>${escapeHtml(name)}</h1><p class="sub">${w.shared}</p>`
       + '<form method="post" action="/__share/login" autocomplete="off">'
-      + '<label for="p">Şifre</label><input id="p" name="p" type="password" autocomplete="current-password" autofocus required maxlength="200">'
-      + (error ? `<p class="err" role="alert">${escapeHtml(error)}</p>` : '')
-      + '<button type="submit">Aç</button></form>',
+      + `<label for="p">${w.password}</label><input id="p" name="p" type="password" autocomplete="current-password" autofocus required maxlength="200">`
+      + (error ? `<p class="err" role="alert">${escapeHtml(w[error])}</p>` : '')
+      + `<button type="submit">${w.open}</button></form>`,
     { mode: 'password', strip: '/__share/login', script: true });
   };
 
   const hintLine = (req: IncomingMessage): string => {
     const inApp = inAppBrowser(req);
-    if (inApp === 'android') return '<p class="lead">Chrome\'da aç (sağ üstteki menü), sonra ana ekrana ekle.</p>';
-    if (inApp === 'ios') return '<p class="lead">Safari\'de aç (sağ alttaki pusula), sonra ana ekrana ekle.</p>';
+    const w = APP_DOOR_WORDS[pageLang(req)];
+    if (inApp === 'android') return `<p class="lead">${w.inChrome}</p>`;
+    if (inApp === 'ios') return `<p class="lead">${w.inSafari}</p>`;
     return '';
   };
 
@@ -450,7 +531,7 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     if (ipSlot === null || shareSlot === null) {
       if (ipSlot !== null) perIp.refund(ipKey, ipSlot);
       req.resume();
-      live.rec.error = 'Çok fazla deneme. Bir dakika sonra yeniden dene.';
+      live.rec.error = 'tooMany';
       see(res, back);
       return;
     }
@@ -462,7 +543,7 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     const cur = deps.store.read(ctx.key)?.share;
     if (!cur?.open || cur.token !== share.token) { see(res, '/__share/closed'); return; }
     if (!right) {
-      live.rec.error = 'Şifre yanlış.';
+      live.rec.error = 'wrong';
       see(res, back);
       return;
     }
@@ -482,33 +563,36 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
 
   /** "Açılıyor": the one page that submits a secret (`i` ticket or `h` home token) at once as a form POST. */
   const autoPost = (req: IncomingMessage, res: ServerResponse, field: 'i' | 'h', value: string): void => {
-    const html = shell('Açılıyor', '<h1>Açılıyor…</h1>'
+    const lang = pageLang(req);
+    const w = APP_DOOR_WORDS[lang];
+    const html = shell(lang, w.opening, `<h1>${w.openingHeading}</h1>`
       + `<form method="post" action="/__share/install" data-auto><input type="hidden" name="${field}" value="${escapeHtml(value)}"><input type="hidden" name="s" value="0">`
-      + '<button type="submit">Devam</button></form>', { mode: 'auto', strip: '/__share/install', script: true });
+      + `<button type="submit">${w.go}</button></form>`, { mode: 'auto', strip: '/__share/install', script: true });
     sendDoc(req, res, 200, html, { script: true });
   };
 
   const installPage = (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, ticket: string, _kind: 'guest' | 'owner', withSession: boolean): void => {
     const name = deps.appName(ctx.appHash) ?? 'dreamcontext';
     const q = `?i=${ticket}`;
-    const head = `<link rel="manifest" href="/__share/manifest.webmanifest${q}"><link rel="apple-touch-icon" href="/__share/icon-180.png${q}">`
+    const head = `<link rel="manifest" href="${MANIFEST_PATH}${q}"><link rel="apple-touch-icon" href="/__share/icon-180.png${q}">`
       + `<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="${escapeHtml(name)}">`;
     const inApp = inAppBrowser(req) !== null;
-    const safariLine = `<p data-ios${inApp ? ' class="lead"' : ' hidden'}>Ana ekrana ekle görünmüyorsa: Safari'de aç (sağ alttaki pusula)</p>`;
-    const once = 'Ana ekrandaki simgesi her seferinde doğrudan açılır.';
+    const lang = pageLang(req);
+    const w = APP_DOOR_WORDS[lang];
+    const safariLine = `<p data-ios${inApp ? ' class="lead"' : ' hidden'}>${w.noAdd}</p>`;
     const use = withSession
-      ? '<button type="button" id="use" class="btn2">Şimdi kullan</button>'
+      ? `<button type="button" id="use" class="btn2">${w.useNow}</button>`
       : `<form method="post" action="/__share/install" data-auto><input type="hidden" name="i" value="${escapeHtml(ticket)}"><input type="hidden" name="s" value="0">`
-        + '<button type="submit" class="btn2">Şimdi kullan</button></form>';
+        + `<button type="submit" class="btn2">${w.useNow}</button></form>`;
     const body = hintLine(req) + (inApp ? safariLine : '')
       + `<img class="icon" src="/__share/icon-180.png${q}" alt=""><h1>${escapeHtml(name)}</h1>`
-      + '<p class="sub"><strong>Önce ana ekrana ekle</strong>, sonra simgesinden aç.</p>'
-      + '<p data-ios hidden>Safari\'de Paylaş düğmesine dokun, sonra "Ana Ekrana Ekle".</p>'
+      + `<p class="sub"><strong>${w.addFirst}</strong>${w.thenOpen}</p>`
+      + `<p data-ios hidden>${w.iosShare}</p>`
       + (inApp ? '' : safariLine)
-      + '<button type="button" id="add" hidden>Ana ekrana ekle</button>'
-      + `<p class="sub">${once}</p>${use}`
-      + '<p class="warn">Bu sayfanın adresini kimseyle paylaşma.</p>';
-    sendDoc(req, res, 200, shell(name, body, { mode: withSession ? 'install-session' : 'install-post', strip: '/__share/install', head, script: true }), { script: true, install: true });
+      + `<button type="button" id="add" hidden>${w.add}</button>`
+      + `<p class="sub">${w.once}</p>${use}`
+      + `<p class="warn">${w.warn}</p>`;
+    sendDoc(req, res, 200, shell(lang, name, body, { mode: withSession ? 'install-session' : 'install-post', strip: '/__share/install', head, script: true }), { script: true, install: true });
   };
 
   /** `GET /__share/install[?i=]`: the four branches, decided before any page. */
@@ -625,6 +709,23 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
     return p;
   };
 
+  /** `png` (the logo's 180 resize, else the default icon) made opaque for iOS, once per picture. */
+  const touched = new WeakMap<Buffer, Promise<Buffer>>();
+  const touchIcon = (logo: string | null, png: Buffer): Promise<Buffer> => {
+    let p = touched.get(png);
+    if (!p) {
+      p = (async () => {
+        const opaque = opaqueIcon(png, 180);
+        if (!opaque) return png;
+        // Cut from the 512 resize when there is one: the 180 has too few pixels to cut and keep sharp.
+        if (!logo) return opaque;
+        try { return opaqueIcon(await resizedOnce(logo, 512), 180) ?? opaque; } catch { return opaque; }
+      })();
+      touched.set(png, p);
+    }
+    return p;
+  };
+
   /**
    * This host's App icon, with or without a session: iOS fetches a home-screen icon without the
    * page's cookies (and long after a ticket expired), so a gated icon became iOS's letter. It only
@@ -641,7 +742,11 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
         deps.log(`[app-door] ${ctx.key} icon ${size}: ${(e as Error).message}; the dreamcontext icon instead`);
       }
     }
+    // Whose picture this is: the default is one buffer for every App, so nothing of this App's goes with it.
+    const own = png ? logo : null;
     png ??= deps.defaultIcon();
+    // 180 is the size only iOS asks for (the manifest names 192 and 512): no see-through pixel.
+    if (png && size === 180) png = await touchIcon(own, png);
     if (!png) { sendClosedPage(req, res, 404); return; }
     res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': String(png.length), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : png);
@@ -649,11 +754,12 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
 
   const worker = (req: IncomingMessage, res: ServerResponse): void => {
     req.resume();
+    const script = SW_SCRIPTS[pageLang(req)];
     res.writeHead(200, {
-      'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': String(Buffer.byteLength(SW_SCRIPT)),
+      'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': String(Buffer.byteLength(script)),
       'Service-Worker-Allowed': '/', 'Cache-Control': 'no-cache, private', 'X-Content-Type-Options': 'nosniff',
     });
-    res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : SW_SCRIPT);
+    res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : script);
   };
 
   const openOnce = (ctx: DoorContext, req: IncomingMessage, res: ServerResponse, url: URL): void => {
@@ -682,9 +788,9 @@ export function createAppDoor(deps: AppDoorDeps): AppDoor {
       if (read) {
         if (path === '/__share/off') { req.resume(); sendOffPage(req, res, 200); return; }
         if (path === '/__share/closed') { req.resume(); sendClosedPage(req, res); return; }
-        if (path === '/__share/busy') { req.resume(); sendDoc(req, res, 429, BUSY_PAGE_HTML, { script: false, extra: { 'Retry-After': '60' } }); return; }
+        if (path === '/__share/busy') { req.resume(); sendDoc(req, res, 429, PAGES[pageLang(req)].busy, { script: false, extra: { 'Retry-After': '60' } }); return; }
         if (path === '/__share/open-once') { openOnce(ctx, req, res, url); return; }
-        if (path === '/__share/manifest.webmanifest') { manifest(ctx, req, res, url); return; }
+        if (path === MANIFEST_PATH) { manifest(ctx, req, res, url); return; }
         if (path === '/__share/sw.js') { worker(req, res); return; }
         const m = /^\/__share\/icon-(\d+)\.png$/.exec(path);
         if (m && ICON_SIZES.has(Number(m[1]))) { await icon(ctx, req, res, Number(m[1])); return; }

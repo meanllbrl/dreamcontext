@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { FrameCanvas } from '../super/FrameCanvas';
 import { Lightbox } from './Lightbox';
 import { readBrowserLive, setBrowserCollapsed, subscribeBrowserLive, type BrowserLiveState } from './browserLiveStore';
 import './BrowserLive.css';
@@ -70,11 +71,10 @@ export function BrowserLive({ sessionId, collapsed: hostCollapsed, onCollapsedCh
   if (!state) return waiting ? <>{waiting}</> : null;
   const { frame } = state;
   const collapsed = hostCollapsed ?? state.collapsed;
-  const src = `data:image/jpeg;base64,${frame.data}`;
   const where = hostOf(frame.url);
   const label = frame.title || where || 'Browser';
   const toggle = () => (onCollapsedChange ? onCollapsedChange(!collapsed) : setBrowserCollapsed(sessionId, !collapsed));
-  const openFull = () => setOpened(src);
+  const openFull = () => setOpened(`data:image/jpeg;base64,${frame.data}`);
   // The bar itself rolls the window up; its buttons do their own thing and stop there.
   const onBar = (e: MouseEvent<HTMLElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
@@ -135,7 +135,7 @@ export function BrowserLive({ sessionId, collapsed: hostCollapsed, onCollapsedCh
               aria-label={`Open ${label} full window`}
             >
               <span className="chat-browser-frame" style={{ ['--browser-ratio' as string]: frame.width / frame.height }}>
-                <img src={src} alt="" draggable={false} />
+                <FrameCanvas data={frame.data} className="chat-browser-picture" />
               </span>
             </button>
           </div>

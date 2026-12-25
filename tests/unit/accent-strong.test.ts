@@ -39,7 +39,7 @@ function walk(dir: string, exts: string[], out: string[] = []): string[] {
 /** Fills that carry no text — a dot, a bar, a track, a rule, a check mark — keep the plain
  *  accent. Keyed `file::selector` (file relative to dashboard/src). Each needs a reason. */
 const NON_TEXT_FILLS: Record<string, string> = {
-  'components/aiteam/ManageMembersModal.css::.tw-edge:hover::after, .tw-edge:focus-visible::after, body.tw-resizing .tw-edge::after': 'a resize edge line',
+  'components/layout/columnEdge.css::.tw-edge:hover::after, .tw-edge:focus-visible::after, body.tw-resizing .tw-edge::after': 'a resize edge line',
   'components/aiteam/member/MemberLearned.css::.ml-dot.is-you': 'dot',
   'components/memory/explore/explore.css::.cx-step::before': 'a history step dot',
   'components/memory/explore/explore.css::.cx-dot': 'the waiting dot',
@@ -103,6 +103,7 @@ const NON_TEXT_FILLS: Record<string, string> = {
   'components/settings/RecallModeCards.css::.recall-bar-fill': 'bar',
   'components/sleepy/chat/atoms.css::.chat-a-progress[data-status=\'running\'] .chat-a-progress-fill': 'progress bar',
   'components/sleepy/chat/composer.css::.chat-cmp-usagebar-fill': 'usage bar',
+  'components/sleepy/chat/composer.css::.chat-cmp-take-peaks i[data-on]': 'waveform bar (2px, no text)',
   'components/sleepy/AgentTerminal.css::.agent-composer-gauge-fill': 'gauge bar',
   'components/layout/Sidebar.css::.sidebar-item--nudge::after': 'nudge dot',
   'components/layout/Sidebar.css::.sidebar-item--active::before': 'active indicator',

@@ -1,5 +1,5 @@
 import { msgRef } from '../../../lib/superTypes';
-import { groupSuperEventTurns, superEventOf } from './superHandover';
+import { eventTells, groupSuperEventTurns, superEventOf } from './superHandover';
 
 /**
  * WHAT IS UNREAD in the Super Agent's chat (owner 2026-10-30, draft A): the pure half.
@@ -95,7 +95,7 @@ export function unreadUnits(
   if (opts.countBatches) return countedUnits(items, { ...opts, countBatches: opts.countBatches });
   if (opts.mainBatches?.length) {
     const main = new Set(opts.mainBatches);
-    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(items.map((it) => it.id)), breaks: opts.breaks });
+    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(), whole: new Set(items.map((it) => it.id)), breaks: opts.breaks });
     let open: string | null = null;
     for (const it of items) {
       const g = groups.get(it.id);
@@ -105,11 +105,13 @@ export function unreadUnits(
     }
   }
   if (opts.fold) {
-    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(), breaks: opts.breaks });
+    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, mainBatches: opts.mainBatches, expanded: new Set(), breaks: opts.breaks });
     const textIds = new Set(items.filter((it) => it.kind === 'text' && it.done && it.text?.trim()).map((it) => it.id));
     const textOf = new Map(items.map((it) => [it.id, it.text ?? '']));
     for (const g of groups.values()) {
       for (const id of g.folded) folded.add(id);
+      // No line is drawn for it, so there is nothing there to read.
+      if (!eventTells(g)) continue;
       // A batch he was asked in is drawn full: its prose rows speak for it.
       const prose = g.folded.filter((id) => textIds.has(id)).length;
       const quiet = QUIET_EVENTS.has(g.kind) || QUIET_PREFIXES.has(superEventOf(textOf.get(g.anchor) ?? '')?.prefix ?? '');
@@ -147,18 +149,19 @@ function countedUnits(
   const counting = new Set(opts.countBatches);
   const main = new Set(opts.mainBatches ?? []);
   // Every server turn on its own (nothing folded), to know where each one starts.
-  const { groups: turns } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(items.map((it) => it.id)), breaks: opts.breaks });
+  const { groups: turns } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(), whole: new Set(items.map((it) => it.id)), breaks: opts.breaks });
   // The line each item is drawn under when the pane folds (a repeat folds into an earlier line).
-  const lineOf = new Map<string, { anchor: string; full: boolean }>();
+  const lineOf = new Map<string, { anchor: string; full: boolean; drawn: boolean }>();
   if (opts.fold) {
-    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, expanded: new Set(), breaks: opts.breaks });
-    for (const g of groups.values()) for (const id of [g.anchor, ...g.folded]) lineOf.set(id, { anchor: g.anchor, full: g.full });
+    const { groups } = groupSuperEventTurns(items, { ownerBatches: opts.ownerBatches, mainBatches: opts.mainBatches, expanded: new Set(), breaks: opts.breaks });
+    for (const g of groups.values()) for (const id of [g.anchor, ...g.folded]) lineOf.set(id, { anchor: g.anchor, full: g.full, drawn: eventTells(g) });
   }
   const units: UnreadUnit[] = [];
   let opened = false;
   /** The running turn: does it count, and where its prose unit sits in `units` (-1 = none yet). */
   let counts = false;
   let prose = -1;
+  let undrawn = false;
   for (const it of items) {
     const turn = turns.get(it.id);
     if (turn) {
@@ -166,17 +169,19 @@ function countedUnits(
       counts = turn.batch !== null && counting.has(turn.batch) && !main.has(turn.batch);
       prose = -1;
       const line = lineOf.get(it.id);
-      if (counts && line && !line.full) {
+      // No line for a turn that tells nothing: what he can read of it is the prose drawn in place.
+      undrawn = !!line && !line.full && !line.drawn;
+      if (counts && line && !line.full && line.drawn) {
         // Drawn as a line: the line is the unit, its prose stays behind it.
         units.push({ key: `e:${msgRef(`b|${turn.batch}`)}`, ts: it.ts ?? 0, itemId: line.anchor, question: null });
         counts = false;
       }
       continue;
     }
-    if (it.kind === 'user') { opened = true; counts = true; prose = -1; continue; }
+    if (it.kind === 'user') { opened = true; counts = true; prose = -1; undrawn = false; continue; }
     if (opts.breaks?.has(it.id)) { counts = false; prose = -1; }
     if (!opened || !counts) continue;
-    if (it.kind !== 'text' || !it.done || !it.text?.trim()) continue;
+    if (it.kind !== 'text' || !it.done || !it.text?.trim() || (undrawn && lineOf.has(it.id))) continue;
     const unit: UnreadUnit = { key: `t:${keyOf(it)}`, ts: it.ts ?? 0, itemId: it.id, question: null };
     if (prose >= 0) units[prose] = unit;
     else { units.push(unit); prose = units.length - 1; }

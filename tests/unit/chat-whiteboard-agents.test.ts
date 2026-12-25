@@ -97,9 +97,10 @@ describe('Talk opens the member\'s own stage, never a normal chat tab (plan D2, 
   it('the only new agent bindings left are the member stage and restore/resume of a saved one', () => {
     const binds = surface.match(/bindChatAgent\([^)]*\)/g) ?? [];
     // restore (savedAgent), resume (meta.agent), the member stage (ensureSuperSession), and a
-    // plain chat clearing its binding ('').
+    // plain chat clearing its binding (''). On the phone, a stored chat opened by a tap (kept.agent)
+    // and one opened before its roster was read (m.agent) take the saved one too.
     expect(binds.length).toBeGreaterThan(0);
-    for (const b of binds) expect(b).toMatch(/bindChatAgent\((m\.sessionId, savedAgent|meta\.claudeId, meta\.agent \?\? ''|session, member|claudeId, '')\)/);
+    for (const b of binds) expect(b).toMatch(/bindChatAgent\((m\.sessionId, savedAgent|meta\.claudeId, meta\.agent \?\? ''|session, member|claudeId, ''|past\.id, kept\.agent \?\? ''|m\.claudeId, m\.agent)\)/);
   });
 
   it('the profile\'s Talk calls the host\'s onTalk, ungated, and the team panel hands it team.onTalk', () => {

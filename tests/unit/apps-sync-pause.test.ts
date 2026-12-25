@@ -298,7 +298,7 @@ describe('a held app opens no door (criterion 9e)', () => {
 
   it('page: "Ekipten veri geliyor"; /__dc/* and the data read: 503 paused_for_sync; an upgrade: 503', async () => {
     hold(rec);
-    const page = await req(gw.port, { path: '/', headers: { cookie, accept: 'text/html' } });
+    const page = await req(gw.port, { path: '/', headers: { cookie, accept: 'text/html', 'accept-language': 'tr-TR' } });
     expect(page.status).toBe(503);
     expect(page.text).toContain('Ekipten veri geliyor');
     const read = await req(gw.port, { path: `/__dc/data/read?path=${encodeURIComponent('cache/team.json')}`, headers: { cookie } });

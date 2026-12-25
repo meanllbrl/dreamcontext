@@ -17,6 +17,8 @@
  * A copy-backed link (tahta-uyku-kopya D17) names its `fallback` in the board answer: gone then
  * moves the page to the copy ({@link moveTarget}) instead of waiting.
  */
+import { words } from './words';
+
 export const POLL_MS = 3_000;
 export const GONE_AFTER_MS = 5_000;
 export const GONE_POLL_MS = 15_000;
@@ -109,21 +111,22 @@ export function onBoard(prev: ViewerState, rev: string): ViewerState {
   return { phase: 'open', rev, missSince: null };
 }
 
-/** The Turkish label of a widget kind on a guest's card (its content never travels). */
+/** The label of a widget kind on a guest's card (its content never travels). */
 export function kindLabel(kind: unknown): string {
+  const w = words();
   switch (kind) {
-    case 'task': return 'Görev kartı';
-    case 'insight': return 'Insight kartı';
-    case 'knowledge': return 'Sayfa';
-    case 'lab-card': return 'Lab kartı';
-    case 'agent': return 'Ajan kartı';
-    case 'board': return 'Board bağlantısı';
-    case 'note': return 'Not';
-    case 'todo': return 'Yapılacaklar';
-    case 'html': return 'HTML kartı';
-    case 'web': return 'Web kartı';
-    case 'wiki': return 'Wiki kartı';
-    default: return 'Kart';
+    case 'task': return w.kindTask;
+    case 'insight': return w.kindInsight;
+    case 'knowledge': return w.kindPage;
+    case 'lab-card': return w.kindLab;
+    case 'agent': return w.kindAgent;
+    case 'board': return w.kindBoard;
+    case 'note': return w.kindNote;
+    case 'todo': return w.kindTodo;
+    case 'html': return w.kindHtml;
+    case 'web': return w.kindWeb;
+    case 'wiki': return w.kindWiki;
+    default: return w.kindOther;
   }
 }
 
@@ -153,9 +156,9 @@ export function onAccess(current: GuestAccess, answer: PollAnswer): { access: Gu
 /** The chip in the guest's top bar for a level. */
 export function accessChip(access: GuestAccess): string {
   switch (access) {
-    case 'edit': return 'Düzenleyebilirsin';
-    case 'comment': return 'Yorum yapabilirsin';
-    default: return 'Yalnız görüntüleme';
+    case 'edit': return words().chipEdit;
+    case 'comment': return words().chipComment;
+    default: return words().chipView;
   }
 }
 
@@ -165,9 +168,10 @@ export function accessChip(access: GuestAccess): string {
  * that the change threw away, that it was not saved.
  */
 export function accessToast(to: GuestAccess, owner: string | null, droppedUnsaved: boolean): { lead: string; rest: string } {
-  const lead = owner ? `${owner} yetkini değiştirdi:` : 'Yetkin değişti:';
-  const now = to === 'edit' ? 'artık düzenleyebilirsin.' : to === 'comment' ? 'artık yalnız yorum yapabilirsin.' : 'artık yalnız görüntüleyebilirsin.';
-  return { lead, rest: droppedUnsaved ? `${now} Henüz kaydedilmemiş son çizimin kaydedilmedi.` : now };
+  const w = words();
+  const lead = owner ? w.levelLeadBy(owner) : w.levelLead;
+  const now = to === 'edit' ? w.levelEdit : to === 'comment' ? w.levelComment : w.levelView;
+  return { lead, rest: droppedUnsaved ? `${now} ${w.levelDropped}` : now };
 }
 
 /** What the page does with a save's answer (PUT /__share/board). */
@@ -219,7 +223,7 @@ export function openCount(comments: readonly { resolvedAt?: string }[]): number 
 /** One initial letter for the guest's avatar (a grapheme, upper-cased the Turkish way). */
 export function initialOf(name: string): string {
   const first = [...name.trim()][0] ?? '?';
-  return first.toLocaleUpperCase('tr-TR');
+  return first.toLocaleUpperCase(words().locale);
 }
 
 // ─── the copy (tahta-uyku-kopya D16, D17) ──────────────────────────────────────────────────
@@ -257,14 +261,15 @@ export function clockOf(ms: unknown): string {
 /** The copy's top-bar chip: the long one on a desktop, the short one on a phone (frame 4). */
 export function copyChip(savedAt: unknown, phone: boolean): string {
   const at = clockOf(savedAt);
-  if (phone) return at ? `Son hâl ${at}` : 'Son hâl';
-  return at ? `Mac çevrimdışı · son hâl ${at}` : 'Mac çevrimdışı · son hâl';
+  const w = words();
+  if (phone) return at ? `${w.lastState} ${at}` : w.lastState;
+  return at ? `${w.offlineLast} ${at}` : w.offlineLast;
 }
 
 /** The line beside the chip: the page returns to live by itself only while it holds the token. */
 export function copyNote(hasToken: boolean): string {
-  return hasToken ? 'Mac uyanınca canlıya döner' : 'Mac uyanınca linki yeniden aç';
+  return hasToken ? words().backByItself : words().backByLink;
 }
 
 /** The D16 toast a live guest sees when the Mac goes away with their change unsaved. */
-export const OFFLINE_LOST_TOAST = { lead: 'Mac çevrimdışı oldu;', rest: 'son değişikliğin kaydedilmedi.' };
+export const offlineLostToast = (): { lead: string; rest: string } => ({ lead: words().offlineLead, rest: words().offlineRest });

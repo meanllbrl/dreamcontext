@@ -384,8 +384,8 @@ describe('the window rules (D10, AC12)', () => {
     const src = read(`${superDir}/SuperSurface.tsx`);
     const frame = read(`${superDir}/SuperContainer.tsx`);
     // The rendered slot elements (JSX), not mentions in comments.
-    expect((src.match(/<div className="super-slot" data-super-slot="centre" \/>/g) ?? []).length).toBe(1);
-    expect((src.match(/data-super-slot="[a-z]+" \/>/g) ?? []).length).toBe(1);
+    expect((src.match(/<div className="super-slot" data-super-slot="centre" hidden=\{!superSession && !!props\.heldChat\} \/>/g) ?? []).length).toBe(1);
+    expect((src.match(/<div className="super-slot" data-super-slot="[a-z]+"/g) ?? []).length).toBe(1);
     expect((frame.match(/<div className="super-slot" data-super-slot="shown" \/>/g) ?? []).length).toBe(1);
     expect((frame.match(/data-super-slot="[a-z]+" \/>/g) ?? []).length).toBe(1);
     // …rendered only by the ONE card the surface names as the shown slot, and only when large.

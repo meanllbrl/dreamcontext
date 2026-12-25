@@ -29,6 +29,10 @@ import { treeKillRealChild } from '../../lib/proc.js';
 
 /** How long an IDLE child may stay detached before it is ended (stdin EOF → linger → kill). */
 export const DETACH_IDLE_MS = 15 * 60_000;
+/** How long an idle child a PHONE left stays ready while memory is plentiful: a phone goes in and
+ *  out of a pocket all day, and a chat that ended meanwhile has to start again on his return.
+ *  Checked again every {@link DETACH_IDLE_MS}; the first check that finds memory short ends it. */
+export const PHONE_KEEP_MS = 2 * 60 * 60_000;
 /** How long a BUSY child may stay detached before it is ended anyway — the backstop for a turn
  *  that never ends. Measured from the moment it lost its socket. */
 export const DETACH_BUSY_CAP_MS = 4 * 60 * 60_000;

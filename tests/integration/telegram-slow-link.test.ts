@@ -11,7 +11,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
-import { TelegramHub, REACH_BANNER_MS, REACH_BACK_BANNER, REACH_LOST_BANNER } from '../../src/server/telegram/hub.js';
+import { TelegramHub, BANNERS, REACH_BANNER_MS } from '../../src/server/telegram/hub.js';
 import { readPollState, bindingDir, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import type { FetchLike } from '../../src/lib/telegram/transport.js';
 import * as reg from '../../src/lib/assistant/chat-registry.js';
@@ -69,12 +69,12 @@ describe('Telegram out of reach is never silent', () => {
     await vi.waitFor(() => expect(row()?.unreachableSince).toBe(new Date(clock).toISOString()), { timeout: 5000 });
     expect(banners).toEqual([]);
     clock += REACH_BANNER_MS + 1000;
-    await vi.waitFor(() => expect(banners).toEqual([REACH_LOST_BANNER]), { timeout: 5000 });
+    await vi.waitFor(() => expect(banners).toEqual([BANNERS.en.lost]), { timeout: 5000 });
     await quiet(60);
-    expect(banners).toEqual([REACH_LOST_BANNER]);
+    expect(banners).toEqual([BANNERS.en.lost]);
     offline = false;
     await vi.waitFor(() => expect(row()?.unreachableSince).toBeUndefined(), { timeout: 5000 });
-    expect(banners).toEqual([REACH_LOST_BANNER, REACH_BACK_BANNER]);
+    expect(banners).toEqual([BANNERS.en.lost, BANNERS.en.back]);
   });
 });
 

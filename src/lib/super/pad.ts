@@ -7,9 +7,13 @@
  *   (2026-12-02, a teammate: "bu aradaki iş bitmedi daha aslında bitmiş gibi kapatıyo"; "put the
  *   pictures on this Mac" went to Done when its job ended, the pictures not there yet). A job
  *   ending is not the owner's outcome: the line stays in Now, marked (`by: 'auto'`, `why`), and
- *   the super is told once to close it (`note done`) or keep it (`note keep`, which unlinks it:
+ *   the super is told to close it (`note done`) or keep it (`note keep`, which unlinks it:
  *   the work goes on past that job). Left alone, it folds stale like a jobless line. The mark
- *   goes when the job works again. A line the owner moved by hand (`by: 'owner'`) is never moved
+ *   goes when the job works again. ONE case closes by itself (2026-12-24, a teammate: "finished jobs
+ *   stay under Up next"): the record shows that the job's result reached its place with nothing left
+ *   unchecked AND that the owner was told it (`padToldAt`), so nobody has anything left to do. A
+ *   marked line the super left alone is asked about again each new day, never only once; kept, it
+ *   says what is left (`note keep --left`). A line the owner moved by hand (`by: 'owner'`) is never moved
  *   by the server again; a line the super moved itself (`note done`) is its own. A Done line
  *   closed by an older build (`section: 'done'`, `by: 'auto'`) still comes back with its job.
  * - A Now line with NO job behind it that has not changed for PAD_STALE_MS is stale: the card
@@ -34,6 +38,8 @@
  */
 import { MAX_PAD_REFS, MSG_REF_RE, PAD_STALE_MS, type PadAutoWhy, type PadRef, type PadStatus, type SuperPadItem, type SuperState } from './types.js';
 import { padKeepLine, type EventForm } from './event-rules.js';
+import { openDebts } from './owed.js';
+import { reached, type WhereTarget } from './where.js';
 
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
@@ -112,6 +118,70 @@ export function unlinkIfJobOver<T extends Pick<SuperPadItem, 'section' | 'for' |
   return rest as T;
 }
 
+type Settled = { told: number } | 'telling' | null;
+
+/** What ONE job that ended shows about its own last finish. `told`: it reached `target`, named
+ *  nothing unchecked, and the owner was told it then. `telling`: only the telling is missing (its
+ *  debt is open). Null: the record does not show it. */
+function finishProven(s: SuperState, sid: string, target: WhereTarget): Settled {
+  const ch = s.children[sid];
+  const end = ch.finishedAt;
+  if (end === undefined || !padJobOver(s, sid)) return null;
+  // Else it went back to work after that finish and never finished again (it died, or was closed).
+  const lastFinish = (at: number) => at >= Math.max(end, ch.workingSince ?? 0);
+  const open = openDebts(s).filter((d) => d.child === sid);
+  const done = ch.outcome;
+  // Something else of it is still owed, or a result newer (or older) than the one on record.
+  if (open.some((d) => d.kind !== 'result' || d.item !== done?.item)) return null;
+  let told: number | undefined;
+  if (done) {
+    if (!lastFinish(done.doneAt) || done.unchecked || !reached(target, done.at)) return null;
+    if (open.length) return 'telling';
+    told = done.told;
+  } else {
+    // A job that ended before `outcome` was kept: its target with no step debt was reached (a done
+    // short of it always opened one), and the telling is the closed debt of a done still on record.
+    const debts = (s.owed ?? []).filter((d) => d.child === sid);
+    if (!ch.target || debts.some((d) => d.kind === 'step')) return null;
+    told = debts.find((d) => d.kind === 'result' && d.closed?.by === 'mark' && d.closed.at >= end
+      && s.queue.some((q) => q.id === d.item && q.kind === 'done' && !q.partial && lastFinish(q.createdAt)))?.closed?.at;
+  }
+  if (told === undefined || told < end || s.queue.some((q) => q.sessionId === sid && q.state !== 'done')) return null;
+  return { told };
+}
+
+/** Whether nobody has anything left to do on the job of a line: its own finish shows it, or the
+ *  finish of the job that carried out its last step (`delegate --step`). Pure. */
+function jobSettled(s: SuperState, sid: string): Settled {
+  if (!own(s.children, sid) || !padJobOver(s, sid)) return null;
+  const ch = s.children[sid];
+  const steps = (s.owed ?? []).filter((d) => d.child === sid && d.kind === 'step');
+  const carriers = Object.values(s.children).filter((o) => o.sessionId !== sid && steps.some((d) => d.id === o.step));
+  // Another agent still works on its last step or on the same task; or something of it is owed.
+  if (carriers.some((o) => !padJobOver(s, o.sessionId))) return null;
+  if (ch.task && Object.values(s.children).some((o) => o.sessionId !== sid && o.task === ch.task && !padJobOver(s, o.sessionId))) return null;
+  if (openDebts(s).some((d) => d.child === sid && d.kind !== 'result')) return null;
+  // No target named: only a result he can already use (live, or seen on the device) is its end.
+  const mine = finishProven(s, sid, ch.target ?? 'live');
+  if (mine) return mine;
+  if (s.queue.some((q) => q.sessionId === sid && q.state !== 'done')) return null;
+  for (const d of steps) {
+    if (d.closed?.by !== 'done') continue;
+    for (const o of carriers) {
+      const r = o.step === d.id ? finishProven(s, o.sessionId, d.target ?? 'live') : null;
+      if (r) return r !== 'telling' && openDebts(s).some((x) => x.child === sid) ? 'telling' : r;
+    }
+  }
+  return null;
+}
+
+/** When the owner was told the result of the job this line is about, and nothing is left of it:
+ *  the line closes by itself, as of then. Undefined = the record does not show it. Pure. */
+export function padToldAt(s: SuperState, p: Pick<SuperPadItem, 'for' | 'then'>): number | undefined {
+  const r = p.for && p.then !== 'waiting' ? jobSettled(s, p.for) : null;
+  return r && r !== 'telling' ? r.told : undefined;
+}
+
 /** The super may close this line (`note done`, `note status done`) only by saying what is now
  *  true for him (`--reached`): it is tied to a job, and a job ending, even a clean one, is not the
  *  owner's outcome (2026-12-03, Acme: a child reported "it cannot be done", the super closed its
@@ -164,7 +234,15 @@ export function padRolledOff(p: SuperPadItem, now: number): boolean {
  *  starting again) is not, so a closed line never flips back and forth. */
 const WORKS = new Set(['working', 'asking', 'waiting', 'stuck']);
 
-/** Mark linked lines whose job ended (they stay where they are), move Waiting-after-the-job lines,
+/** The line of a job that is over, closed by the server: its result was told and nothing is left.
+ *  Stamped when he was told, so an old one goes to that day, never to today's Done. */
+function closedAsTold(p: SuperPadItem, told: number): SuperPadItem {
+  const { toldAt: _t, askedAt: _a, stage: _s, left: _l, ...rest } = p;
+  return { ...rest, section: 'done', at: Math.max(told, p.bornAt ?? 0), by: 'auto', why: 'told' };
+}
+
+/** Close linked lines whose result was told with nothing left, mark the others whose job ended
+ *  (they stay where they are), move Waiting-after-the-job lines,
  *  and drop an earlier day's Done lines. Mutates `s`; true
  *  when the pad changed. */
 export function settlePad(s: SuperState, now = Date.now()): boolean {
@@ -178,28 +256,31 @@ export function settlePad(s: SuperState, now = Date.now()): boolean {
     if (padRolledOff(p, now)) { dropped = true; continue; }
     if (!p.for || p.by === 'owner' || ownerLine(p)) { stay.push(p); continue; }
     const over = padJobOver(s, p.for);
-    if (p.section === 'now' && over && p.then === 'waiting') {
+    const told = p.section === 'now' && over ? padToldAt(s, p) : undefined;
+    if (told !== undefined) {
+      moved.push(closedAsTold(p, told));
+    } else if (p.section === 'now' && over && p.then === 'waiting') {
       // What he does once the job ends is his now: Waiting, stamped now (so it counts today).
-      const { toldAt: _t, stage: _s, ...rest } = p;
+      const { toldAt: _t, askedAt: _a, stage: _s, ...rest } = p;
       moved.push({ ...rest, section: 'waiting', at: now, by: 'auto', why: over });
     } else if (p.section === 'waiting' && p.then === 'waiting' && p.by === 'auto' && !over && WORKS.has(s.children[p.for]?.row ?? '')) {
       // Its job works again: the line waits on the job again, not on him.
-      const { by: _b, why: _w, toldAt: _t, ...rest } = p;
+      const { by: _b, why: _w, toldAt: _t, askedAt: _a, ...rest } = p;
       moved.push({ ...rest, section: 'now', at: now });
     } else if (p.section === 'now' && over && p.by !== 'auto') {
       // Its job ended: the line STAYS in Now, marked, stamped now (its stale clock starts here).
       // Only the super, who knows whether the owner's outcome is reached, closes it.
-      const { toldAt: _t, ...rest } = p;
+      const { toldAt: _t, askedAt: _a, ...rest } = p;
       stay.push({ ...rest, at: now, by: 'auto', why: over });
       marked = true;
     } else if (p.section === 'now' && p.by === 'auto' && !over && WORKS.has(s.children[p.for]?.row ?? '')) {
       // Its job works again: the mark goes, the line is the job's again.
-      const { by: _b, why: _w, toldAt: _t, ...rest } = p;
+      const { by: _b, why: _w, toldAt: _t, askedAt: _a, ...rest } = p;
       stay.push({ ...rest, at: now });
       marked = true;
     } else if (p.section === 'done' && p.by === 'auto' && !over && WORKS.has(s.children[p.for]?.row ?? '')) {
       // Its job works again (the super sent it more): the line is true in Now again.
-      const { by: _b, why: _w, toldAt: _t, ...rest } = p;
+      const { by: _b, why: _w, toldAt: _t, askedAt: _a, ...rest } = p;
       moved.push({ ...rest, section: 'now', at: now });
     } else {
       stay.push(p);
@@ -212,19 +293,21 @@ export function settlePad(s: SuperState, now = Date.now()): boolean {
 
 /** What the super must hear about its pad in the next event batch: each auto move and each stale
  *  line not yet told. Once: a stale line it left alone rests folded on the card. An unconfirmed
- *  Waiting line is asked about once per DAY: each new day it must be confirmed again to count.
+ *  Waiting line, and a line whose job ended, is asked about once per DAY until it is settled.
  *  Empty = nothing. */
-export function padNotice(s: Pick<SuperState, 'pad'>, now = Date.now(), form: EventForm = 'full'): { lines: string[]; ids: string[] } {
+export function padNotice(s: Pick<SuperState, 'pad'> & Partial<SuperState>, now = Date.now(), form: EventForm = 'full'): { lines: string[]; ids: string[] } {
   const lines: string[] = [];
   const ids: string[] = [];
   for (const p of s.pad ?? []) {
-    if (ownerLine(p)) continue;
-    const told = p.toldAt !== undefined && p.toldAt >= p.at && (!padUnconfirmed(p, now) || p.toldAt >= padDayStart(now));
+    if (ownerLine(p) || (p.section === 'done' && p.why === 'told')) continue;
+    // Its line closes by itself once he is told the result (its own debt sees to that).
+    if (p.by === 'auto' && p.section === 'now' && p.for && s.children && s.queue && jobSettled(s as SuperState, p.for) === 'telling') continue;
+    const told = p.toldAt !== undefined && p.toldAt >= p.at && (!(padUnconfirmed(p, now) || (p.by === 'auto' && p.section === 'now')) || p.toldAt >= padDayStart(now));
     if (p.by === 'auto' && p.section === 'waiting' && p.then === 'waiting' && !padUnconfirmed(p, now) && !told) {
       lines.push(`- note=${p.id} moved Now -> Waiting by itself: its job (child=${p.for}) is ${p.why}, so it now waits on him. Line: "${p.text}"`);
       ids.push(p.id);
     } else if (p.by === 'auto' && p.section === 'now' && !told) {
-      lines.push(`- note=${p.id}: its job (child=${p.for}) is ${p.why}, and the line stays in Now: a job ending is not his outcome. Reached what the line says, checked where he would see it (e.g. the files really on his Mac)? \`dreamcontext super note done ${p.id} --reached "<what is true for him now>"\`. Not yet? \`dreamcontext super note keep ${p.id}\` (it stays, no longer tied to that job). Line: "${p.text}"`);
+      lines.push(`- note=${p.id}: its job (child=${p.for}) is ${p.why}, and the line stays in Now: a job ending is not his outcome. Reached what the line says, checked where he would see it (e.g. the files really on his Mac)? \`dreamcontext super note done ${p.id} --reached "<what is true for him now>"\`. Something left? \`dreamcontext super note keep ${p.id} --left "<what is left, who does it>"\` (he reads it under the line; no longer tied to that job). Line: "${p.text}"`);
       ids.push(p.id);
     } else if (p.by === 'auto' && p.section === 'done' && !told) {
       lines.push(p.why === 'answered'
@@ -284,5 +367,6 @@ export function closeAnswered(s: SuperState, question: string, now = Date.now())
 export function markPadTold(s: SuperState, ids: readonly string[], now = Date.now()): void {
   if (!ids.length || !s.pad) return;
   const set = new Set(ids);
-  s.pad = s.pad.map((p) => (set.has(p.id) ? { ...p, toldAt: Math.max(now, p.at) } : p));
+  const since = (p: SuperPadItem) => [p.askedAt, p.toldAt].find((x) => x !== undefined && x >= p.at);
+  s.pad = s.pad.map((p) => (set.has(p.id) ? { ...p, toldAt: Math.max(now, p.at), askedAt: since(p) ?? Math.max(now, p.at) } : p));
 }

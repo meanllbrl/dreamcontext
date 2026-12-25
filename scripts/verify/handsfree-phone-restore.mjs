@@ -1,37 +1,17 @@
 #!/usr/bin/env node
 /**
- * Hands-free: the phone's drawer lists only what the Mac runs, and opening the phone starts
- * nothing on the Mac.
+ * The phone brings back only the chats the Mac runs, over the real phone listener (loopback
+ * stand-in tunnel, no internet). A laptop opens one chat and leaves; two more are only in the
+ * phone's stored tabs. Opening the phone starts nothing (an unsaved helper call is not a chat),
+ * the list holds all three once each, a tap on a stopped one resumes exactly that one, and the
+ * stored tabs are kept. Then the Mac does not answer live-chats: nothing starts, tabs are kept.
  *
- *   npm run build && node scripts/verify/handsfree-phone-restore.mjs [--local]
- *
- * THE BUG (owner, 2026-10-17, from the phone: "mac'te açık olmayan sessionları da açık gibi
- * gösteriyor"): the phone's stored roster held every chat it had ever opened, and the restore
- * `--resume`d each one, so opening the phone started six `claude` processes on the Mac in four
- * seconds and listed them all under Açık.
- *
- * WHAT IT DRIVES: the real dashboard server (scratch HOME, a `claude` stand-in that logs every
- * spawn), a project whose phone roster stores three chats: two that run nowhere and one a laptop
- * socket started and dropped (detached, still running). Then a Chromium phone (390x844, touch)
- * signed in through Mac mode's real quick tunnel with the one-time QR link. `--local`: the main
- * listener dressed as the phone surface (no tunnel); the client code under test is the same.
- *
- * CHECKS (new shell, W2): no spawn while the phone opens; the Mac still runs exactly the one chat;
- * the drawer lists only it; both stopped chats are in History; a History pick still resumes one
- * (one spawn, then); the stored roster no longer holds the other stopped chat. Then the Mac does
- * not answer live-chats: nothing starts by itself, the stored tabs are kept.
- *
- * `DC_CLI=<dist/index.js>` runs another build (the pre-fix one must fail the spawn checks).
+ * `DC_CLI=<dist/index.js>` runs another build.
  * FAILURE POLICY: collect, don't fail fast; exit 0 iff every check passed.
  * Screenshots: tmp/verify-handsfree-phone-restore/*.png
- *
- * REAL TUNNEL: the scratch HOME opens none unless run with DREAMCONTEXT_VERIFY_REAL_TUNNEL=1 (not needed with --local).
- * The scratch project is reachable from the internet while it runs.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import http from 'node:http';
-import dns from 'node:dns';
 import net from 'node:net';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -47,7 +27,6 @@ const POWER_LOG = join(SCRATCH, 'power.log');
 const SPAWNS = join(HOME, 'spawns.log');
 const SHOTS = join(REPO, 'tmp', 'verify-handsfree-phone-restore');
 const CLI = process.env.DC_CLI || join(REPO, 'dist', 'index.js');
-const LOCAL = process.argv.includes('--local');
 
 const STANDIN = `#!${process.execPath}
 /** Inert stand-in for \`claude -p --input-format stream-json\` that logs every spawn. */
@@ -56,7 +35,7 @@ const argv = process.argv.slice(2);
 if (!argv.includes('stream-json')) { process.stdout.write('{}\\n'); process.exit(0); }
 const at = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : ''; };
 const sid = at('--session-id') || at('--resume') || crypto.randomUUID();
-fs.appendFileSync(path.join(process.env.HOME, 'spawns.log'), JSON.stringify({ pid: process.pid, sid, resume: !!at('--resume') }) + '\\n');
+fs.appendFileSync(path.join(process.env.HOME, 'spawns.log'), JSON.stringify({ pid: process.pid, sid, resume: !!at('--resume'), helper: argv.includes('--no-session-persistence') }) + '\\n');
 const dir = path.join(process.env.HOME, '.claude', 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
 fs.mkdirSync(dir, { recursive: true });
 const transcript = path.join(dir, sid + '.jsonl');
@@ -96,7 +75,7 @@ async function until(fn, ms = 15000, step = 150) {
   return false;
 }
 const cli = (args, cwd = PROJ) => spawnSync(process.execPath, [CLI, ...args], { cwd, env: { ...process.env, HOME }, encoding: 'utf-8' });
-const spawns = () => (existsSync(SPAWNS) ? readFileSync(SPAWNS, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const spawns = () => (existsSync(SPAWNS) ? readFileSync(SPAWNS, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((s) => !s.helper) : []);
 
 /** The three stored chats: two that run nowhere, one the laptop starts and drops. */
 const OLD1 = crypto.randomUUID();
@@ -126,7 +105,7 @@ function setupScratch() {
     ].map((o) => JSON.stringify({ ...o, cwd: PROJ, uuid: crypto.randomUUID(), timestamp: ts, sessionId: id }));
     writeFileSync(join(tdir, `${id}.jsonl`), `${rows.join('\n')}\n`);
   }
-  // The roster both screens would read: the phone's own (tunnel run) and the desktop's (--local).
+  // The roster both screens would read: the phone's own and the desktop's.
   const roster = {
     sessions: [OLD1, OLD2, LIVE].map((id) => ({ title: TITLES[id], bypass: false, minimized: false, size: 1, sessionId: id, kind: 'chat', pane: 0, ...(id === LIVE ? { active: true } : {}) })),
     activePane: 0,
@@ -146,7 +125,7 @@ async function startServer(port) {
   const PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(process.execPath), join(HOME, '.local', 'bin')].join(':');
   const srv = spawn(process.execPath, [CLI, 'dashboard', '--no-open', '-p', String(port)], {
     cwd: PROJ,
-    env: { ...process.env, HOME, PATH, DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_MAC_VERIFY_POWER_LOG: POWER_LOG },
+    env: { ...process.env, HOME, PATH, DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_MAC_VERIFY_POWER_LOG: POWER_LOG, DREAMCONTEXT_MAC_VERIFY_FAKE_TUNNEL: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   srv.stderr.on('data', (d) => { const s = String(d); if (/error/i.test(s)) process.stderr.write(`[server] ${s}`); });
@@ -166,34 +145,6 @@ async function mac(port, method, path, body) {
   return { status: res.status, json: await res.json().catch(() => ({})) };
 }
 
-/** A fresh quick-tunnel name resolves through public resolvers (macOS caches the first NXDOMAIN). */
-function freshLookup(hostname, opts, cb) {
-  if (typeof opts === 'function') { cb = opts; opts = {}; }
-  const r = new dns.Resolver({ timeout: 2000, tries: 1 });
-  r.setServers(['1.1.1.1', '1.0.0.1', '8.8.8.8']);
-  r.resolve4(hostname, (err, addrs) => {
-    if (!err && addrs.length) { if (opts && opts.all) cb(null, [{ address: addrs[0], family: 4 }]); else cb(null, addrs[0], 4); return; }
-    dns.lookup(hostname, opts || {}, cb);
-  });
-}
-
-function startProxy() {
-  const socks = new Set();
-  const srv = http.createServer((_q, r) => { r.writeHead(405); r.end(); });
-  srv.on('connect', (req, client, head) => {
-    const [host, portStr] = String(req.url).split(':');
-    const up = net.connect({ port: Number(portStr) || 443, host, lookup: freshLookup }, () => {
-      client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-      if (head && head.length) up.write(head);
-      client.pipe(up); up.pipe(client);
-    });
-    socks.add(up); socks.add(client);
-    up.on('error', () => client.destroy());
-    client.on('error', () => up.destroy());
-  });
-  return new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${srv.address().port}`, close() { for (const s of socks) s.destroy(); srv.close(); } })));
-}
-
 const liveIds = async (port) => {
   const r = await fetch(`http://127.0.0.1:${port}/api/agent/live-chats`, { headers: { 'x-dreamcontext-vault': 'proj' } });
   const j = await r.json();
@@ -202,14 +153,12 @@ const liveIds = async (port) => {
 
 let server = null;
 let browser = null;
-let phoneBrowser = null;
-let proxy = null;
 let port = 0;
 const errors = [];
 try {
   const { chromium, devices } = await import('@playwright/test');
   console.log(`· build: ${CLI}`);
-  console.log(`· scratch vault, server${LOCAL ? ' (--local: main listener, no tunnel)' : ', Mac mode over a real quick tunnel'}…`);
+  console.log(`· scratch vault, server, Mac mode over a loopback stand-in tunnel…`);
   setupScratch();
   port = await freePort();
   server = await startServer(port);
@@ -229,31 +178,17 @@ try {
   report.check('it keeps running detached on the Mac (live-chats lists it alone)', await until(async () => JSON.stringify(await liveIds(port)) === JSON.stringify([LIVE]), 10000), JSON.stringify(await liveIds(port).catch(() => [])));
   const before = spawns().length;
 
-  let entry;
-  if (!LOCAL) {
-    proxy = await startProxy();
-    phoneBrowser = await chromium.launch({ proxy: { server: proxy.url } });
-    const started = await mac(port, 'POST', 'start', { vaults: ['proj'] });
-    report.check('Mac mode starts for the project', started.status === 200 && !!started.json.url, JSON.stringify(started.json).slice(0, 200));
-    entry = (await mac(port, 'POST', 'qr')).json.url;
-  } else {
-    browser = await chromium.launch();
-    phoneBrowser = browser;
-    entry = `http://127.0.0.1:${port}/?vault=proj`;
-  }
-  const ctx = await phoneBrowser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 } });
-  if (LOCAL) await ctx.addInitScript(() => {
-    document.addEventListener('readystatechange', () => {
-      if (document.readyState !== 'interactive' || document.querySelector('meta[name="dreamcontext-surface"]')) return;
-      const m = document.createElement('meta'); m.name = 'dreamcontext-surface'; m.content = 'mac'; document.head.appendChild(m);
-    });
-  });
+  browser = await chromium.launch();
+  const started = await mac(port, 'POST', 'start', { vaults: ['proj'] });
+  report.check('Mac mode starts (loopback stand-in tunnel)', started.status === 200 && !!started.json.url, JSON.stringify(started.json).slice(0, 200));
+  const entry = (await mac(port, 'POST', 'qr')).json.url;
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 } });
   const phone = await ctx.newPage();
   phone.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
   phone.on('pageerror', (e) => errors.push(`pageerror: ${String(e).slice(0, 200)}`));
   await phone.goto(entry, { waitUntil: 'domcontentloaded', timeout: 45_000 });
   report.check('signed in, landed in the project', await until(async () => phone.url().includes('vault=proj'), 25000), phone.url());
-  report.check('the phone opens with the drawer open', await until(async () => (await phone.locator('[data-testid="chat-drawer"]:visible').count()) === 1, 25000));
+  report.check('the phone opens on its chat list', await until(async () => (await phone.getByTestId('pg-home').count()) > 0, 25000));
   // The restore runs once the roster arrives; give it ample time to spawn, if it were going to.
   await phone.waitForTimeout(6000);
   for (let i = 0; i < 3; i++) { const x = phone.locator('.announcements-modal-close'); if (!(await x.count())) break; await x.first().click().catch(() => {}); await phone.waitForTimeout(300); }
@@ -262,34 +197,25 @@ try {
   report.check('opening the phone started NO claude on the Mac', after.length === 0, JSON.stringify(after.map((s) => TITLES[s.sid] ?? s.sid)));
   report.check('the Mac still runs exactly the one chat', JSON.stringify(await liveIds(port)) === JSON.stringify([LIVE]), JSON.stringify(await liveIds(port)));
 
-  /** The drawer's chat rows of proj, by title (a stopped chat is History's, never a row). */
-  const rowTitles = () => phone.locator('[data-drawer-project="proj"] [data-testid="drawer-chat-row"] .ns-dr-t').allTextContents();
-  let v = await rowTitles();
-  report.check('the drawer holds only the running chat', await until(async () => {
-    v = await rowTitles();
-    return v.length === 1 && v[0].includes(TITLES[LIVE]);
+  const rows = (p) => p.locator('.pg-page:not([aria-hidden]) [data-testid="pg-list"] .pg-chat-row');
+  let v = [];
+  report.check('the list holds the running chat and the stopped ones, once each', await until(async () => {
+    v = await rows(phone).allTextContents();
+    return v.length === 3 && [LIVE, OLD1, OLD2].every((id) => v.filter((x) => x.includes(TITLES[id])).length === 1);
   }, 15000), JSON.stringify(v));
-  await phone.screenshot({ path: join(SHOTS, '390x844-drawer.png') });
-
-  // The stored roster forgets the stopped chats once the phone saves its tabs (it does on any change).
-  const rosterFile = join(PROJ, '_dream_context', 'state', LOCAL ? '.agent-sessions.json' : '.agent-sessions.phone.json');
-  // Both stopped chats are in History; a pick still resumes one: one spawn, for that chat only.
-  await phone.getByTestId('drawer-history').click();
-  const hist = await until(async () => (await phone.locator('.chp-row', { hasText: TITLES[OLD1] }).count()) > 0 && (await phone.locator('.chp-row', { hasText: TITLES[OLD2] }).count()) > 0, 20000);
-  report.check('both stopped chats are in History', hist, JSON.stringify(await phone.locator('.chp-row').allTextContents().catch(() => [])));
-  await phone.screenshot({ path: join(SHOTS, '390x844-history.png') });
-  await phone.locator('.chp-row', { hasText: TITLES[OLD1] }).first().click();
-  report.check('a History pick resumes that chat: exactly one spawn, for it', await until(() => {
+  await phone.screenshot({ path: join(SHOTS, '390x844-list.png') });
+  const rosterFile = join(PROJ, '_dream_context', 'state', '.agent-sessions.phone.json');
+  await rows(phone).filter({ hasText: TITLES[OLD1] }).first().click();
+  report.check('a tap on a stopped chat resumes it: exactly one spawn, for it', await until(() => {
     const s = spawns().slice(before);
     return s.length === 1 && s[0].sid === OLD1 && s[0].resume;
   }, 15000), JSON.stringify(spawns().slice(before)));
   await phone.waitForTimeout(2500);
   await phone.screenshot({ path: join(SHOTS, '390x844-resumed.png') });
   const stored = (() => { try { return JSON.parse(readFileSync(rosterFile, 'utf-8')).sessions.map((m) => m.sessionId); } catch { return null; } })();
-  report.check('the stored roster holds the running chat and the resumed one, not the other stopped one', !!stored && stored.includes(LIVE) && stored.includes(OLD1) && !stored.includes(OLD2), JSON.stringify(stored));
+  report.check('the stored roster holds all three', !!stored && [LIVE, OLD1, OLD2].every((id) => stored.includes(id)), JSON.stringify(stored));
 
-  // --local: the main listener serves no phone service worker, so its registration 404s.
-  const errs = errors.filter((e) => !/__TAURI|status of 401/.test(e) && !(LOCAL && /404/.test(e)));
+  const errs = errors.filter((e) => !/__TAURI|status of 401/.test(e));
   report.check('no console errors on the phone', errs.length === 0, errs.slice(0, 8).join('\n      '));
 
   // Review r1 (edge-cases): the Mac does not answer live-chats (a tunnel 502). The phone restores
@@ -307,12 +233,10 @@ try {
   const before2 = spawns().length;
   const phone2 = await ctx.newPage();
   await phone2.goto(home, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-  report.check('Mac unreachable: the phone opens with the drawer open', await until(async () => (await phone2.locator('[data-testid="chat-drawer"]:visible').count()) === 1, 25000));
+  report.check('Mac unreachable: the phone opens on its chat list', await until(async () => (await phone2.getByTestId('pg-home').count()) > 0, 25000));
   await phone2.waitForTimeout(5000);
   for (let i = 0; i < 3; i++) { const x = phone2.locator('.announcements-modal-close'); if (!(await x.count())) break; await x.first().click().catch(() => {}); await phone2.waitForTimeout(300); }
   report.check('Mac unreachable: opening the phone started NO claude', spawns().length === before2, JSON.stringify(spawns().slice(before2)));
-  // New chat waits for nothing: every chosen project starts chats, Super or not.
-  report.check('Mac unreachable: New chat stays on offer', (await phone2.locator('[data-testid="drawer-new-window"]:visible').count()) === 1);
   let stored2 = null;
   try { stored2 = JSON.parse(readFileSync(rosterFile, 'utf-8')).sessions.map((m) => m.sessionId); } catch { stored2 = null; }
   report.check('Mac unreachable: the stored tabs it could not judge are kept', !!stored2 && stored2.includes(LIVE) && stored2.includes(OLD1), JSON.stringify(stored2));
@@ -322,8 +246,6 @@ try {
   report.check('the run completed', false, String(err?.stack ?? err));
 } finally {
   try { await browser?.close(); } catch { /* gone */ }
-  try { if (phoneBrowser !== browser) await phoneBrowser?.close(); } catch { /* gone */ }
-  try { proxy?.close(); } catch { /* gone */ }
   if (port) { try { await fetch(`http://127.0.0.1:${port}/api/handsfree/mac/stop`, { method: 'POST' }); } catch { /* gone */ } }
   try { server?.kill('SIGTERM'); } catch { /* gone */ }
 }

@@ -11,6 +11,7 @@ import {
   type BrowserAction, type BrowserActivity, type BrowserLiveState,
 } from '../chat/browserLiveStore';
 import { createFramePainter, type FramePainter } from './framePainter';
+import { FrameCanvas } from './FrameCanvas';
 import './BrowserCard.css';
 
 /**
@@ -56,7 +57,7 @@ export function BrowserCard({ sessionId, live, large, who, job }: {
   try { host = new URL(frame.url).host; } catch { host = ''; }
   return (
     <div className="super-browser-card" data-testid="super-browser-tile" data-live={live || undefined}>
-      <img className="super-browser-frame" src={`data:image/jpeg;base64,${frame.data}`} alt="" draggable={false} />
+      <FrameCanvas data={frame.data} className="super-browser-frame" />
       <span className="super-browser-host">{frame.title || host || t('super.browser.label')}</span>
     </div>
   );
@@ -93,7 +94,7 @@ const BOX_MS = 3500;
 const FEW_STEPS = 4;
 
 function useFrame(sessionId: string, live: boolean) {
-  const img = useRef<HTMLImageElement | null>(null);
+  const canvas = useRef<HTMLCanvasElement | null>(null);
   const frameRef = useRef<BrowserFrame | null>(readBrowserLive(sessionId)?.frame ?? null);
   const painter = useRef<FramePainter | null>(null);
   const [meta, setMeta] = useState<FrameMeta | null>(() => metaOf(frameRef.current));
@@ -101,7 +102,7 @@ function useFrame(sessionId: string, live: boolean) {
   useEffect(() => {
     const p = createFramePainter();
     painter.current = p;
-    p.attach(img.current);
+    p.attach(canvas.current);
     let lastTick = 0;
     const take = (f: BrowserFrame | null): void => {
       frameRef.current = f;
@@ -116,8 +117,8 @@ function useFrame(sessionId: string, live: boolean) {
     const off = live ? subscribeBrowserLive(sessionId, (s) => take(s?.frame ?? null)) : () => {};
     return () => { off(); p.dispose(); if (painter.current === p) painter.current = null; };
   }, [sessionId, live]);
-  const imgRef = useCallback((el: HTMLImageElement | null) => { img.current = el; painter.current?.attach(el); }, []);
-  return { meta, imgRef, frameRef, frameAt };
+  const canvasRef = useCallback((el: HTMLCanvasElement | null) => { canvas.current = el; painter.current?.attach(el); }, []);
+  return { meta, canvasRef, frameRef, frameAt };
 }
 
 function useActivity(sessionId: string, live: boolean): BrowserActivity | null {
@@ -145,7 +146,7 @@ function useNow(on: boolean): number {
 
 function BrowserPanel({ sessionId, live, who, job, empty }: { sessionId: string; live: boolean; who: string; job: string; empty: ReactElement }) {
   const { t } = useI18n();
-  const { meta, imgRef, frameRef, frameAt } = useFrame(sessionId, live);
+  const { meta, canvasRef, frameRef, frameAt } = useFrame(sessionId, live);
   const activity = useActivity(sessionId, live);
   const [allSteps, setAllSteps] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
@@ -213,7 +214,7 @@ function BrowserPanel({ sessionId, live, who, job, empty }: { sessionId: string;
 
       <div className="bcard-stage" style={{ ['--bcard-ratio' as string]: meta.ratio }}>
         <div className="bcard-fit">
-          <img ref={imgRef} className="bcard-picture" alt={meta.title || where} draggable={false} decoding="async" />
+          <canvas ref={canvasRef} className="bcard-picture" role="img" aria-label={meta.title || where} />
           <AgentCursor pointer={activity?.pointer ?? null} map={meta.map} who={who} now={now} />
         </div>
       </div>

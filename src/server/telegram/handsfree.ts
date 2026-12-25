@@ -20,9 +20,11 @@
  * Only the hub (after an authorized tap or message) starts hands-free with `startedVia`; no CLI
  * or HTTP path.
  */
+import { both } from '../../lib/telegram/both.js';
 import type { ButtonRecord, HandsfreeEvent, StartedVia } from '../../lib/telegram/contract.js';
 import type { MacStatus } from '../../lib/handsfree/mac/contract.js';
 import { LINES, keyOf, type BindingKey, type HubHandsfree, type TelegramHub } from './hub.js';
+import { langOf } from '../rooms/owner-lang.js';
 
 /** What the adapter needs of the live Mac session (`macSession()`), injectable for tests. */
 export interface HandsfreeSessionLike {
@@ -40,31 +42,67 @@ export interface HandsfreeSessionLike {
 // 'failed' = a start that did not open: the caller that started it says so once, an ending line would double it (and repeat on every automatic retry).
 const OWN_ENDS = new Set(['mac', 'telegram', 'back', 'failed']);
 
-const REASONS: Record<string, string> = {
-  mac: "Mac'ten kapatıldı",
-  http: 'istekle kapatıldı',
-  telegram: "Telegram'dan kapatıldı",
-  tunnel: 'telefon bağlantısı koptu',
-  binding_lost: 'Telegram bağlantısı kaldırıldı',
-  shutdown: 'uygulama kapandı',
-  crash: 'uygulama beklenmedik şekilde kapandı',
-  failed: 'açılamadı',
-};
+const REASONS = both<Record<string, string>>({
+  tr: {
+    mac: "Mac'ten kapatıldı",
+    http: 'istekle kapatıldı',
+    telegram: "Telegram'dan kapatıldı",
+    tunnel: 'telefon bağlantısı koptu',
+    binding_lost: 'Telegram bağlantısı kaldırıldı',
+    shutdown: 'uygulama kapandı',
+    crash: 'uygulama beklenmedik şekilde kapandı',
+    failed: 'açılamadı',
+  },
+  en: {
+    mac: 'turned off on the Mac',
+    http: 'turned off by a request',
+    telegram: 'turned off on Telegram',
+    tunnel: 'the phone connection dropped',
+    binding_lost: 'the Telegram connection was removed',
+    shutdown: 'the app quit',
+    crash: 'the app quit unexpectedly',
+    failed: "couldn't be opened",
+  },
+});
 
-export const HF_LINES = {
-  offer: 'Hands-free nasıl açılsın?',
-  macOn: "Hands-free Mac'ten açık, cevaplar Telegram'a gelmiyor; Telegram'a almak için önce Mac'te kapatıp /handsfree yaz.",
-  phoneOn: "Hands-free telefondaki uygulamadan açıldı; kapatmak için Mac'te Dönüş'e bas.",
-  notSetup: "Hands-free için önce Mac'te bir kez kurulum gerekli; Mac'te hands-free ayarlarını aç.",
-  telegramOn: "Hands-free açık: Mac kapağı kapalıyken de çalışır, bütün cevaplar buraya gelir.",
-  linkOn: (origin: string) => `Hands-free açık, cevaplar buraya da gelir. Telefon linki: ${origin} (şifreni yalnız bu adrese yaz).`,
-  newLink: (origin: string) => `Telefon linki değişti: ${origin} (şifreni yalnız bu adrese yaz).`,
-  notOn: "Hands-free'yi buradan açmadın; kapatmak için Mac'e bak.",
-  ended: (why: string, keyed: boolean) => `Hands-free kapandı: ${why}${keyed ? '' : ' (anahtarsız istek)'}; Mac artık uyuyabilir.`,
-  battery: 'Pil düşük; Mac uyuyabilir, işler durabilir.',
-  heat: 'Mac çok ısındı; işler yavaşlayabilir.',
-  noGrant: "Mac'i uyanık tutamıyorum; izni Mac'te vermen gerekiyor.",
-} as const;
+export const HF_LINES = both({
+  tr: {
+    onlyTelegram: 'Yalnız Telegram',
+    withLink: 'Telegram + telefon linki',
+    alreadyOn: 'Hands-free zaten açık.',
+    notStarted: "Hands-free açılamadı; Mac'e bakıp tekrar dene.",
+    offer: 'Hands-free nasıl açılsın?',
+    macOn: "Hands-free Mac'ten açık, cevaplar Telegram'a gelmiyor; Telegram'a almak için önce Mac'te kapatıp /handsfree yaz.",
+    phoneOn: "Hands-free telefondaki uygulamadan açıldı; kapatmak için Mac'te Dönüş'e bas.",
+    notSetup: "Hands-free için önce Mac'te bir kez kurulum gerekli; Mac'te hands-free ayarlarını aç.",
+    telegramOn: "Hands-free açık: Mac kapağı kapalıyken de çalışır, bütün cevaplar buraya gelir.",
+    linkOn: (origin: string) => `Hands-free açık, cevaplar buraya da gelir. Telefon linki: ${origin} (şifreni yalnız bu adrese yaz).`,
+    newLink: (origin: string) => `Telefon linki değişti: ${origin} (şifreni yalnız bu adrese yaz).`,
+    notOn: "Hands-free'yi buradan açmadın; kapatmak için Mac'e bak.",
+    ended: (why: string, keyed: boolean) => `Hands-free kapandı: ${why}${keyed ? '' : ' (anahtarsız istek)'}; Mac artık uyuyabilir.`,
+    battery: 'Pil düşük; Mac uyuyabilir, işler durabilir.',
+    heat: 'Mac çok ısındı; işler yavaşlayabilir.',
+    noGrant: "Mac'i uyanık tutamıyorum; izni Mac'te vermen gerekiyor.",
+  },
+  en: {
+    onlyTelegram: 'Telegram only',
+    withLink: 'Telegram + phone link',
+    alreadyOn: 'Hands-free is already on.',
+    notStarted: "Hands-free couldn't be turned on; check the Mac and try again.",
+    offer: 'How should hands-free open?',
+    macOn: 'Hands-free is on from the Mac, so answers do not come to Telegram; to get them here, turn it off on the Mac first, then write /handsfree.',
+    phoneOn: 'Hands-free was turned on from the phone app; to turn it off, press Return on the Mac.',
+    notSetup: 'Hands-free needs a one-time setup on the Mac first; open the hands-free settings there.',
+    telegramOn: 'Hands-free is on: the Mac keeps working with its lid closed, and every answer comes here.',
+    linkOn: (origin: string) => `Hands-free is on, answers come here too. Phone link: ${origin} (enter your password only at this address).`,
+    newLink: (origin: string) => `The phone link changed: ${origin} (enter your password only at this address).`,
+    notOn: "You didn't turn hands-free on from here; check the Mac to turn it off.",
+    ended: (why: string, keyed: boolean) => `Hands-free ended: ${why}${keyed ? '' : ' (request without a key)'}; the Mac can sleep now.`,
+    battery: 'Battery is low; the Mac may sleep and work may stop.',
+    heat: 'The Mac is very hot; work may slow down.',
+    noGrant: "I can't keep the Mac awake; you need to give the permission on the Mac.",
+  },
+});
 
 export interface HandsfreeAdapterOpts {
 }
@@ -113,7 +151,7 @@ export function handsfreeAdapter(session: () => HandsfreeSessionLike, opts: Hand
           const code = (err as { code?: string }).code;
           if ((code === 'mac_not_setup' || code === 'mac_sudo_missing') && !noGrantTold.has(key)) {
             noGrantTold.add(key);
-            await hub.notice(ab, 'warn', HF_LINES.noGrant, true);
+            await hub.notice(ab, 'warn', HF_LINES[langOf(ab)].noGrant, true);
           }
         })
         .finally(() => { arming = false; });
@@ -136,36 +174,36 @@ export function handsfreeAdapter(session: () => HandsfreeSessionLike, opts: Hand
       const s = session();
       if (/\bkapat\b/i.test(text)) {
         if (s.isOn() && matches(s.startedVia, ab.scope, ab.target)) await s.stop({ reason: 'telegram', keyed: true });
-        else await hub.notice(ab, 'info', HF_LINES.notOn);
+        else await hub.notice(ab, 'info', HF_LINES[langOf(ab)].notOn);
         return true;
       }
-      if (s.isOn() && !s.startedVia) { await hub.notice(ab, 'phone', s.status().openedBy === 'phone' ? HF_LINES.phoneOn : HF_LINES.macOn); return true; }
-      await hub.sendButtons(ab, HF_LINES.offer, [['Yalnız Telegram'], ['Telegram + telefon linki']], { kind: 'handsfree', singleUse: true });
+      if (s.isOn() && !s.startedVia) { await hub.notice(ab, 'phone', s.status().openedBy === 'phone' ? HF_LINES[langOf(ab)].phoneOn : HF_LINES[langOf(ab)].macOn); return true; }
+      await hub.sendButtons(ab, HF_LINES[langOf(ab)].offer, [[HF_LINES[langOf(ab)].onlyTelegram], [HF_LINES[langOf(ab)].withLink]], { kind: 'handsfree', singleUse: true });
       return true;
     },
 
     async onCallback(hub: TelegramHub, key: BindingKey, _rec: ButtonRecord, idx: number) {
       const ab = hub.active.get(key);
-      if (!ab) return LINES.stale;
+      if (!ab) return LINES.en.stale;
       const s = session();
-      if (s.isOn()) return s.startedVia ? 'Hands-free zaten açık.' : HF_LINES.macOn;
+      if (s.isOn()) return s.startedVia ? HF_LINES[langOf(ab)].alreadyOn : HF_LINES[langOf(ab)].macOn;
       const via: StartedVia = { scope: ab.scope, target: ab.target };
       try {
         if (idx === 0) {
           await s.startPowerOnly(via);
-          await hub.notice(ab, 'info', HF_LINES.telegramOn);
-          return '✓ Yalnız Telegram';
+          await hub.notice(ab, 'info', HF_LINES[langOf(ab)].telegramOn);
+          return `✓ ${HF_LINES[langOf(ab)].onlyTelegram}`;
         }
         // Every registered project (D18), as the panel's start.
         const st = await s.start({ startedVia: via });
         const origin = st.url ? new URL(st.url).origin : null;
-        if (origin) await hub.notice(ab, 'phone', HF_LINES.linkOn(origin));
-        return '✓ Telegram + telefon linki';
+        if (origin) await hub.notice(ab, 'phone', HF_LINES[langOf(ab)].linkOn(origin));
+        return `✓ ${HF_LINES[langOf(ab)].withLink}`;
       } catch (err) {
         const code = (err as { code?: string }).code;
-        if (code === 'mac_not_setup' || code === 'mac_sudo_missing') { await hub.notice(ab, 'warn', HF_LINES.notSetup, true); return '✗'; }
-        if (code === 'mac_already_on') { await hub.notice(ab, 'phone', HF_LINES.macOn); return '✗'; }
-        await hub.notice(ab, 'warn', "Hands-free açılamadı; Mac'e bakıp tekrar dene.", true);
+        if (code === 'mac_not_setup' || code === 'mac_sudo_missing') { await hub.notice(ab, 'warn', HF_LINES[langOf(ab)].notSetup, true); return '✗'; }
+        if (code === 'mac_already_on') { await hub.notice(ab, 'phone', HF_LINES[langOf(ab)].macOn); return '✗'; }
+        await hub.notice(ab, 'warn', HF_LINES[langOf(ab)].notStarted, true);
         return '✗';
       }
     },
@@ -186,11 +224,11 @@ export function handsfreeAdapter(session: () => HandsfreeSessionLike, opts: Hand
         if (e.type === 'ended') {
           // Only an end he did not cause is news (the link dropped, the app quit, it failed to
           // open); closing it himself, or coming back to the Mac, gets no note.
-          if (!OWN_ENDS.has(e.reason)) void hub.noticeOnce(ab, 'warn', HF_LINES.ended(REASONS[e.reason] ?? e.reason, e.keyed), true);
+          if (!OWN_ENDS.has(e.reason)) void hub.noticeOnce(ab, 'warn', HF_LINES[langOf(ab)].ended(REASONS[langOf(ab)][e.reason] ?? e.reason, e.keyed), true);
         }
-        else if (e.type === 'batteryFloor') void hub.noticeOnce(ab, 'warn', HF_LINES.battery, true);
-        else if (e.type === 'heat') void hub.noticeOnce(ab, 'warn', HF_LINES.heat, true);
-        else if (e.type === 'url') void hub.notice(ab, 'phone', HF_LINES.newLink(e.origin), true);
+        else if (e.type === 'batteryFloor') void hub.noticeOnce(ab, 'warn', HF_LINES[langOf(ab)].battery, true);
+        else if (e.type === 'heat') void hub.noticeOnce(ab, 'warn', HF_LINES[langOf(ab)].heat, true);
+        else if (e.type === 'url') void hub.notice(ab, 'phone', HF_LINES[langOf(ab)].newLink(e.origin), true);
       });
     },
   };

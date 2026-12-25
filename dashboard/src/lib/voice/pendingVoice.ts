@@ -27,6 +27,8 @@ export interface PendingVoice {
   at: number;
   /** What a garbled pass heard (dimmed under the notice), or why it failed. */
   detail?: string;
+  /** What its bubble says instead of the usual line (why a sent message did not go). */
+  note?: string;
   /** Can be written out again from this device (`canRetryTake`). */
   retryable: boolean;
   /** Its words, when they were written out but the chat refused them (no connection): a retry
@@ -102,6 +104,16 @@ export function dropPendingVoice(key: object, id: string): void {
   const e = bus.get(key);
   if (!e || !e.items.some((p) => p.id === id)) return;
   publishPendingVoice(key, e.items.filter((p) => p.id !== id), e.actions);
+}
+
+/**
+ * A message he sent waits for a voice chip's words: it is on the bus in the same tick the box is
+ * emptied for it, so whoever asks what the box holds never finds it in neither place. The
+ * composer's effect publishes the same list again afterwards.
+ */
+export function addPendingVoice(key: object, item: PendingVoice): void {
+  const e = entry(key);
+  publishPendingVoice(key, [...e.items.filter((p) => p.id !== item.id), item], e.actions);
 }
 
 /**

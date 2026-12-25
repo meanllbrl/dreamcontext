@@ -8,6 +8,7 @@
 import type { HomeRow } from '../components/sleepy/phoneHome';
 import type { StackTab } from '../components/sleepy/phoneStack';
 import type { Page } from '../components/layout/Sidebar';
+import type { DeviceChats } from '../components/layout/newshell/drawerModel';
 
 /** Window → surface, on the instance bus. Detail: {@link DrawerIntent}. */
 export const DRAWER_INTENT_EVENT = 'dc-drawer-intent';
@@ -132,10 +133,24 @@ export function landsOnChat(intent: DrawerIntent): boolean {
  * roster restores later is deduped against the one this opened (`mergeStoredRoster`). The roster
  * read is two sequential round trips over the tunnel (sessions, then live-chats; 0.6 s median,
  * 5 s at p90 on a busy Mac), and the tap's skeleton stood for all of it. Anything that may START
- * a chat still waits for the live answer.
+ * a chat still waits for the live answer: a stopped chat's row too, whose mode, model and account
+ * are in the roster (without them it would start as a plain chat, and the next save keep that).
  */
-export function runsOnKeptFacts(intent: DrawerIntent, phone: boolean): boolean {
-  return phone && intent.kind === 'open-chat';
+export function runsOnKeptFacts(intent: DrawerIntent, phone: boolean, list: PhoneListFact): boolean {
+  return phone && intent.kind === 'open-chat' && !mayStartStoppedChat(intent, list);
+}
+
+/** The phone's list as it is now: its rows, and whether they are the Mac's word or an older copy. */
+export type PhoneListFact = Pick<DeviceChats, 'rows' | 'current'>;
+
+/** A tap on a chat row that no process may run (`stoppedChatsOf`): opening it then starts it on the
+ *  Mac. A row drawn from the phone's kept list may have stopped since, so only the Mac's current
+ *  list says a chat still runs. */
+export function mayStartStoppedChat(intent: DrawerIntent, list: PhoneListFact): boolean {
+  if (intent.kind !== 'open-chat' || intent.row.kind !== 'open' || intent.row.row.kind !== 'mac') return false;
+  const { id, chat } = intent.row.row;
+  if (chat.stopped || !list.current) return true;
+  return !list.rows.some((r) => r.kind === 'open' && r.row.kind === 'mac' && r.row.id === id && !r.row.chat.stopped);
 }
 
 /** One chat tab a mounted project publishes for the drawer's chat rows: the phone stack's tab

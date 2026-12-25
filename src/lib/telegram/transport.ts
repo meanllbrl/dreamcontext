@@ -8,6 +8,8 @@
  * - the token never appears in an error, a log line or a thrown message (the URL carries it);
  * - HTML Telegram refuses (400 "can't parse entities") is resent once as the plain text it shows.
  */
+import { both } from './both.js';
+import type { RoomLang } from './room-lines.js';
 import * as net from 'node:net';
 import { TG_DOWNLOAD_MAX_BYTES, TG_UPLOAD_MAX_BYTES, type TgUserRef } from './contract.js';
 import { redactToken } from './config.js';
@@ -66,6 +68,12 @@ export interface TransportOptions {
 }
 
 const TEXT_FIELDS = ['text', 'caption'] as const;
+
+/** What answers a file already in the chat (`pointAt`). */
+const ABOVE = both({
+  tr: { named: (name: string) => `↑ Yukarıda: ${name}`, files: (n: number) => (n > 1 ? `↑ Bu ${n} dosya yukarıda.` : '↑ Bu dosya yukarıda.') },
+  en: { named: (name: string) => `↑ Above: ${name}`, files: (n: number) => (n > 1 ? `↑ These ${n} files are above.` : '↑ This file is above.') },
+});
 
 /** Text fields redacted; link previews off on every text message. */
 export function fenceOutbound(method: string, params: Record<string, unknown>): Record<string, unknown> {
@@ -135,6 +143,9 @@ export class TelegramTransport {
   private readonly fetchImpl: FetchLike;
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+
+  /** The language of the bot's owner; the hub sets it (`activate`). */
+  lang: () => RoomLang = () => 'en';
 
   constructor(opts: TransportOptions) {
     this.token = opts.token;
@@ -314,7 +325,8 @@ export class TelegramTransport {
    *  other failure (network, flood limit) is true: the file is in the chat, never uploaded twice. */
   private async pointAt(chat: number, messageId: number, captionHtml: string, n: number): Promise<boolean> {
     const name = captionHtml && captionHtml.length <= 200 && !captionHtml.includes('\n') ? captionHtml : '';
-    const html = name ? `↑ Yukarıda: ${name}` : n > 1 ? `↑ Bu ${n} dosya yukarıda.` : '↑ Bu dosya yukarıda.';
+    const W = ABOVE[this.lang()];
+    const html = name ? W.named(name) : W.files(n);
     return this.call('sendMessage', {
       chat_id: chat, text: html, parse_mode: 'HTML', disable_notification: true,
       reply_parameters: { message_id: messageId, allow_sending_without_reply: false },

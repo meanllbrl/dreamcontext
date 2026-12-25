@@ -16,12 +16,23 @@ import { domainToUnicode } from 'node:url';
 import { remoteWebUrl } from '../super/remote-view.js';
 import { isTunnelHost } from './contract.js';
 import { redactSecrets, wouldRedact } from './format.js';
+import { both } from './both.js';
+import type { RoomLang } from './room-lines.js';
 
-/** Labels only the hub's own messages carry (N4). */
+const URL_WORDS = both({
+  tr: { page: 'sayfa', link: 'bağlantı', openOnMac: (name: string) => `Mac'te açık: ${name}`, onMac: (name: string) => `${name} (Mac'te)` },
+  en: { page: 'page', link: 'link', openOnMac: (name: string) => `Open on the Mac: ${name}`, onMac: (name: string) => `${name} (on the Mac)` },
+});
+
+/** Labels only the hub's own messages carry (N4): an agent's label may not even contain one. */
 export const SYSTEM_BUTTON_LABELS = [
   'Şifreyi gir', 'Telefonda aç', 'Telefon linkini aç', 'Onayla', 'Reddet', 'Çalıştır', 'İzin ver', "Super'i aç",
   'Gönder', 'Not ekle', 'Belirsiz', 'Zaten cevapladım', 'Bitti', 'Yaz', 'Sahnede aç',
+  'Enter the password', 'Enter on the phone', 'Open on the phone', 'Turn on the phone link', 'Run on the phone', 'Turn Super on',
+  'Approve', 'Reject', 'Allow (once)', 'Always for this job', 'Always allow', 'Not clear, ask again', 'I already answered',
 ] as const;
+/** The short English ones: everyday words, so only a label that IS one poses as the hub's. */
+const SYSTEM_BUTTON_WORDS = ['Allow', 'Deny', 'Run', "Don't run", 'Send', 'Cancel', 'Add a note', 'Done', 'Write', 'Undo', 'Not needed'] as const;
 
 const LINE_SEPARATORS = new RegExp(`[${String.fromCharCode(0x2028)}${String.fromCharCode(0x2029)}]`, "g");
 const INVISIBLE = /[\u0000-\u001f\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁤⁦-⁯﻿]/g;
@@ -33,8 +44,11 @@ export function foldLabel(text: string): string {
 
 /** Does `label` equal or contain a system button's label? */
 export function posesAsSystem(label: string): boolean {
-  const f = foldLabel(label);
-  return SYSTEM_BUTTON_LABELS.some((s) => f.includes(foldLabel(s)));
+  // The Turkish fold sends I and İ apart ("APPROVE THIS" has no "i"): both sides fold them to one.
+  const fold = (s: string): string => foldLabel(s).replace(/ı/g, 'i').replace(/i\u0307/g, 'i');
+  const f = fold(label);
+  const bare = f.replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  return SYSTEM_BUTTON_LABELS.some((s) => f.includes(fold(s))) || SYSTEM_BUTTON_WORDS.some((s) => bare === fold(s));
 }
 
 /** One line: control, bidi and zero-width stripped, a leading 🔐/🔗 removed, ≤80 code points,
@@ -64,9 +78,9 @@ function hostLabel(hostname: string): string {
  * A web/browser card's URL as Telegram text. `tunnelHost` is the live hands-free tunnel's host
  * (a link to it is never sent). `kind:'file'` refs never come here (they keep their file path).
  */
-export function webCardLine(url: string | null | undefined, title: string, tunnelHost: string | null = null): WebLine {
-  const name = cleanTitle(title || 'sayfa');
-  const mac: WebLine = { kind: 'mac', line: `Mac'te açık: ${name}` };
+export function webCardLine(url: string | null | undefined, title: string, tunnelHost: string | null, lang: RoomLang): WebLine {
+  const name = cleanTitle(title || URL_WORDS[lang].page);
+  const mac: WebLine = { kind: 'mac', line: URL_WORDS[lang].openOnMac(name) };
   if (!url) return mac;
   const ok = remoteWebUrl(url, tunnelHost);
   if (!ok) return mac;
@@ -82,10 +96,10 @@ export function webCardLine(url: string | null | undefined, title: string, tunne
 
 /** An agent's `dream-actions` url action: a URL button `🔗 <host> · <label>`, or a plain text
  *  line when the label poses as the hub's, the scheme is not https, or the host is local/tunnel. */
-export function agentUrlButton(label: string, url: string, tunnelHost: string | null = null): { text: string; url: string } | { line: string } {
-  const name = cleanTitle(label || 'bağlantı', 40);
-  if (posesAsSystem(label)) return { line: `${name} (Mac'te)` };
-  const w = webCardLine(url, name, tunnelHost);
-  if (w.kind !== 'link' || !w.href) return { line: w.kind === 'link' ? w.line : `${name} (Mac'te)` };
+export function agentUrlButton(label: string, url: string, tunnelHost: string | null, lang: RoomLang): { text: string; url: string } | { line: string } {
+  const name = cleanTitle(label || URL_WORDS[lang].link, 40);
+  if (posesAsSystem(label)) return { line: URL_WORDS[lang].onMac(name) };
+  const w = webCardLine(url, name, tunnelHost, lang);
+  if (w.kind !== 'link' || !w.href) return { line: w.kind === 'link' ? w.line : URL_WORDS[lang].onMac(name) };
   return { text: `🔗 ${w.host} · ${name}`.slice(0, 64), url: w.href };
 }

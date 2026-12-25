@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { turkishRule } from '../helpers/owner-rule.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { linkedReposFilePath } from '../../src/lib/linked-repos.js';
 import { canonicalRemote } from '../../src/lib/git-sync/origin-setup.js';
@@ -31,6 +32,7 @@ beforeEach(() => {
   Object.assign(process.env, { GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.test' });
   home = realpathSync(mkdtempSync(join(tmpdir(), 'super-merge-ret-')));
   process.env.HOME = home;
+  turkishRule(home);
   repo = join(home, 'code', 'product');
   mkdirSync(repo, { recursive: true });
   g(repo, 'init', '-q', '-b', 'main');
@@ -125,6 +127,37 @@ describe('super worktree remove / list (K5, K7)', () => {
     expect((l.json.result as { worktrees: Array<{ child: string; worktree: string | null; branch: string }> }).worktrees).toEqual([
       expect.objectContaining({ child: 'a', worktree: null, branch: a.branch, repo: 'product' }),
     ]);
+  });
+
+  it('a removal slower than the request answers at once and finishes on its own', { timeout: 60_000 }, async () => {
+    const { worktreeWaits } = await import('../../src/server/routes/super.js');
+    const a = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'a', home });
+    commitIn(a.path, 'a.txt');
+    const { call, state } = await harness({ a: { worktree: a.path, branch: a.branch, repo: 'product', endedAt: 2 } });
+    const before = worktreeWaits.removeMs;
+    worktreeWaits.removeMs = 0;
+    try {
+      const r = await call('worktree-remove', { child: 'a' });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      expect((r.json.result as { state: string }).state).toMatch(/^(removing|checking)$/);
+    } finally { worktreeWaits.removeMs = before; }
+    await expect.poll(async () => (await state()).children.a.worktree, { timeout: 30_000 }).toBeUndefined();
+    expect(existsSync(a.path)).toBe(false);
+  });
+
+  it('a resume is refused while its worktree is half removed and cannot be finished', { timeout: 60_000 }, async () => {
+    const { removeWorktreeDurably } = await import('../../src/lib/super/worktree-removal.js');
+    const a = await createChildWorktree({ projectRoot: project, repo: 'product', slug: 'a', home });
+    commitIn(a.path, 'a.txt');
+    await expect(removeWorktreeDurably({ repoPath: repo, path: a.path, home, remove: async () => { rmSync(join(a.path, 'a.txt')); return { code: 1, stdout: '', stderr: '' }; } })).rejects.toThrow();
+    await new Promise((r) => setTimeout(r, 20));
+    writeFileSync(join(a.path, 'late.txt'), 'work');
+    const { call, state } = await harness({ a: { worktree: a.path, branch: a.branch, repo: 'product', endedAt: 2 } });
+    mkdirSync(join(home, '.claude', 'projects', 'product'), { recursive: true });
+    writeFileSync(join(home, '.claude', 'projects', 'product', 'a.jsonl'), '{}\n');
+    const r = await call('resume', { child: 'a' });
+    expect(r.status, JSON.stringify(r.json)).toBe(409);
+    expect((await state()).children.a.endedAt).toBe(2);
   });
 
   it('review r2: a worktree moved to fix/x removed by the verb records movedTo; the next merge refuses naming fix/x instead of merging super/<slug> alone', { timeout: 60_000 }, async () => {

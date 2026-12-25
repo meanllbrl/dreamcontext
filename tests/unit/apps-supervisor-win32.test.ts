@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseNetstatListeners, shellInvocation, win32TreePids, exposedListener } from '../../src/lib/apps/supervisor.js';
+import { parseNetstatListeners, shellInvocation, win32TreePids, exposedListener, watchIgnores } from '../../src/lib/apps/supervisor.js';
 
 /**
  * The supervisor on Windows (no /bin/sh, no process groups, no lsof): pure pieces, run on every
@@ -32,6 +32,22 @@ Active Connections
   TCP    [::1]:51237            [::]:0                 LISTENING       4242
   UDP    0.0.0.0:5353           *:*                                    4242
 `.replace(/\n/g, '\r\n');
+
+describe('watchIgnores', () => {
+  it('matches an entry with a folder in it whichever slash the path or the manifest uses', () => {
+    for (const pat of ['public/gen', 'public\\gen', 'public/*.css']) {
+      expect(watchIgnores('public\\gen\\a.css', [pat]), pat).toBe(true);
+      expect(watchIgnores('public/gen/a.css', [pat]), pat).toBe(true);
+      expect(watchIgnores('src\\public\\gen.ts', [pat]), pat).toBe(false);
+    }
+    expect(watchIgnores('public\\generated.css', ['public/gen'])).toBe(false);
+  });
+  it('keeps the built-in ones under backslashes', () => {
+    expect(watchIgnores('web\\node_modules\\x\\i.js', [])).toBe(true);
+    expect(watchIgnores('web\\.env.local', [])).toBe(true);
+    expect(watchIgnores('web\\app.ts', [])).toBe(false);
+  });
+});
 
 describe('parseNetstatListeners', () => {
   it('keeps the TCP listeners of the given pids, by the foreign address, in any language', () => {

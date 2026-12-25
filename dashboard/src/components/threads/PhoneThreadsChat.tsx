@@ -1,29 +1,40 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { useSeenPosts, type SeenItem } from '../../hooks/useSeenPosts';
-import { useThreadTargets } from '../../hooks/useThreads';
+import { useRetryThreadTargets, useThreadTargets } from '../../hooks/useThreads';
 import { useUnreadLanding } from '../../hooks/useChatScroller';
 import { chatHash } from '../../lib/phoneDeepLink';
 import { PhoneNavHeader } from '../phone/glass/PhoneNavHeader';
 import { GlassButton } from '../phone/glass/GlassButton';
 import { useThreadMentions } from './MentionPicker';
-import { ThreadSendBox } from './ThreadSendBox';
-import { NeedsYesCard, type YesWord } from './NeedsYesCard';
-import { ThreadContent } from './ThreadMessage';
-import { dayLabel, hhmm, kindLabel, replyFoot, unreadSignature, type ChannelSummary, type FeedPost } from './threadsModel';
-import { conversationItems, globalSlugs, isOtherSpeaker, replyTarget, superInstead, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
-import { threadsRowAvatar } from './PhoneThreadsList';
+import { TargetsError, ThreadSendBox } from './ThreadSendBox';
+import { boxAtRest } from './threadOutbox';
+import { threadBucketHost } from '../agents/agentsChannelHost';
+import { ThreadFace, ThreadPostMessage, type ThreadRowActions } from './ThreadMessage';
+import { PostFooter } from './ThreadsFeed';
+import { dayLabel, hhmm, ownerAuthor, rowAuthor, unreadSignature, type ChannelSummary, type FeedAuthor, type FeedPost, type QuestionState } from './threadsModel';
+import { conversationItems, replyName, replyRoute, replyTarget, snippetOf, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
+
+/** The post each agent's box is writing to, by its draft bucket: it outlives the screen, as the draft does. */
+const answering = new Map<string, FeedPost>();
+
+/** What names a post in one line: its title, else its first words. */
+const titleOf = (p: FeedPost): string => p.title.trim() || snippetOf(p).snippet;
+
+/** What a row's gestures act on: the post it belongs to, who wrote the row, its words. */
+export interface RowSubject { ref: string; author: FeedAuthor | null; project: string; text: string }
 
 /**
- * One agent's conversation on the phone (threads-sohbet-listesi D9, D10; mockup 5 right): its posts
- * as cards on the left, oldest at the top, his own words as his bubbles on the right, a day pill at
- * each day, and ONE "N unread" divider where the unread posts start; it opens there (else at the
- * bottom). A post on screen long enough goes read (the feed's own seen rule), so the row's pill and
- * the tab count drop at once and the Mac shows them read. The box answers the newest post (the
- * thread's own send path); "N replies ›" opens that post's thread; the header's chat button opens
- * the agent's own chat. A post waiting on his yes keeps its Yes / No card.
+ * One agent's direct line on the phone (threads-telefon-slack D3, D4; mockup 6 left): all its posts,
+ * those in channels too, his own words and the replies under them, one flat stream of Slack rows, a
+ * day divider at each day and ONE red New line where the unread posts start; it opens there (else at
+ * the bottom). An inline reply says which post it answers. A press on a row opens that post's thread.
+ * A post on screen long enough goes read (the feed's own seen rule), so the badge and the tab count
+ * drop at once and the Mac shows them read. The box answers the newest post (the thread's own send
+ * path); the header's chat button opens the agent's own chat. A post waiting on his yes says so under
+ * it, and is answered in its thread or from the box.
  */
-export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watching, yes }: {
+export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watching, questions, onAnswered, actionsOf }: {
   row: ThreadsAgentRow;
   channels: readonly ChannelSummary[];
   onBack(): void;
@@ -31,41 +42,64 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
   onSeen(items: SeenItem[]): Promise<unknown> | void;
   /** The conversation is in front of him (not under a thread, Threads not in the background). */
   watching: boolean;
-  /** The Yes / No card's state, held by the window (it outlives this screen). */
-  yes: {
-    post: FeedPost | null;
-    sent: YesWord | null;
-    pending: boolean;
-    error: string | null;
-    onAnswer(post: FeedPost, word: YesWord): void;
-    onDone(): void;
-  };
+  /** Where each question stands (`questionStates`). */
+  questions: ReadonlyMap<string, QuestionState>;
+  /** A row's swipe and long press. */
+  actionsOf(subject: RowSubject): ThreadRowActions;
+  /** The server took his words under a post. */
+  onAnswered(ref: string): void;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  // The divider stays where it was when he opened the conversation (posts going read never move it).
+  // The line stays where it was when he opened the conversation (posts going read never move it).
   const [pin] = useState<UnreadMark | null>(() => unreadMark(row.posts));
   const items = useMemo(() => conversationItems(row.posts, pin), [row.posts, pin]);
-  const globals = useMemo(() => globalSlugs(row.posts), [row.posts]);
+  const byRef = useMemo(() => new Map(row.posts.map((p) => [p.ref, p])), [row.posts]);
   useSeenPosts(scrollRef, watching ? unreadSignature(row.posts) : '', onSeen);
 
-  // Open at the divider, else at the bottom; later, a new post follows only if he was at the bottom.
+  // Open at the line, else at the bottom; later, a new post follows only if he was at the bottom.
   const onScroll = useUnreadLanding(scrollRef, { last: row.at, anchor: pin?.ref ?? null, divider: '[data-testid="threads-chat-unread"]' });
 
-  const target = replyTarget(row.posts);
+  // The box answers the newest post, but it STAYS on the post it is at until it holds nothing of
+  // his (`onRest`, the one place it moves): an answer goes to the post its first letter was written
+  // for. The line above the box always says which post that is.
+  // Its draft is its own, apart from each thread's box, as in Slack.
+  const bucket = `threads-dm:${row.id}`;
+  const newest = replyTarget(row.posts);
+  const [post, setPost] = useState<FeedPost | null>(() => {
+    const free = boxAtRest(bucket, threadBucketHost(bucket) ?? {}, { take: false, press: false });
+    return (free ? newest : answering.get(bucket)) ?? newest ?? null;
+  });
+  if (!post && newest) setPost(newest);
+  const target = post ? byRef.get(post.ref) ?? post : newest;
+  if (target) answering.set(bucket, target);
+  const onRest = () => {
+    if (newest) answering.set(bucket, newest);
+    if (newest && newest.ref !== target?.ref) setPost(newest);
+  };
   const targetsQ = useThreadTargets(target?.ref ?? null);
+  const retryTargets = useRetryThreadTargets(target?.ref ?? null);
   const [recentKey, setRecentKey] = useState(0);
   const mentions = useThreadMentions(targetsQ.data?.targets, { project: row.vault }, recentKey);
+  // Who the box reaches is the server's answer: another agent he gave a job under that post is named.
+  const route = target ? replyRoute(target, targetsQ.data) : null;
+  const to = route?.to;
+  const who = replyName(row.name, to, targetsQ.data?.replyTo);
   const now = new Date();
-  const waiting = yes.post && row.posts.some((p) => p.ref === yes.post!.ref) ? yes.post : null;
+  const repliedTo = (ref: string): ReactNode => {
+    const p = byRef.get(ref);
+    if (!p) return null;
+    const [before, after = ''] = t('threads.msg.repliedTo').split('{title}');
+    return <div className="th-to">{before}<span>{titleOf(p)}</span>{after}</div>;
+  };
 
   return (
     <section className="th-main th-pchat" data-testid="threads-chat" aria-label={row.name}>
       <PhoneNavHeader
         back={{ count: 0, onBack }}
-        avatar={threadsRowAvatar(row, 36)}
+        avatar={<ThreadFace author={{ ...rowAuthor(row.face, row.vault, t), name: row.name, ...(row.kind === 'super' ? { gem: true } : {}) }} />}
         title={row.name}
-        sub={`${row.vault} · ${t('threads.row')}`}
+        sub={row.vault}
         state="idle"
         action={(
           <GlassButton icon="chats" label={t('threads.chat.open').replace('{name}', row.name)} testId="threads-chat-open"
@@ -73,79 +107,57 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
         )}
         labels={{ back: t('threads.back'), search: '', closeSearch: '', info: row.name }}
       />
-      {waiting && (
-        <NeedsYesCard key={waiting.ref} post={waiting} channels={channels} sent={yes.sent} pending={yes.pending} error={yes.error}
-          onAnswer={(word) => yes.onAnswer(waiting, word)} onOpen={() => onThread(waiting.ref)} onDone={yes.onDone} />
-      )}
       <div className="th-main-body">
         <div className="th-pchat-stream" ref={scrollRef} data-testid="threads-chat-stream"
           onScroll={onScroll}>
           <div className="th-pchat-inner">
             {items.map((it) => {
-              if (it.kind === 'day') return <div key={it.key} className="th-pday"><span>{dayLabel(it.at, now, t, locale)}</span></div>;
-              if (it.kind === 'unread') {
+              if (it.kind === 'day') return <div key={it.key} className="th-day"><span>{dayLabel(it.at, now, t, locale)}</span></div>;
+              if (it.kind === 'unread') return <div key={it.key} className="th-new" data-testid="threads-chat-unread"><span>{t('threads.new')}</span></div>;
+              // A post, the agent's or his own channel message: the feed's row, with its footer.
+              const p = it.kind === 'post' ? it.post : it.kind === 'mine' ? it.post : undefined;
+              if (p) {
+                const seen = it.kind === 'mine' ? it.seen : p.unread ? { ref: p.ref, last: p.lastId } : undefined;
                 return (
-                  <div key={it.key} className="th-punread" data-testid="threads-chat-unread">
-                    <span>{t(it.count === 1 ? 'threads.chat.unreadOne' : 'threads.chat.unreadMany').replace('{n}', String(it.count))}</span>
-                  </div>
+                  <ThreadPostMessage key={it.key} testId={it.kind === 'mine' ? 'threads-chat-mine' : 'threads-chat-post'}
+                    author={rowAuthor(p.author, p.project, t)} at={hhmm(p.at)}
+                    title={p.titleInBody ? undefined : p.title} body={p.body} attachedProject={p.attachedIn} files={p.files}
+                    priority={p.priority === 'priority'}
+                    asks={p.postKind === 'needs-yes'}
+                    unread={!!seen} seen={seen && { ref: seen.ref, lastId: seen.last }}
+                    onOpen={() => onThread(p.ref)}
+                    actions={actionsOf({ ref: p.ref, author: p.author, project: p.project, text: postText(p) })}
+                    footer={<PostFooter post={p} channels={channels} question={questions.get(p.ref)} onOpen={() => onThread(p.ref)} />} />
                 );
               }
-              if (it.kind === 'mine') {
-                const foot = it.post ? replyFoot(it.post) : null;
-                return (
-                  <div key={it.key} className="th-pbubble th-pbubble--mine" data-testid="threads-chat-mine"
-                    data-seen-ref={it.seen?.ref} data-seen-last={it.seen?.last}>
-                    <ThreadContent project={it.post?.project ?? row.vault} body={it.text} />
-                    {foot && foot.count > 0 && (
-                      <button type="button" className="th-prep" onClick={() => onThread(it.ref)} data-testid="threads-chat-replies">
-                        {t(foot.count === 1 ? 'threads.replies.one' : 'threads.replies.many').replace('{n}', String(foot.count))} ›
-                      </button>
-                    )}
-                    <span className="th-ptime">{hhmm(it.at)}</span>
-                  </div>
-                );
-              }
-              if (it.kind === 'reply') {
-                const other = isOtherSpeaker(row, it.author, it.project, globals);
-                return (
-                  <div key={it.key} className="th-pbubble th-pbubble--agent" data-testid="threads-chat-reply"
-                    data-seen-ref={it.seen?.ref} data-seen-last={it.seen?.last}>
-                    {other && <b className="th-pwho">{it.author.name}</b>}
-                    <ThreadContent project={it.project} body={it.text} files={it.files} />
-                    <span className="th-ptime">{hhmm(it.at)}</span>
-                  </div>
-                );
-              }
-              const p = it.post;
-              const kind = kindLabel(p.postKind, t);
-              const foot = replyFoot(p);
+              if (it.kind === 'post') return null;
+              const reply = it.kind === 'reply' ? it : null;
               return (
-                <article key={it.key} className={`th-pcard${p.unread ? ' is-unread' : ''}${p.priority === 'priority' ? ' is-priority' : ''}`}
-                  data-testid="threads-chat-post" data-unread={p.unread ? 'true' : undefined}
-                  data-seen-ref={p.unread ? p.ref : undefined} data-seen-last={p.unread ? p.lastId : undefined}>
-                  {!p.titleInBody && p.title && <div className="th-pcard-title">{p.title}</div>}
-                  <ThreadContent project={p.project} body={p.body} files={p.files} title={p.title} />
-                  <div className="th-pcard-foot">
-                    {kind && <span className="th-pkind">{kind}</span>}
-                    {foot.count > 0 && (
-                      <button type="button" className="th-prep" onClick={() => onThread(p.ref)} data-testid="threads-chat-replies">
-                        {t(foot.count === 1 ? 'threads.replies.one' : 'threads.replies.many').replace('{n}', String(foot.count))} ›
-                      </button>
-                    )}
-                    <span className="th-ptime">{hhmm(p.at)}</span>
-                  </div>
-                </article>
+                <ThreadPostMessage key={it.key} testId={reply ? 'threads-chat-reply' : 'threads-chat-mine'}
+                  author={reply ? rowAuthor(reply.author, reply.project, t) : { ...ownerAuthor(byRef.get(it.ref), t), project: byRef.get(it.ref)?.project ?? row.vault }}
+                  at={hhmm(it.at)} body={it.text} files={reply?.files} sub={repliedTo(it.ref)}
+                  unread={!!it.seen} seen={it.seen && { ref: it.seen.ref, lastId: it.seen.last }}
+                  onOpen={() => onThread(it.ref)}
+                  actions={actionsOf({ ref: it.ref, author: reply?.author ?? null, project: reply?.project ?? row.vault, text: it.text })} />
               );
             })}
           </div>
         </div>
         {target && (
-          <ThreadSendBox place={{ ref: target.ref }} scratchId={`threads:${target.ref}`} title={row.name}
-            mentions={mentions} loaded={targetsQ.isSuccess} who={row.name} to={superInstead(target)}
-            placeholder={t('threads.chat.reply').replace('{name}', row.name)}
-            onRecent={() => setRecentKey((k) => k + 1)} testId="threads-chat-composer" />
+          <ThreadSendBox place={{ ref: target.ref }} about={titleOf(target)} project={target.project} scratchId={bucket} title={row.name}
+            mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={to} holds={route?.holds}
+            placeholder={t('threads.chat.reply').replace('{name}', who)}
+            onRecent={() => setRecentKey((k) => k + 1)} next={newest?.ref} onRest={onRest} onAnswered={onAnswered} testId="threads-chat-composer">
+            <p className="th-note th-answering" data-testid="threads-chat-answering">{t('threads.chat.answering').replace('{title}', titleOf(target))}</p>
+            {targetsQ.isError && <TargetsError onRetry={retryTargets} />}
+          </ThreadSendBox>
         )}
       </div>
     </section>
   );
+}
+
+/** A post's words as one text (what Copy text puts on the clipboard). */
+export function postText(p: Pick<FeedPost, 'title' | 'titleInBody' | 'body'>): string {
+  return (p.titleInBody ? p.body : [p.title, p.body].filter(Boolean).join('\n\n')).trim();
 }

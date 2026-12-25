@@ -17,7 +17,7 @@ const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9]);
 let home: string; let root: string; let tg: FakeTelegram; let transport: TelegramTransport;
 let converted: string[];
 const toJpeg = async (src: Buffer) => { converted.push(src.toString('hex')); return JPG; };
-const bot = () => ({ scope: 'abcdef0123456789', target: 'galileo', botId: 333333, transport, contextRoot: root, projectName: 'acme' });
+const bot = () => ({ scope: 'abcdef0123456789', target: 'galileo', botId: 333333, transport, contextRoot: root, projectName: 'acme', lang: 'tr' as const });
 
 function member(title: string, photo?: string): void {
   writeFileSync(join(root, 'agents', 'galileo.md'),
@@ -38,7 +38,7 @@ afterEach(() => { rmSync(home, { recursive: true, force: true }); rmSync(join(ro
 describe('identityFor / clip', () => {
   it('a member takes its title; the role after · is the short line; the prompt never appears', () => {
     member('Galileo · Rakip gözcüsü');
-    const id = identityFor(bot(), home)!;
+    const id = identityFor(bot(), home, 'tr')!;
     expect(id.name).toBe('Galileo · Rakip gözcüsü');
     expect(id.shortDescription).toBe('Rakip gözcüsü · acme projesinin AI Team üyesi.');
     expect(JSON.stringify(id)).not.toContain('SECRET-PROMPT');
@@ -46,13 +46,13 @@ describe('identityFor / clip', () => {
   });
 
   it('the project\'s main agent IS the project: its name and its logo, never "Super" (owner 2026-12-13)', () => {
-    const none = identityFor({ ...bot(), target: 'super' }, home)!;
+    const none = identityFor({ ...bot(), target: 'super' }, home, 'tr')!;
     expect(none.name).toBe('acme');
     expect(none.photo).toBeNull();
     expect(JSON.stringify(none)).not.toMatch(/super/i);
     mkdirSync(join(root, 'assets'), { recursive: true });
     writeFileSync(join(root, 'assets', 'logo.png'), PNG);
-    expect(identityFor({ ...bot(), target: 'super' }, home)!.photo).toBe(join(root, 'assets', 'logo.png'));
+    expect(identityFor({ ...bot(), target: 'super' }, home, 'tr')!.photo).toBe(join(root, 'assets', 'logo.png'));
   });
 
   it('a long title is cut cleanly at a word, within Telegram\'s 64', () => {
@@ -124,7 +124,7 @@ describe('syncBotIdentity', () => {
 
   it('a project bot whose project is not found takes nothing (never a global agent of that slug)', async () => {
     member('Galileo');
-    expect(identityFor({ ...bot(), contextRoot: null }, home)).toBeNull();
+    expect(identityFor({ ...bot(), contextRoot: null }, home, 'tr')).toBeNull();
     expect(await syncBotIdentity({ ...bot(), contextRoot: null }, home, toJpeg)).toBeUndefined();
     expect(tg.calls).toHaveLength(0);
   });

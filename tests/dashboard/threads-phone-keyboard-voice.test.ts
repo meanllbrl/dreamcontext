@@ -33,10 +33,16 @@ function ruleOf(css: string, selector: string): string {
 describe('phone layers follow the keyboard like the chat window', () => {
   it.each(LAYERS)('%s %s: top + --app-h, never bottom: --app-bottom', (file, selector) => {
     const rule = ruleOf(src(file), selector);
-    expect(rule).toMatch(/top: var\(--app-top, 0px\)/);
-    expect(rule).toMatch(/height: var\(--app-h, 100dvh\)/);
+    // A page also gives way to a banner over it (--phone-top/--phone-h); an overlay does not.
+    expect(rule).toMatch(/top: var\(--app-top, 0px\)[\s\S]*height: var\(--app-h, 100dvh\)|top: var\(--phone-top\)[\s\S]*height: var\(--phone-h\)/);
     expect(rule).not.toMatch(/bottom:/);
     expect(rule).not.toMatch(/inset: 0/);
+  });
+
+  it('a page\'s own top and height still come from the measured area, minus the banners', () => {
+    const tokens = src('styles/tokens.css');
+    expect(tokens).toContain('--phone-top: calc(var(--app-top, 0px) + var(--chrome-banners-height, 0px));');
+    expect(tokens).toContain('--phone-h: calc(var(--app-h, 100dvh) - var(--chrome-banners-height, 0px));');
   });
 
   it('no stylesheet pins a layer by --app-bottom', () => {
@@ -62,6 +68,6 @@ describe('the Threads box sends voice notes under a project and shows them', () 
   });
 
   it('draws the voice notes sent first, as the chat does', () => {
-    expect(box).toMatch(/<PendingVoiceBubbles session=\{composer\.host\} \/>/);
+    expect(box).toMatch(/<PendingVoiceBubbles session=\{composer\.host\} reasonFirst \/>/);
   });
 });

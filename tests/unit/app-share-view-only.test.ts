@@ -169,7 +169,7 @@ describe('an app live link at Yalnız görüntüleme (proven on an app with its 
       expect(JSON.parse((await viaTunnel(share, 'POST', p, json, '{}')).body).error, p).toBe('view_only');
     }
     // A form post from a page reads a plain page, never JSON.
-    const page = await viaTunnel(share, 'POST', '/save', { ...json, accept: 'text/html' }, '{}');
+    const page = await viaTunnel(share, 'POST', '/save', { ...json, accept: 'text/html', 'accept-language': 'tr-TR' }, '{}');
     expect(page.status).toBe(403);
     expect(page.body).toContain('Yalnız görüntüleme');
     expect(dashSeen.length).toBe(seen);
@@ -182,7 +182,7 @@ describe('an app live link at Yalnız görüntüleme (proven on an app with its 
     expect(r.status).toBe(200);
     expect(JSON.parse(readFileSync(notesFile(), 'utf-8'))).toEqual({ text: 'written by the owner' });
 
-    const pageGet = await viaTunnel(share, 'GET', '/', { cookie, accept: 'text/html' });
+    const pageGet = await viaTunnel(share, 'GET', '/', { cookie, accept: 'text/html', 'accept-language': 'tr-TR' });
     expect(pageGet.status).toBe(200);
     expect(pageGet.body).toContain('notes app');
     expect((await viaTunnel(share, 'HEAD', '/', { cookie })).status).toBe(200);

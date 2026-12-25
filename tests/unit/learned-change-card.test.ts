@@ -155,14 +155,14 @@ describe('his shell keeps his words on an edit', () => {
 describe('Telegram change line', () => {
   it('an edit receipt shows − old / + new / Neden: and offers no button', () => {
     const { id, eid } = seedEdit();
-    const m = learnedMessage(ctx, JSON.stringify({ type: 'learned', id, eid }), home)!;
+    const m = learnedMessage(ctx, JSON.stringify({ type: 'learned', id, eid }), 'tr', home)!;
     expect(m.undo).toBe(false);
     expect(m.line).toBe(`− ${OLD}\n+ ${NEW}\nNeden: his words added a limit`);
     // Without the eid, today's learned line and its Undo are unchanged.
-    expect(learnedMessage(ctx, JSON.stringify({ type: 'learned', id }), home)!.line).not.toContain('−');
+    expect(learnedMessage(ctx, JSON.stringify({ type: 'learned', id }), 'tr', home)!.line).not.toContain('−');
   });
   it('a reverted change says so', () => {
-    expect(changeMessage({ from: 'a', to: 'b', why: '', reverted: true })).toBe('− a\n+ b\n↩ Geri alındı');
+    expect(changeMessage({ from: 'a', to: 'b', why: '', reverted: true }, 'tr')).toBe('− a\n+ b\n↩ Geri alındı');
   });
 });
 

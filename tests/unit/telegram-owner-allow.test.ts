@@ -27,30 +27,30 @@ describe('shownWhole: consent matches display', () => {
 
 describe('allowRows: two rows of two, in the order a tap reads them', () => {
   it('a member\'s job: once, this job, the member, then deny', () => {
-    const { rows, choices } = allowRows(['once', 'job', 'member'], 'Rota Planner', 'deny');
+    const { rows, choices } = allowRows(['once', 'job', 'member'], 'Rota Planner', 'deny', 'tr');
     expect(rows).toEqual([['İzin ver (bir kez)', 'Bu iş için hep'], ['Rota Planner için hep', 'Reddet']]);
     expect(choices).toEqual(['once', 'job', 'member', 'deny']);
   });
   it('a refusal ends with "Gerek yok"; main\'s crew has no member size', () => {
-    const { rows, choices } = allowRows(['once', 'job', 'member'], null, 'not_needed');
+    const { rows, choices } = allowRows(['once', 'job', 'member'], null, 'not_needed', 'tr');
     expect(rows).toEqual([['İzin ver (bir kez)', 'Bu iş için hep'], ['Gerek yok']]);
     expect(choices).toEqual(['once', 'job', 'not_needed']);
   });
   it('a once-only command: Allow once and the closing choice, one row', () => {
-    expect(allowRows(['once'], 'Rota Planner', 'deny')).toEqual({ rows: [['İzin ver (bir kez)', 'Reddet']], choices: ['once', 'deny'] });
+    expect(allowRows(['once'], 'Rota Planner', 'deny', 'tr')).toEqual({ rows: [['İzin ver (bir kez)', 'Reddet']], choices: ['once', 'deny'] });
   });
   it('a cut command: only the closing choice', () => {
-    expect(allowRows([], 'Rota Planner', 'not_needed')).toEqual({ rows: [['Gerek yok']], choices: ['not_needed'] });
+    expect(allowRows([], 'Rota Planner', 'not_needed', 'tr')).toEqual({ rows: [['Gerek yok']], choices: ['not_needed'] });
   });
 });
 
 describe('what a tap says back', () => {
   it('names the size given, and the second surface is told it was answered', () => {
-    expect(sizeLine('once')).toBe('✓ İzin verildi (bir kez)');
-    expect(sizeLine('job')).toBe('✓ Bu iş için hep izinli');
-    expect(pickLine({ ok: true, outcome: 'allowed' }, sizeLine('once'))).toBe('✓ İzin verildi (bir kez)');
-    expect(pickLine({ ok: true, outcome: 'allowed_waiting' }, sizeLine('once'))).toContain('sohbeti açılınca');
-    expect(pickLine({ ok: false, error: 'already_answered', message: '' }, 'x')).toBe('Zaten cevaplandı');
+    expect(sizeLine('once', 'tr')).toBe('✓ İzin verildi (bir kez)');
+    expect(sizeLine('job', 'tr')).toBe('✓ Bu iş için hep izinli');
+    expect(pickLine({ ok: true, outcome: 'allowed' }, sizeLine('once', 'tr'), 'tr')).toBe('✓ İzin verildi (bir kez)');
+    expect(pickLine({ ok: true, outcome: 'allowed_waiting' }, sizeLine('once', 'tr'), 'tr')).toContain('sohbeti açılınca');
+    expect(pickLine({ ok: false, error: 'already_answered', message: '' }, 'x', 'tr')).toBe('Zaten cevaplandı');
   });
 });
 

@@ -37,13 +37,15 @@ import { checkoutId, countRelatedTests, jobKey, queueOf, safeLabel } from '../..
 import { RouterPlanError, parseRouterPlan, pickEndReview } from '../../lib/review-route.js';
 import {
   BUDGET_LIMITS, FAST_BROWSER_TARGET, FAST_REFUSED_NEXT, HEAVY_OVER_BUDGET_EXIT, PROOF_DEFERRED_NEXT, EXTRA_PROOF_NEXT, extraProof, recordProof, SIMPLE_PROOF_WAIT_S, simpleProofNoWait, OWNER_RUN_ENV, OWNER_RUN_REASON, SIMPLE_BROWSER_LIMIT, becauseSpent, browserBudgetScope, intentScope, isCutOrIntegration, recordedRunBase, ownerRunCard, budgetPath, currentScope, heavyStep, markPhase, packageScripts, readBudget,
-  HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordCancelled, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
+  HARNESS_FREE_RUNS, VERIFY_HARNESS_EXIT, bootsOnly, VERIFY_OLD_BUILD_ON_PURPOSE, drivesDist, recordCancelled, recordHarness, recordRed, recordStart, refusal, shellQuote, staleDistFor, shellSegments, suiteInCommand, suiteScriptUnread, validReason, type BudgetKind, type BudgetScope,
 } from '../../lib/run-budget.js';
 import { suiteGuard } from '../../lib/suite-guard.js';
 import { realPath } from '../../lib/real-path.js';
 import { FAST_DONE_LINE, FAST_LANE_MAX_LINES, LIGHT_LANE_MAX_LINES, SIMPLE_MAX_FILES, SIMPLE_MAX_LINES } from '../../lib/run-lane.js';
 import { laneHere } from '../../lib/lane-intent.js';
 import { acquireBrowserSlot } from '../../lib/builder-tools.js';
+import { noteSimulatorBoot, shutdownBootedBy, simBootTargets, type SimulatorSweepDeps } from '../../lib/agent-simulators.js';
+import { sessionTool } from '../../lib/session-id.js';
 import { appendLedger, ledgerLine, ledgerPath, readLedger, recordCheck, recordStart as recordLedgerStart, summarize, waitRows, waitWhy, type LedgerMark } from '../../lib/run-ledger.js';
 import { DEFAULT_SESSION_DEPS, registerBuilderSessionCommands, type SessionDeps } from './builder-sessions.js';
 import { registerReviewLoopCommands } from './review-loop.js';
@@ -89,6 +91,8 @@ export interface BuilderDeps {
   heavySlotDir?: () => string;
   /** How many heavy steps the machine runs at once now (default: the heat and load limit with its cause, lib/heat.ts). */
   heavyLimit?: () => Promise<number | LimitReading>;
+  /** How a step's own simulators are listed and shut down (default: `xcrun simctl`). */
+  simulators?: Pick<SimulatorSweepDeps, 'listBooted' | 'shutdown'>;
   /** The process table with process groups, for orphan verify servers (default: `ps`). */
   psGroups?: () => string;
   /** How long `load --reap` waits before it looks for survivors (default 1500 ms). */
@@ -750,7 +754,7 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
     const refused = suiteGate(deps, suite, opts, command, owner);
     if (refused !== null) return refused;
   }
-  const kind: BudgetKind | null = !step || step.kind === 'check' ? null : step.kind;
+  const kind: BudgetKind | null = !step || step.kind === 'check' || step.kind === 'simulator' ? null : step.kind;
   const open = kind ? currentScope(deps.cwd()) : null;
   // A worktree with a recorded intent (super delegate --fast|--full) is its own scope: the limit
   // holds even when no `builder open` ran there (plan sirket-yavaslik D4c).
@@ -876,6 +880,11 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
   // An agent worktree's npm deps (root, dashboard/, desktop/) match their lockfiles before the
   // check runs; one repair at a time per worktree, whatever line (lib/worktree-deps.ts).
   await ensureDepsBeforeHeavy(deps.cwd(), (l) => deps.printErr(`builder heavy: ${l}`));
+  // The device name as one word again: the argv form lost the quotes of `simctl boot "iPhone 17"`.
+  const typed = argv.length === 1 ? argv[0] : argv.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ');
+  // Noted when it starts, never when it was asked: the boot can come long after, and the sweep
+  // (lib/agent-simulators.ts) looks for it within minutes of the note.
+  noteSimulatorBoot(typed, process.env, null, sessionTool(process.env) === null);
   const before = receiptPlan ? receiptState(receiptPlan) : null;
   const ran = Date.now();
   const red = recordable ? readSuiteRecord(suite.top, suite.branch, suite.target).record : null;
@@ -1009,17 +1018,29 @@ async function heavyRun(deps: BuilderDeps, argv: string[], opts: HeavyOptions, h
       held.release();
       resolveExit(cancelled ? HEAVY_CANCELLED_EXIT : code);
     };
+    // A simulator this step booted closes with it, before the slot goes to the next one.
+    let settling = false;
+    const settle = (code: number) => {
+      if (settling) return;
+      settling = true;
+      if (simBootTargets(typed).length === 0 || bootsOnly(typed)) { done(code); return; }
+      clearTimeout(ceiling);
+      void shutdownBootedBy(typed, ran, deps.simulators).then((names) => {
+        if (names.length > 0) deps.printErr(`builder heavy: shut down the simulator this step booted (${names.join(', ')}); to keep one open, boot it alone`);
+        done(code);
+      });
+    };
     child.on('error', (err) => {
       deps.printErr(`builder heavy: could not start "${plan.file}": ${err.message}`);
-      done(127);
+      settle(127);
     });
     const codeOf = (code: number | null, signal: NodeJS.Signals | null) => code ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1);
     // 'close' drains the output, so the log and the tail are whole. A process the check left
     // running can hold the pipes open forever, so 'exit' gives them a short grace and then ends:
     // the lock must never be held by a check that is over.
-    child.on('close', (code, signal) => done(codeOf(code, signal)));
+    child.on('close', (code, signal) => settle(codeOf(code, signal)));
     child.on('exit', (code, signal) => {
-      grace = setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); done(codeOf(code, signal)); }, EXIT_DRAIN_MS);
+      grace = setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); settle(codeOf(code, signal)); }, EXIT_DRAIN_MS);
     });
   });
 }

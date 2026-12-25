@@ -38,7 +38,7 @@ const CARD = {
 
 function record(queue: unknown[]) {
   return sanitizeSuperState({
-    ...emptySuperState(), session: 'sup-1', enabled: true,
+    ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: 'sup-1', enabled: true,
     children: { [C1]: { sessionId: C1, brief: 'b', adopted: false, startedAt: 1 } },
     queue,
   });
@@ -108,7 +108,7 @@ describe('a member mirror\'s Remind mark is the mirror\'s own (mirror-only-mark-
     try {
       const root = join(dir, 'acme', '_dream_context');
       mkdirSync(join(root, 'state'), { recursive: true });
-      writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sup-1', enabled: true }));
+      writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: 'sup-1', enabled: true }));
       resetSuperIndex();
       _resetSuperInbox();
       setMemberGateForTest(() => null);
@@ -117,7 +117,7 @@ describe('a member mirror\'s Remind mark is the mirror\'s own (mirror-only-mark-
         id: 'q-own1', sessionId: C1, kind: 'owner', state: 'escalated', createdAt: 1, wait: { kind: 'run', id: 'gcloud-login' }, ownerText: 'sign in',
         card: { ...CARD, childRecordId: 'm:rota' } as SuperQueueItem['card'],
       };
-      const member = (q: SuperQueueItem): SuperState => ({ ...emptySuperState(), member: 'rota', session: 'rota-sess', enabled: true, queue: [q] });
+      const member = (q: SuperQueueItem): SuperState => ({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, member: 'rota', session: 'rota-sess', enabled: true, queue: [q] });
       await syncMemberMirrors(memberKey, member(own));
       await _superInboxDrained();
       let mirror = (await readSuperState(root)).queue.find((q) => q.kind === 'member' && q.answers === 'q-own1');

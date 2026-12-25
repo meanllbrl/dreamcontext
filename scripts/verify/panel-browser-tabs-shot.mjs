@@ -105,7 +105,7 @@ async function main() {
     await page.locator('[data-testid="panel-browser-address"]').fill(values.url);
     await page.keyboard.press('Enter');
     const picture = page.locator('.panel-browser-picture');
-    ok('the video page picture appears', await until(page, async () => (await picture.count()) === 1 && (await picture.evaluate((i) => i.naturalWidth > 0)), 60000));
+    ok('the video page picture appears', await until(page, async () => (await picture.count()) === 1 && (await picture.evaluate((i) => !!i.dataset.frame)), 60000));
     await page.waitForTimeout(6000); // the page settles (thumbnails, player)
     await shot(page, '1280 light: a video page in the panel browser');
 
@@ -119,11 +119,18 @@ async function main() {
     await page.keyboard.press('Enter');
     await page.waitForTimeout(5000);
     await shot(page, '1280 light: second tab');
-    const before = await picture.getAttribute('src');
+    // What is drawn, as 16x16 averaged pixels: the drawn count moves on any repaint of the old tab.
+    const look = () => picture.evaluate((c) => {
+      const s = document.createElement('canvas'); s.width = 16; s.height = 16;
+      const g = s.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, 16, 16);
+      return [...g.getImageData(0, 0, 16, 16).data];
+    });
+    const before = await look();
+    const differs = (a, b) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length > 8;
     await page.locator('[data-testid="panel-browser-tab"]').first().locator('button').first().click();
     ok('the first tab shows again', await until(page, async () => (await page.locator('[data-testid="panel-browser-tab"]').first().getAttribute('data-on')) === 'true', 20000));
     // The view must change to the picked tab's page, never keep the last tab's picture.
-    ok('the view shows the picked tab\'s page', await until(page, async () => (await picture.getAttribute('src')) !== before, 15000));
+    ok('the view shows the picked tab\'s page', await until(page, async () => differs(await look(), before), 15000));
     await fluid.click();
     ok('Smooth turns on', await until(page, async () => (await fluid.getAttribute('aria-checked')) === 'true', 10000));
     await page.waitForTimeout(3000);

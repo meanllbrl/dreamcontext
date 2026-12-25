@@ -7,13 +7,13 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { langOf } from '../../lib/shares/edge/contract.js';
 
 export type PageLang = 'en' | 'tr';
 
 /** tr when the phone's first language is Turkish, else en (his phone shows English, D13). */
 export function pageLang(req: Pick<IncomingMessage, 'headers'>): PageLang {
-  const v = String(req.headers['accept-language'] ?? '').trim().toLowerCase();
-  return /^tr\b/.test(v) ? 'tr' : 'en';
+  return langOf(req.headers['accept-language']);
 }
 
 export function esc(v: string): string {
@@ -49,7 +49,7 @@ ul{list-style:none;margin:10px 0 0;padding:0}li{margin:8px 0;color:#9a9db0}
 textarea{position:absolute;left:-9999px;top:0;width:1px;height:1px;opacity:0}textarea.shown{position:static;display:block;width:100%;height:120px;opacity:1;margin-top:8px;font:12px ui-monospace,monospace}
 .foot{margin-top:26px;color:#9a9db0;font-size:15px}`;
 
-const WORDS = {
+export const WORDS = {
   en: {
     title: (what: string) => `Put “${what}” on your iPhone Home Screen`,
     lead: 'iPhone lets only an installed app draw a Home Screen widget. The free Scriptable app draws it, fed by your Mac.',

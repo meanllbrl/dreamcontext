@@ -16,6 +16,7 @@ const code = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|
 const modal = code(read('components/aiteam/ManageMembersModal.tsx'));
 const list = code(read('components/aiteam/TeamListColumn.tsx'));
 const css = read('components/aiteam/ManageMembersModal.css');
+const edgeCss = read('components/layout/columnEdge.css');
 
 describe('the Team window as list + chat (plan ekip-penceresi-v2, C2)', () => {
   it('keeps the pinned test id, and is a page-like region: no scrim, no aria-modal, no Tab trap', () => {
@@ -233,7 +234,7 @@ describe('the list is resizable and folds to photos (uye-listesi-daralt)', () =>
     // The edge only while the list is docked: the narrow window's turns (fits false) are untouched.
     expect(modal).toMatch(/\{fits && \(\s*<div className="tw-edge" role="separator"/);
     expect(modal).toMatch(/onPointerDown=\{startResize\} onKeyDown=\{onEdgeKey\}/);
-    expect(css).toMatch(/\.tw-edge \{[^}]*cursor: col-resize;/);
+    expect(edgeCss).toMatch(/\.tw-edge \{[^}]*cursor: col-resize;/);
   });
 
   it('photos only: faces with their mark on the corner, a line per group, search as a magnifier', () => {
@@ -248,7 +249,8 @@ describe('the list is resizable and folds to photos (uye-listesi-daralt)', () =>
 
   it('a width that would undock the list is refused; the magnifier then shows the list in its turn (review r1)', () => {
     expect(modal).toMatch(/if \(hostW !== null && !teamListLayout\(hostW, w\)\.fits\) return false;/);
-    expect(modal).toMatch(/if \(setListWidth\(next, false\)\) w = next;/);
+    expect(modal).toMatch(/apply: \(w\) => setListWidth\(w, false\)/);
+    expect(read('lib/columnDrag.ts')).toMatch(/if \(o\.apply\(next\)\) w = next;/);
     expect(modal).toMatch(/if \(!setListWidth\(lastWide\.current, true\)\) \{ setPeek\(true\); setTurn\('list'\); return; \}/);
     expect(modal).toMatch(/useEffect\(\(\) => \{ if \(turn === 'chat'\) setPeek\(false\); \}, \[turn\]\);\s*const fits = docks && !peek;/);
   });

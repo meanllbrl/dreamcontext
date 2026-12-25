@@ -20,7 +20,7 @@ describe('what counts as unread', () => {
   });
 
   it('a turn folded behind an event line is ONE unit, on the line', () => {
-    const all = units([user('e', '[super event] x finished', 10), text('r', 'the result', 11), text('r2', 'more', 12)]);
+    const all = units([user('e', '[super event] item=q1 child=c1 status=idle', 10), text('r', 'the result', 11), text('r2', 'more', 12)]);
     expect(all.map((u) => u.itemId)).toEqual(['e']);
   });
 
@@ -46,10 +46,14 @@ describe('what counts as unread', () => {
     expect(unreadOf(after, marks(0, [{ key: before[0].key, ts: 10 }]))).toHaveLength(1);
   });
 
-  it('a re-sent owed turn is bookkeeping unless the Super said something in it', () => {
+  it('a re-sent owed turn is bookkeeping: it has no line, so only words drawn in place under it count (owner 2026-12-24)', () => {
     const owed = '[super owed] items=1\n- owed=o2 kind=msg ref=abc at=23:04\n';
     expect(units([user('u', 'go', 1), user('e', owed, 10)])).toEqual([]);
-    expect(units([user('u', 'go', 1), user('e', owed, 10), text('r', 'sorry, here it is', 11)]).map((u) => u.itemId)).toEqual(['e']);
+    // A message or a result he waits on is answered in the turn, so its words stay in place and count;
+    // any other debt asked again is bookkeeping and folds away.
+    expect(units([user('u', 'go', 1), user('e', owed, 10), text('r', 'here is the answer', 11)]).map((u) => u.itemId)).toEqual(['r']);
+    expect(units([user('u', 'go', 1), user('e', owed.replace('kind=msg', 'kind=job'), 10), text('r', 'already said above', 11)])).toEqual([]);
+    expect(units([user('u', 'go', 1), user('e', owed, 10), text('r', '<!-- re:abc -->\nsorry, here it is', 11)]).map((u) => u.itemId)).toEqual(['r']);
   });
 
   it('a batch is keyed by its id, whatever its item lines say', () => {
@@ -233,9 +237,9 @@ describe("a member Super's turns for main Super are never the owner's unread (pl
     expect(withMain(items, ['B1']).map((u) => u.itemId)).toEqual(['o1']);
   });
 
-  it('a batch not named main still counts', () => {
+  it('a batch not named main still counts, on its words (a request turn is drawn whole)', () => {
     const items = [ev('e1', 'B1', 10), text('r1', 'reply', 11), ev('e2', 'B2', 30), text('r2', 'other', 31)];
-    expect(withMain(items, ['B2']).map((u) => u.itemId)).toEqual(['e1']);
+    expect(withMain(items, ['B2']).map((u) => u.itemId)).toEqual(['r1']);
   });
 
   it('skips main work with the fold off too (prose rows, not lines)', () => {

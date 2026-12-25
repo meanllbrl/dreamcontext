@@ -121,7 +121,7 @@ describe('the door GET /k/<token> (C1-ROUTES, D2, D3)', () => {
     for (const t of [randomBytes(32).toString('base64url'), 'bad!token']) {
       const r = await get(worker, f, `/k/${t}`, page);
       expect(r.status).toBe(401);
-      expect(await r.text()).toBe(closedPage());
+      expect(await r.text()).toBe(closedPage('en'));
       expectSecureHeaders(r);
     }
   });
@@ -264,7 +264,7 @@ describe('the password on the copy (D18, criterion 7)', () => {
     expect(ask.headers.get('referrer-policy')).toBe('same-origin');
     expect(await ask.text()).toContain('name="password"');
     const wrong = await get(worker, f, `/k/${f.token}`, formHeaders, 'POST', form('yanlis'));
-    expect(await wrong.text()).toContain('Şifre yanlış.');
+    expect(await wrong.text()).toContain('Wrong password.');
     expect(wrong.headers.get('set-cookie')).toBeNull();
     const right = await get(worker, f, `/k/${f.token}`, formHeaders, 'POST', form('uzun-bir-sifre-42'));
     expect(right.headers.get('set-cookie')).toMatch(/^__Host-dcw=/);
@@ -287,7 +287,7 @@ describe('the password on the copy (D18, criterion 7)', () => {
   it('a body over 1 KB and a cross-origin POST are refused', async () => {
     const f = fixture({ password: 'uzun-bir-sifre-42' });
     const big = await get(worker, f, `/k/${f.token}`, formHeaders, 'POST', `password=${'a'.repeat(2000)}`);
-    expect(await big.text()).toContain('Şifre yanlış.');
+    expect(await big.text()).toContain('Wrong password.');
     const cross = await get(worker, f, `/k/${f.token}`, { ...formHeaders, origin: 'https://evil.example' }, 'POST', form('uzun-bir-sifre-42'));
     expect(cross.status).toBe(401);
     expect(cross.headers.get('set-cookie')).toBeNull();

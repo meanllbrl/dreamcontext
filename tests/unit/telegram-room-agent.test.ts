@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import fg from 'fast-glob';
 import { parseRoomOutput, roomAgentArgs, roomRecallBlock } from '../../src/server/telegram/room-agent.js';
+import { noAnswerLine, readRoomRun } from '../../src/server/rooms/runner.js';
 import { QUICK_DOT_DENY_GLOBS, QUICK_READABLE_GLOBS, quickReadable } from '../../src/lib/whiteboards/quick-readable.js';
 import { QUICK_SECRET_FILES } from '../../src/lib/whiteboards/quick-memory.js';
 import { roomDirs } from '../../src/lib/telegram/config.js';
@@ -187,5 +188,31 @@ describe('the parse (C3)', () => {
     expect(parseRoomOutput(env({ structured_output: { text: 'x' } })).answer).toBeNull();
     expect(parseRoomOutput(env({ is_error: true, result: 'boom' })).answer).toBeNull();
     expect(parseRoomOutput(env({ is_error: true, result: 'No conversation found with session ID x' })).noSession).toBe(true);
+  });
+});
+
+describe('why a run gave no answer (slack-cevapsiz)', () => {
+  const at = new Date();
+  const run = (o: Record<string, unknown>) => readRoomRun({ spawned: true, timedOut: false, exitCode: 0, stdout: '', stderrTail: '', startedAt: at, finishedAt: new Date(at.getTime() + 2000), result: null, ...o } as never);
+  const env = (o: Record<string, unknown>) => JSON.stringify({ type: 'result', session_id: '33333333-2222-4333-8444-555555555555', ...o });
+
+  it('a lost conversation as Claude Code really says it: empty stdout, the words on stderr, exit 1', () => {
+    expect(run({ exitCode: 1, stderrTail: 'No conversation found with session ID: 11111111-2222-4333-8444-555555555555' }).noAnswer).toEqual({ why: 'no-session', exit: 1, ms: 2000 });
+  });
+
+  it('names every other way: not started, timed out, an error, a shapeless answer (whose text is not kept), an answer', () => {
+    expect(run({ spawned: false, exitCode: null, stderrTail: 'claude was not found' }).noAnswer).toMatchObject({ why: 'not-started', detail: 'claude was not found' });
+    expect(run({ timedOut: true, exitCode: null }).noAnswer?.why).toBe('timeout');
+    expect(run({ exitCode: 1, stdout: env({ is_error: true, result: 'API Error: 500' }) }).noAnswer).toMatchObject({ why: 'error', detail: 'API Error: 500' });
+    expect(run({ stdout: env({ result: 'gizli düz metin' }) }).noAnswer).toEqual({ why: 'bad-output', exit: 0, ms: 2000 });
+    expect(run({ stdout: env({ structured_output: { say: 'Merhaba' } }) })).toMatchObject({ answer: { say: 'Merhaba' }, noAnswer: null });
+  });
+
+  it('the log line holds the cause, never a secret or the question', () => {
+    const where = { agent: 'super', room: 'slack-C0URUN' };
+    const line = noAnswerLine(where, { why: 'error', exit: 1, ms: 2100, detail: 'refused sk-abcdefghijklmnop1234' }, 2, 'dün gelir ne kadar?');
+    expect(line).toMatch(/^\[rooms\] no answer: at=\S+ agent=super room=slack-C0URUN why=error try=2 exit=1 ms=2100 detail="/);
+    expect(line).not.toContain('abcdefghijklmnop');
+    expect(noAnswerLine(where, { why: 'error', detail: 'bad prompt: dün gelir ne kadar?' }, 1, 'dün gelir ne kadar?')).not.toContain('gelir');
   });
 });

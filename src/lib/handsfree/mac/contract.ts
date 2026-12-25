@@ -45,16 +45,25 @@ export type ReattachValue = typeof REATTACH_EVICT | typeof REATTACH_PASSIVE;
  * (15 000 ms, dashboard/src/components/sleepy/chatSession.ts).
  */
 export const HOLDER_PROBE_MS = 3000;
+/** The upgrade's `page=` value: which page load a chat socket belongs to. A page picks between its
+ *  own two sockets itself: the new one takes the chat on its first frame, never on a probe. */
+export const PAGE_PARAM = 'page';
 
 // ─── The client's own liveness check (a phone coming back to the screen) ─────
 
 /** A browser cannot send a WebSocket ping, and iOS keeps a frozen app's dead socket `OPEN`:
  *  coming back, the client sends `{type: APP_PING, n}` and the server answers at once with
- *  `{type: '_meta', subtype: APP_PONG, n}`. No answer within {@link APP_PING_TIMEOUT_MS} =
- *  a dead socket, replaced at once instead of waiting for its close. */
+ *  `{type: '_meta', subtype: APP_PONG, n}`. A late answer is not a dead
+ *  link: the client opens a second socket beside the first and keeps whichever works. */
 export const APP_PING = 'app_ping';
 export const APP_PONG = 'app_pong';
-export const APP_PING_TIMEOUT_MS = 2500;
+
+/** A chat message carries its own id (`sayId`); the server answers `{type: '_meta', subtype: SAID, id}`
+ *  once it has it, and the same frame with no id to every socket that joins: "this server answers",
+ *  so a page never keeps what an older server took in silence. A page that heard no answer says it again on its next socket as `SAY_AGAIN`, a
+ *  type of its own: a server that knows no ids ignores it instead of taking the message twice. */
+export const SAID = 'said';
+export const SAY_AGAIN = 'user_again';
 
 /** The server's answer to an app ping frame, or null when `msg` is not one. */
 export function appPongFrame(msg: { type?: unknown; n?: unknown }): string | null {
@@ -78,7 +87,8 @@ export type MacOpenedBy = typeof MAC_OPENED_BY[number];
 /** Why a start that should have used the dreamcontext.app address ran on a quick tunnel (D9).
  *  The values are `FALLBACK_REASONS` (address.ts); the panel shows their one line. */
 export type MacAddressReason =
-  | 'edge_unreachable' | 'edge_full' | 'banned' | 'client_too_old' | 'clock_skew' | 'lease_budget' | 'lease_unreachable' | 'edge_error';
+  | 'edge_unreachable' | 'edge_full' | 'banned' | 'client_too_old' | 'clock_skew' | 'lease_budget' | 'lease_unreachable' | 'edge_error'
+  | 'program_download' | 'tunnel_blocked' | 'tunnel_failed' | 'listener_failed' | 'slow';
 
 /** GET /api/handsfree/mac/address. `offer`: no address, no own domain, and the edge's health
  *  answered within ~3 s (D13): only then does "Telefonu bağla" register. */
@@ -169,6 +179,12 @@ export interface MacPhoneLinkStatus {
   /** The owner's "Telefon ekle" window is open (D10): its QR can be shown and used. The panel's
    *  wait for the permanent address ends when this goes false. */
   pairing: boolean;
+  /** Why the last try failed, kept until the link is up (a pairing that failed lets the link go,
+   *  and `reason` with it). */
+  failed?: MacAddressReason | null;
+  /** One line to copy and send while something does not work: version, system, where it stands and
+   *  why, no address and no name. Null while all is well. */
+  detail?: string | null;
 }
 
 /** One signed-in phone as the sheet lists it (never the session id). */
@@ -237,7 +253,16 @@ export interface LiveChatsWire {
   /** A parked Super session (taken back) of a chosen project: no chat a phone may open, so no
    *  list offers it. Absent when there is none. */
   parked?: string[];
+  /** The open tabs of the phone's own roster the Mac does not run now, by conversation: the row's
+   *  last line and time. Both null = nothing was ever said there; a chat it may not
+   *  or cannot read has no entry. The field itself is absent only from an older server. */
+  tails?: Record<string, ChatTailWire>;
 }
+
+/** An open chat's newest reply: its last line (as {@link LiveChatWire.lastLine}) and when, epoch ms.
+ *  `vault` (with its title and tool) = the phone lists it as a row of that project even when no
+ *  window there holds its tab; absent for an AI Team member's chat, which is its member row. */
+export interface ChatTailWire { lastLine: string | null; updatedAt: number | null; vault?: string; title?: string; tool?: string }
 
 /** The work a Super Agent gave out, as the phone is told it: a name (the Mac's job card title, never
  *  the prompt), a state, no prompt or path. `done`: the Super ended it. `stopped`: not ended, but

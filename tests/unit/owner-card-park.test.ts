@@ -107,7 +107,7 @@ describe('the sweep with an open owner card', () => {
     const { emptySuperState } = await import('../../src/lib/super/types.js');
     resetSuperIndex();
     const child = (sessionId: string) => ({ sessionId, brief: '', adopted: false, startedAt: 1 });
-    noteSuperState('/vault/_dream_context', { ...emptySuperState(), session: 'sup', enabled: true, children: { wkid: child('wkid'), dkid: child('dkid') } });
+    noteSuperState('/vault/_dream_context', { ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: 'sup', enabled: true, children: { wkid: child('wkid'), dkid: child('dkid') } });
     const waiting = parkable('wkid', 30, { ownerWait: () => true });
     const done = parkable('dkid', 30);
     await sweepOnce(deps(quiet, { enabled: () => false }));

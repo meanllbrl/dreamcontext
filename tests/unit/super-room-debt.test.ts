@@ -28,8 +28,8 @@ import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState } 
 import { emptySuperState, msgRef, type SuperChild, type SuperState } from '../../src/lib/super/types.js';
 import { closeByMarks, closeRoomDebts, dropDebt, noteRoomRef, openDebts, openRoomDebt, roomOfJob } from '../../src/lib/super/owed.js';
 import {
-  OWED_LAST_LINE, OWED_PREFIX, ROOM_DONE_LINE, ROOM_OWED_LINE, _resetSuperInbox, _superInboxDrained, attachSuperInbox, pumpSuper, setRoomRequestProbe, startSuperInbox,
-  superOwedBlock, superOwnerOwes, superSaid, superTurnEnded, writeSuper, type RoomRequestState, type SuperInbox,
+  OWED_LAST_LINE, OWED_PREFIX, ROOM_ASKED_LINE, ROOM_DONE_LINE, ROOM_OWED_LINE, _resetSuperInbox, _superInboxDrained, attachSuperInbox, pumpSuper, setRoomRequestProbe, startSuperInbox,
+  superOwedBlock, superOwnerOwes, superRoomAsked, superSaid, superTurnEnded, writeSuper, type RoomRequestState, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { SUPER_VERB_HANDLERS, type SuperCaller } from '../../src/server/routes/super.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
@@ -281,5 +281,21 @@ describe('the pure rules', () => {
     expect(roomRequestOf({ kind: 'text' }, text)).toBeNull();
     expect(roomRequestOf({ kind: 'room-request', requestId: 'zzzzz00000' }, text)).toBeNull();
     expect(roomRequestOf({ kind: 'room-request', requestId: REQ }, `x\n${text}`)).toBeNull();
+  });
+
+  it('a person\'s request nobody answered in the channel is owed from its delivery: reminded with its own line, closed only by a room say', async () => {
+    const { delivered, end } = await boot({});
+    await request();
+    await superRoomAsked(root, 'main', { request: REQ, room: '#studio', gist: '#studio · Can: how many yesterday' });
+    await superRoomAsked(root, 'main', { request: REQ, room: '#studio', gist: 'again' });
+    expect(await roomDebts()).toMatchObject([{ asked: true, request: REQ }]);
+    await superSaid(SUPER, `<!-- re:${REF} -->\nTold you privately.`);
+    end();
+    await vi.waitFor(() => expect(delivered).toHaveLength(1), W);
+    expect(delivered[0]).toContain(`room="#studio" request=${REQ} asked=yes`);
+    expect(delivered[0]).toContain(ROOM_ASKED_LINE);
+    expect(delivered[0]).not.toContain(ROOM_OWED_LINE);
+    await roomSay('Forty.');
+    expect(await roomDebts()).toEqual([]);
   });
 });

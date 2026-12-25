@@ -1,7 +1,7 @@
 /**
  * The fixed lines a ROOM hears (a Telegram group, a Slack channel), in both languages, and how the
  * language of one is chosen. The one place for them: no surface keeps its own copy. Lines only the
- * owner reads (his private chat, his cards) are `ROOM_LINES` (rooms.ts).
+ * owner reads (his private chat, his cards) are `ROOM_LINES` (rooms.ts), in HIS language.
  *
  * A line speaks the language of the message it answers: Turkish for a Turkish message, else English
  * (also when nothing tells: a file with no words). A line that answers no message (the group was
@@ -15,10 +15,13 @@ export type RoomLang = 'tr' | 'en';
 
 const TR = {
   cannotAnswer: 'Şu an cevap veremedim.',
+  /** The room agent could not answer, twice: the question went to the owner's Super (or waits on
+   *  his card). Said once per question. */
+  passedOn: (owner: string, inThread = false) => `Bu soruyu henüz cevaplayamadım. ${dative(owner)} ilettim, cevap ${inThread ? 'bu konuya' : 'buraya'} gelecek.`,
   askedOwner: (owner: string) => `${dative(owner)} özelden sordum.`,
   heldBehind: 'Önceki istek hâlâ onay bekliyor; bu istek ondan sonra sorulacak.',
   approved: (owner: string) => `${owner} onayladı, iş başladı.`,
-  /** The owner's own message in the group reached his Super: nothing is asked of him. Said only
+  /** The work on a message started (the owner's own, or a person's he already allowed). Said only
    *  when the ROOM_WORKING_EMOJI reaction on his message did not land (an old Slack install
    *  without `reactions:write`, a group that turned reactions off). */
   started: 'Tamam, bakıyorum.',
@@ -66,6 +69,7 @@ const who = (owner: string, start = false): string => (owner === NO_OWNER_NAME ?
 
 const EN: typeof TR = {
   cannotAnswer: 'I couldn\'t answer just now.',
+  passedOn: (owner, inThread = false) => `I couldn't answer this yet. I passed it to ${who(owner)}; the answer will come ${inThread ? 'in this thread' : 'here'}.`,
   askedOwner: (owner) => `I asked ${who(owner)} privately.`,
   heldBehind: 'The previous request is still waiting for approval; I\'ll ask about this one after it.',
   approved: (owner) => `${who(owner, true)} approved it, work has started.`,

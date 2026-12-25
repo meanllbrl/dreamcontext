@@ -4,9 +4,10 @@ import '@excalidraw/excalidraw/index.css';
 import './ShareViewer.css';
 import {
   accessChip, accessOf, accessToast, ALIVE_HIDDEN_MS, ALIVE_MS, commentsRevOf, copyChip, copyIdOf, copyNote, fallbackOf, GUEST_COMMENT_TEXT_MAX, initialOf, initialViewer,
-  kindLabel, moveTarget, nextPollMs, OFFLINE_LOST_TOAST, onAccess, onAlive, onBoard, onPoll, openCount, POLL_MS, POLL_TIMEOUT_MS, saveOutcome, tokenOfHash,
+  kindLabel, moveTarget, nextPollMs, offlineLostToast, onAccess, onAlive, onBoard, onPoll, openCount, POLL_MS, POLL_TIMEOUT_MS, saveOutcome, tokenOfHash,
   EDGE_HEALTH_TIMEOUT_MS, shouldMove, type GuestAccess, type PollAnswer, type PollOpts, type ViewerState,
 } from './viewerModel';
+import { words } from './words';
 import {
   applyGuestLocks, applyRemote, applySaveAnswer, guestWriteInit, readSaveAnswer, replaceScene, SAVE_DEBOUNCE_MS, SavedSigs,
   trackServerLocks, type GuestEl,
@@ -154,7 +155,7 @@ async function uploadPicture(id: string, bytes: Uint8Array, mimeType: string): P
 const noDownload = (): Promise<never> => Promise.reject(Object.assign(new Error('not used'), { status: 404 }));
 
 /** What the guest is told when a picture does not go up for good. */
-const PICTURE_REFUSED_TOAST = { lead: 'Bu resim eklenemedi.', rest: 'Panoya PNG, JPEG, GIF ya da WebP resim eklenir, en çok 10 MB.' };
+const pictureRefusedToast = () => ({ lead: words().pictureLead, rest: words().pictureRest });
 
 function dataUrlOf(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -209,15 +210,14 @@ function WidgetCard({ dc, locked }: { dc: GuestWidget; locked: boolean }): React
 export function ClosedPage(): ReactNode {
   return (
     <main className="sv-closed">
-      <h1>Bu paylaşım kapandı</h1>
-      <p>Linki gönderen kişi paylaşımı kapattı ya da link hiç geçerli değildi. Yeniden görmek için ondan yeni bir link iste.</p>
-      <p lang="en" className="sv-en">This share is closed, or the link was never valid. Ask the person who sent it for a new link.</p>
-      <footer>dreamcontext canlı link</footer>
+      <h1>{words().closedTitle}</h1>
+      <p>{words().closedLine}</p>
+      <footer>{words().pageTitle}</footer>
     </main>
   );
 }
 
-const SAVE_LABEL: Record<SaveStatus, string> = { idle: '', saving: 'Kaydediliyor…', saved: 'Kaydedildi', retry: 'Kaydedilemedi, yeniden deneniyor' };
+const saveLabel = (s: SaveStatus): string => (s === 'idle' ? '' : s === 'saving' ? words().saving : s === 'saved' ? words().saved : words().saveRetry);
 
 export default function ShareViewer(): ReactNode {
   const [state, setState] = useState<ViewerState>(initialViewer);
@@ -299,7 +299,7 @@ export default function ShareViewer(): ReactNode {
     const api = apiRef.current;
     const unsaved = accessRef.current === 'edit' && api ? saved.current.changed(api.getSceneElementsIncludingDeleted()).length > 0 : false;
     if (unsaved) {
-      showToast(OFFLINE_LOST_TOAST);
+      showToast(offlineLostToast());
       window.setTimeout(() => location.replace(to), MOVE_AFTER_TOAST_MS);
     } else location.replace(to);
     return 'leaving';
@@ -455,7 +455,7 @@ export default function ShareViewer(): ReactNode {
       send = send.filter((el) => !isPictureOf(el, ids));
       const cur = apiRef.current;
       if (cur) putScene(cur.getSceneElementsIncludingDeleted().filter((el) => !isPictureOf(el, ids)));
-      showToast(PICTURE_REFUSED_TOAST);
+      showToast(pictureRefusedToast());
       if (!send.length) { inFlight.current = false; setSaveStatus('idle'); return; }
     }
     const a = await write('/__share/board', 'PUT', { elements: send });
@@ -484,7 +484,7 @@ export default function ShareViewer(): ReactNode {
     if (outcome === 'refused') {
       await fetchBoard('replace');
       setSaveStatus('idle');
-      showToast({ lead: 'Bu değişiklik kaydedilemedi.', rest: 'Pano son kaydedilen hâline döndü.' });
+      showToast({ lead: words().changeLead, rest: words().changeRest });
       return;
     }
     setSaveStatus('retry');
@@ -513,7 +513,7 @@ export default function ShareViewer(): ReactNode {
     const outcome = saveOutcome(a.status, a.body);
     if (outcome === 'closed') { settleName(false); setState((s) => onPoll(s, { status: 410, body: null }, Date.now()).state); return; }
     if (outcome === 'level') { setAskName(false); settleName(false); await changeLevel(null); return; }
-    setNameError(a.status === 400 ? 'Bu ad kullanılamaz: 1-40 karakter, tek satır.' : 'Ad kaydedilemedi, yeniden dene.');
+    setNameError(a.status === 400 ? words().nameRefused : words().nameFailed);
   }, [changeLevel, save, settleName]);
 
   const cancelName = useCallback(() => { setAskName(false); setNameError(null); settleName(false); }, [settleName]);
@@ -666,16 +666,16 @@ export default function ShareViewer(): ReactNode {
             <span className="sv-spacer" />
           </>
         )}
-        {edit && saveStatus !== 'idle' ? <span className="sv-saved" aria-live="polite">{SAVE_LABEL[saveStatus]}</span> : null}
+        {edit && saveStatus !== 'idle' ? <span className="sv-saved" aria-live="polite">{saveLabel(saveStatus)}</span> : null}
         {comments ? (
-          <button type="button" className="sv-count" data-testid="sv-comments" aria-label={`Yorumlar: ${open} açık`} aria-expanded={phone ? undefined : dockShown} onClick={() => (dockShown ? setPanelCloseAsk((n) => n + 1) : setPanelAsk((n) => n + 1))}>
+          <button type="button" className="sv-count" data-testid="sv-comments" aria-label={words().commentsLabel(open)} aria-expanded={phone ? undefined : dockShown} onClick={() => (dockShown ? setPanelCloseAsk((n) => n + 1) : setPanelAsk((n) => n + 1))}>
             <Icon d={CHAT} size={14} />{open}
           </button>
         ) : null}
         {me ? (
-          <span className="sv-me" title={`${me} (misafir)`}>
+          <span className="sv-me" title={`${me} (${words().guest})`}>
             <span className="sv-av" aria-hidden="true">{initialOf(me)}</span>
-            <span className="sv-me-name">{me} <span className="sv-guest">(misafir)</span></span>
+            <span className="sv-me-name">{me} <span className="sv-guest">({words().guest})</span></span>
           </span>
         ) : null}
       </header>
@@ -700,7 +700,7 @@ export default function ShareViewer(): ReactNode {
               tools: { image: edit },
             }}
           />
-        ) : <div className="sv-loading">Pano açılıyor…</div>}
+        ) : <div className="sv-loading">{words().boardLoading}</div>}
         {/* At Comment the drawing tools are gone: the Comment tool gets its own small bar (frame g-comment). */}
         {access === 'comment' && first ? <div className="sv-tools" ref={barRef} /> : null}
         {comments && first ? (
@@ -724,15 +724,15 @@ export default function ShareViewer(): ReactNode {
             canDelete={false}
             maxText={GUEST_COMMENT_TEXT_MAX}
             tx={guestTx}
-            locale="tr-TR"
+            locale={words().locale}
             toast={(m) => showToast({ lead: m, rest: '' })}
           />
         ) : null}
       </div>
       {comments && !phone && first ? <div className={`sv-dock${dockShown ? ' sv-dock--on' : ''}`} ref={dockRef} /> : null}
       {COPY_ID && phone
-        ? <span className="sv-brand sv-brand--copy">{COPY_TOKEN ? 'Mac çevrimdışı · uyanınca canlıya döner' : 'Mac çevrimdışı · uyanınca linki yeniden aç'}</span>
-        : <span className="sv-brand">dreamcontext canlı link</span>}
+        ? <span className="sv-brand sv-brand--copy">{COPY_TOKEN ? words().offlineBrandToken : words().offlineBrand}</span>
+        : <span className="sv-brand">{words().pageTitle}</span>}
       {toast ? (
         <div className="sv-toast" role="status" onClick={() => setToast(null)}>
           <Icon d={INFO} size={16} />

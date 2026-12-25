@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { pageLang, type PageLang } from '../apps/widget-install-page.js';
+import { HF_MAC, macOwnerLang } from '../../lib/handsfree/mac/words.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { carriesOwnOrigin } from '../owner-page.js';
 import { hasOwnerKey } from '../owner-key.js';
@@ -21,6 +23,7 @@ import { isPhoneSocket, macExposedVaults, macPublicOrigin, setMacExposedVaults, 
 import { fromOwnerPage } from './assistant.js';
 import { EdgeClient, edgeOrigin } from '../../lib/handsfree/mac/edge-client.js';
 import { setMacPhoneSource } from '../handsfree-login.js';
+import { phoneChatNote } from '../chat-socket-log.js';
 import { phoneDeviceShowing, releasePhoneSessions } from './agent-chat.js';
 import { landPhoneRosterOnDesktop } from './agent-sessions.js';
 import { getChat, isBackgroundStep, listChats, onChatChange } from '../../lib/assistant/chat-registry.js';
@@ -29,7 +32,7 @@ import { telegramHub } from '../telegram/hub.js';
 import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
 import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree/mac/push.js';
 import { PushStore, endpointTag, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
-import { PushNotifier, phonePushVaults, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
+import { chatIdOf, PushNotifier, phonePushVaults, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
 import { phoneFront, phoneInFront, setPhoneCarries } from '../../lib/handsfree/mac/phone-front.js';
 import { setPhoneCarriesAgent } from '../../lib/telegram/back-at-mac.js';
 import { setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
@@ -41,6 +44,8 @@ import { watchMacSleep } from '../../lib/handsfree/mac/sleep-watch.js';
 import { postReadMark } from '../../lib/threads/read.js';
 import { sendOwnerNotice } from '../../lib/telegram/owner-notice.js';
 import { sessionSpeaker } from '../../lib/agent-identity.js';
+import { SUPER_POST_AUTHOR } from '../../lib/threads/ref-shape.js';
+import { noticeFace } from '../../lib/super/notice-face.js';
 import { MacModeError, MacSession, type MacSessionDeps } from '../../lib/handsfree/mac/session.js';
 import { isValidHostname } from '../../lib/handsfree/mac/tunnel.js';
 import { MAC_THERMAL_STATES, type MacErrorCode, type MacThermalState, type MacTunnelMode } from '../../lib/handsfree/mac/contract.js';
@@ -229,6 +234,7 @@ export function macSession(): MacSession {
       edgeClient: () => new EdgeClient({ origin: edgeOrigin() }),
       releasePhoneSessions,
       landPhoneTabs,
+      phoneChatNote,
       // D8: a phone in use keeps an awake Mac awake, on the process's one caffeinate.
       awake: processAwakeHold(),
       notify,
@@ -265,7 +271,8 @@ export function macSession(): MacSession {
     // closes the pairing window (the kept phone holds the link from here).
     onMacSignIn((label) => {
       if (session === s) s.phoneSignedIn();
-      notify('Hands-free: a phone signed in', `${label} signed in to this Mac. Not you? Open Hands-free and press "Hepsini çıkar".`);
+      const W = HF_MAC[macOwnerLang()];
+      notify(W.signedInTitle, W.signedIn(label));
     });
     // D7: the wake keys reach the edge on every change; the standby follows them.
     onWakeKeysChanged(() => { if (session === s) s.wakeKeysChanged(); });
@@ -437,7 +444,7 @@ export const handsfreeMacRoutes = {
     let conversationId: string | null = null;
     try { conversationId = superEntry(join(vault.path, '_dream_context'), member ? `m:${member}` : 'main').session ?? null; } catch { /* the project page */ }
     const r = armPushNotifier().pushOwnerNotice({
-      vault: vault.name, conversationId, title: b.title, body: typeof b.body === 'string' ? b.body : '', who: member ? 'member' : 'super', from: callerChats(b.from),
+      vault: vault.name, conversationId, title: b.title, body: typeof b.body === 'string' ? b.body : '', who: member ? 'member' : 'super', member, from: callerChats(b.from),
       // Held while he is at the Mac, and no phone to take it once he leaves: his bot does.
       ...(b.telegramLater === true ? { instead: () => {
         void sendOwnerNotice({ contextRoot: join(vault.path, '_dream_context'), member, title: b.title as string, body: typeof b.body === 'string' ? b.body : '' })
@@ -455,7 +462,8 @@ export const handsfreeMacRoutes = {
     let loginUrl: string | null = null;
     const rec = await macSession().setupFixed(hostname, (u) => {
       loginUrl = u;
-      notify('Hands-free: sign in to Cloudflare', 'Your browser opened Cloudflare; pick the domain to authorise this Mac.');
+      const W = HF_MAC[macOwnerLang()];
+      notify(W.cloudflareTitle, W.cloudflare);
     }, { overwriteDns: b?.overwrite === true });
     sendJson(res, 200, { hostname: rec.hostname, loginUrl });
   }, 15 * 60_000),
@@ -589,6 +597,10 @@ export function armPushNotifier(): PushNotifier {
       if (!who) return null;
       return who.who === 'member' ? { name: who.name, mainWork: isMainWork(memberTurnOrigin(sid)), who: 'member' } : { name: who.name, mainWork: false, who: 'super' };
     },
+    faceOf: ({ vault, chat, member }) => {
+      const v = listVaults().find((x) => x.name === vault);
+      return v ? noticeFace(join(v.path, '_dream_context'), vault, member ?? (chat ? sessionSpeaker(chat)?.slug ?? null : null)) : {};
+    },
     telegramCarries: (sid) => superTelegramCarries(sid),
     childTelegramCarries: (sid) => childTelegramCarries(sid),
     front: phoneFront,
@@ -613,14 +625,15 @@ export function armPushNotifier(): PushNotifier {
     const e = getChat(sessionId);
     if (!e) return 0;
     const who = sessionSpeaker(sessionId);
-    const r = n.pushPhoneResult({ vault: e.vault, sessionId, conversationId: e.conversationId, ref, title: who?.name ?? e.title ?? 'Claude', ...(who ? { who: who.who } : {}) });
+    const r = n.pushPhoneResult({ vault: e.vault, sessionId, conversationId: chatIdOf(e), ref, title: who?.name ?? e.title ?? 'Claude', ...(who ? { who: who.who } : {}) });
     void r.done.catch((err) => { console.warn('[handsfree-push] phone result failed:', (err as Error)?.message ?? err); });
     return r.targeted;
   });
   // A Threads Priority post (plan threads C8): the server's post write is the one caller.
   setThreadPrioritySink((p) => {
-    const { ref } = p;
-    const r = n.pushThreadPriority({ vault: p.vault, author: p.author, ...(ref ? { key: ref, seen: () => postReadMark(ref) !== null } : {}) });
+    const { ref, slug } = p;
+    const face = !slug ? {} : slug === SUPER_POST_AUTHOR ? { who: 'super' as const } : { who: 'member' as const, member: slug };
+    const r = n.pushThreadPriority({ vault: p.vault, author: p.author, ...face, ...(ref ? { key: ref, seen: () => postReadMark(ref) !== null } : {}) });
     void r.done.catch((err) => { console.warn('[handsfree-push] thread priority failed:', (err as Error)?.message ?? err); });
     return r.targeted;
   });
@@ -724,7 +737,7 @@ export const handsfreeDeviceKeyRoute = phoneOnly(async (req, res, device) => {
 // ─── "Telefonda aç" (app-sabit-pwa C5, D9) ───────────────────────────────────
 
 /** What the open route needs; index.ts wires the App host root. */
-export type PhoneAppOpener = (appHash: string, deviceId: string) => Promise<
+export type PhoneAppOpener = (appHash: string, deviceId: string, lang: PageLang) => Promise<
   { ok: true; url: string } | { ok: false; status: number; code: string; message: string; step?: 'address' | 'reach' }
 >;
 
@@ -750,7 +763,7 @@ export function handsfreeAppOpenRoute(req: IncomingMessage, res: ServerResponse,
     if (!macHandsfreeAuth().store.isKeptDeviceHash(device)) { sendError(out, 403, 'not_kept', 'Only the installed, paired dreamcontext app opens an App on the phone.'); return; }
     const hash = params.hash ?? '';
     if (!APP_HASH_RE.test(hash) || !phoneAppOpener) { sendError(out, 404, 'not_found', 'No such app.'); return; }
-    const r = await phoneAppOpener(hash, device);
+    const r = await phoneAppOpener(hash, device, pageLang(_req));
     if (r.ok) { sendJson(out, 200, { url: r.url }); return; }
     // `step` (host_not_ready only): where the open stands, the phone's progress line.
     if (r.step) { sendJson(out, r.status, { error: r.code, message: r.message, step: r.step }); return; }

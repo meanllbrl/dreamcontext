@@ -25,10 +25,12 @@ import { publishVoiceActivity, type VoicePhase } from '../../../../dashboard/src
 const params = new URLSearchParams(location.search);
 const mode = (params.get('mode') ?? 'assistant') as ChatMode;
 
+/** What the box holds, as the real model keeps it: a chip joins the text by way of it. */
+let kept = '';
 const session: ComposerHost = {
   claudeId: '00000000-0000-4000-8000-000000000001',
-  getModel: () => ({ draft: '', draftEpoch: 0, history: [], items: [] }),
-  syncDraft: () => {},
+  getModel: () => ({ draft: kept, draftEpoch: 0, history: [], items: [] }),
+  syncDraft: (text) => { kept = text; },
   setFocusTarget: () => {},
   send: (text) => { (window as unknown as { __sent?: string[] }).__sent = [...((window as unknown as { __sent?: string[] }).__sent ?? []), text]; },
   steer: () => false,

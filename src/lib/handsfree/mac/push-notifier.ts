@@ -5,6 +5,8 @@ import type { SendOutcome, PushSubscriptionLike } from './push.js';
 import type { PhoneFront } from './phone-front.js';
 import type { MacActivity } from './at-mac.js';
 import { messageLine } from '../../message-preview.js';
+import { UUID_RE } from '../../agent-session-map.js';
+import type { NoticeFace } from '../../super/notice-face.js';
 
 /**
  * Hands-free Mac mode — the three pushes. Server-side, because a phone in a pocket runs no
@@ -64,6 +66,9 @@ export interface PushPayload {
   /** Who speaks, when an agent does (`agent-identity.ts`): the project's main agent (titled with
    *  the project's name, drawn with its logo) or an AI Team member. Absent = an ordinary chat. */
   who?: 'super' | 'member';
+  /** The speaker's picture (`notice-face.ts`): the iOS notification's icon, the in-app notice's face. */
+  icon?: string;
+  member?: NoticeFace['member'];
 }
 
 export interface PushNotifierDeps {
@@ -98,6 +103,9 @@ export interface PushNotifierDeps {
    *  project's main agent (`who: 'super'`) with the project's name. Read synchronously at the
    *  edge. Absent / null = an ordinary chat. A missing `who` is a member. */
   memberOf?: (sessionId: string) => { name: string; mainWork: boolean; who?: 'super' | 'member' } | null;
+  /** The picture of who speaks: the member whose Super this chat is (or `member`, when the caller
+   *  names it), else the project. Absent = the app's own icon. */
+  faceOf?: (f: { vault: string; chat: string | null; member?: string | null }) => NoticeFace;
   /** Does this chat's agent answer him on Telegram now (his last message to it came through its
    *  bot, `lib/owner-channel.ts`)? Then Telegram carries it and the phone is not pushed (owner
    *  8 Dec 2026: one channel per agent, never both). Absent = never. */
@@ -189,6 +197,13 @@ const WORDS = {
 } as const;
 export type NoticeLanguage = keyof typeof WORDS;
 
+/** The id a notice's link names: the chat's own lasting one (its pin, `sessionId`), never the
+ *  Claude conversation it runs now. That one changes at every `/clear` and handoff, so a tap found
+ *  no chat by it and resumed a second, dead copy (owner 2026-12-23). */
+export function chatIdOf(e: Pick<ChatEntry, 'sessionId' | 'conversationId'>): string | null {
+  return UUID_RE.test(e.sessionId) ? e.sessionId : e.conversationId;
+}
+
 /** The push for one registry change, or null when this change is not one of the three. A Super
  *  session is titled with the agent it speaks as (owner 2026-12-13, `agent-identity.ts`): the
  *  project's main agent by the project's name, a member by its own; a member's turn says only that
@@ -198,7 +213,7 @@ export function pushFor(change: ChatChange, member: { name: string; who?: 'super
   const e: ChatEntry = change.entry;
   const w = WORDS[lang ?? 'English'];
   const who = member ? (member.who ?? 'member') : null;
-  const base = { vault: e.vault, conversationId: e.conversationId, ...(who ? { who } : {}) };
+  const base = { vault: e.vault, conversationId: chatIdOf(e), ...(who ? { who } : {}) };
   if (e.status === 'asking' && e.pendingQuestion) {
     const q = e.pendingQuestion;
     if (q.isPermission) {
@@ -316,6 +331,11 @@ export class PushNotifier {
     };
   }
 
+  /** A picture that cannot be read costs the notice its picture, never the notice. */
+  private face(vault: string, chat: string | null, member?: string | null): NoticeFace {
+    try { return this.d.faceOf?.({ vault, chat, ...(member ? { member } : {}) }) ?? {}; } catch { return {}; }
+  }
+
   private toPhone(sessionId: string): boolean {
     try { return this.d.answersPhone?.(sessionId) === true; } catch { return false; }
   }
@@ -377,10 +397,10 @@ export class PushNotifier {
    * post pushes; the same device filter as every push. `key` is the post's own ref when known,
    * `seen` whether he opened the post.
    */
-  pushThreadPriority(p: { vault: string; author: string; key?: string; seen?: () => boolean }): { targeted: number; done: Promise<number> } {
+  pushThreadPriority(p: { vault: string; author: string; who?: 'super' | 'member'; member?: string; key?: string; seen?: () => boolean }): { targeted: number; done: Promise<number> } {
     if (!this.reaches(p.vault)) return { targeted: 0, done: Promise.resolve(0) };
     const key = `thread:${p.key ?? `${p.vault}:${p.author}:${this.now()}`}`;
-    return this.deliver({ key, sessionId: THREAD_PRIORITY_SESSION, ...(p.seen ? { seen: p.seen } : {}) }, { kind: 'thread', vault: p.vault, conversationId: null, title: clip(p.author || 'Threads', 80), body: 'Priority' });
+    return this.deliver({ key, sessionId: THREAD_PRIORITY_SESSION, ...(p.seen ? { seen: p.seen } : {}) }, { kind: 'thread', vault: p.vault, conversationId: null, title: clip(p.author || 'Threads', 80), body: 'Priority', ...(p.who ? { who: p.who } : {}) }, p.member);
   }
 
   /**
@@ -394,9 +414,9 @@ export class PushNotifier {
    * `from` = the chats the call may come from (one chat's ids): asked for from the phone, it is
    * never held.
    */
-  pushOwnerNotice(n: { vault: string; conversationId: string | null; title: string; body: string; who?: 'super' | 'member'; instead?: () => void; from?: readonly string[] }): { push: number; inApp: number; inAppCovered: boolean; held: boolean; why: string | null; done: Promise<number> } {
+  pushOwnerNotice(n: { vault: string; conversationId: string | null; title: string; body: string; who?: 'super' | 'member'; member?: string | null; instead?: () => void; from?: readonly string[] }): { push: number; inApp: number; inAppCovered: boolean; held: boolean; why: string | null; done: Promise<number> } {
     const none = (why: string | null, held = false) => ({ push: 0, inApp: 0, inAppCovered: false, held, why, done: Promise.resolve(0) });
-    const payload: PushPayload = { kind: 'notice', vault: n.vault, conversationId: n.conversationId, title: clip(n.title, 80), body: clip(n.body), url: pushUrl(n.vault, n.conversationId), ...(n.who ? { who: n.who } : {}) };
+    const payload: PushPayload = { kind: 'notice', vault: n.vault, conversationId: n.conversationId, title: clip(n.title, 80), body: clip(n.body), url: pushUrl(n.vault, n.conversationId), ...(n.who ? { who: n.who } : {}), ...this.face(n.vault, n.conversationId, n.member) };
     const toPhone = (n.from ?? []).some((sid) => this.toPhone(sid));
     const waits: Waits = {
       key: '', sessionId: OWNER_NOTICE_SESSION, toPhone, ...(n.instead ? { instead: n.instead } : {}),
@@ -429,10 +449,10 @@ export class PushNotifier {
     return !!this.d.front?.frontDevices().length && !!this.d.inAppVaults?.().includes(vault);
   }
 
-  private deliver(w: Waits, base: Omit<PushPayload, 'url'>): { targeted: number; done: Promise<number> } {
+  private deliver(w: Waits, base: Omit<PushPayload, 'url'>, member?: string): { targeted: number; done: Promise<number> } {
     if (this.sent.has(w.key)) return { targeted: 0, done: Promise.resolve(0) };
     this.remember(w.key);
-    const payload: PushPayload = { ...base, url: pushUrl(base.vault, base.conversationId) };
+    const payload: PushPayload = { ...base, url: pushUrl(base.vault, base.conversationId), ...this.face(base.vault, base.conversationId, member) };
     const targets = this.targetsFor(w.sessionId, base.vault, !w.toPhone && this.atMac());
     // An app in front draws it now; its own miss brings it back here (`dispatch`).
     if (targets.held > 0 && targets.inApp.length === 0) this.hold(w, payload, this.now());
@@ -509,7 +529,10 @@ export class PushNotifier {
     if (rest.length) {
       let lang: NoticeLanguage | null = null;
       try { lang = this.d.ownerLanguage?.(payload.vault) ?? null; } catch { /* English */ }
-      payload = { ...payload, kind: 'notice', title: WORDS[lang ?? 'English'].several(reachable.length), body: clip([first, ...rest].map((h) => `${h.payload.title}: ${h.payload.body}`).join(' · ')) };
+      // Several speakers: the project's face, and the app's own when they are of several projects.
+      const { icon: _icon, member: _member, ...plain } = payload;
+      const oneProject = reachable.every((h) => h.payload.vault === payload.vault);
+      payload = { ...plain, who: 'super', ...(oneProject ? this.face(payload.vault, null) : {}), kind: 'notice', title: WORDS[lang ?? 'English'].several(reachable.length), body: clip([first, ...rest].map((h) => `${h.payload.title}: ${h.payload.body}`).join(' · ')) };
     }
     const targets = this.targetsFor(rest.length ? OWNER_NOTICE_SESSION : first.sessionId, payload.vault, false);
     let landed = 0;

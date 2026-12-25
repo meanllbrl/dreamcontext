@@ -212,6 +212,7 @@ export class FakeSlack {
       }
       case 'conversations.history': return this.page(p, (this.history[p.channel] ?? []).filter((m) => this.inWindow(m, p)));
       case 'conversations.replies': return this.page(p, (this.replies[`${p.channel}:${p.ts}`] ?? []).filter((m) => m.ts === p.ts || this.inWindow(m, p)));
+      case 'reactions.add': return this.apps.size ? { ok: true } : { ok: false, error: 'invalid_auth' };
       case 'chat.postMessage': {
         const a = this.appOfToken(token);
         if (!a) return { ok: false, error: 'invalid_auth' };

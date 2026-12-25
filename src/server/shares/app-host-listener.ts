@@ -32,7 +32,7 @@ import { clientIp, cookieOf } from './door.js';
 import { sha256Hex, type AppHostRecord, type AppHostSession, type AppHostStore } from './app-hosts.js';
 import {
   createAppDoor, isDoorDocument, isRootTouchIcon, sendClosedPage, sendOffPage, sendOpenOncePage, sessionCookie,
-  SESSION_COOKIE, type AppDoor, type AppDoorDeps, type DoorContext, type SessionState,
+  MANIFEST_PATH, SESSION_COOKIE, type AppDoor, type AppDoorDeps, type DoorContext, type SessionState,
 } from './app-door.js';
 
 export const WIDGET_SUMMARY_PATH = '/__widget/summary.json';
@@ -346,6 +346,7 @@ export function createAppHostListener(deps: AppHostListenerDeps): AppHostListene
     cookiePrefix: `__Host-${t.record.cookiePrefix}`,
     access: s.kind === 'owner' ? 'edit' : t.record.share?.access ?? 'view',
     owner: s.kind === 'owner',
+    manifestHref: MANIFEST_PATH,
     upstream: socketsOf(t.key, s.chain, s.idSha256),
     live: () => sessionState(t.key, s.idSha256) === 'valid',
   });

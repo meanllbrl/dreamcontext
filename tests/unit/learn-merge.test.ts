@@ -9,9 +9,12 @@ import { join } from 'node:path';
 import {
   applyVerdict, learn, learnKeep, learnLog, learnUndo, type LearnContext, type LearnFlags,
 } from '../../src/cli/commands/learn.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
 import type { OwnerTurnLine } from '../../src/lib/owner-words.js';
 import { deriveRule, personalStoreRef, projectStoreRef, readStore, type RuleView } from '../../src/lib/rules-store.js';
 import { locateRule as cardLocate } from '../../src/server/routes/learned.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 let tmp: string;
 let home: string;

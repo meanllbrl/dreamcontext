@@ -11,11 +11,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   channelErrorKey, channelNameError, channelPurposeError, columnCounts, detailPath, EMPTY_FILTERS, feedPath,
-  filterOptions, handedLine, isHidden, mentionRows, mentionsIn, openedOn, pendingYes, phoneBack, phoneChannelChips, postChannel,
+  filterOptions, handedLine, isHidden, kindLabel, mentionRows, mentionsIn, openedOn, openQuestions, questionStates, phoneBack, phoneChannelChips, postChannel,
   replyFoot, rowsAsPeerMentions, sayMentions, streamItems, threadsLines, threadsReplyCount, threadsRowState,
   bindIntent, intentFor, PENDING_INTENT_MS, sayErrorKey, selectionGone, threadsCountLabel, withCreatedChannel,
   type ChannelSummary, type FeedHanded, type FeedPost, type ThreadDetail, type ThreadTarget,
 } from '../../dashboard/src/components/threads/threadsModel.js';
+import { threadsByAgent } from '../../dashboard/src/components/threads/phoneThreadsModel.js';
 import { mentionWords, postAsData, threadsBody, withMentionChips } from '../../dashboard/src/components/threads/threadsBody.js';
 import { marked } from 'marked';
 
@@ -277,13 +278,16 @@ describe('a post is data (C1)', () => {
     const msg = src('components/threads/ThreadMessage.tsx');
     const block = msg.slice(msg.indexOf('export function ThreadContent'));
     expect(block).toMatch(/\{title && <div className="th-title"[^>]*>\{title\}<\/div>\}/);
-    expect(block).toMatch(/const shown = useMemo\(\(\) => threadsBody\(body, mentions\), \[body, mentions\]\);/);
-    expect(block).toMatch(/<MarkdownPreview content=\{shown\} \/>/);
+    expect(block).toMatch(/useMemo\(\(\) => attachedIn\(body\), \[body\]\);/);
+    expect(block).toMatch(/const shown = useMemo\(\(\) => threadsBody\(text, mentions\), \[text, mentions\]\);/);
+    // Every word of a post reaches the preview through `words`, and only as `threadsBody` made it.
+    expect(block).toMatch(/<MarkdownPreview content=\{content\} \/>/);
+    expect(block.match(/words\((?!shown\)|threadsBody\()/g)).toBeNull();
     expect(block).not.toMatch(/dangerouslySetInnerHTML/);
     // Callers hand the body as written; no caller escapes on its own (one place, every surface).
     expect(src('components/threads/ThreadsFeed.tsx')).toMatch(/body=\{post\.body\}/);
     const panel = src('components/threads/ThreadPanel.tsx');
-    for (const b of ['body={post.body}', 'body={l.text}', 'body={r.text}']) expect(panel).toContain(b);
+    for (const b of ['body={asked ? asked.rest : post.body}', 'body={l.text}', 'body={r.text}']) expect(panel).toContain(b);
     for (const f of ['components/threads/ThreadsFeed.tsx', 'components/threads/ThreadPanel.tsx']) {
       expect(src(f), f).not.toMatch(/threadsBody\(|postAsData\(|withMentionChips\(/);
     }
@@ -300,7 +304,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     { target: 'super:Orchard', kind: 'super', name: 'Super Agent', project: 'Orchard', group: 'thread', available: true },
   ];
 
-  it('the picker has no group headers, ordered this thread, Super Agents, team, global team', () => {
+  it('the rows keep one order and one token each: this thread, Super Agents, team, global team', () => {
     const rows = mentionRows(targets, t);
     expect(rows.map((r) => r.target)).toEqual(['super:Orchard', 'super:Lighthouse', 'member:Lighthouse/ledger', 'global:quill']);
     expect(rows.map((r) => r.token)).toEqual(['SuperAgent-Orchard', 'SuperAgent-Lighthouse', 'Ledger', 'Quill']);
@@ -344,8 +348,8 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(sayMentions('see `@nobody` and mail a@b.co', rows, 'job')).toEqual({ mentions: [], refused: null });
     expect(mentionWords('hi @Ledger, and @Quill.')).toEqual(['Ledger', 'Quill']);
     const box = src('components/threads/ThreadSendBox.tsx');
-    expect(box).toMatch(/sayMentions\(text, live\.current\.rows, intent, live\.current\.loaded\)/);
-    expect(box).toMatch(/if \(unknown !== undefined \|\| refused\) \{[\s\S]*?restoreLastSent\(\);\n\s+return;/);
+    expect(box).toMatch(/sayMentions\(withoutQuotes\(text\), live\.current\.rows, intent, live\.current\.loaded\)/);
+    expect(box).toMatch(/if \(unknown !== undefined \|\| refused \|\| held\) \{[\s\S]*?return false;/);
   });
 
   it('the chosen intent is bound to the message and rides every say, a plain reply too', () => {
@@ -361,11 +365,13 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(bindIntent('job', 'x', now)).toBeNull();
     const box = src('components/threads/ThreadSendBox.tsx');
     // The place (a post's ref, or his channel) rides with the text and the bound intent.
-    expect(box).toMatch(/say\.mutate\(\{ \.\.\.live\.current\.place, text, intent,/);
+    expect(box).toMatch(/const \{ place: sentTo, title: where, about: post \} = live\.current;/);
+    expect(box).toMatch(/const m: SentMessage = \{ text, place: sentTo, where, [^\n]*intent, mentions: named \};\s*deliver\(\{ \.\.\.m, id: sendStarted\(scratchId, m\) \}/);
+    expect(box).toMatch(/say\.mutateAsync\(\{ \.\.\.m\.place, sayId: m\.id, text: m\.text, intent: m\.intent, /);
     expect(box).toMatch(/pendingRef\.current = bindIntent\(intent, composer\.host\.getModel\(\)\.draft, Date\.now\(\)\);/);
     // No ref reset right after the press: the old bug read 'job' back once an upload finished.
     expect(box).not.toMatch(/disc\?\.click\(\);\s*\n\s*\w+Ref\.current = 'job'/);
-    expect(src('hooks/useThreads.ts')).toMatch(/say: \(body: \(\{ ref: string \} \| \{ channel: string \| null \}\) & \{ text: string; intent: HandoffIntent;/);
+    expect(src('hooks/useThreads.ts')).toMatch(/say: \(body: \(\{ ref: string \} \| \{ channel: string \| null \}\) & \{ sayId\?: string; text: string; intent: HandoffIntent;/);
   });
 
   it('a refused say is shown in his language, by its code', () => {
@@ -373,7 +379,7 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(sayErrorKey({ code: 'phone_unavailable' })).toBe('threads.say.phone');
     expect(sayErrorKey({ code: 'reply_unavailable' })).toBe('threads.say.noReply');
     expect(sayErrorKey(new Error('Internal English'))).toBe('threads.say.failed');
-    expect(src('components/threads/ThreadSendBox.tsx')).toMatch(/text: t\(sayErrorKey\(err\)\)/);
+    expect(src('components/threads/ThreadSendBox.tsx')).toMatch(/sendFailed\(m\.id, sayErrorKey\(err\)\)/);
   });
 
   it('the hand-off line reads "Handed to … as a job · on it hh:mm · answered hh:mm"', () => {
@@ -509,26 +515,54 @@ describe('the phone (criterion 16)', () => {
     expect(win).toMatch(/<PhoneNavHeader/);
     expect(win).not.toMatch(/step === 'channels'/);
   });
-  it("C's card: the newest needs-yes an agent wrote that he has not answered; Yes / No are a reply", () => {
+  it('every needs-yes an agent wrote that he has not answered waits, newest first; Yes / No are a reply', () => {
     const base = post({ ref: 'a', at: '2026-12-07T10:00:00Z' });
     const yes = (o: Record<string, unknown>) => ({ ...base, postKind: 'needs-yes' as const, ...o });
-    expect(pendingYes([base])).toBeNull();
+    const refs = (...a: Parameters<typeof openQuestions>) => openQuestions(...a).map((p) => p.ref);
+    expect(refs([base])).toEqual([]);
     const older = yes({ ref: 'y1', at: '2026-12-07T09:00:00Z' });
     const newer = yes({ ref: 'y2', at: '2026-12-07T11:00:00Z' });
-    expect(pendingYes([newer, older])?.ref).toBe('y2');
-    expect(pendingYes([newer, older], new Set(['y2']))?.ref).toBe('y1');
-    expect(pendingYes([yes({ said: [{ kind: 'owner', at: '2026-12-07T12:00:00Z' }] })])).toBeNull();
-    expect(pendingYes([yes({ said: [{ kind: 'agent', at: '2026-12-07T12:00:00Z' }] })])?.ref).toBe('a');
-    expect(pendingYes([yes({ channelArchived: true })])).toBeNull();
-    expect(pendingYes([yes({ author: { kind: 'owner', slug: 'me', name: 'Me' } })])).toBeNull();
-    const win = src('components/threads/ThreadsInstance.tsx');
-    expect(win).toMatch(/yesSay\.mutate\(\{ ref: post\.ref, text: t\(word === 'yes' \? 'threads\.yes\.yes' : 'threads\.yes\.no'\), intent: 'job', \.\.\.\(to \? \{ mentions: \[\{ target: to, intent: 'job' as const \}\] \} : \{\}\) \}/);
-    // Named outright only where no real agent wrote the post (superInstead); else its author gets it.
-    expect(win).toMatch(/const to = superInstead\(post\);/);
-    // After an answer the window holds that post and its word ("Yes sent", OK), whatever unmounts
-    // the card; the next one only after OK.
-    expect(win).toMatch(/held\?\.post \?\? pendingYes\(posts, answered\)/);
-    expect(win).toMatch(/sent=\{held && held\.post\.ref === waiting\.ref \? held\.word : null\}/);
+    expect(refs([older, newer])).toEqual(['y2', 'y1']);
+    expect(refs([newer, older], questionStates([newer, older], new Set(['y2'])))).toEqual(['y1']);
+    expect(refs([yes({ said: [{ kind: 'owner', at: '2026-12-07T12:00:00Z' }] })])).toEqual([]);
+    expect(refs([yes({ said: [{ kind: 'agent', at: '2026-12-07T12:00:00Z' }] })])).toEqual(['a']);
+    expect(refs([yes({ channelArchived: true })])).toEqual([]);
+    expect(refs([yes({ author: { kind: 'owner', slug: 'me', name: 'Me' } })])).toEqual([]);
+    // Both chips go the way his typed answer goes (the outbox keeps one that did not go, with its
+    // reason), and only what the server took closes the question.
+    const box = src('components/threads/ThreadSendBox.tsx');
+    expect(box).toMatch(/onClick=\{\(\) => answer\(word\)\}/);
+    expect(box).toMatch(/send\(word, true\);/);
+    expect(box).toMatch(/sendLanded\(m\.id\); if \(r\.ref\) onSentRef\.current\?\.\(r\.ref\); if \('ref' in m\.place\) live\.current\.onAnswered\?\.\(m\.place\.ref\);/);
+    // Never on the Mac, whose Threads look stays as it was.
+    expect(src('components/threads/ThreadsInstance.tsx')).toMatch(/ask=\{phone && openPost && stillAsks\(openPost, questions\) \? openPost : null\}/);
+  });
+  it('two questions of one routine agent: his answer to the newer closes both, everywhere (owner 23 Dec)', () => {
+    const doc = (slug: string) => ({ kind: 'run' as const, slug, name: 'Doc', agent: 'doc' });
+    const ask = (o: Record<string, unknown>) => ({ ...post({}), source: 'run' as const, postKind: 'needs-yes' as const, said: [], replies: [], ...o }) as FeedPost;
+    const no = [{ kind: 'owner' as const, at: '2026-12-23T20:19:36Z', text: 'No' }];
+    const morning = ask({ ref: 'morning', author: doc('doc-morning'), at: '2026-12-20T08:12:00Z' });
+    const night = ask({ ref: 'night', author: doc('doc-night'), at: '2026-12-22T22:50:00Z', said: no });
+    const states = questionStates([night, morning]);
+    expect(Object.fromEntries(states)).toEqual({ night: 'answered', morning: 'passed' });
+    expect(openQuestions([night, morning])).toEqual([]);
+    expect(threadsByAgent([night, morning]).rows.map((r) => r.asking)).toEqual([false]);
+    // The mark on each post says how it closed; neither vanishes.
+    const say = (k: string) => k;
+    expect(kindLabel('needs-yes', say, states.get('night'))).toBe('threads.question.answered');
+    expect(kindLabel('needs-yes', say, states.get('morning'))).toBe('threads.question.passed');
+    // Closed the moment the answer is sent, before the feed brings it back.
+    const unsaid = { ...night, said: [] } as FeedPost;
+    expect(openQuestions([unsaid, morning], questionStates([unsaid, morning], new Set(['night'])))).toEqual([]);
+
+    // Truly separate questions stay open: a newer one he has not answered, an answer to the OLDER
+    // one, another agent's, the same agent in another project, and posts written from a session.
+    expect(openQuestions([unsaid, morning])[0]?.ref).toBe('night');
+    expect(openQuestions([unsaid, { ...morning, said: no } as FeedPost])[0]?.ref).toBe('night');
+    expect(openQuestions([night, { ...morning, author: { ...doc('x'), agent: 'muse' } } as FeedPost])[0]?.ref).toBe('morning');
+    expect(openQuestions([night, { ...morning, project: 'elsewhere' } as FeedPost])[0]?.ref).toBe('morning');
+    const sup = { kind: 'super' as const, slug: '_super', name: 'Super Agent' };
+    expect(openQuestions([{ ...night, source: 'post', author: sup } as FeedPost, { ...morning, source: 'post', author: sup } as FeedPost])[0]?.ref).toBe('morning');
   });
   it('the phone home has a Threads tab in its bar (owner 8 Dec), and the window mounts on the phone', () => {
     expect(src('components/phone/PhoneHome.tsx')).not.toMatch(/pg-threads-entry/);
@@ -550,30 +584,48 @@ describe('the phone (criterion 16)', () => {
     const win = src('components/threads/ThreadsInstance.tsx');
     // No back on the tab's feed: the bar is the way out.
     expect(win).toMatch(/back=\{tab \? null : \{ count: 0, onBack: back \}\}/);
-    // A conversation comes in over the list, a thread over the conversation (each kept mounted
-    // under the next); the edge drag pulls back the one under it.
-    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: inside && shown && !\(list && chatRow && step === 'thread'\), hostRef: feedLayerRef, onBack: back \}\)/);
-    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: !!\(list && chatRow && step === 'thread' && shown\), hostRef: chatLayerRef, onBack: back \}\)/);
+    // A place comes in over the home, a thread over the place (each kept mounted under the next);
+    // the edge drag pulls back the one under it.
+    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: home && shown && !homeFront && !underIsPlace, hostRef: homeLayerRef, onBack: back \}\)/);
+    expect(win).toMatch(/usePhoneEdgeBack\(\{ enabled: home && shown && underIsPlace, hostRef: placeLayerRef, onBack: back \}\)/);
   });
 
-  it("on a phone tab Threads is WhatsApp's chat list: one row per agent, its conversation over it (threads-sohbet-listesi)", () => {
+  it("on a phone tab Threads is Slack's phone app: a home, places over it, a thread over them (threads-telefon-slack)", () => {
     const win = src('components/threads/ThreadsInstance.tsx');
-    expect(win).toMatch(/const list = phone && tab;/);
-    // The list groups the whole feed itself: All, no filter.
-    expect(win).toMatch(/useThreadsFeed\(list \? 'all' : sel, list \? EMPTY_FILTERS : effective\)/);
-    // The strip is the channels (All, each open one, +), and a channel narrows the rows only.
-    expect(win).toMatch(/<PhoneThreadsList rows=\{listRows\} chips=\{phoneChannelChips\(summary, t\('threads\.all'\)\)\}/);
-    // A row in a bounded list never shrinks: the list scrolls (0.50.9, a long list crushed every row).
-    expect(src('styles/phoneGlass.css')).toMatch(/\.pg-chat-row-wrap \{[^}]*flex: none;/);
-    expect(win).toMatch(/<PhoneThreadsChat key=\{chatRow\.id\}/);
-    // The bar steps away inside a conversation too.
-    expect(win).toMatch(/const inside = tab && phone && \(step === 'thread' \|\| chatRow !== null\);/);
+    expect(win).toMatch(/const home = phone && tab;/);
+    // Every place is a slice of the whole feed: All, no filter, no request of its own.
+    expect(win).toMatch(/useThreadsFeed\(home \? 'all' : sel, home \? EMPTY_FILTERS : effective\)/);
+    expect(win).toMatch(/placePosts\(posts, at, kept\.current\.refs\)/);
+    // Leaving a place ends its visit: Unreads never opens on what an earlier visit showed (C2).
+    expect(win).toMatch(/if \(!at \|\| at\.kind === 'agent'\) \{ kept\.current = \{ visit: '', refs: new Set\(\) \}; return \[\]; \}/);
+    // The bar steps away in a thread only (C4).
+    expect(win).toMatch(/const inside = tab && phone && step === 'thread';/);
+    // A widget's Unreads opens the Unreads place; every other press of the tab, the home.
+    expect(win).toMatch(/setPlace\(home && target\?\.kind === 'unread' \? \{ kind: 'unreads' \} : null\);/);
+    // The focus is given inside the gesture, to the thread's OWN box (C8).
+    expect(win).toMatch(/const openToReply = \(ref: string\) => flushSync\(/);
+    const panel = src('components/threads/ThreadPanel.tsx');
+    expect(panel).toMatch(/if \(focusBox\) panelRef\.current\?\.querySelector/);
+    // The seed draws the post; only what the server returned is marked read.
+    expect(panel).toMatch(/const post = detail\?\.post \?\? seed;/);
+    expect(panel).toMatch(/const lastId = detail\?\.post\.lastId \?\? '';/);
     const chat = src('components/threads/PhoneThreadsChat.tsx');
     // Seen = read, the feed's own rule, only while the conversation is in front.
     expect(chat).toMatch(/useSeenPosts\(scrollRef, watching \? unreadSignature\(row\.posts\) : '', onSeen\)/);
     // The reply goes under the newest post through the thread's own box; the chat button opens the agent's chat.
     expect(chat).toMatch(/<ThreadSendBox place=\{\{ ref: target\.ref \}\}/);
     expect(chat).toMatch(/window\.location\.hash = chatHash\(row\.vault, row\.kind === 'super' \? null : row\.slug\)/);
+  });
+  it('a Threads row has the finger gestures only where the caller gives it actions (the phone tab)', () => {
+    const row = src('components/threads/ThreadMessage.tsx');
+    expect(row).toMatch(/usePhoneMessageGestures\(\{ enabled: !!actions, onReply: actions\?\.onReply, ownFocus: true \}\)/);
+    expect(row).toMatch(/\{actions && <SwipeReplyMark \/>\}/);
+    expect(src('components/threads/ThreadPanel.tsx')).not.toMatch(/actions=/);
+  });
+  it('the two-line cut is the tablet window\'s; the phone tab draws posts in full (D6)', () => {
+    const css = src('components/threads/threads.css');
+    for (const l of css.split('\n').filter((x) => /2lh|-webkit-line-clamp: 2/.test(x) && /markdown-body/.test(x))) expect(l).toContain('[data-phone]:not([data-tab])');
+    expect(css).not.toMatch(/th-plist|th-pcard|th-pbubble/);
   });
 });
 

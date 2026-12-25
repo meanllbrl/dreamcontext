@@ -70,6 +70,6 @@ describe('showing or hiding the sidebar while a project lands (the 390 case)', (
     expect(src('dashboard/src/components/layout/newshell/TitleBar.tsx')).toMatch(/data-testid="ns-drawer-toggle"[\s\S]{0,200}data-sidebar-toggle="true"/);
     const chrome = src('dashboard/src/components/layout/WindowChrome.tsx');
     expect(chrome).toContain('<div className="ns-drawer-scrim" data-sidebar-toggle="true" onClick={closeOverlay}');
-    expect(chrome).toMatch(/key === 'b' && !editable\) \{[\s\S]{0,200}stampInput\(\);[\s\S]{0,80}setDrawerToggleNonce/);
+    expect(chrome).toMatch(/key === 'b' && !editable\) \{[\s\S]{0,200}stampInput\(\);[\s\S]{0,80}pressSidebar\(\);/);
   });
 });

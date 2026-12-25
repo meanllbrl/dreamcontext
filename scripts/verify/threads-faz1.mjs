@@ -24,11 +24,16 @@
  *                 If it never answers, the reply is SEEDED with replyTo and the step FAILS with
  *                 E2E-FALLBACK printed loudly (the walk still finishes for its shots).
  *   S5 dialogs    Add channel → "Create a channel" (dark); channel header ▾ → details (dark)
- *   S6 phone      Mac mode over the loopback tunnel stand-in, only orchard exposed; an iPhone at
- *                 390x844 signs in, `pg-threads` → the All feed with its channel chips and the
- *                 Yes / No card (dark, light), # growth by its chip, the Super post's thread, its @
- *                 list (dark, light; telefon A); lighthouse
- *                 posts never show, and lighthouse's answer is only the bodyless hidden line. If the
+ *   S6 phone      Mac mode over the loopback tunnel stand-in; an iPhone at
+ *                 390x844 signs in, the Threads tab → the conversation list (dark, light), the
+ *                 Super's row → its conversation, the answer under its post (with S4). The phone
+ *                 carries EVERY registered project (D18): the start's `vaults` narrows only that run's
+ *                 pushes and Telegram (plan telefon-handsfree-ayir, 2026-12-12), so lighthouse's posts
+ *                 show although the start names orchard alone. A project NOT on the phone is made the
+ *                 one way the app has: `cellar`, registered while the link is up, stays off it until
+ *                 the link's next check (15 s); in that window no Threads path gives the phone its
+ *                 post, name, count, file or its global agent's post, and its answer under orchard's
+ *                 post is the bodyless hidden line. If the
  *                 phone shell is not reachable: the desktop window at 390 (PHONE-FALLBACK, step FAILS).
  *   S7 clean      no console errors, no failed requests, on every page.
  *
@@ -49,6 +54,7 @@ const SCRATCH = join(realpathSync(tmpdir()), `dreamcontext-verify-threads-faz1-$
 const HOME = join(SCRATCH, 'home');
 const ORCHARD = join(SCRATCH, 'orchard');
 const LIGHTHOUSE = join(SCRATCH, 'lighthouse');
+const CELLAR = join(SCRATCH, 'cellar');
 const CLI = join(REPO, 'dist', 'index.js');
 const SEED = join(REPO, 'scripts', 'verify', 'threads-faz1-seed.ts');
 const REPORTS = join(SCRATCH, 'reports.ndjson');
@@ -131,13 +137,13 @@ function emptySuper(session) {
 
 function setupScratch() {
   rmSync(SCRATCH, { recursive: true, force: true });
-  for (const d of [join(HOME, '.dreamcontext'), join(HOME, '.local', 'bin'), join(ORCHARD, '_dream_context', 'state'), join(LIGHTHOUSE, '_dream_context', 'state'), OUT]) mkdirSync(d, { recursive: true });
+  for (const d of [join(HOME, '.dreamcontext'), join(HOME, '.local', 'bin'), join(ORCHARD, '_dream_context', 'state'), join(LIGHTHOUSE, '_dream_context', 'state'), join(CELLAR, '_dream_context', 'state'), OUT]) mkdirSync(d, { recursive: true });
   writeFileSync(join(HOME, '.dreamcontext', 'agent-ui.json'), `${JSON.stringify({
     enabled: true, restoreTabs: true, defaultAgent: 'claude', autoTitle: false, hotkey: 'Ctrl+A', renderer: 'dom',
     chatView: true, screenMigrated: true, chatPermissionMode: 'auto', chatDefaultModel: '', chatDefaultEffort: '', lightMode: 'off',
     superAgent: true,
   }, null, 2)}\n`);
-  for (const p of [ORCHARD, LIGHTHOUSE]) spawnSync('git', ['-C', p, 'init', '-q'], { encoding: 'utf-8' });
+  for (const p of [ORCHARD, LIGHTHOUSE, CELLAR]) spawnSync('git', ['-C', p, 'init', '-q'], { encoding: 'utf-8' });
   const bin = join(HOME, '.local', 'bin', 'claude');
   writeFileSync(bin, STANDIN);
   chmodSync(bin, 0o755);
@@ -145,6 +151,7 @@ function setupScratch() {
     ['vaults add orchard', dc(ORCHARD, 'vaults', 'add', 'orchard', ORCHARD)],
     ['vaults add lighthouse', dc(LIGHTHOUSE, 'vaults', 'add', 'lighthouse', LIGHTHOUSE)],
     ['agents create scout', dc(ORCHARD, 'agents', 'create', 'scout', '--title', 'Scout', '--prompt', 'Reads the onboarding funnel and names where people drop off.')],
+    ['agents create rover (global)', dc(ORCHARD, 'agents', 'create', 'rover', '--title', 'Rover', '--scope', 'global', '--prompt', 'Walks every project and reports what it saw.')],
   ]) if (r.status !== 0) throw new Error(`${what} failed: ${r.stderr || r.stdout}`);
   // lighthouse's main Super is ON, its session recorded and no window holding it: the way a
   // handed-over Super looks once the app's window closed. Its hand-off mail wakes it headless.
@@ -377,6 +384,8 @@ async function main() {
       let phoneShell = false;
       const setup = await ownerFetch(page, 'POST', '/handsfree/mac/setup', {});
       const started = setup.status === 200 ? await ownerFetch(page, 'POST', '/handsfree/mac/start', { vaults: ['orchard'] }) : setup;
+      // `vaults` narrows the run's pushes and Telegram, never what the phone sees: the status says so.
+      check('started with vaults: [orchard], the phone still carries both registered projects', JSON.stringify([...(started.json?.exposedVaults ?? [])].sort()) === '["lighthouse","orchard"]', JSON.stringify(started.json?.exposedVaults ?? started));
       const qr = started.status === 200 ? (await ownerFetch(page, 'POST', '/handsfree/mac/qr')).json?.url : null;
       if (typeof qr === 'string') {
         const ctx = await browser.newContext({ ...pw.devices['iPhone 13'], viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
@@ -389,7 +398,7 @@ async function main() {
         await dismissPopups(phone);
         // The phone home renders the Threads entry once per pager page (All + each project), so a bare
         // locator is a strict-mode violation: `.first()` of the visible ones.
-        phoneShell = await until(phone, async () => phone.locator('[data-testid="pg-threads"]:visible').first().isVisible().catch(() => false), 25000);
+        phoneShell = await until(phone, async () => phone.locator('[data-testid="pg-tab-threads"]:visible, [data-testid="pg-threads"]:visible').first().isVisible().catch(() => false), 25000);
       }
       if (!phoneShell) {
         if (phone) {
@@ -411,55 +420,85 @@ async function main() {
       }
       check('the phone signed in through the Mac listener and shows the Threads entry', true);
       await applyTheme(phone, 'dark');
-      await phone.locator('[data-testid="pg-threads"]:visible').first().click();
-      // Telefon A: Threads opens on the All feed, its channels a chip strip on top (no channel screen).
-      check('the phone Threads window opens on the feed, channels as chips (no channel screen)', await until(phone, async () => (await phone.locator('[data-testid="threads-window"][data-phone="true"]:visible [data-testid="pg-chip-all"]').count()) === 1, 10000)
-        && (await phone.locator('[data-testid="threads-channels"]').count()) === 0);
-      check('All shows orchard\'s release note', await until(phone, async () => (await postCard(phone, SUPER_TITLE).count()) === 1, 15000));
-      check('…and no lighthouse post (lighthouse is not on this phone)', (await postCard(phone, 'Search quality check').count()) === 0 && (await postCard(phone, 'Weekly signups up 6%').count()) === 0);
-      check('the Needs-your-yes card asks about the Priority post', await until(phone, async () => /Raise the trial price/.test(await phone.locator('[data-testid="threads-needs-yes"]').innerText().catch(() => '')), 8000));
+      await phone.locator('[data-testid="pg-tab-threads"]:visible, [data-testid="pg-threads"]:visible').first().click();
+      // Threads on the phone is a list of conversations, one row per project's Super and agent.
+      const rows = phone.locator('[data-testid^="threads-row-"]');
+      const row = (text) => rows.filter({ hasText: text }).first();
+      check('the list shows orchard\'s newest Super post', await until(phone, async () => (await row(SUPER_TITLE).count()) === 1, 15000), (await rows.allInnerTexts()).join(' | '));
+      check('…and lighthouse\'s (every registered project is on the phone)', (await row('Weekly signups up 6%').count()) === 1, (await rows.allInnerTexts()).join(' | '));
       await phone.waitForTimeout(500);
-      await shot(phone, 'result-faz1-8-phone-feed-dark.png', 'phone feed with chips and the Yes / No card, dark');
+      await shot(phone, 'result-faz1-8-phone-feed-dark.png', 'phone Threads list, dark');
       await applyTheme(phone, 'light');
       await phone.waitForTimeout(400);
-      await shot(phone, 'result-faz1-8b-phone-feed-light.png', 'phone feed with chips and the Yes / No card, light');
+      await shot(phone, 'result-faz1-8b-phone-feed-light.png', 'phone Threads list, light');
       await applyTheme(phone, 'dark');
-      const growth = phone.locator('[data-testid^="pg-chip-"]').filter({ hasText: /growth/i }).first();
-      await growth.click();
-      check('a chip switches the channel (# growth: no release note)', await until(phone, async () => (await postCard(phone, SUPER_TITLE).count()) === 0 && (await phone.locator('[data-testid="threads-post"]').count()) > 0, 8000));
+      await row(SUPER_TITLE).click();
+      const stream = phone.locator('[data-testid="threads-chat-stream"]');
+      check('the row opens its conversation', await until(phone, async () => (await stream.innerText().catch(() => '')).includes(SUPER_TITLE), 10000), await stream.innerText().catch(() => ''));
+      check('…holding none of lighthouse\'s own posts', !(await stream.innerText()).includes('Weekly signups'));
       await phone.waitForTimeout(400);
-      await shot(phone, 'result-faz1-8c-phone-channel-dark.png', 'phone # growth by its chip, dark');
-      await phone.locator('[data-testid="pg-chip-all"]').click();
-      await until(phone, async () => (await postCard(phone, SUPER_TITLE).count()) === 1, 8000);
-      await postCard(phone, SUPER_TITLE).locator('[data-testid="threads-post-title"]').click();
-      const panel = phone.locator('[data-testid="threads-thread-panel"]');
-      check('the post\'s thread opens full screen', await until(phone, async () => /Release 0\.9 is out/.test(await panel.innerText().catch(() => '')), 10000));
-      check('lighthouse\'s answer shows only as "An answer from a project not on this phone"', await until(phone, async () => (await panel.locator('[data-testid="threads-hidden-line"]').count()) >= 1, 10000)
-        && !/Lighthouse answer/.test(await panel.innerText().catch(() => '')), await panel.innerText().catch(() => ''));
+      await shot(phone, 'result-faz1-9-phone-thread-dark.png', 'phone conversation, dark');
       if (!ONLY || ONLY.has('S4')) {
-        // The hand-off to lighthouse reached it: his words read as handed away, never the red "reached no one".
-        const went = panel.locator('[data-testid="threads-owner-went"]').first();
-        const wentCls = await went.getAttribute('class').catch(() => '');
-        const wentText = await went.innerText().catch(() => '(no line)');
-        check('his words handed to lighthouse read "handed to a project not on this phone", not red', /not on this phone/.test(wentText) && !/is-refused/.test(wentCls ?? '') && !/reached no one/.test(wentText), `${wentCls} | ${wentText}`);
+        await stream.locator('[data-testid="threads-chat-replies"]').first().click();
+        const panel = phone.locator('[data-testid="threads-thread-panel"]');
+        check('lighthouse\'s answer shows under the post (lighthouse is on this phone)', await until(phone, async () => (await panel.innerText().catch(() => '')).includes(ANSWER), 10000), await panel.innerText().catch(() => ''));
       }
-      const targets = await phone.evaluate(async (ref) => { const r = await fetch(`/api/threads/targets?ref=${encodeURIComponent(ref)}`); return r.ok ? r.json() : { status: r.status }; }, refs.superPost);
-      check('the phone gets no lighthouse and no global targets', Array.isArray(targets?.targets) && !targets.targets.some((t) => t.project === 'lighthouse' || t.kind === 'global'), JSON.stringify(targets).slice(0, 400));
-      await phone.waitForTimeout(400);
-      await shot(phone, 'result-faz1-9-phone-thread-dark.png', 'phone thread, dark');
-      await applyTheme(phone, 'light');
-      await phone.waitForTimeout(400);
-      await shot(phone, 'result-faz1-9a-phone-thread-light.png', 'phone thread, light');
-      await applyTheme(phone, 'dark');
-      await phone.locator('[data-testid="threads-composer"] .chat-cmp-input').click();
-      await phone.keyboard.type('@');
-      await until(phone, async () => (await phone.locator('.chat-cmp-mention-row').count()) > 0, 8000);
-      const rows = await phone.evaluate(() => [...document.querySelectorAll('.chat-cmp-mention-row')].map((el) => Math.round(el.getBoundingClientRect().height)));
-      check('the @ list rows are at least 44 px tall', rows.length > 0 && rows.every((h) => h >= 44), rows.join(', '));
-      await shot(phone, 'result-faz1-9b-phone-mention-dark.png', 'phone @ list, dark');
-      await applyTheme(phone, 'light');
-      await phone.waitForTimeout(400);
-      await shot(phone, 'result-faz1-9c-phone-mention-light.png', 'phone @ list, light');
+    });
+
+    await step('S6b a project not on the phone gives it nothing', async () => {
+      const setup = await ownerFetch(page, 'POST', '/handsfree/mac/setup', {});
+      let status = await ownerFetch(page, 'GET', '/handsfree/mac/status');
+      if (setup.status === 200 && !status.json?.exposedVaults?.length) status = await ownerFetch(page, 'POST', '/handsfree/mac/start', {});
+      const qr = (await ownerFetch(page, 'POST', '/handsfree/mac/qr')).json?.url;
+      const ctx = await browser.newContext({ ...pw.devices['iPhone 13'] });
+      const phone = await ctx.newPage();
+      await phone.goto(qr, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      check('a phone signed in', await until(phone, async () => phone.url().includes('vault='), 25000), phone.url());
+      const get = (path, vault = 'orchard') => phone.evaluate(async ([p, v]) => {
+        const r = await fetch(p, { headers: { 'X-Dreamcontext-Vault': v } });
+        return { status: r.status, text: await r.text() };
+      }, [path, vault]);
+      const send = (path, body, vault = 'orchard') => phone.evaluate(async ([p, b, v]) => {
+        const r = await fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dreamcontext-Vault': v }, body: JSON.stringify(b) });
+        return { status: r.status, text: await r.text() };
+      }, [path, body, vault]);
+      const exposed = async () => (await ownerFetch(page, 'GET', '/handsfree/mac/status')).json?.exposedVaults ?? [];
+
+      const c = seed('cellar', CELLAR, refs.superPost);
+      const before = JSON.parse((await get('/api/threads/unread')).text);
+      const add = dc(CELLAR, 'vaults', 'add', 'cellar', CELLAR);
+      if (add.status !== 0) throw new Error(`vaults add cellar: ${add.stderr || add.stdout}`);
+      const enc = encodeURIComponent;
+      const atStart = await exposed();
+      const got = {
+        feed: await get('/api/threads'),
+        asked: await get('/api/threads?project=cellar'),
+        global: await get('/api/threads?from=global'),
+        unread: await get('/api/threads/unread'),
+        targets: await get(`/api/threads/targets?ref=${enc(refs.superPost)}`),
+        parent: await get(`/api/threads/${enc(refs.superPost)}`),
+        post: await get(`/api/threads/${enc(c.post)}`),
+        globalPost: await get(`/api/threads/${enc(c.global)}`),
+        reply: await get(`/api/threads/${enc(c.reply)}`),
+        file: await get(`/api/agent/file?path=${enc('_dream_context/knowledge/cellar-notes.md')}`, 'cellar'),
+        fileAbs: await get(`/api/agent/file?path=${enc(join(CELLAR, '_dream_context', 'knowledge', 'cellar-notes.md'))}`),
+        changes: await get('/api/changes?vaults=orchard,cellar', 'orchard'),
+        read: await send('/api/threads/read', { ref: c.post }),
+        say: await send('/api/threads/say', { ref: c.post, text: 'hello' }),
+      };
+      const desk = await ownerFetch(page, 'GET', '/threads');
+      const atEnd = await exposed();
+      check('cellar is registered and not on the phone, before and after the reads', !atStart.includes('cellar') && !atEnd.includes('cellar') && atStart.includes('orchard'), JSON.stringify({ atStart, atEnd }));
+      check('the Mac does list cellar\'s two posts (the reads below had something to hide)', (desk.json?.posts ?? []).filter((p) => p.project === 'cellar').length === 2);
+      // Refusals echo the asked file's own path back to the asker: only the content counts there.
+      for (const [k, r] of Object.entries(got)) check(`${k}: nothing of cellar`, !/CELLAR-SECRET/.test(r.text) && (/^file/.test(k) || !/cellar/.test(r.text)), `${r.status} ${r.text}`);
+      check('the lists answered 200', ['feed', 'asked', 'global', 'unread', 'targets', 'parent', 'changes'].every((k) => got[k].status === 200), JSON.stringify(Object.fromEntries(Object.entries(got).map(([k, r]) => [k, r.status]))));
+      check('a direct address, a read mark and a reply are refused 403', ['post', 'globalPost', 'reply', 'read', 'say'].every((k) => got[k].status === 403), JSON.stringify(Object.fromEntries(Object.entries(got).map(([k, r]) => [k, r.status]))));
+      check('the file is refused', got.file.status >= 400 && got.fileAbs.status >= 400, `${got.file.status} ${got.fileAbs.status}`);
+      check('the unread count did not move', JSON.parse(got.unread.text).count === before.count, `${before.count} -> ${got.unread.text}`);
+      check('cellar\'s answer under orchard\'s post is the bodyless hidden line', /An answer from a project not on this phone/.test(got.parent.text));
+      check('the link\'s next check puts cellar on the phone, and its posts show', await until(phone, async () => /CELLAR-SECRET plan/.test((await get('/api/threads')).text), 25000));
+      await ctx.close();
     });
 
     // ─── S7 ───

@@ -4,7 +4,8 @@
  * command is stubbed: nothing is built or installed.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PART_SIZE, checkReceipt, cleanNpmEnv, installCut, knownNpms, lockPrefix, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
@@ -205,6 +206,20 @@ describe('installCut', () => {
     const again = stubRun();
     expect(await installCut({ cwd, argv: [], run: again.run, log: () => {}, warn: () => {}, npms: ['/n/npm'] })).toBe(0);
     expect(again.calls.some((c) => c.cmd === 'npm' && c.args.join(' ') === 'run build')).toBe(true);
+  });
+
+  it('a stamp of the pinned commit does not skip the build when the built UI is older than its sources', async () => {
+    spawnSync('git', ['init', '-q'], { cwd }); // the staleness check asks git for the sources
+    for (const [rel, at] of [['dashboard/index.html', 1], ['dashboard/src/a.tsx', 3], ['dashboard/dist/index.html', 2], ['dist/index.js', 4], ['dist/dashboard/index.html', 4]] as const) {
+      mkdirSync(join(cwd, rel, '..'), { recursive: true });
+      writeFileSync(join(cwd, rel), 'x');
+      utimesSync(join(cwd, rel), at * 1000, at * 1000);
+    }
+    writeFileSync(join(cwd, 'dist', 'build-commit.json'), JSON.stringify({ sha: PIN, branch: 'super/cut', dirty: false, builtAt: 'x' }));
+    const s = stubRun();
+    const r = await go(s);
+    expect(r.out).toMatch(/building again: dashboard\/dist\/index\.html is older than dashboard\/src\/a\.tsx/);
+    expect(s.calls.some((c) => c.cmd === 'npm' && c.args.join(' ') === 'run build')).toBe(true);
   });
 
   it('a release (--release "<why>") runs every path guard, folder walkers too', async () => {

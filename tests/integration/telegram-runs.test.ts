@@ -63,7 +63,7 @@ beforeEach(async () => {
   mkdirSync(join(root, 'state'), { recursive: true });
   mkdirSync(join(home, '.dreamcontext'), { recursive: true });
   writeFileSync(join(home, '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: vault, path: project }] }));
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true }));
   resetSuperIndex(); await readSuperState(root);
   reg._resetChatRegistry(); resetWindowControl(); _resetCardsForTests(); _resetRunsForTests();
   setCardsHomeForTests(home); setHeldHomeForTests(home);
@@ -138,7 +138,7 @@ describe('a run card from Telegram', () => {
     await hub.sendButtons(ab, 'sahte', [['▶ Çalıştır']], { kind: 'owner-card', sessionId: SID, cardRef: rec.cardRef, singleUse: true },
       { item: 'owner-x', choices: ['run'], cmdHash: createHash('sha256').update('gh auth status').digest('hex'), cardId: 'gh', root: project });
     tap([...tg.sent()].reverse().find((c) => String(c.params.text) === 'sahte')!, 0);
-    await vi.waitFor(() => expect([...tg.sent('answerCallbackQuery'), ...tg.sent('editMessageText')].some((c) => String(c.params.text ?? '').includes(RUN_LINES.childNotHere))).toBe(true));
+    await vi.waitFor(() => expect([...tg.sent('answerCallbackQuery'), ...tg.sent('editMessageText')].some((c) => String(c.params.text ?? '').includes(RUN_LINES.tr.childNotHere))).toBe(true));
     expect(ptys).toHaveLength(0);
   });
 
@@ -195,7 +195,7 @@ describe('a run card from Telegram', () => {
     tap(old, 0);
     await drained(); await drained();
     expect(ptys).toHaveLength(0);
-    expect(tg.calls.some((c) => c.method === 'answerCallbackQuery' && String(c.params.text) === RUN_LINES.changed)).toBe(true);
+    expect(tg.calls.some((c) => c.method === 'answerCallbackQuery' && String(c.params.text) === RUN_LINES.tr.changed)).toBe(true);
   });
 
   it('a command with a hidden character gets no Çalıştır button, only the phone link', async () => {
@@ -226,7 +226,7 @@ describe('a secret card from Telegram', () => {
     const url = (b.params.reply_markup as { inline_keyboard: { url: string }[][] }).inline_keyboard[0][0].url;
     expect(new URL(url).searchParams.get('open')).toContain(`/session/${SID}`);
     tg.push(TOKEN, textUpdate(OWNER, 'sk_live_4eC39HqLyjWDarjtT1zdp7dc'));
-    await vi.waitFor(() => expect(tg.texts().some((t) => t.includes(RUN_LINES.secretHere))).toBe(true));
+    await vi.waitFor(() => expect(tg.texts().some((t) => t.includes(RUN_LINES.tr.secretHere))).toBe(true));
     await vi.waitFor(() => expect(injected).toHaveLength(2));
     // A Telegram text never closes the card.
     expect(listCards(SID)[0].state).toBe('open');
@@ -238,7 +238,7 @@ describe('a secret card from Telegram', () => {
     noteAssistantCards(SID, vault, 'm1', secret);
     await vi.waitFor(() => expect(buttonMsg('Şifreyi gir')).toBeTruthy());
   };
-  const reminded = () => tg.texts().some((t) => t.includes(RUN_LINES.secretHere));
+  const reminded = () => tg.texts().some((t) => t.includes(RUN_LINES.tr.secretHere));
 
   it('an ordinary Turkish reply with a domain-like word draws no reminder and still reaches the Super', async () => {
     await shown();

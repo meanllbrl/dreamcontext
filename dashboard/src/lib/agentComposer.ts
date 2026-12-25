@@ -649,6 +649,9 @@ export interface PeerMention {
    * so the chat's own `@` menu is unchanged.
    */
   aliases?: string[];
+  /** The heading this entry is listed under (Threads). No entry with one = one plain list, as in
+   *  the chat's own `@` menu. */
+  group?: string;
 }
 
 /**
@@ -735,6 +738,32 @@ export function filterPeerMentions(peers: PeerMention[], query: string): PeerMen
     }
   }
   return [...prefix, ...contains];
+}
+
+/**
+ * The list with every {@link PeerMention.group} in one piece, the groups in the order they first
+ * appear (so after a filter the best match keeps the top). Without groups: the same list.
+ */
+export function groupPeerMentions(peers: PeerMention[]): PeerMention[] {
+  if (!peers.some((p) => p.group)) return peers;
+  const byGroup = new Map<string, PeerMention[]>();
+  for (const p of peers) {
+    const g = p.group ?? '';
+    const list = byGroup.get(g);
+    if (list) list.push(p); else byGroup.set(g, [p]);
+  }
+  return [...byGroup.values()].flat();
+}
+
+/**
+ * How tall a grouped `@` list is drawn in `room` px: all of it when it fits; else up to the last
+ * WHOLE row that leaves `foot` px for the line under it (never half a row, never a bare heading).
+ * `rows` are the bottoms of the selectable rows, `total` the whole list.
+ */
+export function mentionListFit(rows: readonly number[], total: number, room: number, foot: number): { height: number; more: boolean } {
+  if (total <= room) return { height: total, more: false };
+  const whole = rows.filter((b) => b <= room - foot);
+  return { height: whole.length ? whole[whole.length - 1] : rows[0] ?? total, more: true };
 }
 
 /**

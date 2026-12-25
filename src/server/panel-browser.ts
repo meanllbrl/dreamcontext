@@ -833,6 +833,18 @@ function sameAddress(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** The loopback ports the panel browsers' tabs stand on, every project. */
+export function panelTabPorts(): number[] {
+  const out: number[] = [];
+  for (const i of insts.values()) {
+    if (i.state !== 'live') continue;
+    for (const t of i.mirror?.tabs() ?? []) {
+      try { const p = Number(new URL(t.url).port); if (p > 0) out.push(p); } catch { /* about:blank */ }
+    }
+  }
+  return out;
+}
+
 export function panelState(root: string): PanelState {
   return insts.get(keyOf(root))?.state ?? 'idle';
 }

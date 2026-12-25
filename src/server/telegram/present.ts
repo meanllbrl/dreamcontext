@@ -17,6 +17,7 @@
  * (a text/page card or an unsent picture); an all-picture presentation sends no phone line. No picture at all while a
  * secret card is pending in that chat (L3).
  */
+import { both } from '../../lib/telegram/both.js';
 import { getChat, onChatAssistantText, onChatChange } from '../../lib/assistant/chat-registry.js';
 import { appLinkForContextRoot } from '../../lib/app-link.js';
 import { onStageVerb, type StageVerbEvent } from '../../lib/super/stage-events.js';
@@ -28,13 +29,19 @@ import { caption, justSent, sendMedia, sendPictures, type MediaItem, type Snapsh
 import { noticeHtml } from '../../lib/telegram/system-lines.js';
 import { LINES, type ActiveBinding, type TelegramHub } from './hub.js';
 import { superMediaRoots } from './media-roots.js';
+import { langOf } from '../rooms/owner-lang.js';
 
 export const PRESENT_SETTLE_MS = 1_000;
 export const MAX_PRESENTED = 10;
 
-const LAYOUT_WORD: Record<string, string> = {
-  spotlight: 'Sunum', compare: 'Karşılaştırma', grid: 'Izgara', filmstrip: 'Film şeridi', review: 'İnceleme', half: 'Yan yana', open: 'Sahnede',
-};
+const LAYOUT_WORD = both<Record<string, string>>({
+  tr: {
+    spotlight: 'Sunum', compare: 'Karşılaştırma', grid: 'Izgara', filmstrip: 'Film şeridi', review: 'İnceleme', half: 'Yan yana', open: 'Sahnede',
+  },
+  en: {
+    spotlight: 'Presentation', compare: 'Comparison', grid: 'Grid', filmstrip: 'Filmstrip', review: 'Review', half: 'Side by side', open: 'On stage',
+  },
+});
 
 export interface PresenterDeps {
   snapshot: Snapshotter;
@@ -54,10 +61,26 @@ export interface PresenterDeps {
 interface Pending { key: string; verbs: StageVerbEvent[]; telegram: boolean }
 
 export type PhoneLink = { origin: string } | { why: 'telegram-only' | 'other' | 'starting' } | 'off';
-export const PHONE_LINES = {
-  starting: 'Telefon linki hazırlanıyor; adres gelince buraya yazacağım.',
-  offer: 'Telefonda açmak için önce telefon linkini açmak gerekir.',
-} as const;
+export const PHONE_LINES = both({
+  tr: {
+    open: 'Telefonda aç',
+    turnOn: 'Telefon linkini aç',
+    linkIs: (host: string) => `Telefon linki ${host}; şifreni yalnız bu adrese yaz.`,
+    show: 'Sunum',
+    more: (n: number) => `Ve ${n} kart daha.`,
+    starting: 'Telefon linki hazırlanıyor; adres gelince buraya yazacağım.',
+    offer: 'Telefonda açmak için önce telefon linkini açmak gerekir.',
+  },
+  en: {
+    open: 'Open on the phone',
+    turnOn: 'Turn on the phone link',
+    linkIs: (host: string) => `Phone link ${host}; enter your password only at this address.`,
+    show: 'Presentation',
+    more: (n: number) => `And ${n} more ${n === 1 ? 'card' : 'cards'}.`,
+    starting: "The phone link is being prepared; I'll write the address here once it is ready.",
+    offer: 'To open it on the phone, the phone link has to be turned on first.',
+  },
+});
 
 /** Is a secret card pending in this chat (no picture then, L3)? */
 export function secretPending(sessionId: string): boolean {
@@ -97,24 +120,24 @@ export async function sendPhoneButton(hub: TelegramHub, ab: ActiveBinding, sessi
   // A button only where tapping it can do what it says (a link already up, or one a tap starts).
   // Never an unasked instruction to change hands-free mode: with the link unavailable the
   // fallback line ("<title> (Mac'te)") already says where the card is.
-  if (link !== 'off' && 'why' in link) { if (link.why === 'starting') await hub.notice(ab, 'phone', PHONE_LINES.starting); return; }
+  if (link !== 'off' && 'why' in link) { if (link.why === 'starting') await hub.notice(ab, 'phone', PHONE_LINES[langOf(ab)].starting); return; }
   const url = link !== 'off' ? phoneChatUrl(link.origin, ab, sessionId) : null;
   if (link !== 'off' && !url) return;
   if (url) {
     const host = new URL(url).host;
-    await hub.send(ab, noticeHtml('access', `Telefon linki ${host}; şifreni yalnız bu adrese yaz.`), {
-      reply_markup: { inline_keyboard: [[{ text: 'Telefonda aç', url }]] },
+    await hub.send(ab, noticeHtml('access', PHONE_LINES[langOf(ab)].linkIs(host)), {
+      reply_markup: { inline_keyboard: [[{ text: PHONE_LINES[langOf(ab)].open, url }]] },
     }).catch(() => {});
     return;
   }
-  await hub.sendButtons(ab, noticeHtml('phone', PHONE_LINES.offer), [['Telefon linkini aç']],
+  await hub.sendButtons(ab, noticeHtml('phone', PHONE_LINES[langOf(ab)].offer), [[PHONE_LINES[langOf(ab)].turnOn]],
     { kind: 'confirm', singleUse: true }, { action: 'phone-link' }).catch(() => {});
 }
 
 /** Sends one presentation. Returns what went (tests). */
 export async function sendPresentation(hub: TelegramHub, ab: ActiveBinding, outs: CardOut[], layout: string, more: number, sessionId: string, deps: Pick<PresenterDeps, 'phoneLink'>, onSent?: (items: MediaItem[]) => void): Promise<{ photos: number; album: boolean; texts: number }> {
-  const word = LAYOUT_WORD[layout] ?? 'Sunum';
-  const moreLine = more > 0 ? [`Ve ${more} kart daha.`] : [];
+  const word = LAYOUT_WORD[langOf(ab)][layout] ?? PHONE_LINES[langOf(ab)].show;
+  const moreLine = more > 0 ? [PHONE_LINES[langOf(ab)].more(more)] : [];
   const media: MediaItem[] = [];
   const docs: MediaItem[] = [];
   const lines: CardOut[] = [];
@@ -130,7 +153,7 @@ export async function sendPresentation(hub: TelegramHub, ab: ActiveBinding, outs
   for (const d of docs) if (!(await sendMedia(ab, d, caption(d.title)))) unsent.push(d); else docsSent.push(d);
   onSent?.([...pics, ...docsSent]);
   const album = pics.length >= 2;
-  const fallback = unsent.map((m) => notSentLine('', m.title, NOT_SENT.refused));
+  const fallback = unsent.map((m) => notSentLine(langOf(ab), '', m.title, NOT_SENT[langOf(ab)].refused));
   const rows = [...lines.map((l) => (l.kind === 'text' ? l.line : l.title)), ...fallback];
   // Only when it has a line to carry: "Sunum:" never goes alone (Doc 2026-11-21, C5: 35 lone
   // headings when the cards went as PDFs, whose own captions name them).
@@ -206,6 +229,7 @@ export function wirePresenter(hub: TelegramHub, deps: PresenterDeps): () => void
     if (!picked) return;
     const shown = picked.cards.slice(0, MAX_PRESENTED);
     const ctx: CardContext = {
+      lang: langOf(ab),
       contextRoot: b.root, sessionId, pictures: !secretPending(sessionId), tunnelHost: deps.tunnelHost?.() ?? null,
       snapshot: deps.snapshot, isGitIgnored: deps.isGitIgnored, mediaRoots: await superMediaRoots(b.root),
       ...(deps.renderInsight ? { renderInsight: (id: string) => deps.renderInsight!(ab, sessionId, id) } : {}),
@@ -224,9 +248,9 @@ export function wirePresenter(hub: TelegramHub, deps: PresenterDeps): () => void
   const prevButton = hub.extraButton;
   hub.extraButton = async (ab, rec, idx) => {
     if (rec.kind === 'confirm' && rec.data?.action === 'phone-link') {
-      return hub.deps.handsfree?.onCallback ? hub.deps.handsfree.onCallback(hub, ab.key, rec, 1) : LINES.stale;
+      return hub.deps.handsfree?.onCallback ? hub.deps.handsfree.onCallback(hub, ab.key, rec, 1) : LINES[langOf(ab)].stale;
     }
-    return prevButton ? prevButton(ab, rec, idx) : LINES.stale;
+    return prevButton ? prevButton(ab, rec, idx) : LINES[langOf(ab)].stale;
   };
   return () => { offVerb(); offText(); offChange(); hub.extraButton = prevButton; pending.clear(); };
 }

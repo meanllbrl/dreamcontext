@@ -97,7 +97,7 @@ export async function openApp(opts = {}) {
   }
 }
 
-async function openAppInner({ suite = 'look', build = false, desktop = false, claude = null, target = '/?vault=proj', preflight = true, ownerKey = false } = {}) {
+async function openAppInner({ suite = 'look', build = false, desktop = false, claude = null, target = '/?vault=proj', preflight = true, ownerKey = false, env: extraEnv = {} } = {}) {
   // DC_VERIFY_DIST points at another build on purpose (a before run): its age is the point.
   if (build && !process.env.DC_VERIFY_DIST) {
     const stale = staleDist(REPO);
@@ -128,7 +128,7 @@ async function openAppInner({ suite = 'look', build = false, desktop = false, cl
     chmodSync(join(bin, 'claude'), 0o755);
   }
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:CLAUDE|DREAMCONTEXT_)/.test(k)));
-  const env = { ...clean, HOME: home, PATH: `${bin}:${process.env.PATH}`, npm_config_cache: join(process.env.HOME ?? home, '.npm'), DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_AUTO_DASHBOARD: '0' };
+  const env = { ...clean, HOME: home, PATH: `${bin}:${process.env.PATH}`, npm_config_cache: join(process.env.HOME ?? home, '.npm'), DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_AUTO_DASHBOARD: '0', ...extraEnv };
   // `desktop` (needs `build`: the server must be this process's direct child): the server acts as
   // the Mac app's own, with its loopback-only desktop routes and `desktop-server.json`, in the fake HOME.
   if (desktop) Object.assign(env, { DREAMCONTEXT_DESKTOP: '1', DREAMCONTEXT_PARENT_PID: String(process.pid) });

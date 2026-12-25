@@ -67,7 +67,7 @@ describe('settlePad: a linked Now line follows its job', () => {
     const text = n.lines.join('\n');
     expect(text).toContain(`note=n1: its job (child=${KID}) is done, and the line stays in Now`);
     expect(text).toContain('`dreamcontext super note done n1 --reached');
-    expect(text).toContain('`dreamcontext super note keep n1`');
+    expect(text).toContain('`dreamcontext super note keep n1 --left');
     markPadTold(s, n.ids, NOW + 1);
     expect(padNotice(s, NOW + 2).ids).toEqual([]);
   });
@@ -310,7 +310,7 @@ describe('a new day keeps the agenda current', () => {
   });
 
   it('Telegram counts by the same rule: the pin and the agenda drop an unconfirmed Waiting line', () => {
-    const pin = agendaPinHtml({ pad: [line({ id: 'n4', section: 'waiting', at: YESTERDAY, text: 'Try the old DMG' }), line({ id: 'n5', section: 'waiting', at: TODAY - 1000, text: 'Pick a paywall' })] }, TODAY)!;
+    const pin = agendaPinHtml({ pad: [line({ id: 'n4', section: 'waiting', at: YESTERDAY, text: 'Try the old DMG' }), line({ id: 'n5', section: 'waiting', at: TODAY - 1000, text: 'Pick a paywall' })] }, TODAY, 'tr')!;
     expect(pin).toContain('Pick a paywall');
     expect(pin).not.toContain('Try the old DMG');
   });
@@ -345,7 +345,7 @@ async function verb(name: keyof typeof SUPER_VERB_HANDLERS, body: Record<string,
 }
 async function ownerPad(body: Record<string, unknown>) {
   const r = res();
-  await SUPER_OWNER_HANDLERS.pad({} as never, r, root, body);
+  await SUPER_OWNER_HANDLERS.pad({} as never, r, root, body, 'main');
   return r;
 }
 const result = (r: { json: Record<string, unknown> }) => r.json.result as Record<string, unknown>;
@@ -397,8 +397,8 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
     expect(padAwaitsOwner(st.pad![0], Date.now())).toBe(false);
     expect(agendaWaitingCount({ queue: [], pad: st.pad }, { live: () => null, titleFor: (x: string) => x, superTitle: 'Super' }, Date.now())).toBe(0);
     // The Telegram pin lists it as going on (⏳), never as his (✋).
-    expect(agendaPinHtml({ pad: st.pad }, Date.now())).toContain('⏳ Reply to MESA');
-    expect(agendaPinHtml({ pad: st.pad }, Date.now())).not.toContain('✋');
+    expect(agendaPinHtml({ pad: st.pad }, Date.now(), 'tr')).toContain('⏳ Reply to MESA');
+    expect(agendaPinHtml({ pad: st.pad }, Date.now(), 'tr')).not.toContain('✋');
     // The same words again are the same line; a plain twin written earlier gets the link.
     expect(result(await verb('note-add', { section: 'waiting', text, for: KID })).note).toMatchObject({ id: 'n1' });
     await verb('note-add', { section: 'waiting', text: 'Old plain wait' });
@@ -510,8 +510,12 @@ describe('`super note add --for`, `note keep`, `note done` and the owner\'s hand
   it('`note keep` on a line whose job ended: the work goes on past that job, the line is never marked or told again', async () => {
     await verb('note-add', { section: 'now', text: 'Pictures on this Mac', for: KID });
     await writeSuper(root, (s) => { s.children[KID].row = 'done'; });
-    const kept = result(await verb('note-keep', { id: 'n1' })).note as SuperPadItem;
-    expect(kept).toMatchObject({ id: 'n1', section: 'now' });
+    // Finished work is kept only with what is left of it (24 Dec).
+    const refused = await verb('note-keep', { id: 'n1' });
+    expect(refused.json.error).toBe('needs_left');
+    expect((await readSuperState(root)).pad?.[0].for).toBe(KID);
+    const kept = result(await verb('note-keep', { id: 'n1', left: 'Copy the pictures over, the Super does it' })).note as SuperPadItem;
+    expect(kept).toMatchObject({ id: 'n1', section: 'now', left: 'Copy the pictures over, the Super does it' });
     expect(kept.for).toBeUndefined();
     expect(kept.by).toBeUndefined();
     const after = await writeSuper(root, (s) => { s.children[KID].brief = 'still done'; });

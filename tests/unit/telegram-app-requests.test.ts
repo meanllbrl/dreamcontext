@@ -13,7 +13,7 @@ import type { ButtonRecord } from '../../src/lib/telegram/contract.js';
 
 type Sent = { html: string; labels: string[][]; rec: Partial<ButtonRecord>; data?: Record<string, unknown> };
 
-const AB = { key: 'k', projectName: 'Yayinci' } as unknown as ActiveBinding;
+const AB = { lang: () => 'tr', key: 'k', projectName: 'Yayinci' } as unknown as ActiveBinding;
 
 function fakeHub(away: boolean): AppRequestHub & { sent: Sent[]; photos: Buffer[]; away: boolean; tap: (i: number, idx: number) => Promise<string | null> } {
   const h = {
@@ -62,11 +62,11 @@ describe('app requests on Telegram', () => {
   });
 
   it('the message is the card: lines, the red line, escaped agent text', () => {
-    const html = appRequestHtml({ action: 'publish', appName: 'Tahmin <b>', vault: 'yayinci', title: 'Herkese açık yayınla', lines: plan().lines, warn: 'Herkese açık yayın geri alınamaz.', hash: 'h' });
+    const html = appRequestHtml({ action: 'publish', appName: 'Tahmin <b>', vault: 'yayinci', title: 'Herkese açık yayınla', lines: plan().lines, warn: 'Herkese açık yayın geri alınamaz.', hash: 'h' }, 'tr');
     expect(html).toContain('Tahmin &lt;b&gt;');
     expect(html).toContain('Nereye: yayinci/tahmin-app');
     expect(html).toContain('⚠️ Herkese açık yayın geri alınamaz.');
-    expect(html).toContain(APP_LINES.footer);
+    expect(html).toContain(APP_LINES.tr.footer);
   });
 
   it('a tap on Onayla approves with the current hash and removes the notch card; a second tap is stale', async () => {
@@ -75,10 +75,10 @@ describe('app requests on Telegram', () => {
     const r = openAppRequest({ plan: plan(), stillFresh: async () => true });
     await tick();
     expect(listProposals().filter((p) => p.app)).toHaveLength(1);
-    expect(await hub.tap(0, 0)).toBe(APP_LINES.approved);
+    expect(await hub.tap(0, 0)).toBe(APP_LINES.tr.approved);
     expect(appRequestStatus(r.id).state).toBe('approved');
     expect(listProposals().filter((p) => p.app)).toHaveLength(0);
-    expect(await hub.tap(0, 0)).toBe(LINES.stale);
+    expect(await hub.tap(0, 0)).toBe(LINES.tr.stale);
   });
 
   it('Reddet rejects; a tap after a Mac decision is stale and mints nothing', async () => {
@@ -86,14 +86,14 @@ describe('app requests on Telegram', () => {
     off = wireTelegramAppRequests(hub);
     const a = openAppRequest({ plan: plan(), stillFresh: async () => true });
     await tick();
-    expect(await hub.tap(0, 1)).toBe(APP_LINES.rejected);
+    expect(await hub.tap(0, 1)).toBe(APP_LINES.tr.rejected);
     expect(appRequestStatus(a.id).state).toBe('rejected');
 
     const b = openAppRequest({ plan: plan({ key: 'sayac', body: { ...plan().body, slug: 'sayac' } as ActionPlan['body'] }), stillFresh: async () => true });
     await tick();
     const hash = hub.sent[1].data!.hash as string;
     expect((await decideAppRequest({ id: b.id }, 'reject', { by: 'owner-page', hash })).ok).toBe(true);
-    expect(await hub.tap(1, 0)).toBe(LINES.stale);
+    expect(await hub.tap(1, 0)).toBe(LINES.tr.stale);
     expect(appRequestStatus(b.id).state).toBe('rejected');
   });
 
@@ -103,7 +103,7 @@ describe('app requests on Telegram', () => {
     const r = openAppRequest({ plan: plan(), stillFresh: async () => true });
     await tick();
     hub.sent[0].data = { ...hub.sent[0].data, hash: 'f'.repeat(64) };
-    expect(await hub.tap(0, 0)).toBe(LINES.stale);
+    expect(await hub.tap(0, 0)).toBe(LINES.tr.stale);
     expect(appRequestStatus(r.id).state).toBe('pending');
   });
 
@@ -112,7 +112,7 @@ describe('app requests on Telegram', () => {
     off = wireTelegramAppRequests(hub);
     const r = openAppRequest({ plan: plan(), stillFresh: async () => false });
     await tick();
-    expect(await hub.tap(0, 0)).toBe(APP_LINES.stale);
+    expect(await hub.tap(0, 0)).toBe(APP_LINES.tr.stale);
     expect(appRequestStatus(r.id).state).toBe('stale');
   });
 

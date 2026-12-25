@@ -450,6 +450,54 @@
 .chat-cmp-mention-glyph { color: var(--color-accent); }
 /* A caller-drawn row (`renderMentionRow`): one line, the caller lays it out. */
 .chat-cmp-mention-row--line { flex-direction: row; align-items: center; }
+/* A list with headings (`PeerMention.group`, Threads): the shell stands still, the rows scroll in
+   it, and the line under them stays. `max-height` is the cap the Composer cuts at a whole row. */
+.chat-cmp-mention--grouped {
+  max-height: 412px;
+  overflow: visible;
+  gap: 0;
+  padding: 4px;
+}
+.chat-cmp-mention-list { overflow-y: auto; min-height: 0; border-radius: var(--radius-md); }
+.chat-cmp-mention-group {
+  height: 28px;
+  padding: 8px 8px 4px;
+  font-size: var(--font-size-xs, 12px);
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+.chat-cmp-mention--grouped .chat-cmp-mention-row { width: 100%; height: 40px; gap: 12px; padding: 0 8px; border-radius: var(--radius-md); }
+/* Going up to a group's first row brings its heading along. */
+.chat-cmp-mention-group + .chat-cmp-mention-row { scroll-margin-top: 28px; }
+.chat-cmp-mention--grouped .chat-cmp-mention-row[data-active='true'] { box-shadow: none; }
+.chat-cmp-mention-key {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-bg-elevated);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs, 12px);
+  line-height: 20px;
+}
+.chat-cmp-mention-more {
+  flex: none;
+  height: 37px;
+  margin-top: 4px;
+  padding: 8px;
+  border-top: 1px solid var(--color-border);
+  font-size: var(--font-size-xs, 12px);
+  line-height: 16px;
+  color: var(--color-text-secondary);
+}
+/* The strip between the list and the box: no words from behind show there. */
+.chat-cmp-mention-under { position: absolute; left: 0; right: 0; bottom: 100%; height: 24px; z-index: 29; background: var(--color-bg); }
 /* A caller-drawn face (`renderMentionFace`): sits in the logo's slot, the caller sizes it. */
 .chat-cmp-mention-face { display: inline-flex; flex: 0 0 auto; }
 
@@ -2260,5 +2308,163 @@
 /* A message held for its voice notes' words: his words with their chips and a quiet line. */
 .chat-held-bubble { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .chat-held-words { margin: 0; white-space: pre-wrap; }
+.chat-held-fold { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.chat-held-fold[role='button'] { cursor: pointer; }
+.chat-held-fold[role='button']:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.chat-held-fold[data-open] { display: block; }
 .chat-held-note { font-size: var(--font-size-xs, 12px); color: var(--color-text-secondary); }
 .chat-cmp-ref-pop-audio { display: block; width: 100%; margin-top: 4px; }
+
+/* ── The desktop's recorder (TakeBar.tsx, owner 2026-12-23) ───────────────────────────────
+   One row in the toolbar's own place: the card never grows and nothing covers the words. What the
+   toolbar holds stays mounted and steps aside. The mic is only hidden once the take is hands free:
+   it still has the pointer that slid up. `.agent-composer-pop` is the mic split's own root. */
+.chat-cmp-meter.is-away { visibility: hidden; }
+.chat-cmp-card[data-take] .chat-cmp-toolbar,
+.chat-cmp-card[data-take-line] .chat-cmp-toolbar { gap: 8px; padding-left: 14px; }
+.chat-cmp-card[data-take] .chat-cmp-toolbar > :not(.chat-cmp-take-lead, .chat-cmp-right, .chat-cmp-take-acts),
+.chat-cmp-card[data-take-line] .chat-cmp-toolbar > :not(.chat-cmp-take-line, .chat-cmp-right),
+.chat-cmp-card[data-take] .chat-cmp-right > :not(.agent-composer-pop, .chat-cmp-mic, .chat-cmp-send) { display: none; }
+.chat-cmp-card[data-take] .chat-cmp-right { flex-shrink: 0; }
+.chat-cmp-card:is([data-take='locked'], [data-take='paused']) .chat-cmp-right > .chat-cmp-send:not(.is-stop) { display: none; }
+.chat-cmp-card:is([data-take='locked'], [data-take='paused']) .chat-cmp-right > :is(.agent-composer-pop, .chat-cmp-mic) {
+  position: absolute;
+  visibility: hidden;
+}
+.chat-cmp-card[data-take='holding'] .chat-cmp-micsplit { background: var(--color-bg-tertiary); }
+
+.chat-cmp-take-lead {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.chat-cmp-take-lead audio { display: none; }
+.chat-cmp-take-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--color-error); }
+.chat-cmp-take-time { flex: none; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.chat-cmp-take-time[data-warn] { color: var(--color-warning-ink); }
+.chat-cmp-take-meter { flex: 1 1 0; width: 0; min-width: 0; height: 24px; }
+.chat-cmp-take-hint,
+.chat-cmp-take-keys { flex: none; font-size: 13px; color: var(--color-text-secondary); white-space: nowrap; }
+.chat-cmp-take-keys { display: inline-flex; align-items: center; gap: 6px; }
+:is(.chat-cmp-toolbar, .dc-listen) kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  font: 600 11px/1 inherit;
+  font-family: inherit;
+}
+/* Play, the clock, then the waveform: the parts are the phone's, in this row's order. */
+.chat-cmp-take-peaks { order: 2; flex: 1 1 0; min-width: 0; max-width: 240px; height: 24px; display: flex; align-items: center; justify-content: space-between; overflow: hidden; }
+.chat-cmp-take-peaks i { flex: none; width: 2px; border-radius: 2px; background: color-mix(in srgb, var(--color-text-tertiary) 45%, transparent); }
+.chat-cmp-take-peaks i[data-on] { background: var(--color-accent); }
+.chat-cmp-take-note { order: 2; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--color-error-ink); }
+
+.chat-cmp-take-acts { flex: none; display: flex; align-items: center; gap: 6px; }
+.chat-cmp-take-acts button,
+.chat-cmp-take-line button,
+.chat-cmp-take-round { font-family: inherit; border: none; cursor: pointer; }
+.chat-cmp-take-round {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+}
+.chat-cmp-take-round svg { width: 14px; height: 14px; }
+.chat-cmp-take-round:disabled { opacity: 0.5; cursor: default; }
+.chat-cmp-take-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.chat-cmp-take-ghost svg { flex: none; width: 16px; height: 16px; }
+.chat-cmp-take-ghost b { font-weight: 500; }
+.chat-cmp-take-ghost.is-cancel { color: var(--color-error-ink); }
+.chat-cmp-take-ghost:hover { background: var(--color-bg-tertiary); }
+.chat-cmp-take-round:hover:not(:disabled),
+.chat-cmp-take-act:hover:not(:disabled) { background: color-mix(in srgb, var(--color-bg-tertiary), var(--color-text) 8%); }
+.chat-cmp-take-cap { font-size: 13px; color: var(--color-text-secondary); white-space: nowrap; }
+/* As wide as the mic, its caret and Send together: a second click in the same place sends. */
+.chat-cmp-take-send {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 97px;
+  height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--color-accent-strong);
+  color: var(--color-accent-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.chat-cmp-take-send.is-wide { width: 139px; }
+.chat-cmp-take-send:hover { filter: brightness(1.08); }
+:is(.chat-cmp-toolbar, .dc-listen) :is(.chat-cmp-take-round, .chat-cmp-take-ghost, .chat-cmp-take-send, .chat-cmp-take-act):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.chat-cmp-take-line { flex: none; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--color-text-secondary); white-space: nowrap; }
+.chat-cmp-take-line .is-short { display: none; }
+.chat-cmp-take-act { height: 30px; padding: 0 12px; border-radius: 999px; background: var(--color-bg-tertiary); color: var(--color-text); font-size: 14px; font-weight: 600; }
+.chat-cmp-take-act:disabled { opacity: 0.5; cursor: default; }
+
+/* A layer that floats over the card, so it carries the shadow the page does not. */
+.chat-cmp-take-lock {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 36px;
+  padding: 10px 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+}
+.chat-cmp-take-lock svg { width: 16px; height: 16px; }
+
+/* Narrow: words go before buttons, each keeps its name for a screen reader. */
+@container chatcmp (max-width: 520px) {
+  .chat-cmp-take-hint,
+  .chat-cmp-take-acts .chat-cmp-take-ghost > :is(span, kbd) { display: none; }
+  .chat-cmp-take-acts .chat-cmp-take-ghost { padding: 0 7px; }
+  .chat-cmp-take-peaks i:not(:nth-child(3n)) { display: none; }
+  .chat-cmp-card[data-take-line] .chat-cmp-usagebtn { display: none; }
+}
+@container chatcmp (max-width: 400px) {
+  .chat-cmp-take-line .is-long { display: none; }
+  .chat-cmp-take-line .is-short { display: inline; }
+  .chat-cmp-card:is([data-take], [data-take-line]) .chat-cmp-modeltrigger-effort { display: none; }
+  .chat-cmp-take-keys { gap: 4px; }
+}

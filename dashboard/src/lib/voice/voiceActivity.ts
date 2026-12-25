@@ -11,6 +11,8 @@
  * Keyed by vault, so the notch only listens to its own `__assistant__` composer.
  */
 
+import type { TakeFace } from './takeState';
+
 export type VoicePhase = 'idle' | 'recording' | 'transcribing' | 'too-short' | 'silent' | 'no-signal' | 'garbled' | 'error' | 'unconfigured';
 
 export interface VoiceActivity {
@@ -24,6 +26,16 @@ export interface VoiceActivity {
   error: string;
   /** The input that delivered nothing, when `phase` is `no-signal` and the OS named it. */
   device?: string;
+  /** The recorder's own face: who draws the take, and whether there is one to protect. `phase` is
+   *  already `idle` for one thrown away, which can still come back (`dropped`). */
+  face?: TakeFace;
+  /** Ending it adds it to what is in the box; it is not sent by itself. */
+  adds?: boolean;
+}
+
+/** A take a surface must not fold away from under him by itself, Undo's seconds included. */
+export function takeStands(a: VoiceActivity): boolean {
+  return !!a.face && a.face !== 'none';
 }
 
 const stateSubs = new Set<(a: VoiceActivity) => void>();
@@ -33,7 +45,7 @@ const latest = new Map<string, VoiceActivity>();
 export function publishVoiceActivity(a: VoiceActivity): void {
   const prev = latest.get(a.vault);
   if (prev && prev.phase === a.phase && prev.elapsed === a.elapsed && prev.attempt === a.attempt
-    && prev.error === a.error && prev.device === a.device) return;
+    && prev.error === a.error && prev.device === a.device && prev.face === a.face && prev.adds === a.adds) return;
   latest.set(a.vault, a);
   for (const fn of [...stateSubs]) {
     try { fn(a); } catch { /* a drawer's failure is its own */ }

@@ -16,6 +16,8 @@ export interface ThreadPriorityPush {
   vault: string;
   /** The author's display name. */
   author: string;
+  /** The author's posts folder: `_super`, or a member's slug (the phone draws its face). */
+  slug?: string;
   /** The post, so a phone rung later knows whether he read it meanwhile. */
   ref?: string;
 }
@@ -52,7 +54,7 @@ export function notifyPriorityPost(p: ThreadPriorityPush, deps: NotifyPriorityDe
   } catch { banner = false; }
   let phone = 0;
   if (sink && vault) {
-    try { phone = Number(sink({ vault, author, ...(p.ref ? { ref: p.ref } : {}) })) || 0; } catch { phone = 0; }
+    try { phone = Number(sink({ vault, author, ...(p.slug ? { slug: p.slug } : {}), ...(p.ref ? { ref: p.ref } : {}) })) || 0; } catch { phone = 0; }
   }
   return { banner, phone };
 }

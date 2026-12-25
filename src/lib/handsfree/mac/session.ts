@@ -11,6 +11,8 @@
  * paired and the app runs, hands-free on or off. `state.json` lets the next boot clean up after a
  * crash (sleep still disabled, LPM still forced).
  */
+import { HF_MAC, macOwnerLang } from './words.js';
+import type { RoomLang } from '../../telegram/room-lines.js';
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir, userInfo } from 'node:os';
@@ -146,9 +148,13 @@ export interface MacSessionDeps {
   /** The phone's tabs of each project into the desktop's tab list (agent-sessions.ts
    *  `landPhoneRosterOnDesktop`): MOVED when the link goes down, COPIED at Return (D5). */
   landPhoneTabs?: (vaults: readonly string[], o: { waitMs: number; copy?: boolean }) => Promise<number>;
+  /** The phone reaches this Mac but its chat does not open: said in the line to copy, else null. */
+  phoneChatNote?: () => string | null;
   /** The process's one awake hold (shares/awake.ts): a phone in use keeps an awake Mac awake (D8). */
   awake?: { acquire(id: string): void; release(id: string): void };
   notify: (title: string, body: string) => void;
+  /** The owner's language for those banners (words.ts `macOwnerLang`). */
+  lang?: () => RoomLang;
   powerRun?: power.PowerRunner;
   /** Battery poll interval; defaults to MAC_BATTERY_POLL_MS (the verify seam shortens it). */
   batteryPollMs?: number;
@@ -298,8 +304,6 @@ function setPowerPendingAside(path: string, why: 'corrupt' | 'stale', nowMs: num
   try { renameSync(path, aside); return aside; } catch { return null; }
 }
 
-const POWER_BY_HAND = 'If this Mac does not sleep with its lid closed, run "sudo pmset -a disablesleep 0" in Terminal, and set Low Power Mode back in System Settings > Battery.';
-
 function writePowerPending(home: string, priorLpm: power.LpmBySource | null): void {
   try {
     const p = powerPendingPathOf(home);
@@ -312,17 +316,18 @@ function writePowerPending(home: string, priorLpm: power.LpmBySource | null): vo
 /** What an end did: a step that failed is said, never claimed. */
 export interface MacEnd { revoked: boolean; powerRestored: boolean; /** Kept devices stay paired (C4). */ keptStay?: boolean }
 
-export function endedBody(lead: string, end: MacEnd): string {
+export function endedBody(lead: string, end: MacEnd, lang: RoomLang = 'en'): string {
+  const W = HF_MAC[lang];
   // The phone link is not hands-free's (D4): it stays while a phone is paired, so no end closes it.
   const done: string[] = [];
   const failed: string[] = [];
-  if (end.revoked) done.push(end.keptStay ? 'phones paired for this session only are signed out (the installed app stays paired)' : 'every phone is signed out');
-  else failed.push('the phones could not be signed out: open Hands-free on this Mac and press Revoke all');
-  if (end.powerRestored) done.push('sleep is allowed again');
-  else failed.push('sleep could not be allowed again yet: dreamcontext retries the next time it starts');
-  const list = done.length > 1 ? `${done.slice(0, -1).join(', ')} and ${done[done.length - 1]}` : (done[0] ?? '');
-  const said = list ? ` ${list[0].toUpperCase()}${list.slice(1)}.` : '';
-  return `${lead}${said}${failed.length ? ` But ${failed.join(', and ')}.` : ''}`;
+  if (end.revoked) done.push(end.keptStay ? W.keptSignedOut : W.allSignedOut);
+  else failed.push(W.notSignedOut);
+  if (end.powerRestored) done.push(W.sleepAllowed);
+  else failed.push(W.sleepNotAllowed);
+  const list = done.length > 1 ? `${done.slice(0, -1).join(', ')}${W.and}${done[done.length - 1]}` : (done[0] ?? '');
+  const said = list ? ` ${list[0].toLocaleUpperCase(lang)}${list.slice(1)}.` : '';
+  return `${lead}${said}${failed.length ? `${W.but}${failed.join(`,${W.and}`)}.` : ''}`;
 }
 
 const defaultAlive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
@@ -380,7 +385,7 @@ export class MacSession {
       listProjects: () => this.d.listProjects?.() ?? [],
       startListener: d.startListener, stopListener: d.stopListener,
       setPublicOrigin: d.setPublicOrigin, setProbeNonce: d.setProbeNonce, setHostMode: d.setHostMode, setExposedVaults: d.setExposedVaults,
-      ensureBinary: d.ensureBinary, makeSupervisor: d.makeSupervisor, probe: d.probe, notify: d.notify, awake: d.awake,
+      ensureBinary: d.ensureBinary, makeSupervisor: d.makeSupervisor, probe: d.probe, notify: d.notify, lang: d.lang, awake: d.awake,
       releasePhoneSessions: d.releasePhoneSessions, landPhoneTabs: d.landPhoneTabs,
       now: d.now, retryMs: d.leaseRetryMs, checkMs: d.tunnelCheckMs,
     });
@@ -480,7 +485,7 @@ export class MacSession {
       addressReason: link.phase === 'up' && link.mode === 'quick' ? link.reason as MacAddressReason | null : null,
       fixedHostname: fixed?.hostname ?? null,
       url: link.url,
-      phone: { phase: link.phase, url: link.url, mode: link.mode, reason: link.reason, pairing: this.link.has('pairing') },
+      phone: { phase: link.phase, url: link.url, mode: link.mode, reason: link.reason, pairing: this.link.has('pairing'), failed: this.link.failedReason(), detail: this.link.detail(this.d.phoneChatNote?.() ?? null) },
       startedAt: this.state?.startedAt ?? null,
       battery: { percent: b.percent, charging: b.charging },
       sleepAllowed: this.battery?.sleepAllowed ?? false,
@@ -537,16 +542,18 @@ export class MacSession {
     }
   }
 
+  private lang(): RoomLang { return this.d.lang?.() ?? macOwnerLang(); }
+  private words(): (typeof HF_MAC)[RoomLang] { return HF_MAC[this.lang()]; }
+
   /** A pending file that must not be applied: kept under a new name, logged, and the owner told
    *  what was not restored and what to do by hand. True when it is no longer pending. */
   private setPendingPowerAside(path: string, why: 'corrupt' | 'stale', nowMs: number, at?: string): boolean {
     const aside = setPowerPendingAside(path, why, nowMs);
     const kept = aside ? `kept as ${aside}` : 'and it could not be moved aside, so the next start asks again';
-    const lead = why === 'corrupt'
-      ? 'An earlier Mac mode end left power settings dreamcontext could not read, so nothing was restored.'
-      : `An earlier Mac mode end could not restore this Mac's power settings, and that was over a week ago (${(at ?? '').slice(0, 10)}), so they were not restored now.`;
+    const W = this.words();
+    const lead = why === 'corrupt' ? W.oldSleepCorrupt : W.oldSleepStale((at ?? '').slice(0, 10));
     console.warn(`[handsfree-mac] ${why === 'corrupt' ? 'unreadable' : 'stale (over 7 days)'} power-pending.json not applied, ${kept}`);
-    try { this.d.notify('Hands-free: old sleep settings not restored', `${lead} ${POWER_BY_HAND}`); } catch { /* logged above */ }
+    try { this.d.notify(W.oldSleepTitle, `${lead} ${W.powerByHand}`); } catch { /* logged above */ }
     return aside !== null;
   }
 
@@ -628,6 +635,9 @@ export class MacSession {
       } else if (offer.edgeDown) addressNote = true;
     }
     if (!this.d.auth().store.passphraseVerifier) passphrase = await this.setPassword({ ownerMinted: true });
+    // A new passphrase queued its own look at the link: let it find nothing wanted first, or it takes
+    // `pairing` for its own and a start that fails runs twice (his wait doubles).
+    await this.link.settle();
     const st = await this.link.want('pairing');
     if (st.phase !== 'up' || !st.url) {
       await this.link.drop('pairing');
@@ -710,7 +720,7 @@ export class MacSession {
         floorPercent: MAC_BATTERY_FLOOR_PERCENT, intervalMs: this.d.batteryPollMs ?? MAC_BATTERY_POLL_MS, run,
         onFloor: (r) => {
           if (this.state) { this.state = { ...this.state, sleepDisabledByUs: false }; writeState(this.home, this.state); }
-          this.d.notify('Hands-free: battery low', `Battery at ${r.percent ?? '?'}%. This Mac may sleep again when its lid is closed.`);
+          this.d.notify(this.words().batteryTitle, this.words().battery(String(r.percent ?? '?')));
           this.emit({ type: 'batteryFloor', ...(this.state?.startedVia ? { startedVia: this.state.startedVia } : {}) });
         },
       });
@@ -1137,12 +1147,13 @@ export class MacSession {
     await this.link.sync();
     if (intent && !openedOnMac(intent.openedBy)) {
       // D13: resume existed to keep a phone-opened run's link; the link carries itself now.
-      try { this.d.notify('Eller serbest yeniden açılmadı', "Telefonun artık Eller serbest olmadan da bağlanır. Kapağı kapatacaksan Mac'te Eller serbest'i aç."); } catch { /* best-effort */ }
+      try { this.d.notify(this.words().notResumedTitle, this.words().notResumed); } catch { /* best-effort */ }
       return true;
     }
     if (intent && (await this.resumeRun(intent))) return true;
-    if (repaired) this.d.notify('Hands-free ended', endedBody('dreamcontext closed while Mac mode was on.', repaired));
-    else if (marker) this.d.notify('Hands-free did not come back', 'Mac mode was on when dreamcontext quit, and it could not start again. Press Start in Hands-free on this Mac.');
+    const W = this.words();
+    if (repaired) this.d.notify(W.endedTitle, endedBody(W.closedWhileOn, repaired, this.lang()));
+    else if (marker) this.d.notify(W.didNotReturnTitle, W.didNotReturn);
     return s !== null;
   }
 

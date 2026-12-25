@@ -61,6 +61,6 @@ describe('a send clears the kept draft at once, not in an effect', () => {
     const src = readFileSync('dashboard/src/components/sleepy/chat/Composer.tsx', 'utf-8');
     const sent = src.slice(src.indexOf('const sent = () => {'), src.indexOf('if (sendVia) {'));
     expect(sent).toContain('setDraft(left);');
-    expect(sent).toMatch(/persistDraft\(vault, convId, \{ text: left,/);
+    expect(sent).toMatch(/persistDraft\(draftHome, convId, \{ text: left,/);
   });
 });

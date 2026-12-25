@@ -755,21 +755,24 @@ export function runPreToolUse(): void {
   // shut it down once the agent is gone (lib/agent-simulators.ts). Never blocks the call. Only
   // Claude's session id is one the sweep can see live; any other tool's (a Codex thread) is
   // recorded as unknown, which keeps the simulator while the tab lives.
-  if (toolName === 'Bash' && typeof toolInput.command === 'string' && toolInput.command.includes('simctl')) {
+  // Only a command that runs now is noted: a boot refused below never happens, and one inside
+  // `builder heavy` is noted by that command when it starts.
+  const noteBoot = (command: string): void => {
+    if (!command.includes('simctl') || /\bdreamcontext\s+builder\s+heavy\b/.test(command)) return;
     const claudeSession = !hookTool() && !agy && typeof input.session_id === 'string' ? input.session_id : null;
-    noteSimulatorBoot(toolInput.command, process.env, claudeSession, !hookTool() && !agy);
-  }
+    noteSimulatorBoot(command, process.env, claudeSession, !hookTool() && !agy);
+  };
 
   // Gate 1d: a heavy step goes through the lock and the repeat limit. Measured 2026-10-31:
   // 88% of them went straight past `builder`, so the limit would count almost nothing.
   if (toolName === 'Bash') {
     const command = typeof toolInput.command === 'string' ? toolInput.command : '';
     const kind = directHeavy(command, typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined);
-    if (!kind) allow();
+    if (!kind) { noteBoot(command); allow(); }
     const suggested = heavySuggestion(command, { redOpen: kind === 'suite' && suiteRedOpen(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd()) });
     // The Mac-wide Codex hook runs in every Codex session in every folder: the owner's own
     // builds are not ours to hold. Our children and a project that opted in keep the limit.
-    if (hookTool() === 'codex' && !process.env.DREAMCONTEXT_CONTEXT_BY && !codexProjectOptedIn(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd())) process.exit(0); // allow
+    if (hookTool() === 'codex' && !process.env.DREAMCONTEXT_CONTEXT_BY && !codexProjectOptedIn(typeof input.cwd === 'string' && input.cwd ? input.cwd : process.cwd())) { noteBoot(command); process.exit(0); } // allow
     console.log(JSON.stringify({
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
@@ -779,9 +782,11 @@ export function runPreToolUse(): void {
           : [
           heavyRefusalLead(command, kind ?? 'check', suggested),
           `Run it as: ${suggested}`,
-          'A check that already passed on the same code prints its receipt instead of running (--fresh runs it anyway).',
+          ...(kind === 'simulator' ? [] : ['A check that already passed on the same code prints its receipt instead of running (--fresh runs it anyway).']),
           kind === 'suite'
             ? 'The full suite runs once per release cut, after its build; a fix reruns only the red files (dreamcontext builder test --failed), never the whole suite again.'
+            : kind === 'simulator'
+              ? 'The simulator starts when its turn comes and closes with the work. Needed across several calls? Boot it alone the same way, and shut it down (xcrun simctl shutdown <device>) as soon as you are done.'
             : 'Changed files only? dreamcontext builder test <slug> --wave <n|final> --related <files> is faster.',
           OWNER_RUN_CARD_LINE,
         ].join(' '),

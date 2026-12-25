@@ -9,6 +9,7 @@ import { isSafeTaskSlug } from '../../lib/task-backend/local.js';
 import { readSessionFactsAsync, UNKNOWN_SESSION_FACTS } from '../../lib/session-facts.js';
 import { claimedCheckout, sessionCheckout } from '../../lib/session-cwd.js';
 import { editsElsewhere } from '../../lib/session-edits.js';
+import { closedServersOf } from '../../lib/closed-servers.js';
 import { transcriptCheckout, transcriptCheckoutAsync } from '../../lib/session-transcript-cwd.js';
 
 /**
@@ -282,7 +283,9 @@ export async function handleAgentSessionFacts(
   // Composed OUTSIDE the memo: the git reading is held while HEAD is unchanged, the write counts are not —
   // they move while a turn runs, and a warning that lags the run by a poll is a warning about
   // a state the user has already left.
-  sendJson(res, 200, { ...facts, elsewhere: editsElsewhere(session || null, dir) });
+  // The dev servers the app closed under this chat: the shelf drops an address pinned before that.
+  const closedServers = closedServersOf([session]).flatMap((c) => c.ports.map((port) => ({ port, at: c.at })));
+  sendJson(res, 200, { ...facts, elsewhere: editsElsewhere(session || null, dir), ...(closedServers.length ? { closedServers } : {}) });
 }
 
 /**

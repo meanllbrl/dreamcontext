@@ -262,6 +262,7 @@
   display: flex;
   flex-direction: column;
 }
+.super-slot[hidden] { display: none; }
 .super-slot > .agent-pane-chat {
   display: flex;
   flex-direction: column;
@@ -1407,6 +1408,7 @@
 .super-browser-card { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: inherit; }
 .super-browser-card.is-empty { align-items: center; justify-content: center; padding: var(--space-3); text-align: center; color: var(--color-text-tertiary); font-size: var(--font-size-sm); }
 .super-browser-frame { flex: 1 1 auto; min-height: 0; width: 100%; object-fit: cover; object-position: top center; display: block; }
+.super-browser-frame:not([data-frame]) { visibility: hidden; }
 .super-browser-host { padding: var(--space-1) var(--space-2); font-size: var(--font-size-xs); color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .super-card-view--browser { padding: 0 var(--space-2); display: flex; flex-direction: column; }
 

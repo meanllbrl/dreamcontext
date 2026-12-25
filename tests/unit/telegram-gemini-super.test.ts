@@ -36,7 +36,7 @@ beforeEach(async () => {
   reg._resetChatRegistry();
   _resetHeadlessSuperForTests();
   SID = randomUUID();
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true }));
   resetSuperIndex();
   await readSuperState(root);
 });

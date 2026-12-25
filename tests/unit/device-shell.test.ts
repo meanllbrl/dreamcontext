@@ -175,7 +175,8 @@ describe('History on a device shell', () => {
     expect(read('dashboard/src/components/layout/newshell/DrawerIntentBridge.tsx'))
       .toMatch(/OPEN_SESSION_EVENT, \{ claudeId: intent\.sessionId, pick: true \}/);
     const src = read('dashboard/src/components/sleepy/AgentSurface.tsx');
-    expect(src).toMatch(/\.\.\.\(detail\.pick \? \{ pick: true \} : \{\}\)/);
+    expect(src).toMatch(/linkedChatOf\(claudeId, !!pick/);
+    expect(src).toMatch(/\.\.\.\(to\.pick \? \{ pick: true \} : \{\}\)/);
     expect(src).toMatch(/isMacPhoneSurface\(\) && \(!existing \|\| \(pick && existing\.dormant\)\)/);
     expect(src).toMatch(/if \(pick && historyPickRefused\(r, claudeId\)\) return;/);
     // The fresh read names this project (review W2 C1): with 2+ chosen projects the phone listener

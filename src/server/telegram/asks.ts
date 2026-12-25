@@ -35,6 +35,7 @@
  * (closes the item). A run card it can show whole also gets its folder and ▶ Çalıştır
  * (run-kart-telefon), pressed in runs.ts `pressChildRun`. Never a field.
  */
+import { grantLineIn } from '../../lib/grants/words.js';
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { buildAppLink } from '../../lib/app-link.js';
 import { laterKeyOf, laterKeys, onLaterReturned } from '../../lib/super/later.js';
@@ -50,12 +51,11 @@ import { answerMemberPick, pickLine, sizeLine } from './member-picks.js';
 import { memberTitle, itemCall } from '../../lib/super/inbox.js';
 import { askSpecFromLegacy, isReadKind, OWNER_CARD_TELEGRAM_LINE, OWNER_CARD_TELEGRAM_RUN_MAC_LINE, type GrantOffer, type GrantSize, type RefusalFact, type SuperAskSpec, type SuperQueueItem } from '../../lib/super/types.js';
 import {
-  buildQuestionPicks, OWNER_CARD_NOT_NEEDED_DONE, OWNER_CARD_NOT_NEEDED_LABEL, OWNER_CARD_REMIND_DONE, OWNER_CARD_REMIND_LABEL, OWNER_CARD_RUN_LABEL,
-  OWNER_CARD_REMIND_TITLE, type ButtonRecord,
+  buildQuestionPicks, OWNER_CARD_SAYS, type ButtonRecord,
 } from '../../lib/telegram/contract.js';
 import { formatAskCardMessages, formatAskQuestionHtml, withDrawingNotes, type AskCardQuestion, type DrawnOption } from '../../lib/telegram/ask-format.js';
 import { escapeHtml, redactSecrets, toTelegramMessages } from '../../lib/telegram/format.js';
-import { cardAbout, closedCardHtml } from '../../lib/telegram/system-lines.js';
+import { ALLOW_LABELS, PERMISSION_ASKS, cardAbout, closedCardHtml } from '../../lib/telegram/system-lines.js';
 import { agendaItemBlock } from '../../lib/telegram/headers.js';
 import { LINES, NOT_SHOWN_WHOLE_LINE, editFailureOf, shownWhole, visibleCommand, type ActiveBinding, type EditFailure, type TelegramHub } from './hub.js';
 import { richQuestionsOf, type RichAsks, type RichQuestion, type RichTarget } from './rich-asks.js';
@@ -63,6 +63,9 @@ import { wireTelegramAppRequests } from './app-requests.js';
 import { appendAskLog } from './ask-log.js';
 import { readCopies, writeCopies, type StoredButtons, type StoredCopy, type StoredRich } from './copies-store.js';
 import { childRunOffer, RUN_LINES } from './runs.js';
+import { langOf } from '../rooms/owner-lang.js';
+import { both } from '../../lib/telegram/both.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 
 /** W5 rich asks (multi-select, several questions, previews): set by `wireTelegramW5`. */
 let rich: RichAsks | null = null;
@@ -152,10 +155,10 @@ function logSend(hub: TelegramHub, item: SuperQueueItem, outcome: SendOutcome): 
 
 /** Questions sent as text with no picture: each option's drawing says it is on the Mac, and the
  *  log says the pictures did not go (never a silent loss). */
-function macDrawn<Q extends AskCardQuestion>(hub: TelegramHub, id: string, qs: readonly Q[]): Q[] {
+function macDrawn<Q extends AskCardQuestion>(hub: TelegramHub, id: string, qs: readonly Q[], lang: RoomLang): Q[] {
   const wanted = qs.reduce((n, q) => n + ((q.options ?? []) as readonly DrawnOption[]).filter((o) => o.preview?.trim()).length, 0);
   if (wanted) appendAskLog(hub.home, `${id} pictures 0/${wanted} NOT ALL SENT (sent as text: this card has no picture path)`);
-  return qs.map((q, i) => (q.options ? withDrawingNotes({ ...q, options: q.options }, i, new Set<string>()) : q));
+  return qs.map((q, i) => (q.options ? withDrawingNotes({ ...q, options: q.options }, i, new Set<string>(), lang) : q));
 }
 
 function failure(err: unknown): string {
@@ -313,7 +316,7 @@ async function closeKept(hub: TelegramHub, ab: ActiveBinding, s: StoredCopy, lin
 }
 
 /** A kept copy whose card closed while nobody held it: the one closed line, its subject kept. */
-const keptClosedLine = (html: string): string => closedCopyLine(null, cardAbout(html));
+const keptClosedLine = (lang: RoomLang) => (html: string): string => closedCopyLine(null, cardAbout(html), lang);
 
 /** Is this item still the owner's to answer, as its Telegram copy sees it? A child's permission
  *  is his while it is not done, not handed to the Super, and the child still asks it (the bar's
@@ -345,14 +348,14 @@ async function adoptCopy(hub: TelegramHub, ab: ActiveBinding, item: SuperQueueIt
   };
   // Gone: what is left of the old copy points down, then the card goes as new.
   const replace = async (): Promise<SendOutcome | null> => {
-    const f = await closeKept(hub, ab, s, () => MOVED_COPY_LINE);
+    const f = await closeKept(hub, ab, s, () => movedCopyLine(langOf(ab)));
     if (f) return later(f);
     drop();
     appendAskLog(hub.home, `${item.id} ${item.kind} kept copy is gone from the chat: sent as new`);
     return null;
   };
   if (!(await copyOpen(ab, item))) {
-    const f = await closeKept(hub, ab, s, keptClosedLine);
+    const f = await closeKept(hub, ab, s, keptClosedLine(langOf(ab)));
     if (f) return later(f);
     drop();
     return { skipped: true };
@@ -394,7 +397,7 @@ async function closeKeptClosed(hub: TelegramHub, ab: ActiveBinding): Promise<voi
   for (const [id, s] of mine) {
     const item = st.queue.find((q) => q.id === id);
     if (item && (await copyOpen(ab, item))) continue;
-    if (await closeKept(hub, ab, s, keptClosedLine)) continue;
+    if (await closeKept(hub, ab, s, keptClosedLine(langOf(ab)))) continue;
     if (s.pinned) await hub.unpinQuestion(ab, s.pinned);
     ab.transport.ledger?.dropUnit(ab.binding.chatId, unitOf(id));
     if (k.get(id) === s) k.delete(id);
@@ -403,13 +406,46 @@ async function closeKeptClosed(hub: TelegramHub, ab: ActiveBinding): Promise<voi
 }
 
 
+const ASK_LINES = both({
+  tr: {
+    answered: 'Cevaplandı',
+    closed: 'Bu kart kapandı',
+    moved: '↓ Aşağıda yeniden soruldu.',
+    question: 'Bir sorum var',
+    routine: 'Bir rutin seni bekliyor',
+    routineOnMac: "Mac'te, Agents sayfasında karar verirsin.",
+    approval: (member: string | null) => `Onay bekliyor: ${member ?? 'ekip üyesi'}`,
+    waits: (who: string | null) => `${who ?? 'Bir iş'} seni bekliyor`,
+    aMember: 'Bir ekip üyesi',
+    rule: 'Kural',
+    refused: 'Reddedildi',
+    rewrite: 'Yeniden yazsın',
+    folder: 'Klasör',
+  },
+  en: {
+    answered: 'Answered',
+    closed: 'This card is closed',
+    moved: '↓ Asked again below.',
+    question: 'I have a question',
+    routine: 'A routine is waiting for you',
+    routineOnMac: 'You decide on the Mac, on the Agents page.',
+    approval: (member: string | null) => `Waiting for approval: ${member ?? 'team member'}`,
+    waits: (who: string | null) => `${who ?? 'A job'} is waiting for you`,
+    aMember: 'A team member',
+    rule: 'Rule',
+    refused: 'Refused',
+    rewrite: 'Rewrite it',
+    folder: 'Folder',
+  },
+});
+
 /** The line a closed copy ends with: "✓ Cevaplandı" only with the pick it was answered with.
  *  A close that carries no answer (the record closed it: a message of his taken as the answer,
  *  a new session, a hand-over) says only that the card closed, never that he answered it
  *  (owner 2026-11-10: a card stamped "Cevaplandı" while the Super still waited on him). */
-export function closedCopyLine(pick: string | null, about = ''): string {
+export function closedCopyLine(pick: string | null, about: string, lang: RoomLang): string {
   // ONE line once closed (telegram-sade, Doc C3): the question goes, the answer and its subject stay.
-  return pick ? closedCardHtml(`✓ Cevaplandı: ${pick.replace(/\s+/g, ' ')}`, about) : closedCardHtml('Bu kart kapandı', about);
+  return pick ? closedCardHtml(`✓ ${ASK_LINES[lang].answered}: ${pick.replace(/\s+/g, ' ')}`, about) : closedCardHtml(ASK_LINES[lang].closed, about);
 }
 
 /** Closed elsewhere: each message of its copy says how, buttons gone. */
@@ -429,12 +465,12 @@ async function closeCopy(hub: TelegramHub, itemId: string, answers: Record<strin
     if (c.kind === 'permission' && m.buttons && !hub.buttonsLive(c.ab, m.messageId)) continue;
     // One message holds the whole card (a rich ask, telegram-sade): its line carries every answer.
     const pick = c.messages.length === 1 ? all : answers && m.question ? answers[m.question] ?? '' : '';
-    await hub.closeAnswered(c.ab, m.messageId, closedCopyLine(pick || null, cardAbout(m.html)));
+    await hub.closeAnswered(c.ab, m.messageId, closedCopyLine(pick || null, cardAbout(m.html), langOf(c.ab)));
   }
 }
 
 /** What an old copy of a card becomes when Telegram will not delete it (older than 48 h). */
-export const MOVED_COPY_LINE = '<i>↓ Aşağıda yeniden soruldu.</i>';
+export const movedCopyLine = (lang: RoomLang): string => `<i>${escapeHtml(ASK_LINES[lang].moved)}</i>`;
 
 /**
  * A member's item from the owner's OWN conversation with that member (`ownerTalk` on its mirror,
@@ -508,7 +544,7 @@ export function wireTelegramAsks(hub: TelegramHub): () => void {
     ? onOwnerCardButton(ab, rec, idx)
     : (rec.kind === 'question' && rec.data?.queue === true) || (rec.kind === 'permission' && rec.data?.queue === true)
       ? onQueueButton(hub, ab, rec, idx)
-      : prev ? prev(ab, rec, idx) : LINES.stale;
+      : prev ? prev(ab, rec, idx) : LINES[langOf(ab)].stale;
   // A reply to a question card's message is written about that question: its header goes first.
   const prevPrefix = hub.turnPrefix;
   hub.turnPrefix = (ab, msg) => {
@@ -550,7 +586,7 @@ async function plain(hub: TelegramHub, ab: ActiveBinding, htmls: string[]): Prom
  *  card: what he decides on is in front of him, never only on the Mac (owner 2026-12-15). */
 async function sendBody(hub: TelegramHub, ab: ActiveBinding, id: string, body: string | undefined): Promise<void> {
   if (!body || bodySent.has(id)) return;
-  for (const html of toTelegramMessages(body)) await hub.send(ab, html);
+  for (const html of toTelegramMessages(body, { lang: langOf(ab) })) await hub.send(ab, html);
   bodySent.add(id);
   if (bodySent.size > COPIES_CAP) bodySent.delete(bodySent.values().next().value as string);
 }
@@ -569,7 +605,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     await sendBody(hub, ab, item.id, spec.body);
     const card = simpleCard(spec, { hasShowReport: await hasShowReport(ab, item.id) });
     if (card) {
-      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: spec.title, project: ab.projectName, finding }), card.labels,
+      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card], langOf(ab))[0], { title: spec.title, project: ab.projectName, lang: langOf(ab), finding }), card.labels,
         { kind: 'question', requestId: item.id, sessionId: superSession, singleUse: true },
         { queue: true, item: item.id, itemKind: 'ask', session: superSession, question: card.question, labels: card.labels, questions: spec.questions });
       remember(item.id, { ab, messages: [{ ...m, question: card.question }] });
@@ -583,8 +619,8 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
       return { ok: true };
     }
     const htmls = spec.questions.length
-      ? formatAskCardMessages(macDrawn(hub, item.id, spec.questions), { title: spec.title, project: ab.projectName, finding, footer: escapeHtml(LINES.waitingOnMac) })
-      : [escapeHtml(`❓ ${redactSecrets(item.ownerText ?? 'Bir sorum var')}\n${LINES.waitingOnMac}`)];
+      ? formatAskCardMessages(macDrawn(hub, item.id, spec.questions, langOf(ab)), { title: spec.title, project: ab.projectName, lang: langOf(ab), finding, footer: escapeHtml(LINES[langOf(ab)].waitingOnMac) })
+      : [escapeHtml(`❓ ${redactSecrets(item.ownerText ?? ASK_LINES[langOf(ab)].question)}\n${LINES[langOf(ab)].waitingOnMac}`)];
     remember(item.id, { ab, messages: (await plain(hub, ab, htmls)).map((m, i) => ({ ...m, question: spec.questions[i]?.question })) });
     return { ok: true };
   }
@@ -599,7 +635,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
     const base = { ab, sessionId: item.sessionId, requestId: item.requestId };
     const card = simpleCard({ questions: qs as SuperAskSpec['questions'] }, { hasShowReport: await hasShowReport(ab, item.id) });
     if (card) {
-      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card])[0], { title: pq?.title, job, project: ab.projectName, finding }), card.labels,
+      const m = await buttons(hub, ab, formatAskQuestionHtml(macDrawn(hub, item.id, [card.card], langOf(ab))[0], { title: pq?.title, job, project: ab.projectName, lang: langOf(ab), finding }), card.labels,
         { kind: 'question', requestId: item.requestId, sessionId: item.sessionId, singleUse: true },
         { queue: true, item: item.id, itemKind: 'question', question: card.question, labels: card.labels, questions: qs });
       remember(item.id, { ...base, messages: [{ ...m, question: card.question }] });
@@ -612,7 +648,7 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
       remember(item.id, { ...base, askId: r.askId, rich: richOf(target, rqs), messages: r.messages.map((m, i) => ({ ...m, question: qs[i]?.question })) });
       return { ok: true };
     }
-    const htmls = formatAskCardMessages(macDrawn(hub, item.id, qs), { title: pq?.title, job, project: ab.projectName, finding, footer: escapeHtml(LINES.waitingOnMac) });
+    const htmls = formatAskCardMessages(macDrawn(hub, item.id, qs, langOf(ab)), { title: pq?.title, job, project: ab.projectName, lang: langOf(ab), finding, footer: escapeHtml(LINES[langOf(ab)].waitingOnMac) });
     remember(item.id, { ...base, messages: (await plain(hub, ab, htmls)).map((m, i) => ({ ...m, question: qs[i]?.question })) });
     return { ok: true };
   }
@@ -625,12 +661,12 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
   }
   // A routine stopped on him (K7): its own title and line; approval and review need the change in view.
   if (item.kind === 'routine') {
-    remember(item.id, { ab, messages: await plain(hub, ab, [escapeHtml(`⏰ ${redactSecrets(item.ownerText ?? 'Bir rutin seni bekliyor')}\nMac'te, Agents sayfasında karar verirsin.`)]) });
+    remember(item.id, { ab, messages: await plain(hub, ab, [escapeHtml(`⏰ ${redactSecrets(item.ownerText ?? ASK_LINES[langOf(ab)].routine)}\n${ASK_LINES[langOf(ab)].routineOnMac}`)]) });
     return { ok: true };
   }
   // Approvals (G1) and jobs that need him: shown, answered on the Mac in W2.
-  const line = item.kind === 'approval' ? `✋ Onay bekliyor: ${item.member ?? 'ekip üyesi'}` : `✋ ${item.ownerText ?? 'Bir iş seni bekliyor'}`;
-  remember(item.id, { ab, messages: await plain(hub, ab, [escapeHtml(`${redactSecrets(line)}\n${LINES.waitingOnMac}`)]) });
+  const line = item.kind === 'approval' ? `✋ ${ASK_LINES[langOf(ab)].approval(item.member ?? null)}` : `✋ ${item.ownerText ?? ASK_LINES[langOf(ab)].waits(null)}`;
+  remember(item.id, { ab, messages: await plain(hub, ab, [escapeHtml(`${redactSecrets(line)}\n${LINES[langOf(ab)].waitingOnMac}`)]) });
   return { ok: true };
 }
 
@@ -642,13 +678,13 @@ async function sendItem(hub: TelegramHub, ab: ActiveBinding, superSession: strin
  */
 async function sendMemberItem(hub: TelegramHub, ab: ActiveBinding, superSession: string, item: SuperQueueItem): Promise<SendOutcome> {
   const who = ab.contextRoot ? memberTitle(ab.contextRoot, item.member ?? '') : item.member ?? '';
-  const asker = who.slice(0, 80) || 'Bir ekip üyesi';
+  const asker = who.slice(0, 80) || ASK_LINES[langOf(ab)].aMember;
   const data = { queue: true, item: item.id, itemKind: 'member' };
   if (item.of === 'permission') {
     const pq = pendingRequest(getChat(item.sessionId), item.requestId);
     if (!pq?.isPermission || !item.requestId) return { skipped: true };
     const command = pq.fullText ?? pq.text;
-    const { html, rows, choices } = permissionCard(`${escapeHtml(who.slice(0, 60))} · `, pq.toolName, command, item.offer?.sizes ?? ['once'], who, item.offer);
+    const { html, rows, choices } = permissionCard(`${escapeHtml(who.slice(0, 60))} · `, pq.toolName, command, item.offer?.sizes ?? ['once'], who, item.offer, langOf(ab));
     const shownCall = itemCall(pq);
     const m = await buttons2(hub, ab, html, rows,
       { kind: 'permission', requestId: item.requestId, sessionId: item.sessionId, singleUse: true }, { ...data, choices, shown: shownKeyOf(shownCall.tool, shownCall.input) });
@@ -678,7 +714,7 @@ async function sendMemberItem(hub: TelegramHub, ab: ActiveBinding, superSession:
   if (questions.length) {
     const card = simpleCard({ questions });
     if (card) {
-      const m = await buttons(hub, ab, formatAskQuestionHtml(card.card, { title, asker, project: ab.projectName }), card.labels,
+      const m = await buttons(hub, ab, formatAskQuestionHtml(card.card, { title, asker, project: ab.projectName, lang: langOf(ab) }), card.labels,
         { kind: 'question', requestId: item.id, sessionId: item.sessionId, singleUse: true },
         { ...data, question: card.question, labels: card.labels, questions });
       remember(item.id, { ab, messages: [{ ...m, question: card.question }] }, item);
@@ -691,12 +727,12 @@ async function sendMemberItem(hub: TelegramHub, ab: ActiveBinding, superSession:
       remember(item.id, { ab, askId: r.askId, rich: richOf(target, rqs), messages: r.messages.map((m, i) => ({ ...m, question: questions[i]?.question })) }, item);
       return { ok: true };
     }
-    const htmls = formatAskCardMessages(questions, { title, asker, project: ab.projectName, footer: escapeHtml(LINES.waitingOnMac) });
+    const htmls = formatAskCardMessages(questions, { title, asker, project: ab.projectName, lang: langOf(ab), footer: escapeHtml(LINES[langOf(ab)].waitingOnMac) });
     remember(item.id, { ab, messages: (await plain(hub, ab, htmls)).map((m, i) => ({ ...m, question: questions[i]?.question })) }, item);
     return { ok: true };
   }
-  const line = `✋ ${who || 'Bir ekip üyesi'} seni bekliyor${item.ownerText ? `: ${item.ownerText}` : ''}`;
-  remember(item.id, { ab, messages: await plain(hub, ab, [escapeHtml(`${redactSecrets(line)}\n${LINES.waitingOnMac}`)]) }, item);
+  const line = `✋ ${ASK_LINES[langOf(ab)].waits(who || ASK_LINES[langOf(ab)].aMember)}${item.ownerText ? `: ${item.ownerText}` : ''}`;
+  remember(item.id, { ab, messages: await plain(hub, ab, [escapeHtml(`${redactSecrets(line)}\n${LINES[langOf(ab)].waitingOnMac}`)]) }, item);
   return { ok: true };
 }
 
@@ -708,28 +744,28 @@ export { shownWhole } from './hub.js';
 
 /** A permission's card: Allow only when the command is shown whole (else Reddet and the Mac line),
  *  the command drawn with its hidden characters as visible escapes. */
-function permissionCard(lead: string, tool: string, command: string, offered: readonly GrantSize[], who: string | null, offer: GrantOffer | undefined): { html: string; rows: string[][]; choices: string[] } {
+function permissionCard(lead: string, tool: string, command: string, offered: readonly GrantSize[], who: string | null, offer: GrantOffer | undefined, lang: RoomLang): { html: string; rows: string[][]; choices: string[] } {
   const whole = shownWhole(command);
   const sizes: GrantSize[] = whole ? [...offered] : [];
-  const { rows, choices } = allowRows(sizes, who, 'deny');
-  const html = `🔐 ${lead}İzin istiyor: <b>${escapeHtml(tool)}</b>\n<pre>${escapeHtml(visibleCommand(command))}</pre>${whole ? ruleLine(offer, sizes) : `\n${escapeHtml(NOT_SHOWN_WHOLE_LINE)}`}`;
+  const { rows, choices } = allowRows(sizes, who, 'deny', lang);
+  const html = `🔐 ${lead}${PERMISSION_ASKS[lang]}: <b>${escapeHtml(tool)}</b>\n<pre>${escapeHtml(visibleCommand(command))}</pre>${whole ? ruleLine(offer, sizes, lang) : `\n${escapeHtml(NOT_SHOWN_WHOLE_LINE[lang])}`}`;
   return { html, rows, choices };
 }
 
 /** Two rows of two: the sizes offered, then the closing choice. `choices` maps a tap's index. */
-export function allowRows(sizes: readonly GrantSize[], who: string | null, last: 'deny' | 'not_needed'): { rows: string[][]; choices: string[] } {
-  const label = (z: GrantSize) => (z === 'once' ? 'İzin ver (bir kez)' : z === 'job' ? 'Bu iş için hep' : `${(who || 'Üye').slice(0, 30)} için hep`);
-  const flat = [...sizes.filter((z) => z !== 'member' || !!who).map((z) => ({ label: label(z), choice: z as string })), { label: last === 'deny' ? 'Reddet' : 'Gerek yok', choice: last }];
+export function allowRows(sizes: readonly GrantSize[], who: string | null, last: 'deny' | 'not_needed', lang: RoomLang): { rows: string[][]; choices: string[] } {
+  const label = (z: GrantSize) => (z === 'once' ? ALLOW_LABELS[lang].once : z === 'job' ? ALLOW_LABELS[lang].job : ALLOW_LABELS[lang].member((who || ALLOW_LABELS[lang].aMember).slice(0, 30)));
+  const flat = [...sizes.filter((z) => z !== 'member' || !!who).map((z) => ({ label: label(z), choice: z as string })), { label: last === 'deny' ? ALLOW_LABELS[lang].deny : ALLOW_LABELS[lang].notNeeded, choice: last }];
   const rows: string[][] = [];
   for (let i = 0; i < flat.length; i += 2) rows.push(flat.slice(i, i + 2).map((x) => x.label));
   return { rows, choices: flat.map((x) => x.choice) };
 }
 
 /** The rule an always choice writes, in the message itself (what a tap allows is what he read). */
-function ruleLine(offer: GrantOffer | undefined, sizes: readonly GrantSize[], whyOnce = false): string {
+function ruleLine(offer: GrantOffer | undefined, sizes: readonly GrantSize[], lang: RoomLang, whyOnce = false): string {
   // A permission that can only be allowed once reads as it always did; a refused call says why.
-  if (!offer || sizes.length < 2) return whyOnce && offer?.onceOnlyReason ? `\n<i>${escapeHtml(offer.onceOnlyReason)}</i>` : '';
-  return `${offer.rule ? `\nKural: <code>${escapeHtml(visibleCommand(offer.rule).slice(0, 300))}</code>` : ''}${offer.notChecked ? `\n<i>${escapeHtml(offer.notChecked)}</i>` : ''}`;
+  if (!offer || sizes.length < 2) return whyOnce && offer?.onceOnlyReason ? `\n<i>${escapeHtml(grantLineIn(offer.onceOnlyReason, lang))}</i>` : '';
+  return `${offer.rule ? `\n${ASK_LINES[lang].rule}: <code>${escapeHtml(visibleCommand(offer.rule).slice(0, 300))}</code>` : ''}${offer.notChecked ? `\n<i>${escapeHtml(grantLineIn(offer.notChecked, lang))}</i>` : ''}`;
 }
 
 async function buttons2(hub: TelegramHub, ab: ActiveBinding, html: string, rows: string[][], rec: Parameters<TelegramHub['sendButtons']>[3], data: Obj): Promise<CopyMessage> {
@@ -745,10 +781,10 @@ async function sendAllowCard(hub: TelegramHub, ab: ActiveBinding, item: SuperQue
   const r = o.refusal;
   const lead = o.who ? `${escapeHtml(o.who.slice(0, 60))} · ` : '';
   const shown = r.whole && shownWhole(r.input);
-  const head = `⛔ ${lead}Reddedildi: <b>${escapeHtml(r.tool)}</b>`;
+  const head = `⛔ ${lead}${ASK_LINES[langOf(ab)].refused}: <b>${escapeHtml(r.tool)}</b>`;
   if (!shown) {
-    const html = `${head}\n<pre>${escapeHtml(visibleCommand(r.input).slice(0, 300))}…</pre>\n${escapeHtml(NOT_SHOWN_WHOLE_LINE)}`;
-    const m = await buttons2(hub, ab, html, [['Gerek yok']], { kind: 'permission', sessionId: item.sessionId, singleUse: true },
+    const html = `${head}\n<pre>${escapeHtml(visibleCommand(r.input).slice(0, 300))}…</pre>\n${escapeHtml(NOT_SHOWN_WHOLE_LINE[langOf(ab)])}`;
+    const m = await buttons2(hub, ab, html, [[ALLOW_LABELS[langOf(ab)].notNeeded]], { kind: 'permission', sessionId: item.sessionId, singleUse: true },
       { ...(o.data ?? {}), queue: true, item: item.id, itemKind: o.data ? 'member' : 'refusal', refusal: true, choices: ['not_needed'] });
     remember(item.id, { ab, messages: [m] }, item);
     return { ok: true };
@@ -756,10 +792,10 @@ async function sendAllowCard(hub: TelegramHub, ab: ActiveBinding, item: SuperQue
   const sizes = o.offer ? o.offer.sizes : (['once'] as GrantSize[]);
   // A built-in safety check no Allow can lift: the one choice that works, asking for a rewrite.
   const { rows, choices } = o.offer?.rewrite
-    ? { rows: [['Yeniden yazsın', 'Gerek yok']], choices: ['rewrite', 'not_needed'] }
-    : allowRows(sizes, o.who, 'not_needed');
+    ? { rows: [[ASK_LINES[langOf(ab)].rewrite, ALLOW_LABELS[langOf(ab)].notNeeded]], choices: ['rewrite', 'not_needed'] }
+    : allowRows(sizes, o.who, 'not_needed', langOf(ab));
   const why = r.reason ? `\n${escapeHtml(redactSecrets(r.reason).slice(0, 300))}` : '';
-  const html = `${head}${why}\n<pre>${escapeHtml(visibleCommand(r.input))}</pre>${ruleLine(o.offer, sizes, true)}`;
+  const html = `${head}${why}\n<pre>${escapeHtml(visibleCommand(r.input))}</pre>${ruleLine(o.offer, sizes, langOf(ab), true)}`;
   const m = await buttons2(hub, ab, html, rows, { kind: 'permission', sessionId: item.sessionId, singleUse: true },
     { ...(o.data ?? {}), queue: true, item: item.id, itemKind: o.data ? 'member' : 'refusal', refusal: true, choices, shown: shownKeyOf(r.tool, r.input) });
   remember(item.id, { ab, messages: [m] }, item);
@@ -796,7 +832,7 @@ async function onChildAsking(hub: TelegramHub, entry: ChatEntry): Promise<void> 
     const job = s.children[entry.sessionId]?.brief ? `${escapeHtml(s.children[entry.sessionId].brief.slice(0, 60))} · ` : '';
     const command = pq.fullText ?? pq.text;
     // Main's own crew has no member: "for this job" at most (`who` null drops the member size).
-    const { html, rows, choices } = permissionCard(job, pq.toolName, command, item.offer?.sizes ?? ['once'], null, item.offer);
+    const { html, rows, choices } = permissionCard(job, pq.toolName, command, item.offer?.sizes ?? ['once'], null, item.offer, langOf(ab));
     const shownCall = itemCall(pq);
     const m = await buttons2(hub, ab, html, rows,
       { kind: 'permission', requestId: pq.requestId, sessionId: entry.sessionId, singleUse: true },
@@ -810,7 +846,7 @@ async function onChildAsking(hub: TelegramHub, entry: ChatEntry): Promise<void> 
 async function onQueueButton(hub: TelegramHub, ab: ActiveBinding, rec: ButtonRecord & { data?: Obj }, idx: number): Promise<string | null> {
   const d = rec.data ?? {};
   const root = ab.contextRoot;
-  if (!root) return LINES.stale;
+  if (!root) return LINES[langOf(ab)].stale;
   // A tap's choice: what the card listed at that index (two rows of two), else the old two buttons.
   const choices = Array.isArray(d.choices) ? (d.choices as string[]) : null;
   const choice = choices ? choices[idx] : idx === 0 ? 'once' : 'deny';
@@ -822,7 +858,7 @@ async function onQueueButton(hub: TelegramHub, ab: ActiveBinding, rec: ButtonRec
     if (rec.kind === 'permission') return answerMemberPick(hub, ab, String(d.item), { kind: 'permission', allow: !!size, ...(size ? { size } : {}), ...shownKey });
     const labels = Array.isArray(d.labels) ? (d.labels as string[]) : [];
     const label = labels[idx];
-    if (typeof label !== 'string') return LINES.stale;
+    if (typeof label !== 'string') return LINES[langOf(ab)].stale;
     const question = String(d.question ?? '');
     const questions = Array.isArray(d.questions) ? (d.questions as { question: string }[]) : [{ question }];
     return answerMemberPick(hub, ab, String(d.item), { kind: 'question', questions, picked: { [question]: label } });
@@ -830,27 +866,27 @@ async function onQueueButton(hub: TelegramHub, ab: ActiveBinding, rec: ButtonRec
   // A refused call of main's own crew (K2): Allow once / for this job, or not needed.
   if (rec.kind === 'permission' && d.itemKind === 'refusal') {
     const r = await answerOwnerItem(root, { record: 'main', item: String(d.item), via: 'telegram', answer: choice === 'rewrite' ? { kind: 'refusal', action: 'rewrite' } : { kind: 'refusal', action: size ? 'allow' : 'not_needed', ...(size ? { size } : {}) }, ...shownKey });
-    return pickLine(r, sizeLine(size ?? 'not_needed'));
+    return pickLine(r, sizeLine(size ?? 'not_needed', langOf(ab)), langOf(ab));
   }
   if (rec.kind === 'permission') {
     const r = await answerOwnerItem(root, { record: 'main', item: String(d.item), via: 'telegram', answer: { kind: 'permission', behavior: size ? 'allow' : 'deny', ...(size ? { size } : {}) }, ...shownKey });
-    if (!r.ok && r.error === 'already_answered') return LINES.stale;
-    return pickLine(r, sizeLine(size ?? 'deny'));
+    if (!r.ok && r.error === 'already_answered') return LINES[langOf(ab)].stale;
+    return pickLine(r, sizeLine(size ?? 'deny', langOf(ab)), langOf(ab));
   }
   const labels = Array.isArray(d.labels) ? (d.labels as string[]) : [];
   const label = labels[idx];
-  if (typeof label !== 'string') return LINES.stale;
+  if (typeof label !== 'string') return LINES[langOf(ab)].stale;
   const question = String(d.question ?? '');
   if (d.itemKind === 'question') {
     const picked = buildQuestionPicks([{ question, options: labels.map((l) => ({ label: l })) }], { [question]: [label] });
     const r = await answerChildQuestion(root, 'main', { item: String(d.item), requestId: String(rec.requestId), picked });
-    if (!r.ok) return r.error === 'no_window' ? LINES.waitingOnMac : LINES.stale;
+    if (!r.ok) return r.error === 'no_window' ? LINES[langOf(ab)].waitingOnMac : LINES[langOf(ab)].stale;
     return `✓ ${label}`;
   }
   // The Super's own ask: still open? Then its answer is an owner turn under a Telegram ref.
   const s = await readSuperState(root);
   const item = s.queue.find((q) => q.id === d.item && q.kind === 'ask' && q.state !== 'done');
-  if (!item || !s.enabled || !s.session) return LINES.stale;
+  if (!item || !s.enabled || !s.session) return LINES[langOf(ab)].stale;
   const questions = Array.isArray(d.questions) ? (d.questions as { question: string }[]) : [{ question }];
   const text = superAnswerText(item, questions, { [question]: label });
   // A step card (K4): his authorised tap is recorded on the card by the server before its text
@@ -894,7 +930,7 @@ async function sendOwnerCard(hub: TelegramHub, ab: ActiveBinding, item: SuperQue
     const s = await readSuperState(ab.contextRoot).catch(() => null);
     job = s?.children?.[h.childId]?.brief?.trim() ?? '';
   }
-  const lead = `✋ ${escapeHtml(redactSecrets(job.slice(0, 80) || 'Bir iş'))} seni bekliyor`;
+  const lead = `✋ ${escapeHtml(ASK_LINES[langOf(ab)].waits(redactSecrets(job.slice(0, 80)) || null))}`;
   // A run card: ▶ Çalıştır when it can be shown whole, as written, in a proven folder (the button
   // keeps that folder and the command's hash: the press runs exactly them or nothing).
   const got = h.spec.type === 'run'
@@ -903,13 +939,13 @@ async function sendOwnerCard(hub: TelegramHub, ab: ActiveBinding, item: SuperQue
   const offer = got && !('none' in got) ? got : null;
   const none = got && 'none' in got ? got.none : null;
   // Each card without Run says its own reason: a command it cannot show, a folder not proven, else the Mac.
-  const line = h.spec.type !== 'run' ? OWNER_CARD_TELEGRAM_LINE[h.spec.type]
-    : offer ? OWNER_CARD_TELEGRAM_LINE.run
-      : none === 'not_showable' ? OWNER_CARD_TELEGRAM_RUN_MAC_LINE : none === 'no_folder' ? RUN_LINES.noFolder : RUN_LINES.childMacOnly;
-  const html = [lead, ownerCardLineHtml(h.spec), ...(offer ? [`Klasör: <code>${escapeHtml(offer.folder)}</code>`] : []), escapeHtml(line)].join('\n');
+  const line = h.spec.type !== 'run' ? OWNER_CARD_TELEGRAM_LINE[langOf(ab)][h.spec.type]
+    : offer ? OWNER_CARD_TELEGRAM_LINE[langOf(ab)].run
+      : none === 'not_showable' ? OWNER_CARD_TELEGRAM_RUN_MAC_LINE[langOf(ab)] : none === 'no_folder' ? RUN_LINES[langOf(ab)].noFolder : RUN_LINES[langOf(ab)].childMacOnly;
+  const html = [lead, ownerCardLineHtml(h.spec), ...(offer ? [`${ASK_LINES[langOf(ab)].folder}: <code>${escapeHtml(offer.folder)}</code>`] : []), escapeHtml(line)].join('\n');
   const rows = offer
-    ? [[OWNER_CARD_RUN_LABEL], [OWNER_CARD_REMIND_LABEL], [OWNER_CARD_NOT_NEEDED_LABEL]]
-    : [[OWNER_CARD_REMIND_LABEL], [OWNER_CARD_NOT_NEEDED_LABEL]];
+    ? [[OWNER_CARD_SAYS[langOf(ab)].run], [OWNER_CARD_SAYS[langOf(ab)].remind], [OWNER_CARD_SAYS[langOf(ab)].notNeeded]]
+    : [[OWNER_CARD_SAYS[langOf(ab)].remind], [OWNER_CARD_SAYS[langOf(ab)].notNeeded]];
   const data: Obj = offer
     ? { item: item.id, choices: ['run', 'remind', 'not_needed'], cmdHash: offer.cmdHash, root: offer.root }
     : { item: item.id, choices: ['remind', 'not_needed'] };
@@ -930,27 +966,27 @@ function openCardItem(queue: readonly SuperQueueItem[], itemId: string, rec: But
  *  message from before `choices` reads its two buttons by index. */
 async function onOwnerCardButton(ab: ActiveBinding, rec: ButtonRecord & { data?: Obj }, idx: number): Promise<string | null> {
   const root = ab.contextRoot;
-  if (ab.target !== 'super' || ab.disabled || !root) return LINES.stale;
+  if (ab.target !== 'super' || ab.disabled || !root) return LINES[langOf(ab)].stale;
   const itemId = String(rec.data?.item ?? '');
   const choices = Array.isArray(rec.data?.choices) ? rec.data.choices as string[] : ['remind', 'not_needed'];
   const choice = choices[idx];
   const s = await readSuperState(root).catch(() => null);
-  if (!s?.enabled || !openCardItem(s.queue, itemId, rec)) return LINES.stale;
+  if (!s?.enabled || !openCardItem(s.queue, itemId, rec)) return LINES[langOf(ab)].stale;
   if (choice === 'remind') {
     const got = { marked: false };
     await updateSuperState(root, (draft) => {
       const q = openCardItem(draft.queue, itemId, rec);
       if (q) { q.remindAt = Date.now(); got.marked = true; }
     });
-    return got.marked ? OWNER_CARD_REMIND_DONE : LINES.stale;
+    return got.marked ? OWNER_CARD_SAYS[langOf(ab)].remindDone : LINES[langOf(ab)].stale;
   }
   if (choice === 'not_needed') {
     const l = ownerCardLookup(rec.sessionId ?? '', rec.cardRef ?? '');
-    if (!l || !(await closeOwnerItemForCard(l, 'not_needed'))) return LINES.stale;
+    if (!l || !(await closeOwnerItemForCard(l, 'not_needed'))) return LINES[langOf(ab)].stale;
     dropOwnerReceipts(l.target, { cardRef: l.handle.cardRef });
-    return OWNER_CARD_NOT_NEEDED_DONE;
+    return OWNER_CARD_SAYS[langOf(ab)].notNeededDone;
   }
-  return LINES.stale;
+  return LINES[langOf(ab)].stale;
 }
 
 /**
@@ -961,10 +997,12 @@ async function onOwnerCardButton(ab: ActiveBinding, rec: ButtonRecord & { data?:
 export async function remindMarkedCards(hub: TelegramHub): Promise<number> {
   const names: string[] = [];
   let link: string | null = null;
+  let lang: RoomLang | null = null;
   for (const ab of [...hub.active.values()]) {
     if (ab.target !== 'super' || ab.disabled || !ab.contextRoot) continue;
     const s = await readSuperState(ab.contextRoot).catch(() => null);
     if (!s?.queue.some((q) => q.remindAt && q.card)) continue;
+    lang ??= langOf(ab);
     const got = { session: null as string | null };
     await updateSuperState(ab.contextRoot, (draft) => {
       got.session = draft.session ?? null;
@@ -977,7 +1015,7 @@ export async function remindMarkedCards(hub: TelegramHub): Promise<number> {
     if (!link && got.session) { try { link = buildAppLink({ kind: 'session', vault: ab.projectName, claudeId: got.session }); } catch { link = null; } }
   }
   if (!names.length) return 0;
-  postOwnerCardRemind(OWNER_CARD_REMIND_TITLE, names.join(' · ').slice(0, 300), link);
+  postOwnerCardRemind(OWNER_CARD_SAYS[lang ?? 'en'].remindTitle, names.join(' · ').slice(0, 300), link);
   return names.length;
 }
 

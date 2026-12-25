@@ -706,14 +706,14 @@ describe('speech only while the switch is on', () => {
     const off = await openSession('super', false);
     off.s.armSpoken('Görevlerimi göster');
     off.s.send('Görevlerimi göster');
-    expect(userFrames(off.ws).at(-1)).toEqual({ type: 'user', text: 'Görevlerimi göster' });
+    expect(userFrames(off.ws).at(-1)).toEqual({ type: 'user', text: 'Görevlerimi göster', sayId: expect.any(String) });
     off.s.dispose();
     vi.resetModules();
 
     const on = await openSession('super', true);
     on.s.armSpoken('Görevlerimi göster');
     on.s.send('Görevlerimi göster');
-    expect(userFrames(on.ws).at(-1)).toEqual({ type: 'user', text: 'Görevlerimi göster', voice: true });
+    expect(userFrames(on.ws).at(-1)).toEqual({ type: 'user', text: 'Görevlerimi göster', voice: true, sayId: expect.any(String) });
     on.s.dispose();
   });
 });

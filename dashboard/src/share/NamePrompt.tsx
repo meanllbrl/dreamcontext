@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { words } from './words';
 
 /**
  * "Adın ne?" (wb-paylasim-yetki D2, frame g-name): asked once per guest session, at the first
@@ -31,21 +32,20 @@ export function NamePrompt({ onSubmit, onCancel, error, initial = '' }: {
   return (
     <div className="sv-dim" role="presentation">
       <form className="sv-modal" role="dialog" aria-modal="true" aria-labelledby="sv-name-title" onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Escape' && onCancel) { e.preventDefault(); e.stopPropagation(); onCancel(); } }}>
-        <h2 id="sv-name-title">Adın ne?</h2>
-        <p className="sv-muted">Yorumlarında ve değişikliklerinde görünecek. Yalnız bu link için.</p>
+        <h2 id="sv-name-title">{words().nameTitle}</h2>
+        <p className="sv-muted">{words().nameLine}</p>
         <input
           ref={input}
           className="sv-field"
           value={name}
           maxLength={NAME_MAX}
           autoComplete="given-name"
-          aria-label="Adın"
+          aria-label={words().nameLabel}
           aria-invalid={error ? true : undefined}
           onChange={(e) => setName(e.target.value)}
         />
         {error ? <p className="sv-error" role="alert">{error}</p> : null}
-        <button type="submit" className="sv-btn-primary" disabled={!trimmed || busy}>Devam</button>
-        <p className="sv-en" lang="en">Your name shows on your comments and changes, for this link only.</p>
+        <button type="submit" className="sv-btn-primary" disabled={!trimmed || busy}>{words().nameGo}</button>
       </form>
     </div>
   );

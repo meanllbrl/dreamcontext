@@ -39,7 +39,7 @@ children that finish fast. Verbs are in
    its animations and polling: it holds no job and nothing needs closing or switching off.
    Heavy steps run one at a time per checkout (each worktree has its own lock) and share the
    machine's slots: as many as cores and free RAM allow, 2 at load past the cores, 1 past
-   twice; short checks get 2 fast slots; hot or critical memory: ONE step
+   twice or when RAM is short; short checks get 2 fast slots; hot or critical memory: ONE step
    machine-wide (`machine.heat.heavyLimit`). Heat limits heavy STEPS, never children: keep
    delegating (§5).
 8. **Publish at once.** Wave 1 via `dreamcontext super delegate`; every later unit via

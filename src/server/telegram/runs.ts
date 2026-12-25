@@ -31,6 +31,7 @@
  * result reaches the child and his press closes what waited on it (delivery.ts). A run starts in
  * the card's working folder (K5).
  */
+import { both } from '../../lib/telegram/both.js';
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import { buildAppLink } from '../../lib/app-link.js';
@@ -47,42 +48,98 @@ import type { ButtonRecord } from '../../lib/telegram/contract.js';
 import { lastLine, relayLine, runOfSession, SECRET_PROMPT_RE, startRun, type Run } from '../runs/registry.js';
 import { setTelegramRunSink } from '../runs/delivery.js';
 import { LINES, shownWhole, type ActiveBinding, type TelegramHub } from './hub.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
+import { langOf } from '../rooms/owner-lang.js';
 
 type Obj = Record<string, unknown>;
 
-export const RUN_LINES = {
-  ask: '▶️ Bu komut Mac\'te çalıştırılsın mı?',
-  shell: 'Bir kabuk komutu olarak, kartın klasöründe çalışır.',
-  noButton: "Bu komutta görünmeyen ya da gizlenecek karakterler var; buradan çalıştırılamaz. Telefon sayfasından ya da Mac'ten çalıştır.",
-  changed: 'Kart değişti; yenisini gönderiyorum.',
-  busy: 'Bu sohbette zaten bir komut çalışıyor.',
-  started: (withheld: boolean) => (withheld ? '✓ Çalışıyor (çıktı ajana verilmeyecek)' : '✓ Çalışıyor'),
-  cancelled: '✗ İptal edildi',
-  running: '⏳ Çalışıyor…',
-  hidden: '⏳ Çalışıyor. Çıktı burada gösterilmiyor; telefon sayfasından görebilirsin.',
-  stopHint: 'Durdurmak için:',
-  stopped: '✓ Ctrl-C gönderildi',
-  exited: (code: number | null) => (code === null ? 'Bitti (çıkış kodu yok).' : `Bitti · exit ${code}`),
-  refused: "Bu yanıtı komuta yazamam (şifre ya da gizli bir şey istiyor olabilir); telefon linkinden gir.",
-  changedOutput: 'Çıktı değişti, tekrar bak.',
-  secretPrompt: 'Şifre istiyor: telefon linkinden gir.',
-  noPhone: "Telefon linki kapalı; /handsfree yazıp 'Telegram + telefon linki'ni seçersen bu kartın düğmesi çalışır.",
-  browser: "Mac'te tarayıcı açıldıysa giriş oradan yapılmalı.",
-  secret: (title: string, file: string) => `🔑 Şifre gerekiyor: ${title} → ${file}`,
-  secretHere: 'Şifreyi buraya yazma; kartın Şifreyi gir düğmesini kullan.',
-  checklist: (title: string) => `📋 ${title}`,
-  mcp: (names: string) => `🔌 Bağlanacak: ${names}`,
-  notHere: "Bu kart buradan çalıştırılamaz; Mac'te çalıştır.",
-  noFolder: "Kartın klasörü doğrulanamadı; Mac'ten çalıştır.",
-  /** The card's folder moved since the message: asked once more, in plain words, never as an error. */
-  folderAsk: (folder: string) => `Bu kart artık ${folder} klasöründe çalışacak. Emin misin?`,
-  folderAsked: 'Klasör değişti; onayını soruyorum.',
-  folderAskFailed: "Kartın klasörü değişti ama onay sorusu gönderilemedi; hiçbir şey çalışmadı. Kartı Mac'ten çalıştır.",
-  oldButton: "Bu düğme eski bir sürümden; hiçbir şey çalışmadı. Kartı Mac'te çalıştır.",
-  childChanged: "Kart değişti ya da kapandı; hiçbir şey çalışmadı. Mac'te karta bak.",
-  childNotHere: "Bu kart bu Super'in açık bir işine ait değil; hiçbir şey çalışmadı.",
-  childMacOnly: "Bu kartı Mac'te çalıştır.",
-} as const;
+export const RUN_LINES = both({
+  tr: {
+    openOnPhone: 'Telefonda aç',
+    runOnPhone: 'Telefonda çalıştır',
+    enterOnPhone: 'Telefonda gir',
+    enterSecret: 'Şifreyi gir',
+    runBtn: 'Çalıştır',
+    runPrivateBtn: 'Çalıştır, çıktıyı ajana verme',
+    cancelBtn: 'İptal',
+    keepOffBtn: 'Vazgeç',
+    folder: 'Klasör',
+    agentNote: 'Ajanın notu',
+    ask: '▶️ Bu komut Mac\'te çalıştırılsın mı?',
+    shell: 'Bir kabuk komutu olarak, kartın klasöründe çalışır.',
+    noButton: "Bu komutta görünmeyen ya da gizlenecek karakterler var; buradan çalıştırılamaz. Telefon sayfasından ya da Mac'ten çalıştır.",
+    changed: 'Kart değişti; yenisini gönderiyorum.',
+    busy: 'Bu sohbette zaten bir komut çalışıyor.',
+    started: (withheld: boolean): string => (withheld ? '✓ Çalışıyor (çıktı ajana verilmeyecek)' : '✓ Çalışıyor'),
+    cancelled: '✗ İptal edildi',
+    running: '⏳ Çalışıyor…',
+    hidden: '⏳ Çalışıyor. Çıktı burada gösterilmiyor; telefon sayfasından görebilirsin.',
+    stopHint: 'Durdurmak için:',
+    stopped: '✓ Ctrl-C gönderildi',
+    exited: (code: number | null) => (code === null ? 'Bitti (çıkış kodu yok).' : `Bitti · exit ${code}`),
+    refused: "Bu yanıtı komuta yazamam (şifre ya da gizli bir şey istiyor olabilir); telefon linkinden gir.",
+    changedOutput: 'Çıktı değişti, tekrar bak.',
+    secretPrompt: 'Şifre istiyor: telefon linkinden gir.',
+    noPhone: "Telefon linki kapalı; /handsfree yazıp 'Telegram + telefon linki'ni seçersen bu kartın düğmesi çalışır.",
+    browser: "Mac'te tarayıcı açıldıysa giriş oradan yapılmalı.",
+    secret: (title: string, file: string) => `🔑 Şifre gerekiyor: ${title} → ${file}`,
+    secretHere: 'Şifreyi buraya yazma; kartın Şifreyi gir düğmesini kullan.',
+    checklist: (title: string) => `📋 ${title}`,
+    mcp: (names: string) => `🔌 Bağlanacak: ${names}`,
+    notHere: "Bu kart buradan çalıştırılamaz; Mac'te çalıştır.",
+    noFolder: "Kartın klasörü doğrulanamadı; Mac'ten çalıştır.",
+    /** The card's folder moved since the message: asked once more, in plain words, never as an error. */
+    folderAsk: (folder: string) => `Bu kart artık ${folder} klasöründe çalışacak. Emin misin?`,
+    folderAsked: 'Klasör değişti; onayını soruyorum.',
+    folderAskFailed: "Kartın klasörü değişti ama onay sorusu gönderilemedi; hiçbir şey çalışmadı. Kartı Mac'ten çalıştır.",
+    oldButton: "Bu düğme eski bir sürümden; hiçbir şey çalışmadı. Kartı Mac'te çalıştır.",
+    childChanged: "Kart değişti ya da kapandı; hiçbir şey çalışmadı. Mac'te karta bak.",
+    childNotHere: "Bu kart bu Super'in açık bir işine ait değil; hiçbir şey çalışmadı.",
+    childMacOnly: "Bu kartı Mac'te çalıştır.",
+  },
+  en: {
+    openOnPhone: 'Open on the phone',
+    runOnPhone: 'Run on the phone',
+    enterOnPhone: 'Enter on the phone',
+    enterSecret: 'Enter the password',
+    runBtn: 'Run',
+    runPrivateBtn: "Run, don't give the agent the output",
+    cancelBtn: 'Cancel',
+    keepOffBtn: "Don't run",
+    folder: 'Folder',
+    agentNote: "The agent's note",
+    ask: '▶️ Run this command on the Mac?',
+    shell: "Runs as a shell command, in the card's folder.",
+    noButton: "This command has characters that are invisible or would be hidden, so it can't be run from here. Run it from the phone page or the Mac.",
+    changed: "The card changed; I'm sending the new one.",
+    busy: 'A command is already running in this chat.',
+    started: (withheld: boolean) => (withheld ? '✓ Running (the agent will not get the output)' : '✓ Running'),
+    cancelled: '✗ Cancelled',
+    running: '⏳ Running…',
+    hidden: '⏳ Running. The output is not shown here; you can see it on the phone page.',
+    stopHint: 'To stop it:',
+    stopped: '✓ Ctrl-C sent',
+    exited: (code: number | null) => (code === null ? 'Finished (no exit code).' : `Finished · exit ${code}`),
+    refused: "I can't type this answer into the command (it may be asking for a password or something secret); enter it from the phone link.",
+    changedOutput: 'The output changed, look again.',
+    secretPrompt: 'It asks for a password: enter it from the phone link.',
+    noPhone: "The phone link is off; write /handsfree and pick 'Telegram + phone link', and this card's button will work.",
+    browser: 'If a browser opened on the Mac, sign in there.',
+    secret: (title: string, file: string) => `🔑 Password needed: ${title} → ${file}`,
+    secretHere: "Don't write the password here; use the card's Enter password button.",
+    checklist: (title: string) => `📋 ${title}`,
+    mcp: (names: string) => `🔌 To connect: ${names}`,
+    notHere: "This card can't be run from here; run it on the Mac.",
+    noFolder: "The card's folder couldn't be verified; run it on the Mac.",
+    folderAsk: (folder: string) => `This card will now run in the ${folder} folder. Are you sure?`,
+    folderAsked: "The folder changed; I'm asking you to confirm.",
+    folderAskFailed: "The card's folder changed but the confirmation couldn't be sent; nothing ran. Run the card on the Mac.",
+    oldButton: 'This button is from an older version; nothing ran. Run the card on the Mac.',
+    childChanged: 'The card changed or closed; nothing ran. Look at the card on the Mac.',
+    childNotHere: "This card doesn't belong to an open job of this Super; nothing ran.",
+    childMacOnly: 'Run this card on the Mac.',
+  },
+});
 
 /** Characters a shown command may not hold (H3, I5): C0/C1, bidi and zero-width, and their kin. */
 // eslint-disable-next-line no-control-regex
@@ -115,17 +172,17 @@ type PressCheck = { ok: true; live: CardRecordEntry; root: string } | { ok: fals
  * (`cmdHash`) and still showable (`whole`: also short enough to show whole, for a child's card),
  * and the folder the message drew is the folder now (`pressRoot`). Anything else runs nothing.
  */
-async function checkPress(live: CardRecordEntry | null, cardRef: string, data: Obj | undefined, whole = false): Promise<PressCheck> {
+async function checkPress(live: CardRecordEntry | null, cardRef: string, data: Obj | undefined, whole: boolean, lang: RoomLang): Promise<PressCheck> {
   const newest = live ? newestCard(live.sessionId, 'run', live.id) : null;
   const spec = live?.kind === 'run' ? live.spec as RunViewSpec : undefined;
   if (!live || live.state !== 'open' || newest?.cardRef !== cardRef || !spec || sha(spec.command) !== data?.cmdHash
     || !commandShowable(spec.command) || (whole && !shownWhole(spec.command))) return { ok: false, changed: true };
   // The folder this message drew is the folder now, or nothing runs (end review r2).
   // A button from before this release drew no folder: say so plainly, never "folder changed".
-  if (typeof data?.root !== 'string' || !data.root) return { ok: false, line: RUN_LINES.oldButton };
+  if (typeof data?.root !== 'string' || !data.root) return { ok: false, line: RUN_LINES[lang].oldButton };
   const press = await pressRoot(live, data.root);
   if (!press.ok) {
-    if (press.why === 'no_folder' || !press.current) return { ok: false, line: RUN_LINES.noFolder };
+    if (press.why === 'no_folder' || !press.current) return { ok: false, line: RUN_LINES[lang].noFolder };
     // Moved: the caller asks once more with the folder it is now (dev 960fd4528), never runs.
     return { ok: false, moved: press.current.path, live, spec };
   }
@@ -247,11 +304,11 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
     return url ? { reply_markup: { inline_keyboard: [[{ text: label, url }]] } } : null;
   };
 
-  const sendPhoneLink = async (ab: ActiveBinding, rec: CardRecordEntry, line: string, label = 'Telefonda aç'): Promise<void> => {
+  const sendPhoneLink = async (ab: ActiveBinding, rec: CardRecordEntry, line: string, label: string = RUN_LINES[langOf(ab)].openOnPhone): Promise<void> => {
     const extra = phoneButton(rec, label);
     if (extra) await hub.send(ab, escapeHtml(line), extra).catch(() => {});
     // Loud: the agent waits on him here. The line's own leading emoji is dropped (the notice adds one).
-    else await hub.notice(ab, 'phone', `${line.replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, '')} ${RUN_LINES.noPhone}`, true);
+    else await hub.notice(ab, 'phone', `${line.replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, '')} ${RUN_LINES[langOf(ab)].noPhone}`, true);
   };
 
   /** Cards told once that their folder could not be proven (a retry announces it later). */
@@ -269,7 +326,7 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
         noFolderNoted.add(rec.cardRef);
         // Same cap as `announced`: the mark set never grows past it.
         if (noFolderNoted.size > 500) noFolderNoted.delete(noFolderNoted.values().next().value as string);
-        await hub.notice(ab, 'info', RUN_LINES.noFolder, true);
+        await hub.notice(ab, 'info', RUN_LINES[langOf(ab)].noFolder, true);
       }
       return false;
     }
@@ -277,19 +334,19 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
     noFolderNoted.delete(rec.cardRef);
     const folder = `${basename(root)}${spec.cwd ? ` · ${spec.cwd}` : ''}`;
     const parts = [
-      `<b>${escapeHtml(RUN_LINES.ask)}</b>`,
+      `<b>${escapeHtml(RUN_LINES[langOf(ab)].ask)}</b>`,
       // Redacted before the escape, as every Telegram text is: a secret never leaves in clear.
       `<pre>${escapeHtml(redactSecrets(spec.command))}</pre>`,
-      `Klasör: <code>${escapeHtml(folder)}</code>`,
-      escapeHtml(RUN_LINES.shell),
-      ...(spec.why ? [`Ajanın notu: ${escapeHtml(redactSecrets(spec.why))}`] : []),
+      `${RUN_LINES[langOf(ab)].folder}: <code>${escapeHtml(folder)}</code>`,
+      escapeHtml(RUN_LINES[langOf(ab)].shell),
+      ...(spec.why ? [`${RUN_LINES[langOf(ab)].agentNote}: ${escapeHtml(redactSecrets(spec.why))}`] : []),
     ];
     if (!commandShowable(spec.command)) {
-      await sendPhoneLink(ab, rec, RUN_LINES.noButton, 'Telefonda çalıştır');
+      await sendPhoneLink(ab, rec, RUN_LINES[langOf(ab)].noButton, RUN_LINES[langOf(ab)].runOnPhone);
       return true;
     }
     // The button keeps the folder this message DREW: the press runs there or nowhere (`pressRoot`).
-    await hub.sendButtons(ab, parts.join('\n'), [['Çalıştır'], ['Çalıştır, çıktıyı ajana verme'], ['İptal']], {
+    await hub.sendButtons(ab, parts.join('\n'), [[RUN_LINES[langOf(ab)].runBtn], [RUN_LINES[langOf(ab)].runPrivateBtn], [RUN_LINES[langOf(ab)].cancelBtn]], {
       kind: 'run', sessionId: rec.sessionId, cardRef: rec.cardRef, singleUse: true,
     }, { cmdHash: sha(spec.command), cardId: rec.id, root });
     return true;
@@ -300,10 +357,10 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
   const askFolder = async (ab: ActiveBinding, rec: CardRecordEntry, spec: RunViewSpec, root: string, withheld: boolean): Promise<void> => {
     const folder = `${basename(root)}${spec.cwd ? ` · ${spec.cwd}` : ''}`;
     const parts = [
-      `<b>${escapeHtml(RUN_LINES.folderAsk(folder))}</b>`,
+      `<b>${escapeHtml(RUN_LINES[langOf(ab)].folderAsk(folder))}</b>`,
       `<pre>${escapeHtml(redactSecrets(spec.command))}</pre>`,
     ];
-    await hub.sendButtons(ab, parts.join('\n'), [['Çalıştır'], ['Vazgeç']], {
+    await hub.sendButtons(ab, parts.join('\n'), [[RUN_LINES[langOf(ab)].runBtn], [RUN_LINES[langOf(ab)].keepOffBtn]], {
       kind: 'run', sessionId: rec.sessionId, cardRef: rec.cardRef, singleUse: true,
     }, { cmdHash: sha(spec.command), cardId: rec.id, root, withheld, confirm: true });
   };
@@ -311,15 +368,15 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
   const announceSecret = async (ab: ActiveBinding, rec: CardRecordEntry): Promise<void> => {
     const spec = rec.spec as SecretViewSpec;
     secretSessions.set(rec.sessionId, { key: ab.key, at: now() });
-    await sendPhoneLink(ab, rec, RUN_LINES.secret(spec.title, spec.file), 'Şifreyi gir');
+    await sendPhoneLink(ab, rec, RUN_LINES[langOf(ab)].secret(spec.title, spec.file), RUN_LINES[langOf(ab)].enterSecret);
   };
 
   /** A checklist or an MCP card: one plain line, done on the Mac (no phone link, no value). */
   const announceMacOnly = async (ab: ActiveBinding, rec: CardRecordEntry): Promise<void> => {
     const head = rec.kind === 'checklist'
-      ? RUN_LINES.checklist((rec.spec as ChecklistViewSpec).title)
-      : RUN_LINES.mcp((rec.spec as McpViewSpec).servers.join(', '));
-    const line = rec.kind === 'checklist' ? OWNER_CARD_TELEGRAM_LINE.checklist : OWNER_CARD_TELEGRAM_LINE.mcp;
+      ? RUN_LINES[langOf(ab)].checklist((rec.spec as ChecklistViewSpec).title)
+      : RUN_LINES[langOf(ab)].mcp((rec.spec as McpViewSpec).servers.join(', '));
+    const line = rec.kind === 'checklist' ? OWNER_CARD_TELEGRAM_LINE[langOf(ab)].checklist : OWNER_CARD_TELEGRAM_LINE[langOf(ab)].mcp;
     await hub.send(ab, `${escapeHtml(redactSecrets(head))}\n${escapeHtml(line)}`);
   };
 
@@ -356,8 +413,8 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
     if (o.timer) { clearTimeout(o.timer); o.timer = null; }
     const seq = o.run.seq();
     const body = o.run.withheld
-      ? escapeHtml(final ? RUN_LINES.exited(final.code) : RUN_LINES.hidden)
-      : `${final ? `<b>${escapeHtml(RUN_LINES.exited(final.code))}</b>\n` : ''}<pre>${escapeHtml(redactSecrets(o.run.textTail().slice(-OUTPUT_CHARS)) || '…')}</pre>`;
+      ? escapeHtml(final ? RUN_LINES[langOf(o.ab)].exited(final.code) : RUN_LINES[langOf(o.ab)].hidden)
+      : `${final ? `<b>${escapeHtml(RUN_LINES[langOf(o.ab)].exited(final.code))}</b>\n` : ''}<pre>${escapeHtml(redactSecrets(o.run.textTail().slice(-OUTPUT_CHARS)) || '…')}</pre>`;
     o.lastEditAt = now();
     await o.ab.transport.editMessageText(o.ab.binding.chatId, o.messageId, body).catch(() => {});
     o.editedSeq = seq;
@@ -371,8 +428,8 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
   };
 
   const followRun = async (ab: ActiveBinding, rec: CardRecordEntry, run: Run): Promise<void> => {
-    const sent = await hub.send(ab, escapeHtml(run.withheld ? RUN_LINES.hidden : RUN_LINES.running));
-    await hub.sendButtons(ab, escapeHtml(RUN_LINES.stopHint), [['Ctrl-C']], { kind: 'run', sessionId: rec.sessionId, cardRef: rec.cardRef, singleUse: false }, { ctrlC: true, runId: run.runId }).catch(() => '');
+    const sent = await hub.send(ab, escapeHtml(run.withheld ? RUN_LINES[langOf(ab)].hidden : RUN_LINES[langOf(ab)].running));
+    await hub.sendButtons(ab, escapeHtml(RUN_LINES[langOf(ab)].stopHint), [['Ctrl-C']], { kind: 'run', sessionId: rec.sessionId, cardRef: rec.cardRef, singleUse: false }, { ctrlC: true, runId: run.runId }).catch(() => '');
     const o: LiveOutput = { run, ab, messageId: sent.message_id, editedSeq: run.seq(), lastEditAt: 0, timer: null, promptNoted: false, browserNoted: false, off: [] };
     outputs.set(o.messageId, o);
     o.off.push(run.onOutput(() => {
@@ -380,11 +437,11 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
       const tail = run.textTail();
       if (!o.promptNoted && SECRET_PROMPT_RE.test(lastLine(tail))) {
         o.promptNoted = true;
-        void sendPhoneLink(ab, rec, RUN_LINES.secretPrompt, 'Telefonda gir');
+        void sendPhoneLink(ab, rec, RUN_LINES[langOf(ab)].secretPrompt, RUN_LINES[langOf(ab)].enterOnPhone);
       }
       if (!o.browserNoted && /https?:\/\/(?:localhost|127\.0\.0\.1)[:/]/.test(tail)) {
         o.browserNoted = true;
-        const t = setTimeout(() => { if (!run.ended()) void hub.notice(ab, 'info', RUN_LINES.browser, true); }, 5000);
+        const t = setTimeout(() => { if (!run.ended()) void hub.notice(ab, 'info', RUN_LINES[langOf(ab)].browser, true); }, 5000);
         t.unref?.();
       }
     }));
@@ -398,42 +455,42 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
   hub.extraButton = async (ab, rec: ButtonRecord & { data?: Obj }, idx) => {
     // A child's owner card names its Run among its `choices` (asks.ts); its other buttons are asks.ts's.
     if (rec.kind === 'owner-card' && Array.isArray(rec.data?.choices) && rec.data.choices[idx] === 'run') return pressChildRun(ab, rec);
-    if (rec.kind !== 'run') return prevButton ? prevButton(ab, rec, idx) : LINES.stale;
+    if (rec.kind !== 'run') return prevButton ? prevButton(ab, rec, idx) : LINES[langOf(ab)].stale;
     const sessionId = rec.sessionId ?? '';
     const cardRef = rec.cardRef ?? '';
     if (rec.data?.ctrlC === true) {
       const run = runOfSession(sessionId);
-      if (!run || run.cardRef !== cardRef || run.runId !== rec.data.runId || run.ended()) return LINES.stale;
+      if (!run || run.cardRef !== cardRef || run.runId !== rec.data.runId || run.ended()) return LINES[langOf(ab)].stale;
       run.interrupt();
-      return RUN_LINES.stopped;
+      return RUN_LINES[langOf(ab)].stopped;
     }
     // The folder-change ask (`confirm`) has two buttons: Çalıştır, Vazgeç; the card message three.
     const confirm = rec.data?.confirm === true;
-    if (confirm ? idx === 1 : idx === 2) return RUN_LINES.cancelled;
+    if (confirm ? idx === 1 : idx === 2) return RUN_LINES[langOf(ab)].cancelled;
     const withheld = confirm ? rec.data?.withheld === true : idx === 1;
     // G1 (K4): Run only for the bound Super's OWN card (main's, or a member's own Super on its
     // bot), through this very binding; never a child's card
     // (an owner item stands for it: its own message carries its Run, `pressChildRun`).
     const own = hub.bindingOfSession(sessionId);
-    if (!own || own.key !== ab.key || ownerCardLookup(sessionId, cardRef)) return RUN_LINES.notHere;
+    if (!own || own.key !== ab.key || ownerCardLookup(sessionId, cardRef)) return RUN_LINES[langOf(ab)].notHere;
     const live = getCard(sessionId, cardRef);
-    const check = await checkPress(live, cardRef, rec.data);
+    const check = await checkPress(live, cardRef, rec.data, false, langOf(ab));
     if (!check.ok) {
       // Moved: ask once more with the folder it is now. Its Çalıştır runs THERE (that folder is
       // its button's root) or, moved again, asks again; nothing runs from this tap.
       if ('moved' in check) {
-        void askFolder(ab, check.live, check.spec, check.moved, withheld).catch(() => hub.notice(ab, 'info', RUN_LINES.folderAskFailed, true).catch(() => {}));
-        return RUN_LINES.folderAsked;
+        void askFolder(ab, check.live, check.spec, check.moved, withheld).catch(() => hub.notice(ab, 'info', RUN_LINES[langOf(ab)].folderAskFailed, true).catch(() => {}));
+        return RUN_LINES[langOf(ab)].folderAsked;
       }
       if (!check.changed) return check.line;
       const fresh = live ? newestCard(sessionId, 'run', live.id) : null;
       if (fresh && fresh.state === 'open' && fresh.cardRef !== cardRef) void announceRun(ab, fresh).catch(() => {});
-      return RUN_LINES.changed;
+      return RUN_LINES[langOf(ab)].changed;
     }
     const run = startRun(sessionId, cardRef, 'telegram', { withheld, root: check.root });
-    if ('refused' in run) return run.refused === 'busy' ? RUN_LINES.busy : run.refused === 'closed' ? LINES.stale : LINES.waitingOnMac;
+    if ('refused' in run) return run.refused === 'busy' ? RUN_LINES[langOf(ab)].busy : run.refused === 'closed' ? LINES[langOf(ab)].stale : LINES[langOf(ab)].waitingOnMac;
     void followRun(ab, check.live, run).catch(() => { /* the run goes on; its report still arrives */ });
-    return RUN_LINES.started(withheld);
+    return RUN_LINES[langOf(ab)].started(withheld);
   };
 
   /**
@@ -447,15 +504,15 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
     const sessionId = rec.sessionId ?? '';
     const cardRef = rec.cardRef ?? '';
     const owned = await childCardOwnership(ab, String(rec.data?.item ?? ''), sessionId, cardRef);
-    if (owned !== 'ok') return owned === 'closed' ? RUN_LINES.childChanged : RUN_LINES.childNotHere;
+    if (owned !== 'ok') return owned === 'closed' ? RUN_LINES[langOf(ab)].childChanged : RUN_LINES[langOf(ab)].childNotHere;
     const { rec: live } = resolveCardRecord(sessionId, cardRef);
-    const check = await checkPress(live, cardRef, rec.data, true);
+    const check = await checkPress(live, cardRef, rec.data, true, langOf(ab));
     // A child's card whose folder moved: its folder question is the Mac's (the confirm button serves the Super's own card only).
-    if (!check.ok) return 'moved' in check ? RUN_LINES.childMacOnly : check.changed ? RUN_LINES.childChanged : check.line;
+    if (!check.ok) return 'moved' in check ? RUN_LINES[langOf(ab)].childMacOnly : check.changed ? RUN_LINES[langOf(ab)].childChanged : check.line;
     const run = startRun(sessionId, cardRef, 'telegram', { root: check.root });
-    if ('refused' in run) return run.refused === 'busy' ? RUN_LINES.busy : run.refused === 'closed' ? RUN_LINES.childChanged : LINES.waitingOnMac;
+    if ('refused' in run) return run.refused === 'busy' ? RUN_LINES[langOf(ab)].busy : run.refused === 'closed' ? RUN_LINES[langOf(ab)].childChanged : LINES[langOf(ab)].waitingOnMac;
     void followRun(ab, check.live, run).catch(() => { /* the run goes on; its report still arrives */ });
-    return RUN_LINES.started(false);
+    return RUN_LINES[langOf(ab)].started(false);
   };
 
   const prevHook = hub.messageHook;
@@ -469,9 +526,9 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
       const r = await relayLine(o.run, msg.text, o.editedSeq);
       if (r.ok) return true;
       const rec = getCard(o.run.sessionId, o.run.cardRef);
-      if (r.why === 'output_changed') { await editOutput(o); await hub.notice(ab, 'info', RUN_LINES.changedOutput); return true; }
-      if (rec) await sendPhoneLink(ab, rec, RUN_LINES.refused, 'Telefonda gir');
-      else await hub.notice(ab, 'access', RUN_LINES.refused, true);
+      if (r.why === 'output_changed') { await editOutput(o); await hub.notice(ab, 'info', RUN_LINES[langOf(ab)].changedOutput); return true; }
+      if (rec) await sendPhoneLink(ab, rec, RUN_LINES[langOf(ab)].refused, RUN_LINES[langOf(ab)].enterOnPhone);
+      else await hub.notice(ab, 'access', RUN_LINES[langOf(ab)].refused, true);
       return true;
     }
     // A pasted secret while a secret card waits: it still goes on as a normal turn (never
@@ -482,7 +539,7 @@ export function wireRunCards(hub: TelegramHub, deps: RunCardsDeps): () => void {
       const t = now();
       for (const [sid, s] of secretSessions) {
         if (t - s.at > SECRET_REMINDER_MS || !openCards(sid, 'secret').length) { secretSessions.delete(sid); continue; }
-        if (s.key === ab.key) { await hub.notice(ab, 'access', RUN_LINES.secretHere, true); break; }
+        if (s.key === ab.key) { await hub.notice(ab, 'access', RUN_LINES[langOf(ab)].secretHere, true); break; }
       }
     }
     return false;

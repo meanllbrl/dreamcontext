@@ -1,12 +1,13 @@
 import { Fragment, useMemo, useRef, type ReactNode } from 'react';
 import { useSeenPosts, type SeenItem } from '../../hooks/useSeenPosts';
 import { useI18n } from '../../context/I18nContext';
-import { ThreadFace, ThreadPostMessage, type ThreadRowAuthor } from './ThreadMessage';
+import { ThreadFace, ThreadPostMessage, type ThreadRowActions, type ThreadRowAuthor } from './ThreadMessage';
 import {
   channelDisplay, handedLine, hhmm, initials, isHidden, kindLabel, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
-  firstUnreadRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply,
+  justSentRef, newLineRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply, type QuestionState,
 } from './threadsModel';
 import { useUnreadLanding } from '../../hooks/useChatScroller';
+import { SelectionScope } from '../sleepy/chat/SelectionBar';
 
 /** A Threads author as a row's face and words (pure). */
 export function threadRowAuthor(author: FeedAuthor, project: string, t: (k: string) => string): ThreadRowAuthor {
@@ -14,9 +15,9 @@ export function threadRowAuthor(author: FeedAuthor, project: string, t: (k: stri
 }
 
 /** A post's footer: "Priority · Needs your yes · #engineering", then the replies line. */
-export function PostFooter({ post, channels, onOpen }: { post: FeedPost; channels: readonly ChannelSummary[]; onOpen(): void }) {
+export function PostFooter({ post, channels, onOpen, question }: { post: FeedPost; channels: readonly ChannelSummary[]; onOpen(): void; question?: QuestionState }) {
   const { t, locale } = useI18n();
-  const kind = kindLabel(post.postKind, t);
+  const kind = kindLabel(post.postKind, t, question);
   const channel = postChannel(post, channels);
   const owner = ownerAuthor(post, t);
   const foot = replyFoot(post, owner.name);
@@ -29,7 +30,7 @@ export function PostFooter({ post, channels, onOpen }: { post: FeedPost; channel
   };
   const parts: ReactNode[] = [];
   if (post.priority === 'priority') parts.push(<span key="p" className="th-pri" data-testid="threads-post-priority">{t('threads.priority')}</span>);
-  if (kind) parts.push(<span key="k">{kind}</span>);
+  if (kind) parts.push(<span key="k" data-testid="threads-post-kind">{kind}</span>);
   if (channel) parts.push(<span key="c">#{channelDisplay(channel.name)}</span>);
   return (
     <>
@@ -84,7 +85,7 @@ function OwnerSent({ post }: { post: FeedPost }) {
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0 }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, resumed = false, ownsComposer = false, onComment, sentRef = null, questions, actionsOf }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -96,7 +97,8 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   error?: boolean;
   intro?: ReactNode;
   empty: string;
-  /** The channel's own message box (`ChannelComposer`); absent (an archived channel): the note bar. */
+  /** The channel's own message box (`ChannelComposer`); absent (an archived channel): the note bar;
+   *  null: neither (the phone tab's Unreads). */
   composer?: ReactNode;
   /** An Unreads-only list: rows he saw here stay (read) until he leaves the view. */
   holdSeen?: boolean;
@@ -108,6 +110,18 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   watching?: boolean;
   /** Bumped each time Threads is opened again: this view's own state starts fresh. */
   viewEpoch?: number;
+  /** This opening brings him back from another page: the place and the rows held are as he left them. */
+  resumed?: boolean;
+  /** The computer's column: the box under the list may grow to half of it. */
+  ownsComposer?: boolean;
+  /** Comment on selected words of a post: opens its thread with the quote in the box. */
+  onComment?(ref: string, who: string, at: string, selected: string): void;
+  /** The message he just sent from the box below: the feed goes to it once it is in the list. */
+  sentRef?: string | null;
+  /** Where each question stands (`questionStates` over the whole feed). */
+  questions?: ReadonlyMap<string, QuestionState>;
+  /** The phone tab: a row's swipe and long press. */
+  actionsOf?(post: FeedPost): ThreadRowActions;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -117,12 +131,14 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   const seenRefs = useRef(new Set<string>());
   const held = useRef(new Map<string, FeedPost>());
   const newRef = useRef<string | null>(null);
+  const sentBefore = useRef(sentRef);
   const epochRef = useRef(viewEpoch);
   if (epochRef.current !== viewEpoch) {
     epochRef.current = viewEpoch;
-    seenRefs.current.clear();
-    held.current.clear();
+    if (!resumed) seenRefs.current.clear();
+    if (!resumed) held.current.clear();
     newRef.current = null;
+    if (!resumed) sentBefore.current = sentRef;
   }
   // Seen on screen = read (no click): the unread rows in view long enough go read in one batch.
   useSeenPosts(scrollRef, onSeen && watching ? unreadSignature(posts) : '', (batch: SeenItem[]) => {
@@ -137,15 +153,26 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   }, [posts, holdSeen, viewEpoch]);
   // The "New" line stays where it was when the view opened (rows going read never move it);
   // a view that opened with nothing unread takes the first unread post that arrives.
-  if (newRef.current === null) newRef.current = firstUnreadRef(shown);
+  newRef.current = newLineRef(newRef.current, shown);
   const anchor = newRef.current;
   const items = useMemo(() => streamItems(shown, new Date(), t, locale, anchor), [shown, t, locale, anchor]);
   const lastRef = posts.reduce<string>((m, p) => (p.at > m ? p.at : m), '');
-  // Each opening lands on the "New" line, else at the newest end; later a new post follows only
-  // if he was at the bottom (the one opening, shared with the phone conversation).
-  const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch });
+  // Each opening lands on the "New" line, else at the newest end, and one that brings him back
+  // where he left it; later a new post follows only
+  // if he was at the bottom (the one opening, shared with the phone conversation), or it is the
+  // message he just sent from the box below.
+  const sent = justSentRef(sentRef, sentBefore.current, posts);
+  const onScroll = useUnreadLanding(scrollRef, { last: lastRef, anchor, divider: '[data-testid="threads-new-line"]', epoch: viewEpoch, resume: resumed, sent });
+  const selection = useMemo(() => ({
+    canComment: (id: string | null) => !!onComment && shown.some((p) => p.ref === id),
+    comment: (text: string, id: string | null) => {
+      const post = shown.find((p) => p.ref === id);
+      if (post) onComment?.(post.ref, post.author.name, hhmm(post.at), text);
+    },
+  }), [shown, onComment]);
   return (
-    <div className="th-main-body">
+    <div className="th-main-body" data-composer-pane={ownsComposer ? '' : undefined}>
+      <SelectionScope handler={selection}>
       <div className="th-stream" ref={scrollRef} onScroll={onScroll} data-testid="threads-feed">
         <div className="th-stream-inner">
           {error && (
@@ -173,23 +200,28 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
               <ThreadPostMessage
                 key={it.key}
                 testId="threads-post"
+                itemId={post.ref}
                 author={threadRowAuthor(post.author, post.project, t)}
                 at={hhmm(post.at)}
                 title={post.titleInBody ? undefined : post.title}
                 body={post.body}
+                attachedProject={post.attachedIn}
                 files={post.files}
                 priority={post.priority === 'priority'}
+                asks={post.postKind === 'needs-yes'}
                 unread={post.unread}
                 seen={{ ref: post.ref, lastId: post.lastId }}
                 selected={post.ref === selectedRef}
                 onOpen={() => onOpen(post.ref)}
-                footer={<PostFooter post={post} channels={channels} onOpen={() => onOpen(post.ref)} />}
+                actions={actionsOf?.(post)}
+                footer={<PostFooter post={post} channels={channels} question={questions?.get(post.ref)} onOpen={() => onOpen(post.ref)} />}
               />
             );
           })}
         </div>
       </div>
-      {composer ?? <div className="th-bar" data-testid="threads-feed-note"><b>{t('threads.note.lead')}</b> {t('threads.note.rest')}</div>}
+      </SelectionScope>
+      {composer !== undefined ? composer : <div className="th-bar" data-testid="threads-feed-note"><b>{t('threads.note.lead')}</b> {t('threads.note.rest')}</div>}
     </div>
   );
 }

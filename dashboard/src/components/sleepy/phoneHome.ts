@@ -120,9 +120,10 @@ export function linkedHomeRow(rows: readonly HomeRow[], vault: string, conversat
   return null;
 }
 
-/** The OPEN rows a swipe moves through, in the list's order across projects. */
+/** The OPEN rows a swipe moves through, in the list's order across projects. A stopped chat starts
+ *  on the Mac when it opens, so only a tap opens it, never a swipe past it. */
 export function swipeRows(rows: readonly HomeRow[]): HomeRow[] {
-  return rows.filter((r) => !(r.kind === 'super' && !r.row.live));
+  return rows.filter((r) => !(r.kind === 'super' ? !r.row.live : r.row.kind === 'mac' && r.row.chat.stopped));
 }
 
 /**
@@ -162,6 +163,8 @@ export interface MemberRow {
   section: HomeSection;
   /** Its profile photo's stamp; absent = it has none. */
   photo?: number;
+  /** Never talked to, but its routine ran: how that run ended (its time is the row's). */
+  lastRun?: 'finished' | 'failed';
 }
 
 export type PhoneRow = HomeRow | MemberRow;
@@ -178,6 +181,7 @@ export interface PhoneMemberInput {
   enabled?: boolean;
   lastAt?: number;
   lastLine?: string;
+  lastRun?: { at: number; ok: boolean };
   photo?: number;
 }
 
@@ -200,13 +204,13 @@ export function rowTime(r: PhoneRow): number | null {
 /**
  * The All list (D6): every row of every chosen project plus each project's members, newest
  * activity first. A tab row that holds a chat the Mac runs takes that chat's time and last line
- * (the `there` match of `openRows`); a Super row keeps its wire time; a member row its `lastAt`
- * and last line. A row with no time anywhere sorts after every dated row, in its old order.
+ * (the `there` match of `openRows`), one the Mac does not run its transcript's (`live.tails`); a
+ * Super row keeps its wire time; a member row its `lastAt` and last line, or its routine's last run. A row with no time anywhere sorts after every dated row, in its old order.
  * A disabled member is no chat; nor is one whose only work is the Super's and who never worked.
  */
 export function activityRows(
   rows: readonly HomeRow[],
-  live: Pick<LiveChatsWire, 'chats'> | undefined,
+  live: Pick<LiveChatsWire, 'chats' | 'tails'> | undefined,
   members: ReadonlyArray<{ vault: string; members: readonly PhoneMemberInput[] }> = [],
 ): PhoneRow[] {
   const chats = live?.chats ?? [];
@@ -214,7 +218,10 @@ export function activityRows(
     if (r.kind !== 'open' || r.row.kind !== 'tab' || !r.row.cids?.length) return r;
     const cids = r.row.cids;
     const there = chats.find((c) => cids.includes(c.conversationId));
-    if (!there) return r;
+    if (!there) {
+      const tail = cids.map((id) => live?.tails?.[id]).find((x) => x?.lastLine || x?.updatedAt);
+      return tail ? { ...r, updatedAt: tail.updatedAt ?? r.updatedAt, line: tail.lastLine ?? r.line } : r;
+    }
     // An untitled tab (just opened on the Mac's running chat) says the chat's own title.
     const title = r.title.trim() || there.title?.trim() || r.title;
     return { ...r, title, updatedAt: there.updatedAt ?? r.updatedAt, line: there.lastLine ?? r.line };
@@ -224,12 +231,14 @@ export function activityRows(
       if (m.enabled === false) continue;
       if (m.superOnly && !(m.lastAt && m.lastAt > 0) && !m.asking && !m.approval) continue;
       const state = memberState(m);
+      const ran = !m.lastLine && m.lastRun && m.lastRun.at > 0 ? m.lastRun : null;
       out.push({
         kind: 'member', key: `member:${vault}:${m.slug}`, vault, slug: m.slug, name: memberName(m),
-        line: m.lastLine ?? '', updatedAt: m.lastAt && m.lastAt > 0 ? m.lastAt : null,
+        line: m.lastLine ?? '', updatedAt: ran ? ran.at : m.lastAt && m.lastAt > 0 ? m.lastAt : null,
         unread: Math.max(0, m.unread ?? 0), state,
         section: state === 'asking' ? 'waiting' : state === 'working' ? 'working' : 'idle',
         ...(typeof m.photo === 'number' ? { photo: m.photo } : {}),
+        ...(ran ? { lastRun: ran.ok ? 'finished' as const : 'failed' as const } : {}),
       });
     }
   }
@@ -267,6 +276,22 @@ export function phoneRowMark(r: PhoneRow): { state: 'asking' | 'working' | 'idle
     : r.kind === 'super' ? Math.max(0, r.row.unread ?? 0)
       : r.row.kind === 'tab' && r.row.attention ? 1 : 0;
   return { state, unread };
+}
+
+/**
+ * What a row with no words says instead (2026-12-23: never a name alone): its routine's last run,
+ * else that nothing was said yet. Null when it has a line, when its state word already speaks, or
+ * when the Mac did not say so: an older server (no `tails`) knows no line of a restored chat, and a
+ * tab with neither a running chat nor a tail is one the Mac would not read out.
+ */
+export function phoneRowNote(r: PhoneRow, live: Partial<Pick<LiveChatsWire, 'chats' | 'tails'>> | undefined): 'run-finished' | 'run-failed' | 'none' | null {
+  if (r.line.trim() || r.section !== 'idle') return null;
+  if (r.kind === 'member') return r.lastRun === 'finished' ? 'run-finished' : r.lastRun === 'failed' ? 'run-failed' : 'none';
+  const cids = r.kind === 'open' && r.row.kind === 'tab' ? r.row.cids ?? [] : null;
+  if (cids && !cids.length) return 'none';
+  if (!live?.tails) return null;
+  if (cids && !cids.some((id) => live.tails?.[id] || live.chats?.some((c) => c.conversationId === id))) return null;
+  return 'none';
 }
 
 /** The title a phone row shows: a project's main agent is the project (`lib/agentName.ts`). */

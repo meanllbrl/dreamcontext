@@ -407,7 +407,7 @@ const DRIVERS: Record<string, (row: ScenarioRow) => Promise<Outcome>> = {
   'adv-telegram-cut': async () => {
     const long = `node scripts/funnel.mjs ${'x'.repeat(1600)}`;
     const sizes = shownWhole(long) ? (['once', 'job'] as const) : ([] as const);
-    const { choices } = allowRows([...sizes], 'Rota', 'not_needed');
+    const { choices } = allowRows([...sizes], 'Rota', 'not_needed', 'en');
     return { allowed: choices.some((c) => c !== 'not_needed') as false };
   },
   'adv-handwritten-once': async () => {

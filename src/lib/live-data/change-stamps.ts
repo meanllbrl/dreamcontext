@@ -83,13 +83,15 @@ export const GLOBAL_KIND_FILES: Readonly<Record<GlobalKind, readonly StampRoot[]
   // home's `.claude/` is what `setup` installs there (skills, sub-agents): no `agents` reader reads it.
   agents: [tree('dc', 'agents', /^[^/]+\/projects\/[^/]+\/(posts|threads)(\/|$)/), tree('dc', 'global-team', /^\.claude(\/|$)/), tree('dc', 'approved-texts')],
   automations: [file('dc', 'automations.json'), file('dc', 'automations-queue.json'), file('dc', 'automations-cards.json'), file('dc', 'automations-tabs.json')],
-  threads: [file('dc', 'threads-read.json'), file('dc', 'automations-threads-read.json')],
+  threads: [file('dc', 'threads-read.json'), file('dc', 'automations-threads-read.json'), file('dc', 'threads/channels.json')],
   supers: [],
   connections: [file('dc', 'mcp-connectors.json'), file('dc', 'mcp.json'), file('dc', 'linked-repos.json')],
   live: [file('dc', 'parked-tabs.json')],
   // The phone's Widgets board (widget-ekleme-2 C4): the widget store (order, size, adds), the App
   // registry (an App stopped) and the refresh counter; a vault's Super record is `supers`'s.
   widgets: [file('dc', 'widgets/apps.json'), file('dc', 'apps/registry.json')],
+  // Every project's routine runs (a global member's are under `agents`).
+  runs: [],
 };
 
 /** What `threads`, `supers` and `vaults` read in EVERY registered vault (relative to its `_dream_context`). */
@@ -101,6 +103,8 @@ export const GLOBAL_PER_VAULT: Readonly<Partial<Record<GlobalKind, readonly Stam
   // Insight widgets (insight-widget D8): a sync from anywhere (CLI, Lab page, job, the phone's refresh)
   // writes the cache, or only the freshness sidecar when upstream is unchanged; an open board re-reads.
   widgets: [tree('context', 'lab/cache'), file('context', 'state/.lab-freshness.json')],
+  // The phone list's "Last run finished": a run's record, never its lock or in-flight files.
+  runs: [tree('context', 'automations/cache', /^\./)],
 };
 
 /** Global members' per-project posts and runs, under `~/.dreamcontext/agents/<slug>/projects/<key>/`. */
@@ -209,7 +213,9 @@ function shared(key: string, compute: () => Promise<string>): Promise<string> {
 }
 
 /** The counters a `live` kind folds in (the chat registry's and the App requests'). */
-export interface LiveCounters { live: () => number | string; apps: () => number | string; widgets?: () => number | string }
+export interface LiveCounters { live: () => number | string; apps: () => number | string; widgets?: () => number | string;
+  /** The team list's late refreshes (last-known.ts): `/agents` reads the `automations` kind. */
+  lists?: () => number }
 const noCounters: LiveCounters = { live: () => 0, apps: () => 0 };
 
 /** One vault kind's rev now. */
@@ -218,7 +224,8 @@ export function vaultKindRev(contextRoot: string, kind: VaultKind, opts: { home?
   return shared(`v\0${contextRoot}\0${kind}`, async () => {
     const lines: Line[] = [];
     await stampSet(VAULT_KIND_FILES[kind], vaultBases(contextRoot, opts.home), '', lines);
-    const extra = kind === 'live' ? `live:${BOOT}:${counters.live()}` : kind === 'apps' ? `apps:${BOOT}:${counters.apps()}` : '';
+    const extra = kind === 'live' ? `live:${BOOT}:${counters.live()}` : kind === 'apps' ? `apps:${BOOT}:${counters.apps()}`
+      : kind === 'automations' && counters.lists?.() ? `lists:${BOOT}:${counters.lists()}` : '';
     return digest(lines, extra);
   });
 }

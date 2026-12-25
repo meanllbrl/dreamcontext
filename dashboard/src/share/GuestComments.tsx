@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BoardComment, CommentAction, CommentPlace } from '../components/whiteboard/commentsLogic';
 import { guestWriteInit } from './guestEdit';
 import { commentWriteOutcome } from './viewerModel';
+import { COMMENT_WORDS, shareLang, words } from './words';
 
 /**
  * A live link's comments on the guest page (wb-paylasim-yetki G9, W2; frames g-comment, g-edit).
@@ -13,43 +14,8 @@ import { commentWriteOutcome } from './viewerModel';
  * never deletes one. A refused write says why in the layer's toast and keeps the words in the box.
  */
 
-/** The layer's words on the guest page: Turkish first, as the rest of the page. */
-const WORDS: Record<string, string> = {
-  'whiteboard.comments.tool': 'Yorum',
-  'whiteboard.comments.hint': 'Yorum bırakmak için panoda bir yere tıkla · Esc ile çık',
-  'whiteboard.comments.hintPhone': 'Yorum bırakmak için panoya dokun',
-  'whiteboard.comments.placeholder': 'Yorum yaz',
-  'whiteboard.comments.enter': 'Enter ile gönder',
-  'whiteboard.comments.cancel': 'Vazgeç',
-  'whiteboard.comments.post': 'Gönder',
-  'whiteboard.comments.you': 'Sen',
-  'whiteboard.comments.guest': 'misafir',
-  'whiteboard.comments.title': 'Yorum',
-  'whiteboard.comments.pin': 'Yorum',
-  'whiteboard.comments.panel': 'Yorumlar',
-  'whiteboard.comments.close': 'Kapat',
-  'whiteboard.comments.open': 'Açık',
-  'whiteboard.comments.resolved': 'Çözüldü',
-  'whiteboard.comments.on': 'üzerinde:',
-  'whiteboard.comments.reply1': 'yanıt',
-  'whiteboard.comments.replies': 'yanıt',
-  'whiteboard.comments.noneOpen': 'Açık yorum yok. Yorum aracını seç ve panoya tıkla.',
-  'whiteboard.comments.resolvedNote': 'Çözülen yorumlar burada kalır. Yeniden açınca işareti panoya döner.',
-  'whiteboard.comments.dockNote': 'Yorumları çözüldü yapabilir ya da yanıtlayabilirsin. Çizim değişmez.',
-  'whiteboard.comments.hand': 'Panoyu kaydır',
-  'whiteboard.comments.new': 'Yeni yorum',
-  'whiteboard.comments.show': 'Yorumları panoda göster',
-  'whiteboard.comments.done': 'Bitti',
-  'whiteboard.comments.reopen': 'Yeniden aç',
-  'whiteboard.comments.resolve': 'Çözüldü',
-  'whiteboard.comments.reply': 'Yanıt yaz…',
-  'whiteboard.comments.send': 'Gönder',
-  'whiteboard.comments.now': 'şimdi',
-  'whiteboard.comments.yesterday': 'Dün',
-  'whiteboard.comments.failed': 'Yorum kaydedilemedi.',
-};
-
-export const guestTx = (key: string, fallback: string): string => WORDS[key] ?? fallback;
+/** The layer's words on the guest page, in the visitor's language. */
+export const guestTx = (key: string, fallback: string): string => COMMENT_WORDS[shareLang()][key] ?? fallback;
 
 interface Hooks {
   /** Resolves true once the session has a name (asking for it if needed), false when the guest backs out. */
@@ -66,11 +32,12 @@ interface CommentsDoc { comments?: unknown; rev?: unknown }
 
 /** What a refused write tells the guest. */
 function refusedLine(code: unknown): string {
-  if (code === 'bad_comment') return 'Yorum 1 ile 2000 karakter arasında olmalı.';
-  if (code === 'bad_place') return 'Bu yere yorum bırakılamıyor.';
-  if (code === 'too_large') return 'Bu panonun yorumları doldu.';
-  if (code === 'not_found') return 'Bu yorum artık yok.';
-  return 'Yorum kaydedilemedi.';
+  const w = words();
+  if (code === 'bad_comment') return w.badComment;
+  if (code === 'bad_place') return w.badPlace;
+  if (code === 'too_large') return w.commentsFull;
+  if (code === 'not_found') return w.commentGone;
+  return w.commentFailed;
 }
 
 /**
@@ -114,7 +81,7 @@ export function useGuestComments(on: boolean, hooks: Hooks) {
 
   const send = useCallback(async (path: string, payload: unknown): Promise<void> => {
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (!(await hooksRef.current.ensureName())) throw new Error('Yorum bırakmak için adını yaz.');
+      if (!(await hooksRef.current.ensureName())) throw new Error(words().needName);
       let status = 0;
       let body: unknown = null;
       try {
@@ -125,17 +92,17 @@ export function useGuestComments(on: boolean, hooks: Hooks) {
       const outcome = commentWriteOutcome(status, body);
       if (outcome === 'saved') { await refresh(); return; }
       if (outcome === 'name') { hooksRef.current.nameLost(); continue; }
-      if (outcome === 'level') { hooksRef.current.levelMoved(); throw new Error('Yetkin değişti.'); }
-      if (outcome === 'closed') { hooksRef.current.closed(); throw new Error('Bu paylaşım kapandı.'); }
+      if (outcome === 'level') { hooksRef.current.levelMoved(); throw new Error(words().accessMoved); }
+      if (outcome === 'closed') { hooksRef.current.closed(); throw new Error(words().shareClosed); }
       if (outcome === 'refused') throw new Error(refusedLine((body as { error?: unknown } | null)?.error));
-      throw new Error('Yorum kaydedilemedi, yeniden dene.');
+      throw new Error(words().commentRetry);
     }
-    throw new Error('Yorum bırakmak için adını yaz.');
+    throw new Error(words().needName);
   }, [refresh]);
 
   const add = useCallback((input: CommentPlace & { text: string }) => send('/__share/comments', input), [send]);
   const act = useCallback(async (id: string, action: CommentAction, text?: string) => {
-    if (action === 'delete') throw new Error('Misafir yorum silemez.');
+    if (action === 'delete') throw new Error(words().noDelete);
     await send(`/__share/comments/${encodeURIComponent(id)}`, text === undefined ? { action } : { action, text });
   }, [send]);
 

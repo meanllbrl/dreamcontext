@@ -4,7 +4,7 @@
 // tabs kept, no duplicates). The pure decisions AgentSurface.tsx calls.
 import { describe, it, expect } from 'vitest';
 import {
-  carriedUnrestored, generationOf, mergeStoredRoster, phoneRestorable, putOutcome, withBaseGeneration,
+  carriedUnrestored, generationOf, mergeStoredRoster, phoneRestorable, putOutcome, stoppedOnPhone, withStoredSettings, withBaseGeneration,
 } from '../../dashboard/src/components/handsfree/rosterRehydrate.js';
 
 const tab = (claudeId: string, title: string, id = `s-${claudeId}`) => ({ id, claudeId, title });
@@ -109,8 +109,40 @@ describe('phoneRestorable', () => {
   });
 });
 
+// 2026-12-24: a chat whose process ended was dropped by the next reload, then deleted by the save.
+describe('stoppedOnPhone', () => {
+  const none = () => false;
+  const stored = [saved('RUNNING', 'Runs'), { ...saved('OLD', 'Stopped'), mode: 'develop', pane: 0 }, saved('BLANK', 'Chat 3'), saved('UNREAD', 'Not readable'), saved('SUPER', 'Acme'), { sessionId: 'RUN', title: 'Digest', kind: 'automation' as const }, saved(undefined, 'Legacy')];
+  const live = { chats: [{ conversationId: 'RUNNING' }], tails: { OLD: { lastLine: 'Fixed.', updatedAt: 5 }, BLANK: { lastLine: null, updatedAt: null } } };
+
+  it('a stopped chat rides along on the next save, with its mode, and is never restored (no spawn)', () => {
+    const kept = stoppedOnPhone(stored, live, (id) => id === 'SUPER');
+    expect(kept.map((m) => m.sessionId)).toEqual(['OLD', 'UNREAD']);
+    expect(phoneRestorable(stored, live).map((m) => m.sessionId)).toEqual(['RUNNING']);
+    expect(carriedUnrestored(kept, new Set(['RUNNING']))[0]).toEqual({ ...saved('OLD', 'Stopped'), mode: 'develop', stopped: true });
+  });
+
+  it('a chat still finishing is kept too: it is stopped a moment later', () => {
+    expect(stoppedOnPhone([saved('D', 'Finishing')], { chats: [{ conversationId: 'D' }], draining: ['D'] } as Parameters<typeof stoppedOnPhone>[1], none).map((m) => m.sessionId)).toEqual(['D']);
+  });
+});
+
 // Review r1 (edge-cases): a passing 502 on live-chats restored nothing, and the next save then
 // wrote only what was on screen, deleting the stored tabs of chats the Mac was still running.
+describe('withStoredSettings', () => {
+  const tab = (claudeId: string, x: object = {}) => ({ id: `s-${claudeId}`, claudeId, kind: 'chat', bypass: true, ...x }) as { id: string; claudeId: string; kind: string; bypass: boolean; mode?: string; agent?: string };
+  const none = new Set<string>();
+  it('a chat opened before the roster was read gets its stored mode, agent and permission back, so its next save keeps them', () => {
+    const saved = [{ sessionId: 'a', kind: 'chat', bypass: false, mode: 'develop', agent: 'doc' }, { sessionId: 'b', kind: 'chat', bypass: true }];
+    expect(withStoredSettings([tab('a'), tab('b'), tab('c')], saved, none)).toEqual([tab('a', { bypass: false, mode: 'develop', agent: 'doc' }), tab('b'), tab('c')]);
+  });
+  it('what the tab says for itself, or was picked in it, stays', () => {
+    const saved = [{ sessionId: 'a', kind: 'chat', bypass: true, mode: 'develop' }];
+    expect(withStoredSettings([tab('a', { mode: 'plan', bypass: false })], saved, new Set(['s-a']))).toEqual([tab('a', { mode: 'plan', bypass: false })]);
+    expect(withStoredSettings([tab('a', { kind: 'agent', bypass: false })], saved, none)).toEqual([tab('a', { kind: 'agent', bypass: false })]);
+  });
+});
+
 describe('carriedUnrestored', () => {
   const stored = [
     { ...saved('A', 'Running on the Mac'), mode: 'develop', pane: 1, active: true, bound: true },

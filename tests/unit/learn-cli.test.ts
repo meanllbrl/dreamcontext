@@ -25,6 +25,9 @@ import {
   supersedeFlags,
   type RuleView,
 } from '../../src/lib/rules-store.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 /**
  * `dreamcontext learn` (C1, criterion 1; G1 rows of criterion 3; the unit half of criterion 14).

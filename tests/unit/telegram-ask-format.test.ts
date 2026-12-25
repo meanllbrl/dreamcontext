@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DRAWING_ON_MAC, MAC_LINE, WHY_MAX, drawingCaption, drawingTag, formatAskCardMessages, formatAskQuestion, formatAskQuestionHtml, jobLabel,
+  ASK_WORDS, WHY_MAX, drawingCaption, drawingTag, formatAskCardMessages, formatAskQuestion, formatAskQuestionHtml, jobLabel,
   partition, sentences, withDrawingNotes,
   type AskCardOpts, type AskCardQuestion, type AskQuestionOut, type PartKey,
 } from '../../src/lib/telegram/ask-format.js';
@@ -46,7 +46,7 @@ function checkPartition(q: AskCardQuestion, opts: AskCardOpts, out: AskQuestionO
   if (!opts.report) expect(out.placed.some((u) => u.place === 'report')).toBe(false);
   const fold = plain(foldOf(out.html));
   const open = plain(outsideFold(out.html));
-  const shown = (md: string): string => plain(markdownToTelegramHtml(md));
+  const shown = (md: string): string => plain(markdownToTelegramHtml(md, { lang: 'tr' }));
   const visible = new Set(out.placed.filter((u) => u.place === 'open' || u.place === 'fold').map((u) => shown(u.md)));
   for (const u of out.placed) {
     const text = shown(u.md);
@@ -73,15 +73,16 @@ function checkHtml(html: string): void {
   expect(stack).toEqual([]);
 }
 
-function check(q: AskCardQuestion, opts: AskCardOpts = {}): AskQuestionOut {
+const { restOnMac: MAC_LINE, drawingOnMac: DRAWING_ON_MAC } = ASK_WORDS.tr;
+function check(q: AskCardQuestion, opts: AskCardOpts = { lang: 'tr' }): AskQuestionOut {
   const out = formatAskQuestion(q, opts);
   checkPartition(q, opts, out);
   checkHtml(out.html);
   return out;
 }
 
-const golden = withDrawingNotes(GOLDEN_QUESTION, 0, new Set(['0:0', '0:1']));
-const goldenOpts = { title: GOLDEN_TITLE, project: GOLDEN_PROJECT };
+const golden = withDrawingNotes(GOLDEN_QUESTION, 0, new Set(['0:0', '0:1']), 'tr');
+const goldenOpts = { lang: 'tr' as const, title: GOLDEN_TITLE, project: GOLDEN_PROJECT };
 const GOLDEN_HEAD = [
   '❓ <b>Today satırları: tıklama tek iş + satırı yazı kutusuna çip olarak koyma</b>',
   '<i>dreamcontext</i>',
@@ -135,7 +136,7 @@ describe('the 27 Nov question (owner: "eşşek yüküyle yazı var")', () => {
 
 describe('formatAskQuestion', () => {
   it('draws the title, the question, ONE sentence of why, then one block per described option', () => {
-    expect(check(card, { title: 'Ödeme testi → düzeltme' }).html).toBe([
+    expect(check(card, { lang: 'tr', title: 'Ödeme testi → düzeltme' }).html).toBe([
       '❓ <b>Ödeme testi → düzeltme</b>',
       'Bozuk iki ödeme testini düzelteyim mi?',
       '',
@@ -151,19 +152,19 @@ describe('formatAskQuestion', () => {
 
   it('no title: the question is the bold line, said once; neither: "Bir sorum var"', () => {
     expect(check({ question: 'Devam?' }).html).toBe('❓ <b>Devam?</b>');
-    expect(check({ question: 'Devam?' }, { title: '  devam? ' }).html).toBe('❓ <b>devam?</b>');
+    expect(check({ question: 'Devam?' }, { lang: 'tr', title: '  devam? ' }).html).toBe('❓ <b>devam?</b>');
     expect(check({ question: '' }).html).toBe('❓ <b>Bir sorum var</b>');
   });
 
   it('names the project that asks, escaped, on one italic line under the bold line', () => {
-    expect(check({ question: 'Devam?' }, { title: 'Fiyat', project: 'kitup <dreamco>' }).html).toBe('❓ <b>Fiyat</b>\n<i>kitup &lt;dreamco&gt;</i>\nDevam?');
-    expect(formatAskCardMessages([{ question: 'A?' }, { question: 'B?' }], { project: 'lina' }).every((m) => m.includes('<i>lina</i>'))).toBe(true);
+    expect(check({ question: 'Devam?' }, { lang: 'tr', title: 'Fiyat', project: 'kitup <dreamco>' }).html).toBe('❓ <b>Fiyat</b>\n<i>kitup &lt;dreamco&gt;</i>\nDevam?');
+    expect(formatAskCardMessages([{ question: 'A?' }, { question: 'B?' }], { lang: 'tr', project: 'lina' }).every((m) => m.includes('<i>lina</i>'))).toBe(true);
   });
 
   it('the job that asks (D3): only without a title, its model/effort group dropped, never "soruyor"', () => {
-    expect(check({ question: 'Devam?' }, { project: 'p', job: 'İş adı · plan opus/high' }).html).toBe('❓ <b>Devam?</b>\n<i>p · İş adı</i>');
-    expect(check({ question: 'Devam?' }, { project: 'p', job: 'İş adı · plan opus/high', title: 'T' }).html).toBe('❓ <b>T</b>\n<i>p</i>\nDevam?');
-    expect(check({ question: 'Devam?' }, { project: 'p', asker: 'Atlas', title: 'T' }).html).toBe('❓ <b>T</b>\n<i>p · Atlas</i>\nDevam?');
+    expect(check({ question: 'Devam?' }, { lang: 'tr', project: 'p', job: 'İş adı · plan opus/high' }).html).toBe('❓ <b>Devam?</b>\n<i>p · İş adı</i>');
+    expect(check({ question: 'Devam?' }, { lang: 'tr', project: 'p', job: 'İş adı · plan opus/high', title: 'T' }).html).toBe('❓ <b>T</b>\n<i>p</i>\nDevam?');
+    expect(check({ question: 'Devam?' }, { lang: 'tr', project: 'p', asker: 'Atlas', title: 'T' }).html).toBe('❓ <b>T</b>\n<i>p · Atlas</i>\nDevam?');
   });
 
   it('jobLabel: drops a last "word/word" group only, clips at a word boundary without "…"', () => {
@@ -187,7 +188,7 @@ describe('formatAskQuestion', () => {
       question: 'a <b> & c?',
       description: 'key sk-ant-abcdefghijklmnopqrstuvwxyz0123 "q" & <i>',
       options: [{ label: '<x>', description: '"q" & <i>' }],
-    }, { title: '<t>', asker: 'iş & <l>', project: 'p' }).html;
+    }, { lang: 'tr', title: '<t>', asker: 'iş & <l>', project: 'p' }).html;
     expect(html).toBe([
       '❓ <b>&lt;t&gt;</b>',
       '<i>p · iş &amp; &lt;l&gt;</i>',
@@ -203,13 +204,13 @@ describe('formatAskQuestion', () => {
   });
 
   it('keeps prefix, suffix and footer in place', () => {
-    expect(check({ question: 'Q?', description: 'd' }, { prefix: 'P ', suffix: ' (1/2)', footer: '<i>f</i>' }).html)
+    expect(check({ question: 'Q?', description: 'd' }, { lang: 'tr', prefix: 'P ', suffix: ' (1/2)', footer: '<i>f</i>' }).html)
       .toBe('P ❓ <b>Q?</b> (1/2)\n\nd\n<i>f</i>');
-    expect(check({ question: 'Q?' }, { title: 'T', suffix: ' (1/2)' }).html).toBe('❓ <b>T</b>\nQ? (1/2)');
+    expect(check({ question: 'Q?' }, { lang: 'tr', title: 'T', suffix: ' (1/2)' }).html).toBe('❓ <b>T</b>\nQ? (1/2)');
   });
 
   it('a no-button card: one message per question, title first, footer last, labels kept', () => {
-    const msgs = formatAskCardMessages([card, { question: 'İkinci?' }], { title: 'T', footer: 'F' });
+    const msgs = formatAskCardMessages([card, { question: 'İkinci?' }], { lang: 'tr', title: 'T', footer: 'F' });
     expect(msgs).toHaveLength(2);
     expect(msgs[0].startsWith('❓ <b>T</b>\nBozuk iki ödeme testini düzelteyim mi? (1/2)')).toBe(true);
     expect(msgs[0]).toContain('<b>Şimdilik bırak</b>');
@@ -238,7 +239,7 @@ describe('the open why (D4)', () => {
   });
 
   it('the Super\'s finding is the why; the description then folds', () => {
-    const out = check({ question: 'Q?', description: 'Açıklama cümlesi.' }, { finding: 'Bulgu cümlesi burada. İkinci bulgu.' });
+    const out = check({ question: 'Q?', description: 'Açıklama cümlesi.' }, { lang: 'tr', finding: 'Bulgu cümlesi burada. İkinci bulgu.' });
     expect(out.html).toBe('❓ <b>Q?</b>\n\nBulgu cümlesi burada.\n\n<blockquote expandable><b>Ayrıntı</b>\nİkinci bulgu.\nAçıklama cümlesi.</blockquote>');
   });
 
@@ -285,14 +286,14 @@ describe('an option\'s drawing is named by its letter (owner 2026-11-11: "hangis
   });
 
   it('a drawn option\'s block carries the same letter as its picture; with no note it has no block (owner 2026-11-18)', () => {
-    const html = check(withDrawingNotes(q, 0, new Set(['0:0', '0:1']))).html;
+    const html = check(withDrawingNotes(q, 0, new Set(['0:0', '0:1']), 'tr')).html;
     expect(html).toBe('❓ <b>Sade hâline mi geçsin?</b>\n\n<b>A · Sade hâline geçsin</b>\nTek başlık\n\n<b>Başka</b>\nNotuna yaz');
   });
 
   it('the letter is left out when the label stands on it ("Yön A"), kept when the label names another ("Yön B" on drawing A)', () => {
-    expect(check(withDrawingNotes({ question: 'Q?', options: [{ label: 'Yön A: x', description: 'Bedeli: y.', preview: '<p/>' }] }, 0, new Set(['0:0']))).html)
+    expect(check(withDrawingNotes({ question: 'Q?', options: [{ label: 'Yön A: x', description: 'Bedeli: y.', preview: '<p/>' }] }, 0, new Set(['0:0']), 'tr')).html)
       .toBe('❓ <b>Q?</b>\n\n<b>Yön A: x</b>\nBedeli: y.');
-    expect(check(withDrawingNotes({ question: 'Q?', options: [{ label: 'Yön B: x', description: 'Bedeli: y.', preview: '<p/>' }] }, 0, new Set(['0:0']))).html)
+    expect(check(withDrawingNotes({ question: 'Q?', options: [{ label: 'Yön B: x', description: 'Bedeli: y.', preview: '<p/>' }] }, 0, new Set(['0:0']), 'tr')).html)
       .toBe('❓ <b>Q?</b>\n\n<b>A · Yön B: x</b>\nBedeli: y.');
   });
 
@@ -302,19 +303,19 @@ describe('an option\'s drawing is named by its letter (owner 2026-11-11: "hangis
       { label: 'A: bugünkü büyük soluk rakam', preview: '<img src="shots/a.png">' },
       { label: 'C: numaralı liste sütunları', preview: '<img src="shots/c.png">' },
     ] };
-    expect(check(withDrawingNotes(kit, 0, new Set(['0:0', '0:1', '0:2'])), { suffix: ' (1/3)' }).html)
+    expect(check(withDrawingNotes(kit, 0, new Set(['0:0', '0:1', '0:2']), 'tr'), { lang: 'tr', suffix: ' (1/3)' }).html)
       .toBe('❓ <b>Raf hangi hâliyle kalsın?</b> (1/3)\n\nÖneri B: rakam küçük ve okunur.');
   });
 
   it('a drawing that did not go has no letter and says it is on the Mac, on its label line', () => {
-    const html = check(withDrawingNotes(q, 0, new Set(['0:0']))).html;
+    const html = check(withDrawingNotes(q, 0, new Set(['0:0']), 'tr')).html;
     expect(html).toContain('<b>A · Sade hâline geçsin</b>\nTek başlık');
     expect(html).toContain("<b>Şu anki gibi kalsın</b>: Çizimi Mac'te (Telegram'a çizilemedi).");
   });
 
   it('two options with one label: the letter follows the option that was drawn, never its label', () => {
     const two = { question: 'Hangisi?', options: [{ label: 'Kart', preview: '<p>1</p>' }, { label: 'Kart', preview: '<p>2</p>' }] };
-    const html = check(withDrawingNotes(two, 0, new Set(['0:1']))).html;
+    const html = check(withDrawingNotes(two, 0, new Set(['0:1']), 'tr')).html;
     expect(html).not.toContain('B · Kart');
     expect(html).not.toContain('A · Kart');
     expect(html).toContain("<b>Kart</b>: Çizimi Mac'te");
@@ -326,7 +327,7 @@ describe('length (D7): folds, never cuts, the Mac line at the limit', () => {
   const q = { question: 'Uzun mu?', description: long, options: Array.from({ length: 8 }, (_, i) => ({ label: `Seçenek ${i}`, description: `Bedeli: ${i}. ${long}` })) };
 
   it('over the limit: the fold leaves from its end, then the costs, never "…", the question and labels stay', () => {
-    const out = check(q, { title: 'Başlık' });
+    const out = check(q, { lang: 'tr', title: 'Başlık' });
     expect(out.fits).toBe(true);
     expect(out.html.length).toBeLessThanOrEqual(TG_TEXT_MAX);
     expect(out.html).toContain('Uzun mu?');
@@ -338,21 +339,21 @@ describe('length (D7): folds, never cuts, the Mac line at the limit', () => {
   });
 
   it('max 400: the floor stays (head, question, Mac line), the labels go first only with buttons', () => {
-    const out = check(withDrawingNotes({ ...q, options: q.options.slice(0, 3) }, 0, new Set()), { title: 'Başlık', max: 400 });
+    const out = check(withDrawingNotes({ ...q, options: q.options.slice(0, 3) }, 0, new Set(), 'tr'), { lang: 'tr', title: 'Başlık', max: 400 });
     expect(out.fits).toBe(true);
     expect(out.html.length).toBeLessThanOrEqual(400);
     expect(out.html.startsWith('❓ <b>Başlık</b>\nUzun mu?')).toBe(true);
     expect(out.html).toContain(MAC_LINE);
-    const floor = formatAskQuestion(q, { title: 'Başlık', max: 0 });
+    const floor = formatAskQuestion(q, { lang: 'tr', title: 'Başlık', max: 0 });
     expect(floor.fits).toBe(false);
     expect(floor.html).toBe(`❓ <b>Başlık</b>\nUzun mu?\n\n${MAC_LINE}`);
     // The Mac-answered text path keeps its labels: it has no buttons to carry them.
-    const text = formatAskQuestion(q, { title: 'Başlık', max: 0, keyboard: false });
+    const text = formatAskQuestion(q, { lang: 'tr', title: 'Başlık', max: 0, keyboard: false });
     for (let i = 0; i < 8; i++) expect(text.html).toContain(`<b>Seçenek ${i}</b>`);
   });
 
   it('an uncuttable word wall is cut hard at the limit; over the message limit its rest goes behind the Mac line', () => {
-    const out = check({ question: 'Q?', description: 'ç'.repeat(5000) }, { title: 'T', max: 400 });
+    const out = check({ question: 'Q?', description: 'ç'.repeat(5000) }, { lang: 'tr', title: 'T', max: 400 });
     expect(out.fits).toBe(true);
     expect(out.html).toBe(`❓ <b>T</b>\nQ?\n\n${'ç'.repeat(WHY_MAX - 1)}…\n\n${MAC_LINE}`);
   });
@@ -401,6 +402,7 @@ describe('property (C3, C4, C6): seeded random cards', () => {
       };
       const report = rnd() < 0.4;
       const opts: AskCardOpts = {
+        lang: 'tr',
         title: rnd() < 0.7 ? text(200).replace(/\s+/g, ' ').slice(0, 200) : undefined,
         project: 'p',
         finding: rnd() < 0.3 ? text(1000) : undefined,
@@ -446,7 +448,7 @@ describe('reviewer notes (telegram-soru-kucukler)', () => {
     const sentence = 'Bu cümle uzun bir ayrıntı anlatıyor ve yine de bitmiyor, çünkü metin çok büyük. ';
     const big = sentence.repeat(Math.ceil(140_000 / sentence.length));
     const t0 = performance.now();
-    const out = formatAskQuestion({ ...Q, description: big }, { title: 'T', max: 4000 });
+    const out = formatAskQuestion({ ...Q, description: big }, { lang: 'tr', title: 'T', max: 4000 });
     const ms = performance.now() - t0;
     expect(out.fits).toBe(true);
     expect(out.html.length).toBeLessThanOrEqual(4000);
@@ -456,14 +458,14 @@ describe('reviewer notes (telegram-soru-kucukler)', () => {
   it('keeps the "drawing on the Mac" note when the option lines are dropped', () => {
     const q = { ...Q, options: [{ label: 'A', description: `${DRAWING_ON_MAC} Bedeli: kısa.` }, { label: 'B', description: 'Bedeli: uzun.' }] };
     const big = 'Uzun bir cümle burada duruyor ve fazla yer tutuyor. '.repeat(60);
-    const out = formatAskQuestion({ ...q, description: big }, { title: 'T', max: 110 });
+    const out = formatAskQuestion({ ...q, description: big }, { lang: 'tr', title: 'T', max: 110 });
     expect(out.html).not.toContain('<b>B</b>'); // the label lines went...
     expect(out.html).toContain(`<b>A</b>: ${DRAWING_ON_MAC}`); // ...the drawing note did not
   });
 
   it('cuts a space-less sentence hard at the limit, whole characters only', () => {
     const link = `https://ornek.com/${'ç'.repeat(100)}😀${'ş'.repeat(100)}`;
-    const out = formatAskQuestion({ ...Q, description: link }, { title: 'T' });
+    const out = formatAskQuestion({ ...Q, description: link }, { lang: 'tr', title: 'T' });
     const open = out.placed.find((u) => u.place === 'open' && u.part === 'description')!;
     const cps = [...open.md];
     expect(cps.length).toBeLessThanOrEqual(WHY_MAX);
@@ -473,7 +475,7 @@ describe('reviewer notes (telegram-soru-kucukler)', () => {
   });
 
   it('keeps the line breaks of a multi-line question', () => {
-    const out = formatAskQuestion({ question: 'Birinci satır\nİkinci satır\n\n\n\nÜçüncü', options: [] }, { title: 'T' });
+    const out = formatAskQuestion({ question: 'Birinci satır\nİkinci satır\n\n\n\nÜçüncü', options: [] }, { lang: 'tr', title: 'T' });
     expect(out.html).toContain('Birinci satır\nİkinci satır\n\nÜçüncü');
   });
 });

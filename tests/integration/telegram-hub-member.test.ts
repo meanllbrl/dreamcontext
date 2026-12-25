@@ -12,10 +12,11 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
-import { TelegramHub } from '../../src/server/telegram/hub.js';
+import { LINES, TelegramHub } from '../../src/server/telegram/hub.js';
 import { wireTelegramW5 } from '../../src/server/telegram/w5.js';
 import * as reg from '../../src/lib/assistant/chat-registry.js';
-import { readSuperState, resetSuperIndex, superIdOfMember } from '../../src/lib/super/store.js';
+import { SUPER_STATE_REL, readSuperState, resetSuperIndex, superIdOfMember } from '../../src/lib/super/store.js';
+import { emptySuperState } from '../../src/lib/super/types.js';
 import { writeSuper } from '../../src/lib/super/inbox.js';
 import type { MemberBirth } from '../../src/lib/super/member-birth.js';
 import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
@@ -54,6 +55,7 @@ beforeEach(async () => {
   root = join(project, '_dream_context');
   mkdirSync(join(root, 'state'), { recursive: true });
   mkdirSync(join(root, 'agents'), { recursive: true });
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' })); // the project knows him
   writeFileSync(join(root, 'agents', `${SLUG}.md`), '---\nname: UA\n---\n');
   writeFileSync(join(project, 'a.png'), PNG);
   writeFileSync(join(project, '.gitignore'), '');
@@ -137,6 +139,13 @@ describe("a member's bot talks to the member's own Super", () => {
     expect(answer).toHaveLength(1);
     expect(answer[0].startsWith('Kampanya 1:')).toBe(true);
     expect(answer[0]).toContain('<blockquote expandable>');
+  });
+
+  it('its project is gone from the Mac: a Turkish owner still hears it in Turkish', async () => {
+    const ab = [...hub.active.values()][0];
+    (ab as { contextRoot: string | null }).contextRoot = null;
+    tg.push(TOKEN, textUpdate(OWNER, 'merhaba'));
+    await vi.waitFor(() => expect(tg.texts().some((t) => t.includes(LINES.tr.memberNotFound))).toBe(true), { timeout: 5000 });
   });
 
   it('a refused member is told why in Turkish and nothing is injected', async () => {

@@ -28,6 +28,9 @@ import { readGitIdentity } from '../../lib/git-sync/git.js';
 import { ownerProcess, sessionMember, sessionMemberSlug } from '../../lib/agents/session-member.js';
 import { memberScope, globalAgentExists } from '../../lib/agents/scope.js';
 import { ensureAgentsGitignore, getAgent } from '../../lib/agents/store.js';
+import { ownerLangOf } from '../../lib/super/owner-lang.js';
+import { both } from '../../lib/telegram/both.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 import { isSafeAutomationSlug } from '../../lib/agents/slot.js';
 import {
   conversationKeysFromEnv,
@@ -309,33 +312,87 @@ function storeRef(ctx: LearnContext, scope: RuleScope, member?: { slug: string; 
 
 // ─── The owner's line ───────────────────────────────────────────────────────
 
-/** Line 2 of the receipt: his language, no command in it. */
-export function ownerLine(v: RuleView, replacedHeadline?: string, memberTitle?: string): string {
+const RECEIPT = both({
+  tr: {
+    me: 'senin tercihlerin, her projede',
+    person: 'sizin tercihiniz, bu projede',
+    member: (who: string) => `${who || 'üye'}'nın kuralı, her projede`,
+    project: 'bu projenin kuralları',
+    again: 'Bu kural zaten vardı, sözün eklendi',
+    replaced: (old: string) => ` · eskisinin yerine geçti: "${old}"`,
+    saved: 'Kaydedildi',
+    undoHint: ' · yanlışsa "geri al" de',
+    undoHintMember: ' · yanlışsa geri al de',
+    proposed: 'Önerildi',
+    ifApproved: ' · onaylarsan geçerli olur',
+    ifApprovedReplaces: ' · eskisinin yerine geçecek, onaylarsan geçerli olur',
+    undone: (rule: string) => `Geri alınmış bir kural: ${rule} · sözün eklendi, kural kapalı kalıyor`,
+    superseded: 'Bu kuralın yerine yenisi geçmişti',
+    invalid: (rule: string) => `Kaydedilemedi: ${rule} · kural geçersiz`,
+    takenBack: (rule: string) => `Geri alındı: ${rule}`,
+    movedBack: (rule: string) => `Geri alındı: ${rule} eski yerine döndü`,
+    dropped: (rule: string) => `Atıldı: ${rule}`,
+    oldActive: (old: string) => ` · eskisi yeniden geçerli: "${old}"`,
+    oldWaits: (old: string) => ` · eskisi yine onayını bekliyor: "${old}"`,
+    stillWaits: ' · hâlâ onayını bekliyor',
+    fields: { text: 'metni', says: 'tetikleyen sözleri', when: 'ne zaman geçerli olduğu', at_tag: 'yeri', doc: 'belgesi' },
+    fieldsChanged: (rule: string, fields: string) => `Güncellendi: ${rule} · ${fields} değişti`,
+    reworded: (before: string, after: string) => `Güncellendi: ${before} → ${after}`,
+  },
+  en: {
+    me: 'your preferences, in every project',
+    person: 'your preference, in this project',
+    member: (who: string) => `${who || 'the member'}'s rule, in every project`,
+    project: "this project's rules",
+    again: 'This rule was already there, your words were added',
+    replaced: (old: string) => ` · it replaced: "${old}"`,
+    saved: 'Saved',
+    undoHint: ' · if it is wrong, say "undo"',
+    undoHintMember: ' · if it is wrong, say undo',
+    proposed: 'Suggested',
+    ifApproved: ' · it applies once you approve it',
+    ifApprovedReplaces: ' · it will replace the old one, once you approve it',
+    undone: (rule: string) => `A rule that was undone: ${rule} · your words were added, the rule stays off`,
+    superseded: 'A newer rule had replaced this one',
+    invalid: (rule: string) => `Not saved: ${rule} · the rule is not valid`,
+    takenBack: (rule: string) => `Undone: ${rule}`,
+    movedBack: (rule: string) => `Undone: ${rule} is back where it was`,
+    dropped: (rule: string) => `Dropped: ${rule}`,
+    oldActive: (old: string) => ` · the old one applies again: "${old}"`,
+    oldWaits: (old: string) => ` · the old one waits for your approval again: "${old}"`,
+    stillWaits: ' · still waits for your approval',
+    fields: { text: 'its text', says: 'the words that trigger it', when: 'when it applies', at_tag: 'its place', doc: 'its document' },
+    fieldsChanged: (rule: string, fields: string) => `Updated: ${rule} · changed: ${fields}`,
+    reworded: (before: string, after: string) => `Updated: ${before} → ${after}`,
+  },
+});
+
+/** Line 2 of the receipt: his language, no command in it. `undoHint: false` where a button undoes it. */
+export function ownerLine(v: RuleView, lang: RoomLang, o: { replaced?: string; memberTitle?: string; undoHint?: boolean } = {}): string {
+  const W = RECEIPT[lang];
+  const rule = `"${v.headline}"`;
   switch (v.status) {
     case 'active': {
-      const where = v.scope === 'me' ? 'senin tercihlerin, her projede'
-        : v.scope === 'person' ? 'sizin tercihiniz, bu projede'
-        : v.scope === 'member' ? `${memberTitle || v.member || 'üye'}'nın kuralı, her projede`
-          : 'bu projenin kuralları';
+      const where = v.scope === 'me' ? W.me : v.scope === 'person' ? W.person : v.scope === 'member' ? W.member(o.memberTitle || v.member || '') : W.project;
       // He said a rule it already had (`--same`): nothing new was recorded, his words joined it.
-      if (saidAgain(v)) return `Bu kural zaten vardı, sözün eklendi: "${v.headline}" · ${where}`;
-      const old = replacedHeadline ? ` · eskisinin yerine geçti: "${replacedHeadline}"` : '';
-      if (v.scope === 'member') return `Kaydedildi: "${v.headline}" · ${where}${old} · yanlışsa geri al de`;
-      return `Kaydedildi: "${v.headline}" · ${where}${old} · yanlışsa "geri al" de`;
+      if (saidAgain(v)) return `${W.again}: ${rule} · ${where}`;
+      const hint = v.scope === 'member' ? W.undoHintMember : o.undoHint === false ? '' : W.undoHint;
+      return `${W.saved}: ${rule} · ${where}${o.replaced ? W.replaced(o.replaced) : ''}${hint}`;
     }
     case 'proposed':
       // D7: a replacement still waiting keeps the old rule in force until his Tut.
-      return v.replaces
-        ? `Önerildi: "${v.headline}" · eskisinin yerine geçecek, onaylarsan geçerli olur`
-        : `Önerildi: "${v.headline}" · onaylarsan geçerli olur`;
+      return `${W.proposed}: ${rule}${v.replaces ? W.ifApprovedReplaces : W.ifApproved}`;
     case 'undone':
-      return `Geri alınmış bir kural: "${v.headline}" · sözün eklendi, kural kapalı kalıyor`;
+      return W.undone(rule);
     case 'superseded':
-      return `Bu kuralın yerine yenisi geçmişti: "${v.headline}"`;
+      return `${W.superseded}: ${rule}`;
     default:
-      return `Kaydedilemedi: "${v.headline}" · kural geçersiz`;
+      return W.invalid(rule);
   }
 }
+
+/** The receipt speaks the owner's language as the project's Super knows it (his rule needs no project). */
+const receiptLang = (ctx: LearnContext): RoomLang => ownerLangOf(ctx.contextRoot ? { root: ctx.contextRoot, id: 'main' } : null);
 
 /** His newest words on this rule came after it was made (a `--same`): the rule was already there. */
 export function saidAgain(v: RuleView): boolean {
@@ -351,7 +408,7 @@ function memberTitleOf(ctx: LearnContext, slug: string | undefined): string {
 function receipt(ctx: LearnContext, v: RuleView, opts: { replaced?: string; notice?: string | null; extra?: string[] } = {}): LearnOutcome {
   // Line 2 is repeated verbatim on Telegram and in a terminal; in the app's chat the agent pastes the
   // `learned` card instead (C9), which reads the record by the id on line 1.
-  const lines = [`LEARNED ${v.id} ${v.status} ${v.scope}`, ownerLine(v, opts.replaced, v.scope === 'member' ? memberTitleOf(ctx, v.member) : undefined)];
+  const lines = [`LEARNED ${v.id} ${v.status} ${v.scope}`, ownerLine(v, receiptLang(ctx), { replaced: opts.replaced, ...(v.scope === 'member' ? { memberTitle: memberTitleOf(ctx, v.member) } : {}) })];
   if (opts.notice) lines.push(opts.notice);
   lines.push(...(opts.extra ?? []));
   return { code: 0, lines, id: v.id, status: v.status, scope: v.scope };
@@ -1348,12 +1405,15 @@ function memberWriteRefusal(ctx: LearnContext, ref: StoreRef): string | null {
 // ─── undo / keep / drop / edit ──────────────────────────────────────────────
 
 /** What the undo receipt says about the rule it gave back: the status it really has now. */
-function restoredLine(v: RuleView | undefined): string {
-  if (!v) return '';
-  if (v.status === 'active') return ` · eskisi yeniden geçerli: "${v.headline}"`;
-  if (v.status === 'proposed') return ` · eskisi yine onayını bekliyor: "${v.headline}"`;
+function restoredLine(v: RuleView, lang: RoomLang): string {
+  if (v.status === 'active') return RECEIPT[lang].oldActive(v.headline);
+  if (v.status === 'proposed') return RECEIPT[lang].oldWaits(v.headline);
   return '';
 }
+
+/** Every rule an undo or a drop gave back, one after the other. */
+const restoredLines = (r: { restored?: RuleView; restoredAlso?: RuleView[] }, lang: RoomLang): string =>
+  [r.restored, ...(r.restoredAlso ?? [])].map((v) => (v ? restoredLine(v, lang) : '')).join('');
 
 export function learnUndo(id: string, ctx: LearnContext): LearnOutcome {
   try {
@@ -1367,12 +1427,13 @@ export function learnUndo(id: string, ctx: LearnContext): LearnOutcome {
     if (back) {
       if (!back.ok) return refuse(back.reason);
       bumpIndex(ctx);
-      return { code: 0, lines: [`MOVED-BACK ${id} ${back.rule.scope} ${back.rule.id}`, `Geri alındı: "${back.rule.headline}" eski yerine döndü`], id: back.rule.id, status: back.rule.status, scope: back.rule.scope };
+      return { code: 0, lines: [`MOVED-BACK ${id} ${back.rule.scope} ${back.rule.id}`, RECEIPT[receiptLang(ctx)].movedBack(`"${back.rule.headline}"`)], id: back.rule.id, status: back.rule.status, scope: back.rule.scope };
     }
     const r = undoRule(found.ref, id, actorOf(ctx), { locate: locator(ctx) });
     if (!r.ok) return refuse(r.reason);
     bumpIndex(ctx);
-    const lines = [`UNDONE ${id} ${found.ref.scope}`, `Geri alındı: "${r.rule.headline}"${restoredLine(r.restored)}${(r.restoredAlso ?? []).map(restoredLine).join('')}`];
+    const lang = receiptLang(ctx);
+    const lines = [`UNDONE ${id} ${found.ref.scope}`, `${RECEIPT[lang].takenBack(`"${r.rule.headline}"`)}${restoredLines(r, lang)}`];
     // From a session that is not the rule's own (the main Super undoing a member's rule): say which store.
     if (found.ref.scope === 'member' && sessionMemberSlug(ctx.env) !== found.ref.member?.slug) lines.push(`It was one of ${storeName(found.ref)}.`);
     if (r.notice) lines.push(r.notice);
@@ -1446,7 +1507,8 @@ export function learnDrop(id: string, ctx: LearnContext, quote?: string): LearnO
     const r = dropRule(found.ref, id, actorOf(ctx), { locate: locator(ctx) });
     if (!r.ok) return refuse(r.reason);
     bumpIndex(ctx);
-    const lines = [`DROPPED ${id} ${found.ref.scope}`, `Atıldı: "${r.rule.headline}"${restoredLine(r.restored)}${(r.restoredAlso ?? []).map(restoredLine).join('')}`];
+    const lang = receiptLang(ctx);
+    const lines = [`DROPPED ${id} ${found.ref.scope}`, `${RECEIPT[lang].dropped(`"${r.rule.headline}"`)}${restoredLines(r, lang)}`];
     if (r.notice) lines.push(r.notice);
     return { code: 0, lines, id, status: r.rule.status, scope: found.ref.scope };
   } catch (e) { return storeFailure(e); }
@@ -1547,7 +1609,7 @@ export function learnMove(id: string, to: string, ctx: LearnContext, opts: { run
     const r = moveRule(found.ref, target, id, opts.run ? { run: opts.run } : {}, actor);
     if (!r.ok) return refuse(r.reason);
     bumpIndex(ctx);
-    const lines = [`MOVED ${id} ${found.ref.scope} -> ${target.scope}${r.rule.id !== id ? ` as ${r.rule.id}` : ''}`, ownerLine(r.rule)];
+    const lines = [`MOVED ${id} ${found.ref.scope} -> ${target.scope}${r.rule.id !== id ? ` as ${r.rule.id}` : ''}`, ownerLine(r.rule, receiptLang(ctx))];
     // An agent's move of his personal rule into the project: everyone on the team reads it from now on.
     if (!actor.owner && found.ref.scope === 'me' && target.scope === 'project') lines.push('Note: an agent moved his personal rule into the project: every teammate reads it now. `dreamcontext learn undo` puts it back.');
     return { code: 0, lines, id: r.rule.id, status: r.rule.status, scope: target.scope };
@@ -1564,13 +1626,13 @@ function sameHeadline(a: string, b: string): boolean {
  * then the block that draws its change card.
  */
 function editReceipt(ctx: LearnContext, before: RuleView, after: RuleView, eid: string, notice: string | null | undefined): LearnOutcome {
-  const waits = after.status === 'proposed' ? ' · hâlâ onayını bekliyor' : '';
-  const FIELD_TR: Record<string, string> = { text: 'metni', says: 'tetikleyen sözleri', when: 'ne zaman geçerli olduğu', at_tag: 'yeri', doc: 'belgesi' };
+  const W = RECEIPT[receiptLang(ctx)];
+  const waits = after.status === 'proposed' ? W.stillWaits : '';
   const changed = (['text', 'says', 'when', 'at_tag', 'doc'] as const)
-    .filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null)).map((k) => FIELD_TR[k]);
+    .filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null)).map((k) => W.fields[k]);
   const shown = sameHeadline(before.headline, after.headline)
-    ? `Güncellendi: "${fallbackShown(after)}" · ${changed.length ? changed.join(', ') : 'metni'} değişti${waits}`
-    : `Güncellendi: "${fallbackShown(before)}" → "${fallbackShown(after)}"${waits}`;
+    ? `${W.fieldsChanged(`"${fallbackShown(after)}"`, changed.length ? changed.join(', ') : W.fields.text)}${waits}`
+    : `${W.reworded(`"${fallbackShown(before)}"`, `"${fallbackShown(after)}"`)}${waits}`;
   const lines = [`LEARNED ${after.id} edited ${after.scope} ${eid}`, shown];
   if (notice) lines.push(notice);
   lines.push(JSON.stringify({ type: 'learned', id: after.id, eid }));

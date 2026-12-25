@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { noteSocketRefused } from '../chat-socket-log.js';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
@@ -152,6 +153,7 @@ const UPGRADE_REJECT_TEXT: Record<number, string> = {
 /** Reject a WebSocket upgrade with a real HTTP status line (not just a silent close),
  *  so a misconfigured client sees why. */
 export function rejectUpgrade(socket: import('node:stream').Duplex, code: number): void {
+  noteSocketRefused(socket, code);
   socket.write(`HTTP/1.1 ${code} ${UPGRADE_REJECT_TEXT[code] ?? 'Bad Request'}\r\nConnection: close\r\n\r\n`);
   socket.destroy();
 }

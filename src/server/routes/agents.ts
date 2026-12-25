@@ -50,6 +50,7 @@ import { readThread } from '../../lib/automations/threads.js';
 import { listInboxRows, type InboxRow } from '../../lib/owner-inbox.js';
 import { findTaskHead, readTaskJobs } from '../../lib/agents/task-jobs.js';
 import { warmTaskHeads } from '../warm-task-heads.js';
+import { lastKnown } from '../../lib/last-known.js';
 import { latestStageSession, readStageHomeSession } from '../../lib/local-store.js';
 import { lastTalkAt } from '../../lib/agents/history.js';
 import { listAgentHistory } from '../../lib/agents/history.js';
@@ -96,6 +97,8 @@ import {
   storeAgentPhoto,
 } from './automations.js';
 import { removeAgentPhotoFiles } from '../../lib/agents/photo.js';
+
+const agentLists = lastKnown<ReturnType<typeof listAgentSummaries>>();
 
 /**
  * `/api/agents` — the agents themselves, independent of any schedule.
@@ -399,8 +402,9 @@ export async function handleAgentsList(
   contextRoot: string,
 ): Promise<void> {
   try {
-    await warmTaskHeads(contextRoot);
-    sendJson(res, 200, { agents: listAgentSummaries(contextRoot) });
+    // The last known list when a loaded Mac is slow to read it (last-known.ts).
+    const agents = await agentLists.read(contextRoot, async () => { await warmTaskHeads(contextRoot); return listAgentSummaries(contextRoot); });
+    sendJson(res, 200, { agents });
   } catch (err) {
     console.error('[agents] list failed', err);
     sendError(res, 500, 'list_failed', 'Failed to list the agents.');

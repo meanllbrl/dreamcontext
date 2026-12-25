@@ -127,7 +127,9 @@ const change: Handler = async (req, res, _p, contextRoot) => {
  *  labels (the Mac builds its own English labels from `domains`: plan izin-domain D8). */
 export function cardView(c: AccessCard): Record<string, unknown> {
   const domains = c.domains ?? [];
-  const b = c.card === 'access' ? accessCardButtons({ domains, isNew: c.isNew }) : c.card === 'request' ? requestCardButtons({ domains }) : draftCardButtons(true);
+  // The app is in English; it draws its own words and falls back to these.
+  const lang = 'en' as const;
+  const b = c.card === 'access' ? accessCardButtons({ domains, isNew: c.isNew, lang }) : c.card === 'request' ? requestCardButtons({ domains, lang }) : draftCardButtons(true, lang);
   return {
     id: c.id, card: c.card, target: c.target, roomTitle: c.roomTitle, carrier: c.carrier, person: c.person, personLabel: c.personLabel,
     isNew: c.isNew, firstInRoom: c.firstInRoom, words: c.words, topic: c.topic, kind: c.kind, at: c.at,
@@ -138,7 +140,7 @@ export function cardView(c: AccessCard): Record<string, unknown> {
     ...(c.card === 'request' && c.summary !== undefined ? { summary: c.summary } : {}),
     // A Telegram copy rides this card (a Slack agent may have none): only then does the card say so.
     phone: c.tg !== undefined,
-    choices: b.choices.map((choice) => ({ choice, label: c.card === 'access' ? accessChoiceLabel(choice, { domains, isNew: c.isNew }) : choice === 'always' ? alwaysDoLabel(domains) : CHOICE_LABELS[choice] })),
+    choices: b.choices.map((choice) => ({ choice, label: c.card === 'access' ? accessChoiceLabel(choice, { domains, isNew: c.isNew, lang }) : choice === 'always' ? alwaysDoLabel(domains, lang) : CHOICE_LABELS[lang][choice] })),
   };
 }
 

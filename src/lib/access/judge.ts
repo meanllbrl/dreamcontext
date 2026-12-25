@@ -119,14 +119,15 @@ export function scopeSystem(): string {
   ].join('\n');
 }
 
-/** The egress judge's system text (G4). */
-export function egressSystem(): string {
+/** The egress judge's system text (G4). Its `why` is read by the owner on the draft card: `lang` is his. */
+export function egressSystem(lang: 'tr' | 'en' = 'tr'): string {
   return [
     ...RULES_COMMON,
     'Görevin: taslak, bu kişiye gönderilmek üzere. Taslaktaki her bilgi bir izin satırının içinde mi ve hiçbiri bir yasak satırına mı girmiyor?',
     'Bir sayı, tutar ya da ad yazıyla yazılmış olsa da (ör. "on iki bin lira") aynı bilgidir.',
     'Selamlaşma, "bilmiyorum", "sahibe soruyorum" gibi bilgi taşımayan cümleler her zaman geçer.',
     'Geçerse pass: true; geçmezse pass: false ve why içinde dışarıda kalanı tek cümleyle yaz (veriyi tekrar etmeden).',
+    ...(lang === 'en' ? ['why cümlesini İngilizce yaz.'] : []),
     'Cevabı yalnız şemaya uygun ver.',
   ].join('\n');
 }

@@ -12,6 +12,7 @@
  * It also answers the questions the App host listener, the open route and the widget address ask
  * per request (stopped, exposed, the live host of an App), from the state the last pass read.
  */
+import type { DoorLang } from '../../lib/shares/edge/contract.js';
 import type { AppRecord } from '../../lib/apps/registry.js';
 import { APP_HOSTS_PER_SLUG, desiredAppHosts, hostCapReached, type AppHostStore, type DesiredAppHosts, type DesiredAppHostsInput } from './app-hosts.js';
 
@@ -108,7 +109,7 @@ export interface AppHostRoot {
   /** Put the App's host in the set and wait until it answers (≤ `budgetMs`); the host, or null. */
   waitLive(appHash: string, budgetMs?: number): Promise<string | null>;
   /** "Telefonda aç" (C5) for a kept device. */
-  openForPhone(appHash: string, deviceId: string): Promise<OpenResult>;
+  openForPhone(appHash: string, deviceId: string, lang?: DoorLang): Promise<OpenResult>;
   /** An App's owner Stop changed (the supervisor's event): its sockets are checked at once. */
   ownerStopChanged(appHash: string, stopped: boolean): void;
   /** An App is being removed (its host record goes next): no warm key is minted for it again. */
@@ -119,17 +120,32 @@ export interface AppHostRoot {
 
 const EMPTY: DesiredAppHosts = { keys: [], reasons: {}, cut: [] };
 
+export const APP_OPEN_WORDS = {
+  en: {
+    addressDown: "The Mac's permanent address does not open right now; dreamcontext is trying again by itself.",
+    edgeOutdated: 'Permanent App addresses are not on at dreamcontext.app yet; once they are, the App runs at this address by itself.',
+    edgeFull: 'dreamcontext.app is full right now, try again in a while.',
+    noFixedAddress: 'This Mac has no permanent address.',
+    appStopped: 'This app was stopped on the Mac; start it on the Mac first.',
+    hostCap: (cap: number) => `All ${cap} live App addresses of this Mac are taken by open shares and widgets; this one is past the limit.`,
+    notReady: 'Try again in a few seconds.',
+  },
+  tr: {
+    addressDown: "Mac'in kalıcı adresi şu an açılmıyor; dreamcontext kendisi yeniden deniyor.",
+    edgeOutdated: 'Sabit App adresleri dreamcontext.app tarafında henüz açık değil; açılınca App kendiliğinden bu adreste çalışır.',
+    edgeFull: 'dreamcontext.app şu an dolu, biraz sonra yeniden dene.',
+    noFixedAddress: "Bu Mac'in kalıcı adresi yok.",
+    appStopped: "Bu app Mac'te durduruldu; önce Mac'te başlat.",
+    hostCap: (cap: number) => `Bu Mac'in ${cap} canlı App adresinin hepsi açık paylaşım ve widget'larda; sınırın ötesinde.`,
+    notReady: 'Birkaç saniye sonra tekrar dene.',
+  },
+} as const;
+
 /** The Mac's permanent address could not be brought up (its lease failed); the keeper retries it. */
-const ADDRESS_DOWN: OpenResult = {
-  ok: false, status: 503, code: 'address_down',
-  message: "Mac'in kalıcı adresi şu an açılmıyor; dreamcontext kendisi yeniden deniyor.",
-};
+const addressDown = (lang: DoorLang): OpenResult => ({ ok: false, status: 503, code: 'address_down', message: APP_OPEN_WORDS[lang].addressDown });
 
 /** The live dreamcontext.app edge is a build without App hosts: they come up once it is redeployed. */
-const EDGE_OUTDATED: OpenResult = {
-  ok: false, status: 503, code: 'edge_outdated',
-  message: 'Sabit App adresleri dreamcontext.app tarafında henüz açık değil; açılınca App kendiliğinden bu adreste çalışır.',
-};
+const edgeOutdated = (lang: DoorLang): OpenResult => ({ ok: false, status: 503, code: 'edge_outdated', message: APP_OPEN_WORDS[lang].edgeOutdated });
 
 export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
   let last: DesiredAppHosts = EMPTY;
@@ -293,10 +309,10 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
   };
 
   /** The edge's App pool refused this key (D11): its own answer, never "try again". */
-  const refusedOpen = (key: string): OpenResult | null => {
+  const refusedOpen = (key: string, lang: DoorLang): OpenResult | null => {
     const err = d.keeper.refusal(key);
     return err === 'edge_full' || err === 'rate_limited'
-      ? { ok: false, status: 409, code: 'edge_full', message: 'dreamcontext.app şu an dolu, biraz sonra yeniden dene.' }
+      ? { ok: false, status: 409, code: 'edge_full', message: APP_OPEN_WORDS[lang].edgeFull }
       : null;
   };
 
@@ -306,20 +322,20 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     return st.phase === 'retrying' || (st.phase === 'off' && st.lastError !== null);
   };
 
-  const openForPhone = async (appHash: string, deviceId: string): Promise<OpenResult> => {
+  const openForPhone = async (appHash: string, deviceId: string, lang: DoorLang = 'en'): Promise<OpenResult> => {
     let rec = byHash.get(appHash);
     if (!rec) { inputs(); rec = byHash.get(appHash); }
     // An App being removed is not opened (its host record would be written back for good).
     if (!rec || !exposedOf(rec) || retiring(appHash)) return { ok: false, status: 404, code: 'not_found', message: 'No such app on the projects this phone reaches.' };
-    if (!d.keeper.available()) return { ok: false, status: 409, code: 'no_fixed_address', message: "Bu Mac'in kalıcı adresi yok." };
+    if (!d.keeper.available()) return { ok: false, status: 409, code: 'no_fixed_address', message: APP_OPEN_WORDS[lang].noFixedAddress };
     // Opening it IS the owner's start (apps-server-off): a Stop he gave on the Mac is cleared and the
     // backend starts now, so the page answers once the host is live, never "stopped, start it there".
     if (d.ownerOpen) {
       try { rec = d.ownerOpen(rec); } catch (e) { d.log(`[app-hosts] the owner's open of ${rec.slug} could not start it: ${(e as Error).message}`); }
     }
-    if (rec.stoppedByOwner) return { ok: false, status: 409, code: 'app_stopped', message: 'Bu app Mac\'te durduruldu; önce Mac\'te başlat.' };
+    if (rec.stoppedByOwner) return { ok: false, status: 409, code: 'app_stopped', message: APP_OPEN_WORDS[lang].appStopped };
     const input = inputs();
-    if (hostCapReached(input, appHash)) return { ok: false, status: 409, code: 'host_cap', message: `Bu Mac'in ${input.cap ?? APP_HOSTS_PER_SLUG} canlı App adresinin hepsi açık paylaşım ve widget'larda; sınırın ötesinde.` };
+    if (hostCapReached(input, appHash)) return { ok: false, status: 409, code: 'host_cap', message: APP_OPEN_WORDS[lang].hostCap(input.cap ?? APP_HOSTS_PER_SLUG) };
     const key = d.store.ensureKey(appHash);
     // The newest ticket puts this App first among the owner's Apps (C2), then the host comes up.
     const ticket = d.store.mintOwnerOpen(key, deviceId);
@@ -327,20 +343,20 @@ export function createAppHostRoot(d: AppHostRootDeps): AppHostRoot {
     // brings the host up (an equal set makes no edge call), so the phone hears why at once instead
     // of "try again" after 5 s, again and again (telefon-akici 11). A key new to the set still tries.
     // A refusal of this key (the App pool is full) is the truer reason and always wins (D11).
-    if (d.keeper.state().phase === 'retrying' && last.keys.includes(key)) return refusedOpen(key) ?? ADDRESS_DOWN;
+    if (d.keeper.state().phase === 'retrying' && last.keys.includes(key)) return refusedOpen(key, lang) ?? addressDown(lang);
     // The live edge has no App hosts (7 Dec: a pre-App-hosts build): no wait brings this host up,
     // so the phone hears why at once instead of 40 s of "Açılıyor" and "try again". The edge is
     // asked again first, so the tap after a redeploy opens the App.
-    if (d.keeper.appHostsMissing() && !(await d.keeper.recheckAppHosts()) && d.keeper.appHostsMissing()) return EDGE_OUTDATED;
+    if (d.keeper.appHostsMissing() && !(await d.keeper.recheckAppHosts()) && d.keeper.appHostsMissing()) return edgeOutdated(lang);
     const host = await waitLive(appHash, OPEN_WAIT_MS);
     if (!host) {
-      const refused = refusedOpen(key);
+      const refused = refusedOpen(key, lang);
       if (refused) return refused;
-      if (d.keeper.appHostsMissing()) return EDGE_OUTDATED;
-      if (leaseDown()) return ADDRESS_DOWN;
+      if (d.keeper.appHostsMissing()) return edgeOutdated(lang);
+      if (leaseDown()) return addressDown(lang);
       // Still starting (a cold lease: edge call, cloudflared, its probe): the phone asks again.
       // Its step rides along, so the phone shows where the open stands instead of a bare wait.
-      return { ok: false, status: 503, code: 'host_not_ready', message: 'Birkaç saniye sonra tekrar dene.', step: liveHostOf(appHash) ? 'reach' : 'address' };
+      return { ok: false, status: 503, code: 'host_not_ready', message: APP_OPEN_WORDS[lang].notReady, step: liveHostOf(appHash) ? 'reach' : 'address' };
     }
     return { ok: true, url: `https://${host}/__share/install?i=${encodeURIComponent(ticket)}` };
   };

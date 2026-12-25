@@ -48,7 +48,7 @@ beforeEach(async () => {
   hub.answerExtras = (ab, text, sid) => sendAnswerBlocks(hub, ab, text, sid, { snapshot: async () => null });
   mkdirSync(join(root, 'tmp', 'super', 'karsilama'), { recursive: true });
   writeFileSync(join(root, 'tmp', 'super', 'karsilama', 'degisenler.pdf'), '%PDF-1.4\n% golden\n%%EOF\n');
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true }));
   resetSuperIndex(); await readSuperState(root);
   const s = await hub.beginPairing({ scope: scopeOfContextRoot(root), target: 'super', token: TOKEN, projectName: 'acme', contextRoot: root });
   await drained();

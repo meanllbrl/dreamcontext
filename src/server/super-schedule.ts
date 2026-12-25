@@ -14,6 +14,7 @@
  * the job is read from the manifest only while it is an approved Super automation. Nothing is
  * skipped silently: a fire past catch-up and a Super that is off are each told once (told-ledger).
  */
+import { both } from '../lib/telegram/both.js';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -43,18 +44,30 @@ import {
 import { DEFAULT_CATCHUP_HOURS } from '../lib/automations/types.js';
 import { telegramHub, type TelegramHub } from './telegram/hub.js';
 import { addPadNote } from './routes/super.js';
+import { ownerLangOf } from './rooms/owner-lang.js';
+import type { RoomLang } from '../lib/telegram/room-lines.js';
 
 export const SCHEDULE_SWEEP_MS = 60_000;
 
-/** The owner-facing lines (Turkish, plain; no implementation detail). */
-export const SCHEDULE_LINES = {
-  missed: (at: string) => `⏰ ${at} işi kaçtı: Mac ya da uygulama kapalıydı.`,
-  missedOnce: (at: string, job: string) => `⏰ ${at} için kurulan tek seferlik iş yapılmadı (Mac ya da uygulama kapalıydı) ve kapandı: «${job.length > 300 ? `${job.slice(0, 299)}…` : job}»`,
-  off: (at: string) => `⏰ ${at} işi bekliyor: bu projede Super kapalı. Super'i açınca yapılır.`,
-  noBot: (at: string) => `⏰ ${at} işi Telegram'a gitmedi: Super botu bağlı değil. Mac'te yapılıyor.`,
-  failed: (at: string) => `⏰ ${at} işi Super'e iletilemedi. Bir sonraki saatinde yeniden denenecek.`,
-  failedLast: (at: string) => `⏰ ${at} işi Super'e iletilemedi; bu son çalışmasıydı, yeniden denenmeyecek.`,
-} as const;
+/** The owner-facing lines (plain; no implementation detail). */
+export const SCHEDULE_LINES = both({
+  tr: {
+    missed: (at: string) => `⏰ ${at} işi kaçtı: Mac ya da uygulama kapalıydı.`,
+    missedOnce: (at: string, job: string) => `⏰ ${at} için kurulan tek seferlik iş yapılmadı (Mac ya da uygulama kapalıydı) ve kapandı: «${job.length > 300 ? `${job.slice(0, 299)}…` : job}»`,
+    off: (at: string) => `⏰ ${at} işi bekliyor: bu projede Super kapalı. Super'i açınca yapılır.`,
+    noBot: (at: string) => `⏰ ${at} işi Telegram'a gitmedi: Super botu bağlı değil. Mac'te yapılıyor.`,
+    failed: (at: string) => `⏰ ${at} işi Super'e iletilemedi. Bir sonraki saatinde yeniden denenecek.`,
+    failedLast: (at: string) => `⏰ ${at} işi Super'e iletilemedi; bu son çalışmasıydı, yeniden denenmeyecek.`,
+  },
+  en: {
+    missed: (at: string) => `⏰ The ${at} job was missed: the Mac or the app was off.`,
+    missedOnce: (at: string, job: string) => `⏰ The one-time job set for ${at} was not done (the Mac or the app was off) and is closed: «${job.length > 300 ? `${job.slice(0, 299)}…` : job}»`,
+    off: (at: string) => `⏰ The ${at} job is waiting: Super is off in this project. It runs once you turn Super on.`,
+    noBot: (at: string) => `⏰ The ${at} job didn't go to Telegram: Super's bot is not connected. It is being done on the Mac.`,
+    failed: (at: string) => `⏰ The ${at} job couldn't be passed to Super. It will be tried again at its next time.`,
+    failedLast: (at: string) => `⏰ The ${at} job couldn't be passed to Super; that was its last run, it will not be tried again.`,
+  },
+});
 
 export interface ScheduleDeps {
   home?: string;
@@ -107,6 +120,7 @@ export async function sweepProject(contextRoot: string, deps: ScheduleDeps = {})
   const now = (deps.now ?? Date.now)();
   const log = deps.log ?? (() => {});
   const scope = scopeOfContextRoot(contextRoot);
+  const say = SCHEDULE_LINES[ownerLangOf({ root: contextRoot, id: 'main' })];
   for (const item of listScheduleItems(scope, home)) {
     const at = fireClock(item.fireIso);
     const job = scheduleJob(contextRoot, item.slug, home);
@@ -114,7 +128,7 @@ export async function sweepProject(contextRoot: string, deps: ScheduleDeps = {})
     // Super's agenda too, so its next turn knows it never happened (schedule-limit.ts).
     const once = item.missed && item.slug.startsWith(SCHEDULE_SLUG_PREFIX) ? getAutomation(contextRoot, item.slug, home) : null;
     if (once && readRunLimit(once).onceOn) {
-      const line = SCHEDULE_LINES.missedOnce(at, once.prompt);
+      const line = say.missedOnce(at, once.prompt);
       // Told through the bot, the agenda line is added here; without one sayToOwner adds it.
       const hub = (deps.hub ?? telegramHub)();
       const ab = hub?.superBindingOfVault(superVaultName(contextRoot)) ?? null;
@@ -130,7 +144,7 @@ export async function sweepProject(contextRoot: string, deps: ScheduleDeps = {})
       continue;
     }
     if (item.missed) {
-      await tellScheduleOwner(contextRoot, item, 'missed', SCHEDULE_LINES.missed(at), deps);
+      await tellScheduleOwner(contextRoot, item, 'missed', say.missed(at), deps);
       removeScheduleItem(scope, item, home);
       continue;
     }
@@ -142,20 +156,20 @@ export async function sweepProject(contextRoot: string, deps: ScheduleDeps = {})
       // The runner writes the item a moment before it records the fire: an item ahead of the
       // watermark waits for it (until its catch-up ends), never dropped in that gap.
       if ((last === null || last < item.fireIso) && !late) continue;
-      if (last !== null && last > item.fireIso) await tellScheduleOwner(contextRoot, item, 'missed', SCHEDULE_LINES.missed(at), deps);
+      if (last !== null && last > item.fireIso) await tellScheduleOwner(contextRoot, item, 'missed', say.missed(at), deps);
       else log(`[super-schedule] ${item.slug}@${item.fireIso} refused: not the recorded fire`);
       removeScheduleItem(scope, item, home);
       continue;
     }
     if (late) {
-      await tellScheduleOwner(contextRoot, item, 'missed', SCHEDULE_LINES.missed(at), deps);
+      await tellScheduleOwner(contextRoot, item, 'missed', say.missed(at), deps);
       removeScheduleItem(scope, item, home);
       continue;
     }
     const state = deps.superState ? await deps.superState(contextRoot) : await readSuperState(contextRoot);
     if (!state.enabled || !state.session) {
       // It waits for the Super; the next sweep after he turns it on delivers it.
-      await tellScheduleOwner(contextRoot, item, 'off', SCHEDULE_LINES.off(at), deps);
+      await tellScheduleOwner(contextRoot, item, 'off', say.off(at), deps);
       continue;
     }
     // Each fire is handed over at most once, whatever file shows up again (a replay, an
@@ -173,7 +187,7 @@ export async function sweepProject(contextRoot: string, deps: ScheduleDeps = {})
       removeScheduleItem(scope, item, home);
       // A one-off (or a last run) has no next time to retry at.
       const last = runsLeft(readRunLimit(job.manifest), readAutomationCache(contextRoot, item.slug)) === 0;
-      await tellScheduleOwner(contextRoot, item, 'failed', last ? SCHEDULE_LINES.failedLast(at) : SCHEDULE_LINES.failed(at), deps);
+      await tellScheduleOwner(contextRoot, item, 'failed', last ? say.failedLast(at) : say.failed(at), deps);
     }
   }
 }
@@ -199,7 +213,7 @@ async function handOver(contextRoot: string, scope: string, item: ScheduleItem, 
   const ab = hub?.superBindingOfVault(superVaultName(contextRoot)) ?? null;
   const bound = !!(hub && ab && !ab.disabled);
   const wantsTelegram = reply === 'telegram' || (reply === 'auto' && bound && hub!.ownerAway({ resultLater: true }));
-  if (reply === 'telegram' && !bound) await tellScheduleOwner(contextRoot, item, 'no-bot', SCHEDULE_LINES.noBot(fireClock(item.fireIso)), deps);
+  if (reply === 'telegram' && !bound) await tellScheduleOwner(contextRoot, item, 'no-bot', SCHEDULE_LINES[ownerLangOf({ root: contextRoot, id: 'main' })].noBot(fireClock(item.fireIso)), deps);
   // A rotating Super (between /clear and its first turn) takes nothing on the owner path: the
   // inbox holds it until the fresh session has read its handoff.
   // Unnamed or copied schedules (D5) ride on this turn, told once per set, marked only once it went.
@@ -262,8 +276,43 @@ export { SCHEDULE_SLUG_PREFIX, jobKey, scheduleTwins, unnamedSchedule };
 const MAX_JOB = 3500;
 /** A schedule's own name (onay-paneli D3): what the owner reads on its row. */
 const MAX_NAME = 60;
-const TR_DAYS: Record<Weekday, string> = { mon: 'Pzt', tue: 'Sal', wed: 'Çar', thu: 'Per', fri: 'Cum', sat: 'Cmt', sun: 'Paz' };
-const TR_REPLY: Record<AutomationReply, string> = { auto: 'neredeysem', telegram: 'Telegram', mac: 'Mac' };
+/** The words a schedule is told with. */
+const WHEN_WORDS = both<{
+  days: Record<Weekday, string>; daily: string; months: string[]; once: string; times: (n: number) => string; noTime: string;
+  reply: Record<AutomationReply, string>; answer: string; alsoOff: string; script: (whenFalse: boolean) => string;
+  made: string; changed: string; conditionWaits: string;
+}>({
+  tr: {
+    days: { mon: 'Pzt', tue: 'Sal', wed: 'Çar', thu: 'Per', fri: 'Cum', sat: 'Cmt', sun: 'Paz' },
+    daily: 'her gün',
+    months: ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'],
+    once: 'bir kez',
+    times: (n) => `${n} kez`,
+    noTime: 'zamanı yok',
+    reply: { auto: 'neredeysem', telegram: 'Telegram', mac: 'Mac' },
+    answer: 'cevap',
+    alsoOff: 'Super kapalıyken de çalışır',
+    script: (whenFalse) => `önce betik bakar (${whenFalse ? 'doğru değilse uyanır' : 'doğruysa uyanır'})`,
+    made: 'Kuruldu',
+    changed: 'Değişti',
+    conditionWaits: 'Koşul onayını bekliyor; sen onaylayana kadar bu iş çalışmaz.',
+  },
+  en: {
+    days: { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' },
+    daily: 'every day',
+    months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    once: 'once',
+    times: (n) => `${n} ${n === 1 ? 'time' : 'times'}`,
+    noTime: 'no time set',
+    reply: { auto: 'wherever I am', telegram: 'Telegram', mac: 'Mac' },
+    answer: 'answer',
+    alsoOff: 'runs while Super is off too',
+    script: (whenFalse) => `a script looks first (${whenFalse ? 'wakes when it is not true' : 'wakes when it is true'})`,
+    made: 'Set up',
+    changed: 'Changed',
+    conditionWaits: 'The condition waits for your approval; this job does not run until you approve it.',
+  },
+});
 
 export type ScheduleVerbResult =
   | { ok: true; result: Record<string, unknown> }
@@ -271,17 +320,16 @@ export type ScheduleVerbResult =
 
 const bad = (error: string, message: string, status = 400): ScheduleVerbResult => ({ ok: false, status, error, message });
 
-const TR_MONTHS = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
-
 /** "her gün 09:00" / "Pzt, Çar 09:00" from the first weekly slot; "22 Kas 21:00, bir kez" for a
  *  dated job; "… · 3 kez" for a few-times one. */
-export function scheduleWhen(m: Pick<AutomationManifest, 'schedule'>, limit: RunLimit = {}): string {
+export function scheduleWhen(m: Pick<AutomationManifest, 'schedule'>, limit: RunLimit, lang: RoomLang): string {
+  const W = WHEN_WORDS[lang];
   if (limit.onceOn) {
     const [, mo, d] = limit.onceOn.split('-').map(Number);
-    return `${d} ${TR_MONTHS[mo - 1]} ${atOf(m) ?? ''}, bir kez`.replace(' ,', ',');
+    return `${d} ${W.months[mo - 1]} ${atOf(m) ?? ''}, ${W.once}`.replace(' ,', ',');
   }
-  const base = weeklyWhen(m);
-  return limit.maxRuns ? `${base} · ${limit.maxRuns} kez` : base;
+  const base = weeklyWhen(m, lang);
+  return limit.maxRuns ? `${base} · ${W.times(limit.maxRuns)}` : base;
 }
 
 /** HH:MM of a weekly slot or of a dated job's cron (`M H D Mo *`), or null. */
@@ -293,10 +341,11 @@ function atOf(m: Pick<AutomationManifest, 'schedule'>): string | null {
   return Number.isInteger(mm) && Number.isInteger(hh) ? `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}` : null;
 }
 
-function weeklyWhen(m: Pick<AutomationManifest, 'schedule'>): string {
+function weeklyWhen(m: Pick<AutomationManifest, 'schedule'>, lang: RoomLang): string {
+  const W = WHEN_WORDS[lang];
   const slot = m.schedule?.slots?.[0];
-  if (!slot || slot.kind !== 'weekly') return m.schedule ? formatSchedule(m.schedule) : 'zamanı yok';
-  const days = slot.days === 'daily' ? 'her gün' : slot.days.map((d) => TR_DAYS[d]).join(', ');
+  if (!slot || slot.kind !== 'weekly') return m.schedule ? formatSchedule(m.schedule) : W.noTime;
+  const days = slot.days === 'daily' ? W.daily : slot.days.map((d) => W.days[d]).join(', ');
   // Several times a day is one schedule (onay-paneli D1): every time is named, never only the first.
   return `${days} ${weeklyTimes(m).join(', ')}`;
 }
@@ -332,12 +381,14 @@ function replyOf(m: Pick<AutomationManifest, 'target' | 'reply'>): AutomationRep
 }
 
 /** The plain pause sentence a condition the owner has not approved yet carries (kosullu-otomasyon D10). */
-export const CONDITION_WAITS_LINE = 'Koşul onayını bekliyor; sen onaylayana kadar bu iş çalışmaz.';
+const conditionWaitsLine = (contextRoot: string): string => WHEN_WORDS[ownerLangOf({ root: contextRoot, id: 'main' })].conditionWaits;
 
 /** The verbatim confirmation the owner gets on every add and change (Decision 4). */
-export function scheduleEcho(verb: 'Kuruldu' | 'Değişti', m: AutomationManifest, waits = false): string {
-  const condition = m.condition ? ` · önce betik bakar (${m.conditionWake === false ? 'doğru değilse uyanır' : 'doğruysa uyanır'})` : '';
-  return `⏰ ${verb}: ${scheduleWhen(m, readRunLimit(m))} · cevap: ${TR_REPLY[replyOf(m)]}${m.target === 'super' ? '' : ' · Super kapalıyken de çalışır'}${condition} · «${m.prompt}»${waits ? `\n${CONDITION_WAITS_LINE}` : ''}`;
+export function scheduleEcho(contextRoot: string, verb: 'made' | 'changed', m: AutomationManifest, waits = false): string {
+  const lang = ownerLangOf({ root: contextRoot, id: 'main' });
+  const W = WHEN_WORDS[lang];
+  const condition = m.condition ? ` · ${W.script(m.conditionWake === false)}` : '';
+  return `⏰ ${W[verb]}: ${scheduleWhen(m, readRunLimit(m), lang)} · ${W.answer}: ${W.reply[replyOf(m)]}${m.target === 'super' ? '' : ` · ${W.alsoOff}`}${condition} · «${m.prompt}»${waits ? `\n${W.conditionWaits}` : ''}`;
 }
 
 /** `--condition` / `--no-condition` / `--wake-when` from the verb's body, or an error message. */
@@ -452,7 +503,7 @@ function row(root: string, m: AutomationManifest, now: Date, twins?: Map<string,
   const next = m.schedule && m.enabled && left !== 0 ? nextFire(m.schedule, now) : null;
   const twinOf = twins?.get(m.slug);
   return {
-    id: m.slug, name: m.title, when: scheduleWhen(m, limit), reply: replyOf(m), kind: m.target === 'super' ? 'super' : 'headless',
+    id: m.slug, name: m.title, when: scheduleWhen(m, limit, ownerLangOf({ root, id: 'main' })), reply: replyOf(m), kind: m.target === 'super' ? 'super' : 'headless',
     enabled: m.enabled, job: m.prompt, next: next ? formatLocalFire(next) : null,
     ...(unnamedSchedule(m) ? { unnamed: true } : {}),
     // A copy of another schedule's job (onay-paneli D5): the first copy's id, on every copy but it.
@@ -532,7 +583,7 @@ export async function scheduleVerb(contextRoot: string, b: Record<string, unknow
       });
       const twin = listAutomations(contextRoot).find((o) => copyKeyOf(o) === mine);
       if (twin) {
-        return { ...bad('duplicate_job', `this job is already scheduled as ${twin.slug} (${scheduleWhen(twin, readRunLimit(twin))}): add the time to it with \`dreamcontext super schedule change ${twin.slug} --at ${[...weeklyTimes(twin), ...times].join(',')}\``, 409), existing: twin.slug } as ScheduleVerbResult;
+        return { ...bad('duplicate_job', `this job is already scheduled as ${twin.slug} (${scheduleWhen(twin, readRunLimit(twin), ownerLangOf({ root: contextRoot, id: 'main' }))}): add the time to it with \`dreamcontext super schedule change ${twin.slug} --at ${[...weeklyTimes(twin), ...times].join(',')}\``, 409), existing: twin.slug } as ScheduleVerbResult;
       }
     }
     const slug = `${SCHEDULE_SLUG_PREFIX}${at.replace(':', '')}-${randomBytes(3).toString('hex')}`;
@@ -570,8 +621,8 @@ export async function scheduleVerb(contextRoot: string, b: Record<string, unknow
       try { removeAutomation(contextRoot, m.slug); } catch { /* the card shows it */ }
       return bad('not_created', (err as Error).message, 409);
     }
-    await sayToOwner(contextRoot, scheduleEcho('Kuruldu', m, !stamped), deps);
-    return { ok: true, result: { ...row(contextRoot, m, now), echoed: true, ...(stamped ? {} : { approval: 'waits', card: m.slug, note: CONDITION_WAITS_LINE }) } };
+    await sayToOwner(contextRoot, scheduleEcho(contextRoot, 'made', m, !stamped), deps);
+    return { ok: true, result: { ...row(contextRoot, m, now), echoed: true, ...(stamped ? {} : { approval: 'waits', card: m.slug, note: conditionWaitsLine(contextRoot) }) } };
   }
   if (op === 'change') {
     const m = ours(contextRoot, b.id);
@@ -636,7 +687,7 @@ export async function scheduleVerb(contextRoot: string, b: Record<string, unknow
       }
       // A new name alone is not news to him; new times are, so they are echoed as any change.
       const nameOnly = Object.keys(patch).every((k) => k === 'title');
-      if (!nameOnly) await sayToOwner(contextRoot, scheduleEcho('Değişti', after), deps);
+      if (!nameOnly) await sayToOwner(contextRoot, scheduleEcho(contextRoot, 'changed', after), deps);
       const waits = !checkApproval(projectRoot, after, deps.home, 'run').approved;
       return { ok: true, result: { ...row(contextRoot, after, now), echoed: !nameOnly, ...(waits ? { approval: 'waits', card: after.slug } : {}) } };
     }
@@ -657,8 +708,8 @@ export async function scheduleVerb(contextRoot: string, b: Record<string, unknow
     } catch (err) {
       return bad('not_changed', (err as Error).message, 409);
     }
-    await sayToOwner(contextRoot, scheduleEcho('Değişti', after, !stamped), deps);
-    return { ok: true, result: { ...row(contextRoot, after, now), echoed: true, ...(stamped ? {} : { approval: 'waits', paused: true, card: after.slug, note: CONDITION_WAITS_LINE }) } };
+    await sayToOwner(contextRoot, scheduleEcho(contextRoot, 'changed', after, !stamped), deps);
+    return { ok: true, result: { ...row(contextRoot, after, now), echoed: true, ...(stamped ? {} : { approval: 'waits', paused: true, card: after.slug, note: conditionWaitsLine(contextRoot) }) } };
   }
   if (op === 'cancel') {
     const m = ours(contextRoot, b.id);

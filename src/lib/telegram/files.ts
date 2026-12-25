@@ -8,6 +8,8 @@
  * non-regular file, a file over the upload cap. An allowed file is opened O_NOFOLLOW and sent from that fd, whose
  * fstat must be the file that was classified (no swap between check and read).
  */
+import type { RoomLang } from './room-lines.js';
+import { both } from './both.js';
 import { execFileSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
@@ -173,22 +175,43 @@ export function mediaMagicOk(name: string, b: Buffer): boolean {
  * One short clause, no path; the caller adds what HE can do where there is one (a Super's card:
  * ask it to copy the file into `_dream_context/tmp/`, `cards.ts`).
  */
-export const REFUSAL_WHY: Record<OutboundRefusal, string> = {
-  not_absolute: 'yolu geçersiz',
-  missing: 'dosya bulunamadı, silinmiş ya da taşınmış olabilir',
-  symlink: 'kısayol dosyası, güvenlik için gönderilmez; asıl dosyayı açtır',
-  not_file: 'bir dosya değil',
-  hardlink: 'başka bir yere bağlı dosya, güvenlik için gönderilmez',
-  outside_root: 'proje klasörünün dışında',
-  git_dir: 'git klasöründe, gönderilmez',
-  secret_class: 'gizli dosya sayılıyor, gönderilmez',
-  gitignored: 'yalnız bu Mac\'te tutulan bir klasörde',
-  too_large: 'Telegram için çok büyük',
-  changed: 'okunurken değişti; tekrar iste',
-  not_media: 'resim, video ya da PDF değil, gönderilmez',
-};
+export const REFUSAL_WHY = both<Record<OutboundRefusal, string>>({
+  tr: {
+    not_absolute: 'yolu geçersiz',
+    missing: 'dosya bulunamadı, silinmiş ya da taşınmış olabilir',
+    symlink: 'kısayol dosyası, güvenlik için gönderilmez; asıl dosyayı açtır',
+    not_file: 'bir dosya değil',
+    hardlink: 'başka bir yere bağlı dosya, güvenlik için gönderilmez',
+    outside_root: 'proje klasörünün dışında',
+    git_dir: 'git klasöründe, gönderilmez',
+    secret_class: 'gizli dosya sayılıyor, gönderilmez',
+    gitignored: 'yalnız bu Mac\'te tutulan bir klasörde',
+    too_large: 'Telegram için çok büyük',
+    changed: 'okunurken değişti; tekrar iste',
+    not_media: 'resim, video ya da PDF değil, gönderilmez',
+  },
+  en: {
+    not_absolute: 'its path is not valid',
+    missing: 'the file was not found, it may have been deleted or moved',
+    symlink: 'a shortcut file, not sent for safety; have the original opened',
+    not_file: 'not a file',
+    hardlink: 'a file linked to another place, not sent for safety',
+    outside_root: 'outside the project folder',
+    git_dir: 'in the git folder, not sent',
+    secret_class: 'counts as a secret file, not sent',
+    gitignored: 'in a folder kept only on this Mac',
+    too_large: 'too large for Telegram',
+    changed: 'it changed while being read; ask again',
+    not_media: 'not a picture, video or PDF, not sent',
+  },
+});
+
+/** "On the Mac: <file> (<why>)": a file that stays there, and why. */
+export function onMacLine(name: string, why: string, lang: RoomLang): string {
+  return `${both({ tr: "Mac'te", en: 'On the Mac' })[lang]}: ${name} (${why})`;
+}
 
 /** One line the bot shows instead of a refused file (no path beyond the base name). */
-export function refusalLine(name: string, reason: OutboundRefusal): string {
-  return `Mac'te: ${name} (${REFUSAL_WHY[reason]})`;
+export function refusalLine(name: string, reason: OutboundRefusal, lang: RoomLang): string {
+  return onMacLine(name, REFUSAL_WHY[lang][reason], lang);
 }

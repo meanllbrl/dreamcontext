@@ -25,6 +25,9 @@ import { sandboxDirFor, upsertClaudeAccount } from '../../src/lib/claude-account
 import { FakeTelegram } from '../helpers/fake-telegram.js';
 import { buildRoutineForward, waitWhen, type ForwardInput } from '../../src/lib/telegram/member-forward.js';
 import { scopeOfContextRoot, writeBinding } from '../../src/lib/telegram/config.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 vi.mock('../../src/lib/claude-launch.js', async (importOriginal) =>
   (await import('../helpers/launch-argv.js')).pinClaudeBin(await importOriginal(), '/fake/bin/claude'));
@@ -216,7 +219,7 @@ describe('a deferred routine is told once', () => {
     await buildRoutineForward(input)!();
     expect(last()).toContain('<b>Haftalık değerlendirme</b>');
     expect(last()).toContain('kullanım sınırına yakın');
-    expect(last()).toContain(waitWhen(until));
+    expect(last()).toContain(waitWhen(until, 'tr'));
     expect(last()).toContain('kendiliğinden çalışır');
     expect(last()).not.toContain('—');
     await buildRoutineForward({ ...input, accountWait: { until, kind: 'full', runsLater: false } })!();

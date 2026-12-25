@@ -8,7 +8,7 @@ import { fakeKind, fakeWorld, openAndWait, sessionCookie, viaTunnel, type FakeWo
 
 let world: FakeWorld;
 let kind: KindSpy;
-const HTML = { accept: 'text/html,application/xhtml+xml' };
+const HTML = { accept: 'text/html,application/xhtml+xml', 'accept-language': 'tr-TR' };
 
 beforeEach(() => {
   world = fakeWorld();
@@ -156,6 +156,7 @@ describe('the link with a password (K5)', () => {
   }
 
   const login = (s: Share, ticket: string, pw: string, ip = '203.0.113.7', extra: Record<string, string | undefined> = {}) => viaTunnel(s, 'POST', '/__share/login', {
+    'accept-language': 'tr-TR',
     cookie: ticket, origin: s.origin ?? '', 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': ip, ...extra,
   }, `p=${encodeURIComponent(pw)}`);
 
@@ -221,6 +222,7 @@ describe('the password door under parallel and spread-out guessing (K5)', () => 
     return (r.headers['set-cookie'] ?? []).find((l) => l.startsWith('__Host-dct='))!.split(';')[0];
   };
   const login = (s: Share, ticket: string, pw: string, ip: string) => viaTunnel(s, 'POST', '/__share/login', {
+    'accept-language': 'tr-TR',
     cookie: ticket, origin: s.origin ?? '', 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': ip,
   }, `p=${encodeURIComponent(pw)}`);
 
@@ -233,7 +235,8 @@ describe('the password door under parallel and spread-out guessing (K5)', () => 
     expect((await viaTunnel(s, 'GET', '/__share/closed', HTML)).headers['referrer-policy']).toBe('no-referrer');
     // A browser never sends Origin: null from that page, and the door still refuses one.
     const ticket = await ticketOf(s);
-    expect((await viaTunnel(s, 'POST', '/__share/login', { cookie: ticket, origin: 'null', 'cf-connecting-ip': '203.0.113.7' }, `p=${PW}`)).status).toBe(401);
+    expect((await viaTunnel(s, 'POST', '/__share/login', {
+    'accept-language': 'tr-TR', cookie: ticket, origin: 'null', 'cf-connecting-ip': '203.0.113.7' }, `p=${PW}`)).status).toBe(401);
   });
 
   it('checks at most 5 of 20 parallel wrong posts from one IP against the password', async () => {

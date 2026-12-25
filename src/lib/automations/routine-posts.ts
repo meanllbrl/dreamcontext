@@ -20,7 +20,10 @@
 import { causeFromError, voiceFailureWhy, type FailCause } from '../failure-cause.js';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { bindingDir, readBinding, readTelegramJson, scopeOfContextRoot, writeTelegramJson } from '../telegram/config.js';
+import { bindingDir, readBinding, readRoom, readTelegramJson, scopeOfContextRoot, writeTelegramJson } from '../telegram/config.js';
+import { both } from '../telegram/both.js';
+import { ownerLangOf } from '../super/owner-lang.js';
+import { superIdOfMember } from '../super/store.js';
 import { escapeHtml, redactSecrets } from '../telegram/format.js';
 import { TelegramTransport, type TransportOptions } from '../telegram/transport.js';
 import { memberScope } from '../agents/scope.js';
@@ -56,6 +59,18 @@ export interface RoutinePostInput {
 }
 
 const TELL_FILE = 'post-stale.json';
+
+/** Told to the owner once when a place he picked takes the result no more. */
+const STALE_LINES = both({
+  tr: {
+    group: (title: string) => `«${title}» sonucu bir gruba artık gitmiyor: grup bu bota bağlı değil. Rutinin ayarından kaldırabilirsin.`,
+    channel: (title: string) => `«${title}» sonucu bir Slack kanalına artık gitmiyor: uygulama o kanalda değil ya da Slack bağlı değil.`,
+  },
+  en: {
+    group: (title: string) => `The result of «${title}» no longer goes to a group: the group is not connected to this bot. You can remove it in the routine's settings.`,
+    channel: (title: string) => `The result of «${title}» no longer goes to a Slack channel: the app is not in that channel, or Slack is not connected.`,
+  },
+});
 
 /** What one place got: the text, the files that landed, and each file that did not, with why. */
 export interface RoutinePlaceResult {
@@ -168,6 +183,7 @@ export function buildRoutinePosts(input: RoutinePostInput): (() => Promise<Routi
     if (!b.ok && b.reason === 'tamper') { input.log?.(`routine post ${input.slug}: bot.json not written by the hub; nothing sent`); }
     const t = binding ? new TelegramTransport({ token: binding.token, ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}), timeoutMs: 15_000 }) : null;
     const title = (input.title || input.slug).slice(0, 120);
+    const lang = ownerLangOf({ root: input.contextRoot, id: where.target === 'super' ? 'main' : superIdOfMember(where.target) });
     // A `dream-voice` block is spoken (as in his private chat and a room's `room say`), never sent as
     // its raw fence: a voice note in a group, an audio file in Slack; when it cannot be made or does
     // not land, its words go as text and the report names it.
@@ -197,7 +213,7 @@ export function buildRoutinePosts(input: RoutinePostInput): (() => Promise<Routi
         if (!binding || !t || !group) {
           const why = 'the group is no longer bound to this bot';
           report.push({ place: `Telegram group ${chatId}`, text: false, textWhy: why, sent: [], notSent: [...files.ok.map((f) => ({ name: f.file.name, why })), ...files.bad] });
-          await tellOnce(t, binding, where, input.slug, entry, `«${title}» sonucu bir gruba artık gitmiyor: grup bu bota bağlı değil. Rutinin ayarından kaldırabilirsin.`, home);
+          await tellOnce(t, binding, where, input.slug, entry, STALE_LINES[lang].group(title), home);
           continue;
         }
         const r: RoutinePlaceResult = { place: `Telegram group "${group.title}"`, text: true, sent: [], notSent: [...files.bad] };
@@ -207,7 +223,7 @@ export function buildRoutinePosts(input: RoutinePostInput): (() => Promise<Routi
           const v = await voiceOf();
           let why = v.ok ? '' : `its words went as text: ${voiceFailureWhy(v)}`;
           if (v.ok) {
-            try { await t.sendVoice(group.chatId, { name: 'ozet.ogg', data: v.ogg, contentType: 'audio/ogg' }, { caption: voiceCaptionHtml(spoken), duration: Math.round(v.seconds) }); r.sent.push(VOICE); }
+            try { await t.sendVoice(group.chatId, { name: 'ozet.ogg', data: v.ogg, contentType: 'audio/ogg' }, { caption: voiceCaptionHtml(spoken, readRoom(where.scope, where.target, chatId, home).lang ?? lang), duration: Math.round(v.seconds) }); r.sent.push(VOICE); }
             catch (e) { why = `Telegram refused it (${err(e)}); its words went as text`; }
           }
           if (why) {
@@ -236,7 +252,7 @@ export function buildRoutinePosts(input: RoutinePostInput): (() => Promise<Routi
       if (!app || !ch) {
         const why = 'the app is not in that channel or Slack is not connected';
         report.push({ place: `Slack ${channel}`, text: false, textWhy: why, sent: [], notSent: [...files.ok.map((f) => ({ name: f.file.name, why })), ...files.bad] });
-        await tellOnce(t, binding, where, input.slug, entry, `«${title}» sonucu bir Slack kanalına artık gitmiyor: uygulama o kanalda değil ya da Slack bağlı değil.`, home);
+        await tellOnce(t, binding, where, input.slug, entry, STALE_LINES[lang].channel(title), home);
         continue;
       }
       const r: RoutinePlaceResult = { place: `Slack #${ch.name}`, text: true, sent: [], notSent: [...files.bad] };

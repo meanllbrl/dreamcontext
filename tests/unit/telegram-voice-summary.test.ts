@@ -39,6 +39,7 @@ function setup(target: string, speak: (t: string) => Promise<SpeakSummaryResult>
   const spoken: string[] = [];
   const hub = new TelegramHub({ textGraceMs: 0, sadeTickMs: 0, home, speakSummary: async (t) => { spoken.push(t); return speak(t); } });
   const ab = {
+    lang: () => 'tr',
     key: `0123456789abcdef/${target}`, scope: '0123456789abcdef', target,
     binding: { v: 1, token: 't', botId: 1, botUsername: 'b', chatId: 777, userId: 777, boundAt: '' },
     transport: fakeTransport(log), poller: null, done: Promise.resolve(), chain: Promise.resolve(),
@@ -69,24 +70,24 @@ describe('the dream-voice block', () => {
 
   it('the caption is the whole spoken text in an expandable quote, redacted first and escaped', () => {
     const key = 'sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefgh';
-    const html = voiceCaptionHtml({ title: 't', text: `Üye hafızası ${key} <b> & şğü` });
+    const html = voiceCaptionHtml({ title: 't', text: `Üye hafızası ${key} <b> & şğü` }, 'tr');
     expect(html).not.toContain('ABCDEFGHIJ');
     expect(html.startsWith('<blockquote expandable>🔊 ')).toBe(true);
     expect(html.endsWith('</blockquote>')).toBe(true);
-    expect(voiceCaptionHtml({ text: 'a <b> & c' })).toBe('<blockquote expandable>🔊 a &lt;b&gt; &amp; c</blockquote>');
-    expect(voiceCaptionHtml({ title: '', text: '' })).toBe('<blockquote expandable>🔊 Sesli özet</blockquote>');
+    expect(voiceCaptionHtml({ text: 'a <b> & c' }, 'tr')).toBe('<blockquote expandable>🔊 a &lt;b&gt; &amp; c</blockquote>');
+    expect(voiceCaptionHtml({ title: '', text: '' }, 'tr')).toBe('<blockquote expandable>🔊 Sesli özet</blockquote>');
   });
 
   it('a long text is cut at a word with an ellipsis, never mid-word, and fits the caption limit', () => {
     const text = 'Üye hafızası planı henüz bitmedi. Planın dördüncü sürümü yazılıyor. '.repeat(40);
-    const html = voiceCaptionHtml({ text });
+    const html = voiceCaptionHtml({ text }, 'tr');
     const visible = html.replace('<blockquote expandable>🔊 ', '').replace('</blockquote>', '');
     expect(visible.length + 3).toBeLessThanOrEqual(1024);
     expect(visible.endsWith('…')).toBe(true);
     const last = visible.slice(0, -1).split(/\s+/).pop()!;
     expect(['Üye', 'hafızası', 'planı', 'henüz', 'bitmedi.', 'Planın', 'dördüncü', 'sürümü', 'yazılıyor.']).toContain(last);
     // A short text is whole.
-    expect(voiceCaptionHtml({ text: 'Kısa metin.' })).toContain('Kısa metin.</blockquote>');
+    expect(voiceCaptionHtml({ text: 'Kısa metin.' }, 'tr')).toContain('Kısa metin.</blockquote>');
   });
 });
 

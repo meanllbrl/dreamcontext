@@ -30,7 +30,7 @@ let handsfreeOn = true;
 const drained = () => new Promise((r) => setTimeout(r, 40));
 
 async function writeState(extra: Record<string, unknown>): Promise<void> {
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ...extra }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true, ...extra }));
   resetSuperIndex();
   await readSuperState(root);
 }

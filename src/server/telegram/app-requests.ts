@@ -9,12 +9,16 @@
  * the hash echoed in the button record alone: a request decided on the Mac (or replaced, or
  * stale) answers "no longer valid" and mints nothing.
  */
+import { both } from '../../lib/telegram/both.js';
 import { appRequestOpen, decideAppRequest, markAppRequestShown, onAppRequestOpened, openAppRequests } from '../../lib/apps/share/app-request.js';
+import { appCardIn } from '../../lib/apps/share/app-card-words.js';
 import type { AppCardView } from '../../lib/assistant/proposals.js';
 import type { ButtonRecord } from '../../lib/telegram/contract.js';
 import { escapeHtml, redactSecrets } from '../../lib/telegram/format.js';
 import { caption, sendMedia } from './pictures.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 import { LINES, type ActiveBinding } from './hub.js';
+import { langOf } from '../rooms/owner-lang.js';
 
 type Obj = Record<string, unknown>;
 type ExtraButton = (ab: ActiveBinding, rec: ButtonRecord & { data?: Obj }, idx: number) => Promise<string | null>;
@@ -33,23 +37,42 @@ export interface AppRequestDeps {
   sendPhoto?: (ab: ActiveBinding, data: Buffer, type: string, captionHtml: string) => Promise<unknown>;
 }
 
-export const APP_LINES = {
-  approved: '✓ Onaylandı',
-  rejected: '✗ Reddedildi',
-  stale: 'App bu mesajdan sonra değişti; onaylanmadı. Agent yeniden sorar.',
-  footer: 'Onaylarsan agent bunu bir kez yapar. Başka bir işi bu onayla yapamaz.',
-} as const;
+export const APP_LINES = both({
+  tr: {
+    head: 'Onay',
+    renewal: 'Süresi doldu',
+    approve: 'Onayla',
+    reject: 'Reddet',
+    newLogo: (app: string) => `${app}: yeni logo`,
+    approved: '✓ Onaylandı',
+    rejected: '✗ Reddedildi',
+    stale: 'App bu mesajdan sonra değişti; onaylanmadı. Agent yeniden sorar.',
+    footer: 'Onaylarsan agent bunu bir kez yapar. Başka bir işi bu onayla yapamaz.',
+  },
+  en: {
+    head: 'Approval',
+    renewal: 'Expired',
+    approve: 'Approve',
+    reject: 'Reject',
+    newLogo: (app: string) => `${app}: new logo`,
+    approved: '✓ Approved',
+    rejected: '✗ Rejected',
+    stale: 'The app changed after this message; it was not approved. The agent will ask again.',
+    footer: 'If you approve, the agent does this once. This approval covers nothing else.',
+  },
+});
 
 const sent = new Set<string>();
 
 const clean = (s: string) => escapeHtml(redactSecrets(s));
 
 /** The message: the card's own words. Agent text only in line values, escaped and redacted. */
-export function appRequestHtml(view: AppCardView): string {
-  const lines = [`✋ <b>${clean(view.renewal ? 'Süresi doldu' : 'Onay')}</b>: ${clean(view.appName)} · ${clean(view.title)}`];
+export function appRequestHtml(card: AppCardView, lang: RoomLang): string {
+  const view = appCardIn(card, lang);
+  const lines = [`✋ <b>${clean(view.renewal ? APP_LINES[lang].renewal : APP_LINES[lang].head)}</b>: ${clean(view.appName)} · ${clean(view.title)}`];
   for (const l of view.lines) lines.push(`${clean(l.label)}: ${l.tone ? `<b>${clean(l.value)}</b>` : clean(l.value)}`);
   if (view.warn) lines.push(`⚠️ ${clean(view.warn)}`);
-  lines.push('', `<i>${clean(APP_LINES.footer)}</i>`);
+  lines.push('', `<i>${clean(APP_LINES[lang].footer)}</i>`);
   return lines.join('\n');
 }
 
@@ -61,9 +84,9 @@ async function offer(hub: AppRequestHub, deps: AppRequestDeps, r: { id: string; 
   try {
     if (r.logo && r.view.action === 'logo') {
       const type = r.view.lines.some((l) => /JPEG/.test(l.value)) ? 'image/jpeg' : 'image/png';
-      await (deps.sendPhoto ?? defaultPhoto)(ab, r.logo, type, caption(`${r.view.appName}: yeni logo`));
+      await (deps.sendPhoto ?? defaultPhoto)(ab, r.logo, type, caption(APP_LINES[langOf(ab)].newLogo(r.view.appName)));
     }
-    await hub.sendButtons(ab, appRequestHtml(r.view), [['Onayla', 'Reddet']],
+    await hub.sendButtons(ab, appRequestHtml(r.view, langOf(ab)), [[APP_LINES[langOf(ab)].approve, APP_LINES[langOf(ab)].reject]],
       { kind: 'approval', requestId: r.id, singleUse: true },
       { appRequest: r.id, hash: r.hash });
     // Sent: the agent may now say the card is on his Telegram (ek-4), never before.
@@ -77,14 +100,14 @@ const defaultPhoto = (ab: ActiveBinding, data: Buffer, type: string, captionHtml
   sendMedia(ab, { kind: 'photo', file: { name: type === 'image/jpeg' ? 'logo.jpg' : 'logo.png', data, contentType: type }, title: 'logo' }, captionHtml);
 
 /** A tap on Onayla (0) or Reddet (1). */
-export async function onAppRequestButton(rec: ButtonRecord & { data?: Obj }, idx: number): Promise<string> {
+export async function onAppRequestButton(ab: ActiveBinding, rec: ButtonRecord & { data?: Obj }, idx: number): Promise<string> {
   const id = typeof rec.data?.appRequest === 'string' ? rec.data.appRequest : '';
   const open = id ? appRequestOpen(id) : null;
   // Decided on the Mac, replaced, expired or restarted: nothing to decide here.
-  if (!open || open.hash !== rec.data?.hash) return LINES.stale;
+  if (!open || open.hash !== rec.data?.hash) return LINES[langOf(ab)].stale;
   const r = await decideAppRequest({ id }, idx === 0 ? 'approve' : 'reject', { by: 'telegram', hash: open.hash });
-  if (r.ok) return r.state === 'approved' ? APP_LINES.approved : APP_LINES.rejected;
-  return r.error === 'stale' ? APP_LINES.stale : LINES.stale;
+  if (r.ok) return r.state === 'approved' ? APP_LINES[langOf(ab)].approved : APP_LINES[langOf(ab)].rejected;
+  return r.error === 'stale' ? APP_LINES[langOf(ab)].stale : LINES[langOf(ab)].stale;
 }
 
 export function wireTelegramAppRequests(hub: AppRequestHub, deps: AppRequestDeps = {}): () => void {
@@ -95,8 +118,8 @@ export function wireTelegramAppRequests(hub: AppRequestHub, deps: AppRequestDeps
   hub.awayFlushers.add(flush);
   const prev = hub.extraButton;
   hub.extraButton = async (ab, rec, idx) => rec.kind === 'approval' && typeof rec.data?.appRequest === 'string'
-    ? onAppRequestButton(rec, idx)
-    : prev ? prev(ab, rec, idx) : LINES.stale;
+    ? onAppRequestButton(ab, rec, idx)
+    : prev ? prev(ab, rec, idx) : LINES[langOf(ab)].stale;
   return () => { off(); hub.awayFlushers.delete(flush); hub.extraButton = prev; };
 }
 

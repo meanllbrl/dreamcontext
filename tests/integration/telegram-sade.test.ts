@@ -34,7 +34,7 @@ let clock = 0;
 const at = (h: number, m = 0, day = 21): number => new Date(2026, 10, day, h, m).getTime();
 
 async function superState(pad: SuperPadItem[] = []): Promise<void> {
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, pad }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true, pad }));
   resetSuperIndex();
   await readSuperState(root);
 }
@@ -247,14 +247,14 @@ describe('warnings (AC5)', () => {
     const first = await hisMessage();
     first.h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'API Error: 403 Attention Required! | Cloudflare' }] } });
     result(first.h);
-    await vi.waitFor(() => expect(tg.texts().some((t) => t.includes(API_DOWN_LINE.slice(0, 20)))).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(tg.texts().some((t) => t.includes(API_DOWN_LINE.tr.slice(0, 20)))).toBe(true), { timeout: 5000 });
     await quiet();
     const n = tg.texts().length;
     const second = await hisMessage('cevap ver');
     second.h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'API Error: 403 Attention Required! | Cloudflare' }] } });
     result(second.h);
     await vi.waitFor(() => expect(tg.texts().slice(n).some((t) => t.includes('cevap yazmadan bitti'))).toBe(true), { timeout: 5000 });
-    expect(tg.texts().slice(n).some((t) => t.includes(API_DOWN_LINE.slice(0, 20)))).toBe(false);
+    expect(tg.texts().slice(n).some((t) => t.includes(API_DOWN_LINE.tr.slice(0, 20)))).toBe(false);
   });
 
   it('a short answer that quotes another service\'s error is an answer, not an outage (review r1)', async () => {
@@ -264,7 +264,7 @@ describe('warnings (AC5)', () => {
     assistant(h, `<!-- re:${ref} -->\nÖdeme sağlayıcısının webhook'u API Error: 429 döndü, yarın tekrar denenir.`);
     result(h);
     await vi.waitFor(() => expect(answers(n).some((t) => t.includes('429 döndü'))).toBe(true), { timeout: 5000 });
-    expect(tg.texts().slice(n).some((t) => t.includes(API_DOWN_LINE.slice(0, 20)))).toBe(false);
+    expect(tg.texts().slice(n).some((t) => t.includes(API_DOWN_LINE.tr.slice(0, 20)))).toBe(false);
   });
 
   it('a raw API error the CLI wrote never reaches his phone: one Turkish line instead, once', async () => {
@@ -277,7 +277,7 @@ describe('warnings (AC5)', () => {
     await quiet();
     const out = tg.texts().slice(n);
     expect(out.some((t) => /Cloudflare|403/.test(t))).toBe(false);
-    expect(out.filter((t) => t.includes(API_DOWN_LINE.slice(0, 20)))).toHaveLength(1);
+    expect(out.filter((t) => t.includes(API_DOWN_LINE.tr.slice(0, 20)))).toHaveLength(1);
   });
 });
 
@@ -657,7 +657,7 @@ describe("a job's status message outlives a restart and takes its events (owner 
     const mid = await statusId('Rapor işi');
     result(h);
     await quiet();
-    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerBatches: ['b1'] }));
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true, ownerBatches: ['b1'] }));
     resetSuperIndex();
     await readSuperState(root);
     const n = tg.sent().length;
@@ -680,7 +680,7 @@ describe("a job's status message outlives a restart and takes its events (owner 
 
   /** A server event turn of the Super whose batch is the owner's (it is not folded away). */
   async function eventTurn(): Promise<{ event: true; batch: string }> {
-    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerBatches: ['b1'] }));
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true, ownerBatches: ['b1'] }));
     resetSuperIndex();
     await readSuperState(root);
     return { event: true, batch: 'b1' };

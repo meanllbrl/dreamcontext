@@ -111,7 +111,7 @@ describe('the hub adapter', () => {
   function fakeHub() {
     const replies: string[] = [];
     const buttons: string[][][] = [];
-    const ab = { key: `${VIA.scope}/super`, scope: VIA.scope, target: 'super', projectName: 'acme' };
+    const ab = { lang: () => 'tr', key: `${VIA.scope}/super`, scope: VIA.scope, target: 'super', projectName: 'acme' };
     return { replies, buttons, hub: { active: new Map([[ab.key, ab]]), reply: async (_a: unknown, l: string) => { replies.push(l); }, notice: async (_a: unknown, _k: string, l: string) => { replies.push(l); }, noticeOnce: async (_a: unknown, _k: string, l: string) => { replies.push(l); return true; }, sendButtons: async (_a: unknown, _h: string, l: string[][]) => { buttons.push(l); return 'id'; } } as never };
   }
   function fakeSession(over: Partial<Record<string, unknown>> = {}) {
@@ -144,7 +144,7 @@ describe('the hub adapter', () => {
     expect(a.streamsTo(VIA.scope, 'ua-manager')).toBe(false);
     await s.stop({ reason: 'tunnel', keyed: false });
     expect(a.streamsTo(VIA.scope, 'super')).toBe(false);
-    expect(replies.at(-1)).toBe(HF_LINES.ended('telefon bağlantısı koptu', false));
+    expect(replies.at(-1)).toBe(HF_LINES.tr.ended('telefon bağlantısı koptu', false));
     // An end he caused himself (the Mac panel, Telegram) gets no line.
     await a.onCallback!(hub, `${VIA.scope}/super`, {} as never, 0);
     const n = replies.length;
@@ -153,7 +153,7 @@ describe('the hub adapter', () => {
     // An HTTP stop he did not make (no owner key) is still told, loudly.
     await a.onCallback!(hub, `${VIA.scope}/super`, {} as never, 0);
     await s.stop({ reason: 'http', keyed: false });
-    expect(replies.at(-1)).toBe(HF_LINES.ended('istekle kapatıldı', false));
+    expect(replies.at(-1)).toBe(HF_LINES.tr.ended('istekle kapatıldı', false));
   });
 
   it('Mac-started hands-free: the explanatory line, and it never streams', async () => {
@@ -162,7 +162,7 @@ describe('the hub adapter', () => {
     s.macStart();
     const a = handsfreeAdapter(() => s as never);
     await a.onCommand!(hub, `${VIA.scope}/super`, cmd('/handsfree'));
-    expect(replies).toEqual([HF_LINES.macOn]);
+    expect(replies).toEqual([HF_LINES.tr.macOn]);
     expect(a.streamsTo(VIA.scope, 'super')).toBe(false);
   });
 
@@ -312,7 +312,7 @@ describe('the hub adapter', () => {
       await settle();
       a.onPresence!(hub, KEY, 'telegram');
       await settle();
-      expect(replies).toEqual([HF_LINES.noGrant]);
+      expect(replies).toEqual([HF_LINES.tr.noGrant]);
       expect(s.isOn()).toBe(false);
     });
 
@@ -330,7 +330,7 @@ describe('the hub adapter', () => {
     const s = fakeSession();
     const a = handsfreeAdapter(() => s as never);
     await a.onCallback!(hub, `${VIA.scope}/super`, {} as never, 1);
-    expect(replies.at(-1)).toBe(HF_LINES.linkOn('https://a.trycloudflare.com'));
+    expect(replies.at(-1)).toBe(HF_LINES.tr.linkOn('https://a.trycloudflare.com'));
     expect(replies.join('')).not.toMatch(/login\?/);
   });
 });

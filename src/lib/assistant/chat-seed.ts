@@ -19,10 +19,13 @@ import { messageLine } from '../message-preview.js';
  * failure is `{}`, and the chat registers unseeded.
  */
 
-export interface ChatSeed { title?: string; lastAssistantText?: string[] }
+/** `lastAssistantAt`: when the newest of `lastAssistantText` was written (epoch ms), when it says. */
+export interface ChatSeed { title?: string; lastAssistantText?: string[]; lastAssistantAt?: number }
 
 const END_BYTES = 64 * 1024;
 const MAX_TEXTS = 3;
+/** A long run of tool output can fill the last END_BYTES: the tail grows this far for a reply. */
+const MAX_TAIL_BYTES = 1024 * 1024;
 
 function readAt(fd: number, position: number, length: number): string {
   if (length <= 0) return '';
@@ -45,10 +48,25 @@ function readEnds(path: string): { head: string; tail: string } {
   }
 }
 
+/** The last `bytes` of a file ('' when it cannot be read). */
+export function readTail(path: string, bytes: number = END_BYTES): string {
+  let fd = -1;
+  try {
+    fd = openSync(path, 'r');
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, bytes);
+    return readAt(fd, size - len, len);
+  } catch {
+    return '';
+  } finally {
+    if (fd >= 0) { try { closeSync(fd); } catch { /* already gone */ } }
+  }
+}
+
 /** The newest top-level (non-sidechain) assistant texts in a JSONL chunk, oldest first.
  *  Lines that do not parse — the cut line at a chunk edge — are skipped. */
-function assistantTexts(chunk: string): string[] {
-  const out: string[] = [];
+function assistantTexts(chunk: string): Array<{ text: string; at?: number }> {
+  const out: Array<{ text: string; at?: number }> = [];
   for (const line of chunk.split('\n')) {
     const s = line.trim();
     if (!s || s[0] !== '{') continue;
@@ -62,7 +80,8 @@ function assistantTexts(chunk: string): string[] {
       .map((b) => b.text)
       .join('\n')
       .trim();
-    if (text) out.push(text);
+    const at = typeof obj.timestamp === 'string' ? Date.parse(obj.timestamp) : NaN;
+    if (text) out.push({ text, ...(at > 0 ? { at } : {}) });
   }
   return out.slice(-MAX_TEXTS);
 }
@@ -76,7 +95,7 @@ export function seedForConversation(contextRoot: string | null, ids: string[], o
       for (const id of wanted) { const t = stored.get(id); if (t) { title = t; break; } }
     }
     const path = findTranscriptBySessionId(wanted, opts.home ?? homedir());
-    let texts: string[] = [];
+    let texts: Array<{ text: string; at?: number }> = [];
     if (path) {
       const { head, tail } = readEnds(path);
       if (!title) {
@@ -87,11 +106,14 @@ export function seedForConversation(contextRoot: string | null, ids: string[], o
       }
       // A short tail (a 64-128 KB file) can hold no reply at all: fall back to the head's.
       texts = tail ? assistantTexts(tail) : [];
+      for (let len = END_BYTES * 4; tail && !texts.length && len <= MAX_TAIL_BYTES; len *= 4) texts = assistantTexts(readTail(path, len));
       if (!texts.length) texts = assistantTexts(head);
     }
+    const at = texts[texts.length - 1]?.at;
     return {
       ...(title ? { title } : {}),
-      ...(texts.length ? { lastAssistantText: texts } : {}),
+      ...(texts.length ? { lastAssistantText: texts.map((t) => t.text) } : {}),
+      ...(at !== undefined ? { lastAssistantAt: at } : {}),
     };
   } catch {
     return {};

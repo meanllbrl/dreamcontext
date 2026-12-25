@@ -43,6 +43,12 @@ describe('phoneTabsLanding', () => {
     expect(land).toEqual([expect.objectContaining({ sessionId: uuid(5), bypass: false, pane: 0 })]);
   });
 
+  it('a chat nothing runs stays on the phone: the desktop would start it', () => {
+    const { land, keep } = phoneTabsLanding([], [tab('Stopped', { sessionId: uuid(9), stopped: true }), tab('Open', { sessionId: uuid(10) })]);
+    expect(ids(land)).toEqual([uuid(10)]);
+    expect(ids(keep)).toEqual([uuid(9)]);
+  });
+
   it('a shell, an entry with no conversation and a tab with no room left stay on the phone', () => {
     const full = Array.from({ length: MAX_SESSIONS - 1 }, (_, i) => tab(`Desk ${i}`, { sessionId: uuid(100 + i) }));
     const phone = [tab('Legacy', {}), tab('Shell', { sessionId: uuid(6), kind: 'shell' }), tab('Fits', { sessionId: uuid(7) }), tab('No room', { sessionId: uuid(8) })];

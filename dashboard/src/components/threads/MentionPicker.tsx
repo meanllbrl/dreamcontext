@@ -12,10 +12,11 @@ import {
  * text box is the chat's real Composer, and its own `@` menu (`.chat-cmp-mention`, the keyboard
  * handling, the filter, the token rewrite, the highlight mirror) draws these rows. This file only
  * turns the server's targets (`GET /api/threads/targets`) into the `PeerMention` shape that menu
- * speaks, nearest first (this thread, whom he named lately, the post's project, then everyone),
- * and draws each row on ONE line the way Slack's @ menu does: the face the app already gives
- * that agent (`ThreadFace`), its name, its project in a quieter tone, and a short "off" mark only
- * when it cannot take a message now. No repeated sentence under every row.
+ * speaks, under headings, nearest first (In this thread, Recent, the post's project, the other
+ * projects, Global team), and draws each row on ONE line: the face the app already gives that
+ * agent (`ThreadFace`), its name, and quieter its job ("Fisher · Test hakemi" is Fisher, Test
+ * hakemi) or, where the heading does not say it, its project; a short "off" mark only when it
+ * cannot take a message now. The Composer draws the headings and the line under the list.
  *
  * The Composer writes `@<token>` with no spaces, so a Super Agent's token is
  * `@SuperAgent-<project>`; a posted message draws it as "@Super Agent · <project>".
@@ -40,12 +41,11 @@ export function useThreadMentions(targets: readonly ThreadTarget[] | undefined, 
     const renderRow = (p: PeerMention) => {
       const row = byToken.get(p.vault);
       if (!row) return <span className="th-mrow"><b className="th-mrow-name">@{p.vault}</b></span>;
-      const where = row.kind === 'global' ? t('threads.from.global') : row.project ?? '';
       return (
         <span className="th-mrow" data-testid="threads-mention-row" data-unavailable={row.available ? undefined : 'true'} title={row.available ? undefined : row.reason}>
           <MentionFace row={row} fallback={p.vault} />
-          <b className="th-mrow-name">{row.name}</b>
-          {where && <span className="th-mrow-where">{where}</span>}
+          <b className="th-mrow-name">{row.short}</b>
+          {row.beside && <span className="th-mrow-where">{row.beside}</span>}
           {!row.available && <span className="th-mrow-off">{t('threads.mention.off')}</span>}
         </span>
       );
@@ -71,7 +71,7 @@ function MentionFace({ row, fallback }: { row: MentionRow | null; fallback: stri
   };
   return (
     <span className="th-mface-wrap" data-unavailable={row && !row.available ? 'true' : undefined} data-testid="threads-mention-face">
-      <ThreadFace author={author} size={20} />
+      <ThreadFace author={author} size={28} />
     </span>
   );
 }

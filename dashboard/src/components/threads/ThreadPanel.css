@@ -1,0 +1,12 @@
+/* The phone's thread of a question. Apart from threads.css, which the phone's first screen loads. */
+/* A question's thread: what Yes and No bring, as the post wrote it, and the two answers over the box. */
+.threads-window[data-phone] .th-means { display: grid; grid-template-columns: minmax(34px, auto) minmax(0, 1fr); column-gap: 12px; margin: 12px 0; border-top: 1px solid var(--color-border); }
+.threads-window[data-phone] .th-means > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 8px 0; border-bottom: 1px solid var(--color-border); font-size: var(--chat-reading-size); line-height: 1.65; color: var(--color-text); }
+.threads-window[data-phone] .th-means dt { font-weight: var(--font-weight-bold); }
+.threads-window[data-phone] .th-means dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.threads-window[data-phone] .th-askbar { border-top: 1px solid var(--color-border); padding: 10px 12px 8px; }
+.threads-window[data-phone] .th-askbar small { display: block; padding: 0 4px 8px; font-size: var(--font-size-sm); line-height: 1.4; font-weight: var(--font-weight-semibold); color: var(--color-warning-ink); }
+.threads-window[data-phone] .th-askbar > div { display: flex; gap: 8px; }
+.threads-window[data-phone] .th-askbar .pg-filter-chip { flex: 1; height: 44px; justify-content: center; font-size: var(--font-size-base); }
+.threads-window[data-phone] .th-askbar .pg-filter-chip:not(.pg-filter-chip--on) { border: 1px solid var(--color-border); background: var(--color-bg-secondary); color: var(--color-text); }
+.threads-window[data-phone] .th-askbar .pg-filter-chip:disabled { opacity: .5; cursor: default; }

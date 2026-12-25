@@ -24,7 +24,7 @@ export function PhoneNavHeader({
   action?: ReactNode;
   /** Search mode: its field and close. */
   search?: { field: ReactNode; onClose: () => void } | null;
-  labels: { back: string; search: string; closeSearch: string; info: string };
+  labels: { back: string; search: string; closeSearch: string; info: string; /** Spoken for the lone dot beside the title. */ working?: string };
 }) {
   return (
     <header className={`pg-nav-header pg-nav-header--${state}${search ? ' pg-nav-header--search' : ''}`} data-testid="pg-nav-header">
@@ -50,8 +50,8 @@ export function PhoneNavHeader({
             <button type="button" className="pg-nav-id" aria-label={labels.info} onClick={onIdentity}>
               {avatar}
               <span className="pg-nav-id-tx">
-                <b>{title}</b>
-                <small><i aria-hidden="true" />{sub}</small>
+                <b>{title}{!sub && state === 'working' ? <i className="pg-nav-id-dot" role="img" aria-label={labels.working} /> : null}</b>
+                {sub ? <small><i aria-hidden="true" />{sub}</small> : null}
               </span>
             </button>
           )}

@@ -200,7 +200,7 @@ describe('criterion 8: one line over the chat, a dialog, and a key lands on its 
     expect(src('components/sleepy/super/StageParts.tsx')).toMatch(/PRESENT_KEY_OWNERS = '[^']*\.super-wd-scrim'/);
     // The classic shell's fold and the filtered chat's Esc owners too (reviewer M1).
     const surface = src('components/sleepy/AgentSurface.tsx');
-    expect(surface).toMatch(/const ESC_OWNERS = \[[\s\S]*?'\.super-wd-scrim'/);
+    expect(src('components/sleepy/escOwners.ts')).toMatch(/const ESC_OWNERS = \[[\s\S]*?'\.super-wd-scrim'/);
     expect(surface).toContain(".app-popup-scrim, .super-wd-scrim')) return;");
   });
 

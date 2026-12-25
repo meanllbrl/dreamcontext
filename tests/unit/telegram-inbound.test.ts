@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, readFileSync, statSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NO_FILE_LINE, TIMEOUT_LINE, cleanOwnerText, inboundTurnText, neutraliseHeaders, pickInboundMedia, saveInbound, TOO_LARGE_LINE } from '../../src/lib/telegram/inbound.js';
+import { SAVE_LINES, cleanOwnerText, inboundTurnText, neutraliseHeaders, pickInboundMedia, saveInbound } from '../../src/lib/telegram/inbound.js';
 import { TG_SENTINEL } from '../../src/lib/telegram/contract.js';
 import { TelegramError } from '../../src/lib/telegram/transport.js';
 
@@ -30,7 +30,7 @@ describe('picking the file', () => {
 
 describe('saving', () => {
   it('writes into _dream_context/tmp/agent-drops with a generated name, 0600, tmp self-ignored', async () => {
-    const r = await saveInbound({ transport: fakeTransport(Buffer.from('jpegdata')), contextRoot: ctx, media: { kind: 'document', fileId: 'd', fileName: '../../evil.sh' } });
+    const r = await saveInbound({ lang: 'tr', transport: fakeTransport(Buffer.from('jpegdata')), contextRoot: ctx, media: { kind: 'document', fileId: 'd', fileName: '../../evil.sh' } });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.path.startsWith(join(ctx, 'tmp', 'agent-drops', 'tg-'))).toBe(true);
@@ -43,17 +43,17 @@ describe('saving', () => {
 
   it('refuses past 20 MB with a clear line, before and after getFile, and on the download cap', async () => {
     const big = 21 * 1024 * 1024;
-    let r = await saveInbound({ transport: fakeTransport(Buffer.from('x')), contextRoot: ctx, media: { kind: 'video', fileId: 'v', fileSize: big } });
-    expect(r).toEqual({ ok: false, reason: 'too_large', line: TOO_LARGE_LINE });
-    r = await saveInbound({ transport: fakeTransport(Buffer.from('x'), big), contextRoot: ctx, media: { kind: 'video', fileId: 'v' } });
+    let r = await saveInbound({ lang: 'tr', transport: fakeTransport(Buffer.from('x')), contextRoot: ctx, media: { kind: 'video', fileId: 'v', fileSize: big } });
+    expect(r).toEqual({ ok: false, reason: 'too_large', line: SAVE_LINES.tr.tooLarge });
+    r = await saveInbound({ lang: 'tr', transport: fakeTransport(Buffer.from('x'), big), contextRoot: ctx, media: { kind: 'video', fileId: 'v' } });
     expect(r.ok === false && r.reason).toBe('too_large');
-    r = await saveInbound({ transport: fakeTransport(Buffer.alloc(big + 1), 1), contextRoot: ctx, media: { kind: 'video', fileId: 'v' } });
+    r = await saveInbound({ lang: 'tr', transport: fakeTransport(Buffer.alloc(big + 1), 1), contextRoot: ctx, media: { kind: 'video', fileId: 'v' } });
     expect(r.ok === false && r.reason).toBe('too_large');
     expect(() => readdirSync(join(ctx, 'tmp', 'agent-drops'))).toThrow();
   });
 
   it('a failed download is a line, not a crash', async () => {
-    const r = await saveInbound({ transport: { getFile: async () => { throw new TelegramError('getFile', 0, 'down'); }, download: async () => Buffer.alloc(0) }, contextRoot: ctx, media: { kind: 'photo', fileId: 'p' } });
+    const r = await saveInbound({ lang: 'tr', transport: { getFile: async () => { throw new TelegramError('getFile', 0, 'down'); }, download: async () => Buffer.alloc(0) }, contextRoot: ctx, media: { kind: 'photo', fileId: 'p' } });
     expect(r.ok === false && r.reason).toBe('download_failed');
   });
 
@@ -61,7 +61,7 @@ describe('saving', () => {
     let n = 0;
     const logs: string[] = [];
     const t = { getFile: async (id: string) => ({ file_id: id, file_path: 'documents/a.pdf' }), download: async () => { if (++n === 1) throw new TelegramError('download', 502, 'download failed'); return Buffer.from('ok'); } };
-    const r = await saveInbound({ transport: t, contextRoot: ctx, media: { kind: 'document', fileId: 'd' }, retryDelayMs: 0, log: (_m, step, attempt, c) => { logs.push(`${c.kind}/${step}/${attempt}`); } });
+    const r = await saveInbound({ lang: 'tr', transport: t, contextRoot: ctx, media: { kind: 'document', fileId: 'd' }, retryDelayMs: 0, log: (_m, step, attempt, c) => { logs.push(`${c.kind}/${step}/${attempt}`); } });
     expect(r.ok).toBe(true);
     expect(n).toBe(2);
     expect(logs).toEqual(['download_failed/download/1']);
@@ -70,13 +70,13 @@ describe('saving', () => {
   it('a repeated timeout says so; no file path says Telegram gave no file and is not retried', async () => {
     let n = 0;
     const timeout = { getFile: async (id: string) => ({ file_id: id, file_path: 'a/b.pdf' }), download: async () => { n++; throw new TelegramError('download', 0, 'timed out'); } };
-    let r = await saveInbound({ transport: timeout, contextRoot: ctx, media: { kind: 'document', fileId: 'd' }, retryDelayMs: 0, log: () => {} });
-    expect(r).toEqual({ ok: false, reason: 'timeout', line: TIMEOUT_LINE });
+    let r = await saveInbound({ lang: 'tr', transport: timeout, contextRoot: ctx, media: { kind: 'document', fileId: 'd' }, retryDelayMs: 0, log: () => {} });
+    expect(r).toEqual({ ok: false, reason: 'timeout', line: SAVE_LINES.tr.timeout });
     expect(n).toBe(2);
     n = 0;
     const nofile = { getFile: async (id: string) => ({ file_id: id }), download: async () => { n++; throw new TelegramError('download', 400, 'no file path'); } };
-    r = await saveInbound({ transport: nofile, contextRoot: ctx, media: { kind: 'document', fileId: 'd' }, retryDelayMs: 0, log: () => {} });
-    expect(r).toEqual({ ok: false, reason: 'no_file', line: NO_FILE_LINE });
+    r = await saveInbound({ lang: 'tr', transport: nofile, contextRoot: ctx, media: { kind: 'document', fileId: 'd' }, retryDelayMs: 0, log: () => {} });
+    expect(r).toEqual({ ok: false, reason: 'no_file', line: SAVE_LINES.tr.noFile });
     expect(n).toBe(1);
   });
 
@@ -84,8 +84,8 @@ describe('saving', () => {
     let n = 0;
     const logs: unknown[] = [];
     const t = { getFile: async () => { n++; throw new TelegramError('getFile', 400, 'Bad Request: file is too big'); }, download: async () => Buffer.alloc(0) };
-    const r = await saveInbound({ transport: t, contextRoot: ctx, media: { kind: 'video', fileId: 'v' }, retryDelayMs: 0, log: (...a) => { logs.push(a); } });
-    expect(r).toEqual({ ok: false, reason: 'too_large', line: TOO_LARGE_LINE });
+    const r = await saveInbound({ lang: 'tr', transport: t, contextRoot: ctx, media: { kind: 'video', fileId: 'v' }, retryDelayMs: 0, log: (...a) => { logs.push(a); } });
+    expect(r).toEqual({ ok: false, reason: 'too_large', line: SAVE_LINES.tr.tooLarge });
     expect(n).toBe(1);
     expect(logs).toHaveLength(1);
   });
@@ -95,7 +95,7 @@ describe('saving', () => {
     const spy = vi.spyOn(process.stderr, 'write').mockImplementation((c: unknown) => { lines.push(String(c)); return true; });
     try {
       const t = { getFile: async () => { throw new TelegramError('getFile', 400, 'see https://api.telegram.org/bot123456789:AAAAAAAAAAAAAAAAAAAAAAAA/getFile'); }, download: async () => Buffer.alloc(0) };
-      await saveInbound({ transport: t, contextRoot: ctx, media: { kind: 'photo', fileId: 'p' }, retryDelayMs: 0 });
+      await saveInbound({ lang: 'tr', transport: t, contextRoot: ctx, media: { kind: 'photo', fileId: 'p' }, retryDelayMs: 0 });
     } finally { spy.mockRestore(); }
     const out = lines.join('');
     expect(out).toContain('[telegram] inbound photo failed (download_failed, getFile, attempt 1, code 400)');

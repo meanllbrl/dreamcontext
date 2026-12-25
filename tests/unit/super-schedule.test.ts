@@ -20,6 +20,9 @@ import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { SCHEDULE_LINES, scheduleVerb, sweepProject, type ScheduleDeps } from '../../src/server/super-schedule.js';
 import { superVerbRefusal } from '../../src/server/routes/super.js';
 import type { AutomationManifest } from '../../src/lib/automations/types.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 let projectRoot: string;
 let contextRoot: string;
@@ -185,7 +188,7 @@ describe('the sweep', () => {
     writeScheduleItem(contextRoot, { slug: 'sabah', fireIso: FIRE.toISOString() }, home);
     const s = sink();
     await sweepProject(contextRoot, deps(s, { enqueue: async () => { throw new Error('disk full'); } }));
-    expect(s.said).toEqual([SCHEDULE_LINES.failed(new Date(FIRE).toTimeString().slice(0, 5))]);
+    expect(s.said).toEqual([SCHEDULE_LINES.tr.failed(new Date(FIRE).toTimeString().slice(0, 5))]);
     expect(listScheduleItems(scope, home)).toHaveLength(0);
   });
 
@@ -236,7 +239,7 @@ describe('the sweep', () => {
     const s = sink();
     await sweepProject(contextRoot, deps(s, { now: () => FIRE.getTime() + 30 * 3_600_000 }));
     expect(s.enqueued).toEqual([]);
-    expect(s.said).toEqual([SCHEDULE_LINES.missed(new Date(FIRE).toTimeString().slice(0, 5))]);
+    expect(s.said).toEqual([SCHEDULE_LINES.tr.missed(new Date(FIRE).toTimeString().slice(0, 5))]);
   });
 
   it('the tick\'s missed item is told once', async () => {

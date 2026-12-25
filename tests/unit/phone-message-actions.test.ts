@@ -129,7 +129,7 @@ describe('the keyboard goes away the way the reference does it', () => {
   it('Reply gives the composer the focus inside the gesture itself (iOS raises the keyboard only then)', () => {
     const src = read('dashboard/src/components/sleepy/chat/PhoneMessageActions.tsx');
     expect(src).toContain('if (a.typing) focusComposerOf(anchor);');
-    expect(src).toMatch(/replyRef\.current\?\.\(\);\n\s*focusComposerOf\(p\.row\);/);
+    expect(src).toMatch(/replyRef\.current\?\.\(\);\n\s*if \(!ownFocus\) focusComposerOf\(p\.row\);/);
   });
 });
 

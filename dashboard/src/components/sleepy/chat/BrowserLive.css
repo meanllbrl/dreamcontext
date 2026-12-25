@@ -195,12 +195,13 @@
   overflow: hidden;
   background: var(--color-bg);
 }
-.chat-browser-frame img {
+.chat-browser-picture {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
+.chat-browser-picture:not([data-frame]) { visibility: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
   .chat-browser-dot { animation: none; }

@@ -10,7 +10,7 @@ import { fakeKind, fakeWorld, openAndWait, sessionCookie, upgradeViaTunnel, viaT
 
 let world: FakeWorld;
 let kind: KindSpy;
-const HTML = { accept: 'text/html' };
+const HTML = { accept: 'text/html', 'accept-language': 'tr-TR' };
 
 beforeEach(() => {
   world = fakeWorld();

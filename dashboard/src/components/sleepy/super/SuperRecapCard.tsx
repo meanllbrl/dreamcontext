@@ -34,11 +34,11 @@ export function SuperRecapCard({ group, hidden, onToggle, children }: {
         <span className="super-recap-card-mark" aria-hidden>◆</span>
         <span className="super-recap-card-title" id={`${id}-title`}>{t('super.recap.title')}</span>
         {group.commands > 0 && (
-          <span className="super-event-line-cmds">· {t('super.event.commands').replace('{n}', String(group.commands))}</span>
+          <span className="super-recap-card-cmds">· {t('super.event.commands').replace('{n}', String(group.commands))}</span>
         )}
         {(body.length > 0 || hidden) && <button
           type="button"
-          className="super-event-line-toggle"
+          className="super-recap-card-toggle"
           data-testid="super-recap-card-toggle"
           aria-expanded={!hidden}
           aria-describedby={`${id}-title`}

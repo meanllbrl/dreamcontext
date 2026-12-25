@@ -642,7 +642,7 @@ export function AccountMismatchBanner({ accountId, email, signedInAs, onDismiss 
   );
 }
 
-export { RECONNECT_CHIP_DELAY_MS, reconnectChipDue } from './reconnectChip';
+export { MAC_CHECK_EVERY_MS, macAnswers } from './reconnectChip';
 
 /** Floats over the transcript (`.chat-transcript` is its positioning context) and takes no
  *  layout: as a flex child above the transcript it shrank the viewport by its own height on
@@ -678,11 +678,13 @@ export function MirrorStartLine({ connecting, claudeId, fallback }: { connecting
   );
 }
 
-export function ReconnectingChip() {
+/** `busy`: the Mac answers but this chat is not open yet, so the link is not what is wrong. */
+export function ReconnectingChip({ busy = false }: { busy?: boolean }) {
+  const { t } = useI18n();
   return (
-    <div className="chat-banner-reconnecting" role="status">
+    <div className="chat-banner-reconnecting" role="status" data-state={busy ? 'busy' : 'link'}>
       <span className="chat-banner-reconnecting-dot" aria-hidden />
-      Reconnecting…
+      {busy ? t('chat.reconnect.busy') : 'Reconnecting…'}
     </div>
   );
 }

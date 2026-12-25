@@ -226,7 +226,7 @@ describe('an agent never skips the approval', () => {
     expect(facts.title).toContain('NEW ORDER');
     const where = { scope: 'project', target: 'solo', contextRoot, projectName: 'acme' } as const;
     // The title does reach the bot's own name, which people read.
-    expect(identityFor(where, fakeHome)!.name).toContain('NEW ORDER');
+    expect(identityFor(where, fakeHome, 'tr')!.name).toContain('NEW ORDER');
     const room = roomSystemPrompt({ ...roomIdentity(where, fakeHome), roomTitle: 'Kitchen', brainReal: '/v/acme/_dream_context' });
     expect(room).toContain('Sen solo (acme projesinin AI Team üyesi.)');
     for (const text of [trainKickoffPrompt('solo'), decisionReport(facts, 'approved'), decisionReport(facts, 'rejected'), room]) {

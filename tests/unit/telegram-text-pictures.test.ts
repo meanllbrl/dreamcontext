@@ -74,7 +74,7 @@ describe('markdown pictures in a Telegram text', () => {
   });
 
   it("hub mode: a local picture leaves the text (the hub sends it), a web one is a link; never raw '![…](…)'", () => {
-    const html = markdownToTelegramHtml('Kanıt:\n- ![başarısız run](/tmp/a.png)\nBak ![w](https://example.com/p.png) burada\n`![kod](x.png)`', { blocks: 'hub' });
+    const html = markdownToTelegramHtml('Kanıt:\n- ![başarısız run](/tmp/a.png)\nBak ![w](https://example.com/p.png) burada\n`![kod](x.png)`', { lang: 'tr', blocks: 'hub' });
     expect(html).not.toContain('![başarısız');
     expect(html).not.toContain('/tmp/a.png');
     expect(html).not.toMatch(/^• ?$/m);
@@ -84,18 +84,18 @@ describe('markdown pictures in a Telegram text', () => {
 
   it('a path with parentheses is one path; a message holding only a quoted picture is not sent empty', () => {
     expect(markdownImages('![a](/tmp/shot(1).png) sonra')).toEqual([{ alt: 'a', src: '/tmp/shot(1).png', web: false }]);
-    expect(markdownToTelegramHtml('![a](/tmp/shot(1).png) sonra', { blocks: 'hub' })).toBe('sonra');
-    expect(toTelegramMessages('> ![a](/tmp/a.png)', { blocks: 'hub' })).toEqual([]);
-    expect(toTelegramMessages('~~![a](/tmp/a.png)~~', { blocks: 'hub' })).toEqual([]);
+    expect(markdownToTelegramHtml('![a](/tmp/shot(1).png) sonra', { lang: 'tr', blocks: 'hub' })).toBe('sonra');
+    expect(toTelegramMessages('> ![a](/tmp/a.png)', { lang: 'tr', blocks: 'hub' })).toEqual([]);
+    expect(toTelegramMessages('~~![a](/tmp/a.png)~~', { lang: 'tr', blocks: 'hub' })).toEqual([]);
     // Markup of the words around a picture stays as written.
-    expect(markdownToTelegramHtml('**Önce** ![a](/tmp/a.png) **Sonra**', { blocks: 'hub' })).toBe('<b>Önce</b> <b>Sonra</b>');
-    expect(markdownToTelegramHtml('~~eski~~ ![a](/tmp/a.png) ~~yeni~~', { blocks: 'hub' })).toBe('<s>eski</s> <s>yeni</s>');
+    expect(markdownToTelegramHtml('**Önce** ![a](/tmp/a.png) **Sonra**', { lang: 'tr', blocks: 'hub' })).toBe('<b>Önce</b> <b>Sonra</b>');
+    expect(markdownToTelegramHtml('~~eski~~ ![a](/tmp/a.png) ~~yeni~~', { lang: 'tr', blocks: 'hub' })).toBe('<s>eski</s> <s>yeni</s>');
     // Markup left around a removed picture never opens a fence that eats what follows.
-    expect(markdownToTelegramHtml('~~![a](/tmp/a.png)~~\nikinci satır\n## ![b](/tmp/b.png)\n**![c](/tmp/c.png)** son', { blocks: 'hub' })).toBe('ikinci satır\nson');
+    expect(markdownToTelegramHtml('~~![a](/tmp/a.png)~~\nikinci satır\n## ![b](/tmp/b.png)\n**![c](/tmp/c.png)** son', { lang: 'tr', blocks: 'hub' })).toBe('ikinci satır\nson');
   });
 
   it("mac mode: a local picture is one named line, never the raw markdown", () => {
-    const html = markdownToTelegramHtml('![başarısız run](/tmp/a.png)');
+    const html = markdownToTelegramHtml('![başarısız run](/tmp/a.png)', { lang: 'tr' });
     expect(html).toBe("Resim: başarısız run (Mac'te)");
   });
 });
@@ -147,7 +147,7 @@ describe('media-only roots (a child worktree, a linked repo, the temp folder)', 
   it('a stage image card from a child worktree goes as a picture; one from elsewhere says why', async () => {
     const shot = put(join(worktree, 'tmp', 'sonra.png'), png());
     const far = put(join(outside, 'x.png'), png());
-    const ctx: CardContext = { contextRoot: ctxRoot, sessionId: 's', pictures: true, snapshot: async () => null, isGitIgnored: () => true, mediaRoots: [worktree] };
+    const ctx: CardContext = { lang: 'tr', contextRoot: ctxRoot, sessionId: 's', pictures: true, snapshot: async () => null, isGitIgnored: () => true, mediaRoots: [worktree] };
     const card = (ref: string): SuperContainer => ({ id: 'image-1', kind: 'image', ref, shape: 'square', place: 'main', title: 'Sonra' } as SuperContainer);
     const a = await cardOut(ctx, card(shot));
     expect(a.kind).toBe('media');
@@ -201,14 +201,14 @@ describe('end to end: the Super answer with pictures reaches the fake bot', () =
         '![yok](_dream_context/tmp/yok.png)',
       ].join('\n');
       const transport = new TelegramTransport({ token: '123:abc', baseUrl: bot.url, timeoutMs: 5000 });
-      const ab = { key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
+      const ab = { lang: () => 'tr', key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
       const hub = {
         send: (_ab: unknown, html: string, extra = {}) => transport.sendMessage(42, html, extra),
         notice: async () => {}, reply: async () => {}, sendButtons: async () => '',
         rootOf: (a: { contextRoot: string | null }) => a.contextRoot,
       } as never;
       // What hub.onAssistantText does: the text in hub mode, then the answer's extras.
-      for (const html of toTelegramMessages(text, { blocks: 'hub' })) await transport.sendMessage(42, html);
+      for (const html of toTelegramMessages(text, { lang: 'tr', blocks: 'hub' })) await transport.sendMessage(42, html);
       await sendAnswerBlocks(hub, ab, text, 'no-such-session', { snapshot: async () => null, mediaRoots: async () => [worktree, shots], isGitIgnored: () => true });
 
       const methods = bot.hits.map((h) => h.method);
@@ -232,13 +232,13 @@ describe('end to end: the Super answer with pictures reaches the fake bot', () =
       put(join(ctxRoot, 'tmp', 'super', 'rapor.pdf'), '%PDF-1.4\n% test\n%%EOF\n');
       const text = '**Hazır.**\n\n[Karşılama: değişenler](_dream_context/tmp/super/rapor.pdf)\n\n`[kod](x.pdf)` ve [site](https://example.com/a.pdf)';
       expect(markdownFileLinks(text)).toEqual([{ alt: 'Karşılama: değişenler', src: '_dream_context/tmp/super/rapor.pdf', web: false }]);
-      const html = markdownToTelegramHtml(text, { blocks: 'hub' });
+      const html = markdownToTelegramHtml(text, { lang: 'tr', blocks: 'hub' });
       expect(html).not.toContain('Karşılama: değişenler');
-      expect(markdownToTelegramHtml('[Başlıklı](_dream_context/tmp/super/rapor.pdf "t")', { blocks: 'hub' })).not.toContain('Başlıklı');
+      expect(markdownToTelegramHtml('[Başlıklı](_dream_context/tmp/super/rapor.pdf "t")', { lang: 'tr', blocks: 'hub' })).not.toContain('Başlıklı');
       // Mac mode (no hub to send it) keeps the label as words.
-      expect(markdownToTelegramHtml(text)).toContain('Karşılama: değişenler');
+      expect(markdownToTelegramHtml(text, { lang: 'tr' })).toContain('Karşılama: değişenler');
       const transport = new TelegramTransport({ token: '123:abc', baseUrl: bot.url, timeoutMs: 5000 });
-      const ab = { key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
+      const ab = { lang: () => 'tr', key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
       const hub = { send: (_a: unknown, h: string) => transport.sendMessage(42, h), notice: async () => {}, reply: async () => {}, sendButtons: async () => '', rootOf: (a: { contextRoot: string | null }) => a.contextRoot } as never;
       await sendAnswerBlocks(hub, ab, text, 'no-such-session', { snapshot: async () => null, mediaRoots: async () => [] });
       expect(bot.hits.map((h) => h.method)).toEqual(['sendDocument']);
@@ -251,7 +251,7 @@ describe('end to end: the Super answer with pictures reaches the fake bot', () =
     const bot = await fakeBot();
     try {
       const transport = new TelegramTransport({ token: '123:abc', baseUrl: bot.url, timeoutMs: 5000 });
-      const ab = { key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
+      const ab = { lang: () => 'tr', key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
       const hub = { send: (_a: unknown, h: string) => transport.sendMessage(42, h), notice: async () => {}, reply: async () => {}, sendButtons: async () => '', rootOf: (a: { contextRoot: string | null }) => a.contextRoot } as never;
       await sendAnswerBlocks(hub, ab, '[Yok olan](_dream_context/tmp/yok.pdf)', 'no-such-session', { snapshot: async () => null, mediaRoots: async () => [] });
       expect(bot.hits.map((h) => h.method)).toEqual(['sendMessage']);
@@ -264,7 +264,7 @@ describe('end to end: the Super answer with pictures reaches the fake bot', () =
     try {
       const p = put(join(shots, 'tek.png'), png());
       const transport = new TelegramTransport({ token: '123:abc', baseUrl: bot.url, timeoutMs: 5000 });
-      const ab = { key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
+      const ab = { lang: () => 'tr', key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
       const hub = { send: (_a: unknown, html: string) => transport.sendMessage(42, html), notice: async () => {}, reply: async () => {}, sendButtons: async () => '', rootOf: (a: { contextRoot: string | null }) => a.contextRoot } as never;
       await sendAnswerBlocks(hub, ab, `Bak: ![tek resim](${p})`, 'no-such-session', { snapshot: async () => null, mediaRoots: async () => [shots] });
       expect(bot.hits.map((h) => h.method)).toEqual(['sendPhoto']);
@@ -278,7 +278,7 @@ describe('a whiteboard exported section by section (owner 2026-11-17)', () => {
   const setup = async () => {
     const bot = await fakeBot();
     const transport = new TelegramTransport({ token: '123:abc', baseUrl: bot.url, timeoutMs: 5000 });
-    const ab = { key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
+    const ab = { lang: () => 'tr', key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
     const hub = { send: (_a: unknown, html: string) => transport.sendMessage(42, html), notice: async () => {}, reply: async () => {}, sendButtons: async () => '', rootOf: (a: { contextRoot: string | null }) => a.contextRoot } as never;
     return { bot, ab, hub };
   };
@@ -332,7 +332,7 @@ describe('a whiteboard exported section by section (owner 2026-11-17)', () => {
     uploadTiming.wait = async (ms) => { waits.push(ms); };
     try {
       const transport = new TelegramTransport({ token: '123:abc', baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}`, timeoutMs: 5000 });
-      const ab = { key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
+      const ab = { lang: () => 'tr', key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
       const sent: string[] = [];
       const hub = { send: async (_a: unknown, html: string) => { sent.push(html); }, notice: async () => {}, reply: async () => {}, sendButtons: async () => '', rootOf: (a: { contextRoot: string | null }) => a.contextRoot } as never;
       const text = [1, 2].map((i) => `![b${i}](${put(join(shots, `f${i}.png`), png())})`).join('\n');

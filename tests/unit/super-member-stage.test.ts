@@ -79,7 +79,7 @@ describe('ensureSuperSession(session, superId)', () => {
     expect(member).not.toMatch(/setPanes/);
   });
   it('a tab holding the Super\'s conversation that is no Super pane (a plain tab a link opened, parked or dormant) goes, and the Super pane opens: never a blank stage (owner 2026-11-16, Ege)', () => {
-    expect(ensure).toMatch(/if \(open\.mode === 'super' && live && live\.kind === 'chat'\) return live as ChatSession;/);
+    expect(ensure).toMatch(/if \(open\.mode === 'super' && live && live\.kind === 'chat'\) \{\s*if \(superId === MAIN_SUPER\) takeOverHeld\(live as ChatSession\);\s*return live as ChatSession;/);
     const heal = ensure.slice(ensure.indexOf("if (open.mode === 'super'"), ensure.indexOf('const member = memberOf(superId);'));
     expect(heal).toMatch(/dropStrayTabOfSuper\(open\.id\);/);
     // Falls through to the spawn below: the old "return null" for a non-live tab is gone.
@@ -89,7 +89,8 @@ describe('ensureSuperSession(session, superId)', () => {
     expect(drop).not.toMatch(/clearPins|closeSessionById/);
   });
   it('main\'s spawn keeps its argv, on the start rule\'s model and effort (plan codex-her-yerde D12)', () => {
-    expect(ensure).toMatch(/const start = superStartRule\(\{ livesOn: superLivesOn\(session, superId, fresh\), saved: \{ tool: superTool, model: superModel, effort: superEffort \}/);
+    expect(ensure).toMatch(/const start = mainSuperStart\(session, fresh\);/);
+    expect(surface).toMatch(/const start = superStartRule\(\{ livesOn: superLivesOn\(session, MAIN_SUPER, fresh\), saved: \{ tool: superTool, model: superModel, effort: superEffort \}/);
     expect(ensure).toMatch(/spawn\(false, session, !fresh, 'chat', '', start\.model, true, '', false, start\.effort, false, 'super', '', '', superPaneReattach\(fresh, isMacPhoneSurface\(\)\)\)/);
     expect(ensure).toMatch(/const ensureSuperSession = useCallback\(\(session: string, superId: SuperId = MAIN_SUPER\)/);
   });
@@ -216,7 +217,7 @@ describe("main Super's request on the member's stage (AC5)", () => {
   it('is drawn framed, with its text in full, and never folded away', () => {
     const pane = src('dashboard/src/components/sleepy/ChatPane.tsx');
     expect(pane).toMatch(/if \(request\) return <SuperRequestBlock key=\{item\.id\} turn=\{request\} itemId=\{item\.id\} \/>;/);
-    expect(pane).toMatch(/const expanded = requests\.length \? new Set\(\[\.\.\.openEvents, \.\.\.requests\]\) : openEvents;/);
+    expect(pane).toContain('expanded: openEvents, whole: new Set(requests),');
     expect(src('dashboard/src/components/sleepy/super/MemberStage.tsx')).toContain('data-testid="super-request-block"');
   });
 });

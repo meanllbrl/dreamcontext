@@ -13,6 +13,9 @@ import { tickProject } from '../../src/lib/automations/tick.js';
 import { listScheduleItems } from '../../src/lib/super/schedule-queue.js';
 import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { SCHEDULE_LINES, scheduleVerb, sweepProject, type ScheduleDeps } from '../../src/server/super-schedule.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 let projectRoot: string;
 let contextRoot: string;
@@ -182,7 +185,7 @@ describe('a missed one-off', () => {
     expect(listScheduleItems(scope, home)).toMatchObject([{ slug: id, missed: true }]);
     const said: string[] = [];
     await sweepProject(contextRoot, { home, now: () => at(23, 1).getTime(), banner: (_t, b) => { said.push(b); }, hub: () => null });
-    expect(said).toEqual([SCHEDULE_LINES.missedOnce('21:00', 'Bana ilacımı hatırlat')]);
+    expect(said).toEqual([SCHEDULE_LINES.tr.missedOnce('21:00', 'Bana ilacımı hatırlat')]);
     expect(listScheduleItems(scope, home)).toHaveLength(0);
     // Later ticks neither run it nor tell it again.
     expect((await tick(at(23, 2))).ran).toHaveLength(0);
@@ -199,7 +202,7 @@ describe('a missed one-off', () => {
     expect(getAutomation(contextRoot, id, home)).not.toBeNull();
     const said: string[] = [];
     await sweepProject(contextRoot, { home, now: () => at(25, 3).getTime(), banner: (_t, b) => { said.push(b); }, hub: () => null });
-    expect(said).toEqual([SCHEDULE_LINES.missedOnce('21:00', 'Bana ilacımı hatırlat')]);
+    expect(said).toEqual([SCHEDULE_LINES.tr.missedOnce('21:00', 'Bana ilacımı hatırlat')]);
     // Told: the next tick past its day removes it.
     await tick(at(25, 4));
     expect(getAutomation(contextRoot, id, home)).toBeNull();
@@ -210,7 +213,7 @@ describe('a missed one-off', () => {
     expect((await tick(at(23, 1))).ran).toHaveLength(0);
     const said: string[] = [];
     await sweepProject(contextRoot, { home, now: () => at(23, 1).getTime(), banner: (_t, b) => { said.push(b); }, hub: () => null });
-    expect(said).toEqual([SCHEDULE_LINES.missedOnce('21:00', 'Bana ilacımı hatırlat')]);
+    expect(said).toEqual([SCHEDULE_LINES.tr.missedOnce('21:00', 'Bana ilacımı hatırlat')]);
     expect(getAutomation(contextRoot, id, home)!.enabled).toBe(false);
   });
 });

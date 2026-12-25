@@ -463,7 +463,9 @@ describe('several widgets per App (widget-coklu-gorsel)', () => {
     expect(widgetStatus(rec).widgets[0].state).toBe('changed');
     const ok = await get(`/w/${rec.hash}/kilo.json`, { authorization: `Bearer ${key}` });
     expect(ok.status).toBe(200);
-    expect(JSON.parse(ok.body)).toMatchObject({ v: 1, doc: null, error: { code: 'consent_needed', text: "Mac'te onay bekliyor" } });
+    expect(JSON.parse(ok.body)).toMatchObject({ v: 1, doc: null, error: { code: 'consent_needed', text: 'Waiting for approval on the Mac' } });
+    const turkish = await get(`/w/${rec.hash}/kilo.json`, { authorization: `Bearer ${key}`, 'accept-language': 'tr-TR' });
+    expect(JSON.parse(turkish.body).error.text).toBe("Mac'te onay bekliyor");
     expect(JSON.parse((await get(`/w/${rec.hash}.json`, { authorization: `Bearer ${key}` })).body).error.code).toBe('consent_needed');
     expect((await get(`/w/${rec.hash}/kilo.json`, { authorization: `Bearer ${'y'.repeat(43)}` })).status).toBe(404);
     // No doc of the changed widget is served from memory either.

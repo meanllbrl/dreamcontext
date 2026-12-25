@@ -100,7 +100,7 @@ describe('member-carry exam', () => {
     const id = learnedId(r);
     expect(id, `${r.out}\n${r.err}`).not.toBeNull();
     expect(learnedStatus(r)).toBe('active');
-    expect(`${r.out}`).toMatch(/Kaydedildi: .*Mira'nın kuralı, her projede · yanlışsa geri al de|mira'nın kuralı, her projede · yanlışsa geri al de/);
+    expect(`${r.out}`).toMatch(/Saved: .*mira's rule, in every project · if it is wrong, say undo/i); // no known language: English
     const sid = newSid('mira-lumen');
     expect(surfaceS(w, 'lumen', memberEnv('mira', sid))).toContain(id!);
     expect(surfaceT(w, 'lumen', memberEnv('mira', sid))).toContain(id!);

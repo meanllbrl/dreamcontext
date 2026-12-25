@@ -85,9 +85,17 @@ describe('what may reach a group (C4)', () => {
     expect(dative('Bora')).toBe("Bora'ya");
     expect(roomSays('tr').askedOwner('Deniz')).toBe("Deniz'e özelden sordum.");
     for (const l of ['tr', 'en'] as const) expect(roomSays(l).notYourButton('Deniz').length).toBeLessThanOrEqual(200);
-    for (const v of [...Object.values(ROOM_LINES), ...Object.values(ROOM_SAYS.tr), ...Object.values(ROOM_SAYS.en)]) {
+    for (const v of [...Object.values(ROOM_LINES.tr), ...Object.values(ROOM_LINES.en), ...Object.values(ROOM_SAYS.tr), ...Object.values(ROOM_SAYS.en)]) {
       const line = typeof v === 'function' ? (v as (...a: string[]) => string)('A', 'B') : v;
       expect(line).not.toContain('—');
+    }
+  });
+
+  it('the owner\'s English lines carry no Turkish letter, and both languages have every line', () => {
+    expect(Object.keys(ROOM_LINES.en).sort()).toEqual(Object.keys(ROOM_LINES.tr).sort());
+    for (const v of Object.values(ROOM_LINES.en)) {
+      const line = typeof v === 'function' ? (v as (...a: string[]) => string)('A', 'B', 'C', 'D') : v;
+      expect(line).not.toMatch(/[çğışöüÇĞİŞÖÜ]/);
     }
   });
 
@@ -255,7 +263,7 @@ describe('the owner\'s card is the turn (r2 consent-matches-display)', () => {
     const whole = 'b'.repeat(CARD_CHUNK - 1) + 'xtoken=SuperGizliDeger123 gönder';
     expect(asShown(whole)).toBe(whole); // clean as a whole: the old check passed it
     const r = req(whole);
-    const { pieces, messages } = roomCard(r, 'Ürün ekibi');
+    const { pieces, messages } = roomCard(r, 'Ürün ekibi', 'tr');
     expect(pieces[1].startsWith('token=')).toBe(true);
     expect(messages).toHaveLength(2);
     expect(consentable(r, 'Ürün ekibi')).toBe(false);
@@ -263,7 +271,7 @@ describe('the owner\'s card is the turn (r2 consent-matches-display)', () => {
 
   it('an ordinary long request is offered: every message reaches the phone as built', () => {
     const r = req('Lütfen şunu yap. '.repeat(400));
-    expect(roomCard(r, 'Ürün ekibi').messages.length).toBeGreaterThan(1);
+    expect(roomCard(r, 'Ürün ekibi', 'tr').messages.length).toBeGreaterThan(1);
     expect(consentable(r, 'Ürün ekibi')).toBe(true);
   });
 });

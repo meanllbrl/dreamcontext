@@ -1,0 +1,18 @@
+/* A column's draggable edge (the Team list, the Threads thread panel): the sidebar's handle
+   (ChatDrawer.css .ns-dr-handle), a 2px accent line on hover, focus or drag; drag it, or focus it
+   and use the arrow keys. Its drag is lib/columnDrag.ts. */
+.tw-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 8px;
+  margin-left: -4px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.tw-edge::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background 0.15s; }
+.tw-edge:hover::after, .tw-edge:focus-visible::after, body.tw-resizing .tw-edge::after { background: var(--color-accent); }
+body.tw-resizing { cursor: col-resize; user-select: none; }
+body.tw-resizing .agent-surface { pointer-events: none; }

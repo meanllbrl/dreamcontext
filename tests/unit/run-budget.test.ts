@@ -117,6 +117,13 @@ describe('directHeavy (the hook)', () => {
     expect(directHeavy('dreamcontext builder heavy -- npm run build')).toBeNull();
     expect(directHeavy('npx dreamcontext builder test s --wave 1 --related a.ts')).toBeNull();
   });
+  it('sends a simulator boot to the line, never a list or a shutdown', () => {
+    expect(directHeavy('xcrun simctl boot "iPhone 17" 2>&1; xcrun simctl list devices booted | head')).toBe('simulator');
+    expect(directHeavy('xcrun simctl bootstatus "iPhone 17" -b')).toBe('simulator');
+    expect(directHeavy('xcrun simctl shutdown all; xcrun simctl list')).toBeNull();
+    expect(directHeavy('echo "xcrun simctl boot x"')).toBeNull();
+    expect(directHeavy(`dreamcontext builder heavy -- 'xcrun simctl boot "iPhone 17"'`)).toBeNull();
+  });
   it('still catches the heavy step chained after a builder call', () => {
     expect(directHeavy('dreamcontext builder heavy -- npx tsc --noEmit && npm run build')).toBe('build');
   });

@@ -16,6 +16,8 @@
  *  - a voice day: once he asked for voice there, every answer that day speaks (`voiceFromText`);
  *    "yazıyla" ends it (`asksForText`).
  */
+import { both } from '../../lib/telegram/both.js';
+import type { RoomLang } from '../../lib/telegram/room-lines.js';
 import type { SuperPadItem, SuperState } from '../../lib/super/types.js';
 import { padAwaitsOwner } from '../../lib/super/pad.js';
 import { laterEntries, laterKeys } from '../../lib/super/later-keys.js';
@@ -39,7 +41,27 @@ export const PIN_DONE_MS = 12 * 60 * 60_000;
 export const PIN_MAX = 1500;
 
 /** The one sentence a raw model/network error becomes. */
-export const API_DOWN_LINE = "Claude'a şu an ulaşılamıyor; birazdan kendiliğinden yeniden denenir, olmazsa Mac'e bak.";
+export const API_DOWN_LINE = both({
+  tr: "Claude'a şu an ulaşılamıyor; birazdan kendiliğinden yeniden denenir, olmazsa Mac'e bak.",
+  en: "Claude can't be reached right now; it is tried again by itself shortly, otherwise check the Mac.",
+});
+
+const SADE_LINES = both({
+  tr: {
+    limit: (clock: string | null, resumes: boolean) => `Kullanım sınırına geldik; iş durdu.${clock ? ` Sınır saat ${clock}'de açılıyor.` : ''}${resumes ? ' Açılınca kaldığı yerden sürüyor.' : ''}`,
+    agenda: 'Gündem',
+    nothingRuns: 'Şu an süren iş yok.',
+    later: (n: number) => `💤 ${n} iş sonraya bırakıldı`,
+    night: (n: number) => (n === 1 ? 'Gece biten bir iş var.' : `Gece ${n} iş bitti.`),
+  },
+  en: {
+    limit: (clock: string | null, resumes: boolean) => `We reached the usage limit; the work stopped.${clock ? ` The limit resets at ${clock}.` : ''}${resumes ? ' It then goes on from where it stopped.' : ''}`,
+    agenda: 'Agenda',
+    nothingRuns: 'Nothing is running right now.',
+    later: (n: number) => `💤 ${n} ${n === 1 ? 'job' : 'jobs'} put off for later`,
+    night: (n: number) => (n === 1 ? 'One job finished in the night.' : `${n} jobs finished in the night.`),
+  },
+});
 
 // ─── One turn, one message ──────────────────────────────────────────────────
 
@@ -51,7 +73,7 @@ export function isChatter(md: string): boolean {
   const text = splitReplySections(md).map((s) => s.text).join('\n').trim();
   if (!text) return true;
   if (FENCE_ANY.test(text) || markdownImages(text).length || markdownFileLinks(text).length) return false;
-  const plain = telegramHtmlToPlain(markdownToTelegramHtml(text)).replace(/\s+/g, ' ').trim();
+  const plain = telegramHtmlToPlain(markdownToTelegramHtml(text, { lang: 'en' })).replace(/\s+/g, ' ').trim();
   if (plain.length > 200) return false;
   // Only a line about the work itself is chatter ("Bakıyorum.", "Kontrol ediyorum, bitince
   // yazarım."): a short ANSWER ("Evet, bu normal.") is news and stays (owner 17:15: "under-
@@ -143,9 +165,9 @@ export function nextOccurrence(clock: string, now: number): number {
   return d.getTime();
 }
 
-/** The Turkish line that replaces it: when it opens, and "it goes on by itself" only when armed. */
-export function limitLine(clock: string | null, resumes: boolean): string {
-  return `Kullanım sınırına geldik; iş durdu.${clock ? ` Sınır saat ${clock}'de açılıyor.` : ''}${resumes ? ' Açılınca kaldığı yerden sürüyor.' : ''}`;
+/** The line that replaces it: when it opens, and "it goes on by itself" only when armed. */
+export function limitLine(clock: string | null, resumes: boolean, lang: RoomLang): string {
+  return SADE_LINES[lang].limit(clock, resumes);
 }
 
 /** Held text that is only a line before a tool call: what must not reach him when something else
@@ -195,7 +217,7 @@ function clipLine(text: string, max: number): string {
  * finished in the last 12 hours. Null when the agenda holds nothing at all (no pin is made for an
  * empty one; one already pinned says so instead).
  */
-export function agendaPinHtml(s: Pick<SuperState, 'pad' | 'later' | 'member'> | undefined, nowMs: number): string | null {
+export function agendaPinHtml(s: Pick<SuperState, 'pad' | 'later' | 'member'> | undefined, nowMs: number, lang: RoomLang): string | null {
   // A line he put in Later is not on the pin; one quiet 💤 line counts what waits for later
   // (task bekleyen-sonra C10). The server clock decides (`laterKeys`).
   const later = s ? laterKeys(s, nowMs) : new Set<string>();
@@ -205,20 +227,30 @@ export function agendaPinHtml(s: Pick<SuperState, 'pad' | 'later' | 'member'> | 
   const waiting = items.filter((p) => padAwaitsOwner(p, nowMs) && !later.has(`n:${p.id}`));
   const done = items.filter((p) => p.section === 'done' && nowMs - (p.at ?? 0) <= PIN_DONE_MS).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   if (!now.length && !waiting.length && !done.length && !off) return null;
-  const head = '📌 <b>Gündem</b>';
+  const { head, empty } = pinWords(lang);
   const rows = (list: readonly SuperPadItem[], glyph: string): string[] => list.map((p) => `${glyph} ${escapeHtml(clipLine(p.text, 80))}`);
-  const body = [...rows(now, '⏳'), ...rows(waiting, '✋'), ...(off ? [`<i>${escapeHtml(laterLine(off))}</i>`] : [])];
+  const body = [...rows(now, '⏳'), ...rows(waiting, '✋'), ...(off ? [`<i>${escapeHtml(laterLine(off, lang))}</i>`] : [])];
   let finished = rows(done, '✓');
   const size = (): number => Array.from(telegramHtmlToPlain([head, ...body, ...finished].join('\n'))).length;
   // The newest finished lines stay when it grows long: the pin is what is going on now.
   while (finished.length && size() > PIN_MAX) finished = finished.slice(0, -1);
-  if (!body.length && !finished.length) return `${head}\n<i>Şu an süren iş yok.</i>`;
-  return [head, ...(body.length ? body : ['<i>Şu an süren iş yok.</i>']), ...finished].join('\n');
+  if (!body.length && !finished.length) return emptyPinHtml(lang);
+  return [head, ...(body.length ? body : [empty]), ...finished].join('\n');
 }
 
-/** The quiet line for what he put off (Telegram's words, Turkish). */
-export function laterLine(n: number): string {
-  return `💤 ${n} iş sonraya bırakıldı`;
+function pinWords(lang: RoomLang): { head: string; empty: string } {
+  return { head: `📌 <b>${SADE_LINES[lang].agenda}</b>`, empty: `<i>${SADE_LINES[lang].nothingRuns}</i>` };
+}
+
+/** The pin of an agenda that emptied. */
+export function emptyPinHtml(lang: RoomLang): string {
+  const { head, empty } = pinWords(lang);
+  return `${head}\n${empty}`;
+}
+
+/** The quiet line for what he put off. */
+export function laterLine(n: number, lang: RoomLang): string {
+  return SADE_LINES[lang].later(n);
 }
 
 // ─── The night ──────────────────────────────────────────────────────────────
@@ -229,10 +261,9 @@ export function isNight(ms: number): boolean {
 }
 
 /** The morning message: what finished in the night, one answer each, in the order they came. */
-export function nightDigestMarkdown(items: readonly { md: string }[]): string {
+export function nightDigestMarkdown(items: readonly { md: string }[], lang: RoomLang): string {
   const parts = items.map((i) => splitReplySections(i.md).map((s) => s.text).filter(Boolean).join('\n\n').trim()).filter(Boolean);
-  const head = parts.length === 1 ? '**Gece biten bir iş var.**' : `**Gece ${parts.length} iş bitti.**`;
-  return [head, ...parts].join('\n\n');
+  return [`**${SADE_LINES[lang].night(parts.length)}**`, ...parts].join('\n\n');
 }
 
 // ─── The voice day ──────────────────────────────────────────────────────────
@@ -278,7 +309,7 @@ export function dayOf(ms: number): string {
  */
 export function voiceFromText(md: string): { voice: VoiceBlock; line: string } | null {
   if (voiceAnswer(md).voice) return null;
-  const plain = telegramHtmlToPlain(markdownToTelegramHtml(md.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$/gm, ''), { blocks: 'hub' }))
+  const plain = telegramHtmlToPlain(markdownToTelegramHtml(md.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$/gm, ''), { blocks: 'hub', lang: 'en' }))
     .replace(/`[^`]*`/g, '').replace(/https?:\/\/\S+/g, '').replace(/(?:^|\s)[\w.-]*\/[\w./-]+/g, ' ')
     .replace(/^[ \t]*[•◦▪]\s*/gm, '').replace(/[ \t]+/g, ' ').trim();
   if (!plain) return null;

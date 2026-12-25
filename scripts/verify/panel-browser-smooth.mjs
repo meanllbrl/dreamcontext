@@ -91,13 +91,13 @@ const PROBE = `(() => {
   const cv = document.createElement('canvas'); cv.width = 3; cv.height = 1;
   const cx = cv.getContext('2d', { willReadFrequently: true });
   const dec = (r, g, b) => (Math.round(r / 17) << 8) | (Math.round(g / 17) << 4) | Math.round(b / 17);
-  let lastSrc = null, last = performance.now();
+  let lastFrame = null, last = performance.now();
   const tick = () => {
     const t = performance.now();
     P.gaps.push(t - last); last = t;
     const img = document.querySelector('.panel-browser-picture');
-    if (img && img.src && img.src !== lastSrc && img.complete && img.naturalWidth > 0) {
-      lastSrc = img.src;
+    if (img && img.dataset.frame && img.dataset.frame !== lastFrame) {
+      lastFrame = img.dataset.frame;
       const s = 1;
       try {
         for (let i = 0; i < 3; i++) cx.drawImage(img, (32 + 56 * i) * s, 32 * s, 1, 1, i, 0, 1, 1);
@@ -249,7 +249,7 @@ async function runEngine(pw, name, base, pageUrl, srv) {
     await page.locator('[data-testid="panel-browser-address"]').fill(pageUrl);
     await page.keyboard.press('Enter');
     const picture = page.locator('.panel-browser-picture');
-    if (!(await until(page, async () => (await picture.count()) === 1 && (await picture.evaluate((i) => i.naturalWidth > 0)), 60000))) throw new Error('no picture');
+    if (!(await until(page, async () => (await picture.count()) === 1 && (await picture.evaluate((i) => !!i.dataset.frame)), 60000))) throw new Error('no picture');
     await sleep(3000);
     const box = await picture.boundingBox();
     if (values.video) {

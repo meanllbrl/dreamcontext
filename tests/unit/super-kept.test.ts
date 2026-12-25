@@ -174,8 +174,8 @@ describe('end review r2 (masaustu-super-anlik)', () => {
     expect(surface).toMatch(/onAnswer: \(st\) => \{\s+(\/\/[^\n]*\n\s+)*releaseMainHold\(\);/);
     expect(surface).toMatch(/releaseMainHold\(\);\s+ensureSuperSession\(session\);/);
     expect(surface).not.toMatch(/return \(\) => \{ cancelled = true; setKeptMain\(null\); \};/);
-    // Meanwhile the kept tail (or, none kept, the server's) shows read only, on a standing stage.
-    expect(surface).toMatch(/<ChildTranscript key=\{heldSession\} claudeId=\{heldSession\} kept=\{heldItems \?\? null\} \/>/);
+    // Meanwhile the chat stands whole on a session that waits (super-held-chat.test.ts).
+    expect(surface).toMatch(/<HeldSuperChat\s+key=\{heldChat\.id\}\s+session=\{heldChat\}\s+onVoice=\{onHeldVoice\}\s+kept=\{heldItems \?\? null\}/);
     expect(surface).toMatch(/const panesLive = [^\n]*\(started \|\| !!heldSession\)/);
   });
 });

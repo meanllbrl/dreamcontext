@@ -33,7 +33,7 @@ beforeEach(() => {
 afterEach(() => { setOwnerKey(null); _resetSuperInbox(); rmSync(dir, { recursive: true, force: true }); });
 
 async function superOn(enabled = true): Promise<void> {
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sup-tasks', enabled }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: 'sup-tasks', enabled }));
   await readSuperState(root);
 }
 function req(body: unknown, owner: boolean): IncomingMessage {

@@ -49,7 +49,7 @@ export function fastSlotLimit(hardStop: boolean): number {
 /** `shared`: only tests and type-checks, which need no turn on the checkout (the fast line never took one). */
 export interface QueuePick { line: QueueLine; size: number; why: string; shared: boolean }
 
-const SIZE = { check: 1, look: 2, unknown: 3, build: 3, browser: 4, suite: 5 } as const;
+const SIZE = { check: 1, look: 2, unknown: 3, build: 3, simulator: 3, browser: 4, suite: 5 } as const;
 
 /** Shell glue that runs nothing long around a real step. */
 const GLUE = /^(?:cd\s|export\s|true$|echo\s|tail\b|head\b|grep\b|tee\b|wc\b|cat$)/;

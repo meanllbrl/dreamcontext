@@ -19,6 +19,7 @@ import { bypassNeedsOwner } from '../t3-bridge/policy.js';
 import { memberFileWriteTarget } from '../agents/member-file-guard.js';
 import { redactSecrets } from '../telegram/format.js';
 import { SHELL_TOOLS, canonicalInput, inputRecord } from './canonical.js';
+import { GRANT_WHY } from './words.js';
 import type { GrantForm, GrantScope, ScriptPin } from './types.js';
 
 export const INTERPRETERS = ['node', 'python3', 'bash', 'sh', 'tsx'] as const;
@@ -28,9 +29,9 @@ const WRAPPERS = new Set(['env', 'timeout', 'gtimeout', 'nice', 'nohup', 'sudo',
 
 /** Classifier categories never offered an always-rule, each with its card line. */
 const NEVER_CATEGORIES: Readonly<Record<string, string>> = {
-  production_deploy: 'It deploys to production, so it can be allowed once only.',
-  credential_materialization: 'It reads or creates credentials, so it can be allowed once only.',
-  secret_store_writes: 'It writes to a secret store, so it can be allowed once only.',
+  production_deploy: GRANT_WHY.en.productionDeploy,
+  credential_materialization: GRANT_WHY.en.credentials,
+  secret_store_writes: GRANT_WHY.en.secretStore,
 };
 /**
  * Classifier categories known to be safe for an always-rule. Empty until the categories are
@@ -66,28 +67,7 @@ export type Eligibility =
   | { ok: true; form: GrantForm; script?: ScriptPin }
   | { ok: false; reason: string };
 
-const REASON = {
-  notShell: 'This tool can be allowed once or for this job, not always.',
-  argvShell: 'This command can be allowed once only.',
-  shellSyntax: 'The command uses shell syntax (a pipe, a redirect, quotes, a variable or a substitution), so it can be allowed once only.',
-  newline: 'The command spans more than one line, so it can be allowed once only.',
-  control: 'The command holds hidden or control characters, so it can be allowed once only.',
-  secret: 'The command holds a secret, so it can be allowed once only.',
-  wrapper: 'Another program runs in front of the interpreter, so it can be allowed once only.',
-  assignment: 'An environment setting comes before the interpreter, so it can be allowed once only.',
-  interpreterPath: 'The interpreter is given as a path, so it can be allowed once only.',
-  notInterpreter: 'Only a script run by node, python3, bash, sh or tsx can be allowed always; this command can be allowed once.',
-  noScript: 'No script follows the interpreter, so it can be allowed once only.',
-  option: 'An option comes before the script, so it can be allowed once only.',
-  noInterpreter: 'The interpreter was not found on this Mac, so it can be allowed once only.',
-  plantedInterpreter: 'The interpreter resolves inside a folder agents can write to, so it can be allowed once only.',
-  scriptMissing: 'The script is not a regular file, so it can be allowed once only.',
-  scriptOutside: 'The script is outside the project and its linked folders, so it can be allowed once only.',
-  outward: 'It sends something off this Mac, so it can be allowed once only.',
-  guarded: 'It writes a protected file, so it can be allowed once only.',
-  store: 'It touches the owner\'s permission store, so it can be allowed once only.',
-  unknownCategory: 'The safety check flagged it for a reason this card does not know, so it can be allowed once only.',
-} as const;
+const REASON = GRANT_WHY.en;
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;

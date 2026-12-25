@@ -187,7 +187,7 @@ describe('the component wiring', () => {
   it('a refused send keeps the words: a sync refusal keeps the draft, a later one gives them back after the composer clears', () => {
     // The Chat composer clears its draft only when the host's send returns true.
     const composer = readFileSync(fileURLToPath(new URL('../../dashboard/src/components/sleepy/chat/Composer.tsx', import.meta.url)), 'utf-8');
-    expect(composer).toMatch(/else if \(session\.send\(message\) === false\) refused = true;\s*\}\);\s*if \(refused\) return done\(false\);\s*sent\(\);/);
+    expect(composer).toMatch(/else if \(\(voiceOnly && session\.sendApart \? session\.sendApart\(message\) : session\.send\(message\)\) === false\) refused = true;\s*\}\);\s*if \(refused\) return done\(false\);\s*sent\(\);/);
     expect(src).toMatch(/send: \(text\) => deliverRef\.current\(text\),/);
     expect(runner).toMatch(/if \(!res\.accepted\) \{ setNote\(\{ text: refusal\(res\.reason\), bad: true \}\); restore\(h\); return false; \}/);
     // The quick turn starts after the box let go: every refusal before the job gives the words back.

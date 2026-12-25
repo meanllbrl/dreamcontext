@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * The phone's Threads tab with a LONG list (0.50.9, the company Mac): rows keep their height and the
- * list scrolls, a scheduled job is no agent, and the strip lists the channels.
+ * The phone's Threads tab with a LONG home (0.50.9, the company Mac): rows keep their height and the
+ * home scrolls, a scheduled job is no agent, and a channel opens its own posts.
  *
  *   npm run build && node scripts/verify/phone-threads-channels.mjs [outDir]
  *
@@ -61,32 +61,29 @@ try {
     if (await close.count()) await close.first().click().catch(() => {});
     await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
     await page.getByTestId('pg-tab-threads').click();
-    await until(page, async () => (await page.locator('[data-testid^="threads-row-"]').count()) > 0);
+    await until(page, async () => (await page.locator('[data-testid^="threads-dm-"]').count()) > 0);
     await page.waitForTimeout(700);
     return { ctx, page };
   };
-  const chips = (page) => page.locator('[data-testid="threads-list"] .pg-strip [role="tab"]').evaluateAll((els) => els.map((e) => e.innerText.replace(/\s+/g, ' ').trim()));
-  const look = (page) => page.evaluate(() => {
-    const list = document.querySelector('[data-testid="threads-list-rows"]');
-    const rows = [...list.querySelectorAll('.pg-chat-row-wrap')];
-    const heights = () => rows.map((r) => Math.round(r.getBoundingClientRect().height));
-    const min = Math.min(...heights());
-    rows.forEach((r) => { r.style.flex = '0 1 auto'; });
-    const minBefore = Math.min(...heights());
-    rows.forEach((r) => { r.style.flex = ''; });
+  const home = '[data-testid="threads-home-body"]';
+  const channels = (page) => page.locator('[data-testid^="threads-channel-"]:not([data-testid="threads-channel-composer"])').evaluateAll((els) => els.map((e) => e.querySelector('.th-hrow-n').innerText));
+  const back = async (page, layer) => { await page.locator(`.th-layer--${layer} [data-testid="pg-nav-back"]`).click(); await page.waitForTimeout(500); };
+  const look = (page) => page.evaluate((sel) => {
+    const list = document.querySelector(sel);
+    const rows = [...list.querySelectorAll('[data-testid^="threads-dm-"]')];
+    const min = Math.min(...rows.map((r) => Math.round(r.getBoundingClientRect().height)));
     list.scrollTop = list.scrollHeight;
     const last = rows.at(-1).getBoundingClientRect().bottom;
-    const bar = document.querySelector('.pg-tab-bar').getBoundingClientRect().top;
-    const out = { n: rows.length, min, minBefore, scrolls: list.scrollHeight > list.clientHeight, last: Math.round(last), bar: Math.round(bar), names: rows.map((r) => r.querySelector('.pg-chat-row-n').innerText), sideways: document.documentElement.scrollWidth - window.innerWidth };
-    return out;
-  });
-  const top = (page) => page.evaluate(() => { document.querySelector('[data-testid="threads-list-rows"]').scrollTop = 0; });
+    const bar = document.querySelector('.pg-tab-bar-cap').getBoundingClientRect().top;
+    return { n: rows.length, min, scrolls: list.scrollHeight > list.clientHeight, last: Math.round(last), bar: Math.round(bar), names: rows.map((r) => r.querySelector('.th-hrow-n').innerText), sideways: document.documentElement.scrollWidth - window.innerWidth };
+  }, home);
+  const top = (page) => page.evaluate((sel) => { document.querySelector(sel).scrollTop = 0; }, home);
   const shot = (page, n) => page.screenshot({ path: join(OUT, `result-${n}.png`) });
 
   console.log('\n· no channel yet');
   {
     const { ctx, page } = await open('dark');
-    ok('the strip shows All and +', JSON.stringify((await chips(page)).map((c) => c.replace(/ \d+\+?$/, ''))) === '["All"]' && (await page.locator('[data-testid="threads-list"] [data-testid="pg-strip-reorder"]').count()) === 1, JSON.stringify(await chips(page)));
+    ok('no channel: the section says what a channel is, and + is there', (await channels(page)).length === 0 && (await page.locator('.th-chempty').count()) === 1 && (await page.getByTestId('threads-add-channel').count()) === 1, JSON.stringify(await channels(page)));
     await shot(page, 4);
     await ctx.close();
   }
@@ -97,49 +94,48 @@ try {
     await shot(page, theme === 'dark' ? 1 : 2);
     const m = await look(page);
     ok('at least 25 rows', m.n >= 25, m.n);
-    ok(`no row is crushed (lowest ${m.min} px; without the fix ${m.minBefore} px)`, m.min >= 76 && m.minBefore < 60);
-    ok(`the list scrolls and its last row clears the bar (${m.last} <= ${m.bar})`, m.scrolls && m.last <= m.bar);
+    ok(`no row is crushed (lowest ${m.min} px)`, m.min >= 44);
+    ok(`the home scrolls and its last row clears the bar (${m.last} <= ${m.bar})`, m.scrolls && m.last <= m.bar);
     ok('no scheduled job or deleted agent has a row: 26 agents and 4 projects', m.n === 30 && !m.names.some((x) => /Owner:|retired/.test(x)), m.names.join(' | '));
     ok('no sideways scroll', m.sideways <= 0, m.sideways);
-    ok('the strip shows the channels, no project', JSON.stringify((await chips(page)).map((c) => c.replace(/ \d+\+?$/, ''))) === JSON.stringify(['All', 'growth', 'design', 'engineering']), JSON.stringify(await chips(page)));
+    ok('the home lists the channels, no project', JSON.stringify(await channels(page)) === JSON.stringify(['growth', 'design', 'engineering']), JSON.stringify(await channels(page)));
     await top(page);
-    await page.getByTestId('pg-chip-growth').click();
-    await page.waitForTimeout(500);
-    const inGrowth = await page.locator('[data-testid^="threads-row-"]').evaluateAll((els) => els.map((e) => e.innerText.replace(/\s+/g, ' ')));
-    ok('growth shows only its two agents, their post in it, their project', inGrowth.length === 2 && /Ledger.*lighthouse.*Raise the trial price/.test(inGrowth[0]) && /Scout.*orchard.*Trial price test/.test(inGrowth[1]), inGrowth.join(' | '));
-    if (theme === 'dark') await shot(page, 3);
-    await page.locator('[data-testid="threads-row-member:scout@orchard"] .pg-chat-row').click();
+    await page.getByTestId('threads-channel-growth').click();
     await page.waitForTimeout(700);
-    ok('a conversation opened from a channel is whole (both posts)', (await page.getByTestId('threads-chat-post').count()) === 2);
-    await page.locator('[data-testid="threads-chat"] [data-testid="pg-nav-back"]').click();
-    await page.waitForTimeout(500);
-    await page.getByTestId('pg-chip-all').click();
-    await page.getByTestId('threads-list-search').fill('harbor');
+    const inGrowth = await page.getByTestId('threads-post').evaluateAll((els) => els.map((e) => e.innerText.replace(/\s+/g, ' ')));
+    ok('growth shows its two posts, by their two agents', inGrowth.length === 2 && inGrowth.some((x) => /Ledger.*Raise the trial price/.test(x)) && inGrowth.some((x) => /Scout.*Trial price test/.test(x)), inGrowth.join(' | '));
+    if (theme === 'dark') await shot(page, 3);
+    await back(page, 'place');
+    await page.locator('[data-testid="threads-dm-member:scout@orchard"]').click();
+    await page.waitForTimeout(700);
+    ok("an agent's conversation is whole (its channel post too)", (await page.getByTestId('threads-chat-post').count()) === 2);
+    await back(page, 'place');
+    await page.getByTestId('threads-search').fill('harbor');
     await page.waitForTimeout(400);
-    const found = await page.locator('[data-testid^="threads-row-"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
+    const found = await page.locator('[data-testid^="threads-dm-"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
     ok('the search finds a project by its name', found.length >= 6 && found.every((x) => x.endsWith('@harbor')), found.join(' '));
-    await page.getByTestId('threads-list-search').fill('');
+    await page.getByTestId('threads-search-close').click();
     if (theme === 'dark') {
       // Meadow's newest post is a scheduled job's: his reply there is handed to meadow's Super.
-      await page.locator('[data-testid="threads-row-super@meadow"] .pg-chat-row').click();
+      await page.locator('[data-testid="threads-dm-super@meadow"]').click();
       await page.locator('[data-testid="threads-chat-composer"] .chat-cmp-input').fill('Thanks, keep it hourly');
       const sent = page.waitForResponse((r) => r.url().includes('/api/threads/say'), { timeout: 8000 });
       await page.locator('[data-testid="threads-chat-composer"] .chat-cmp-send').click();
       const res = await sent;
       const body = res.request().postDataJSON();
       ok("a reply under a scheduled job's post is handed to the project's Super", res.status() === 202 && body.mentions?.[0]?.target === 'super:meadow', `${res.status()} ${JSON.stringify(body)}`);
-      await page.locator('[data-testid="threads-chat"] [data-testid="pg-nav-back"]').click();
-      await page.waitForTimeout(500);
+      await back(page, 'place');
     }
-    await page.locator('[data-testid="threads-list"] [data-testid="pg-strip-reorder"]').click();
+    await top(page);
+    await page.getByTestId('threads-add-channel').click();
     ok('+ opens Create a channel', await until(page, async () => (await page.getByTestId('threads-create-dialog').count()) === 1, 4000));
     if (theme === 'light') {
       await page.getByTestId('threads-create-name').fill('support');
       await page.waitForTimeout(300);
       ok('its button is above the bar and can be tapped', await page.getByTestId('threads-create-submit').click({ timeout: 4000 }).then(() => true, () => false));
       const err = async () => page.getByTestId('threads-create-error').innerText().catch(() => '');
-      const made = await until(page, async () => (await page.getByTestId('pg-chip-support').getAttribute('aria-selected')) === 'true', 6000);
-      ok('a new channel gets its chip, selected', made, await err());
+      const made = await until(page, async () => /^channel:support/.test((await page.getByTestId('threads-place').getAttribute('data-place').catch(() => '')) ?? ''), 6000);
+      ok('a new channel opens', made, await err());
     }
     await shot(page, theme === 'dark' ? 5 : 6);
     await ctx.close();
