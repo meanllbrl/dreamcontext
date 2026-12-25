@@ -2,6 +2,12 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.24] - 2026-12-25
+
+Local build: opening Studio or the first page no longer makes the rest of the app wait.
+
+- **Studio and the knowledge list open without holding everything else.** While they are being read, other parts of the app keep answering.
+
 ## [0.50.23] - 2026-12-25
 
 Local build: nothing changes in the app; a new version reaches you sooner after it is approved.
