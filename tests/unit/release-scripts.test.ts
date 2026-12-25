@@ -253,7 +253,7 @@ describe('ci.yml: a release is tested once, after its build', () => {
   };
   const pr = (head_ref: string, full_name = 'o/r') => ({ head_ref, event: { pull_request: { head: { repo: { full_name } } } } });
   const push = (message: string) => ({ event: { head_commit: { message } } });
-  const after = (head_branch: string, conclusion: string) => ({ event: { workflow_run: { head_branch, conclusion } } });
+  const after = (head_branch: string, conclusion: string, event = 'workflow_dispatch') => ({ event: { workflow_run: { head_branch, conclusion, event } } });
 
   it.each(['test', 'test-windows'])('%s', (job) => {
     const c = doc.jobs[job].if as string;
@@ -265,6 +265,7 @@ describe('ci.yml: a release is tested once, after its build', () => {
     expect(when(c, 'push', push('Merge pull request #5 from o/release/1.2.3\n\nx'))).toBe(false);
     expect(when(c, 'workflow_run', after('v1.2.3', 'success'))).toBe(true);
     expect(when(c, 'workflow_run', after('v1.2.3', 'failure'))).toBe(false);
+    expect(when(c, 'workflow_run', after('v9', 'success', 'pull_request'))).toBe(false); // a fork's own desktop-release.yml
     expect(when(c, 'workflow_run', after('super/dry-run', 'success'))).toBe(false);
     expect(doc.jobs[job].steps.find((s: any) => String(s.uses).startsWith('actions/checkout')).with.ref).toBe('${{ github.event.workflow_run.head_sha }}');
   });

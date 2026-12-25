@@ -13,7 +13,9 @@ name: CI
 # refuses without their receipt), so the three runs skip the suites, and the `workflow_run` below
 # runs them on the released tag's commit once desktop-release ended green. The memory gate and the
 # migration decision still run on the release pull requests; every other pull request and push runs
-# everything.
+# everything. Only a DISPATCHED desktop-release counts (`workflow_run.event`): `workflow_run` matches
+# by name, so a fork's pull request could rewrite that file and have its own code run here with
+# main's cache; dispatching needs write access.
 on:
   push:
     branches: [main]
@@ -58,7 +60,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && !contains(github.event.head_commit.message, format(' from {0}/release/', github.repository_owner)))
       || (github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository))
-      || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
     # Pinned, not `ubuntu-latest`: GitHub moved that label to Ubuntu 26.04 (Nov 2026), where
     # `playwright install` refuses chromium-headless-shell ("does not support chromium-headless-shell
     # on ubuntu26.04-x64") and the whole job died at that step, unrelated to the code. 24.04 is a
@@ -153,7 +155,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && !contains(github.event.head_commit.message, format(' from {0}/release/', github.repository_owner)))
       || (github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository))
-      || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
