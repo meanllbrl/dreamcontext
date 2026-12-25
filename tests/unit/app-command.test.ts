@@ -323,6 +323,7 @@ function makeFakeApp(dir: string, name: string, version: string): string {
     `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>dreamcontext-beta</string>
 <key>CFBundleShortVersionString</key><string>${version}</string>
 <key>CFBundleIdentifier</key><string>com.dreamcontext.beta</string>
 </dict></plist>
@@ -446,8 +447,15 @@ describe.skipIf(!isDarwin)('installAppBundle (macOS, real ditto/swap)', () => {
     it('an older, a missing and a broken app are replaced', () => {
       expect(put('0.50.9', true).version).toBe('0.50.9');
       expect(put('0.50.22', true).version).toBe('0.50.22');
+      // Only the executable is gone (security software): the same version repairs it.
+      const exe = join(target(), 'Contents', 'MacOS', 'dreamcontext-beta');
+      rmSync(exe);
+      expect(put('0.50.22', true).version).toBe('0.50.22');
+      expect(existsSync(exe)).toBe(true);
       rmSync(join(target(), 'Contents', 'MacOS'), { recursive: true });
       expect(put('0.50.21', true).version).toBe('0.50.21');
+      rmSync(target(), { recursive: true });
+      expect(put('0.50.20', true).version).toBe('0.50.20');
     });
 
     it('going back on purpose (`app install --from`) still works', () => {

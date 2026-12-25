@@ -189,14 +189,19 @@ export function validateAppBundle(appDir: string): void {
   }
 }
 
-/** Read CFBundleShortVersionString from a .app's Info.plist via plutil. */
-export function readBundleVersion(appDir: string): string | null {
+function readBundleKey(appDir: string, key: string): string | null {
   const plist = join(appDir, 'Contents', 'Info.plist');
+  if (!existsSync(plist)) return null;
   try {
-    return runCapture('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', plist]) || null;
+    return runCapture('plutil', ['-extract', key, 'raw', '-o', '-', plist]) || null;
   } catch {
     return null;
   }
+}
+
+/** Read CFBundleShortVersionString from a .app's Info.plist via plutil. */
+export function readBundleVersion(appDir: string): string | null {
+  return readBundleKey(appDir, 'CFBundleShortVersionString');
 }
 
 // ─── Source materialization ────────────────────────────────────────────────────
@@ -469,14 +474,14 @@ export class NewerOnDiskError extends Error {
   }
 }
 
-/** The version of a bundle that is whole enough to run; null when it is missing or broken. */
+/**
+ * The version of a bundle that still has the executable it names; null when it is missing or
+ * broken. The same rule as the in-app updater's `bundle_version` (desktop/src-tauri/src/updater.rs).
+ */
 function installedBundleVersion(appDir: string): string | null {
-  try {
-    validateAppBundle(appDir);
-    return readBundleVersion(appDir);
-  } catch {
-    return null;
-  }
+  const exe = readBundleKey(appDir, 'CFBundleExecutable');
+  if (!exe || !statSync(join(appDir, 'Contents', 'MacOS', exe), { throwIfNoEntry: false })?.isFile()) return null;
+  return readBundleVersion(appDir);
 }
 
 /**
