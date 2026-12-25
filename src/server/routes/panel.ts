@@ -2,7 +2,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname } from 'node:path';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import { isLoopback } from './agent-spawn-shared.js';
-import { WINDOW_TOKEN_HEADER, channelFor, identityOf } from '../../lib/window-control.js';
+import { identityOf } from '../../lib/window-control.js';
+import { callerToken } from '../window-keys.js';
 import { chatBrowserOp, chatStage, chatStageRoot, closeInChat, navigateChatBrowser, presentToChat } from '../chat-panel.js';
 import { findLiveChat } from './agent-chat-live.js';
 import { GATE_SOCKET_MS, gatePages } from '../report-gate.js';
@@ -30,9 +31,9 @@ export const SUPER_CHAT_MESSAGE = 'this is a Super Agent chat: present with `dre
 /** POST /api/panel/v/:verb */
 export async function handlePanelVerb(req: IncomingMessage, res: ServerResponse, params: Params): Promise<void> {
   if (!isLoopback(req)) { sendError(res, 403, 'panel_local_only', 'The chat panel is only reachable from this machine.'); return; }
-  const token = channelFor(req.headers[WINDOW_TOKEN_HEADER]);
-  const who = token ? identityOf(token) : null;
-  if (!token || !who) { sendError(res, 401, 'not_a_chat', 'only an agent running in a dreamcontext chat can present in its panel (or that chat has ended)'); return; }
+  const token = await callerToken(req, res, 'only an agent running in a dreamcontext chat can present in its panel (or that chat has ended)');
+  const who = token && identityOf(token);
+  if (!token || !who) return;
   const verb = params.verb;
   if (!(PANEL_VERBS as readonly string[]).includes(verb)) { sendError(res, 404, 'unknown_verb', `No panel verb "${verb}". Verbs: ${PANEL_VERBS.join(', ')}.`); return; }
   // Where this chat's reports live (`dreamcontext report new`): any chat may ask, a Super's too.

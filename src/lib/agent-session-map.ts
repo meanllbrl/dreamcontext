@@ -340,6 +340,11 @@ export function resolveAgentSession(contextRoot: string, tabId: string): string 
   return current;
 }
 
+/** Does the map know where tab `tabId` is now (its own first conversation counts)? */
+export function agentSessionMapped(contextRoot: string, tabId: string): boolean {
+  return UUID_RE.test(tabId) && readEntry(join(mapDir(contextRoot), `${tabId}.json`)) !== null;
+}
+
 /** How long a mark nobody took away is kept. */
 const OPEN_MARK_MAX_MS = 30 * 24 * 60 * 60_000;
 /** The mark that some server has a chat process open on this conversation right now

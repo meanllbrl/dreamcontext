@@ -56,6 +56,9 @@ export interface WindowChannel {
   /** Which super a `super`-mode chat speaks for (plan-r10 1): the project's own (`main`) or an AI
    *  Team member's (`m:<slug>`). Absent = `main`. The verb routes read the record by it. */
   superId?: SuperId;
+  /** An earlier server minted it, for a process that outlived it (server/window-keys.ts): it speaks
+   *  for its chat, has no window, and is never where the server sends a session's frames. */
+  adopted?: true;
 }
 
 /** What a token says about its chat — never the `send` function. */
@@ -140,6 +143,22 @@ export function mintWindowToken(channel: WindowChannel): { env: Record<string, s
   return { env, token, release };
 }
 
+/** The token this server minted that `is` picks, or null (a hello names one by its hash). */
+export function tokenWhere(is: (token: string) => boolean): string | null {
+  for (const [token, c] of channels) if (!c.adopted && is(token)) return token;
+  return null;
+}
+
+/** Take over an earlier server's token (server/window-keys.ts proves it, on every call). */
+export function adoptWindowToken(token: string, who: Pick<WindowChannel, 'vault' | 'contextRoot' | 'sessionId' | 'mode' | 'superId'>): void {
+  channels.set(token, { ...who, send: () => false, windowAway: () => Infinity, adopted: true });
+}
+
+export function isAdoptedToken(token: string): boolean { return channels.get(token)?.adopted === true; }
+
+/** Its proof no longer holds. Never touches a token this server minted. */
+export function dropAdoptedToken(token: string): void { if (isAdoptedToken(token)) channels.delete(token); }
+
 /** The channel behind a token, compared in constant time; null for anything unknown. */
 export function channelFor(token: unknown): string | null {
   if (typeof token !== 'string' || !/^[0-9a-f]{48}$/.test(token)) return null;
@@ -221,7 +240,7 @@ export function tokenOfSession(sessionId: string): string | null {
 export function tokensOfSession(sessionId: string): string[] {
   if (!sessionId) return [];
   const out: string[] = [];
-  for (const [token, c] of channels) if (c.sessionId === sessionId) out.unshift(token);
+  for (const [token, c] of channels) if (c.sessionId === sessionId && !c.adopted) out.unshift(token);
   return out;
 }
 
@@ -230,7 +249,7 @@ export function tokensOfSession(sessionId: string): string[] {
 export function superTokenOfSession(sessionId: string): string | null {
   if (!sessionId) return null;
   let found: string | null = null;
-  for (const [token, c] of channels) if (c.sessionId === sessionId && c.mode === 'super') found = token;
+  for (const [token, c] of channels) if (c.sessionId === sessionId && c.mode === 'super' && !c.adopted) found = token;
   return found;
 }
 

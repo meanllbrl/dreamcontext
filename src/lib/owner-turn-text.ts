@@ -30,7 +30,7 @@ export function cleanTurn(text: string): { text: string } | { machine: string } 
   if (!rest) return { machine: command ? `command ${command[1]}` : 'harness block' };
   if (MACHINE_PREFIX.test(rest)) return { machine: MACHINE_PREFIX.exec(rest)![1] };
   if (rest === 'Tool loaded.' || /^\[Image: original \d+x\d+, displayed at \d+x\d+\./.test(rest) && !rest.includes('\n')) return { machine: 'tool notice' };
-  if (/^(?:The previous turn was cut off by a Claude usage limit,|\[dreamcontext\] The app was restarted while you were|\[dreamcontext\] This session is at ~\d+k context tokens)/.test(rest)) return { machine: 'session notice' };
+  if (/^(?:The previous turn was cut off by a Claude usage limit,|\[dreamcontext\] The app was restarted while you were|\[dreamcontext\] Your session ended while your background work|\[dreamcontext\] The app closed your session to free memory|\[dreamcontext\] This session is at ~\d+k context tokens)/.test(rest)) return { machine: 'session notice' };
   return { text: rest };
 }
 

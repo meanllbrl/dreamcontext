@@ -11,8 +11,9 @@ import { openAgentTab, panelBrowserOp } from '../panel-browser.js';
 import { claudeConversationExists, isCrossSiteRequest, isLoopback, isSameOriginStrict, mintPrompt, requireLocalDesktop } from './agent-spawn-shared.js';
 import { superConversationTool } from '../../lib/super/start-tool.js';
 import {
-  WINDOW_TOKEN_HEADER, channelFor, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, windowHasNoTab, windowHolds, windowLacksChild, type WindowIdentity, type WindowResult,
+  WINDOW_TOKEN_HEADER, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, windowHasNoTab, windowHolds, windowLacksChild, type WindowIdentity, type WindowResult,
 } from '../../lib/window-control.js';
+import { callerToken } from '../window-keys.js';
 import { PhoneHeldError, SuperStoreRefused, isReservedId, keyOfRef, memberOfSuperId, memberTeamCardId, okMember, parseSuperId, parseSuperKey, phoneHeld, readSuperState, superIdOfMember, superKey, superRecordPath, superHoldingChild, superOfChild, superOfEnded, superOfSession, superWorktreeRoot } from '../../lib/super/store.js';
 import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receipts.js';
 import { JOB_RISKS, MAIN_MEMBER_CARD_REF, poolWakeFailed, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
@@ -577,8 +578,8 @@ export type SuperVerbHandler = (caller: SuperCaller, body: Record<string, unknow
  */
 export async function authorizeSuperAgent(req: IncomingMessage, res: ServerResponse): Promise<SuperCaller | null> {
   if (!isLoopback(req)) { sendError(res, 403, 'super_local_only', 'The Super Agent is only reachable from this machine.'); return null; }
-  const token = channelFor(req.headers[WINDOW_TOKEN_HEADER]);
-  if (!token) { sendError(res, 401, 'not_a_chat', 'only the Super Agent running in a dreamcontext chat can use these verbs (or that chat has ended)'); return null; }
+  const token = await callerToken(req, res, 'only the Super Agent running in a dreamcontext chat can use these verbs (or that chat has ended)');
+  if (!token) return null;
   const who = identityOf(token);
   if (!who || who.mode !== 'super') { sendError(res, 403, 'not_the_super_agent', 'only the project\'s Super Agent can use `dreamcontext super`'); return null; }
   // The record is the TOKEN's super (plan-r10 1): a member's Super reads and writes its own record

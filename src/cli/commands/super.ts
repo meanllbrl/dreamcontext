@@ -6,6 +6,7 @@ import { closeSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isLayoutRender, layoutRenderWarning } from '../../lib/whiteboards/render-mark.js';
 import { request } from 'node:http';
+import { callFromChat, chatServer, type CallResult } from '../lib/window-call.js';
 import { execFile } from 'node:child_process';
 import { resolveLinkedRepos } from '../../lib/linked-repos.js';
 import type { InstalledEntry } from '../../lib/super/returns.js';
@@ -43,8 +44,6 @@ import { locateHandoffSession, writeHandoffArtifacts } from './handoff-artifacts
  */
 
 export const NOT_THE_SUPER_AGENT = '`dreamcontext super` works only from the project\'s Super Agent chat';
-
-interface CallResult { status: number; body: Record<string, unknown> }
 
 /**
  * May this process reach the Super verbs at all? The project's Super chat (no agent marker), or an AI
@@ -94,30 +93,7 @@ export function callSuper(verb: string, body: Record<string, unknown>, env: Node
   // A key inherited from the Super Agent's shell does not make a member's run the Super Agent.
   const e = mayCallSuper(env) ? windowEnv(env) : null;
   if (!e) return Promise.resolve({ status: 401, body: notTheSuperAgent(env) });
-  const url = new URL(`/api/super/v/${verb}`, e.url);
-  const payload = JSON.stringify(body);
-  return new Promise((resolve) => {
-    const req = request(url, {
-      method: 'POST',
-      headers: {
-        'x-dreamcontext-window-token': e.token,
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(payload),
-      },
-    }, (res) => {
-      let data = '';
-      res.setEncoding('utf-8');
-      res.on('data', (c: string) => { data += c; });
-      res.on('end', () => {
-        let parsed: Record<string, unknown> = {};
-        try { parsed = JSON.parse(data) as Record<string, unknown>; } catch { parsed = { message: data }; }
-        resolve({ status: res.statusCode ?? 0, body: parsed });
-      });
-    });
-    req.on('error', (err) => resolve({ status: 0, body: droppedOrUnreachable(err) }));
-    req.write(payload);
-    req.end();
-  });
+  return callFromChat(e, `/api/super/v/${verb}`, body, droppedOrUnreachable, env);
 }
 
 /**
@@ -207,11 +183,12 @@ function isLayoutCheckFile(ref: string): boolean {
 }
 
 /** The running server's version, asked of the server; null when it cannot say. */
-function serverVersion(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+async function serverVersion(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   const e = windowEnv(env);
-  if (!e) return Promise.resolve(null);
+  const base = e && await chatServer(e, env);
+  if (!base) return null;
   return new Promise((resolve) => {
-    const req = request(new URL('/api/health', e.url), { timeout: 3_000 }, (res) => {
+    const req = request(new URL('/api/health', base), { timeout: 3_000 }, (res) => {
       let data = '';
       res.setEncoding('utf-8');
       res.on('data', (c: string) => { data += c; });

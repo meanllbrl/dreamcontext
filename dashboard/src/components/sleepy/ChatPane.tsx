@@ -88,6 +88,7 @@ import {
 import { surveyDraftKey } from './chat/surveyDrafts';
 import { recordPhoneEvent } from '../../lib/phoneConnLog';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
+import { EarlierCopyNotice } from './chat/EarlierCopyNotice';
 import { Composer } from './chat/Composer';
 import { SelectionScope } from './chat/SelectionBar';
 import { chatReplyRef, insertRef, nextAttachmentId, readScratch, setQuote, subscribeScratch } from './chat/composerScratch';
@@ -694,7 +695,10 @@ function ReconnectingChipWhenDue({ lost, claudeId, onMacAnswers }: { lost: boole
     void ask();
     return () => { gone = true; clearTimeout(timer); };
   }, [shown]);
-  return shown ? <ReconnectingChip busy={busy} /> : null;
+  if (!shown) return null;
+  const chip = <ReconnectingChip busy={busy} />;
+  // Not on the phone: only the owner's own window may ask about, or close, an earlier process.
+  return isMacPhoneSurface() ? chip : <EarlierCopyNotice claudeId={claudeId} onGone={onMacAnswers} fallback={chip} />;
 }
 
 function SuperReadOnlyLine({ finished }: { finished: boolean }) {
