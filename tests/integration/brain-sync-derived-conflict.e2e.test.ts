@@ -117,7 +117,7 @@ describe('e2e: a conflict in a generated file never stops brain sync', { timeout
     expect(readFileSync(join(a, PATTERN), 'utf-8')).toContain('B: para birimi tutarın önünde.');
   });
 
-  it('an open merge an older version left stuck on the command file is finished by the next unattended sync', async () => {
+  it('an open merge an older version left stuck on the command file is taken back and made again by the next unattended sync', async () => {
     const { b, bare } = await bothChangedThePattern();
     // The old foreground sync: the shim reported as a code conflict, the pattern deferred, merge open.
     git(b, ['add', '-A']);
@@ -138,7 +138,7 @@ describe('e2e: a conflict in a generated file never stops brain sync', { timeout
     r.startedAt = Date.now() - 2 * 24 * 60 * 60 * 1000;
     writeFileSync(p, JSON.stringify(r));
     const t = new Date(r.startedAt);
-    for (const f of unmerged) utimesSync(join(b, f), t, t);
+    for (const f of [...unmerged, '.git/MERGE_HEAD']) utimesSync(join(b, f), t, t);
 
     const out = await runBrainSync({ cwd: ctx(b), mode: 'auto', strict: true });
     expect(out.action).toBe('pushed');

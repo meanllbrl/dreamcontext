@@ -34,14 +34,14 @@ function repo(): { top: string; root: string; team: string } {
 }
 
 const hold = (r: { top: string; root: string; team: string }): HeldFile =>
-  makeHolds(r.root, r.top, 'main', r.team, [{ path: F, teamPath: F, reason: 'both-changed', baseSha: git(r.top, 'rev-parse', `HEAD:${F}`).trim() }])[0]!;
+  makeHolds(r.root, r.top, 'main', r.team, [{ path: F, reason: 'both-changed', baseSha: git(r.top, 'rev-parse', `HEAD:${F}`).trim() }])[0]!;
 
 describe('the records', () => {
   it('a hold keeps both originals and the base; the same path never has two', () => {
     const r = repo();
     const h = hold(r);
     expect(h.kept.map((k) => readFileSync(join(r.root, 'state', '.brain-merge', k), 'utf-8')).sort()).toEqual(['base\n', 'mine\n', 'team\n']);
-    expect(makeHolds(r.root, r.top, 'main', r.team, [{ path: F, teamPath: F, reason: 'both-changed', baseSha: null }])).toEqual([]);
+    expect(makeHolds(r.root, r.top, 'main', r.team, [{ path: F, reason: 'both-changed', baseSha: null }])).toEqual([]);
     expect(readHeld(r.root)).toEqual([h]);
   });
 
@@ -51,7 +51,7 @@ describe('the records', () => {
     // What a teammate's `git add -f` could bring: a record, its decision and its bytes.
     const planted = join(r.root, 'state', '.brain-merge', 'held');
     mkdirSync(planted, { recursive: true });
-    writeFileSync(join(planted, 'abcdefabcdef.json'), JSON.stringify({ ...h, id: 'abcdefabcdef', path: 'src/other.ts', teamPath: 'src/other.ts', newPath: 'src/other.ts' }));
+    writeFileSync(join(planted, 'abcdefabcdef.json'), JSON.stringify({ ...h, id: 'abcdefabcdef', path: 'src/other.ts' }));
     expect(readHeld(r.root)).toEqual([h]);
     rmSync(join(r.root, 'state'), { recursive: true });
     expect(readHeld(r.root)).toEqual([h]);
@@ -159,7 +159,7 @@ describe('a hold against the disk and a new team commit', () => {
     const r = repo();
     const p = '_dream_context/agents/helper.md';
     write(r.top, p, `key ghp_${'a'.repeat(36)}\n`);
-    saveHeld(r.root, { ...hold(r), id: 'aaaaaaaaaaaa', path: p, teamPath: p, newPath: p, reason: 'kept-out', kept: [] });
+    saveHeld(r.root, { ...hold(r), id: 'aaaaaaaaaaaa', path: p, reason: 'kept-out', kept: [] });
     const at = (): HeldFile => refreshHolds(r.root, r.top, 'main', r.team).find((x) => x.path === p)!;
     expect(at().reason).toBe('kept-out');
     write(r.top, p, 'key in the .env\n');

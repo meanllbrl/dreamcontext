@@ -36,10 +36,10 @@ function registerHeldCommands(brain: Command): void {
       const contextRoot = ensureContextRoot();
       let all;
       try { all = readHeld(contextRoot); } catch (err) { error((err as Error).message); process.exitCode = 1; return; }
-      if (opts.json) { console.log(JSON.stringify(all.map(({ id, path, teamPath, newPath, branch, since, reason, mineAt, teamAt }) => ({ id, path, teamPath, newPath, branch, since, reason, mineAt, teamAt })), null, 2)); return; }
+      if (opts.json) { console.log(JSON.stringify(all.map(({ id, path, branch, since, reason, mineAt, teamAt }) => ({ id, path, branch, since, reason, mineAt, teamAt })), null, 2)); return; }
       if (!all.length) { info('No held files.'); return; }
       const why = { 'both-changed': 'two people changed the same place', 'kept-out': 'your copy holds a secret', busy: 'it was being written while the update landed' } as const;
-      for (const h of all) info(`${h.id}  ${h.newPath}  ${why[h.reason]}  since ${h.since.slice(0, 10)}  (${h.branch})`);
+      for (const h of all) info(`${h.id}  ${h.path}  ${why[h.reason]}  since ${h.since.slice(0, 10)}  (${h.branch})`);
     });
   held
     .command('show <id>')

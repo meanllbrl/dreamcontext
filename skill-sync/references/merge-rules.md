@@ -166,12 +166,16 @@ the drafts' decisions and the landing record live in the checkout's own git fold
   text itself, byte for byte (each one this disk had while the file was held), is held when it comes
   back (a stash, an open editor), under whatever name and on whatever branch, also as a copy made on
   purpose. Once: when sleep was shown that text and decided, it is never asked about again. An empty file,
-  `[]` and `{}` are not asked. Under a new name it is held beside a file that goes in the same commits.
-  Known limits, the team's text is in git's history in each: the old text with even one letter changed
-  goes out as an ordinary edit; so does one sleep decided on; where several files go at once, the one held
-  beside it may be another. It is asked after each checkpoint and at the one door every push goes through.
-- **A held file with two names** (one of us renamed it) keeps both until the answer. A new file the team
-  puts under my name of it stays on the branch as it is, and comes to this disk with the answer.
+  `[]` and `{}` are not asked. When the version that question ended with is deleted in the same commits (I
+  moved mine over it), that file is a question of its own. Known limits, the team's text is in git's history
+  in each: the old text with even one letter changed goes out as an ordinary edit; so does one sleep decided
+  on, and one whose file is spelled another way by then (`App` for `app`). It is asked after each checkpoint and at the one door every push goes through.
+- **One question, one name.** A merge looks for renames as git does, and one without a question lands with
+  them. With a file in question the whole merge is made once more without them: every path stands
+  for itself. The team moved `app.ts` to `z.ts` and I changed `app.ts`: `z.ts` simply arrives, `app.ts` is the
+  question. My change waits under the old name for one sleep; the draft says where the file seems to have gone
+  (a hint, no code acts on it), sleep puts the change into that file and ends the old name with `--take team`.
+  A held text of mine that turns up under another name while the question is open is a question there too.
 - **Sleep's answer is written only over a version sleep was shown.** The writer compares first: when the
   team has a newer version by then, nothing is written and the file waits for the next sleep.
 - **While it is open, the question is about the text, not the branch** (`followQuestions`, the one place that decides it):
@@ -208,7 +212,8 @@ the drafts' decisions and the landing record live in the checkout's own git fold
   the file on the disk, checked as it is written, under the lock); anything else keeps both and waits
   for the next sleep. A record nobody can read stops the sync.
 - **A file where the other side has a folder** cannot be held: both stay whole, mine beside it as
-  `<name>~mine` (or the team's as `<name>~team` when sleep settles it). What git ignores and is in the
+  `<name>~mine` (or the team's as `<name>~team` when sleep settles it, also where I made a file or a link of
+  the folder it is in: `src~team/app.ts`). What git ignores and is in the
   way of a team file goes to `kept/`, never under a name that would be sent.
 - A submodule both sides moved is held by its commit; sleep takes the newer one. Where the team put a
   submodule in place of a file I changed, the newer of the two stays; the file is in `kept/`. Text that is not
@@ -234,9 +239,10 @@ touched in the last hour. `sleep done` writes one changelog entry naming the fil
 2. Finishes what a killed run left: a half landing goes forward (or back when the branch moved), its
    side folder and git lock files go. Only bytes git itself wrote are ever replaced.
 3. Refuses, touching nothing: `user-merge-in-progress` (a merge the user opened: no report of ours),
-   `detached-head`. A merge an OLDER version left open: finished when 12 hours old (a file settled by
-   hand is kept as written, notes are merged, the rest is held); younger, it answers
-   `already-awaiting-agent`, or `code-conflict` when it holds code files.
+   `detached-head`. A merge an OLDER version left open: taken back when 12 hours old, and step 5 makes
+   it again. Every text a person wrote in it is copied to `kept/` and read back first, then put back
+   in its place; when that cannot be proven nothing is changed and the sync says so. Younger, it
+   answers `already-awaiting-agent`, or `code-conflict` when it holds code files.
 4. Fetches, applies what sleep decided, commits this Mac's own changes (the checkpoint).
 5. Makes the merge in a **side worktree** in the machine's local folder: the rules of §7, the note
    merge, the holds, the scrub, the merge commit.
@@ -311,10 +317,10 @@ and the user's own git state. Five extra guarantees on top of the base merge con
 - **Generated files are never a code conflict (`derived`).** A conflicted path outside
   `_dream_context/` that dreamcontext GENERATES (a pattern's `.claude/commands/pattern-*.md` shim,
   every side carrying the shim marker) takes one side
-  (theirs, or the side not deleted), and every merge commit (`scrubAndCommitMerge`, `--continue`)
+  (theirs, or the side not deleted), and every merge commit (the side merge, `--continue`)
   first rewrites the pattern shims from the MERGED patterns and stages them, so the command always
-  matches its source. The pattern itself goes the prose path. An open merge an older version left with only derived `codeConflicts` is settled and
-  committed by the next sync instead of stopping at the same place again. A hand-written command
+  matches its source. The pattern itself goes the prose path. An open merge an older version left with only derived `codeConflicts` is
+  taken back and made again by the next sync, without the 12 hours. A hand-written command
   (no marker) stays `code`.
 - **Locally-ahead HEAD pushes.** `autoSync` now proceeds (not `noop`) when HEAD is ahead of the
   remote even with a clean tree and remote-not-ahead — e.g. after the human finishes a code-conflict

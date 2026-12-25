@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { readSetupConfig, readBrainLocal, writeBrainLocal, type SetupConfig } from '../setup-config.js';
 import * as git from './git.js';
@@ -15,17 +15,18 @@ import { brainPrefix, holdsSecret } from '../agents/agent-sync.js';
 import { SESSION_FILES_HELD_NOTE, SUPER_RECORD_PULL_NOTE, dropMachineLocalFromPushRange, incomingSuperRecords, joinPushRange, machineLocalInPushRange, superStagePass } from '../super/pull-guard.js';
 import { restoreLeftoverSessionPark } from './session-merge.js';
 import { GitSyncError } from './git-errors.js';
-import { entryContent, foreignHeldPaths, gateBranch, heldDiff, heldOn, heldPaths, keepBytes, makeHolds, pruneKept, putFile, holdOldText, holdUnproven, readHeld, recheckHolds, refreshHolds, treeEntries, unproven, type HeldFile, type NewHold } from './held-files.js';
+import { foreignHeldPaths, gateBranch, heldDiff, heldOn, heldPaths, keepBytes, pruneKept, holdOldText, holdUnproven, readHeld, recheckHolds, refreshHolds, unproven, type HeldFile, type NewHold } from './held-files.js';
 import { applyDecisions } from './held-settle.js';
 import { carriesMachineLocal, closeSide, dropMachineLocal, landMerge, openSide, settleUnmerged, takeTeamEntries, type Side } from './side-merge.js';
+import { finishUndo, openedBySync, undoOldMerge } from './undo-merge.js';
 import { withSyncRun } from './sync-hold.js';
 import { APP_STEP_LIMIT_MS, extendLease, inFreshScope, logStep, logSync, rethrowBroken, setStage } from './sync-run.js';
 import { sendCommit } from './push-door.js';
 import { scrubStagedFiles, scrubCommitRange, summarizeScrub, type ScrubHit } from './scrub.js';
-import { resolveConflicts } from './semantic-merge.js';
+import { isDerivedPath, resolveConflicts } from './semantic-merge.js';
 import { commandsDir, syncPatternShims } from '../patterns.js';
-import { readConflictReport, clearConflictReport, retireReport, setReportCodeConflicts } from './conflict-report.js';
-import { autoMergeable, hasConflictMarkers, keepBothMarkedSides, mergeProse, validMarkdown } from './auto-merge.js';
+import { readConflictReport, clearConflictReport, retireReport, type ConflictReport } from './conflict-report.js';
+import { autoMergeable, hasConflictMarkers, mergeProse } from './auto-merge.js';
 import { exchangeBoards, type BoardExchangeResult } from './board-exchange.js';
 import {
   resolveBrainSyncToken,
@@ -285,6 +286,10 @@ export interface SyncEngineDeps {
   takeTeamEntries: typeof takeTeamEntries;
   settleUnmerged: typeof settleUnmerged;
   landMerge: typeof landMerge;
+  /** An older version's open merge, taken back. */
+  openedBySync: typeof openedBySync;
+  undoOldMerge: typeof undoOldMerge;
+  finishUndo: typeof finishUndo;
   /** The merge of one prose file both sides changed (model, else line union, never dropping a side). */
   mergeProse: typeof mergeProse;
   /** Regenerate the files sync derives from brain sources (pattern shims); returns the absolute
@@ -348,6 +353,9 @@ const defaultDeps: SyncEngineDeps = {
   takeTeamEntries,
   settleUnmerged,
   landMerge,
+  openedBySync,
+  undoOldMerge,
+  finishUndo,
   mergeProse,
 };
 
@@ -445,6 +453,8 @@ interface Ctx {
   prose: Map<string, string | null>;
   /** What was merged or held in this run, for the result's note. */
   autoNote?: string;
+  /** What could not go back in place after an old merge was taken back. */
+  undoNote?: string;
   /** The ONE model budget of this whole sync (recovery, merge, push-retry re-merge share it). */
   autoDeadline?: number;
   /**
@@ -750,49 +760,33 @@ async function guardedSync(ctx: Ctx, opts: SyncOptions): Promise<SyncResult> {
     // /dream-sync on their own merge would be wrong — there's nothing for the
     // agent to resolve. Distinguish the two by the report's presence.
     const report = readConflictReport(contextRoot);
-    if (!report) {
+    if (!report || !d.openedBySync(gitCwd, report.startedAt)) {
       return {
         action: 'user-merge-in-progress',
         scrub: EMPTY_SCRUB,
         note: 'Finish your in-progress git merge first, then run sync again.',
       };
     }
-    // A code conflict an older version left in the tree. It left generated files there too (a pattern's command shim): those are settled first,
-    // so a merge stuck only on them finishes by itself instead of stopping at the same place again.
-    if (report.codeConflicts && report.codeConflicts.length > 0) {
-      const still = settleDerivedInOpenMerge(ctx, report.codeConflicts);
-      if (still.length > 0 && !isStale(report)) {
-        return {
-          action: 'code-conflict',
-          scrub: EMPTY_SCRUB,
-          conflicts: still,
-          codeConflicts: still,
-          report: 'state/.brain-merge/report.json',
-          note: codeConflictNote(still),
-        };
-      }
-      // Only generated files held it: with no prose left either, the merge is committed now.
-      if (d.git.listConflictedFiles(gitCwd).length === 0) {
-        const done = await finishOldMerge(ctx, opts.mode === 'pull-only' && !ctx.foreground, { now: true });
-        if (!done.ok) return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: done.note };
-        if (done.result) return done.result;
-      }
-    }
-    // An older version left this merge open: finished here, then the sync goes on (C12).
-    // (Already committed above when only generated files held it.)
-    if (d.git.hasMergeHead(gitCwd)) {
-      const old = await finishOldMerge(ctx, opts.mode === 'pull-only' && !ctx.foreground);
-      if (!old.ok) return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: old.note };
-      if (old.result) return old.result;
-    }
+    const waits = takeBackOldMerge(ctx, report);
+    if (waits) return waits;
   } else if (pending && !hasMerge) {
     // An older version's sync backed this merge out: this sync's own merge makes it again.
     writeBrainLocal(projectRoot, { pendingAgentMerge: false });
     logSync(contextRoot, 'a team merge an older version had backed out is made again');
   }
 
-  // What an older version's waiting merge wrote for its agent goes to kept/, once no merge is open.
-  if (!d.git.hasMergeHead(gitCwd)) retireReport(contextRoot);
+  if (!d.git.hasMergeHead(gitCwd)) {
+    // What a person wrote into a merge that was taken back goes back first, also after a cut run.
+    const left = d.finishUndo(contextRoot, topOf(ctx), ctx.branch);
+    if (left) {
+      writeBrainLocal(projectRoot, { pendingAgentMerge: false });
+      // As after `git merge --abort`: its app pulls end here, before the new merge opens its own.
+      for (const slug of d.finishAppPulls(pullCtx(ctx)).finished) await d.resumeAfterSync(slug, { cwd: projectRoot, home: ctx.home }).catch(() => false);
+    }
+    if (left?.length) ctx.undoNote = `An unfinished team merge was taken back and made again. Written into it and kept beside it, in _dream_context/state/.brain-merge: ${left.join(', ')}.`;
+    // What an older version's waiting merge wrote for its agent goes to kept/.
+    retireReport(contextRoot);
+  }
 
   // Session files a crashed sync parked go back first, whatever this sync goes on to do (a pull
   // may not come for days); under the brain lock, so never another sync's live park.
@@ -802,7 +796,7 @@ async function guardedSync(ctx: Ctx, opts: SyncOptions): Promise<SyncResult> {
   else if (opts.mode === 'pull-only') result = await pullOnlySync(ctx);
   else if (opts.mode === 'push-only') result = await pushOnlySync(ctx);
   else result = await autoSync(ctx);
-  if (ctx.autoNote) result = { ...result, note: [ctx.autoNote, result.note].filter(Boolean).join(' ') };
+  if (ctx.autoNote || ctx.undoNote) result = { ...result, note: [ctx.undoNote, ctx.autoNote, result.note].filter(Boolean).join(' ') };
   // Parked agent files come back at the end of EVERY sync call (renamed once a merge committed).
   const restored = await d.resolvePendingRestores(gitCwd, contextRoot);
   if (restored.length > 0) result = { ...result, note: [result.note, ...restored].filter(Boolean).join(' ') };
@@ -829,23 +823,6 @@ function commitInTree(ctx: Ctx): SyncResult {
 }
 
 // ─── shared: merge + defer-or-resolve a conflict set ────────────────────────
-
-/**
- * An old open merge, settled in the project folder itself ({@link finishOldMerge}): re-scrubbed and
- * committed. A merge can bring a secret with no textual conflict at all, so a blocking hit stops it
- * and nothing sensitive stays mid-merge. Null: committed.
- */
-function scrubAndCommitMerge(ctx: Ctx, effectiveStrict: boolean, message: string): SyncResult | null {
-  const { d, gitCwd } = ctx;
-  if (d.git.hasMergeHead(gitCwd)) regenerateDerivedFiles(ctx);
-  const scrub = summarizeScrub(d.scrubStagedFiles(gitCwd));
-  if (isBlockingScrub(scrub, effectiveStrict || ctx.strict)) {
-    d.git.abortMerge(gitCwd);
-    return { action: 'blocked-scrub', scrub, note: MERGE_SCRUB_NOTE };
-  }
-  d.git.commit(gitCwd, message, authorFor(ctx));
-  return null;
-}
 
 /** Why a push waits when no file on disk has a secret, and the way out. */
 function pastSecretNote(file: string, remoteRef: string | null): string {
@@ -1067,8 +1044,8 @@ interface SideMade { target: string; holds: NewHold[]; parks: { path: string; co
 
 /**
  * The merge itself (C3), in the side folder: the resolvers, the notes, and what is still unmerged
- * held; then the scrub and the merge commit. The project's folder is not touched. A name neither
- * side has (a rename or a folder in the way) makes it once more without rename detection.
+ * held; then the scrub and the merge commit. The project's folder is not touched. With a file in
+ * question it is made once more, without rename detection.
  */
 async function mergeInSide(ctx: Ctx, head: string, team: string, effectiveStrict: boolean): Promise<SideMade | { blocked: SyncResult }> {
   const { d, gitCwd, contextRoot } = ctx;
@@ -1136,11 +1113,10 @@ export const AUTO_MERGE_BUDGET_MS = 4 * 60 * 1000;
 /** One note both sides changed, merged once per run; null: neither merge could write it. */
 async function mergeOneNote(ctx: Ctx, path: string, sides: { base: string; ours: string; theirs: string }): Promise<string | null> {
   const key = [path, sides.base, sides.ours, sides.theirs].join('\0');
-  const had = ctx.prose.get(key);
-  if (had !== undefined) return had;
-  const m = await ctx.d.mergeProse({ path, ...sides }, { deadlineAt: (ctx.autoDeadline ??= Date.now() + AUTO_MERGE_BUDGET_MS) });
-  ctx.prose.set(key, m?.content ?? null);
-  return m?.content ?? null;
+  // A side that is git's own marked text (around a rename) is no note anybody wrote.
+  if (hasConflictMarkers(sides.ours) || hasConflictMarkers(sides.theirs)) return null;
+  if (!ctx.prose.has(key)) ctx.prose.set(key, (await ctx.d.mergeProse({ path, ...sides }, { deadlineAt: (ctx.autoDeadline ??= Date.now() + AUTO_MERGE_BUDGET_MS) }))?.content ?? null);
+  return ctx.prose.get(key)!;
 }
 
 /**
@@ -1172,145 +1148,34 @@ function mergedNote(merged: string[]): string | undefined {
 }
 
 /**
- * An open merge whose report lists code conflicts (a foreground sync of an older version left it):
- * the ones that are generated files (`derived`) take a side now and leave the report. Returns the
- * code conflicts still the owner's. A report whose files are no longer unmerged (settled by hand,
- * merge not yet committed) is returned as it was.
- */
-function settleDerivedInOpenMerge(ctx: Ctx, codePaths: string[]): string[] {
-  const { d, gitCwd, contextRoot } = ctx;
-  if (ctx.mode !== 'full-repo') return codePaths;
-  try {
-    const unmerged = new Set(d.git.listConflictedFiles(gitCwd));
-    const open = codePaths.filter((p) => unmerged.has(p));
-    if (open.length === 0) return codePaths;
-    const res = d.resolveConflicts(gitCwd, open, { fullRepo: true, contextRoot });
-    if (!res.derived || res.derived.length === 0) return codePaths;
-    const settled = new Set(res.derived);
-    const still = codePaths.filter((p) => !settled.has(p));
-    setReportCodeConflicts(contextRoot, still);
-    return still;
-  } catch {
-    rethrowBroken();
-    return codePaths;
-  }
-}
-
-type OldMergeOutcome = { ok: true; result: SyncResult | null } | { ok: false; note: string };
-
-/**
- * An open merge is somebody's live work for this long; a sync finishes only one older than this
+ * An open merge is somebody's live work for this long; a sync takes back only one older than this
  * (the stuck ones older versions left are days old).
  */
 export const STALE_OPEN_MERGE_MS = 12 * 60 * 60 * 1000;
 
-const isStale = (report: { startedAt?: number }): boolean => Date.now() - (report.startedAt ?? 0) >= STALE_OPEN_MERGE_MS;
-
-/** git writes a conflicted file just before the report: one changed a minute later was written into. */
-function editedSince(abs: string, startedAt: number): boolean {
-  try { return statSync(abs).mtimeMs > startedAt + 60_000; } catch { return false; }
-}
-
 /**
- * Finish a merge an OLDER version left open in the project folder (C12), whatever it waits on: a
- * file somebody settled by hand (no markers left, different from my side) is kept as written, the
- * resolvers and the note merge take what they can, and the rest is held. My side of a held file is
- * written from the index first, so "mine" is never a text with markers; a marked file somebody
- * wrote into goes to `kept/` before that. Then the usual scrub and commit. `ok: false` leaves the
- * merge as it was: one opened less than {@link STALE_OPEN_MERGE_MS} ago (`now` unset) may be in
- * somebody's hands.
+ * A merge an OLDER version left open in the project folder (C12): taken back ({@link undoOldMerge}), and
+ * this sync makes it again. Not one opened less than {@link STALE_OPEN_MERGE_MS} ago, unless only
+ * generated files hold it. Null: it is gone, the sync goes on.
  */
-async function finishOldMerge(ctx: Ctx, effectiveStrict: boolean, o: { now?: boolean } = {}): Promise<OldMergeOutcome> {
-  const { d, gitCwd, contextRoot, projectRoot } = ctx;
-  const waitNote = 'run /dream-sync in this project to finish the team merge.';
-  const report = readConflictReport(contextRoot);
-  if (!report) return { ok: false, note: `A team merge waits and its report is gone: ${waitNote}` };
-  if (!o.now && !isStale(report)) return { ok: false, note: `A team merge was opened here recently and may be in hand: ${waitNote}` };
+function takeBackOldMerge(ctx: Ctx, report: ConflictReport): SyncResult | null {
+  const { d, gitCwd, contextRoot } = ctx;
+  const open = d.git.listConflictedFiles(gitCwd);
+  const code = report.codeConflicts ?? [];
+  const still = code.filter((p) => !open.includes(p) || !isDerivedPath(gitCwd, p));
+  const wait = (note: string): SyncResult => (still.length
+    ? { action: 'code-conflict', scrub: EMPTY_SCRUB, conflicts: still, codeConflicts: still, report: 'state/.brain-merge/report.json', note }
+    : { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note });
+  if (Date.now() - report.startedAt < STALE_OPEN_MERGE_MS && !(code.length && !still.length && open.every((p) => code.includes(p)))) {
+    return wait(still.length ? codeConflictNote(still) : 'A team merge was opened here recently and may be in hand: run /dream-sync in this project to finish the team merge.');
+  }
   setStage('old merge');
-  const top = topOf(ctx);
-  const startedAt = report.startedAt ?? 0;
-  const read = (rel: string): string | null => { try { return readFileSync(join(top, rel), 'utf-8'); } catch { return null; } };
-  const team = d.git.mergeHeadSha(gitCwd);
-  const head = d.git.revParse(gitCwd, 'HEAD');
-  if (!team || !head) return { ok: false, note: `git does not name the open team merge: ${waitNote}` };
-
-  // Settled by hand: kept as written.
-  const open: string[] = [];
-  for (const rel of d.git.listConflictedFiles(gitCwd)) {
-    const seen = read(rel);
-    if (seen !== null && !seen.includes('\0') && !hasConflictMarkers(seen) && seen !== d.git.readOursTheirsBase(gitCwd, rel).ours) {
-      d.git.addPath(top, rel);
-      logStep(`old merge: ${rel} kept as it was settled by hand`);
-    } else open.push(rel);
+  try { d.undoOldMerge(contextRoot, topOf(ctx), ctx.branch); return null; } catch (err) {
+    rethrowBroken();
+    const why = (err as Error).message.split('\n')[0]!;
+    logSync(contextRoot, `old merge: not undone: ${why}`);
+    return wait(`A team merge an older version left open could not be taken back safely, so nothing was changed (${why}). Finish it in your editor (or run git merge --abort), then run sync again.`);
   }
-
-  // The notes: every merge first, nothing written until all are made.
-  const classOf = new Map(report.deferred.map((x) => [x.path, x.class] as const));
-  const plan: { rel: string; seen: string | null; content: string }[] = [];
-  const rest: string[] = [];
-  for (const rel of open) {
-    const cls = classOf.get(rel);
-    const seen = read(rel);
-    if (d.git.readOursTheirsBase(gitCwd, rel).notText || (seen !== null && git.decodeText(readFileSync(join(top, rel))) === null)) { rest.push(rel); continue; }
-    if (!ctx.mergeNotes || cls === undefined || !autoMergeable(rel, cls)) { rest.push(rel); continue; }
-    // Written into since the merge opened: git's stages no longer hold all of it, so the file
-    // itself is kept, both marked sides and every later line.
-    if (!o.now && seen !== null && editedSince(join(top, rel), startedAt)) {
-      const kept = keepBothMarkedSides(seen);
-      if (validMarkdown(kept)) plan.push({ rel, seen, content: kept }); else rest.push(rel);
-      continue;
-    }
-    const sides = d.git.readOursTheirsBase(gitCwd, rel);
-    const content = sides.ours === '' || sides.theirs === '' ? null : await mergeOneNote(ctx, rel, sides);
-    if (content === null) rest.push(rel); else plan.push({ rel, seen, content });
-  }
-  // A file someone changed while the merges ran is theirs: nothing is written.
-  if (plan.some((x) => read(x.rel) !== x.seen)) return { ok: false, note: `A note of the team merge changed while it was being merged: ${waitNote}` };
-  for (const x of plan) {
-    const sides = d.git.readOursTheirsBase(gitCwd, x.rel);
-    for (const [label, text] of [['mine', sides.ours], ['team', sides.theirs]] as const) keepBytes(contextRoot, x.rel, label, Buffer.from(text, 'utf-8'));
-    writeFileSync(join(top, x.rel), x.content, 'utf-8');
-    d.git.addPath(top, x.rel);
-  }
-
-  // What this version's resolvers settle by themselves, then the holds.
-  const prefix = appsPrefix(ctx);
-  const apps = prefix === null ? null : `${prefix}apps/`;
-  const edited = new Set(rest.filter((rel) => editedSince(join(top, rel), startedAt)));
-  for (const rel of edited) keepBytes(contextRoot, rel, 'marked', readFileSync(join(top, rel)));
-  if (rest.length) {
-    d.resolveConflicts(gitCwd, rest, { fullRepo: ctx.mode === 'full-repo', ...(apps !== null ? { appsPrefix: apps } : {}), contextRoot, login: currentLogin(), remoteSha: team });
-    d.settleUnmerged({ dir: top }, head, team, {
-      noRenames: true, appsPrefix: apps,
-      first: (holds) => {
-        for (const h of holds) writeMine(top, head, h);
-        makeHolds(contextRoot, top, ctx.branch, team, holds);
-        if (holds.length) logStep(`old merge: ${holds.length} file${holds.length === 1 ? '' : 's'} held for the next sleep`);
-      },
-    });
-  }
-  const blocked = scrubAndCommitMerge(ctx, effectiveStrict, plan.length ? AUTO_MERGE_COMMIT_MESSAGE : MERGE_COMMIT_MESSAGE);
-  if (blocked) return { ok: true, result: blocked };
-  logStep('old merge: committed');
-  retireReport(contextRoot);
-  writeBrainLocal(projectRoot, { pendingAgentMerge: false });
-  // The merge is committed: its app pulls finish now, as `--continue` does.
-  const fin = d.finishAppPulls(pullCtx(ctx));
-  for (const slug of fin.finished) await d.resumeAfterSync(slug, { cwd: ctx.projectRoot, home: ctx.home }).catch(() => false);
-  ctx.autoNote = mergedNote(plan.map((x) => x.rel));
-  loadHolds(ctx);
-  return { ok: true, result: null };
-}
-
-/**
- * My side of one held file on the disk again, under my own name, as it was before that merge. The
- * index still says "unmerged": a kill here leaves the merge open, never my text over the team's.
- */
-function writeMine(top: string, head: string, h: NewHold): void {
-  if (h.newPath && h.newPath !== h.path) rmSync(join(top, h.newPath), { force: true });
-  const mine = treeEntries(top, head, [h.path]).get(h.path) ?? null;
-  if (mine?.mode === '160000') return;
-  if (mine) putFile(top, h.path, entryContent(top, h.path, mine)); else rmSync(join(top, h.path), { force: true });
 }
 
 // ─── push with the C4 non-fast-forward retry loop ───────────────────────────

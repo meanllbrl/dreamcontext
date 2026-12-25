@@ -84,7 +84,7 @@ describe('criterion 7: it comes to rest', () => {
 });
 
 describe('criterion 22: renamed on one side, the same line changed on both', () => {
-  it.each([['the team renamed it', 'a', CODE, 'src/prices.ts', code], ['I renamed it', 'b', CODE, 'src/prices.ts', code], ['the team renamed the JSON', 'a', JSON_FILE, '_dream_context/knowledge/prices.json', json]] as const)('%s: my text is on this disk at every moment, one hold knows both names (r3-edge-cases-3)', async (_n, who, from, to, text) => {
+  it.each([['the team renamed it', 'a', CODE, 'src/prices.ts', code], ['I renamed it', 'b', CODE, 'src/prices.ts', code], ['the team renamed the JSON', 'a', JSON_FILE, '_dream_context/knowledge/prices.json', json]] as const)('%s: my text is on this disk at every moment, the old name is the question, the new one simply arrives (r3-edge-cases-3)', async (_n, who, from, to, text) => {
     const long = (v: string): string => (text === code ? `${code(v)}${'// a line that stays\n'.repeat(20)}` : `${JSON.stringify({ price: v, ...Object.fromEntries(Array.from({ length: 20 }, (_x, i) => [`k${i}`, i])) }, null, 2)}\n`);
     const m = await twoMacs({ [from]: long('10') });
     const [ap, bp] = who === 'a' ? [to, from] : [from, to];
@@ -93,12 +93,11 @@ describe('criterion 22: renamed on one side, the same line changed on both', () 
     write(m.b, bp, long('30 (B)'));
     const r = await sync(m.b);
     expect(r).toMatchObject({ action: 'pushed', held: 1 });
-    expect(held(m.b)).toMatchObject([{ path: bp, teamPath: ap, newPath: to }]);
+    expect(held(m.b)).toMatchObject([{ path: from, ...(who === 'a' ? { teamSha: null } : { mineSha: null }) }]);
     expect(read(m.b, bp)).toBe(long('30 (B)'));
     expect(remote(m, ap)).toBe(long('20 (A)'));
-    expect(remote(m, bp)).toBeNull();
-    const kept = keptTexts(m.b);
-    expect(kept).toContain(long('20 (A)')); expect(kept).toContain(long('30 (B)'));
+    expect(remote(m, bp)).toBe(who === 'a' ? null : long('30 (B)'));
+    expect(keptTexts(m.b)).toContain(long(who === 'a' ? '30 (B)' : '20 (A)'));
     await sync(m.b);
     expect(read(m.b, bp)).toBe(long('30 (B)'));
   });

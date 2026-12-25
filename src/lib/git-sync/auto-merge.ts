@@ -39,7 +39,7 @@ export const MODEL_MERGE_MIN_MS = 30_000;
 /** A side above this is not sent to the model (the union still merges it). */
 export const MODEL_MERGE_MAX_CHARS = 60_000;
 
-const MARKER_RE = /^(<{7}|>{7})(\s|$)/m;
+const MARKER_RE = /^(<{7,}|>{7,})(\s|$)/m;
 
 /**
  * Only markdown prose is merged without a person: a knowledge or feature doc, a core file, a

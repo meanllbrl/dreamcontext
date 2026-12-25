@@ -7,7 +7,7 @@ import { logSync } from './sync-run.js';
 /**
  * The report an OLDER version wrote beside a merge it left open for an agent. No sync writes one any
  * more (2026-12-23: what two people changed at the same place is held for the next sleep,
- * `held-files.ts`); an open merge that still has one is finished from it ({@link readConflictReport}).
+ * `held-files.ts`); an open merge that still has one is taken back (`undo-merge.ts`).
  *
  * Lives at `<contextRoot>/state/.brain-merge/`, gitignored (table C).
  */
@@ -84,15 +84,6 @@ export function writeConflictReport(contextRoot: string, input: WriteConflictRep
     status: 'awaiting-agent',
   };
   writeFileSync(reportPath(contextRoot), `${JSON.stringify(report, null, 2)}\n`, 'utf-8');
-}
-
-/** Rewrite the open report's code conflicts in place (empty = none left); everything else kept. */
-export function setReportCodeConflicts(contextRoot: string, codeConflicts: string[]): void {
-  const report = readConflictReport(contextRoot);
-  if (!report) return;
-  const { codeConflicts: _old, ...rest } = report;
-  const next: ConflictReport = codeConflicts.length > 0 ? { ...rest, codeConflicts } : rest;
-  writeFileSync(reportPath(contextRoot), `${JSON.stringify(next, null, 2)}\n`, 'utf-8');
 }
 
 export function readConflictReport(contextRoot: string): ConflictReport | null {

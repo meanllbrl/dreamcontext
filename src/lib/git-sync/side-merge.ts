@@ -27,8 +27,9 @@ import { localDir } from '../local-store.js';
 import { superPathspecs } from '../super/pull-guard.js';
 import * as git from './git.js';
 import { GitSyncError } from './git-errors.js';
+import { hasConflictMarkers } from './auto-merge.js';
 import {
-  changes, commitTree, contained, diskEntry, diskShas, dropHeld, foldPath, heldOn, heldPaths, indexLines, keepAside, keepBytes, makeHolds, ownDir, readHeld, sameOnDisk,
+  blockerOf, changes, commitTree, contained, diskEntry, diskShas, dropHeld, foldPath, heldOn, heldPaths, indexLines, keepAside, keepBytes, makeHolds, onDisk, ownDir, readHeld, sameOnDisk,
   treeEntries, treeWith, writeJsonAtomic, type DiskEntry, type NewHold, type RawChange, type TreeEntry,
 } from './held-files.js';
 import {
@@ -99,14 +100,33 @@ function removeSide(mainTop: string, dir: string): void {
 
 // ─── what is still unmerged: held ──────────────────────────────────────────────────────────────
 
+/** What the index has of every path still unmerged: the base (1), mine (2), the team's (3). */
+export function unmerged(top: string): Map<string, Map<number, TreeEntry>> {
+  const stages = new Map<string, Map<number, TreeEntry>>();
+  for (const rec of runGit(top, ['ls-files', '-u', '-z']).split('\0')) {
+    const m = /^(\d{6}) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(rec);
+    if (m) stages.set(m[4]!, (stages.get(m[4]!) ?? new Map<number, TreeEntry>()).set(Number(m[3]), { mode: m[1]!, sha: m[2]! }));
+  }
+  return stages;
+}
+
+const sameSha = (a?: TreeEntry | null, b?: TreeEntry | null): boolean => a?.sha === b?.sha;
+
+/** Files both sides have alike that git's join of a renamed one marked all the same: it lists no conflict there. */
+function markedAlike(top: string, head: string, team: string): string[] {
+  const touched = list(runGit(top, ['diff', '--cached', '--name-only', '-z', '--no-renames', head]));
+  const [mine, theirs] = [treeEntries(top, head, touched), treeEntries(top, team, touched)];
+  return touched.filter((p) => mine.get(p) && sameSha(mine.get(p), theirs.get(p)) && hasConflictMarkers(git.readBlob(top, `:${p}`)?.toString() ?? ''));
+}
+
+const isUnder = (prefix: string | null, p: string): boolean => prefix !== null && p.toLowerCase().startsWith(prefix.toLowerCase());
+
 export type Unmerged = { again: true } | { again: false; holds: NewHold[] };
 
 /**
- * Every path still unmerged in the side folder becomes a hold: the index takes the team's entry,
- * and the hold knows both names of the file. git reports a renamed file under its new name only, so
- * the real paths come from the merge's own record: `path` is where H has the blob of stage 2,
- * `teamPath` where T has the blob of stage 3. When either is not found exactly once, `again`: the
- * merge is made once more without rename detection (`noRenames`), where every path stands for itself.
+ * Every path still unmerged in the side folder becomes a hold, and the index takes the team's entry. A
+ * question is about one path. Whether a rename took part in one is never worked out: with any at all,
+ * `again`: the merge is made once more without rename detection (`noRenames`), every path for itself.
  *
  * A file on one side where the other has a folder: git keeps the file beside the folder under a
  * name of its own (`x~HEAD`). It stays there, in the merge, so both sides are whole; a hold cannot
@@ -114,61 +134,26 @@ export type Unmerged = { again: true } | { again: false; holds: NewHold[] };
  */
 export function settleUnmerged(side: Pick<Side, 'dir'>, head: string, team: string, opts: { noRenames: boolean; appsPrefix: string | null; /** Before the index takes the team's entries. */ first?: (holds: NewHold[]) => void }): Unmerged {
   const top = side.dir;
-  const stages = new Map<string, Map<number, TreeEntry>>();
-  for (const rec of runGit(top, ['ls-files', '-u', '-z']).split('\0')) {
-    const m = /^(\d{6}) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(rec);
-    if (m) stages.set(m[4]!, (stages.get(m[4]!) ?? new Map<number, TreeEntry>()).set(Number(m[3]), { mode: m[1]!, sha: m[2]! }));
-  }
+  const stages = unmerged(top);
   const paths = [...stages.keys()];
-  if (!paths.length) return { again: false, holds: [] };
+  if (!opts.noRenames && (paths.some((p) => !isUnder(opts.appsPrefix, p)) || markedAlike(top, head, team).length)) return { again: true };
   const inHead = treeEntries(top, head, paths);
   const inTeam = treeEntries(top, team, paths);
-  const byBlob = (rev: string): Map<string, string[]> => {
-    const out = new Map<string, string[]>();
-    for (const rec of runGit(top, ['ls-tree', '-r', '-z', '--full-tree', rev]).split('\0')) {
-      const m = /^\d{6} \w+ ([0-9a-f]+)\t([\s\S]+)$/.exec(rec);
-      if (m) out.set(m[1]!, [...(out.get(m[1]!) ?? []), m[2]!]);
-    }
-    return out;
-  };
-  let headBlobs: Map<string, string[]> | null = null;
-  let teamBlobs: Map<string, string[]> | null = null;
   const lines = new Map<string, TreeEntry | null>();
   const holds: NewHold[] = [];
   for (const [p, st] of stages) {
-    const ours = st.get(2) ?? null;
-    const theirs = st.get(3) ?? null;
-    if (opts.appsPrefix !== null && p.toLowerCase().startsWith(opts.appsPrefix.toLowerCase())) {
-      lines.set(p, theirs ?? ours); // app data is never held: the team's copy, the pull record does the rest
-      continue;
-    }
+    const [ours, theirs] = [st.get(2) ?? null, st.get(3) ?? null];
+    // App data is never held: the team's copy, the pull record does the rest.
+    if (isUnder(opts.appsPrefix, p)) { lines.set(p, theirs ?? ours); continue; }
     if (!inHead.get(p) && !inTeam.get(p)) {
-      // A name neither side has: a clash of a file and a folder, or both sides renamed it.
-      if (!opts.noRenames) return { again: true };
-      lines.set(p, ours ?? theirs);
+      // A file against a submodule: the name itself is a question, and both are there already.
+      lines.set(p, paths.some((q) => p.startsWith(`${q}~`) && (inHead.get(q) || inTeam.get(q))) ? null : ours ?? theirs);
       continue;
     }
-    let path = (inHead.get(p)?.sha ?? null) === (ours?.sha ?? null) ? p : undefined;
-    let teamPath = (inTeam.get(p)?.sha ?? null) === (theirs?.sha ?? null) ? p : undefined;
-    if (!path && ours) {
-      const at = (headBlobs ??= byBlob(head)).get(ours.sha) ?? [];
-      path = at.length === 1 ? at[0] : undefined;
-    }
-    if (!teamPath && theirs) {
-      const at = (teamBlobs ??= byBlob(team)).get(theirs.sha) ?? [];
-      teamPath = at.length === 1 ? at[0] : undefined;
-    }
-    if (!path || !teamPath) {
-      if (!opts.noRenames) return { again: true };
-      path = p;
-      teamPath = p;
-    }
-    holds.push({ path, teamPath, newPath: p, reason: 'both-changed', baseSha: st.get(1)?.sha ?? null });
-    lines.set(p, null);
+    lines.set(p, inTeam.get(p) ?? null);
+    holds.push({ path: p, reason: 'both-changed', baseSha: st.get(1)?.sha ?? null, team: inTeam.get(p) ?? null });
   }
   opts.first?.(holds);
-  const names = [...new Set(holds.flatMap((h) => [h.path, h.teamPath]))];
-  for (const [p, e] of treeEntries(top, team, names)) lines.set(p, e);
   git.updateIndexInfo(top, indexLines(lines, head.length));
   return { again: false, holds };
 }
@@ -240,7 +225,7 @@ function spellings(top: string, all: readonly RawChange[]): (path: string) => Ra
   return (path) => by.get(foldPath(path))?.find((c) => c.path !== path && sameOnDisk(top, c.path, path));
 }
 
-const list = (raw: string): string[] => raw.split('\0').filter((p) => p !== '');
+export const list = (raw: string): string[] => raw.split('\0').filter((p) => p !== '');
 
 /** `update-index --refresh` exits 1 when a file differs: that is its answer, not a failure. */
 function refreshIndex(top: string): void {
@@ -263,14 +248,14 @@ export function landMerge(o: LandInput): LandOutcome {
   // Nothing may refuse for ever: every path the merge changes that is not H's on this disk.
   const all = changes(top, o.head, o.target);
   const spelled = spellings(top, all);
-  /** A hold whose file the team only spelled another way: one file on this disk, both names are its. */
-  const bothNames = (h: NewHold): NewHold => {
-    const now = h.teamPath === h.path ? spelled(h.path) : undefined;
-    return now?.to ? { ...h, teamPath: now.path, newPath: now.path } : h;
+  /** The team only spelled its name another way: one file on this disk, held under the team's spelling. */
+  const asTeam = (h: NewHold): NewHold => {
+    const now = spelled(h.path);
+    return now?.to ? { ...h, path: now.path, team: now.to } : h;
   };
-  const holds = o.holds.map(bothNames);
-  const kept = new Set<string>(heldPaths(holds));
-  for (const p of heldPaths(heldOn(readHeld(o.contextRoot), o.branch))) kept.add(p);
+  const holds = o.holds.map(asTeam);
+  const kept = new Set<string>(heldPaths([...o.holds, ...holds]));
+  for (const p of heldPaths(heldOn(readHeld(o.contextRoot), o.branch))) kept.add(p).add(spelled(p)?.path ?? p);
   if (local) for (const p of git.diffNames(top, `${o.head}..${o.target}`, local.specs)) kept.add(p);
 
   refreshIndex(top);
@@ -291,9 +276,9 @@ export function landMerge(o: LandInput): LandOutcome {
     if (!contained(top, c.path)) { blocked.add(blockerOf(top, c.path)); continue; }
     // The file this merge renames only in its letters' case is no stranger in the way.
     if (spelled(c.path)) continue;
-    const there = diskEntry(join(top, c.path));
-    if (there.kind === 'other') blocked.add(c.path);
-    if (there.kind === 'none' || there.kind === 'other') continue;
+    const there = diskEntry(join(top, c.path)).kind;
+    if (there === 'other') blocked.add(c.path);
+    if (there === 'none' || there === 'other') continue;
     if (diskShas(top, [c.path]).get(c.path) === c.to.sha) { inTheWay.push(c.path); continue; }
     // Ignored: no checkpoint would ever take it. Anything else is new since the checkpoint.
     if (git.isIgnored(top, c.path) === true && !o.keptOut.has(c.path)) inTheWay.push(c.path);
@@ -308,20 +293,15 @@ export function landMerge(o: LandInput): LandOutcome {
       logStep(`landing waits: ${p} was edited meanwhile`);
       return { landed: false, why: 'edited' };
     }
-    const h = bothNames({ path: p, teamPath: p, reason: secret ? 'kept-out' : 'busy', baseSha: wasBase.get(p)?.sha ?? null });
-    late.push(h);
-    for (const x of [h.path, h.teamPath]) kept.add(x);
+    late.push(asTeam({ path: p, reason: secret ? 'kept-out' : 'busy', baseSha: wasBase.get(p)?.sha ?? null }));
+    kept.add(p).add(late.at(-1)!.path);
   }
 
   // A file held only now: the merge carries the team's entry for it, as for every other hold.
   let target = o.target;
   if (late.length) {
-    const names = late.flatMap((h) => [h.path, h.teamPath]);
-    const want = treeEntries(top, o.team, names);
-    const has = treeEntries(top, target, names);
-    if ([...want].some(([p, e]) => (has.get(p)?.sha ?? null) !== (e?.sha ?? null))) {
-      target = commitTree(top, treeWith(top, target, want), [o.head, o.team], o.message, o.author);
-    }
+    const tree = treeWith(top, target, treeEntries(top, o.team, [...new Set([...edited, ...heldPaths(late)])]));
+    if (tree !== runGit(top, ['rev-parse', `${target}^{tree}`]).trim()) target = commitTree(top, tree, [o.head, o.team], o.message, o.author);
   }
 
   const made = makeHolds(o.contextRoot, top, o.branch, o.team, [...holds, ...late]);
@@ -364,7 +344,6 @@ function moveBranch(top: string, branch: string, to: string, from: string): void
 }
 
 // ─── recovery ──────────────────────────────────────────────────────────────────────────────────
-
 
 function readJournal(contextRoot: string): Journal | null {
   const file = landingJournalPath(contextRoot);
@@ -475,7 +454,7 @@ function finishLanding(contextRoot: string, top: string, j: Journal): void {
   for (const c of all) {
     const w = want.get(c.path) ?? null;
     // Under a file or a link that has to go first: nothing is read or changed through one.
-    const there: DiskEntry = contained(top, c.path) ? diskEntry(join(top, c.path)) : { kind: 'none' };
+    const there = onDisk(top, c.path);
     const abs = join(top, c.path);
     const now = disk.get(c.path) ?? null;
     if (w?.mode === '160000') { // a submodule: its index entry and a folder, never its content
@@ -509,7 +488,7 @@ function finishLanding(contextRoot: string, top: string, j: Journal): void {
       (w ? write : remove).push(c.path);
       continue;
     }
-    if (forward) busy.push(twin && w ? { path: twin.path, teamPath: c.path, newPath: c.path, reason: 'busy', baseSha: null } : { path: c.path, teamPath: c.path, reason: 'busy', baseSha: null });
+    if (forward) busy.push({ path: c.path, reason: 'busy', baseSha: null });
   }
 
   // The index first: `checkout-index` writes what it says, and every path of the landing is known.
@@ -586,16 +565,6 @@ function makeRoom(contextRoot: string, top: string, branch: string, p: string, w
   if (diskEntry(abs).kind !== 'none') keepAside(contextRoot, abs, at, 'in-the-way');
 }
 
-/** The file or link that stands where the team has a folder of `p`. */
-function blockerOf(top: string, p: string): string {
-  let at = '';
-  for (const part of p.split('/')) {
-    at = at ? `${at}/${part}` : part;
-    if (diskEntry(join(top, at)).kind !== 'other') break;
-  }
-  return at;
-}
-
 /** What git ignores at or under `paths`: a wholly ignored folder as one, another git folder never. */
 function ignoredUnder(top: string, paths: readonly string[]): string[] {
   if (!paths.length) return [];
@@ -610,7 +579,7 @@ function isRepo(abs: string): boolean {
 }
 
 /** Every file under a folder of the repo, links as they are, another git folder as one thing. */
-function filesIn(top: string, folder: string): string[] {
+export function filesIn(top: string, folder: string): string[] {
   const out: string[] = [];
   for (const n of readdirSync(join(top, folder), { withFileTypes: true })) {
     const p = `${folder}/${n.name}`;
@@ -620,7 +589,7 @@ function filesIn(top: string, folder: string): string[] {
 }
 
 /** Is the file the beginning of what git was writing there? */
-function isCutOff(top: string, abs: string, size: number, sha: string): boolean {
+export function isCutOff(top: string, abs: string, size: number, sha: string): boolean {
   if (size === 0) return true;
   try {
     if (size >= git.blobSize(top, sha)) return false;

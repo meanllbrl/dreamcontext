@@ -149,7 +149,7 @@ function mergeFakes(state: FakeState, projectRoot: string, held: { path: string 
     dropMachineLocal: () => {},
     takeTeamEntries: () => {},
     carriesMachineLocal: () => false,
-    settleUnmerged: () => ({ again: false, holds: held.map((h) => ({ path: h.path, teamPath: h.path, reason: 'both-changed' as const, baseSha: null })) }),
+    settleUnmerged: () => ({ again: false, holds: held.map((h) => ({ path: h.path, reason: 'both-changed' as const, baseSha: null })) }),
     landMerge: (o) => { state.landings.push(o); return { landed: true, commit: o.target, held: o.holds.length }; },
     refreshHolds: () => [],
     recheckHolds: () => {},
@@ -159,6 +159,7 @@ function mergeFakes(state: FakeState, projectRoot: string, held: { path: string 
     applyDecisions: () => ({ applied: [], waiting: [], dropped: [] }),
     foreignHeldPaths: () => [],
     gateBranch: () => null,
+    openedBySync: () => true,
     heldDiff: () => [],
   };
 }

@@ -181,7 +181,7 @@ export function openOldMerge(repo: string, o: { hours: number; pending?: boolean
   const p = join(ctx(repo), 'state', '.brain-merge', 'report.json');
   const at = Date.now() - o.hours * 60 * 60_000;
   writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, 'utf-8')), startedAt: at }));
-  for (const f of unmerged) utimesSync(join(repo, f), new Date(at), new Date(at));
+  for (const f of [...unmerged, '.git/MERGE_HEAD']) if (has(repo, f)) utimesSync(join(repo, f), new Date(at), new Date(at));
   if (o.pending !== false) writeBrainLocal(repo, { pendingAgentMerge: true });
   return unmerged;
 }

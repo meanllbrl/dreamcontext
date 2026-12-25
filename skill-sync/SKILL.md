@@ -30,7 +30,8 @@ problem.
 
 ## Step 2 — only for a merge an older version left open
 
-Leaving it is fine: the next sync after it is 12 hours old finishes it by itself. To finish it now:
+Leaving it is fine: the next sync after it is 12 hours old takes it back (what a person wrote in it is
+set aside first) and makes the merge again by itself. To finish it now:
 
 1. `dreamcontext brain sync --resume` when `brain status` says a handoff is pending and no merge is
    open: it is a normal sync, and that is all.

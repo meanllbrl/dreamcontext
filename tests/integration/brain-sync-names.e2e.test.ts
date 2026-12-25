@@ -310,7 +310,7 @@ describe('what a teammate can commit', () => {
     await sync(m.b); await sync(m.a);
     const id = 'abcdefabcdef';
     const D = '_dream_context/state/.brain-merge';
-    const rec = { id, path: 'planted.txt', teamPath: 'planted.txt', newPath: 'planted.txt', branch: 'main', since: '2026-01-01', reason: 'both-changed', baseSha: null, teamSha: null, mineSha: null, mineAt: null, teamAt: null, kept: ['../../../mine.txt'] };
+    const rec = { id, path: 'planted.txt', branch: 'main', since: '2026-01-01', reason: 'both-changed', baseSha: null, teamSha: null, mineSha: null, mineAt: null, teamAt: null, kept: ['../../../mine.txt'] };
     await force(m, () => {
       write(m.a, `${D}/held/${id}.json`, JSON.stringify(rec));
       write(m.a, `${D}/held/${id}.decision`, JSON.stringify({ result: 'draft', mineSha: null, teamSha: null, how: 'x', at: 'x' }));

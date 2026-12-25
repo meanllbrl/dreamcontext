@@ -35,14 +35,14 @@ function repo(): Repo {
 function question(r: Repo, o: { result?: string; open?: boolean; also?: string[]; mine?: string | Buffer; team?: string | Buffer } = {}): string {
   const t20 = r.commit(r.base, o.team ?? text('20 (A)'));
   write(r.top, F, o.mine ?? text('30 (B)'));
-  const h = makeHolds(r.root, r.top, 'main', t20, [{ path: F, teamPath: F, reason: 'both-changed', baseSha: r.blob(text('10')) }])[0]!;
+  const h = makeHolds(r.root, r.top, 'main', t20, [{ path: F, reason: 'both-changed', baseSha: r.blob(text('10')) }])[0]!;
   const now = { ...h, texts: [...h.texts!, ...(o.also ?? []).map((t) => r.blob(t))] };
   saveHeld(r.root, now);
   if (!o.open) settled(r, now, o.result ?? JOINED);
   return t20;
 }
 const settled = (r: Repo, h: HeldFile, result: string): void => dropHeld(r.root, h, new Date(), { watch: true, answered: true, shown: h.mineSha, result: r.blob(result) });
-const stopped = (r: Repo, team: string | null, tip: string, branch = 'main'): string[] => unproven(r.root, r.top, branch, team, tip).map((n) => (n.path === n.teamPath ? n.path : `${n.path} for ${n.teamPath}`));
+const stopped = (r: Repo, team: string | null, tip: string, branch = 'main'): string[] => unproven(r.root, r.top, branch, team, tip).map((n) => n.path);
 const NEW = 'src/prices.ts';
 
 describe('my old text, byte for byte, is held', () => {
@@ -74,7 +74,7 @@ describe('my old text, byte for byte, is held', () => {
     const team = r.commit(question(r), JOINED);
     const renamed = r.commit(r.commit(team, null), JOINED, NEW);
     expect(stopped(r, renamed, r.commit(renamed, text('30 (B)'), NEW))).toEqual([NEW]);
-    expect(stopped(r, team, r.commit(r.commit(team, null), text('30 (B)'), NEW))).toEqual([`${NEW} for ${F}`]);
+    expect(stopped(r, team, r.commit(r.commit(team, null), text('30 (B)'), NEW))).toEqual([NEW, F]);
     expect(stopped(r, renamed, r.commit(team, text('30 (B)')))).toEqual([F]);
     expect(stopped(r, team, r.commit(team, text('30 (B)'), 'src/old-prices.ts'))).toEqual(['src/old-prices.ts']);
   });
@@ -95,11 +95,22 @@ describe('my old text, byte for byte, is held', () => {
     expect(stopped(r, t31, r.commit(t31, text('30 (B)')))).toEqual([F]);
   });
 
+  it('one text in two questions that end in one sleep: it had not come back yet, so nothing is decided about it', () => {
+    const r = repo();
+    const t20 = question(r, { open: true });
+    write(r.top, NEW, text('30 (B)'));
+    const two = makeHolds(r.root, r.top, 'main', t20, [{ path: NEW, reason: 'both-changed', baseSha: null }])[0]!;
+    settled(r, readHeld(r.root).find((h) => h.path === F)!, JOINED);
+    settled(r, two, text('30 (B)'));
+    const team = r.commit(t20, text('22 (A)', X));
+    expect(stopped(r, team, r.commit(team, text('30 (B)')))).toEqual([F]);
+  });
+
   it('once: what sleep decided about it then stands, a second question on the file changes nothing about the first one\'s texts', () => {
     const r = repo();
     const team = r.commit(question(r), JOINED);
     write(r.top, F, text('60 (B)'));
-    settled(r, makeHolds(r.root, r.top, 'main', team, [{ path: F, teamPath: F, reason: 'both-changed', baseSha: r.blob(JOINED) }])[0]!, JOINED);
+    settled(r, makeHolds(r.root, r.top, 'main', team, [{ path: F, reason: 'both-changed', baseSha: r.blob(JOINED) }])[0]!, JOINED);
     const back = r.commit(team, text('30 (B)'));
     write(r.top, F, text('30 (B)'));
     holdUnproven(r.root, r.top, 'main', team, unproven(r.root, r.top, 'main', team, back));

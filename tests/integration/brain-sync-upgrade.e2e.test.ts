@@ -1,11 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { readBrainLocal, writeBrainLocal } from '../../src/lib/setup-config.js';
 import { readSyncHealth, syncProblems } from '../../src/lib/git-sync/sync-health.js';
 import { syncLockPath } from '../../src/lib/git-sync/sync-run.js';
-import { CODE, JSON_FILE, NOTE, QUIET, bothChanged, cleanUp, code, ctx, deadPid, fakeGit, git, has, heldNames, json, keptTexts, noNetwork, openOldMerge, quiet, read, remote, sync, syncLog, twoMacs, write, type Macs } from '../setup/two-macs.js';
+import { CODE, JSON_FILE, NOTE, QUIET, bothChanged, cleanUp, cli, code, ctx, deadPid, fakeGit, git, has, heldNames, json, keptTexts, noNetwork, openOldMerge, quiet, read, remote, sync, syncLog, twoMacs, write, type Macs } from '../setup/two-macs.js';
 
 /** The first sync after the update, on a Mac an older version left stuck (criterion 16). */
 
@@ -43,7 +43,7 @@ describe('an older version\'s open merge', () => {
     expect(syncProblems(readSyncHealth(m.b))).toEqual([]);
   });
 
-  it('a file settled by hand stays as written; a marked file somebody wrote into keeps every line', async () => {
+  it('a file settled by hand is mine as written and asked about; a marked file somebody wrote into keeps every line', async () => {
     const m = await stuck();
     write(m.b, CODE, code('25, by hand'));
     const marked = read(m.b, NOTE).replace('- Nothing yet.', '- Written later by a sleep.');
@@ -51,11 +51,181 @@ describe('an older version\'s open merge', () => {
     write(m.b, JSON_FILE, `${read(m.b, JSON_FILE)}\n`);
     const markedJson = read(m.b, JSON_FILE);
     expect((await sync(m.b)).action).toBe('pushed');
-    expect(remote(m, CODE)).toBe(code('25, by hand'));
+    expect([read(m.b, CODE), remote(m, CODE)]).toEqual([code('25, by hand'), code('20 (A)')]);
+    expect(heldNames(m.b)).toEqual([JSON_FILE, CODE].sort());
     for (const t of ['Written later by a sleep.', '20 (A)', '30 (B)']) expect(remote(m, NOTE)).toContain(t);
     expect(remote(m, NOTE)).not.toMatch(/^(<{7}|>{7}|={7})/m);
     expect(read(m.b, JSON_FILE)).toBe(json('30 (B)'));
     expect(keptTexts(m.b)).toContain(markedJson);
+  });
+
+  // It was made with rename detection, so git joined the two under the new name: a question has one name here.
+  it.each([
+    ['the team moved the file, I changed it', true], ['I moved the file, the team changed it', false],
+  ])('%s: what was changed is held under the old name, the moved one is whole, nothing has markers', async (_n, teamMoved) => {
+    const Z = 'src/z.ts';
+    const long = (v: string): string => `${code(v)}${Array.from({ length: 10 }, (_, i) => `const x${i} = ${i};\n`).join('')}`;
+    const m = await twoMacs({ [CODE]: long('10') });
+    const [mover, other] = teamMoved ? [m.a, m.b] : [m.b, m.a];
+    git(mover, 'mv', CODE, Z);
+    write(mover, Z, long('moved'));
+    write(other, CODE, long('changed'));
+    await sync(m.a);
+    openOldMerge(m.b, { hours: 72 });
+    expect(read(m.b, Z)).toContain('<<<<<<<');
+    expect((await sync(m.b)).action).toBe('pushed');
+    expect(heldNames(m.b)).toEqual([CODE]);
+    expect([has(m.b, CODE) ? read(m.b, CODE) : null, read(m.b, Z)]).toEqual([teamMoved ? long('changed') : null, long('moved')]);
+    expect([remote(m, CODE), remote(m, Z)]).toEqual([teamMoved ? null : long('changed'), long('moved')]);
+    expect(quiet(m.b)).toEqual(QUIET);
+  });
+
+  describe('git\'s own stages do not name the old file: every name a side took away and the other changed is asked about', () => {
+    const [Z, Q] = ['src/z.ts', 'src/q.ts'];
+    const long = (v: string, k = 'x'): string => `${code(v)}${Array.from({ length: 10 }, (_, i) => `const ${k}${i} = ${i};\n`).join('')}`;
+    /** Where git put a file whose name is a folder on the other side: `x~<that side>`. */
+    const besideOf = (m: Macs, f: string): string => git(m.bare, 'ls-tree', '-r', '--name-only', 'main').split('\n').find((x) => x.startsWith(`${f}~`)) ?? 'none';
+    const has3 = (m: Macs): (string | null)[] => [CODE, Z, Q].map((f) => (has(m.b, f) ? read(m.b, f) : null));
+    const old = async (m: Macs, meanwhile?: () => void): Promise<void> => {
+      openOldMerge(m.b, { hours: 72 });
+      meanwhile?.();
+      expect((await sync(m.b)).action).toBe('pushed');
+      expect(quiet(m.b)).toEqual(QUIET);
+    };
+
+    it('I moved the file, the team changed it and has another one under the new name', async () => {
+      const m = await twoMacs({ [CODE]: long('10') });
+      write(m.a, CODE, long('20 (A)')); write(m.a, Z, long('own', 'z')); await sync(m.a);
+      git(m.b, 'mv', CODE, Z); write(m.b, Z, long('30 (B)'));
+      await old(m);
+      expect(heldNames(m.b)).toEqual([CODE, Z]);
+      expect([remote(m, CODE), remote(m, Z)]).toEqual([long('20 (A)'), long('own', 'z')]);
+      expect(has3(m)).toEqual([null, long('30 (B)'), null]);
+    });
+
+    it('the team moved the file, I changed it and have another one under the new name', async () => {
+      const m = await twoMacs({ [CODE]: long('10') });
+      git(m.a, 'mv', CODE, Z); write(m.a, Z, long('20 (A)')); await sync(m.a);
+      write(m.b, CODE, long('30 (B)')); write(m.b, Z, long('own', 'z'));
+      await old(m);
+      expect(heldNames(m.b)).toEqual([CODE, Z]);
+      expect([remote(m, CODE), remote(m, Z)]).toEqual([null, long('20 (A)')]);
+      expect(has3(m)).toEqual([long('30 (B)'), long('own', 'z'), null]);
+    });
+
+    it('each of us moved another file to that name', async () => {
+      const m = await twoMacs({ [CODE]: long('10'), [Q]: long('q10', 'q') });
+      write(m.a, CODE, long('20 (A)')); git(m.a, 'mv', Q, Z); write(m.a, Z, long('q20 (A)', 'q')); await sync(m.a);
+      git(m.b, 'mv', CODE, Z); write(m.b, Z, long('30 (B)')); write(m.b, Q, long('q30 (B)', 'q'));
+      await old(m);
+      expect(heldNames(m.b)).toEqual([CODE, Q, Z]);
+      expect([remote(m, CODE), remote(m, Z), remote(m, Q)]).toEqual([long('20 (A)'), long('q20 (A)', 'q'), null]);
+      expect(has3(m)).toEqual([null, long('30 (B)'), long('q30 (B)', 'q')]);
+    });
+
+    it.each([
+      ['the team moved it to a name where I have a folder', true], ['I moved it to a name where the team has a folder', false],
+    ])('%s: beside the folder stands the moved file as it was written, without markers', async (_n, teamMoved) => {
+      const m = await twoMacs({ [CODE]: long('10') });
+      const [mover, other] = teamMoved ? [m.a, m.b] : [m.b, m.a];
+      git(mover, 'mv', CODE, Z); write(mover, Z, long('moved'));
+      write(other, CODE, long('changed')); write(other, `${Z}/in.ts`, long('in', 'i')); await sync(m.a);
+      await old(m);
+      const beside = besideOf(m, Z);
+      expect(heldNames(m.b)).toEqual([CODE]);
+      expect([remote(m, CODE), remote(m, beside), remote(m, `${Z}/in.ts`)]).toEqual([teamMoved ? null : long('changed'), long('moved'), long('in', 'i')]);
+      expect([read(m.b, beside), has(m.b, CODE)]).toEqual([long('moved'), teamMoved]);
+    });
+
+    it.skipIf(process.platform !== 'darwin').each([true, false])('only the case of its name changed (by the team: %s): my text stays on the disk and is asked about', async (teamMoved) => {
+      const m = await twoMacs({ [CODE]: long('10') });
+      const [mover, other] = teamMoved ? [m.a, m.b] : [m.b, m.a];
+      git(mover, 'mv', CODE, 'src/App.ts'); write(mover, 'src/App.ts', long(teamMoved ? '20 (A)' : '30 (B)'));
+      write(other, CODE, long(teamMoved ? '30 (B)' : '20 (A)')); await sync(m.a);
+      await old(m);
+      expect(read(m.b, CODE)).toBe(long('30 (B)'));
+      expect(remote(m, teamMoved ? 'src/App.ts' : CODE)).toBe(long('20 (A)'));
+      expect(heldNames(m.b).length).toBeGreaterThan(0);
+    });
+
+    // Git's own stages say nothing of a rename here: its join of the moved file is a text one side has anyway.
+    it.each([
+      ['with the same edit as the team\'s', '20', 'own'], ['with the team\'s edit and one more', '20 and more', 'own'],
+      ['to a name where the team has the very same file, beside another question', '30', '30'],
+    ])('I moved the file %s: the team\'s change stays under the old name and is asked about', async (_n, mine, theirs) => {
+      const m = await twoMacs({ [CODE]: long('10'), [Q]: long('q10') });
+      write(m.a, CODE, long('20')); write(m.a, Z, long(theirs)); write(m.a, Q, long('q20')); await sync(m.a);
+      git(m.b, 'mv', CODE, Z); write(m.b, Z, long(mine)); write(m.b, Q, long('q30'));
+      await old(m);
+      expect(heldNames(m.b)).toEqual([CODE, Q, ...(mine === theirs ? [] : [Z])]);
+      expect([CODE, Z, Q].map((f) => remote(m, f))).toEqual([long('20'), long(theirs), long('q20')]);
+      expect([read(m.b, Z), read(m.b, Q)]).toEqual([long(mine), long('q30')]);
+    });
+
+    it.each([true, false])('a session file of the team\'s that was taken out of that merge stays out, and my work is sent (tracked before: %s)', async (tracked) => {
+      const SL = '_dream_context/state/.sleep.json';
+      const m = await twoMacs({ [CODE]: long('10') });
+      const old1 = (text: string): void => { write(m.a, SL, text); git(m.a, 'add', '-A'); git(m.a, 'add', '-f', SL); git(m.a, 'commit', '-qm', 'an old install'); git(m.a, 'push', '-q', 'origin', 'main'); };
+      if (tracked) { old1('{"who":"A1"}\n'); await sync(m.b); git(m.a, 'pull', '-q', '--no-rebase', 'origin', 'main'); }
+      write(m.a, CODE, long('20 (A)')); old1('{"who":"A2"}\n');
+      write(m.b, SL, '{"who":"B"}\n'); write(m.b, CODE, long('30 (B)')); write(m.b, Q, long('mine'));
+      await old(m, () => { git(m.b, 'rm', '-q', '--cached', '-f', '--ignore-unmatch', SL); write(m.b, SL, '{"who":"B"}\n'); });
+      expect([heldNames(m.b), remote(m, Q), read(m.b, SL)]).toEqual([[CODE], long('mine'), '{"who":"B"}\n']);
+      expect((await sync(m.b)).action).toBe('noop');
+    });
+
+    it.each([true, false])('one of us moved a folder to where the other\'s new file clashes: each file stays under its own name (the team moved it: %s)', async (teamMoved) => {
+      const [X, N, M] = ['src/old/x.ts', 'src/old/n.ts', 'src/new/n.ts'];
+      const m = await twoMacs({ [X]: long('x', 'x'), 'src/old/x2.ts': long('x2', 'y') });
+      const [mover, other] = teamMoved ? [m.a, m.b] : [m.b, m.a];
+      git(mover, 'mv', 'src/old', 'src/new'); write(mover, M, long('of the mover', 'm'));
+      write(other, N, long('of the other', 'n')); await sync(m.a);
+      await old(m);
+      for (const has2 of [(f: string) => remote(m, f), (f: string) => read(m.b, f)]) expect([M, N].map(has2)).toEqual([long('of the mover', 'm'), long('of the other', 'n')]);
+      expect(heldNames(m.b)).toEqual([]);
+    });
+
+    it.each([true, false])('a file where the other of us has a folder stands beside it, and the sync ends (the team put it there: %s)', async (teamPut) => {
+      const [X, N, M, F] = ['src/old/x.ts', 'src/old/n.ts', 'src/new/n.ts', 'src/old'];
+      const m = await twoMacs({ [X]: long('x', 'x'), 'src/old/x2.ts': long('x2', 'y') });
+      const [mover, other] = teamPut ? [m.a, m.b] : [m.b, m.a];
+      git(mover, 'mv', 'src/old', 'src/new'); write(mover, F, long('a file', 'f')); write(mover, M, long('of the mover', 'm'));
+      write(other, N, long('of the other', 'n')); await sync(m.a);
+      await old(m);
+      for (const at of [(f: string) => remote(m, f), (f: string) => read(m.b, f)]) expect([M, N, besideOf(m, F)].map(at)).toEqual([long('of the mover', 'm'), long('of the other', 'n'), long('a file', 'f')]);
+      expect([heldNames(m.b), (await sync(m.b)).action]).toEqual([[], 'noop']);
+    });
+
+    it.each([true, false])('a file in place of a whole folder, beside a question: the folder stays gone and the sync ends (the team did it: %s)', async (teamPut) => {
+      const m = await twoMacs({ 'src/old/x.ts': long('x', 'x'), [Q]: long('q10') });
+      const one = teamPut ? m.a : m.b;
+      git(one, 'rm', '-rq', 'src/old'); write(one, 'src/old', long('a file', 'f')); write(m.a, Q, long('q20')); await sync(m.a);
+      write(m.b, Q, long('q30'));
+      await old(m);
+      expect([heldNames(m.b), remote(m, 'src/old'), read(m.b, 'src/old'), read(m.b, Q)]).toEqual([[Q], long('a file', 'f'), long('a file', 'f'), long('q30')]);
+    });
+
+    it('a picture I put in place while that merge was open is mine and stays, whatever date it has', async () => {
+      const pic = (v: string): string => `PIC\0${v}\0${'x'.repeat(300)}`;
+      const [P, N] = ['src/pic.png', 'src/new/n.png'];
+      const m = await twoMacs({ [P]: pic('base'), 'src/old/x.ts': long('x', 'x'), 'src/old/x2.ts': long('x2', 'y') });
+      git(m.a, 'mv', 'src/old', 'src/new'); write(m.a, P, pic('A')); await sync(m.a);
+      write(m.b, P, pic('B')); write(m.b, 'src/old/n.png', pic('n'));
+      const past = new Date(Date.now() - 100 * 24 * 60 * 60_000);
+      await old(m, () => { for (const [f, v] of [[P, 'put'], [N, 'put n']] as const) { write(m.b, f, pic(v)); utimesSync(join(m.b, f), past, past); } });
+      expect([P, N, 'src/old/n.png'].map((f) => remote(m, f))).toEqual([pic('A'), pic('put n'), pic('n')]);
+      expect([read(m.b, P), read(m.b, N), heldNames(m.b)]).toEqual([pic('put'), pic('put n'), [P]]);
+    });
+
+    it.each([true, false])('what is written under the old name while that merge is open is mine and stays (the team moved it: %s)', async (teamMoved) => {
+      const m = await twoMacs({ [CODE]: long('10') });
+      const [mover, other] = teamMoved ? [m.a, m.b] : [m.b, m.a];
+      git(mover, 'mv', CODE, Z); write(mover, Z, long('moved')); write(other, CODE, long('changed')); await sync(m.a);
+      await old(m, () => write(m.b, CODE, long('40, meanwhile')));
+      expect(heldNames(m.b)).toEqual([CODE]);
+      expect(has3(m)).toEqual([long('40, meanwhile'), long('moved'), null]);
+      expect([remote(m, CODE), remote(m, Z)]).toEqual([teamMoved ? null : long('changed'), long('moved')]);
+    });
   });
 
   it('one opened an hour ago is somebody\'s live work: left as it is', async () => {
@@ -73,6 +243,120 @@ describe('an older version\'s open merge', () => {
     expect((await sync(m.b)).action).toBe('pushed');
     expect(readBrainLocal(m.b).pendingAgentMerge).toBeFalsy();
     expect(remote(m, NOTE)).toContain('30 (B)');
+  });
+});
+
+/** What a person did in the folder while an old merge was open there, and what must still be there afterwards. */
+describe('an older version\'s open merge is taken back, and made again', () => {
+  const [NEW, STAGED, CLEAN, F] = ['src/new-of-mine.ts', 'src/staged.ts', 'src/clean.ts', 'src/old'];
+  const long = (v: string, e = 'e'): string => `const a = '${v}';\n${Array.from({ length: 12 }, (_, i) => `const x${i} = ${i};\n`).join('')}const z = '${e}';\n`;
+  /** The team put a file where I have a folder, and we both changed a note, a json, a code file and two ends of one file. */
+  async function busy(): Promise<Macs> {
+    const m = await twoMacs({ [CLEAN]: long('10'), [`${F}/x.ts`]: long('x') });
+    write(m.a, CLEAN, long('20 (A)'));
+    git(m.a, 'rm', '-rq', F); write(m.a, F, 'a file\n');
+    await bothChanged(m);
+    write(m.b, CLEAN, long('10', 'mine')); write(m.b, `${F}/x.ts`, long('x, mine'));
+    openOldMerge(m.b, { hours: 72 });
+    write(m.b, CODE, code('25, by hand')); // settled by hand, not staged
+    write(m.b, NOTE, read(m.b, NOTE).replace('- Nothing yet.', '- Written later by a sleep.'));
+    write(m.b, CLEAN, long('20 (A)', 'mine, and typed on top'));
+    write(m.b, NEW, 'untracked\n');
+    write(m.b, STAGED, 'staged\n'); git(m.b, 'add', STAGED); write(m.b, STAGED, 'staged, then edited\n');
+    write(m.b, `${F}/deep/notes.txt`, 'mine, in the folder\n');
+    return m;
+  }
+  const undo = (m: Macs): string => join(m.b, '.git/dreamcontext-sync/undo.json');
+  function allThere(m: Macs): void {
+    expect([CODE, NEW, STAGED, `${F}/deep/notes.txt`, `${F}/x.ts`].map((f) => read(m.b, f)))
+      .toEqual([code('25, by hand'), 'untracked\n', 'staged, then edited\n', 'mine, in the folder\n', long('x, mine')]);
+    expect(read(m.b, CLEAN)).toBe(long('20 (A)', 'mine, and typed on top'));
+    for (const t of ['Written later by a sleep.', '20 (A)', '30 (B)']) expect(read(m.b, NOTE)).toContain(t);
+    expect([NOTE, CLEAN, NEW, STAGED].map((f) => remote(m, f))).toEqual([NOTE, CLEAN, NEW, STAGED].map((f) => read(m.b, f)));
+    expect([remote(m, CODE), remote(m, `${F}/x.ts`)]).toEqual([code('20 (A)'), null]);
+    expect(heldNames(m.b)).toEqual([JSON_FILE, CODE, `${F}/x.ts`].sort());
+    expect(quiet(m.b)).toEqual(QUIET);
+    expect(keptTexts(m.b)).toContain('staged\n');
+    for (const f of git(m.bare, 'ls-tree', '-r', '--name-only', 'main').split('\n').filter(Boolean)) expect(remote(m, f), f).not.toMatch(/^(<{7}|>{7})/m);
+    expect(readdirSync(join(ctx(m.b), 'state', '.brain-merge')).filter((n) => /report\.json/.test(n))).toEqual([]);
+  }
+
+  it('edited, settled, staged, untracked, and in a folder the team replaced: all of it is on the disk after the sync', async () => {
+    const m = await busy();
+    expect((await sync(m.b)).action).toBe('pushed');
+    allThere(m);
+    expect((await sync(m.b)).action).toBe('noop');
+  });
+
+  const STEPS: [string, string, string][] = [
+    ['before anything is written', '[ "$sub" = merge-tree ]', ''],
+    ['before git puts the files back', '[ "$sub" = read-tree ] && [ "$UNDO" = 1 ]', ''],
+    ['while git puts them back, one file cut off', '[ "$sub" = read-tree ] && [ "$UNDO" = 1 ]', 'git "$@"; printf "const" > src/clean.ts'],
+    ['with the files back and the merge still open', '[ "$sub" = reset ]', ''],
+    ['with the merge gone and my texts not back yet', '[ "$sub" = reset ]', 'git "$@"'],
+  ];
+  it.each(STEPS)('killed %s: the next sync finishes, and there is no second half merge', async (_n, when, act) => {
+    const m = await busy();
+    const once = join(m.b, '..', 'killed');
+    const fake = fakeGit(`UNDO=0; case "$*" in *submodule.recurse=false*) UNDO=1;; esac\nif ${when} && [ ! -e "${once}" ]; then touch "${once}"; ${act ? `${act}; ` : ''}kill -KILL $PPID; exit 1; fi`);
+    const r = cli(m.b, ['brain', 'sync'], fake.env);
+    expect([existsSync(once), r.signal], r.out).toEqual([true, 'SIGKILL']);
+    write(m.b, 'src/after.ts', 'written after the kill\n');
+    expect((await sync(m.b)).action).toBe('pushed');
+    allThere(m);
+    expect(remote(m, 'src/after.ts')).toBe('written after the kill\n');
+    expect(git(m.bare, 'rev-list', '--merges', '--count', 'main').trim()).toBe('1');
+  }, 120_000);
+
+  it('a copy that cannot be read back equal: nothing is undone, the sync says so and what to do', async () => {
+    const GONE = 'src/gone.ts';
+    const m = await twoMacs({ [GONE]: 'x\n' });
+    git(m.a, 'rm', '-q', GONE); await bothChanged(m);
+    openOldMerge(m.b, { hours: 72 });
+    write(m.b, CODE, code('25, by hand'));
+    // My file has to go back where a git folder of its own stands now: that one cannot be shown to be safe.
+    git(m.b, 'init', '-q', `${GONE}/clone`); write(m.b, `${GONE}/clone/f.txt`, 'x\n');
+    const was = git(m.b, 'status', '--porcelain', '-uall');
+    const r = await sync(m.b);
+    expect(r.action).toBe('code-conflict');
+    expect(r.note).toMatch(/could not be taken back safely, so nothing was changed.*src\/gone\.ts\/clone/);
+    expect([git(m.b, 'status', '--porcelain', '-uall'), read(m.b, CODE), quiet(m.b).mergeHead]).toEqual([was, code('25, by hand'), true]);
+    expect(syncProblems(readSyncHealth(m.b)).map((p) => p.code)).toContain('old-merge');
+  });
+
+  it.each([['a file I edited', CODE], ['a new file of mine', 'src/x']])('the team put a submodule where %s stands: mine is back in its place and held, never sent as a delete', async (_n, path) => {
+    const m = await twoMacs({ [CODE]: code('10') });
+    const commit = git(m.a, 'rev-parse', 'HEAD').trim();
+    if (path === CODE) { git(m.a, 'rm', '-q', '--cached', CODE); rmSync(join(m.a, CODE)); }
+    git(m.a, 'update-index', '--add', '--cacheinfo', `160000,${commit},${path}`);
+    git(m.a, 'commit', '-qm', 'a submodule'); git(m.a, 'push', '-q', 'origin', 'main');
+    write(m.b, path, code('30 (B)'));
+    openOldMerge(m.b, { hours: 72 });
+    expect((await sync(m.b)).action).toBe('pushed');
+    expect([read(m.b, path), heldNames(m.b), quiet(m.b)]).toEqual([code('30 (B)'), [path], QUIET]);
+    expect(git(m.bare, 'ls-tree', 'main', path)).toMatch(/^160000 /);
+    expect(git(m.bare, 'log', '--diff-filter=D', '--first-parent', '--format=%s', 'main', '--', path)).toBe('');
+  });
+
+  it('a file edited in the very moment git would write over it: nothing is undone, the next sync takes the new text', async () => {
+    const m = await busy();
+    const once = join(m.b, '..', 'edited');
+    const fake = fakeGit(`case "$*" in *submodule.recurse=false*) [ -e "${once}" ] || { touch "${once}"; printf "in this very moment\\n" > "${m.b}/${CODE}"; };; esac`);
+    fake.on();
+    let r;
+    try { r = await sync(m.b); } finally { fake.off(); }
+    expect([r.action, read(m.b, CODE), quiet(m.b).mergeHead]).toEqual(['code-conflict', 'in this very moment\n', true]);
+    expect((await sync(m.b)).action).toBe('pushed');
+    expect([read(m.b, CODE), read(m.b, NEW), read(m.b, `${F}/deep/notes.txt`)]).toEqual(['in this very moment\n', 'untracked\n', 'mine, in the folder\n']);
+  });
+
+  it('a merge I started myself is left alone, also with an old report lying there', async () => {
+    const m = await busy();
+    const now = new Date();
+    utimesSync(join(m.b, '.git/MERGE_HEAD'), now, now); // made after the report was written
+    const was = git(m.b, 'status', '--porcelain', '-uall');
+    expect((await sync(m.b)).action).toBe('user-merge-in-progress');
+    expect([git(m.b, 'status', '--porcelain', '-uall'), read(m.b, CODE), existsSync(undo(m))]).toEqual([was, code('25, by hand'), false]);
   });
 });
 

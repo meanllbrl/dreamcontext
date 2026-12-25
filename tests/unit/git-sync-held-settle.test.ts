@@ -342,7 +342,7 @@ describe('a kill at each step (criterion 3)', () => {
 });
 
 describe('after a rename (criterion 22)', () => {
-  it.each([['the team', 'a'], ['me', 'b']] as const)('renamed by %s: one file under the new name, both originals kept', async (_n, who) => {
+  it.each([['the team', 'a'], ['me', 'b']] as const)('renamed by %s: the question is the old name\'s, its draft says where the file went and is no text to join, the new name simply arrives', async (_n, who) => {
     const long = (v: string): string => `${code(v)}${'// a line that stays\n'.repeat(20)}`;
     const m = await twoMacs({ [CODE]: long('10') });
     const NEW = 'src/prices.ts';
@@ -350,16 +350,18 @@ describe('after a rename (criterion 22)', () => {
     write(m.a, who === 'a' ? NEW : CODE, long('20 (A)')); await sync(m.a);
     write(m.b, who === 'b' ? NEW : CODE, long('30 (B)')); await sync(m.b);
     const d = (await prepareHeld(ctx(m.b))).drafts[0];
-    expect(d.path).toBe(NEW);
-    joinDraft(d, 'const price = "both";\n');
-    expect(await settleHeld(ctx(m.b), d.id, { draft: true, how: 'x' })).toEqual({ ok: true, state: 'applied' });
-    expect(read(m.b, NEW)).toBe(long('both'));
+    expect(d.path).toBe(CODE);
+    expect(readFileSync(d.draft, 'utf-8')).toContain(`seems to have moved this file to ${NEW}`);
+    writeFileSync(d.draft, long('both'));
+    expect(await settleHeld(ctx(m.b), d.id, { draft: true, how: 'x' })).toMatchObject({ ok: false });
+    // What the draft asks for: the change goes into the new file itself, then the old name goes.
+    write(m.b, NEW, long('both'));
+    expect(await settleHeld(ctx(m.b), d.id, { take: who === 'a' ? 'team' : 'mine', how: 'x', now: new Date(Date.now() + 2 * 3600_000) })).toEqual({ ok: true, state: 'applied' });
     expect(has(m.b, CODE)).toBe(false);
     await sync(m.b);
     expect(remote(m, NEW)).toBe(long('both'));
     expect(remote(m, CODE)).toBeNull();
-    const kept = keptTexts(m.b);
-    expect(kept).toContain(long('20 (A)')); expect(kept).toContain(long('30 (B)'));
+    expect(keptTexts(m.b)).toContain(long(who === 'a' ? '30 (B)' : '20 (A)'));
   });
 });
 
