@@ -101,7 +101,7 @@ const { attachAgentChat, memberCrewDecision, memberCrewPermissionMode, startChat
 const { findLiveChat } = await import('../../src/server/routes/agent-chat-live.js');
 const { liveCrewSeats } = await import('../../src/server/routes/crew-binding.js');
 const { _resetChatRegistry, getChat } = await import('../../src/lib/assistant/chat-registry.js');
-const { _resetSuperInbox } = await import('../../src/lib/super/inbox.js');
+const { _resetSuperInbox, noteChildStartFailed } = await import('../../src/lib/super/inbox.js');
 const { notifyAgentLevel } = await import('../../src/lib/agents/level-follow.js');
 const { createProgram } = await import('../../src/cli/program.js');
 
@@ -156,10 +156,10 @@ afterAll(async () => {
   for (const l of before.e) process.on('uncaughtException', l);
   process.chdir(cwd);
   await new Promise<void>((r) => server.close(() => r()));
+  // A child that could not start is recorded without being awaited. This write queues behind those,
+  // so none of them finds the vault deleted and warns while the worker closes (that fails the run).
+  await noteChildStartFailed(root, newId(), 'drain');
   rmSync(home, { recursive: true, force: true });
-  // A child's "start failure not recorded" warning can land after the last test; one that reaches
-  // vitest while the worker closes fails the whole run. The worker dies with this file.
-  console.warn = () => { /* this file is over */ };
 });
 beforeEach(async () => {
   broken.at = '';
