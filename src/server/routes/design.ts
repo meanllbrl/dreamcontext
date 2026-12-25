@@ -6,14 +6,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseJsonBody, sendJson } from '../middleware.js';
 import { createFlow, initSystem } from '../../lib/whiteboards/design-roles.js';
-import { designRev, designState } from '../../lib/whiteboards/design-state.js';
+import { designRev, designStateInSlices } from '../../lib/whiteboards/design-state.js';
 import { designCardPage, designSpecimen, designThemes } from '../../lib/whiteboards/design-pages.js';
 import { coverJpeg, coverPlan } from '../../lib/whiteboards/design-covers.js';
 import { sendWhiteboardError } from './whiteboards.js';
 
 export async function handleDesignState(_req: IncomingMessage, res: ServerResponse, _params: Record<string, string>, contextRoot: string): Promise<void> {
   try {
-    sendJson(res, 200, designState(contextRoot));
+    sendJson(res, 200, await designStateInSlices(contextRoot));
   } catch (err) {
     sendJson(res, 500, { error: 'design_state_failed', message: (err as Error).message });
   }

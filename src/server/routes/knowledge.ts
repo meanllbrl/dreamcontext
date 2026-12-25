@@ -1,7 +1,7 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, basename, extname } from 'node:path';
-import { buildKnowledgeIndex, lightKnowledgeEntry } from '../../lib/knowledge-index.js';
+import { buildKnowledgeIndexInSlices, lightKnowledgeEntry } from '../../lib/knowledge-index.js';
 import { readFrontmatter } from '../../lib/frontmatter.js';
 import { parseJsonBody, sendJson, sendError } from '../middleware.js';
 import { safeChildPath } from '../safe-path.js';
@@ -195,7 +195,7 @@ export async function handleKnowledgeList(
   // knowledge on the dashboard Knowledge page — the standalone Features tab is
   // gone. Other index consumers (snapshot, graph, recall) keep the default
   // exclusion because they surface features through their own dedicated paths.
-  const entries = buildKnowledgeIndex(contextRoot, { includeFeatures: true });
+  const entries = await buildKnowledgeIndexInSlices(contextRoot, { includeFeatures: true });
   // Light by default (plan yeniden-indirme-kok C3): no body per row. `?full=1` is today's answer,
   // byte for byte, for the one reader that searches the text.
   const full = new URL(req.url ?? '/', 'http://x').searchParams.get('full') === '1';

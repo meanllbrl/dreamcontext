@@ -24,7 +24,8 @@ import { areaLabel, areaRows } from './design-areas.js';
 import { FILES_DIR, locateBoardFile } from './files.js';
 import { designWithLibraries, libraryClosure, libraryUsers } from './design-libraries.js';
 import { commentsRev, listComments } from './comments.js';
-import { boardDesignRefs, listWhiteboards, readWhiteboard, resolveWhiteboardPath, topFolder, whiteboardRev, type WhiteboardSummary } from './store.js';
+import { boardDesignRefs, listWhiteboards, readWhiteboard, resolveWhiteboardPath, topFolder, warmWhiteboards, whiteboardRev, type WhiteboardSummary } from './store.js';
+import { runInSlices, runSteps, type Steps } from '../slices.js';
 
 export const OTHER_GROUP = 'Other';
 
@@ -140,7 +141,7 @@ function revOf(root: string, boards: readonly WhiteboardSummary[]): string {
 function revRows(root: string, all: readonly WhiteboardSummary[]): WhiteboardSummary[] {
   const roles = all.filter((b) => !!b.role && b.role !== 'asset');
   const deps = new Map<string, string[]>();
-  for (const r of boardDesignRefs(root)) {
+  for (const r of boardDesignRefs(root, all)) {
     const out = Object.keys(r.refs).map((k) => k.split('/')[0]).filter(Boolean);
     if (r.themeFrom) out.push(r.themeFrom.slug);
     if (r.themeFromSlug) out.push(r.themeFromSlug);
@@ -266,6 +267,30 @@ export function designsOf(flows: readonly StateFlow[]): StateDesign[] {
 
 /** Compute (or reuse) the Design tab's summary for a vault. */
 export function designState(root: string): DesignState {
+  return runSteps(designStateSteps(root));
+}
+
+const turns = new Map<string, Promise<unknown>>();
+
+/**
+ * {@link designState} for the server: changed boards are read and flows drawn in slices, other
+ * requests let in between. One run at a time per vault: Studio asks for the Library and the state
+ * together, and the second then finds the first one's work, checked again by its own rev.
+ */
+export function designStateInSlices(root: string): Promise<DesignState> {
+  const run = (turns.get(root) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    await runInSlices(warmWhiteboards(root));
+    return runInSlices(designStateSteps(root));
+  });
+  turns.set(root, run);
+  const done = () => { if (turns.get(root) === run) turns.delete(root); };
+  run.then(done, done);
+  return run;
+}
+
+// The rows and the rev are taken in one tick, before any yield: a board that changes later moves
+// the rev, so a state built across the change is never kept as current.
+function* designStateSteps(root: string): Steps<DesignState> {
   const all = listWhiteboards(root);
   const roleRows = all.filter((b) => !!b.role && b.role !== 'asset');
   const rev = revOf(root, revRows(root, all));
@@ -316,6 +341,7 @@ export function designState(root: string): DesignState {
 
   const flows: (StateFlow & { _groups: Map<string, (StateScreen & { body: string; group: string })[]> })[] = [];
   for (const b of roleRows.filter((r) => r.role === 'flow')) {
+    yield;
     if (b.corrupt) { problems.push({ code: 'unreadable', text: `flow '${b.name}' does not open: ${b.corrupt}`, board: b.slug }); continue; }
     try {
       const { board } = readWhiteboard(root, b.slug);
@@ -383,7 +409,8 @@ export function designState(root: string): DesignState {
     designs: designsOf(sortedFlows),
     archive, problems,
   };
-  cache.set(root, state);
+  // Kept only when no board moved while it was built (a sliced build lets writes in).
+  if (designRev(root) === rev) cache.set(root, state);
   return state;
 }
 

@@ -10,6 +10,8 @@ vi.mock('../../src/lib/frontmatter.js', async (orig) => {
   return { ...real, readFrontmatter: (...a: Parameters<typeof real.readFrontmatter>) => { reads.n++; return real.readFrontmatter(...a); } };
 });
 
+// The suite's setup files already loaded the frontmatter reader: load the index again, on the counted one.
+vi.resetModules();
 const { buildKnowledgeIndex, resetKnowledgeIndexMemo } = await import('../../src/lib/knowledge-index.js');
 
 let root: string;

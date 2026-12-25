@@ -10,7 +10,7 @@ import { resolveGo, type LinkScreen } from '../whiteboards/design-links.js';
 import { designState, type DesignState, type StateProblem } from '../whiteboards/design-state.js';
 import { designOf } from '../whiteboards/design-ops.js';
 import { readWhiteboard } from '../whiteboards/store.js';
-import { assetBoards, isProblem, type StudioAsset } from './asset.js';
+import { assetBoards, isProblem, type AssetRow, type StudioAsset } from './asset.js';
 
 export const MOVED_TO_RE = /^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}(?::[a-z0-9][a-z0-9-]{0,63})?$/;
 
@@ -29,9 +29,9 @@ export function movedScreen(s: DesignState, movedTo: string): { flow: string; ke
 }
 
 /** The moved assets whose screen exists now (slug → its screen). */
-export function movedAssets(root: string, s: DesignState = designState(root)): Map<string, { flow: string; key: string; movedTo: string }> {
+export function movedAssets(root: string, s: DesignState = designState(root), rows: readonly AssetRow[] = assetBoards(root)): Map<string, { flow: string; key: string; movedTo: string }> {
   const out = new Map<string, { flow: string; key: string; movedTo: string }>();
-  for (const row of assetBoards(root)) {
+  for (const row of rows) {
     if (isProblem(row.asset) || !row.asset.movedTo) continue;
     const hit = movedScreen(s, row.asset.movedTo);
     if (hit) out.set(row.slug, { ...hit, movedTo: row.asset.movedTo });

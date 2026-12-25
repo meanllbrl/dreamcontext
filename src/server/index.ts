@@ -286,6 +286,7 @@ import {
   handleAgentGoalLive,
   handleAgentCouncilLive,
   attachAgentTerminal,
+  ptyPresent,
 } from './routes/agent-terminal.js';
 import { handleOnboardingAgents, handleOnboardingFix, handleOnboardingGithubProbe, handleOnboardingFixCancel, handleOnboardingReadiness } from './routes/onboarding.js';
 import { handleAgentStats, handleAgentStatsPrice } from './routes/agent-stats.js';
@@ -2129,7 +2130,12 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
         // Limit-stopped Super work goes on at its reset, after a restart too (resume-waker.ts).
         if (isDesktop()) startResumeWaker({ log: (l) => console.warn(l) });
       })
-      .finally(() => server.listen(port, host, onListening));
+      .finally(() => {
+        // The terminal's native part loads now, before any request: the first page's capabilities
+        // check loaded it inside its answer and held every other request behind it.
+        if (isDesktop()) ptyPresent();
+        server.listen(port, host, onListening);
+      });
   });
 }
 

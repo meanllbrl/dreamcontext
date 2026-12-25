@@ -1,9 +1,9 @@
 import { DESIGN_KIND, DESIGN_KIND_KEY, boardDesignOf, boardDesignRole, designElementsOf, isDesignBoard, libraryUsage, themeFromOf, type BoardDesignRole } from './design.js';
 import { createHash } from 'node:crypto';
 import {
-  existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
 } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { generateNKeysBetween } from 'fractional-indexing';
 import { slugify } from '../id.js';
 import { acquireFileLockWithin, releaseFileLock } from '../file-lock.js';
@@ -22,6 +22,7 @@ import {
 import type { WhiteboardElement } from './widgets.js';
 import { readGroupsFile, renameInGroupOrder } from './group-order.js';
 import { realPath } from '../real-path.js';
+import type { Steps } from '../slices.js';
 
 /**
  * The whiteboard store (D2, D4). Every board lives at
@@ -282,43 +283,7 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
     seen.add(file);
     const updatedAt = st.mtime.toISOString();
     const mark = slug === DEFAULT_WHITEBOARD.slug ? { isDefault: true as const } : {};
-    const cached = summaryCache.get(file);
-    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-      out.push({ slug, ...cached.summary, updatedAt, ...mark });
-      if (cached.themeFromSlug) themeRefs.set(slug, cached.themeFromSlug);
-      const src = cached.themeFromSlug ?? cached.themeFrom?.slug;
-      if (src) themeSources.set(slug, src);
-      continue;
-    }
-    let summary: BoardSummaryBody;
-    let designRefs: Record<string, string[]> = {};
-    let themeFrom: BoardThemeFrom | undefined;
-    let themeFromSlug: string | undefined;
-    let text = '';
-    try {
-      text = readFileSync(file, 'utf-8');
-      const board = parseWhiteboard(text);
-      // D14: the library masters this board's instances draw, read in the same parse.
-      const design = boardDesignOf(designElementsOf(board), null, slug);
-      designRefs = Object.fromEntries(libraryUsage(design));
-      // T1: the board its themes come from, and how many of its cards draw in them.
-      if (design.themeSource && design.themeSource.slug !== slug) themeFrom = { slug: design.themeSource.slug, cards: design.masters.size + design.uses.length + 1 };
-      themeFromSlug = themeFromOf(board.frontmatter) ?? undefined;
-      summary = {
-        name: boardName(board, slug),
-        description: typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '',
-        elements: board.elements.filter((e) => e.isDeleted !== true).length,
-        ...(readGroup(board.frontmatter.group) ? { group: readGroup(board.frontmatter.group) as string } : {}),
-        ...(isDesignBoard(board.frontmatter) ? { kind: 'design' as const } : {}),
-        ...(boardDesignRole(board.frontmatter) ? { role: boardDesignRole(board.frontmatter) as BoardDesignRole } : {}),
-      };
-    } catch (err) {
-      // A board that does not parse keeps its design role when its frontmatter still says it, so
-      // the Design tab reports it instead of losing it.
-      const role = /^\uFEFF?---\r?\n[\s\S]*?^["']?design-role["']?[ \t]*:[ \t]*["']?(system|flow|asset)["']?[ \t]*\r?$/m.exec(text)?.[1] as BoardDesignRole | undefined;
-      summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message, ...(role ? { role } : {}) };
-    }
-    summaryCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, summary, designRefs, ...(themeFrom ? { themeFrom } : {}), ...(themeFromSlug ? { themeFromSlug } : {}) });
+    const { summary, themeFrom, themeFromSlug } = boardSummary(slug, file, st);
     out.push({ slug, ...summary, updatedAt, ...mark });
     if (themeFromSlug) themeRefs.set(slug, themeFromSlug);
     const src = themeFromSlug ?? themeFrom?.slug;
@@ -334,6 +299,75 @@ export function listWhiteboards(root: string): WhiteboardSummary[] {
   return out;
 }
 
+/** One board's summary: from the cache while its file is the same, else read and parsed. */
+function boardSummary(slug: string, file: string, st: Stats): CachedSummary {
+  const cached = summaryCache.get(file);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached;
+  let summary: BoardSummaryBody;
+  let designRefs: Record<string, string[]> = {};
+  let themeFrom: BoardThemeFrom | undefined;
+  let themeFromSlug: string | undefined;
+  let assetHead: Record<string, unknown> | undefined;
+  let text = '';
+  try {
+    text = readFileSync(file, 'utf-8');
+    const board = parseWhiteboard(text);
+    // D14: the library masters this board's instances draw, read in the same parse.
+    const design = boardDesignOf(designElementsOf(board), null, slug);
+    designRefs = Object.fromEntries(libraryUsage(design));
+    // T1: the board its themes come from, and how many of its cards draw in them.
+    if (design.themeSource && design.themeSource.slug !== slug) themeFrom = { slug: design.themeSource.slug, cards: design.masters.size + design.uses.length + 1 };
+    themeFromSlug = themeFromOf(board.frontmatter) ?? undefined;
+    if (boardDesignRole(board.frontmatter) === 'asset') assetHead = board.frontmatter;
+    summary = {
+      name: boardName(board, slug),
+      description: typeof board.frontmatter.description === 'string' ? board.frontmatter.description : '',
+      elements: board.elements.filter((e) => e.isDeleted !== true).length,
+      ...(readGroup(board.frontmatter.group) ? { group: readGroup(board.frontmatter.group) as string } : {}),
+      ...(isDesignBoard(board.frontmatter) ? { kind: 'design' as const } : {}),
+      ...(boardDesignRole(board.frontmatter) ? { role: boardDesignRole(board.frontmatter) as BoardDesignRole } : {}),
+    };
+  } catch (err) {
+    // A board that does not parse keeps its design role when its frontmatter still says it, so
+    // the Design tab reports it instead of losing it.
+    const role = /^\uFEFF?---\r?\n[\s\S]*?^["']?design-role["']?[ \t]*:[ \t]*["']?(system|flow|asset)["']?[ \t]*\r?$/m.exec(text)?.[1] as BoardDesignRole | undefined;
+    summary = { name: slug, description: '', elements: 0, corrupt: (err as Error).message, ...(role ? { role } : {}) };
+  }
+  const read: CachedSummary = { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, summary, designRefs, ...(themeFrom ? { themeFrom } : {}), ...(themeFromSlug ? { themeFromSlug } : {}), ...(assetHead ? { assetHead } : {}) };
+  summaryCache.set(file, read);
+  return read;
+}
+
+/**
+ * Read every new or changed board into the caches above, a yield after each: the server runs this
+ * in slices first, so the list and the design state that follow find every board already read.
+ */
+export function* warmWhiteboards(root: string): Steps<void> {
+  for (const { slug, file } of boardFiles(root)) {
+    try {
+      const { role, kind } = boardSummary(slug, file, statSync(file)).summary;
+      if ((role && role !== 'asset') || kind) whiteboardRev(root, slug);
+    } catch { /* gone meanwhile: the list skips it too */ }
+    yield;
+  }
+}
+
+/** A Studio asset board's frontmatter as the last list read it, or null when its file moved since (never change it). */
+export function assetFrontmatter(root: string, slug: string): Record<string, unknown> | null {
+  const file = boardFileOf(root, slug);
+  const hit = summaryCache.get(file);
+  if (!hit?.assetHead) return null;
+  try {
+    const st = statSync(file);
+    return st.mtimeMs === hit.mtimeMs && st.ctimeMs === hit.ctimeMs && st.size === hit.size ? hit.assetHead : null;
+  } catch { return null; }
+}
+
+/** The path {@link resolveWhiteboardPath} gives a listed board, without its checks: a cache key only. */
+function boardFileOf(root: string, slug: string): string {
+  return resolve(whiteboardsDir(root), slug, `${slug}${BOARD_SUFFIX}`);
+}
+
 /** What a list row reads out of the board's bytes; the rest comes from the folder and a stat. */
 type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elements' | 'corrupt' | 'group' | 'kind' | 'role'>;
 
@@ -343,7 +377,20 @@ type BoardSummaryBody = Pick<WhiteboardSummary, 'name' | 'description' | 'elemen
  * biggest board the price of every refresh. A write changes the mtime, so a changed board is
  * always parsed again.
  */
-const summaryCache = new Map<string, { mtimeMs: number; size: number; summary: BoardSummaryBody; designRefs: Record<string, string[]>; themeFrom?: BoardThemeFrom; themeFromSlug?: string }>();
+const summaryCache = new Map<string, CachedSummary>();
+
+interface CachedSummary {
+  mtimeMs: number;
+  /** The change time, asked of {@link assetHead} only: a same-size edit that kept its mtime is still seen. */
+  ctimeMs: number;
+  size: number;
+  summary: BoardSummaryBody;
+  designRefs: Record<string, string[]>;
+  themeFrom?: BoardThemeFrom;
+  themeFromSlug?: string;
+  /** A Studio asset board's frontmatter: the Library reads its `studio` block from here. */
+  assetHead?: Record<string, unknown>;
+}
 
 /** A board whose name says it holds the theme and the parts (used only when no board is named by `theme-from`). */
 const SYSTEM_NAME = /(^|-)(system|sistem|design-system|tasarim-sistemi|components|bilesenler|bilesenleri|tema|theme)(-|$)/;
@@ -414,14 +461,12 @@ export interface BoardThemeFrom { slug: string; cards: number }
 /**
  * Every board's library references, from the list's rev-keyed summary cache (D14): a board that
  * did not change since the last list is not read again. Never part of the list rows themselves.
+ * `rows`: a list taken in this same tick, so it is not walked again.
  */
-export function boardDesignRefs(root: string): BoardDesignRefs[] {
+export function boardDesignRefs(root: string, rows: readonly WhiteboardSummary[] = listWhiteboards(root)): BoardDesignRefs[] {
   const out: BoardDesignRefs[] = [];
-  const rows = listWhiteboards(root);
-  const files = new Map(boardFiles(root).map((b) => [b.slug, b.file]));
   for (const row of rows) {
-    const file = files.get(row.slug);
-    const hit = file ? summaryCache.get(file) : undefined;
+    const hit = summaryCache.get(boardFileOf(root, row.slug));
     if (hit && (Object.keys(hit.designRefs).length || hit.themeFrom || hit.themeFromSlug)) out.push({ slug: row.slug, name: row.name, refs: hit.designRefs, ...(hit.themeFrom ? { themeFrom: hit.themeFrom } : {}), ...(hit.themeFromSlug ? { themeFromSlug: hit.themeFromSlug } : {}) });
   }
   return out;
