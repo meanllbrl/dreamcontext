@@ -15,7 +15,7 @@ import type { AgentFace } from '../../../../src/lib/agents/figure.js';
 
 export type ThreadEntryKind = 'system' | 'agent' | 'user';
 export type ThreadHandoffEvent = 'queued' | 'on-it' | 'answered' | 'refused';
-export type ThreadPostKind = 'report' | 'announcement' | 'needs-yes' | 'routine';
+export type ThreadPostKind = 'report' | 'announcement' | 'routine';
 export type ThreadPostPriority = 'normal' | 'priority';
 export type HandoffIntent = 'job' | 'fyi';
 
@@ -205,14 +205,6 @@ export function targetsPath(ref: string): string {
 // ─── Labels ─────────────────────────────────────────────────────────────────
 
 export type Translate = (key: string) => string;
-
-/** The one kind a post names under it: "Needs your yes" (it asks him something) while it is open;
- *  once closed, how it closed ("You answered", "Closed by your newer answer"). "Report",
- *  "Announcement" and "Routine" say nothing he can act on: no label (owner review, 16 Dec). */
-export function kindLabel(kind: ThreadPostKind | null, t: Translate, state: QuestionState = 'open'): string | null {
-  if (kind !== 'needs-yes') return null;
-  return t(state === 'open' ? 'threads.kind.needs-yes' : `threads.question.${state}`);
-}
 
 /** The author's "from" words beside the name: the project, "<project> team" for a member, and
  *  "Global team" for a global agent (drawing 2). */
@@ -786,56 +778,6 @@ export function phoneChannelChips(summary: UnreadSummary | undefined, allLabel: 
     { key: 'all', label: allLabel, ...(all > 0 ? { count: all } : {}) },
     ...channels.map((c) => ({ key: c.id, label: channelDisplay(c.name), ...(c.unread > 0 ? { count: c.unread } : {}) })),
   ];
-}
-
-/** Where a question to him stands. `answered`: he said something under it. `passed`: he answered a
- *  newer question of the same routine agent, so this one is not asked again. */
-export type QuestionState = 'open' | 'answered' | 'passed';
-
-/**
- * Every needs-yes post an agent wrote, with where it stands: THE one rule the home's rows, the thread's Yes / No bar, the mark on the
- * post and the mark on the agent's row all read, on the phone and the Mac, so an answer closes a
- * question everywhere at once.
- *
- * Which older questions a newer answer closes (owner 23 Dec): only a ROUTINE's (a scheduled run's),
- * and only of the same agent in the same project (`fromId`: Doc's night and morning runs are one
- * Doc). A routine asks again with fresh facts, so his newest word is the one that holds. A post an
- * agent wrote from a session (a Super's, a member's own) is a question of its own: it stays open
- * until he answers that one. A newer question he has NOT answered closes nothing. A closed question
- * stays readable on its post, which says how it closed.
- *
- * `posts` must be the whole feed, not a filtered slice (the newer answer may be outside it).
- * `answered`: the ones he just answered, before the feed catches up.
- */
-export function questionStates(posts: readonly FeedPost[], answered: ReadonlySet<string> = new Set()): Map<string, QuestionState> {
-  const out = new Map<string, QuestionState>();
-  const asks = posts.filter((p) => p.postKind === 'needs-yes' && p.author.kind !== 'owner');
-  const latest = new Map<string, string>();
-  for (const p of asks) {
-    const his = answered.has(p.ref) || (p.said ?? []).some((s) => s.kind === 'owner')
-      || p.replies.some((r) => !isHidden(r) && r.author.kind === 'owner');
-    out.set(p.ref, his ? 'answered' : 'open');
-    if (!his || p.source !== 'run') continue;
-    const who = fromId(p).id;
-    if (p.at > (latest.get(who) ?? '')) latest.set(who, p.at);
-  }
-  for (const p of asks) {
-    if (out.get(p.ref) === 'open' && p.source === 'run' && p.at < (latest.get(fromId(p).id) ?? '')) out.set(p.ref, 'passed');
-  }
-  return out;
-}
-
-/** Does this post still wait on him (an archived channel's never asks)? */
-export function stillAsks(post: FeedPost, states: ReadonlyMap<string, QuestionState>): boolean {
-  return !post.channelArchived && states.get(post.ref) === 'open';
-}
-
-/**
- * Every question still waiting on him among `posts`, newest first: the rows of the phone home's
- * "Needs your yes" section. `states` come from the whole feed ({@link questionStates}).
- */
-export function openQuestions(posts: readonly FeedPost[], states: ReadonlyMap<string, QuestionState> = questionStates(posts)): FeedPost[] {
-  return posts.filter((p) => stillAsks(p, states)).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
 
 // ─── The drawer row ─────────────────────────────────────────────────────────

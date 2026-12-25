@@ -17,8 +17,7 @@ import {
   threadsLines, threadsReplyCount,
   type ChannelSummary, type FeedPost,
 } from './threadsModel';
-import { replyRoute, superInstead, yesNoMeans } from './phoneThreadsModel';
-import './ThreadPanel.css';
+import { replyRoute } from './phoneThreadsModel';
 
 /**
  * The thread panel (plan threads, W2; drawings 3 and 4): "Thread # channel", the post, the
@@ -32,7 +31,7 @@ import './ThreadPanel.css';
  * no one here, or any `@word` while the targets are not loaded, stops the send with a note and
  * keeps the draft: a name never falls through to the author.
  */
-export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone = false, project = null, width, edge, over = false, seed = null, focusBox = false, ask = null, onAnswered }: {
+export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone = false, project = null, width, edge, over = false, seed = null, focusBox = false }: {
   threadRef: string;
   /** The project on screen, for a post that names none. */
   project?: string | null;
@@ -51,11 +50,6 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
   /** Opened to answer (a swipe, the menu's Reply): THIS thread's box takes the focus as it mounts,
    *  inside the gesture itself, or iOS keeps the keyboard down. */
   focusBox?: boolean;
-  /** The post as the feed holds it, while it still waits on his yes (the phone): Yes and No stand
-   *  over the box, and go to the right one before the thread itself has loaded. */
-  ask?: FeedPost | null;
-  /** The server took his words under this post. */
-  onAnswered?: (ref: string) => void;
 }) {
   const { t } = useI18n();
   const detailQ = useThreadDetail(threadRef);
@@ -100,12 +94,10 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
 
   // Who a reply that names no one reaches is the SERVER's answer (`replyTo`), never guessed here. One
   // case is named outright on the phone: a post with no real agent behind it, under which he gave no
-  // other agent a job, is answered by its project's Super. Yes and No do not wait for the answer: a
-  // question that still asks has no word of his under it, so no agent of his either.
+  // other agent a job, is answered by its project's Super.
   const served = targetsQ.data?.replyTo ?? null;
-  const named = post ?? ask;
-  const route = phone && named && !ask ? replyRoute(named, targetsQ.data) : null;
-  const to = phone && named && ask ? superInstead(named, served) : route?.to;
+  const route = phone && post ? replyRoute(post, targetsQ.data) : null;
+  const to = route?.to;
   const replyTo = to ? targetsQ.data?.targets.find((r) => r.target === to) ?? null : served;
   const who = replyTo?.name ?? post?.author.name ?? '';
 
@@ -132,7 +124,6 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
       if (m) quoteIntoThread(threadRef, m.who, m.at, text);
     },
   }), [said, threadRef]);
-  const asked = useMemo(() => (phone && post?.postKind === 'needs-yes' ? yesNoMeans(post.body) : null), [phone, post]);
 
   return (
     <aside ref={panelRef} className="th-thread" data-testid="threads-thread-panel" aria-label={t('threads.panel.title')} style={width ? { width } : undefined} data-over={over ? 'true' : undefined} data-composer-pane={phone ? undefined : ''}>
@@ -166,13 +157,11 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
               author={author}
               at={hhmm(post.at)}
               title={post.titleInBody ? undefined : post.title}
-              body={asked ? asked.rest : post.body}
-              means={asked}
+              body={post.body}
               attachedProject={post.attachedIn}
               mentions={mentions.rows}
               files={post.files}
               priority={post.priority === 'priority'}
-              asks={post.postKind === 'needs-yes'}
             />
             {count > 0 && (
               <div className="th-rcount" data-testid="threads-thread-count">
@@ -226,8 +215,8 @@ export function ThreadsThreadPanel({ threadRef, channels, onClose, onGone, phone
       <JumpToLatest shown={!follow.atBottom} below={follow.unseen} testId="threads-thread-jump" onClick={follow.jump} />
       </div>
       <ThreadSendBox place={{ ref: threadRef }} project={post ? post.project || project : null} scratchId={`threads:${threadRef}`} title={post?.author.name ?? ''}
-        mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={to} holds={route?.holds} ask={!!ask} onAnswered={onAnswered}
-        placeholder={ask ? t('threads.yes.own') : replyTo ? t('threads.panel.replyTo').replace('{name}', replyTo.name) : t(phone ? 'threads.panel.placeholderShort' : 'threads.panel.placeholder')}
+        mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={to} holds={route?.holds}
+        placeholder={replyTo ? t('threads.panel.replyTo').replace('{name}', replyTo.name) : t(phone ? 'threads.panel.placeholderShort' : 'threads.panel.placeholder')}
         onRecent={() => setRecentKey((k) => k + 1)} testId="threads-composer">
         {targetsQ.isError && <TargetsError onRetry={retryTargets} />}
       </ThreadSendBox>

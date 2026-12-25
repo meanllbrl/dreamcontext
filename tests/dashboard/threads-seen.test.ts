@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SEEN_DWELL_MS, SEEN_FLUSH_MS, SEEN_RETRIES, SEEN_RETRY_MS, SEEN_STEPS, SeenBatcher, inViewEnough } from '../../dashboard/src/hooks/useSeenPosts.js';
-import { feedInFront, firstUnreadRef, isNewView, kindLabel, streamItems, unreadSignature, withSeenCounted, withSeenHeld, type FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
+import { feedInFront, firstUnreadRef, isNewView, streamItems, unreadSignature, withSeenCounted, withSeenHeld, type FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (rel: string) => readFileSync(join(here, '../../dashboard/src', rel), 'utf8');
@@ -199,14 +199,5 @@ describe('the mark clears the moment a row is seen (owner 2026-12-16, "okunduğu
     const src = readFileSync(join(here, '..', '..', 'dashboard', 'src', 'hooks', 'useThreads.ts'), 'utf8');
     expect(src).toMatch(/onMutate: \(items\) => \{\s+const fresh = markSeenInCache\(qc, items\);/);
     expect(src).toMatch(/onError: \(\) => \{\s+void qc\.invalidateQueries\(\{ queryKey: \['threads', 'feed'\] \}\);/);
-  });
-});
-
-describe('a post names only the kind he can act on (owner review, 16 Dec)', () => {
-  it('"Needs your yes" stays; Report, Announcement and Routine say nothing', () => {
-    const t = (k: string) => k;
-    expect(kindLabel('needs-yes', t)).toBe('threads.kind.needs-yes');
-    for (const k of ['report', 'announcement', 'routine'] as const) expect(kindLabel(k, t)).toBeNull();
-    expect(kindLabel(null, t)).toBeNull();
   });
 });

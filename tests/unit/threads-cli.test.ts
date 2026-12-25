@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Command } from 'commander';
 import { registerThreadsCommand, buildPostBody, buildReplyBody, refusalLine, type SuperCaller } from '../../src/cli/commands/threads.js';
+import { threadsPostFields } from '../../src/cli/commands/automations.js';
 import { createProgram } from '../../src/cli/program.js';
 import { createAutomation } from '../../src/lib/automations/store.js';
 import { appendThreadEntry, readThread } from '../../src/lib/automations/threads.js';
@@ -191,6 +192,8 @@ describe('threads channels', () => {
 
 describe('body builders', () => {
   it('trims files and drops empty ones', () => {
+    expect(buildPostBody('T', { file: [], kind: 'needs-yes' })).toEqual({ body: { title: 'T', priority: 'normal' } });
+    expect(threadsPostFields({ title: 'T', kind: 'needs-yes' })).toEqual({ fields: { title: 'T' } });
     expect(buildPostBody('T', { file: [' a.md ', ''] })).toEqual({ body: { title: 'T', files: ['a.md'], priority: 'normal' } });
     expect(buildReplyBody(REF, 'x', [])).toEqual({ body: { ref: REF, text: 'x' } });
   });

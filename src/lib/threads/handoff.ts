@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { appendPostEntry, isContainedBrainRel, OWNER_POST_AUTHOR, prunePosts } from '../automations/threads.js';
-import { AutomationError } from '../automations/types.js';
+import { AutomationError, postKindOf, THREAD_POST_KINDS } from '../automations/types.js';
 import { formatRef, parseRef, resolvePostRef } from './ref.js';
 import { resolvePostChannel } from './channels.js';
 import { notifyPriorityPost } from './notify.js';
@@ -40,8 +40,6 @@ export const THREAD_BODY_MAX = 2000;
 export const LONG_REPORT = 'Long report: attach it with --file';
 export const TITLE_MAX = 140;
 export const GLOBAL_HOME_REFUSAL = 'Post from a project: your routines and project chats post here';
-const POST_KINDS = ['report', 'announcement', 'needs-yes', 'routine'] as const;
-type PostKind = typeof POST_KINDS[number];
 export type HandoffIntent = 'job' | 'fyi';
 
 export type Outcome =
@@ -114,11 +112,8 @@ export async function threadPostVerb(c: ThreadCaller, b: Record<string, unknown>
   const body = typeof b.body === 'string' ? b.body.replace(/\0/g, '').trim() : '';
   if (body.length > THREAD_BODY_MAX) return no(400, 'body_too_long', LONG_REPORT);
   const priority = b.priority === true || b.priority === 'priority' ? 'priority' : 'normal';
-  let postKind: PostKind | undefined;
-  if (b.kind !== undefined && b.kind !== null && b.kind !== '') {
-    if (!(POST_KINDS as readonly unknown[]).includes(b.kind)) return no(400, 'invalid_args', `--kind is one of ${POST_KINDS.join(', ')}`);
-    postKind = b.kind as PostKind;
-  }
+  const postKind = postKindOf(b.kind);
+  if (postKind === null) return no(400, 'invalid_args', `--kind is one of ${THREAD_POST_KINDS.join(', ')}`);
   const root = c.who.contextRoot;
   const files = cleanFiles(b.files, root);
   if ('error' in files) return no(400, 'invalid_files', files.error);

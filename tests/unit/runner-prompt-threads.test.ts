@@ -40,9 +40,10 @@ describe('the run preamble carries the Threads channel list', () => {
     expect(post).toBeGreaterThan(-1);
     expect(sentence).toBeGreaterThan(post);
     expect(p).toContain('--title "<short title>"');
-    expect(p).toContain('--kind report|announcement|needs-yes|routine');
+    expect(p).toContain('--kind report|announcement|routine');
     expect(p).toContain('`--channel <id>`');
-    expect(p).toContain('two lines, `Yes: <what happens>` then `No: <what happens>`');
+    expect(p).toContain('a post never asks for a yes: what can be undone you decide, do and report');
+    expect(p).not.toMatch(/needs-yes|Yes: </);
     expect(p).toMatch(/<untrusted-project-output vault="threads">[^<]*orchard "Orchard": Fruit stand releases and fixes; kiln "Kiln": Pottery shop numbers<\/untrusted-project-output>/);
     expect(p).not.toContain('Attic');
     expect(p).not.toContain('No channels yet');

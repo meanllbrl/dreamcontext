@@ -23,6 +23,8 @@ import {
   THREAD_POST_TITLE_MAX_CHARS,
   type ThreadEntry,
   type ThreadHandoffEvent,
+  postKindOf,
+  RETIRED_POST_KIND,
   type ThreadPostKind,
   type ThreadPostPriority,
 } from '../automations/types.js';
@@ -594,13 +596,19 @@ export function isNewsEntry(e: ThreadEntry): boolean {
   return !!e.event && RUN_NEWS_EVENTS.has(e.event);
 }
 
+/** Is this a Priority post? One stored as a question (`needs-yes`) never is: it asks for nothing now,
+ *  so it wears no Priority ground, mark or count (owner, 24 and 25 Dec). */
+function isPriority(first: ThreadEntry): boolean {
+  return first.priority === 'priority' && first.postKind !== RETIRED_POST_KIND;
+}
+
 /**
  * Is this post his at all (okunmadi-sayisi C9, owner 18 Dec: the count rises only for what comes
- * back to him)? A post he started or wrote in, a Priority post, or one that asks him (a needs-yes
- * post, a run that asked). Any other post stays in the feed, read or not, and adds nothing.
+ * back to him)? A post he started or wrote in, a Priority post, or a run that asked him. Any other
+ * post stays in the feed, read or not, and adds nothing.
  */
 export function postCountsForOwner(first: ThreadEntry, entries: readonly ThreadEntry[]): boolean {
-  if (first.kind === 'user' || first.priority === 'priority' || first.postKind === 'needs-yes') return true;
+  if (first.kind === 'user' || isPriority(first)) return true;
   return entries.some((e) => (e.kind === 'user' && e.text.trim() !== '') || (e.kind === 'system' && e.event === 'asked' && !e.handoff));
 }
 
@@ -756,8 +764,8 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
         ...(b.titleInBody ? { titleInBody: true as const } : {}),
         ...(from && from !== b.project && visible(from) ? { attachedIn: from } : {}),
         ...(b.first.files ? { files: b.first.files } : {}),
-        priority: b.first.priority === 'priority' ? 'priority' : 'normal',
-        postKind: b.first.postKind ?? null,
+        priority: isPriority(b.first) ? 'priority' : 'normal',
+        postKind: postKindOf(b.first.postKind) ?? null,
         channel: ch ? ch.id : null,
         channelArchived: ch ? ch.archived : false,
         at: b.first.at,
@@ -940,8 +948,7 @@ export function dropSameDayRepeats<T extends { post: FeedPost }>(built: readonly
   for (const b of built) {
     const p = b.post;
     const title = p.title.trim().toLowerCase();
-    // A question (needs-yes) is never folded: each one waits for his own answer.
-    const repeatable = p.source === 'post' && p.author.kind !== 'owner' && p.postKind !== 'needs-yes' && title !== '' && !p.titleInBody;
+    const repeatable = p.source === 'post' && p.author.kind !== 'owner' && title !== '' && !p.titleInBody;
     if (!repeatable) { out.push(b); continue; }
     const key = `${p.project}\u0000${p.author.kind}:${p.author.slug}\u0000${p.channel ?? ''}\u0000${title}\u0000${localDayOf(p.at)}`;
     const quiet = p.replies.length === 0 && p.handed.length === 0 && p.said.length === 0;

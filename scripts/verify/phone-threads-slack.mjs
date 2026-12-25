@@ -100,7 +100,7 @@ async function homeAndPlaces() {
   const noRow = 0; // every unread post in this fixture has a row
   check("the badges add up to the tab's count", (await badges(page)) === (await tabCount(page)) - noRow, `${await badges(page)} / ${await tabCount(page)}`);
   check('a channel post counts on its channel only', (await page.locator(`${id('threads-channel-growth')} .th-hbadge`).innerText()) === '2' && (await page.locator(`${id('threads-dm-member:nightly-digest@orchard')} .th-hbadge`).count()) === 0);
-  check('a waiting agent wears "Needs your yes" (14)', /Needs your yes/.test(await page.locator(id('threads-dm-super@orchard')).innerText()));
+  check('nothing asks for a yes: no label, no section, no buttons', await noYes(page));
   await fits(page, 'home');
   await app.shot(page, 'result-1-home');
 
@@ -293,129 +293,69 @@ async function homeControls() {
   await page.context().close();
 }
 
-/** The questions that wait on him (soru-1, soru-2): plain rows on the home, answered in the post. */
-async function questions(scheme) {
+/** No "Needs your yes" and no Yes / No button anywhere on the page. */
+const noYes = (page) => page.evaluate(() => !/Needs your yes/i.test(document.body.innerText)
+  && ![...document.querySelectorAll('button')].some((b) => /^(yes|no)$/i.test(b.textContent.trim())));
+
+/** A post an agent once wrote as a question is an ordinary post (owner 25 Dec): its words whole, the plain box. */
+async function oldQuestion(scheme) {
   const page = await ready(Q, { scheme });
   await page.locator(id('threads-section-dms')).waitFor();
   await settle();
-  console.log(`\n· the questions that wait on him, ${scheme}`);
-  const sec = page.locator(id('threads-section-asks'));
-  const rows = page.locator(id('threads-ask'));
-  const bar = page.locator(id('threads-ask-bar'));
+  console.log(`\n· an old question, ${scheme}`);
   const input = page.locator(`${id('threads-composer')} .chat-cmp-input`);
-  const open = async (i) => { await rows.nth(i).tap(); await page.locator(id('threads-thread-post')).waitFor(); await settle(); };
-  const home = async () => { await back(page, 'thread'); await settle(); };
-  const texts = await rows.allInnerTexts();
-  check('two waiting: two rows, the newest first', texts.length === 2 && /9\.99/.test(texts[0]) && /10% of new users/.test(texts[1]), texts.join(' | '));
-  check('…each says who, where and when', /#growth\s+· \d/.test(texts[0]) && /#design\s+· /.test(texts[1]));
-  check('the section says how many, first under the tiles, with no button in it', /Needs your yes\s*2/.test(await sec.innerText()) && (await page.evaluate(() => document.querySelector('.th-tiles').nextElementSibling.getAttribute('data-testid'))) === 'threads-section-asks' && (await page.locator('.th-home .pg-filter-chip').count()) === 0);
-  await fits(page, 'home with questions');
-  await app.shot(page, `result-soru-1-home-${scheme}`);
-
-  await open(1);
-  check('a post that did not say what Yes and No bring draws no such lines', (await page.locator(id('threads-means')).count()) === 0 && (await bar.count()) === 1);
-  await app.shot(page, `result-soru-5-no-meanings-${scheme}`);
-  await home();
-  await open(0);
-  check('a press opens the post: its words, what Yes and No bring, the two answers', /ran 14 days/.test(await page.locator(id('threads-thread-post')).innerText()) && (await page.locator(`${id('threads-means')} dd`).allInnerTexts()).join('|') === '9.99 goes live in both markets.|the price goes back tomorrow at 09:00.' && (await bar.locator('button').allInnerTexts()).join('|') === 'Yes|No');
-  const lines = await page.evaluate(() => [...document.querySelectorAll('.th-means > div')].map((row) => {
-    const top = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects()[0].top; };
-    const one = [...row.querySelectorAll('div')].filter((d) => parseFloat(getComputedStyle(d).borderBottomWidth) > 0 || parseFloat(getComputedStyle(d).paddingTop) > 0).length;
-    return { inner: one, off: Math.abs(top(row.querySelector('dt')) - top(row.querySelector('dd p'))), high: Math.round(row.getBoundingClientRect().height) };
-  }));
-  check('…each on one row, level with its Yes or No, one hairline under it', lines.length === 2 && lines.every((l) => l.inner === 0 && l.off < 2 && l.high <= 72), JSON.stringify(lines));
-  check('…those lines are not said twice', !/Yes:|No:/.test(await page.locator(id('threads-thread-post')).innerText()));
-  check('the box asks for his own answer', /Or write your own answer/.test(await input.getAttribute('placeholder') ?? ''), await input.getAttribute('placeholder'));
-  const ground = await page.locator(id('threads-thread-post')).evaluate((e) => { const c = getComputedStyle(e); return `${e.dataset.priority} ${c.backgroundColor} ${c.boxShadow}`; });
-  check('a Priority question lies flat: no orange ground, no orange edge', ground === 'true rgba(0, 0, 0, 0) none', ground);
-  const file = page.locator(`${id('threads-thread-post')} ${id('answer-file-page')}`);
-  const tall = Math.round((await file.boundingBox())?.height ?? 0);
-  check('its page is one row that names it, with no preview box', /price-test\.html\s+Report/.test(await file.innerText()) && tall >= 44 && tall <= 72 && (await page.locator(`${id('threads-thread-post')} ${id('chat-present-preview')}`).count()) === 0, `${tall}`);
-  await fits(page, 'a question');
-  await app.shot(page, `result-soru-2-post-${scheme}`);
-
-  await file.tap();
-  const close = page.locator('.chat-slideover-close');
-  check('…and a press opens the page', await close.waitFor({ timeout: 9000 }).then(() => true, () => false));
-  await close.tap();
-  await close.waitFor({ state: 'detached', timeout: 4000 });
+  check('the home: nothing asks for a yes, Unread DMs or Channels follow the tiles', await noYes(page) && /^threads-section-(unread|channels)$/.test(await page.evaluate(() => document.querySelector('.th-tiles').nextElementSibling.getAttribute('data-testid'))));
+  await app.shot(page, `result-evet-hayir-home-${scheme}`);
+  await page.locator(id('threads-channel-growth')).tap();
+  await page.locator(id('threads-place')).waitFor();
   await settle();
-
-  await page.evaluate(() => { window.__failSay = true; });
-  await bar.locator(id('threads-ask-yes')).tap();
-  const kept = page.locator(`${id('threads-composer')} ${id('pending-voice')}`);
-  await kept.waitFor({ timeout: 9000 });
-  check('a Yes that did not go says why, and the two answers stay', /didn't send/.test(await kept.innerText()) && (await bar.locator(id('threads-ask-no')).isEnabled()));
-  await app.shot(page, `result-soru-4-not-sent-${scheme}`);
-  await home();
-  check('…its row stays on the home', (await rows.count()) === 2);
-  await open(0);
-  await bar.locator(id('threads-ask-no')).tap();
-  await kept.nth(1).waitFor({ timeout: 9000 });
-  check('…a No pressed after it stands beside it, the Yes does not vanish', (await page.locator(`${id('threads-composer')} ${id('held-words')}`).allInnerTexts()).map((x) => x.trim()).join('|') === 'Yes|No', await kept.allInnerTexts().then((l) => l.join(' | ')));
-  await kept.nth(1).locator(id('pending-voice-remove')).tap();
-  await kept.nth(1).waitFor({ state: 'detached' });
-  await page.evaluate(() => { window.__failSay = false; window.__sayHeld = ['Yes']; });
-  await input.fill('A draft of mine');
-  await bar.locator(id('threads-ask-yes')).tap();
-  await sleep(200);
-  check('on its way: neither answer can be pressed again', (await bar.locator('button:disabled').count()) === 2 && (await kept.count()) === 0);
-  await page.evaluate(() => { window.__sayHeld = []; });
-  await bar.waitFor({ state: 'detached', timeout: 9000 });
+  check('its channel: nothing asks for a yes', await noYes(page));
+  await page.locator(id('threads-post')).filter({ hasText: 'Raise the trial price' }).tap();
+  await page.locator(id('threads-thread-post')).waitFor();
+  await settle();
+  const words = await page.locator(id('threads-thread-post')).innerText();
+  check('its thread: every word as written, no buttons', await noYes(page) && /Yes: 9\.99 goes live/.test(words) && /No: the price goes back/.test(words));
+  const ground = await page.locator(id('threads-thread-post')).evaluate((e) => { const c = getComputedStyle(e); return `${c.backgroundColor} ${c.boxShadow}`; });
+  check('it lies plain: no orange ground, no orange edge', ground === 'rgba(0, 0, 0, 0) none', ground);
+  check('the box is the ordinary one', /^Reply/.test(await input.getAttribute('placeholder') ?? ''), await input.getAttribute('placeholder'));
+  await fits(page, 'an old question');
+  await app.shot(page, `result-evet-hayir-post-${scheme}`);
+  await send(page, 'threads-composer', 'Go live in one market first');
   await page.locator(id('threads-thread-owner')).waitFor({ timeout: 9000 });
   const said = await page.evaluate(() => window.__said);
-  check('one Yes went, under that post, as a job', said.length === 1 && said[0].ref === 'orchard:p-price' && said[0].text === 'Yes' && said[0].intent === 'job' && !!said[0].sayId, JSON.stringify(said));
-  check('…what he was writing is still in the box', (await input.inputValue()) === 'A draft of mine');
-  await input.fill('');
-  check('…his answer stands under the post with where it went, the box is the plain one', (await page.locator(id('threads-handed-line')).count()) === 1 && /^Reply/.test(await input.getAttribute('placeholder') ?? ''));
-  await page.evaluate(() => document.activeElement?.blur());
-  await sleep(300);
-  const slid = await page.evaluate(() => [...document.querySelectorAll('.pg-home, .threads-window, .th-layer')].filter((e) => e.scrollTop !== 0).map((e) => `${e.className} ${e.scrollTop}`));
-  check('…and the screen stands where it stood', slid.length === 0, slid.join(' | '));
-  await app.shot(page, `result-soru-3-answered-${scheme}`);
-  await home();
-  check('…and its row left the home', (await rows.count()) === 1 && /10% of new users/.test(await rows.innerText()));
-
-  await open(0);
-  await send(page, 'threads-composer', 'Only 5%, and tell me on Friday');
-  check('his own words close a question too', await bar.waitFor({ state: 'detached', timeout: 9000 }).then(() => true, () => false) && (await page.evaluate(() => window.__said.at(-1)))?.ref === 'orchard:p-onboard');
-  await home();
-  check('nothing waits: no section', (await sec.count()) === 0);
-  await page.reload();
-  await page.locator(id('threads-section-dms')).waitFor({ timeout: 20_000 });
+  check('his answer goes under it as an ordinary reply', said.length === 1 && said[0].ref === 'orchard:p-price' && said[0].text === 'Go live in one market first' && said[0].intent === 'job', JSON.stringify(said));
   await page.context().close();
+
+  const mac = await app.page('view=mac&slack=1&live=1', { width: 1440, height: 900, touch: false, scheme });
+  const post = mac.locator(id('threads-post'), { hasText: 'Raise the trial price' });
+  await post.first().waitFor({ timeout: 60_000 });
+  await post.first().click({ position: { x: 200, y: 12 } });
+  await mac.locator(id('threads-thread-post')).waitFor();
+  await sleep(2500);
+  check('the Mac: the feed and the thread ask for no yes', await noYes(mac) && /No: the price goes back/.test(await mac.locator(id('threads-thread-post')).innerText()));
+  await app.shot(mac, `result-evet-hayir-mac-${scheme}`);
+  await mac.context().close();
 }
 
-/** An answer nobody heard back about (a lost answer, no signal) is never taken twice, and says so. */
+/** An answer nobody heard back about (the server took it, its reply was lost) is never taken twice. */
 async function lostAnswer() {
   const page = await ready(Q);
   await page.locator(id('threads-section-dms')).waitFor();
   await settle();
   console.log('\n· an answer that was not heard of');
-  const bar = page.locator(id('threads-ask-bar'));
-  const yes = bar.locator(id('threads-ask-yes'));
   const kept = page.locator(`${id('threads-composer')} ${id('pending-voice')}`);
-  const count = () => page.evaluate(() => ({ taken: window.__said.length, ids: [...(window.__sayIds ?? [])] }));
-  await page.locator(id('threads-ask')).nth(0).tap();
-  await bar.waitFor();
+  const retry = kept.locator(id('pending-voice-retry'));
+  await page.evaluate(() => window.__open({ kind: 'post', ref: 'orchard:p-price' }));
+  await page.locator(id('threads-thread-post')).waitFor();
   await settle();
-  await page.evaluate(() => { window.__failSay = true; });
-  await page.context().setOffline(true);
-  await yes.tap();
-  check('no signal: it says so at once, and Yes can be pressed again', await kept.waitFor({ timeout: 4000 }).then(() => true, () => false) && /didn't send/.test(await kept.innerText()) && (await yes.isEnabled()));
-  await page.context().setOffline(false);
-  await page.evaluate(() => { window.__failSay = false; window.__loseSay = true; window.__feedDown = true; });
-  await yes.tap();
-  await page.waitForFunction(() => (window.__sayIds ?? []).length === 1, null, { timeout: 9000 }).catch(() => {});
-  await kept.waitFor({ timeout: 9000 });
-  check('taken, but the answer was lost: it still waits, once', (await kept.count()) === 1 && (await count()).taken === 1, JSON.stringify(await count()));
+  await page.evaluate(() => { window.__loseSay = true; window.__feedDown = true; });
+  await send(page, 'threads-composer', 'One market first');
+  check('taken, but the answer was lost: it waits, once', await kept.waitFor({ timeout: 9000 }).then(() => true, () => false) && (await kept.count()) === 1);
   await page.evaluate(() => { window.__loseSay = false; });
-  await yes.tap();
-  await bar.waitFor({ state: 'detached', timeout: 9000 });
-  const end = await count();
-  check('Yes pressed again is the same message: taken once, one id', end.taken === 1 && end.ids.length === 2 && new Set(end.ids).size === 1, JSON.stringify(end));
-  check('…and nothing is left above the box', (await kept.count()) === 0);
-  await page.evaluate(() => { window.__feedDown = false; });
+  await retry.tap();
+  await kept.waitFor({ state: 'detached', timeout: 9000 });
+  const end = await page.evaluate(() => ({ taken: window.__said.length, ids: [...(window.__sayIds ?? [])] }));
+  check('Try again is the same message: taken once, one id', end.taken === 1 && end.ids.length === 2 && new Set(end.ids).size === 1, JSON.stringify(end));
   await page.context().close();
 }
 
@@ -796,13 +736,13 @@ async function statesAndSizes() {
 
 try {
   if (macOnly) await macShots();
-  else if (asksOnly) await whole([questions('dark'), questions('light'), lostAnswer()]);
+  else if (asksOnly) await whole([oldQuestion('dark'), oldQuestion('light'), lostAnswer()]);
   else if (notSentOnly) await whole([longNotSent(), agentGone()]);
   else if (durableOnly) await whole([survivesReload(), neverComesBack()]);
   else if (boxOnly) await whole([boxKeepsItsPost()]);
   // Independent walks, each in its own browser context.
   else {
-    await whole([homeAndPlaces(), questions('dark'), questions('light'), lostAnswer(), homeControls(), sendsAndVisits(), boxKeepsItsPost(), statesAndSizes()]);
+    await whole([homeAndPlaces(), oldQuestion('dark'), oldQuestion('light'), lostAnswer(), homeControls(), sendsAndVisits(), boxKeepsItsPost(), statesAndSizes()]);
     await macShots();
     // The failed feed of `fail=feed` is a 500 the page logs itself.
     const real = app.errors.filter((e) => !/status of 500/.test(e));
