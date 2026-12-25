@@ -239,7 +239,8 @@ describe('writeOwnerTurn: every call names its source', () => {
   it('every server-built user frame goes through serverBuiltFrame with its origin', () => {
     const built = codeLines(AGENT_CHAT).filter((l) => l.includes('serverBuiltFrame(') && !l.includes('function serverBuiltFrame') && !l.includes('return serverBuiltFrame('));
     const origins = built.map((l) => /'(phone-mirror|telegram-injector|crew-server-turn|owner-receipt)'/.exec(l)?.[1]).sort();
-    expect(origins).toEqual(['crew-server-turn', 'owner-receipt', 'phone-mirror', 'telegram-injector']);
+    // Twice 'crew-server-turn': the Super's own child turn, and the notice after an earlier server's process was closed.
+    expect(origins).toEqual(['crew-server-turn', 'crew-server-turn', 'owner-receipt', 'phone-mirror', 'telegram-injector']);
     // No other server code builds a raw user frame Buffer for onWsMessage.
     expect(codeLines(AGENT_CHAT).filter((l) => /Buffer\.from\(JSON\.stringify\(\{ type: 'user'/.test(l))).toEqual([]);
   });
