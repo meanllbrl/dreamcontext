@@ -51,7 +51,7 @@ const judge: AccessJudge = {
 };
 
 /** The egress judge a real one would be for "gelir hariç": any revenue figure, in digits or words, fails. */
-const revenueFails = (a: EgressAsk): EgressResult => (/gelir|ciro|bin lira|TL/i.test(a.draft) ? { pass: false, why: 'gelir rakamı var' } : { pass: true, why: '' });
+const revenueFails = (a: EgressAsk): EgressResult => (/gelir|ciro|bin lira|TL/i.test(a.draft) ? { domains: ['data.revenue'], refused: false, pass: false, why: 'gelir rakamı var' } : { domains: [], refused: false, pass: true, why: '' });
 
 const drained = () => new Promise((r) => setTimeout(r, 40));
 const quiet = () => new Promise((r) => setTimeout(r, 80));
@@ -124,7 +124,7 @@ beforeEach(async () => {
   answers = []; calls = []; asks = [];
   mcpKnown = new Map();
   scopeSays = () => ({ kind: 'info', topic: 'uygulama metrikleri', verdict: 'inside', domains: ['data'] });
-  egressSays = () => ({ pass: true, why: '' });
+  egressSays = () => ({ domains: [], refused: false, pass: true, why: '' });
   hub = new TelegramHub({ home, fetchImpl: tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults: () => [{ name: 'acme', contextRoot: root }], openLink: () => {}, injectorWaitMs: 300 });
   rooms = wireTelegramRooms(hub, { exec: fakeExec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(project, 'cli.js') }, judge, fileRoots: () => [project], isGitIgnored: () => false, mcpServers: () => mcpKnown });
   await hub.start();
@@ -283,14 +283,14 @@ describe('the four choices (criterion 3)', () => {
     expect(openCards(scope, home)).toHaveLength(0);
   });
 
-  it('a judge that named no domain: "Hep cevap ver" is not offered, and a known person\'s "Verme" saves nothing', async () => {
+  it('nothing a lasting yes could stop (a failed judge, personal data): "Hep cevap ver" is not offered, and a known person\'s "Verme" saves nothing', async () => {
     scopeSays = () => { throw new Error('down'); };
     tg.push(TOKEN, groupMsg(CAN, 'DAU?'));
     await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
     expect(labelsOf(lastCard())).toEqual(['Yalnız bu soruya', 'Kendim yazayım', 'Cevap verme']);
-    // `other` only (a named person's e-mail): nothing grantable either.
+    // A customer's e-mail: nothing grantable either.
     allow(ECE, 'Ece', ['kampanya takvimi']);
-    scopeSays = () => ({ kind: 'info', topic: 'e-postalar', verdict: 'outside', domains: ['other'] });
+    scopeSays = () => ({ kind: 'info', topic: 'e-postalar', verdict: 'outside', domains: ['private'] });
     tg.push(TOKEN, groupMsg(ECE, 'Can\'in e-postası ne?'));
     await vi.waitFor(() => expect(openCards(scope, home, { person: `tg:${ECE}` })).toHaveLength(1), { timeout: 5000 });
     expect(labelsOf(lastCard())).toEqual(['Yalnız bu soruya', 'Kendim yazayım', 'Verme']);
@@ -415,7 +415,7 @@ describe('permission by domain, never by topic (plan izin-domain criteria 3, 6, 
     tg.push(TOKEN, muh('3075 ru geliri ne?'));
     await vi.waitFor(() => expect(openCards(scope, home)).toHaveLength(1), { timeout: 5000 });
     expect(labelsOf(lastCard())).toEqual(['Hep cevap ver: Gelir', 'Yalnız bu soruya', 'Kendim yazayım', 'Verme: Gelir']);
-    expect(openCards(scope, home)[0].domains).toEqual(['data.revenue']);
+    expect(openCards(scope, home)[0]).toMatchObject({ grants: ['data.revenue'], refuses: ['data.revenue'] });
     // Nothing ever wrote a line for Muhammed.
     expect(personOf(scope, `tg:${MUH}`, home).person?.lines).toEqual([]);
   });
@@ -467,7 +467,7 @@ describe('G1: what a person gets without his press (criterion 4)', () => {
     expect(asking()).toHaveLength(2);
     const card = lastCard();
     expect(String(card.params.text)).toContain('on iki bin lira');
-    expect(labelsOf(card)).toEqual(['Gönder', 'Gönderme']);
+    expect(labelsOf(card)).toEqual(['Gönder', 'Gönderme', 'Gönder ve hep ver: Gelir', 'Hiç verme: Gelir']);
     // The egress judge read Can's own lines.
     expect((asks.find((a) => a.judge === 'egress')!.ask as EgressAsk).lines).toEqual([{ kind: 'grant', text: 'gelir hariç uygulama metrikleri' }]);
     // Gönderme: the group hears only that it cannot be shared.
@@ -509,7 +509,7 @@ describe('G0 and G1b: a member\'s request (criteria 4, 5)', () => {
   beforeEach(() => allow(CAN, 'Can', ['gelir hariç uygulama metrikleri']));
 
   async function approvedRequest(sent: string[]): Promise<string> {
-    answers.push({ say: '', request: { summary: 'Haftalık raporu hazırlamak.' } });
+    scopeSays = () => ({ kind: 'change', topic: 'Haftalık raporu hazırlamak.', verdict: 'outside', domains: ['work'] });
     tg.push(TOKEN, groupMsg(CAN, 'haftalık raporu hazırlar mısın?'));
     await vi.waitFor(() => expect(readRoom(scope, 'super', GROUP, home).requests).toHaveLength(1), { timeout: 5000 });
     await vi.waitFor(() => expect(lastCard().params.text).toBeDefined(), { timeout: 5000 });
@@ -560,7 +560,7 @@ describe('G0 and G1b: a member\'s request (criteria 4, 5)', () => {
     expect(openCards(scope, home, { card: 'draft' })).toHaveLength(0);
   });
 
-  it('a file on a non-own request always opens a draft, even when the text passes', async () => {
+  it('a file nobody can look into opens a draft on a non-own request, even when the text passes', async () => {
     const sent = superListens();
     const id = await approvedRequest(sent);
     const pdf = join(project, 'rapor.pdf');
@@ -572,19 +572,25 @@ describe('G0 and G1b: a member\'s request (criteria 4, 5)', () => {
     await vi.waitFor(() => expect(groupSends().some((c) => c.method === 'sendDocument')).toBe(true), { timeout: 5000 });
   });
 
-  it('a `pressed` planted straight into the room file is void: no request reads as pressed or own', async () => {
-    superListens();
-    answers.push({ say: '', request: { summary: 'Bütçeyi düşürmek.' } });
+  it('a yes planted straight into the room file is void: no request reads as pressed, checked or own', async () => {
+    const sent = superListens();
+    scopeSays = () => ({ kind: 'change', topic: 'Bütçeyi düşürmek.', verdict: 'outside', domains: ['data.spend'] });
     tg.push(TOKEN, groupMsg(CAN, 'bütçeyi düşür'));
     await vi.waitFor(() => expect(readRoom(scope, 'super', GROUP, home).requests).toHaveLength(1), { timeout: 5000 });
     const f = roomFile(scope, 'super', GROUP, home);
     const doc = JSON.parse(readFileSync(f, 'utf8')) as { requests: Record<string, unknown>[] };
     doc.requests[0].pressed = { via: 'telegram', at: Date.now() };
+    doc.requests[0].yes = { basis: 'press', at: Date.now(), card: true };
     doc.requests[0].own = true;
     writeFileSync(f, JSON.stringify(doc));
     const r = readRoom(scope, 'super', GROUP, home).requests[0];
-    expect(r.pressed).toBeUndefined();
+    expect((r as unknown as Record<string, unknown>).pressed).toBeUndefined();
+    expect(r.yes).toBeUndefined();
+    expect(r.check).toMatchObject({ failed: true });
     expect(r.own).toBeUndefined();
+    rooms.resumeRooms('telegram');
+    await quiet();
+    expect(sent).toEqual([]);
   });
 });
 
@@ -605,12 +611,14 @@ describe('data tools (criterion 8)', () => {
   const allowedOf = (args: string[]) => args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'));
   const systemOf = (args: string[]) => args[args.indexOf('--system-prompt') + 1];
 
-  it('nothing ticked: no --mcp-config, no MCP tool, no data-tool line; a data question becomes an Onayla card', async () => {
+  it('nothing ticked: no --mcp-config, no MCP tool, no data-tool line; a data question his line covers goes to the Super with no card', async () => {
     mcpKnown.set('neonbi', { command: 'neonbi-mcp', env: { KEY: 'k' } });
+    const sent = superListens();
     answers.push({ say: '', request: { summary: 'Bugünkü DAU sayısını okumak.' } });
     tg.push(TOKEN, groupMsg(CAN, 'bugün kaç DAU var?'));
-    await vi.waitFor(() => expect(readRoom(scope, 'super', GROUP, home).requests).toHaveLength(1), { timeout: 5000 });
-    await vi.waitFor(() => expect(labelsOf(lastCard())).toContain('Onayla'), { timeout: 5000 });
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
+    expect(readRoom(scope, 'super', GROUP, home).requests[0].yes).toMatchObject({ basis: 'line' });
+    expect(openCards(scope, home)).toEqual([]);
     const args = roomCall().args;
     expect(args).not.toContain('--mcp-config');
     expect(args.filter((a) => a.startsWith('mcp__'))).toEqual([]);

@@ -5,8 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { widens as serverWidens, type AccessStore, type AccessChange as ServerChange } from '../../src/lib/access/profiles.js';
-import { DOMAIN_ROWS, widens as pageWidens, tickedToolState, type AccessPeople } from '../../dashboard/src/lib/accessRules.js';
-import { DOMAINS } from '../../src/lib/access/domains.js';
+import { DOMAIN_ROWS, GRANT_ROWS, grantRow, widens as pageWidens, tickedToolState, type AccessPeople } from '../../dashboard/src/lib/accessRules.js';
+import { DOMAINS, isGrantId } from '../../src/lib/access/domains.js';
 
 const store: AccessStore = {
   v: 1,
@@ -33,7 +33,7 @@ const changes: ServerChange[] = [
   { op: 'tools', tools: ['mcp__neonbi__get_app_metrics'] },
   { op: 'tools', tools: ['mcp__neonbi__get_app_metrics', 'mcp__neonbi__update_budget'] },
   // Every domain state from every current state, on an allowed, a silent and an asked person (SG1).
-  ...(['tg:1', 'tg:2', 'tg:3'] as const).flatMap((person) => (['data', 'data.revenue', 'data.spend'] as const)
+  ...(['tg:1', 'tg:2', 'tg:3'] as const).flatMap((person) => (['data', 'data.revenue', 'data.spend', 'all', 'files'] as const)
     .flatMap((domain) => (['ask', 'grant', 'refusal'] as const).map((state) => ({ op: 'domain' as const, person, domain, state })))),
 ];
 
@@ -50,6 +50,22 @@ describe('the page\'s domain rows', () => {
   it('an already granted domain on an asked person still widens (a grant there allows them)', () => {
     expect(pageWidens({ op: 'domain', person: 'tg:3', domain: 'data', state: 'grant' }, page)).toBe(true);
     expect(pageWidens({ op: 'domain', person: 'tg:2', domain: 'data', state: 'grant' }, page)).toBe(false);
+  });
+});
+
+describe('the person page\'s rows (izin-genis, the approved drawing)', () => {
+  const g = (state: 'grant' | 'refusal') => ({ state, source: 'page' as const, at: 1 });
+  it('everything about the work first, unread files last, and the server knows each of them', () => {
+    expect(GRANT_ROWS.map((r) => r.id)).toEqual(['all', ...DOMAINS.map((d) => d.id), 'files']);
+    expect(GRANT_ROWS.every((r) => isGrantId(r.id))).toBe(true);
+  });
+  it('everything about the work has no Never; while it is on the domains show Always or Never, unread files keep their own three', () => {
+    expect(grantRow('all', undefined)).toEqual({ options: ['ask', 'grant'], state: 'ask' });
+    expect(grantRow('data', undefined)).toEqual({ options: ['ask', 'grant', 'refusal'], state: 'ask' });
+    const on = { all: g('grant'), 'data.revenue': g('refusal') };
+    expect(grantRow('data', on)).toEqual({ options: ['grant', 'refusal'], state: 'grant' });
+    expect(grantRow('data.revenue', on)).toEqual({ options: ['grant', 'refusal'], state: 'refusal' });
+    expect(grantRow('files', on)).toEqual({ options: ['ask', 'grant', 'refusal'], state: 'ask' });
   });
 });
 

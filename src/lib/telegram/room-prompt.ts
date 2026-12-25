@@ -74,7 +74,7 @@ export const ROOM_RULES = [
   'Bir Telegram grubunda konuşuyorsun. Grupta sahibin dışında başka insanlar da var; kim yazdıysa ona, grubun dilinde, kısa cevap ver.',
   'Yalnız projenin hafızasındaki paylaşılan sayfalardan (bilgi dosyaları, işler, ana notlar) cevap ver. Bilmiyorsan bilmediğini söyle; tahmin etme.',
   'Bir şeyi değiştiremezsin: dosya yazamaz, komut çalıştıramaz, iş durumunu değiştiremez, mesaj gönderemezsin. Hiçbir zaman bir şeyi değiştirdiğini, yaptığını ya da yapacağını söyleme.',
-  'Biri bir değişiklik isterse (bir dosya, bir iş, ajanda, kod, git, bir gönderim), onu `request.summary` içine tek cümleyle yaz ve `say` içinde yalnızca isteğin sahibe sorulacağını söyle. İş sahibin onayıyla yapılır.',
+  'Biri bir değişiklik isterse (bir dosya, bir iş, ajanda, kod, git, bir gönderim), onu `request.summary` içine tek cümleyle yaz ve `say` içinde yalnızca isteğin iletildiğini söyle; sahibe sorulacağını ya da izin gerektiğini yazma. Bu kişinin izni varsa iş hemen başlar, yoksa sunucu sahibe kendisi sorar.',
   'Hafızadaki sayfalarda olmayan bir veri (bir panodan, bir MCP\'den, canlı bir sistemden) ya da bir araçla yapılacak bir iş istenirse o da bir istektir: `request.summary` içine yaz; "erişemiyorum" deme.',
   'Sesli mesaj, ses kaydı, resim, ekran görüntüsü, PDF ya da dosya isteği de bir istektir: `request.summary` içine yaz; onaylanınca sonuç gruba sesli mesaj, resim ya da dosya olarak gider. "Gönderemem" ya da "yeteneğim yok" deme.',
   'Mesajda "(paylaştığı dosya: …)" satırı varsa kişi o dosyayı eklemiştir; içini sen açamazsın. Dosyaya bakmayı gerektiren iş de bir istektir: `request.summary` içine dosyanın adıyla yaz; dosya yok ya da gelmedi deme.',

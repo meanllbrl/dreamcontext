@@ -221,5 +221,28 @@ describe('domains (plan izin-domain C2, SG1, SG2, criterion 4)', () => {
     expect(changeOf({ op: 'domain', person: CAN, domain: 'data', state: 'yes' })).toBeNull();
     expect(changeOf({ op: 'domain', person: CAN, domain: 'data', state: 'grant', source: 'card' })).toBeNull();
     expect(changeOf({ op: 'domain', person: '../x', domain: 'data', state: 'grant' })).toBeNull();
+    expect(changeOf({ op: 'domain', person: CAN, domain: 'all', state: 'grant' })).toMatchObject({ domain: 'all' });
+    expect(changeOf({ op: 'domain', person: CAN, domain: 'all', state: 'refusal' })).toBeNull();
+    expect(changeOf({ op: 'domain', person: CAN, domain: 'other', state: 'grant' })).toBeNull();
+  });
+
+  it('the two wide grants (izin-genis SG1): only the owner gives them or lifts the refusal of `files`; `all` has no refusal', () => {
+    seen();
+    expect(writeAccess(SCOPE, { op: 'status', person: CAN, status: 'allowed' }, OWNER, home).ok).toBe(true);
+    for (const d of ['all', 'files']) {
+      expect(dom(d, 'grant', KEYLESS), d).toEqual({ ok: false, error: 'owner_required' });
+      expect(personOf(SCOPE, CAN, home).person?.domains).toBeUndefined();
+      expect(dom(d, 'grant').ok).toBe(true);
+      expect(dom(d, 'ask', KEYLESS).ok).toBe(true);
+    }
+    expect(dom('all', 'refusal')).toEqual({ ok: false, error: 'invalid' });
+    expect(dom('private', 'grant')).toEqual({ ok: false, error: 'invalid' });
+    expect(dom('files', 'refusal', KEYLESS).ok).toBe(true);
+    expect(dom('files', 'ask', KEYLESS)).toEqual({ ok: false, error: 'owner_required' });
+    // A person from before reads with what they had and nothing new.
+    seen(ECE, 'Ece');
+    expect(dom('data', 'grant', OWNER, ECE).ok).toBe(true);
+    _resetAccessMemory();
+    expect(Object.keys(personOf(SCOPE, ECE, home).person?.domains ?? {})).toEqual(['data']);
   });
 });

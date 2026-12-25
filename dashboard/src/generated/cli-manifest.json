@@ -5646,7 +5646,7 @@
     },
     {
       "path": "super room say",
-      "desc": "Post the result of a group request the owner approved (its id is in the turn that brought it) to that group; again later for a follow-up (3 days); the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`",
+      "desc": "Post the result of a group or channel request (its id is in the turn that brought it) to that group; again later for a follow-up (3 days). Send it with its files, no question card first: the server checks what that person may get and holds the rest on the owner's draft card. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`",
       "args": [
         "<request>",
         "[text]"

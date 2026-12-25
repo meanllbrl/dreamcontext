@@ -47,7 +47,9 @@ describe('size: the point of the lean text', () => {
     // and the required --paths roots; `learn` refuses a new rule without them.
     // 8300 → 8400 (2026-12-23, panel-resim-kalitesi, actual 8,355): +82, pictures for him are taken at 2x
     // (1x files blurred on his Retina panel; most of those pictures are made by a child).
-    expect(LEAN.length).toBeLessThan(8400);
+    // 8400 → 8600 (2026-12-25, izin-genis C8): +212, the one message to a real person that is never
+    // asked first (`super room say`, the server checks), in the same words everywhere.
+    expect(LEAN.length).toBeLessThan(8600);
     expect(LEAN.length).toBeLessThan(CHAT_SURFACE_BRIEFING.length / 2);
     expect(LEAN).toContain(REF);
   });

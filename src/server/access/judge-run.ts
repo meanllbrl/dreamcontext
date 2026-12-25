@@ -1,8 +1,8 @@
 /**
  * Runs the two access judges (slack-izin-profili D10, G5): one `claude -p` each, in an EMPTY 0700
  * temp folder removed at once, with no tool, no settings, no MCP, no window token and no
- * agent-chat mark. 60 s each; a timeout, a failed spawn or an answer out of shape fails closed
- * (scope: outside; egress: fail).
+ * agent-chat mark. 60 s each; a timeout, a failed spawn or an answer out of shape is tried ONCE
+ * more (one hiccup is not a card), then it has failed: scope outside, egress to the owner.
  *
  * The judges are their own injected dependency of the room runner (never the room's `exec`), so a
  * test stubs them without touching the room agent's calls.
@@ -17,13 +17,14 @@ import { ensureSandbox } from '../../lib/claude-account-sandbox.js';
 import { chatSpawnAccount } from '../../lib/automations/account.js';
 import { AGENT_CHAT_ENV } from '../../lib/automations/types.js';
 import {
-  EGRESS_FAILED, EGRESS_SCHEMA, JUDGE_TIMEOUT_MS, SCOPE_FAILED, SCOPE_SCHEMA, egressSystem, egressUser, judgeArgs, parseEgress, parseScope, scopeSystem, scopeUser,
-  type EgressResult, type JudgeLine, type ScopeResult,
+  EGRESS_FAILED, EGRESS_SCHEMA, JUDGE_TIMEOUT_MS, SCOPE_FAILED, SCOPE_SCHEMA, egressSystem, egressUser, fileBlocks, judgeArgs, judgeInput, judgeRoom, parseEgress, parseScope, scopeSystem, scopeUser,
+  type EgressResult, type JudgeBlock, type JudgeFile, type JudgeLine, type ScopeResult,
 } from '../../lib/access/judge.js';
 
 export interface ScopeAsk { person: string; lines: readonly JudgeLine[]; words: string }
-/** `lang`: the owner's, for the `why` his draft card shows (Turkish when absent). */
-export interface EgressAsk extends ScopeAsk { draft: string; once?: string; lang?: 'tr' | 'en' }
+/** `files`: what the draft carries, as the judge can read it (`judgeFiles`). `lang`: the owner's, for
+ *  the `why` his draft card shows (Turkish when absent). */
+export interface EgressAsk extends ScopeAsk { draft: string; files?: readonly JudgeFile[]; once?: string; lang?: 'tr' | 'en' }
 
 /** What the room runner asks of the judges. Both never throw; both fail closed. */
 export interface AccessJudge {
@@ -49,11 +50,11 @@ function judgeEnv(deps: JudgeRunDeps): Record<string, string | undefined> {
   return { ...env, DREAMCONTEXT_WINDOW_TOKEN: undefined, DREAMCONTEXT_WINDOW_URL: undefined, [AGENT_CHAT_ENV]: undefined };
 }
 
-async function runJudge(args: string[], deps: JudgeRunDeps): Promise<string | null> {
+async function runOnce(args: string[], stdin: string, deps: JudgeRunDeps): Promise<string | null> {
   const dir = mkdtempSync(join(tmpdir(), 'dc-access-judge-'));
   try {
     const exec = deps.exec ?? executeClaudeDetached;
-    const r = await exec(args, { cwd: dir, timeoutMs: deps.timeoutMs ?? JUDGE_TIMEOUT_MS, env: judgeEnv(deps), guard: 'flag' });
+    const r = await exec(args, { cwd: dir, timeoutMs: deps.timeoutMs ?? JUDGE_TIMEOUT_MS, env: judgeEnv(deps), guard: 'flag', stdin });
     if (!r.spawned || r.timedOut) return null;
     return r.stdout;
   } catch {
@@ -63,24 +64,38 @@ async function runJudge(args: string[], deps: JudgeRunDeps): Promise<string | nu
   }
 }
 
+/** One question to a judge: its answer, tried once more when it gave none, else null. */
+async function runJudge<T>(q: { system: string; schema: object; content: JudgeBlock[] }, parse: (stdout: string) => T | null, deps: JudgeRunDeps): Promise<T | null> {
+  const args = judgeArgs(q);
+  const stdin = judgeInput(q.content);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const out = await runOnce(args, stdin, deps);
+    const answer = out === null ? null : parse(out);
+    if (answer) return answer;
+  }
+  return null;
+}
+
 /** The real judges (`claude -p`, sonnet, low effort). */
 export function claudeJudge(deps: JudgeRunDeps = {}): AccessJudge {
   return {
     async scope(a) {
       const nonce = randomBytes(6).toString('hex');
-      const out = await runJudge(judgeArgs({ system: scopeSystem(), user: scopeUser({ ...a, nonce }), schema: SCOPE_SCHEMA }), deps);
-      return out === null ? SCOPE_FAILED : parseScope(out);
+      if (judgeRoom(a.words) < 0) return SCOPE_FAILED;
+      return await runJudge({ system: scopeSystem(), schema: SCOPE_SCHEMA, content: [{ type: 'text', text: scopeUser({ ...a, nonce }) }] }, parseScope, deps) ?? SCOPE_FAILED;
     },
     async egress(a) {
       const nonce = randomBytes(6).toString('hex');
-      const out = await runJudge(judgeArgs({ system: egressSystem(a.lang), user: egressUser({ ...a, nonce }), schema: EGRESS_SCHEMA }), deps);
-      return out === null ? EGRESS_FAILED : parseEgress(out);
+      const files = a.files ?? [];
+      if (judgeRoom(a.words, a.draft, ...files.map((f) => (f.kind === 'text' ? f.text : ''))) < 0) return EGRESS_FAILED;
+      const content: JudgeBlock[] = [{ type: 'text', text: egressUser({ ...a, nonce }) }, ...fileBlocks(files, nonce)];
+      return await runJudge({ system: egressSystem(a.lang), schema: EGRESS_SCHEMA, content }, parseEgress, deps) ?? EGRESS_FAILED;
     },
   };
 }
 
-/** A judge's answer bounded by time: a judge that hangs past its deadline fails closed. */
-export async function judged<T>(work: Promise<T>, failed: T, ms = JUDGE_TIMEOUT_MS + 5_000): Promise<T> {
+/** A judge's answer bounded by time, its second try included: one that hangs past it fails closed. */
+export async function judged<T>(work: Promise<T>, failed: T, ms = 2 * JUDGE_TIMEOUT_MS + 10_000): Promise<T> {
   let timer: NodeJS.Timeout | null = null;
   const late = new Promise<T>((resolve) => { timer = setTimeout(() => resolve(failed), ms); timer.unref?.(); });
   try { return await Promise.race([work.catch(() => failed), late]); } finally { if (timer) clearTimeout(timer); }

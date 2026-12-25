@@ -134,7 +134,7 @@ describe('criterion 6: one compact item atom', () => {
 
 describe('criterion 7: access, request and draft cards are rows with English labels', () => {
   const t = (k: string) => ({ 'access.carrier.slack': 'Slack', 'access.card.request': 'Request', 'access.card.draft': 'Draft', 'super.waiting.kind.access': 'Wants an answer' } as Record<string, string>)[k] ?? k;
-  const base = { id: 'c1', scope: 'project', target: 't', roomTitle: '#dreamco-pod', carrier: 'slack', person: 'p', personLabel: 'Alper Caymaz', isNew: false, firstInRoom: false, words: ['niş bazlı retention'], topic: '', at: 0, choices: [] } as const;
+  const base = { id: 'c1', scope: 'project', target: 't', roomTitle: '#dreamco-pod', carrier: 'slack', person: 'p', personLabel: 'Alper Caymaz', isNew: false, firstInRoom: false, words: ['niş bazlı retention'], topic: '', at: 0, grants: [], refuses: [], about: [], choices: [] } as const;
 
   it('a request row says what it is, where, and the summary', () => {
     expect(accessRowMeta({ ...base, card: 'request', summary: 'retention tablosu' } as never, t)).toEqual(['Request', 'Slack #dreamco-pod', 'retention tablosu']);

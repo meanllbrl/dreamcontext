@@ -4,10 +4,11 @@ import { useApi } from '../../context/VaultContext';
 import { isDesktop } from '../../lib/desktop';
 import { DELETE_ARM_MS } from '../../lib/agentDraft';
 import { failureText } from '../../lib/failureText';
-import { DOMAIN_ROWS, tickedToolState } from '../../lib/accessRules';
+import { GRANT_ROWS, grantRow, tickedToolState } from '../../lib/accessRules';
+import { andList } from '../../lib/andList';
 import {
   accessRoutes, useAccessPeople, useAccessTools, useInvalidateAccess, widens,
-  type AccessChange, type AccessLine, type AccessPeople, type AccessPerson, type AccessScope, type DomainState, type ServerTools,
+  type AccessChange, type AccessLine, type AccessPeople, type AccessPerson, type AccessScope, type DomainState, type GrantId, type ServerTools,
 } from '../../api/access';
 import './access.css';
 
@@ -18,8 +19,9 @@ import './access.css';
  * Below, the data tools the room agent may read with when it answers a person. A change that
  * lets more be shared goes with the owner key; one that narrows needs only the page.
  *
- * Each person has a Domains list (plan izin-domain C7): Ask me / Always / Never per catalog
- * domain, Revenue and Spend under Data. Their older lines stay under "Your own words"; a line
+ * Each person has a Domains list (plans izin-domain C7, izin-genis C4): "Everything about the work"
+ * on top, then Ask me / Always / Never per catalog domain (Revenue and Spend under Data), then the
+ * files nobody can look into. Their older lines stay under "Your own words"; a line
  * saved from a card is by construction from before domains (cards no longer write lines).
  */
 export function PeopleAccess() {
@@ -72,9 +74,7 @@ function day(at: number, locale: string): string {
 function askedText(p: AccessPerson, t: (k: string) => string, locale: string): string {
   const names = (p.asked ?? []).map((a) => a.name ?? t('access.askedSuper'));
   if (!names.length) return '';
-  let list: string;
-  try { list = new Intl.ListFormat(locale === 'tr' ? 'tr' : 'en-GB', { type: 'conjunction' }).format(names); } catch { list = names.join(', '); }
-  return t('access.asked').replace('{agents}', list);
+  return t('access.asked').replace('{agents}', andList(names, locale));
 }
 
 function initials(label: string): string {
@@ -170,32 +170,30 @@ function PersonCard({ person: p, scope, data }: { person: AccessPerson; scope: A
   );
 }
 
-const DOMAIN_STATES: DomainState[] = ['ask', 'grant', 'refusal'];
-
-/** The person's domains: one segmented Ask me / Always / Never per catalog row (sub-domains indented). */
-function DomainRows({ person: p, disabled, onSet }: { person: AccessPerson; disabled: boolean; onSet: (domain: (typeof DOMAIN_ROWS)[number]['id'], state: DomainState) => void }) {
+/** What the person gets: one segmented choice per row (sub-domains indented), `grantRow` says which. */
+function DomainRows({ person: p, disabled, onSet }: { person: AccessPerson; disabled: boolean; onSet: (domain: GrantId, state: DomainState) => void }) {
   const { t, locale } = useI18n();
   return (
     <>
       <p className="acc-sub-h">{t('access.domains.title')}</p>
       <ul className="acc-domains" data-testid={`acc-domains-${p.id}`}>
-        {DOMAIN_ROWS.map((d) => {
+        {GRANT_ROWS.map((d) => {
           const entry = p.domains?.[d.id];
-          const state: DomainState = entry?.state ?? 'ask';
+          const { options, state } = grantRow(d.id, p.domains);
           const name = t(`access.domain.${d.id}.name`);
           return (
-            <li key={d.id} className={`acc-domain${'parent' in d ? ' acc-domain--sub' : ''}`} data-testid={`acc-domain-${d.id}`}>
+            <li key={d.id} className={`acc-domain${d.parent ? ' acc-domain--sub' : ''}`} data-testid={`acc-domain-${d.id}`}>
               <span className="acc-domain-text">
                 <span className="acc-domain-name">{name}</span>
                 <span className="acc-domain-desc">{t(`access.domain.${d.id}.desc`)}</span>
                 {entry && <span className="acc-domain-meta">{t(`access.source.${entry.source}`).replace('{day}', day(entry.at, locale))}</span>}
               </span>
               <span className="acc-seg" role="radiogroup" aria-label={t('access.domains.choose').replace('{domain}', name).replace('{name}', p.label)}>
-                {DOMAIN_STATES.map((s) => (
+                {options.map((s) => (
                   <button key={s} type="button" role="radio" aria-checked={state === s} disabled={disabled}
                     className={`acc-seg-btn is-${s}`} data-testid={`acc-domain-${d.id}-${s}`}
                     onClick={() => { if (state !== s) onSet(d.id, s); }}>
-                    {t(`access.domains.${s}`)}
+                    {t(d.id === 'all' && s === 'ask' ? 'access.domains.byDomain' : `access.domains.${s}`)}
                   </button>
                 ))}
               </span>
