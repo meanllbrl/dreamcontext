@@ -2874,6 +2874,27 @@ function childLine(vault: string, s: SuperState, sid: string, now: number, conte
   return lines;
 }
 
+/** The pool jobs a limit held and nothing started: not one that may already run, nor a migration. */
+function heldPoolRows(state: Pick<SuperState, 'pool'>): SuperState['pool'] {
+  return state.pool.filter((p) => p.held === true && !p.maybeStarted && !p.migration?.length);
+}
+
+export const POOL_LINE = 'An item whose own server line says event=pool lists jobs you delegated that a limit kept waiting in your pool, and nothing starts them but you. Start each now with `dreamcontext super delegate --from <id>` (`super pool list` shows them); remove one that no longer applies with `super pool remove <id>`. Ask nobody first.';
+
+/** A member's held jobs wait for its own turn, and after an update that lifts a limit it may have
+ *  none coming: one `pool` event at the app's start (it wakes the member). */
+async function queueHeldPool(key: string, s: SuperState): Promise<void> {
+  if (!s.enabled || !s.session || !s.member || !heldPoolRows(s).length || memberBlocked(rootOf(key), s.member)) return;
+  let added = false;
+  await writeSuper(key, (d) => {
+    if (!d.enabled || !d.session || d.queue.some((q) => q.kind === 'pool' && q.state !== 'done')) return;
+    d.queue.push({ id: newQueueId(), sessionId: d.session, kind: 'pool', state: 'pending', createdAt: Date.now() });
+    countEvent(d);
+    added = true;
+  });
+  if (added) void pumpSuper(rootOf(key), idOf(key));
+}
+
 /** The pool line a member Super's child-finished event carries (plan-r10 1): its waiting jobs, or ''. */
 export function memberPoolLine(state: Pick<SuperState, 'member' | 'pool'>): string {
   if (!state.member) return '';
@@ -2900,6 +2921,10 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
     return [`- item=${item.id} event=migration tasks=${ids.join(',')}`, migrationEventLine(titles)];
   }
   if (item.kind === 'schedule') return scheduleItemLines(root, item);
+  if (item.kind === 'pool') {
+    const ids = heldPoolRows(s).map((p) => p.id);
+    return [`- item=${item.id} event=pool waiting=${ids.join(',')}`, POOL_LINE];
+  }
   if (item.kind === 'request' || item.kind === 'reply') return requestItemLines(vault, item);
   if (item.kind === 'thread-job') return threadJobItemLines(vault, s, item);
   if (item.kind === 'member') return memberItemLines(rootOf(root), vault, item);
@@ -3003,7 +3028,7 @@ function itemLines(root: string, vault: string, s: SuperState, item: SuperQueueI
   }
   const last = e?.lastAssistantText[e.lastAssistantText.length - 1];
   if (last) lines.push(...lastReplyLines(vault, sid, last));
-  // A member's Super has two slots: a finished child frees one, and its pool says what waits.
+  // A finished child of a member frees room under the project's cap: its pool says what waits.
   const pool = item.kind === 'done' || item.kind === 'gone' ? memberPoolLine(s) : '';
   if (pool) lines.push(pool);
   return lines;
@@ -3416,7 +3441,7 @@ const SOLO: Partial<Record<QueueKind, number>> = { handover: 0, fresh: 1, owed: 
 // `parked` and `owner-result` (sahip-karti-yerinde K2, K6): a child paused while a card waits on
 // the owner, and the owner's own result on a child's card; each one an event line in a batch.
 // `progress` (super-sessiz-kalmaz): the owner waits on jobs and has heard nothing; an owner batch.
-const BATCHED = new Set<QueueKind>(['question', 'done', 'gone', 'stuck', 'owner', 'automation', 'permission', 'restarted', 'schedule', 'member', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'project-result', 'start-failed']);
+const BATCHED = new Set<QueueKind>(['question', 'done', 'gone', 'stuck', 'owner', 'automation', 'permission', 'restarted', 'schedule', 'member', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'project-result', 'start-failed', 'pool']);
 /** Every kind the pump writes as a turn into the Super's session (a solo turn or a batch): each
  *  one ends with the owner-language line (`withOwnerLanguage`). Exported for the kind-walk test. */
 export const SUPER_TURN_KINDS: readonly QueueKind[] = [...Object.keys(SOLO) as QueueKind[], ...BATCHED];
@@ -3440,6 +3465,8 @@ function staleItem(state: SuperState, q: SuperQueueItem, root?: string): boolean
   if (q.kind === 'member-note') return false;
   // A background start that failed is news until told (plan delegate-hiz).
   if (q.kind === 'start-failed') return false;
+  // Moot once nothing held is left to start.
+  if (q.kind === 'pool') return !heldPoolRows(state).length;
   // A progress item is re-checked job by job at delivery (C3), never "moved on". A Super session
   // rotation drops it (its sessionId is the old session, store.ts); the next sweep re-derives it.
   if (q.kind === 'progress') return false;
@@ -5673,6 +5700,8 @@ function wakeMail(s: SuperState, q: SuperQueueItem, questionOpen = ownerQuestion
   if (q.state !== 'pending') return false;
   if (q.kind === 'question' && questionOpen) return false;
   if (q.kind === 'request' || q.kind === 'reply' || q.kind === 'thread-job') return true;
+  // Jobs a limit held, found at the app's start: nothing else would start them.
+  if (q.kind === 'pool') return !staleItem(s, q);
   // A scheduled job that fired (super-schedule.ts): the server wakes the Super for it with no
   // window (owner 2026-11-30: "otomasyon çalışınca var olan pencereden ayrı pencere açıyor").
   // Opening the project's window for it used to pop a second app window over his work.
@@ -7504,6 +7533,9 @@ async function startMemberSupers(root: string, opts: { parked?: (sessionId: stri
     const boot = await settleFinishedAtBoot(key, s);
     s = await resumeCutChildren(key, boot.s, opts.parked, boot.settled);
     syncSweep(key, s);
+    try { await queueHeldPool(key, s); } catch (err) {
+      console.warn(`[super] ${root}: ${slug}'s held pool jobs were not queued: ${(err as Error).message}`);
+    }
     // What already waited on the owner before this start (or before mirrors existed) reaches main.
     try { await syncMemberMirrors(key, s); } catch (err) {
       console.warn(`[super] ${root}: ${slug}'s open questions did not reach the Super Agent: ${(err as Error).message}`);

@@ -30,7 +30,7 @@
  *  AGENT spawn a chat (`window new`, the Assistant's `chat`) keeps its own basic/plan/develop
  *  list. Order is the picker's order. */
 import { createHash } from 'node:crypto';
-import { MAX_LIVE_CHILDREN, MAX_MEMBER_LIVE_CHILDREN, SUPER_SHOW_SECTION, SUPER_VOICE_SECTION } from '../lib/super/types.js';
+import { MAX_LIVE_CHILDREN, SUPER_SHOW_SECTION, SUPER_VOICE_SECTION } from '../lib/super/types.js';
 import { EVENTS_SECTION, VOICE_SECTION, eventsPromptRules } from '../lib/super/event-rules.js';
 import { SUPER_TELEGRAM_ALWAYS } from '../lib/super/telegram-turn.js';
 import { TASK_FILING_STANDARD } from '../lib/task-filing-standard.js';
@@ -613,7 +613,7 @@ export function memberWaitsLine(slug: string): string {
 /** The member slot: who this Super is, its cap, no leading, how a request ends. */
 export function superMemberSection(slot: MemberSlot): string {
   return `## You are a member's Super
-You are the member \`${slot.slug}\`, shown as ${nameData(slot.title)} (${NAME_IS_A_LABEL}); your field: ${slot.field}. At most ${MAX_MEMBER_LIVE_CHILDREN} children run at once; more wait in your pool (\`super delegate --from <id>\` when one finishes).
+You are the member \`${slot.slug}\`, shown as ${nameData(slot.title)} (${NAME_IS_A_LABEL}); your field: ${slot.field}. You have no child limit of your own: start each job at once. Only the project's ${MAX_LIVE_CHILDREN} live children, every Super's together, holds one in your pool (\`super delegate --from <id>\` when one finishes).
 You do not lead other members: never \`super team ask\` (it is refused); work outside your field, tell whoever gave it to you.
 A \`request\` from the Super Agent arrives as a server event naming its item: do it (through your children when it is real work, passing its model and effort to them), then close it with \`dreamcontext super team done <item> "<the result in a few lines>"\`. Never close one you did not finish.
 ${MEMBER_ORIGIN_LINE} (\`super ask --for <item|owner>\`, \`super delegate --for <item|owner>\` say whose it is.)
@@ -792,7 +792,7 @@ ${orchestrationBullet(guide)}- Delegate real work: \`dreamcontext super delegate
   \`--full\` (a fast job already given: \`super update|resume <child> --full\`). A fast child whose browser or verify step the fast lane refused asks YOU: run \`super update <child> --full\` yourself, never pass it to the owner. Its last reply names the refused step.
 - "Ready" only with its proof: \`Board: updated <slug>\`, 390 px shots of the live URL, his \`ref/\` pictures
   beside \`result-<n>.png\`.
-- At most ${member ? MAX_MEMBER_LIVE_CHILDREN : MAX_LIVE_CHILDREN} children run at once; beyond that \`delegate\` answers \`held\` and keeps the job
+- At most ${MAX_LIVE_CHILDREN} children run at once${member ? ' in the whole project' : ''}; beyond that \`delegate\` answers \`held\` and keeps the job
   in the pool. Later work: \`super pool add\`; a slot frees: \`super delegate --from <id>\` (check
   \`super state\` first). The cap is the only limit on children: all of \`super state\`'s
   \`machine\` is information, never a reason to start fewer children or to tell the owner. Heat
