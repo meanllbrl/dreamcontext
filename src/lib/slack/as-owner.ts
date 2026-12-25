@@ -45,8 +45,8 @@ const MINE = new RegExp([
 ].join('|'));
 /** Any mention of it, for a no: "hesabımı kullanma", "don't touch my Slack account", "stop using my name". */
 const MINE_ANY = new RegExp(`${MINE.source}|${[
-  String.raw`\b(?:benim|kendi|slack) (?:slack )?(?:adim|ismim|hesabim|agzim)(?:[iae]|la|le|dan|den)?\b|\bhesabim(?:i|dan|la)\b`,
-  String.raw`\bmy slack\b|\b(?:us(?:e|ing)|touch(?:ing)?|in|under|from|with) my (?:own )?(?:name|account)\b`,
+  String.raw`\b(?:benim|kendi|slack) (?:slack )?(?:adim|ismim|hesabim|agzim)(?:[iae]|la|le|dan|den)?\b|\b(?:hesabim(?:i|dan|la)|ismimi|slack'?im(?:[ie]|den|le)|benim yerime)\b|\badimi(?= kullan)`,
+  String.raw`\bmy slack\b|\b(?:us(?:e|ing)|touch(?:ing)?|leave|keep|stay out of|in|under|from|with) my (?:own )?(?:name|account)\b`,
 ].join('|')}`);
 /** The same, as an agent says it to the owner: "senin hesabından", "from your account". */
 const YOURS = /\b(?:senin|sizin) (?:kendi )?(?:slack )?(?:ad|ism|hesab)in(?:iz)?(?:a|la|le|dan|den)\b|\bin your (?:own )?name\b|\b(?:from|with|using) your (?:own )?(?:slack account|slack|account)\b/;
@@ -59,14 +59,14 @@ const MY_APP = /\buygulama|\bbot|\bapp\b|\bkendi (?:slack )?(?:ad|ism|hesab)im|\
  * "gitsin", "post it". A verb told, denied or put under a condition is none of these.
  */
 const ASKS = new RegExp([
-  String.raw`\b(?:gonder|yaz|yolla|paylas|ilet|duyur|cevapla|soyle|(?:cevap|haber|mesaj) ver|share et|at(?! (?:work|the|a)\b))(?:in|iver|sana|sene|[aeiu]?r m[iu]s[iu]n(?:iz)?|y?[ae]bilir(?:sin(?:iz)?| m[iu]s[iu]n(?:iz)?)|m[ae]n[iu]? (?:istiyorum|lazim|gerek)|m[ae]y[ae] devam)?\b`,
+  String.raw`\b(?:gonder|yaz|yolla|paylas|ilet|duyur|cevapla|soyle|(?:cevap|haber|mesaj) ver|share et|at(?! (?:work|the|a)\b))(?:in|iver|sana|sene|[aeiu]?r m[iu]s[iu]n(?:iz)?|y?[ae]bilir(?:sin(?:iz)?| m[iu]s[iu]n(?:iz)?)|s[ae]n[ae]|m[ae]n[iu]? (?:istiyorum|lazim|gerek)|m[ae]y[ae] devam)?\b`,
   String.raw`\b(?:git|gonderil|yazil|atil|paylasil)s[iu]n(?:lar)?\b`,
   String.raw`\b(?:send|post|write|reply|share|schedule|publish|announce|message|dm|(?:should|must|will|can|to) go|goes?(?= (?:out )?(?:in|from|under|as)\b))\b`,
 ].join('|'));
 /** Told or denied: "benim adıma yaz demiştim". No request, and no change to what holds. */
 const TOLD = /\b(?:de(?:di|mis|me[dm]|yen)\w*|iste(?:di|mis)\w*|who|said|told|says?)\b/;
 /** Limited or conditional: "yazacaksan önce sor", "only when I ask". A doubt. */
-const LIMITED = /\b(?:\w+(?:[rz]|c[ae]k|iyor)s[ae](?:m|n|k|niz)?|yalniz\w*|sadece|ancak|only|if|when|until)\b/;
+const LIMITED = /\b(?:\w+(?:[rz]|c[ae]k|iyor)s[ae](?:m|n|k|niz)?|\w+[dt][iu]g[iu]m(?:d[ae]| zaman)|yalniz\w*|sadece|ancak|only|if|when|until)\b/;
 /** Sending waits for the owner's yes: a doubt too. Read over the whole message. */
 const ON_APPROVAL = /\bonay(?!liyorum|ladim|li\b)|\bsor(?!ma|un)|\bbana (?:danis|goster)|\bben (?:de(?:meden|yince)|soyle)|\bizn|\bizin (?:al|iste)|\bapprov|\bi (?:say|ok|confirm|agree)\b|\bsay so\b|\bpermission|\b(?:ask|check with|show) me\b|\blet me (?:see|check|read)\b/;
 /** A text or a service that is no Slack message: "benim ağzımdan bir taslak yaz", "write an email as me". */
@@ -87,9 +87,9 @@ const FILLER = /\b(?:evet|tamam|olur|olsun|hep|her zaman|bu sefer|lutfen|kullan(
 const NO_TR = new RegExp([
   String.raw`\b(?:gonder|yaz(?!is)|at|yolla|paylas|ilet(?!is)|duyur|cevapla|konus|git|gid|kullan|yap|ol)\w*?m(?:[ae](?!k|n[iua]?\b|y[aeiu]\b|d[iu]|m[iu]s)|[iu]yor)`,
   String.raw`\w{2}m[ae](?:yin(?:iz)?|z\w*)?\W*$`,
-  String.raw`m[ae]y[iu] (?:birak|kes|durdur|kapat)|m[ae]y[ae] son|m[ae]kt[ae]n vazgec|\b(?:gerek|izin\w*) yok\b|m[ae]k yok\b|\byasak|\bistem(?:iyor|em|ez|ed)|\bdeme(?:di|mis)`,
+  String.raw`m[ae]y[iu] (?:birak|kes|durdur|kapat)|m[ae]y[ae] son|m[ae]kt[ae]n vazgec|\b(?:gerek|izin\w*) yok\b|m[ae]k yok\b|m[ae] bile\b|\byasak|\bistem(?:iyor|em|ez|ed)|\bdeme(?:di|mis)`,
 ].join('|'));
-const NO_EN = /\b(?:not|never|no|nobody|nothing|none|cannot|dont|cant|wont|stop|quit|avoid|refrain|hold off|forbid\w*|unless|instead of|rather than|ask me|check with me|before (?:you|post|send|writ|repl|shar)\w*|without(?! (?:asking|waiting)))\b|n't\b/;
+const NO_EN = /\b(?:not|never|no|nobody|nothing|none|cannot|dont|cant|wont|stop|quit|avoid|refrain|hold off|leave\b.*\balone|(?:keep|stay)\b.*\bout of|forbid\w*|unless|instead of|rather than|ask me|check with me|before (?:you|post|send|writ|repl|shar)\w*|without(?! (?:asking|waiting)))\b|n't\b/;
 /** Turkish puts these behind what they refuse: "benim adımla değil", never "onunla değil benim adımla". */
 const NO_BEHIND = /^(?: ?\S+){0,3}? ?\b(?:degil|yerine)\b/;
 /** Told as something that happened, and asked about. */
@@ -116,7 +116,7 @@ function refused(s: string, name: RegExp): boolean {
   const m = name.exec(s);
   if (!m) return NO_TR.test(s) || NO_EN.test(s);
   const rest = s.replace(name, ' ');
-  return NO_TR.test(rest) || (/\b(?:my|me|myself|your)\b/.test(m[0]) && NO_EN.test(rest.replace(/\b(?:don't|do not) (?:forget|wait|hesitate)\b/g, ' ')))
+  return NO_TR.test(rest) || (/\b(?:my|me|myself|your)\b/.test(m[0]) && NO_EN.test(s.replace(/\b(?:don't|do not) (?:forget|wait|hesitate)\b/g, ' ')))
     || NO_BEHIND.test(s.slice(m.index + m[0].length));
 }
 
@@ -131,8 +131,8 @@ function wordIn(sentence: string): 'yes' | 'no' | 'ask' | 'told' | null {
     const s = alone(clause) ? whole : clause;
     if (WHY.test(s)) out ??= 'told';
     else if (refused(s, MINE_ANY)) { if (!TO_OTHERS.test(sentence)) return 'no'; }
-    else if (PAST.test(s) || TOLD.test(s)) out ??= 'told';
     else if (LIMITED.test(s) || ON_APPROVAL.test(s)) out = 'ask';
+    else if (PAST.test(s) || TOLD.test(s)) out ??= 'told';
     else if (out !== 'ask' && MINE.test(s) && !READS_FROM.test(s) && !NOT_SLACK.test(whole) && (ASKS.test(s) || alone(s))) out = 'yes';
   }
   return out;
@@ -148,7 +148,7 @@ export function ownNameSaid(text: string): OwnNameSaid | null {
     ?? as('yes', yes)
     // "Neden benim adımla gitti? Bir daha olmasın."
     ?? (all.some((r) => r.word === 'told') ? as('no', all.filter(({ s }) => clausesOf(s).some((c) => !WHY.test(c) && !MINE_ANY.test(c) && refused(c, MINE_ANY)))) : null)
-    ?? as('own', all.filter(({ s }) => THEIR_APP.test(s) && ASKS.test(s) && !refused(s, THEIR_APP) && !PAST.test(s)));
+    ?? as('own', all.filter(({ s }) => clausesOf(s).some((c) => THEIR_APP.test(c) && ASKS.test(c) && !refused(c, THEIR_APP) && !PAST.test(c))));
 }
 
 /** Do these words ask for a message in the owner's own name or from their own account? */
