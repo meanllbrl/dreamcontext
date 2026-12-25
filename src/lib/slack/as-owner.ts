@@ -34,12 +34,20 @@ const KEY_RE = /^[A-Za-z0-9_-]{6,80}$/;
 
 // ─── What the words say ───────────────────────────────────────────────────────
 
-/** The owner's own name or account, as the owner says it. */
+// Three widths, on purpose: a wish is read narrowly (a plain request, about a Slack message), a no
+// widely (any mention of the name or account), and a doubt takes an earlier wish back.
+
+/** The owner's own name or account, as the owner says it in a wish. */
 const MINE = new RegExp([
   String.raw`\b(?:benim|kendi) (?:slack )?(?:adima|adimla|adimdan|ismimle|ismimden|hesabimi|hesabimdan|hesabimla|agzimdan)\b|(?:^|\b(?:slack|kisisel|bunu|sunu|onu|mesaji?) |#\S+ |'[yn]?[ae] )(?:hesabimdan|hesabimla|ismimle)\b`,
   String.raw`(?<!\b(?:her|ilk|son|bir|bu) )\b(?:adimla|adima|benden) (?=gonder|yaz|at|yolla|paylas|ilet|gitsin)|\bben (?:yazmisim|gondermisim|atmisim) gibi\b`,
   String.raw`\b(?:as me|as myself|on my behalf|(?:in|under|with|use) my (?:own )?name|(?:from|with|using|use|through|via) my (?:own )?(?:slack account|slack|account))\b`,
 ].join('|'));
+/** Any mention of it, for a no: "hesabımı kullanma", "don't touch my Slack account", "stop using my name". */
+const MINE_ANY = new RegExp(`${MINE.source}|${[
+  String.raw`\b(?:benim|kendi|slack) (?:slack )?(?:adim|ismim|hesabim|agzim)(?:[iae]|la|le|dan|den)?\b|\bhesabim(?:i|dan|la)\b`,
+  String.raw`\bmy slack\b|\b(?:us(?:e|ing)|touch(?:ing)?|in|under|from|with) my (?:own )?(?:name|account)\b`,
+].join('|')}`);
 /** The same, as an agent says it to the owner: "senin hesabından", "from your account". */
 const YOURS = /\b(?:senin|sizin) (?:kendi )?(?:slack )?(?:ad|ism|hesab)in(?:iz)?(?:a|la|le|dan|den)\b|\bin your (?:own )?name\b|\b(?:from|with|using) your (?:own )?(?:slack account|slack|account)\b/;
 /** The agent's own name or app, as the owner says it to the agent, and as the agent says it. */
@@ -51,14 +59,18 @@ const MY_APP = /\buygulama|\bbot|\bapp\b|\bkendi (?:slack )?(?:ad|ism|hesab)im|\
  * "gitsin", "post it". A verb told, denied or put under a condition is none of these.
  */
 const ASKS = new RegExp([
-  String.raw`\b(?:gonder|yaz|yolla|paylas|ilet|duyur|cevapla|soyle|kullan|(?:cevap|haber) ver|share et|at(?! (?:work|the|a)\b))(?:in|iver|sana|sene|[aeiu]?r m[iu]s[iu]n(?:iz)?|y?[ae]bilir(?:sin(?:iz)?| m[iu]s[iu]n(?:iz)?)|m[ae]n[iu]? (?:istiyorum|lazim|gerek)|m[ae]y[ae] devam)?\b`,
+  String.raw`\b(?:gonder|yaz|yolla|paylas|ilet|duyur|cevapla|soyle|(?:cevap|haber|mesaj) ver|share et|at(?! (?:work|the|a)\b))(?:in|iver|sana|sene|[aeiu]?r m[iu]s[iu]n(?:iz)?|y?[ae]bilir(?:sin(?:iz)?| m[iu]s[iu]n(?:iz)?)|m[ae]n[iu]? (?:istiyorum|lazim|gerek)|m[ae]y[ae] devam)?\b`,
   String.raw`\b(?:git|gonderil|yazil|atil|paylasil)s[iu]n(?:lar)?\b`,
-  String.raw`\b(?:send|post|write|reply|share|schedule|publish|announce|message|dm|use|(?:should|must|will|can|to) go|goes?(?= (?:out )?(?:in|from|under|as)\b))\b`,
+  String.raw`\b(?:send|post|write|reply|share|schedule|publish|announce|message|dm|(?:should|must|will|can|to) go|goes?(?= (?:out )?(?:in|from|under|as)\b))\b`,
 ].join('|'));
-/** Told, denied, limited or conditional: whatever else the sentence says, it is no plain request. */
-const UNCLEAR = /\b(?:de(?:di|mis|me[dm]|yen)\w*|iste(?:di|mis)\w*|\w+[rz]s[ae](?:m|n|k|niz)?|yalniz\w*|sadece|ancak|only|if|when|until|who|said|told|says?)\b/;
-/** Sending waits for the owner's yes: nothing is open until they give it. Read over the whole message. */
-const ON_APPROVAL = /\bonay(?!liyorum|ladim|li\b)|\bbana (?:bir )?(?:sor(?!ma)|danis|goster)|\bben (?:de(?:meden|yince)|soyle)|\bizn|\bizin (?:al|iste)|\bapprov|\bi (?:say|ok|confirm|agree)|\bsay so\b|\bpermission|\b(?:ask|check with|show) me\b/;
+/** Told or denied: "benim adıma yaz demiştim". No request, and no change to what holds. */
+const TOLD = /\b(?:de(?:di|mis|me[dm]|yen)\w*|iste(?:di|mis)\w*|who|said|told|says?)\b/;
+/** Limited or conditional: "yazacaksan önce sor", "only when I ask". A doubt. */
+const LIMITED = /\b(?:\w+(?:[rz]|c[ae]k|iyor)s[ae](?:m|n|k|niz)?|yalniz\w*|sadece|ancak|only|if|when|until)\b/;
+/** Sending waits for the owner's yes: a doubt too. Read over the whole message. */
+const ON_APPROVAL = /\bonay(?!liyorum|ladim|li\b)|\bsor(?!ma|un)|\bbana (?:danis|goster)|\bben (?:de(?:meden|yince)|soyle)|\bizn|\bizin (?:al|iste)|\bapprov|\bi (?:say|ok|confirm|agree)\b|\bsay so\b|\bpermission|\b(?:ask|check with|show) me\b|\blet me (?:see|check|read)\b/;
+/** A text or a service that is no Slack message: "benim ağzımdan bir taslak yaz", "write an email as me". */
+const NOT_SLACK = /\b(?:taslak|blog|makale|mektup|yazisi|yorum|imza\w*|linkedin\w*|twitter\w*|tweet|e-?posta\w*|e-?mail\w*|stripe\w*|github\w*|notion\w*|whatsapp\w*|telegram\w*|an? draft|draft (?:an?|me)|article|essay|letter|comment|sign|log ?in)\b/;
 /** The agent says that it sends: "göndereyim mi", "gider", "it will go". */
 const SENDS = /\b(?:gonder|yaz(?!is)|yolla|paylas|ilet(?!is)|duyur|git(?:sin|me)|gid(?:er|ec)|at(?:ar|ayim|acag)|send|post|writ|reply|share|schedul|publish|go(?:es)?\b)/;
 /** ...and asks for the yes in a question of its own: "Onaylıyor musun?", "OK?". */
@@ -66,7 +78,7 @@ const ASKS_YES = /\bonay|\b(?:olur|uygun|tamam) m[iu]\b|\bok(?:ay)?\b|\bapprove|
 /** It takes something FROM the account, or the account is another service's: no wish to write. */
 const READS_FROM = /\b(?:oku(?:yup)?|bul(?:up)?|bak(?:ip)?|cek(?:ip)?|ozetle(?:yip)?|al(?:ip)?|ac(?:ip)?|giris|gelen|gmail|google|mail|e-?posta|read|get|pull|fetch|find|summar\w+)\b/;
 /** What may stand beside the name when it is the whole answer: "evet, benim adımla olsun". */
-const FILLER = /\b(?:evet|tamam|olur|olsun|hep|her zaman|bu sefer|lutfen|slack(?:'?t[ea])?|yes|ok|always|this time|please)\b|[^\w]/g;
+const FILLER = /\b(?:evet|tamam|olur|olsun|hep|her zaman|bu sefer|lutfen|kullan(?:abilirsin)?|slack(?:'?t[ea])?|yes|ok|always|this time|please)\b|[^\w]/g;
 /**
  * A no. Read wide on purpose: a sentence that names the account and refuses, forbids or says "ask
  * first" is never a wish, whatever its verb. Turkish: a negated verb of sending anywhere (not its
@@ -75,9 +87,9 @@ const FILLER = /\b(?:evet|tamam|olur|olsun|hep|her zaman|bu sefer|lutfen|slack(?
 const NO_TR = new RegExp([
   String.raw`\b(?:gonder|yaz(?!is)|at|yolla|paylas|ilet(?!is)|duyur|cevapla|konus|git|gid|kullan|yap|ol)\w*?m(?:[ae](?!k|n[iua]?\b|y[aeiu]\b|d[iu]|m[iu]s)|[iu]yor)`,
   String.raw`\w{2}m[ae](?:yin(?:iz)?|z\w*)?\W*$`,
-  String.raw`m[ae]y[iu] (?:birak|kes|durdur|kapat)|m[ae]kt[ae]n vazgec|\b(?:gerek|izin\w*) yok\b|m[ae]k yok\b|\byasak|\bistem(?:iyor|em|ez|ed)|\bdeme(?:di|mis)`,
+  String.raw`m[ae]y[iu] (?:birak|kes|durdur|kapat)|m[ae]y[ae] son|m[ae]kt[ae]n vazgec|\b(?:gerek|izin\w*) yok\b|m[ae]k yok\b|\byasak|\bistem(?:iyor|em|ez|ed)|\bdeme(?:di|mis)`,
 ].join('|'));
-const NO_EN = /\b(?:not|never|no|nobody|nothing|none|cannot|dont|cant|wont|stop|quit|avoid|refrain|forbid\w*|unless|instead of|rather than|ask me|check with me|before (?:you|post|send|writ|repl|shar)\w*|without(?! (?:asking|waiting)))\b|n't\b/;
+const NO_EN = /\b(?:not|never|no|nobody|nothing|none|cannot|dont|cant|wont|stop|quit|avoid|refrain|hold off|forbid\w*|unless|instead of|rather than|ask me|check with me|before (?:you|post|send|writ|repl|shar)\w*|without(?! (?:asking|waiting)))\b|n't\b/;
 /** Turkish puts these behind what they refuse: "benim adımla değil", never "onunla değil benim adımla". */
 const NO_BEHIND = /^(?: ?\S+){0,3}? ?\b(?:degil|yerine)\b/;
 /** Told as something that happened, and asked about. */
@@ -86,12 +98,13 @@ const WHY = /\b(?:neden|niye|nicin|why)\b/;
 /** A no may close softly: "benim adıma yazma, olur mu?". */
 const SOFT = /[ ,]*(?:\b(?:olur mu|tamam mi|anlastik mi|lutfen|ok|okay|please))?\W*$/;
 /** Words for somebody else: "Tell Fatih not to sign anything in my name". */
-const TO_OTHERS = /^(?:please )?(?:tell|ask|remind|warn) (?!me\b)/;
+const TO_OTHERS = /^(?:please )?(?:tell|ask|remind|warn) (?!me\b)\S+ (?:not|never) to\b/;
 const LASTING = /\b(?:hep|her zaman|daima|surekli|bundan (?:sonra|boyle)|artik|bir daha|asla|always|from now on|every time|never|any ?more|no longer)\b/;
 
 /** `yes`: in the owner's name; `own`: under the agent's own; `no`: never in the owner's name. */
 export type OwnNameWord = 'yes' | 'own' | 'no';
-export interface OwnNameSaid { word: OwnNameWord; lasting: boolean }
+/** `ask`: a wish with a limit or a condition. It opens nothing and takes an earlier yes back. */
+export interface OwnNameSaid { word: OwnNameWord | 'ask'; lasting: boolean }
 
 const plain = (s: string): string => foldTr(s).replace(/[’`]/g, "'").replace(/\s+/g, ' ').trim();
 const sentencesOf = (text: string): string[] => text.split(/\n|(?<=[.!?;])\s+/).map(plain).filter(Boolean);
@@ -107,30 +120,34 @@ function refused(s: string, name: RegExp): boolean {
     || NO_BEHIND.test(s.slice(m.index + m[0].length));
 }
 
-/** One sentence of the owner's about their own name: a wish, a no, `told` (a complaint, unclear), or null. */
-function wordIn(sentence: string): 'yes' | 'no' | 'told' | null {
-  let out: 'yes' | 'told' | null = null;
-  for (const clause of clausesOf(sentence.replace(SOFT, ''))) {
-    if (!MINE.test(clause)) continue;
-    const alone = (t: string): boolean => t.replace(MINE, '').replace(FILLER, '') === '';
+/** One sentence of the owner's about their own name: a wish, a no, a doubt, `told` (a complaint, a story), or null. */
+function wordIn(sentence: string): 'yes' | 'no' | 'ask' | 'told' | null {
+  let out: 'yes' | 'ask' | 'told' | null = null;
+  const whole = sentence.replace(SOFT, '');
+  const alone = (t: string): boolean => t.replace(MINE, '').replace(FILLER, '') === '';
+  for (const clause of clausesOf(whole)) {
+    if (!MINE_ANY.test(clause)) continue;
     // Nothing but the name: it takes the sentence around it ("Fatih'e yaz, benim adımla").
-    const s = alone(clause) ? sentence.replace(SOFT, '') : clause;
+    const s = alone(clause) ? whole : clause;
     if (WHY.test(s)) out ??= 'told';
-    else if (refused(s, MINE)) { if (!TO_OTHERS.test(sentence)) return 'no'; }
-    else if (PAST.test(s) || UNCLEAR.test(s)) out ??= 'told';
-    else if (!READS_FROM.test(s) && (ASKS.test(s) || alone(s))) out = 'yes';
+    else if (refused(s, MINE_ANY)) { if (!TO_OTHERS.test(sentence)) return 'no'; }
+    else if (PAST.test(s) || TOLD.test(s)) out ??= 'told';
+    else if (LIMITED.test(s) || ON_APPROVAL.test(s)) out = 'ask';
+    else if (out !== 'ask' && MINE.test(s) && !READS_FROM.test(s) && !NOT_SLACK.test(whole) && (ASKS.test(s) || alone(s))) out = 'yes';
   }
   return out;
 }
 
-/** What these words say about the owner's own name on Slack, or null when they say nothing. A no wins. */
+/** What these words say about the owner's own name on Slack, or null when they say nothing. A no wins, then a doubt. */
 export function ownNameSaid(text: string): OwnNameSaid | null {
   const all = sentencesOf(typedOnly(text)).map((s) => ({ s, word: wordIn(s) }));
-  const as = (word: OwnNameWord, from: ReadonlyArray<{ s: string }>): OwnNameSaid | null => (from.length ? { word, lasting: from.some((r) => LASTING.test(r.s)) } : null);
+  const as = (word: OwnNameSaid['word'], from: ReadonlyArray<{ s: string }>): OwnNameSaid | null => (from.length ? { word, lasting: from.some((r) => LASTING.test(r.s)) } : null);
+  const yes = all.filter((r) => r.word === 'yes');
   return as('no', all.filter((r) => r.word === 'no'))
-    ?? (all.some((r) => ON_APPROVAL.test(r.s)) ? null : as('yes', all.filter((r) => r.word === 'yes')))
+    ?? as('ask', all.filter((r) => r.word === 'ask' || (yes.length > 0 && (ON_APPROVAL.test(r.s) || /^(?:but )?only\b|^(?:ama )?(?:yalniz|sadece)\b/.test(r.s)))))
+    ?? as('yes', yes)
     // "Neden benim adımla gitti? Bir daha olmasın."
-    ?? (all.some((r) => r.word === 'told') ? as('no', all.filter(({ s }) => clausesOf(s).some((c) => !WHY.test(c) && !MINE.test(c) && refused(c, MINE)))) : null)
+    ?? (all.some((r) => r.word === 'told') ? as('no', all.filter(({ s }) => clausesOf(s).some((c) => !WHY.test(c) && !MINE_ANY.test(c) && refused(c, MINE_ANY)))) : null)
     ?? as('own', all.filter(({ s }) => THEIR_APP.test(s) && ASKS.test(s) && !refused(s, THEIR_APP) && !PAST.test(s)));
 }
 
@@ -144,7 +161,7 @@ const STOP_RE = /^(?:hayir|yok|olmaz|dur|vazgec|gonderme|yazma|atma|no|nope|don'
 /** Did the agent's last words say that a message GOES from the owner's account, and only that? */
 function saidFromYours(said: string): boolean {
   const all = sentencesOf(said);
-  const at = all.findIndex((s) => YOURS.test(s) && SENDS.test(s) && !READS_FROM.test(s) && !refused(s, YOURS) && !PAST.test(s));
+  const at = all.findIndex((s) => YOURS.test(s) && SENDS.test(s) && !READS_FROM.test(s) && !refused(s, YOURS) && !PAST.test(s) && !LIMITED.test(s.replace(/\bistersen(?:iz)?\b|\bif you (?:want|like)\b/g, '')));
   // "Kendi adımla mı, senin hesabından mı?", and a later question about something else, leave a yes unclear.
   return at >= 0 && !all.some((s) => MY_APP.test(s)) && !all.slice(at + 1).some((s) => s.endsWith('?') && !SENDS.test(s) && !ASKS_YES.test(s));
 }
@@ -199,14 +216,15 @@ export function noteSlackAsOwner(keys: readonly string[], t: SlackTurn, home: st
     const said = ownNameSaid(t.own);
     const bare = plain(t.own);
     if (said) {
-      // Asking for the agent's own name takes a yes back; it never softens a no.
-      if (said.word !== 'own' || before?.word !== 'no') word = { word: said.word, at: now };
-      if (t.project) {
-        const file = projectFile(t.project, home);
-        if (said.word === 'own' && readMark(file)?.word === 'no') { /* the no stands */ }
-        else if (said.lasting) writeMark(file, { seen: now, turn: 0, word: said.word, at: now }, home);
-        // A no takes a lasting wish back in every conversation: dated, so an older wish of any chat loses to it.
-        else if (said.word === 'no' && readMark(file)?.word === 'yes') writeMark(file, { seen: now, turn: 0, word: 'own', at: now }, home);
+      // The agent's own name, or a doubt, takes a yes back; it never softens a no.
+      const next: OwnNameWord = said.word === 'ask' ? 'own' : said.word;
+      if (next !== 'own' || before?.word !== 'no') word = { word: next, at: now };
+      const file = t.project ? projectFile(t.project, home) : null;
+      const held = file ? readMark(file)?.word : undefined;
+      if (file && !(next === 'own' && held === 'no')) {
+        if (said.lasting && said.word !== 'ask') writeMark(file, { seen: now, turn: 0, word: next, at: now }, home);
+        // A no or a doubt takes a lasting wish back in every conversation: dated, so an older wish of any chat loses to it.
+        else if (held === 'yes' && (said.word === 'no' || said.word === 'ask')) writeMark(file, { seen: now, turn: 0, word: 'own', at: now }, home);
       }
     } else if (t.said && saidFromYours(t.said)) {
       if (GO_RE.test(bare)) word = { word: 'yes', at: now };

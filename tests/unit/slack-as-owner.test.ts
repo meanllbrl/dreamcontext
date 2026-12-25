@@ -136,6 +136,9 @@ describe('what the owner\'s words say', () => {
   it.each(['Do not write in my name', 'Do not reply in my name', 'Do not ever post in my name', 'I do not want you to post in my name', 'You can\'t post in my name', 'No posting in my name', 'Ask me before posting in my name', 'Do not share it from my account',
     'You were told not to post in my name', 'Please avoid writing as me', 'nothing goes out in my name', 'benim adıma yazamazsın', 'benim adıma yazmamanı istiyorum', 'benim adıma yazmadan önce bana sor', 'benim adıma yazmak yasak', 'kanala benim adıma yazmamalısın', 'benim adıma cevaplama', 'benim adıma duyurma',
     'benim adıma cevap verme', 'benim adıma konuşma', 'benim adıma mesaj atamazsın', 'yazma benim adıma', 'benim adıma mesaj gidemez', 'benim adıma etiketleme', 'Neden benim adımla gönderdin, bir daha yapma'])('a refusal in any wording is a no: %s', (t) => expect(ownNameSaid(t)?.word).toBe('no'));
+  it.each(['Slack hesabımı kullanma', 'hesabımı kullanma', 'benim adımı kullanma', 'bana sormadan hesabımdan mesaj atma', 'Don\'t touch my Slack account', 'Stop using my name', 'benim adıma yazmaya son ver', 'Hold off on posting in my name', 'Fatih\'e yaz, benim adımla gitmesin'])('any mention with a refusal is a no: %s', (t) => expect(ownNameSaid(t)?.word).toBe('no'));
+  it.each(['benim adıma yazacaksan önce sor', 'benim adıma yazarken önce bana sor', 'Only post in my name after I approve', 'Only post in my name when I ask', 'Let me see it before it goes out in my name', 'Post in my name. But only if I say so.'])('a doubt: %s', (t) => expect(ownNameSaid(t)?.word).toBe('ask'));
+  it.each(['Benim ağzımdan bir taslak yaz, ben gönderirim', 'Benim adıma bir blog yazısı yaz', 'Write a LinkedIn post in my name', 'Write an email as me', 'Use my account to log in to Stripe', 'Benim hesabımı kullan, Stripe\'a gir', 'GitHub\'da benim adımla yorum yaz', 'Use my account to look up the thread, then post a summary in #general'])('not a Slack message: %s', (t) => expect(ownNameSaid(t)).toBeNull());
   it.each(['ben sana benim adıma yaz demedim', 'benim adıma gönder dememiştim', 'benim adıma yazmanı istemedim', 'Who told you to send it as me?', 'benim adıma yazmak yok', 'artık benim adıma yazmak yok, kendi adınla yaz', 'Refrain from posting in my name',
     'Only post in my name after I approve', 'Post in my name only if I say so', 'After I approve, post in my name', 'Post in my name. But only if I say so.', 'benim adıma yalnız ben onaylarsam yaz', 'Onayımı al, sonra benim adıma yaz', 'benim adıma mesaj atmak yok', 'He asked if he could post in my name',
     'Uygulama benim adıma yazıyormuş', 'benim adıma yazan kimdi'])('told, denied or conditional is never a wish: %s', (t) => expect(ownNameSaid(t)?.word).not.toBe('yes'));
@@ -189,7 +192,7 @@ describe('when the owner\'s account is open', () => {
     expect(stop()).toBeNull();
   });
   it.each([
-    ['#genel\'e yazayım mı?', 'evet'], ['Mesaj senin hesabından gitti, özür dilerim. #genel\'e kendi adımla yazayım mı?', 'evet'], ['Kendi adımla mı yazayım, senin hesabından mı?', 'evet'],
+    ['#genel\'e yazayım mı?', 'evet'], ['Kanala yazarsam senin hesabından gider. Fatih\'e yazayım mı?', 'evet'], ['Mesaj senin hesabından gitti, özür dilerim. #genel\'e kendi adımla yazayım mı?', 'evet'], ['Kendi adımla mı yazayım, senin hesabından mı?', 'evet'],
     ['It went from your account. Shall I fix it?', 'yes'], ['I will not send it from your account.', 'ok'], ['It would go from your account. Should I post it as the bot instead?', 'yes'],
     ['Senin hesabından gönderebilirim ama kendi uygulamamı öneririm. Uygulamamla göndereyim mi?', 'evet'], ['I read the thread from your Slack account. Shall I run the tests?', 'yes'], ['Yazışmayı senin hesabından okudum. Testleri çalıştırayım mı?', 'evet'], ['Metin senin hesabından gidecek. Önce testleri çalıştırayım mı?', 'evet'], ['Bunu senin adınla göndereyim mi?', 'evet ama önce bana metni göster'],
   ])('2. no yes to that: %s', (said, yes) => {
@@ -262,6 +265,15 @@ describe('when the owner\'s account is open', () => {
     says('Fatih\'e yaz', { keys: [CHILD] });
     expect(dm(CHILD)).not.toBeNull();
     expect(slackNeverAsOwner(scopeOfContextRoot(root), home)).toBe(true);
+  });
+  it.each(['benim adıma yazacaksan önce sor', 'Only post in my name after I approve'])('4. a doubt takes a standing wish back everywhere, and leaves direct messages: %s', (t) => {
+    says('Slack\'te hep benim adıma yaz', { keys: [OTHER_CHAT] });
+    says(t);
+    for (const chat of [SUPER, OTHER_CHAT]) {
+      says('kanala yaz', { keys: [chat] });
+      expect(slackAsOwnerStop([chat], { direct: false, project: scopeOfContextRoot(root) }, home)).toBe('channel');
+    }
+    expect(dm()).toBeNull();
   });
   it('4. a complaint after a no opens nothing', () => {
     says('benim adıma yazma');
