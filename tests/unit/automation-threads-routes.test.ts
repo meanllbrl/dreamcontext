@@ -15,6 +15,13 @@ vi.mock('../../src/lib/automations/verdict.js', async (importOriginal) => ({
   resumeWithMessage,
   resumeWithAnswer,
 }));
+/** A reply starts a Super record write nobody awaits. afterEach deletes the project under it, and
+ *  its late warning fails the whole run (vitest: closing rpc while onUserConsoleLog was pending).
+ *  Nothing here asserts that record. */
+vi.mock('../../src/lib/super/team.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/lib/super/team.js')>()),
+  noteTeamFollowUp: vi.fn(),
+}));
 /** The machine-local session binding — the authority a reply resolves through. Doubled so
  *  a test can say "this machine has run it" without running it. */
 const latestBoundSession = vi.hoisted(() => vi.fn<() => string | null>(() => null));
@@ -86,9 +93,7 @@ beforeEach(() => {
   process.env.HOME = home;
   projectRoot = realpathSync(mkdtempSync(join(tmpdir(), 'dc-threads-routes-')));
   contextRoot = join(projectRoot, '_dream_context');
-  // With no state/ folder every reply warns from a background path, and a warning still on its way
-  // when the file ends fails the whole run (vitest: closing rpc while onUserConsoleLog was pending).
-  mkdirSync(join(contextRoot, 'state'), { recursive: true });
+  mkdirSync(contextRoot, { recursive: true });
   resumeWithMessage.mockReset();
   resumeWithMessage.mockResolvedValue({ status: 'ok', error: null, result: null });
   latestBoundSession.mockReset();
