@@ -218,9 +218,7 @@ describe('super types — server record <-> window mirror', () => {
   it('plan-r10 Wave 2: superId, the request/reply kinds, [About task] and the caps are one contract on both sides', () => {
     expect(String(client.ABOUT_TASK_RE)).toBe(String(server.ABOUT_TASK_RE));
     expect(client.MEMBER_SUPER_PREFIX).toBe(server.MEMBER_SUPER_PREFIX);
-    expect(client.MAX_MEMBER_LIVE_CHILDREN).toBe(server.MAX_MEMBER_LIVE_CHILDREN);
     expect(client.MAX_VAULT_LIVE_CHILDREN).toBe(server.MAX_VAULT_LIVE_CHILDREN);
-    expect(server.MAX_MEMBER_LIVE_CHILDREN).toBe(2);
     expect(server.MAX_VAULT_LIVE_CHILDREN).toBe(15);
     expect(server.QUEUE_KINDS).toContain('request');
     expect(server.QUEUE_KINDS).toContain('reply');

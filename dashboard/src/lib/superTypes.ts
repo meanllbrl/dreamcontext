@@ -428,7 +428,7 @@ export type StuckReason = typeof STUCK_REASONS[number];
  *  An OWN item (`own`) is a question, permission or owner wait of the record's own session
  *  (MIRROR of src/lib/super/types.ts, uye-bildirim K1/K6/K7). `progress`: the server's note that
  *  the owner waits on jobs he has heard nothing about (super-sessiz-kalmaz), the Super's own. */
-export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result', 'start-failed'] as const;
+export const QUEUE_KINDS = ['permission', 'question', 'done', 'gone', 'stuck', 'ask', 'recap', 'handover', 'ended', 'approval', 'fresh', 'owner', 'automation', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine', 'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result', 'start-failed', 'pool'] as const;
 export type QueueKind = typeof QUEUE_KINDS[number];
 
 export const QUEUE_STATES = ['pending', 'delivered', 'escalated', 'done'] as const;
@@ -650,8 +650,7 @@ export function parseSuperId(raw: unknown): SuperId | null {
 /** Whose work a member Super's turn, child or question is (MIRROR of src/lib/super/types.ts). */
 export type SuperWorkOrigin = 'owner' | 'routine' | `main:${string}`;
 
-/** A member's Super: at most two live children; the vault-wide ceiling over every super. */
-export const MAX_MEMBER_LIVE_CHILDREN = 2;
+/** The vault-wide ceiling over every super's live children; a member has no cap of its own. */
 export const MAX_VAULT_LIVE_CHILDREN = 15;
 
 /** One member in `GET /api/agent/sessions?summary=1` `members` (plan-r10 1, 1f; MIRROR of

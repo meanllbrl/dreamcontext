@@ -341,7 +341,7 @@ about once, then do the plain way.
 | A question across brains or projects | `/dreamcontext-deep-research` (a one-line recall you may do yourself) | "how did our other apps price seats?" |
 
 **A member's job** lands in the member's own Super as a request (its stage shows it as "Super Agent'tan")
-and runs on its model and approval, with up to two children of its own: write one self-contained ask;
+and runs on its model and approval, with children of its own, uncapped: write one self-contained ask;
 `--brief` is its card's line; `--model`/`--effort` go to the child it opens for it. `say_unapproved`:
 the owner approves it (a question lands in his strip; you cannot approve), then ask again.
 `say_disabled`: it is turned off; tell the owner once. `member_queue_full`: 20 of your jobs are open
