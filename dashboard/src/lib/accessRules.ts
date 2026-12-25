@@ -21,8 +21,25 @@ export const DOMAIN_ROWS = [
   { id: 'product' },
 ] as const;
 export type DomainId = (typeof DOMAIN_ROWS)[number]['id'];
+/** What a person can be granted: a catalog domain, everything about the work, or files nobody can
+ *  look into (izin-genis C1). Names are the same i18n keys (`access.domain.<id>.…`). */
+export type GrantId = DomainId | 'all' | 'files';
+/** The person page's rows: the wide choice on top, the unread files at the end. */
+export const GRANT_ROWS: readonly { id: GrantId; parent?: string }[] = [{ id: 'all' }, ...DOMAIN_ROWS, { id: 'files' }];
 export type DomainState = 'ask' | 'grant' | 'refusal';
 export interface DomainEntry { state: 'grant' | 'refusal'; source: LineSource; at: number }
+
+/**
+ * What a row of the person page offers and shows. "Everything about the work" is by domain or
+ * always (its Never is "Stop answering"); while it is on, no domain asks any more, so each is
+ * always unless he said never. Unread files keep their own three.
+ */
+export function grantRow(id: GrantId, domains: Partial<Record<GrantId, DomainEntry>> | undefined): { options: DomainState[]; state: DomainState } {
+  const state = domains?.[id]?.state ?? 'ask';
+  if (id === 'all') return { options: ['ask', 'grant'], state };
+  if (id !== 'files' && domains?.all?.state === 'grant') return { options: ['grant', 'refusal'], state: state === 'refusal' ? 'refusal' : 'grant' };
+  return { options: ['ask', 'grant', 'refusal'], state };
+}
 
 export interface AccessPerson {
   id: string;
@@ -36,7 +53,7 @@ export interface AccessPerson {
   since: number;
   otherTeam?: true;
   /** Domain states; absent = ask for every domain. */
-  domains?: Partial<Record<DomainId, DomainEntry>>;
+  domains?: Partial<Record<GrantId, DomainEntry>>;
 }
 
 export interface AccessPeople { people: AccessPerson[]; tools: string[]; tamper: boolean }
@@ -61,8 +78,11 @@ export interface AccessCardView {
   /** The person's waiting messages, in order (an access card); the question (a draft card). */
   words: string[];
   topic: string;
-  /** An access card: the domains its Always grants and its Never refuses (English, from the catalog). */
-  domains?: { id: DomainId; name: string; examples: string }[];
+  /** What its Always grants, and what its Never refuses for good (empty: no such choice). */
+  grants: GrantId[];
+  refuses: DomainId[];
+  /** What the card is about: for a draft what stopped it, whether or not a button can save it. */
+  about: GrantId[];
   kind?: 'info' | 'change';
   at: number;
   draft?: string;
@@ -82,7 +102,7 @@ export type AccessChange =
   | { op: 'status'; person: string; status: PersonStatus }
   | { op: 'delete'; person: string }
   | { op: 'tools'; tools: string[] }
-  | { op: 'domain'; person: string; domain: DomainId; state: DomainState };
+  | { op: 'domain'; person: string; domain: GrantId; state: DomainState };
 
 /** Whether a change lets more be shared (the server's `widens`): those go with the owner key. */
 export function widens(c: AccessChange, people: AccessPeople | undefined): boolean {

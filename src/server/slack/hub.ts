@@ -33,7 +33,7 @@ import { roomLang, roomSays, type RoomLang } from '../../lib/telegram/room-lines
 import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
 import { agentAbsent } from '../../lib/agents/store.js';
 import { memberScope } from '../../lib/agents/scope.js';
-import type { AgentLink, RoomCarrier, RoomFileGot, RoomFileSent, SlackPostPlace } from '../rooms/carrier.js';
+import type { AgentLink, NoticeAbout, RoomCarrier, RoomFileGot, RoomFileSent, SlackPostPlace } from '../rooms/carrier.js';
 import { deliverRoomTurn } from '../rooms/deliver.js';
 import { SLACK_FILE_WAIT, SLACK_FILE_WHY, fetchSlackFile, fileNameLines, oneAtATime, savedFileLines, threadContext, type FileWait, type GatherDeps, type LateFile } from './attachments.js';
 import type { ActiveBinding, TelegramHub } from '../telegram/hub.js';
@@ -53,7 +53,10 @@ const WAKE_GAP_MS = 2 * 60_000;
 export const SLACK_NOTICES = both({
   tr: {
     title: 'Slack',
-    notDelivered: 'Bir Slack mesajı ajanına ulaşamadı. Yeniden sorulacak.',
+    notDelivered: 'Slack\'teki mesajın ajanına ulaşamadı. Slack\'te yeniden yaz.',
+    requestLost: 'Bir Slack isteği ajanına ulaşamadı, iş başlamadı. Yazan kişiye yeniden yazması söylendi.',
+    partLost: 'Bir cevabın bir parçası Slack\'e gitmedi. Ayrıntısı ajanın sohbetinde.',
+    tamper: 'Kişiler ve izinler dosyası bu uygulama dışında değişti; herkes için sana yeniden sorulacak. Ayarlar › Kişiler ve izinler.',
     reconnect: 'Slack seni bekliyor: Ayarlar › Slack\'i açıp yeniden bağlan.',
     card: 'Slack\'te biri cevabını bekliyor. dreamcontext\'i aç.',
     eventsOff: 'Slack şu an mesajları ajanlarına iletmiyor. dreamcontext denemeyi sürdürüyor; uzarsa Ayarlar › Slack\'i aç.',
@@ -61,7 +64,10 @@ export const SLACK_NOTICES = both({
   },
   en: {
     title: 'Slack',
-    notDelivered: 'A Slack message could not reach its agent. It will be asked again.',
+    notDelivered: 'Your Slack message could not reach its agent. Write it again on Slack.',
+    requestLost: 'A Slack request could not reach its agent, so the work did not start. The person was told to write again.',
+    partLost: 'A part of an answer did not go to Slack. The agent\'s chat has the details.',
+    tamper: 'The people and permissions file was changed outside this app; you will be asked about everyone again. Settings › People & permissions.',
     reconnect: 'Slack needs you: open Settings › Slack and reconnect.',
     card: 'Someone on Slack is waiting for your answer. Open dreamcontext.',
     eventsOff: 'Slack is not passing messages to your agents right now. dreamcontext keeps trying; open Settings › Slack if it lasts.',
@@ -69,6 +75,8 @@ export const SLACK_NOTICES = both({
   },
 });
 type SlackNotice = Exclude<keyof typeof SLACK_NOTICES.en, 'title'>;
+/** The banner each owner line of the room runner shows here; null = none (nothing waits on him). */
+const NOTICE_BY_ABOUT: Readonly<Record<NoticeAbout, SlackNotice | null>> = { waiting: 'card', quiet: null, part: 'partLost', lost: 'requestLost', tamper: 'tamper' };
 
 /** How long a token's granted scopes are trusted before Slack is asked again. */
 const SCOPES_TTL_MS = 10 * 60_000;
@@ -245,26 +253,27 @@ export class SlackHubs {
         return r.ok ? r.session : null;
       },
       ownerName: async () => ownerName(hub.teamAndOwner().ownerLabel?.split(/\s+/)[0] ?? null),
-      notice: async (_kind, _text) => { hub.notice('card', 'access'); },
-      noticeOnce: async (kind, text) => {
+      notice: async (_kind, _text, about) => { const n = NOTICE_BY_ABOUT[about]; if (n) hub.notice(n, n === 'card' ? 'access' : 'warn'); },
+      noticeOnce: async (kind, text, about) => {
         const k = `${key} ${kind} ${text}`;
         if (hub.told.has(k)) return false;
         hub.told.add(k);
-        hub.notice('card', 'access');
+        await link.notice(kind, text, about);
         return true;
       },
       copyTarget: () => hub.copyTarget(scope, target),
       cardOpened: () => { hub.notice('card', 'access'); },
       sendPrivateFile: async () => false,
       echo: async () => { /* Slack has no private chat with the owner */ },
-      deliver: async (session, text, requestId, hold, own) => {
+      deliver: async (session, text, requestId, hold, own, member) => {
         const p = project();
         const ok = await deliverRoomTurn({
           injector: (window) => hub.tg.injectorFor({ root: p?.root ?? null, scope, target, projectName: p?.name }, session, { window }),
           now: hub.now,
           ...(hub.deps.holdMs !== undefined ? { holdMs: hub.deps.holdMs, retryMs: Math.max(1, Math.floor(hub.deps.holdMs / 4)) } : {}),
-        }, session, text, requestId, hold, own);
-        if (!ok) hub.notice('notDelivered', 'warn');
+        }, session, text, requestId, hold, own, member);
+        // A person's request is tried again by the runner, which tells him once if it is lost.
+        if (!ok && !member) hub.notice('notDelivered', 'warn');
         return ok;
       },
       enqueue: (fn) => {
@@ -331,6 +340,10 @@ export class SlackHubs {
       isOwner: (personId) => {
         const { teamId, ownerUserId } = hub.teamAndOwner();
         return !!teamId && !!ownerUserId && personId === slackPerson(teamId, ownerUserId);
+      },
+      ownTeam: (personId) => {
+        const { teamId } = hub.teamAndOwner();
+        return !!teamId && personId.startsWith(`slack:${teamId}:`);
       },
       say: (text, thread) => post('room-say', text, thread),
       line: (text, thread) => post('room-line', text, thread),
@@ -844,6 +857,8 @@ export class SlackHubs {
     if (!this.unregister && this.tg.rooms) this.unregister = this.tg.rooms.registry.addSource(() => this.carriers());
     void (async () => {
       for (const a of this.installed()) await this.channelsOf(a.scope, a.target, true).catch(() => null);
+      // Requests he already said yes to that a stop left waiting go on (izin-genis C5).
+      this.tg.rooms?.resumeRooms('slack');
       await this.sweepDeleted().catch(() => 0);
       await this.wake();
     })().catch(() => undefined);

@@ -152,7 +152,7 @@ function print(r: CallResult, verb?: string): void {
   // `super end` that ended nothing, or not all: said on stderr, a refusal inside an ok answer is easy to miss.
   if (result && typeof result.warning === 'string' && result.notEnded === true) process.stderr.write(`END REFUSED: ${result.warning}\n`);
   // `room say` of a member's request whose result left their profile: held for the owner, not posted.
-  if (result && result.pendingReview === true) process.stderr.write('NOT POSTED: the result goes beyond what the owner lets this person see; it waits on his draft card (he sends or drops it). Never say it again.\n');
+  if (result && result.pendingReview === true) process.stderr.write('NOT POSTED: the result holds something the owner has not opened for this person, or could not be checked; it waits on his draft card, which he answers (a permission he gives sends it too). Never say it again, and open no question card about it.\n');
   // `room say` that left a part out: each part and why, on stderr too (never a bare notSent).
   if (result && Array.isArray(result.notSent) && result.notSent.length) {
     const why = (result.why ?? {}) as Record<string, unknown>;
@@ -614,7 +614,7 @@ export function registerSuperCommand(program: Command): void {
 
   const room = s.command('room').description('A Telegram group the owner bound to your bot');
   room.command('say <request> [text]')
-    .description('Post the result of a group request the owner approved (its id is in the turn that brought it) to that group; again later for a follow-up (3 days); the owner gets a copy. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`')
+    .description('Post the result of a group or channel request (its id is in the turn that brought it) to that group; again later for a follow-up (3 days). Send it with its files, no question card first: the server checks what that person may get and holds the rest on the owner\'s draft card. Others read it: no private details. A `dream-voice` block in the text goes as a voice message, a `![name](path)` picture as a photo. Refused: `not_your_request` (it went to another Super), `not_approved`, `already_said` (one is posting now), `group_gone`, `bad_file`')
     .option('--file <path>', 'A picture or file to post with it (the files his private chat may get: inside the project, or a picture, clip or PDF from a worktree, a linked repo or the temp folder; repeat --file for more, up to 10)', (v: string, acc: string[] = []) => [...acc, v])
     .action((request: string, text: string | undefined, o: { file?: string[] }) => run('room-say', { request, text: text ?? '', ...(o.file?.length ? { files: o.file.map((f) => resolve(f)) } : {}) }));
   room.command('post <channel> [text]')

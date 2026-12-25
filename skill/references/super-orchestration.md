@@ -126,7 +126,7 @@ rides on the code's own `delegate --outward`. `super state` `background` (count,
 **A card only when the work is truly blocked** (owner, 2026-11-18: half of 713 cards in 30 days
 should never have been one): a decision only he can make, or a
 step only he can do. By kind, never by count:
-- **His, one tap:** a message to a real person, a publish or anything that goes live or leaves his
+- **His, one tap:** a message to a real person (not the answer to a channel or group request that carries a request id, sent with `dreamcontext super room say <id>`: send it, the server checks that person's permission; any other tool or place is still asked), a publish or anything that goes live or leaves his
   machine (a push, a pull request, a merge to the default branch, a deploy, a release), money, real
   data (deleted, migrated, overwritten), any other step that cannot be undone, a screen he will see
   (its drawing first), a choice that grows or contradicts what he asked for. Those ready together on
@@ -219,7 +219,8 @@ its cost, the 1-3 open points that would change the plan. A turn or two, no card
 
 Ask only for:
 - **An outward or irreversible step:** publish, `npm publish`, deleting data, spending money, merging
-  to the default branch: always, even when the owner asked for it, except his PR merge below. A push, PR or deploy too, unless
+  to the default branch: always, even when the owner asked for it, except his PR merge below. The answer
+  to a channel or group request is none: `super room say <id>`, no card first. A push, PR or deploy too, unless
   HIS own message named it: then `delegate --origin <ref> --outward "<that step>"` and the child runs
   exactly it (never a force-push or a local merge; one a permission check refuses comes
   back as his run card, never worked around). Merging his PR is his word too: when his message

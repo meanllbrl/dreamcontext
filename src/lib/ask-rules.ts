@@ -20,8 +20,15 @@
  * gets ONE reworded card: a decision of his never stays in prose alone.
  */
 
+/**
+ * The one message to a real person that is never asked first (izin-genis C8): the answer to a request
+ * written in a channel or group. It names only the command behind which the server checks that
+ * person's permission, so a message by any other way is still his.
+ */
+export const ASK_ROOM_ANSWER = '(not the answer to a channel or group request that carries a request id, sent with `dreamcontext super room say <id>`: send it, the server checks that person\'s permission; any other tool or place is still asked)';
+
 /** What stays the person's own decision, by kind: one tap each. */
-export const ASK_HIS_KINDS = 'a message to a real person, a publish or anything that goes live or leaves his machine (a push, a pull request, a merge to the default branch, a deploy, a release), money, real data (deleted, migrated, overwritten), any other step that cannot be undone, a screen he will see (its drawing first), a choice that grows or contradicts what he asked for';
+export const ASK_HIS_KINDS = `a message to a real person ${ASK_ROOM_ANSWER}, a publish or anything that goes live or leaves his machine (a push, a pull request, a merge to the default branch, a deploy, a release), money, real data (deleted, migrated, overwritten), any other step that cannot be undone, a screen he will see (its drawing first), a choice that grows or contradicts what he asked for`;
 
 /** What is never a card, by kind. */
 export const ASK_NEVER_KINDS = 'housekeeping (tidying memory, a local commit, a local branch, restarting a stuck job, a screenshot taken again), a technical choice (names, order, libraries, the split, models), starting or going on with work he asked for or approved ("shall I start", "shall I continue", "the next wave?"), a review that only reads, a question whose card is still open or already answered';

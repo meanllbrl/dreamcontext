@@ -7,8 +7,10 @@
  * (`tg:<userId>` | `slack:<teamId>:<userId>`), a label, a status (`asked` · `allowed` · `silent`)
  * and lines in the owner's own words: a grant ("gelir hariç uygulama metrikleri verilebilir") or a
  * refusal ("gelir verilmez"). Since plan izin-domain a person's permission is granted by DOMAIN
- * (`domains.ts`: Data & analytics, Revenue, Spend, Work & status, Product & docs), each `grant` or
- * `refusal` (absent = ask); a card never writes a topic line again, old ones stay valid as written.
+ * (`domains.ts`: Data & analytics, Revenue, Spend, Work & status, Product & docs; since izin-genis
+ * also `all`, everything about the work, and `files`, files nobody can look into), each `grant` or
+ * `refusal` (absent = ask; `all` has no refusal); a card never writes a topic line again, old ones
+ * stay valid as written.
  * The store also holds the data tools the owner ticked for answering people (D9).
  *
  * THE one writer is {@link writeAccess}. A change goes through only with a proof: the owner's press
@@ -27,7 +29,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readJsonUnder, writeJsonUnder } from '../telegram/config.js';
 import { HIDDEN_CHARS } from '../hidden-chars.js';
-import { isDomainId, type DomainId, type DomainMap } from './domains.js';
+import { isGrantId, type DomainMap, type GrantId } from './domains.js';
 
 export const PERSON_ID_RE = /^(?:tg:\d{1,20}|slack:[TE][A-Z0-9]{2,20}:[UW][A-Z0-9]{2,20})$/;
 /** A project scope, or `global` (a global AI Team member's bot keeps its own people), as Telegram's. */
@@ -115,7 +117,7 @@ function cleanDomains(v: unknown): DomainMap | undefined {
   const out: DomainMap = {};
   for (const [k, e] of Object.entries(v as Record<string, unknown>)) {
     const x = e as Record<string, unknown> | null;
-    if (!isDomainId(k) || !x || typeof x !== 'object') continue;
+    if (!isGrantId(k) || !x || typeof x !== 'object' || (k === 'all' && x.state !== 'grant')) continue;
     if ((x.state !== 'grant' && x.state !== 'refusal') || (x.source !== 'card' && x.source !== 'typed' && x.source !== 'page') || typeof x.at !== 'number') continue;
     out[k] = { state: x.state, source: x.source, at: x.at };
   }
@@ -196,8 +198,8 @@ export type AccessChange =
   | { op: 'status'; person: string; status: PersonStatus }
   | { op: 'delete'; person: string }
   | { op: 'tools'; tools: string[] }
-  /** A domain's state (plan izin-domain C2): `ask` clears it. */
-  | { op: 'domain'; person: string; domain: DomainId; state: 'ask' | 'grant' | 'refusal' };
+  /** A grant's state (plan izin-domain C2, izin-genis C1): `ask` clears it; `all` is never refused. */
+  | { op: 'domain'; person: string; domain: GrantId; state: 'ask' | 'grant' | 'refusal' };
 
 export type AccessWriteResult = { ok: true; store: AccessStore; line?: AccessLine } | { ok: false; error: 'owner_required' | 'not_found' | 'invalid' };
 
@@ -300,7 +302,7 @@ export function writeAccess(scope: string, change: AccessChange, proof: AccessPr
     }
     case 'domain': {
       // SG2: a known domain and one of the three states, nothing else.
-      if (!isDomainId(change.domain) || !['ask', 'grant', 'refusal'].includes(change.state)) return { ok: false, error: 'invalid' };
+      if (!isGrantId(change.domain) || !['ask', 'grant', 'refusal'].includes(change.state) || (change.domain === 'all' && change.state === 'refusal')) return { ok: false, error: 'invalid' };
       const p = store.people[change.person];
       if (!p) return { ok: false, error: 'not_found' };
       const cur = p.domains?.[change.domain];

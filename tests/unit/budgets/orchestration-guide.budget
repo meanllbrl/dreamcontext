@@ -60,3 +60,4 @@
 100 guide/otomatik-temizlik # disk cleans itself (machine.autoClean): never offer a cleanup (2026-12-20)
 150 guide/plan-disarida-kalan # what the owner was told is left out goes on the task, for the end review (2026-12-22, measured +192)
 50 guide/mac-bogulmasin # heavy steps also drop to 1 when RAM is short (2026-12-24, measured +20)
+300 guide/izin-genis # the answer to a channel or group request (`super room say <id>`) is never carded first (2026-12-25, measured +302)

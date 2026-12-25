@@ -504,7 +504,8 @@ use AskUserQuestion: the card goes into the Super Agent's queue, it answers it o
 the owner for you, and the answer comes back as the card's answer. When it asks the owner, he
 gets YOUR card itself, in the Super Agent's chat, so write it to be read cold, exactly as the
 Asking rules above say. Your last reply of a turn
-reaches it too. Never look for it among peers: \`ListAgents\` and \`SendMessage\` list other
+reaches it too. A channel or group asked for it: the finished answer and its files' paths go
+in that reply, no card; the Super posts it, the server checks who may get it. Never look for it among peers: \`ListAgents\` and \`SendMessage\` list other
 sessions (often another project's) and do not include your Super Agent, so do not call them to
 find it and do not message anything they list.
 
@@ -537,7 +538,8 @@ use AskUserQuestion: the card goes into the Super Agent's queue, it answers it o
 the owner for you, and the answer comes back as the card's answer. When it asks the owner, he
 gets YOUR card itself, in the Super Agent's chat, so write it to be read cold, exactly as the
 Asking rules above say. Your last reply of a turn
-reaches it too. Never look for it among peers: \`SendMessage\` reaches other sessions (often
+reaches it too. A channel or group asked for it: the finished answer and its files' paths go
+in that reply, no card; the Super posts it, the server checks who may get it. Never look for it among peers: \`SendMessage\` reaches other sessions (often
 another project's), never your Super Agent, so do not message anything there.
 
 You never file a task (\`dreamcontext tasks create\`): the Super is the only filer. Big work comes

@@ -29,6 +29,8 @@ const TR = {
   ownVisible: 'Not: bu grupta bana yazdıklarına verdiğim cevapları gruptaki herkes görür. Gizli bir şey için bana özelden yaz.',
   refused: (owner: string) => `${owner} onaylamadı.`,
   notDelivered: 'Şu an iletemedim, tekrar soracağım.',
+  /** An allowed person's request that never reached the Super (10 minutes): it is closed. */
+  notReached: 'Bunu iletemedim, iş başlamadı. Lütfen biraz sonra yeniden yaz.',
   ownerOnly: (owner: string) => `Bu komutu yalnız ${owner} kullanabilir.`,
   /** The toast a press by anyone but the owner gets (G3, ≤ 200 chars). */
   notYourButton: (owner: string) => `Bu düğmeye yalnız ${owner} basabilir.`,
@@ -77,6 +79,7 @@ const EN: typeof TR = {
   ownVisible: 'Note: everyone in this group sees my answers to what you write to me here. For anything private, message me directly.',
   refused: (owner) => `${who(owner, true)} didn't approve it.`,
   notDelivered: 'I couldn\'t pass this on just now, I\'ll ask again.',
+  notReached: 'I couldn\'t pass this on, so the work did not start. Please write it again in a while.',
   ownerOnly: (owner) => `Only ${who(owner)} can use this command.`,
   notYourButton: (owner) => `Only ${who(owner)} can press this button.`,
   bound: (bot) => `This group is connected. Mention ${bot} to ask something.`,

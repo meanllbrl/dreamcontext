@@ -16,13 +16,13 @@ import { fromPageHeaders } from './telegram.js';
 import { telegramHub } from '../telegram/hub.js';
 import { scopeOfContextRoot } from '../../lib/telegram/config.js';
 import {
-  LINE_ID_RE, PERSON_ID_RE, TOOL_NAME_RE, readAccess, writeAccess, type AccessChange, type AccessProof, type Person, type PersonStatus,
+  LINE_ID_RE, PERSON_ID_RE, TOOL_NAME_RE, personOf, readAccess, writeAccess, type AccessChange, type AccessProof, type Person, type PersonStatus,
 } from '../../lib/access/profiles.js';
 import { listMcpTools } from '../../lib/access/mcp-list.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
 import { CARD_ID_RE, openCards, type AccessCard, type CardChoice } from '../access/cards.js';
-import { CHOICE_LABELS, accessCardButtons, accessChoiceLabel, alwaysDoLabel, draftCardButtons, requestCardButtons } from '../../lib/access/card-text.js';
-import { domainOf, isDomainId } from '../../lib/access/domains.js';
+import { CHOICE_LABELS, accessCardButtons, accessChoiceLabel, alwaysDoLabel, cardAboutIds, draftCardButtons, draftChoiceLabel, macDraftChoices, requestCardButtons, type AccessButtonChoice } from '../../lib/access/card-text.js';
+import { isDomainId, isGrantId, type DomainId, type GatePerson, type GrantId } from '../../lib/access/domains.js';
 import { getAgent } from '../../lib/agents/store.js';
 import type { Router } from '../router.js';
 
@@ -95,9 +95,11 @@ export function changeOf(b: Record<string, unknown>): AccessChange | null {
     case 'delete':
       return person ? { op: 'delete', person } : null;
     case 'domain': {
-      // SG2: a known domain and one of the three states; any other field is refused.
+      // SG2: something he can grant and one of the three states; any other field is refused.
       const extra = Object.keys(b).some((k) => !['op', 'person', 'domain', 'state'].includes(k));
-      if (!person || extra || !isDomainId(b.domain) || (b.state !== 'ask' && b.state !== 'grant' && b.state !== 'refusal')) return null;
+      if (!person || extra || !isGrantId(b.domain) || (b.state !== 'ask' && b.state !== 'grant' && b.state !== 'refusal')) return null;
+      // "Everything about the work" has no Never: that is "Stop answering".
+      if (b.domain === 'all' && b.state === 'refusal') return null;
       return { op: 'domain', person, domain: b.domain, state: b.state };
     }
     case 'tools':
@@ -114,43 +116,61 @@ const change: Handler = async (req, res, _p, contextRoot) => {
   const c = body ? changeOf(body) : null;
   if (!c) { sendError(res, 400, 'bad_body', 'Malformed change.'); return; }
   const proof: AccessProof = fromOwnerPage(req) ? { owner: true, via: 'page' } : { owner: false, via: 'page' };
-  const r = writeAccess(scopeOf(req, contextRoot), c, proof);
+  const scope = scopeOf(req, contextRoot);
+  const r = writeAccess(scope, c, proof);
   if (!r.ok) {
     if (r.error === 'owner_required') { sendError(res, 403, 'owner_key_required', ownerRefusalMessage(req, 'This change lets more be shared: only the owner\'s own click in the app makes it.')); return; }
     sendError(res, r.error === 'not_found' ? 404 : 400, r.error, r.error === 'not_found' ? 'No such person or line.' : 'Malformed change.');
     return;
   }
+  // What of theirs already waits on this goes now, each one checked again (izin-genis C6).
+  if (c.op === 'domain' && c.state === 'grant') telegramHub()?.rooms?.recheckPerson(scope, c.person);
   sendJson(res, 200, { ok: true, ...(r.line ? { line: r.line } : {}) });
 };
 
-/** A card as the Mac shows it: the words, its domains or the draft, and its choices with their
- *  labels (the Mac builds its own English labels from `domains`: plan izin-domain D8). */
-export function cardView(c: AccessCard): Record<string, unknown> {
-  const domains = c.domains ?? [];
+/** A card as the Mac shows it: the words, the draft, and its choices with their labels (the Mac
+ *  builds its own words from the two lists, what an Always grants and what a Never refuses:
+ *  plan izin-domain D8). The Mac shows a draft whole, so its Always always sends it too. `person`:
+ *  the person as they stand now, for what of a draft is not open to them. */
+export function cardView(c: AccessCard, person: GatePerson | null): Record<string, unknown> {
+  const { grants, refuses } = c;
   // The app is in English; it draws its own words and falls back to these.
   const lang = 'en' as const;
-  const b = c.card === 'access' ? accessCardButtons({ domains, isNew: c.isNew, lang }) : c.card === 'request' ? requestCardButtons({ domains, lang }) : draftCardButtons(true, lang);
+  const b = c.card === 'access' ? accessCardButtons({ grants, refuses, isNew: c.isNew, lang }) : c.card === 'request' ? requestCardButtons({ grants, lang }) : draftCardButtons({ grants, refuses, whole: true, lang });
+  const label = (choice: AccessButtonChoice): string => {
+    if (c.card === 'access') return accessChoiceLabel(choice, { grants, refuses, isNew: c.isNew, lang });
+    if (c.card === 'draft') return draftChoiceLabel(choice, { grants, refuses, whole: true, lang });
+    return choice === 'always' ? alwaysDoLabel(grants, lang) : CHOICE_LABELS[lang][choice];
+  };
   return {
     id: c.id, card: c.card, target: c.target, roomTitle: c.roomTitle, carrier: c.carrier, person: c.person, personLabel: c.personLabel,
     isNew: c.isNew, firstInRoom: c.firstInRoom, words: c.words, topic: c.topic, kind: c.kind, at: c.at,
-    ...(c.card === 'access' || (c.card === 'request' && domains.length) ? { domains: domains.map((id) => ({ id, name: domainOf(id).en.name, examples: domainOf(id).en.examples })) } : {}),
+    grants, refuses, about: cardAboutIds(c, person),
     ...(c.draft !== undefined ? { draft: c.draft, why: c.why ?? '' } : {}),
     ...(c.files?.length ? { files: c.files } : {}),
     ...(c.voice?.text ? { voice: c.voice.text } : {}),
     ...(c.card === 'request' && c.summary !== undefined ? { summary: c.summary } : {}),
     // A Telegram copy rides this card (a Slack agent may have none): only then does the card say so.
     phone: c.tg !== undefined,
-    choices: b.choices.map((choice) => ({ choice, label: c.card === 'access' ? accessChoiceLabel(choice, { domains, isNew: c.isNew, lang }) : choice === 'always' ? alwaysDoLabel(domains, lang) : CHOICE_LABELS[lang][choice] })),
+    choices: (c.card === 'draft' ? macDraftChoices(b.choices) : b.choices).map((choice) => ({ choice, label: label(choice) })),
   };
 }
 
 const cards: Handler = async (req, res, _p, contextRoot) => {
   if (!pageReadOk(req)) { sendError(res, 403, 'owner_page_only', 'These cards are shown in the Mac app only.'); return; }
   const out: Record<string, unknown>[] = [];
-  for (const scope of [scopeOfContextRoot(contextRoot), 'global']) for (const c of openCards(scope)) out.push({ ...cardView(c), scope: scope === 'global' ? 'global' : 'project' });
+  for (const scope of [scopeOfContextRoot(contextRoot), 'global']) for (const c of openCards(scope)) out.push({ ...cardView(c, personOf(scope, c.person).person), scope: scope === 'global' ? 'global' : 'project' });
   out.sort((a, b) => Number(a.at) - Number(b.at));
   sendJson(res, 200, { cards: out });
 };
+
+/** The lists the pressed card showed: a press saves what he read, never what the card became since. */
+function shownOf(b: Record<string, unknown> | null): { grants: GrantId[]; refuses: DomainId[] } | null | undefined {
+  if (b?.grants === undefined && b?.refuses === undefined) return undefined;
+  const { grants, refuses } = b;
+  if (!Array.isArray(grants) || !Array.isArray(refuses) || !grants.every(isGrantId) || !refuses.every(isDomainId)) return null;
+  return { grants, refuses };
+}
 
 const CHOICES = new Set<CardChoice>(['always', 'once', 'typed', 'deny', 'send', 'drop', 'approve', 'reject']);
 
@@ -162,13 +182,20 @@ const answer: Handler = async (req, res, params, contextRoot) => {
   if (!CARD_ID_RE.test(params.id ?? '')) { sendError(res, 400, 'bad_id', 'Malformed id.'); return; }
   const body = (await parseJsonBody(req).catch(() => null)) as Record<string, unknown> | null;
   const choice = body?.choice as CardChoice;
-  if (!CHOICES.has(choice)) { sendError(res, 400, 'bad_body', 'Body must be { choice, text? }.'); return; }
+  if (!CHOICES.has(choice)) { sendError(res, 400, 'bad_body', 'Body must be { choice, text?, grants?, refuses? }.'); return; }
+  const shown = shownOf(body);
+  // A lasting choice names what it saves: without the lists it was pressed on, nothing is saved.
+  if (shown === null || (shown === undefined && (choice === 'always' || choice === 'deny'))) { sendError(res, 400, 'bad_body', 'A lasting choice must name what the card showed: { grants, refuses }.'); return; }
   const text = typeof body?.text === 'string' ? body.text : undefined;
   const rooms = telegramHub()?.rooms;
   if (!rooms) { sendError(res, 503, 'telegram_unavailable', 'Telegram works only in the Mac app.'); return; }
   const scope = new URL(req.url ?? '/', 'http://x').searchParams.get('scope') === 'global' ? 'global' : scopeOfContextRoot(contextRoot);
-  const r = await rooms.answerCard(scope, params.id, choice, 'mac', text);
-  if (!r.ok) { sendError(res, r.error === 'stale' ? 409 : 400, r.error, r.error === 'stale' ? 'Bu istek artık geçerli değil.' : 'Kendim yazayım needs the line you write.'); return; }
+  const r = await rooms.answerCard(scope, params.id, choice, 'mac', text, shown);
+  if (!r.ok) {
+    if (r.error === 'not_saved') { sendError(res, 500, r.error, 'It could not be saved, so nothing was sent. The card is still open.'); return; }
+    sendError(res, r.error === 'stale' ? 409 : 400, r.error, r.error === 'stale' ? 'Bu istek artık geçerli değil.' : 'Kendim yazayım needs the line you write.');
+    return;
+  }
   sendJson(res, 200, { ok: true, label: r.label });
 };
 

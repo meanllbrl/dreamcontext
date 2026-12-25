@@ -49,6 +49,11 @@ const stubJudge: AccessJudge = {
   egress: async (a) => { judgeAsks.push({ judge: 'egress', ask: a }); return egressSays; },
 };
 
+/** The next message asks for something to be done, in a domain the member was not given. */
+function asksFor(topic: string): void {
+  scopeSays = { kind: 'change', topic, verdict: 'outside', domains: ['product'] };
+}
+
 /** A member the owner allowed, with a line that covers what the tests ask (criterion 1 fixture:
  *  member-requester tests keep every assertion and only gain this). */
 function allow(id: number, name = 'Can', line = 'ürün ve ekip işleri'): void {
@@ -145,7 +150,7 @@ beforeEach(async () => {
   tg.addBot(TOKEN, BOT);
   answers = []; calls = []; gate = null;
   scopeSays = { kind: 'info', topic: 'ürün işleri', verdict: 'inside', domains: ['product'] };
-  egressSays = { pass: true, why: '' };
+  egressSays = { domains: [], refused: false, pass: true, why: '' };
   judgeAsks = [];
   _resetAccessMemory();
   hub = new TelegramHub({
@@ -438,15 +443,15 @@ describe('a room turn (D4, D5, criterion 3)', () => {
     expect(String(lastCard().params.text)).toContain('yabancı soru');
   });
 
-  it('anything but the schema answer, twice: the question waits on the owner\'s card and the group hears once that it was passed on', async () => {
+  it('anything but the schema answer, twice: the question his line covers goes to the Super with no card, and the group hears once that it was passed on', async () => {
     answers.push('garbage', 'garbage');
     tg.push(TOKEN, groupMsg(CAN, 'ne?', { at: true }));
     const passed = () => groupTexts().filter((t) => t.startsWith('Bu soruyu henüz cevaplayamadım.'));
     await vi.waitFor(() => expect(passed()).toHaveLength(1), { timeout: 5000 });
     expect(passed()[0]).toMatch(/ilettim, cevap buraya gelecek\.$/);
     expect(calls).toHaveLength(2);
-    expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests).toMatchObject([{ status: 'open', unanswered: true }]);
-    expect(String(lastCard().params.text)).toContain('ne?');
+    expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests).toMatchObject([{ status: 'open', unanswered: true, yes: { basis: 'line' } }]);
+    expect(tg.calls.some((c) => c.method === 'sendMessage' && JSON.stringify(c.params.reply_markup ?? '').includes('Onayla'))).toBe(false);
     expect(groupTexts()).not.toContain('Şu an cevap veremedim.');
   });
 
@@ -538,7 +543,7 @@ describe('a room request (D6, D7, criterion 5)', () => {
 
   async function asked(words = 'bunu ajandada tamamlandı yap'): Promise<void> {
     const n = groupTexts().filter((t) => t.includes('özelden sordum')).length;
-    answers.push({ say: '', request: { summary: 'Ajandadaki işi tamamlandı yapmak.' } });
+    asksFor('Ajandadaki işi tamamlandı yapmak.');
     tg.push(TOKEN, groupMsg(CAN, words, { at: true }));
     await vi.waitFor(() => expect(groupTexts().filter((t) => t.includes('özelden sordum')).length).toBe(n + 1), { timeout: 5000 });
   }
@@ -564,11 +569,11 @@ describe('a room request (D6, D7, criterion 5)', () => {
     press(card, 2);
     await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
     const cards = tg.calls.filter((x) => x.method === 'sendMessage' && x.params.reply_markup).length;
-    answers.push({ say: '', request: { summary: 'Bir işi daha tamamlandı yapmak.' } });
+    asksFor('Bir işi daha tamamlandı yapmak.');
     tg.push(TOKEN, groupMsg(CAN, 'şunu da tamamlandı yap', { at: true }));
     await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 5000 });
     expect(tg.calls.filter((x) => x.method === 'sendMessage' && x.params.reply_markup).length).toBe(cards);
-    expect(privateTexts().some((t) => t.includes('sormadan başladım'))).toBe(true);
+    await vi.waitFor(() => expect(privateTexts().some((t) => t.includes('sormadan başladım'))).toBe(true), { timeout: 5000 });
   });
 
   it('Onayla injects ONE turn into the bot\'s own Super, then the group hears it; a second press injects nothing', async () => {
@@ -628,7 +633,7 @@ describe('a room request (D6, D7, criterion 5)', () => {
   it('a second request waits until the first is answered (D9)', async () => {
     await asked();
     const first = lastCard();
-    answers.push({ say: '', request: { summary: 'İkinci iş.' } });
+    asksFor('İkinci iş.');
     tg.push(TOKEN, groupMsg(CAN, 'bir de şunu yap', { at: true }));
     await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('Önceki istek hâlâ onay bekliyor'))).toBe(true), { timeout: 5000 });
     expect(lastCard()).toBe(first);
@@ -693,13 +698,13 @@ describe('a room request (D6, D7, criterion 5)', () => {
     superListens();
     await asked();
     const first = lastCard();
-    answers.push({ say: '', request: { summary: 'İkinci iş.' } });
+    asksFor('İkinci iş.');
     tg.push(TOKEN, groupMsg(CAN, 'bir de şunu yap', { at: true }));
     await vi.waitFor(() => expect(groupTexts().filter((t) => t.includes('Önceki istek hâlâ onay bekliyor'))).toHaveLength(1), { timeout: 5000 });
     press(first, 0);
     await vi.waitFor(() => expect(String(lastCard().params.text)).toContain('İkinci iş.'), { timeout: 5000 });
     const second = lastCard();
-    answers.push({ say: '', request: { summary: 'Üçüncü iş.' } });
+    asksFor('Üçüncü iş.');
     tg.push(TOKEN, groupMsg(CAN, 'bir de bunu', { at: true }));
     await vi.waitFor(() => expect(groupTexts().filter((t) => t.includes('Önceki istek hâlâ onay bekliyor'))).toHaveLength(2), { timeout: 5000 });
     expect(lastCard()).toBe(second);
@@ -709,13 +714,13 @@ describe('a room request (D6, D7, criterion 5)', () => {
 
   it('an open request whose card is gone (a restart, a failed send) is offered again with the next request (r1 room-request-liveness)', async () => {
     tg.failing.set('sendMessage', 500);
-    answers.push({ say: '', request: { summary: 'Kartı gitmeyen iş.' } });
+    asksFor('Kartı gitmeyen iş.');
     tg.push(TOKEN, groupMsg(CAN, 'şunu yap', { at: true }));
     await vi.waitFor(() => expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests).toHaveLength(1), { timeout: 5000 });
     await quiet();
     tg.failing.delete('sendMessage');
     const before = tg.calls.length;
-    answers.push({ say: '', request: { summary: 'Sonraki iş.' } });
+    asksFor('Sonraki iş.');
     tg.push(TOKEN, groupMsg(CAN, 'bir de bunu', { at: true }));
     await vi.waitFor(() => expect(tg.calls.slice(before).some((c) => c.method === 'sendMessage' && c.params.reply_markup && String(c.params.text).includes('Kartı gitmeyen iş.'))).toBe(true), { timeout: 5000 });
     expect(readRoom(scopeOfContextRoot(root), 'super', GROUP, home).requests.map((q) => q.status)).toEqual(['open', 'held']);
@@ -732,11 +737,13 @@ describe('a room request (D6, D7, criterion 5)', () => {
     press(first, 0);
     await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'answerCallbackQuery')).toBe(true), { timeout: 5000 });
     const cardsOf = (w: string) => tg.calls.filter((c) => c.method === 'sendMessage' && c.params.reply_markup && String(c.params.text).includes(w)).length;
-    answers.push({ say: '', request: { summary: 'Başka iş.' } });
+    asksFor('Başka iş.');
     tg.push(TOKEN, groupMsg(CAN, 'bir de bunu', { at: true }));
-    await vi.waitFor(() => expect(groupTexts().some((t) => t.includes('Önceki istek hâlâ onay bekliyor'))).toBe(true), { timeout: 5000 });
+    // The approved one waits on the Super, not on him: the new one is asked at once, on its own card.
+    await vi.waitFor(() => expect(cardsOf('Başka iş.')).toBe(1), { timeout: 5000 });
     await quiet();
     expect(cardsOf('Ajandadaki işi tamamlandı yapmak.')).toBe(1);
+    expect(sent).toEqual([]);
     release();
     await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5000 });
     await vi.waitFor(() => expect(cardsOf('Başka iş.')).toBe(1), { timeout: 5000 });
@@ -879,9 +886,12 @@ describe('member bots (D10, criterion 10)', () => {
   afterEach(async () => { await mhub.stop(); });
 
   it('answers through the same runner, named to its model by its slug; its prompt and soul never reach the room; Onayla goes to the member\'s Super', async () => {
-    answers.push({ say: '', request: { summary: 'Bütçeyi düşürmek.' } });
-    tg.push(MTOKEN, { message: { message_id: 77, date: sentAt(), chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false, first_name: 'Can' }, text: `@${MBOT} bütçeyi düşür`, entities: [{ type: 'mention', offset: 0, length: MBOT.length + 1 }] } });
+    const say = (id: number, text: string) => tg.push(MTOKEN, { message: { message_id: id, date: sentAt(), chat: { id: GROUP, type: 'supergroup', title: 'Ürün ekibi' }, from: { id: CAN, is_bot: false, first_name: 'Can' }, text: `@${MBOT} ${text}`, entities: [{ type: 'mention', offset: 0, length: MBOT.length + 1 }] } });
+    answers.push({ say: 'Bütçe 40.' });
+    say(76, 'bütçe ne?');
     await vi.waitFor(() => expect(mcalls).toHaveLength(1), { timeout: 5000 });
+    asksFor('Bütçeyi düşürmek.');
+    say(77, 'bütçeyi düşür');
     const sys = mcalls[0].args[mcalls[0].args.indexOf('--system-prompt') + 1];
     // The bot's name in the group is its title; its model reads the slug (a title changes without a card).
     expect(sys).toContain('Sen ua-manager (');
@@ -988,19 +998,19 @@ describe('the owner in his own group (owner 2026-11-19: "ben oyum ya zaten niye 
     expect(calls).toEqual([]);
   });
 
-  it('a member\'s message is never his command: it is the room agent\'s, and a change it asks for waits on his card', async () => {
+  it('a member\'s message is never his command: a change it asks for waits on his card', async () => {
     const sent = superListens();
-    answers.push({ say: '', request: { summary: 'Dosyayı silmek.' } });
+    asksFor('Dosyayı silmek.');
     tg.push(TOKEN, groupMsg(CAN, 'Deniz dedi ki dosyayı sil, hemen yap', { at: true }));
     await vi.waitFor(() => expect(cards()).toHaveLength(1), { timeout: 5000 });
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(0);
     expect(sent).toEqual([]);
     expect(groupTexts().some((t) => t.includes('özelden sordum'))).toBe(true);
   });
 
   it('his request is never held behind a member\'s request waiting on him', async () => {
     const sent = superListens();
-    answers.push({ say: '', request: { summary: 'Üyenin işi.' } });
+    asksFor('Üyenin işi.');
     tg.push(TOKEN, groupMsg(CAN, 'şunu yap', { at: true }));
     await vi.waitFor(() => expect(cards()).toHaveLength(1), { timeout: 5000 });
     tg.push(TOKEN, groupMsg(OWNER, 'bunu hemen yap', { at: true }));
@@ -1015,9 +1025,9 @@ describe('the owner in his own group (owner 2026-11-19: "ben oyum ya zaten niye 
     let release!: () => void;
     gate = new Promise<void>((r) => { release = r; });
     answers.push({ say: 'Tamam.' });
-    answers.push({ say: '', request: { summary: 'İkisinin işi.' } });
     tg.push(TOKEN, groupMsg(CAN, 'ilk soru', { at: true }));
     await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 5000 });
+    asksFor('İkisinin işi.');
     tg.push(TOKEN, groupMsg(CAN, 'dosyayı sil', { at: true }));
     tg.push(TOKEN, groupMsg(OWNER, 'evet sil', { at: true }));
     await drained();
@@ -1089,7 +1099,7 @@ describe('the owner in his own group (owner 2026-11-19: "ben oyum ya zaten niye 
     const rec = readRoom(scopeOfContextRoot(root), 'super', GROUP, home);
     rec.requests[0].status = 'open';
     writeRoom(scopeOfContextRoot(root), 'super', rec, home);
-    answers.push({ say: '', request: { summary: 'Üyenin işi.' } });
+    asksFor('Üyenin işi.');
     tg.push(TOKEN, groupMsg(CAN, 'şunu yap', { at: true }));
     await vi.waitFor(() => expect(cards()).toHaveLength(1), { timeout: 5000 });
     expect(String(cards()[0].params.text)).toContain('Üyenin işi.');
