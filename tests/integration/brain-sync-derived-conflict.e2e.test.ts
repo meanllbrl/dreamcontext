@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { updateSetupConfig } from '../../src/lib/setup-config.js';
-import { readConflictReport, writeConflictReport } from '../../src/lib/git-sync/conflict-report.js';
+import { readConflictReport } from '../../src/lib/git-sync/conflict-report.js';
+import { writeConflictReport } from '../setup/old-report.js';
 import { runBrainSync } from '../../src/lib/git-sync/sync-engine.js';
 import { readOursTheirsBase } from '../../src/lib/git-sync/git.js';
 import { syncPatternShims } from '../../src/lib/patterns.js';

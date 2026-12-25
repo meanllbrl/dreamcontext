@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { updateSetupConfig, writeBrainLocal } from '../../src/lib/setup-config.js';
-import { writeConflictReport } from '../../src/lib/git-sync/conflict-report.js';
+import { writeConflictReport } from './old-report.js';
 import { resolveConflicts } from '../../src/lib/git-sync/semantic-merge.js';
 import { readOursTheirsBase } from '../../src/lib/git-sync/git.js';
 import { runBrainSync, type SyncOptions, type SyncResult } from '../../src/lib/git-sync/sync-engine.js';
