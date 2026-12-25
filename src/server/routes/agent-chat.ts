@@ -45,7 +45,7 @@ import { awaitTwinsGone, noteOwnChatStart } from '../orphan-chats.js';
 import { readMemoryPressure } from '../../lib/heat.js';
 import { lateRound } from '../../lib/handsfree/mac/late-round.js';
 import { ANSWERS_SAID, forgetSay, plainSay, repeatedSay, takeSay } from '../../lib/handsfree/mac/said.js';
-import { noteChatSocketCut, noteChatSocketOpen, watchChatSocket } from '../chat-socket-log.js';
+import { chatSocketOf, noteChatSocketCut, noteChatSocketOpen, watchChatSocket } from '../chat-socket-log.js';
 import { listedMemberSessions, listedMemberSummaries, listedReadMarks, listedSuperState } from '../../lib/super/last-known-reads.js';
 
 import { trackChild } from '../lifecycle.js';
@@ -229,7 +229,7 @@ import { codexHistoryFor } from '../../lib/t3-bridge/codex-history-route.js';
 import { mergePaneThread, pastParts, paneThreadRev } from '../../lib/pane-thread.js';
 import type { PaneSegment } from '../../lib/agent-session-map.js';
 import { bridgeChatCommand, bridgeResumeTarget } from '../../lib/t3-bridge/spawn.js';
-import { HeadlessSocket } from '../headless-super.js';
+import { HeadlessSocket, OPEN_FAILED } from '../headless-super.js';
 import { pruneToolHandoffSeeds } from '../../lib/t3-bridge/tool-handoff.js';
 import { NO_ENV_GATE, codexEnvGateGap } from '../../lib/t3-bridge/env-gate.js';
 import { bridgeNode, nodeTooOldMessage } from '../../lib/t3-bridge/node-floor.js';
@@ -555,7 +555,68 @@ function refuseChatOpen(req: IncomingMessage, socket: Duplex, head: Buffer, code
       try { ws.send(JSON.stringify({ type: '_meta', subtype: 'error', code: 'super_refused', message })); } catch { /* gone */ }
       try { ws.close(); } catch { /* gone */ }
     });
-  })();
+  })().catch((err) => { upgradeBroke(req, socket, head, err); });
+}
+
+const openErrorText = (err: unknown): string => String((err as Error)?.message ?? err).slice(0, 300);
+
+/** The one log line of a chat that could not open: the error, where it was thrown, and anything its
+ *  undo could not release. */
+function logOpenFailed(session: string, err: unknown, left: readonly string[] = []): void {
+  const at = String((err as Error)?.stack ?? '').split('\n').find((l) => l.trim().startsWith('at '))?.trim().slice(0, 200);
+  appendOpenLog('chat_open_failed', { session: session.slice(0, 8), error: openErrorText(err), ...(at ? { at } : {}), ...(left.length ? { left } : {}) });
+}
+
+/** Say in the chat why it did not open, and close it. A `_meta` error is the pane's end: it shows
+ *  the words and stops reconnecting. The error's own text stays on this Mac's screens. */
+function sayOpenFailed(ws: import('ws').WebSocket, err: unknown): void {
+  const why = socketLoopback.get(ws) ? ` (${openErrorText(err)})` : '';
+  // No other listener is left: a protocol error here must not be an unhandled 'error'.
+  ws.on('error', () => { /* the close is what counts */ });
+  noteChatSocketCut(ws, OPEN_FAILED);
+  try { ws.send(JSON.stringify({ type: '_meta', subtype: 'error', code: OPEN_FAILED, message: `This chat could not open because of an error in dreamcontext${why}. Your other chats keep running. Press Resume to try again.` })); } catch { /* gone */ }
+  try { ws.close(); } catch { /* gone */ }
+  const t = setTimeout(() => { try { ws.terminate?.(); } catch { /* gone */ } }, 1000);
+  t.unref?.();
+}
+
+/**
+ * An upgrade threw outside `startChatSession`: this connection ends with its reason, the server goes
+ * on. `hear` false (a peer the gates may not have passed yet): a bare refusal, no words. The
+ * socket's own `close` listeners give back what the open held (the supersede, the phone's mark).
+ */
+function upgradeBroke(req: IncomingMessage, socket: Duplex, head: Buffer, err: unknown, hear = true): void {
+  let session = '';
+  try { const q = new URL(req.url || '/', 'http://localhost').searchParams; session = sanitizeUuid(q.get('resume')) || sanitizeUuid(q.get('sessionId')); } catch { /* unnamed */ }
+  logOpenFailed(session, err);
+  const opened = chatSocketOf(socket);
+  if (opened) { sayOpenFailed(opened, err); return; }
+  if (!hear) { try { rejectUpgrade(socket, 500); } catch { socket.destroy(); } return; }
+  void (async () => {
+    const { WebSocketServer } = await import('ws');
+    new WebSocketServer({ noServer: true }).handleUpgrade(req, socket, head, (ws) => {
+      noteChatSocketOpen(socket, ws);
+      socketLoopback.set(ws, !isPhoneSocket(req) && isLoopback(req));
+      sayOpenFailed(ws, err);
+    });
+  })().catch(() => { socket.destroy(); });
+}
+
+/** End a process whose chat never opened: its listeners go first (they may read what was never
+ *  built), then stdin, SIGTERM, and SIGKILL after the grace. `gone` once it exited. */
+function endUnopened(child: ChildProcessWithoutNullStreams, gone: () => void): void {
+  child.removeAllListeners();
+  // First: a spawn that failed says so on the next tick, and an unheard 'error' ends the server. With
+  // no file descriptors left (EMFILE) that child has no streams at all.
+  child.on('error', () => { /* it never started, or it is being ended */ });
+  child.stdout?.removeAllListeners('data');
+  child.stderr?.removeAllListeners('data');
+  child.stdin?.on?.('error', () => { /* ended under a write */ });
+  const t = setTimeout(() => { try { reapChild(child, 'SIGKILL'); } catch { /* gone */ } }, CLOSE_KILL_GRACE_MS);
+  t.unref?.();
+  child.once('close', () => { clearTimeout(t); try { gone(); } catch { /* never noted */ } });
+  try { child.stdin?.end(); } catch { /* already torn down */ }
+  try { reapChild(child); } catch { /* already gone */ }
 }
 
 /** The crew mark of a child no ticket or record ties to exactly ONE member (security, end review):
@@ -2267,6 +2328,17 @@ let leanSwept = false;
 export function attachAgentChat(server: Server, opts: { networkToken?: string | null; windowControlPort?: number } = {}): void {
   if (!leanSwept) { leanSwept = true; try { sweepLeanMcpDir(); } catch { /* next start */ } }
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    try { onUpgrade(req, socket, head); } catch (err) {
+      // Words only for a peer the handler's own gates let open chats; it may have thrown before them.
+      let hear = false;
+      try {
+        hear = isPhoneSocket(req) ? isAgentRequest(req) && isMacOriginAllowed(req)
+          : isDesktop() && (isLoopback(req) ? isSameOriginStrict(req) : isTrustedRemotePeer(req, opts.networkToken ?? null));
+      } catch { /* unknown: no words */ }
+      upgradeBroke(req, socket, head, err, hear);
+    }
+  });
+  const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
     let parsedUrl: URL;
     try { parsedUrl = new URL(req.url || '/', `http://${req.headers.host}`); }
     catch { socket.destroy(); return; }
@@ -2426,7 +2498,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
             t.unref?.();
           }
         });
-      })();
+      })().catch((err) => { upgradeBroke(req, socket, head, err); });
       return;
     }
     // K4: a phone never holds, adopts or watches a run. What a child streams and replays is a run's
@@ -2659,7 +2731,7 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
             if (endingNow() || endedChild()) { refuseRevive(ws); return; }
             startChatSession(ws, projectRoot, { bypass, sessionId: '', resumeId, model, modelSource, effort, mode, account, initialPrompt: '', deferPrompt: false, vault: vault ?? undefined, fromAssistant, reattachFallback: true, ...(card ? { card } : {}), ...(chatAgent ? { agent: chatAgent } : {}), ...(leanMcp ? { leanMcp } : {}), ...(firstReadChild ? { firstRead: true } : {}), ...(memberCrew ? { memberCrew, memberCrewCap } : {}), ...toolOpt });
             releaseOpening();
-          });
+          }).catch((err) => { upgradeBroke(req, socket, head, err); });
           return;
         }
         const child = childNow();
@@ -2704,8 +2776,8 @@ export function attachAgentChat(server: Server, opts: { networkToken?: string | 
         settleSupersede(accepted);
         releaseOpening();
       });
-    })();
-  });
+    })().catch((err) => { upgradeBroke(req, socket, head, err); });
+  };
 }
 
 /** A socket opened only to say why: an upgrade refusal has no text the pane could show. */
@@ -2721,7 +2793,7 @@ function refuseAppSocket(req: IncomingMessage, socket: Duplex, head: Buffer, mes
       try { ws.send(JSON.stringify({ type: '_meta', subtype: 'error', code: 'app_refused', message })); } catch { /* gone */ }
       try { ws.close(); } catch { /* already closed */ }
     });
-  })();
+  })().catch((err) => { upgradeBroke(req, socket, head, err); });
 }
 
 /**
@@ -2754,7 +2826,7 @@ function watchChild(req: IncomingMessage, socket: Duplex, head: Buffer, child: s
         t.unref?.();
       }
     });
-  })();
+  })().catch((err) => { upgradeBroke(req, socket, head, err); });
 }
 
 /**
@@ -3055,6 +3127,30 @@ export function startChatSession(
   projectRoot: string,
   requested: ChatSpawnOpts,
 ): void {
+  const opening: ChatOpening = { undo: () => [] };
+  try {
+    openChatSession(initialWs, projectRoot, requested, opening);
+  } catch (err) {
+    // One chat that cannot open costs that chat only (field 2026-12-25: the throw ended the server).
+    const left = opening.undo(err);
+    logOpenFailed(requested.resumeId || requested.sessionId, err, left);
+    sayOpenFailed(initialWs, err);
+  }
+}
+
+/** How a failed opening is taken back: ends and releases whatever it had reached, and returns what
+ *  could not be released. Set by `openChatSession` as its first act. */
+interface ChatOpening { undo: (err: unknown) => string[] }
+
+function openChatSession(
+  initialWs: import('ws').WebSocket,
+  projectRoot: string,
+  requested: ChatSpawnOpts,
+  opening: ChatOpening,
+): void {
+  opening.undo = undoOpen;
+  // Declared first: a successor's inherited surface is released even when its opening fails early.
+  let disposeSurface = requested.inheritedSurfaceDispose ?? (() => { /* not a surface */ });
   // ── An app's conversation runs in the app's envelope, whichever pane named it ───────
   // Membership is the record file. Decided before anything else reads the options, so a record id
   // reaches no Super, no agent, no lean list, no bridge tool, no mode brief, no prompt, no bypass.
@@ -4285,7 +4381,6 @@ export function startChatSession(
     const t = setTimeout(() => { void ownerCardLiveEdge(chatRegistryId).catch(() => undefined); }, 0);
     t.unref?.();
   }
-  let disposeSurface = opts.inheritedSurfaceDispose ?? (() => { /* not a surface */ });
   // The Assistant's inbox (delegations.ts) — attached once the switch chain it rides exists.
   let detachInbox = () => { /* not the Assistant */ };
   // ── Autonomy respawn (the Assistant only) ──
@@ -5869,67 +5964,102 @@ export function startChatSession(
     // A gone child cannot be mid-turn. `armAccountSwitch` checks `exited` too, but leaving a
     // stale count here would be a lie about the one thing only this side can report.
     turnsInFlight = 0;
-    clearInterruptTimers();
-    if (interruptSettleTimer) { clearTimeout(interruptSettleTimer); interruptSettleTimer = null; }
-    clearLingerTimers();
-    clearDetachTimers();
-    if (switchStallTimer) { clearTimeout(switchStallTimer); switchStallTimer = null; }
-    // Its record stays on disk: the waker starts the conversation again at its reset.
-    resumeAtReset.cancel();
-    unregisterResumePane();
-    stopPing();
-    if (live) unregisterLiveChat(live);
-    peerRevokers.delete(revokePeers);
-    if (mirrors) { mirrors.closeAll(MIRROR_CLOSE_ENDED, 'super ended'); superMirrorSets.delete(mirrors); digestKeys.delete(pinId); digestSeq.delete(pinId); stageKeys.delete(pinId); }
-    unregisterPark();
-    parkAsk?.settle('already');
-    untrack();
-    releaseHeld();
-    cleanupDeferred();
-    cleanupBriefing();
-    cleanupAgents();
-    cleanupModeNote();
-    unregisterChatBrowser();
-    browserMirror?.dispose();
-    unsubscribePanel();
-    // The chat's panel goes with its last process (D7); a respawn in place keeps it (its successor
-    // holds a token for the same pin within the grace).
-    if (!isSuper) {
-      const pin = chatRegistryId;
-      const t = setTimeout(() => { if (!tokensOfSession(pin).length) dropChatStage(pin); }, 5000);
-      t.unref?.();
-    }
-    panelDoor?.retire();
-    browserOverride?.dispose();
-    removeLeanMcpConfig(leanMcpPath);
-    envelope?.dispose();
-    app?.dispose();
-    releaseAppSlot();
-    unwatchAuth();
-    // Its binding goes before its crew handle: no enforcer may still name a pid that is gone.
-    crewSeat?.exited();
-    unregisterCrewHandle();
-    unregisterRequestAnswerer();
-    unregisterBackgroundStopper();
-    // A card result still on its way never went in: it stays held for the next live edge (K6).
-    for (const v of [...ownerReceiptTurns.values()]) v.resolve(false);
-    ownerReceiptTurns.clear();
-    registry?.exited();
-    unregisterInjector();
-    unlistenUndelivered();
-    unlistenCards();
-    // A respawn in place hands the notch's surface to its successor on the same socket.
-    if (!handedOff) disposeSurface();
-    windowControl?.release();
-    detachInbox();
-    unlistenAutonomy();
-    unlistenLevel();
-    // The session's checkout override dies with the session. Left behind it would be answered
-    // to a RESUMED conversation of the same id whose agent is back in the project root — and
-    // the same holds for its write counts, which would otherwise warn a fresh pane about
-    // edits made by a run that has ended.
-    if (pinId) { clearSessionCheckout(pinId); clearSessionEdits(pinId); }
+    for (const release of heldByChat()) release();
   };
+
+  /** Everything this chat holds, one release each. `teardown` runs them all when the child is gone;
+   *  an opening that failed runs the same list (`undoOpen`). Function declarations, so both are
+   *  there from the first line of the opening. */
+  function heldByChat(): Array<() => void> {
+    return [
+      () => clearInterruptTimers(),
+      () => { if (interruptSettleTimer) { clearTimeout(interruptSettleTimer); interruptSettleTimer = null; } },
+      () => clearLingerTimers(),
+      () => clearDetachTimers(),
+      () => { if (switchStallTimer) { clearTimeout(switchStallTimer); switchStallTimer = null; } },
+      // Its record stays on disk: the waker starts the conversation again at its reset.
+      () => resumeAtReset.cancel(),
+      () => unregisterResumePane(),
+      () => stopPing(),
+      () => { if (live) unregisterLiveChat(live); },
+      () => peerRevokers.delete(revokePeers),
+      () => { if (mirrors) { mirrors.closeAll(MIRROR_CLOSE_ENDED, 'super ended'); superMirrorSets.delete(mirrors); digestKeys.delete(pinId); digestSeq.delete(pinId); stageKeys.delete(pinId); } },
+      () => unregisterPark(),
+      () => parkAsk?.settle('already'),
+      () => untrack(),
+      () => releaseHeld(),
+      () => cleanupDeferred(),
+      () => cleanupBriefing(),
+      () => cleanupAgents(),
+      () => cleanupModeNote(),
+      () => unregisterChatBrowser(),
+      () => browserMirror?.dispose(),
+      () => unsubscribePanel(),
+      // The chat's panel goes with its last process (D7); a respawn in place keeps it (its successor
+      // holds a token for the same pin within the grace).
+      () => {
+        if (!isSuper) {
+          const pin = chatRegistryId;
+          const t = setTimeout(() => { if (!tokensOfSession(pin).length) dropChatStage(pin); }, 5000);
+          t.unref?.();
+        }
+      },
+      () => panelDoor?.retire(),
+      () => browserOverride?.dispose(),
+      () => removeLeanMcpConfig(leanMcpPath),
+      () => envelope?.dispose(),
+      () => app?.dispose(),
+      () => releaseAppSlot(),
+      () => unwatchAuth(),
+      // Its binding goes before its crew handle: no enforcer may still name a pid that is gone.
+      () => crewSeat?.exited(),
+      () => unregisterCrewHandle(),
+      () => unregisterRequestAnswerer(),
+      () => unregisterBackgroundStopper(),
+      // A card result still on its way never went in: it stays held for the next live edge (K6).
+      () => { for (const v of [...ownerReceiptTurns.values()]) v.resolve(false); },
+      () => ownerReceiptTurns.clear(),
+      () => registry?.exited(),
+      () => unregisterInjector(),
+      () => unlistenUndelivered(),
+      () => unlistenCards(),
+      // A respawn in place hands the notch's surface to its successor on the same socket.
+      () => { if (!handedOff) disposeSurface(); },
+      () => windowControl?.release(),
+      () => detachInbox(),
+      () => unlistenAutonomy(),
+      () => unlistenLevel(),
+      // The session's checkout override dies with the session. Left behind it would be answered
+      // to a RESUMED conversation of the same id whose agent is back in the project root — and
+      // the same holds for its write counts, which would otherwise warn a fresh pane about
+      // edits made by a run that has ended.
+      // (An opening that failed before its own process may name a chat still running: not its to clear.)
+      () => { if (child && pinId) { clearSessionCheckout(pinId); clearSessionEdits(pinId); } },
+    ];
+  }
+
+  /** The opening threw: end the process it may have started and release what it had taken. A
+   *  release whose holder was not reached yet reads an uninitialised binding (ReferenceError):
+   *  there is nothing to release. Any other failure is returned for the log line. */
+  function undoOpen(err: unknown): string[] {
+    const left: string[] = [];
+    const run = (release: () => void): void => {
+      try { release(); } catch (e) { if (!(e instanceof ReferenceError)) left.push(String((e as Error)?.message ?? e).slice(0, 120)); }
+    };
+    run(() => { alive = false; });
+    // Nothing half built may read the socket or the dying process.
+    run(() => { ws.off('message', onSocketFrame); ws.off('close', onSocketGone); ws.off('error', onSocketGone); });
+    run(() => endUnopened(child, () => ownChatOver?.([rotatedHold])));
+    run(() => mcpStop());
+    run(() => mcpControl.close());
+    run(() => deviceSessions.delete(deviceSession));
+    run(() => { for (const f of tmpFiles) rmSync(f, { force: true }); });
+    run(() => disposeSurface());
+    for (const release of heldByChat()) run(release);
+    // Not when an earlier process of it still runs (a respawn that failed gives the chat back to it).
+    run(() => { if (!findLiveChat(pinId)) noteLeanChildFailed(`This child could not open: ${openErrorText(err)}`); });
+    return left;
+  }
 
   /** End the child: drain and reap. The terminal route kills its PTY the moment the socket
    *  closes (agent-terminal.ts's teardown); chat drains instead of killing so an in-flight turn
@@ -7568,7 +7698,8 @@ export function startChatSession(
   // envelope (`permissionArgs`) is not a level: it is left alone.
   const levelSlugs: string[] = agentChat?.levelArgs && opts.agent ? [opts.agent]
     : card && !card.permissionArgs ? [card.manifest.slug]
-      : opts.memberCrew ? [opts.memberCrew, ...(opts.memberCrewCap ?? [])] : [];
+      // The ambiguous mark names no member: the members it may stand for (the cap) are the ones followed.
+      : opts.memberCrew ? [opts.memberCrew, ...(opts.memberCrewCap ?? [])].filter((x) => x !== AMBIGUOUS_CREW) : [];
   /** The permission mode this conversation would spawn with now, or null (an agent is gone). */
   const levelModeNow = (): string | null => {
     if (agentChat?.levelArgs && opts.agent) return agentChatLevelArgs(contextRoot, opts.agent)?.join(' ') ?? null;
@@ -7597,9 +7728,9 @@ export function startChatSession(
       // Moved back before the turn ended: the messages held for a successor go to this process.
       if (wasPending) for (const raw of heldForSuccessor.splice(0)) onWsMessage(raw);
     };
-    const offRoute = onAgentLevel((root, slug) => { if (root === contextRoot && levelSlugs.includes(slug)) followLevel(); });
     const watched = [...levelSlugs.flatMap((slug) => [agentPath(contextRoot, slug), globalAgentPath(slug)]), automationsRegistryPath()];
     const onFile = (): void => followLevel();
+    const offRoute = onAgentLevel((root, slug) => { if (root === contextRoot && levelSlugs.includes(slug)) followLevel(); });
     for (const p of watched) watchFile(p, { persistent: false, interval: LEVEL_WATCH_MS }, onFile);
     unlistenLevel = () => { offRoute(); for (const p of watched) unwatchFile(p, onFile); };
   }
@@ -7825,6 +7956,7 @@ export function startChatSession(
         initialPrompt: '',
         deferPrompt: false,
       });
+      if (sock.refusal === OPEN_FAILED) throw new Error(OPEN_FAILED);
     } catch (err) {
       appendOpenLog('chat_account_move_failed', { session: chatRegistryId.slice(0, 8), error: String((err as Error)?.message ?? err).slice(0, 120) });
       return;

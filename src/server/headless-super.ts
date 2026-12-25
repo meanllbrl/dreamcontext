@@ -47,6 +47,9 @@ export type HeadlessWakeDetail = SuperWakeOutcome;
 /** How long a headless spawn has to register its injector. */
 export const HEADLESS_START_MS = 90_000;
 
+/** The error code of a chat whose opening threw (agent-chat.ts `startChatSession` never throws). */
+export const OPEN_FAILED = 'open_failed';
+
 /** A member Super's model and effort when its manifest names none (the window's own fallback,
  *  `memberStageModel.ts` MEMBER_SUPER_FALLBACK). */
 const MEMBER_FALLBACK = { model: 'opus', effort: 'medium' } as const;
@@ -216,6 +219,7 @@ async function startOnce(o: HeadlessSuperOpts): Promise<HeadlessWakeDetail> {
       // A wake, never a respawn: the Global team's G1 refuses it (plan ekip-penceresi-v2 C5).
       cause: 'wake',
     });
+    if (sock.refusal === OPEN_FAILED) throw new Error(OPEN_FAILED);
   } catch (err) {
     appendOpenLog('telegram_headless_failed', { session: short, error: String((err as Error)?.message ?? err).slice(0, 120), cause }, o.home);
     sock.close();
