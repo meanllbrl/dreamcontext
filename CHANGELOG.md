@@ -4,7 +4,7 @@ All notable changes to dreamcontext will be documented in this file.
 
 ## [0.50.22] - 2026-12-25
 
-Local build: an App with a see-through logo keeps a readable icon on the iPhone home screen.
+Stable release: an App with a see-through logo keeps a readable icon on the iPhone home screen.
 
 - **A light see-through logo can be seen.** An App whose logo is white or light and see-through now gets a dark ground behind it on the iPhone home screen.
 - **A cut-out logo keeps its shape.** A logo with large see-through parts is shown whole, with no frame line around it.
