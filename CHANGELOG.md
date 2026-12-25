@@ -2,6 +2,14 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.28] - 2026-12-25
+
+Local build: a Slack message is no longer lost, a person with permission gets their answer without you being asked again, and one broken chat no longer takes the app down.
+
+- **A Slack message that did not arrive is read back.** While the Mac is awake the channels are checked every two minutes. Every tag gets its 👀 as it arrives, and a message that came late says so.
+- **Permission is asked once.** A person you allowed gets the answer and its files. A draft card can now say "always share this" or "never share this".
+- **One chat that cannot open closes alone.** It says why in the chat; your other chats and the app keep running.
+
 ## [0.50.27] - 2026-12-25
 
 Local build: a job an AI Team member could not start because the project was full is no longer forgotten.
