@@ -7,7 +7,7 @@
  */
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   CONTAINMENT_FLAGS, ContainmentError, MODEL_CALL_ENV_KEYS, REFUSED_FLAGS, SpendGuard, ledgerTotal, modelCallArgv, modelCallDir, modelCallEnv, runClaude,
@@ -102,7 +102,7 @@ describe('no other model spawn under scripts/memory-eval/', () => {
     const walk = (p: string): void => { for (const n of readdirSync(p, { withFileTypes: true })) { const a = join(p, n.name); if (n.isDirectory()) walk(a); else if (/\.(ts|mjs|js|cjs)$/.test(n.name)) files.push(a); } };
     walk(base);
     const SPAWN_CLAUDE = /(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)\s*\(\s*['"`][^'"`]*\bclaude['"`]|whichClaude\s*\(|['"`]claude\s+-p\b/;
-    const offenders = files.filter((f) => !ALLOWED.has(relative(base, f)) && SPAWN_CLAUDE.test(readFileSync(f, 'utf-8')));
-    expect(offenders.map((f) => relative(base, f))).toEqual([]);
+    const offenders = files.filter((f) => !ALLOWED.has(relative(base, f).split(sep).join('/')) && SPAWN_CLAUDE.test(readFileSync(f, 'utf-8')));
+    expect(offenders.map((f) => relative(base, f).split(sep).join('/'))).toEqual([]);
   });
 });

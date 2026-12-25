@@ -583,7 +583,7 @@ export function briefText(contextRoot: string, prompt: string): string {
   try { top = realpathSync(dirname(contextRoot)); } catch { return prompt; }
   const seen = new Set<string>();
   let left = BRIEF_TOTAL_MAX_BYTES;
-  for (const m of prompt.matchAll(/(?:^|[\s`'"(\[<])((?:\/|_dream_context\/)[^\s`'"()<>\[\]]*?\.md)(?=$|[\s`'"()<>\[\],.;:!?])/g)) {
+  for (const m of prompt.matchAll(/(?:^|[\s`'"(\[<])((?:\/|[A-Za-z]:[\\/]|_dream_context\/)[^\s`'"()<>\[\]]*?\.md)(?=$|[\s`'"()<>\[\],.;:!?])/g)) {
     if (left <= 0) break;
     const named = m[1]!;
     const abs = isAbsolute(named) ? named : join(dirname(contextRoot), named);

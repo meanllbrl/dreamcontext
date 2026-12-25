@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 (globalThis as { window?: unknown }).window ??= new EventTarget();
@@ -44,7 +44,7 @@ describe('query client defaults', () => {
 
   it('every caller of createInstanceQueryClient binds the change hub in the same file', () => {
     const owners = files(join(ROOT, 'dashboard/src'))
-      .map((p) => ({ rel: relative(ROOT, p), text: readFileSync(p, 'utf-8') }))
+      .map((p) => ({ rel: relative(ROOT, p).split(sep).join('/'), text: readFileSync(p, 'utf-8') }))
       .filter((f) => /createInstanceQueryClient\(\)/.test(f.text) && !f.rel.endsWith('lib/instanceQueryClient.ts'));
     expect(owners.map((o) => o.rel).sort()).toEqual([
       'dashboard/src/App.tsx',

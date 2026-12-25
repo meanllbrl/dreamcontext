@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readTaskHead, readTaskHeads, resetTaskHeadsForTests } from '../../src/lib/task-heads.js';
 import { WARM_SLICE, warmTaskHeads } from '../../src/server/warm-task-heads.js';
+import { aged } from '../helpers/aged.js';
 
 // Load gate, release 0.50.8: the first agents list after a boot read every task file in one pass.
 let root: string;
@@ -20,6 +21,7 @@ describe('warmTaskHeads', () => {
   it('gives the thread back between slices, shares one run, and leaves every head as the scan reads it', async () => {
     const n = WARM_SLICE * 4;
     for (let i = 0; i < n; i += 1) writeFileSync(join(ctx, 'state', `task-${i}.md`), `---\nname: Task ${i}\nagent: scout\n---\nbody\n`);
+    aged(join(ctx, 'state'));
     let turns = 0;
     let on = true;
     const tick = () => { if (on) { turns += 1; setImmediate(tick); } };

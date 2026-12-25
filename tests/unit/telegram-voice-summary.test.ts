@@ -7,7 +7,7 @@
 import { TELEGRAM_TURN_FULL } from '../../src/lib/super/telegram-turn.js';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { asksForVoice, splitVoiceBlocks, voiceAnswer } from '../../src/lib/telegram/voice-block.js';
 import { voiceCaptionHtml } from '../../src/lib/telegram/system-lines.js';
@@ -240,7 +240,7 @@ describe('one door', () => {
       for (const n of readdirSync(dir)) {
         const p = join(dir, n);
         if (statSync(p).isDirectory()) walk(p);
-        else if (p.endsWith('.ts') && /\bsendVoice\(|'sendVoice'/.test(readFileSync(p, 'utf-8'))) hits.push(p.slice(p.indexOf('src/')));
+        else if (p.endsWith('.ts') && /\bsendVoice\(|'sendVoice'/.test(readFileSync(p, 'utf-8'))) hits.push(relative(join(__dirname, '../..'), p).split(sep).join('/'));
       }
     };
     walk(join(__dirname, '../../src'));

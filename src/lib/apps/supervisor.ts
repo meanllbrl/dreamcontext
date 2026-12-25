@@ -32,7 +32,7 @@ import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, watch, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative, sep, win32 } from 'node:path';
+import { join, relative, win32 } from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
 import { appPath, missingProgramMessage } from './app-path.js';
@@ -63,6 +63,24 @@ const ENV_ALLOW = ['PATH', 'HOME', 'USER', 'LANG', 'TMPDIR', 'SHELL', 'TERM'];
 /** win32 only: what cmd.exe and a Node backend need to run at all (no secret among them). */
 const ENV_ALLOW_WIN32 = ['SystemRoot', 'windir', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'USERNAME', 'ProgramFiles', 'ProgramData'];
 const DEFAULT_IGNORE = ['node_modules', '.git', 'dist', 'build', '.next', 'data', 'tmp'];
+
+/** Is a changed file (its path from the App's folder) one the watch ignores? Windows reports it
+ *  with backslashes and a manifest may be written either way: both are compared with `/`. */
+export function watchIgnores(relPath: string, patterns: readonly string[]): boolean {
+  const slashed = (p: string) => p.replace(/\\/g, '/');
+  const rel = slashed(relPath);
+  const parts = rel.split('/');
+  if (parts.some((p) => DEFAULT_IGNORE.includes(p))) return true;
+  const base = parts[parts.length - 1];
+  if (base.startsWith('.env') || base.endsWith('.log') || /\.sqlite/.test(base)) return true;
+  for (const pat of patterns.map(slashed)) {
+    if (pat.includes('*')) {
+      const re = new RegExp('^' + pat.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
+      if (re.test(base) || re.test(rel)) return true;
+    } else if (parts.includes(pat) || rel === pat || rel.startsWith(pat + '/')) return true;
+  }
+  return false;
+}
 
 export interface SupervisorDeps {
   home?: string;
@@ -933,17 +951,7 @@ export class AppRuntime {
   private ignored(file: string): boolean {
     const rel = relative(this.rec.root, file);
     if (!rel || rel.startsWith('..')) return true;
-    const parts = rel.split(sep);
-    if (parts.some((p) => DEFAULT_IGNORE.includes(p))) return true;
-    const base = parts[parts.length - 1];
-    if (base.startsWith('.env') || base.endsWith('.log') || /\.sqlite/.test(base)) return true;
-    for (const pat of this.manifest?.watch.ignore ?? []) {
-      if (pat.includes('*')) {
-        const re = new RegExp('^' + pat.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
-        if (re.test(base) || re.test(rel)) return true;
-      } else if (parts.includes(pat) || rel === pat || rel.startsWith(pat + sep)) return true;
-    }
-    return false;
+    return watchIgnores(rel, this.manifest?.watch.ignore ?? []);
   }
 
   startWatch(): void {

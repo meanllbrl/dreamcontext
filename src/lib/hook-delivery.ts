@@ -20,7 +20,7 @@ import { isatty } from 'node:tty';
 import { pathCovers } from './memory-paths.js';
 import { withFileLockSync } from './file-lock.js';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { resolveContextRoot } from './context-path.js';
 import { HOOK_OUTPUT_MAX_CHARS, SESSION_START_PARTS } from './snapshot-budget.js';
 
@@ -715,7 +715,7 @@ function updateServed(sessionId: string, home: string, change: (data: ServedFile
   } catch { return false; }
 }
 
-const basenameOf = (file: string): string => file.slice(file.lastIndexOf('/') + 1).replace(/\.json$/, '');
+const basenameOf = (file: string): string => basename(file, '.json');
 
 function addToChain(data: ServedFile, key: string, act: string | null, paths: readonly string[]): boolean {
   const chain = data.chains[key] ?? { paths: [], acts: [] };

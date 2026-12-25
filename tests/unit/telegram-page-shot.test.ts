@@ -73,21 +73,24 @@ describe.skipIf(!findChromium())('an option drawing is narrow only when nothing 
     + 'if(e.clientWidth&&e.scrollWidth>e.clientWidth+1&&(c.overflowX!=="visible"||c.overflowY!=="visible"))clip=1;}'
     + 'var r=document.createRange();r.selectNodeContents(document.getElementById("l"));'
     + 'document.title=(!clip&&r.getBoundingClientRect().right<=window.innerWidth+1)?"fits":"cut";},900);});</script>';
-  function fittedTitle(body: string, fit = true): string {
+  function fittedDom(body: string, fit = true): string {
     const html = (fit ? fitDrawing(body) : body) + CHECK;
     const bin = findChromium()!;
     const dir = mkdtempSync(join(tmpdir(), 'dc-fit-'));
     try {
       writeFileSync(join(dir, 'p.html'), previewPage(html, false)!);
-      const dom = execFileSync(bin, ['--headless', '--disable-gpu', `--user-data-dir=${join(dir, 'prof')}`, '--window-size=720,400', '--virtual-time-budget=4000', '--dump-dom', `file://${join(dir, 'p.html')}`], { encoding: 'utf8', timeout: 30_000 });
-      return /<title>([^<]*)<\/title>/.exec(dom)?.[1] ?? '';
+      return execFileSync(bin, ['--headless', '--disable-gpu', `--user-data-dir=${join(dir, 'prof')}`, '--window-size=720,400', '--virtual-time-budget=4000', '--dump-dom', `file://${join(dir, 'p.html')}`], { encoding: 'utf8', timeout: 30_000 });
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
+  const fittedTitle = (body: string, fit = true): string => /<title>([^<]*)<\/title>/.exec(fittedDom(body, fit))?.[1] ?? '';
   const CASES: Array<[string, string]> = [
     ['a bare <pre>', `<div class="dc-card"><pre id="l">${LINE}</pre></div>`],
     ['an authored overflow:auto <pre>', `<div class="dc-card"><pre id="l" style="overflow:auto">${LINE}</pre></div>`],
     ['an overflow:hidden wrapper', `<div style="overflow:hidden;border-radius:8px"><pre id="l">${LINE}</pre></div>`],
     ['a no-wrap row in an overflow:hidden box', `<div style="overflow:hidden"><div id="l" style="white-space:nowrap">${LINE}</div></div>`],
+    // A border never gets thinner than 1px, so this row shrinks less than the zoom says, as hinted
+    // text does on Linux: one zoom step leaves its end outside.
+    ['a row that does not shrink in proportion', `<div style="overflow:hidden"><div id="l" style="white-space:nowrap">${[...LINE].map((c) => `<span style="border-left:1px solid #888">${c}</span>`).join('')}</div></div>`],
   ];
   for (const [name, body] of CASES) {
     it(`a line wider than even 720, ${name}: nothing clips, its end is inside the picture`, () => {
@@ -95,6 +98,14 @@ describe.skipIf(!findChromium())('an option drawing is narrow only when nothing 
       expect(fittedTitle(body)).toBe('fits');
     }, 60_000);
   }
+
+  it('a decoration past the card edge, which no zoom brings in, does not shrink the drawing', () => {
+    const body = '<div class="dc-card" style="position:relative;overflow:hidden"><p class="dc-p" id="l">Kart</p>'
+      + '<div style="position:absolute;right:-60px;top:0;width:120px;height:120px;border-radius:50%;background:#ddd"></div></div>'
+      + '<script>window.addEventListener("load",function(){setTimeout(function(){document.body.dataset.zoom=document.documentElement.style.zoom||"1";},700);});</script>';
+    const zoom = Number(/data-zoom="([\d.]+)"/.exec(fittedDom(body))?.[1]);
+    expect(zoom).toBeGreaterThan(0.85);
+  }, 60_000);
 
   it('the fitted page still comes out at the chat width', async () => {
     const png = await shootPreviewPng(fitDrawing(`<div style="overflow:hidden"><pre id="l">${LINE}</pre></div>`));

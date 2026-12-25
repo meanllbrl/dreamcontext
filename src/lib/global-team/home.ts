@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { openToOthers } from '../file-identity.js';
 
 /**
  * THE GLOBAL TEAM'S HOME (plan ekip-penceresi-v2 C5): a hidden machine vault where the owner talks
@@ -64,7 +65,7 @@ function realPrivateDir(path: string): boolean {
     const st = lstatSync(path);
     if (!st.isDirectory() || st.isSymbolicLink()) return false;
     if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return false;
-    return (st.mode & 0o077) === 0;
+    return !openToOthers(st.mode);
   } catch { return false; }
 }
 

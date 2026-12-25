@@ -18,6 +18,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { handleAgentFile } from '../../src/server/routes/agent-chat.js';
 import { etagMatches, fileEtag } from '../../src/server/media.js';
 import { imagePreview, previewSizeFor, resetPreviewStateForTests } from '../../src/server/image-preview.js';
+import { aged } from '../helpers/aged.js';
 
 function makeRes() {
   let statusCode = 0;
@@ -81,6 +82,7 @@ beforeEach(() => {
   writeFileSync(join(projectRoot, 'small.png'), png(200, 120));
   writeFileSync(join(projectRoot, 'tall.png'), png(600, 1300, true));
   writeFileSync(join(projectRoot, 'anim.gif'), Buffer.concat([Buffer.from('GIF89a', 'ascii'), Buffer.from([0x08, 0x07, 0x38, 0x04]), Buffer.alloc(20)]));
+  aged(projectRoot);
   process.env.DREAMCONTEXT_DESKTOP = '1';
   process.env.HOME = home;
   resetPreviewStateForTests();

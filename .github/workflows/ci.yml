@@ -37,14 +37,23 @@ jobs:
       - name: Memory gate (receipt matches this tree's memory code)
         run: node scripts/check-memory-gate.mjs
 
+  # SHARDED like Windows below. One job ran the whole suite (~2,580 files) at 2 forks and was
+  # cancelled at its 15 minute limit with 480 to 1,040 files finished (run 51394664015 and the ones
+  # around it): vitest prints its failures at the end, so the cancelled job also hid every real red.
+  # Eight shards, each with its own runner; the limit is only a guard against a hang.
   test:
+    name: test (${{ matrix.shard }}/8)
     # Pinned, not `ubuntu-latest`: GitHub moved that label to Ubuntu 26.04 (Nov 2026), where
     # `playwright install` refuses chromium-headless-shell ("does not support chromium-headless-shell
     # on ubuntu26.04-x64") and the whole job died at that step, unrelated to the code. 24.04 is a
     # platform Playwright supports. Move off it only when the Playwright pinned in package-lock
     # lists the newer Ubuntu.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
 
@@ -86,8 +95,30 @@ jobs:
       # tests/unit/drop-remote-media.test.ts draws model text in a real headless Chromium and
       # counts every request it makes. A dev box has the browser from Playwright's own cache; a
       # bare runner does not, and the file dies in beforeAll. The version is the lockfile's.
+      # No `--with-deps`: the runner image already holds every library Chromium needs, so apt only
+      # fetched fonts and upgrades, 7 minutes of them from a slow mirror (run 51628380267).
       - name: Install headless Chromium for the browser unit test
-        run: npx playwright install --with-deps --only-shell chromium
+        run: npx playwright install --only-shell chromium
+
+      # The product starts Chromium with its sandbox on (never --no-sandbox). Ubuntu 24.04 keeps
+      # user namespaces from any program without an AppArmor profile, and a browser from Playwright's
+      # cache has none, so it would exit before drawing. Allowed on this throwaway runner only.
+      - name: Let the browser sandbox start
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # The Studio tests make and read real clips. One pinned static build from a GitHub release,
+      # not apt: the Ubuntu mirror took 8 minutes for ffmpeg's packages and the shard hit its limit.
+      # A download under 500 kB/s for 10 s is dropped and tried again; the checksum is the release's.
+      - name: Install ffmpeg
+        env:
+          URL: https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-x64.gz
+          SHA256: bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa
+        run: |
+          curl -fsSL --connect-timeout 10 --speed-limit 500000 --speed-time 10 --retry 5 --retry-all-errors -o "$RUNNER_TEMP/ffmpeg.gz" "$URL"
+          echo "$SHA256  $RUNNER_TEMP/ffmpeg.gz" | sha256sum -c -
+          gunzip "$RUNNER_TEMP/ffmpeg.gz"
+          sudo install -m 755 "$RUNNER_TEMP/ffmpeg" /usr/local/bin/ffmpeg
+          ffmpeg -version | head -1
 
       # The integration suite spawns the COMPILED CLI at dist/index.js
       # (tests/integration/*.test.ts and a few unit tests do
@@ -106,12 +137,39 @@ jobs:
       # non-interactive pass. vitest is scoped to tests/**/*.test.ts; the
       # Playwright e2e specs under e2e/ are NOT run here.
       - name: Run unit + integration tests
-        run: npm test -- run
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: npm test -- run --shard="$SHARD/8"
+
+  # The two suites that are not vitest.config.ts's: they run once, not once per shard.
+  test-packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16'
+          cache: npm
+
+      - name: Configure git for tests
+        run: |
+          git config --global init.defaultBranch main
+          git config --global user.email "ci@dreamcontext.local"
+          git config --global user.name "dreamcontext CI"
+
+      - name: Install dependencies
+        run: npm ci
+
       - name: T3 provider layer tests (vendored adapters, vitest.t3.config.ts)
         run: npm run test:t3
+
       # The dreamcontext.app edge Worker (services/edge, never shipped in the npm package): its own
       # package, its Workers-runtime tests (workerd + a fake Cloudflare API) and its Node tests.
+      # Also when the step before failed: one red must not hide the other.
       - name: Edge service tests (services/edge)
+        if: ${{ !cancelled() }}
         working-directory: services/edge
         run: npm ci --legacy-peer-deps && npm test
 
@@ -137,8 +195,11 @@ jobs:
       # Before the checkout: keep LF endings (tests read fixtures and scripts byte-for-byte and
       # their line regexes do not expect `\r`), allow long paths for node_modules, and give the
       # git-backed tests the same identity and default branch as the Linux job.
+      # autocrlf also at SYSTEM level: Git for Windows ships it as true there, and a test that sets
+      # its own HOME no longer sees the global file, so its repos came back with `\r\n`.
       - name: Configure git for tests
         run: |
+          git config --system core.autocrlf false
           git config --global core.autocrlf false
           git config --global core.eol lf
           git config --global core.longpaths true
@@ -163,6 +224,14 @@ jobs:
       - name: Install headless Chromium for the browser unit test
         run: npx playwright install --only-shell chromium
 
+      # The Studio tests make and read real clips. The product looks in fixed macOS/Linux places,
+      # so on Windows it is told where ffmpeg is.
+      - name: Install ffmpeg
+        shell: bash
+        run: |
+          command -v ffmpeg || choco install ffmpeg --no-progress -y
+          echo "DREAMCONTEXT_FFMPEG_BIN=$(cygpath -w "$(command -v ffmpeg)")" >> "$GITHUB_ENV"
+
       - name: Type-check the CLI
         if: matrix.shard == 1
         run: npx tsc --noEmit -p .
@@ -181,4 +250,4 @@ jobs:
           TMP: ${{ runner.temp }}
           SHARD: ${{ matrix.shard }}
         shell: bash
-        run: npm test -- run --shard=$SHARD/8
+        run: npm test -- run --shard="$SHARD/8"

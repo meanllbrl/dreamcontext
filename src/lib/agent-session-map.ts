@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, unlinkSync, statSync } from 'node:fs';
+import { settledMtime } from './file-identity.js';
 import { join, dirname, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ensureGitignoreEntries } from './gitignore.js';
@@ -319,9 +320,10 @@ export function resolveAgentSession(contextRoot: string, tabId: string): string 
   }
   const hit = resolveCache.get(key);
   if (hit && hit.mtimeMs === mtimeMs) return hit.current;
+  const settled = settledMtime(mtimeMs);
   const raw = readEntry(path)?.current ?? '';
   const current = raw && raw !== tabId ? raw : '';
   if (resolveCache.size >= RESOLVE_CACHE_MAX) resolveCache.clear();
-  resolveCache.set(key, { mtimeMs, current });
+  resolveCache.set(key, { mtimeMs: settled, current });
   return current;
 }

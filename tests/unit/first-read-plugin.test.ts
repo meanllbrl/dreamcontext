@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 // @ts-expect-error a build script, plain ESM without types
 import { buildFirstReadPlugin, FIRST_READ_AGENTS, FIRST_READ_PLUGIN } from '../../scripts/build-first-read-plugin.mjs';
 import { FIRST_READ_PLUGIN as RUNTIME_PLUGIN, FIRST_READ_PLUGIN_DIR } from '../../src/lib/first-read.js';
@@ -19,7 +19,7 @@ const frontMatter = (text: string) => text.slice(4, text.indexOf('\n---', 4));
 beforeAll(() => {
   out = join(mkdtempSync(join(tmpdir(), 'fr-plugin-build-')), 'first-read-plugin');
   buildFirstReadPlugin({ outDir: out, from: root, version: '9.9.9' });
-  files = walk(out).map((f) => relative(out, f)).sort();
+  files = walk(out).map((f) => relative(out, f).split(sep).join('/')).sort();
 });
 afterAll(() => { rmSync(join(out, '..'), { recursive: true, force: true }); });
 

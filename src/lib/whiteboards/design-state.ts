@@ -6,6 +6,7 @@
  * is a problem row, never an error.
  */
 import { createHash } from 'node:crypto';
+import { mtimeStamp } from '../file-identity.js';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -126,7 +127,7 @@ function revOf(root: string, boards: readonly WhiteboardSummary[]): string {
     try { c = commentsRev(root, b.slug); } catch { c = 'x'; }
     // studio-yapi: a picture screen's bytes live in files/; a file added or gone changes picture-missing.
     let f = '';
-    try { f = String(statSync(join(resolveWhiteboardPath(root, b.slug).dir, FILES_DIR)).mtimeMs); } catch { f = '-'; }
+    try { f = mtimeStamp(statSync(join(resolveWhiteboardPath(root, b.slug).dir, FILES_DIR)).mtimeMs); } catch { f = '-'; }
     h.update(`${b.slug}:${b.role}:${r}:${c}:${f}\n`);
   }
   return h.digest('hex').slice(0, 16);

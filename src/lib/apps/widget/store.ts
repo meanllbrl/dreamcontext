@@ -12,7 +12,7 @@
  */
 import { lstatSync, realpathSync } from 'node:fs';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { assertAppHash, readJsonStrict, writeJsonAtomic } from '../data-consent.js';
 import { WIDGET_ID_RE, WIDGET_SIZES, type WidgetDecl, type WidgetSize } from './doc.js';
 import { isSafeInsightSlug } from '../../lab/store.js';
@@ -160,10 +160,10 @@ function readDc(hash: string, raw: unknown): { dc?: DcScope } {
   const kinds = [d.vault, d.scope, d.lab].filter((x) => x !== undefined).length;
   if (kinds !== 1) return {};
   if (d.scope === 'threads') return hash === THREADS_SOURCE ? { dc: { scope: 'threads' } } : {};
-  if (typeof d.vault === 'string' && d.vault.startsWith('/') && hash !== THREADS_SOURCE && dcSourceKey(d.vault) === hash) return { dc: { vault: d.vault } };
+  if (typeof d.vault === 'string' && isAbsolute(d.vault) && hash !== THREADS_SOURCE && dcSourceKey(d.vault) === hash) return { dc: { vault: d.vault } };
   if (d.lab && typeof d.lab === 'object' && !Array.isArray(d.lab)) {
     const l = d.lab as { vault?: unknown; slug?: unknown };
-    if (typeof l.vault === 'string' && l.vault.startsWith('/') && typeof l.slug === 'string' && isSafeInsightSlug(l.slug) && labKeyOf(l.vault, l.slug) === hash) {
+    if (typeof l.vault === 'string' && isAbsolute(l.vault) && typeof l.slug === 'string' && isSafeInsightSlug(l.slug) && labKeyOf(l.vault, l.slug) === hash) {
       return { dc: { lab: { vault: l.vault, slug: l.slug } } };
     }
   }

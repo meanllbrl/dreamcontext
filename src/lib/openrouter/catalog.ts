@@ -10,6 +10,7 @@
  * Every file is `lstat`-checked (a symlink is never read or written) and written temp + rename.
  */
 import { randomBytes } from 'node:crypto';
+import { settledMtime } from '../file-identity.js';
 import { lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -162,8 +163,9 @@ export function connectedModels(home: string = homedir()): ConnectedModel[] {
   let st;
   try { st = statSync(file); } catch { return []; }
   if (connectedMemo && connectedMemo.file === file && connectedMemo.mtime === st.mtimeMs && connectedMemo.size === st.size) return connectedMemo.list;
+  const mtime = settledMtime(st.mtimeMs);
   const list = readConnected(file);
-  connectedMemo = { file, mtime: st.mtimeMs, size: st.size, list };
+  connectedMemo = { file, mtime, size: st.size, list };
   return list;
 }
 

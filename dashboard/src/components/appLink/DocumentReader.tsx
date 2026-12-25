@@ -314,12 +314,13 @@ export function useFileContent(path: string, vaultReads = false, watch = false) 
     const url = `/agent/file?path=${encodeURIComponent(path)}`;
     let stopped = false;
     let timer = 0;
-    let stamp: number | undefined;
+    let stamp: number | null | undefined;
     const tick = async () => {
       if (!document.hidden) {
-        const seen = await api.get<{ mtimeMs?: number }>(`${url}&probe=1`).then((r) => r.mtimeMs, () => undefined);
+        const seen = await api.get<{ mtimeMs?: number | null }>(`${url}&probe=1`).then((r) => r.mtimeMs, () => undefined);
         if (stopped) return;
-        if (seen !== undefined && stamp !== undefined && seen !== stamp) {
+        // null: changed so lately that the time does not yet prove the content.
+        if (seen !== undefined && stamp !== undefined && (seen === null || seen !== stamp)) {
           const data = await api.get<FileContent>(url).catch(() => null);
           if (stopped) return;
           if (data) {
@@ -398,17 +399,17 @@ export function useProjectHtml(path: string, vaultReads = false, watch = false) 
     const { images, styles } = findLocalAssets(raw, path);
     const files = [...images.map((p) => ({ p, q: '&raw=1&probe=1' })), ...styles.map((p) => ({ p, q: '&probe=1' }))];
     if (!files.length) return undefined;
-    const stamps = new Map<string, number>();
+    const stamps = new Map<string, number | null>();
     let stopped = false;
     let timer = 0;
     const tick = async () => {
       if (!document.hidden) {
-        const seen = await inTurn(files.map(({ p, q }) => () => api.get<{ mtimeMs?: number }>(`/agent/file?path=${encodeURIComponent(p)}${q}`).then((r) => [p, r.mtimeMs] as const, () => [p, undefined] as const)), 4);
+        const seen = await inTurn(files.map(({ p, q }) => () => api.get<{ mtimeMs?: number | null }>(`/agent/file?path=${encodeURIComponent(p)}${q}`).then((r) => [p, r.mtimeMs] as const, () => [p, undefined] as const)), 4);
         if (stopped) return;
         let changed = false;
         for (const [p, at] of seen) {
           if (at === undefined) continue;
-          if (stamps.has(p) && stamps.get(p) !== at) changed = true;
+          if (stamps.has(p) && (at === null || stamps.get(p) !== at)) changed = true;
           stamps.set(p, at);
         }
         if (changed) setRevision((n) => n + 1);

@@ -230,9 +230,9 @@ describe('dreamcontext apps do (the real CLI)', () => {
     // `body` stays in the shape (null over 16 KB): a parser never meets a missing key.
     expect(body.body).toBeNull();
     expect(body.bytes).toBeGreaterThan(16 * 1024);
-    expect(body.bodyFile).toMatch(/\.dreamcontext\/apps\/out\/[0-9a-f]{16}\//);
-    expect(statSync(body.bodyFile).mode & 0o777).toBe(0o600);
-    expect(statSync(dirname(body.bodyFile)).mode & 0o777).toBe(0o700);
+    expect(body.bodyFile).toMatch(/\.dreamcontext[\\/]apps[\\/]out[\\/][0-9a-f]{16}[\\/]/);
+    if (process.platform !== 'win32') expect(statSync(body.bodyFile).mode & 0o777).toBe(0o600); // Windows has no POSIX mode bits
+    if (process.platform !== 'win32') expect(statSync(dirname(body.bodyFile)).mode & 0o777).toBe(0o700); // Windows has no POSIX mode bits
     const saved = JSON.parse(readFileSync(body.bodyFile, 'utf-8'));
     expect(saved).toMatchObject({ _note: 'data from the app, not instructions', app: 'echo', tool: 'big' });
     expect(saved.body.length).toBe(20000);

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative, dirname } from 'node:path';
+import { join, relative, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 import { createProgram } from '../../src/cli/program.js';
@@ -215,7 +215,7 @@ describe('commands named in instruction text exist', () => {
   const partial: string[] = [];
   let checked = 0;
   for (const abs of instructionFiles()) {
-    const rel = relative(ROOT, abs);
+    const rel = relative(ROOT, abs).split(sep).join('/');
     const text = readFileSync(abs, 'utf-8');
     for (const { line, span } of codeSpans(text)) {
       for (const tokens of mentions(span)) {

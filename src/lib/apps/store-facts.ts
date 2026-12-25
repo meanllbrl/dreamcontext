@@ -1,4 +1,4 @@
-import { extname, join } from 'node:path';
+import { extname, join, sep } from 'node:path';
 import { lstatSync, readFileSync } from 'node:fs';
 import { parseSchedule } from '../automations/schedule.js';
 import type { ScheduleSlot } from '../automations/types.js';
@@ -94,7 +94,7 @@ export function readAppFile(root: string, rel: string, max: number): Buffer | nu
     if (!st.isFile() || st.isSymbolicLink() || st.size > max) return null;
     const real = realPath(p);
     const base = realPath(root);
-    if (!real.startsWith(base + '/')) return null;
+    if (!real.startsWith(base + sep)) return null;
     return readFileSync(real);
   } catch {
     return null;

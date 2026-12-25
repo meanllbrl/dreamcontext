@@ -1,4 +1,5 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
+import { mtimeStamp } from '../lib/file-identity.js';
 import { createReadStream } from 'node:fs';
 
 /**
@@ -111,14 +112,14 @@ export function serveMedia(
  * Cache headers for a file served from the user's own tree, which changes in place under the same
  * URL: the browser keeps the bytes but asks every time (`no-cache`), and an unchanged file answers
  * 304 with no body. The tag is the file's size and mtime (plus the variant, a downscaled preview),
- * so a file rewritten in place is a new tag at once. Before this the agent and vault routes sent
+ * so a file rewritten in place is a new tag at once (`mtimeStamp`: also in the same clock step). Before this the agent and vault routes sent
  * `no-store`, and every remount of a picture (a stage card moving, a filmstrip scrolling, a tab
  * coming back) downloaded and decoded a multi-megabyte screenshot again.
  */
 export const REVALIDATE = 'private, no-cache';
 
 export function fileEtag(st: { size: number; mtimeMs: number }, variant = ''): string {
-  return `W/"${st.size.toString(36)}-${st.mtimeMs.toString(36)}${variant ? `-${variant}` : ''}"`;
+  return `W/"${st.size.toString(36)}-${mtimeStamp(st.mtimeMs)}${variant ? `-${variant}` : ''}"`;
 }
 
 /** Does an If-None-Match header name this tag? `*`, a list, and the weak form all count. */

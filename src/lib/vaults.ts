@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { realPath } from './real-path.js';
 
@@ -60,9 +60,9 @@ export function reservedVaultAtPath(path: string, home: string = homedir()): str
   const real = realOf(resolved);
   for (const [name, rootOf] of Object.entries(RESERVED_VAULTS)) {
     const root = rootOf(home);
-    if (resolved === root || resolved.startsWith(`${root}/`)) return name;
+    if (resolved === root || resolved.startsWith(root + sep)) return name;
     const rootReal = realOf(root);
-    if (real && rootReal && (real === rootReal || real.startsWith(`${rootReal}/`))) return name;
+    if (real && rootReal && (real === rootReal || real.startsWith(rootReal + sep))) return name;
   }
   return null;
 }
@@ -250,7 +250,7 @@ export function resolveVaultContextRoot(arg: string, home: string = homedir(), o
 
   // Its path is refused like its name: `--vault ~/.dreamcontext/assistant` is the same vault.
   const hidden = join(home, '.dreamcontext', 'assistant');
-  if (!opts.ownAssistant && (resolved === hidden || resolved.startsWith(`${hidden}/`)
+  if (!opts.ownAssistant && (resolved === hidden || resolved.startsWith(hidden + sep)
     || (existsSync(resolved) && existsSync(hidden) && realPath(resolved) === realPath(hidden)))) {
     throw new VaultError(`"${arg}" is the dreamcontext Assistant, not a project vault.`);
   }

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeTelegram, textUpdate } from '../helpers/fake-telegram.js';
+import { FakeTelegram, textUpdate, sentAt } from '../helpers/fake-telegram.js';
 import { TelegramHub, keyOf } from '../../src/server/telegram/hub.js';
 import { wireTelegramRooms, type RoomRunner } from '../../src/server/telegram/room-agent.js';
 import * as reg from '../../src/lib/assistant/chat-registry.js';
@@ -52,10 +52,6 @@ const judge: AccessJudge = {
 /** The egress judge a real one would be for "gelir hariç": any revenue figure, in digits or words, fails. */
 const revenueFails = (a: EgressAsk): EgressResult => (/gelir|ciro|bin lira|TL/i.test(a.draft) ? { pass: false, why: 'gelir rakamı var' } : { pass: true, why: '' });
 
-/** A message's Telegram date, stamped when it is sent, as Telegram does. A poller drains what was
- *  sent before its start (H10): a `date: 1` message pushed right after a bind was dropped whenever
- *  that drain ran late under load (cut F: 2-8 of these tests red in the full suite only). */
-const sentAt = () => Math.floor(Date.now() / 1000);
 const drained = () => new Promise((r) => setTimeout(r, 40));
 const quiet = () => new Promise((r) => setTimeout(r, 80));
 const ab = () => hub.active.get(keyOf(scope, 'super'))!;

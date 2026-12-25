@@ -13,6 +13,7 @@ import {
   GLOBAL_KINDS, VAULT_KINDS, computeChanges, globalKindRev, vaultKindRev,
   type GlobalKind, type LiveCounters, type VaultKind,
 } from '../../src/lib/live-data/change-stamps.js';
+import { aged } from '../helpers/aged.js';
 
 let home: string;
 let ctx: string;
@@ -21,7 +22,7 @@ let live = 0;
 let appsStamp = '';
 const counters: LiveCounters = { live: () => live, apps: () => appsStamp };
 
-const w = (p: string, text = 'x') => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, text); };
+const w = (p: string, text = 'x') => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, text); aged(p); };
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'changes-route-'));

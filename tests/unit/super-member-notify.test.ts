@@ -27,7 +27,7 @@ import { _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib
 import { _resetNotchInbox, listNotchEvents, setPresence, setSuperFinishBanner, wireNotchInbox } from '../../src/lib/assistant/notch-inbox.js';
 import { SUPER_STATE_REL, resetSuperIndex, superRecordPath } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperState } from '../../src/lib/super/types.js';
-import { _resetSuperInbox, memberTurnOrigin, noteNoticeDelivery, startSuperInbox, superOwnerSpoke } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, _superInboxDrained, memberTurnOrigin, noteNoticeDelivery, startSuperInbox, superOwnerSpoke } from '../../src/lib/super/inbox.js';
 import { applyReadMarks, markSeen, noteReply, parseReadPatch, readReadMarks, sanitizeReadMarks, unseenReplies } from '../../src/lib/super/read-marks.js';
 import { memberSummaries, ownerTurnRuns, summarizeMember } from '../../src/lib/super/member-summary.js';
 import { createAgent } from '../../src/lib/agents/store.js';
@@ -324,6 +324,8 @@ describe('main Super\'s turn verdict (okunmadi-sayisi C3, criteria 3-5)', () => 
     await settle();
     expect(banners).toHaveLength(1);
     expect((await readReadMarks(root, 'main'))?.replies).toHaveLength(1);
+    // Its write goes on in the background: wait for that write, not for a time.
+    await _superInboxDrained();
     const { readSuperState } = await import('../../src/lib/super/store.js');
     expect((await readSuperState(root)).countBatches).toEqual(['b-done']);
     // The move is spent with its turn: the next silent event adds nothing.

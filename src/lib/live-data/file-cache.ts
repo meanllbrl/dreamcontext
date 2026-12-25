@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync, type BigIntStats } from 'node:fs';
 import { open, lstat, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { isSettled, stampDev } from '../file-identity.js';
 
 /**
  * The server's live-data layer, part one: a file is read and parsed again only when it CHANGED
@@ -17,6 +18,9 @@ import { createHash } from 'node:crypto';
  * Invariants:
  *  - Staleness: what a call returns is never older than the file at the call's `lstat`. A file
  *    that changed while it was read is returned but not kept, so the next call reads it again.
+ *  - A read or a listing is kept only when the last change is clearly older than it: the clock
+ *    behind mtimes moves in steps, and a same-size rewrite (or a name added) in the read's own step
+ *    moves nothing.
  *  - One input: a kept value comes from that one file's bytes and `parse`, nothing else. A value
  *    derived from several inputs (an approval verdict, a summary) is never kept here.
  *  - Path safety: a symbolic link is refused (`FileCacheRefused('link')`), and the file is opened
@@ -55,12 +59,15 @@ let reads = 0;
 const freezeAll = (): boolean => process.env.DC_FILE_CACHE_FREEZE === '1';
 
 function fileStamp(st: BigIntStats): string {
-  return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  return `${stampDev(st)}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
 }
 
 function dirStamp(st: BigIntStats): string {
   return `${st.dev}:${st.ino}:${st.mtimeNs}:${st.ctimeNs}`;
 }
+
+/** May what is read from here on be kept under this stat ({@link isSettled})? */
+const settledNow = (st: BigIntStats, readAt?: number): boolean => isSettled(Number(st.mtimeMs), readAt);
 
 function deepFreeze<T>(v: T): T {
   if (v && typeof v === 'object' && !Object.isFrozen(v)) {
@@ -115,8 +122,11 @@ export async function readFileCached<T>(path: string, kind: string, parse: (text
   let text: string;
   let before: string;
   let after: string;
+  let settled: boolean;
   try {
-    before = fileStamp(await fh.stat({ bigint: true }));
+    const s0 = await fh.stat({ bigint: true });
+    before = fileStamp(s0);
+    settled = settledNow(s0);
     reads += 1;
     text = await fh.readFile('utf-8');
     after = fileStamp(await fh.stat({ bigint: true }));
@@ -124,7 +134,7 @@ export async function readFileCached<T>(path: string, kind: string, parse: (text
     await fh.close().catch(() => {});
   }
   const value = parse(text);
-  if (before === after) keep(key, after, value, Buffer.byteLength(text, 'utf-8'), opts.freeze === true);
+  if (before === after && settled) keep(key, after, value, Buffer.byteLength(text, 'utf-8'), opts.freeze === true);
   return value;
 }
 
@@ -140,9 +150,11 @@ export function readFileCachedSync<T>(path: string, kind: string, parse: (text: 
   let text: string;
   let before: string;
   let after: string;
+  let settled: boolean;
   try {
     const s0 = fstatSync(fd, { bigint: true });
     before = fileStamp(s0);
+    settled = settledNow(s0);
     reads += 1;
     const size = Number(s0.size);
     const chunks: Buffer[] = [];
@@ -162,7 +174,7 @@ export function readFileCachedSync<T>(path: string, kind: string, parse: (text: 
     closeSync(fd);
   }
   const value = parse(text);
-  if (before === after) keep(key, after, value, Buffer.byteLength(text, 'utf-8'), opts.freeze === true);
+  if (before === after && settled) keep(key, after, value, Buffer.byteLength(text, 'utf-8'), opts.freeze === true);
   return value;
 }
 
@@ -171,6 +183,7 @@ export interface CachedDirent { name: string; isFile: boolean; isDirectory: bool
 /** A folder's entries (name and type), listed again only when the folder changed. A folder that
  *  is a symbolic link is refused. The returned array is shared: never mutate it. */
 export async function listDirCached(dir: string): Promise<readonly CachedDirent[]> {
+  const listedAt = Date.now();
   const st = await lstat(dir, { bigint: true });
   if (st.isSymbolicLink()) throw new FileCacheRefused('link');
   const key = keyOf('dir', dir);
@@ -181,12 +194,13 @@ export async function listDirCached(dir: string): Promise<readonly CachedDirent[
   const list = (await readdir(dir, { withFileTypes: true })).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory(), isSymbolicLink: d.isSymbolicLink() }));
   const again = dirStamp(await lstat(dir, { bigint: true }));
   // Names only: a listing is weighed by its names (no file size bound applies).
-  if (again === stamp) keep(key, stamp, list, list.reduce((n, d) => n + d.name.length + 16, 0), true);
+  if (again === stamp && settledNow(st, listedAt)) keep(key, stamp, list, list.reduce((n, d) => n + d.name.length + 16, 0), true);
   return list;
 }
 
 /** `listDirCached`, synchronously. */
 export function listDirCachedSync(dir: string): readonly CachedDirent[] {
+  const listedAt = Date.now();
   const st = lstatSync(dir, { bigint: true });
   if (st.isSymbolicLink()) throw new FileCacheRefused('link');
   const key = keyOf('dir', dir);
@@ -196,7 +210,7 @@ export function listDirCachedSync(dir: string): readonly CachedDirent[] {
   reads += 1;
   const list = readdirSync(dir, { withFileTypes: true }).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory(), isSymbolicLink: d.isSymbolicLink() }));
   const again = dirStamp(lstatSync(dir, { bigint: true }));
-  if (again === stamp) keep(key, stamp, list, list.reduce((n, d) => n + d.name.length + 16, 0), true);
+  if (again === stamp && settledNow(st, listedAt)) keep(key, stamp, list, list.reduce((n, d) => n + d.name.length + 16, 0), true);
   return list;
 }
 
@@ -209,6 +223,7 @@ export function hashFileCached(path: string): string {
   const stamp = fileStamp(st);
   const e = hit(key, stamp);
   if (e) return e.value as string;
+  const settled = settledNow(st);
   reads += 1;
   const fd = openSync(path, 'r');
   let digest: string;
@@ -228,7 +243,7 @@ export function hashFileCached(path: string): string {
   } finally {
     closeSync(fd);
   }
-  if (after === stamp) keep(key, stamp, digest, 64, false);
+  if (after === stamp && settled) keep(key, stamp, digest, 64, false);
   return digest;
 }
 

@@ -14,6 +14,7 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { sameFile } from '../file-identity.js';
 import { sniffImageType } from '../image-sniff.js';
 import { pngSize } from './png.js';
 import { appsHome } from './registry.js';
@@ -108,7 +109,7 @@ export function readAgentLogoFile(path: string, roots: readonly string[]): { dat
   try {
     const st = fstatSync(fd);
     const want = statSync(real);
-    if (!st.isFile() || st.dev !== want.dev || st.ino !== want.ino) throw new LogoError('logo_unsafe', 'That file changed while it was read; refusing it.');
+    if (!st.isFile() || !sameFile(st, want)) throw new LogoError('logo_unsafe', 'That file changed while it was read; refusing it.');
     if (st.size > MAX_LOGO_BYTES) throw new LogoError('logo_too_large', 'The logo is larger than 5 MB.');
     const buf = Buffer.alloc(st.size);
     let off = 0;

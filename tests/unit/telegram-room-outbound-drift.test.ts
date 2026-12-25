@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 const REPO = join(__dirname, '..', '..');
 const DIRS = ['src/server/telegram', 'src/lib/telegram'];
@@ -129,7 +129,7 @@ describe('a group is reached only through sendRoom (G4)', () => {
     for (const m of runner.matchAll(/\bc\.file\(/g)) expect(inside(m.index!, fileTo), `c.file at ${m.index}`).toBe(true);
     for (const m of runner.matchAll(/this\.speakTo\(|this\.fileTo\(/g)) expect(inside(m.index!, say, draft, post), `${m[0]} at ${m.index}`).toBe(true);
     // Called from the group branch, the bind confirm and the Telegram carrier only.
-    const callers = sources().filter((s) => s.text.includes('sendRoom(')).map((s) => relative(REPO, join(REPO, s.rel))).sort();
+    const callers = sources().filter((s) => s.text.includes('sendRoom(')).map((s) => relative(REPO, join(REPO, s.rel)).split(sep).join('/')).sort();
     expect(callers).toEqual(['src/server/telegram/hub.ts', 'src/server/telegram/room-carrier.ts']);
   });
 

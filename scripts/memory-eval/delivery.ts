@@ -154,7 +154,9 @@ export function makeFakeHome(dir: string): string {
   write0600(join(dir, '.dreamcontext', 'recall-cloud.json'), JSON.stringify(cfg, null, 2));
   const nano = join(realHome(), NANO_REL);
   mkdir0700(join(dir, '.dreamcontext', 'models', 'onnx-community'));
-  const r = spawnSync('cp', ['-c', '-R', nano, join(dir, NANO_REL)], { encoding: 'utf-8' });
+  // `-c` (an APFS clone) is macOS's own flag: GNU cp, on Linux and in Git Bash, refuses it.
+  const flags = process.platform === 'darwin' ? ['-c', '-R'] : ['-R'];
+  const r = spawnSync('cp', [...flags, nano, join(dir, NANO_REL)], { encoding: 'utf-8' });
   if (r.status !== 0) throw new Error(`nano model clone failed: ${r.stderr}`);
   return dir;
 }

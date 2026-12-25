@@ -23,7 +23,7 @@ import {
   appendFileSync, chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { normalizeLanguage, type ContextTake } from './languageContext.js';
 import { readLongRecord, patchLongRecord, msOfBytes, clock } from './longTake.js';
@@ -330,7 +330,7 @@ export function voiceTakeBlock(take: Pick<TakeRecord, 'ref' | 'language' | 'qual
   if (!quality) return null;
   // A kept voice note names its audio file (the agent can listen to it again) and its length.
   // The path is the server's own (home + chat id + ref), checked once more for the attribute.
-  const kept = take.kept && typeof take.file === 'string' && /^\/[^"<>\n\r]{1,400}\.wav$/.test(take.file)
+  const kept = take.kept && typeof take.file === 'string' && isAbsolute(take.file) && /^[^"<>\n\r]{1,400}\.wav$/.test(take.file)
     ? ` len="${clock(take.ms ?? 0)}" file="${take.file}"` : '';
   return `<voice-take ref="${take.ref}" lang="${lang}" quality="${quality}"${kept}/>`;
 }

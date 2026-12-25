@@ -27,6 +27,9 @@ const WALKS = /\b(?:readdirSync|readdir|opendirSync|globSync|glob|fg|fastGlob|wa
 /** Directories a test is never taken to watch: whole-repo walks would select it for every change. */
 const TOO_WIDE = new Set(['.', 'src', 'dashboard', 'tests', 'scripts', 'dist', 'node_modules', '.git']);
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'fixtures']);
+/** A skill folder (`skill`, `skill-design`): small, shipped as text, and pinned by the few tests that
+ *  walk it, so a `named` run keeps those walkers too (2026-12-23: a changed studio.md ran neither). */
+const SKILL_DIR = /^skill(-[a-z0-9-]+)?$/;
 
 const toPosix = (p: string) => p.split(sep).join('/');
 
@@ -67,7 +70,7 @@ function candidates(text: string): string[] {
       out.add(joined);
     }
   }
-  return [...out].filter((s) => s.length > 1 && s.length < 240 && !/[\s*?<>|:{}()[\]]/.test(s) && (s.includes('/') || /\.[A-Za-z]{1,6}$/.test(s)));
+  return [...out].filter((s) => s.length > 1 && s.length < 240 && !/[\s*?<>|:{}()[\]]/.test(s) && (s.includes('/') || /\.[A-Za-z]{1,6}$/.test(s) || /^skill-[a-z0-9-]+$/.test(s)));
 }
 
 function inside(root: string, abs: string): string | null {
@@ -129,9 +132,10 @@ export function guardTestsFor(index: GuardIndex, changed: string[], o: { keepCha
   // `named`: only a test that names a changed FILE. A folder walker (a lint over dashboard/src, a
   // token scan) is the release suite's: it made 44 of a 4-file phone fix's 48 install guards
   // (2026-12-20, owner: a small job's install runs its build and its related tests only).
-  if (!o.named) for (const [test, ds] of index.dirs) {
+  // Skill folders are the exception (SKILL_DIR).
+  for (const [test, ds] of index.dirs) {
     if (out.has(test)) continue;
-    for (const d of ds) if ([...want].some((c) => c.startsWith(`${d}/`))) { out.add(test); break; }
+    for (const d of ds) if ((!o.named || SKILL_DIR.test(d.split('/')[0])) && [...want].some((c) => c.startsWith(`${d}/`))) { out.add(test); break; }
   }
   // A changed test file runs as itself through `vitest related`; listing it twice is noise. A
   // caller with no related run (install:cut) keeps it, and adds the changed guards themselves.

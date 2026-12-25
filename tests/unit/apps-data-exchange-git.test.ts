@@ -58,6 +58,7 @@ interface Vault { name: string; root: string; ctx: string; home: string; top: st
 interface App { rec: AppRecord; data: string; decl: DataDecl | null }
 
 beforeEach(() => {
+  putSeq = 0;
   base = realpathSync(mkdtempSync(join(tmpdir(), 'dc-xchg-')));
   bare = join(base, 'team.git');
   git(base, 'init', '-q', '--bare', '-b', 'main', bare);
@@ -130,12 +131,18 @@ function install(v: Vault, decl: DataDecl | null = RAKIP, approve: string[] = ['
   return { rec, data, decl };
 }
 
-/** Write a file settled (mtime a minute back: past the 3 s "writing" window). */
+/**
+ * Write a file settled: past the 3 s "writing" window (minutes old), each one 2 s newer than the
+ * last. git on Linux compares whole seconds, so two same-size writes given the SAME old second would
+ * read as no change. A real write never gets there: it carries its own time, and one younger than
+ * WRITING_SETTLE_MS is not staged.
+ */
+let putSeq = 0;
 function put(dir: string, rel: string, data: string | Buffer, settled = true): string {
   const abs = join(dir, rel);
   mkdirSync(dirname(abs), { recursive: true });
   writeFileSync(abs, data);
-  if (settled) { const t = new Date(Date.now() - 60_000); utimesSync(abs, t, t); }
+  if (settled) { const t = new Date(Date.now() - 600_000 + ++putSeq * 2000); utimesSync(abs, t, t); }
   return abs;
 }
 const read = (p: string) => (existsSync(p) ? readFileSync(p, 'utf-8') : null);

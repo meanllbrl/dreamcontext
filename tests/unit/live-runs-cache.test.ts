@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import {
   goalLiveRunFor, handleAgentCouncilLive, liveFileParses, resetLiveRunCachesForTests,
 } from '../../src/server/routes/agent-terminal.js';
+import { aged } from '../helpers/aged.js';
 
 const SESSION = '11111111-2222-3333-4444-555555555555';
 let root: string;
@@ -36,6 +37,7 @@ function writeGoal(phase: string, mtimeSec?: number): string {
   const now = new Date().toISOString();
   writeFileSync(p, JSON.stringify({ session: SESSION, started: now, updated: now, phase }));
   if (mtimeSec !== undefined) utimesSync(p, mtimeSec, mtimeSec);
+  else aged(p);
   return p;
 }
 
@@ -64,6 +66,17 @@ describe('goalLiveRunFor cache', () => {
   it('a new live file appearing in tmp is listed on the next poll', () => {
     expect(goalLiveRunFor(root, SESSION)).toBeNull();
     writeGoal('plan');
+    expect(goalLiveRunFor(root, SESSION)?.phase).toBe('plan');
+  });
+
+  it('a live file added in the clock step of the listing is seen, though the folder mtime stays', () => {
+    const step = new Date();
+    utimesSync(tmp, step, step);
+    // The clock stands still: a slow machine never moves the listing out of that step.
+    vi.useFakeTimers({ toFake: ['Date'], now: step });
+    expect(goalLiveRunFor(root, SESSION)).toBeNull();
+    writeGoal('plan');
+    utimesSync(tmp, step, step);
     expect(goalLiveRunFor(root, SESSION)?.phase).toBe('plan');
   });
 

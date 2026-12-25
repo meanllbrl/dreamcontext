@@ -52,9 +52,11 @@ describe('connect (D10, D11)', () => {
     expect((script.metadata.observability as { enabled: boolean }).enabled).toBe(false);
     expect(cf.state.workersDev.has(EDGE_SCRIPT_NAME)).toBe(true);
     expect(readCredentials(home)?.namespaceId).toBe('ns1');
-    // 0600 file in a 0700 folder.
-    expect(statSync(join(home, '.dreamcontext', 'share-edge')).mode & 0o777).toBe(0o700);
-    expect(statSync(join(home, '.dreamcontext', 'share-edge', 'credentials.json')).mode & 0o777).toBe(0o600);
+    // 0600 file in a 0700 folder (Windows has no POSIX mode bits).
+    if (process.platform !== 'win32') {
+      expect(statSync(join(home, '.dreamcontext', 'share-edge')).mode & 0o777).toBe(0o700);
+      expect(statSync(join(home, '.dreamcontext', 'share-edge', 'credentials.json')).mode & 0o777).toBe(0o600);
+    }
   });
 
   it('an account without a workers.dev subdomain gets dc-<6>, which names nothing', async () => {

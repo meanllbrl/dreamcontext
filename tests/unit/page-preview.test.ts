@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, uti
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { hasPagePreview, pagePreview, previewSchemeOf, resetPagePreviewForTests } from '../../src/server/page-preview.js';
+import { aged } from '../helpers/aged.js';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 
@@ -24,6 +25,7 @@ beforeEach(() => {
   writeFileSync(join(root, 'report.html'), '<!doctype html><html><body><h1 class="dc-h1">Paket detayı</h1></body></html>');
   writeFileSync(join(root, 'doc.pdf'), '%PDF-1.4 fake');
   writeFileSync(join(root, 'note.md'), '# note');
+  aged(root);
   resetPagePreviewForTests();
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));

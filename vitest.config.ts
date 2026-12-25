@@ -10,21 +10,26 @@ import { t3VitePlugin } from './scripts/t3-aliases.mjs';
  * glob never sweeps up the Playwright specs.
  */
 const isCI = !!process.env.CI;
+const dashboardModule = (path: string): string => fileURLToPath(new URL(`./dashboard/node_modules/${path}`, import.meta.url));
 
 export default defineConfig({
   // The bridge (src/lib/t3-bridge) imports the vendored T3 packages by their own names.
   plugins: [t3VitePlugin],
   resolve: {
-    alias: {
+    alias: [
       // A few tests exercise dashboard modules directly (markdown rendering, the chat view
       // spec). `marked` is a DASHBOARD dependency — the root package does not and should not
       // depend on it — so point the bare specifier at the dashboard's own copy rather than
       // hoisting the package up a level just to make a test resolve.
-      marked: fileURLToPath(new URL('./dashboard/node_modules/marked/', import.meta.url)),
+      { find: 'marked', replacement: dashboardModule('marked/') },
+      // React the same way. The exact entry files the dashboard's own sources load, so a test and
+      // the component it draws share one React (two copies break hooks).
+      { find: /^react$/, replacement: dashboardModule('react/index.js') },
+      { find: /^react-dom\/server$/, replacement: dashboardModule('react-dom/server.node.js') },
       // tests/unit/orb-strip.test.ts checks the orb strips' loop seams against the library
       // geometry: a dashboard devDependency, pointed at its `./engine` export target.
-      'thinking-orbs/engine': fileURLToPath(new URL('./dashboard/node_modules/thinking-orbs/dist/engine.es.js', import.meta.url)),
-    },
+      { find: 'thinking-orbs/engine', replacement: dashboardModule('thinking-orbs/dist/engine.es.js') },
+    ],
   },
   test: {
     include: ['tests/**/*.test.ts'],

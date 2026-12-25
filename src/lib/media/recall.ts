@@ -12,7 +12,7 @@
  * "eski, geçerli olan: <path>". Recency never decides which picture is current.
  */
 import { realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, relative } from 'node:path';
+import { basename, dirname, isAbsolute, relative, sep } from 'node:path';
 import { bm25Search, buildFields, type CorpusDoc } from '../recall.js';
 import { currentOf, listRecords, picturePathOf, type MediaRecord } from './store.js';
 
@@ -134,7 +134,7 @@ export interface MediaSearchOptions {
 export function displayPath(contextRoot: string, abs: string): string {
   const inside = (base: string, p: string): string | null => {
     const rel = relative(base, p);
-    return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : null;
+    return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel.split(sep).join('/') : null;
   };
   const project = dirname(contextRoot);
   const direct = inside(project, abs);

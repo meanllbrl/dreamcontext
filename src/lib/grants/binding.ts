@@ -17,6 +17,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
+import { sep } from 'node:path';
 import { bindingsByConversation, readBinding, type StoreOpts } from './store.js';
 import type { Binding } from './types.js';
 
@@ -116,5 +117,5 @@ export function realProcSys(platform: NodeJS.Platform = process.platform): ProcS
  *  The one check both enforcers make before a grant is matched: the cwd only resolves the call's
  *  paths, and a session that moved outside every root its project's agents work in is asked. */
 export function cwdInRoots(cwd: string, roots: readonly string[]): boolean {
-  return roots.some((r) => cwd === r || cwd.startsWith(r.endsWith('/') ? r : `${r}/`));
+  return roots.some((r) => cwd === r || cwd.startsWith(r.endsWith(sep) ? r : r + sep));
 }

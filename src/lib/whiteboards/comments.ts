@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { settledMtime } from '../file-identity.js';
 import { lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -254,8 +255,9 @@ export function openCommentCount(root: string, slug: string): number {
   try { st = statSync(file); } catch { openCache.delete(file); return 0; }
   const hit = openCache.get(file);
   if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.open;
+  const mtimeMs = settledMtime(st.mtimeMs);
   const open = readFileOf(file).filter((c) => !c.resolvedAt).length;
-  openCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, open });
+  openCache.set(file, { mtimeMs, size: st.size, open });
   return open;
 }
 

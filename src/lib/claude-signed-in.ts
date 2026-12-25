@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
+import { settledMtime } from './file-identity.js';
 import { join } from 'node:path';
 import { listClaudeAccounts } from './claude-accounts.js';
 
@@ -30,10 +31,11 @@ export function claudeSignedIn(home: string, env: NodeJS.ProcessEnv = process.en
   let st;
   try { st = statSync(path); } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ENOENT'; }
   if (claudeJsonSeen && claudeJsonSeen.path === path && claudeJsonSeen.mtimeMs === st.mtimeMs && claudeJsonSeen.size === st.size) return claudeJsonSeen.login;
+  const mtimeMs = settledMtime(st.mtimeMs);
   try {
     const j = JSON.parse(readFileSync(path, 'utf-8')) as { oauthAccount?: unknown };
     const login = !!j.oauthAccount && typeof j.oauthAccount === 'object';
-    claudeJsonSeen = { path, mtimeMs: st.mtimeMs, size: st.size, login };
+    claudeJsonSeen = { path, mtimeMs, size: st.size, login };
     return login;
   } catch { return true; }
 }

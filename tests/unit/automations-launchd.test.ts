@@ -592,6 +592,8 @@ describe('rotateLogIfLarge', () => {
 // ─── refreshStaleDispatcher (an older release's plist ran routines throttled) ──
 
 describe('refreshStaleDispatcher', () => {
+  // These reach inspectDispatcher, macOS only like its own describe above.
+  const macIt = it.skipIf(!onDarwin);
   const STALE = renderDispatcherPlist('/x/automations-dispatch.sh', '/x/automations.log').replace('Standard', 'Background');
 
   /** launchctl print reports the job (pid when a tick runs); pgrep answers for the tick's children. */
@@ -627,7 +629,7 @@ describe('refreshStaleDispatcher', () => {
     return { install, seen };
   };
 
-  it('re-installs a live scheduler whose plist an older release wrote (the Background one)', async () => {
+  macIt('re-installs a live scheduler whose plist an older release wrote (the Background one)', async () => {
     const bin = runningCliBin()!;
     const home = homeWithPlist(STALE);
     const { runner } = runnerWith({ bin });
@@ -637,7 +639,7 @@ describe('refreshStaleDispatcher', () => {
     expect(seen).toHaveLength(1);
   });
 
-  it('refreshes while a tick only reads manifests (no child): ending it costs nothing', async () => {
+  macIt('refreshes while a tick only reads manifests (no child): ending it costs nothing', async () => {
     const home = homeWithPlist(STALE);
     const { runner } = runnerWith({ bin: runningCliBin()!, tickPid: 777, tickHasChild: false });
     const { install, seen } = installSpy();
@@ -646,7 +648,7 @@ describe('refreshStaleDispatcher', () => {
     expect(seen).toHaveLength(1);
   });
 
-  it('never boots the job out while the tick has a run in flight', async () => {
+  macIt('never boots the job out while the tick has a run in flight', async () => {
     const home = homeWithPlist(STALE);
     const { runner, calls } = runnerWith({ bin: runningCliBin()!, tickPid: 777, tickHasChild: true });
     const { install, seen } = installSpy();

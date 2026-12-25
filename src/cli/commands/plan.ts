@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { ensureContextRoot } from '../../lib/context-path.js';
 import { error, info, success } from '../../lib/format.js';
 import { today } from '../../lib/id.js';
@@ -567,14 +567,15 @@ async function splitPlan(store: LoopStore, deps: PlanDeps, ledger: Ledger, s: Pl
   const sectionName = SECTION_MAP.acceptance_criteria;
   const existing = target.acceptance_criteria ?? '';
   let inserted = 0;
-  const planRel = relative(store.root, store.dir);
+  // Written into the task card: `/` on every OS, the spelling the duplicate check below reads.
+  const planRel = relative(store.root, store.dir).split(sep).join('/');
   const noun = isCodeLedger(ledger) ? 'review' : 'plan';
   for (const f of moved) {
     // Ids repeat across plans (every plan has an r1-critic-1): a criterion is this plan's only
     // when its line also names this plan's folder.
     const mine = existing.split('\n').some((l) => l.includes(`Resolve ${noun} finding ${f.id} `) && l.includes(`raw review ${planRel}/`));
     if (mine) continue;
-    const raw = join(planRel, `r${f.round}-${f.lens}.md`);
+    const raw = `${planRel}/r${f.round}-${f.lens}.md`;
     const sentence = (f.text ?? '').replace(/\s+/g, ' ').trim() || '(see the raw review)';
     const prep = prepareSectionInsert('acceptance_criteria', `Resolve ${noun} finding ${f.id} (${f.level}, ${f.cls}): ${sentence}; raw review ${raw}`, today())!;
     await backend.insertSection(follow, sectionName, prep.content, { position: prep.position, replacePlaceholders: prep.replacePlaceholders });
@@ -655,7 +656,7 @@ export async function planLink(deps: PlanDeps, plan: string): Promise<string> {
     const empty = emptyApprovalFields(snap);
     if (empty.length > 0) throw new PlanRefusal(`Not linked: plan.md has an approval field with no readable value (${empty.join(', ')}). Write the value on the same line or the lines right under it; if plan.md changed after the last review round, also record the owner's word with \`dreamcontext plan decide <plan> close\` so plan.md, not the older snapshot, is linked.`);
     const approval = approvalRecordLines(snap);
-    const header = `Reviewed plan ${plan}: round ${s.latestComplete}, ${reviewOutcome(ledger, s)}.${carried} Full plan: ${relative(deps.root, snapFile)} (machine-local).`;
+    const header = `Reviewed plan ${plan}: round ${s.latestComplete}, ${reviewOutcome(ledger, s)}.${carried} Full plan: ${relative(deps.root, snapFile).split(sep).join('/')} (machine-local).`;
     const block = [
       `<!-- dreamcontext-plan:${plan} sha:${digest} -->`,
       header,

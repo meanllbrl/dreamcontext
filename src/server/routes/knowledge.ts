@@ -1,4 +1,5 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
+import { mtimeStamp } from '../../lib/file-identity.js';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, basename, extname } from 'node:path';
 import { buildKnowledgeIndex, lightKnowledgeEntry } from '../../lib/knowledge-index.js';
@@ -147,7 +148,7 @@ async function loadAssetDataURL(
 ): Promise<{ mimeType: string; dataURL: string; bytes: number } | null> {
   let mtimeMs: number;
   try { mtimeMs = statSync(abs).mtimeMs; } catch { return null; }
-  const key = `${abs}:${mtimeMs}:${maxDim}:${quality}`;
+  const key = `${abs}:${mtimeStamp(mtimeMs)}:${maxDim}:${quality}`;
   const cached = cacheGet(key);
   if (cached) return cached;
 

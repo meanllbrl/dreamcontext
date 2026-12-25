@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
+import { mtimeStamp } from './file-identity.js';
 import { stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { currentBranch, isGitRepo } from './git-sync/git.js';
@@ -382,7 +383,7 @@ async function pathSig(path: string | null): Promise<string | null> {
   if (!path) return null;
   try {
     const st = await stat(path);
-    return `${st.mtimeMs}:${st.size}:${st.ino}`;
+    return `${mtimeStamp(st.mtimeMs)}:${st.size}:${st.ino}`;
   } catch { return null; }
 }
 

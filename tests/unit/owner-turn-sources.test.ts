@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 vi.mock('../../src/lib/owner-words.js', () => ({
@@ -247,7 +247,7 @@ describe('writeOwnerTurn: every call names its source', () => {
   it('appendOwnerTurn callers: writeOwnerTurn, the relay writer (D7c, a line already in the ledger) and the Threads channel; the hook, member threads and runs never write', () => {
     const callers = walk(join(ROOT, 'src'))
       .filter((p) => !p.endsWith(join('lib', 'owner-words.ts')))
-      .flatMap((p) => codeLines(readFileSync(p, 'utf-8')).filter((l) => l.includes('appendOwnerTurn(')).map(() => p.slice(ROOT.length + 1)));
+      .flatMap((p) => codeLines(readFileSync(p, 'utf-8')).filter((l) => l.includes('appendOwnerTurn(')).map(() => p.slice(ROOT.length + 1).split(sep).join('/')));
     // The Threads page's own channel message (512407ada, C5) is his typed words on a third surface:
     // its `writeLedger` helper and `sayToChannel` write `surface: 'threads'` lines.
     expect(callers.sort()).toEqual(['src/lib/super/owner-relay.ts', 'src/lib/threads/handoff.ts', 'src/lib/threads/handoff.ts', 'src/server/routes/agent-chat.ts']);

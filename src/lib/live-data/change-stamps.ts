@@ -16,6 +16,7 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto';
+import { mtimeStamp } from '../file-identity.js';
 import { promises as fsp } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -132,11 +133,15 @@ const isMissing = (err: unknown): boolean => {
 
 type Line = string;
 
+/** A file changed in this very clock step gets a stamp of its own ({@link mtimeStamp}): the next
+ *  poll's rev differs, so a window that re-read too early re-reads once more. */
+const lineStamp = (st: import('node:fs').BigIntStats): string => `${st.ino}\t${st.size}\t${st.mtimeNs}\t${mtimeStamp(Number(st.mtimeMs))}`;
+
 async function stampFile(abs: string, rel: string, out: Line[]): Promise<void> {
   try {
     const st = await slot(() => fsp.lstat(abs, { bigint: true }));
     if (!st.isFile() && !st.isSymbolicLink()) return;
-    out.push(`${rel}\t${st.ino}\t${st.size}\t${st.mtimeNs}`);
+    out.push(`${rel}\t${lineStamp(st)}`);
   } catch (err) {
     if (!isMissing(err)) throw err; // vanished between the listing and the stamp: not in the set
   }
@@ -174,7 +179,7 @@ async function stampRoot(baseDir: string, label: string, root: StampRoot, out: L
     throw err;
   }
   if (st.isDirectory()) await walk(abs, `${label}:${root.path}`, root, '', out);
-  else out.push(`${label}:${root.path}\t${st.ino}\t${st.size}\t${st.mtimeNs}`);
+  else out.push(`${label}:${root.path}\t${lineStamp(st)}`);
 }
 
 function digest(lines: Line[], extra = ''): string {

@@ -5438,14 +5438,24 @@ async function teamJobPosted(root: string, teamJobId: string): Promise<void> {
   if (added) void pumpSuper(root);
 }
 
+/** The notes below still being written. */
+const followUpNotes = new Set<Promise<void>>();
 /** The owner's reply on a job's own run: a job of its own, so it ends like one (`recordReplyEnding`). */
 const noteFollowUp: TeamFollowUpNote = (root, reply) => {
-  void (async () => {
+  const note: Promise<void> = (async () => {
     let made: SuperTeamJob | null = null;
     await writeSuper(root, (s) => { made = recordTeamFollowUp(root, s, reply); });
     if (made) recordReplyEnding(root, (made as SuperTeamJob).id, reply.jobId);
-  })().catch((err) => console.warn(`[super] the owner's reply to ${reply.member} was not recorded: ${(err as Error).message}`));
+  })().catch((err) => console.warn(`[super] the owner's reply to ${reply.member} was not recorded: ${(err as Error).message}`))
+    .finally(() => { followUpNotes.delete(note); });
+  followUpNotes.add(note);
 };
+
+/** Tests only: resolves once every reply noted so far is written (or refused), so a test does not
+ *  remove its project under that write. */
+export async function followUpNotesSettledForTests(): Promise<void> {
+  while (followUpNotes.size) await Promise.all(followUpNotes);
+}
 
 /** Close the open approval questions about one member (it is gone or turned off). */
 async function closeApprovalsFor(root: string, member: string): Promise<void> {

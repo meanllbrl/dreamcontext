@@ -21,6 +21,7 @@
 import { promises as fsp, realpathSync, watch, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { settledMtime } from '../lib/file-identity.js';
 import {
   setTranscriptIndexHost,
   TEMP_PROJECT_DIR,
@@ -35,6 +36,7 @@ export const SWEEP_MS = 60_000;
 export const LIST_MS = 2_000;
 export const SWEEP_CONCURRENCY = 4;
 
+/** `mtimeMs` as `settledMtime` gives it: NaN when a name added right after the listing could hide. */
 interface FolderEntry { mtimeMs: number; ids: string[] }
 
 export interface TranscriptIndex {
@@ -99,6 +101,7 @@ export function startTranscriptIndex(opts: { home?: string; sweepMs?: number; li
     let reread = 0;
     await pool(names, concurrency, async (name) => {
       const dir = join(base, name);
+      const listedAt = Date.now();
       let mtimeMs: number;
       try {
         const st = await fsp.lstat(dir);
@@ -112,7 +115,7 @@ export function startTranscriptIndex(opts: { home?: string; sweepMs?: number; li
       try { entries = await fsp.readdir(dir); } catch { /* vanished: an empty folder */ }
       const ids: string[] = [];
       for (const e of entries) if (e.endsWith('.jsonl')) ids.push(e.slice(0, -'.jsonl'.length));
-      next.set(name, { mtimeMs, ids });
+      next.set(name, { mtimeMs: settledMtime(mtimeMs, listedAt), ids });
     });
     const nextById = new Map<string, string>();
     for (const [name, f] of next) for (const id of f.ids) nextById.set(id, name);
@@ -137,6 +140,7 @@ export function startTranscriptIndex(opts: { home?: string; sweepMs?: number; li
   let fresh = new Map<string, number>();
   const capFresh = () => { while (fresh.size > TRANSCRIPT_FRESH_MAX) fresh.delete(fresh.keys().next().value as string); };
   const runList = async (): Promise<void> => {
+    const listedAt = Date.now();
     let mtimeMs: number;
     try { mtimeMs = (await fsp.stat(base)).mtimeMs; } catch { return; }
     if (listed && listed.mtimeMs === mtimeMs) return;
@@ -155,7 +159,7 @@ export function startTranscriptIndex(opts: { home?: string; sweepMs?: number; li
     // Bounded: 150 new temp folders a minute must not grow the hot set without end.
     capFresh();
     // `mtimeMs` is the base's at a FULL listing only: an exact lookup trusts the names for it.
-    listed = { mtimeMs, names, real, fresh };
+    listed = { mtimeMs: settledMtime(mtimeMs, listedAt), names, real, fresh };
   };
 
   // The hot folders' transcripts, read here every LIST_MS (async; only folders whose mtime moved
@@ -166,6 +170,7 @@ export function startTranscriptIndex(opts: { home?: string; sweepMs?: number; li
     const dirs = [...real, ...fresh.keys()];
     await pool(dirs, concurrency * 2, async (name) => {
       const dir = join(base, name);
+      const listedAt = Date.now();
       let mtimeMs: number;
       try { const st = await fsp.lstat(dir); if (!st.isDirectory()) return; mtimeMs = st.mtimeMs; } catch { return; }
       const had = folders.get(name);
@@ -174,7 +179,7 @@ export function startTranscriptIndex(opts: { home?: string; sweepMs?: number; li
       try { entries = await fsp.readdir(dir); } catch { /* vanished */ }
       const ids: string[] = [];
       for (const e of entries) if (e.endsWith('.jsonl')) ids.push(e.slice(0, -'.jsonl'.length));
-      folders.set(name, { mtimeMs, ids });
+      folders.set(name, { mtimeMs: settledMtime(mtimeMs, listedAt), ids });
       for (const id of ids) byId.set(id, name);
     });
   };

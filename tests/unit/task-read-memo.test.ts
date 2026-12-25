@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { aged } from '../helpers/aged.js';
 
 /** Task-file reads, by absolute path, counted inside the state dir under test. */
 const reads = vi.hoisted(() => ({ dir: '', count: 0, paths: [] as string[] }));
@@ -60,7 +61,7 @@ ${body}
 ## Changelog
 <!-- LIFO: newest entry at top -->
 `);
-  return p;
+  return aged(p);
 }
 
 /** What the tasks route does: list, then get each. */

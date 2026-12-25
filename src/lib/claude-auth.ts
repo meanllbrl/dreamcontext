@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { settledMtime } from './file-identity.js';
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -214,10 +215,11 @@ async function currentMirror(dir: string): Promise<string> {
   try { st = await stat(file); } catch { mirrors.delete(dir); return MIRROR_ABSENT; }
   const known = mirrors.get(dir);
   if (known && known.mtimeMs === st.mtimeMs && known.size === st.size) return known.fingerprint;
+  const mtimeMs = settledMtime(st.mtimeMs);
   let fingerprint: string;
   try { fingerprint = mirrorFingerprint(JSON.parse(await readFile(file, 'utf-8'))); }
   catch { fingerprint = MIRROR_ABSENT; }
-  mirrors.set(dir, { mtimeMs: st.mtimeMs, size: st.size, fingerprint });
+  mirrors.set(dir, { mtimeMs, size: st.size, fingerprint });
   return fingerprint;
 }
 

@@ -16,6 +16,7 @@ import { join, relative } from 'node:path';
 import { acquireFileLock, releaseFileLock } from '../file-lock.js';
 import { appRef, appsHome } from './registry.js';
 import { ensureAppDataDir, isEmptyDir } from './data-dir.js';
+import { isSettled, mtimeStamp, SETTLE_MS } from '../file-identity.js';
 
 export const BACKUP_KEEP = 5;
 /**
@@ -33,15 +34,17 @@ export function backupRoot(home: string, hash: string): string {
   return join(appsHome(home), 'backup', hash);
 }
 
-interface Fingerprint { sum: string; files: number; bytes: number; tooMany: boolean }
+interface Fingerprint { sum: string; files: number; bytes: number; tooMany: boolean; settled: boolean }
 
-/** Path, size and mtime of every file (links skipped): cheap, lstat only. */
+/** Path, size and mtime of every file (links skipped): cheap, lstat only. `settled`: no file changed
+ *  a moment ago (`isSettled`). */
 function fingerprint(dir: string): Fingerprint {
   const h = createHash('sha256');
   let files = 0;
   let bytes = 0;
   let entries = 0;
   let tooMany = false;
+  let settled = true;
   const walk = (d: string): void => {
     let names: string[];
     try { names = readdirSync(d).sort(); } catch { return; }
@@ -55,11 +58,13 @@ function fingerprint(dir: string): Fingerprint {
       if (!st.isFile()) continue;
       files++;
       bytes += st.size;
-      h.update(`f ${relative(dir, p)} ${st.size} ${Math.floor(st.mtimeMs)}\n`);
+      const mtimeMs = Math.floor(st.mtimeMs);
+      settled &&= isSettled(mtimeMs);
+      h.update(`f ${relative(dir, p)} ${st.size} ${mtimeStamp(mtimeMs)}\n`);
     }
   };
   walk(dir);
-  return { sum: h.digest('hex'), files, bytes, tooMany };
+  return { sum: h.digest('hex'), files, bytes, tooMany, settled };
 }
 
 function stampNow(now: Date): string {
@@ -134,7 +139,10 @@ export async function backupAppData(home: string, hash: string, dataDir: string,
     const lock = join(root, '.lock');
     if (!acquireFileLock(lock, Date.now(), 10 * 60_000, { verifyPidLiveness: true })) return { ok: false, skipped: 'busy' };
     try {
-      const fp = fingerprint(dataDir);
+      let fp = fingerprint(dataDir);
+      // Written a moment ago (an app that saves as it stops): one short wait, so a later write cannot
+      // hide behind this sum. Still being written after it, the sum matches no later one: one more copy.
+      if (!fp.settled) { await new Promise((r) => setTimeout(r, SETTLE_MS + 5)); fp = fingerprint(dataDir); }
       if (fp.bytes > BACKUP_MAX_BYTES || fp.tooMany) return { ok: false, skipped: 'too_big', bytes: fp.bytes };
       const newest = listBackups(home, hash)[0];
       if (!opts.force && newest && readMeta(newest.path)?.sum === fp.sum) return { ok: false, skipped: 'unchanged' };

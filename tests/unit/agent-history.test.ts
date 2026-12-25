@@ -244,6 +244,9 @@ describe('AC2 costs', () => {
       const at = new Date(Date.UTC(2026, 9, 1, 8, i, 0)).toISOString();
       talk(uuid(100 + i), at, at, [['user', `question ${i}`], ['text', `answer ${i}`]]);
     }
+    // A folder changed a moment ago is listed again by the next lookup: this one is at rest.
+    const rest = new Date(Date.now() - 60_000);
+    utimesSync(join(home, '.claude', 'projects'), rest, rest);
     resetTalkStats();
     locateStats.listings = 0;
     const p1 = listAgentHistory(contextRoot, 'herodot', { audience: 'owner', home });

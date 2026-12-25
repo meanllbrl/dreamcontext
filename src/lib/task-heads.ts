@@ -1,4 +1,5 @@
 import { closeSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
+import { mtimeStamp } from './file-identity.js';
 import { basename, join } from 'node:path';
 import matter from 'gray-matter';
 import { safeVaultPath } from './vault-read.js';
@@ -78,7 +79,7 @@ function stampOf(abs: string): string | null {
   try {
     const st = lstatSync(abs);
     if (!st.isFile()) return null;
-    return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+    return `${st.ino}:${st.size}:${mtimeStamp(st.mtimeMs)}:${st.ctimeMs}`;
   } catch {
     return null;
   }

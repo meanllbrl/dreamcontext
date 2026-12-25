@@ -74,7 +74,7 @@ import {
 import { recordStepWords } from './step-card.js';
 import { requestOutwardLine } from './outward.js';
 import {
-  MAIN_CLOSED_GRACE_MS, childWorktree, dropSuperIndex, isSuperChild, keyOfRef, superHasOpenMainRequest, listMemberSupers, memberOfSuperId, okMember, parseSuperKey, primeSuperIndex, readSuperState, superEntry, superIdOfMember, superKey, superOfChild, superOfEnded, superOfSession,
+  MAIN_CLOSED_GRACE_MS, childWorktree, dropSuperIndex, isSuperChild, keyOfRef, superHasOpenMainRequest, listMemberSupers, memberOfSuperId, okMember, parseSuperKey, primeSuperIndex, readSuperState, superEntry, superGeneration, superIdOfMember, superKey, superOfChild, superOfEnded, superOfSession,
   updateSuperState, type SanitizeOpts,
 } from './store.js';
 import {
@@ -712,6 +712,20 @@ function noteHead(root: string, state: SuperState): void {
   });
 }
 
+/** Read a super's record and keep it as its last one ({@link noteHead}). A read takes no lock: one
+ *  that began before a write and ended after it holds the OLD record, and kept, it hid what that
+ *  write added from his next message (his hand marks, on a slow Windows disk). So a record written
+ *  while it was read is read again; the check and the keeping are one step. */
+async function readHead(root: string): Promise<SuperState> {
+  for (;;) {
+    const at = superGeneration(root);
+    const state = await readSuperState(root, superSanitizeOpts());
+    if (superGeneration(root) !== at) continue;
+    noteHead(root, state);
+    return state;
+  }
+}
+
 /** Per handed-over vault, its queue head when that is a permission or an escalation. */
 export function superAttentionRows(): Array<{ root: string; vault: string; item: SuperQueueItem }> {
   const out: Array<{ root: string; vault: string; item: SuperQueueItem }> = [];
@@ -1183,10 +1197,10 @@ export function attachSuperInbox(inbox: SuperInbox): () => void {
 export function superSocketAttached(sessionId: string): void {
   const root = superKeyOfSession(sessionId);
   if (!root) return;
-  void track(readSuperState(root, superSanitizeOpts()).then(async (s) => {
+  void track(readHead(root).then(async (s) => {
+    // Its write, when it makes one, keeps its own record; a write in between is newer than both.
     const swept = await sweepOrphanFresh(root, s).catch(() => s);
-    noteHead(root, swept);
-    pushSuperState(root, swept);
+    pushSuperState(root, lastStates.get(keyOf(root)) ?? swept);
     void track(reconcileRows(root));
     void pumpSuper(root);
     // The owning Super's window is up (a Super-mode spawn or a reattach): a result held because
@@ -1223,8 +1237,8 @@ export function freshInFlight(contextRoot: string, state: SuperState): boolean {
 onRotatingChanged((session) => {
   const root = superKeyOfSession(session);
   if (!root) return;
-  void track(readSuperState(root, superSanitizeOpts()).then((s) => {
-    pushSuperState(root, s);
+  void track(readHead(root).then((s) => {
+    pushSuperState(root, lastStates.get(keyOf(root)) ?? s);
     void pumpSuper(root);
   }).catch(() => { /* a refused record: nothing to push */ }));
 });
@@ -7173,8 +7187,7 @@ export async function startSuperInbox(contextRoots: readonly string[], opts: { p
   // Main's boot, then the vault's member Supers (whether or not main is handed over).
   const bootMain = async (root: string): Promise<void> => {
     let s: SuperState;
-    try { s = await readSuperState(root, superSanitizeOpts()); } catch { return; }
-    noteHead(root, s);
+    try { s = await readHead(root); } catch { return; }
     seedOwnerHead(s.enabled ? ownerHead(s) : null);
     seedLaterTick(root, s);
     if (!s.enabled) return;
@@ -7396,13 +7409,13 @@ async function startMemberSupers(root: string, opts: { parked?: (sessionId: stri
     try { if ((await settleMemberIdentity(root, slug)).archived) continue; } catch { /* loaded as before */ }
     const key = superKey(root, superIdOfMember(slug));
     let s: SuperState;
-    try { s = await readSuperState(key, superSanitizeOpts()); } catch { continue; }
+    try { s = await readHead(key); } catch { continue; }
     // A question an older version left open after he wrote to the member (`movedPastAsks`):
     // closed once here, at the start of the version that answers it live (`asksAnswered`).
     // Once per record (`movedPastDone`): a later debt may be a Telegram run report, never his words.
     if (bootRequests(structuredClone(s)) || !s.movedPastDone) {
       try { s = await writeSuper(key, (d) => { bootRequests(d); }); } catch { continue; }
-    } else noteHead(key, s);
+    }
     // A member's children are cut off by the same relaunch as main's, and finished by it the same way.
     const boot = await settleFinishedAtBoot(key, s);
     s = await resumeCutChildren(key, boot.s, opts.parked, boot.settled);

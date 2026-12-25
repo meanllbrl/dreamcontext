@@ -90,7 +90,7 @@ vi.mock('node:child_process', async (importOriginal) => {
       const child = new FakeChild();
       // win32 spawns the chat's claude directly (argv starts with -p, chatSpawnCommand): present it
       // as the POSIX login-shell script these tests read.
-      child.script = process.platform === 'win32' && args[0] === '-p'
+      child.script = process.platform === 'win32' && args[0] !== '-ilc'
         ? `exec claude ${args.map((x) => `"${x}"`).join(' ')}`
         : args[args.length - 1] ?? '';
       child.env = opts?.env ?? {};
@@ -152,6 +152,14 @@ function spawnChat(o: { mode?: 'basic' | 'develop' | 'super'; leanMcp?: string[]
   return { ws, child: spawned.length > before ? spawned[spawned.length - 1] : undefined };
 }
 const argvOf = (child: FakeChild): string[] => [...child.script.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+/** The MCP stores reach claude: POSIX names them by env reference, so HOME's text never enters the
+ *  shell line; on Windows no shell expands one, so the argv holds the stores' own paths. */
+function expectStoresPassed(child: FakeChild, note?: string): void {
+  const vars = Object.keys(child.env).filter((k) => k.startsWith('DREAMCONTEXT_MCP_CFG'));
+  expect(vars.length, note).toBeGreaterThan(0);
+  const files = mcpFiles(argvOf(child));
+  for (const k of vars) expect(files, note).toContain(process.platform === 'win32' ? child.env[k] : `$${k}`);
+}
 const mcpFiles = (a: string[]): string[] => (a.includes('--mcp-config') ? a.slice(a.indexOf('--mcp-config') + 1) : []);
 
 const USER_SERVERS = {
@@ -213,7 +221,7 @@ describe('the spawn', () => {
       const kid = spawnChat({ mode: 'develop', leanMcp }).child!;
       const part = mcpPart(kid);
       expect(part, leanMcp.join(',')).toEqual(normal);
-      expect(kid.script, leanMcp.join(',')).toContain('DREAMCONTEXT_MCP_CFG');
+      expectStoresPassed(kid, leanMcp.join(','));
       expect(argvOf(kid).join(' ')).not.toContain(leanMcpDir(fakeHome));
       // Every set-up server is in its stores: the user's and the project's local one.
       const names = part.env.flatMap((k) => { try { return Object.keys(JSON.parse(readFileSync(kid.env[k]!, 'utf-8')).mcpServers ?? {}); } catch { return []; } });
@@ -227,7 +235,7 @@ describe('the spawn', () => {
     const a = argvOf(kid);
     expect(a).toContain('--resume');
     expect(a).not.toContain('--strict-mcp-config');
-    expect(kid.script).toContain('DREAMCONTEXT_MCP_CFG');
+    expectStoresPassed(kid);
   });
 
   it('the project\'s first read stays narrowed: strict, no store, not even the project\'s .mcp.json', () => {

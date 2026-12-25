@@ -15,7 +15,7 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { listClaudeAccounts } from './claude-accounts.js';
 import { EMPTY_USAGE_LIMITS, readUsageLimits, type UsageLimitsResponse } from './claude-usage.js';
 import { listCodexAccounts, readCodexUsage } from './codex-accounts.js';
@@ -259,8 +259,8 @@ export function projectResolver(vaults: Vault[], repos: Array<{ name: string; pa
     const known = seen.get(cwd);
     if (known) return known;
     let name: string | null = null;
-    for (const v of sorted) if (cwd === v.path || cwd.startsWith(`${v.path}/`)) { name = v.name; break; }
-    if (!name) for (const r of repos) if (cwd === r.path || cwd.startsWith(`${r.path}/`)) { name = r.name; break; }
+    for (const v of sorted) if (cwd === v.path || cwd.startsWith(v.path + sep)) { name = v.name; break; }
+    if (!name) for (const r of repos) if (cwd === r.path || cwd.startsWith(r.path + sep)) { name = r.name; break; }
     if (!name) {
       const wt = /\/\.claude-worktrees\/([^/]+)/.exec(cwd);
       name = wt ? wt[1].replace(/-super-.*$/, '') : basename(cwd);

@@ -23,6 +23,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync, constants } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, sep } from 'node:path';
+import { openToOthers } from '../../file-identity.js';
 import { EDGE_SCRIPT_NAME } from './contract.js';
 
 export const SHARE_EDGE_DIRNAME = 'share-edge';
@@ -61,7 +62,7 @@ export function ensureShareEdgeDir(home: string = homedir()): string {
   try { mkdirSync(dir, { mode: 0o700 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
   checkDir(home, dir);
   try { chmodSync(dir, 0o700); } catch { /* checked below */ }
-  if ((lstatSync(dir).mode & 0o077) !== 0) throw new EdgeStoreError('unsafe_store', 'The share-edge folder is open to other users.');
+  if (openToOthers(lstatSync(dir).mode)) throw new EdgeStoreError('unsafe_store', 'The share-edge folder is open to other users.');
   return dir;
 }
 
