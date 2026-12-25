@@ -93,6 +93,14 @@ export interface AccessCard {
    *  press on that question or request opened for this one answer. */
   once?: string;
   onceDomains?: MessageDomain[];
+  /** A yes on this card also opens its job, and the card says so (izin-varsayilan C9): a request card
+   *  or a first-time card about a job, or a draft inside a running one. What a press opens is what
+   *  the pressed COPY said, so the flag travels with the copy too. */
+  job?: true;
+  /** The request whose job the words of an access card continue. */
+  of?: string;
+  /** An access card: the thread and message of each of `words`, in the same order. */
+  places?: { thread?: string; msgId?: string }[];
   at: number;
   /** The Telegram copy's message. */
   tg?: { messageId: number };
@@ -139,6 +147,9 @@ function cleanCard(c: AccessCard, trusted: boolean): AccessCard {
   const list = <T>(v: unknown, is: (x: unknown) => x is T): T[] => (Array.isArray(v) ? [...new Set((v as unknown[]).filter(is))] : []);
   const once = list(c.onceDomains, isMessageDomain);
   delete rest.onceDomains;
+  if (!trusted || rest.job !== true) delete rest.job;
+  if (!trusted || !isStr(rest.of)) delete rest.of;
+  if (!Array.isArray(rest.places) || rest.places.length !== c.words.length || !rest.places.every((p) => !!p && typeof p === 'object')) delete rest.places;
   return {
     ...rest,
     check: trusted ? readCheck(c.check) : failedCheck(),

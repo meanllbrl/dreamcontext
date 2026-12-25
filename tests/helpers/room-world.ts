@@ -5,7 +5,8 @@
  *
  * In a message or an answer: `#data #revenue #spend #work #product #other #private #secret` = what it
  * holds; `#do` = asks for something to be done; `#pass` = the judge says it may pass; `#broken` = the
- * judge fails. A picture's content is `inPicture[name]`. A typed line covers (or forbids) a text that
+ * judge fails; `#job1` = it continues the first running job the judge was given (`#job2` the second).
+ * A picture's content is `inPicture[name]`. A typed line covers (or forbids) a text that
  * contains the line's words. Fictional people and project only.
  */
 import { expect, vi } from 'vitest';
@@ -30,6 +31,7 @@ import { _resetCardMemory, openCards, type AccessCard, type CardChoice, type Car
 import { forgetHeldSlackHashes } from '../../src/lib/slack/store.js';
 import { configAccess, saveConfigToken } from '../../src/lib/slack/config-token.js';
 import { setUpAgentApp } from '../../src/lib/slack/apps.js';
+import { createAgent } from '../../src/lib/agents/store.js';
 import type { AccessJudge, EgressAsk, ScopeAsk } from '../../src/server/access/judge-run.js';
 import type { ClaudeExecOptions, ClaudeExecution } from '../../src/lib/automations/runner.js';
 
@@ -44,6 +46,8 @@ export const CH = 'C0URUN';
 /** Can, on each carrier. */
 export const TG_CAN = 'tg:4242';
 export const SLACK_CAN = 'slack:T0ACME:U0CAN';
+/** The record every full member of the Slack team starts from. */
+export const TEAM = 'slack:T0ACME:UTEAM';
 
 const TAGS: Readonly<Record<string, MessageDomain>> = {
   data: 'data', revenue: 'data.revenue', spend: 'data.spend', work: 'work', product: 'product', other: 'other', private: 'private', secret: 'secret',
@@ -88,6 +92,8 @@ export class RoomWorld {
   windows: string[] = [];
   /** Every turn the Super got. */
   sent: string[] = [];
+  /** How far the app's clock runs ahead of the real one. */
+  ahead = 0;
   private base = 0;
   private oldHome = process.env.HOME;
 
@@ -97,7 +103,8 @@ export class RoomWorld {
       await this.hold;
       if (a.words.includes('#broken')) throw new Error('no answer');
       const verdict = covers(a.lines, 'refusal', a.words) ? 'refused' : covers(a.lines, 'grant', a.words) ? 'inside' : 'outside';
-      return { kind: a.words.includes('#do') ? 'change' : 'info', topic: 'konu', verdict, domains: tagged(a.words) };
+      const job = Number(/#job(\d)/.exec(a.words)?.[1] ?? 0);
+      return { kind: a.words.includes('#do') ? 'change' : 'info', topic: 'konu', verdict, domains: tagged(a.words), ...(job && job <= (a.jobs?.length ?? 0) ? { job } : {}) };
     },
     egress: async (a) => {
       this.asks.push({ judge: 'egress', ask: a });
@@ -143,13 +150,13 @@ export class RoomWorld {
 
   private async start(): Promise<void> {
     const vaults = () => [{ name: 'acme', contextRoot: this.root }];
-    this.hub = new TelegramHub({ home: this.home, fetchImpl: this.tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults, openLink: (l) => { this.windows.push(l); }, injectorWaitMs: 300 });
+    this.hub = new TelegramHub({ home: this.home, now: () => this.now(), fetchImpl: this.tg.fetch, pollTimeoutS: 0, sleep: async () => {}, vaults, openLink: (l) => { this.windows.push(l); }, injectorWaitMs: 300 });
     this.rooms = wireTelegramRooms(this.hub, {
       log: () => {}, exec: this.exec, brain: (r) => realpathSync(r), memory: async () => '', env: () => ({}), cli: { execPath: process.execPath, entry: join(this.project, 'cli.js') },
       judge: this.judge, fileRoots: () => [this.project], isGitIgnored: () => false, mcpServers: () => new Map(), retry: this.retry,
     });
     await this.hub.start();
-    this.hubs = new SlackHubs(this.hub, { fetch: this.slack.fetch, host: () => HOST, vaults, notify: (_t, b) => { this.banners.push(b); }, holdMs: 300 });
+    this.hubs = new SlackHubs(this.hub, { now: () => this.now(), fetch: this.slack.fetch, host: () => HOST, vaults, notify: (_t, b) => { this.banners.push(b); }, holdMs: 300 });
     this.ingress = new SlackIngress({ hub: () => this.hubs, home: this.home });
     this.slack.ingress = `http://127.0.0.1:${await this.ingress.start()}`;
     this.hubs.start();
@@ -191,15 +198,16 @@ export class RoomWorld {
     expect(await this.hub.confirmGroupBind(this.hub.status()[0].groupAsks![0].id, { botId: 123456, chatId: GROUP })).toBe('ok');
   }
 
-  /** The Super's Slack app, installed and in the channel. */
-  async slackApp(): Promise<void> {
-    expect(await saveConfigToken(this.hubs.web, CFG_ACCESS(1), CFG_REFRESH(1), this.home)).toEqual({ ok: true });
+  /** The Super's Slack app, installed and in the channel; or a member's own (`atlas`), after it. */
+  async slackApp(target = 'super'): Promise<void> {
+    if (target === 'super') expect(await saveConfigToken(this.hubs.web, CFG_ACCESS(1), CFG_REFRESH(1), this.home)).toEqual({ ok: true });
+    else createAgent(this.root, { slug: target, title: target, prompt: 'You plan the business.' }, { approve: { now: new Date() } });
     const cfg = await configAccess(this.hubs.web, this.home);
-    const r = await setUpAgentApp({ web: this.hubs.web, cfgToken: cfg!, scope: this.scope, target: 'super', name: 'acme Super', clashName: 'acme Super (acme)', host: HOST, home: this.home, verifyWaitMs: 2000, sleep: (ms) => quiet(Math.min(ms, 20)) });
+    const r = await setUpAgentApp({ web: this.hubs.web, cfgToken: cfg!, scope: this.scope, target, name: `acme ${target}`, clashName: `acme ${target} (acme)`, host: HOST, home: this.home, verifyWaitMs: 2000, sleep: (ms) => quiet(Math.min(ms, 20)) });
     expect(r).toMatchObject({ ok: true });
-    expect((await this.slack.hit(this.slack.allow(this.hubs.authorizeUrl(this.scope, 'super')!))).status).toBe(200);
+    expect((await this.slack.hit(this.slack.allow(this.hubs.authorizeUrl(this.scope, target)!))).status).toBe(200);
     this.slack.apps.get((r as { appId: string }).appId)!.channels = [{ id: CH, name: 'urun' }];
-    await this.hubs.channelsOf(this.scope, 'super', true);
+    await this.hubs.channelsOf(this.scope, target, true);
   }
 
   private groupPush(from: number, text: string, extra: Record<string, unknown> = {}): void {
@@ -208,6 +216,8 @@ export class RoomWorld {
 
   /** Can writes in the Telegram group. */
   groupSay(text: string): void { this.groupPush(4242, `@${BOT} ${text}`, { entities: [{ type: 'mention', offset: 0, length: BOT.length + 1 }] }); }
+
+  now(): number { return Date.now() + this.ahead; }
 
   ts(n: number): string { return `${this.base + n}.000100`; }
 
@@ -219,19 +229,21 @@ export class RoomWorld {
   /** Known and allowed, with these domains and typed lines (as the owner's page writes them). */
   allow(person: string, domains: GrantId[] = [], lines: string[] = []): void {
     const slack = person.startsWith('slack:');
-    writeAccess(this.scope, { op: 'seen', person, label: 'Can', carrier: slack ? 'slack' : 'telegram', where: slack ? '#urun' : 'Ürün ekibi' }, { owner: false, via: 'observed' }, this.home);
+    writeAccess(this.scope, { op: 'seen', person, label: 'Can', carrier: slack ? 'slack' : 'telegram', where: slack ? '#urun' : 'Ürün ekibi' }, { owner: false, via: 'observed' }, this.home, this.now());
     this.page({ op: 'status', person, status: 'allowed' });
     for (const d of domains) this.setDomain(person, d, 'grant');
     for (const text of lines) this.page({ op: 'add-line', person, kind: 'grant', text });
   }
 
   /** A change on the owner's People page; nothing else is told about it. */
-  page(change: Parameters<typeof writeAccess>[1]): void { expect(writeAccess(this.scope, change, { owner: true, via: 'page' }, this.home).ok).toBe(true); }
+  page(change: Parameters<typeof writeAccess>[1]): void { expect(writeAccess(this.scope, change, { owner: true, via: 'page' }, this.home, this.now()).ok).toBe(true); }
   setDomain(person: string, domain: GrantId, state: DomainState | 'ask'): void { this.page({ op: 'domain', person, domain, state } as Parameters<typeof writeAccess>[1]); }
   /** A grant on the page, and what the page's route does after it. */
   grant(person: string, ...domains: GrantId[]): void { for (const d of domains) this.setDomain(person, d, 'grant'); this.rooms.recheckPerson(this.scope, person); }
+  /** Rows of the Slack team's start, and what the page's route does after them. */
+  async team(...domains: GrantId[]): Promise<void> { for (const d of domains) this.setDomain(TEAM, d, 'grant'); await this.rooms.recheckTeam(this.scope, TEAM); }
 
-  person(id: string) { return personOf(this.scope, id, this.home).person!; }
+  person(id: string) { return personOf(this.scope, id, this.home, this.now()).person!; }
   /** What the person has now: `{ data: 'grant', … }`. */
   domains(id: string): Record<string, string> { return Object.fromEntries(Object.entries(this.person(id).domains ?? {}).map(([k, v]) => [k, v!.state])); }
 
@@ -242,6 +254,9 @@ export class RoomWorld {
     return this.cards(kind)[0];
   }
   press(card: AccessCard, choice: CardChoice) { return this.rooms.answerCard(this.scope, card.id, choice, 'mac'); }
+
+  /** A press that sends back what the card showed, as the Mac does: only so does it open a job. */
+  yes(card: AccessCard, choice: CardChoice) { return this.rooms.answerCard(this.scope, card.id, choice, 'mac', undefined, { grants: card.grants, refuses: card.refuses, job: this.rooms.jobSay(this.scope, card) !== null }); }
 
   requests(room: 'slack' | 'telegram'): RoomRequest[] { return readRoom(this.scope, 'super', room === 'slack' ? `slack-${CH}` : GROUP, this.home).requests; }
   roomKey(room: 'slack' | 'telegram'): string | number { return room === 'slack' ? `slack-${CH}` : GROUP; }

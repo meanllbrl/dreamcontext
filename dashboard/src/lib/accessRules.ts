@@ -27,18 +27,39 @@ export type GrantId = DomainId | 'all' | 'files';
 /** The person page's rows: the wide choice on top, the unread files at the end. */
 export const GRANT_ROWS: readonly { id: GrantId; parent?: string }[] = [{ id: 'all' }, ...DOMAIN_ROWS, { id: 'files' }];
 export type DomainState = 'ask' | 'grant' | 'refusal';
-export interface DomainEntry { state: 'grant' | 'refusal'; source: LineSource; at: number }
+/** `from`: a person's row that follows the Slack team's start (izin-varsayilan C2). */
+export interface DomainEntry { state: DomainState; source: LineSource; at: number; from?: 'team' }
+export type DomainRowsMap = Partial<Record<GrantId, DomainEntry>>;
 
 /**
  * What a row of the person page offers and shows. "Everything about the work" is by domain or
  * always (its Never is "Stop answering"); while it is on, no domain asks any more, so each is
- * always unless he said never. Unread files keep their own three.
+ * always unless he said never. That holds for an OWN "Everything": under the team's a person's row
+ * may still be Ask me. Unread files keep their own three. `domains`: the rows as they stand now.
  */
-export function grantRow(id: GrantId, domains: Partial<Record<GrantId, DomainEntry>> | undefined): { options: DomainState[]; state: DomainState } {
-  const state = domains?.[id]?.state ?? 'ask';
+export function grantRow(id: GrantId, domains: DomainRowsMap | undefined): { options: DomainState[]; state: DomainState } {
+  const all = domains?.all?.state === 'grant' ? domains.all : undefined;
+  const state = domains?.[id]?.state ?? (id !== 'files' && all?.from === 'team' ? 'grant' : 'ask');
   if (id === 'all') return { options: ['ask', 'grant'], state };
-  if (id !== 'files' && domains?.all?.state === 'grant') return { options: ['grant', 'refusal'], state: state === 'refusal' ? 'refusal' : 'grant' };
+  if (id !== 'files' && all && all.from !== 'team') return { options: ['grant', 'refusal'], state: state === 'refusal' ? 'refusal' : 'grant' };
   return { options: ['ask', 'grant', 'refusal'], state };
+}
+
+/** Where a row's choice comes from: his own act, the team's start, or nowhere. */
+export function rowFrom(id: GrantId, domains: DomainRowsMap | undefined): 'own' | 'team' | null {
+  const e = domains?.[id];
+  if (e) return e.from ?? 'own';
+  return id !== 'files' && domains?.all?.state === 'grant' && domains.all.from === 'team' ? 'team' : null;
+}
+
+/** The start of the Slack workspace the agents of this list are in: what every full member of it gets
+ *  for each row he did not choose for them. */
+export interface AccessTeam { id: string; domains: DomainRowsMap }
+/** What the start does now: it gives something (`on`), it only refuses (`never`: nobody is given
+ *  anything, a row on Never holds for all), or no row is set (`off`). */
+export function teamState(team: AccessTeam | null | undefined): 'on' | 'never' | 'off' {
+  const rows = Object.values(team?.domains ?? {}).filter((e) => e.state !== 'ask');
+  return rows.some((e) => e.state === 'grant') ? 'on' : rows.length ? 'never' : 'off';
 }
 
 export interface AccessPerson {
@@ -53,10 +74,17 @@ export interface AccessPerson {
   since: number;
   otherTeam?: true;
   /** Domain states; absent = ask for every domain. */
-  domains?: Partial<Record<GrantId, DomainEntry>>;
+  domains?: DomainRowsMap;
+  /** The rows as every check reads them, the team's included, and whether the person is answered with
+   *  them: the server resolves, the page only shows. */
+  now?: DomainRowsMap;
+  answers?: PersonStatus;
+  /** A full member of the agents' Slack workspace; `follows`: with no choice of their own. */
+  teammate?: boolean;
+  follows?: boolean;
 }
 
-export interface AccessPeople { people: AccessPerson[]; tools: string[]; tamper: boolean }
+export interface AccessPeople { people: AccessPerson[]; /** Null: no agent of this list is in a Slack workspace. */ team?: AccessTeam | null; tools: string[]; tamper: boolean }
 
 export interface ListedTool { name: string; full: string; description: string }
 export type ServerTools = { server: string; ok: true; tools: ListedTool[] } | { server: string; ok: false; error: string };
@@ -94,6 +122,9 @@ export interface AccessCardView {
   /** A Telegram copy of this card was sent (answering one closes the other). */
   phone?: boolean;
   choices: { choice: CardChoice; label: string }[];
+  /** What its yes says about the job it is about (izin-varsayilan C9). `yes`: Approve and "Just this
+   *  job"; `rest`, `adds`: Send. `names`: what still asks, or (adds) what later answers may hold. */
+  job?: { kind: 'yes' | 'rest' | 'adds'; names: DomainId[] };
 }
 
 export type AccessChange =
@@ -102,10 +133,14 @@ export type AccessChange =
   | { op: 'status'; person: string; status: PersonStatus }
   | { op: 'delete'; person: string }
   | { op: 'tools'; tools: string[] }
-  | { op: 'domain'; person: string; domain: GrantId; state: DomainState };
+  | { op: 'domain'; person: string; domain: GrantId; state: DomainState | 'follow' };
 
-/** Whether a change lets more be shared (the server's `widens`): those go with the owner key. */
+/** Whether a change lets more be shared (the server's `widens`): those go with the owner key. Taking a
+ *  Slack person's own choice back may open what a start of their workspace gives, also one the page
+ *  has no row for (Slack signed out), so every such change goes with the key; the server decides. */
 export function widens(c: AccessChange, people: AccessPeople | undefined): boolean {
+  if ('person' in c && people?.team && c.person === people.team.id && c.op === 'domain') return c.state !== 'ask' || people.team.domains[c.domain]?.state === 'refusal';
+  if ('person' in c && c.person.startsWith('slack:') && (c.op === 'delete' || (c.op === 'status' && c.status !== 'silent') || (c.op === 'domain' && c.state !== 'refusal'))) return true;
   switch (c.op) {
     case 'add-line': return true;
     case 'remove-line': {
@@ -119,7 +154,7 @@ export function widens(c: AccessChange, people: AccessPeople | undefined): boole
       const p = people?.people.find((x) => x.id === c.person);
       const cur = p?.domains?.[c.domain]?.state;
       if (c.state === 'grant') return cur !== 'grant' || p?.status === 'asked';
-      if (c.state === 'ask') return cur === 'refusal';
+      if (c.state === 'ask' || c.state === 'follow') return cur === 'refusal';
       return false;
     }
   }

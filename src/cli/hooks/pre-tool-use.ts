@@ -49,12 +49,13 @@ import { listAgentTargets } from '../../lib/agents/store.js';
 import { pendingGateCutNotes } from '../../lib/gate-cut.js';
 import { lateRecallForCall } from '../../lib/recall-render.js';
 import { configLinkRefusal } from '../../lib/config-link-path.js';
-import { SLACK_AS_OWNER_ENV, slackAsOwnerRefusal, slackAsOwnerStop, slackDirectMessage, slackNeverAsOwner, slackWriteTool, type SlackStop } from '../../lib/slack/as-owner.js';
+import { SLACK_AS_OWNER_ENV, othersJobAt, slackAsOwnerRefusal, slackAsOwnerStop, slackDirectMessage, slackNeverAsOwner, slackWriteTool, type SlackStop } from '../../lib/slack/as-owner.js';
 import { scopeOfContextRoot } from '../../lib/telegram/config.js';
 import { ownSlackApp } from '../../lib/slack/own-app.js';
 import { listVaults } from '../../lib/vaults.js';
 import { conversationKeysFromEnv } from '../../lib/owner-words.js';
 import { isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
+import { ownerStepRefusal, ownerSteps, stepCovered } from '../../lib/super/owner-step.js';
 
 /**
  * Gate 1d's last sentence (sahip-karti-yerinde K8): a refused heavy step can still be the
@@ -391,6 +392,27 @@ export function slackConnectorRefusal(
   return null;
 }
 
+/**
+ * Why this call waits for the owner in a job somebody else asked for, or null (izin-varsayilan:
+ * spending, publishing and deleting always ask him). The call is read first, so ordinary work never
+ * opens a file; whose job it is comes only from the mark the server wrote (slack/as-owner.ts).
+ */
+export function othersStepRefusal(
+  input: Record<string, unknown>, toolName: string, toolInput: Record<string, unknown>, opts: { home?: string; env?: NodeJS.ProcessEnv } = {},
+): string | null {
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? homedir();
+  const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined;
+  const steps = ownerSteps(toolName, toolInput, { cwd: cwd ?? process.cwd(), home, env });
+  if (!steps.length) return null;
+  const ids = [...new Set([typeof input.session_id === 'string' ? input.session_id : '', ...conversationKeysFromEnv(env)].filter(Boolean))];
+  const job = othersJobAt(ids, home);
+  const stopped = job && steps.find((s) => !stepCovered(s, job.granted));
+  if (!stopped) return null;
+  const root = hookContextRoot(env, cwd);
+  return ownerStepRefusal(stopped, !(root && ids.some((id) => superSessionOnDisk(root, id))));
+}
+
 // ─── Loading by event (plan kural-yeri C8, C9; decisions 10, 11) ─────────────────────────────
 
 /** An inject row's answer: the context it adds, and the served mark written once it rides. */
@@ -715,6 +737,13 @@ export function runPreToolUse(): void {
     const named = agy ? (input.toolCall as { name?: unknown }).name : toolName;
     const slack = slackConnectorRefusal(input as Record<string, unknown>, typeof named === 'string' ? named : toolName);
     if (slack) { deny(slack); return; }
+  } catch { /* fail open */ }
+
+  // Gate 1f3 (izin-varsayilan): in a job somebody else asked for, what spends, publishes or deletes
+  // waits for the owner. Before the act gate too, which lets a retry through.
+  try {
+    const step = othersStepRefusal(input as Record<string, unknown>, toolName, toolInput);
+    if (step) { deny(step); return; }
   } catch { /* fail open */ }
 
   // Gate 1g (learning loop D16d, C7): before something that cannot be taken back (a publish, a

@@ -30,6 +30,7 @@ import {
 } from './contract.js';
 import { keyPath, realPath } from '../real-path.js';
 import type { RoomLang } from './room-lines.js';
+import { readJob, type RoomJob } from '../access/job.js';
 import { failedCheck, isGrantId, isMessageDomain, readCheck, readYes, type Check, type GrantId, type MessageDomain, type Yes } from '../access/domains.js';
 
 export type ConfigFile = 'bot.json' | 'poll.json' | 'turns.json' | 'forward.json';
@@ -287,6 +288,11 @@ export interface RoomRequest {
   /** The files its message(s) carried, by the carrier's id (Slack `F…`): what `super room file` may
    *  fetch for it whoever asked. */
   files?: { id: string; name: string }[];
+  /** A Slack request that starts a job (izin-varsayilan C6): what continues it in its thread, and
+   *  his yes for it. Written only by the room runner; void when this file was changed from outside. */
+  job?: RoomJob;
+  /** The request whose job this one continues; it starts none of its own. */
+  of?: string;
 }
 
 export interface RoomFile {
@@ -376,7 +382,7 @@ function roomHashOf(room: RoomFile): string {
 /** The room's record; a fresh one when it is absent or unreadable (a refusal never widens anything:
  *  it only forgets the room's conversation and its requests). A record this process did not write
  *  (its hash is not the one in memory, or not its own) keeps its requests but loses every `own`,
- *  `yes` and `check`: it fails toward the owner's card, never past it. The first read after a start
+ *  `yes`, `check` and job: it fails toward the owner's card, never past it. The first read after a start
  *  adopts a file whose own hash is right, so a restart keeps a yes (the rule of `people.json`). */
 export function readRoom(scope: TelegramScope, target: TelegramTarget, chatId: RoomKey, home: string = homedir()): RoomFile {
   const file = roomFile(scope, target, chatId, home);
@@ -394,6 +400,9 @@ export function readRoom(scope: TelegramScope, target: TelegramTarget, chatId: R
     if (q.check !== undefined) q.check = own ? readCheck(q.check) : failedCheck();
     const yes = own ? readYes(q.yes) : undefined;
     if (yes) q.yes = yes; else delete q.yes;
+    const job = own ? readJob(q.job) : undefined;
+    if (job) q.job = job; else delete q.job;
+    if (!own || typeof q.of !== 'string' || !ROOM_REQUEST_ID_RE.test(q.of)) delete q.of;
     if (!own) { delete q.own; delete q.once; }
     if (q.once !== undefined) q.once = Array.isArray(q.once) ? q.once.filter(isMessageDomain) : [];
     if (q.grants !== undefined) q.grants = Array.isArray(q.grants) ? q.grants.filter(isGrantId) : [];

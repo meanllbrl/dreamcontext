@@ -16,7 +16,7 @@ const say = vi.hoisted(() => {
 });
 vi.mock('../../src/server/telegram/hub.js', async (orig) => ({
   ...(await orig<typeof import('../../src/server/telegram/hub.js')>()),
-  telegramHub: () => ({ rooms: { say: async (_c: unknown, _r: string, text: string) => { say.calls.push(text); return say.result; } } }),
+  telegramHub: () => ({ rooms: { say: async (_c: unknown, _r: string, text: string) => { say.calls.push(text); return say.result; }, settledBy: (r: string) => [r] } }),
 }));
 
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -26,10 +26,10 @@ import { join } from 'node:path';
 import { _resetChatRegistry, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState } from '../../src/lib/super/store.js';
 import { emptySuperState, msgRef, type SuperChild, type SuperState } from '../../src/lib/super/types.js';
-import { closeByMarks, closeRoomDebts, dropDebt, noteRoomRef, openDebts, openRoomDebt, roomOfJob } from '../../src/lib/super/owed.js';
+import { closeByMarks, closeRoomDebts, dropDebt, noteRoomRef, openDebts, openRoomDebt, openResultDebt, roomOfJob } from '../../src/lib/super/owed.js';
 import {
   OWED_LAST_LINE, OWED_PREFIX, ROOM_ASKED_LINE, ROOM_DONE_LINE, ROOM_OWED_LINE, _resetSuperInbox, _superInboxDrained, attachSuperInbox, pumpSuper, setRoomRequestProbe, startSuperInbox,
-  superOwedBlock, superOwnerOwes, superRoomAsked, superSaid, superTurnEnded, writeSuper, type RoomRequestState, type SuperInbox,
+  superOthersWork, superOwedBlock, superOwnerOwes, superRoomAsked, superSaid, superTurnEnded, writeSuper, type RoomRequestState, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { SUPER_VERB_HANDLERS, type SuperCaller } from '../../src/server/routes/super.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
@@ -64,6 +64,33 @@ async function boot(children: Record<string, SuperChild>, over: Partial<SuperSta
 }
 /** The request as agent-chat.ts hands it over: his message, under the ref the hub drew. */
 const request = () => superOwnerOwes(SUPER, 'copy the page, screen by screen', Date.now(), REF, [], [], null, ROOM);
+describe('whose work a debt is, after the app restarted (izin-varsayilan)', () => {
+  /** The turn that takes up exactly these debts, read by a process that remembers nothing. */
+  const theirs = async (pick: (s: SuperState) => ReturnType<typeof openDebts>): Promise<boolean> => {
+    _resetSuperInbox(); resetSuperIndex();
+    const s = await readSuperState(root, 'main');
+    const debts = pick(s);
+    expect(debts).toHaveLength(1);
+    return superOthersWork(s, SUPER, [], debts);
+  };
+  it('a request, its channel reminder and a trimmed job\'s result stay the other person\'s; his own stay his', W, async () => {
+    await boot({ mine: child('mine'), theirs: child('theirs', { others: true }) });
+    await superOwnerOwes(SUPER, 'kendi işim', Date.now(), 'aaaaaa');
+    await superOwnerOwes(SUPER, 'copy the page', Date.now(), REF, [], [], null, { ...ROOM, others: true });
+    await superRoomAsked(root, 'main', { request: REQ, room: '#studio', gist: 'Can: copy the page' });
+    await writeSuper(root, (s) => {
+      for (const id of ['mine', 'theirs']) openResultDebt(s, { ref: id === 'mine' ? 'bbbbbb' : 'cccccc', child: id, gist: `result of ${id}` });
+      delete s.children.mine; delete s.children.theirs;
+    });
+    const of = (id: string) => (s: SuperState) => openDebts(s).filter((d) => d.ref === id || d.child === id);
+    expect(await theirs(of(REF))).toBe(true);
+    expect(await theirs((s) => openDebts(s).filter((d) => d.asked))).toBe(true);
+    expect(await theirs(of('theirs'))).toBe(true);
+    expect(await theirs(of('aaaaaa'))).toBe(false);
+    expect(await theirs(of('mine'))).toBe(false);
+  });
+});
+
 let n = 0;
 async function done(sid: string, over: Record<string, unknown> = {}) {
   await writeSuper(root, (s) => {

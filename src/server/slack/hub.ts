@@ -25,7 +25,7 @@ import { SlackOAuthStates, slackAuthorizeUrl } from '../../lib/slack/oauth.js';
 import { claimOwner, configAccess } from '../../lib/slack/config-token.js';
 import { dropAgentApp, findSlackApp, installedAgents, recordInstall } from '../../lib/slack/apps.js';
 import { slackAgentManifest, slackHostUrls, slackOAuthReturn } from '../../lib/slack/manifest.js';
-import { cleanLabel } from '../../lib/access/profiles.js';
+import { cleanLabel, isStartId } from '../../lib/access/profiles.js';
 import { listVaults } from '../../lib/vaults.js';
 import { scopeOfContextRoot } from '../../lib/telegram/config.js';
 import { ownerName, ROOM_LATE_MS, ROOM_WORKING_SLACK } from '../../lib/telegram/rooms.js';
@@ -115,7 +115,7 @@ export class SlackHubs {
   private readonly now: () => number;
   private seen = new Set<string>();
   private events = new Set<string>();
-  private labels = new Map<string, { label: string; at: number }>();
+  private labels = new Map<string, { label: string; at: number; member: boolean }>();
   private channelCache = new Map<string, { at: number; list: SlackChannel[] }>();
   private chains = new Map<string, Promise<void>>();
   private links = new Map<string, AgentLink>();
@@ -351,6 +351,12 @@ export class SlackHubs {
         const { teamId, ownerUserId } = hub.teamAndOwner();
         return !!teamId && !!ownerUserId && personId === slackPerson(teamId, ownerUserId);
       },
+      memberOf: async (personId) => {
+        const app = hub.app(scope, target);
+        const [, team, user] = personId.split(':');
+        if (!app || !team || !user || team !== hub.teamAndOwner().teamId || isStartId(personId)) return undefined;
+        return (await hub.who(app, user, team, false)).member;
+      },
       ownTeam: (personId) => {
         const { teamId } = hub.teamAndOwner();
         return !!teamId && personId.startsWith(`slack:${teamId}:`);
@@ -500,14 +506,16 @@ export class SlackHubs {
     // The channel list learns this channel (an event means the bot is in it).
     const list = this.cachedChannels(scope, target);
     if (list && !list.some((c) => c.id === a.channel)) await this.channelsOf(scope, target, true);
+    // The start of a workspace is a record under an id of nobody: no event speaks for it.
+    if (isStartId(a.personId)) return;
     const c = this.carrier(scope, target, a.channel);
     if (!c.live()) { this.notYet(scope, target, a.channel, a.ts); return; }
     this.arrived(c, a, late);
-    const author = await this.label(app, a.user, a.team, a.otherTeam);
+    const { label: author, member } = await this.who(app, a.user, a.team, a.otherTeam);
     const { text, context, late: lateFiles, lang } = await this.gather(scope, target, app, a, c);
     if (!text.trim()) return;
     // `own`: only what he typed (never the shared message or a file line), for the owner-words ledger.
-    runner.onRoomMessage(c, { personId: a.personId, author, text, lang, thread: a.thread, msgId: a.ts, ...(context ? { context } : {}), ...(a.text?.trim() ? { own: a.text } : {}),
+    runner.onRoomMessage(c, { personId: a.personId, author, text, lang, thread: a.thread, msgId: a.ts, ...(member !== undefined ? { member } : {}), ...(context ? { context } : {}), ...(a.text?.trim() ? { own: a.text } : {}),
       ...(a.files.length ? { files: a.files.map((f) => ({ id: f.id, name: f.name })) } : {}), ...(lateFiles ? { late: lateFiles } : {}),
     });
   }
@@ -589,19 +597,31 @@ export class SlackHubs {
     return { ok: true, name: f.name, path: got.path, ...(got.heard ? { heard: got.heard } : {}) };
   }
 
-  /** A person's name as the cards and the room agent show it (a day's cache; another workspace marked). */
+  /** A person's name as the cards and the room agent show it. */
   async label(app: SlackAgentApp, user: string, team: string, otherTeam: boolean): Promise<string> {
+    return (await this.who(app, user, team, otherTeam)).label;
+  }
+
+  /**
+   * Who a Slack user is, by Slack's own answer (`users.info`, a day's cache; a failed one is asked
+   * again): their name (another workspace marked), and whether they are a full member of `team`,
+   * the workspace their id is kept under. THE one source of a membership (izin-varsayilan C4, SG2):
+   * no text, name or event field makes anybody a member. `member`: when Slack said yes, false for
+   * its no, undefined when it could not say.
+   */
+  private async who(app: SlackAgentApp, user: string, team: string, otherTeam: boolean): Promise<{ label: string; member?: number | false }> {
     const k = `${team}:${user}`;
     const hit = this.labels.get(k);
-    if (hit && this.now() - hit.at < SLACK_LABEL_TTL_MS) return hit.label;
-    let name = user;
-    if (app.botToken) {
-      const r = await this.web.userInfo(app.botToken, user);
-      if (r.ok) name = r.user.profile?.display_name || r.user.profile?.real_name || r.user.real_name || r.user.name || user;
-    }
+    if (hit && this.now() - hit.at < SLACK_LABEL_TTL_MS) return { label: hit.label, member: hit.member ? hit.at : false };
+    const r = app.botToken ? await this.web.userInfo(app.botToken, user) : null;
+    const u = r?.ok ? r.user : null;
+    const name = u?.profile?.display_name || u?.profile?.real_name || u?.real_name || u?.name || user;
     const label = cleanLabel(otherTeam ? `${cleanLabel(name).slice(0, 48)} (başka şirket)` : name) || user;
-    this.labels.set(k, { label, at: this.now() });
-    return label;
+    if (!u) return { label };
+    const at = this.now();
+    const member = !otherTeam && team === this.teamAndOwner().teamId && u.team_id === team && !u.is_restricted && !u.is_ultra_restricted && !u.is_stranger && !u.is_bot && !u.deleted;
+    this.labels.set(k, { label, at, member });
+    return { label, member: member ? at : false };
   }
 
   // ── OAuth return (I3) ──

@@ -4,6 +4,7 @@ import { activityOf, chatTopic, getChat, pendingRequest, pendingRequestIds, supe
 import { holdsIdentity, unfinishedOwnChild, isReservedId, peekSuperNote, phoneHeld, superEntry, superIndex } from './store.js';
 import { clearFresh } from './fresh-session.js';
 import { MAX_BRIEF, MAX_FORMER_CHILDREN, SESSION_ID_RE, type SuperChild, type SuperState } from './types.js';
+import { isOthersJob } from '../slack/as-owner.js';
 import {
   clearOwnerLease, showAgendaCard, ensureChatContainer, newQueueId, ownerCardLiveEdge, pumpSuper, reconcileRows, resolveAnswered, stopSweep, superVaultName, syncAllMemberMirrors, writeSuper,
 } from './inbox.js';
@@ -189,7 +190,7 @@ export function ownFormerChild(s: Pick<SuperState, 'children' | 'formerChildren'
 export function reclaimFormerChild(s: SuperState, sid: string, running: boolean, now: number = Date.now()): boolean {
   if (!ownFormerChild(s, sid)) return false;
   if (running) { adoptChat(s, sid, '', now, true); return true; }
-  s.children[sid] = { sessionId: sid, brief: titleFor(sid, {}), adopted: false, startedAt: now, endedAt: now };
+  s.children[sid] = { sessionId: sid, brief: titleFor(sid, {}), adopted: false, startedAt: now, endedAt: now, ...(isOthersJob(sid) ? { others: true as const } : {}) };
   s.formerChildren = (s.formerChildren ?? []).filter((id) => id !== sid);
   return true;
 }
@@ -198,7 +199,7 @@ export function adoptChat(s: SuperState, sid: string, brief: string, now: number
   const have = Object.prototype.hasOwnProperty.call(s.children, sid) ? s.children[sid] : undefined;
   // An ended child running again was reopened by the owner: his, like any chat adopted here.
   if (have) { delete have.endedAt; have.adopted = !own; }
-  else s.children[sid] = { sessionId: sid, brief: brief || titleFor(sid, {}), adopted: !own, startedAt: now };
+  else s.children[sid] = { sessionId: sid, brief: brief || titleFor(sid, {}), adopted: !own, startedAt: now, ...(isOthersJob(sid) ? { others: true as const } : {}) };
   // A former child of the Super's own taken back is a child again, no longer history.
   if (own && s.formerChildren) s.formerChildren = s.formerChildren.filter((id) => id !== sid);
   const card = ensureChatContainer(s, sid, s.children[sid].brief.slice(0, 120));

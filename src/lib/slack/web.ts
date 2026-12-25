@@ -261,7 +261,7 @@ export class SlackWeb {
   }
 
   /** A user's name, workspace and whether they are a bot. */
-  async userInfo(botToken: string, user: string): Promise<SlackResult<{ user: { name?: string; real_name?: string; team_id?: string; is_bot?: boolean; profile?: { display_name?: string; real_name?: string } } }>> {
+  async userInfo(botToken: string, user: string): Promise<SlackResult<{ user: { name?: string; real_name?: string; team_id?: string; is_bot?: boolean; is_restricted?: boolean; is_ultra_restricted?: boolean; is_stranger?: boolean; deleted?: boolean; profile?: { display_name?: string; real_name?: string } } }>> {
     return this.call('users.info', botToken, { user });
   }
 

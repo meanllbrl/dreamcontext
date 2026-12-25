@@ -18,13 +18,14 @@ import { chatSpawnAccount } from '../../lib/automations/account.js';
 import { AGENT_CHAT_ENV } from '../../lib/automations/types.js';
 import {
   EGRESS_FAILED, EGRESS_SCHEMA, JUDGE_TIMEOUT_MS, SCOPE_FAILED, SCOPE_SCHEMA, egressSystem, egressUser, fileBlocks, judgeArgs, judgeInput, judgeRoom, parseEgress, parseScope, scopeSystem, scopeUser,
-  type EgressResult, type JudgeBlock, type JudgeFile, type JudgeLine, type ScopeResult,
+  type EgressResult, type JudgeBlock, type JudgeFile, type JudgeJob, type JudgeLine, type ScopeResult,
 } from '../../lib/access/judge.js';
 
-export interface ScopeAsk { person: string; lines: readonly JudgeLine[]; words: string }
+/** `jobs`: this person's running jobs in this thread, newest first; the answer names one by number. */
+export interface ScopeAsk { person: string; lines: readonly JudgeLine[]; words: string; jobs?: readonly JudgeJob[] }
 /** `files`: what the draft carries, as the judge can read it (`judgeFiles`). `lang`: the owner's, for
  *  the `why` his draft card shows (Turkish when absent). */
-export interface EgressAsk extends ScopeAsk { draft: string; files?: readonly JudgeFile[]; once?: string; lang?: 'tr' | 'en' }
+export interface EgressAsk extends Omit<ScopeAsk, 'jobs'> { draft: string; files?: readonly JudgeFile[]; once?: string; lang?: 'tr' | 'en' }
 
 /** What the room runner asks of the judges. Both never throw; both fail closed. */
 export interface AccessJudge {
@@ -81,8 +82,9 @@ export function claudeJudge(deps: JudgeRunDeps = {}): AccessJudge {
   return {
     async scope(a) {
       const nonce = randomBytes(6).toString('hex');
-      if (judgeRoom(a.words) < 0) return SCOPE_FAILED;
-      return await runJudge({ system: scopeSystem(), schema: SCOPE_SCHEMA, content: [{ type: 'text', text: scopeUser({ ...a, nonce }) }] }, parseScope, deps) ?? SCOPE_FAILED;
+      const jobs = a.jobs ?? [];
+      if (judgeRoom(a.words, ...jobs.flatMap((j) => [j.asked, j.last ?? ''])) < 0) return SCOPE_FAILED;
+      return await runJudge({ system: scopeSystem(jobs.length > 0), schema: SCOPE_SCHEMA, content: [{ type: 'text', text: scopeUser({ ...a, nonce }) }] }, (out) => parseScope(out, jobs.length), deps) ?? SCOPE_FAILED;
     },
     async egress(a) {
       const nonce = randomBytes(6).toString('hex');

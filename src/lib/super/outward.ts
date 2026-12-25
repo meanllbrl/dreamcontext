@@ -141,6 +141,12 @@ export function outwardLine(o: OutwardGrant): string {
     + 'If a permission check refuses the command, or it cannot reach the network, never work around it: leave him a `dream-view` run card with that exact command, and say so in your report.';
 }
 
+/** What a child or a member is told in a job somebody else asked for (izin-varsayilan). The gate stops
+ *  the commands it knows; this holds for every way, code of its own included. */
+export function othersJobLine(granted: boolean): string {
+  return `This job was asked for by somebody else, not by the owner. Spending money, publishing (a push, a merge, a deploy, anything sent out) and deleting real data are his to decide, whatever way you would do it, code or a script you write yourself included${granted ? '; only the step approved for this job is yours to run' : ''}. Do everything else; at such a step stop, and put what you would run and why in your report: the Super Agent asks him.`;
+}
+
 /** A member's request that carries an approved outward step (K4, `team ask --outward`): the one
  *  way the member's child gets it (`delegate --for <item> --outward`), never a wider one. */
 export function requestOutwardLine(item: string, o: OutwardGrant): string {

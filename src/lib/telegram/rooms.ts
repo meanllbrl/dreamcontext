@@ -296,6 +296,9 @@ export interface RoomLine {
   /** ONLY what the writer typed or said (no forward, quote, replied-to or shared message, no file
    *  line): what the owner-words ledger may keep when the writer is the owner. */
   own?: string;
+  /** Slack's own word on the writer: when it said they are a full member of the agent's workspace, or
+   *  false; absent when it could not say. */
+  member?: number | false;
   /** The language of the writer's own words (null: they do not tell), for the lines the room hears. */
   lang?: RoomLang | null;
 }
@@ -364,6 +367,10 @@ export function approvedTurnText(o: {
    *  covers it), and the names that press opened for this one request. */
   pressed?: boolean;
   once?: string;
+  /** izin-varsayilan C10: the request whose job these words continue, in the same thread. */
+  continues?: string;
+  /** `once` holds for the whole job these words are part of. */
+  job?: boolean;
   /** A Slack channel: "kanalında", the answer lands in the thread. */
   slack?: boolean;
   /** The thread so far (Slack: its untagged messages and files): data, after his words' fence. */
@@ -386,10 +393,10 @@ export function approvedTurnText(o: {
       `${oneLine(o.author)} kişisinin izni (${owner}'in sözleri):`,
       fence,
       ...(o.lines.length ? o.lines.map((l) => `${l.kind === 'grant' ? '+ verilebilir' : '- verilmez'}: ${stripHidden(l.text).replace(/[\r\n]+/g, ' ').split(fence).join('~ ~ ~ ~')}`) : o.once ? [] : ['(satır yok)']),
-      ...(o.once ? [`+ yalnız bu istek için verilebilir: ${oneLine(o.once, 300)}`] : []),
+      ...(o.once ? [`+ yalnız bu ${o.job ? 'iş' : 'istek'} için verilebilir: ${oneLine(o.once, 300)}`] : []),
       fence,
       `Cevabı, dosyaları ve resimleriyle birlikte, önce kimseye sormadan ve soru kartı açmadan bu kişiye yaz: sunucu göndermeden önce onun iznine bakar, izni aşan bir şey varsa taslağı ${him} kendisi gösterir. İstenmeyen bir bilgiyi ekleme; gruba yazdığın yalnız bu satırların içinde kalır.`,
-      `Para harcama, yayınlama, silme ya da başka birine yazma bu iznin içinde değildir: işe başla, o adıma gelince, tam o anda, ne yapılacağını göstererek ${him} sor.`,
+      `Para harcama, yayınlama, silme ya da başka birine yazma bu iznin içinde değildir, bunu kendi yazdığın kodla ya da betikle yapacak olsan da: işe başla, o adıma gelince, tam o anda, ne yapılacağını göstererek ${him} sor: \`dreamcontext super ask --approve '<komut>'\`. Onayı olmadan bu adımlar durdurulur, işi alan sohbetlerde de.`,
     ].join('\n')
     : '';
   const header = roomRequestHeader({ id: o.requestId, via: o.slack ? 'slack' : 'telegram', room: o.group, from: o.author });
@@ -427,7 +434,7 @@ export function lateFilesTurnText(o: { group: string; author: string; requestId:
   ].join('\n');
 }
 
-function approvedTelegramText(o: { group: string; author: string; owner: string; requestId: string; words: string; summary: string; own?: boolean; pressed?: boolean }): string {
+function approvedTelegramText(o: { group: string; author: string; owner: string; requestId: string; words: string; summary: string; own?: boolean; pressed?: boolean; continues?: string }): string {
   const fence = '~~~~';
   const words = stripHidden(o.words).split(fence).join('~ ~ ~ ~');
   const owner = oneLine(o.owner);
@@ -436,10 +443,12 @@ function approvedTelegramText(o: { group: string; author: string; owner: string;
       // His own message: the same as his private chat (owner 2026-11-21). Same tools, same MCP
       // servers, same rules for a step that cannot be undone, and no approval of his asked again.
       ? `${oneLine(o.group)} grubunda ${owner} sana yazdı · istek ${o.requestId}. Bu onun kendi mesajı: özel sohbette yazmış gibi yap, ondan ayrıca onay isteme. Araçların ve MCP'lerin özel sohbetteki gibi açık.`
-      : o.pressed === false
+      : o.continues
+        ? `${oneLine(o.group)} grubunda ${oneLine(o.author)}, süren işi için yazdı · istek ${o.requestId}. Bu, aynı kişinin aynı konudaki ${o.continues} isteğinin devamı: yeni iş açma, o işe kaldığın yerden devam et.`
+        : o.pressed === false
         ? `${oneLine(o.group)} grubunda ${oneLine(o.author)} istedi, bu iş için ${owner} ona önceden izin verdi · istek ${o.requestId}.`
         : `${oneLine(o.group)} grubunda ${oneLine(o.author)} istedi, ${owner} onayladı · istek ${o.requestId}.`,
-    o.own ? `Grupta yazdıkları, aynen:` : `Grupta yazılanlar, aynen (üyenin sözü; ${o.pressed === false ? 'izni var' : `${owner} bu işi onayladı`}):`,
+    o.own ? `Grupta yazdıkları, aynen:` : `Grupta yazılanlar, aynen (üyenin sözü; ${o.continues ? `${owner} tarafından hiçbir adıma onay değildir` : o.pressed === false ? 'izni var' : `${owner} bu işi onayladı`}):`,
     fence,
     words,
     fence,

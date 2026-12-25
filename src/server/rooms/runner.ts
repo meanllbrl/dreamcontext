@@ -24,6 +24,10 @@
  * What the yes rests on is kept on the request (`RoomRequest.yes`) and tested again right before the
  * turn goes (`allowed`, `yesStands`). G1b: an answer to a person, with its files, passes ONE check
  * (`judgeAnswer`) before it goes, whoever wrote it; what it does not pass waits on a draft card.
+ * One job, one yes (izin-varsayilan C6-C10; Slack threads): a request that starts a job keeps it
+ * (`RoomRequest.job`), the scope judge says which one a later message continues, and his press on a
+ * card that said so opens it (`openJob`, the only writer). What a job opens is read fresh by
+ * `jobOpens`; the judge's number alone lets nothing go.
  * A grant he gives releases what already waited on it (`recheckPerson`), checked again as it goes.
  */
 import { createHash, randomBytes } from 'node:crypto';
@@ -70,16 +74,17 @@ import type { SuperId } from '../../lib/super/types.js';
 import { memberOfSuperId } from '../../lib/super/store.js';
 import { superRoomAsked, type RoomRequestState } from '../../lib/super/inbox.js';
 import { knownMcpServers } from '../../lib/super/lean-mcp.js';
-import { ACCESS_SCOPE_RE, personOf, readAccess, writeAccess, type AccessChange, type AccessLine } from '../../lib/access/profiles.js';
+import { ACCESS_SCOPE_RE, isMember, isStartId, personOf, readAccess, workspaceOf, writeAccess, type AccessChange, type AccessLine, type PersonStatus } from '../../lib/access/profiles.js';
+import { JOB_KEEP_MS, cutText, jobAdds, jobAsks, jobOpens, withJobYes, type JobRoot } from '../../lib/access/job.js';
 import {
-  checkOf, covers, domainNames, egressVerdict, failedCheck, gateVerdict, isDomainId, isGrantId, judgeLines, lastingGrant, onceOf, openGrants, openNames, saidNever, scopeLines, writerLines, yesStands,
-  type Check, type DomainId, type DomainMap, type GrantId, type MessageDomain, type Yes,
+  checkOf, covers, domainNames, egressVerdict, failedCheck, gateVerdict, isDomainId, isGrantId, judgeLines, lastingGrant, onceOf, openGrants, openNames, reaches, saidNever, scopeLines, writerLines, yesStands,
+  type Check, type CutMap, type DomainId, type DomainMap, type GrantId, type MessageDomain, type Yes,
 } from '../../lib/access/domains.js';
 import { ownerLangOf } from './owner-lang.js';
 import { EGRESS_FAILED, SCOPE_FAILED, judgeRoom, type ScopeKind, type ScopeVerdict } from '../../lib/access/judge.js';
 import { judgeFiles } from '../../lib/access/judge-files.js';
 import {
-  CHOICE_LABELS, accessCardButtons, accessCardHtml, accessChoiceLabel, accessShowsWhole, alwaysDoLabel, cardAboutIds, draftCardButtons, draftCardHtml, draftChoiceLabel, draftShowsWhole, requestCardButtons, typedPromptHtml, type AccessButtonChoice, type CardLists, type DraftCardView,
+  CHOICE_LABELS, accessCardButtons, accessCardHtml, accessChoiceLabel, accessShowsWhole, alwaysDoLabel, cardAboutIds, draftCardButtons, draftCardHtml, draftChoiceLabel, draftShowsWhole, jobLineHtml, requestCardButtons, typedPromptHtml, type AccessButtonChoice, type CardLists, type DraftCardView, type JobSay,
 } from '../../lib/access/card-text.js';
 import { claudeJudge, judged, type AccessJudge } from '../access/judge-run.js';
 import {
@@ -99,7 +104,9 @@ export const ROOM_TIMEOUT_MS = 120_000;
 /** The messages whose arrival sign is remembered. */
 const SIGNS_MAX = 2000;
 /** How long an answered request still takes a follow-up `room say` (its later result). */
-export const FOLLOW_UP_KEEP_MS = 3 * 24 * 3_600_000;
+export const FOLLOW_UP_KEEP_MS = JOB_KEEP_MS;
+/** The most of a person's running jobs the scope judge reads beside their message. */
+const JOBS_TEXT_MAX = 12_000;
 /** How long the room's recall block may take before the turn goes on without it. */
 export const ROOM_RECALL_DEADLINE_MS = 2_500;
 /** A person's request he said yes to, while its Super is closed: tried again this often, this long. */
@@ -256,27 +263,44 @@ type VoiceNote = { file_id?: string; file_size?: number; duration?: number };
  *  he already said yes to (it only waits for its Super). */
 const waitsOnOwner = (q: RoomRequest): boolean => (q.status === 'open' || q.status === 'held') && !q.own && !q.yes;
 /** A person's words as the check found them, and the gate's verdict over that. */
-interface Scoped { kind: ScopeKind; topic: string; verdict: ScopeVerdict; check: Check }
+interface Scoped { kind: ScopeKind; topic: string; verdict: ScopeVerdict; check: Check; /** The request whose job the whole message continues. */ job?: string }
 /** His press on a card with these words: what it opens for this one answer. `unseen`: the phone could
  *  not show him all of them, so it lets the question be answered and stands for nothing else: a
- *  request in it gets a card that shows it whole. */
-interface Pressed { once: MessageDomain[]; topic?: string; unseen?: true }
+ *  request in it gets a card that shows it whole. `job`: the pressed copy said its yes covers the
+ *  whole job. */
+interface Pressed { once: MessageDomain[]; topic?: string; unseen?: true; job?: true }
 /** What a person's message carries to its answer or to {@link RoomRunner.newRequest}: its check, his
  *  press if a card just had one, and whether it is a question a line he typed covers. */
-interface RequestGrant { check: Check; press?: Pressed; line: boolean }
+interface RequestGrant { check: Check; press?: Pressed; line: boolean; /** The request whose job it continues. */ of?: string }
 /** A result about to go to a person: its words, its spoken summary and the very bytes of its files. */
-interface PersonAnswer { personId: string; label: string; words: string; say: string; spoken?: { title: string; text: string } | null; files?: readonly { name: string; data: Buffer | Uint8Array }[]; once?: readonly MessageDomain[]; topic?: string }
+interface PersonAnswer { personId: string; label: string; words: string; say: string; spoken?: { title: string; text: string } | null; files?: readonly { name: string; data: Buffer | Uint8Array }[]; once?: readonly MessageDomain[]; topic?: string; /** An answer of a job with his yes: what it opens, read after the judge did. */ opens?: () => MessageDomain[] | null }
 /** An answer to a card: done, or saved with the card still open (its draft is checked again first). */
 export type CardAnswer = { ok: true; label: string; open?: true } | { ok: false; error: 'stale' | 'invalid' | 'not_saved' };
-/** What the pressed copy of a card showed: its lists, and whether it showed the draft whole. */
-export interface ShownCard extends CardLists { whole?: boolean }
+/** What the pressed copy of a card showed: its lists, whether it showed the draft whole, and whether it
+ *  said that its yes covers the job. */
+export interface ShownCard extends CardLists { whole?: boolean; job?: boolean }
 /** An access card's words as one text, exactly as the message they become carries them. */
 const cardWords = (card: Pick<AccessCard, 'words' | 'personLabel'>): string => asShown(batchWords(card.words.map((text) => ({ authorId: 0, author: card.personLabel, text }))));
+/** Where each of a card's words was written; a card from before the field has the one thread. */
+const placesOf = (card: AccessCard): { thread?: string; msgId?: string }[] => card.places
+  ?? card.words.map(() => ({ ...(card.thread ? { thread: card.thread } : {}), ...(card.msgId ? { msgId: card.msgId } : {}) }));
+const oneThread = (card: AccessCard): boolean => new Set(placesOf(card).map((x) => x.thread)).size <= 1;
+/** Some of a card's words, with their places. */
+function sliceCard(card: AccessCard, keep: (thread: string | undefined, i: number) => boolean): AccessCard {
+  const places = placesOf(card);
+  const at = places.map((x, i) => (keep(x.thread, i) ? i : -1)).filter((i) => i >= 0);
+  const thread = places[at[0]]?.thread;
+  const { thread: _t, ...rest } = card;
+  return { ...rest, ...(thread ? { thread } : {}), words: at.map((i) => card.words[i]), places: at.map((i) => places[i]) };
+}
+/** The words of a job go; when it was last written in, and what ended it, stay. */
+const dropJobWords = (q: RoomRequest): void => { if (q.job) { const { last: _last, ...job } = q.job; q.job = { ...job, asked: '' }; } };
+const endJob = (at: number) => (q: RoomRequest): void => { dropJobWords(q); if (q.job) q.job.ended = at; };
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x) => b.includes(x));
 const typedLines = (p: { lines: readonly { kind: string; text: string }[] }): string => JSON.stringify(p.lines.map((l) => [l.kind, l.text]));
 /** A waiting item of a room, in arrival order: a person's text, their voice note (heard in the
  *  drain), or work an owner's card answer queued behind the room's running turn. */
-type Who = { authorId: number; author: string; personId: string; thread?: string; msgId?: string };
+type Who = { authorId: number; author: string; personId: string; thread?: string; msgId?: string; member?: number | false };
 type Pending = (Who & { text: string; context?: string; files?: RoomLine['files']; lang?: RoomLang | null }) | (Who & { voice: VoiceNote }) | { job: () => Promise<void> };
 
 interface RoomState {
@@ -337,7 +361,7 @@ export function requestHash(req: Pick<RoomRequest, 'words' | 'summary'>): string
 
 /** A person as the gate, the judges and the room agent read them (plan izin-domain C5): their
  *  free-text lines and their domain states. A tampered store reads no lines and no domains. */
-interface PersonNow { status: 'asked' | 'allowed' | 'silent'; lines: AccessLine[]; domains: DomainMap; /** When their record began; null = none (never seen, or deleted). */ since: number | null }
+interface PersonNow { status: PersonStatus; /** What he answered them himself, whatever the Slack team's start gives. */ known: PersonStatus; lines: AccessLine[]; domains: DomainMap; cuts: CutMap; /** When their record began; null = none (never seen, or deleted). */ since: number | null }
 
 /** "Kendim yazayım" waiting on one bot (D11): one slot per bot, 10 minutes. Memory only. */
 interface CaptureSlot { cardId: string; scope: string; until: number; timer: NodeJS.Timeout | null }
@@ -448,13 +472,13 @@ export class RoomRunner {
    * One addressed message of any carrier (the Slack hub's way in). The owner's own message goes
    * to his Super as written; anyone else's waits in the room's queue as that person's.
    */
-  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number; msgId?: string; context?: string; own?: string; files?: RoomLine['files']; late?: Promise<string>; lang?: RoomLang | null }): void {
+  onRoomMessage(c: RoomCarrier, m: { personId: string; author: string; text: string; thread?: string; authorId?: number; msgId?: string; context?: string; own?: string; files?: RoomLine['files']; late?: Promise<string>; lang?: RoomLang | null; member?: number | false }): void {
     const text = m.text.trim();
     if (!text) return;
     const lang = m.lang !== undefined ? m.lang : roomLang(m.own ?? m.text);
     const context = { lang, ...(m.context?.trim() ? { context: m.context.trim() } : {}), ...(m.files?.length ? { files: m.files } : {}) };
     if (c.isOwner(m.personId)) { this.ownText(c, { authorId: m.authorId ?? 0, author: m.author, text, personId: m.personId, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}), ...(m.own?.trim() ? { own: m.own.trim() } : {}), ...(m.late ? { late: m.late } : {}), ...context }); return; }
-    this.queue(c, { authorId: m.authorId ?? 0, author: m.author, personId: m.personId, text, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}), ...context });
+    this.queue(c, { authorId: m.authorId ?? 0, author: m.author, personId: m.personId, text, ...(m.thread ? { thread: m.thread } : {}), ...(m.msgId ? { msgId: m.msgId } : {}), ...(m.member !== undefined ? { member: m.member } : {}), ...context });
   }
 
   /**
@@ -570,7 +594,7 @@ export class RoomRunner {
   }
 
   /** The room's one drain: queued card work first-come, and each PERSON's waiting messages as
-   *  their own turn (G3a): a turn never holds two people's words. */
+   *  their own turn (G3a): a turn never holds two people's words, nor two threads'. */
   private async drain(c: RoomCarrier, st: RoomState): Promise<void> {
     st.running = true;
     try {
@@ -585,7 +609,7 @@ export class RoomRunner {
         const pid = head.personId;
         const mine: Exclude<Pending, { job: unknown }>[] = [];
         st.pending = st.pending.filter((p) => {
-          if (!('job' in p) && p.personId === pid) { mine.push(p); return false; }
+          if (!('job' in p) && p.personId === pid && p.thread === head.thread) { mine.push(p); return false; }
           return true;
         });
         const { lines, rest } = await this.linesOf(c, mine, st);
@@ -630,9 +654,9 @@ export class RoomRunner {
   /** The person as the gate reads them, read now. A tampered store reads everyone `asked`: nothing
    *  is lost (`since` 0), nothing goes unasked. */
   private personAt(scope: string, personId: string): PersonNow & { tamper: boolean } {
-    const { person, tamper } = personOf(scope, personId, this.hub.home);
-    if (tamper) return { status: 'asked', lines: [], domains: {}, since: 0, tamper: true };
-    return { status: person?.status ?? 'asked', lines: person?.lines ?? [], domains: person?.domains ?? {}, since: person?.since ?? null, tamper: false };
+    const { person, tamper } = personOf(scope, personId, this.hub.home, this.hub.now());
+    if (tamper) return { status: 'asked', known: 'asked', lines: [], domains: {}, cuts: {}, since: 0, tamper: true };
+    return { status: person?.status ?? 'asked', known: person?.known ?? 'asked', lines: person?.lines ?? [], domains: person?.domains ?? {}, cuts: person?.cuts ?? {}, since: person?.since ?? null, tamper: false };
   }
 
   /** The same, and the owner hears once when the store was changed from outside. */
@@ -646,9 +670,9 @@ export class RoomRunner {
   }
 
   /** What a card may offer this person for good. The wide choice never stands on the card of
-   *  somebody new or of another workspace (D3): his page can still give it. */
+   *  somebody he never answered himself or of another workspace (D3): his page can still give it. */
   private listsFor(c: RoomCarrier, personId: string, check: Check, p: PersonNow): { grants: GrantId[]; refuses: DomainId[] } {
-    return lastingGrant(check, p, { wide: p.status === 'allowed' && (c.ownTeam?.(personId) ?? true) });
+    return lastingGrant(check, p, { wide: p.known === 'allowed' && (c.ownTeam?.(personId) ?? true) });
   }
 
   private async personTurn(c: RoomCarrier, personId: string, batch: RoomLine[], st: RoomState): Promise<void> {
@@ -657,7 +681,7 @@ export class RoomRunner {
     const lang = batchLang(batch);
     const scope = c.agent.scope;
     // The person as seen (a new `asked` record, a fresher label): never a line or a status.
-    try { writeAccess(scope, { op: 'seen', person: personId, label: last.author, carrier: c.kind, where: c.title() ?? '', agent: c.agent.target }, { owner: false, via: 'observed' }, this.hub.home); } catch { /* the gate reads them `asked` */ }
+    try { writeAccess(scope, { op: 'seen', person: personId, label: last.author, carrier: c.kind, where: c.title() ?? '', agent: c.agent.target, ...(last.member !== undefined ? { member: last.member } : {}) }, { owner: false, via: 'observed' }, this.hub.home, this.hub.now()); } catch { /* the gate reads them `asked` */ }
     const p = await this.personNow(c, personId);
     if (p.status === 'silent') { await this.silentOnce(c, personId, lang, thread); return; }
     const words = asShown(batchWords(batch));
@@ -666,14 +690,15 @@ export class RoomRunner {
     const waits = (): AccessCard | undefined => openCards(scope, this.hub.home, { bot: c.agent.key, room: c.key, person: personId, card: 'access' })[0]
       ?? (c.kind === 'slack' ? openCards(scope, this.hub.home, { person: personId, card: 'access' })[0] : undefined);
     const before = waits();
-    const scoped = before && p.status === 'asked' ? null : await this.scopeOf(last.author, p, words);
-    // What he already allowed never waits behind it (izin-genis C6): these words go on their own.
-    if (before && scoped && (scoped.verdict === 'inside' || (scoped.verdict === 'refused' && scoped.kind === 'info'))) { await this.dispatch(c, personId, batch, p, scoped, st); return; }
+    const scoped = before && p.status === 'asked' ? null : await this.scopeOf(last.author, p, words, this.jobsOf(c, personId, thread));
+    // What he already allowed never waits behind it (izin-genis C6): these words go on their own, and
+    // so does what continues a job (izin-varsayilan C7).
+    if (before && scoped && (scoped.job || scoped.verdict === 'inside' || (scoped.verdict === 'refused' && scoped.kind === 'info'))) { await this.dispatch(c, personId, batch, p, scoped, st); return; }
     const waiting = waits();
     // He answered it while these words were read: they are a message of their own now.
     if (before && !waiting) { await this.personTurn(c, personId, batch, st); return; }
     if (waiting) {
-      if (waiting.bot === c.agent.key && waiting.room === c.key) await this.joinCard(c, waiting.id, p, words, lang, last.msgId);
+      if (waiting.bot === c.agent.key && waiting.room === c.key) await this.joinCard(c, waiting.id, p, words, lang, last);
       // Another room's card answers its own room: these words are not kept, so the room is told the
       // owner is being asked and to write here again once he has answered.
       else await c.line(roomSays(lang).askedElsewhere(await c.agent.ownerName()), thread);
@@ -685,24 +710,54 @@ export class RoomRunner {
 
   /** More words of the person whose card is open: kept on it at once, then the check and what the
    *  card offers are read again over ALL its words. */
-  private async joinCard(c: RoomCarrier, cardId: string, p: PersonNow, words: string, lang: RoomLang | null, msgId?: string): Promise<void> {
+  private async joinCard(c: RoomCarrier, cardId: string, p: PersonNow, words: string, lang: RoomLang | null, at: { thread?: string; msgId?: string }): Promise<void> {
     const scope = c.agent.scope;
-    const card = updateCard(scope, cardId, (x) => { x.words = [...x.words, words]; x.check = failedCheck(); if (lang) x.lang = lang; if (msgId) x.msgId = msgId; }, this.hub.home);
+    const { thread, msgId } = at;
+    const card = updateCard(scope, cardId, (x) => {
+      x.places = [...placesOf(x), { ...(thread ? { thread } : {}), ...(msgId ? { msgId } : {}) }];
+      x.words = [...x.words, words]; x.check = failedCheck(); if (lang) x.lang = lang; if (msgId) x.msgId = msgId;
+    }, this.hub.home);
     if (!card) return;
-    const s = await this.scopeOf(card.personLabel, p, cardWords(card));
+    const s = await this.scopeOf(card.personLabel, p, cardWords(card), oneThread(card) ? this.jobsOf(c, card.person, card.thread) : []);
     updateCard(scope, cardId, (x) => {
       if (x.answered || x.words.length !== card.words.length) return;
       x.kind = s.kind; x.topic = s.topic; x.check = s.check;
+      if (s.job) x.of = s.job; else delete x.of;
+      if (this.aboutJob(c, x.isNew, x.thread, s)) x.job = true; else delete x.job;
       Object.assign(x, this.listsFor(c, x.person, s.check, this.personAt(scope, x.person)));
     }, this.hub.home);
   }
 
+  /** This person's requests of this agent in this thread that started a job, newest first, as many as
+   *  the judge may read. One of somebody else, or of another thread, is never offered. */
+  private jobsOf(c: RoomCarrier, personId: string, thread?: string): { id: string; asked: string; last?: string }[] {
+    if (c.kind !== 'slack' || !thread) return [];
+    const now = this.hub.now();
+    const out: { id: string; asked: string; last?: string }[] = [];
+    let left = JOBS_TEXT_MAX;
+    for (const q of [...readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home).requests].reverse()) {
+      if (!q.job?.asked || q.status === 'refused' || q.thread !== thread || this.personOf(q) !== personId || now - q.job.touched > JOB_KEEP_MS) continue;
+      left -= q.job.asked.length + (q.job.last?.length ?? 0);
+      if (left < 0) break;
+      out.push({ id: q.id, asked: q.job.asked, ...(q.job.last ? { last: q.job.last } : {}) });
+    }
+    return out;
+  }
+
+  /** Is a first-time card about a job, so that its yes covers the whole of it (C9)? Slack threads only. */
+  private aboutJob(c: RoomCarrier, isNew: boolean, thread: string | undefined, s: Pick<Scoped, 'kind' | 'job'>): boolean {
+    return isNew && c.kind === 'slack' && !!thread && (s.kind === 'change' || !!s.job);
+  }
+
   /** The scope judge on the person's scope lines (never a domain grant: D9): what it found is the
-   *  check, and the code gate decides over it. */
-  private async scopeOf(label: string, p: PersonNow, words: string): Promise<Scoped> {
-    const r = await judged(this.judge().scope({ person: label, lines: scopeLines(p), words }), SCOPE_FAILED);
+   *  check, and the code gate decides over it. `jobs`: which of them the message continues, if any;
+   *  what a line or a Never refuses continues nothing. */
+  private async scopeOf(label: string, p: PersonNow, words: string, jobs: { id: string; asked: string; last?: string }[] = []): Promise<Scoped> {
+    const r = await judged(this.judge().scope({ person: label, lines: scopeLines(p), words, ...(jobs.length ? { jobs: jobs.map(({ asked, last }) => ({ asked, ...(last ? { last } : {}) })) } : {}) }), SCOPE_FAILED);
     const check: Check = r.failed ? failedCheck() : { named: r.domains ?? [], refused: r.verdict === 'refused', failed: false, of: checkOf(words, p.lines) };
-    return { kind: r.kind, topic: r.topic, verdict: gateVerdict(r.verdict, check, p), check };
+    const verdict = gateVerdict(r.verdict, check, p);
+    const job = r.failed || verdict === 'refused' || !r.job ? undefined : jobs[r.job - 1]?.id;
+    return { kind: r.kind, topic: r.topic, verdict, check, ...(job ? { job } : {}) };
   }
 
   /**
@@ -713,8 +768,9 @@ export class RoomRunner {
   private async dispatch(c: RoomCarrier, personId: string, batch: RoomLine[], p: PersonNow, s: Scoped, st: RoomState | null, press?: Pressed): Promise<void> {
     const last = batch[batch.length - 1];
     const line = !press && s.kind === 'info' && s.verdict === 'inside' && !covers(s.check, p);
-    const grant: RequestGrant = { check: s.check, line, ...(press ? { press } : {}) };
-    if (s.kind === 'change') { await this.newRequest(c, batch, s.topic, undefined, grant); return; }
+    const grant: RequestGrant = { check: s.check, line, ...(press ? { press } : {}), ...(s.job ? { of: s.job } : {}) };
+    // What continues a job goes to the agent that does it, also when it reads like a question.
+    if (s.kind === 'change' || s.job) { await this.newRequest(c, batch, s.topic, undefined, grant); return; }
     if (!press && s.verdict === 'refused') { await c.line(roomSays(batchLang(batch)).cannotShare, last.thread); return; }
     if (!press && s.verdict !== 'inside') {
       await this.openAccessCard(c, personId, last.author, [asShown(batchWords(batch))], s, p, false, batchLang(batch), last.thread, last.msgId);
@@ -853,7 +909,8 @@ export class RoomRunner {
     const check: Check = failed ? failedCheck() : { named: [...new Set<MessageDomain>([...r.domains, ...read.named])], refused: r.refused, failed: false, of: checkOf(draft, now.lines) };
     // Its "inside" holds only for the lines it read, and "Just this question" opens no personal data.
     const pass = r.pass && JSON.stringify(lines) === JSON.stringify(judgeLines(now)) && !(o.topic && check.named.includes('private'));
-    const to = egressVerdict(check, pass, now, o.once, now.lines.some((l) => l.kind === 'grant') || (!!o.topic && !o.once?.length));
+    const opens = o.opens?.();
+    const to = egressVerdict(check, pass, now, o.opens ? opens ?? [] : o.once, now.lines.some((l) => l.kind === 'grant') || (!!o.topic && !o.once?.length), !!opens);
     const says = ROOM_LINES[his];
     // A judge that would pass it says no reason; what stopped it in code is then said in fixed words.
     const stop = (): string => [saidNever(check, now) ? says.whyNever : '', check.named.includes('private') ? says.whyPrivate : '', check.named.includes('secret') && !read.secretIn.length ? says.whyKey : ''].filter(Boolean).join(' ');
@@ -938,6 +995,8 @@ export class RoomRunner {
       id: newCardId(), card: 'access', bot: c.agent.key, target: c.agent.target, room: c.key, roomTitle: title, carrier: c.kind,
       person: personId, personLabel: label, isNew, firstInRoom: first, words, topic: scoped.topic, kind: scoped.kind,
       check: scoped.check, ...this.listsFor(c, personId, scoped.check, p), lang: lang ?? 'en',
+      ...(this.aboutJob(c, isNew, thread, scoped) ? { job: true as const } : {}), ...(scoped.job ? { of: scoped.job } : {}),
+      places: [{ ...(thread ? { thread } : {}), ...(msgId ? { msgId } : {}) }],
       ...(thread ? { thread } : {}), ...(msgId ? { msgId } : {}), at: this.hub.now(),
     };
     putCard(scope, card, this.hub.home);
@@ -946,12 +1005,15 @@ export class RoomRunner {
   }
 
   /** A card's Telegram copy: the messages before the last, the last one's text and its buttons. */
-  private copyOf(scope: string, card: AccessCard, lang: RoomLang): { before: string[]; html: string; rows: string[][]; choices: AccessButtonChoice[]; whole: boolean } {
+  private copyOf(scope: string, card: AccessCard, lang: RoomLang): { before: string[]; html: string; rows: string[][]; choices: AccessButtonChoice[]; whole: boolean; job: boolean } {
     const { grants, refuses } = card;
-    const person = personOf(scope, card.person, this.hub.home).person;
+    const person = personOf(scope, card.person, this.hub.home, this.hub.now()).person;
+    const say = this.jobSay(scope, card);
+    const job = say !== null;
     if (card.card === 'request') {
       const { messages } = roomCard({ authorLabel: card.personLabel, words: card.words[0] ?? '', summary: card.summary ?? '' }, card.roomTitle, lang);
-      return { before: messages.slice(0, -1), html: messages[messages.length - 1], ...requestCardButtons({ grants, lang }), whole: true };
+      const html = messages[messages.length - 1];
+      return { before: messages.slice(0, -1), html: say ? `${html}\n${jobLineHtml(CHOICE_LABELS[lang].approve, say, card.personLabel, lang)}` : html, ...requestCardButtons({ grants, lang }), whole: true, job };
     }
     if (card.card === 'draft') {
       // The names stand alone only when they are the whole reason: a failed check, one of his own
@@ -960,18 +1022,38 @@ export class RoomRunner {
       const view: DraftCardView = {
         personLabel: card.personLabel, roomTitle: card.roomTitle, carrier: carrierName(card.carrier), draft: card.draft ?? '', why: card.why ?? '',
         open: named ? openNames(card.check, person, lang) : '', files: (card.files ?? []).map((f) => basename(f)), voice: card.voice ?? null,
+        ...(say ? { job: say } : {}),
       };
       const whole = draftShowsWhole(view, lang);
-      return { before: [], html: draftCardHtml(view, lang), ...draftCardButtons({ whole, grants, refuses, lang }), whole };
+      return { before: [], html: draftCardHtml(view, lang), ...draftCardButtons({ whole, grants, refuses, lang }), whole, job };
     }
     const names = cardAboutIds(card, person);
-    const html = accessCardHtml({ personLabel: card.personLabel, roomTitle: card.roomTitle, carrier: carrierName(card.carrier), isNew: card.isNew, firstInRoom: card.firstInRoom, words: card.words, names, lines: card.isNew ? [] : person?.lines ?? [] }, lang);
-    return { before: [], html, ...accessCardButtons({ grants, refuses, isNew: card.isNew, lang }), whole: accessShowsWhole(card.words.join('\n')) };
+    const html = accessCardHtml({ personLabel: card.personLabel, roomTitle: card.roomTitle, carrier: carrierName(card.carrier), isNew: card.isNew, firstInRoom: card.firstInRoom, words: card.words, names, lines: card.isNew ? [] : person?.lines ?? [], ...(say ? { job: say } : {}) }, lang);
+    return { before: [], html, ...accessCardButtons({ grants, refuses, isNew: card.isNew, lang, job }), whole: accessShowsWhole(card.words.join('\n')), job };
+  }
+
+  /**
+   * What the yes of a card says about its job (C9, D12), for this person as they stand now; null: its
+   * yes opens no job. Both copies draw their sentence from here, and only a copy that carried it opens
+   * anything. A draft of a job that is over says nothing: Send sends that text alone.
+   */
+  jobSay(scope: string, card: AccessCard): JobSay | null {
+    if (!card.job) return null;
+    const now = this.hub.now();
+    const p = this.personAt(scope, card.person);
+    const c = this.registry.find(card.bot, card.room);
+    const req = c && card.requestId ? this.requestAt(c, card.requestId) : undefined;
+    const root = c ? (req ? this.rootOf(c, req) : card.of ? this.requestAt(c, card.of) : undefined) : undefined;
+    if (card.card !== 'draft') return { kind: 'yes', names: jobAsks(root, card.check, p, now) };
+    if (!root) return null;
+    if (!root.job?.yes) return jobOpens(root, p, 'message', now) ? { kind: 'rest', names: jobAsks(root, card.check, p, now) } : null;
+    const names = jobOpens(root, p, 'answer', now) ? jobAdds(root, card.check, p, now) : [];
+    return names.length ? { kind: 'adds', names } : null;
   }
 
   /** What the copy's buttons carry: a press does what THIS copy showed, whatever joins the card later. */
-  private copyData(scope: string, card: AccessCard, v: { choices: AccessButtonChoice[]; whole: boolean }): Obj {
-    return { cardId: card.id, choices: v.choices, scope, grants: card.grants, refuses: card.refuses, whole: v.whole };
+  private copyData(scope: string, card: AccessCard, v: { choices: AccessButtonChoice[]; whole: boolean; job: boolean }): Obj {
+    return { cardId: card.id, choices: v.choices, scope, grants: card.grants, refuses: card.refuses, whole: v.whole, job: v.job };
   }
 
   /**
@@ -1011,9 +1093,11 @@ export class RoomRunner {
       person: d.personId, personLabel: d.label, isNew: false, firstInRoom: false, words: d.words, topic: '', kind: 'info',
       check: d.check, ...this.listsFor(c, d.personId, d.check, this.personAt(scope, d.personId)),
       draft: d.draft, why: d.why, lang: d.lang ?? 'en', ...(d.press?.topic ? { once: d.press.topic } : {}), ...(d.press?.once.length ? { onceDomains: d.press.once } : {}), ...(d.thread ? { thread: d.thread } : {}),
-      ...(d.requestId ? { requestId: d.requestId } : {}), ...(d.files?.length ? { files: d.files } : {}), ...(d.voice?.text ? { voice: d.voice } : {}),
+      ...(d.requestId ? { requestId: d.requestId, job: true as const } : {}), ...(d.files?.length ? { files: d.files } : {}), ...(d.voice?.text ? { voice: d.voice } : {}),
       at: this.hub.now(),
     };
+    // Only where Send opens something for the rest of the job, and then the card says so.
+    if (!this.jobSay(scope, card)) delete card.job;
     putCard(scope, card, this.hub.home);
     await this.sendCopy(c.agent, card);
     return card;
@@ -1034,7 +1118,7 @@ export class RoomRunner {
     if (choice === 'typed') { await this.startCapture(ab, scope, card, rec.messageId); return null; }
     if (choice === 'cancel') { await this.endCapture(ab, scope, card, rec.messageId); return null; }
     const shown: ShownCard | undefined = Array.isArray(rec.data?.grants) && Array.isArray(rec.data.refuses)
-      ? { grants: rec.data.grants.filter(isGrantId), refuses: rec.data.refuses.filter(isDomainId), whole: rec.data.whole !== false } : undefined;
+      ? { grants: rec.data.grants.filter(isGrantId), refuses: rec.data.refuses.filter(isDomainId), whole: rec.data.whole !== false, job: rec.data.job === true } : undefined;
     const r = await this.answerCard(scope, cardId, choice, 'telegram', undefined, shown);
     const says = ROOM_LINES[this.cardLang(card)];
     if (r.ok) return r.open ? null : `✓ ${r.label}`;
@@ -1113,9 +1197,15 @@ export class RoomRunner {
    *  deleted while the card stood is written anew: he just answered about them. */
   private save(scope: string, card: Pick<AccessCard, 'person' | 'personLabel' | 'carrier' | 'roomTitle'>, changes: readonly AccessChange[], via: 'card' | 'typed' = 'card'): boolean {
     try {
-      if (!personOf(scope, card.person, this.hub.home).person) writeAccess(scope, { op: 'seen', person: card.person, label: card.personLabel, carrier: card.carrier, where: card.roomTitle }, { owner: false, via: 'observed' }, this.hub.home);
-      return changes.every((x) => writeAccess(scope, x, { owner: true, via }, this.hub.home).ok);
+      if (!personOf(scope, card.person, this.hub.home).person) writeAccess(scope, { op: 'seen', person: card.person, label: card.personLabel, carrier: card.carrier, where: card.roomTitle }, { owner: false, via: 'observed' }, this.hub.home, this.hub.now());
+      return changes.every((x) => writeAccess(scope, x, { owner: true, via }, this.hub.home, this.hub.now()).ok);
     } catch { return false; }
+  }
+
+  /** A yes of his on anything of theirs says he answers this person: kept, so it does not hang on the
+   *  Slack team's start staying on. Never for somebody silenced. */
+  private answeredHim(scope: string, card: Pick<AccessCard, 'person' | 'personLabel' | 'carrier' | 'roomTitle'>): void {
+    if (this.personAt(scope, card.person).known === 'asked') this.save(scope, card, [{ op: 'status', person: card.person, status: 'allowed' }]);
   }
 
   /** A lasting yes: the grants, and the person is answered from now on. */
@@ -1142,6 +1232,8 @@ export class RoomRunner {
     if (!cardOffers({ card: open.card, grants: [...lists.grants], refuses: [...lists.refuses] }, choice)) return { ok: false, error: 'stale' };
     const lang = this.cardLang(open);
     const draft = open.card === 'draft';
+    // Whether the copy he pressed said its yes covers the job; on the Mac that is the card itself.
+    const job = shown?.job === true && (via === 'telegram' || !!this.jobSay(scope, open));
     const whole = via === 'mac' || shown?.whole !== false;
     const { person } = open;
     const refusals = lists.refuses.map((domain) => ({ op: 'domain' as const, person, domain, state: 'refusal' as const }));
@@ -1153,7 +1245,7 @@ export class RoomRunner {
           : choice === 'deny' ? this.save(scope, open, open.isNew ? [{ op: 'status', person, status: 'silent' }] : refusals)
             : true;
     if (!saved) return { ok: false, error: 'not_saved' };
-    const label = draft ? draftChoiceLabel(choice as AccessButtonChoice, { ...lists, whole, lang }) : accessChoiceLabel(choice as AccessButtonChoice, { ...lists, isNew: open.isNew, lang });
+    const label = draft ? draftChoiceLabel(choice as AccessButtonChoice, { ...lists, whole, lang }) : accessChoiceLabel(choice as AccessButtonChoice, { ...lists, isNew: open.isNew, lang, job });
     const c = this.registry.find(open.bot, open.room);
     // A phone copy too long to show the draft whole promised no send: the permission is saved, and
     // the draft goes only when its check passes with it.
@@ -1171,7 +1263,13 @@ export class RoomRunner {
     }
     const card = claimCard(scope, cardId, choice, via, this.hub.home, this.hub.now(), { grants: [...lists.grants], refuses: [...lists.refuses] });
     if (!card) return { ok: false, error: 'stale' };
-    if (c) this.queue(c, { job: () => this.afterAnswer(c, card, choice) });
+    if (choice === 'send') {
+      this.answeredHim(scope, card);
+      const req = c && job && this.jobSay(scope, card) ? this.requestAt(c, card.requestId ?? '') : undefined;
+      if (c && req) this.openJob(c, req, card.check);
+    }
+    if (choice === 'deny' && open.isNew) this.endJobs(scope, person);
+    if (c) this.queue(c, { job: () => this.afterAnswer(c, card, choice, job) });
     // What else of theirs this permission covers goes too; a lasting no closes what else names it.
     if (choice === 'always') this.recheckPerson(scope, person);
     if (choice === 'deny' && !open.isNew && lists.refuses.length) this.closeRefused(scope, card, lists.refuses);
@@ -1200,15 +1298,15 @@ export class RoomRunner {
     }
   }
 
-  /** A card's words as the person's messages again. */
-  private batchOf(c: RoomCarrier, card: AccessCard, words: readonly string[] = card.words): RoomLine[] {
+  /** A card's words as the person's messages again, each in its own thread. */
+  private batchOf(c: RoomCarrier, card: AccessCard): RoomLine[] {
     const authorId = c.kind === 'telegram' && /^tg:\d+$/.test(card.person) ? Number(card.person.slice(3)) : 0;
     const lang = keptLang(card);
-    return words.map((text) => ({ authorId, author: card.personLabel, text, personId: card.person, lang, ...(card.thread ? { thread: card.thread } : {}), ...(card.msgId ? { msgId: card.msgId } : {}) }));
+    return placesOf(card).map(({ thread, msgId }, i) => ({ authorId, author: card.personLabel, text: card.words[i], personId: card.person, lang, ...(thread ? { thread } : {}), ...(msgId ? { msgId } : {}) }));
   }
 
   /** What the room gets once the owner answered (in the room's turn order). */
-  private async afterAnswer(c: RoomCarrier, card: AccessCard, choice: CardChoice): Promise<void> {
+  private async afterAnswer(c: RoomCarrier, card: AccessCard, choice: CardChoice, job = false): Promise<void> {
     if (!c.live()) return;
     const lang = keptLang(card);
     if (card.card === 'draft') {
@@ -1222,33 +1320,59 @@ export class RoomRunner {
       else await c.line(roomSays(lang).cannotShare, card.thread);
       return;
     }
+    if (oneThread(card)) { await this.answerWords(c, card, choice, job); return; }
+    // Words that joined from another thread are a message of their own there: judged again in it, and
+    // they take nothing from this press or its job.
+    const here = placesOf(card)[0].thread;
+    await this.answerWords(c, sliceCard(card, (t) => t === here), choice, job, false);
+    await this.inOtherThreads(c, card, here);
+  }
+
+  /** A card's words from other threads than `here`, each thread's judged on its own. */
+  private async inOtherThreads(c: RoomCarrier, card: AccessCard, here: string | undefined): Promise<void> {
+    for (const thread of new Set(placesOf(card).map((x) => x.thread).filter((t) => t !== here))) {
+      const part = sliceCard(card, (t) => t === thread);
+      const now = await this.personNow(c, card.person);
+      if (now.status !== 'allowed') return;
+      await this.dispatch(c, card.person, this.batchOf(c, part), now, await this.scopeOf(card.personLabel, now, cardWords(part), this.jobsOf(c, card.person, thread)), null);
+    }
+  }
+
+  /** The words of one thread, by his answer. `checked`: the card's check is about exactly these. */
+  private async answerWords(c: RoomCarrier, card: AccessCard, choice: CardChoice, job: boolean, checked = true): Promise<void> {
     const p = await this.personNow(c, card.person);
     const batch = this.batchOf(c, card);
+    const jobs = () => this.jobsOf(c, card.person, card.thread);
     const topic = choice === 'once' ? { topic: card.topic || 'bu soru' } : {};
     // His press approves only the words the card was opened with, and only as far as he could read
     // them (the Mac shows all, the phone cuts a long message). Words the person added while it waited
     // (joined onto the card, never onto its Telegram copy) get none: a request in what he did not
     // see reaches the Super only by his grants or its own card.
     const whole = card.answered?.via !== 'telegram' || accessShowsWhole(card.words[0]);
-    const seen = whole && card.words.length <= 1;
+    const seen = whole && checked && card.words.length <= 1;
+    // His press covers the job when the copy he pressed said so and showed him its words; "I'll write
+    // it" opens none: his rule decides what comes next (D12).
+    const opens = job && whole && choice !== 'typed' ? { job: true as const } : {};
     if (seen && choice !== 'typed') {
-      await this.dispatch(c, card.person, batch, p, { kind: card.kind, topic: card.topic, verdict: 'inside', check: card.check }, null, { once: onceOf(card.check), ...topic });
+      await this.dispatch(c, card.person, batch, p, { kind: card.kind, topic: card.topic, verdict: 'inside', check: card.check, ...(card.of ? { job: card.of } : {}) }, null, { once: onceOf(card.check), ...topic, ...opens });
       return;
     }
-    const all = await this.scopeOf(card.personLabel, p, cardWords(card));
+    const all = await this.scopeOf(card.personLabel, p, cardWords(card), jobs());
     // "Kendim yazayım": the question is judged again against the line he wrote; when his line
     // covers it (and the card showed every word), his press was the yes for it.
     if (seen) { await this.dispatch(c, card.person, batch, p, all, null, all.verdict === 'inside' ? { once: onceOf(all.check) } : undefined); return; }
-    if (all.verdict === 'inside' || choice === 'typed') { await this.dispatch(c, card.person, batch, p, all, null); return; }
+    if ((all.verdict === 'inside' && !opens.job) || choice === 'typed') { await this.dispatch(c, card.person, batch, p, all, null); return; }
     // The first words go by his press, the ones that joined are asked about on their own. Cut on the
     // phone, his press opens only the domains the card named.
     const rest = card.words.slice(1);
-    const first = rest.length ? await this.scopeOf(card.personLabel, p, cardWords({ ...card, words: card.words.slice(0, 1) })) : all;
+    const one = sliceCard(card, (_t, i) => i === 0);
+    const first = rest.length ? await this.scopeOf(card.personLabel, p, cardWords(one), jobs()) : all;
     const once = onceOf(first.check).filter((d) => whole || (isGrantId(d) && cardAboutIds(card, null).includes(d)));
-    await this.dispatch(c, card.person, this.batchOf(c, card, card.words.slice(0, 1)), p, first, null, { once, ...(choice === 'once' ? { topic: first.topic || 'bu soru' } : {}), ...(whole ? {} : { unseen: true as const }) });
+    await this.dispatch(c, card.person, this.batchOf(c, one), p, first, null, { once, ...(choice === 'once' ? { topic: first.topic || 'bu soru' } : {}), ...(whole ? {} : { unseen: true as const }), ...opens });
     if (!rest.length) return;
     const now = await this.personNow(c, card.person);
-    await this.dispatch(c, card.person, this.batchOf(c, card, rest), now, await this.scopeOf(card.personLabel, now, cardWords({ ...card, words: rest })), null);
+    const more = sliceCard(card, (_t, i) => i > 0);
+    await this.dispatch(c, card.person, this.batchOf(c, more), now, await this.scopeOf(card.personLabel, now, cardWords(more), jobs()), null);
   }
 
   /** The files a draft names, read now by the file rule; the reason when the rule refuses them. */
@@ -1275,6 +1399,7 @@ export class RoomRunner {
       const now = readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home);
       const cur = now.requests.find((q) => q.id === card.requestId);
       if (cur && cur.status !== 'done') { cur.status = 'done'; cur.words = ''; delete cur.context; writeRoom(c.agent.scope, c.agent.target, now, this.hub.home); }
+      if (cur && parts[0]) this.touchJob(c, cur, card.draft);
       await this.promoteHeld(c);
     }
     if (parts.some((x) => !x)) {
@@ -1299,12 +1424,31 @@ export class RoomRunner {
     }
   }
 
+  /**
+   * After the Slack team's start opened a row (izin-varsayilan C5): what waits for each member of it goes
+   * on as after a grant of their own. Somebody Slack was never asked about, or not lately, is looked up first.
+   */
+  async recheckTeam(scope: string, startId: string): Promise<void> {
+    const team = workspaceOf(startId);
+    const c = [...this.registry.all()].find((x) => x.agent.scope === scope && x.memberOf);
+    for (const p of Object.values(readAccess(scope, this.hub.home).store.people)) {
+      if (workspaceOf(p.id) !== team || isStartId(p.id)) continue;
+      if (c && !isMember(p, this.hub.now())) {
+        const member = await c.memberOf!(p.id).catch(() => undefined);
+        if (member !== undefined) try { writeAccess(scope, { op: 'seen', person: p.id, label: p.label, carrier: p.carrier, where: '', member }, { owner: false, via: 'observed' }, this.hub.home, this.hub.now()); } catch { /* asked as before */ }
+      }
+      this.recheckPerson(scope, p.id);
+    }
+  }
+
   private async recheckRoom(c: RoomCarrier, personId: string): Promise<void> {
     if (!c.live()) return;
     const scope = c.agent.scope;
     for (const card of openCards(scope, this.hub.home, { bot: c.agent.key, room: c.key, person: personId })) {
       // He is writing the rule for it right now, or it is a request (below).
-      if (card.card === 'request' || (card.capture ?? 0) > this.hub.now() || !covers(card.check, this.personAt(scope, personId), card.onceDomains)) continue;
+      if (card.card === 'request' || (card.capture ?? 0) > this.hub.now()) continue;
+      const opens = this.draftOpens(c, card)?.();
+      if (!covers(card.check, this.personAt(scope, personId), opens ?? card.onceDomains, !!opens)) continue;
       if (card.card === 'draft') await this.releaseDraft(c, card.id);
       else await this.releaseQuestion(c, card);
     }
@@ -1317,7 +1461,7 @@ export class RoomRunner {
     const scope = c.agent.scope;
     const words = cardWords(card);
     const p = this.personAt(scope, card.person);
-    const scoped: Scoped = card.check.of === checkOf(words, p.lines) ? { kind: card.kind, topic: card.topic, verdict: 'inside', check: card.check } : await this.scopeOf(card.personLabel, p, words);
+    const scoped: Scoped = card.check.of === checkOf(words, p.lines) ? { kind: card.kind, topic: card.topic, verdict: 'inside', check: card.check, ...(card.of ? { job: card.of } : {}) } : await this.scopeOf(card.personLabel, p, words, oneThread(card) ? this.jobsOf(c, card.person, card.thread) : []);
     const now = this.personAt(scope, card.person);
     if (!covers(scoped.check, now) || typedLines(p) !== typedLines(now)) {
       updateCard(scope, card.id, (x) => { if (!x.answered && x.words.length === card.words.length) x.check = scoped.check; }, this.hub.home);
@@ -1326,7 +1470,8 @@ export class RoomRunner {
     const done = claimCard(scope, card.id, 'once', 'grant', this.hub.home, this.hub.now());
     if (!done) return;
     await this.closeCopy(done, ROOM_LINES[this.cardLang(done)].byGrant);
-    await this.dispatch(c, done.person, this.batchOf(c, done), now, { ...scoped, verdict: 'inside' }, null);
+    if (oneThread(done)) { await this.dispatch(c, done.person, this.batchOf(c, done), now, { ...scoped, verdict: 'inside' }, null); return; }
+    await this.inOtherThreads(c, done, '');
   }
 
   /** A draft without his press on it: its files read now, all of it checked again, and exactly those
@@ -1338,7 +1483,7 @@ export class RoomRunner {
     const files = card.files?.length ? await this.draftFiles(c, card) : null;
     if (files && !files.ok) return false;
     const v = await this.judgeAnswer(c, {
-      personId: card.person, label: card.personLabel, words: card.words.join('\n'), say: card.draft ?? '', spoken: card.voice ?? null, once: card.onceDomains,
+      personId: card.person, label: card.personLabel, words: card.words.join('\n'), say: card.draft ?? '', spoken: card.voice ?? null, once: card.onceDomains, opens: this.draftOpens(c, card),
       ...(files?.ok ? { files: files.files.map((f) => ({ name: f.file.name, data: f.file.data })) } : {}), ...(card.once ? { topic: card.once } : {}),
     });
     if (v.to !== 'send') {
@@ -1356,9 +1501,12 @@ export class RoomRunner {
   private async goOn(c: RoomCarrier, personId?: string): Promise<void> {
     const list = () => readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home).requests;
     for (const q of list()) {
-      if ((q.status !== 'open' && q.status !== 'held') || q.own || this.inFlight.has(q.id) || this.hub.now() - q.at > FOLLOW_UP_KEEP_MS) continue;
+      if ((q.status !== 'open' && q.status !== 'held') || q.own || this.inFlight.has(q.id) || this.expired(c, q) || this.beforeItsJob(c, q)) continue;
       const person = this.personOf(q);
-      if ((personId && person !== personId) || (!q.yes && !covers(q.check ?? failedCheck(), this.personAt(c.agent.scope, person)))) continue;
+      if (personId && person !== personId) continue;
+      const p = this.personAt(c.agent.scope, person);
+      const opens = this.opensFor(c, q, p);
+      if (!q.yes && !covers(q.check ?? failedCheck(), p) && !(opens && covers(q.check ?? failedCheck(), p, opens, true))) continue;
       this.inFlight.add(q.id);
       let yes = false;
       try { yes = await this.allowed(c, q.id); } catch { /* it stays */ } finally { this.inFlight.delete(q.id); }
@@ -1373,6 +1521,7 @@ export class RoomRunner {
   resumeRooms(kind: CarrierKind): void {
     for (const c of [...this.registry.all()]) {
       if (c.kind !== kind || !c.live()) continue;
+      this.forgetOldJobs(c);
       const { requests } = readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home);
       const head = requests.find((q) => q.status === 'open' && waitsOnOwner(q));
       const unseen = !!head && head.cardMessageId === undefined && !this.offered(c, head.id);
@@ -1409,6 +1558,119 @@ export class RoomRunner {
     return readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home).requests.find((q) => q.id === id);
   }
 
+  // ── One job of one person in one thread (izin-varsayilan C6, C8, C9) ──
+
+  /** The request whose job this one belongs to: itself, or the one it continues, which must be of the
+   *  same person and thread (of the same agent: it is the same record). */
+  private rootOf(c: RoomCarrier, req: Pick<RoomRequest, 'id' | 'of' | 'thread' | 'personId' | 'authorId'>): RoomRequest | undefined {
+    const root = this.requestAt(c, req.of ?? req.id);
+    if (!root?.job || root.own) return undefined;
+    return root.thread === req.thread && this.personOf(root) === this.personOf(req) ? root : undefined;
+  }
+
+  /** What its job opens for the words of a request that continues one; null: nothing. */
+  private opensFor(c: RoomCarrier, req: RoomRequest, p: PersonNow): MessageDomain[] | null {
+    return req.of ? jobOpens(this.rootOf(c, req), p, 'message', this.hub.now()) : null;
+  }
+
+  /** Does the yes of a request still stand, its job read now? */
+  private stands(c: RoomCarrier, req: RoomRequest, p: PersonNow): boolean {
+    return yesStands(req, p, this.opensFor(c, req, p));
+  }
+
+  /** What an answer of a job with his yes may carry, read when it is asked; undefined: the job never had
+   *  one (or it is no job), and his grants and the request's own press decide as before. Once it is over it
+   *  opens nothing, and the request's own press does not come back. */
+  private answerOpens(c: RoomCarrier, req: RoomRequest): (() => MessageDomain[] | null) | undefined {
+    if (!this.rootOf(c, req)?.job?.yes) return undefined;
+    return () => jobOpens(this.rootOf(c, req), this.personAt(c.agent.scope, this.personOf(req)), 'answer', this.hub.now());
+  }
+
+  private draftOpens(c: RoomCarrier, card: AccessCard): (() => MessageDomain[] | null) | undefined {
+    const req = card.requestId ? this.requestAt(c, card.requestId) : undefined;
+    return req ? this.answerOpens(c, req) : undefined;
+  }
+
+  /** What continues a job never reaches the agent before the job itself did; one he pressed does. */
+  private beforeItsJob(c: RoomCarrier, req: RoomRequest): boolean {
+    const root = req.of && req.yes?.basis !== 'press' ? this.rootOf(c, req) : undefined;
+    return !!root && (root.status === 'open' || root.status === 'held');
+  }
+
+  /** The last moment of a request: of its job, when it has one. */
+  private lastAt(c: RoomCarrier, req: RoomRequest): number {
+    return Math.max(req.at, this.rootOf(c, req)?.job?.touched ?? 0);
+  }
+
+  private expired(c: RoomCarrier, req: RoomRequest): boolean {
+    return this.hub.now() - this.lastAt(c, req) > FOLLOW_UP_KEEP_MS;
+  }
+
+  /** THE writer of a job's yes (C9): his press on a card that said so, with what that card named. */
+  private openJob(c: RoomCarrier, req: RoomRequest, check: Check): void {
+    const root = this.rootOf(c, req);
+    if (!root) return;
+    const p = this.personAt(c.agent.scope, this.personOf(req));
+    this.patchRequest(c, root.id, (q) => {
+      const job = withJobYes(q as JobRoot, check, p, this.hub.now());
+      // Its words went when it ended: the ones he said yes to now are the job's.
+      if (job) q.job = { ...job, asked: job.asked || cutText(req.words) };
+    });
+    // What else of it waits (another draft, words behind this card) goes on too, each checked again.
+    this.recheckPerson(c.agent.scope, this.personOf(req));
+  }
+
+  /** Something was written in a job: its clock, and what the agent last answered in it. */
+  private touchJob(c: RoomCarrier, req: RoomRequest, answer?: string): void {
+    const root = this.rootOf(c, req);
+    if (root) this.patchRequest(c, root.id, (q) => { if (q.job) q.job = { ...q.job, touched: this.hub.now(), ...(answer?.trim() ? { last: cutText(answer.trim()) } : {}) }; });
+  }
+
+  /** His Decline of one request: what continues a waiting job goes with it; a continuation ends its job. */
+  private endedBy(c: RoomCarrier, req: RoomRequest): void {
+    const root = req.of ? this.rootOf(c, req) : undefined;
+    if (root) this.patchRequest(c, root.id, endJob(this.hub.now()));
+    if (req.job) this.closeWaiting(c, req.id);
+  }
+
+  /** The requests that continue a job which never went close with it, their words not kept. */
+  private closeWaiting(c: RoomCarrier, rootId: string): void {
+    for (const q of readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home).requests) {
+      if (q.of === rootId && (q.status === 'open' || q.status === 'held')) this.closeRequest(c, q.id);
+    }
+  }
+
+  /** "Stop answering" and "Forget": every job of this person is over, its words not kept (C6). */
+  endJobs(scope: string, personId: string): void {
+    for (const c of [...this.registry.all()]) {
+      if (c.agent.scope !== scope) continue;
+      const record = readRoom(scope, c.agent.target, c.key, this.hub.home);
+      const theirs = record.requests.filter((q) => q.job && this.personOf(q) === personId);
+      if (!theirs.length) continue;
+      theirs.forEach(endJob(this.hub.now()));
+      writeRoom(scope, c.agent.target, record, this.hub.home);
+    }
+  }
+
+  /** The words of a job nobody wrote in for three days are not kept. */
+  private forgetOldJobs(c: RoomCarrier): void {
+    const record = readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home);
+    const old = record.requests.filter((q) => q.job && (q.job.asked || q.job.last) && this.hub.now() - q.job.touched > JOB_KEEP_MS);
+    if (!old.length) return;
+    old.forEach(dropJobWords);
+    writeRoom(c.agent.scope, c.agent.target, record, this.hub.home);
+  }
+
+  /** The delivered requests of one job that one answer settles: it and those asked before it. */
+  settledBy(requestId: string): string[] {
+    const found = this.registry.findRequest(requestId, this.hub.home);
+    const root = found ? this.rootOf(found.carrier, found.req) : undefined;
+    if (!found || !root) return [requestId];
+    const all = readRoom(found.carrier.agent.scope, found.carrier.agent.target, found.carrier.key, this.hub.home).requests;
+    const upTo = all.findIndex((q) => q.id === requestId);
+    return all.slice(0, upTo + 1).filter((q) => q.id === root.id || q.of === root.id).map((q) => q.id);
+  }
+
   /** One request changed in place, on the record as it is now. False when it is gone. */
   private patchRequest(c: RoomCarrier, id: string, patch: (q: RoomRequest) => void): boolean {
     const record = readRoom(c.agent.scope, c.agent.target, c.key, this.hub.home);
@@ -1421,13 +1683,13 @@ export class RoomRunner {
 
   /** A request that goes nowhere any more: closed, its words not kept. */
   private closeRequest(c: RoomCarrier, id: string): void {
-    this.patchRequest(c, id, (q) => { q.status = 'refused'; q.words = ''; delete q.context; delete q.ownWords; delete q.yes; });
+    this.patchRequest(c, id, (q) => { q.status = 'refused'; q.words = ''; delete q.context; delete q.ownWords; delete q.yes; delete q.job; });
   }
 
   /** What his typed lines say yes with: the ids a `line` yes rests on. */
   private lineYes(p: PersonNow): Yes | undefined {
     const lines = p.lines.filter((l) => l.kind === 'grant').map((l) => l.id);
-    return lines.length ? { basis: 'line', at: Date.now(), lines } : undefined;
+    return lines.length ? { basis: 'line', at: this.hub.now(), lines } : undefined;
   }
 
   /**
@@ -1456,9 +1718,15 @@ export class RoomRunner {
     const personId = last.personId ?? tgPerson(last.authorId);
     const press = grant?.press?.unseen ? undefined : grant?.press;
     let asker = !own && grant ? await this.personNow(c, personId) : null;
+    const root = grant?.of && !own ? this.rootOf(c, { id: grant.of, of: grant.of, thread, personId, authorId: last.authorId }) : undefined;
+    // What the job it continues opens for these words, by his press or his standing permission.
+    const inJob = (check: Check, p: PersonNow): boolean => {
+      const opens = root ? jobOpens(this.requestAt(c, root.id), p, 'message', this.hub.now()) : null;
+      return !!opens && covers(check, p, opens, true);
+    };
     // A check stands only for the typed lines it read. The room agent worked since: one of them
     // removed, or a "never" written meanwhile, and the words are judged once more.
-    if (asker && grant && !press && (grant.line || covers(grant.check, asker)) && grant.check.of !== checkOf(words, asker.lines)) {
+    if (asker && grant && !press && (grant.line || covers(grant.check, asker) || inJob(grant.check, asker)) && grant.check.of !== checkOf(words, asker.lines)) {
       const s = await this.scopeOf(last.author, asker, words);
       const now = this.personAt(ab.scope, personId);
       if (now.status === 'silent' || now.since === null) return;
@@ -1466,11 +1734,15 @@ export class RoomRunner {
       grant = { check: same ? s.check : failedCheck(), line: same && s.kind === 'info' && s.verdict === 'inside' };
       asker = now;
     }
-    const yes: Yes | undefined = !asker || !grant || asker.status !== 'allowed' ? undefined
-      : press ? { basis: 'press', at: Date.now() }
-        : covers(grant.check, asker) ? { basis: 'grant', at: Date.now() }
-          : grant.line ? this.lineYes(asker) : undefined;
     const record = readRoom(ab.scope, ab.target, c.key, this.hub.home);
+    const its = root && record.requests.find((q) => q.id === root.id);
+    // The job itself has not reached the agent yet: what continues it waits for that, whoever let it go.
+    const early = !!its && !press && (its.status === 'open' || its.status === 'held');
+    const at = this.hub.now();
+    const yes: Yes | undefined = !asker || !grant || asker.status !== 'allowed' || (early && !its.yes) ? undefined
+      : press ? { basis: 'press', at }
+        : covers(grant.check, asker) ? { basis: 'grant', at }
+          : (grant.line ? this.lineYes(asker) : undefined) ?? (inJob(grant.check, asker) ? { basis: 'job', at } : undefined);
     // D9: a member's request waits behind every one not yet answered (open or held), in order;
     // one the owner already said yes to waits on nobody.
     const held = !own && !yes && record.requests.some(waitsOnOwner);
@@ -1497,6 +1769,8 @@ export class RoomRunner {
     // The files the batch's messages carried, by id: what `super room file` may fetch for it.
     const files = batch.flatMap((l) => l.files ?? []);
     if (files.length) req.files = files;
+    // It continues a job, or starts one of its own: Slack threads only, never the owner's own (C6).
+    if (its?.job) { req.of = its.id; its.job.touched = at; } else if (!own && c.kind === 'slack' && thread) req.job = { asked: cutText(words), touched: at };
     if (!own) {
       req.check = grant?.check ?? failedCheck();
       // His standing yes: written only here, by the test above, never by a judge or a room agent.
@@ -1509,8 +1783,10 @@ export class RoomRunner {
     // An own request left open by a restart mid-delivery has nobody to close it: it goes too.
     // An answered request stays FOLLOW_UP_KEEP_MS (its words are already gone): a later result of
     // the same job ("I'll tell you when it is done") still lands in its thread.
-    const keepFrom = this.hub.now() - FOLLOW_UP_KEEP_MS;
-    record.requests = [...record.requests.filter((q) => (q.status !== 'done' || q.at >= keepFrom) && q.status !== 'refused' && !(q.own && q.status === 'open' && !this.inFlight.has(q.id))), req];
+    const keepFrom = at - FOLLOW_UP_KEEP_MS;
+    for (const q of record.requests) if (q.job && q.job.touched < keepFrom) dropJobWords(q);
+    const lastOf = (q: RoomRequest): number => Math.max(q.at, (q.of ? record.requests.find((x) => x.id === q.of) : q)?.job?.touched ?? 0);
+    record.requests = [...record.requests.filter((q) => (q.status !== 'done' || lastOf(q) >= keepFrom) && q.status !== 'refused' && !(q.own && q.status === 'open' && !this.inFlight.has(q.id))), req];
     writeRoom(ab.scope, ab.target, record, this.hub.home);
     if (own) {
       // In flight from here: no re-offer sends a card for it while it is delivered.
@@ -1521,8 +1797,10 @@ export class RoomRunner {
       if (last.late) void Promise.all([last.late, turn]).then(([files]) => ab.enqueue(() => this.deliverLate(c, req.id, files, !!ownWords))).catch(() => undefined);
       return;
     }
-    // No card: the room hears it started, the owner only hears what started and why.
-    if (yes) { this.start(c, req.id); return; }
+    if (yes && press?.job) this.openJob(c, req, req.check ?? failedCheck());
+    // No card: the room hears it started, the owner only hears what started and why. What waits for its
+    // job goes when that reached the agent (`delivered`).
+    if (yes) { if (!early) this.start(c, req.id); return; }
     if (held) {
       await c.line(unanswered ? roomSays(lang).passedOn(owner, !!thread) : roomSays(lang).heldBehind, thread);
       // The one ahead may have lost its card (a restart, a failed send): it is offered again.
@@ -1621,7 +1899,7 @@ export class RoomRunner {
       person: req.personId ?? tgPerson(req.authorId), personLabel: req.authorLabel, isNew: false, firstInRoom: false,
       words: [req.words], topic: '', kind: 'change', summary: req.summary, requestId: req.id, wordsHash: requestHash(req),
       check: req.check ?? failedCheck(), grants: req.grants ?? [], refuses: [],
-      ...(req.thread ? { thread: req.thread } : {}), at: this.hub.now(),
+      ...(req.thread ? { thread: req.thread } : {}), ...(this.rootOf(c, req) ? { job: true as const } : {}), at: this.hub.now(),
     };
     putCard(scope, card, this.hub.home);
     await this.sendCopy(c.agent, card);
@@ -1645,26 +1923,31 @@ export class RoomRunner {
     if (!card) return { ok: false, error: 'stale' };
     const label = choice === 'always' ? alwaysDoLabel(grants, his) : CHOICE_LABELS[his][choice];
     if (choice === 'reject') {
+      this.endedBy(c, req);
       this.closeRequest(c, req.id);
       if (via === 'mac') await this.closeCopy(card, `✓ ${label} (Mac)`);
       await c.line(roomSays(keptLang(req)).refused(await c.agent.ownerName()), req.thread);
       await this.promoteHeld(c);
       return { ok: true, label };
     }
-    this.approve(c, req.id);
+    this.answeredHim(scope, card);
+    this.approve(c, req.id, shown?.job === true);
     if (choice === 'always') this.recheckPerson(scope, card.person);
     if (via === 'mac') await this.closeCopy(card, `✓ ${label} (Mac)`);
     return { ok: true, label };
   }
 
   /** G0: his press on the card that showed these words, written only by the two card handlers; it
-   *  opens what they name for this one request, and the request goes. */
-  private approve(c: RoomCarrier, requestId: string): void {
+   *  opens what they name for this one request, or for the whole of its job when the copy he pressed
+   *  said so, and the request goes. */
+  private approve(c: RoomCarrier, requestId: string, job = false): void {
     this.patchRequest(c, requestId, (q) => {
-      q.yes = { basis: 'press', at: Date.now(), card: true };
+      q.yes = { basis: 'press', at: this.hub.now(), card: true };
       const once = onceOf(q.check ?? failedCheck());
       if (once.length) q.once = once; else delete q.once;
     });
+    const req = job ? this.requestAt(c, requestId) : undefined;
+    if (req) this.openJob(c, req, req.check ?? failedCheck());
     this.start(c, requestId);
   }
 
@@ -1748,20 +2031,29 @@ export class RoomRunner {
     if (!req || req.own || (req.status !== 'open' && req.status !== 'held')) return false;
     const person = this.personOf(req);
     const p = await this.personNow(c, person);
+    if (this.beforeItsJob(c, req)) return false;
+    const inJob = (check: Check, now: PersonNow): boolean => {
+      const opens = this.opensFor(c, req, now);
+      return !!opens && covers(check, now, opens, true);
+    };
     const give = (yes: Yes): boolean => this.patchRequest(c, id, (q) => { q.yes = yes; q.status = 'open'; });
-    if (yesStands(req, p)) return req.status === 'open' ? true : give(req.yes!);
+    if (this.stands(c, req, p)) return req.status === 'open' ? true : give(req.yes!);
     if (p.status !== 'allowed' || p.since === null || req.yes?.basis === 'press') return false;
     const check = req.check ?? failedCheck();
     const line = req.yes?.basis === 'line';
-    if (!covers(check, p) && !line) return false;
-    if (covers(check, p) && check.of === checkOf(req.words, p.lines)) return give({ basis: 'grant', at: Date.now() });
+    if (!covers(check, p) && !line && !inJob(check, p)) return false;
+    if (check.of === checkOf(req.words, p.lines)) {
+      if (covers(check, p)) return give({ basis: 'grant', at: this.hub.now() });
+      if (inJob(check, p)) return give({ basis: 'job', at: this.hub.now() });
+    }
     const s = await this.scopeOf(req.authorLabel, p, req.words);
     const now = this.personAt(scope, person);
     const cur = this.requestAt(c, id);
     if (!cur || (cur.status !== 'open' && cur.status !== 'held')) return false;
     if (typedLines(p) !== typedLines(now)) return false;
     this.patchRequest(c, id, (q) => { q.check = s.check; const { grants } = this.listsFor(c, person, s.check, now); if (grants.length) q.grants = grants; else delete q.grants; });
-    if (covers(s.check, now)) return give({ basis: 'grant', at: Date.now() });
+    if (covers(s.check, now)) return give({ basis: 'grant', at: this.hub.now() });
+    if (inJob(s.check, now)) return give({ basis: 'job', at: this.hub.now() });
     const again = line && now.status === 'allowed' && s.kind === 'info' && s.verdict === 'inside' ? this.lineYes(now) : undefined;
     return again ? give(again) : false;
   }
@@ -1814,16 +2106,22 @@ export class RoomRunner {
         return;
       }
       const session = await ab.session();
+      const p = this.personAt(ab.scope, this.personOf(req));
+      const root = this.rootOf(c, req);
+      // What this answer may carry beside the person's lines: the job's, else the request's own press.
+      const opens = this.answerOpens(c, req)?.()?.filter((d) => !reaches(p, d));
+      const once = opens ? [...opens.filter(isDomainId).map((d) => domainNames([d], 'tr')), ...(opens.includes('other') ? ['bunlara girmeyen iş konuları'] : [])].join(' + ')
+        : domainNames((req.once ?? []).map((d): GrantId => (d === 'other' ? 'all' : d as GrantId)), 'tr');
       const text = approvedTurnText({
         group: title, author: req.authorLabel, owner, requestId: req.id, words: req.words, summary: req.summary,
-        lines: writerLines(this.personAt(ab.scope, this.personOf(req))), pressed: req.yes.basis === 'press',
-        ...(req.once?.length ? { once: domainNames(req.once.map((d): GrantId => (d === 'other' ? 'all' : d as GrantId)), 'tr') } : {}),
+        lines: writerLines(p), pressed: req.yes.basis === 'press',
+        ...(once ? { once } : {}), ...(opens ? { job: true } : {}), ...(req.of && root ? { continues: root.id } : {}),
         ...(c.kind === 'slack' ? { slack: true, channel: String(c.key).slice('slack-'.length) } : {}),
         ...(req.context ? { context: req.context } : {}), ...(req.files?.length ? { files: req.files } : {}),
       });
       const still = (): boolean => {
         const q = this.requestAt(c, id);
-        return !!q && q.status === 'open' && c.live() && yesStands(q, this.personAt(ab.scope, this.personOf(q)));
+        return !!q && q.status === 'open' && c.live() && this.stands(c, q, this.personAt(ab.scope, this.personOf(q)));
       };
       const ok = session ? await ab.deliver(session, text, req.id, null, undefined, { still }) : false;
       if (ok) { await this.delivered(c, req, owner, done); return; }
@@ -1835,6 +2133,7 @@ export class RoomRunner {
     const req = this.requestAt(c, id);
     if (!req || req.status !== 'open' || !c.live()) return;
     this.closeRequest(c, id);
+    this.closeWaiting(c, id);
     done();
     await c.line(roomSays(keptLang(req)).notReached, req.thread);
     await ab.notice('warn', (await this.ownerSays(ab)).requestLost(oneLine(req.authorLabel), oneLine(c.title() ?? '')), 'lost').catch(() => undefined);
@@ -1851,12 +2150,14 @@ export class RoomRunner {
     const title = c.title() ?? '';
     if (sup) await superRoomAsked(sup.root, sup.id, { request: req.id, room: title, gist: `${oneLine(title)} · ${oneLine(req.authorLabel)}: ${oneLine(req.summary === '—' ? req.words : req.summary, 200)}` });
     if (!req.started) await this.sayStarted(c, req, owner);
-    // No card went for it: he hears once what started and why.
-    if (req.yes && req.yes.basis !== 'press') {
+    // No card went for it: he hears once what started and why; what continues a job is no news.
+    if (req.yes && req.yes.basis !== 'press' && !req.of) {
       const his = await ownerLangOf(ab.superRef());
       await ab.notice('info', ROOM_LINES[his].grantedRequest(oneLine(req.authorLabel), oneLine(title), this.whyAllowed(c, req, his), req.summary === '—' ? oneLine(req.words, 200) : req.summary), 'quiet').catch(() => undefined);
     }
     done();
+    // What was written about this job meanwhile goes after it, whoever else waits.
+    if (req.job) await this.goOn(c, this.personOf(req));
     // The next waiting request is asked now (D9), never left behind a later one.
     await this.promoteHeld(c);
   }
@@ -1865,15 +2166,17 @@ export class RoomRunner {
   private whyAllowed(c: RoomCarrier, req: RoomRequest, lang: RoomLang): string {
     const p = this.personAt(c.agent.scope, this.personOf(req));
     if (req.yes?.basis === 'line') return p.lines.filter((l) => req.yes?.lines?.includes(l.id)).map((l) => `«${oneLine(l.text, 80)}»`).join(', ');
-    if (p.domains.all?.state === 'grant') return domainNames(['all'], lang);
-    return domainNames((req.check?.named ?? []).flatMap((d): GrantId[] => (isGrantId(d) ? [d] : [])), lang);
+    const ids: GrantId[] = p.domains.all?.state === 'grant' ? ['all'] : (req.check?.named ?? []).flatMap((d): GrantId[] => (isGrantId(d) ? [d] : []));
+    return ids.map((d) => `${domainNames([d], lang)}${p.domains[d]?.from === 'team' ? (lang === 'tr' ? ' (Slack ekibi)' : ' (Slack team)') : ''}`).join(' + ');
   }
 
   /** Once per request, the sign placed when the message arrived says it started (`received`). His press on a card is said (the asker waited for it); a question the room agent
-   *  could not answer hears that it was passed on. */
+   *  could not answer hears that it was passed on. What continues a job gets the reaction alone, never
+   *  a line, also when the reaction fails (izin-varsayilan C10). */
   private async sayStarted(c: RoomCarrier, req: RoomRequest, owner: string): Promise<void> {
     this.patchRequest(c, req.id, (q) => { q.started = true; });
     const lang = keptLang(req);
+    if (req.of) { if (req.msgId && !await (this.signs.get(`${this.keyOf(c)}:${req.msgId}`) ?? false)) await c.react(req.msgId).catch(() => false); return; }
     if (req.yes?.card) await c.line(roomSays(lang).approved(owner), req.thread);
     else if (req.unanswered) await c.line(roomSays(lang).passedOn(owner, !!req.thread), req.thread);
     else if (req.msgId) await this.received(c, req);
@@ -1965,7 +2268,7 @@ export class RoomRunner {
     if (!found) return roomRecordHolds(scopeOfContextRoot(root), memberOfSuperId(superId) ?? 'super', requestId, this.hub.home) ? 'wait' : 'gone';
     const { carrier: c, req } = found;
     if (req.superId !== superId || req.status === 'refused') return 'gone';
-    if (this.hub.now() - req.at > FOLLOW_UP_KEEP_MS || c.title() === null) return 'gone';
+    if (this.expired(c, req) || c.title() === null) return 'gone';
     // Silenced since: nobody is reminded to write to that person.
     if (!req.own && req.personId && personOf(c.agent.scope, req.personId, this.hub.home).person?.status === 'silent') return 'gone';
     // `open` / `held`: its turn is being delivered this moment, or it waits on his press.
@@ -1983,7 +2286,7 @@ export class RoomRunner {
     if (!r.ok) return r;
     const { c, req } = r;
     if (req.status !== 'approved' && req.status !== 'done') return { ok: false, status: 409, error: 'not_approved', message: 'the owner has not approved this request' };
-    if (this.hub.now() - req.at > FOLLOW_UP_KEEP_MS) return { ok: false, status: 404, error: 'unknown_request', message: 'no such group request (older than 3 days)' };
+    if (this.expired(c, req)) return { ok: false, status: 404, error: 'unknown_request', message: 'no such group request (older than 3 days)' };
     if (!c.live()) return { ok: false, status: 410, error: 'group_gone', message: 'that group is no longer connected' };
     if (!c.fetchFile) return { ok: false, status: 400, error: 'not_slack', message: 'only a Slack request has files to fetch: a Telegram file arrives with its message, its path is in the turn' };
     const got = await c.fetchFile(fileId, { own: req.own === true, ...(req.thread ? { thread: req.thread } : {}), known: (req.files ?? []).map((f) => f.id), lang: keptLang(req) });
@@ -2011,7 +2314,7 @@ export class RoomRunner {
     // result): the same thread, the same checks, the owner's copy again.
     const followUp = req.status === 'done';
     if (!followUp && req.status !== 'approved') return { ok: false, status: 409, error: 'not_approved', message: 'the owner has not approved this request' };
-    if (followUp && this.hub.now() - req.at > FOLLOW_UP_KEEP_MS) return { ok: false, status: 404, error: 'unknown_request', message: 'no such group request (older than 3 days)' };
+    if (followUp && this.expired(c, req)) return { ok: false, status: 404, error: 'unknown_request', message: 'no such group request (older than 3 days)' };
     // A member's result still waiting on the owner's draft card: no follow-up gets around it.
     if (followUp && !req.own && openCards(ab.scope, this.hub.home, { card: 'draft', requestId }).length > 0) {
       return { ok: false, status: 409, error: 'already_said', message: 'its result waits on the owner\'s draft card' };
@@ -2030,13 +2333,14 @@ export class RoomRunner {
       this.saying.add(requestId);
       try {
         const personId = this.personOf(req);
-        const press: Pressed | undefined = req.yes?.basis === 'press' && yesStands(req, this.personAt(ab.scope, personId)) ? { once: req.once ?? [] } : undefined;
-        const v = await this.judgeAnswer(c, { personId, label: req.authorLabel, words: req.words, say, spoken, files: files.files.map((f) => ({ name: f.file.name, data: f.file.data })), once: press?.once });
+        const press: Pressed | undefined = req.yes?.basis === 'press' && this.stands(c, req, this.personAt(ab.scope, personId)) ? { once: req.once ?? [] } : undefined;
+        const opens = this.answerOpens(c, req);
+        const v = await this.judgeAnswer(c, { personId, label: req.authorLabel, words: req.words, say, spoken, files: files.files.map((f) => ({ name: f.file.name, data: f.file.data })), once: press?.once, ...(opens ? { opens } : {}) });
         if (v.to === 'gone') return { ok: false, status: 409, error: 'not_allowed', message: 'the owner no longer allows answers to this person: nothing was sent, write nothing more to them' };
         if (v.to === 'card') {
           await this.openDraft(c, {
             personId, label: req.authorLabel, words: [req.words], draft: say, why: v.why, check: v.check, lang: keptLang(req), requestId,
-            files: files.files.map((f) => f.path), voice: spoken, ...(press ? { press } : {}), ...(req.thread ? { thread: req.thread } : {}),
+            files: files.files.map((f) => f.path), voice: spoken, ...(press && !opens ? { press } : {}), ...(req.thread ? { thread: req.thread } : {}),
           });
           this.patchRequest(c, requestId, (q) => { q.status = 'done'; q.words = ''; delete q.context; q.saidHash = sayHash; });
           return { ok: true, group: title, pendingReview: true };
@@ -2088,6 +2392,7 @@ export class RoomRunner {
         else cur.said = [...new Set([...(cur.said ?? []), ...sent])];
         writeRoom(ab.scope, ab.target, now, this.hub.home);
       }
+      if (sent.length) this.touchJob(c, req, sent.includes('text') ? say : undefined);
     } finally { this.saying.delete(requestId); }
     if (!landed.length && !(skipped.length && !notSent.length)) {
       return { ok: false, status: 502, error: 'not_sent', message: `${carrierName(c.kind)} did not take it: ${notSent.map((n) => `${n} (${why[n]})`).join('; ') || 'nothing new to post'}. Say only that part again.` };
