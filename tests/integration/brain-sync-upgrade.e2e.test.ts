@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { existsSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { readBrainLocal, writeBrainLocal } from '../../src/lib/setup-config.js';
@@ -290,15 +290,16 @@ describe('an older version\'s open merge is taken back, and made again', () => {
 
   const STEPS: [string, string, string][] = [
     ['before anything is written', '[ "$sub" = merge-tree ]', ''],
+    ['before the merge ends', '[ "$sub" = read-tree ] && [ "$UNDO" = 2 ]', ''],
     ['before git puts the files back', '[ "$sub" = read-tree ] && [ "$UNDO" = 1 ]', ''],
     ['while git puts them back, one file cut off', '[ "$sub" = read-tree ] && [ "$UNDO" = 1 ]', 'git "$@"; printf "const" > src/clean.ts'],
-    ['with the files back and the merge still open', '[ "$sub" = reset ]', ''],
-    ['with the merge gone and my texts not back yet', '[ "$sub" = reset ]', 'git "$@"'],
+    ['with the files back and the index not yet', '[ "$sub" = reset ]', ''],
+    ['with the index back and my texts not yet', '[ "$sub" = reset ]', 'git "$@"'],
   ];
   it.each(STEPS)('killed %s: the next sync finishes, and there is no second half merge', async (_n, when, act) => {
     const m = await busy();
     const once = join(m.b, '..', 'killed');
-    const fake = fakeGit(`UNDO=0; case "$*" in *submodule.recurse=false*) UNDO=1;; esac\nif ${when} && [ ! -e "${once}" ]; then touch "${once}"; ${act ? `${act}; ` : ''}kill -KILL $PPID; exit 1; fi`);
+    const fake = fakeGit(`UNDO=0; case "$*" in *"read-tree -n"*) UNDO=2;; *submodule.recurse=false*) UNDO=1;; esac\nif ${when} && [ ! -e "${once}" ]; then touch "${once}"; ${act ? `${act}; ` : ''}kill -KILL $PPID; exit 1; fi`);
     const r = cli(m.b, ['brain', 'sync'], fake.env);
     expect([existsSync(once), r.signal], r.out).toEqual([true, 'SIGKILL']);
     write(m.b, 'src/after.ts', 'written after the kill\n');
@@ -348,6 +349,63 @@ describe('an older version\'s open merge is taken back, and made again', () => {
     expect([r.action, read(m.b, CODE), quiet(m.b).mergeHead]).toEqual(['code-conflict', 'in this very moment\n', true]);
     expect((await sync(m.b)).action).toBe('pushed');
     expect([read(m.b, CODE), read(m.b, NEW), read(m.b, `${F}/deep/notes.txt`)]).toEqual(['in this very moment\n', 'untracked\n', 'mine, in the folder\n']);
+  });
+
+  describe('stopped half way, and the next step is not a plain sync', () => {
+    const [ONLY, ADDED] = ['src/team-only.ts', 'src/new-of-a.ts'];
+    async function team(): Promise<Macs> {
+      const m = await twoMacs({ [CLEAN]: long('10'), [ONLY]: long('10'), 'src/ro/x.ts': long('10') });
+      for (const f of [CLEAN, ONLY, 'src/ro/x.ts']) write(m.a, f, long('20 (A)'));
+      write(m.a, ADDED, 'new of A\n');
+      await bothChanged(m, [CODE]);
+      write(m.b, CLEAN, long('10', 'mine'));
+      openOldMerge(m.b, { hours: 72 });
+      return m;
+    }
+    const CUT: Record<string, (m: Macs) => Promise<void>> = {
+      'an editor\'s git holds the index': async (m) => {
+        const [once, lock] = [join(m.b, '..', 'once'), join(m.b, '.git/index.lock')];
+        const fake = fakeGit(`if [ "$sub" = reset ] && [ ! -e "${once}" ]; then touch "${once}" "${lock}"; fi`);
+        fake.on();
+        try { expect((await sync(m.b)).note).toMatch(/only half way.*Run sync again/); } finally { fake.off(); rmSync(lock, { force: true }); }
+      },
+      'a folder git cannot write in': async (m) => {
+        chmodSync(join(m.b, 'src/ro'), 0o555);
+        try { expect((await sync(m.b)).note).toMatch(/only half way.*Run sync again/); } finally { chmodSync(join(m.b, 'src/ro'), 0o755); }
+      },
+      'killed before the reset': async (m) => {
+        const once = join(m.b, '..', 'once');
+        const fake = fakeGit(`if [ "$sub" = reset ] && [ ! -e "${once}" ]; then touch "${once}"; kill -KILL $PPID; exit 1; fi`);
+        expect(cli(m.b, ['brain', 'sync'], fake.env).signal).toBe('SIGKILL');
+      },
+    };
+    const settle = (m: Macs): void => { write(m.b, CODE, code('20 (A) and 30 (B)')); git(m.b, 'add', CODE); };
+    const NEXT: Record<string, (m: Macs) => Promise<unknown>> = {
+      'commits by hand': async (m) => { settle(m); git(m.b, 'commit', '-qm', 'finished by hand'); },
+      'commits everything by hand': async (m) => { settle(m); git(m.b, 'commit', '-qam', 'finished by hand'); },
+      'runs --continue': async (m) => { settle(m); return sync(m.b, 'auto', { continue: true }); },
+    };
+    it.each(Object.keys(CUT).flatMap((c) => Object.keys(NEXT).map((n) => [c, n] as const)))('%s, and the user %s: nothing of the team\'s leaves the branch', async (cut, next) => {
+      const m = await team();
+      await CUT[cut]!(m);
+      expect(quiet(m.b).mergeHead).toBe(false);
+      await NEXT[next]!(m);
+      expect((await sync(m.b)).action).toBe('pushed');
+      expect([remote(m, ONLY), remote(m, 'src/ro/x.ts'), remote(m, ADDED), remote(m, CODE)]).toEqual([long('20 (A)'), long('20 (A)'), 'new of A\n', code('20 (A)')]);
+      expect(remote(m, CLEAN)).toContain("'20 (A)'");
+      expect([read(m.b, ONLY), read(m.b, ADDED), read(m.b, CODE), heldNames(m.b), quiet(m.b)]).toEqual([long('20 (A)'), 'new of A\n', code('20 (A) and 30 (B)'), [CODE], QUIET]);
+    }, 120_000);
+
+    it('cut before the merge ended, and the user finishes it: his result stands', async () => {
+      const m = await busy();
+      // The plan is there and MERGE_HEAD too: what a cut between the two leaves.
+      mkdirSync(join(m.b, '.git/dreamcontext-sync'), { recursive: true });
+      writeFileSync(undo(m), JSON.stringify({ branch: 'main', head: git(m.b, 'rev-parse', 'HEAD').trim(), team: git(m.b, 'rev-parse', 'MERGE_HEAD').trim(), items: [] }));
+      settle(m); write(m.b, NOTE, 'done\n'); write(m.b, JSON_FILE, '{}\n');
+      git(m.b, 'add', '-A'); git(m.b, 'commit', '-qm', 'finished by hand');
+      expect((await sync(m.b)).action).toBe('pushed');
+      expect([read(m.b, CODE), remote(m, CODE), existsSync(undo(m))]).toEqual([code('20 (A) and 30 (B)'), code('20 (A) and 30 (B)'), false]);
+    });
   });
 
   it('a merge I started myself is left alone, also with an old report lying there', async () => {

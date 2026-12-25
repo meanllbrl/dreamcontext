@@ -4,15 +4,18 @@
  *
  *  1. Whatever stands where that merge or the undo writes, and is in neither side's commit, is copied to
  *     `kept/` and read back. When that cannot be shown nothing is undone, and the sync says so.
- *  2. The plan ({@link Undo}) is written whole, then git puts the files back as they were before the
- *     merge. It compares each with what was just copied and refuses one that changed since.
- *  3. The merge ends (`git reset --mixed`: the index and MERGE_HEAD, no file).
- *  4. {@link finishUndo}: what a person wrote goes back over my own version, as an edit like any other.
+ *  2. git says whether it can put the files back as they were before the merge (it compares each with
+ *     what was just copied and refuses one that changed since). Up to here nothing is changed.
+ *  3. The plan ({@link Undo}) is written whole and the merge ends: MERGE_HEAD goes BEFORE any file does.
+ *     A commit somebody makes from a half-way state then has one parent, and the next merge brings
+ *     whatever of the team's it lacks; with MERGE_HEAD it would say the team's text was taken out.
+ *  4. The files go back, then the index.
+ *  5. {@link finishUndo}: what a person wrote goes back over my own version, as an edit like any other.
  *
- * Cut anywhere, the next sync does it again (1 to 3) or finishes it (4) from the plan.
+ * Cut after 3, the next sync does 1, 2, 4 and 5 from the plan; cut before, the merge is open as it was.
  */
 
-import { existsSync, readFileSync, statSync, unlinkSync, utimesSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { hasConflictMarkers, keepBothMarkedSides, validMarkdown } from './auto-merge.js';
 import { GitSyncError } from './git-errors.js';
@@ -38,10 +41,12 @@ function readUndo(contextRoot: string): Undo | null {
   }
 }
 
+const mergeHead = (top: string): string => join(runGit(top, ['rev-parse', '--absolute-git-dir']).trim(), 'MERGE_HEAD');
+
 /** Did an older version's sync open this merge? It wrote its report right after the merge, and never while another was open. */
 export function openedBySync(gitCwd: string, startedAt: unknown): boolean {
   try {
-    const at = statSync(join(runGit(gitCwd, ['rev-parse', '--absolute-git-dir']).trim(), 'MERGE_HEAD')).mtimeMs;
+    const at = statSync(mergeHead(gitCwd)).mtimeMs;
     return typeof startedAt === 'number' && at <= startedAt + 1000;
   } catch { rethrowBroken(); return false; }
 }
@@ -49,12 +54,13 @@ export function openedBySync(gitCwd: string, startedAt: unknown): boolean {
 /** git's own marks name the sides by whatever the merge was called with. */
 const unnamed = (text: string): string => text.replace(/^([<|>]{7,}) .*$/gm, '$1');
 
-/** Steps 1 to 3. THROWS when a text cannot be shown to be safe, or git refuses: the merge is still open then. */
+/** Steps 1 to 4. THROWS when a text cannot be shown to be safe, or git refuses; while MERGE_HEAD is there, nothing was changed. */
 export function undoOldMerge(contextRoot: string, top: string, branch: string): void {
-  const [head, team, before] = [git.revParse(top, 'HEAD'), git.mergeHeadSha(top), readUndo(contextRoot)];
+  const [head, open, before] = [git.revParse(top, 'HEAD'), git.mergeHeadSha(top), readUndo(contextRoot)];
+  const team = open ?? before?.team;
   if (!head || !team) throw new GitSyncError('git does not name the two sides of the open merge');
   if (before && (before.head !== head || before.team !== team)) throw new GitSyncError(`an earlier one on ${before.branch} is not finished yet`);
-  const items = new Map((before?.items ?? []).map((i) => [i.path, i]));
+  const items = new Map((open ? [] : before?.items ?? []).map((i) => [i.path, i]));
 
   // What git makes of the two sides (null: a git too old to say; then every joined text counts as somebody's).
   let made: string | null = null;
@@ -90,7 +96,7 @@ export function undoOldMerge(contextRoot: string, top: string, branch: string): 
     if ((e.kind !== 'file' && e.kind !== 'link') || !sha) throw new GitSyncError(`${p} is a git folder of its own, or changes right now`);
     if ([mine.get(p), theirs.get(p)].some((x) => x?.sha === sha && x.mode === (e.kind === 'link' ? '120000' : e.mode))) continue;
     // Cut while git wrote my version there.
-    if (before && e.kind === 'file' && mine.get(p) && isCutOff(top, join(top, p), e.size, mine.get(p)!.sha)) continue;
+    if (!open && e.kind === 'file' && mine.get(p) && isCutOff(top, join(top, p), e.size, mine.get(p)!.sha)) continue;
     const bytes = e.kind === 'link' ? Buffer.from(e.target) : readFileSync(join(top, p));
     const kept = aside(p, 'undone', bytes);
     const text = bytes.toString('utf-8');
@@ -112,9 +118,12 @@ export function undoOldMerge(contextRoot: string, top: string, branch: string): 
     if (there.size) runGit(top, ['update-index', '--add', '--replace', '-z', '--stdin'], { env, stdin: [...there].map((p) => `${p}\0`).join('') });
     const now = runGit(top, ['write-tree'], { env }).trim();
     for (const [p, e] of treeEntries(top, now, [...there])) if (e?.sha !== shas.get(p)) throw new GitSyncError(`${p} was edited just now`);
+    const back = (...dry: string[]): string => runGit(top, ['-c', 'submodule.recurse=false', 'read-tree', ...dry, '-m', '-u', now, head], { env });
+    back('-n');
     ensureSyncStateDir(contextRoot);
     writeJsonAtomic(undoPath(contextRoot), { branch, head, team, items: [...items.values()] } satisfies Undo);
-    runGit(top, ['-c', 'submodule.recurse=false', 'read-tree', '-m', '-u', now, head], { env });
+    rmSync(mergeHead(top), { force: true });
+    back();
   });
   // One file under two spellings goes with the one git takes away.
   for (const p of names) if (mine.get(p) && onDisk(top, p).kind === 'none') putFile(top, p, entryContent(top, p, mine.get(p)!));
@@ -122,10 +131,19 @@ export function undoOldMerge(contextRoot: string, top: string, branch: string): 
   logSync(contextRoot, `old merge: undone, ${items.size} text${items.size === 1 ? '' : 's'} set aside`);
 }
 
-/** Step 4, once no merge is open. Returns the texts that are only in `kept/` now; null: there was nothing to finish on this branch. */
-export function finishUndo(contextRoot: string, top: string, branch: string): string[] | null {
-  const undo = readUndo(contextRoot);
+/**
+ * Step 5, once no merge is open; `cut`: a run before this one left the plan. Returns the texts that are only in
+ * `kept/` now; null: there was nothing to finish on this branch. THROWS as {@link undoOldMerge} does.
+ */
+export function finishUndo(contextRoot: string, top: string, branch: string, cut: boolean): string[] | null {
+  let undo = readUndo(contextRoot);
   if (!undo || undo.branch !== branch) return null;
+  if (cut) {
+    const now = git.revParse(top, 'HEAD');
+    if (now === undo.head) { undoOldMerge(contextRoot, top, branch); undo = readUndo(contextRoot)!; }
+    // Cut before the merge ended, and somebody finished it: his result stands.
+    else if (now && git.isAncestor(top, undo.team, now)) { unlinkSync(undoPath(contextRoot)); return []; }
+  }
   const was = treeEntries(top, undo.head, undo.items.map((i) => i.path));
   const left: string[] = [];
   for (const i of undo.items) {

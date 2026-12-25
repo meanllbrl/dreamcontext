@@ -777,7 +777,11 @@ async function guardedSync(ctx: Ctx, opts: SyncOptions): Promise<SyncResult> {
 
   if (!d.git.hasMergeHead(gitCwd)) {
     // What a person wrote into a merge that was taken back goes back first, also after a cut run.
-    const left = d.finishUndo(contextRoot, topOf(ctx), ctx.branch);
+    let left: string[] | null;
+    try { left = d.finishUndo(contextRoot, topOf(ctx), ctx.branch, !hasMerge); } catch (err) {
+      rethrowBroken();
+      return undoStopped(ctx, err);
+    }
     if (left) {
       writeBrainLocal(projectRoot, { pendingAgentMerge: false });
       // As after `git merge --abort`: its app pulls end here, before the new merge opens its own.
@@ -1153,6 +1157,14 @@ function mergedNote(merged: string[]): string | undefined {
  */
 export const STALE_OPEN_MERGE_MS = 12 * 60 * 60 * 1000;
 
+/** Stopped after the merge ended: the next sync goes on from the plan, and `brain status` says one waits. */
+function undoStopped(ctx: Ctx, err: unknown): SyncResult {
+  const why = (err as Error).message.split('\n')[0]!;
+  logSync(ctx.contextRoot, `old merge: half taken back: ${why}`);
+  writeBrainLocal(ctx.projectRoot, { pendingAgentMerge: true });
+  return { action: 'already-awaiting-agent', scrub: EMPTY_SCRUB, note: `A team merge an older version left open is taken back only half way (${why}). Every text written into it is safe in _dream_context/state/.brain-merge/kept. Run sync again: it goes on from there.` };
+}
+
 /**
  * A merge an OLDER version left open in the project folder (C12): taken back ({@link undoOldMerge}), and
  * this sync makes it again. Not one opened less than {@link STALE_OPEN_MERGE_MS} ago, unless only
@@ -1172,6 +1184,7 @@ function takeBackOldMerge(ctx: Ctx, report: ConflictReport): SyncResult | null {
   setStage('old merge');
   try { d.undoOldMerge(contextRoot, topOf(ctx), ctx.branch); return null; } catch (err) {
     rethrowBroken();
+    if (!d.git.hasMergeHead(gitCwd)) return undoStopped(ctx, err);
     const why = (err as Error).message.split('\n')[0]!;
     logSync(contextRoot, `old merge: not undone: ${why}`);
     return wait(`A team merge an older version left open could not be taken back safely, so nothing was changed (${why}). Finish it in your editor (or run git merge --abort), then run sync again.`);
