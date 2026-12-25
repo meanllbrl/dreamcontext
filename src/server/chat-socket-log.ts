@@ -11,6 +11,7 @@ interface Watch { at: number; phone: boolean; session: string; reattach: string;
 
 const bySocket = new WeakMap<Duplex, Watch>();
 const byWs = new WeakMap<object, Watch>();
+const wsOf = new WeakMap<Duplex, import('ws').WebSocket>();
 
 /** The phone's chats that did not open, in a row; one that opens starts it over. */
 let phoneMisses: { n: number; status: number | null; waitedMs: number; at: number } | null = null;
@@ -45,8 +46,14 @@ export function noteSocketRefused(socket: Duplex, status: number): void {
   if (w) w.refused = status;
 }
 
+/** The WebSocket this upgrade became, or null while it is still a bare HTTP socket. */
+export function chatSocketOf(socket: Duplex): import('ws').WebSocket | null {
+  return wsOf.get(socket) ?? null;
+}
+
 /** The WebSocket opened on this upgrade. */
 export function noteChatSocketOpen(socket: Duplex, ws: import('ws').WebSocket): void {
+  wsOf.set(socket, ws);
   const w = bySocket.get(socket);
   if (!w || w.openedAt !== null) return;
   const openedAt = Date.now();
