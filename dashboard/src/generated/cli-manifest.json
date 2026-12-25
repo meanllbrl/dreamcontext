@@ -6594,7 +6594,7 @@
     },
     {
       "path": "threads post",
-      "desc": "Post a report, an announcement or a decision for the owner (Super sessions only)",
+      "desc": "Post a report or an announcement for the owner, never a question (Super sessions only)",
       "args": [
         "<title>"
       ],

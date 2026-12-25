@@ -142,8 +142,11 @@ async function open({ port: oldPort, state }) {
       await vis(ph, '[data-testid="pg-nav-back"]').first().click(); await ph.waitForTimeout(700);
     }
     await vis(ph, '[data-testid="pg-tab-threads"], [data-testid="pg-threads"]').first().click();
-    ok('phone Threads draws, with the open question', await until(ph, async () => /Raise the trial price/.test(await ph.locator('body').innerText()), 15000));
+    // The home lists places, not posts: the old release's question post is read under All posts.
+    await vis(ph, '[data-testid="threads-tile-all"]').first().click();
+    ok('phone Threads draws, the old question as an ordinary post', await until(ph, async () => { const t = await ph.locator('body').innerText(); return /Raise the trial price/.test(t) && !/Needs your yes/i.test(t); }, 15000));
     await ph.waitForTimeout(500); await shot(ph, '6-phone-threads');
+    await vis(ph, '[data-testid="pg-nav-back"]').first().click(); await ph.waitForTimeout(700);
     await ph.getByText('engineering', { exact: true }).locator('visible=true').first().click();
     ok(`phone channel shows the ${FROM} post`, await until(ph, async () => /Release 0\.9 is out/.test(await ph.locator('body').innerText()), 15000));
     await ph.waitForTimeout(500); await shot(ph, '7-phone-channel');
