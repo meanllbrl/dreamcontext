@@ -12,7 +12,7 @@ import { boxAtRest } from './threadOutbox';
 import { threadBucketHost } from '../agents/agentsChannelHost';
 import { ThreadFace, ThreadPostMessage, type ThreadRowActions } from './ThreadMessage';
 import { PostFooter } from './ThreadsFeed';
-import { dayLabel, hhmm, ownerAuthor, rowAuthor, unreadSignature, type ChannelSummary, type FeedAuthor, type FeedPost, type QuestionState } from './threadsModel';
+import { dayLabel, hhmm, ownerAuthor, rowAuthor, unreadSignature, type ChannelSummary, type FeedAuthor, type FeedPost } from './threadsModel';
 import { conversationItems, replyName, replyRoute, replyTarget, snippetOf, unreadMark, type ThreadsAgentRow, type UnreadMark } from './phoneThreadsModel';
 
 /** The post each agent's box is writing to, by its draft bucket: it outlives the screen, as the draft does. */
@@ -31,10 +31,9 @@ export interface RowSubject { ref: string; author: FeedAuthor | null; project: s
  * the bottom). An inline reply says which post it answers. A press on a row opens that post's thread.
  * A post on screen long enough goes read (the feed's own seen rule), so the badge and the tab count
  * drop at once and the Mac shows them read. The box answers the newest post (the thread's own send
- * path); the header's chat button opens the agent's own chat. A post waiting on his yes says so under
- * it, and is answered in its thread or from the box.
+ * path); the header's chat button opens the agent's own chat.
  */
-export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watching, questions, onAnswered, actionsOf }: {
+export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watching, actionsOf }: {
   row: ThreadsAgentRow;
   channels: readonly ChannelSummary[];
   onBack(): void;
@@ -42,12 +41,8 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
   onSeen(items: SeenItem[]): Promise<unknown> | void;
   /** The conversation is in front of him (not under a thread, Threads not in the background). */
   watching: boolean;
-  /** Where each question stands (`questionStates`). */
-  questions: ReadonlyMap<string, QuestionState>;
   /** A row's swipe and long press. */
   actionsOf(subject: RowSubject): ThreadRowActions;
-  /** The server took his words under a post. */
-  onAnswered(ref: string): void;
 }) {
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -123,11 +118,10 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
                     author={rowAuthor(p.author, p.project, t)} at={hhmm(p.at)}
                     title={p.titleInBody ? undefined : p.title} body={p.body} attachedProject={p.attachedIn} files={p.files}
                     priority={p.priority === 'priority'}
-                    asks={p.postKind === 'needs-yes'}
                     unread={!!seen} seen={seen && { ref: seen.ref, lastId: seen.last }}
                     onOpen={() => onThread(p.ref)}
                     actions={actionsOf({ ref: p.ref, author: p.author, project: p.project, text: postText(p) })}
-                    footer={<PostFooter post={p} channels={channels} question={questions.get(p.ref)} onOpen={() => onThread(p.ref)} />} />
+                    footer={<PostFooter post={p} channels={channels} onOpen={() => onThread(p.ref)} />} />
                 );
               }
               if (it.kind === 'post') return null;
@@ -147,7 +141,7 @@ export function PhoneThreadsChat({ row, channels, onBack, onThread, onSeen, watc
           <ThreadSendBox place={{ ref: target.ref }} about={titleOf(target)} project={target.project} scratchId={bucket} title={row.name}
             mentions={mentions} loaded={targetsQ.isSuccess} who={who} to={to} holds={route?.holds}
             placeholder={t('threads.chat.reply').replace('{name}', who)}
-            onRecent={() => setRecentKey((k) => k + 1)} next={newest?.ref} onRest={onRest} onAnswered={onAnswered} testId="threads-chat-composer">
+            onRecent={() => setRecentKey((k) => k + 1)} next={newest?.ref} onRest={onRest} testId="threads-chat-composer">
             <p className="th-note th-answering" data-testid="threads-chat-answering">{t('threads.chat.answering').replace('{title}', titleOf(target))}</p>
             {targetsQ.isError && <TargetsError onRetry={retryTargets} />}
           </ThreadSendBox>

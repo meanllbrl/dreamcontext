@@ -30,8 +30,11 @@ import {
   type AutomationQuestion,
   type ReviewMode,
   type FlowGraph,
+  type ThreadPostKind,
   type ThreadSummaryRow,
+  THREAD_POST_KINDS,
   THREAD_SUMMARY_MAX_ROWS,
+  postKindOf,
   createNeedsOwner,
   needsOwnerConsent,
   ROUTINE_POST_RE,
@@ -229,9 +232,7 @@ function collectKv(value: string, previous: ThreadSummaryRow[]): ThreadSummaryRo
   return [...previous, { key, value: val }];
 }
 
-/** Threads (plan threads, C1): the post kinds and the title cap a run's first post may carry. */
-const THREADS_POST_KINDS = ['report', 'announcement', 'needs-yes', 'routine'] as const;
-type ThreadsPostKind = typeof THREADS_POST_KINDS[number];
+/** Threads (plan threads, C1): the title cap a run's first post may carry. */
 const THREADS_TITLE_MAX = 140;
 
 /**
@@ -242,20 +243,17 @@ const THREADS_TITLE_MAX = 140;
 export function threadsPostFields(
   opts: { title?: string; kind?: string; channel?: string },
   home?: string,
-): { fields: { title?: string; postKind?: ThreadsPostKind; channel?: string }; notice?: string } | { error: string } {
-  const fields: { title?: string; postKind?: ThreadsPostKind; channel?: string } = {};
+): { fields: { title?: string; postKind?: ThreadPostKind; channel?: string }; notice?: string } | { error: string } {
+  const fields: { title?: string; postKind?: ThreadPostKind; channel?: string } = {};
   if (opts.title !== undefined) {
     const title = opts.title.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!title) return { error: 'A --title needs some words.' };
     if (title.length > THREADS_TITLE_MAX) return { error: `A --title is at most ${THREADS_TITLE_MAX} characters — yours has ${title.length}.` };
     fields.title = title;
   }
-  if (opts.kind !== undefined) {
-    if (!(THREADS_POST_KINDS as readonly string[]).includes(opts.kind)) {
-      return { error: `Unknown --kind "${opts.kind}": one of ${THREADS_POST_KINDS.join(', ')}.` };
-    }
-    fields.postKind = opts.kind as ThreadsPostKind;
-  }
+  const kind = postKindOf(opts.kind);
+  if (kind === null) return { error: `Unknown --kind "${opts.kind}": one of ${THREAD_POST_KINDS.join(', ')}.` };
+  if (kind) fields.postKind = kind;
   let notice: string | undefined;
   if (opts.channel !== undefined && opts.channel.trim()) {
     const resolved = resolvePostChannel(opts.channel.trim(), home);
@@ -2030,7 +2028,7 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--kv <pair>', `A key=value summary row (repeatable, max ${THREAD_SUMMARY_MAX_ROWS})`, collectKv, [])
     .option('--run <id>', 'The run this belongs to (default: this run, from the environment)')
     .option('--title <text>', `Threads: the post's title, plain text (at most ${THREADS_TITLE_MAX} characters; the run's first post only)`)
-    .option('--kind <kind>', `Threads: what it is, ${THREADS_POST_KINDS.join('|')} (the run's first post only)`)
+    .option('--kind <kind>', `Threads: what it is, ${THREAD_POST_KINDS.join('|')} (the run's first post only)`)
     .option('--channel <id>', 'Threads: the channel it belongs to (`dreamcontext threads channels`); none fits: leave it out (All)')
     .action(async (slug: string, text: string, opts: { file: string[]; kv: ThreadSummaryRow[]; run?: string; title?: string; kind?: string; channel?: string }) => {
       if (refuseOtherAgent(slug, 'post')) return;

@@ -29,6 +29,8 @@ import {
   THREAD_HANDOFF_EVENTS,
   THREAD_POST_BODY_MAX_CHARS,
   THREAD_POST_KINDS,
+  RETIRED_POST_KIND,
+  postKindOf,
   THREAD_POST_LONG_REPORT,
   THREAD_POST_TITLE_MAX_CHARS,
   type ThreadEntry,
@@ -264,7 +266,7 @@ function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
     if (t) out.title = t;
   }
   if (r.priority === 'priority' || r.priority === 'normal') out.priority = r.priority as ThreadPostPriority;
-  if (typeof r.postKind === 'string' && (THREAD_POST_KINDS as readonly string[]).includes(r.postKind)) out.postKind = r.postKind as ThreadPostKind;
+  if (r.postKind === RETIRED_POST_KIND || postKindOf(r.postKind)) out.postKind = r.postKind as ThreadEntry['postKind'];
   if (typeof r.channel === 'string' && POST_TOKEN.test(r.channel)) out.channel = r.channel;
   if (typeof r.replyTo === 'string' && POST_REF_SHAPE.test(r.replyTo)) out.replyTo = r.replyTo;
   if (typeof r.handoff === 'string' && POST_TOKEN.test(r.handoff)) out.handoff = r.handoff;

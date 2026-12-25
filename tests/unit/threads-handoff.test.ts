@@ -75,6 +75,8 @@ describe('authors and the Global team home', () => {
     expect(await threadPostVerb(c, {})).toMatchObject({ ok: false, status: 400 });
     expect(await threadPostVerb(c, { title: 'Report', body: 'x'.repeat(2001) })).toMatchObject({ ok: false, status: 400, message: LONG_REPORT });
     expect(await threadPostVerb(c, { title: 'Report', kind: 'gossip' })).toMatchObject({ ok: false, status: 400 });
+    // An older agent's retired kind is published as an ordinary post, never refused.
+    expect(await threadPostVerb(c, { title: 'Raise the price?', kind: 'needs-yes' })).toMatchObject({ ok: true });
   });
 
   it('a post is written into the caller\'s own vault and answers its ref', async () => {

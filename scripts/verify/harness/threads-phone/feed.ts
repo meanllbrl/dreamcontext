@@ -1,6 +1,6 @@
 /**
  * The sample feed for `?view=window` (telefon A): the same four posts the before shots carry
- * (a design report from Dec 5, a Priority needs-yes in #growth, a release note with a file in
+ * (a design report from Dec 5, a Priority post stored as a question in #growth, a release note with a file in
  * #engineering, a routine digest in #growth), three channels, an unread summary. Invented names.
  */
 const day = (d: number, h: number, m: number) => {
@@ -30,13 +30,13 @@ export const posts = [
     ...base, ref: 'orchard:p-onboard', author: superAuthor,
     title: 'Ship the new onboarding to 10% of new users?',
     body: 'The three drop-off fixes are in. A 10% rollout for a week tells us if step 4 holds.',
-    priority: 'normal', postKind: 'needs-yes', channel: 'design', at: day(-1, 11, 5), unread: false, last: day(-1, 11, 5), lastId: 'e5',
+    priority: 'normal', postKind: null, channel: 'design', at: day(-1, 11, 5), unread: false, last: day(-1, 11, 5), lastId: 'e5',
   },
   {
     ...base, ref: 'orchard:p-price', author: superAuthor,
     title: 'Raise the trial price to 9.99 in two markets?',
     body: 'The test ran 14 days: conversion held (-0.4 pt), revenue per visitor +11%. Yes or no is on your agenda card.',
-    priority: 'priority', postKind: 'needs-yes', channel: 'growth', at: day(0, 17, 39), unread: true, last: day(0, 17, 39), lastId: 'e2',
+    priority: 'priority', postKind: null, channel: 'growth', at: day(0, 17, 39), unread: true, last: day(0, 17, 39), lastId: 'e2',
   },
   {
     ...base, ref: 'orchard:p-release', author: superAuthor,
@@ -88,15 +88,7 @@ const NEWER = ['Step 2: plan picker copy', 'Step 2: price anchor test', 'Permiss
   priority: 'normal', postKind: 'report', channel: 'design', at: day(0, 13 + i, 0), unread: true, last: day(0, 13 + i, 0), lastId: `n${i}`,
 }));
 
-// `?ask=two` (owner 23 Dec): one agent's two routines each asked him something, three days apart.
 const flag = (k: string) => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get(k));
-const doc = (slug: string) => ({ kind: 'run', slug, name: 'Doc', agent: 'doc', face: { shape: 3, tone: 'teal' } });
-const QUESTIONS = flag('ask') === 'two' ? [
-  { ...base, source: 'run', ref: 'orchard:p-morning', author: doc('doc-morning'), title: 'Fixes are stuck: target beta?', body: 'Sixteen fixes wait. Should they go to beta?',
-    priority: 'normal', postKind: 'needs-yes', channel: null, at: day(-3, 8, 12), unread: false, last: day(-3, 8, 12), lastId: 'q1' },
-  { ...base, source: 'run', ref: 'orchard:p-night', author: doc('doc-night'), title: 'The judge is 1.8 s faster', body: 'The patch is ready. Take it into beta?',
-    priority: 'normal', postKind: 'needs-yes', channel: null, at: day(0, 1, 50), unread: true, last: day(0, 1, 50), lastId: 'q2' },
-] : [];
 
 // `?slack=1` (threads-telefon-slack): two more channels, an old post nobody answered (its words try
 // the Turkish search), a 30-line post, two unread posts taller than the screen, an unread post with
@@ -118,16 +110,14 @@ const EXTRA = SLACK ? [
   ...(flag('many') === '1' ? Array.from({ length: 300 }, (_, i) => ({ ...base, ref: `orchard:p-many${i}`, author: i % 3 ? atlas : superAuthor, title: `Daily report ${i + 1}`, body: `${lines(4, 'Report')}\n\n- one\n- two\n- three`,
     priority: 'normal', postKind: 'report', channel: 'support', at: day(-40 + Math.floor(i / 10), 8 + (i % 10), 0), unread: false, last: day(-40 + Math.floor(i / 10), 8 + (i % 10), 0), lastId: `y${i}` })) : []),
 ] : [];
-// His phone's question that says what Yes and No bring, with its report (the other one says neither).
+// An old question that ends with its Yes and No lines, with its report: an ordinary post now.
 if (SLACK) Object.assign(posts.find((p) => p.ref === 'orchard:p-price')!, {
   body: 'The test ran 14 days: conversion held (-0.4 pt), revenue per visitor +11%.\n\nYes: 9.99 goes live in both markets.\nNo: the price goes back tomorrow at 09:00.',
   files: ['knowledge/price-test.html'],
 });
 if (SLACK) channels.push({ id: 'pulse', name: 'pulse', purpose: 'Pulse notes', archived: false, unread: 0 }, { id: 'support', name: 'support', purpose: '', archived: false, unread: 0 });
 export function addChannel(name: string) { const c = { id: name, name, purpose: '', archived: false, unread: 0 }; channels.push(c); return c; }
-const all = (flag('ask') === 'two'
-  ? [...posts.filter((p) => p.postKind !== 'needs-yes'), ...QUESTIONS]
-  : LONG ? [...OLDER, ...posts, ...NEWER] : [...EXTRA, ...posts]) as typeof posts;
+const all = (LONG ? [...OLDER, ...posts, ...NEWER] : [...EXTRA, ...posts]) as typeof posts;
 
 // `?live=1`: the stub keeps what he does, as the server would: a reply lands under its post, a
 // channel message becomes his post with its hand-offs, a read stays read, the counts follow.

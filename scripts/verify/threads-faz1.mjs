@@ -12,7 +12,7 @@
  *
  *   S1 seed       channels engineering/design/growth through POST /api/threads/channels (owner key);
  *                 posts in both vaults through the post store (scripts/verify/threads-faz1-seed.ts):
- *                 a Super release note with a file (Engineering), a Priority needs-yes (Growth), a
+ *                 a Super release note with a file (Engineering), a Priority post stored as the retired question kind (Growth), a
  *                 member's report (Design), lighthouse posts, older and newer (Today and New), a
  *                 routine run post through `automations post --title --kind --channel` (best effort)
  *   S2 all        drawer row → the Threads window, All, dark and light
@@ -248,7 +248,7 @@ async function main() {
       check('the drawer row opens the Threads window', await openThreadsWindow(page));
       check('All lists the Super\'s release note', await until(page, async () => (await postCard(page, SUPER_TITLE).count()) === 1, 15000));
       check('…and lighthouse\'s report (cross-project)', (await postCard(page, 'Search quality check').count()) === 1);
-      check('…and the Priority needs-yes post, marked Priority', (await page.locator('[data-testid="threads-post"][data-priority="true"]').filter({ hasText: 'Raise the trial price' }).count()) === 1);
+      check('…and the Priority post once stored as a question, marked Priority, with no "Needs your yes"', (await page.locator('[data-testid="threads-post"][data-priority="true"]').filter({ hasText: 'Raise the trial price' }).count()) === 1 && !/Needs your yes/i.test(await page.locator('body').innerText()));
       check('the "New" line shows above the unread posts', (await page.locator('[data-testid="threads-new-line"]').count()) === 1);
       check('the channel column lists engineering, design and growth', (await page.locator('[data-testid="threads-channel-engineering"]').count()) === 1
         && (await page.locator('[data-testid="threads-channel-design"]').count()) === 1 && (await page.locator('[data-testid="threads-channel-growth"]').count()) === 1);

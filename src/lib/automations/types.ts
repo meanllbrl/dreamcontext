@@ -701,8 +701,17 @@ export type ThreadHandoffEvent = 'queued' | 'on-it' | 'answered' | 'refused';
 export const THREAD_HANDOFF_EVENTS: readonly ThreadHandoffEvent[] = ['queued', 'on-it', 'answered', 'refused'];
 
 /** Threads (C1): what a post is. */
-export type ThreadPostKind = 'report' | 'announcement' | 'needs-yes' | 'routine';
-export const THREAD_POST_KINDS: readonly ThreadPostKind[] = ['report', 'announcement', 'needs-yes', 'routine'];
+export type ThreadPostKind = 'report' | 'announcement' | 'routine';
+export const THREAD_POST_KINDS: readonly ThreadPostKind[] = ['report', 'announcement', 'routine'];
+/** A kind agents no longer write (owner, 25 Dec: a post never asks for a yes). An entry stored with
+ *  it keeps the word, since its content hash covers it; everything that shows it is an ordinary post. */
+export const RETIRED_POST_KIND = 'needs-yes';
+/** The kind a post is shown and written with: the retired one, or none, is an ordinary post
+ *  (`undefined`); a word that was never a kind is `null`. */
+export function postKindOf(raw: unknown): ThreadPostKind | undefined | null {
+  if (raw === undefined || raw === null || raw === '' || raw === RETIRED_POST_KIND) return undefined;
+  return (THREAD_POST_KINDS as readonly unknown[]).includes(raw) ? raw as ThreadPostKind : null;
+}
 export type ThreadPostPriority = 'normal' | 'priority';
 /** Threads (C1): a post's title, plain text. */
 export const THREAD_POST_TITLE_MAX_CHARS = 140;
@@ -772,7 +781,8 @@ export interface ThreadEntry {
   /** Plain text, at most {@link THREAD_POST_TITLE_MAX_CHARS}. */
   title?: string;
   priority?: ThreadPostPriority;
-  postKind?: ThreadPostKind;
+  /** As stored: read it through {@link postKindOf}. */
+  postKind?: ThreadPostKind | typeof RETIRED_POST_KIND;
   /** A channel id (C9). Unknown or archived reads as none. */
   channel?: string;
   /** A reply post: the ref (`<vault>:<author>:<postId>`) of the post it answers. */

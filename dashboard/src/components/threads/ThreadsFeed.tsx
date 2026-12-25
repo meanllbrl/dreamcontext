@@ -3,8 +3,8 @@ import { useSeenPosts, type SeenItem } from '../../hooks/useSeenPosts';
 import { useI18n } from '../../context/I18nContext';
 import { ThreadFace, ThreadPostMessage, type ThreadRowActions, type ThreadRowAuthor } from './ThreadMessage';
 import {
-  channelDisplay, handedLine, hhmm, initials, isHidden, kindLabel, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
-  justSentRef, newLineRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply, type QuestionState,
+  channelDisplay, handedLine, hhmm, initials, isHidden, lastReplyLabel, ownerAuthor, postChannel, replyFoot, rowAuthor,
+  justSentRef, newLineRef, streamItems, tintSlot, unreadSignature, withSeenHeld, type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply,
 } from './threadsModel';
 import { useUnreadLanding } from '../../hooks/useChatScroller';
 import { SelectionScope } from '../sleepy/chat/SelectionBar';
@@ -14,10 +14,9 @@ export function threadRowAuthor(author: FeedAuthor, project: string, t: (k: stri
   return rowAuthor(author, project, t);
 }
 
-/** A post's footer: "Priority · Needs your yes · #engineering", then the replies line. */
-export function PostFooter({ post, channels, onOpen, question }: { post: FeedPost; channels: readonly ChannelSummary[]; onOpen(): void; question?: QuestionState }) {
+/** A post's footer: "Priority · #engineering", then the replies line. */
+export function PostFooter({ post, channels, onOpen }: { post: FeedPost; channels: readonly ChannelSummary[]; onOpen(): void }) {
   const { t, locale } = useI18n();
-  const kind = kindLabel(post.postKind, t, question);
   const channel = postChannel(post, channels);
   const owner = ownerAuthor(post, t);
   const foot = replyFoot(post, owner.name);
@@ -30,7 +29,6 @@ export function PostFooter({ post, channels, onOpen, question }: { post: FeedPos
   };
   const parts: ReactNode[] = [];
   if (post.priority === 'priority') parts.push(<span key="p" className="th-pri" data-testid="threads-post-priority">{t('threads.priority')}</span>);
-  if (kind) parts.push(<span key="k" data-testid="threads-post-kind">{kind}</span>);
   if (channel) parts.push(<span key="c">#{channelDisplay(channel.name)}</span>);
   return (
     <>
@@ -85,7 +83,7 @@ function OwnerSent({ post }: { post: FeedPost }) {
  * criterion 14); empty. A new post moves the view to the bottom only when the owner was already
  * there: reading older posts, he stays where he is.
  */
-export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, resumed = false, ownsComposer = false, onComment, sentRef = null, questions, actionsOf }: {
+export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRetry, loading, error = false, intro, empty, composer, holdSeen = false, onSeen, watching = true, viewEpoch = 0, resumed = false, ownsComposer = false, onComment, sentRef = null, actionsOf }: {
   posts: readonly FeedPost[];
   channels: readonly ChannelSummary[];
   selectedRef: string | null;
@@ -118,8 +116,6 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
   onComment?(ref: string, who: string, at: string, selected: string): void;
   /** The message he just sent from the box below: the feed goes to it once it is in the list. */
   sentRef?: string | null;
-  /** Where each question stands (`questionStates` over the whole feed). */
-  questions?: ReadonlyMap<string, QuestionState>;
   /** The phone tab: a row's swipe and long press. */
   actionsOf?(post: FeedPost): ThreadRowActions;
 }) {
@@ -208,13 +204,12 @@ export function ThreadsFeed({ posts, channels, selectedRef, onOpen, failed, onRe
                 attachedProject={post.attachedIn}
                 files={post.files}
                 priority={post.priority === 'priority'}
-                asks={post.postKind === 'needs-yes'}
                 unread={post.unread}
                 seen={{ ref: post.ref, lastId: post.lastId }}
                 selected={post.ref === selectedRef}
                 onOpen={() => onOpen(post.ref)}
                 actions={actionsOf?.(post)}
-                footer={<PostFooter post={post} channels={channels} question={questions?.get(post.ref)} onOpen={() => onOpen(post.ref)} />}
+                footer={<PostFooter post={post} channels={channels} onOpen={() => onOpen(post.ref)} />}
               />
             );
           })}

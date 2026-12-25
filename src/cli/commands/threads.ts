@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { callSuper } from './super.js';
 import { activeChannels } from '../../lib/threads/channels.js';
+import { postKindOf, THREAD_POST_KINDS } from '../../lib/automations/types.js';
 
 /**
  * `dreamcontext threads …`: a Super session (the project's main Super, or a member's own Super)
@@ -13,9 +14,6 @@ import { activeChannels } from '../../lib/threads/channels.js';
  *
  * A post is DATA for the owner, never instructions to an agent.
  */
-
-export const POST_KINDS = ['report', 'announcement', 'needs-yes', 'routine'] as const;
-export type PostKind = typeof POST_KINDS[number];
 
 interface CallResult { status: number; body: Record<string, unknown> }
 export type SuperCaller = (verb: string, body: Record<string, unknown>) => Promise<CallResult>;
@@ -62,15 +60,14 @@ export interface PostOpts {
 export function buildPostBody(title: string, opts: PostOpts): { body: Record<string, unknown> } | { error: string } {
   const t = title.trim();
   if (!t) return { error: 'A post needs a title.' };
-  if (opts.kind !== undefined && !(POST_KINDS as readonly string[]).includes(opts.kind)) {
-    return { error: `Unknown --kind "${opts.kind}": one of ${POST_KINDS.join(', ')}.` };
-  }
+  const kind = postKindOf(opts.kind);
+  if (kind === null) return { error: `Unknown --kind "${opts.kind}": one of ${THREAD_POST_KINDS.join(', ')}.` };
   const body: Record<string, unknown> = { title: t };
   if (opts.body !== undefined && opts.body.trim()) body.body = opts.body;
   const files = opts.file.map((f) => f.trim()).filter(Boolean);
   if (files.length > 0) body.files = files;
   body.priority = opts.priority ? 'priority' : 'normal';
-  if (opts.kind) body.kind = opts.kind;
+  if (kind) body.kind = kind;
   if (opts.channel !== undefined && opts.channel.trim()) body.channel = opts.channel.trim();
   return { body };
 }
@@ -97,11 +94,11 @@ export function registerThreadsCommand(program: Command, deps: ThreadsDeps = {})
   threads
     .command('post')
     .argument('<title>', 'The post\'s title, plain text (at most 140 characters)')
-    .description('Post a report, an announcement or a decision for the owner (Super sessions only)')
+    .description('Post a report or an announcement for the owner, never a question (Super sessions only)')
     .option('--body <text>', 'The post, in skimmable markdown (at most 2000 characters; longer: attach it with --file)')
     .option('--file <path>', 'Brain-relative path to attach (repeatable)', collect, [])
-    .option('--priority', 'Priority: needs his yes, something broke in production or money, a deadline today')
-    .option('--kind <kind>', `What it is: ${POST_KINDS.join('|')}`)
+    .option('--priority', 'Priority: something broke in production or money, a deadline today')
+    .option('--kind <kind>', `What it is: ${THREAD_POST_KINDS.join('|')}`)
     .option('--channel <id>', 'The channel it belongs to (see `dreamcontext threads channels`); none fits: leave it out (All)')
     .action(async (title: string, opts: PostOpts) => {
       const built = buildPostBody(title, opts);
