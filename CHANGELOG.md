@@ -2,6 +2,13 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.29] - 2026-12-26
+
+Local build: Threads no longer asks you for a yes, and after the app's server crashes your chats go on by themselves.
+
+- **No more Yes / No posts.** The "Needs your yes" label and its two buttons are gone on the phone and the Mac. An old post like that opens as an ordinary post, and you can still write an answer under it.
+- **A crash does not lock your chats.** A chat whose turn had ended goes on by itself. One that is still working says why it waits and has a "Close it and continue" button.
+
 ## [0.50.28] - 2026-12-25
 
 Local build: a Slack message is no longer lost, a person with permission gets their answer without you being asked again, and one broken chat no longer takes the app down.
