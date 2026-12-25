@@ -159,7 +159,8 @@ The fix for a refused release is one edit: `gh pr edit <n> --body-file <file>`.
 The checks run when a version is installed, not when it is published:
 
 1. `npm run install:cut` installs the version and starts its release checks in the background
-   (type checks, the test files changed since the last stable release, the Rust tests, a project
+   (type checks, the tests changed since the last stable release and those that read a changed
+   source, the Rust tests, a project
    made by that release opened in this build, the load measurement when its surface changed).
    `npm run release:checks -- --status` says what this code has passed.
 2. `node scripts/release/publish.mjs <version>` from branch `release/<version>` sends it: both pull

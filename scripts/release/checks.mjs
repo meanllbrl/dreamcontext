@@ -12,7 +12,7 @@
  * The receipt is `<git common dir>/dc-release-checks/<code hash>.json` (lib.mjs): it stands for
  * exactly this code, and a step it holds as passed is never run again for it. The steps:
  *   typecheck, typecheck-dashboard
- *   tests       the test files changed since the last stable release (the set every release has run);
+ *   tests       the test files changed since the last stable release, and those that read a changed source;
  *               a red file is run once more alone, and the receipt names it
  *   rust        the desktop shell's tests; a version bump alone reuses the last green run
  *   rehearsal   a project made by the last stable release opens in this build (upgrade-rehearsal.mjs)
