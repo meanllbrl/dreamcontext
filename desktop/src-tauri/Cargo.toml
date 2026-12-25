@@ -75,6 +75,8 @@ objc2 = "0.6"
 # only this app. Already in the lockfile.
 security-framework = "3.7.0"
 block2 = "0.6"
+# The version of the installed bundle (src/updater.rs). Already in the lockfile via tauri.
+plist = "1"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString", "NSURL"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",

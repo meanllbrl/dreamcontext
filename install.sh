@@ -381,7 +381,8 @@ maybe_install_app() {
     return
   fi
   say "Installing the dreamcontext desktop app (macOS)..."
-  dreamcontext app install || say "Desktop app not installed yet — run 'dreamcontext app install' later."
+  # A newer app already on this Mac (a beta, a local build) stays.
+  DREAMCONTEXT_APP_KEEP_NEWER=1 dreamcontext app install || say "Desktop app not installed yet — run 'dreamcontext app install' later."
 }
 
 maybe_setup() {

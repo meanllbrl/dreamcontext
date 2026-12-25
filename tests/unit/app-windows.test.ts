@@ -227,6 +227,24 @@ describe('doWindowsInstall — app install / app update on win32', () => {
     expect(ran).toEqual([]);
   });
 
+  it('update: an uninstall entry whose exe is gone is repaired', async () => {
+    const { deps, ran, setInstalled } = base();
+    setInstalled({ version: '0.35.0', exePath: null });
+    expect(await doWindowsInstall(undefined, { update: true, background: false }, deps)).toBe('installed');
+    expect(ran).toHaveLength(1);
+  });
+
+  it('update: a newer install that lands during the download is kept', async () => {
+    const t = base();
+    t.setInstalled({ version: '0.34.5', exePath: exe });
+    t.deps.download = (async () => {
+      t.setInstalled({ version: '0.35.1', exePath: exe });
+      return { setupPath: join(scratch, 'dl', WIN_SETUP_ASSET), version: '0.35.0', workDir: join(scratch, 'dl') };
+    }) as never;
+    expect(await doWindowsInstall(undefined, { update: true, background: true }, t.deps)).toBe('current');
+    expect(t.ran).toEqual([]);
+  });
+
   it('update while the app is open: refused in the foreground, OFFERED in the background', async () => {
     const fg = base({ isRunning: () => true });
     fg.setInstalled({ version: '0.34.5', exePath: exe });
