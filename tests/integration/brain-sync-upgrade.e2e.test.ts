@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { readBrainLocal, writeBrainLocal } from '../../src/lib/setup-config.js';
 import { readSyncHealth, syncProblems } from '../../src/lib/git-sync/sync-health.js';
 import { syncLockPath } from '../../src/lib/git-sync/sync-run.js';
-import { CODE, JSON_FILE, NOTE, QUIET, bothChanged, cleanUp, cli, code, ctx, deadPid, fakeGit, git, has, heldNames, json, keptTexts, noNetwork, openOldMerge, quiet, read, remote, sync, syncLog, twoMacs, write, type Macs } from '../setup/two-macs.js';
+import { prepareHeld } from '../../src/lib/git-sync/held-settle.js';
+import { CODE, JSON_FILE, NOTE, QUIET, bothChanged, cleanUp, cli, code, ctx, deadPid, fakeGit, git, has, held, heldNames, json, keptTexts, noNetwork, openOldMerge, quiet, read, remote, sync, syncLog, twoMacs, write, type Macs } from '../setup/two-macs.js';
 
 /** The first sync after the update, on a Mac an older version left stuck (criterion 16). */
 
@@ -349,6 +350,50 @@ describe('an older version\'s open merge is taken back, and made again', () => {
     expect([r.action, read(m.b, CODE), quiet(m.b).mergeHead]).toEqual(['code-conflict', 'in this very moment\n', true]);
     expect((await sync(m.b)).action).toBe('pushed');
     expect([read(m.b, CODE), read(m.b, NEW), read(m.b, `${F}/deep/notes.txt`)]).toEqual(['in this very moment\n', 'untracked\n', 'mine, in the folder\n']);
+  });
+
+  describe('the team took its change of that merge back since', () => {
+    const T2 = long('10');
+    it.each([
+      ['a line typed elsewhere in the file', CLEAN, (): string => `${long('20 (A)')}// typed\n`],
+      ['a conflict settled by hand', CODE, (): string => code('20 (A) and 30 (B)')],
+      ['the file typed into, and the undo cut after its last step', CLEAN, (): string => `${long('20 (A)')}// typed\n`],
+    ])('%s: the file is held against what the team has now, and sleep sees the right base', async (name, path, typed) => {
+      const m = await twoMacs({ [CLEAN]: T2, [CODE]: code('10') });
+      write(m.a, CLEAN, long('20 (A)'));
+      await bothChanged(m, [CODE]);
+      const then = remote(m, path);
+      openOldMerge(m.b, { hours: 72 });
+      write(m.b, path, typed());
+      write(m.a, CLEAN, T2); write(m.a, CODE, code('10, taken back')); await sync(m.a);
+      const now = remote(m, path);
+      if (name.includes('cut')) {
+        const once = join(m.b, '..', 'once');
+        const fake = fakeGit(`if [ "$sub" = commit ] && [ ! -e "${once}" ]; then touch "${once}"; kill -KILL $PPID; exit 1; fi`);
+        cli(m.b, ['brain', 'sync'], fake.env);
+        expect(existsSync(once)).toBe(true);
+      }
+      expect((await sync(m.b)).action).toBe('pushed');
+      expect([remote(m, path), read(m.b, path)]).toEqual([now, typed()]);
+      const h = held(m.b).find((x) => x.path === path)!;
+      expect(git(m.b, 'cat-file', 'blob', h.baseSha!)).toBe(then);
+      const { drafts } = await prepareHeld(ctx(m.b));
+      await sync(m.b);
+      // The two do not touch: joined by themselves, on what the team has now. The settled conflict: a draft with both.
+      if (path === CLEAN) expect([remote(m, CLEAN), read(m.b, CLEAN)]).toEqual([`${T2}// typed\n`, `${T2}// typed\n`]);
+      else for (const t of ['10, taken back', '20 (A) and 30 (B)']) expect(readFileSync(drafts.find((d) => d.path === path)!.draft, 'utf-8')).toContain(t);
+      expect([existsSync(undo(m)), quiet(m.b)]).toEqual([false, QUIET]);
+    }, 120_000);
+
+    it('nothing typed by me: what the team has now simply comes in', async () => {
+      const m = await twoMacs({ [CLEAN]: T2, [CODE]: code('10') });
+      write(m.a, CLEAN, long('20 (A)'));
+      await bothChanged(m, [CODE]);
+      openOldMerge(m.b, { hours: 72 });
+      write(m.a, CLEAN, T2); await sync(m.a);
+      expect((await sync(m.b)).action).toBe('pushed');
+      expect([remote(m, CLEAN), read(m.b, CLEAN), heldNames(m.b)]).toEqual([T2, T2, [CODE]]);
+    });
   });
 
   describe('stopped half way, and the next step is not a plain sync', () => {
