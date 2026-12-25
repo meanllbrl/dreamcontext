@@ -1171,7 +1171,8 @@ async function windowsInstallLocked(
       return 'none';
     }
     version = versionFromTag(release.tag_name);
-    if (mode.update && before?.version && compareVersions(before.version, version) >= 0) {
+    // An uninstall entry whose exe is gone is a broken install: it is installed again.
+    if (mode.update && before?.exePath && before.version && compareVersions(before.version, version) >= 0) {
       clearAppUpdateAvailable(home);
       if (!mode.background) log(chalk.green(`Desktop app is up to date (${before.version}).`));
       return 'current';

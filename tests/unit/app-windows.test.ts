@@ -227,6 +227,13 @@ describe('doWindowsInstall — app install / app update on win32', () => {
     expect(ran).toEqual([]);
   });
 
+  it('update: an uninstall entry whose exe is gone is repaired', async () => {
+    const { deps, ran, setInstalled } = base();
+    setInstalled({ version: '0.35.0', exePath: null });
+    expect(await doWindowsInstall(undefined, { update: true, background: false }, deps)).toBe('installed');
+    expect(ran).toHaveLength(1);
+  });
+
   it('update: a newer install that lands during the download is kept', async () => {
     const t = base();
     t.setInstalled({ version: '0.34.5', exePath: exe });
