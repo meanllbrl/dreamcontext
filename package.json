@@ -146,7 +146,9 @@
     "verify:chat-smooth": "node scripts/verify/chat-smooth.mjs",
     "verify:mobile-chat": "node scripts/verify/mobile-chat.mjs",
     "verify:sleep-debt": "vitest run --config eval/sleep-debt/vitest.config.ts",
-    "install:cut": "node scripts/install-cut.mjs"
+    "install:cut": "node scripts/install-cut.mjs",
+    "release:checks": "node scripts/release/checks.mjs",
+    "release:publish": "node scripts/release/publish.mjs"
   },
   "keywords": [
     "ai",

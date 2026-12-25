@@ -23,12 +23,15 @@
 // meanwhile (20 Dec: ed60177b8 overwrote 6e5e2ed61, both from a7b7c5e80) stops this install with the
 // lost commits named; `--accept-drop "<why>"` is the owner's explicit rollback. An unreadable stamp
 // warns and goes on.
+// 7. After a full install on a Mac, the release checks of this code start in the background
+// (scripts/release/checks.mjs): publishing this version later reads their receipt and repeats nothing.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startInBackground } from './release/checks.mjs';
 import { staleDist } from './verify/lib/preflight.mjs';
 
 const SHA_RE = /^[0-9a-f]{40,64}$/;
@@ -197,7 +200,7 @@ const defaultRun = (cmd, args, o = {}) => {
   return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? String(r.error?.message ?? ''), timedOut: r.error?.code === 'ETIMEDOUT', signal: r.signal ?? null };
 };
 
-export async function installCut({ cwd = process.cwd(), argv = process.argv.slice(2), env = process.env, run = defaultRun, log = console.log, warn = console.error, npms, lockOpts } = {}) {
+export async function installCut({ cwd = process.cwd(), argv = process.argv.slice(2), env = process.env, run = defaultRun, log = console.log, warn = console.error, npms, lockOpts, startChecks = run === defaultRun && process.platform === 'darwin' ? startInBackground : null } = {}) {
   const stop = (why) => { warn(`install:cut STOPPED: ${why}`); return 1; };
   let args;
   try { args = parseArgs(argv); } catch (err) { return stop(err.message); }
@@ -386,6 +389,10 @@ export async function installCut({ cwd = process.cwd(), argv = process.argv.slic
   const awaiting = (report.awaiting ?? []).length;
   log(`install:cut: installed ${pinned.slice(0, 12)} with ${done.length} npm(s); stamp ${JSON.stringify(readStamp(cwd))}`);
   log(`install:cut: ${awaiting} branch(es) of this cut are not back in dev yet${awaiting ? ': `dreamcontext super returns` lists them' : ''}.`);
+  if (startChecks && done.length) {
+    // The install stands whatever happens here: a release without a receipt is refused, never broken.
+    try { log(`install:cut: the release checks of this code run in the background (log ${startChecks(cwd)}); publishing it later repeats none of them.`); } catch (err) { warn(`install:cut: the release checks did not start (${err.message}); before a publish: npm run release:checks`); }
+  }
   return 0;
 }
 
