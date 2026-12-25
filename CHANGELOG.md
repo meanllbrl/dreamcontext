@@ -2,6 +2,12 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.27] - 2026-12-25
+
+Local build: a job an AI Team member could not start because the project was full is no longer forgotten.
+
+- **A waiting member is woken.** When all 15 of the project's running jobs are taken and one finishes, the member whose job has waited longest is told once, so it can start the job.
+
 ## [0.50.26] - 2026-12-25
 
 Local build: an update never puts an older Mac app over a newer one, and an AI Team member is no longer held back by its own job limit.
@@ -9,13 +15,6 @@ Local build: an update never puts an older Mac app over a newer one, and an AI T
 - **A newer app stays.** Updating, or running the installer again, leaves the desktop app alone when the copy on your Mac is the same version or newer.
 - **A broken app is repaired.** If the app is missing the file it starts from, the install command puts it back.
 - **An AI Team member has no job limit of its own.** A member starts another job at once; only the project's limit of 15 running jobs stays.
-
-## [0.50.26] - 2026-12-25
-
-Local build: an update never puts an older Mac app over a newer one.
-
-- **A newer app stays.** Updating, or running the installer again, leaves the desktop app alone when the copy on your Mac is the same version or newer.
-- **A broken app is repaired.** If the app is missing the file it starts from, the install command puts it back.
 
 ## [0.50.25] - 2026-12-25
 
