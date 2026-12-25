@@ -10,6 +10,13 @@ Local build: an update never puts an older Mac app over a newer one, and an AI T
 - **A broken app is repaired.** If the app is missing the file it starts from, the install command puts it back.
 - **An AI Team member has no job limit of its own.** A member starts another job at once; only the project's limit of 15 running jobs stays.
 
+## [0.50.26] - 2026-12-25
+
+Local build: an update never puts an older Mac app over a newer one.
+
+- **A newer app stays.** Updating, or running the installer again, leaves the desktop app alone when the copy on your Mac is the same version or newer.
+- **A broken app is repaired.** If the app is missing the file it starts from, the install command puts it back.
+
 ## [0.50.25] - 2026-12-25
 
 Local build: asking an agent to write on Slack in your name no longer needs a set phrase.
