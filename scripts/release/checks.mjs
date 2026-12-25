@@ -64,6 +64,23 @@ export function touchedTests(root, since) {
   return git(root, ['diff', '--name-only', '--diff-filter=d', since, 'HEAD', '--', 'tests']).split('\n').filter((f) => /\.test\.[cm]?[tj]sx?$/.test(f)).sort();
 }
 
+/**
+ * The list a release runs: the changed tests, and with them the tests that read a changed source
+ * (`builder guards --named`), so a small release that changed no test still runs some. Only while
+ * both fit in two parts: for a release as large as 0.50.22 they are 1,299 files, over half the
+ * suite, and there the 228 changed tests are the list, as before.
+ */
+export const testList = (changed, readers) => {
+  const both = [...new Set([...changed, ...readers])].sort();
+  return both.length <= 2 * TEST_PART ? both : changed;
+};
+
+/** The tests that read a source changed since `since`; null when the list could not be made. */
+function readersOf(root, since) {
+  const r = spawnSync(process.execPath, [join(root, 'dist', 'index.js'), 'builder', 'guards', '--named', '--since', since], { cwd: root, encoding: 'utf-8' });
+  return r.status === 0 ? r.stdout.split('\n').filter((f) => /^tests\/.*\.test\.[cm]?[tj]sx?$/.test(f)) : null;
+}
+
 /** The red files of a vitest JSON report, repo-relative; null when the report cannot be read. */
 export function redFiles(report, root) {
   if (!report || !Array.isArray(report.testResults)) return null;
@@ -173,7 +190,10 @@ export async function runChecks({ root, log = console.log }) {
     };
 
     const tests = async () => {
-      const files = touchedTests(root, since);
+      const readers = readersOf(root, since);
+      if (!readers) return { ok: false, why: 'the list of tests that read the changed sources could not be made (builder guards)' };
+      const files = testList(touchedTests(root, since), readers);
+      say(`  ${files.length} test files`);
       const passedAlone = [];
       const report = join(store, `tests-${process.pid}.json`);
       for (let i = 0; i < files.length; i += TEST_PART) {

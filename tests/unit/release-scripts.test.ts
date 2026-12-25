@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { STEPS, codeHash, missingSteps, readReceipt, receiptPath, rustHash, storeDir, writeJson } from '../../scripts/release/lib.mjs';
-import { notCalm, redFiles, touchedTests } from '../../scripts/release/checks.mjs';
+import { TEST_PART, notCalm, redFiles, testList, touchedTests } from '../../scripts/release/checks.mjs';
 import { changelogSince, parseArgs, publish } from '../../scripts/release/publish.mjs';
 import { recordRow, secondMeasure } from '../../scripts/verify/lib/second-measure.mjs';
 import { loadHash } from '../../scripts/load-gate-hash.mjs';
@@ -95,6 +95,11 @@ describe('the code a receipt stands for', () => {
 describe('the checks', () => {
   it('run the test files changed since the last stable release', () => {
     expect(touchedTests(dir, 'v1.2.2')).toEqual(['tests/new.test.ts']);
+  });
+  it('add the tests that read a changed source, while the list stays small', () => {
+    expect(testList(['tests/b.test.ts'], ['tests/a.test.ts', 'tests/b.test.ts'])).toEqual(['tests/a.test.ts', 'tests/b.test.ts']);
+    const many = Array.from({ length: 2 * TEST_PART }, (_, i) => `tests/r${i}.test.ts`);
+    expect(testList(['tests/b.test.ts'], many)).toEqual(['tests/b.test.ts']);
   });
   it('read the red files of a report, and nothing from a broken one', () => {
     expect(redFiles({ testResults: [{ name: '/r/tests/a.test.ts', status: 'failed' }, { name: '/r/tests/b.test.ts', status: 'passed' }] }, '/r')).toEqual(['tests/a.test.ts']);
