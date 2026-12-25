@@ -111,8 +111,8 @@ describe('what is a post (C2)', () => {
     expect(out.map((b) => b.post.ref)).toEqual(['n', 'o']);
   });
 
-  it('a post stored as a question (needs-yes, retired 25 Dec) reads as an ordinary post, whole, and counts as one', () => {
-    const post = appendPostEntry(orbit, '_super', { title: 'Raise the price?', text: 'Held 14 days.\n\nYes: it goes live.\nNo: it goes back.', postKind: 'report', now: at(3), home });
+  it('a post stored as a question (needs-yes, retired 25 Dec) reads as an ordinary post, whole and plain, even when it was marked Priority', () => {
+    const post = appendPostEntry(orbit, '_super', { title: 'Raise the price?', text: 'Held 14 days.\n\nYes: it goes live.\nNo: it goes back.', postKind: 'report', priority: 'priority', now: at(3), home });
     const dir = postsDir(orbit);
     for (const f of readdirSync(join(dir, '_super'))) {
       const file = join(dir, '_super', f);
@@ -122,10 +122,14 @@ describe('what is a post (C2)', () => {
     // The stored word stays on the entry: its content hash covers it.
     expect(readPostRecord(orbit, '_super', post.runId, home)[0].postKind).toBe('needs-yes');
     const shown = buildThreadsFeed({ home }).posts.find((p) => p.title === 'Raise the price?')!;
-    expect(shown).toMatchObject({ postKind: null, unread: false });
+    expect(shown).toMatchObject({ postKind: null, priority: 'normal', unread: false });
     expect(shown.body).toContain('No: it goes back.');
-    expect(unreadSummary({ home }).count).toBe(0);
-    expect(readThreadDetail(refOf(ORBIT, '_super', post.runId), { home })!.post.postKind).toBeNull();
+    expect(unreadSummary({ home })).toMatchObject({ count: 0, priority: false });
+    expect(readThreadDetail(refOf(ORBIT, '_super', post.runId), { home })!.post).toMatchObject({ postKind: null, priority: 'normal' });
+    // Any other Priority post stays one.
+    appendPostEntry(orbit, '_super', { title: 'Checkout is down', text: 'Since 10:05.', priority: 'priority', now: at(1), home });
+    expect(buildThreadsFeed({ home }).posts.find((p) => p.title === 'Checkout is down')).toMatchObject({ priority: 'priority', unread: true });
+    expect(unreadSummary({ home })).toMatchObject({ count: 1, priority: true });
   });
 
   it('a project whose folder is gone is skipped, never a load error (owner review, 16 Dec); the others still show', () => {

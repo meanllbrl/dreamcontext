@@ -248,7 +248,7 @@ async function main() {
       check('the drawer row opens the Threads window', await openThreadsWindow(page));
       check('All lists the Super\'s release note', await until(page, async () => (await postCard(page, SUPER_TITLE).count()) === 1, 15000));
       check('…and lighthouse\'s report (cross-project)', (await postCard(page, 'Search quality check').count()) === 1);
-      check('…and the Priority post once stored as a question, marked Priority, with no "Needs your yes"', (await page.locator('[data-testid="threads-post"][data-priority="true"]').filter({ hasText: 'Raise the trial price' }).count()) === 1 && !/Needs your yes/i.test(await page.locator('body').innerText()));
+      check('…and the post once stored as a Priority question, plain, with no "Needs your yes"', (await page.locator('[data-testid="threads-post"]:not([data-priority])').filter({ hasText: 'Raise the trial price' }).count()) === 1 && !/Needs your yes/i.test(await page.locator('body').innerText()));
       check('the "New" line shows above the unread posts', (await page.locator('[data-testid="threads-new-line"]').count()) === 1);
       check('the channel column lists engineering, design and growth', (await page.locator('[data-testid="threads-channel-engineering"]').count()) === 1
         && (await page.locator('[data-testid="threads-channel-design"]').count()) === 1 && (await page.locator('[data-testid="threads-channel-growth"]').count()) === 1);

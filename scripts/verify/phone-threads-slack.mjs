@@ -315,6 +315,8 @@ async function oldQuestion(scheme) {
   await settle();
   const words = await page.locator(id('threads-thread-post')).innerText();
   check('its thread: every word as written, no buttons', await noYes(page) && /Yes: 9\.99 goes live/.test(words) && /No: the price goes back/.test(words));
+  const ground = await page.locator(id('threads-thread-post')).evaluate((e) => { const c = getComputedStyle(e); return `${c.backgroundColor} ${c.boxShadow}`; });
+  check('it lies plain: no orange ground, no orange edge', ground === 'rgba(0, 0, 0, 0) none', ground);
   check('the box is the ordinary one', /^Reply/.test(await input.getAttribute('placeholder') ?? ''), await input.getAttribute('placeholder'));
   await fits(page, 'an old question');
   await app.shot(page, `result-evet-hayir-post-${scheme}`);

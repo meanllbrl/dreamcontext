@@ -1,6 +1,6 @@
 /**
  * The sample feed for `?view=window` (telefon A): the same four posts the before shots carry
- * (a design report from Dec 5, a Priority post stored as a question in #growth, a release note with a file in
+ * (a design report from Dec 5, an old question in #growth, as the server gives it now, a release note with a file in
  * #engineering, a routine digest in #growth), three channels, an unread summary. Invented names.
  */
 const day = (d: number, h: number, m: number) => {
@@ -36,7 +36,7 @@ export const posts = [
     ...base, ref: 'orchard:p-price', author: superAuthor,
     title: 'Raise the trial price to 9.99 in two markets?',
     body: 'The test ran 14 days: conversion held (-0.4 pt), revenue per visitor +11%. Yes or no is on your agenda card.',
-    priority: 'priority', postKind: null, channel: 'growth', at: day(0, 17, 39), unread: true, last: day(0, 17, 39), lastId: 'e2',
+    priority: 'normal', postKind: null, channel: 'growth', at: day(0, 17, 39), unread: true, last: day(0, 17, 39), lastId: 'e2',
   },
   {
     ...base, ref: 'orchard:p-release', author: superAuthor,
