@@ -138,12 +138,8 @@ export function undoOldMerge(contextRoot: string, top: string, branch: string): 
 export function finishUndo(contextRoot: string, top: string, branch: string, cut: boolean): string[] | null {
   let undo = readUndo(contextRoot);
   if (!undo || undo.branch !== branch) return null;
-  if (cut) {
-    const now = git.revParse(top, 'HEAD');
-    if (now === undo.head) { undoOldMerge(contextRoot, top, branch); undo = readUndo(contextRoot)!; }
-    // Cut before the merge ended, and somebody finished it: his result stands.
-    else if (now && git.isAncestor(top, undo.team, now)) { unlinkSync(undoPath(contextRoot)); return []; }
-  }
+  // With a commit made since (by hand, a pull) the files are as somebody wants them: each text goes back or is named.
+  if (cut && git.revParse(top, 'HEAD') === undo.head) { undoOldMerge(contextRoot, top, branch); undo = readUndo(contextRoot)!; }
   const was = treeEntries(top, undo.head, undo.items.map((i) => i.path));
   const left: string[] = [];
   for (const i of undo.items) {

@@ -396,6 +396,19 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       expect([read(m.b, ONLY), read(m.b, ADDED), read(m.b, CODE), heldNames(m.b), quiet(m.b)]).toEqual([long('20 (A)'), 'new of A\n', code('20 (A) and 30 (B)'), [CODE], QUIET]);
     }, 120_000);
 
+    it.each(Object.keys(CUT))('%s, and the user pulls by hand: a line I typed into that merge is named, never dropped in silence', async (cut) => {
+      const m = await team();
+      const typed = `${long('20 (A)', 'mine')}// typed in the old merge\n`;
+      write(m.b, CLEAN, typed);
+      await CUT[cut]!(m);
+      settle(m); git(m.b, 'commit', '-qam', 'by hand');
+      try { git(m.b, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main'); } catch { settle(m); git(m.b, 'commit', '-qam', 'pulled by hand'); }
+      const r = await sync(m.b);
+      expect([r.action, r.note]).toEqual(['pushed', expect.stringContaining(CLEAN)]);
+      expect(keptTexts(m.b)).toContain(typed);
+      expect([remote(m, ONLY), remote(m, ADDED), existsSync(undo(m))]).toEqual([long('20 (A)'), 'new of A\n', false]);
+    }, 120_000);
+
     it('cut before the merge ended, and the user finishes it: his result stands', async () => {
       const m = await busy();
       // The plan is there and MERGE_HEAD too: what a cut between the two leaves.
