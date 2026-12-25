@@ -13,6 +13,7 @@ import {
   validateAppBundle,
   materializeAppBundle,
   installAppBundle,
+  NewerOnDiskError,
   readBundleVersion,
   appAutoUpdateEnabled,
   appAutoUpdateOffPath,
@@ -426,6 +427,33 @@ describe.skipIf(!isDarwin)('installAppBundle (macOS, real ditto/swap)', () => {
     void leftovers;
     expect(existsSync(join(installDir, `.${APP_BUNDLE_NAME}.new-${process.pid}`))).toBe(false);
     expect(existsSync(join(installDir, `.${APP_BUNDLE_NAME}.old-${process.pid}`))).toBe(false);
+  });
+
+  describe('an update looks at the disk right before it writes', () => {
+    const put = (version: string, onlyOverOlder: boolean) =>
+      installAppBundle(makeFakeApp(join(root, `src-${version}`), 'a.app', version), { installDir, home, signIdentity: null, onlyOverOlder });
+    const target = () => join(installDir, APP_BUNDLE_NAME);
+
+    it.each(['0.50.23', '0.50.22'])('%s on disk is not replaced by the published 0.50.22', (onDisk) => {
+      put(onDisk, false);
+      const manifest = readAppManifest(home);
+      expect(() => put('0.50.22', true)).toThrow(NewerOnDiskError);
+      expect(readBundleVersion(target())).toBe(onDisk);
+      expect(readAppManifest(home)).toEqual(manifest);
+      expect(existsSync(join(installDir, `.${APP_BUNDLE_NAME}.new-${process.pid}`))).toBe(false);
+    });
+
+    it('an older, a missing and a broken app are replaced', () => {
+      expect(put('0.50.9', true).version).toBe('0.50.9');
+      expect(put('0.50.22', true).version).toBe('0.50.22');
+      rmSync(join(target(), 'Contents', 'MacOS'), { recursive: true });
+      expect(put('0.50.21', true).version).toBe('0.50.21');
+    });
+
+    it('going back on purpose (`app install --from`) still works', () => {
+      put('0.50.23', false);
+      expect(put('0.50.22', false).version).toBe('0.50.22');
+    });
   });
 });
 
