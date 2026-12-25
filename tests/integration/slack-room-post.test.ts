@@ -69,7 +69,7 @@ beforeEach(() => {
   project = realpathSync(mkdtempSync(join(tmpdir(), 'slk-post-')));
   root = join(project, '_dream_context');
   mkdirSync(join(root, 'state'), { recursive: true });
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerLanguage: 'Turkish' }));
   resetSuperIndex(); _resetSuperInbox(); resetWindowControl(); forgetHeldSlackHashes();
   token = mintWindowToken({ send: () => true, vault: 'acme', contextRoot: root, sessionId: SID, mode: 'super' }).token;
   writeSlackApps(scopeOfContextRoot(root), { v: 2, agents: { super: agentApp() } } as never, home);
@@ -178,7 +178,7 @@ describe('whose turn it is', () => {
   it('the result of a job somebody else\'s request started is still their turn; the owner\'s own job is not', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
     try {
-      const child = (over: Record<string, unknown>) => ({ ...emptySuperState(), children: { c1: { title: 'job', ...over } } }) as never;
+      const child = (over: Record<string, unknown>) => ({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, children: { c1: { title: 'job', ...over } } }) as never;
       const item = [{ id: 'q1', kind: 'done', sessionId: 'c1' }] as never;
       const result = (s: never) => markSuperEventTurn(SID, true, superOthersWork(s, SID, item));
       const says = async () => { turn(true, true); return (await post({ channel: '#dreamco-pod', text: `x${++n}` })).status; };

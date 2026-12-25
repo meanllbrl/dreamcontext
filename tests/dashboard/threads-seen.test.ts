@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SEEN_DWELL_MS, SEEN_FLUSH_MS, SEEN_RETRIES, SEEN_RETRY_MS, SeenBatcher, inViewEnough } from '../../dashboard/src/hooks/useSeenPosts.js';
+import { SEEN_DWELL_MS, SEEN_FLUSH_MS, SEEN_RETRIES, SEEN_RETRY_MS, SEEN_STEPS, SeenBatcher, inViewEnough } from '../../dashboard/src/hooks/useSeenPosts.js';
 import { feedInFront, firstUnreadRef, isNewView, kindLabel, streamItems, unreadSignature, withSeenCounted, withSeenHeld, type FeedPost } from '../../dashboard/src/components/threads/threadsModel.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -106,6 +106,14 @@ describe('inViewEnough', () => {
     expect(inViewEnough(0.4, 600, 800)).toBe(true);
     expect(inViewEnough(0.1, 10, 0)).toBe(false);
   });
+  it('a post of any height gets an observer step where it counts as seen (the phone draws posts in full)', () => {
+    const view = 700;
+    for (const views of [0.3, 1, 1.6, 2.2, 3, 5]) {
+      // The steps its share of the row on screen can cross: never more than one view of it shows.
+      const reached = SEEN_STEPS.filter((s) => s > 0 && s * views <= 1);
+      expect(reached.some((s) => inViewEnough(s, s * views * view, view)), `${views} views`).toBe(true);
+    }
+  });
 });
 
 describe('the feed model', () => {
@@ -166,7 +174,7 @@ describe('the wiring', () => {
     expect(inst).toContain('viewEpoch={viewEpoch}');
     // A new view drops the old New anchor, the held rows and the seen set.
     expect(feed).toMatch(/if \(epochRef\.current !== viewEpoch\) \{[^}]*seenRefs\.current\.clear\(\);[^}]*held\.current\.clear\(\);[^}]*newRef\.current = null;/);
-    expect(inst).toContain('watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow })}');
+    expect(inst).toContain('watching={feedInFront({ shown, phone, step, openRef, narrow: overlayNarrow || !!panelEdge?.over })}');
     const hooks = src('hooks/useThreads.ts');
     expect(hooks).toMatch(/seen: \(items[^]*api\.ownerPost[^]*'\/threads\/read', \{ items \}/);
   });

@@ -94,7 +94,37 @@ const THEMES = {
   dark: { bg: '#1c1c1e', fg: '#f2f2f7', ok: '#34c759', warn: '#ff9f0a', bad: '#ff453a', accent: '#9d85ff', accent2: '#64d2ff', muted: '#98989d' },
   neon: { bg: '#0b0b16', bg2: '#1a0b2e', fg: '#f5f3ff', ok: '#3dffa2', warn: '#ffd60a', bad: '#ff4d6d', accent: '#c86bff', accent2: '#3de1ff', muted: '#9a95b8' }
 };
-const SIZE_TR = { small: 'küçük', medium: 'orta', large: 'büyük' };
+// The phone's own first language: Turkish, else English. Both languages side by side.
+const LANG = (function () { try { return /^tr\b/i.test(String(Device.preferredLanguages()[0])) ? 'tr' : 'en'; } catch (e) { return 'en'; } })();
+const WORDS = {
+  en: {
+    small: 'small', medium: 'medium', large: 'large',
+    now: 'now', minAgo: ' min ago', hourAgo: ' h ago', dayAgo: ' d ago',
+    unreadable: 'Could not read', offOnMac: 'Off on the Mac', macUnreachable: 'Cannot reach the Mac', last: ' · last ',
+    widgetOff: 'This widget is off on the Mac', macNotReached: 'Could not reach the Mac', reopen: 'Turn it on again from the App card on the Mac', isOpen: 'Is dreamcontext open?',
+    noAgents: 'No agents yet', handProject: 'Hand a project to its agent on your Mac', more: 'More', asleep: 'Mac asleep', lastSeen: ' · seen ',
+    since: { daily: 'since yesterday', weekly: 'since last week', monthly: 'since last month' },
+    months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    notUpdated: '⚠ Not updated', lastData: ' · last data ', byHand: 'Updated by hand', updated: 'updated ', updatedAfter: '',
+    noData: 'No data yet', noDataLine: 'It shows here once Lab has fetched this insight.',
+    badParam: 'Wrong parameter', paramHint: 'Widget name: a-z, digits and - (e.g. weight)', reAdd: 'Add it again from Widgets on the Mac',
+    notForA: 'Not made for the ', notForB: ' size', pct: function (n) { return n + '%'; }
+  },
+  tr: {
+    small: 'küçük', medium: 'orta', large: 'büyük',
+    now: 'şimdi', minAgo: ' dk önce', hourAgo: ' sa önce', dayAgo: ' gün önce',
+    unreadable: 'Okunamadı', offOnMac: "Mac'te kapalı", macUnreachable: "Mac'e ulaşılamıyor", last: ' · son ',
+    widgetOff: "Bu widget Mac'te kapalı", macNotReached: "Mac'e ulaşılamadı", reopen: "Mac'te App kartından yeniden aç", isOpen: 'dreamcontext açık mı?',
+    noAgents: 'Henüz ajan yok', handProject: "Mac'te bir projeyi ajanına ver", more: 'Daha', asleep: 'Mac uykuda', lastSeen: ' · son bakış ',
+    since: { daily: 'dünden', weekly: 'geçen hafta', monthly: 'geçen ay' },
+    months: ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'],
+    notUpdated: '⚠ Güncellenemedi', lastData: ' · son veri ', byHand: 'Elle güncellenir', updated: '', updatedAfter: ' güncellendi',
+    noData: 'Henüz veri yok', noDataLine: "Lab bu insight'ı ilk kez çekince burada görünür.",
+    badParam: 'Parametre geçersiz', paramHint: 'Widget adı: a-z, rakam ve - (ör. kilo)', reAdd: "Mac'te Widgets'tan yeniden ekle",
+    notForA: 'Bu widget ', notForB: ' için değil', pct: function (n) { return '%' + n; }
+  }
+};
+const T = WORDS[LANG];
 const ID_RE = /^[a-z][a-z0-9-]{0,23}$/;
 const IMG_RE = /^[0-9a-f]{16}\.jpg$/;
 const fm = FileManager.local();
@@ -108,11 +138,11 @@ const cachePath = fm.joinPath(fm.documentsDirectory(), WID ? 'dc-widget-' + CFG.
 
 function ago(ms) {
   const m = Math.max(0, Math.round(ms / 60000));
-  if (m < 1) return 'şimdi';
-  if (m < 60) return m + ' dk önce';
+  if (m < 1) return T.now;
+  if (m < 60) return m + T.minAgo;
   const h = Math.round(m / 60);
-  if (h < 48) return h + ' sa önce';
-  return Math.round(h / 24) + ' gün önce';
+  if (h < 48) return h + T.hourAgo;
+  return Math.round(h / 24) + T.dayAgo;
 }
 
 // A widget's tap opens Safari (iOS never opens the Home Screen web app from a link), and Safari
@@ -140,7 +170,7 @@ async function load() {
   try {
     const r = new Request(URL0);
     r.method = 'GET';
-    r.headers = { Authorization: 'Bearer ' + CFG.key, Accept: 'application/json' };
+    r.headers = { Authorization: 'Bearer ' + CFG.key, Accept: 'application/json', 'Accept-Language': LANG };
     r.timeoutInterval = 10;
     const j = await r.loadJSON();
     const code = r.response ? r.response.statusCode : 0;
@@ -235,11 +265,11 @@ function footer(w, res, P, every) {
   const age = isNaN(at) ? null : Math.max(0, Date.now() - at);
   const off = res.code === 404;
   const late = !res.live && !off && (age === null || age > 2 * every * 60000);
-  const problem = res.live && res.error && doc ? String(res.error.text || 'Okunamadı') : null;
+  const problem = res.live && res.error && doc ? String(res.error.text || T.unreadable) : null;
   const when = age === null ? '' : ago(age);
-  const text = off ? "Mac'te kapalı" + (when ? ' · son ' + when : '')
-    : late ? "Mac'e ulaşılamıyor" + (when ? ' · son ' + when : '')
-    : problem ? problem + (when ? ' · son ' + when : '')
+  const text = off ? T.offOnMac + (when ? T.last + when : '')
+    : late ? T.macUnreachable + (when ? T.last + when : '')
+    : problem ? problem + (when ? T.last + when : '')
     : when;
   if (text) {
     const foot = w.addText(text);
@@ -262,10 +292,10 @@ function drawText(res, family, P) {
   else { const head = w.addText(title); head.font = Font.semiboldSystemFont(13); head.textColor = color('muted'); head.lineLimit = 1; }
   w.addSpacer(4);
   if (!snap) {
-    const t = w.addText(res.code === 404 ? "Bu widget Mac'te kapalı" : "Mac'e ulaşılamadı");
+    const t = w.addText(res.code === 404 ? T.widgetOff : T.macNotReached);
     t.font = Font.mediumSystemFont(14); t.textColor = fg;
     w.addSpacer();
-    const f = w.addText(res.code === 404 ? "Mac'te App kartından yeniden aç" : 'dreamcontext açık mı?');
+    const f = w.addText(res.code === 404 ? T.reopen : T.isOpen);
     f.font = Font.systemFont(11); f.textColor = color('muted');
     w.refreshAfterDate = new Date(Date.now() + every * 60000);
     return w;
@@ -280,7 +310,7 @@ function drawText(res, family, P) {
     const s = w.addText(String(doc.status.text)); s.font = Font.mediumSystemFont(13); s.textColor = color(doc.status.tone, TONE.muted); s.lineLimit = 1;
   }
   if (!doc && snap.error) {
-    const e = w.addText(String(snap.error.text || 'Okunamadı')); e.font = Font.mediumSystemFont(13); e.textColor = color('warn'); e.lineLimit = 2;
+    const e = w.addText(String(snap.error.text || T.unreadable)); e.font = Font.mediumSystemFont(13); e.textColor = color('warn'); e.lineLimit = 2;
   }
   const rows = (doc && doc.rows) || [];
   if (rows.length) w.addSpacer(4);
@@ -710,8 +740,8 @@ function agentsLayout(res, family) {
   if (!faces.length) {
     w.setPadding(14, 14, 14, 14);
     w.addSpacer();
-    centered(w, 'No agents yet', Font.semiboldSystemFont(family === 'small' ? 14 : 16), fg);
-    centered(w, 'Hand a project to its agent on your Mac', Font.systemFont(family === 'small' ? 11 : 12), muted);
+    centered(w, T.noAgents, Font.semiboldSystemFont(family === 'small' ? 14 : 16), fg);
+    centered(w, T.handProject, Font.systemFont(family === 'small' ? 11 : 12), muted);
     w.addSpacer();
     w.refreshAfterDate = new Date(Date.now() + every * 60000);
     return w;
@@ -739,7 +769,7 @@ function agentsLayout(res, family) {
       im.imageSize = new Size(S, S);
       ir.addSpacer();
       const nr = col.addStack(); nr.layoutHorizontally(); nr.addSpacer();
-      const name = nr.addText(cell.f ? String(cell.f.name || '') : 'More');
+      const name = nr.addText(cell.f ? String(cell.f.name || '') : T.more);
       name.font = Font.systemFont(11); name.textColor = cached ? muted : fg; name.lineLimit = 1; name.minimumScaleFactor = 0.8;
       nr.addSpacer();
       if (family !== 'small') col.url = go(cell.f ? chatLinkOf(cell.f.open) : ORIGIN + '/#chats');
@@ -749,7 +779,7 @@ function agentsLayout(res, family) {
   w.addSpacer();
   if (cached) {
     const at = hhmm(snap.fetchedAt);
-    const foot = w.addText(res.code === 404 ? "Mac'te kapalı" : (res.live ? 'Okunamadı' : 'Mac uykuda') + (at ? ' · son bakış ' + at : ''));
+    const foot = w.addText(res.code === 404 ? T.offOnMac : (res.live ? T.unreadable : T.asleep) + (at ? T.lastSeen + at : ''));
     foot.font = Font.systemFont(10); foot.textColor = muted; foot.lineLimit = 1; foot.centerAlignText();
   }
   w.refreshAfterDate = new Date(Date.now() + every * 60000);
@@ -758,8 +788,6 @@ function agentsLayout(res, family) {
 
 // ─── Insight widgets (insight-widget D6, D11, D12) ───
 
-const MONTHS_TR = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
-const SINCE_TR = { daily: 'dünden', weekly: 'geçen hafta', monthly: 'geçen ay' };
 const REF_RE = /^[0-9a-f]{16}$/;
 
 function fmtNum(v) {
@@ -768,9 +796,9 @@ function fmtNum(v) {
   try { return n.toLocaleString(undefined, { maximumFractionDigits: Math.abs(n) < 100 ? 1 : 0 }); } catch (e) { return String(Math.round(n * 10) / 10); }
 }
 
-function dayTr(iso) {
+function dayOf(iso) {
   const d = new Date(Date.parse(iso));
-  return isNaN(d.getTime()) ? '' : d.getDate() + ' ' + MONTHS_TR[d.getMonth()];
+  return isNaN(d.getTime()) ? '' : d.getDate() + ' ' + T.months[d.getMonth()];
 }
 
 /** The sheet link and the refresh link, only from the install origin and a 16-hex ref; else none. */
@@ -791,13 +819,13 @@ function labFoot(res, h, project, family) {
   const snap = res.snap;
   const at = snap.fetchedAt ? Date.parse(snap.fetchedAt) : NaN;
   const when = isNaN(at) ? '' : ago(Math.max(0, Date.now() - at));
-  if (res.code === 404) return { text: "Mac'te kapalı" + (when ? ' · son ' + when : ''), tone: 'warn' };
-  if (!res.live) return { text: "Mac'e ulaşılamıyor" + (when ? ' · son ' + when : ''), tone: 'warn' };
+  if (res.code === 404) return { text: T.offOnMac + (when ? T.last + when : ''), tone: 'warn' };
+  if (!res.live) return { text: T.macUnreachable + (when ? T.last + when : ''), tone: 'warn' };
   const dataAgo = typeof h.ageMin === 'number' ? ago(h.ageMin * 60000) : '';
-  if (h.failing) return { text: '⚠ Güncellenemedi' + (h.lastOkAt ? ' · son veri ' + dayTr(h.lastOkAt) : ''), tone: 'warn' };
+  if (h.failing) return { text: T.notUpdated + (h.lastOkAt ? T.lastData + dayOf(h.lastOkAt) : ''), tone: 'warn' };
   if (h.freshness === 'never') return { text: project, tone: 'muted' };
-  if (h.manual) return { text: 'Elle güncellenir' + (h.lastOkAt ? ' · ' + dayTr(h.lastOkAt) : ''), tone: 'muted' };
-  if (h.freshness === 'stale') return { text: dataAgo + ' güncellendi', tone: 'warn' };
+  if (h.manual) return { text: T.byHand + (h.lastOkAt ? ' · ' + dayOf(h.lastOkAt) : ''), tone: 'muted' };
+  if (h.freshness === 'stale') return { text: T.updated + dataAgo + T.updatedAfter, tone: 'warn' };
   return { text: family === 'small' ? dataAgo : [project, dataAgo].filter(Boolean).join(' · '), tone: 'muted' };
 }
 
@@ -818,7 +846,7 @@ function partsEl(parent, parts, width, P, render) {
     const l = row.addText(String(p.label)); l.font = Font.systemFont(12); l.textColor = P.c('muted'); l.lineLimit = 1;
     row.addSpacer();
     const share = typeof p.share === 'number' && isFinite(p.share) ? Math.max(0, Math.min(1, p.share)) : null;
-    const v = row.addText(fmtNum(p.value) + (render === 'pie' && share !== null ? ' · %' + Math.round(share * 100) : ''));
+    const v = row.addText(fmtNum(p.value) + (render === 'pie' && share !== null ? ' · ' + T.pct(Math.round(share * 100)) : ''));
     v.font = Font.semiboldSystemFont(12); v.textColor = P.fg; v.lineLimit = 1;
     if (share !== null) {
       parent.addSpacer(2);
@@ -852,8 +880,8 @@ function labLayout(res, family, P) {
   else if (showRefresh && small && tone === 'warn') refreshEl(head, tone, P, null);
   w.addSpacer(4);
   if (h.freshness === 'never' || h.value === null || h.value === undefined) {
-    const n = w.addText('Henüz veri yok'); n.font = Font.semiboldSystemFont(small ? 15 : 17); n.textColor = P.fg; n.lineLimit = 1;
-    if (!small) { const s2 = w.addText("Lab bu insight'ı ilk kez çekince burada görünür."); s2.font = Font.systemFont(12); s2.textColor = P.c('muted'); s2.lineLimit = 2; }
+    const n = w.addText(T.noData); n.font = Font.semiboldSystemFont(small ? 15 : 17); n.textColor = P.fg; n.lineLimit = 1;
+    if (!small) { const s2 = w.addText(T.noDataLine); s2.font = Font.systemFont(12); s2.textColor = P.c('muted'); s2.lineLimit = 2; }
   } else {
     const pts = (h.points || []).map(Number).filter(function (x) { return isFinite(x); });
     const spark = pts.length >= CFG.lim.sparkMin ? { points: pts, tone: 'accent' } : null;
@@ -867,7 +895,7 @@ function labLayout(res, family, P) {
       const ch = col.addStack(); ch.layoutHorizontally();
       const arrow = ch.addText((d > 0 ? '▲ ' : d < 0 ? '▼ ' : '= ') + fmtNum(Math.abs(d)));
       arrow.font = Font.semiboldSystemFont(12); arrow.textColor = P.c(d > 0 ? 'ok' : d < 0 ? 'bad' : 'muted'); arrow.lineLimit = 1;
-      const word = SINCE_TR[h.granularity];
+      const word = T.since[h.granularity];
       if (word) { ch.addSpacer(4); const wd = ch.addText(word); wd.font = Font.systemFont(12); wd.textColor = P.c('muted'); wd.lineLimit = 1; }
     }
     if (family === 'medium' && spark) { row.addSpacer(10); sparkEl(row, spark, 130, 56, P); }
@@ -889,15 +917,15 @@ function draw(res, family, imgs) {
   const snap = res.snap;
   const doc = snap && snap.doc ? snap.doc : null;
   const P = pal(snap && snap.headline ? null : doc);
-  if (BAD_PARAM) return drawNote(P, CFG.name, 'Parametre geçersiz', 'Widget adı: a-z, rakam ve - (ör. kilo)');
+  if (BAD_PARAM) return drawNote(P, CFG.name, T.badParam, T.paramHint);
   if (snap && snap.widget && snap.widget.id === 'threads') {
     // The agents widget (C4). A kept copy from before it (unread posts, no agents) is not drawn.
     if (snap.agents && typeof snap.agents === 'object') return agentsLayout(res, family);
-    return drawNote(P, 'Agents', res.code === 404 ? "Bu widget Mac'te kapalı" : "Mac'e ulaşılamadı", res.code === 404 ? "Mac'te Widgets'tan yeniden ekle" : 'dreamcontext açık mı?');
+    return drawNote(P, 'Agents', res.code === 404 ? T.widgetOff : T.macNotReached, res.code === 404 ? T.reAdd : T.isOpen);
   }
   const sizes = snap && snap.widget && Array.isArray(snap.widget.sizes) ? snap.widget.sizes : null;
   if (snap && sizes && sizes.length && sizes.indexOf(family) < 0) {
-    return drawNote(P, String((snap.widget && snap.widget.title) || CFG.name), 'Bu widget ' + (SIZE_TR[family] || family) + ' için değil', sizes.map(function (s) { return SIZE_TR[s] || s; }).join(', '));
+    return drawNote(P, String((snap.widget && snap.widget.title) || CFG.name), T.notForA + (T[family] || family) + T.notForB, sizes.map(function (s) { return T[s] || s; }).join(', '));
   }
   if (snap && snap.headline && typeof snap.headline === 'object') return labLayout(res, family, P);
   if (doc && Array.isArray(doc.blocks) && doc.blocks.length) return drawBlocks(res, family, P, imgs);

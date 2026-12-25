@@ -600,17 +600,19 @@ async function main() {
       JSON.stringify(msgOf('BROWSE')));
 
     console.log('── live');
-    const src = await vis('.chat-browser-frame img').first().getAttribute('src').catch(() => '');
-    ok('it shows a real frame (a JPEG from the screencast)', (src ?? '').startsWith('data:image/jpeg;base64,') && src.length > 1000, (src ?? '').slice(0, 60));
+    // The page's own background, read off the drawn picture (bottom right, clear of the words).
+    const drawnBg = () => vis('.chat-browser-picture[data-frame]').first()
+      .evaluate((c) => [...c.getContext('2d').getImageData(c.width - 20, c.height - 20, 1, 1).data].slice(0, 3), null, { timeout: 2000 }).catch(() => []);
+    const isBg = (got, want) => got.length === 3 && got.every((v, i) => Math.abs(v - want[i]) <= 12);
+    ok('it shows a real frame (page one, from the screencast)', await until(async () => isBg(await drawnBg(), [0x33, 0xaa, 0x66]), 10000), JSON.stringify(await drawnBg()));
     ok('it names the page it shows by its TITLE, not its address', await until(async () => (await vis('.chat-browser-title').innerText()) === 'Verify page one', 10000),
       await vis('.chat-browser-address').innerText().catch(() => ''));
     // The box's ratio comes from the frame's metadata, before the image decodes; it must be the
     // ratio of the picture that then arrives, or every frame letterboxes.
     const fit = await vis('.chat-browser-frame').first().evaluate(async (e) => {
-      const img = e.querySelector('img');
-      if (img && !img.complete) await new Promise((r) => { img.onload = r; });
+      const img = e.querySelector('canvas');
       const r = e.getBoundingClientRect();
-      return { box: r.width / r.height, image: img.naturalWidth / img.naturalHeight, natural: [img.naturalWidth, img.naturalHeight] };
+      return { box: r.width / r.height, image: img.width / img.height, natural: [img.width, img.height] };
     });
     ok('the box reserves the ratio of the picture it shows', Math.abs(fit.box - fit.image) < 0.01, JSON.stringify(fit));
     // Where it lives (owner pick 2026-10-09): inside the browser step that drives it, the LAST
@@ -625,10 +627,10 @@ async function main() {
     const fill = await vis('.chat-browser-frame').first().evaluate((e) => {
       const box = e.getBoundingClientRect();
       const stage = e.parentElement.getBoundingClientRect();
-      const img = e.querySelector('img');
-      const scale = Math.min(box.width / img.naturalWidth, box.height / img.naturalHeight);
+      const img = e.querySelector('canvas');
+      const scale = Math.min(box.width / img.width, box.height / img.height);
       return { box: [Math.round(box.width), Math.round(box.height)], stage: Math.round(stage.width),
-        drawn: [Math.round(img.naturalWidth * scale), Math.round(img.naturalHeight * scale)], natural: [img.naturalWidth, img.naturalHeight] };
+        drawn: [Math.round(img.width * scale), Math.round(img.height * scale)], natural: [img.width, img.height] };
     });
     const hug = await vis('.chat-browser-window').first().evaluate((w) => ({
       window: Math.round(w.getBoundingClientRect().width),
@@ -646,8 +648,7 @@ async function main() {
     ok('the view follows the agent to the next page, live',
       await until(async () => (await vis('.chat-browser-title').innerText()) === 'Verify page two', 15000),
       `${await vis('.chat-browser-address').innerText().catch(() => '')} | pane: ${(await paneText()).slice(-300)}`);
-    const src2 = await vis('.chat-browser-frame img').first().getAttribute('src').catch(() => '');
-    ok('…with a new frame, not the old one', src2 && src2 !== src);
+    ok('…with page two\'s picture, not the old one', await until(async () => isBg(await drawnBg(), [0xaa, 0x33, 0x66]), 10000), JSON.stringify(await drawnBg()));
     const h2host = await hostIndex();
     ok('…and it moved with the agent into the NEW step, leaving the old one plain',
       h2host.views === 1 && h2host.steps >= 2 && h2host.at === h2host.steps - 1, JSON.stringify(h2host));

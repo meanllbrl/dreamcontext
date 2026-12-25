@@ -21,11 +21,21 @@
 .today-addline-hint { margin: var(--space-1) 0 0 var(--space-7); font-size: var(--font-size-2xs); color: var(--color-text-tertiary); }
 
 /* All · Waiting on you · Working: a segmented control (Things / iOS). */
-.today-seg { display: inline-flex; align-self: flex-start; max-width: calc(100% - 2 * var(--space-4)); overflow-x: auto; scrollbar-width: none; gap: 2px; padding: 3px; margin: var(--space-3) var(--space-4) var(--space-3) var(--space-4); background: var(--color-bg-tertiary); border-radius: var(--radius-md); }
+/* Never squeezed by a long list (a scroller's least height is 0 in a column): flex none. */
+.today-seg { flex: none; display: inline-flex; align-self: flex-start; max-width: calc(100% - 2 * var(--space-4)); overflow-x: auto; scrollbar-width: none; gap: 2px; padding: 3px; margin: var(--space-3) var(--space-4) var(--space-3) var(--space-4); background: var(--color-bg-tertiary); border-radius: var(--radius-md); }
 .today-seg-btn { border: 0; background: transparent; font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-text-secondary); padding: 4px 8px; border-radius: var(--radius-sm); white-space: nowrap; flex: none; cursor: pointer; }
 .today-seg-btn[data-on='true'] { background: var(--color-bg); color: var(--color-text); font-weight: var(--font-weight-semibold); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
 .today-seg-btn em { font-style: normal; margin-left: 4px; color: var(--color-text-tertiary); font-weight: var(--font-weight-medium); }
 .today-seg-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+/* A narrow column, as the panel's own tab row does it (tabRowOverflow.ts): the tabs draw closer
+   first; past that the row scrolls, with the same fade and arrow while tabs wait at the right. */
+.today-seg[data-tight] { gap: 0; }
+.today-seg[data-tight] .today-seg-btn { padding-inline: 5px; }
+.today-seg[data-more]::after {
+  content: '\203A'; position: sticky; right: -3px; flex: none; align-self: stretch; width: 36px; margin: -3px -3px -3px -33px; display: flex; align-items: center; justify-content: flex-end;
+  padding-right: var(--space-1); box-sizing: border-box; pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--color-bg-tertiary) 85%); color: var(--color-text-tertiary); font-size: 16px; line-height: 1;
+}
 
 .today-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 var(--space-3) var(--space-4); display: flex; flex-direction: column; }
 

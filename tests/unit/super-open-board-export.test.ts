@@ -129,7 +129,7 @@ describe('super open image of a board export', () => {
   it('the owner opening the picture himself keeps the picture', async () => {
     put('_dream_context/tmp/cro.png', png({ [RENDER_KIND_KEY]: 'export', [BOARD_SLUG_KEY]: slug }));
     const r = res();
-    await SUPER_OWNER_HANDLERS.open({} as never, r, root, { path: '_dream_context/tmp/cro.png' });
+    await SUPER_OWNER_HANDLERS.open({} as never, r, root, { path: '_dream_context/tmp/cro.png' }, 'main');
     expect(r.status, JSON.stringify(r.json)).toBe(200);
     expect((await readSuperState(root)).containers.map((k) => k.kind)).toEqual(['image']);
   });
@@ -142,7 +142,7 @@ describe('super open image of a board export', () => {
 
 describe('a whiteboard card on Telegram', () => {
   const board = (): SuperContainer => ({ id: 'c1', kind: 'whiteboard', ref: slug, shape: 'square', place: 'float', title: 'CRO panosu' });
-  const ctx = (extra: Partial<CardContext>): CardContext => ({ contextRoot: root, sessionId: 's', pictures: true, snapshot: (async () => null) as never, ...extra });
+  const ctx = (extra: Partial<CardContext>): CardContext => ({ lang: 'tr', contextRoot: root, sessionId: 's', pictures: true, snapshot: (async () => null) as never, ...extra });
 
   it('goes as the board\'s pictures, each named by its section', async () => {
     const seen: string[] = [];

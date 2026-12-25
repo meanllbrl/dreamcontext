@@ -120,6 +120,10 @@ describe('a host given its own scratchId', () => {
     card.host.syncDraft('summarise the board');
     expect(card.host.send('summarise the board')).toBeUndefined();
     expect(sent).toEqual(['summarise the board']);
+    // The field empties itself after its own send (Composer's `sent`); a send never does it for it,
+    // or a voice note's send would empty the draft he is writing.
+    expect(card.host.getModel().draft).toBe('summarise the board');
+    card.host.syncDraft('');
     expect(mount({ scratchId: CARD }).host.getModel().draft).toBe('');
   });
 });

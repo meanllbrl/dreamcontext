@@ -9,7 +9,8 @@
  * `harbor` (the poster, its PDF and a picture in ITS brain). Mac window at 1440 and the
  * phone (Mac mode, both projects exposed) at 390:
  *   the PDF card opens the PDF viewer, the body path is a chip and opens it too, the picture card
- *   opens the picture viewer; every file is read from harbor (`vault=harbor`).
+ *   opens the picture viewer; every file is read from harbor (`vault=harbor`). On the phone three
+ *   times (threads-telefon-slack 12): from the agent's conversation, the post's channel and its thread.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -53,8 +54,19 @@ const files = (root) => root.locator('.pg-present-preview-cell, [data-testid="an
 const fileOf = (root, name) => root.locator(`.pg-present-preview-cell:has(img[src*="${name}"]), [data-testid="answer-file"]:has-text("${name}")`).first();
 
 async function openThread(page, tag) {
-  if (tag === 'phone') { // the phone's Threads is a list of senders; a row opens their conversation
-    await page.locator('[data-testid^="threads-row-"]:visible .pg-chat-row').first().click();
+  if (tag === 'phone-channel' || tag === 'phone-thread') { // from the home: the post's channel, then its thread
+    await page.locator('[data-testid="pg-tab-threads"]:visible').click();
+    await page.locator('[data-testid="threads-channel-status"]:visible').click();
+    const post = page.locator('[data-testid="threads-place"] [data-testid="threads-post"]').filter({ hasText: TITLE }).first();
+    await until(page, async () => (await files(post).count()) >= 2, 10000);
+    if (tag === 'phone-channel') return post;
+    await post.locator('[data-testid="threads-post-title"]').click();
+    const thread = page.locator('[data-testid="threads-thread-panel"]');
+    await until(page, async () => (await files(thread).count()) >= 2, 10000);
+    return thread;
+  }
+  if (tag === 'phone') { // the phone's Threads home; an agent's row opens its conversation
+    await page.locator('[data-testid^="threads-dm-"]:visible').first().click();
     const post = page.locator('[data-testid="threads-chat-post"]').filter({ hasText: TITLE }).first();
     await until(page, async () => (await files(post).count()) >= 2, 10000);
     return post;
@@ -99,6 +111,8 @@ async function walk(page, tag) {
   await page.waitForTimeout(600);
   await shot(page, `result-${tag}-3-picture.png`);
   await page.keyboard.press('Escape');
+  await page.locator('[aria-label="Close"]:visible').first().click().catch(() => {});
+  await until(page, async () => (await img.count()) === 0, 5000);
 }
 
 async function main() {
@@ -156,9 +170,11 @@ async function main() {
     const entry = phone.locator('[data-testid="pg-tab-threads"]:visible, [data-testid="pg-threads"]:visible').first();
     check('phone: the Threads entry shows', await until(phone, async () => entry.isVisible().catch(() => false), 25000));
     await entry.click();
-    check('phone: the list shows harbor\'s post', await until(phone, async () => (await phone.locator('[data-testid^="threads-row-"]').filter({ hasText: TITLE }).count()) > 0, 15000));
+    check('phone: the home has harbor\'s row', await until(phone, async () => (await phone.locator('[data-testid^="threads-dm-"]').filter({ hasText: 'harbor' }).count()) > 0, 15000));
     await shot(phone, 'result-phone-0-feed.png');
     await walk(phone, 'phone');
+    await walk(phone, 'phone-channel');
+    await walk(phone, 'phone-thread');
 
     for (const [x, name, known] of [[w, 'mac', 0], [pwch, 'phone', favicon]]) {
       check(`${name}: no console errors (beside ${known} favicon 404)`, x.errors.length - known === 0, x.errors.join('\n'));

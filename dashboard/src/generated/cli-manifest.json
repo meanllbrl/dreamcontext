@@ -4722,7 +4722,7 @@
     },
     {
       "path": "shots",
-      "desc": "Screenshot one URL at a phone and a desktop width and list its console errors, through the browser limit and the machine's browser slots (exit 0 = shots and no console error, 1 = the page failed or logged errors, 2 = bad input or no playwright, 77 = past the limit, NOTHING ran, 75 = no slot came free)",
+      "desc": "Screenshot one URL at a phone and a desktop width and list its console errors (PNGs at 2x, sharp on a Retina screen), through the browser limit and the machine's browser slots (exit 0 = shots and no console error, 1 = the page failed or logged errors, 2 = bad input or no playwright, 77 = past the limit, NOTHING ran, 75 = no slot came free)",
       "args": [
         "<url>"
       ],
@@ -5399,9 +5399,12 @@
     },
     {
       "path": "super note keep",
-      "desc": "A Now line flagged stale (no job behind it, unchanged for 2 h) still holds: keep it another 2 h",
+      "desc": "A Now line flagged stale (no job behind it, unchanged for 2 h) still holds: keep it another 2 h. A line whose job ended needs --left",
       "args": [
         "<id>"
+      ],
+      "valueFlags": [
+        "--left"
       ]
     },
     {

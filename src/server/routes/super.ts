@@ -18,7 +18,7 @@ import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receip
 import { JOB_RISKS, MAIN_MEMBER_CARD_REF, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
-import { forgetChildParking, noteChildParking, ownerCardLiveEdge, setBootChildReopener, setCutChildResumer, setSuperToolResolver } from '../../lib/super/inbox.js';
+import { forgetChildParking, isResuming, noteChildParking, ownerCardLiveEdge, setBootChildReopener, setCutChildResumer, setSuperToolResolver } from '../../lib/super/inbox.js';
 import { ownerBrief } from '../../lib/super/owner-brief.js';
 import { batchHasFirstReadDone, closeMemberRequestDraft, isCardItem, moveCardReceipts, ownerCardItemsLeft } from '../../lib/super/inbox.js';
 import { firstReadLockHeld, mintCrewTicket, mintFirstReadTicket, noteDelegating, releaseFirstReadLock, takeFirstReadLock, vaultDelegating } from '../../lib/super/delegating.js';
@@ -48,6 +48,8 @@ import { runChatSession } from '../../lib/automations/run-chat.js';
 import { pendingQuestion, pendingQuestionOfRun } from '../../lib/automations/hitl.js';
 import { agentActivity, automationJobById, currentReplyJob, runIsActive, whenReplySettles, whenRunSettles } from '../automation-job.js';
 import { getAutomation } from '../../lib/automations/store.js';
+import { both } from '../../lib/telegram/both.js';
+import { ownerLangOf } from '../../lib/super/owner-lang.js';
 import { isGlobalAgentHere, memberScope } from '../../lib/agents/scope.js';
 import { AmendmentRefused, amendMember, approvedTargets } from '../../lib/agents/amendments.js';
 import { ownSlackApp } from '../../lib/slack/own-app.js';
@@ -160,13 +162,14 @@ import { END_PARK_CONTEXT, findParkable, parkChat, parkedSince, type ParkOutcome
 import { findChildShells, signalShells, type ClosedShell, type FoundShells } from '../child-shells.js';
 import { readLimitSignal } from '../../lib/claude-limit-signal.js';
 import { SUCCESSOR_STOP_TEXT, ownershipWarnings, succeedChild } from '../../lib/super/succession.js';
-import { addToOutbox, keepFirstPrompt } from '../../lib/super/outbox.js';
+import { addToOutbox, keepFirstPrompt, serverKeptWaits } from '../../lib/super/outbox.js';
 import { cachedLeftovers, defaultPlaces, diskUsage, forgetLeftovers, scanTestTmp } from '../../lib/super/disk-leftovers.js';
 import { heldBranches, lastAutoClean, lockedRound, oldRunScratch, startAutoClean, startCleanJob } from '../../lib/super/auto-clean.js';
 import { planBranchPrune } from '../../lib/super/branch-prune.js';
 import { readLinkedRepoRegistry } from '../../lib/linked-repos.js';
 import { listVaults as listAllVaults } from '../../lib/vaults.js';
-import { holdForResume, machineGuards, noteWorkBranch, planSweep, publicPlan, readSuperRecords, removingWorktrees, sweepEnded } from '../../lib/super/worktree-sweep.js';
+import { claimForRemoval, holdForResume, machineGuards, noteWorkBranch, planSweep, publicPlan, readSuperRecords, removingWorktrees, sweepEnded } from '../../lib/super/worktree-sweep.js';
+import { RemovalFailed, pendingRemoval, removeWorktreeDurably } from '../../lib/super/worktree-removal.js';
 import { readMachineFacts } from './machine.js';
 import { homedir, tmpdir } from 'node:os';
 import { picturesToPull, planImageGroup, type ImageChain, type ImageGroupPlan } from '../../lib/super/image-group.js';
@@ -338,6 +341,14 @@ function storeRefusal(res: ServerResponse, err: unknown): void {
  *  the message sat behind the child's open question until he answered it. Last in the answer, so
  *  a `tail` of it still shows this line. */
 export const SEND_QUEUED_WAITS = 'NOT read yet: the child is stopped on an open question or permission card, and your message goes in only after that card is answered. Never tell the owner the job has it or works on it: say it waits until that card is answered. A question the brief and the project settle: answer it yourself with `dreamcontext super answer`; a permission handed to you: `dreamcontext super allow`. Your message goes in right after.';
+/** A message the server keeps is this child's next turn: its row stays `working` until that turn
+ *  ran, so its idle start is never read as `done` with the reply it gave before. Not on a child
+ *  whose resume has not written it back yet (ended, gone): that write reads the outbox itself. */
+function markKeptTurn(x: SuperChild): void {
+  if (x.endedAt === undefined && x.row !== 'gone' && x.row !== 'done') x.resuming = Date.now();
+}
+/** The same for a child whose resume is still on its way. */
+export const SEND_RESUMING_WAITS = 'NOT read yet: the child is still coming back from its resume. Your message is kept and goes in by itself once it is up; do not send it again (only if an event=start-failed says the resume failed: resume it, then send it again). Never tell the owner the job has it yet.';
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 const refuse = (res: ServerResponse, status: number, error: string, message: string, extra: Record<string, unknown> = {}) =>
@@ -438,6 +449,34 @@ export type OpenCaller = Pick<SuperCaller, 'state'> & { who: Pick<WindowIdentity
 
 /** The super a caller's writes go to: its own, never another's. */
 const callerSuper = (c: { superId?: SuperId }): SuperId => c.superId ?? 'main';
+
+/** The question about a build's branches that did not come back to dev (`super merge returns`). */
+const RETURNS_LINES = both({
+  tr: {
+    title: (topic: string) => `Kesim ${topic} → dev'e dönüş`,
+    question: (n: number) => `${n} dal dev'e dönmedi, hepsine taslak PR açayım mı?`,
+    header: "Dev'e dönüş",
+    description: "Bu dallar kurulu sürümde var ama dev'de yok; bir sonraki dev kesimi onları düşürür. Numaralı liste rapor kartında.",
+    all: 'Hepsine aç',
+    allWhat: (n: number) => `Bir alt ajan ${n} dalı push eder; açık PR'ı olmayan her biri için dev'e taslak PR açar.`,
+    pick: 'Seçeyim',
+    pickWhat: 'Notuna numaraları yaz (ör. 1, 3); yalnız onlara PR açılır.',
+    notNow: 'Şimdi değil',
+    notNowWhat: 'Hiçbir şey yapılmaz; aynı liste yeniden sorulmaz.',
+  },
+  en: {
+    title: (topic: string) => `Build ${topic} → back to dev`,
+    question: (n: number) => (n === 1 ? '1 branch did not come back to dev, shall I open a draft PR for it?' : `${n} branches did not come back to dev, shall I open a draft PR for all of them?`),
+    header: 'Back to dev',
+    description: 'These branches are in the installed version but not in dev; the next build from dev drops them. The numbered list is on the report card.',
+    all: 'Open for all',
+    allWhat: (n: number) => `A sub-agent pushes ${n === 1 ? 'the branch' : `the ${n} branches`} and opens a draft PR to dev for each one without an open PR.`,
+    pick: 'Let me choose',
+    pickWhat: 'Write the numbers in your note (e.g. 1, 3); a PR is opened only for those.',
+    notNow: 'Not now',
+    notNowWhat: 'Nothing is done; the same list is not asked again.',
+  },
+});
 
 /** A chat POSITIVELY held by another super of the caller's vault (plan-r10 1). Unknown or
  *  unresolved: false, so every other check keeps its order and answer. */
@@ -2382,7 +2421,7 @@ function putPadNote(s: SuperState, asked: PadSection, text: string, forChild?: s
   if (same) {
     if (!forChild || (same.for === forChild && (!later || same.then === 'waiting'))) return same;
     // The same Waiting line given its job now: it sits with that job again until it ends.
-    const { by: _b, why: _w, toldAt: _t, ...rest } = same;
+    const { by: _b, why: _w, toldAt: _t, askedAt: _a, ...rest } = same;
     const linked: SuperPadItem = later ? { ...rest, section: 'now', for: forChild, then: 'waiting', at: Date.now() } : { ...(same.by === 'auto' ? rest : same), for: forChild };
     s.pad = pad.map((p) => (p.id === same.id ? linked : p));
     return linked;
@@ -3977,7 +4016,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (!child) return;
     // A child another super now holds is never this one's to write to (plan-r10 1).
     if (heldByAnotherSuper(c, superOfChild(child))) { refuse(res, 409, 'other_super', otherSuperText(otherHolder(c, child) ?? 'another Super')); return; }
-    if (c.state.children[child].endedAt !== undefined && !isLiveChat(child)) {
+    if (c.state.children[child].endedAt !== undefined && !isLiveChat(child) && !isResuming(child)) {
       refuse(res, 409, 'ended', 'that child was ended; `dreamcontext super resume <child>` reopens the same conversation');
       return;
     }
@@ -3992,6 +4031,19 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     let woke = false;
     // A woken child whose card could not open says so in this answer too (task super-kart-kaydi).
     let notOpened: Record<string, unknown> | undefined;
+    // A resume of it is still on its way (`started: "starting"`): the words ride on that one. A
+    // second resume beside it was refused by the cap or lost the race for the conversation, and
+    // the message with it. Still not up after a few seconds: kept on disk, sent once it is.
+    for (let i = 0; !isLiveChat(child) && isResuming(child) && i < WAKE_TRIES; i++) await new Promise((done) => setTimeout(done, wakePollMs));
+    if (!isLiveChat(child) && isResuming(child)) {
+      await addToOutbox(superKey(c.who.contextRoot, c.superId), child, text, Date.now(), { server: true });
+      const sentAt = Date.now();
+      await writeSuper(c.who.contextRoot, callerSuper(c), (s) => { const x = s.children[child]; if (x) { x.sentAt = sentAt; markKeptTurn(x); } })
+        .catch((err) => console.warn(`[super] could not stamp ${child}'s send: ${(err as Error).message}`));
+      await markOwnersJob(c, child, b);
+      ok(res, { child, delivered: 'queued', waits: SEND_RESUMING_WAITS });
+      return;
+    }
     if (!isLiveChat(child)) {
       const w = await wakeChild(c, child);
       if (!w.ok) { refuse(res, w.status, w.error, w.message); return; }
@@ -4408,17 +4460,23 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     // A Now line that still holds: stamped now, so it is not stale for another PAD_STALE_MS.
     const id = str(b.id);
     if (!id || !(c.state.pad ?? []).some((p) => p.id === id)) { refuse(res, 404, 'unknown_note', 'no such note (`dreamcontext super state` lists the pad)'); return; }
+    const left = b.left === undefined ? '' : cleanPadText(b.left);
+    if (b.left !== undefined && !left) { refuse(res, 400, 'invalid_args', '--left is one line: what is left, and who does it'); return; }
     let note: SuperPadItem | null = null;
+    let needs: SuperPadItem | null = null;
     await writeSuper(c.who.contextRoot, callerSuper(c), (s) => {
       s.pad = (s.pad ?? []).map((p) => {
         if (p.id !== id) return p;
+        // Its job ended: kept only with what is left, so finished work never reads as unstarted.
+        if (!left && !p.left && !ownerLine(p) && p.section === 'now' && p.for && p.then !== 'waiting' && padJobOver(s, p.for)) { needs = p; return p; }
         // Kept by the Super: a line the server moved is its own now (like `note done`), so the
         // "moved by itself" notice is never told again; the owner's hand mark stays.
-        const { toldAt: _t, by, why: _w, ...rest } = p;
-        note = { ...unlinkIfJobOver(s, rest), ...(by === 'owner' ? { by } : {}), at: Date.now() };
+        const { toldAt: _t, askedAt: _a, by, why: _w, ...rest } = p;
+        note = { ...unlinkIfJobOver(s, rest), ...(by === 'owner' ? { by } : {}), ...(left ? { left } : {}), at: Date.now() };
         return note;
       });
     });
+    if (needs) { refuse(res, 409, 'needs_left', `The job of "${(needs as SuperPadItem).text}" has ended. Something is left? \`super note keep ${id} --left "<what is left, who does it>"\`. Nothing is left? \`super note done ${id} --reached "<what is true for him now>"\`.`); return; }
     ok(res, { note });
   },
 
@@ -4436,7 +4494,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (!reached && padDoneNeedsReached(have)) { needs = have; return; }
       // Done goes to the end of the pad (the newest finished line), stamped now. The super moved
       // it itself: no longer the server's or the owner's move.
-      const { by: _b, why: _w, toldAt: _t, reached: had, ...mine } = have;
+      const { by: _b, why: _w, toldAt: _t, askedAt: _a, reached: had, ...mine } = have;
       const said = reached || (have.section === 'done' ? had : undefined);
       note = { ...mine, ...(have.section === 'done' ? {} : { section: 'done' as const, at: Date.now() }), ...(said ? { reached: said } : {}) };
       s.pad = [...(s.pad ?? []).filter((p) => p.id !== id), note];
@@ -4469,7 +4527,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       if (status === 'done' && !reached && padDoneNeedsReached(have)) { needs = have; return; }
       // The super set it itself: no longer the server's move. His own line keeps `by: 'owner'`.
       // A line already Done keeps the words it was closed with; one leaving Done drops them.
-      const { why: _w, toldAt: _t, by, reached: had, ...mine } = have;
+      const { why: _w, toldAt: _t, askedAt: _a, by, reached: had, ...mine } = have;
       const said = reached || (status === 'done' && have.section === 'done' ? had : undefined);
       note = { ...unlinkIfJobOver(s, withPadStatus(mine, status as PadStatus, Date.now())), ...(ownerLine(have) && by ? { by } : {}), ...(said ? { reached: said } : {}) };
       s.pad = [...(s.pad ?? []).filter((p) => p.id !== id), note];
@@ -4536,16 +4594,37 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
 
   'worktree-list': async (c, _b, res) => {
     const root = c.who.contextRoot;
-    const rows = [];
-    for (const [sid, ch] of Object.entries(c.state.children)) {
-      if (!ch.worktree && !ch.branch) continue;
+    const kids = Object.entries(c.state.children).filter(([, ch]) => ch.worktree || ch.branch);
+    const read = new Array<Record<string, unknown> | null | undefined>(kids.length);
+    const row = async (sid: string, ch: SuperChild): Promise<Record<string, unknown> | null> => {
+      const removal = removalState(root, sid, ch);
       const co = await childCheckout(dirname(root), ch, { removing: removingWorktrees() });
-      if (!co.branch) continue;
+      if (!co.branch) return null;
       // A dal-yalnız child: its branch only, merged and resumed from it (D15).
       const st = co.repo && co.worktree ? await worktreeStatus(co.repo.path, co.worktree, co.branch) : { listed: false, dirty: null, merged: null };
-      rows.push({ child: sid, worktree: co.worktree, branch: co.branch, repo: co.repo?.name ?? null, ...st, ...(co.why ? { why: co.why } : {}), ...(co.elsewhere ? { elsewhere: co.elsewhere.message } : {}) });
-    }
-    ok(res, { worktrees: rows });
+      return { child: sid, worktree: co.worktree, branch: co.branch, repo: co.repo?.name ?? null, ...st, ...(co.why ? { why: co.why } : {}), ...(co.elsewhere ? { elsewhere: co.elsewhere.message } : {}), ...removal };
+    };
+    // Under load git is slow and the socket closes at 30 s (field 2026-12-24): read several at a
+    // time, and past the budget answer with what was read, saying which were not.
+    const until = Date.now() + worktreeWaits.listMs;
+    let next = 0;
+    let over = false;
+    const worker = async () => {
+      while (!over && next < kids.length && Date.now() < until) {
+        const i = next++;
+        try { read[i] = await row(...kids[i]); }
+        catch (err) { read[i] = { child: kids[i][0], unread: true, why: String((err as Error)?.message ?? err).slice(0, 300) }; }
+      }
+    };
+    await bounded(() => Promise.all(Array.from({ length: 6 }, worker)), worktreeWaits.listMs);
+    over = true;
+    const rows = kids.flatMap(([sid, ch], i) => {
+      const r = read[i];
+      if (r === null) return [];
+      return [r ?? { child: sid, worktree: ch.worktree ?? null, branch: ch.lastBranch ?? ch.branch ?? null, repo: ch.repo ?? null, unread: true, ...removalState(root, sid, ch) }];
+    });
+    const unread = rows.filter((r) => r.unread).length;
+    ok(res, { worktrees: rows, ...(unread ? { partial: true, note: `PARTIAL: ${unread} of ${rows.length} rows are marked unread (git did not answer in time); their fields are the record's, not git's. Ask again when the Mac is less busy.` } : {}) });
   },
 
   clean: async (c, b, res) => {
@@ -4599,24 +4678,38 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const child = childArg(c, b, res);
     if (!child) return;
     const root = c.who.contextRoot;
-    const ch = c.state.children[child];
-    try {
-      const co = await childCheckout(dirname(root), ch, { removing: removingWorktrees() });
-      // A listed worktree on a detached HEAD is still its worktree: removeChildWorktree's own rule
-      // (D13) decides whether its commits are kept elsewhere.
-      const wt = co.worktree ?? (co.elsewhere?.kind === 'detached' ? co.elsewhere.where : null);
-      if (!wt || !co.branch) { refuse(res, 409, 'no_branch', 'that child has no worktree'); return; }
-      if (!co.repo) { refuse(res, 409, 'worktree_not_listed', `${wt} is not a worktree of a linked repo`); return; }
-      // Before (D15): the record learns the branch the worktree is on, as the janitor's removal does.
-      if (co.liveBranch) await writeSuper(root, c.superId, (s) => { const x = s.children[child]; if (x) noteWorkBranch(x, co.liveBranch); });
-      await removeChildWorktree({ repoPath: co.repo.path, worktree: wt, branch: co.branch });
-      // K5: the worktree goes from the record, never the branch.
-      await writeSuper(root, c.superId, (s) => { const x = s.children[child]; if (x && x.worktree === wt) delete x.worktree; });
-      ok(res, { child, removed: wt, branchKept: co.branch });
-    } catch (err) {
-      if (err instanceof WorktreeRefused) { refuse(res, 409, err.code, err.message, err.details); return; }
-      throw err;
+    const k = removalKey(root, child);
+    let job = removeJobs.get(k);
+    if (!job) {
+      const fresh: RemoveJob = { done: Promise.resolve(null as never), path: c.state.children[child].worktree ?? null, branch: c.state.children[child].branch ?? null };
+      removeFailures.delete(k);
+      removeJobs.set(k, fresh);
+      fresh.done = removeChild(c, child, fresh)
+        .then((r) => {
+          if (r.status !== 200) removeFailures.set(k, r.message);
+          return r;
+        }, (err: unknown): RemoveOutcome => {
+          const message = String((err as Error)?.message ?? err).slice(0, 400);
+          removeFailures.set(k, message);
+          return { status: 500, error: 'git_failed', message };
+        })
+        .finally(() => removeJobs.delete(k));
+      job = fresh;
     }
+    // The deletion goes on whatever this request does: past the wait, say it is running.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const r = await Promise.race([job.done, new Promise<null>((done) => { timer = setTimeout(() => done(null), worktreeWaits.removeMs); })]);
+    clearTimeout(timer);
+    if (!r) {
+      const deleting = !!job.path && pendingRemoval(job.path);
+      ok(res, {
+        child, state: deleting ? 'removing' : 'checking', removing: job.path, branchKept: job.branch,
+        do: `${deleting ? 'DELETING in the background; it finishes on its own' : 'still CHECKING the worktree; it is deleted in the background if it passes'}. Do not repeat it: \`dreamcontext super worktree list\` shows \`removing\` while it runs, \`removeFailed\` if it did not go.`,
+      });
+      return;
+    }
+    if (r.status !== 200) { refuse(res, r.status, r.error, r.message, r.details ?? {}); return; }
+    ok(res, { child, state: 'removed', removed: r.removed, branchKept: r.branchKept });
   },
 
   end: async (c, b, res) => {
@@ -4781,10 +4874,19 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (ch.branch || ch.lastBranch) {
       const co = await childCheckout(dirname(root), ch, { removing: removingWorktrees() });
       // A detached worktree is still listed: the session reopens in it, nothing to say.
+      if (co.elsewhere?.kind === 'moved' && ch.worktree && pendingRemoval(ch.worktree)) {
+        refuse(res, 409, 'removing', `${ch.worktree} is still being removed: resume it again once \`super worktree list\` no longer shows it`);
+        return;
+      }
       if (co.elsewhere?.kind === 'moved') worktreeNote = `resumed without re-attaching super/*: ${co.elsewhere.message}`;
       else if (!co.elsewhere && !co.worktree && co.branch) {
         startStep('worktree');
         const r = await reattachChildWorktree({ projectRoot: dirname(root), child: ch, removing: removingWorktrees(), seedLater: true });
+        // Never a child on top of a removal: what it wrote there would be deleted with it.
+        if ('why' in r && ch.worktree && (removingWorktrees().has(ch.worktree) || pendingRemoval(ch.worktree))) {
+          refuse(res, 409, 'removing', `${r.why}; ${ch.worktree} is still being removed: resume it again once \`super worktree list\` no longer shows it`);
+          return;
+        }
         if ('why' in r) worktreeNote = `resumed without its worktree: ${r.why}`;
         else reattached = r;
       } else if (co.worktree && co.branch && co.repo) {
@@ -4802,12 +4904,15 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       const used = usedSettings(r.result, { mode, model, effort });
       let container: string | null = null;
       let startError: string | null = null;
+      // A kept line or message is its next turn: working until that turn runs, never `done` before.
+      const goesOn = await serverKeptWaits(resumeKey, child).catch(() => false);
       const after = await writeSuper(root, c.superId, (s) => {
         const x = s.children[child];
         if (!x) return;
         if (phoneHeld(child)) throw new PhoneHeldError(child);
         delete x.endedAt;
         setRow(x, 'working');
+        if (goesOn) x.resuming = Date.now();
         // The re-attached worktree goes back into the record (the grant index reads it there).
         if (reattached) { x.worktree = reattached.worktree; x.repo ??= reattached.repo; }
         startError = takeStartError(child);
@@ -4819,6 +4924,11 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         if (policyCtx?.policy) x.context = { ...policyCtx, policy: { ...policyCtx.policy, model: used.model ?? policyCtx.policy.model, effort: used.effort ?? policyCtx.policy.effort } };
         container = ensureChatContainer(s, child, x.brief, true);
       });
+      // A `super send` kept between that read and this write found the child still ended, so it
+      // could not mark it itself.
+      if (!startError && !goesOn && await serverKeptWaits(resumeKey, child).catch(() => false)) {
+        await writeSuper(root, c.superId, (s) => { const x = s.children[child]; if (x) markKeptTurn(x); });
+      }
       if (startError) void pumpSuper(root, c.superId); else if (!isLiveChat(child)) expectChild(root, child);
       await markOwnersJob(c, child, b, turnAtCall);
       const asked = { mode: str(b.mode), model: str(b.model), effort: str(b.effort) };
@@ -6031,28 +6141,29 @@ async function returnsAsk(c: SuperCaller, b: Record<string, unknown>, res: Serve
   const open = c.state.queue.find((q) => q.kind === 'ask' && q.state !== 'done' && !isMainWork(q.workOrigin) && !laterR.has(laterKeyOf(q)));
   if (open) { refuse(res, 409, 'ask_open', `you already have a question open with the owner (${open.id}): wait for his answer, or close it with \`dreamcontext super queue done ${open.id}\` and ask again`); return; }
   // The report page, then its card: the same open path as `super open web <file>`.
+  const say = RETURNS_LINES[ownerLangOf({ root, id: callerSuper(c) })];
   const rel = `${basename(root)}/tmp/super/returns-${topic}.html`;
   await fsp.mkdir(join(root, 'tmp', 'super'), { recursive: true });
   await fsp.writeFile(join(root, 'tmp', 'super', `returns-${topic}.html`), renderReturnsPage(topic, report), 'utf-8');
   let opened: string | null = null;
-  await openCards(c, { kind: 'web', ref: rel, title: `Kesim ${topic} → dev'e dönüş` }, res, {
+  await openCards(c, { kind: 'web', ref: rel, title: say.title(topic) }, res, {
     full: tooMany,
     done: (_res, result) => { opened = (result as { container?: { id?: string } }).container?.id ?? null; },
   });
   if (!opened) { if (!res.headersSent && !res.writableEnded) refuse(res, 500, 'card_not_opened', 'the report card could not be opened'); return; }
   const n = report.awaiting.length;
   const spec = {
-    title: `Kesim ${topic} → dev'e dönüş`,
+    title: say.title(topic),
     source: 'returns',
     questions: [{
-      question: `${n} dal dev'e dönmedi, hepsine taslak PR açayım mı?`,
-      header: 'Dev\'e dönüş',
-      description: `Bu dallar kurulu sürümde var ama dev'de yok; bir sonraki dev kesimi onları düşürür. Numaralı liste rapor kartında.`,
+      question: say.question(n),
+      header: say.header,
+      description: say.description,
       multiSelect: false,
       options: [
-        { label: 'Hepsine aç', description: `Bir alt ajan ${n} dalı push eder; açık PR'ı olmayan her biri için dev'e taslak PR açar.` },
-        { label: 'Seçeyim', description: 'Notuna numaraları yaz (ör. 1, 3); yalnız onlara PR açılır.' },
-        { label: 'Şimdi değil', description: 'Hiçbir şey yapılmaz; aynı liste yeniden sorulmaz.' },
+        { label: say.all, description: say.allWhat(n) },
+        { label: say.pick, description: say.pickWhat },
+        { label: say.notNow, description: say.notNowWhat },
       ],
     }],
   };
@@ -6215,6 +6326,68 @@ async function detachableVerb(verb: 'delegate' | 'resume', c: SuperCaller, b: Re
       if (added) void pumpSuper(root, c.superId);
     },
   });
+}
+
+/** How long `worktree remove` and `worktree list` wait before answering with what they have: both
+ *  under the server's 30 s socket limit. Exported so tests shorten them. */
+export const worktreeWaits = { removeMs: 15_000, listMs: 20_000 };
+
+type RemoveOutcome =
+  | { status: 200; removed: string; branchKept: string }
+  | { status: 409 | 500; error: string; message: string; details?: Record<string, unknown> };
+interface RemoveJob { done: Promise<RemoveOutcome>; path: string | null; branch: string | null }
+/** Removals this process is running, and why the last one of a child did not go. */
+const removeJobs = new Map<string, RemoveJob>();
+const removeFailures = new Map<string, string>();
+const removalKey = (root: string, child: string) => `${root}\n${child}`;
+
+/** What `worktree list` says about a child's removal. */
+function removalState(root: string, sid: string, ch: SuperChild): Record<string, unknown> {
+  const k = removalKey(root, sid);
+  if (removeJobs.has(k)) return { removing: true };
+  const failed = removeFailures.get(k);
+  const half = !!ch.worktree && pendingRemoval(ch.worktree);
+  return { ...(half ? { halfRemoved: ch.worktree, do: 'run `super worktree remove` again to finish it' } : {}), ...(failed ? { removeFailed: failed } : {}) };
+}
+
+/** The whole of `worktree remove`, apart from its request. */
+async function removeChild(c: SuperCaller, child: string, job: RemoveJob): Promise<RemoveOutcome> {
+  const root = c.who.contextRoot;
+  const ch = c.state.children[child];
+  try {
+    const co = await childCheckout(dirname(root), ch, { removing: removingWorktrees() });
+    // Started earlier and cut off: the record of that start says so, and it is finished.
+    const half = ch.worktree && pendingRemoval(ch.worktree) ? ch.worktree : null;
+    // A listed worktree on a detached HEAD is still its worktree: removeChildWorktree's own rule
+    // (D13) decides whether its commits are kept elsewhere.
+    const wt = half ?? co.worktree ?? (co.elsewhere?.kind === 'detached' ? co.elsewhere.where : null);
+    if (!wt || !co.branch) return { status: 409, error: 'no_branch', message: 'that child has no worktree' };
+    if (!co.repo) return { status: 409, error: 'worktree_not_listed', message: `${wt} is not a worktree of a linked repo` };
+    job.path = wt;
+    job.branch = co.branch;
+    const resumed = { status: 409 as const, error: 'resumed', message: 'that child is being resumed; its worktree stays' };
+    const unclaim = claimForRemoval(child, wt);
+    if (!unclaim) return resumed;
+    try {
+      // Read again after the claim: a resume that finished since the request began is running in it.
+      const nowChild = (await readSuperState(root, c.superId)).children[child];
+      if (ch.endedAt !== undefined && nowChild && nowChild.endedAt === undefined) return resumed;
+      if (half) {
+        await removeWorktreeDurably({ repoPath: co.repo.path, path: wt });
+      } else {
+        // Before (D15): the record learns the branch the worktree is on, as the janitor's removal does.
+        if (co.liveBranch) await writeSuper(root, c.superId, (s) => { const x = s.children[child]; if (x) noteWorkBranch(x, co.liveBranch); });
+        await removeChildWorktree({ repoPath: co.repo.path, worktree: wt, branch: co.branch });
+      }
+    } finally { unclaim(); }
+    // K5: the worktree goes from the record, never the branch.
+    await writeSuper(root, c.superId, (s) => { const x = s.children[child]; if (x && x.worktree === wt) delete x.worktree; });
+    return { status: 200, removed: wt, branchKept: co.branch };
+  } catch (err) {
+    if (err instanceof WorktreeRefused) return { status: 409, error: err.code, message: err.message, details: err.details };
+    if (err instanceof RemovalFailed) return { status: 409, error: err.code, message: err.message };
+    throw err;
+  }
 }
 
 /** POST /api/super/v/:verb */

@@ -194,6 +194,7 @@ export function planShellReceipt(cwd: string, command: string, scripts: Record<s
     const step = heavyStep(seg, scripts);
     if (!step) return { skip: `"${seg.split(/\s+/).slice(0, 3).join(' ')}" is not a known check` };
     if (step.kind === 'browser') return { skip: 'a browser run looks at a running app, not only the code' };
+    if (step.kind === 'simulator') return { skip: 'it boots a simulator' };
     const k: ReceiptKind = step.kind === 'build' || step.emits ? 'build' : step.kind === 'suite' || step.target === 'tests' ? 'tests' : 'tsc';
     if (!kind || rank[k] > rank[kind]) kind = k;
   }

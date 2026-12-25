@@ -51,7 +51,7 @@ describe('the phone composer\'s mic', () => {
     expect(composer).not.toContain("'/api/agent/voice/warm'");
     // At rest no mic carries a caption at all (owner, 2026-10-21 for the phone; 2026-10-30 for
     // every composer: the binding lives in the mic's tooltip).
-    expect(composer).toMatch(/&& voice\.state !== 'idle' && \(/);
+    expect(composer).toMatch(/&& voice\.state !== 'idle' && !\(macRec && voice\.state === 'recording'\) && \(/);
     const trace = code('dashboard/src/lib/voice/turnTrace.ts');
     expect(trace).toMatch(/if \(!phoneAllows\('POST', '\/api\/agent\/voice\/log'\)\) return;\s*void fetch\('\/api\/agent\/voice\/log'/);
   });
@@ -64,7 +64,7 @@ describe('the phone composer\'s mic', () => {
 
   it('the phone\'s take has a cap (the glass face streams, three hours; it pauses there for the arrow), the laptop has none', () => {
     expect(composer).toMatch(/const phoneMaxMs = glass \? PHONE_LONG_TAKE_MS : PHONE_MAX_TAKE_MS;/);
-    expect(composer).toMatch(/useVoiceCapture\(\{ vault, onTranscript, onLevel, conv: convId, \.\.\.\(phoneVoice \? \{ maxMs: phoneMaxMs, atMax: glass \? 'pause' as const : 'stop' as const, stream: glass \} : \{\}\) \}\)/);
+    expect(composer).toMatch(/useVoiceCapture\(\{ vault, onTranscript, onLevel, conv: convId, mac: macTake, \.\.\.\(phoneVoice \? \{ phone: true, maxMs: phoneMaxMs, atMax: glass \? 'pause' as const : 'stop' as const, stream: glass \} : \{\}\) \}\)/);
     const capture = code('dashboard/src/lib/voice/useVoiceCapture.ts');
     expect(capture).toMatch(/if \(maxMsRef\.current && ms >= maxMsRef\.current && !pausedAtRef\.current\) \{\s*if \(atMaxRef\.current === 'pause'\) pauseRef\.current\(\);\s*else stopRef\.current\(\);/);
     expect(capture).toMatch(/stopRef\.current = stop;/);

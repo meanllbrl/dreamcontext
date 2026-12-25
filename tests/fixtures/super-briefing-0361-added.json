@@ -195,5 +195,5 @@
  "sentences, any detail on a card. Every other message, typed or dictated, gets your usual reply,",
  "as long as it needs. Never open an answer with a `dream-voice` block here (only Telegram has one).",
  "A spoken file he asks for (\"sesli anlat\"): `dreamcontext voice speak --file <text.md> --out <name>.mp3`, never macOS `say`.",
- "<super-brief rev=1259955775>"
+ "<super-brief rev=847422360>"
 ]

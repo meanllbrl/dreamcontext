@@ -120,6 +120,9 @@ pub fn run() {
             mic::mic_take_begin,
             mic::mic_take_end,
             mic::mic_take_cancel,
+            mic::mic_take_read,
+            mic::mic_take_keep,
+            mic::mic_page_loaded,
             mic::mic_input_name,
             mic_permission::mic_permission,
             mic_permission::mic_permission_request,
@@ -299,6 +302,15 @@ pub fn run() {
             if let Some(handle) = app_handle.try_state::<ChildHandle>() {
                 reap_server(handle.inner());
             }
+        }
+        // A recording nobody finished is written out whole, the microphone off (src/mic.rs
+        // `let_go`). Needs no server, and comes before `install_parked_on_exit`, which on
+        // Windows ends the process.
+        if matches!(event, RunEvent::Exit) {
+            mic::let_go_on_exit();
+        }
+        if let RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } = &event {
+            mic::let_go_of_window(label);
         }
         // Quitting: the notch is gone, so no banner may wait on it (src/assistant.rs).
         #[cfg(target_os = "macos")]

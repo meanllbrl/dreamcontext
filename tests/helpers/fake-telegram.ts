@@ -145,7 +145,12 @@ function res(status: number, body: unknown) {
   return { ok: status === 200, status, json: async () => body, arrayBuffer: async () => new ArrayBuffer(0), headers: { get: () => null } };
 }
 
+/** A message's Telegram date, stamped when it is sent, as Telegram does. A poller drains what was
+ *  sent before its start (H10): a `date: 1` message pushed right after a bind was dropped whenever
+ *  that drain ran late under load. */
+export const sentAt = (): number => Math.floor(Date.now() / 1000);
+
 /** A private message from `userId`. */
 export function textUpdate(userId: number, text: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  return { message: { message_id: Math.floor(Math.random() * 1e6), date: 1, chat: { id: userId, type: 'private' }, from: { id: userId, is_bot: false, username: 'owner' }, text, ...extra } };
+  return { message: { message_id: Math.floor(Math.random() * 1e6), date: sentAt(), chat: { id: userId, type: 'private' }, from: { id: userId, is_bot: false, username: 'owner' }, text, ...extra } };
 }

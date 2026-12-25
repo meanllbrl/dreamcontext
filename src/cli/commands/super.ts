@@ -683,8 +683,9 @@ export function registerSuperCommand(program: Command): void {
     .description('Take messages of his off a line (by their <owner-msg ref>) that were tied to it by mistake: pressing the line no longer shows them')
     .action((id: string, refs: string[]) => run('note-unlink', { id, refs }));
   n.command('keep <id>')
-    .description('A Now line flagged stale (no job behind it, unchanged for 2 h) still holds: keep it another 2 h')
-    .action((id: string) => run('note-keep', { id }));
+    .description('A Now line flagged stale (no job behind it, unchanged for 2 h) still holds: keep it another 2 h. A line whose job ended needs --left')
+    .option('--left <line>', 'What is left and who does it, shown under the line (required when its job ended)')
+    .action((id: string, o: { left?: string }) => run('note-keep', { id, ...(o.left !== undefined ? { left: o.left } : {}) }));
   n.command('drop <id>')
     .description('Remove a line that no longer holds')
     .action((id: string) => run('note-drop', { id }));

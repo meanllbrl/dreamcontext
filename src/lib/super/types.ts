@@ -8,6 +8,7 @@
  * one, change the other; `tests/unit/super-types-mirror.test.ts` pins the pair.
  */
 
+import { both } from '../telegram/both.js';
 import type { OwnerCardKind, OwnerWaitKind } from './owner-wait.js';
 import type { CardSpec } from '../cards/public.js';
 import { parseViewBlock } from '../chat-view-spec.js';
@@ -1019,6 +1020,11 @@ export interface SuperChild {
   /** The step debt this child was started to carry out (`delegate --step <owed id>`): its done at
    *  that debt's target closes it. */
   step?: string;
+  /** Its last finished reply (the queue item that carried it, and when it finished): where it says the result is (where.ts),
+   *  whether it named something nobody looked at, and when the Super told the owner THAT result (a
+   *  section closed its debt). The agenda closes the job's line by itself only on this evidence
+   *  (pad.ts `padToldAt`). */
+  outcome?: { item: string; doneAt: number; at: WhereAt; unchecked?: true; told?: number };
 }
 
 /** Ended children the record keeps (newest first); older ones drop out of it, except one that
@@ -1259,6 +1265,10 @@ export interface SuperQueueItem {
   /** A `gone` whose process ended while its background work still ran (the work died with it)
    *  and the server could not bring it back: no result, the Super resumes it. Never on another kind. */
   cut?: true;
+  /** A `gone` whose process the APP closed (a park, never the child's own end): why, and the heavy
+   *  step it was waiting on or running then, which may go on without it. On a `parked` (its card waits on
+   *  the owner) only when a step was left. Never on another kind. */
+  stopped?: SuperStopped;
   /** An `owed` item's debts (`SuperOwed.id`), fixed when it was queued. */
   owed?: string[];
   /** A `recap` / `handover` / `fresh` item: when the absence it sums up began (ms), captured when it
@@ -1453,15 +1463,26 @@ export type CardTicketRefusal = typeof CARD_TICKET_REFUSALS[number];
 
 /** The kind sentence Telegram sends with a child's card (K7): a run card says what ▶ Çalıştır
  *  does (run-kart-telefon K1); the others say plainly they are a Mac step. */
-export const OWNER_CARD_TELEGRAM_LINE: Record<OwnerCardKind, string> = {
-  run: "▶ Çalıştır'a basarsan komut işin klasöründe çalışır, sonucu işe gider. Şifre isterse telefon linkinden girersin; tarayıcı açarsa giriş Mac'te yapılır.",
-  secret: "Şifre Telegram'a yazılmaz; Mac'te girilir.",
-  checklist: "Mac'te yapılır.",
-  mcp: "Mac'te yapılır.",
-};
+export const OWNER_CARD_TELEGRAM_LINE = both<Record<OwnerCardKind, string>>({
+  tr: {
+    run: "▶ Çalıştır'a basarsan komut işin klasöründe çalışır, sonucu işe gider. Şifre isterse telefon linkinden girersin; tarayıcı açarsa giriş Mac'te yapılır.",
+    secret: "Şifre Telegram'a yazılmaz; Mac'te girilir.",
+    checklist: "Mac'te yapılır.",
+    mcp: "Mac'te yapılır.",
+  },
+  en: {
+    run: "If you press ▶ Run, the command runs in the job's folder and the result goes to the job. If it asks for a password, you enter it from the phone link; if it opens a browser, you sign in on the Mac.",
+    secret: 'A password is not written on Telegram; it is entered on the Mac.',
+    checklist: 'Done on the Mac.',
+    mcp: 'Done on the Mac.',
+  },
+});
 /** A child's run card Telegram cannot offer Run for (a hidden character, a secret the redactor
  *  would rewrite, too long for the message, or a folder not proven): the Mac runs it. */
-export const OWNER_CARD_TELEGRAM_RUN_MAC_LINE = "Bu komut burada olduğu gibi gösterilemiyor; Mac'te çalıştır.";
+export const OWNER_CARD_TELEGRAM_RUN_MAC_LINE = both({
+  tr: "Bu komut burada olduğu gibi gösterilemiyor; Mac'te çalıştır.",
+  en: "This command can't be shown here as it is; run it on the Mac.",
+});
 
 /**
  * Re-validate a stored card handle (the record store's sanitizer calls this for `card` on an
@@ -1667,6 +1688,9 @@ export interface SuperMemberSummary {
   /** The Team list row's line (ekip-penceresi-v2 C8): an open owner-facing question's first line,
    *  else its newest reply's last line in this place. Absent = none known. */
   lastLine?: string;
+  /** Its routines' newest finished run, sent to the phone only when it has no `lastLine`: the row
+   *  of a member he never talked to says that its routine ran. */
+  lastRun?: { at: number; ok: boolean };
   /** Its Super conversation (the record's `session`), absent before it was ever born. The phone
    *  opens the member's chat on it at once (its history loads while the member is woken) and
    *  never lists a tab holding it as one of the owner's chats. */
@@ -2028,6 +2052,9 @@ export interface SuperOwed {
   request?: string;
   room?: string;
   result?: string;
+  /** A `room` debt of the request itself (slack-cevapsiz): a person's request reached the Super and
+   *  no `room say` has answered it yet. Closed as any `room` debt. */
+  asked?: true;
   /** A `step` debt: where he wants it, where it stands, and what nobody looked at. */
   target?: WhereTarget;
   where?: WhereAt;
@@ -2149,8 +2176,13 @@ export interface SuperPadItem {
    *  `note done` while its child had reported it could not be done, and the super later blamed the
    *  system). Kept only on a Done line: a line that leaves Done loses it. */
   reached?: string;
+  /** A Now line kept after its job ended (`note keep --left`): what is left and who does it, in the
+   *  Super's words; the card shows it under the line. */
+  left?: string;
   /** When an event batch last told the super about this line (its auto move or its stale flag). */
   toldAt?: number;
+  /** When it was FIRST asked about the line as it stands (`toldAt` moves with each day's question). */
+  askedAt?: number;
   /** When it was first written (ms): its day. Absent = `at` (stamped once by the store). */
   bornAt?: number;
   /** A Now line's stage (the five statuses, `padStatus`): `todo` = Not started, `almost` =
@@ -2199,7 +2231,8 @@ export type OwnerMarkKind = typeof OWNER_MARK_KINDS[number];
 export const OWNER_MARK_KEY_RE = new RegExp(`^(pad:n[1-9][0-9]{0,5}|task:[a-z0-9][a-z0-9._-]{0,${MAX_TASK_SLUG_LENGTH - 1}})$`);
 /** Stored marks are bounded by bytes, not count: past this the oldest are dropped. */
 export const MAX_OWNER_MARKS_BYTES = 64 * 1024;
-export const PAD_AUTO_WHY = ['done', 'ended', 'gone', 'answered'] as const;
+/** `told`: closed by the server, the job's result reached its place and the owner was told it. */
+export const PAD_AUTO_WHY = ['done', 'ended', 'gone', 'answered', 'told'] as const;
 export type PadAutoWhy = typeof PAD_AUTO_WHY[number];
 /** A Now line with no job behind it that has not changed for this long is stale: `super state`
  *  flags it and the next event batch asks the super to keep (`note keep`) or close it. */
@@ -2926,6 +2959,10 @@ export const SUPER_EVENT_PREFIXES = ['[super event]', '[super recap]', '[super h
 
 /** What a `super_event` frame says about the turn it opened: `batch` since plan r4 (the other
  *  kinds stay for replay of older transcripts). */
+/** Why the app closed a child's process. */
+export const STOP_WHYS = ['low-memory', 'low-disk', 'idle', 'time-cap', 'app'] as const;
+export interface SuperStopped { why: (typeof STOP_WHYS)[number]; step?: { id?: string; what?: string } }
+
 export const SUPER_EVENT_KINDS = ['question', 'idle', 'gone', 'recap', 'handover', 'batch', 'fresh'] as const;
 export type SuperEventKind = typeof SUPER_EVENT_KINDS[number];
 

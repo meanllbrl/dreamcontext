@@ -1,4 +1,7 @@
 import { ecoPlusKeepEnv, resolveSpawnModel } from '../eco-plus.js';
+import { both } from '../telegram/both.js';
+import type { RoomLang } from '../telegram/room-lines.js';
+import { ownerLangOf } from '../super/owner-lang.js';
 import { isOpenRouterId, toolForModelId } from '../model-id.js';
 import { appendLowered, ecoPlusDefault } from '../context-watch.js';
 import { assertNotAppChat } from '../apps/chat-store.js';
@@ -357,7 +360,8 @@ function threadChannelsNow(): ThreadChannelRef[] {
  * the owner's words, fenced as data so a channel name can never read as an instruction.
  */
 export function threadsPostSentence(channels: readonly ThreadChannelRef[]): string {
-  const head = ' For the owner\'s Threads, give a post `--title "<short title>"` and `--kind report|announcement|needs-yes|routine`';
+  const head = ' For the owner\'s Threads, give a post `--title "<short title>"` and `--kind report|announcement|needs-yes|routine`' +
+    ' (needs-yes: the title is the question, and the text ends with two lines, `Yes: <what happens>` then `No: <what happens>`, those two words as they are)';
   const live = channels.filter((c) => c && !c.archived && c.id);
   if (live.length === 0) return `${head}; No channels yet: post without --channel.`;
   const rows = live.map((c) => `${oneDataLine(c.id, 60)} "${oneDataLine(c.name, 40)}": ${oneDataLine(c.purpose, 120) || '(no purpose)'}`);
@@ -2120,26 +2124,45 @@ export function surfaceRefusal(tool: string, surface: string): string {
 /** A model at an effort, as the owner reads it. */
 const modelAt = (s: { model: string; effort: string | null }): string => (s.effort ? `${s.model} (${s.effort})` : s.model);
 
+/** Why a turn did not work, or on what it was answered instead: his words (a failure notice carries them). */
+const OUTCOME_LINES = both({
+  tr: {
+    limit: (account: string | null, to: string | null) => `${account ? `${account} hesabının` : 'Hesabın'} sınırı doldu; ${to ? `bu tur ${to} ile cevaplandı.` : 'tur durdu.'}`,
+    capacity: (model: string, vendor: string) => `${model} şu an ${vendor} tarafında kapasite vermiyor`,
+    answeredBy: (to: string) => `; bu tur ${to} ile cevaplandı.`,
+    ranTools: (tools: string) => `; tur araç çalıştırdığı için yeniden denenmedi (çalışanlar: ${tools}).`,
+    noneLeft: '; denenecek başka model kalmadı.',
+    usageLimit: (tool: string) => `${tool} hesabının kullanım sınırı doldu.`,
+    signedOut: (tool: string) => `${tool} hesabında oturum açık değil.`,
+  },
+  en: {
+    limit: (account: string | null, to: string | null) => `${account ? `The account ${account}` : 'The account'} reached its limit; ${to ? `this turn was answered by ${to}.` : 'the turn stopped.'}`,
+    capacity: (model: string, vendor: string) => `${model} has no capacity at ${vendor} right now`,
+    answeredBy: (to: string) => `; this turn was answered by ${to}.`,
+    ranTools: (tools: string) => `; not tried again because the turn had run tools (${tools}).`,
+    noneLeft: '; no other model is left to try.',
+    usageLimit: (tool: string) => `The ${tool} account reached its usage limit.`,
+    signedOut: (tool: string) => `The ${tool} account is not signed in.`,
+  },
+});
+
 /** The D6 line for one fallback the ladder took or stopped at (the shape is core's, the vendor the adapter's). */
-export function fallbackLine(frame: FallbackFrame, vendor: string): string {
-  if (frame.reason === 'limit') {
-    const from = frame.from.account ? `${frame.from.account} hesabının` : 'Hesabın';
-    return frame.to ? `${from} sınırı doldu; bu tur ${frame.to.account ?? frame.to.model} ile cevaplandı.` : `${from} sınırı doldu; tur durdu.`;
-  }
-  const head = `${modelAt(frame.from)} şu an ${vendor} tarafında kapasite vermiyor`;
-  if (frame.to) return `${head}; bu tur ${modelAt(frame.to)} ile cevaplandı.`;
-  return frame.ranTools.length
-    ? `${head}; tur araç çalıştırdığı için yeniden denenmedi (çalışanlar: ${frame.ranTools.join(', ')}).`
-    : `${head}; denenecek başka model kalmadı.`;
+export function fallbackLine(frame: FallbackFrame, vendor: string, lang: RoomLang): string {
+  const W = OUTCOME_LINES[lang];
+  if (frame.reason === 'limit') return W.limit(frame.from.account, frame.to ? frame.to.account ?? frame.to.model : null);
+  const head = W.capacity(modelAt(frame.from), vendor);
+  if (frame.to) return `${head}${W.answeredBy(modelAt(frame.to))}`;
+  return `${head}${frame.ranTools.length ? W.ranTools(frame.ranTools.join(', ')) : W.noneLeft}`;
 }
 
 /** The reason a non-success outcome gives the run's record (a limit has its own gate and wording). */
-export function outcomeReason(outcome: Outcome, adapter: Pick<AgentAdapter, 'label' | 'vendor'>, fallback?: FallbackFrame | null): string {
+export function outcomeReason(outcome: Outcome, adapter: Pick<AgentAdapter, 'label' | 'vendor'>, fallback: FallbackFrame | null, lang: RoomLang): string {
+  const W = OUTCOME_LINES[lang];
   switch (outcome.kind) {
     case 'success': return '';
-    case 'limit': return `${adapter.label} hesabının kullanım sınırı doldu.`;
-    case 'capacity': return fallback ? fallbackLine(fallback, adapter.vendor) : `${outcome.model} şu an ${adapter.vendor} tarafında kapasite vermiyor.`;
-    case 'signed-out': return `${adapter.label} hesabında oturum açık değil.`;
+    case 'limit': return W.usageLimit(adapter.label);
+    case 'capacity': return fallback ? fallbackLine(fallback, adapter.vendor, lang) : `${W.capacity(outcome.model, adapter.vendor)}.`;
+    case 'signed-out': return W.signedOut(adapter.label);
     case 'error': return outcome.text;
   }
 }
@@ -2175,6 +2198,8 @@ export interface AdapterExecution extends ClaudeExecution {
 }
 
 export interface AdapterExecOptions {
+  /** The owner's language for the reason a refused turn records; a caller whose reason never reaches him leaves it out (Turkish, as before). */
+  lang?: RoomLang;
   /** The awake-time budget; past it the run is a timeout (its result is no longer waited for). */
   timeoutMs: number;
   /** D12: called once, as soon as the adapter knows the session id. */
@@ -2233,7 +2258,7 @@ export async function executeOnAdapter(tool: string, req: HeadlessRequest, o: Ad
   if (timedOut || !r) {
     return { spawned: true, timedOut: true, exitCode: null, stdout: '', stderrTail: '', startedAt, finishedAt, sleptMs, result: null, outcome: null, fallback: null, ranTools: [] };
   }
-  const reason = outcomeOk(r.outcome) || r.outcome.kind === 'limit' ? '' : outcomeReason(r.outcome, adapter, r.fallback ?? null);
+  const reason = outcomeOk(r.outcome) || r.outcome.kind === 'limit' ? '' : outcomeReason(r.outcome, adapter, r.fallback ?? null, o.lang ?? 'tr');
   return {
     // A run that never got a process still produced a result (a refusal): it counts as run.
     spawned: true,
@@ -3709,6 +3734,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
             try { killFn(-(c.pgid ?? c.pid), 'SIGKILL'); } catch { /* ESRCH — already gone */ }
           });
         },
+        lang: ownerLangOf({ root: contextRoot, id: 'main' }),
         onReceipt: (sid) => {
           if (runLeavesNoSession(manifest, opts.override)) return;
           recordAutomationSession(slug, sid, home, Date.now(), taskStep ? { kind: 'task', taskId: taskStep.taskId } : undefined, fireIso);
@@ -3724,7 +3750,7 @@ async function runAutomationInner(contextRoot: string, slug: string, opts: RunOp
       // Every tool the refused turn ran, whatever refused it (capacity or limit).
       lastRanTools = ex.ranTools;
       if (ex.fallback) {
-        const line = fallbackLine(ex.fallback, runAdapter!.vendor);
+        const line = fallbackLine(ex.fallback, runAdapter!.vendor, ownerLangOf({ root: contextRoot, id: 'main' }));
         logFn(`automation "${slug}": ${line}`);
         postSystemEntry(contextRoot, slug, fireAt.toISOString(), 'started', line, logFn);
       }

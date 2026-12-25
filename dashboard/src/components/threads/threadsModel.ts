@@ -8,6 +8,7 @@
 
 import type { PeerMention } from '../../lib/agentComposer';
 import { mentionWords } from './threadsBody';
+import { parseRefTokens, stripTokens } from '../sleepy/chat/composerRefs';
 import type { AgentFace } from '../../../../src/lib/agents/figure.js';
 
 // ─── Wire types (mirrors of src/lib/threads/feed.ts and src/lib/automations/types.ts) ────────
@@ -116,6 +117,8 @@ export interface FeedPost {
   runWaits?: true;
   /** The title is only the body's first line cut short: the row draws no title line. */
   titleInBody?: true;
+  /** The project his attached things were saved in, when it is not the post's. */
+  attachedIn?: string;
   /** The owner's name in this project when known; absent: "You". */
   ownerName?: string;
 }
@@ -203,11 +206,12 @@ export function targetsPath(ref: string): string {
 
 export type Translate = (key: string) => string;
 
-/** The one kind a post names under it: "Needs your yes" (it asks him something). "Report",
+/** The one kind a post names under it: "Needs your yes" (it asks him something) while it is open;
+ *  once closed, how it closed ("You answered", "Closed by your newer answer"). "Report",
  *  "Announcement" and "Routine" say nothing he can act on: no label (owner review, 16 Dec). */
-export function kindLabel(kind: ThreadPostKind | null, t: Translate): string | null {
+export function kindLabel(kind: ThreadPostKind | null, t: Translate, state: QuestionState = 'open'): string | null {
   if (kind !== 'needs-yes') return null;
-  return t(`threads.kind.${kind}`);
+  return t(state === 'open' ? 'threads.kind.needs-yes' : `threads.question.${state}`);
 }
 
 /** The author's "from" words beside the name: the project, "<project> team" for a member, and
@@ -364,6 +368,12 @@ export function firstUnreadRef(posts: readonly FeedPost[]): string | null {
   return best ? best.ref : null;
 }
 
+/** Where the "New" line stands now: `kept`, the post it was put above, while the list has it; that post
+ *  gone (the same report posted again the same day folds the older one), the first unread one. */
+export function newLineRef(kept: string | null, posts: readonly FeedPost[]): string | null {
+  return kept !== null && posts.some((p) => p.ref === kept) ? kept : firstUnreadRef(posts) ?? kept;
+}
+
 /** What the feed's seen-tracker watches: every unread row's ref and newest entry, in one string
  *  that changes exactly when that set does. */
 export function unreadSignature(posts: readonly FeedPost[]): string {
@@ -453,6 +463,12 @@ export interface MentionRow {
   display: string;
   /** The project it belongs to (a Super's, a member's), null for a global agent with none. */
   project?: string | null;
+  /** The heading it is listed under in the picker. */
+  heading: string;
+  /** Its name without its job ("Fisher" of "Fisher · Test hakemi"). */
+  short: string;
+  /** The quiet words beside the name: its job, or its project where the heading does not say it. */
+  beside: string;
   face?: AgentFace;
   photo?: { slug: string; stamp: number };
   logo?: number;
@@ -463,8 +479,18 @@ function tokenPart(s: string): string {
   return s.trim().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}._-]/gu, '');
 }
 
-/** The picker's order (format decision: no group headers): this thread, Super Agents, team
- *  members, the global team. Stable inside a group. */
+/** "Fisher · Test hakemi" or "Dwight - Compliance Manager" as name and job (the first " · ", else
+ *  the first " - "); a name with neither has no job. Only the picker's row: the token stays. */
+export function nameAndJob(name: string): { short: string; job: string } {
+  for (const sep of [' · ', ' - ']) {
+    const i = name.indexOf(sep);
+    if (i > 0 && name.slice(i + sep.length).trim()) return { short: name.slice(0, i).trim(), job: name.slice(i + sep.length).trim() };
+  }
+  return { short: name, job: '' };
+}
+
+/** The order tokens are given in: this thread, Super Agents, team members, the global team.
+ *  Stable inside a group. */
 const GROUP_ORDER: Record<TargetGroup, number> = { thread: 0, super: 1, team: 2, global: 3 };
 
 /**
@@ -479,7 +505,12 @@ export function mentionRows(targets: readonly ThreadTarget[], t: Translate, near
   for (const x of sorted) if (x.kind !== 'super') nameCount.set(tokenPart(x.name).toLowerCase(), (nameCount.get(tokenPart(x.name).toLowerCase()) ?? 0) + 1);
   const used = new Set<string>();
   const out: MentionRow[] = [];
+  const recent = near.recent ?? [];
   for (const x of sorted) {
+    const lately = x.group !== 'thread' && recent.includes(x.target);
+    const home = x.kind === 'global' ? t('threads.from.global') : x.project ?? '';
+    const heading = x.group === 'thread' ? t('threads.mention.group.thread') : lately ? t('threads.mention.group.recent') : home;
+    const { short, job } = nameAndJob(x.name);
     let token = x.kind === 'super'
       ? `SuperAgent-${tokenPart(x.project ?? '')}`
       : (nameCount.get(tokenPart(x.name).toLowerCase()) ?? 0) > 1 && x.project
@@ -500,6 +531,7 @@ export function mentionRows(targets: readonly ThreadTarget[], t: Translate, near
     out.push({
       token: unique, target: x.target, label: x.name, where: `${where}${thread}`, available: x.available, ...(x.reason ? { reason: x.reason } : {}),
       kind: x.kind, name: x.name, display: x.kind === 'super' && x.project ? `${x.name} · ${x.project}` : x.name, project: x.project,
+      heading, short, beside: x.group === 'thread' || lately || x.kind === 'super' ? home : job,
       ...(x.face ? { face: x.face } : {}), ...(x.photo ? { photo: x.photo } : {}), ...(x.logo !== undefined ? { logo: x.logo } : {}),
     });
   }
@@ -515,7 +547,7 @@ export interface MentionNear { project?: string | null; recent?: readonly string
  * The picker's order, nearest first (Slack's @ menu): whoever is in this thread, then whoever he
  * named lately (newest first), then the post's own project (its Super, then its team), then
  * everyone else in the fixed order (Super Agents, team members, the global team). Stable inside
- * each rank.
+ * each rank; `groupPeerMentions` then keeps each heading's rows together.
  */
 function byNearness(rows: MentionRow[], targets: readonly ThreadTarget[], near: MentionNear): MentionRow[] {
   const group = new Map(targets.map((x) => [x.target, x.group]));
@@ -524,7 +556,7 @@ function byNearness(rows: MentionRow[], targets: readonly ThreadTarget[], near: 
     if (group.get(r.target) === 'thread') return 0;
     const i = recent.indexOf(r.target);
     if (i >= 0) return 1 + i / (recent.length + 1);
-    if (near.project && r.project === near.project) return 2 + (r.kind === 'super' ? 0 : 0.5);
+    if (near.project && r.kind !== 'global' && r.project === near.project) return 2 + (r.kind === 'super' ? 0 : 0.5);
     return 3 + GROUP_ORDER[group.get(r.target) ?? 'global'];
   };
   return rows.map((r, i) => ({ r, i, k: rank(r) })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.r);
@@ -591,10 +623,33 @@ export function bindIntent(intent: HandoffIntent, draft: string, now: number): P
   return intent === 'job' || !text ? null : { intent, draft: text, at: now };
 }
 
+/** His own words in a draft, chip by chip (pure): a chip's token leaves as other text (a quote as
+ *  its `> ...` lines, a picture as its path), so only the words around it can be found again. */
+function draftWords(draft: string): string[] {
+  const out: string[] = [];
+  let at = 0;
+  for (const s of [...parseRefTokens(draft), null]) {
+    const part = stripTokens(draft.slice(at, s ? s.start : draft.length)).trim();
+    if (part) out.push(part);
+    if (s) at = s.end;
+  }
+  return out;
+}
+
 /** The intent a sent text carries: the bound one when this is the message it was bound to. */
 export function intentFor(text: string, pending: PendingIntent | null, now: number): HandoffIntent {
-  return pending && now - pending.at <= PENDING_INTENT_MS && text.includes(pending.draft) ? pending.intent : 'job';
+  return pending && now - pending.at <= PENDING_INTENT_MS && draftWords(pending.draft).every((w) => text.includes(w)) ? pending.intent : 'job';
 }
+
+/** The message he just sent from a feed's own box, once the list holds it (pure). `before`: the ref
+ *  already sent when this view of the feed opened (another channel's send, an earlier visit's): the
+ *  view opens at its "New" line and that message moves nothing. */
+export function justSentRef(sent: string | null, before: string | null, posts: readonly Pick<FeedPost, 'ref'>[]): string | null {
+  return sent && sent !== before && posts.some((p) => p.ref === sent) ? sent : null;
+}
+
+/** The longest text one message carries (the server's `THREAD_BODY_MAX`). */
+export const SAY_TEXT_MAX = 2000;
 
 /** The words for a refused `say`, by the route's error code (never its English). */
 export function sayErrorKey(err: unknown): string {
@@ -733,20 +788,54 @@ export function phoneChannelChips(summary: UnreadSummary | undefined, allLabel: 
   ];
 }
 
+/** Where a question to him stands. `answered`: he said something under it. `passed`: he answered a
+ *  newer question of the same routine agent, so this one is not asked again. */
+export type QuestionState = 'open' | 'answered' | 'passed';
+
 /**
- * The post the phone's "Needs your yes" card asks about (telefon A + C's card): the newest
- * needs-yes post in the shown feed that an agent wrote, in an open channel, that he has not said
- * anything under yet (`answered` holds the ones he just answered from the card, before the feed
- * catches up). Null: no card.
+ * Every needs-yes post an agent wrote, with where it stands: THE one rule the home's rows, the thread's Yes / No bar, the mark on the
+ * post and the mark on the agent's row all read, on the phone and the Mac, so an answer closes a
+ * question everywhere at once.
+ *
+ * Which older questions a newer answer closes (owner 23 Dec): only a ROUTINE's (a scheduled run's),
+ * and only of the same agent in the same project (`fromId`: Doc's night and morning runs are one
+ * Doc). A routine asks again with fresh facts, so his newest word is the one that holds. A post an
+ * agent wrote from a session (a Super's, a member's own) is a question of its own: it stays open
+ * until he answers that one. A newer question he has NOT answered closes nothing. A closed question
+ * stays readable on its post, which says how it closed.
+ *
+ * `posts` must be the whole feed, not a filtered slice (the newer answer may be outside it).
+ * `answered`: the ones he just answered, before the feed catches up.
  */
-export function pendingYes(posts: readonly FeedPost[], answered: ReadonlySet<string> = new Set()): FeedPost | null {
-  let best: FeedPost | null = null;
-  for (const p of posts) {
-    if (p.postKind !== 'needs-yes' || p.author.kind === 'owner' || p.channelArchived || answered.has(p.ref)) continue;
-    if ((p.said ?? []).some((s) => s.kind === 'owner')) continue;
-    if (!best || p.at > best.at) best = p;
+export function questionStates(posts: readonly FeedPost[], answered: ReadonlySet<string> = new Set()): Map<string, QuestionState> {
+  const out = new Map<string, QuestionState>();
+  const asks = posts.filter((p) => p.postKind === 'needs-yes' && p.author.kind !== 'owner');
+  const latest = new Map<string, string>();
+  for (const p of asks) {
+    const his = answered.has(p.ref) || (p.said ?? []).some((s) => s.kind === 'owner')
+      || p.replies.some((r) => !isHidden(r) && r.author.kind === 'owner');
+    out.set(p.ref, his ? 'answered' : 'open');
+    if (!his || p.source !== 'run') continue;
+    const who = fromId(p).id;
+    if (p.at > (latest.get(who) ?? '')) latest.set(who, p.at);
   }
-  return best;
+  for (const p of asks) {
+    if (out.get(p.ref) === 'open' && p.source === 'run' && p.at < (latest.get(fromId(p).id) ?? '')) out.set(p.ref, 'passed');
+  }
+  return out;
+}
+
+/** Does this post still wait on him (an archived channel's never asks)? */
+export function stillAsks(post: FeedPost, states: ReadonlyMap<string, QuestionState>): boolean {
+  return !post.channelArchived && states.get(post.ref) === 'open';
+}
+
+/**
+ * Every question still waiting on him among `posts`, newest first: the rows of the phone home's
+ * "Needs your yes" section. `states` come from the whole feed ({@link questionStates}).
+ */
+export function openQuestions(posts: readonly FeedPost[], states: ReadonlyMap<string, QuestionState> = questionStates(posts)): FeedPost[] {
+  return posts.filter((p) => stillAsks(p, states)).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
 
 // ─── The drawer row ─────────────────────────────────────────────────────────
@@ -821,6 +910,7 @@ export function rowsAsPeerMentions(rows: readonly MentionRow[]): PeerMention[] {
     vault: r.token,
     agent: r.target,
     whatItIs: r.where,
+    group: r.heading,
     // Found by the agent's name and its project as well as its token: "@doc" finds "Doc", "@har"
     // a Harbor row.
     aliases: [r.name, ...(r.project ? [r.project] : []), ...(r.kind === 'super' ? [r.where] : [])],
@@ -916,6 +1006,18 @@ export function feedInFront(v: { shown: boolean; phone: boolean; step: string; o
  *  again while it was there (`nonce`): the feed's "New" line and held rows start fresh. */
 export function isNewView(prev: { shown: boolean; nonce: number }, now: { shown: boolean; nonce: number }): boolean {
   return now.shown && (!prev.shown || prev.nonce !== now.nonce);
+}
+
+/** Does this press bring him back to where he left Threads (pure)? From another page or a
+ *  restart, with no post or Unreads named: a notice or a link always wins. The Mac and the phone. */
+export function comesBack(v: { target: ThreadsTarget | null; wasFront: boolean }): boolean {
+  return !v.target && !v.wasFront;
+}
+
+/** The view as last told (pure). A press counts once Threads is in front: on a phone its number rises
+ *  a moment before the tab comes, and what it names must still be there to win. */
+export function viewNow(prev: { shown: boolean; nonce: number }, now: { shown: boolean; nonce: number }): { shown: boolean; nonce: number } {
+  return { shown: now.shown, nonce: now.shown ? now.nonce : prev.nonce };
 }
 
 /** The unread summary less the posts that just went read (pure; the refetch brings the server's). */

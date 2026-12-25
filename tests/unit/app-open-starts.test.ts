@@ -102,7 +102,7 @@ describe('opening an App starts it (apps-server-off)', () => {
   });
 
   it('a failed start gets one plain reason', () => {
-    expect(whyNotStarted('dcGuard missing: /health answered nothing without the gateway secret')).toMatch(/zamanında cevap vermedi/);
-    expect(whyNotStarted(null)).toMatch(/hata verdi/);
+    expect(whyNotStarted('dcGuard missing: /health answered nothing without the gateway secret', 'tr')).toMatch(/zamanında cevap vermedi/);
+    expect(whyNotStarted(null, 'tr')).toMatch(/hata verdi/);
   });
 });

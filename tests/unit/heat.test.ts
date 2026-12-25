@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { machineHeavySlots, machineStepLimit } from '../../src/lib/builder-tools.js';
-import { HEAT_HOT, clampLimit, heavyLimitFor, heavyLimitReading, readBagMode, lightStepsAllowed, readHeatLevel, readMemoryCritical } from '../../src/lib/heat.js';
+import { HEAT_HOT, clampLimit, heavyLimitFor, heavyLimitReading, readBagMode, lightStepsAllowed, readHeatLevel, readHeavyLimit, readMemoryCritical } from '../../src/lib/heat.js';
 
 // Heat and the machine's heavy steps (AC1): very hot = one step machine-wide, else the machine's room.
 
@@ -51,6 +51,31 @@ describe('heavyLimitFor / heavyLimitReading / clampLimit', () => {
     expect(clampLimit(1.7)).toBe(1);
     for (const junk of [Number.NaN, 0, -1, Infinity, '1', null, undefined]) expect(clampLimit(junk)).toBe(machineStepLimit());
     expect(machineStepLimit()).toBe(machineHeavySlots());
+  });
+});
+
+// 2026-12-24: the app froze with 0.1 GB free. The sample is that kind of moment as read on that Mac:
+// the counts of free memory still show room for more steps, only macOS's own warning tells.
+describe('tight memory', () => {
+  const pages = (gb: number) => Math.round((gb * 1024 ** 3) / 16384);
+  const starved = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                ${pages(0.1)}.
+Pages inactive:            ${pages(6)}.
+Pages purgeable:           0.
+File-backed pages:         ${pages(2.2)}.
+`;
+  const read = (pressure: number | null, vmStat: () => Promise<string> = async () => starved) =>
+    readHeavyLimit({ pressure: async () => pressure, vmStat, load: { busy: false, saturated: false }, room: { cores: 8, totalGb: 16 } });
+
+  it('one heavy step while macOS warns, whatever the counts say; back by itself after', async () => {
+    expect(await read(2)).toEqual({ limit: 1, why: 'tight' });
+    expect(await read(1)).toEqual({ limit: 4, why: 'calm' });
+    expect(await read(4)).toEqual({ limit: 1, why: 'memory' });
+  });
+
+  it('an unreadable signal never slows a check', async () => {
+    expect(await read(null)).toEqual({ limit: 4, why: 'calm' });
+    expect(await read(1, async () => { throw new Error('no'); })).toEqual({ limit: 4, why: 'calm' });
   });
 });
 

@@ -56,7 +56,7 @@ async function run(text: string): Promise<Hit[]> {
   const bot = await fakeBot();
   try {
     const transport = new TelegramTransport({ token: '123:abc', baseUrl: bot.url, timeoutMs: 5000 });
-    const ab = { key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
+    const ab = { lang: () => 'tr', key: 'k', target: 'super', scope: 'p', contextRoot: ctxRoot, binding: { chatId: 42 }, transport } as never;
     const hub = { send: (_a: unknown, html: string) => transport.sendMessage(42, html), notice: async () => {}, reply: async () => {}, sendButtons: async () => '', rootOf: (a: { contextRoot: string | null }) => a.contextRoot } as never;
     await sendAnswerBlocks(hub, ab, text, 'no-such-session', { snapshot: async () => null, mediaRoots: async () => [], isGitIgnored: () => true });
     return bot.hits;
@@ -69,7 +69,7 @@ describe('a plain link to a local file (text side)', () => {
     expect(markdownImages(md).map((i) => [i.src, !!i.link])).toEqual([['tmp/a.mp4', true], ['tmp/b.pdf', true], ['tmp/c.png', true]]);
   });
   it('hub mode: the link becomes its name, never the path; web and other links stay', () => {
-    const html = markdownToTelegramHtml('[Yeni tasarım](_dream_context/tmp/v.mp4)\n[web](https://example.com/x)\n[not](tmp/f.md)', { blocks: 'hub' });
+    const html = markdownToTelegramHtml('[Yeni tasarım](_dream_context/tmp/v.mp4)\n[web](https://example.com/x)\n[not](tmp/f.md)', { lang: 'tr', blocks: 'hub' });
     expect(html).toContain('Yeni tasarım');
     expect(html).not.toContain('v.mp4');
     expect(html).toContain('href="https://example.com/x"');

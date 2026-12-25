@@ -443,7 +443,7 @@ export type ChatEvent =
    *  dormant (src/server/chat-park.ts). Never a window verb, so no agent can name another tab.
    *  `end` (`super end`): close the tab instead of keeping it dormant. `force`: the owner asked,
    *  a running turn or background work does not refuse it. */
-  | { kind: 'park-request'; id: string; reason: string; focusGraceMs?: number; end?: boolean; force?: boolean }
+  | { kind: 'park-request'; id: string; reason: string; focusGraceMs?: number; end?: boolean; force?: boolean; overShells?: boolean }
   /** The vault's Super Agent state, pushed by the server on every change (never polled). The
    *  payload is read with `readSuperStateView` (lib/superTypes.ts) where it is used. */
   | { kind: 'super-state'; state: Record<string, unknown> }
@@ -518,8 +518,9 @@ export function isUrgentChatEvent(ev: ChatEvent): boolean {
 export type ClientControl =
   /** `voice`: the owner spoke this message (the Super Agent answers aloud, K1). `voiceTake`:
    *  the dictated take this message is, sent unchanged — the server binds it and tells the
-   *  agent, which may then retranscribe it (`dreamcontext voice retry`). */
-  | { type: 'user'; text: string; voice?: true; voiceTake?: string }
+   *  agent, which may then retranscribe it (`dreamcontext voice retry`). `sayId`: the message's own
+   *  id; the server takes it once and answers `said`. */
+  | { type: 'user'; text: string; voice?: true; voiceTake?: string; sayId?: string }
   | { type: 'answer'; requestId: string; behavior: 'allow' | 'deny'; updatedInput?: unknown; message?: string }
   | { type: 'interrupt' }
   /** MCP (task mcp-management): sign a server in / restart it / read the status again, through
@@ -1352,6 +1353,7 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
     return {
       kind: 'park-request', id, reason: str(obj.reason) ?? 'machine', ...(grace !== undefined ? { focusGraceMs: grace } : {}),
       ...(obj.end === true ? { end: true } : {}), ...(obj.force === true ? { force: true } : {}),
+      ...(obj.overShells === true ? { overShells: true } : {}),
     };
   }
   if (subtype === 'super_command') {
@@ -1410,7 +1412,7 @@ function fromMeta(obj: Record<string, unknown>): ChatEvent {
     const batchId = str(obj.batch);
     const items = Array.isArray(obj.items)
       ? (obj.items as unknown[]).filter(isRecord).slice(0, 8)
-        .map((i) => ({ item: str(i.item) ?? '', child: str(i.child) ?? '', kind: str(i.kind) ?? '' }))
+        .map((i) => ({ item: str(i.item) ?? '', child: str(i.child) ?? '', kind: str(i.kind) ?? '', ...(str(i.team) ? { team: str(i.team) as string } : {}) }))
         .filter((i) => i.item && i.child && i.kind)
       : [];
     return {

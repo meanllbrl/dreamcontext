@@ -2,6 +2,102 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.22] - 2026-12-25
+
+Stable release: an App with a see-through logo keeps a readable icon on the iPhone home screen.
+
+- **A light see-through logo can be seen.** An App whose logo is white or light and see-through now gets a dark ground behind it on the iPhone home screen.
+- **A cut-out logo keeps its shape.** A logo with large see-through parts is shown whole, with no frame line around it.
+
+## [0.50.21] - 2026-12-25
+
+Local build: an App on a phone installs on the first normal open and its iPhone icon has no black frame.
+
+- **No black frame on the iPhone.** An App added to the iPhone home screen now has an icon that fills its square.
+- **"Install" shows up on Android without a hard refresh.** An App that lets the phone keep a copy of its page now sends the new page on the next normal open.
+
+## [0.50.20] - 2026-12-24
+
+Local build: an App opened on an Android phone can be installed from its own page.
+
+- **Install an App on Android from the App itself.** After opening an App on your Android phone, the browser menu no longer says "This app cannot be installed". The App is added with its name and icon.
+
+## [0.50.19] - 2026-12-24
+
+Local build: a replaced Telegram bot no longer makes the new one miss messages.
+
+- **A new Telegram bot no longer misses your messages** when you replace or remove the old one while it is still working on a message. A bot that already got stuck this way before this version does not repair itself.
+
+## [0.50.18] - 2026-12-24
+
+Local build: a Telegram message no longer arrives twice after a restart.
+
+- **A Telegram message already delivered to the Super no longer comes a second time** when the app starts or the Mac wakes.
+
+## [0.50.17] - 2026-12-24
+
+Local build: a waiting question on the phone is answered in its own post, and the Super chat opens whole.
+
+- **A question on the phone's Threads is a plain row.** It opens its post, which says what Yes and No would do, with Yes, No and your own answer above the box. An answer that did not go stays there with its reason and Try again.
+- **A reply without a tag goes to the agent you gave the job to**, from the post and from the agent's conversation.
+- **The Super chat no longer opens half loaded.** The message box is there from the first moment, and what you send while it loads goes once, with its files.
+
+## [0.50.16] - 2026-12-24
+
+Local build: the phone's Threads in Slack's shape, a phone link that says why it cannot connect, and an idle server that closes quietly.
+
+- **Threads on the phone is laid out like Slack's phone app.** A message that did not go says why and offers Try again, and it is never sent twice.
+- **An answered question closes on every screen**, and a routine's older question stays closed.
+- **Closing an idle chat's dev server no longer wakes the chat**, and takes nothing else with it.
+- **Heavy steps no longer stack when the Mac is short of memory.** macOS's own memory warning, or a booting simulator, lowers how many run at once.
+- **Finished work leaves the agenda by itself.** What still misses something stays under "Still open" and says what is left.
+- **The tab row on top of Today is no longer cut off** by a long list; in a narrow column it scrolls and says when more tabs wait.
+- **A chat the Mac stopped running stays on the phone's list** after a reload, and opens with its own settings when you tap it, also from a notification. A reload never starts one by itself.
+- **A job's news is one quiet line**, on the phone and the Mac. Stop from the phone stops the running turn and the background command, and a step a job is carrying out is not asked again.
+- **Swiping between projects on the phone no longer slides the whole screen.** The top line, the strip and the tab bar stay where they are.
+- **A window open all day holds far less memory.** The live browser no longer keeps every picture it showed, and pictures an agent reads stay out of the chat window.
+- **The phone link never stays on "Connecting".** It connects, or says the reason within two minutes. A network that drops UDP is tried again over TCP.
+- **The Phone card has "Copy details"**: one line with the version, the state and the last error, with no address, name or folder in it.
+
+## [0.50.15] - 2026-12-24
+
+Local build: the Mac recorder, a phone that opens on a busy Mac, and jobs and questions that no longer get stuck.
+
+- **A voice take on the Mac can be locked, paused, cancelled and sent**, from the composer or the notch. The take is written to disk while you speak, and one left unfinished is offered back once in its own chat.
+- **A chat opens on the phone while the Mac is busy.** The phone says the Mac is reachable and the chat is opening. A member's chat that lost its process comes back by itself, and a message just written stays on screen.
+- **A job waiting for a heavy step is not closed as idle.** A step left behind wakes a stopped Super.
+- **A teammate's question in Slack starts with an eyes reaction and never ends unanswered.**
+- **Threads open at once.** A channel, a filter and a thread show right away, and the server reads only what changed. A repeated line no longer takes the whole feed down.
+- **The thread panel opens at its newest message and follows it.** Selected words offer Comment and Copy, the @ list is grouped with faces, and the box says who an untagged reply reaches.
+- **Marks made by hand go with your next message**, also when the Mac is slow. An app's ignore list with a folder in it works on Windows.
+
+## [0.50.14] - 2026-12-24
+
+Local build: phone notifications and chat rows, more lines in your language, and idle test servers that give memory back.
+
+- **A pressed phone notification opens the live chat**, also with the app closed, never a dead copy of it. The notification shows who it is from.
+- **Every chat row on the phone has its last line and time**, also a chat the Mac does not run or reopened. The older-server notice moves the page down instead of covering the header.
+- **More Slack, Telegram, hands-free and terminal lines speak the reader's language.**
+- **A test server an idle chat left unused is closed when memory is short.** The agent is told once which one.
+- **The review gate reads a reviewer's verdict however it is delivered.** A passed job is no longer sent back, and a failed one is no longer missed.
+- **Removing a job folder that started always finishes**, also after the app or git was closed half way. The branch is kept.
+- **A local install builds the interface again when it is older than its sources.**
+
+## [0.50.13] - 2026-12-24
+
+Local build: the Threads boxes and side menu, and more of the phone in your language.
+
+- **The Threads message and reply boxes grow when you drag their top handle.**
+- **The side menu button and Cmd-B work over Threads and the Global team.**
+- **The shared board page, widgets and the remaining phone errors follow the phone's language.** Turkish on a Turkish phone, English on any other.
+## [0.50.12] - 2026-12-23
+
+Local build: a wider thread panel, and your language on the phone and in Telegram.
+
+- **The thread panel widens.** Drag its left edge; double-click returns it to the usual width, and the width you chose is remembered.
+- **Pages your Mac serves to a phone speak the phone's language.** App, sign-in and password pages are Turkish on a Turkish phone and English on any other.
+- **Everything the bot sends you is in your language.** Approval, permission, question and notice cards and their buttons in Telegram follow your language rule; the person who asked still reads their own.
+
 ## [0.50.11] - 2026-12-23
 
 Stable release: a silent microphone, sharp pictures, channel follow-through and Studio comments.

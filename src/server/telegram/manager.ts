@@ -37,11 +37,29 @@ import { parseManagedBot, TelegramPoller } from '../../lib/telegram/poller.js';
 import { escapeHtml } from '../../lib/telegram/format.js';
 import { isAuthorized, type TgUpdateLike } from '../../lib/telegram/auth.js';
 import type { TelegramTransport } from '../../lib/telegram/transport.js';
-import { HubError, keyOf, MANAGER_PAIRING_TARGET, type TelegramHub } from './hub.js';
+import { both } from '../../lib/telegram/both.js';
+import { langOf } from '../rooms/owner-lang.js';
+import { HubError, keyOf, LINES, MANAGER_PAIRING_TARGET, type TelegramHub } from './hub.js';
 import { displayNameFor } from './identity.js';
 import { superVaultName } from '../../lib/super/inbox.js';
 
 const ID_TTL_MS = 5 * 60 * 1000;
+
+/** What the manager's bot and its Mac banners say (`hub.anyLang`: this bot has no project). */
+export const MANAGER_LINES = both({
+  tr: {
+    keyElsewhere: "Yönetici anahtarı başka yerde kullanılıyor: BotFather'da /revoke yap, sonra yeni anahtarı gir.",
+    onlyMakesBots: 'Bu bot yalnız yeni bot açar. Super ve üyelerle kendi botlarından konuş.',
+    oldLink: 'Eski bir bağlantıdan bot açıldı, bağlanmadı.',
+    removed: "Telegram yöneticisi Mac'te kaldırıldı.",
+  },
+  en: {
+    keyElsewhere: "The manager's key is used somewhere else: do /revoke in BotFather, then enter the new key.",
+    onlyMakesBots: 'This bot only makes new bots. Talk to Super and the members on their own bots.',
+    oldLink: 'A bot was made from an old link; it was not connected.',
+    removed: 'The Telegram manager was removed on the Mac.',
+  },
+});
 const VOIDED_KEEP_MS = 10 * 60 * 1000;
 
 type IdKind = 'forward' | 'creation' | 'readopt';
@@ -202,7 +220,7 @@ export class TelegramManager {
   raise(why: 'conflict' | 'unauthorized' | 'tamper'): void {
     this.alarm = why;
     this.pending = null;
-    this.hub.deps.banner?.('Telegram', 'Yönetici anahtarı başka yerde kullanılıyor: BotFather\'da /revoke yap, sonra yeni anahtarı gir.');
+    this.hub.deps.banner?.('Telegram', MANAGER_LINES[this.hub.anyLang()].keyElsewhere);
   }
 
   ownerId(): number | null {
@@ -264,7 +282,7 @@ export class TelegramManager {
     const mb = parseManagedBot(u);
     if (mb) { await this.adopt(b, mb.bot, mb.creator); return; }
     if (!isAuthorized(u as unknown as TgUpdateLike, { chatId: b.chatId, userId: b.userId })) { this.hub.strangers.note(u as unknown as TgUpdateLike); return; }
-    await this.transport!.sendMessage(b.chatId, escapeHtml('Bu bot yalnız yeni bot açar. Super ve üyelerle kendi botlarından konuş.')).catch(() => {});
+    await this.transport!.sendMessage(b.chatId, escapeHtml(MANAGER_LINES[this.hub.anyLang()].onlyMakesBots)).catch(() => {});
   }
 
   private async adopt(manager: BotBinding, bot: { id: number; username?: string }, creator: { id: number }): Promise<void> {
@@ -274,7 +292,7 @@ export class TelegramManager {
     const username = (bot.username ?? '').toLowerCase();
     if (this.voided.some((v) => v.username.toLowerCase() === username)) {
       this.ignored += 1;
-      this.notice = 'Eski bir bağlantıdan bot açıldı, bağlanmadı.';
+      this.notice = MANAGER_LINES[this.hub.anyLang()].oldLink;
       return;
     }
     if (this.alarm || creator.id !== manager.userId || !p || !p.live || now > p.expiresAt) { this.ignored += 1; return; }
@@ -304,7 +322,7 @@ export class TelegramManager {
     // record's folder name ("acme_project") only when the scope has no registered project.
     const project = ab.projectName || projectName;
     this.hub.awaitingStart.set(ab.key, { name, projectName: project });
-    await this.hub.send(ab, escapeHtml(`Ben ${name} (${project} projesi). Buradan yazabilirsin.`)).then(
+    await this.hub.send(ab, escapeHtml(LINES[langOf(ab)].intro(name, project))).then(
       () => { if (this.hub.active.get(ab.key) === ab) this.hub.awaitingStart.delete(ab.key); },
       () => { /* the owner's /start sends it (hub.onUpdate) */ },
     );
@@ -324,7 +342,7 @@ export class TelegramManager {
   }
 
   async removeManager(keyed = true): Promise<void> {
-    if (!keyed) this.hub.deps.banner?.('Telegram', 'Telegram yöneticisi Mac\'te kaldırıldı.');
+    if (!keyed) this.hub.deps.banner?.('Telegram', MANAGER_LINES[this.hub.anyLang()].removed);
     this.halted = true;
     this.poller?.stop();
     await this.done;

@@ -19,6 +19,7 @@ import { NextTextCapture } from './capture.js';
 import { boardPhonePictures } from '../../lib/whiteboards/board-export.js';
 import type { PagePdfRenderer } from './page-pdf.js';
 import { pageThumbJpeg, shootPreviewPng, type PageThumber, type PreviewShooter } from './page-shot.js';
+import { langOf } from '../rooms/owner-lang.js';
 
 /** What W5 reads of the live hands-free session (`macSession()`). */
 export interface W5Session {
@@ -93,7 +94,7 @@ export function wireTelegramW5(hub: TelegramHub, deps: W5Deps = {}): () => void 
     if (rec.kind === 'confirm' && (d.action === 'ask-pick' || d.action === 'ask-confirm')) return onAskButton(hub, ab, d, idx);
     if (rec.kind === 'confirm' && d.action === 'learned-undo') return onLearnedButton(hub, ab, d);
     if (rec.kind === 'approval' && typeof d.automation === 'string') return onAutomationButton(hub, ab, d, idx);
-    return prevButton ? prevButton(ab, rec, idx) : LINES.stale;
+    return prevButton ? prevButton(ab, rec, idx) : LINES[langOf(ab)].stale;
   };
 
   return () => {

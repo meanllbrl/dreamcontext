@@ -12,6 +12,8 @@ export interface InAppEvent {
   /** Who speaks, when an agent does (`agent-identity.ts`): the project's main agent (titled with
    *  the project's name, its logo) or an AI Team member. Absent = an ordinary chat. */
   who?: 'super' | 'member';
+  /** The speaking member and its photo's stamp (`src/lib/super/notice-face.ts`). */
+  member?: { slug: string; photo?: number };
   /** The server's id: acked on the next ask once drawn (never lost, never drawn twice). */
   id: number;
   at: number;
@@ -33,6 +35,12 @@ const listeners = new Set<Listener>();
 
 const KINDS = new Set(['question', 'permission', 'turn', 'mac', 'thread', 'notice']);
 
+function memberOf(raw: unknown): Pick<InAppEvent, 'member'> {
+  const m = raw as { slug?: unknown; photo?: unknown } | null | undefined;
+  if (!m || typeof m !== 'object' || typeof m.slug !== 'string' || !m.slug) return {};
+  return { member: { slug: m.slug.slice(0, 120), ...(typeof m.photo === 'number' ? { photo: m.photo } : {}) } };
+}
+
 /** Only well-formed events pass (the answer comes over the wire). */
 export function parseInApp(raw: unknown): InAppEvent[] {
   if (!Array.isArray(raw)) return [];
@@ -48,6 +56,7 @@ export function parseInApp(raw: unknown): InAppEvent[] {
       body: x.body.slice(0, 200),
       url: x.url,
       ...(x.who === 'super' || x.who === 'member' ? { who: x.who } : {}),
+      ...memberOf(x.member),
       id: x.id,
       at: typeof x.at === 'number' ? x.at : Date.now(),
     }];

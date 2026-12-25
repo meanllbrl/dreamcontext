@@ -210,7 +210,8 @@ describe('the quiet steps line', () => {
   it('draws no Working pill in any view: the live line carries the clock instead', () => {
     const pane = src('dashboard/src/components/sleepy/ChatPane.tsx');
     // The plain Chat holds the line's slot for the whole turn (workingPillShown); the Super only fills gaps.
-    expect(pane).toMatch(/\{!stepsLineLive && \(superView \? working : workingPillShown\(!ended && session\.busy, conv\.pending\.length, askRouting != null\)\) && \(\s*<SuperLiveLine/);
+    expect(pane).toMatch(/const liveLineShown = compacting \|\| \(!stepsLineLive\s*&& \(superView \? working : workingPillShown\(!ended && session\.busy, conv\.pending\.length, askRouting != null\)\)\);/);
+    expect(pane).toMatch(/\{liveLineShown && \(\s*<SuperLiveLine/);
     expect(pane).not.toMatch(/workingPillShown\([^)]*\) && \(\s*<WorkingIndicator/);
     expect(pane).not.toMatch(/\{working && \(\s*<WorkingIndicator/);
     // With a live steps line as the tail, nothing extra; without one, the same quiet line stands in.

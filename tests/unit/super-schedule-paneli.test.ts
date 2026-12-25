@@ -15,6 +15,9 @@ import { scheduleTidy, scheduleTwins, unnamedSchedule } from '../../src/lib/supe
 import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { scheduleVerb, sweepProject, type ScheduleDeps } from '../../src/server/super-schedule.js';
 import { handleAutomationsList } from '../../src/server/routes/automations.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 let projectRoot: string;
 let contextRoot: string;

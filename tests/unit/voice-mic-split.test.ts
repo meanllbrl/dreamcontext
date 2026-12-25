@@ -152,7 +152,7 @@ describe('the composer wiring', () => {
   });
 
   it('a press with a step missing opens the menu instead of recording', () => {
-    expect(composer).toMatch(/if \(micPressAction\(micStepsRef\.current, \{ dictationFixable: micSettingsRef\.current \}\) === 'open-menu'\) \{ setMicMenuOpen\(true\); return; \}/);
+    expect(composer).toMatch(/if \(micPressAction\(micStepsRef\.current, \{ dictationFixable: micSettingsRef\.current \}\) === 'open-menu'\) \{ setMicMenuOpen\(true\); return false; \}/);
   });
 
   it('the separate speaker button is gone; spoken replies live in the split\'s menu', () => {

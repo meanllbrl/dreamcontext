@@ -80,6 +80,7 @@ function fake(over: { chatId?: number } = {}): Fake {
     },
   };
   const ab = {
+    lang: () => 'tr',
     key: 'bind-1', scope: 'project', target: 'super', contextRoot, projectName: 'acme',
     binding: { botId: BOT, chatId: over.chatId ?? CHAT }, transport, chain: Promise.resolve(), disabled: false, halted: false,
   } as unknown as ActiveBinding;
@@ -146,14 +147,14 @@ describe('a star tap (criterion 22)', () => {
     const f = fake();
     await onRateTap(f.hub, f.ab, tap(askId, '4'));
     expect(card().ratings[runKey]).toMatchObject({ stars: 4, by: 'owner', via: 'telegram' });
-    expect(f.answers.at(-1)?.[1]).toBe(RATE_LINES.saved(4));
-    expect(f.edits.at(-1)).toEqual([77, rateKeyboard(askId, 4)]);
+    expect(f.answers.at(-1)?.[1]).toBe(RATE_LINES.tr.saved(4));
+    expect(f.edits.at(-1)).toEqual([77, rateKeyboard(askId, 4, 'tr')]);
     const first = card().ratings[runKey].firstAt;
     f.clock.now += H;
     // A duplicate message of the same ask (a send retry) redraws itself.
     await onRateTap(f.hub, f.ab, tap(askId, '2', 78));
     expect(card().ratings[runKey]).toMatchObject({ stars: 2, firstAt: first });
-    expect(f.edits.at(-1)).toEqual([78, rateKeyboard(askId, 2)]);
+    expect(f.edits.at(-1)).toEqual([78, rateKeyboard(askId, 2, 'tr')]);
   });
 
   it('lands with the hub restarted between the send and the tap (the request is on the card, not in memory)', async () => {
@@ -168,10 +169,10 @@ describe('a star tap (criterion 22)', () => {
     const { askId, runKey } = asked();
     const f = fake();
     await onRateTap(f.hub, f.ab, tap('0123456789abcdef', '4'));
-    expect(f.answers.at(-1)?.[1]).toBe(RATE_LINES.gone);
+    expect(f.answers.at(-1)?.[1]).toBe(RATE_LINES.tr.gone);
     const other = fake({ chatId: 999 });
     await onRateTap(other.hub, other.ab, tap(askId, '4'));
-    expect(other.answers.at(-1)?.[1]).toBe(RATE_LINES.gone);
+    expect(other.answers.at(-1)?.[1]).toBe(RATE_LINES.tr.gone);
     expect(card().ratings[runKey]).toBeUndefined();
   });
 });
@@ -183,7 +184,7 @@ describe('his note (criterion 23)', () => {
     const { askId, runKey } = asked();
     const f = fake();
     await onRateTap(f.hub, f.ab, tap(askId, 'n'));
-    expect(f.answers.at(-1)?.[1]).toBe(RATE_LINES.starsFirst);
+    expect(f.answers.at(-1)?.[1]).toBe(RATE_LINES.tr.starsFirst);
     expect(f.sent).toHaveLength(0);
     await onRateTap(f.hub, f.ab, tap(askId, '3'));
     await onRateTap(f.hub, f.ab, tap(askId, 'n'));
@@ -256,7 +257,7 @@ describe('the 72-hour window (criterion 24)', () => {
     expect(card().ratings[runKey].note).toBe(NOTE);
     // A tap now: expired, keyboard removed, the rating as it was.
     await onRateTap(f.hub, f.ab, tap(askId, '1'));
-    expect(f.answers.at(-1)?.[1]).toBe(RATE_LINES.expired);
+    expect(f.answers.at(-1)?.[1]).toBe(RATE_LINES.tr.expired);
     expect(f.edits.at(-1)).toEqual([77, null]);
     expect(card().ratings[runKey].stars).toBe(4);
   });
@@ -266,7 +267,7 @@ describe('the 72-hour window (criterion 24)', () => {
     const f = fake();
     f.clock.now = ENDED + 72 * H;
     await onRateTap(f.hub, f.ab, tap(askId, '4'));
-    expect(f.answers.at(-1)?.[1]).toBe(RATE_LINES.expired);
+    expect(f.answers.at(-1)?.[1]).toBe(RATE_LINES.tr.expired);
     expect(card().ratings[runKey]).toBeUndefined();
   });
 

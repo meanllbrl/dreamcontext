@@ -253,7 +253,7 @@ describe('press controls tick on the lift (owner 2026-12-15: mic hold, voice sen
   });
   it('the mic, the send disc and the recorder\'s send are press controls', () => {
     const composer = ui('components/sleepy/chat/Composer.tsx');
-    expect(composer).toMatch(/onPointerDown=\{glass \? glassMicDown : startTake\}[\s\S]{0,900}data-haptic-press=""/);
+    expect(composer).toMatch(/onPointerDown=\{glass \? glassMicDown : macRec \? macMicDown : \(\) => \{ startTake\(\); \}\}[\s\S]{0,1200}data-haptic-press=""/);
     expect(composer).toMatch(/className=\{`chat-cmp-send\$\{[\s\S]{0,700}data-haptic-press=""\s*onPointerUp=/);
     expect(ui('components/phone/PhoneRecorder.tsx')).toMatch(/pg-rec-send" data-haptic-press=""/);
   });

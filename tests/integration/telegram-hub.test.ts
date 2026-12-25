@@ -16,7 +16,7 @@ import { TelegramHub, keyOf } from '../../src/server/telegram/hub.js';
 import * as reg from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
-import { bindingDir, readBinding, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
+import { bindingDir, readBinding, readPollState, scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { parseTelegramPrefix } from '../../src/lib/telegram/contract.js';
 import { _openEventTurnForTests, markSuperEventTurn, superTurnEnded } from '../../src/lib/super/inbox.js';
 import { noteSuperSend } from '../../src/lib/super/owner-wait.js';
@@ -38,7 +38,7 @@ let opened: string[];
 let skew = 0;
 
 async function superOn(on = true): Promise<void> {
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: on }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: on }));
   resetSuperIndex();
   await readSuperState(root);
 }
@@ -132,6 +132,36 @@ describe('the Super target', () => {
     await vi.waitFor(() => expect(tg.texts()).toContain("ℹ️ <i>Bu projede Super kapalı; Mac'te açınca yazabilirsin.</i>"));
   });
 
+  it.each(['replaced by', 'removed, then'])('the bot %s another bot while the old one still handles an update: the new bot misses nothing', async (how) => {
+    const OTHER = '654321:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+    const OFF = 'Bu projede Super kapalı';
+    const scope = scopeOfContextRoot(root);
+    tg.addBot(OTHER, 'acme_other_bot');
+    // The old bot's update is held in its answer ("Super kapalı"), its confirmation still to be written.
+    await superOn(false);
+    tg.slowSends.set(OFF, 600);
+    tg.push(TOKEN, textUpdate(OWNER, 'eski bota'));
+    await vi.waitFor(() => expect(tg.texts().some((t) => t.includes(OFF))).toBe(true), { timeout: 5000 });
+    const old = hub.active.get(keyOf(scope, 'super'))!;
+    if (how === 'removed, then') await hub.unbind(scope, 'super', { keyed: false });
+    // Every bot counts its own update ids: the new one's are far below the old one's.
+    (tg as unknown as { nextUpdate: number }).nextUpdate = 10;
+    const start = await hub.beginPairing({ scope, target: 'super', token: OTHER, projectName: 'acme', contextRoot: root });
+    tg.push(OTHER, textUpdate(OWNER, `/start ${new URL(start.deepLink).searchParams.get('start')}`));
+    await vi.waitFor(() => expect(hub.pairingPreview(start.pairingId)).not.toBeNull(), { timeout: 5000 });
+    if (how === 'removed, then') await old.done; // the old bot is quite finished before the new one is confirmed
+    else expect(tg.delivered.some((t) => t.includes(OFF))).toBe(false); // still at work when the new one is confirmed
+    expect(await hub.confirmPairing(start.pairingId, { botId: 654321, userId: OWNER })).toBe('ok');
+    await old.done;
+    await superOn(true);
+    reg.registerChat({ sessionId: SID, conversationId: null, vault: 'acme', mode: 'super' });
+    const { inj, sent } = fakeInjector();
+    reg.registerChatInjector(SID, inj);
+    tg.push(OTHER, textUpdate(OWNER, 'yeni bota'));
+    await vi.waitFor(() => expect(sent.map((x) => parseTelegramPrefix(x).body)).toEqual(['yeni bota']), { timeout: 3000 });
+    expect(readPollState(bindingDir(scope, 'super', home), home).offset).toBeLessThan(100);
+  });
+
   it('a stranger gets nothing and is counted', async () => {
     const before = tg.sent().length;
     tg.push(TOKEN, textUpdate(555, 'merhaba'));
@@ -210,7 +240,7 @@ describe('the Super target', () => {
 
     describe('a server-opened event turn goes out only when it is for him (the Mac fold rule)', () => {
       async function ownerBatches(...batches: string[]) {
-        writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true, ownerBatches: batches }));
+        writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true, ownerBatches: batches }));
         resetSuperIndex();
         await readSuperState(root);
       }
@@ -361,7 +391,7 @@ describe('the Super target', () => {
     it('a Mac message in a session the hub has not mapped yet (a fresh Super session) ends it too', async () => {
       await onTelegram();
       const NEW = '99999999-2222-4333-8444-555555555555';
-      writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: NEW, enabled: true }));
+      writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: NEW, enabled: true }));
       resetSuperIndex();
       await readSuperState(root);
       const h2 = reg.registerChat({ sessionId: NEW, conversationId: null, vault: 'acme', mode: 'super' });
@@ -615,6 +645,41 @@ describe('the Super target', () => {
       expect(after.every((e) => e.msg === undefined)).toBe(true);
       await new Promise((r) => setTimeout(r, 100));
       expect(sent).toHaveLength(2);
+    });
+
+    it('a message delivered while the start drain is still waiting for Telegram is not delivered again at the next start', async () => {
+      Object.assign(deps(), { injectorRetryMs: 50 });
+      tg.push(TOKEN, textUpdate(OWNER, 'bir kez'));
+      await vi.waitFor(() => expect(tg.texts()).toContain(HOLDING), { timeout: 5000 });
+      await hub.stop();
+      await drained(); // the stopped poller's last request ends before the next message is queued
+      // Sent while the app was closed: the start drain has something to confirm, so it writes.
+      const away = tg.push(TOKEN, { message: { ...(textUpdate(OWNER, 'kapalıyken').message as Record<string, unknown>), date: Math.floor(Date.now() / 1000) - 60 } });
+      let answer!: () => void;
+      const slowLink = new Promise<void>((r) => { answer = r; });
+      let asked = false;
+      const fetchImpl: typeof tg.fetch = async (url, init) => {
+        if (url.endsWith('/getUpdates')) { asked = true; await slowLink; }
+        return tg.fetch(url, init);
+      };
+      const { wake, sent } = headless();
+      const start = async () => {
+        hub = new TelegramHub({ textGraceMs: 0, sadeTickMs: 0,
+          home, fetchImpl, pollTimeoutS: 0, sleep: async () => {}, now: () => Date.now() + skew,
+          vaults: () => [{ name: 'acme', contextRoot: root }],
+          openLink: (u) => opened.push(u), injectorWaitMs: 300, wakeHeadless: wake,
+        });
+        await hub.start();
+      };
+      const dir = bindingDir(scopeOfContextRoot(root), 'super', home);
+      await start();
+      await vi.waitFor(() => { expect(asked).toBe(true); expect(sent).toHaveLength(1); }, { timeout: 5000 });
+      answer();
+      await vi.waitFor(() => expect(readPollState(dir, home).offset).toBe(away + 1), { timeout: 5000 });
+      await hub.stop();
+      await start();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(sent.map((x) => parseTelegramPrefix(x).body)).toEqual(['bir kez']);
     });
 
     it('a re-pair (or token refresh) of the same bot while his message waits: the new binding delivers it, the old wait does not, once in all', async () => {
@@ -997,7 +1062,7 @@ describe('the command menu is part of the profile every start brings up to date 
     await savedBindings();
     await hub.start();
     await vi.waitFor(() => expect(commandCalls(TOKEN)).toHaveLength(1), { timeout: 5000 });
-    expect(commandCalls(TOKEN)[0].params.commands).toEqual(TELEGRAM_COMMANDS);
+    expect(commandCalls(TOKEN)[0].params.commands).toEqual(TELEGRAM_COMMANDS.tr);
     expect((commandCalls(TOKEN)[0].params.commands as { command: string }[]).map((c) => c.command).sort()).toEqual(['dur', 'durum', 'gundem', 'handsfree']);
     await vi.waitFor(() => expect(commandCalls(MEMBER_TOKEN)).toHaveLength(1), { timeout: 5000 });
     expect((commandCalls(MEMBER_TOKEN)[0].params.commands as { command: string }[]).map((c) => c.command)).toEqual(['dur', 'durum']);

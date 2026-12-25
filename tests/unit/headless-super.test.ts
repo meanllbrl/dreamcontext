@@ -6,6 +6,7 @@
 // member off, a session not the recorded one, and a plain chat tab holding the Super's
 // conversation (stopped first, then the Super starts).
 
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -110,7 +111,8 @@ describe('wakeSuperHeadless', () => {
     // His message goes in through the injector with no window.
     const r = await reg.chatInjector(SID)!.sendOwnerText(withTelegramRef('abc123', 'Selam'), { ref: 'abc123', source: 'telegram-text' });
     expect(r.ok).toBe(true);
-    expect(spawned[0].stdin.write).toHaveBeenCalled();
+    // The account gate is asynchronous: on a loaded machine the write lands a moment later.
+    await vi.waitFor(() => expect(spawned[0].stdin.write).toHaveBeenCalled(), { timeout: 5_000 });
     // The window's Super pane comes later: it adopts this child, no second spawn.
     const ws = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: vi.fn(), close: vi.fn(), ping: vi.fn(), terminate: vi.fn() });
     expect(live.adopt(ws as unknown as import('ws').WebSocket)).toBe(true);
@@ -370,6 +372,12 @@ describe('the wake for team mail: what wakes and how often', () => {
     const quiet = { ...kids[CH], awaited: undefined, origin: undefined, row: 'done' };
     expect(inboxMod.wakeCause(only({ id: 'q-don-00000025', kind: 'done' }, quiet))).toBeNull();
     expect(inboxMod.wakeCause(only({ id: 'q-gon-00000026', kind: 'gone' }, { ...quiet, row: 'gone' }))).toBeNull();
+    // Parked over its own heavy step (2026-12-24): only its Super brings it back, awaited or not.
+    const stopped = { why: 'low-memory', step: { id: 'hmy0o578bkiepae' } };
+    expect(inboxMod.wakeCause(only({ id: 'q-gon-00000030', kind: 'gone', stopped }, { ...kids[CH], row: 'gone' }))).toBe('child');
+    expect(inboxMod.wakeCause(only({ id: 'q-gon-00000031', kind: 'gone', stopped }, { ...quiet, row: 'gone' }))).toBe('child');
+    expect(inboxMod.wakeCause(only({ id: 'q-prk-00000032', kind: 'parked', wait: { kind: 'run', id: 'signin' }, stopped }, { ...quiet, row: 'waiting' }))).toBe('child');
+    expect(inboxMod.wakeCause(only({ id: 'q-prk-00000033', kind: 'parked', wait: { kind: 'run', id: 'signin' } }, { ...quiet, row: 'waiting' }))).toBeNull();
     // No longer true (the child moved on, its question no longer asked): wakes nothing.
     expect(inboxMod.wakeCause(only({ id: 'q-stk-00000029', kind: 'stuck' }))).toBeNull();
     expect(inboxMod.wakeCause(only({ id: 'q-qst-00000021', kind: 'question', text: 'Which shade?' }))).toBeNull();
@@ -398,6 +406,22 @@ describe('the wake for team mail: what wakes and how often', () => {
       { id: 'q-qst-00000013', sessionId: SID, kind: 'question', state: 'pending', createdAt: 2, team: 'team-j9', text: 'North or south?' },
     ] } as never;
     expect(inboxMod.wakeCause(s)).toBeNull();
+  });
+
+  it.each([
+    ['Turkish', '“Rota” başlatılamadı ya da açılıp kapandı (süreci açılmadı); ona gelen 1 iş sırada bekliyor. Uygulamada açınca devam eder.'],
+    ['English', '“Rota” could not start, or it opened and closed (its process did not open); 1 job sent to it is waiting. It goes on once you open it in the app.'],
+  ] as const)('the line of a failed start is in his language: %s', async (language, want) => {
+    setLiveOwnerLanguage(() => language);
+    const lines: string[] = [];
+    inboxMod.setSuperWaker(async () => 'start_failed');
+    inboxMod.setSuperOwnerLineSink(async (_r, line) => { lines.push(line); });
+    await memberRecord([{ id: 'q-req-00000024', kind: 'request', state: 'pending', createdAt: Date.now(), text: 'Plan the routes.' }]);
+    let t = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => t);
+    for (const step of inboxMod.WAKE_BACKOFF_MS) { await inboxMod.pumpSuper(root, 'm:rota'); t += step + 100; }
+    await inboxMod._superInboxDrained();
+    expect(lines).toEqual([want]);
   });
 
   it('three failed starts tell the owner once, items marked; new mail after the last backoff opens a new cycle', async () => {

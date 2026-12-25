@@ -442,6 +442,7 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/agent/session-model': allow(`${CHAT}: one chat's model; side-effect free`),
   'GET /api/agent/session-stats': allow(`${CHAT}: one chat's token stats; side-effect free`),
   'GET /api/agent/chat-history': allow(`${CHAT}: one chat's transcript; side-effect free`),
+  'GET /api/agent/chat-of': allow(`${CHAT}: which chat of this project a conversation id belongs to (ids only); side-effect free`),
   'GET /api/agent/live-chats': allow(`${CHAT}: this project's running chats (names, never paths); side-effect free`),
   'GET /api/agent/super-questions': allow(`${CHAT}: a handed-over project's open Super Agent questions, each with its card (the child's question as it asks it); side-effect free`),
   'POST /api/agent/super-answer': allow(`${CHAT}: the owner answers a child's question the Super Agent escalated; the Mac window answers it through the child's own session`),
@@ -565,6 +566,11 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/agent/voice/take/:ref/finish': allow(`${CHAT}: close a voice message and transcribe it in parts with this Mac's chosen dictation engine`),
   'GET /api/agent/voice/take/:ref/audio': allow(`${CHAT}: play back a voice message the owner sent from this project (audio/wav, byte ranges); side-effect free`, 'media'),
   'DELETE /api/agent/voice/take/:ref': allow(`${CHAT}: throw away a voice message still being recorded (a sent one is kept)`),
+  // The desktop app's own unfinished recordings: listed, claimed and closed on this Mac only.
+  'GET /api/agent/voice/takes': deny(VOICE),
+  'POST /api/agent/voice/takes/settle': deny(VOICE),
+  'POST /api/agent/voice/take/:ref/claim': deny(VOICE),
+  'POST /api/agent/voice/take/:ref/delivered': deny(VOICE),
   'POST /api/agent/voice/tts': deny(VOICE),
   // An agent's `dream-voice` answer as a voice message on the phone too (owner 2026-12-12, "Dinleyemiyorum"):
   // the audio goes back to the requester, never to this Mac's speaker; made once per text and

@@ -22,7 +22,8 @@ import {
 } from '../../lib/access/judge.js';
 
 export interface ScopeAsk { person: string; lines: readonly JudgeLine[]; words: string }
-export interface EgressAsk extends ScopeAsk { draft: string; once?: string }
+/** `lang`: the owner's, for the `why` his draft card shows (Turkish when absent). */
+export interface EgressAsk extends ScopeAsk { draft: string; once?: string; lang?: 'tr' | 'en' }
 
 /** What the room runner asks of the judges. Both never throw; both fail closed. */
 export interface AccessJudge {
@@ -72,7 +73,7 @@ export function claudeJudge(deps: JudgeRunDeps = {}): AccessJudge {
     },
     async egress(a) {
       const nonce = randomBytes(6).toString('hex');
-      const out = await runJudge(judgeArgs({ system: egressSystem(), user: egressUser({ ...a, nonce }), schema: EGRESS_SCHEMA }), deps);
+      const out = await runJudge(judgeArgs({ system: egressSystem(a.lang), user: egressUser({ ...a, nonce }), schema: EGRESS_SCHEMA }), deps);
       return out === null ? EGRESS_FAILED : parseEgress(out);
     },
   };

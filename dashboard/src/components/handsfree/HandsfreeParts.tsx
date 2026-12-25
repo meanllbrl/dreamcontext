@@ -30,13 +30,13 @@ export function HandsfreeQr({ value, label }: { value: string; label: string }) 
   );
 }
 
-export function CopyButton({ text, testId, plain }: { text: string; testId?: string; plain?: boolean }) {
+export function CopyButton({ text, testId, plain, label }: { text: string; testId?: string; plain?: boolean; /** Its own words (an i18n key) and the small button. */ label?: string }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   return (
     <button
       type="button"
-      className="hf-btn"
+      className={label ? 'hf-btn hf-btn--sm' : 'hf-btn'}
       data-testid={testId}
       onClick={() => {
         void copyPreservingUnicode(text).then((ok) => {
@@ -46,7 +46,7 @@ export function CopyButton({ text, testId, plain }: { text: string; testId?: str
         });
       }}
     >
-      {copied ? t('handsfree.copied') : t(plain ? 'handsfree.copyText' : 'handsfree.copy')}
+      {copied ? t('handsfree.copied') : t(label ?? (plain ? 'handsfree.copyText' : 'handsfree.copy'))}
     </button>
   );
 }

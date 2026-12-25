@@ -110,7 +110,7 @@ body[data-phone-glass] .pg-app-header {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: calc(env(safe-area-inset-top, 0px) + 4px) 16px 8px;
+  padding: calc(var(--phone-safe-top) + 4px) 16px 8px;
   /* Solid, like the list under it: the old glass fade over the dot stage read as a blurred band
      at the top (owner, 2026-12-06: "üst taraf blurlu"). */
   background: var(--color-bg);
@@ -328,7 +328,7 @@ body[data-phone-glass] .pg-tab-item-n {
 body[data-phone-glass] .pg-nav-header {
   position: relative;
   z-index: 3;
-  padding: calc(env(safe-area-inset-top, 0px) + 4px) 12px 14px;
+  padding: calc(var(--phone-safe-top) + 4px) 12px 14px;
   background: linear-gradient(var(--pg-glass-fade) 50%, transparent);
 }
 body[data-phone-glass] .pg-nav-header-row { display: flex; align-items: center; gap: 8px; height: 48px; min-width: 0; }
@@ -388,6 +388,8 @@ body[data-phone-glass] .pg-nav-id-tx small {
 }
 body[data-phone-glass] .pg-nav-id-tx small i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); flex: none; }
 body[data-phone-glass] .pg-nav-header--working .pg-nav-id-tx small i { background: var(--pg-success); }
+/* Working: a dot beside the name, no word (the chat's own line says what it does, owner 2026-12-24). */
+body[data-phone-glass] .pg-nav-id-dot { display: inline-block; width: 7px; height: 7px; margin-left: 7px; border-radius: 50%; background: var(--pg-success); vertical-align: 2px; }
 body[data-phone-glass] .pg-nav-header--asking .pg-nav-id-tx small i { background: var(--pg-waiting); }
 body[data-phone-glass] .pg-nav-header--asleep .pg-nav-id-tx small i { background: var(--pg-ink-faint); }
 body[data-phone-glass] .pg-nav-header--typing .pg-nav-id-tx small { color: var(--pg-primary-ink); }
@@ -619,6 +621,8 @@ body[data-phone-glass] .pg-chat-row-x {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+/* Nothing was said there yet: the quiet ink, the same two-line box. */
+body[data-phone-glass] .pg-chat-row-none { color: var(--pg-ink-faint); }
 body[data-phone-glass] .pg-chat-row-x mark { background: var(--color-highlight, var(--color-accent-soft)); color: inherit; border-radius: 2px; }
 body[data-phone-glass] .pg-chat-row-s { font-weight: 600; margin-right: 4px; }
 body[data-phone-glass] .pg-chat-row-s::after { content: ' · '; color: var(--pg-ink-faint); font-weight: 400; }

@@ -199,6 +199,7 @@ export function renderThreadsSection(channels: readonly ThreadChannelInfo[]): st
   return [
     '### Threads (the owner\'s reading list)',
     'Post: `dreamcontext threads post "<title>" --body "…" [--channel <id>] [--kind report|announcement|needs-yes|routine] [--priority]`.',
+    'A needs-yes post: the title is the question, and its body ends with two lines, `Yes: <what happens>` then `No: <what happens>` (those two words as they are).',
     'Answer under a post: `dreamcontext threads reply <ref> "…"`.',
     'Worth a post: a finished report or document, an announcement of something shipped or changed, a decision that needs his yes,',
     'a routine result with new information. Never: progress, "nothing new", a question already on his agenda card, a duplicate',

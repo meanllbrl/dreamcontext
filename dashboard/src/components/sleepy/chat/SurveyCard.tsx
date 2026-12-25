@@ -16,7 +16,7 @@ import {
   setValue, textRole, togglePick, unclearMessage, ALREADY_ANSWERED_MESSAGE, type SurveyPicks,
 } from './surveyAnswers';
 import { markSurveyDraftSent, readSurveyDraft, surveyDraftOwner, writeSurveyDraft } from './surveyDrafts';
-import { RECONNECT_CHIP_DELAY_MS } from './reconnectChip';
+import { watchLink } from './linkWatch';
 import { descriptionHtml } from './surveyDescription';
 import { recordPhoneEvent } from '../../../lib/phoneConnLog';
 import { noteOwnerWrote } from '../../../lib/ownerAtMac';
@@ -192,8 +192,9 @@ export function SurveyCard({ item, session, draftKey, connected, reads, asker, n
 
   useEffect(() => {
     if (connected !== false) { setHeld(false); setLongDown(false); return; }
-    const id = setTimeout(() => setLongDown(true), RECONNECT_CHIP_DELAY_MS);
-    return () => clearTimeout(id);
+    const link = watchLink(setLongDown);
+    link.down();
+    return () => link.up();
   }, [connected]);
   const waiting = (connected === false && (held || longDown)) || !!notSent;
 

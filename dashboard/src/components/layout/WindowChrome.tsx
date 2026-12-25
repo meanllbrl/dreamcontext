@@ -328,8 +328,12 @@ function StaleServerBanner() {
       </div>
     );
   }
+  // A phone has no terminal: one plain sentence, the Mac's app quit and opened again.
+  if (isMacPhoneSurface()) {
+    return <div className="stale-server-banner" data-testid="stale-server-banner">{t('staleServer.olderServerPhone')}</div>;
+  }
   return (
-    <div className="stale-server-banner">
+    <div className="stale-server-banner" data-testid="stale-server-banner">
       ⚠ The dashboard server is running an older build (
       {health.version ?? 'unknown'} vs {__DC_VERSION__}) — some actions will fail.
       Restart it: <code>dreamcontext dashboard</code>
@@ -1301,7 +1305,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
       // On a page whose side panel the button drives (Whiteboards, Brain) the chat drawer is not
       // what a click would toggle, so it does not peek there.
       const page = document.querySelector('.project-instance[data-active]')?.getAttribute('data-page') ?? '';
-      if (drawerTogglePanel({ chatOpen: activeFactsOnChat, page, local: !deviceShell }) === 'page') return;
+      const windowView = globalShownRef.current || threadsShownRef.current;
+      if (!windowView && drawerTogglePanel({ chatOpen: activeFactsOnChat, page, local: !deviceShell }) === 'page') return;
       if (!docked && !(drawerFloats && floatingOpen)) setPeek(true);
       return;
     }
@@ -1493,8 +1498,8 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     if (!deviceShell) return NO_DEVICE_CHATS;
     const tabsByVault: Record<string, DrawerFacts['chats']> = {};
     for (const [v, f] of Object.entries(drawerFacts)) tabsByVault[v] = f.chats;
-    return deviceChatsOf({ activeVault, projects: projectOrder, tabsByVault, live: liveChats, tunnel, liveAnswered, closed: recentlyClosed(), isMirror: isSuperMirrorId });
-  }, [deviceShell, activeVault, projectOrder, drawerFacts, liveChats, tunnel, liveAnswered]);
+    return { ...deviceChatsOf({ activeVault, projects: projectOrder, tabsByVault, live: liveChats, tunnel, liveAnswered, closed: recentlyClosed(), isMirror: isSuperMirrorId }), current: refreshState === undefined };
+  }, [deviceShell, activeVault, projectOrder, drawerFacts, liveChats, tunnel, liveAnswered, refreshState]);
   const drawerProjects = useMemo(() => {
     if (!newShell) return [];
     const byName = new Map((launcherStatus?.vaults ?? []).map((v) => [v.name, v] as const));
@@ -1579,6 +1584,14 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
   const threadsShownRef = useRef(false);
   threadsShownRef.current = threadsShown;
   const [threadsNonce, setThreadsNonce] = useState(0);
+  /** The sidebar button and ⌘B. The press is the page on screen's to read (`drawerToggleNonce`);
+   *  under Threads or the Global team no project instance is active, so the window takes it. */
+  const onDrawerToggleRef = useRef(onDrawerToggle);
+  onDrawerToggleRef.current = onDrawerToggle;
+  const pressSidebar = useCallback(() => {
+    if (globalShownRef.current || threadsShownRef.current) onDrawerToggleRef.current();
+    else setDrawerToggleNonce((n) => n + 1);
+  }, []);
   const openGlobalTeam = useCallback(() => {
     setFloatingOpen(false);
     setThreadsShownState(false);
@@ -1615,11 +1628,12 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
    *  here, no reload): its chat lands as a tap on its row does; a Threads notice opens Threads;
    *  one without a chat opens its project. */
   const openInAppNotice = useCallback((e: NoticeTap) => {
-    if (e.kind === 'thread') { openThreads(); return; }
+    // It says a Priority post came, not which one: Unreads holds it, wherever he left Threads.
+    if (e.kind === 'thread') { openThreadsAt({ kind: 'unread' }); return; }
     const link = noticeLink(e.url);
     if (link) { void landLinkRef.current(link); return; }
     if (e.vault) switchToRef.current(e.vault);
-  }, [openThreads]);
+  }, [openThreadsAt]);
   const openNoticeRef = useRef(openInAppNotice);
   openNoticeRef.current = openInAppNotice;
   useEffect(() => {
@@ -2247,7 +2261,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
         e.preventDefault();
         // The sidebar button's key: like its press, never a way out of a move landing.
         stampInput();
-        setDrawerToggleNonce((n) => n + 1);
+        pressSidebar();
       } else if (key === 'n' && !inTerminal && newWindowRef.current()) {
         // ⌘N: New chat window's project picker, while the drawer is on screen; otherwise the
         // key is left alone (⌃N moves a line down in the composer).
@@ -2261,7 +2275,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [newShell, addTab, stampInput]);
+  }, [newShell, addTab, stampInput, pressSidebar]);
 
   const chips = useMemo<ProjectChip[]>(() => open.map((p) => ({
     vault: p.vault,
@@ -2335,7 +2349,7 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
             onPickerOpen={setPickerOpen}
             onPick={(name) => { closeOverlay(); switchTo(name); }}
             notice={notice}
-            onToggleDrawer={() => setDrawerToggleNonce((n) => n + 1)}
+            onToggleDrawer={pressSidebar}
             waiting={drawerWaiting}
             touch={coarse}
             onDrawerHover={onDrawerHover}

@@ -26,6 +26,16 @@ export const FALLBACK_REASONS = [
   'lease_unreachable',
   /** The edge refused for another reason (its code is logged, never shown raw). */
   'edge_error',
+  /** The tunnel program could not be downloaded. */
+  'program_download',
+  /** The network lets the tunnel out over neither UDP nor TCP. */
+  'tunnel_blocked',
+  /** The tunnel program did not start or ended at once. */
+  'tunnel_failed',
+  /** The phone's door on this Mac did not open. */
+  'listener_failed',
+  /** The first try is still going after {@link CONNECTING_MAX_MS} (phone-link.ts). */
+  'slow',
 ] as const;
 export type FallbackReason = typeof FALLBACK_REASONS[number];
 
@@ -64,6 +74,11 @@ export const FALLBACK_LINES: Record<FallbackReason, string> = {
   lease_budget: 'Bugünkü kalıcı adres hakkı doldu; geçici adresle açıldı.',
   lease_unreachable: 'Kalıcı adres 90 saniyede açılmadı; geçici adresle açıldı.',
   edge_error: 'Kalıcı adres şu an açılamadı; geçici adresle açıldı.',
+  program_download: 'Tünel programı indirilemedi; geçici adresle açıldı.',
+  tunnel_blocked: 'Bu ağ kalıcı adresin tünelini geçirmedi; geçici adresle açıldı.',
+  tunnel_failed: 'Kalıcı adresin tüneli başlamadı; geçici adresle açıldı.',
+  listener_failed: 'Telefon girişi açılmadı; geçici adresle açıldı.',
+  slow: 'Kalıcı adresin açılması uzun sürdü; geçici adresle açıldı.',
 };
 
 export function isFallbackReason(v: unknown): v is FallbackReason {

@@ -18,13 +18,13 @@ function project(): { dir: string; ctx: CardContext } {
   const root = join(dir, '_dream_context');
   mkdirSync(root, { recursive: true });
   writeFileSync(join(dir, 'rapor.html'), '<div class="dc-doc"><h1 class="dc-h1">Rapor</h1></div>');
-  const ctx: CardContext = { contextRoot: root, sessionId: 's', pictures: true, isGitIgnored: () => false, snapshot: async () => { throw new Error('no snapshot for a page'); } };
+  const ctx: CardContext = { lang: 'tr', contextRoot: root, sessionId: 's', pictures: true, isGitIgnored: () => false, snapshot: async () => { throw new Error('no snapshot for a page'); } };
   return { dir, ctx };
 }
 
 function fakeHub(uploadOk = true) {
   const upload = vi.fn(async () => (uploadOk ? { message_id: 7 } : null));
-  const ab = { key: 'k', projectName: 'p', binding: { chatId: 1 }, transport: { upload } } as never;
+  const ab = { lang: () => 'tr', key: 'k', projectName: 'p', binding: { chatId: 1 }, transport: { upload } } as never;
   const hub = { send: vi.fn(async () => ({})), reply: vi.fn(async () => {}), sendButtons: vi.fn(async () => ({})) } as never as Parameters<typeof sendPresentation>[0];
   return { hub, ab, upload };
 }

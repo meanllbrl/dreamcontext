@@ -297,15 +297,17 @@ export function removeRemote(cwd: string, name: string): void {
  * `user.name`). Blank values normalize to null.
  */
 export function readGitIdentity(cwd: string): { name: string | null; email: string | null } {
-  const read = (key: string): string | null => {
-    try {
-      const value = run(cwd, ['config', key]).trim();
-      return value.length > 0 ? value : null;
-    } catch {
-      return null;
+  // One process for both: callers ask on the server's one thread. A key set in several files is
+  // listed once per file, the winning one last.
+  const out: { name: string | null; email: string | null } = { name: null, email: null };
+  try {
+    for (const pair of run(cwd, ['config', '-z', '--get-regexp', '^user\\.(name|email)$']).split('\0')) {
+      const cut = pair.indexOf('\n');
+      if (cut < 0) continue;
+      out[pair.slice(0, cut) === 'user.name' ? 'name' : 'email'] = pair.slice(cut + 1).trim() || null;
     }
-  };
-  return { name: read('user.name'), email: read('user.email') };
+  } catch { /* neither is set, or not readable */ }
+  return out;
 }
 
 /** True when `user.name`/`user.email` resolve (local or global config). */

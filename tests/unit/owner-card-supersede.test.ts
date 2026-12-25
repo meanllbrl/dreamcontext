@@ -42,7 +42,7 @@ const reg = (sid: string): ChatHandle => registerChat({ sessionId: sid, conversa
 /** A respawned child the Super resumed (its own send: nothing of his that could answer a wait). */
 const resumed = (sid: string): void => { const h = reg(sid); noteSuperSend(sid, 'go on'); h.userSent('go on'); h.observe({ type: 'result' }); };
 const record = (sid: string, queue: SuperQueueItem[] = []): SuperState => ({
-  ...emptySuperState(), session: 'sup-1', enabled: true,
+  ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: 'sup-1', enabled: true,
   children: { [sid]: { sessionId: sid, brief: '', adopted: false, startedAt: 1, row: 'working' } },
   queue,
 });

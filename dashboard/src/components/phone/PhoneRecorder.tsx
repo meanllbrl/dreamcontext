@@ -7,10 +7,10 @@
  *  - `paused`: the preview. Play it back over its real waveform, Record more, Delete, Send.
  * Nothing is sent except by the arrow. The audio is the take's own tape (`useVoiceCapture.preview`).
  */
-import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { VoiceMeter } from '../sleepy/chat/VoiceMeter';
 import { MicIcon } from '../sleepy/chat/voiceIcons';
+import { LockIcon, PauseIcon, Preview, TrashIcon } from '../sleepy/chat/recorderParts';
 import type { TakePreview } from '../../lib/voice/useVoiceCapture';
 import { recClock } from './recGesture';
 
@@ -36,89 +36,6 @@ export interface PhoneRecorderProps {
   /** A streamed take's one line under the clock: saved on the Mac, the connection down, or
    *  iOS having stopped the microphone (`warn`). Null on a take that is not streamed. */
   status?: { text: string; warn?: boolean } | null;
-}
-
-function TrashIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6" />
-    </svg>
-  );
-}
-function PauseIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <rect x="6" y="5" width="4" height="14" rx="1.2" /><rect x="14" y="5" width="4" height="14" rx="1.2" />
-    </svg>
-  );
-}
-function PlayIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-      <path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" />
-    </svg>
-  );
-}
-function LockIcon({ shut }: { shut: boolean }) {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <rect x="5" y="11" width="14" height="9" rx="2" />
-      <path d={shut ? 'M8 11V8a4 4 0 0 1 8 0v3' : 'M8 11V8a4 4 0 0 1 7.6-1.8'} />
-    </svg>
-  );
-}
-
-/** The preview: its own audio element, a play/pause disc, the real waveform filling as it plays. */
-function Preview({ preview }: { preview: TakePreview | null }) {
-  const { t } = useI18n();
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [url, setUrl] = useState<string | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [at, setAt] = useState(0);
-  useEffect(() => {
-    if (!preview || (!preview.blob && !preview.url)) { setUrl(null); return undefined; }
-    setAt(0);
-    setPlaying(false);
-    // A long take past the phone's own copy plays the Mac's file (byte ranges, `takeAudioUrl`).
-    if (!preview.blob) { setUrl(preview.url ?? null); return undefined; }
-    const u = URL.createObjectURL(preview.blob);
-    setUrl(u);
-    return () => URL.revokeObjectURL(u);
-  }, [preview]);
-  const totalS = (preview?.ms ?? 0) / 1000;
-  const peaks = preview?.peaks ?? [];
-  const done = totalS > 0 ? at / totalS : 0;
-  const toggle = () => {
-    const a = audioRef.current;
-    if (!a) return;
-    if (a.paused) void a.play().catch(() => setPlaying(false));
-    else a.pause();
-  };
-  return (
-    <div className="pg-rec-top">
-      <button type="button" className="pg-rec-play" data-haptic="light" onClick={toggle} disabled={!url} aria-label={playing ? t('phone.rec.stopPlay') : t('phone.rec.play')} data-testid="pg-rec-play">
-        {playing ? <PauseIcon /> : <PlayIcon />}
-      </button>
-      <span className="pg-rec-peaks" aria-hidden>
-        {peaks.map((p, i) => (
-          // eslint-disable-next-line react/no-array-index-key -- positional bars of one waveform
-          <i key={i} style={{ height: `${Math.max(12, Math.round(p * 100))}%` }} data-on={i / peaks.length < done ? '' : undefined} />
-        ))}
-      </span>
-      <b className="pg-rec-time">{`${recClock(at)} / ${recClock(totalS)}`}</b>
-      {url && (
-        <audio
-          ref={audioRef}
-          src={url}
-          preload="auto"
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onEnded={() => { setPlaying(false); setAt(0); }}
-          onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)}
-        />
-      )}
-    </div>
-  );
 }
 
 export function PhoneRecorder({ face, elapsed, maxS, subscribeLevel, preview, onDelete, onPause, onResume, onSend, sendLabel, status }: PhoneRecorderProps) {

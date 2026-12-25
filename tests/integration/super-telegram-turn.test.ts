@@ -95,7 +95,7 @@ beforeEach(async () => {
   mkdirSync(join(homedir(), '.dreamcontext'), { recursive: true });
   writeFileSync(join(homedir(), '.dreamcontext', 'vaults.json'), JSON.stringify({ vaults: [{ name: 'acme', path: project }] }));
   reg._resetChatRegistry(); resetWindowControl(); resetSuperIndex(); _resetSuperInbox();
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true }));
   await readSuperState(root);
   tg = new FakeTelegram(); tg.addBot(TOKEN, 'acme_super_bot');
   hub = new TelegramHub({

@@ -39,7 +39,7 @@ import {
 } from '../../lib/apps/widget/store.js';
 import { phoneScript, phoneScriptName, scriptVersionFor } from '../../lib/apps/widget/phone-script.js';
 import { pruneWidgetImages, storedImagePath, storeWidgetImage, type ImageResult } from './widget-image.js';
-import { gonePage, installPage, pageLang, sendPage } from './widget-install-page.js';
+import { gonePage, installPage, pageLang, sendPage, type PageLang } from './widget-install-page.js';
 import { bumpWidgets } from './widget-stamp.js';
 import { attachWidgetGrant } from '../handsfree-auth.js';
 import {
@@ -418,6 +418,22 @@ function envelope(a: AppWidgets, w: WidgetInfo): Pick<WidgetSummary, 'v' | 'app'
 type ReadResult = { ok: true; doc: WidgetDoc; warnings: WidgetWarning[] } | { ok: false; code: string; text: string };
 
 /**
+ * The lines a widget answer carries in place of data. Stored as read (`tr`), worded per request by
+ * the error's code.
+ */
+export const WIDGET_ROW_WORDS = {
+  en: { unreadable: 'Could not read', stopped: 'Stopped', preparing: 'Getting ready', consent: 'Waiting for approval on the Mac' },
+  tr: { unreadable: 'Okunamadı', stopped: 'Durduruldu', preparing: 'Hazırlanıyor', consent: "Mac'te onay bekliyor" },
+} as const;
+
+export function widgetError<T extends { code: string; text: string } | null | undefined>(error: T, lang: PageLang): T {
+  if (!error) return error;
+  const w = WIDGET_ROW_WORDS[lang];
+  const text = error.code === 'app_stopped' ? w.stopped : error.code === 'starting' ? w.preparing : error.code === 'consent_needed' ? w.consent : w.unreadable;
+  return { ...error, text };
+}
+
+/**
  * Read one widget from its App: its tool with the manifest's params, the cut (C3), each image
  * fetched, converted and named by its hash (or dropped with a warning), then the text fallback
  * and the byte budget again. Shared by the refresh pass and the sheet's preview.
@@ -735,11 +751,11 @@ function answerSummary(s: State, hash: string, id: string | null, req: IncomingM
   // A sign-in grant rides every keyed answer, so the widget's tap lands signed in (Safari has its own cookies).
   attachWidgetGrant(res, /^Bearer ([A-Za-z0-9_-]{20,128})$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? '');
   const base = envelope(a, w);
-  if (w.state === 'changed') { send(res, 200, { ...base, fetchedAt: null, doc: null, error: { code: 'consent_needed', text: "Mac'te onay bekliyor" } }); return; }
+  if (w.state === 'changed') { send(res, 200, { ...base, fetchedAt: null, doc: null, error: widgetError({ code: 'consent_needed', text: WIDGET_ROW_WORDS.tr.consent }, pageLang(req)) }); return; }
   const k = keyOf(hash, w.decl.id);
   const sum = s.summaries.get(k) ?? { ...base, fetchedAt: null, doc: null, error: { code: 'starting', text: 'Hazırlanıyor' } };
   if (!s.summaries.has(k)) void tick(s, k);
-  send(res, 200, sum);
+  send(res, 200, sum.error ? { ...sum, error: widgetError(sum.error, pageLang(req)) } : sum);
 }
 
 /**

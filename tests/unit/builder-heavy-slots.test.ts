@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -7,6 +7,7 @@ import {
 } from '../../src/lib/builder-tools.js';
 import { acquireFileLock, releaseFileLock } from '../../src/lib/file-lock.js';
 import { builderHeavy, type BuilderDeps } from '../../src/cli/commands/builder.js';
+import { simulatorRecordDir } from '../../src/lib/agent-simulators.js';
 import { HEAT_RECHECK_MS } from '../../src/lib/builder-tools.js';
 import { HEAVY_HOT_WAIT_S, acquireHeavyReporting } from '../../src/lib/heavy-acquire.js';
 
@@ -47,6 +48,36 @@ describe('machine heavy slots', () => {
   });
 
   const holdBoth = () => { for (const p of heavySlotPaths(slots).slice(0, 2)) expect(acquireFileLock(p, Date.now(), 5_000)).toBe(true); };
+
+  it.skipIf(process.platform === 'win32')('a simulator the step booted closes before its slot is free; booted alone it stays open', async () => {
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'xcrun'), '#!/bin/sh\nexit 0\n', { mode: 0o755 }); // never the real one
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    vi.stubEnv('HOME', root);
+    vi.stubEnv('DREAMCONTEXT_TAB_SESSION', '33333333-3333-4333-8333-333333333333');
+    const noted = () => readdirSync(simulatorRecordDir(root)).map((f) => (JSON.parse(readFileSync(join(simulatorRecordDir(root), f), 'utf-8')) as { target: string }).target);
+    const heldAtShutdown: number[] = [];
+    const d: BuilderDeps = {
+      ...deps(repoA),
+      simulators: {
+        listBooted: async () => [{ name: 'Fake Phone', udid: '11111111-1111-4111-8111-111111111111', bootedAt: Date.now() }],
+        shutdown: async () => { heldAtShutdown.push(heavySlotsHeld(slots)); },
+      },
+    };
+    try {
+      const boot = 'xcrun simctl boot "Fake Phone"';
+      expect(await builderHeavy(d, [boot], {})).toBe(0);
+      // The argv form (`builder heavy -- xcrun simctl boot "Fake Phone"`) keeps the whole name for the sweep.
+      expect(await builderHeavy(d, ['xcrun', 'simctl', 'boot', 'Fake Phone'], {})).toBe(0);
+      expect(noted()).toEqual(['Fake Phone', 'Fake Phone']);
+      expect(heldAtShutdown).toEqual([]);
+      expect(await builderHeavy(d, [`${boot}; exit 3`], {})).toBe(3);
+      expect(heldAtShutdown).toEqual([1]);
+      expect(heavySlotsHeld(slots)).toBe(0);
+      expect(err.join('\n')).toContain('shut down the simulator this step booted (Fake Phone)');
+    } finally { vi.unstubAllEnvs(); }
+  });
 
   it('the slot files are a cap: the limit comes from the machine', () => {
     expect(heavySlotPaths(slots)).toHaveLength(HEAVY_SLOT_CAP);
@@ -235,6 +266,28 @@ describe('machine heavy slots under heat', () => {
     expect(r.busy).toMatch(/^the heavy lock is held by pid \d+/);
     expect(r.busy).not.toMatch(/very hot/);
     releaseFileLock(lock('busy'));
+  });
+
+  it('tight memory: the first step runs, a second waits and says why, a light one goes on, and the line moves on', async () => {
+    const notes: string[] = [];
+    const ask = (n: string, line: 'heavy' | 'fast', maxWaitS: number) => acquireHeavyReporting({
+      cwd: root, lockPath: lock(n), slotDir: slots, maxWaitS, heavyLimit: async () => ({ limit: 1, why: 'tight' as const }), ps: () => '',
+      job: { key: n, size: 3, label: n, line, project: 'p' }, note: (l) => notes.push(l),
+    });
+    const first = await ask('one', 'heavy', 0);
+    expect(first.held).not.toBeNull();
+    const second = ask('two', 'heavy', 10);
+    const light = await ask('light', 'fast', 0);
+    expect(light.held).not.toBeNull();
+    light.held!.release();
+    await vi.waitFor(() => expect(notes.join('\n')).toMatch(/waiting in the heavy slot line: .*macOS warns that memory is short, so at most 1 heavy at once/));
+    const third = await ask('three', 'heavy', 0);
+    expect(third.held).toBeNull();
+    expect(third.busy).toMatch(/^macOS warns that memory is short, so this machine runs one heavy step at a time/);
+    first.held!.release();
+    const got = await second;
+    expect(got.held).not.toBeNull();
+    got.held!.release();
   });
 
   it('the default wait, hot or cool, fits one agent Bash call (100 s)', async () => {

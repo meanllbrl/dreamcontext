@@ -37,7 +37,7 @@ const REPORT = [
 
 describe('an answer stays short on his phone (AC1)', () => {
   it('an unmarked report up to ~1,200 visible characters stays whole: the code never guesses what he asked', () => {
-    const html = markdownToTelegramHtml(REPORT, { fold: 'answer' });
+    const html = markdownToTelegramHtml(REPORT, { lang: 'tr', fold: 'answer' });
     expect(telegramHtmlToPlain(html).length).toBeLessThanOrEqual(ANSWER_FOLD_AT);
     expect(html).not.toContain('<blockquote');
   });
@@ -45,7 +45,7 @@ describe('an answer stays short on his phone (AC1)', () => {
   it('a longer unmarked report: the answer group and every group with a state line stay open whole; the others fold', () => {
     const extra = ['', '**Arka plan**', ...Array.from({ length: 6 }, (_, i) => `- Eski ekranın ${i + 1}. notu burada uzun uzun anlatılıyor, bir sürü ayrıntıyla birlikte.`)].join('\n');
     const md = `${REPORT}${extra}`;
-    const html = markdownToTelegramHtml(md, { fold: 'answer' });
+    const html = markdownToTelegramHtml(md, { lang: 'tr', fold: 'answer' });
     expect(telegramHtmlToPlain(html).length).toBeGreaterThan(ANSWER_FOLD_AT);
     const open = openText(html);
     expect(html.startsWith('<b>Canlıdaki sürüm doğru çalışıyor.</b>')).toBe(true);
@@ -65,7 +65,7 @@ describe('an answer stays short on his phone (AC1)', () => {
   it('a later group with one state line stays open whole, in order', () => {
     const filler = Array.from({ length: 14 }, (_, i) => `- Ek bilgi ${i + 1}: bu satır sormadığı bir ayrıntıyı uzun uzun anlatıyor, okunması gerekmez.`).join('\n');
     const md = ['**PDF hazır.**', '', '**Ne var**', '- Karşılama: tek düğme', '- Proje açma: 1 ekran', '', '**Ekler**', '- Eski ekranın notları', '- 2. dalga şu an yapılıyor', '- Henüz senin uygulamanda yok', '', '**Arka plan**', filler].join('\n');
-    const html = markdownToTelegramHtml(md, { fold: 'answer' });
+    const html = markdownToTelegramHtml(md, { lang: 'tr', fold: 'answer' });
     const open = openText(html);
     expect(open).toContain('Proje açma: 1 ekran');
     expect(open).toMatch(/Eski ekranın notları\n• 2\. dalga şu an yapılıyor\n• Henüz senin uygulamanda yok/);
@@ -75,7 +75,7 @@ describe('an answer stays short on his phone (AC1)', () => {
 
   it('an Ayrıntı quote the writer added marks the extras: nothing else folds', () => {
     const md = `**Bitti.**\n\n${'Sorduğun şeyin cevabı uzun bir cümleyle burada. '.repeat(12)}\n\n> **Ayrıntı**\n> iç ayrıntı`;
-    const html = markdownToTelegramHtml(md, { fold: 'answer' });
+    const html = markdownToTelegramHtml(md, { lang: 'tr', fold: 'answer' });
     expect(openText(html)).toContain('Sorduğun şeyin cevabı');
     expect(openText(html)).not.toContain('iç ayrıntı');
     expect((html.match(/<blockquote expandable>/g) ?? []).length).toBe(1);
@@ -83,14 +83,14 @@ describe('an answer stays short on his phone (AC1)', () => {
 
   it('a short answer is never folded', () => {
     const md = '**Hazır.**\n\nTestler geçti.\n\nYarın sabah bakarsın.';
-    expect(markdownToTelegramHtml(md, { fold: 'answer' })).toBe(markdownToTelegramHtml(md));
-    expect(markdownToTelegramHtml(md, { fold: 'answer' })).not.toContain('blockquote');
+    expect(markdownToTelegramHtml(md, { lang: 'tr', fold: 'answer' })).toBe(markdownToTelegramHtml(md, { lang: 'tr' }));
+    expect(markdownToTelegramHtml(md, { lang: 'tr', fold: 'answer' })).not.toContain('blockquote');
   });
 
   it('an Ayrıntı quote already there joins the fold; a code block stays outside every fold', () => {
     const long = 'Uzun bir açıklama cümlesi burada duruyor ve devam ediyor. '.repeat(6);
     const md = `**Bitti.**\n\n${long}\n\n\`\`\`bash\nnpm test\n\`\`\`\n\n> **Ayrıntı**\n> iç ayrıntı`;
-    const html = markdownToTelegramHtml(md, { fold: 'answer' });
+    const html = markdownToTelegramHtml(md, { lang: 'tr', fold: 'answer' });
     expect(html).toContain('<pre><code class="language-bash">npm test</code></pre>');
     // Telegram never gets a code block or a quote inside a quote.
     for (const q of html.match(/<blockquote expandable>[\s\S]*?<\/blockquote>/g) ?? []) {
@@ -102,7 +102,7 @@ describe('an answer stays short on his phone (AC1)', () => {
 
   it('one long first block is the answer: it stays whole and its tags balanced', () => {
     const lines = Array.from({ length: 14 }, (_, i) => `Satır ${i + 1}: ılık İğdır üzümü **önemli** bir not burada.`);
-    const html = foldAnswer(markdownToTelegramHtml(lines.join('\n')));
+    const html = foldAnswer(markdownToTelegramHtml(lines.join('\n'), { lang: 'tr' }));
     expect(html).not.toContain('<blockquote');
     expect((html.match(/<b>/g) ?? []).length).toBe((html.match(/<\/b>/g) ?? []).length);
     expect(openText(html)).toContain('Satır 14');
@@ -110,7 +110,7 @@ describe('an answer stays short on his phone (AC1)', () => {
 
   it('a very long answer still splits into valid messages under 4096 with Turkish intact', () => {
     const md = `**Özet.**\n\n${'Çağrı şöyle dedi: ılık İğdır üzümü, Göçük ve Şişli. '.repeat(160)}`;
-    const parts = toTelegramMessages(md, { fold: 'answer' });
+    const parts = toTelegramMessages(md, { lang: 'tr', fold: 'answer' });
     for (const p of parts) expect(p.length).toBeLessThanOrEqual(4096);
     expect(parts.join('')).toContain('İğdır');
     expect(parts.join('')).not.toContain('�');
@@ -119,26 +119,26 @@ describe('an answer stays short on his phone (AC1)', () => {
 
 describe('a link his phone cannot open is its words (AC6)', () => {
   it('a project-relative link shows its name, never the raw markdown', () => {
-    const html = markdownToTelegramHtml('Rapor: [İlk açılış: değişenler](_dream_context/tmp/super/ilk-acilis.pdf) hazır.');
+    const html = markdownToTelegramHtml('Rapor: [İlk açılış: değişenler](_dream_context/tmp/super/ilk-acilis.pdf) hazır.', { lang: 'tr' });
     expect(html).toBe('Rapor: İlk açılış: değişenler hazır.');
     expect(html).not.toContain('](');
-    expect(markdownToTelegramHtml('[site](https://ornek.com)')).toBe('<a href="https://ornek.com/">site</a>');
+    expect(markdownToTelegramHtml('[site](https://ornek.com)', { lang: 'tr' })).toBe('<a href="https://ornek.com/">site</a>');
   });
 });
 
 describe('a job status message (AC5)', () => {
   it('running: the name in bold, what is happening now, the finished steps', () => {
-    expect(jobStatusHtml(['Telegram sade konuşma', 'Testler çalışıyor, 2. dalga', '- Yazma kuralı yeni', '✓ Katlama kapısı'], false))
+    expect(jobStatusHtml(['Telegram sade konuşma', 'Testler çalışıyor, 2. dalga', '- Yazma kuralı yeni', '✓ Katlama kapısı'], false, 'tr'))
       .toBe('⏳ <b>Telegram sade konuşma</b>\n<i>Testler çalışıyor, 2. dalga</i>\n✓ Yazma kuralı yeni\n✓ Katlama kapısı');
   });
 
   it('done: the name and its result line only', () => {
-    expect(jobStatusHtml(['Telegram sade konuşma', 'Bitti: 3 dalga, testler geçti', '- adım'], true)).toBe('✅ <b>Telegram sade konuşma</b>\nBitti: 3 dalga, testler geçti');
+    expect(jobStatusHtml(['Telegram sade konuşma', 'Bitti: 3 dalga, testler geçti', '- adım'], true, 'tr')).toBe('✅ <b>Telegram sade konuşma</b>\nBitti: 3 dalga, testler geçti');
   });
 
   it('escapes markup, redacts secrets and keeps the newest steps when long', () => {
     const steps = Array.from({ length: 40 }, (_, i) => `adım ${i + 1} ${'ş'.repeat(40)}`);
-    const html = jobStatusHtml(['<x> & y', 'token=sk-ant-abcdefghijklmnopqrstuvwxyz0123', ...steps], false);
+    const html = jobStatusHtml(['<x> & y', 'token=sk-ant-abcdefghijklmnopqrstuvwxyz0123', ...steps], false, 'tr');
     expect(html).toContain('&lt;x&gt; &amp; y');
     expect(html).not.toContain('sk-ant-abc');
     expect(Array.from(telegramHtmlToPlain(html)).length).toBeLessThanOrEqual(JOB_STATUS_MAX + 10);
@@ -192,8 +192,8 @@ describe('D12: the limit form, anchored (iyilesme-360)', () => {
     expect(resetClock('12pm')).toBe('12:00');
     expect(resetClock('3:30pm')).toBe('15:30');
     expect(resetClock('Monday')).toBeNull();
-    expect(limitLine('00:00', false)).toBe("Kullanım sınırına geldik; iş durdu. Sınır saat 00:00'de açılıyor.");
-    expect(limitLine(null, true)).toBe('Kullanım sınırına geldik; iş durdu. Açılınca kaldığı yerden sürüyor.');
+    expect(limitLine('00:00', false, 'tr')).toBe("Kullanım sınırına geldik; iş durdu. Sınır saat 00:00'de açılıyor.");
+    expect(limitLine(null, true, 'tr')).toBe('Kullanım sınırına geldik; iş durdu. Açılınca kaldığı yerden sürüyor.');
   });
 });
 
@@ -211,9 +211,9 @@ describe('the pin and Later (bekleyen-sonra C10)', () => {
       { id: 'n3', section: 'waiting' as const, text: 'Acme logosu', at: now },
     ];
     const later = [{ key: 'n:n3', until: now + 3_600_000, at: now }, { key: 'q:qa', until: now + 7_200_000, at: now }];
-    expect(agendaPinHtml({ pad, later }, now)).toBe('📌 <b>Gündem</b>\n⏳ Acme raporu\n✋ Acme fiyatını seç\n<i>💤 2 iş sonraya bırakıldı</i>');
-    expect(agendaPinHtml({ pad, later }, now + 8_000_000)).toBe('📌 <b>Gündem</b>\n⏳ Acme raporu\n✋ Acme fiyatını seç\n✋ Acme logosu');
+    expect(agendaPinHtml({ pad, later }, now, 'tr')).toBe('📌 <b>Gündem</b>\n⏳ Acme raporu\n✋ Acme fiyatını seç\n<i>💤 2 iş sonraya bırakıldı</i>');
+    expect(agendaPinHtml({ pad, later }, now + 8_000_000, 'tr')).toBe('📌 <b>Gündem</b>\n⏳ Acme raporu\n✋ Acme fiyatını seç\n✋ Acme logosu');
     // A member record never holds Later.
-    expect(agendaPinHtml({ pad, later, member: 'rota' }, now)).toContain('✋ Acme logosu');
+    expect(agendaPinHtml({ pad, later, member: 'rota' }, now, 'tr')).toContain('✋ Acme logosu');
   });
 });

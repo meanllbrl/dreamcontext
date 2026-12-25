@@ -241,16 +241,16 @@ async function main() {
     // The page is resized to the panel; a picture from before that is drawn at the old size, so
     // wait for one at the panel's shape (a reload makes Chrome paint one).
     // The shape to match is the view box the page was resized to, not the img (sized to its picture).
-    const shaped = async () => pic.evaluate((img) => { const v = img.closest('[data-testid="panel-browser-view"]').getBoundingClientRect(); return img.naturalWidth > 0 && Math.abs(img.naturalWidth / img.naturalHeight - v.width / v.height) < 0.05; });
+    const shaped = async () => pic.evaluate((img) => { const v = img.closest('[data-testid="panel-browser-view"]').getBoundingClientRect(); return !!img.dataset.frame && Math.abs(img.width / img.height - v.width / v.height) < 0.05; });
     await page.waitForTimeout(1500);
     if (!(await shaped())) { await vis('[aria-label="Reload"]').first().click().catch(() => {}); }
-    ok('the picture shows the page at the panel\'s size', await until(shaped, 15000), await pic.evaluate((img) => `${img.naturalWidth}x${img.naturalHeight} in ${img.getBoundingClientRect().width}x${img.getBoundingClientRect().height}`));
+    ok('the picture shows the page at the panel\'s size', await until(shaped, 15000), await pic.evaluate((img) => `${img.width}x${img.height} in ${img.getBoundingClientRect().width}x${img.getBoundingClientRect().height}`));
     await page.waitForTimeout(800);
     /** A point on the drawn page, as fractions across and down it. */
     const at = (fx, fy) => pic.evaluate((img, f) => {
       const r = img.getBoundingClientRect();
-      const s = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
-      const w = img.naturalWidth * s, h = img.naturalHeight * s;
+      const s = Math.min(r.width / img.width, r.height / img.height);
+      const w = img.width * s, h = img.height * s;
       return { x: r.left + (r.width - w) / 2 + w * f.fx, y: r.top + (r.height - h) / 2 + h * f.fy };
     }, { fx, fy });
     const paraAt = await at(0.5, 1 / 6);

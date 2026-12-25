@@ -748,7 +748,8 @@ export class LeaseKeeper {
     this.lease = rec;
     this.writeKeeper(null);
     try {
-      this.bin = this.bin ?? await (this.d.ensureBinary ?? (() => tunnel.ensureCloudflared({ home: this.home })))();
+      try { this.bin = this.bin ?? await (this.d.ensureBinary ?? (() => tunnel.ensureCloudflared({ home: this.home })))(); }
+      catch (e) { throw new tunnel.TunnelProgramError(e); }
       const ingress = this.desiredIngress(rec.hosts, rec.hostname);
       const url = await this.startSupervisor(lt, ingress);
       this.ingress = ingress;
@@ -1071,7 +1072,7 @@ export class LeaseKeeper {
     } catch (e) {
       if (this.sup === sup) this.sup = null;
       try { await sup.stop(); } catch { /* gone */ }
-      throw new Error(`tunnel_failed: ${(e as Error).message}`);
+      throw new Error(`tunnel_failed: ${(e as Error).message}`, { cause: e });
     }
   }
 

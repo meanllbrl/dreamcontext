@@ -13,14 +13,26 @@ import { RequestError } from '../../api/client';
  */
 export type SuperWakeResult = 'live' | 'starting' | 'off' | 'failed';
 
-export async function wakeSuperOnMac(api: { post: <T>(path: string, body: unknown) => Promise<T> }): Promise<SuperWakeResult> {
+/** `superId`: an AI Team member's Super (`m:<slug>`); absent = the project's own. */
+export async function wakeSuperOnMac(api: { post: <T>(path: string, body: unknown) => Promise<T> }, superId?: string): Promise<SuperWakeResult> {
   try {
-    const r = await api.post<{ state?: string }>('/agent/super-wake', {});
+    const r = await api.post<{ state?: string }>(superId ? `/agent/super-wake?superId=${encodeURIComponent(superId)}` : '/agent/super-wake', {});
     return r?.state === 'live' ? 'live' : 'starting';
   } catch (e) {
     if (e instanceof RequestError && e.code === 'off') return 'off';
     return 'failed';
   }
+}
+
+/**
+ * A member's mirror that was open and lost its socket (its idle process ended under the open chat):
+ * the phone starts it ONCE, as a tap would, and after that offers Start, as main's mirror does.
+ * Before, it asked for the ended process for ever and said the chat was opening (owner 2026-12-24).
+ * `wait` = not yet, or a start is already being said. Pure.
+ */
+export function lostMirrorStep(o: { status: string | undefined; downMs: number; graceMs: number; saying: boolean; woke: boolean }): 'wait' | 'wake' | 'offer' {
+  if (o.status !== 'connecting' || o.downMs < o.graceMs || o.saying) return 'wait';
+  return o.woke ? 'offer' : 'wake';
 }
 
 /** What the Super mirror's pane says about its start, by conversation id: the wake in flight, the

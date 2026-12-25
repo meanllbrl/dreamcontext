@@ -6,6 +6,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { turkishRule } from '../helpers/owner-rule.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { inWrongLanguage, telegramHold, ownerTextFeedback } from '../../src/lib/super/owner-text-gate.js';
 import { detectOwnerLanguage } from '../../src/lib/super/owner-language.js';
@@ -22,6 +23,10 @@ type Sent = { method: string; text?: string };
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'owner-gate-')); });
 afterEach(() => { rmSync(home, { recursive: true, force: true }); });
+// His rule says Turkish: with no rule and no Super's memory, the fixed lines go out in English.
+let realHomeEnv: string | undefined;
+beforeEach(() => { realHomeEnv = process.env.HOME; process.env.HOME = home; turkishRule(home); });
+afterEach(() => { process.env.HOME = realHomeEnv; });
 
 function onTelegramHub(lang: 'Turkish' | 'English' | null = 'Turkish', sleep?: (ms: number) => Promise<void>) {
   const log: Sent[] = [];

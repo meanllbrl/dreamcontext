@@ -3,6 +3,7 @@
 // page with a fallback moves to the copy's door, without one it is today's gone; the copy reads
 // its id and token from its own address and goes live only while it holds the token.
 import { describe, it, expect } from 'vitest';
+import { setShareLangForTests } from '../../dashboard/src/share/words.js';
 import {
   copyChip, copyIdOf, copyNote, EDGE_HEALTH_TIMEOUT_MS, fallbackOf, GONE_AFTER_MS, moveTarget, onAlive, onPoll, POLL_MS, POLL_TIMEOUT_MS, shouldMove, tokenOfHash, type ViewerState,
 } from '../../dashboard/src/share/viewerModel.js';
@@ -12,6 +13,8 @@ const OPEN: ViewerState = { phase: 'open', rev: 'r1', missSince: null };
 const FALLBACK = 'https://dreamcontext-share.ornek-hesap.workers.dev/k/abcdefghijklmnopqrstuvwxyz012345';
 const CID = '0123456789abcdef0123456789abcdef';
 const COPY_BACKED = { timeoutIsMiss: true };
+
+setShareLangForTests('tr');
 
 describe('a sleeping Mac is a miss on a copy-backed page (D17)', () => {
   it('two timed-out polls 5 s apart read as gone; the guest\'s own network error never counts', () => {

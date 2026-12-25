@@ -14,6 +14,9 @@ import { CHAT_SURFACE_BRIEFING } from '../../src/server/chat-surface.js';
 import { superBriefing } from '../../src/server/chat-modes.js';
 import type { OwnerTurnLine } from '../../src/lib/owner-words.js';
 import { deriveRule, personalStoreRef, projectStoreRef, readStore, type RuleView } from '../../src/lib/rules-store.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 /**
  * The learn judge and the one learn instruction (owner 2026-11-25, Doc's diagnosis §4 a-d).
@@ -384,10 +387,10 @@ describe('the receipt line (c)', () => {
   it('ownerLine of a fresh rule is "Kaydedildi", of a rule said again "zaten vardı"', () => {
     const t1 = turn(LIVE_OWN);
     const id = seedLive([t1]);
-    expect(ownerLine(rule(id))).toMatch(/^Kaydedildi: /);
+    expect(ownerLine(rule(id), 'tr')).toMatch(/^Kaydedildi: /);
     const t2 = turn('again: finished work is followed until live');
     learn(LIVE, { scope: 'project', same: id, quote: ['again: finished work is followed until live'] }, ctx([t1, t2]));
-    expect(ownerLine(rule(id))).toMatch(/^Bu kural zaten vardı, sözün eklendi: /);
+    expect(ownerLine(rule(id), 'tr')).toMatch(/^Bu kural zaten vardı, sözün eklendi: /);
   });
 });
 

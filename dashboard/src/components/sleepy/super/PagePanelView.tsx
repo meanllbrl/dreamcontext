@@ -8,6 +8,7 @@ import type { PageTab } from './presentTabs';
 import { CloseGlyph, DetachGlyph, DetachedLine, StackGlyph, TabMenu, type TabMenuItem } from './PresentTabParts';
 import { dragWidth, stepWidth, type PanelSlot } from './panelWidthStore';
 import { revealKey } from './panelActions';
+import { markMore, watchRow } from './tabRowOverflow';
 
 /** What the tab row reads of a tab model: the Super's PageTabs fits, and so does a normal chat's. */
 export type PanelTabsModel = Pick<PageTabs, 'tabs' | 'active' | 'pick' | 'close' | 'reopen' | 'canReopen'>;
@@ -103,12 +104,6 @@ const TAB_MAX = 280;
  * the glyph, count and × are added on top of it. A name is faded at its end only when it is cut;
  * an overflowing row draws its end's buttons closer. React never owns these styles or attributes.
  */
-/** Tabs wait past the row's right edge: the soft fade at the end's left (and its arrow) shows. */
-function markMore(row: HTMLElement) {
-  if (row.scrollLeft + row.clientWidth < row.scrollWidth - 1) row.setAttribute('data-more', 'true');
-  else row.removeAttribute('data-more');
-}
-
 function fitTabs(row: HTMLElement) {
   row.removeAttribute('data-tight');
   const wraps = [...row.querySelectorAll<HTMLElement>('.super-page-tabwrap:not([data-today])')];
@@ -224,26 +219,8 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
   const fitKey = tabs.tabs.map((x) => `${x.key}\u0001${nameOf(x)}`).join('\u0002') + `|${tabs.tabs.map((x) => x.cards.length).join()}|${selKey}|${browser?.open ? browser.name : ''}|${terminal?.open ? terminal.name : ''}|${todayLabel}`;
   useLayoutEffect(() => {
     const row = tabsRef.current;
-    if (!row) return;
-    fitTabs(row);
-    // A web font arriving late changes how wide the names are.
-    let mounted = true;
-    void document.fonts?.ready.then(() => { if (mounted) fitTabs(row); });
-    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => fitTabs(row));
-    ro?.observe(row);
-    // A mouse's vertical wheel moves the row sideways (a trackpad's own sideways scroll stands).
-    // Non-passive: it is cancelled only while the row has somewhere to go that way.
-    const onWheel = (e: WheelEvent) => {
-      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || e.ctrlKey) return;
-      const to = Math.max(0, Math.min(row.scrollWidth - row.clientWidth, row.scrollLeft + e.deltaY));
-      if (to === row.scrollLeft) return;
-      e.preventDefault();
-      row.scrollLeft = to;
-    };
-    const onScroll = () => markMore(row);
-    row.addEventListener('wheel', onWheel, { passive: false });
-    row.addEventListener('scroll', onScroll, { passive: true });
-    return () => { mounted = false; ro?.disconnect(); row.removeEventListener('wheel', onWheel); row.removeEventListener('scroll', onScroll); };
+    if (!row) return undefined;
+    return watchRow(row, fitTabs);
   }, [fitKey, r.width]);
   const tabItems = (key: string): TabMenuItem[] => [
     { key: 'close', label: t('super.tabs.close'), keys: '⌘W', go: () => tabs.close(key, 'one') },

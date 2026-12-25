@@ -268,8 +268,10 @@ export interface RoomRequest {
   saidHash?: string;
   /** A Slack request's thread (`thread_ts ?? ts`): its answer lands there. */
   thread?: string;
-  /** The owner's own message id (Telegram `message_id`, Slack `ts`): the working reaction goes on it. */
+  /** The asker's message id (Telegram `message_id`, Slack `ts`): the working reaction goes on it. */
   msgId?: string;
+  /** A question the room agent could not answer: the room hears it was passed on, not that it started. */
+  unanswered?: true;
   /** `room say` parts that already landed (`text`, `voice`, a file's name): a retry of the parts
    *  that did not land never posts these twice. */
   said?: string[];
@@ -346,6 +348,8 @@ function isRoomFile(v: unknown, chatId: RoomKey): v is RoomFile & { roomHash?: s
         && (x.own === undefined || x.own === true)
         && (x.personId === undefined || (typeof x.personId === 'string' && PERSON_ID_SHAPE.test(x.personId)))
         && (x.thread === undefined || (typeof x.thread === 'string' && /^\d{1,12}\.\d{1,8}$/.test(x.thread)))
+        && (x.msgId === undefined || typeof x.msgId === 'string')
+        && (x.unanswered === undefined || x.unanswered === true)
         && (x.context === undefined || typeof x.context === 'string')
         && (x.lang === undefined || x.lang === 'tr' || x.lang === 'en')
         && (x.files === undefined || (Array.isArray(x.files) && (x.files as unknown[]).every((f) => !!f && typeof (f as { id?: unknown }).id === 'string' && typeof (f as { name?: unknown }).name === 'string')))

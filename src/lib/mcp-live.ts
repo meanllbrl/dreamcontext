@@ -48,9 +48,40 @@ export function isMcpControlLine(obj: Record<string, unknown> | null): boolean {
 }
 
 /**
+ * A stdout line as a window or a phone gets it. A tool's result carries what the chat never draws:
+ * the bytes of a picture or a PDF an agent read (about 0.4 MB each, held by the window for as long
+ * as the chat is open), and the CLI's `tool_use_result` copy of the same result, which the window
+ * reads only for a sub-agent's run (`agentId`). Both stay on this side; the block itself and the
+ * rest of the line go on, and a line with neither goes out exactly as it came.
+ */
+export function windowLine(line: string, obj: Record<string, unknown> | null): string {
+  if (obj?.type !== 'user') return line;
+  let changed = false;
+  const withoutBytes = (block: unknown): unknown => {
+    const b = asRecord(block);
+    const source = asRecord(b?.source);
+    if (b && source?.type === 'base64' && typeof source.data === 'string') {
+      changed = true;
+      const { data: _bytes, ...rest } = source;
+      return { ...b, source: rest };
+    }
+    if (b?.type === 'tool_result' && Array.isArray(b.content)) return { ...b, content: b.content.map(withoutBytes) };
+    return block;
+  };
+  const out: Record<string, unknown> = { ...obj };
+  const message = asRecord(obj.message);
+  if (message && Array.isArray(message.content)) out.message = { ...message, content: message.content.map(withoutBytes) };
+  if (obj.tool_use_result !== undefined && !asRecord(obj.tool_use_result)?.agentId) {
+    delete out.tool_use_result;
+    changed = true;
+  }
+  return changed ? JSON.stringify(out) : line;
+}
+
+/**
  * The head of a chat child's stdout loop: parse FIRST, then either hand an MCP control reply to
- * `control` (and nothing else: no socket, no mirror, no observer) or relay the line and return
- * the parsed frame for the rest of the loop. Null = the loop continues with the next line.
+ * `control` (and nothing else: no socket, no mirror, no observer) or relay the line (`windowLine`)
+ * and return the parsed frame, whole, for the rest of the loop. Null = the loop continues with the next line.
  */
 export function routeChildLine(
   line: string,
@@ -72,8 +103,9 @@ export function routeChildLine(
     return null;
   }
   if (obj && sinks.intercept?.(obj)) return null;
-  sinks.send(line);
-  sinks.mirror(line);
+  const relayed = windowLine(line, obj);
+  sinks.send(relayed);
+  sinks.mirror(relayed);
   return obj;
 }
 

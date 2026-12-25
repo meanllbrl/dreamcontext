@@ -57,11 +57,11 @@ export function formatLoad(l: MachineLoad): string {
 
 /**
  * Why the heavy limit is what it is at one reading: the machine's own room (`calm`), a load past
- * the cores (`busy`, at most {@link HEAVY_SLOT_FLOOR}), past twice the cores (`saturated`, 1), or
- * a hard stop (`heat`, `memory`: 1, the whole machine, light steps included).
+ * the cores (`busy`, at most {@link HEAVY_SLOT_FLOOR}), past twice the cores (`saturated`, 1),
+ * macOS warning about memory (`tight`, 1), or a hard stop (`heat`, `memory`: 1, the whole machine, light steps included).
  */
-export type LimitWhy = 'calm' | 'busy' | 'saturated' | 'heat' | 'memory';
-export const LIMIT_WHYS: readonly LimitWhy[] = ['calm', 'busy', 'saturated', 'heat', 'memory'];
+export type LimitWhy = 'calm' | 'busy' | 'saturated' | 'tight' | 'heat' | 'memory';
+export const LIMIT_WHYS: readonly LimitWhy[] = ['calm', 'busy', 'saturated', 'tight', 'heat', 'memory'];
 export interface LimitReading { limit: number; why: LimitWhy }
 
 /** A hard stop: the whole machine runs one step, light steps included (owner, 2026-11-29). */
@@ -313,7 +313,7 @@ export const HEAT_RECHECK_MS = 20_000;
  * the short stale age safe). Null = nothing is held and nothing may run (the caller's exit 75).
  *
  * How many slots may be busy at once is `limit()` (default: `./heat.ts`: 1 at serious or critical heat,
- * critical memory pressure or a saturated load, at most {@link HEAVY_SLOT_FLOOR} under a busy load, else
+ * critical memory pressure, a saturated load or tight memory, at most {@link HEAVY_SLOT_FLOOR} under a busy load, else
  * {@link machineStepLimit}), read at entry and at most every {@link HEAT_RECHECK_MS} while waiting. A slot is
  * taken only while `held()` is under L (default: heavy and fast steps together), and only among slots [0, L). A held slot is never revoked. Accepted race: a caller that read L=2 up
  * to 20 s earlier can take slot-1 while another runs on slot-0 under L=1; the next read converges.

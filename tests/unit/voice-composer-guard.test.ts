@@ -90,7 +90,7 @@ describe('AC3f — a take in flight cannot be raced', () => {
   it('refuses a press while capture or transcription is unresolved', () => {
     // The mic press itself is guarded, and `voice.busy` covers recording AND transcribing
     // (see `useVoiceCapture`'s returned `busy`) — the ~1s window a habitual double-tap lands in.
-    expect(composer).toMatch(/if \(!voiceEnabled \|\| voice\.busy\) return;/);
+    expect(composer).toMatch(/const again = recRef\.current\.dropped !== null;\s*if \(!voiceEnabled \|\| \(voice\.busy && !again\)\) return false;/);
   });
 
   it('the button is DISABLED across the whole post-release pipeline, not just while recording', () => {
@@ -149,7 +149,7 @@ describe('the composer silences audio from both of its own controls (AC9\'s comp
   it('the mic press barges in synchronously', () => {
     // Only the take's haptic, the phone's synchronous reply-player unlock (primeReplyPlayer, a
     // void call inside the same gesture) and comments may sit between them: never an await.
-    expect(composer).toMatch(/session\.bargeInSpeech\?\.\(\);\n(?:\s*\/\/[^\n]*\n|\s*haptic\('medium'\);\n|\s*if \(phoneVoice\) primeReplyPlayer\(\);\n)*\s*voice\.start\(\);/);
+    expect(composer).toMatch(/session\.bargeInSpeech\?\.\(\);\n(?:\s*\/\/[^\n]*\n|\s*haptic\('medium'\);\n|\s*if \(phoneVoice\) primeReplyPlayer\(\);\n)*\s*voice\.start\(\{ hotkey \}\);/);
   });
 
   it('Stop silences before it interrupts', () => {

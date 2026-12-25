@@ -7,6 +7,7 @@
  * Telegram's 512 KB static sticker limit). Until `assets/telegram/stickers/<moment>.webp` ships,
  * `stickerFor` returns null and the hub sends the moment's emoji line instead; nothing else changes.
  */
+import { both } from './both.js';
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,12 +15,20 @@ import { fileURLToPath } from 'node:url';
 export type StickerMoment = 'bound' | 'handsfree' | 'done' | 'broke';
 export const STICKER_MOMENTS: readonly StickerMoment[] = ['bound', 'handsfree', 'done', 'broke'];
 /** The line sent while a moment has no sticker file. */
-export const STICKER_FALLBACK: Record<StickerMoment, string> = {
-  bound: '🌙 Bağlandık.',
-  handsfree: '🌙 Hands-free açık.',
-  done: '✅',
-  broke: '⚠',
-};
+export const STICKER_FALLBACK = both<Record<StickerMoment, string>>({
+  tr: {
+    bound: '🌙 Bağlandık.',
+    handsfree: '🌙 Hands-free açık.',
+    done: '✅',
+    broke: '⚠',
+  },
+  en: {
+    bound: '🌙 Connected.',
+    handsfree: '🌙 Hands-free is on.',
+    done: '✅',
+    broke: '⚠',
+  },
+});
 /** Telegram's static sticker limit. */
 export const STICKER_MAX_BYTES = 512 * 1024;
 

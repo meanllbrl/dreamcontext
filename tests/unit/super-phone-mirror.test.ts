@@ -80,7 +80,7 @@ vi.mock('../../src/server/handsfree-auth.js', async (importOriginal) => {
 const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
 const { tmpdir } = await import('node:os');
 const { join } = await import('node:path');
-const { startChatSession, revokeStaleDeviceSessions, releasePhoneSessions } = await import('../../src/server/routes/agent-chat.js');
+const { startChatSession, tagSocketPage, revokeStaleDeviceSessions, releasePhoneSessions } = await import('../../src/server/routes/agent-chat.js');
 const { findLiveChat } = await import('../../src/server/routes/agent-chat-live.js');
 const { _resetChatRegistry } = await import('../../src/lib/assistant/chat-registry.js');
 type PhoneSuperRecord = import('../../src/lib/super/phone-mirror.js').PhoneSuperRecord;
@@ -89,7 +89,7 @@ const { emptySuperState } = await import('../../src/lib/super/types.js');
 const { MAC_CLOSE_MODE_ENDED } = await import('../../src/lib/handsfree/mac/contract.js');
 const { _resetSuperInbox, _superInboxFor, isSuperEventTurn, markSuperEventTurn, pushSuperState } = await import('../../src/lib/super/inbox.js');
 const {
-  MAX_MIRRORS, MIRROR_CLOSE_ENDED, MIRROR_CLOSE_REPLACED, MIRROR_CLOSE_REVOKED, MirrorSet, mirrorCarriesLine, mirrorOwnerText, PHONE_JOB_DONE_MS, PHONE_JOB_STARTING_MS, PHONE_JOBS_MAX, phoneLiveChats, phoneSuperOpen,
+  MAX_MIRRORS, MIRROR_CLOSE_ENDED, MIRROR_CLOSE_REPLACED, MIRROR_CLOSE_REVOKED, MirrorSet, mirrorCarriesLine, mirrorStopFrame, mirrorOwnerText, PHONE_JOB_DONE_MS, PHONE_JOB_STARTING_MS, PHONE_JOBS_MAX, phoneLiveChats, phoneSuperOpen,
 } = await import('../../src/lib/super/phone-mirror.js');
 
 class FakeWs extends EventEmitter {
@@ -319,6 +319,18 @@ describe('the mirror\'s frame rules (AC3)', () => {
     expect(mirrorOwnerText('not json')).toBeNull();
   });
 
+  it('beside his words only the two Stops go up, with their own fields alone', () => {
+    expect(mirrorStopFrame(JSON.stringify({ type: 'interrupt', model: 'opus' }))).toBe('{"type":"interrupt"}');
+    expect(mirrorStopFrame(JSON.stringify({ type: 'stopTask', taskId: 'b1', x: 1 }))).toBe('{"type":"stopTask","taskId":"b1"}');
+    for (const f of [
+      { type: 'stopTask' }, { type: 'stopTask', taskId: 7 }, { type: 'stopTask', taskId: '' }, { type: 'stopTask', taskId: 'x'.repeat(500) },
+      { type: 'user', text: 'interrupt' }, { type: 'answer', requestId: 'r', behavior: 'allow' }, { type: 'setModel', model: 'opus' },
+      { type: 'setPermissionMode', mode: 'bypass' }, { type: 'setEffort', effort: 'high' }, { type: 'rewind', targetUuid: SUPER },
+      { type: 'super_command_result', id: 'x', ok: true }, { type: 'window_command_result', id: 'x', ok: true }, { type: 'end' }, [], null,
+    ]) expect(mirrorStopFrame(JSON.stringify(f))).toBeNull();
+    expect(mirrorStopFrame('not json')).toBeNull();
+  });
+
   it('the CLI\'s prompts never come down; everything else does', () => {
     expect(mirrorCarriesLine(JSON.stringify({ type: 'control_request', request_id: 'r', request: { subtype: 'can_use_tool' } }))).toBe(false);
     expect(mirrorCarriesLine(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'control_request' }] } }))).toBe(true);
@@ -337,6 +349,37 @@ describe('a phone mirror on the live super chat (AC2-AC5)', () => {
     expect(sent(phone)).toContainEqual({ type: '_meta', subtype: 'reattached', adopted: true, busy: false });
   });
 
+  it('his two Stops from the phone reach the chat, rebuilt clean; a bad id, or a signed-out phone, stops nothing', async () => {
+    await record({ enabled: true });
+    const { child, ws } = startSuper();
+    const phone = mirror();
+    const requests = () => child.stdin.write.mock.calls.map((c) => JSON.parse(String(c[0])) as { type?: string; request?: Record<string, unknown> }).filter((o) => o.type === 'control_request').map((o) => o.request);
+    const before = requests().length;
+    phone.emit('message', JSON.stringify({ type: 'stopTask', taskId: '../b1' }));
+    phone.emit('message', JSON.stringify({ type: 'stopTask', taskId: 7 }));
+    phone.emit('message', JSON.stringify({ type: 'stopTask', taskId: 'b1', subtype: 'set_model' }));
+    phone.emit('message', JSON.stringify({ type: 'interrupt', model: 'opus' }));
+    await vi.waitFor(() => expect(requests().slice(before)).toEqual([{ subtype: 'stop_task', task_id: 'b1' }, { subtype: 'interrupt' }]), { timeout: 10_000 });
+    expect(sent(ws).filter((f) => f.subtype === 'owner_echo')).toEqual([]);
+    signedIn.delete(DEVICE.idHash);
+    phone.emit('message', JSON.stringify({ type: 'interrupt' }));
+    expect(phone.close).toHaveBeenCalledWith(MIRROR_CLOSE_REVOKED, expect.any(String));
+    expect(requests()).toHaveLength(before + 2);
+    // The CLI answered: no watchdog is left to kill the stand-in.
+    line(child, { type: 'result' });
+  });
+
+  it('a watch-only mirror sends no Stop either', () => {
+    const onOwnerFrame = vi.fn();
+    const set = new MirrorSet<string>({ valid: () => true, onOwnerFrame, readOnly: true, holder: () => null, key: (d) => d });
+    const ws = new FakeWs();
+    set.add(ws as never, 'a');
+    ws.emit('message', JSON.stringify({ type: 'interrupt' }));
+    ws.emit('message', JSON.stringify({ type: 'stopTask', taskId: 'b1' }));
+    expect(onOwnerFrame).not.toHaveBeenCalled();
+    set.closeAll(MIRROR_CLOSE_ENDED, 'end');
+  });
+
   it('the phone\'s text reaches the chat; its other frames act on nothing', async () => {
     await record({ enabled: true });
     const { child } = startSuper();
@@ -344,9 +387,9 @@ describe('a phone mirror on the live super chat (AC2-AC5)', () => {
     const writes = () => child.stdin.write.mock.calls.length;
     const before = writes();
     for (const f of [
-      { type: 'answer', requestId: 'r1', behavior: 'allow' }, { type: 'interrupt' }, { type: 'setModel', model: 'opus' },
+      { type: 'answer', requestId: 'r1', behavior: 'allow' }, { type: 'setModel', model: 'opus' },
       { type: 'setPermissionMode', mode: 'bypass' }, { type: 'setEffort', effort: 'high' }, { type: 'rewind', targetUuid: SUPER },
-      { type: 'stopTask', taskId: 'b1' },
+      { type: 'super_command_result', id: 'x', ok: true }, { type: 'window_command_result', id: 'x', ok: true }, { type: 'end' },
     ]) phone.emit('message', JSON.stringify(f));
     expect(writes()).toBe(before);
     phone.emit('message', JSON.stringify({ type: 'user', text: 'what is running?' }));
@@ -609,5 +652,72 @@ describe('the agenda digest on a phone mirror (task hands-free-telefonda-super-a
     const texts = digests(phone).map((d) => (d.pad as Array<{ text: string }>)[0].text);
     // The held snapshot (old) is dropped: the newer push is all the phone got.
     expect(texts).toEqual(['new']);
+  });
+});
+
+describe('one page, two sockets on the Super chat (the phone checks its link on a return)', () => {
+  const join2 = (page: string) => {
+    const phone = new FakeWs();
+    tagSocketPage(phone, page);
+    expect(findLiveChat(SUPER)?.mirror?.(phone as unknown as import('ws').WebSocket, DEVICE)).toBe(true);
+    return phone;
+  };
+  const heard = (child: FakeChild, text: string) => child.stdin.write.mock.calls.filter((c) => String(c[0]).includes(text)).length;
+
+  it('words written into the older one are heard until the newer one speaks; then the older one goes', async () => {
+    await record({ enabled: true });
+    const { child } = startSuper();
+    const old = join2('pageaaaa');
+    const next = join2('pageaaaa');
+    expect(old.close).not.toHaveBeenCalled();
+    old.emit('message', JSON.stringify({ type: 'user', text: 'eski hattan' }));
+    await vi.waitFor(() => expect(heard(child, 'eski hattan')).toBe(1));
+    next.emit('message', JSON.stringify({ type: 'app_ping', n: 1 }));
+    expect(old.close).toHaveBeenCalledWith(MIRROR_CLOSE_REPLACED, expect.anything());
+    next.emit('message', JSON.stringify({ type: 'user', text: 'yeni hattan' }));
+    await vi.waitFor(() => expect(heard(child, 'yeni hattan')).toBe(1));
+  });
+
+  it('a Stop held on the phone reaches the Super once, from the socket that took over', async () => {
+    await record({ enabled: true });
+    const { child } = startSuper();
+    const stops = () => child.stdin.write.mock.calls.filter((c) => String(c[0]).includes('"subtype":"interrupt"')).length;
+    const old = join2('pageaaaa');
+    const next = join2('pageaaaa');
+    next.emit('message', JSON.stringify({ type: 'app_ping', n: 1 }));
+    next.emit('message', JSON.stringify({ type: 'interrupt' }));
+    old.emit('message', JSON.stringify({ type: 'interrupt' })); // the dropped one says nothing any more
+    await vi.waitFor(() => expect(stops()).toBe(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(stops()).toBe(1);
+    line(child, { type: 'result' }); // the CLI answered: no watchdog is left
+  });
+
+  it('a message said again on the newer one is taken once, and answered', async () => {
+    await record({ enabled: true });
+    const { child, ws } = startSuper();
+    const id = '0b0e4c1a-7f1e-4b7e-9d55-2f5a0c9d1e11';
+    const old = join2('pageaaaa');
+    old.emit('message', JSON.stringify({ type: 'user', text: 'bir kez', sayId: id }));
+    const next = join2('pageaaaa');
+    next.emit('message', JSON.stringify({ type: 'app_ping', n: 1 }));
+    next.emit('message', JSON.stringify({ type: 'user_again', text: 'bir kez', sayId: id }));
+    await vi.waitFor(() => expect(heard(child, 'bir kez')).toBe(1));
+    expect(sent(next).filter((f) => f.subtype === 'said' && f.id)).toEqual([{ type: '_meta', subtype: 'said', id }]);
+    expect(sent(ws).filter((f) => f.subtype === 'owner_echo')).toHaveLength(1);
+    const other = '0b0e4c1a-7f1e-4b7e-9d55-2f5a0c9d1e12';
+    next.emit('message', JSON.stringify({ type: 'user_again', text: 'yolda kalan', sayId: other }));
+    await vi.waitFor(() => expect(heard(child, 'yolda kalan')).toBe(1));
+  });
+
+  it('the newer one closing unused leaves the older one in place; another page replaces at once', async () => {
+    await record({ enabled: true });
+    const { child } = startSuper();
+    const old = join2('pageaaaa');
+    join2('pageaaaa').emit('close');
+    old.emit('message', JSON.stringify({ type: 'user', text: 'hala burada' }));
+    await vi.waitFor(() => expect(heard(child, 'hala burada')).toBe(1));
+    join2('pagebbbb');
+    expect(old.close).toHaveBeenCalledWith(MIRROR_CLOSE_REPLACED, expect.anything());
   });
 });

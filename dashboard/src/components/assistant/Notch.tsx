@@ -25,7 +25,9 @@ import {
 import { createSessionStarter } from './sessionStarter';
 import { readingTimeMs } from '../../lib/notchCue';
 import { playNotchTick } from '../../lib/chime';
-import { emitExternalPushToTalk, summonTakeDue } from '../../lib/voice/externalPushToTalk';
+import { emitExternalPushToTalk, emitTakeCommand, summonTakeDue } from '../../lib/voice/externalPushToTalk';
+import { onVoiceActivity, takeStands } from '../../lib/voice/voiceActivity';
+import type { HeldKeys } from '../sleepy/chat/TakeBar';
 import { cancelNativeTake, nativeMicReady } from '../../lib/voice/nativeMic';
 import { turnTrace } from '../../lib/voice/turnTrace';
 import { initAgentSettingsFromServer } from '../../lib/agentSettings';
@@ -1132,6 +1134,11 @@ export function Notch() {
   const collapseRef = useRef(collapse);
   expandRef.current = expand;
   collapseRef.current = collapse;
+  /** A take is open here (held, hands free, paused, or in its Undo): nothing folds the notch by
+   *  itself, or he would be talking to a microphone he cannot see. */
+  const takeRef = useRef(false);
+  useEffect(() => onVoiceActivity(ASSISTANT_VAULT, (a) => { takeRef.current = takeStands(a); }), []);
+  const foldByItself = useCallback(() => { if (!takeRef.current) collapseRef.current(); }, []);
 
   // Pop out / dock: the SAME webview changes seats. Never an unmount, never a reload.
   const popOut = useCallback(() => {
@@ -1248,10 +1255,10 @@ export function Notch() {
       if (foldTimer.current) window.clearTimeout(foldTimer.current);
       foldTimer.current = window.setTimeout(() => {
         foldTimer.current = null;
-        if (!engagedRef.current && expandedRef.current) collapseRef.current();
+        if (!engagedRef.current && expandedRef.current) foldByItself();
       }, FOLD_AFTER_SEND_MS);
     }
-  }, [busy]);
+  }, [busy, foldByItself]);
   useEffect(() => () => { if (foldTimer.current) window.clearTimeout(foldTimer.current); }, []);
 
   // "Allow" / "deny" SAID (or typed) while a project's permission waits is the Y / N key in words
@@ -1271,7 +1278,7 @@ export function Notch() {
       void answerPermission(ask, choice).then((outcome) => {
         if (outcome === 'ok' || outcome === 'stale') {
           dropRow(ask.sessionId);
-          if (folds && expandedRef.current && seatRef.current === 'notch') collapseRef.current();
+          if (folds && expandedRef.current && seatRef.current === 'notch') foldByItself();
           return;
         }
         voiceSummonRef.current = false;
@@ -1281,7 +1288,7 @@ export function Notch() {
       return true;
     });
     return () => session.setOwnerWordsHook(null);
-  }, [session, dropRow, showAnswerFailure]);
+  }, [session, dropRow, showAnswerFailure, foldByItself]);
 
   // The turn and its speech are over: a panel a presentation opened folds, unless it said
   // `stay` or the owner took it over. Unspoken, it stays long enough to be read.
@@ -1292,11 +1299,11 @@ export function Notch() {
     let t = 0;
     const fold = () => {
       if (hoverRef.current) { t = window.setTimeout(fold, 1500); return; }
-      if (autoOpenRef.current && !autoOpenRef.current.stay && !engagedRef.current) collapseRef.current();
+      if (autoOpenRef.current && !autoOpenRef.current.stay && !engagedRef.current) foldByItself();
     };
     t = window.setTimeout(fold, ms);
     return () => window.clearTimeout(t);
-  }, [active, expanded]);
+  }, [active, expanded, foldByItself]);
 
   // Popped out, the top row is the title bar: drag the window from anywhere on it.
   const onPillMouseDown = useCallback((e: React.MouseEvent) => {
@@ -1338,6 +1345,9 @@ export function Notch() {
   /** When the current press went down and, once it has, came up: how long the key was held. */
   const pressedAtRef = useRef(0);
   const releasedAtRef = useRef(0);
+  /** A key pressed before the panel had landed, so before there was a take to do it to. */
+  const earlyKeyRef = useRef<'lock' | 'cancel' | null>(null);
+  const [heldKeys, setHeldKeys] = useState<HeldKeys | null>(null);
   useEffect(() => {
     if (!isDesktop()) return;
     let unlisten: (() => void) | null = null;
@@ -1360,6 +1370,7 @@ export function Notch() {
           pressedAtRef.current = Date.now();
           releasedAtRef.current = 0;
           const press = ++pressRef.current;
+          earlyKeyRef.current = null;
           if (!expandedRef.current) {
             // The island as drawn before the flushSync below takes the peek away: the grow starts there.
             const from = motionRef.current === 'closed' ? foldedRect(true) : undefined;
@@ -1368,6 +1379,14 @@ export function Notch() {
             voiceSummonRef.current = true;
             engagedRef.current = false;
             void expand('chat', from).then(() => {
+              const early = press === pressRef.current ? earlyKeyRef.current : null;
+              earlyKeyRef.current = null;
+              if (early === 'cancel') { void cancelNativeTake(); return; }
+              if (early === 'lock' && expandedRef.current) {
+                emitExternalPushToTalk({ edge: 'pressed', mode, summon: true });
+                emitTakeCommand('lock');
+                return;
+              }
               if (!summonTakeDue(mode, heldRef.current, expandedRef.current, press === pressRef.current)) {
                 // Released before the panel landed. The shell has been recording since the press
                 // (src/mic.rs), so a real HOLD is still a take: claim it and end it at once. A tap
@@ -1401,6 +1420,32 @@ export function Notch() {
     })();
     return () => { cancelled = true; unlisten?.(); };
   }, [expand, collapse, status, foldedRect]);
+  // The two keys that work while the chord is held, over any app: the shell takes them for that
+  // long only, and says which it got (assistant.rs `hold_take_keys`). An older shell says nothing,
+  // and no hint is drawn.
+  useEffect(() => {
+    if (!isDesktop()) return undefined;
+    const unlisteners: Array<() => void> = [];
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        const fns = [
+          await listen<{ lock: string | null; cancel: boolean }>('assistant://take-keys', (e) => {
+            const lock = e.payload?.lock;
+            setHeldKeys(lock ? { lock, esc: e.payload.cancel === true } : null);
+          }),
+          await listen<{ key: string }>('assistant://take-key', (e) => {
+            const key = e.payload?.key;
+            if (key !== 'lock' && key !== 'cancel') return;
+            if (!emitTakeCommand(key) && heldRef.current) earlyKeyRef.current = key;
+          }),
+        ];
+        for (const fn of fns) { if (cancelled) fn(); else unlisteners.push(fn); }
+      } catch { /* no runtime */ }
+    })();
+    return () => { cancelled = true; unlisteners.forEach((fn) => fn()); };
+  }, []);
 
   // Esc and click-outside collapse the notch. Never an unmount. A popped-out window is a
   // window: it stays open when the owner clicks elsewhere or presses Esc in it.
@@ -1412,7 +1457,14 @@ export function Notch() {
     // An open file picker is a sheet on this panel: it takes the focus, and its clicks land
     // outside the notch's frame. Neither is the owner leaving, so nothing folds under it.
     const fold = () => { if (!pickerOpen()) collapse(); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) fold(); };
+    // A free Esc is the take's before it is the notch's (the composer hears it first; this is for
+    // one pressed with the focus outside it).
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (!emitTakeCommand('cancel')) fold();
+    };
+    /** He turned to something else: a take goes on, and the notch with it. */
+    const left = () => { if (!takeRef.current) fold(); };
     window.addEventListener('keydown', onKey);
     const unlisteners: Array<() => void> = [];
     let cancelled = false;
@@ -1423,8 +1475,8 @@ export function Notch() {
           const { getCurrentWindow } = await import('@tauri-apps/api/window');
           const { listen } = await import('@tauri-apps/api/event');
           const fns = [
-            await getCurrentWindow().onFocusChanged(({ payload: focused }) => { if (!focused) fold(); }),
-            await listen('assistant://outside-click', () => fold()),
+            await getCurrentWindow().onFocusChanged(({ payload: focused }) => { if (!focused) left(); }),
+            await listen('assistant://outside-click', () => left()),
             // Esc held natively while open (assistant.rs `ESCAPE_GRAB_EVENT`): summoned over
             // another app the panel is never key, so the keydown would go to that app. The
             // native Esc is replayed here as a keydown on whatever has focus, so an open menu
@@ -1432,6 +1484,7 @@ export function Notch() {
             await listen('assistant://escape', () => {
               const target = document.activeElement ?? document.body;
               target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+              target.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', bubbles: true }));
             }),
           ];
           for (const fn of fns) { if (cancelled) fn(); else unlisteners.push(fn); }
@@ -1487,7 +1540,7 @@ export function Notch() {
       leaveTimer = window.setTimeout(() => {
         if (!dragOpenedRef.current) return;
         dragOpenedRef.current = false;
-        collapseRef.current();
+        foldByItself();
       }, 400);
     };
     const onDrop = (e: DragEvent) => {
@@ -1517,7 +1570,7 @@ export function Notch() {
       el.removeEventListener('dragleave', onLeave);
       el.removeEventListener('drop', onDrop);
     };
-  }, [expand, ensureSession]);
+  }, [expand, ensureSession, foldByItself]);
 
   // The seat guard (seatGuard.ts): a resize or move the notch did not ask for is undone at once,
   // and a slow check (every 5 s: two IPCs a tick) catches a frame that changed without telling
@@ -1851,7 +1904,7 @@ export function Notch() {
         </div>
         <div className="dc-notch__chat" ref={hostRef} hidden={tab !== 'chat' || convosOpen} />
         {/* While the mic is open the notch says so, unmistakably (owner, 2026-10-04). */}
-        {hasAssistant && <ListeningOverlay vault={ASSISTANT_VAULT} avatar={status?.avatar ?? null} name={name} mode={hotkeyMode} />}
+        {hasAssistant && <ListeningOverlay vault={ASSISTANT_VAULT} avatar={status?.avatar ?? null} name={name} mode={hotkeyMode} keys={heldKeys} />}
         {status && !hasAssistant && (
           <p className="dc-notch__empty">Set up the Assistant from the Launcher to talk to it here.</p>
         )}

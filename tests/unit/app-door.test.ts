@@ -11,9 +11,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AppHostStore, shareVerifier } from '../../src/server/shares/app-hosts.js';
 import { createAppHostListener, type AppHostListener } from '../../src/server/shares/app-host-listener.js';
-import { DOOR_SCRIPT, OFF_TEXT, SW_SCRIPT } from '../../src/server/shares/app-door.js';
+import { APP_DOOR_WORDS, DOOR_SCRIPT, SW_SCRIPTS } from '../../src/server/shares/app-door.js';
+import { encodePng } from '../../src/lib/apps/png.js';
 
 const SLUG = 'abcdefghij';
+const OFF_TEXT = APP_DOOR_WORDS.tr.offTitle;
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const DESKTOP = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 const INSTAGRAM = `${IPHONE} Instagram 300.0`;
@@ -28,8 +30,14 @@ let stopped: Set<string>;
 let served: string[];
 let resized: Array<{ src: string; size: number }>;
 let logo: string | null;
+/** A real picture for the resize to answer with (null: the `LOGO<size>` stand-in). */
+let picture: ((size: number) => Buffer) | null;
+/** The default icon: one buffer for every App, as in the server. */
+let fallback: Buffer;
 
 beforeEach(async () => {
+  picture = null;
+  fallback = Buffer.from('DEFAULT');
   home = mkdtempSync(join(tmpdir(), 'dc-door-'));
   now = Date.UTC(2026, 11, 3, 12);
   kept = new Set();
@@ -50,8 +58,8 @@ beforeEach(async () => {
     touchDevice: () => {},
     appName: () => 'Yük İzleme',
     logoPath: () => logo,
-    defaultIcon: () => Buffer.from('DEFAULT'),
-    resize: async (src, size) => { resized.push({ src, size }); return Buffer.from(`LOGO${size}`); },
+    defaultIcon: () => fallback,
+    resize: async (src, size) => { resized.push({ src, size }); return picture ? picture(size) : Buffer.from(`LOGO${size}`); },
     widgetSummary: (_h, req, res) => { req.resume(); res.writeHead(404); res.end(); },
     widgetImage: (_h, _n, req, res) => { req.resume(); res.writeHead(404); res.end(); },
     widgetInstallPage: (_h, _t, req, res) => { req.resume(); res.writeHead(410); res.end(); },
@@ -82,7 +90,7 @@ const NAV = (site = 'none') => ({ 'sec-fetch-mode': 'navigate', 'sec-fetch-dest'
 function send(a: App, path: string, o: { method?: string; ua?: string; cookie?: string; site?: string; headers?: Record<string, string>; body?: string; ip?: string } = {}): Promise<Res> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = {
-      host: a.h, 'cf-connecting-ip': o.ip ?? '203.0.113.7', 'user-agent': o.ua ?? DESKTOP, ...NAV(o.site ?? 'none'),
+      host: a.h, 'accept-language': 'tr-TR', 'cf-connecting-ip': o.ip ?? '203.0.113.7', 'user-agent': o.ua ?? DESKTOP, ...NAV(o.site ?? 'none'),
       ...(o.cookie ? { cookie: o.cookie } : {}), ...(o.body !== undefined ? { 'content-type': 'application/x-www-form-urlencoded', origin: a.origin } : {}), ...(o.headers ?? {}),
     };
     const r = http.request({ host: '127.0.0.1', port: listener.port, method: o.method ?? 'GET', path, headers, agent: false }, (res) => {
@@ -431,6 +439,30 @@ describe('/k/<token>: Z3 and the password', () => {
   });
 });
 
+describe('the door in a phone that is not Turkish', () => {
+  it('password, its error (worded by the request that shows it), install and closed pages are English', async () => {
+    const a = app();
+    store.updateShare(a.key, { passwordVerifier: await shareVerifier('a long secret pw') });
+    const en = { 'accept-language': 'en-US,en;q=0.9,tr;q=0.8' };
+    const page = await send(a, `/k/${a.token}`, { site: 'cross-site', headers: en });
+    expect(page.text).toContain('<html lang="en">');
+    expect(page.text).toContain('This app was shared with you.');
+    const dct = cookieFrom(page, '__Host-dct');
+    await send(a, '/__share/login', { method: 'POST', site: 'same-origin', cookie: dct, body: 'p=no', headers: en });
+    const shown = await send(a, `/k/${a.token}`, { cookie: dct, headers: en });
+    expect(shown.text).toContain('Wrong password.');
+    const g = store.mintSession(a.key, { kind: 'guest', label: 'x' });
+    const t = store.mintTicket(a.key, { chain: g.session.chain, kind: 'guest', purpose: 'install' });
+    const install = await send(a, `/__share/install?i=${t}`, { ua: INSTAGRAM, headers: en });
+    expect(install.text).toContain('Add it to your Home Screen first');
+    const closed = await send(a, '/__share/closed', { headers: en });
+    expect(closed.text).toContain('This share is closed');
+    for (const r of [page, shown, install, closed]) {
+      expect(r.text.replace('Yük İzleme', '').replace(/<style>[\s\S]*?<\/style>|<script>[\s\S]*?<\/script>/g, '').replaceAll('Yük İzleme', '')).not.toMatch(/[çğışöüÇĞİŞÖÜ]/);
+    }
+  });
+});
+
 describe('Z2: door headers', () => {
   it('every door document has COOP same-origin, frame-ancestors \'none\' and strict-origin; every door 303 no-referrer', async () => {
     const a = app();
@@ -566,6 +598,36 @@ describe('manifest, icons, worker and open-once', () => {
     expect((await send(a, '/__share/icon-192.png', { headers: img })).text).toBe('DEFAULT');
   });
 
+  it('a see-through logo is cut for iOS from its 512 resize; Android\'s 192 is served as it is', async () => {
+    const a = app();
+    logo = '/fake/logo.png';
+    picture = (n) => {
+      const data = Buffer.alloc(n * n * 4);
+      for (let y = Math.floor(n / 8); y < n - n / 8; y++) for (let x = Math.floor(n / 8); x < n - n / 8; x++) data.set([10, 120, 200, 255], (y * n + x) * 4);
+      return encodePng({ width: n, height: n, data });
+    };
+    for (const p of ['/__share/icon-180.png', '/apple-touch-icon.png', '/__share/icon-192.png']) expect((await send(a, p)).status).toBe(200);
+    expect(resized.map((r) => r.size)).toEqual([180, 512, 192]);
+  });
+
+  it('a failed 180 resize never puts one App\'s logo into the default icon every other App shows', async () => {
+    const a = app();
+    const b = app('app2');
+    const tile = (n: number, rgb: number[]): Buffer => {
+      const data = Buffer.alloc(n * n * 4);
+      for (let y = 2; y < n - 2; y++) for (let x = 2; x < n - 2; x++) data.set([...rgb, 255], (y * n + x) * 4);
+      return encodePng({ width: n, height: n, data });
+    };
+    fallback = tile(64, [10, 120, 200]);
+    picture = (n) => { if (n === 180) throw new Error('sips timed out'); return tile(64, [255, 0, 0]); };
+    logo = '/fake/logo.png';
+    await send(a, '/__share/icon-180.png');
+    logo = null;
+    const r = await send(b, '/__share/icon-180.png');
+    expect(r.text).toBe((await send(a, '/__share/icon-180.png')).text);
+    expect(resized.map((x) => x.size)).toEqual([180]);
+  });
+
   it('the host-root apple-touch-icon is the App\'s 180 logo from the door, with or without a session, and never reaches the App', async () => {
     const a = app();
     logo = '/fake/logo.png';
@@ -591,12 +653,12 @@ describe('manifest, icons, worker and open-once', () => {
   });
 
   it('the worker keeps nothing in Cache Storage, has no message handler or clients call, and redirects failed door navigations', () => {
-    expect(SW_SCRIPT).not.toContain('caches.');
-    expect(SW_SCRIPT).not.toContain("'message'");
-    expect(SW_SCRIPT).not.toContain('clients');
-    expect(SW_SCRIPT).toContain("Response.redirect(new URL('/__share/off'");
-    expect(SW_SCRIPT).toContain(OFF_TEXT);
-    expect(SW_SCRIPT).toContain('Yeniden dene');
+    expect(SW_SCRIPTS.tr).not.toContain('caches.');
+    expect(SW_SCRIPTS.tr).not.toContain("'message'");
+    expect(SW_SCRIPTS.tr).not.toContain('clients');
+    expect(SW_SCRIPTS.tr).toContain("Response.redirect(new URL('/__share/off'");
+    expect(SW_SCRIPTS.tr).toContain(OFF_TEXT);
+    expect(SW_SCRIPTS.tr).toContain('Yeniden dene');
   });
 
   it('open-once: a pasted link of this host is handled as that /k/ visit; anything else gets the same page', async () => {

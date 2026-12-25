@@ -385,6 +385,39 @@ export function layoutShelf(entries: ShelfEntry[], facts: ShelfFact[]): ShelfLay
 // Folding a message's views into the shelf
 // ---------------------------------------------------------------------------------------
 
+/** The port of a fact that links to a page on this Mac, or null. */
+function loopbackPort(url: string | undefined): number | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname) && u.port ? Number(u.port) : null;
+  } catch { return null; }
+}
+
+/** Is an address on this Mac pinned here (a dev server)? */
+export function pinsServer(entries: readonly ShelfEntry[]): boolean {
+  return entries.some((e) => e.facts.some((f) => loopbackPort(f.url) !== null));
+}
+
+/**
+ * Drop the addresses of servers the app closed (`closed`, from the session facts). Only what was
+ * pinned BEFORE the closing goes: a server started again on the same port is pinned again, later.
+ * A pin left with nothing to say goes with its address. Returns `prev` itself when nothing changed.
+ */
+export function dropClosedServers(prev: ShelfEntry[], closed: ReadonlyArray<{ port: number; at: number }>): ShelfEntry[] {
+  let changed = false;
+  const next = prev.flatMap((e) => {
+    const facts = e.facts.filter((f) => {
+      const port = loopbackPort(f.url);
+      return port === null || !closed.some((c) => c.port === port && c.at > e.updatedAt);
+    });
+    if (facts.length === e.facts.length) return [e];
+    changed = true;
+    return facts.length || e.lede || e.detail ? [{ ...e, facts }] : [];
+  });
+  return changed ? next : prev;
+}
+
 function entryFromView(view: ChatViewSpec, at: number): ShelfEntry | null {
   if (view.type !== 'pin') return null;
 

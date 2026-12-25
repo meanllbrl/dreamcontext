@@ -27,7 +27,13 @@
 // hands the samples over; `mic_take_cancel` drops them. An unclaimed take is dropped a few
 // seconds after the key is released (a tap only opens the panel), and every take is capped,
 // so the macOS microphone indicator can never be left lit by a take nobody owns.
+//
+// A page reads its take while it is spoken (`mic_take_read`) and hands every second to the store;
+// what the store confirmed is forgotten here. However the page loses the take, `let_go` writes
+// what is left to a rest file, so a recording is never lost.
 
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -53,8 +59,13 @@ const NOT_YET: u32 = u32::MAX;
 struct Timing {
     /// How often the level is published and the input is checked.
     tick: Duration,
-    /// No take runs longer than this, owned or not.
+    /// No take a page never reads runs longer than this, owned or not.
     max_take: Duration,
+    /// The same for a take its page reads while it is spoken: the store's own three hours. The
+    /// page pauses it a minute earlier; this is the backstop.
+    max_read: Duration,
+    /// A take its page was reading, and has not read for this long, has lost its page.
+    unread: Duration,
     /// The wait between two tries at opening an input.
     backoff: Duration,
     /// An open input that delivers no samples for this long is dead. (The slowest first sample
@@ -71,6 +82,8 @@ struct Timing {
 const TIMING: Timing = Timing {
     tick: Duration::from_millis(33),
     max_take: Duration::from_secs(10 * 60),
+    max_read: Duration::from_secs(3 * 60 * 60),
+    unread: Duration::from_secs(60),
     backoff: Duration::from_millis(250),
     stall: Duration::from_secs(2),
     silence: Duration::from_secs(2),
@@ -78,9 +91,29 @@ const TIMING: Timing = Timing {
     close: Duration::from_millis(500),
 };
 
+/// Who asked for a take: the window it was called from, the composer and the page load in it.
+/// The page never decides whose take it is; these do.
+#[derive(Clone, Default, PartialEq)]
+struct Holder {
+    window: Option<String>,
+    owner: Option<String>,
+    page: Option<String>,
+}
+
+/// Where the first sample a tape still holds belongs in the store: its take, and the byte offset.
+#[derive(Clone, PartialEq, Debug)]
+struct Place {
+    take: String,
+    at: u64,
+}
+
 struct Active {
     id: u64,
     claimed: bool,
+    by: Holder,
+    /// Told to stop. It is never handed out as an open take again, whatever its thread still does.
+    told: bool,
+    place: Option<Place>,
     stop: Sender<()>,
     thread: Option<JoinHandle<()>>,
     tape: Arc<Tape>,
@@ -91,13 +124,100 @@ impl Active {
     fn finished(&self) -> bool {
         self.thread.as_ref().map_or(true, |t| t.is_finished())
     }
+
+    fn recording(&self) -> bool {
+        !self.told && !self.finished()
+    }
+
+    /// End the recording here and now: the device closes on the take's own thread, and nothing
+    /// more is written. Never waits, so it is safe on the main thread.
+    fn shut(&mut self) {
+        self.told = true;
+        let _ = self.stop.send(());
+        self.tape.next_turn();
+        self.tape.mark_ended();
+    }
 }
 
-static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
-/// A claimed take that ran into the length cap and was still in the slot when the next one
-/// opened. Its samples wait here for `mic_take_end`, so a new take never costs an old one.
-static SHELVED: Mutex<Option<Active>> = Mutex::new(None);
+/// Every take there is: the one that may be recording, and those set aside with their samples
+/// (paused, ended by another press or by the length cap), until their page or `let_go` is done
+/// with them. A new take never costs an old one.
+struct Takes {
+    open: Option<Active>,
+    shelf: Vec<Active>,
+}
+
+static TAKES: Mutex<Takes> = Mutex::new(Takes { open: None, shelf: Vec::new() });
 static SEQ: AtomicU64 = AtomicU64::new(0);
+
+impl Takes {
+    fn find(&mut self, id: u64) -> Option<&mut Active> {
+        self.open.iter_mut().chain(self.shelf.iter_mut()).find(|a| a.id == id)
+    }
+
+    /// Take `id` out, wherever it is.
+    fn remove(&mut self, id: u64) -> Option<Active> {
+        if matches!(&self.open, Some(a) if a.id == id) {
+            return self.open.take();
+        }
+        let i = self.shelf.iter().position(|a| a.id == id)?;
+        Some(self.shelf.remove(i))
+    }
+
+    /// Set the open take aside, its device released and its samples kept. One nobody claimed is
+    /// dropped: there is no page to read it.
+    fn set_aside(&mut self) {
+        if let Some(mut a) = self.open.take() {
+            if a.claimed {
+                a.shut();
+                self.shelf.push(a);
+            }
+        }
+    }
+
+    /// A composer wants to record. The open take is its own when nobody claimed it (the hotkey
+    /// opened it) or it already is; another composer's is set aside, never handed over.
+    /// A page from before this has no `owner`: it gets the open take, as it always did.
+    fn begin(&mut self, by: Holder, place: Option<Place>, open: impl FnOnce() -> Active) -> (u64, u32) {
+        let mine = matches!(&self.open, Some(a) if a.recording()
+            && (!a.claimed || by.owner.is_none() || a.by.owner == by.owner));
+        if !mine {
+            self.set_aside();
+            self.open = Some(open());
+        }
+        let Some(a) = self.open.as_mut() else { return (0, 0) };
+        a.claimed = true;
+        a.by = by;
+        if place.is_some() {
+            a.place = place;
+        }
+        (a.id, if mine { ms_since(a.tape.started) } else { 0 })
+    }
+
+    /// The hotkey went down. The notch's own open take stays (a toggle's stop press, a key
+    /// repeat: the page decides what it means); one another window is recording is set aside, so
+    /// the first words after the press are on the hotkey's own tape.
+    fn press(&mut self, notch: &str, open: impl FnOnce() -> Active) {
+        let stays = matches!(&self.open, Some(a) if a.recording()
+            && (!a.claimed || a.by.window.as_deref() == Some(notch)));
+        if !stays {
+            self.set_aside();
+            self.open = Some(open());
+        }
+    }
+
+    /// Take out every claimed take `lost` says yes to.
+    fn drain(&mut self, lost: impl Fn(&Active) -> bool) -> Vec<Active> {
+        let mut out = Vec::new();
+        if matches!(&self.open, Some(a) if a.claimed && lost(a)) {
+            out.extend(self.open.take());
+        }
+        let (gone, kept) = std::mem::take(&mut self.shelf).into_iter().partition(|a| lost(a));
+        self.shelf = kept;
+        out.extend::<Vec<Active>>(gone);
+        out
+    }
+}
 
 fn ms_since(t: Instant) -> u32 {
     t.elapsed().as_millis().min((NOT_YET - 1) as u128) as u32
@@ -147,6 +267,8 @@ impl Resampler {
 /// The samples, and which input may write them.
 struct Buf {
     samples: Vec<f32>,
+    /// How many samples before these the store has confirmed, and the tape forgot.
+    gone: u64,
     /// The converter for the input currently open; None when it runs at the take's rate.
     conv: Option<Resampler>,
     /// The input whose samples count. A dead input that is still closing (or one that opens
@@ -166,6 +288,10 @@ struct Tape {
     first_sample_ms: AtomicU32,
     /// ms from `started` to the latest buffer.
     last_sample_ms: AtomicU32,
+    /// ms from `started` to the page's latest read (never, for a page that does not read).
+    read_ms: AtomicU32,
+    /// ms from `started` to the end of the recording.
+    ended_ms: AtomicU32,
     /// The latest turn whose input delivered anything but zeros (0 = none).
     sound_turn: AtomicU64,
     /// The turn whose stream reported its device gone (0 = none).
@@ -177,12 +303,14 @@ impl Tape {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             started: Instant::now(),
-            buf: Mutex::new(Buf { samples: Vec::with_capacity(48_000 * 30), conv: None, turn: 0 }),
+            buf: Mutex::new(Buf { samples: Vec::with_capacity(48_000 * 30), gone: 0, conv: None, turn: 0 }),
             rate: AtomicU32::new(0),
             level: AtomicU32::new(0),
             opened_ms: AtomicU32::new(NOT_YET),
             first_sample_ms: AtomicU32::new(NOT_YET),
             last_sample_ms: AtomicU32::new(0),
+            read_ms: AtomicU32::new(NOT_YET),
+            ended_ms: AtomicU32::new(NOT_YET),
             sound_turn: AtomicU64::new(0),
             lost: AtomicU64::new(0),
             error: Mutex::new(None),
@@ -194,6 +322,32 @@ impl Tape {
         // The meter must not keep drawing the dead input's last level.
         self.level.store(0f32.to_bits(), Ordering::Relaxed);
         self.buf.lock().map(|mut b| { b.turn += 1; b.turn }).unwrap_or(u64::MAX)
+    }
+
+    fn mark_ended(&self) {
+        let now = ms_since(self.started);
+        let _ = self.ended_ms.compare_exchange(NOT_YET, now, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    /// How long the take lasted on the wall clock (so far, while it records).
+    fn wall_ms(&self) -> u32 {
+        match self.ended_ms.load(Ordering::Relaxed) {
+            NOT_YET => ms_since(self.started),
+            ended => ended,
+        }
+    }
+
+    /// The store holds everything before `ack`: forget it, and nothing else.
+    fn forget(&self, ack: u64) {
+        if let Ok(mut b) = self.buf.lock() {
+            let n = (ack.saturating_sub(b.gone) as usize).min(b.samples.len());
+            b.samples.drain(..n);
+            b.gone += n as u64;
+        }
+    }
+
+    fn gone(&self) -> u64 {
+        self.buf.lock().map(|b| b.gone).unwrap_or(0)
     }
 
     fn set_error(&self, e: Option<String>) {
@@ -227,7 +381,7 @@ impl Feed {
         if b.turn != self.turn {
             return;
         }
-        if b.samples.is_empty() {
+        if b.samples.is_empty() && b.gone == 0 {
             self.tape.rate.store(rate, Ordering::Relaxed);
         }
         let take_rate = self.tape.rate.load(Ordering::Relaxed);
@@ -359,13 +513,15 @@ pub fn mic_input_name() -> Option<String> {
 ///
 /// An open that fails is tried again for as long as the take is held (a Mac that just woke has
 /// no input for a moment).
+///
+/// True when it ended because its page stopped reading it (`Timing::unread`).
 fn run_take<S: Send + 'static>(
     tape: &Arc<Tape>,
     stop: mpsc::Receiver<()>,
     t: Timing,
     open: Arc<dyn Fn(Feed) -> Result<(S, String), String> + Send + Sync>,
     publish: impl Fn(f32),
-) {
+) -> bool {
     let start_open = || {
         let feed = Feed { tape: tape.clone(), turn: tape.next_turn() };
         let (tx, rx) = mpsc::channel();
@@ -394,13 +550,20 @@ fn run_take<S: Send + 'static>(
     let mut next_try = Instant::now();
     let mut silence_tried = false;
     let (mut stall, mut patience) = (t.stall, t.open);
+    let mut unread = false;
 
     loop {
         match stop.recv_timeout(t.tick) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if tape.started.elapsed() > t.max_take {
+        let read = tape.read_ms.load(Ordering::Relaxed);
+        if tape.started.elapsed() > if read == NOT_YET { t.max_take } else { t.max_read } {
+            break;
+        }
+        if read != NOT_YET && ms_since(tape.started).saturating_sub(read) as u128 > t.unread.as_millis() {
+            crate::applog::log("[mic] the page stopped reading its take: kept and closed");
+            unread = true;
             break;
         }
 
@@ -475,59 +638,214 @@ fn run_take<S: Send + 'static>(
     // Releases the device: the macOS mic indicator goes out here. Nobody waits on it without a
     // limit (`mic_take_end`).
     drop(live);
+    tape.mark_ended();
+    unread
 }
 
-/// Open a take. The caller holds the lock.
-fn open<R: Runtime>(app: &AppHandle<R>, slot: &mut Option<Active>, claimed: bool) -> u64 {
+/// Open a take on the default input. Never waits on a device.
+fn open<R: Runtime>(app: &AppHandle<R>) -> Active {
     let id = SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     let (tx, rx) = mpsc::channel();
     let tape = Tape::new();
     let thread = {
         let (app, tape) = (app.clone(), tape.clone());
         std::thread::Builder::new().name("dc-mic".into()).spawn(move || {
-            run_take(&tape, rx, TIMING, Arc::new(open_input), |level| {
+            let unread = run_take(&tape, rx, TIMING, Arc::new(open_input), |level| {
                 let _ = app.emit(LEVEL_EVENT, level);
-            })
+            });
+            if unread {
+                page_went_quiet(&TAKES, rest_dir(), id);
+            }
         })
     };
     if let Err(e) = &thread {
         tape.set_error(Some(format!("no thread for the take: {e}")));
     }
-    *slot = Some(Active { id, claimed, stop: tx, thread: thread.ok(), tape });
-    id
+    Active { id, claimed: false, by: Holder::default(), told: false, place: None, stop: tx, thread: thread.ok(), tape }
 }
 
-/// Is there a take in the slot that still records? One that ran into the length cap does not,
-/// and must not swallow the next press: it is moved to the shelf if somebody claimed it.
-fn occupied(slot: &mut Option<Active>) -> bool {
-    match slot.as_ref() {
-        None => false,
-        Some(a) if !a.finished() => true,
-        Some(_) => {
-            if let (Some(done), Ok(mut shelf)) = (slot.take().filter(|a| a.claimed), SHELVED.lock()) {
-                *shelf = Some(done);
-            }
-            false
-        }
-    }
-}
-
-/// Take `id` out of the slot or off the shelf.
+/// Take `id` out, wherever it is.
 fn remove(id: u64) -> Option<Active> {
-    for place in [&ACTIVE, &SHELVED] {
-        if let Ok(mut slot) = place.lock() {
-            if matches!(slot.as_ref(), Some(a) if a.id == id) {
-                return slot.take();
+    TAKES.lock().ok()?.remove(id)
+}
+
+// ── Letting go of a take ────────────────────────────────────────────────────────────────────────
+//
+// A page can lose its take in many ways: the app quits, its window closes, it reloads, the chat is
+// closed, it hangs. All of them end HERE: the recording stops, and what the store has not
+// confirmed is written to one REST FILE, `~/.dreamcontext/voice-notes/rest/<take>.<at>.f32`.
+// That file is the release: the store (`src/lib/voice/longTake.ts` `takeInRest`) offers a take
+// only once its rest is taken in, so a take is never offered with its end missing. It is written
+// even with nothing left to write. No server has to be alive for any of this.
+
+/// Header of a rest file: u32 rate | u32 0 | u64 at, then the samples as f32, little-endian.
+const REST_HEADER: usize = 16;
+
+/// The shape of the store's take refs, checked before one is ever part of a path.
+fn valid_take(take: &str) -> bool {
+    take.strip_prefix("vt_")
+        .is_some_and(|h| h.len() == 32 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+fn place_of(take: Option<String>, at: Option<u64>) -> Option<Place> {
+    let take = take.filter(|t| valid_take(t))?;
+    Some(Place { take, at: at? })
+}
+
+fn rest_dir() -> Option<PathBuf> {
+    crate::node_runtime::home_dir().map(|h| h.join(".dreamcontext").join("voice-notes").join("rest"))
+}
+
+/// The folder, private and real: a link planted in its place is refused, never written through.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(dir).is_err() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if !std::fs::symlink_metadata(dir)?.is_dir() {
+        return Err(std::io::Error::other("not a folder"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn write_rest(dir: &Path, place: &Place, rate: u32, samples: &[f32]) -> std::io::Result<()> {
+    if let Some(notes) = dir.parent() {
+        private_dir(notes)?;
+    }
+    private_dir(dir)?;
+    let mut body = Vec::with_capacity(REST_HEADER + samples.len() * 4);
+    body.extend_from_slice(&rate.to_le_bytes());
+    body.extend_from_slice(&0u32.to_le_bytes());
+    body.extend_from_slice(&place.at.to_le_bytes());
+    for s in samples {
+        body.extend_from_slice(&s.to_le_bytes());
+    }
+    let name = format!("{}.{}.f32", place.take, place.at);
+    // A name of its own, so a half-written file is never read and two writers never meet.
+    let tmp = dir.join(format!(".{name}.{}.{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let written = opts.open(&tmp).and_then(|mut f| {
+        f.write_all(&body)?;
+        f.sync_all()
+    });
+    let done = written.and_then(|()| std::fs::rename(&tmp, dir.join(name)));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Let one take go. Never waits on a device. A take that could not be written comes back, its
+/// microphone off, so it can be tried again; one the store never named has nowhere to go.
+fn let_go(dir: Option<&Path>, mut a: Active) -> Result<(), (Active, String)> {
+    a.shut();
+    let Some(place) = a.place.clone() else { return Err((a, "the store has no such take yet".into())) };
+    let Some(dir) = dir else { return Err((a, "no home folder".into())) };
+    let wrote = match a.tape.buf.lock() {
+        Ok(b) => write_rest(dir, &place, a.tape.rate.load(Ordering::Relaxed), &b.samples).map_err(|e| e.to_string()),
+        Err(_) => Err("mic state poisoned".into()),
+    };
+    match wrote {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            crate::applog::log(&format!("[mic] the end of a take could not be written: {e}"));
+            Err((a, e))
+        }
+    }
+}
+
+/// Let go of every claimed take `lost` says yes to. Nobody is left to ask for the ones with no
+/// place in the store yet, so those are dropped; one that could not be written stays for the next
+/// way out (the quit).
+fn let_go_all(takes: &Mutex<Takes>, dir: Option<PathBuf>, lost: impl Fn(&Active) -> bool) {
+    let gone = takes.lock().map(|mut t| t.drain(lost)).unwrap_or_default();
+    for a in gone {
+        if let Err((back, _)) = let_go(dir.as_deref(), a) {
+            if back.place.is_some() {
+                if let Ok(mut t) = takes.lock() {
+                    t.shelf.push(back);
+                }
             }
         }
     }
-    None
+}
+
+/// The page that was reading take `id` went quiet (it hung). Its microphone is off by now.
+fn page_went_quiet(takes: &Mutex<Takes>, dir: Option<PathBuf>, id: u64) {
+    if let Ok(mut t) = takes.lock() {
+        if let Some(a) = t.find(id) {
+            a.shut();
+        }
+    }
+    let_go_all(takes, dir, |a| a.id == id && a.place.is_some());
+}
+
+/// The app is quitting: every take. On the main thread, after the server is gone.
+pub fn let_go_on_exit() {
+    let_go_all(&TAKES, rest_dir(), |_| true);
+}
+
+/// A window is gone, and every page in it.
+pub fn let_go_of_window(label: &str) {
+    let_go_all(&TAKES, rest_dir(), |a| a.by.window.as_deref() == Some(label));
+}
+
+/// A page loaded in this window: the takes of the page before it are let go. Answered once their
+/// rest files are on disk, so what the page asks the store next is whole.
+#[tauri::command(async)]
+pub fn mic_page_loaded<R: Runtime>(window: tauri::WebviewWindow<R>, page: String) {
+    let label = window.label().to_string();
+    let_go_all(&TAKES, rest_dir(), |a| {
+        a.by.window.as_deref() == Some(label.as_str()) && a.by.page.as_deref() != Some(page.as_str())
+    });
+}
+
+/// The composer that recorded take `id` is going away in a living page. Answered once the rest is
+/// on disk. With no place in the store the take stays here, its microphone off, for another try.
+#[tauri::command(async)]
+pub fn mic_take_keep(id: u64, ack: Option<u64>, take_ref: Option<String>, at: Option<u64>) -> Result<(), String> {
+    let a = {
+        let mut t = TAKES.lock().map_err(|_| "mic state poisoned".to_string())?;
+        let mut a = t.remove(id).ok_or("no such take")?;
+        note_place(&mut a, ack.unwrap_or(0), place_of(take_ref, at));
+        a
+    };
+    let_go(rest_dir().as_deref(), a).map_err(|(back, e)| {
+        if let Ok(mut t) = TAKES.lock() {
+            t.shelf.push(back);
+        }
+        e
+    })
+}
+
+/// Everything before sample `ack` is in the store, and sample `ack` belongs at `place`. The two
+/// move together: an older pair, arriving late, changes nothing.
+fn note_place(a: &mut Active, ack: u64, place: Option<Place>) {
+    let Some(place) = place else { return };
+    if ack < a.tape.gone() {
+        return;
+    }
+    a.tape.forget(ack);
+    if a.tape.gone() == ack {
+        a.place = Some(place);
+    }
 }
 
 /// Tell the take to stop and wait for its device to close, but only so long: the samples are
 /// already here, and a device that never closes must not keep them (or the app) waiting.
 fn stop_and_wait(a: &Active, limit: Duration) -> bool {
     let _ = a.stop.send(());
+    a.tape.mark_ended();
     let by = Instant::now() + limit;
     while !a.finished() {
         if Instant::now() >= by {
@@ -540,21 +858,16 @@ fn stop_and_wait(a: &Active, limit: Duration) -> bool {
 }
 
 /// The hotkey went down: start listening NOW, before the webview has heard of the press.
-/// A press while a take is already open (the toggle-mode stop press, a key repeat) changes
-/// nothing — the webview decides what that press means.
 pub fn start_for_hotkey<R: Runtime>(app: &AppHandle<R>) {
-    let Ok(mut slot) = ACTIVE.lock() else { return };
-    if occupied(&mut slot) {
-        return;
-    }
-    open(app, &mut slot, false);
+    let Ok(mut t) = TAKES.lock() else { return };
+    t.press(crate::assistant::NOTCH_LABEL, || open(app));
 }
 
 /// The hotkey came up. If nobody has claimed the take by the end of the grace, it was a tap
 /// that only opened the panel: drop it so the microphone is released.
 pub fn hotkey_released() {
-    let id = match ACTIVE.lock() {
-        Ok(slot) => match slot.as_ref() {
+    let id = match TAKES.lock() {
+        Ok(t) => match t.open.as_ref() {
             Some(a) if !a.claimed => a.id,
             _ => return,
         },
@@ -562,10 +875,10 @@ pub fn hotkey_released() {
     };
     std::thread::spawn(move || {
         std::thread::sleep(UNCLAIMED_GRACE);
-        if let Ok(mut slot) = ACTIVE.lock() {
-            if matches!(slot.as_ref(), Some(a) if a.id == id && !a.claimed) {
+        if let Ok(mut t) = TAKES.lock() {
+            if matches!(t.open.as_ref(), Some(a) if a.id == id && !a.claimed) {
                 // Dropping it closes its stop channel: its thread lets the device go.
-                *slot = None;
+                t.open = None;
             }
         }
     });
@@ -579,20 +892,100 @@ pub struct MicBegin {
     since_ms: u32,
 }
 
-/// Claim the open take, or open one. The composer calls this where it used to call
-/// `getUserMedia`. On the main thread, so begins and cancels keep the order the page sent them
-/// in; neither ever waits on a device.
+/// Claim the open take, or open one ([`Takes::begin`]). The composer calls this where it used to
+/// call `getUserMedia`. On the main thread, so begins and cancels keep the order the page sent
+/// them in; neither ever waits on a device. `take_ref` + `at`: a paused take going on, which
+/// already has its place in the store.
 #[tauri::command]
-pub fn mic_take_begin<R: Runtime>(app: AppHandle<R>) -> Result<MicBegin, String> {
-    let mut slot = ACTIVE.lock().map_err(|_| "mic state poisoned".to_string())?;
-    if occupied(&mut slot) {
-        if let Some(a) = slot.as_mut() {
-            a.claimed = true;
-            return Ok(MicBegin { id: a.id, since_ms: ms_since(a.tape.started) });
+pub fn mic_take_begin<R: Runtime>(
+    app: AppHandle<R>,
+    window: tauri::WebviewWindow<R>,
+    owner: Option<String>,
+    page: Option<String>,
+    take_ref: Option<String>,
+    at: Option<u64>,
+) -> Result<MicBegin, String> {
+    let mut t = TAKES.lock().map_err(|_| "mic state poisoned".to_string())?;
+    let by = Holder { window: Some(window.label().to_string()), owner, page };
+    let (id, since_ms) = t.begin(by, place_of(take_ref, at), || open(&app));
+    Ok(MicBegin { id, since_ms })
+}
+
+/// At most this many seconds of samples in one `mic_take_read` answer.
+const READ_SECONDS: usize = 10;
+
+/// Read a take while it is recorded (and after). `from`: the first sample wanted. `ack`: the store
+/// holds everything before this one, which is forgotten here; `take_ref` + `at` say where sample
+/// `ack` belongs in the store, which is all `let_go` needs. `stop` ends the recording first and
+/// keeps the samples readable. One binary body:
+///   u32 rate | u32 opened ms | u32 first-sample ms | u32 wall ms | u32 ended | u32 0 | u64 from | f32…
+#[tauri::command(async)]
+pub fn mic_take_read(
+    id: u64, from: u64, ack: u64, stop: Option<bool>, take_ref: Option<String>, at: Option<u64>,
+) -> Result<tauri::ipc::Response, String> {
+    read_take(&TAKES, id, from, ack, stop.unwrap_or(false), place_of(take_ref, at)).map(tauri::ipc::Response::new)
+}
+
+fn read_take(
+    takes: &Mutex<Takes>, id: u64, from: u64, ack: u64, stop: bool, place: Option<Place>,
+) -> Result<Vec<u8>, String> {
+    let locked = || takes.lock().map_err(|_| "mic state poisoned".to_string());
+    if stop {
+        let waiting = {
+            let mut t = locked()?;
+            let a = t.find(id).ok_or("no such take")?;
+            let was = a.recording();
+            a.told = true;
+            let _ = a.stop.send(());
+            a.tape.mark_ended();
+            was
+        };
+        // The last buffer lands while the device closes. The lock is free meanwhile, and the wait
+        // has the limit every end of a take has.
+        let by = Instant::now() + END_WAIT;
+        while waiting && Instant::now() < by {
+            if locked()?.find(id).map_or(true, |a| a.finished()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
-    let id = open(&app, &mut slot, true);
-    Ok(MicBegin { id, since_ms: 0 })
+    let mut t = locked()?;
+    let a = t.find(id).ok_or("no such take")?;
+    let tape = a.tape.clone();
+    tape.read_ms.store(ms_since(tape.started), Ordering::Relaxed);
+    if stop {
+        tape.next_turn();
+    }
+    note_place(a, ack, place);
+    let ended = !a.recording();
+    drop(t);
+    let b = tape.buf.lock().map_err(|_| "mic state poisoned".to_string())?;
+    if stop && b.samples.is_empty() && b.gone == 0 {
+        if let Some(e) = tape.error.lock().ok().and_then(|e| e.clone()) {
+            return Err(e);
+        }
+    }
+    let rate = tape.rate.load(Ordering::Relaxed);
+    let first = from.max(b.gone);
+    let at = ((first - b.gone) as usize).min(b.samples.len());
+    let to = (at + rate as usize * READ_SECONDS).min(b.samples.len());
+    let mut out = Vec::with_capacity(32 + (to - at) * 4);
+    for v in [
+        rate,
+        tape.opened_ms.load(Ordering::Relaxed),
+        tape.first_sample_ms.load(Ordering::Relaxed),
+        tape.wall_ms(),
+        u32::from(ended),
+        0,
+    ] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&(b.gone + at as u64).to_le_bytes());
+    for s in &b.samples[at..to] {
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    Ok(out)
 }
 
 /// Stop the take and hand its samples over, as ONE binary body (no base64, no JSON array):
@@ -605,7 +998,7 @@ pub fn mic_take_begin<R: Runtime>(app: AppHandle<R>) -> Result<MicBegin, String>
 #[tauri::command(async)]
 pub fn mic_take_end(id: u64) -> Result<tauri::ipc::Response, String> {
     let Some(a) = remove(id) else { return Err("no such take".into()) };
-    let wall = ms_since(a.tape.started);
+    let wall = a.tape.wall_ms();
     stop_and_wait(&a, END_WAIT);
     let samples = a.tape.take_samples();
     if samples.is_empty() {
@@ -634,10 +1027,10 @@ pub fn mic_take_end(id: u64) -> Result<tauri::ipc::Response, String> {
 pub fn mic_take_cancel(id: Option<u64>) {
     if let Some(id) = id {
         drop(remove(id));
-    } else if let Ok(mut slot) = ACTIVE.lock() {
+    } else if let Ok(mut t) = TAKES.lock() {
         // Never one a composer is recording.
-        if matches!(slot.as_ref(), Some(a) if !a.claimed) {
-            *slot = None;
+        if matches!(t.open.as_ref(), Some(a) if !a.claimed) {
+            t.open = None;
         }
     }
 }
@@ -688,6 +1081,8 @@ mod tests {
     const FAST: Timing = Timing {
         tick: Duration::from_millis(2),
         max_take: Duration::from_secs(20),
+        max_read: Duration::from_secs(20),
+        unread: Duration::from_millis(150),
         backoff: Duration::from_millis(5),
         stall: Duration::from_millis(80),
         silence: Duration::from_millis(80),
@@ -725,6 +1120,10 @@ mod tests {
             }
             self.off.store(true, Ordering::Relaxed);
         }
+    }
+
+    fn held(id: u64, stop: Sender<()>, thread: Option<JoinHandle<()>>, tape: Arc<Tape>) -> Active {
+        Active { id, claimed: true, by: Holder::default(), told: false, place: None, stop, thread, tape }
     }
 
     fn fake_take(script: &'static [Dev]) -> (Active, Arc<AtomicU32>) {
@@ -770,9 +1169,9 @@ mod tests {
         let tape = Tape::new();
         let thread = {
             let tape = tape.clone();
-            std::thread::spawn(move || run_take(&tape, rx, FAST, Arc::new(opener), |_| {}))
+            std::thread::spawn(move || { run_take(&tape, rx, FAST, Arc::new(opener), |_| {}); })
         };
-        (Active { id: 1, claimed: true, stop: tx, thread: Some(thread), tape }, opens)
+        (held(1, tx, Some(thread), tape), opens)
     }
 
     /// Hold the take until `v` is on its tape (or the test's patience ends), then end it.
@@ -822,10 +1221,7 @@ mod tests {
 
         // The same device closing at the END of a take: the samples come over anyway.
         let (tx, _rx) = mpsc::channel();
-        let stuck = Active {
-            id: 2, claimed: true, stop: tx, tape: Tape::new(),
-            thread: Some(std::thread::spawn(|| std::thread::sleep(NEVER))),
-        };
+        let stuck = held(2, tx, Some(std::thread::spawn(|| std::thread::sleep(NEVER))), Tape::new());
         Feed { tape: stuck.tape.clone(), turn: 0 }.push(&[0.5; 8], 1);
         let t = Instant::now();
         assert!(!stop_and_wait(&stuck, Duration::from_millis(50)));
@@ -856,17 +1252,251 @@ mod tests {
         assert!(tape.take_samples().is_empty());
     }
 
+    // ── Whose take, and how it is let go ────────────────────────────────────────────────────
+
+    const REF: &str = "vt_0123456789abcdef0123456789abcdef";
+
+    fn by(window: &str, owner: &str, page: &str) -> Holder {
+        Holder { window: Some(window.into()), owner: Some(owner.into()), page: Some(page.into()) }
+    }
+
+    /// A take on a fake input that plays `v`, under a number of its own.
+    fn playing(id: u64, v: f32) -> Active {
+        let script: &'static [Dev] = Box::leak(Box::new([Dev::Plays(v, 1_000)]));
+        let mut a = fake_take(script).0;
+        a.id = id;
+        a.claimed = false;
+        a
+    }
+
+    fn empty() -> Mutex<Takes> {
+        Mutex::new(Takes { open: None, shelf: Vec::new() })
+    }
+
+    fn wait_for(what: impl Fn() -> bool) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !what() {
+            assert!(Instant::now() < until, "never happened");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn on_tape(takes: &Mutex<Takes>, id: u64) -> usize {
+        takes.lock().unwrap().find(id).map_or(0, |a| a.tape.buf.lock().unwrap().samples.len())
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("dc-mic-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d.join("voice-notes").join("rest")
+    }
+
+    /// (at, samples) of every rest file in the folder, by ascending `at`.
+    fn rests(dir: &Path) -> Vec<(u64, Vec<f32>)> {
+        let mut out: Vec<_> = std::fs::read_dir(dir).map(|d| d.flatten().collect()).unwrap_or_else(|_| Vec::new())
+            .into_iter()
+            .map(|e: std::fs::DirEntry| {
+                let name = e.file_name().into_string().unwrap();
+                let b = std::fs::read(e.path()).unwrap();
+                let at = u64::from_le_bytes(b[8..16].try_into().unwrap());
+                assert_eq!(name, format!("{REF}.{at}.f32"));
+                (at, b[16..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect())
+            })
+            .collect();
+        out.sort_by_key(|(at, _)| *at);
+        out
+    }
+
+    /// (ended, from, samples) of a read's body.
+    fn decode(b: &[u8]) -> (bool, u64, Vec<f32>) {
+        (
+            b[16..20] != [0; 4],
+            u64::from_le_bytes(b[24..32].try_into().unwrap()),
+            b[32..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect(),
+        )
+    }
+
     #[test]
-    fn a_take_at_the_length_cap_does_not_swallow_the_next_press_and_keeps_its_samples() {
-        let finished = |id, claimed| Active {
-            id, claimed, stop: mpsc::channel().0, thread: None, tape: Tape::new(),
-        };
-        let mut slot = Some(finished(u64::MAX - 1, true));
-        Feed { tape: slot.as_ref().unwrap().tape.clone(), turn: 0 }.push(&[0.5; 8], 1);
-        assert!(!occupied(&mut slot) && slot.is_none());
-        assert_eq!(remove(u64::MAX - 1).expect("shelved").tape.take_samples().len(), 8);
-        let mut nobody = Some(finished(u64::MAX - 2, false));
-        assert!(!occupied(&mut nobody));
-        assert!(remove(u64::MAX - 2).is_none());
+    fn a_take_that_ended_does_not_swallow_the_next_press_and_keeps_its_samples() {
+        let t = empty();
+        let mut t = t.lock().unwrap();
+        // The length cap: its thread is over while it still sits in the open slot.
+        let capped = held(90, mpsc::channel().0, None, Tape::new());
+        Feed { tape: capped.tape.clone(), turn: 0 }.push(&[0.5; 8], 1);
+        t.open = Some(capped);
+        t.press("assistant", || playing(91, 0.1));
+        assert_eq!(t.open.as_ref().unwrap().id, 91);
+        assert_eq!(t.remove(90).expect("set aside").tape.take_samples().len(), 8);
+        // Nobody claimed 91: dropped, there is no page to read it.
+        t.set_aside();
+        assert!(t.remove(91).is_none());
+    }
+
+    #[test]
+    fn a_press_elsewhere_sets_a_take_aside_and_never_hands_it_over() {
+        let takes = empty();
+        let (a, _) = takes.lock().unwrap().begin(by("main", "A", "p1"), None, || playing(1, 0.25));
+        wait_for(|| on_tape(&takes, a) > 100);
+        let (b, since) = takes.lock().unwrap().begin(by("main", "B", "p1"), None, || playing(2, 0.5));
+        assert!(a != b && since == 0);
+        wait_for(|| on_tape(&takes, b) > 100);
+        // A's microphone is off, everything said until then is there, and nothing of it is B's.
+        wait_for(|| takes.lock().unwrap().find(a).unwrap().finished());
+        let (ended, _, of_a) = decode(&read_take(&takes, a, 0, 0, false, None).unwrap());
+        let (going, _, of_b) = decode(&read_take(&takes, b, 0, 0, false, None).unwrap());
+        assert!(ended && !going);
+        assert!(of_a.len() > 100 && of_a.iter().all(|v| *v == 0.25));
+        assert!(of_b.len() > 100 && of_b.iter().all(|v| *v == 0.5));
+        // A comes back: a new take, never its own ended one.
+        let (again, _) = takes.lock().unwrap().begin(by("main", "A", "p1"), None, || playing(3, 0.25));
+        assert_eq!(again, 3);
+    }
+
+    #[test]
+    fn the_hotkey_opens_its_own_take_beside_another_windows_and_keeps_the_notchs() {
+        let takes = empty();
+        takes.lock().unwrap().begin(by("main", "A", "p1"), None, || playing(1, 0.25));
+        takes.lock().unwrap().press("assistant", || playing(2, 0.5));
+        assert_eq!(takes.lock().unwrap().open.as_ref().unwrap().id, 2);
+        // The notch's composer claims the hotkey's take, with what was said since the press.
+        std::thread::sleep(Duration::from_millis(20));
+        let (id, since) = takes.lock().unwrap().begin(by("assistant", "N", "n1"), None, || playing(9, 0.0));
+        assert!(id == 2 && since >= 20);
+        // Its next press (a toggle's stop) changes nothing.
+        takes.lock().unwrap().press("assistant", || playing(3, 0.5));
+        assert_eq!(takes.lock().unwrap().open.as_ref().unwrap().id, 2);
+        // A page from before this has no owner: it gets the open take, as it always did.
+        let old = Holder { window: Some("main".into()), ..Holder::default() };
+        assert_eq!(takes.lock().unwrap().begin(old, None, || playing(4, 0.5)).0, 2);
+    }
+
+    #[test]
+    fn a_read_take_holds_only_what_the_store_has_not_confirmed() {
+        let takes = empty();
+        takes.lock().unwrap().begin(by("main", "A", "p1"), None, || playing(1, 0.25));
+        wait_for(|| on_tape(&takes, 1) > 500);
+        let place = |at| place_of(Some(REF.into()), Some(at));
+        let (_, from, got) = decode(&read_take(&takes, 1, 0, 0, false, place(0)).unwrap());
+        assert!(from == 0 && got.len() > 500);
+        // Confirmed up to 500: those go, nothing else does, and the place moves with them.
+        let (_, from, rest) = decode(&read_take(&takes, 1, 500, 500, false, place(16_000)).unwrap());
+        assert_eq!((from, takes.lock().unwrap().find(1).unwrap().tape.gone()), (500, 500));
+        assert!(rest.len() >= got.len() - 500);
+        assert_eq!(takes.lock().unwrap().find(1).unwrap().place, place(16_000));
+        // An older pair arriving late changes nothing.
+        read_take(&takes, 1, 500, 100, false, place(3_200)).unwrap();
+        assert_eq!(takes.lock().unwrap().find(1).unwrap().place, place(16_000));
+        // Stop: the recording is over and what it holds stays readable.
+        let (ended, _, last) = decode(&read_take(&takes, 1, 500, 500, true, None).unwrap());
+        assert!(ended && last.len() >= rest.len());
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(decode(&read_take(&takes, 1, 500, 500, false, None).unwrap()).2.len(), last.len());
+        assert!(read_take(&takes, 77, 0, 0, false, None).is_err());
+    }
+
+    /// Every way out, on a recording take and on a paused one with nothing left in it.
+    #[test]
+    fn letting_go_writes_every_sample_once_and_closes_the_microphone() {
+        type Way = fn(&Mutex<Takes>, Option<PathBuf>);
+        let ways: [(&str, Way); 4] = [
+            ("quit", |t, d| let_go_all(t, d, |_| true)),
+            ("window", |t, d| let_go_all(t, d, |a| a.by.window.as_deref() == Some("main"))),
+            ("reload", |t, d| let_go_all(t, d, |a| a.by.window.as_deref() == Some("main") && a.by.page.as_deref() != Some("p2"))),
+            ("quiet", |t, d| page_went_quiet(t, d, 1)),
+        ];
+        for (tag, way) in ways {
+            let dir = scratch(tag);
+            let takes = empty();
+            takes.lock().unwrap().begin(by("main", "A", "p1"), None, || playing(1, 0.25));
+            wait_for(|| on_tape(&takes, 1) > 300);
+            read_take(&takes, 1, 200, 200, false, place_of(Some(REF.into()), Some(6_400))).unwrap();
+            let tape = takes.lock().unwrap().find(1).unwrap().tape.clone();
+            way(&takes, Some(dir.clone()));
+            let got = rests(&dir);
+            assert_eq!(got.len(), 1, "{tag}");
+            assert_eq!(got[0].0, 6_400, "{tag}");
+            assert_eq!(got[0].1, *tape.buf.lock().unwrap().samples, "{tag}");
+            assert!(got[0].1.len() >= 100 && takes.lock().unwrap().find(1).is_none(), "{tag}");
+            // Nothing is written on the tape once it was let go.
+            let n = tape.buf.lock().unwrap().samples.len();
+            std::thread::sleep(Duration::from_millis(20));
+            assert_eq!(tape.buf.lock().unwrap().samples.len(), n, "{tag}");
+
+            // Paused, all of it confirmed: the entry is still there, and its empty rest is the release.
+            let (id, _) = takes.lock().unwrap().begin(by("main", "A", "p1"), None, || playing(1, 0.25));
+            wait_for(|| on_tape(&takes, id) > 50);
+            let (_, _, all) = decode(&read_take(&takes, id, 0, 0, true, None).unwrap());
+            let n = all.len() as u64;
+            read_take(&takes, id, n, n, false, place_of(Some(REF.into()), Some(64_000))).unwrap();
+            assert_eq!(on_tape(&takes, id), 0);
+            way(&takes, Some(dir.clone()));
+            assert_eq!(rests(&dir).last().unwrap(), &(64_000, vec![]), "{tag}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode(&dir), 0o700);
+                assert_eq!(mode(&dir.join(format!("{REF}.6400.f32"))), 0o600);
+            }
+            let _ = std::fs::remove_dir_all(dir.parent().unwrap().parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn another_page_or_window_going_away_leaves_a_take_alone() {
+        let dir = scratch("alone");
+        let takes = empty();
+        takes.lock().unwrap().begin(by("main", "A", "p1"), place_of(Some(REF.into()), Some(0)), || playing(1, 0.25));
+        let_go_all(&takes, Some(dir.clone()), |a| a.by.window.as_deref() == Some("other"));
+        let_go_all(&takes, Some(dir.clone()), |a| a.by.page.as_deref() != Some("p1"));
+        assert!(takes.lock().unwrap().find(1).unwrap().recording() && !dir.exists());
+    }
+
+    #[test]
+    fn a_take_nobody_reads_any_more_ends_by_itself_and_one_never_read_does_not() {
+        let (a, _) = fake_take(&[Dev::Plays(0.5, 1_000)]);
+        a.tape.read_ms.store(0, Ordering::Relaxed);
+        wait_for(|| a.finished());
+        assert!(a.tape.started.elapsed() < FAST.max_take);
+        let (b, _) = fake_take(&[Dev::Plays(0.5, 1_000)]);
+        std::thread::sleep(FAST.unread * 2);
+        assert!(!b.finished());
+    }
+
+    #[test]
+    fn a_rest_that_cannot_be_written_is_kept_and_a_bad_ref_or_a_link_is_never_followed() {
+        assert!(valid_take(REF));
+        for bad in ["", "vt_", "vt_../../../etc/passwd", "vt_0123456789ABCDEF0123456789abcdef", &REF[1..]] {
+            assert!(!valid_take(bad), "{bad}");
+        }
+        let takes = empty();
+        takes.lock().unwrap().begin(by("main", "A", "p1"), place_of(Some(REF.into()), Some(0)), || playing(1, 0.25));
+        wait_for(|| on_tape(&takes, 1) > 50);
+        #[cfg(unix)]
+        {
+            let dir = scratch("link");
+            let elsewhere = dir.parent().unwrap().parent().unwrap().join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+            let_go_all(&takes, Some(dir.clone()), |_| true);
+            assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+            // Still here, with its samples and its microphone off, for the next way out.
+            assert!(on_tape(&takes, 1) > 50);
+            assert!(!takes.lock().unwrap().find(1).unwrap().recording());
+            let _ = std::fs::remove_dir_all(dir.parent().unwrap().parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn the_take_keeps_its_rate_after_its_first_samples_were_forgotten() {
+        let tape = Tape::new();
+        let first = Feed { tape: tape.clone(), turn: tape.next_turn() };
+        first.set_rate(48_000);
+        first.push(&[0.5; 48], 1);
+        tape.forget(48);
+        let second = Feed { tape: tape.clone(), turn: tape.next_turn() };
+        second.set_rate(16_000);
+        assert_eq!(tape.rate.load(Ordering::Relaxed), 48_000);
     }
 }

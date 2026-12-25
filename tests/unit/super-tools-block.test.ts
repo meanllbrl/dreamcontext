@@ -249,6 +249,7 @@ describe('every Super briefing carries the Threads rule and the active channel l
       expect(b).toContain('dreamcontext threads post "<title>" --body "…" [--channel <id>] [--kind report|announcement|needs-yes|routine] [--priority]');
       expect(b).toContain('dreamcontext threads reply <ref> "…"');
       expect(b).toContain('a decision that needs his yes');
+      expect(b).toContain('its body ends with two lines, `Yes: <what happens>` then `No: <what happens>`');
       expect(b).toContain('Never: progress, "nothing new", a question already on his agenda card, a duplicate');
       expect(b).toContain('No count caps.');
       expect(b).toContain('--priority only for: needs his yes, something broke in production or money, a deadline today.');

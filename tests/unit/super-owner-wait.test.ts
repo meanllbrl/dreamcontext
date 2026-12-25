@@ -31,20 +31,20 @@ vi.hoisted(() => {
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
+import { noteHeavyStep,
   BACKGROUND_SILENT_MS, _resetChatRegistry, dropOwnerWait, getChat, onOwnerWaitChange, openBackground, parkBackgroundCount, persistentBackground, registerChat, type ChatHandle,
 } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, sanitizeSuperState } from '../../src/lib/super/store.js';
 import { DONE_SETTLE_MS, STALE_SWEEP_MS, emptySuperState, type SuperState } from '../../src/lib/super/types.js';
 import {
-  BACKGROUND_DONE_LINE, BACKGROUND_WAKE_MS, CUT_LINE, backgroundBusy, openShellCount, OWNER_WAIT_LINE, noteChatStarted, noteChildEnding, setCutChildResumer, _resetSuperInbox, _superInboxDrained, attachSuperInbox,
+  BACKGROUND_DONE_LINE, BACKGROUND_WAKE_MS, CUT_LINE, STEP_LEFT_LINE, PARKED_LINE, PARKED_STEP_LINE, backgroundBusy, openShellCount, OWNER_WAIT_LINE, noteChatStarted, noteChildEnding, setCutChildResumer, _resetSuperInbox, _superInboxDrained, attachSuperInbox,
   noteChildParking, reconcileRows, startSuperInbox, superQueueHead, superTurnEnded, syncOwnerDraft, writeSuper, type SuperEventFrame, type SuperInbox,
 } from '../../src/lib/super/inbox.js';
 import { _resetSuperSends, answeredBy, noteSuperSend, ownerCardsIn, refusalWait, refusalWaitId, stalledWait } from '../../src/lib/super/owner-wait.js';
 import { resetWindowControl } from '../../src/lib/window-control.js';
 import { superBriefing } from '../../src/server/chat-modes.js';
 import { ToWire } from '../../src/lib/t3-bridge/to-wire.js';
-import { BACKGROUND_CUT_TEXT, readOutbox } from '../../src/lib/super/outbox.js';
+import { BACKGROUND_CUT_TEXT, STEP_LEFT_TEXT, readOutbox } from '../../src/lib/super/outbox.js';
 import { buildRunReport } from '../../dashboard/src/components/sleepy/chat/runReport.js';
 import { buildSubmitMarkdown } from '../../dashboard/src/lib/checklistMarkdown.js';
 import { secretReceipt } from '../../src/lib/env-secrets.js';
@@ -448,6 +448,24 @@ describe('a child waiting on the owner is never done', { timeout: 60_000 }, () =
     expect(delivered.map((d) => d.text).join('\n')).not.toMatch(/event=gone/);
   });
 
+  it('review: PARKED with a card open AND a heavy step: the event names the step and asks for a resume, the child is told', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    say(hs[0], fence(RUN));
+    hs[0].observe({ type: 'result' });
+    await drain();
+    noteChildParking('c1', { reason: 'memory-critical', step: { id: 'hmy0o578bkiepae', what: 'npm run install:cut' } });
+    hs[0].exited();
+    await advance(60_000);
+    expect((await ofKind('owner', 'c1')).filter((q) => q.state !== 'done')).toHaveLength(1);
+    expect(await ofKind('gone', 'c1')).toHaveLength(0);
+    const text = delivered.map((d) => d.text).join('\n');
+    expect(text).toMatch(/child=c1 event=parked wait=run stopped=low-memory heavy=hmy0o578bkiepae/);
+    expect(text).toContain('Its heavy step: npm run install:cut');
+    expect(text).toContain(PARKED_STEP_LINE);
+    expect(text).not.toContain(PARKED_LINE);
+    expect((await readOutbox(root)).some((i) => i.child === 'c1' && i.text === STEP_LEFT_TEXT)).toBe(true);
+  });
+
   // Owner 15 Nov (kart-alta-yapisma-2): a gone child's ▶ Run stood live in Waiting on you after
   // the work was done in another session. A REAL exit leaves nobody to take the result: the card
   // is withdrawn (its record closes `dropped`) and nothing counts it; only a park keeps it (K2).
@@ -613,6 +631,21 @@ describe('a child whose turn ended with shells still open is done, and says so (
     expect(getChat('w2')?.wakeOwedAt).toBeUndefined();
   });
 
+  it('the registry: a shell the server had stopped owes no turn; one past its time limit still does', () => {
+    const h = reg('w3');
+    h.userSent('go');
+    const tasks = [{ task_id: 'b1', task_type: 'local_bash', description: 'Start server' }, { task_id: 'b2', task_type: 'local_bash', description: 'Run tests' }];
+    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks });
+    h.observe({ type: 'result' });
+    h.stopAsked('b1');
+    h.observe({ type: 'system', subtype: 'task_notification', task_id: 'b1', status: 'stopped' });
+    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: tasks.slice(1) });
+    expect(getChat('w3')?.wakeOwedAt).toBeUndefined();
+    h.observe({ type: 'system', subtype: 'task_notification', task_id: 'b2', status: 'stopped', summary: 'Background command "Run tests" was stopped after reaching its background time limit' });
+    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+    expect(getChat('w3')?.wakeOwedAt).toBeDefined();
+  });
+
   it('openBackground: a shell silent for BACKGROUND_SILENT_MS, a server and a stopped one never count; an agent always does', () => {
     const now = Date.parse('2026-12-03T19:00:00Z');
     const at = (ms: number) => new Date(now - ms).toISOString();
@@ -769,6 +802,60 @@ describe('a child whose turn ended with shells still open is done, and says so (
     expect(text).toMatch(/child=c1 event=gone background=cut/);
     expect(text).not.toMatch(/child=c1 event=gone[^\n]*awaited=owner/);
     expect(text).toContain(CUT_LINE);
+  });
+
+  // Field 2026-12-24: three children parked over a heavy step came to the Super as a bare `gone`.
+  it('parked over a heavy step: the gone says why and which step, is no result, and the child hears it on its return', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    await writeSuper(root, (s) => { s.children.c1.awaited = true; });
+    say(hs[0], 'Testler sırada, bitince commit atacağım.');
+    hs[0].observe({ type: 'result' });
+    await advance(60_000);
+    expect((await state()).children.c1.row).toBe('done');
+    noteChildParking('c1', { reason: 'memory-critical', step: { id: 'hmy0o578bkiepae', what: 'npm run install:cut' } });
+    hs[0].exited();
+    await advance(60_000);
+    const gone = await ofKind('gone', 'c1');
+    expect(gone).toHaveLength(1);
+    expect(gone[0].stopped).toEqual({ why: 'low-memory', step: { id: 'hmy0o578bkiepae', what: 'npm run install:cut' } });
+    expect(gone[0].afterDone).toBeUndefined();
+    const text = delivered.map((d) => d.text).join('\n');
+    expect(text).toMatch(/child=c1 event=gone stopped=low-memory heavy=hmy0o578bkiepae/);
+    expect(text).not.toMatch(/child=c1 event=gone[^\n]*awaited=owner/);
+    expect(text).toContain('Its heavy step: npm run install:cut');
+    expect(text).toContain(STEP_LEFT_LINE);
+    expect((await state()).children.c1.awaited).toBe(true);
+    expect((await readOutbox(root)).some((i) => i.child === 'c1' && i.text === STEP_LEFT_TEXT)).toBe(true);
+  });
+
+  it('review: over a silent heavy step, another task\'s wake turn is no plain done', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    const roster = (...ids: string[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks: ids.map((id) => ({ task_id: id, task_type: id === 'rev' ? 'local_agent' : 'local_bash', description: id === 'rev' ? 'Reviewer' : 'Wait for the suite' })) });
+    hs[0].observe(roster('w', 'rev'));
+    // Past the silence bar; the sweep saw the step a moment ago.
+    await advance(11 * 60_000, 30_000);
+    noteHeavyStep('c1', { at: Date.now(), id: 'hmy0o578bkiepae', shells: [['dreamcontext builder heavy --wait hmy0o578bkiepae']] });
+    hs[0].observe(roster('w'));
+    say(hs[0], 'Review passed, waiting for the suite.');
+    hs[0].observe({ type: 'result' });
+    await advance(30_000);
+    const text = delivered.map((d) => d.text).join('\n');
+    for (const line of text.split('\n').filter((l) => /child=c1 event=done/.test(l))) expect(line).toContain('background=1');
+    expect(openShellCount(getChat('c1'))).toBe(1);
+  });
+
+  it('parked idle with no heavy step: the reason only, and a finished child stays finished', async () => {
+    const { hs, delivered } = await boot(['c1']);
+    say(hs[0], 'Bitti.');
+    hs[0].observe({ type: 'result' });
+    await advance(60_000);
+    noteChildParking('c1', { reason: 'super-done', step: null });
+    hs[0].exited();
+    await advance(60_000);
+    const gone = await ofKind('gone', 'c1');
+    expect(gone).toHaveLength(1);
+    expect(gone[0]).toMatchObject({ stopped: { why: 'idle' }, afterDone: true });
+    expect(delivered.map((d) => d.text).join('\n')).not.toContain(STEP_LEFT_LINE);
   });
 
   it('review 2026-11-23: the owner closing the tab (its end frame) is never a cut, whatever still ran', async () => {

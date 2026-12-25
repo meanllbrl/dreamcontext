@@ -65,6 +65,20 @@ describe('chat client takeover (AC8)', () => {
     s.dispose();
   });
 
+  it('a chat joined before the phone read its roster reconnects, and says it runs, on the settings told to it after', async () => {
+    const s = await open(true, '1');
+    FakeWebSocket.all[0].open();
+    s.adoptLaunch({ bypass: true, mode: 'develop', agent: 'doc', model: 'opus', effort: 'medium', account: 'acc-2' });
+    expect(s).toMatchObject({ bypass: true, mode: 'develop', agent: 'doc', model: 'opus', effort: 'medium', accountId: 'acc-2' });
+    expect(FakeWebSocket.all).toHaveLength(1); // the running process is not touched
+    FakeWebSocket.all[0].drop(1006);
+    await vi.advanceTimersByTimeAsync(1100);
+    const q = new URL(FakeWebSocket.all[1].url).searchParams;
+    expect(Object.fromEntries(['bypass', 'mode', 'chatAgent', 'model', 'effort', 'account', 'reattach'].map((k) => [k, q.get(k)])))
+      .toEqual({ bypass: '1', mode: 'develop', chatAgent: 'doc', model: 'opus', effort: 'medium', account: 'acc-2', reattach: 'passive' });
+    s.dispose();
+  });
+
   it('a 4409 never shuts the screen out: no banner, the pane stays usable and reconnects passively', async () => {
     const s = await open(false);
     FakeWebSocket.all[0].open();

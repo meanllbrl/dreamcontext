@@ -44,6 +44,8 @@ export function agentPictureFile(contextRoot: string, target: AgentTarget): stri
 export interface SessionSpeaker {
   who: 'super' | 'member';
   name: string;
+  /** The member's slug; absent for the project's main agent. */
+  slug?: string;
 }
 
 export function sessionSpeaker(sessionId: string): SessionSpeaker | null {
@@ -53,7 +55,7 @@ export function sessionSpeaker(sessionId: string): SessionSpeaker | null {
   if (slug) {
     let title: string | null = null;
     try { title = getAgent(ref.root, slug)?.title ?? null; } catch { title = null; }
-    return { who: 'member', name: agentDisplayName({ target: slug, memberName: title, projectName: '' }) };
+    return { who: 'member', slug, name: agentDisplayName({ target: slug, memberName: title, projectName: '' }) };
   }
   let project = '';
   try { project = superVaultName(ref.root); } catch { project = ''; }

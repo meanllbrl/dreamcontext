@@ -739,7 +739,7 @@ function launchTool(deps: SessionDeps, args: string[], o: { cwd: string; env: No
  */
 export function builderResultDoc(r: NeutralResult, adapter: Pick<AgentAdapter, 'id' | 'label' | 'vendor'>): Record<string, unknown> {
   const ok = outcomeOk(r.outcome);
-  const reason = ok ? '' : outcomeReason(r.outcome, adapter, r.fallback ?? null);
+  const reason = ok ? '' : outcomeReason(r.outcome, adapter, r.fallback ?? null, 'tr');
   // `usage limit` is what the lane state reads as paused (a limit), whatever the wording.
   const text = ok ? r.text : `${r.outcome.kind === 'limit' ? 'usage limit: ' : ''}${reason}${r.text ? `\n\n${r.text}` : ''}`;
   return {

@@ -11,10 +11,12 @@
  *     super agent itself waits on is answered on the Mac, never by a tunnel socket), the inbox's
  *     `super_event` chips, and the owner's words typed on another surface (`owner_echo`). Never a
  *     `super_command`, `window_command` or `super_state`: the window's channel is not fanned out.
- *   • IN: ONLY a `user` text frame (the owner chatting). An answer, an interrupt, a model, mode or
- *     effort switch, a rewind, any `*_command_result`, and a slash command (`/effort`, `/model`…
- *     ride the text path into the CLI) are dropped here, so the phone can talk to the Super Agent
- *     and never drive it. Its text joins the SAME path the desktop's does, so the inbox's hold
+ *   • IN: a `user` text frame (the owner chatting) and his two Stops: `interrupt` (the running
+ *     turn) and `stopTask` (one background command), which only ever end work (2026-12-24, both
+ *     buttons stood on the phone and did nothing). An answer, a model, mode or effort switch, a
+ *     rewind, any `*_command_result`, and a slash command (`/effort`, `/model`… ride the text path
+ *     into the CLI) are dropped here, so the phone can talk to the Super Agent and stop it, and
+ *     never steer what it may do. Its text joins the SAME path the desktop's does, so the inbox's hold
  *     (D8) orders both surfaces' messages as one queue.
  *   • LIFETIME: one mirror per device (a reconnect replaces the half-open socket it left behind),
  *     pinged like the holder (a socket that misses a pong is terminated), at most
@@ -27,9 +29,12 @@
 
 import { getAgent } from '../agents/store.js';
 import { appPongFrame } from '../handsfree/mac/contract.js';
+import { lateRound } from '../handsfree/mac/late-round.js';
+import { plainSay, repeatedSay } from '../handsfree/mac/said.js';
 import { getAutomation } from '../automations/store.js';
 import { OWNER_WAIT_KINDS } from './owner-wait.js';
 import { cleanPadRefs } from './pad.js';
+import type { WhereAt, WhereTarget } from './where.js';
 import { shownQuestion } from './question-text.js';
 import { MAX_DIGEST_PAD_REFS } from './types.js';
 import { ownerBrief } from './owner-brief.js';
@@ -63,8 +68,8 @@ export const MIRROR_PING_MS = 25_000;
 export interface MirrorOpts<D> {
   /** Is this device still signed in? Asked on every frame the mirror sends up. */
   valid: (device: D) => boolean;
-  /** The owner's text from the phone, handed to the chat's own owner path (a raw `user` frame).
-   *  Unused by a read-only set. */
+  /** The owner's text from the phone, handed to the chat's own owner path (a raw `user` frame),
+   *  or one of his Stops ({@link mirrorStopFrame}). Unused by a read-only set. */
   onOwnerFrame?: (raw: string) => void;
   /** WATCH-ONLY (a Super Agent child on a remote screen, hands-free sekmeler D6): no inbound
    *  handler is attached at all, so no text, answer or permission response from the socket
@@ -74,6 +79,8 @@ export interface MirrorOpts<D> {
   holder: () => MirrorSocket | null;
   /** Which device a mirror belongs to (one mirror per device). */
   key: (device: D) => string;
+  /** Which page load a socket came from. A page picks between its own two sockets itself. */
+  page?: (ws: MirrorSocket) => string | undefined;
   /** Ping interval (tests shorten it). */
   pingMs?: number;
 }
@@ -83,14 +90,14 @@ interface Mirror<D> { ws: MirrorSocket; device: D; waiting: boolean }
 /** The one frame a mirror may send up, read: its text, and, when the phone's Composer marked it as
  *  a draft he typed (`typed: true`), his own words (`own`, learning loop C3) under the same cap.
  *  Null for anything else. */
-export function mirrorOwnerFrame(raw: Buffer | string): { text: string; own?: string } | null {
+export function mirrorOwnerFrame(raw: Buffer | string): { text: string; own?: string; sayId?: string; again?: true } | null {
   const str = typeof raw === 'string' ? raw : raw.toString('utf-8');
   // Room for the text and its `own` beside it, each under MIRROR_MAX_TEXT.
   if (str.length > 2 * MIRROR_MAX_TEXT + 400) return null;
   let msg: unknown;
   try { msg = JSON.parse(str); } catch { return null; }
   if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return null;
-  const m = msg as { type?: unknown; text?: unknown; typed?: unknown; own?: unknown };
+  const m = msg as { type?: unknown; text?: unknown; typed?: unknown; own?: unknown; sayId?: unknown; again?: unknown };
   if (m.type !== 'user' || typeof m.text !== 'string') return null;
   const text = m.text;
   // A slash command is not chat: `/effort`, `/model` and the like are run by the CLI itself.
@@ -98,7 +105,7 @@ export function mirrorOwnerFrame(raw: Buffer | string): { text: string; own?: st
   if (!text.trim() || text.length > MIRROR_MAX_TEXT) return null;
   const own = m.typed === true && typeof m.own === 'string' && m.own.trim() && m.own.length <= MIRROR_MAX_TEXT && !m.own.trimStart().startsWith('/')
     ? m.own : undefined;
-  return own ? { text, own } : { text };
+  return { text, ...(own ? { own } : {}), ...(typeof m.sayId === 'string' && m.sayId.length <= 64 ? { sayId: m.sayId, ...(m.again === true ? { again: true as const } : {}) } : {}) };
 }
 
 /** The text of the one frame a mirror may send up, or null. */
@@ -107,8 +114,22 @@ export function mirrorOwnerText(raw: Buffer | string): string | null {
 }
 
 /** The `user` frame a mirror hands the chat: rebuilt from what was read, the mark kept. */
-export function mirrorUserFrame(read: { text: string; own?: string }): string {
-  return JSON.stringify({ type: 'user', text: read.text, ...(read.own ? { typed: true, own: read.own } : {}) });
+export function mirrorUserFrame(read: { text: string; own?: string; sayId?: string; again?: true }): string {
+  return JSON.stringify({ type: 'user', text: read.text, ...(read.own ? { typed: true, own: read.own } : {}), ...(read.sayId ? { sayId: read.sayId } : {}), ...(read.again ? { again: true } : {}) });
+}
+
+/** A Stop from the phone, rebuilt with its own fields only: the running turn's `interrupt`, or one
+ *  background command's `stopTask` (the chat checks the id's charset). Null for anything else. */
+export function mirrorStopFrame(raw: Buffer | string): string | null {
+  const str = typeof raw === 'string' ? raw : raw.toString('utf-8');
+  if (str.length > 400) return null;
+  let msg: unknown;
+  try { msg = JSON.parse(str); } catch { return null; }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return null;
+  const m = msg as { type?: unknown; taskId?: unknown };
+  if (m.type === 'interrupt') return JSON.stringify({ type: 'interrupt' });
+  if (m.type === 'stopTask' && typeof m.taskId === 'string' && m.taskId) return JSON.stringify({ type: 'stopTask', taskId: m.taskId });
+  return null;
 }
 
 /** Does a stdout line go to a mirror? Everything but the CLI's own prompts. */
@@ -178,14 +199,26 @@ export class MirrorSet<D> {
     return this.mirrors.size < MAX_MIRRORS || [...this.mirrors].some((m) => this.opts.key(m.device) === k);
   }
 
-  /** Join `ws` as a mirror owned by `device`, replacing that device's earlier one. False when
-   *  the set is full of other devices (the caller refuses). */
+  /** Join `ws` as a mirror owned by `device`, replacing that device's earlier one. The SAME page's
+   *  earlier one goes only on the new one's first frame: until then the page may still write into
+   *  it, and words written into a dropped mirror are lost. False when the set is full of other
+   *  devices (the caller refuses). */
   add(ws: MirrorSocket, device: D): boolean {
     if (!this.room(device)) return false;
     const k = this.opts.key(device);
-    for (const old of [...this.mirrors]) if (this.opts.key(old.device) === k) this.drop(old, MIRROR_CLOSE_REPLACED, 'replaced');
+    const page = this.opts.page?.(ws);
+    const own: Mirror<D>[] = [];
+    for (const old of [...this.mirrors]) {
+      if (this.opts.key(old.device) !== k) continue;
+      if (page && this.opts.page?.(old.ws) === page) own.push(old); else this.drop(old, MIRROR_CLOSE_REPLACED, 'replaced');
+    }
     const m: Mirror<D> = { ws, device, waiting: false };
     this.mirrors.add(m);
+    if (own.length) {
+      ws.on('message', () => {
+        for (const old of own.splice(0)) if (this.mirrors.has(m) && this.mirrors.has(old)) this.drop(old, MIRROR_CLOSE_REPLACED, 'replaced');
+      });
+    }
     const gone = (): void => { this.mirrors.delete(m); this.idle(); };
     ws.on('close', gone);
     ws.on('error', gone);
@@ -203,7 +236,11 @@ export class MirrorSet<D> {
       if (!this.mirrors.has(m)) return;
       if (pongFor(raw)) return;
       if (!this.opts.valid(device)) { this.drop(m, MIRROR_CLOSE_REVOKED, 'device signed out'); return; }
-      const read = mirrorOwnerFrame(raw);
+      const stop = mirrorStopFrame(raw);
+      if (stop) { this.opts.onOwnerFrame?.(stop); return; }
+      const again = repeatedSay(raw);
+      if (again) { safeSend(ws, again); return; }
+      const read = mirrorOwnerFrame(plainSay(raw));
       if (read === null) return;
       // Echoed to the holder and the other mirrors BEFORE the chat sees it, so every surface
       // shows the owner's words in the order they were typed.
@@ -261,8 +298,12 @@ export class MirrorSet<D> {
    *  socket — the phone locked without a FIN — must not hold a device's place for hours). */
   private arm(): void {
     if (this.pingTimer) return;
+    const every = this.opts.pingMs ?? MIRROR_PING_MS;
+    const isLate = lateRound(() => every);
     this.pingTimer = setInterval(() => {
+      const late = isLate();
       for (const m of [...this.mirrors]) {
+        if (m.waiting && late) continue;
         if (m.waiting) {
           this.mirrors.delete(m);
           try { m.ws.terminate?.(); } catch { /* gone */ }
@@ -272,7 +313,7 @@ export class MirrorSet<D> {
         try { m.ws.ping?.(); } catch { /* closing */ }
       }
       this.idle();
-    }, this.opts.pingMs ?? MIRROR_PING_MS);
+    }, every);
     this.pingTimer.unref?.();
   }
 
@@ -475,7 +516,7 @@ export const DIGEST_MAX_OWED_GIST = 160;
 
 /** The slice of the super record a digest reads (`SuperState` satisfies it). */
 export interface SuperDigestSource {
-  pad?: ReadonlyArray<{ id: string; section: string; text: string; at: number; for?: string; by?: 'auto' | 'owner'; bornAt?: number; stage?: string; author?: 'owner'; refs?: ReadonlyArray<{ ref: string; at: number }> }>;
+  pad?: ReadonlyArray<{ id: string; section: string; text: string; at: number; for?: string; by?: 'auto' | 'owner'; bornAt?: number; stage?: string; author?: 'owner'; refs?: ReadonlyArray<{ ref: string; at: number }>; left?: string; toldAt?: number; askedAt?: number }>;
   queue: ReadonlyArray<{
     id: string; kind: string; state: string; createdAt: number; sessionId: string; ownerText?: string; direct?: true; workOrigin?: string; toSuper?: true; member?: string; of?: string;
     /** A team job's item: the job id (ajanda-filtre C5: a team row's key names no child). */
@@ -493,9 +534,9 @@ export interface SuperDigestSource {
   /** A member Super's main-origin turns (plan-r10 1); absent = none. */
   mainBatches?: readonly string[];
   containers: ReadonlyArray<{ kind: string; ref: string; title?: string }>;
-  children: Readonly<Record<string, { brief: string; startedAt: number; workOrigin?: string }>>;
+  children: Readonly<Record<string, { brief: string; startedAt: number; workOrigin?: string; step?: string; row?: string; endedAt?: number; finishedAt?: number }>>;
   /** What the Super still owes him (owed.ts); absent = none. */
-  owed?: ReadonlyArray<{ id: string; kind: string; ref: string; seq: number; at: number; gist: string; nudges: number; parked?: 'stop' | 'limit'; parkedAt?: number; closed?: unknown; child?: string }>;
+  owed?: ReadonlyArray<{ id: string; kind: string; ref: string; seq: number; at: number; gist: string; nudges: number; parked?: 'stop' | 'limit'; parkedAt?: number; closed?: unknown; child?: string; target?: WhereTarget; where?: WhereAt; unchecked?: string }>;
   /** Rows he put in Later (later.ts); only main's record holds any. Absent = none. */
   later?: ReadonlyArray<{ key: string; until: number; at: number }>;
   /** A member Super's record: never any Later. */
@@ -514,7 +555,9 @@ export interface SuperDigest {
    *  way the desktop does (pad.ts: the owner's own move stays, a linked line is not stale). */
   pad: Array<{ id: string; section: string; text: string; at: number; for?: string; by?: 'auto' | 'owner'; bornAt?: number; stage?: 'todo' | 'almost'; author?: 'owner';
     /** The owner messages that moved the line (ajanda-filtre C1): the newest MAX_DIGEST_PAD_REFS. */
-    refs?: Array<{ ref: string; at: number }> }>;
+    refs?: Array<{ ref: string; at: number }>;
+    /** What is left of a line whose job ended; when the Super was first asked about the line. */
+    left?: string; askedAt?: number }>;
   /** What waits on the owner (`needsOwner`) and the questions queued behind an open one. `text`
    *  is the item's `ownerText` (an `owner` item's is the child's card: untrusted plain text),
    *  '' on a permission. */
@@ -544,7 +587,9 @@ export interface SuperDigest {
    *  phone only reads them: no drop door is there. */
   owed: Array<{ id: string; kind: 'msg' | 'result' | 'step' | 'room'; ref: string; seq: number; at: number; gist: string; nudges: number; parked?: 'stop' | 'limit'; parkedAt?: number;
     /** A result's job (ajanda-filtre C5: the owed row's thread). */
-    child?: string }>;
+    child?: string;
+    /** A last step: where he wants it, where it stands, what nobody looked at, the job on it now. */
+    target?: WhereTarget; where?: WhereAt; unchecked?: string; runs?: string }>;
   /** The rows in Later now (task bekleyen-sonra C5): the phone leaves the pad lines among them out
    *  of Waiting (queue rows are left out here already). Soonest back first. */
   later: Array<{ key: string; until: number }>;
@@ -608,6 +653,8 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
       ...(typeof p.bornAt === 'number' && Number.isFinite(p.bornAt) ? { bornAt: p.bornAt } : {}),
       ...(p.stage === 'todo' || p.stage === 'almost' ? { stage: p.stage as 'todo' | 'almost' } : {}),
       ...(p.author === 'owner' ? { author: 'owner' as const } : {}),
+      ...(p.section === 'now' && p.left ? { left: digestText(p.left, DIGEST_MAX_PAD_TEXT) } : {}),
+      ...(p.section === 'now' && typeof (p.askedAt ?? p.toldAt) === 'number' ? { askedAt: p.askedAt ?? p.toldAt } : {}),
       ...(digestRefs(p.refs) ? { refs: digestRefs(p.refs) } : {}),
     }))
     .filter((p) => p.id && p.text);
@@ -659,10 +706,14 @@ export function superDigest(state: SuperDigestSource, opts: { titles?: DigestTit
     const name = childDigestName(state, sid);
     if (name) names[sid] = name;
   }
+  // The job started for a last step and still on it (the phone's record carries no children).
+  const stepRuns = (d: { id: string; child?: string }) => Object.entries(state.children).find(([sid, c]) => (c.step === d.id || sid === d.child)
+    && c.endedAt === undefined && (c.row ? c.row !== 'done' && c.row !== 'gone' : c.finishedAt === undefined))?.[0];
   const owed = (state.owed ?? []).filter((d) => d.closed === undefined && (d.kind === 'msg' || d.kind === 'result' || d.kind === 'step' || d.kind === 'room')).slice(-DIGEST_MAX_OWED).map((d) => ({
     id: digestText(d.id, 12), kind: d.kind as 'msg' | 'result' | 'step' | 'room', ref: digestText(d.ref, 6), seq: d.seq, at: d.at, gist: digestText(d.gist, DIGEST_MAX_OWED_GIST), nudges: d.nudges,
     ...(d.parked === 'stop' || d.parked === 'limit' ? { parked: d.parked, ...(typeof d.parkedAt === 'number' ? { parkedAt: d.parkedAt } : {}) } : {}),
     ...(typeof d.child === 'string' && d.child ? { child: digestText(d.child, 80) } : {}),
+    ...(d.kind === 'step' ? { ...(d.target ? { target: d.target } : {}), ...(d.where ? { where: d.where } : {}), ...(d.unchecked ? { unchecked: digestText(d.unchecked, DIGEST_MAX_PAD_TEXT) } : {}), ...(stepRuns(d) ? { runs: stepRuns(d) } : {}) } : {}),
   }));
   const body = { pad, waiting, ownerBatches, mainBatches, names, owed, later: laterRows };
   return { ...body, key: fnv(JSON.stringify(body)) };

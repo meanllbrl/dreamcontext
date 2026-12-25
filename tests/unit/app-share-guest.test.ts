@@ -253,7 +253,7 @@ describe('runtime lease and the owner stop (C9)', () => {
     // The kind reads the record from the registry on every request, as the owner's Stop writes it.
     updateApp(home, rec.projectRoot, rec.slug, { stoppedByOwner: true });
     try {
-      const r = await viaTunnel(share, 'GET', '/', { cookie, accept: 'text/html' });
+      const r = await viaTunnel(share, 'GET', '/', { cookie, accept: 'text/html', 'accept-language': 'tr-TR' });
       expect(r.status).toBe(503);
       expect(r.body).toContain('Durduruldu');
     } finally {

@@ -314,8 +314,8 @@ async function main() {
     await page.keyboard.type('5321234567', { delay: 40 });
     await page.waitForTimeout(400);
     await page.keyboard.press('Enter');
-    const loggedIn = await until(async () => /Hesabım|Hoş geldin/.test(await pic.getAttribute('alt') ?? ''), 15000);
-    ok('the owner\'s click, typing and Enter in the Browser tab log him in there', loggedIn, await pic.getAttribute('alt'));
+    const loggedIn = await until(async () => /Hesabım|Hoş geldin/.test(await pic.getAttribute('aria-label') ?? ''), 15000);
+    ok('the owner\'s click, typing and Enter in the Browser tab log him in there', loggedIn, await pic.getAttribute('aria-label'));
     await send('tamam girdim');
     ok('the agent\'s next step in the same browser sees the login', await until(async () => (await paneText()).includes('LOGGED-IN-SEEN'), 30000), (await paneText()).slice(-400));
     await page.waitForTimeout(1500);

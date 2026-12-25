@@ -172,6 +172,9 @@ export interface ChatEntry {
    *  KillShell). What counts as background work NOW is {@link openBackground}, never the raw
    *  roster length. Absent until the first roster frame. */
   backgroundShells?: BackgroundShell[];
+  /** The heavy step (`builder heavy`, `builder test`) last seen in this chat's own process tree,
+   *  and when ({@link noteHeavyStep}). While fresh, its silent shell still counts as work. */
+  heavyStep?: HeavyStep;
   /** When that roster last SHRANK since the latest turn began: background work ended, and its
    *  CLI owes a turn for its notification. That turn is invisible here until its first output:
    *  the CLI runs the prompt hooks and waits for the first token first (field 2026-11-08: 14-21 s
@@ -257,6 +260,8 @@ export interface ChatHandle {
   answered(requestId?: string, answers?: unknown): void;
   /** The owner interrupted the running turn (the bridge wrote the interrupt request). */
   interrupted(): void;
+  /** The bridge asked the CLI to stop this background task (`stop_task`). */
+  stopAsked(taskId: string): void;
   /** The running (or just-ended) turn was refused on a usage limit and an account switch is
    *  under way: its end is not an error worth reporting. */
   markLimited(): void;
@@ -536,6 +541,67 @@ export interface BackgroundShell {
  *  and a watch that has nothing to say for that long is not what the child waits on. */
 export const BACKGROUND_SILENT_MS = 10 * 60_000;
 
+/** A heavy step a chat waits on or runs: its check id (`--wait h…`) and its command, when known.
+ *  `shells`: the command lines each step seen hangs under, one list per shell (child-shells.ts). */
+export interface HeavyStep { at: number; id?: string; what?: string; shells?: string[][] }
+
+/** How long one sighting of a heavy step holds. The park sweep looks every minute; a `--wait` loop
+ *  has a gap between two calls, and a look can be late on a loaded Mac. */
+export const HEAVY_SEEN_MS = 5 * 60_000;
+
+/** The park sweep saw a heavy step running under this chat's process (server/chat-park.ts). */
+export function noteHeavyStep(sessionId: string, step: HeavyStep): void {
+  const e = entries.get(sessionId);
+  if (!e || e.status === 'gone') return;
+  // A look that could not read the table names no step: what the last one named still stands.
+  const named = step.id || step.what ? step : { ...heavyStepOf(e, step.at), at: step.at };
+  e.heavyStep = { ...named };
+}
+
+/** The heavy step this chat waits on now, or null (none seen, or the last sighting is old). */
+export function heavyStepOf(e: Pick<ChatEntry, 'heavyStep'> | null | undefined, now = Date.now()): HeavyStep | null {
+  const h = e?.heavyStep;
+  return h && now - h.at < HEAVY_SEEN_MS ? h : null;
+}
+
+/** The step a park of this chat leaves behind: one that was named, with its background work still
+ *  open. A step that is over (its shell closed) is never told as one that goes on. */
+export function heavyStepLeft(e: Pick<ChatEntry, 'heavyStep' | 'backgroundShells'> | null | undefined, now = Date.now()): HeavyStep | null {
+  const h = heavyStepOf(e, now);
+  return h && (h.id || h.what) && (e?.backgroundShells ?? []).some((b) => !b.stopped) ? h : null;
+}
+
+/** The part of a command that survives the shell's quoting in `ps`: up to its first quote or
+ *  line break, spaces collapsed. Too short to tell one process from another = no key. */
+export function commandKey(command: string): string | null {
+  const head = command.split(/['"\n\\]/)[0].replace(/\s+/g, ' ').trim();
+  return head.length >= 6 ? head : null;
+}
+
+/** The roster without the shells that carry a heavy step. One is left out only when it is the one
+ *  shell that fits, or when every open shell carries a step: in doubt it stays, and counts. */
+export function withoutStepShells(shells: readonly BackgroundShell[], steps: readonly string[][] | undefined): BackgroundShell[] {
+  if (!steps?.length) return [...shells];
+  const open = shells.filter((b) => !b.stopped && !/agent/i.test(b.type ?? ''));
+  const drop = new Set<BackgroundShell>(open.length === steps.length ? open : []);
+  if (!drop.size) {
+    for (const lines of steps) {
+      const hits = open.filter((b) => { const key = b.command ? commandKey(b.command) : null; return !!key && lines.some((l) => l.includes(key)); });
+      if (hits.length === 1) drop.add(hits[0]);
+    }
+  }
+  return shells.filter((b) => !drop.has(b));
+}
+
+/** Does the step of this sighting still hang under a shell of the new roster? Its own shell, when
+ *  the old roster tells which one it was; else any shell left (in doubt it goes on). Another task
+ *  ending beside it says nothing about the step. */
+function stepShellLeft(step: HeavyStep, before: readonly BackgroundShell[], after: readonly BackgroundShell[]): boolean {
+  const others = new Set(withoutStepShells(before, step.shells).map((b) => b.id));
+  const own = new Set(before.filter((b) => !others.has(b.id)).map((b) => b.id));
+  return after.some((b) => !b.stopped && !/agent/i.test(b.type ?? '') && (!own.size || own.has(b.id)));
+}
+
 /** The silence bar; a verify run shortens it (`DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS`). */
 function backgroundSilentMs(): number {
   const n = Number(process.env.DREAMCONTEXT_SUPER_BACKGROUND_QUIET_MS);
@@ -557,19 +623,25 @@ function outputMtime(path: string): number {
  *  - a server or a follow left running (`persistentBackground`): it has no result to wait for,
  *  - a shell silent for {@link BACKGROUND_SILENT_MS}: its output file untouched that long, or,
  *    when the CLI named no file (a Monitor), no turn since (a Monitor's event wakes a turn).
+ *    Not while a heavy step runs or waits in line under the chat ({@link heavyStepOf}): a wait on
+ *    one says nothing for as long as the line is (field 2026-12-24: three children waiting on
+ *    `builder heavy --wait` were read as idle after ten minutes and parked, and nobody was left to
+ *    wake when their step ended).
  * A background AGENT always counts: it is no shell, and it answers with a turn when it ends.
  * Every reader of "background" (the done event's count, `super state`, park, `super end`) reads
  * this, so they never disagree.
  */
-export function openBackground(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'>, now = Date.now(), mtime: (path: string) => number = outputMtime): BackgroundShell[] {
+export function openBackground(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn' | 'heavyStep'>, now = Date.now(), mtime: (path: string) => number = outputMtime): BackgroundShell[] {
   const all = e.backgroundShells;
   if (!all) return [];
   const silentMs = backgroundSilentMs();
+  const heavy = heavyStepOf(e, now) !== null;
   const turnEnd = e.lastTurn ? Date.parse(e.lastTurn.endedAt) : Number.NaN;
   return all.filter((b) => {
     if (b.stopped) return false;
     if (/agent/i.test(b.type ?? '')) return true;
     if (persistentBackground({ task_type: b.type, description: b.description, command: b.command })) return false;
+    if (heavy) return true;
     const seen = Date.parse(b.since);
     const wrote = b.output ? mtime(b.output) : turnEnd;
     const last = Math.max(Number.isFinite(seen) ? seen : -Infinity, Number.isFinite(wrote) ? wrote : -Infinity);
@@ -579,7 +651,7 @@ export function openBackground(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroun
 
 /** Did this chat only take note of one background step ending while others still run? Its turn is a
  *  step of a job, not its end: the last one is (field 2026-12-22: 31 of 77 "turn finished" were wakes). */
-export function isBackgroundStep(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'>): boolean {
+export function isBackgroundStep(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn' | 'heavyStep'>): boolean {
   return e.lastTurn?.woken === true && !e.lastTurn.prompted && openBackground(e).length > 0;
 }
 
@@ -587,7 +659,7 @@ export function isBackgroundStep(e: Pick<ChatEntry, 'backgroundTasks' | 'backgro
  *  take down the page the owner may be looking at; it was never parked over before). A stopped
  *  shell, a silent job and a follow (`tail -f`, a Monitor) keep nothing alive. The CLI's raw
  *  roster length when the registry holds no shells for this chat. */
-export function parkBackgroundCount(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn'> | null | undefined, raw: number, now = Date.now(), mtime?: (path: string) => number): number {
+export function parkBackgroundCount(e: Pick<ChatEntry, 'backgroundTasks' | 'backgroundShells' | 'lastTurn' | 'heavyStep'> | null | undefined, raw: number, now = Date.now(), mtime?: (path: string) => number): number {
   if (!e?.backgroundShells) return raw;
   const servers = e.backgroundShells.filter((b) => !b.stopped && !/agent|monitor/i.test(b.type ?? '')
     && !/\btail\s+-[fF]\b/.test(b.command ?? '')
@@ -645,6 +717,7 @@ const clone = (e: ChatEntry): ChatEntry => ({
   ...(e.ownerWaits ? { ownerWaits: e.ownerWaits.map(cloneWait) } : {}),
   ...(e.ownerAnswered ? { ownerAnswered: [...e.ownerAnswered] } : {}),
   ...(e.backgroundShells ? { backgroundShells: e.backgroundShells.map((b) => ({ ...b })) } : {}),
+  ...(e.heavyStep ? { heavyStep: { ...e.heavyStep } } : {}),
 });
 
 const cloneWait = (w: OwnerWait): OwnerWait => ({ ...w, ...(w.refusal ? { refusal: { ...w.refusal } } : {}) });
@@ -1075,6 +1148,10 @@ export function registerChat(init: {
   /** ...while a turn was already running: the CLI may answer it in a turn of its own, after that one's `result`. */
   let writtenMidTurn = false;
   let sentOnce = init.resumed === true;
+  /** A resumed chat's first turn may be the CLI's own: it closes its "background work was stopped"
+   *  note with a `result` nobody answered, and only then reads the message waiting for it (field
+   *  24 Dec: four reopened jobs read done within seconds, with their OLD last reply as the result). */
+  let resumeNote = init.resumed === true;
   /** Open top-level tool calls by tool_use id: the tool's name and when it was asked for. */
   const openTools = new Map<string, OpenTool>();
   const outwardOpen = new Map<string, string[]>();
@@ -1139,6 +1216,9 @@ export function registerChat(init: {
         ...(stoppedTasks.has(id) ? { stopped: true as const } : {}),
       };
     });
+    // The heavy step's own shell ended: the step is over. Only its own (review 2026-12-24): the
+    // turn another task's end wakes settles in seconds, long before the next sweep looks again.
+    if (e.heavyStep && !stepShellLeft(e.heavyStep, [...prior.values()], shells)) delete e.heavyStep;
     e.backgroundShells = shells;
     const jobs = roster.filter((t, i) => {
       if (!t || typeof t !== 'object') return true;
@@ -1149,6 +1229,17 @@ export function registerChat(init: {
     if (jobs > 0) e.backgroundJobs = jobs; else delete e.backgroundJobs;
   };
   const resultText = (raw: unknown): string => typeof raw === 'string' ? raw : Array.isArray(raw) ? raw.map((x) => (x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' ? (x as { text: string }).text : '')).join('\n') : '';
+  /** The tasks this server asked the CLI to stop (`stop_task`: the window's Stop, the idle server sweep). */
+  const stopAsked = new Map<string, string>();
+  /** The CLI's word that such a shell was stopped, sent just before the roster that drops it. It opens
+   *  no turn for one (checked on CLI 2.1.357), so none is owed. Only for one asked here: a command
+   *  that reached its background time limit reads `stopped` too, and that one does open a turn. */
+  const noteStoppedTask = (frame: Record<string, unknown>): void => {
+    if (frame.subtype !== 'task_notification' || frame.status !== 'stopped' || typeof frame.task_id !== 'string') return;
+    if (!stopAsked.has(frame.task_id) || (e.backgroundShells ?? []).some((b) => b.id === frame.task_id && /agent/i.test(b.type ?? ''))) return;
+    remember(stoppedTasks, frame.task_id, '1');
+    countJobs();
+  };
   const noteBackgroundCommand = (frame: Record<string, unknown>): void => {
     if (frame.type === 'system' && frame.subtype === 'task_started') {
       const cmd = typeof frame.tool_use_id === 'string' ? bgByCall.get(frame.tool_use_id) : undefined;
@@ -1226,6 +1317,7 @@ export function registerChat(init: {
       }
       // K2: what this turn refused, and what it ran after all (a crew chat only).
       if (e.crew) noteRefusalFacts(e, refusals, frame);
+      if (frame.type === 'system') noteStoppedTask(frame);
       if (frame.type === 'system' && frame.subtype === 'background_tasks_changed') {
         const tasks = Array.isArray(frame.tasks) ? frame.tasks as unknown[] : [];
         const n = tasks.length;
@@ -1275,6 +1367,15 @@ export function registerChat(init: {
       // rested (`super update`, a picker) leaves the chat as it was.
       if (topLevel && isLocalCommandFrame(frame)) {
         if (frame.type === 'assistant' || messagesOwed > 0 || (e.status !== 'working' && e.status !== 'asking')) return;
+      }
+      if (resumeNote && topLevel && !isLocalCommandFrame(frame)) {
+        if (frame.type === 'assistant' || frame.type === 'stream_event') resumeNote = false;
+        else if (frame.type === 'result') {
+          resumeNote = false;
+          const empty = frame.is_error !== true && !(typeof frame.result === 'string' && frame.result.trim());
+          // The message written to it is still owed its turn: this end is not that turn's.
+          if (empty && messagesOwed > 0 && !interruptAsked && !limitAsked) return;
+        }
       }
       // A tool_result for a request's tool call (top level or inside a sub-agent): the CLI is done
       // with that call, so it waits on the request no more (a stream that closed under it, say).
@@ -1426,6 +1527,7 @@ export function registerChat(init: {
       if (pendingRequestIds(e).length) setStatus(e, 'asking');
       else setStatus(e, 'working');
     },
+    stopAsked(taskId) { remember(stopAsked, taskId, '1'); },
     interrupted() {
       if (dead) return;
       interruptAsked = true;
@@ -2016,6 +2118,25 @@ export function registerRequestAnswerer(sessionId: string, answer: RequestAnswer
 /** The live process of chat `sessionId` answers its open request `requestId`; false when it cannot. */
 export function answerOpenRequest(sessionId: string, requestId: string, respond: (req: OpenRequest) => RequestResponse | null): boolean {
   return requestAnswerers.get(sessionId)?.(requestId, respond) === true;
+}
+
+// ─── Background stoppers: the server stops one background task of a chat ────
+//
+// Through the CLI's own `stop_task`, the frame the window's Stop sends. A task's process killed from
+// outside reads as a failed command, and the CLI opens a turn to tell the model (idle-dev-servers.ts).
+// Registered by agent-chat.ts at spawn, unregistered at exit. Only the server.
+export type BackgroundStopper = (taskId: string) => boolean;
+const backgroundStoppers = new Map<string, BackgroundStopper>();
+
+/** Returns the unregister, which removes only this stopper (a successor's stays). */
+export function registerBackgroundStopper(sessionId: string, stop: BackgroundStopper): () => void {
+  backgroundStoppers.set(sessionId, stop);
+  return () => { if (backgroundStoppers.get(sessionId) === stop) backgroundStoppers.delete(sessionId); };
+}
+
+/** Ask the live process of chat `sessionId` to stop its background task; false when it cannot be asked. */
+export function stopBackgroundTask(sessionId: string, taskId: string): boolean {
+  return backgroundStoppers.get(sessionId)?.(taskId) === true;
 }
 
 // ─── Chat injectors (plan "Injector", B1, D1) ───────────────────────────────

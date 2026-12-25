@@ -28,7 +28,7 @@ export async function padMove(
     found = true;
     const from = padStatus(have);
     const now = Date.now();
-    const { why: _w, toldAt: _t, ...rest } = have;
+    const { why: _w, toldAt: _t, askedAt: _a, ...rest } = have;
     const moved = from === status ? { ...rest, by: 'owner' as const } : { ...withPadStatus(rest, status, now), by: 'owner' as const };
     s.pad = [...(s.pad ?? []).filter((p) => p.id !== id), moved];
     if (opts.mark && from !== status) tryOwnerMark(s, { key: `pad:${id}`, kind: 'pad-status', text: have.text, from, to: status, at: now });

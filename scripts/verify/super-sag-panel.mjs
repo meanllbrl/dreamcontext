@@ -307,7 +307,7 @@ async function main() {
     await page.locator('[data-testid="panel-browser-address"]').fill(`localhost:${tp}`);
     await page.keyboard.press('Enter');
     const picture = page.locator('.panel-browser-picture');
-    ok('the page picture appears', await until(page, async () => (await picture.count()) === 1 && (await picture.evaluate((i) => i.naturalWidth > 0)), 60000));
+    ok('the page picture appears', await until(page, async () => (await picture.count()) === 1 && (await picture.evaluate((i) => !!i.dataset.frame)), 60000));
     const tabName = () => page.locator('[data-testid="super-page-tab-browser"] .super-page-tab-name').innerText();
     ok('the tab is named by the page title', await until(page, async () => (await tabName()).includes('Deneme'), 20000), await tabName().catch(() => ''));
     await shot(page, '1440 dark: browser on a page');

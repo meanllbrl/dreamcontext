@@ -7,9 +7,12 @@ import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
  * saying so.) The settle step reads this before it turns a child `done`.
  *
  * Read from the child's own transcript, main thread only:
- *  - a reviewer verdict: the result of an `Agent` call with `subagent_type: "reviewer"`, either its
- *    tool result (foreground) or the `<task-notification>` that carries its `<result>` (background);
- *    the verdict is the reviewer's own `Review: PASS|FAIL` head;
+ *  - a reviewer verdict: the report of an `Agent` call with `subagent_type: "reviewer"`, however it
+ *    is delivered: its tool result (foreground), the `<task-notification>` that carries its
+ *    `<result>` (background), or the hand-back message of its `SubagentHandback` call, tied to the
+ *    call by agent id (the tool result then only points at the message). A notification or a message
+ *    is a `user` row when the child was idle and a `queued_command` attachment row when it came
+ *    mid-turn. The verdict is the reviewer's own `Review: PASS|FAIL` head;
  *  - a commit: the result of a Bash call that runs `git commit` and did commit.
  * Flagged when a FAIL is followed by a commit and no PASS comes after the last commit.
  */
@@ -62,26 +65,45 @@ function verdictOf(text: string): 'pass' | 'fail' | null {
   return m ? (m[1] === 'PASS' ? 'pass' : 'fail') : null;
 }
 
+/** The sub-agent hand-back a row's `origin` describes: who sent it and its report, or null. Only
+ *  the harness's own fields are read, never the message text, which any agent can imitate. */
+function handbackOf(origin: unknown): { from: string; report: string } | null {
+  if (!origin || typeof origin !== 'object') return null;
+  const o = origin as Record<string, unknown>;
+  if (o.kind !== 'peer' || o.handback !== true || typeof o.from !== 'string' || typeof o.handbackReportText !== 'string') return null;
+  return { from: o.from, report: o.handbackReportText };
+}
+
 /** A mark with when its line was written (NaN when the line has no timestamp); `review-start` is
- *  a reviewer call going out, read only by {@link handedBack}. */
-interface TimedMark { mark: ReviewMark | 'review-start'; at: number }
+ *  a reviewer call going out, read only by {@link handedBack}. `from` is the agent id of a verdict
+ *  that came as a message: it counts only when that agent is a reviewer. */
+interface TimedMark { mark: ReviewMark | 'review-start'; at: number; from?: string }
 
 function scanMarks(jsonl: string, truncated: boolean): TimedMark[] {
   const lines = jsonl.split('\n');
   if (truncated) lines.shift();
   const reviewers = new Set<string>();
+  const reviewerAgents = new Set<string>();
   const commits = new Set<string>();
   const out: TimedMark[] = [];
   for (const line of lines) {
     if (!line.trim()) continue;
     let obj: Record<string, unknown>;
     try { obj = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
-    if (obj.isSidechain === true || (obj.type !== 'user' && obj.type !== 'assistant')) continue;
+    if (obj.isSidechain === true || (obj.type !== 'user' && obj.type !== 'assistant' && obj.type !== 'attachment')) continue;
     const at = typeof obj.timestamp === 'string' ? Date.parse(obj.timestamp) : Number.NaN;
+    const queued = obj.type === 'attachment' ? obj.attachment as { type?: unknown; commandMode?: unknown; prompt?: unknown; origin?: unknown } | undefined : undefined;
+    if (obj.type === 'attachment' && queued?.type !== 'queued_command') continue;
     const content = (obj.message as { content?: unknown } | undefined)?.content;
-    if (obj.type === 'user') {
+    if (obj.type !== 'assistant') {
+      const message = handbackOf(queued ? queued.origin : obj.origin);
+      if (message) {
+        const v = verdictOf(message.report);
+        if (v) out.push({ mark: v, at, from: message.from });
+        continue;
+      }
       // A background reviewer's verdict comes back as a task notification.
-      const plain = textOf(content);
+      const plain = !queued ? textOf(content) : queued.commandMode === 'task-notification' ? textOf(queued.prompt) : '';
       if (plain.includes('<task-notification>')) {
         const id = NOTIFY_ID_RE.exec(plain)?.[1];
         const result = NOTIFY_RESULT_RE.exec(plain)?.[1];
@@ -100,6 +122,8 @@ function scanMarks(jsonl: string, truncated: boolean): TimedMark[] {
       } else if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') {
         const text = textOf(b.content);
         if (reviewers.has(b.tool_use_id)) {
+          const agent = (obj.toolUseResult as { agentId?: unknown } | undefined)?.agentId;
+          if (typeof agent === 'string') reviewerAgents.add(agent);
           const v = verdictOf(text);
           if (v) out.push({ mark: v, at });
         } else if (commits.has(b.tool_use_id)) {
@@ -108,7 +132,7 @@ function scanMarks(jsonl: string, truncated: boolean): TimedMark[] {
       }
     }
   }
-  return out;
+  return out.filter((m) => m.from === undefined || reviewerAgents.has(m.from));
 }
 
 /** The review and commit marks of a JSONL window, in transcript order. */

@@ -28,6 +28,9 @@ describe('stale-server banner: which side is older', () => {
     expect(fn).toMatch(/if \(!reloadFailed\) return null;/);
     expect(fn).toContain('staleServer.olderPagePhone');
     expect(fn).toContain('The dashboard server is running an older build');
+    // A phone has no terminal: its own sentence comes before the command.
+    expect(fn.indexOf('staleServer.olderServerPhone')).toBeGreaterThan(0);
+    expect(fn.indexOf('staleServer.olderServerPhone')).toBeLessThan(fn.indexOf('<code>dreamcontext dashboard</code>'));
     const i18n = readFileSync(join(__dirname, '..', '..', 'dashboard', 'src', 'context', 'I18nContext.tsx'), 'utf8');
     expect(i18n).toContain("'staleServer.olderPage': 'This window is running an older page ({page}) than the dashboard server ({server}). Reload it with Cmd+R.',");
     expect(i18n).toMatch(/'staleServer\.olderPage': 'Bu pencere/);

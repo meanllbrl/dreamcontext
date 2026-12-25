@@ -13,6 +13,8 @@
  * This set only keeps the sockets: who is promoted, and when, is the chat's call.
  */
 
+import { lateRound } from './late-round.js';
+
 /** The socket surface a peer needs (the `ws` package's WebSocket satisfies it). */
 export interface PeerSocket {
   readonly readyState: number;
@@ -146,13 +148,17 @@ export class ChatPeers<S extends PeerSocket = PeerSocket> {
 
   private arm(): void {
     if (this.pingTimer) return;
+    const every = this.opts.pingMs ?? PEER_PING_MS;
+    const isLate = lateRound(() => every);
     this.pingTimer = setInterval(() => {
+      const late = isLate();
       for (const p of [...this.peers.values()]) {
+        if (p.waiting && late) continue;
         if (p.waiting) { this.release(p.ws); try { p.ws.terminate?.(); } catch { /* gone */ } continue; }
         p.waiting = true;
         try { p.ws.ping?.(); } catch { /* closing */ }
       }
-    }, this.opts.pingMs ?? PEER_PING_MS);
+    }, every);
     this.pingTimer.unref?.();
   }
 

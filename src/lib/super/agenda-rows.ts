@@ -95,8 +95,14 @@ export function agendaRowsFromDigest(d: SuperDigest, superTitle: string, now: nu
       nowRows.push({ key: `n:${p.id}`, text: p.text, line: '' });
     }
   }
-  const unanswered: AgendaWidgetRow[] = (d.owed ?? [])
-    .filter((o) => owedVisible(o, now))
+  // One row per job (its last step stands for its result); a step a job is on now, or one that rests
+  // since an earlier day with no place said, waits on nobody, unless its result was never told.
+  const shown = (d.owed ?? []).filter((o) => owedVisible(o, now));
+  const steps = new Set(shown.filter((o) => o.kind === 'step' && o.child).map((o) => o.child!));
+  const untold = new Set(shown.filter((o) => o.kind === 'result' && o.child).map((o) => o.child!));
+  const unanswered: AgendaWidgetRow[] = shown
+    .filter((o) => (o.kind === 'result' ? !(o.child && steps.has(o.child))
+      : o.kind !== 'step' || (!!o.child && untold.has(o.child)) || !(o.runs || (o.where === 'unknown' && o.at < dayStart))))
     .sort((a, b) => a.seq - b.seq)
     .map((o) => ({ key: `o:${o.id}`, text: o.gist, line: '' }));
   const counted = [...unanswered, ...waiting.filter((r) => !r.later).map(({ later: _l, ...r }) => r)];

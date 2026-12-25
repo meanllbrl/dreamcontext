@@ -12,6 +12,9 @@ import { learnedMessage, onLearnedButton } from '../../src/server/telegram/block
 import { parseViewBlock } from '../../dashboard/src/lib/chatViewSpec.js';
 import { ROUTE_POLICY } from '../../src/lib/handsfree/mac/route-policy.js';
 import { OWNER_PAGE_HEADERS } from '../helpers/owner-page.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 let tmp: string;
 let home: string;
@@ -104,16 +107,16 @@ describe('the learned card (C9)', () => {
     const a = rule('Numbers first', 'active');
     const p = rule('Short reports', 'proposed');
     writeStore(personalStoreRef(home), { version: 1, rules: [a, p] });
-    const m = learnedMessage(ctx, JSON.stringify({ type: 'learned', id: a.id }), home)!;
+    const m = learnedMessage(ctx, JSON.stringify({ type: 'learned', id: a.id }), 'tr', home)!;
     expect(m.line).toBe('Kaydedildi: "Numbers first" · senin tercihlerin, her projede');
     expect(m.undo).toBe(true);
-    const mp = learnedMessage(ctx, JSON.stringify({ type: 'learned', id: p.id }), home)!;
+    const mp = learnedMessage(ctx, JSON.stringify({ type: 'learned', id: p.id }), 'tr', home)!;
     expect(mp.undo).toBe(false);
     expect(mp.line).toMatch(/^Önerildi: .*Mac'te tut ya da bırak$/);
-    const ab = { contextRoot: ctx } as Parameters<typeof onLearnedButton>[1];
+    const ab = { contextRoot: ctx, target: 'super' } as Parameters<typeof onLearnedButton>[1];
     const hub = { rootOf: () => ctx } as unknown as Parameters<typeof onLearnedButton>[0];
     expect(await onLearnedButton(hub, ab, { id: a.id }, home)).toBe('↩ Geri alındı');
-    expect(await onLearnedButton(hub, ab, { id: a.id }, home)).toMatch(/already undone/);
+    expect(await onLearnedButton(hub, ab, { id: a.id }, home)).toBe('Bu kural zaten geri alınmış.');
   });
 
   it('the dashboard card mirrors the route\'s facts key set', () => {

@@ -228,21 +228,36 @@ export const BARE_WAIT_MS = 5000;
  *  its top sits from the view's top. The list's rows are the children of its first child (the
  *  stream's inner column). Null for an empty list. */
 export interface RowAnchor { row: Element; offset: number }
-export function captureRowAnchor(el: HTMLElement): RowAnchor | null {
-  const rows = el.firstElementChild?.children;
+export function captureRowAnchor(el: HTMLElement, rows: ArrayLike<Element> | undefined = el.firstElementChild?.children): RowAnchor | null {
   if (!rows || rows.length === 0) return null;
   const top = el.getBoundingClientRect().top;
+  let first: RowAnchor | null = null;
   for (const row of Array.from(rows)) {
     const r = row.getBoundingClientRect();
-    if (r.bottom > top) return { row, offset: r.top - top };
+    if (r.bottom <= top) continue;
+    // Below the view: what stands at its top is all there is to hold.
+    if (first && r.top >= top + el.clientHeight) return first;
+    const at = { row, offset: r.top - top };
+    // A message in view before a divider above it: the day and "New" lines come and go.
+    if ((row as HTMLElement).dataset?.itemId) return at;
+    first ??= at;
   }
-  return null;
+  return first;
 }
 
 /** Pure: where the list must stand so a row that moved from `before` to `now` (px below the view's
  *  top) is back where he saw it. */
 export function heldTop(scrollTop: number, before: number, now: number): number {
   return Math.max(0, scrollTop + now - before);
+}
+
+/** Puts `a`'s row back at the height he saw it. False when it cannot: the row left the list, or the
+ *  list is put away or gliding. */
+export function holdRow(el: HTMLElement, a: RowAnchor | null): boolean {
+  if (!a || !a.row.isConnected || el.clientHeight === 0 || gliding(el)) return false;
+  const now = a.row.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  if (Math.abs(now - a.offset) >= 1) setScrollTop(el, heldTop(el.scrollTop, a.offset, now));
+  return true;
 }
 
 /**
@@ -255,7 +270,10 @@ export function heldTop(scrollTop: number, before: number, now: number): number 
  * or of its content not drawn by a commit (a picture loading, a card growing) keeps what he was
  * reading: at the bottom, the bottom; further up, the row he was on, at the same height. A phone's
  * follow glide already aims at the end, so it is left alone. Takes the list's at-bottom state;
- * returns the note of the reader's row (`note`), for the list's own writes and its scroll.
+ * returns the note of the reader's row (`note`), for the list's own writes and its scroll, and
+ * `hold`, which puts that row back after a commit of the list's own. A list put away (another page
+ * in front: `display: none`, a box of 0) notes nothing, so the place he left is the one it is
+ * drawn at when it comes back (owner 24 Dec).
  *
  * A scroll that comes with a box of another size is the layout's, not his: WebKit moves the offset
  * itself when the box narrows and fires that scroll BEFORE the observer runs (measured 18 Dec: the
@@ -267,11 +285,11 @@ export function heldTop(scrollTop: number, before: number, now: number): number 
 export function boxChanged(noted: { w: number; h: number } | null, w: number, h: number): boolean {
   return !!noted && (noted.w !== w || noted.h !== h);
 }
-export function useHoldPlace(ref: RefObject<HTMLElement | null>, atBottom: { current: boolean }): (fromScroll?: boolean) => boolean {
+export function useHoldPlace(ref: RefObject<HTMLElement | null>, atBottom: { current: boolean }): { note(fromScroll?: boolean): boolean; hold(): boolean } {
   const anchor = useRef<RowAnchor | null>(null);
   const box = useRef<{ w: number; h: number } | null>(null);
   const capture = (el: HTMLElement) => {
-    anchor.current = captureRowAnchor(el);
+    if (el.clientHeight > 0) anchor.current = captureRowAnchor(el);
     box.current = { w: el.clientWidth, h: el.clientHeight };
   };
   useEffect(() => {
@@ -282,13 +300,7 @@ export function useHoldPlace(ref: RefObject<HTMLElement | null>, atBottom: { cur
       if (!el.isConnected || el.clientHeight === 0 || gliding(el)) { capture(el); return; }
       if (atBottom.current) {
         if (el.scrollHeight - el.clientHeight - el.scrollTop >= 1) setScrollTop(el, el.scrollHeight);
-      } else {
-        const a = anchor.current;
-        if (a && a.row.isConnected) {
-          const now = a.row.getBoundingClientRect().top - el.getBoundingClientRect().top;
-          if (Math.abs(now - a.offset) >= 1) setScrollTop(el, heldTop(el.scrollTop, a.offset, now));
-        }
-      }
+      } else holdRow(el, anchor.current);
       capture(el);
     });
     ro.observe(el);
@@ -296,12 +308,15 @@ export function useHoldPlace(ref: RefObject<HTMLElement | null>, atBottom: { cur
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `capture` only writes refs
   }, [ref, atBottom]);
-  return (fromScroll = false) => {
-    const el = ref.current;
-    if (!el) return false;
-    if (fromScroll && boxChanged(box.current, el.clientWidth, el.clientHeight)) return false;
-    capture(el);
-    return true;
+  return {
+    note: (fromScroll = false) => {
+      const el = ref.current;
+      if (!el || el.clientHeight === 0) return false;
+      if (fromScroll && boxChanged(box.current, el.clientWidth, el.clientHeight)) return false;
+      capture(el);
+      return true;
+    },
+    hold: () => !!ref.current && holdRow(ref.current, anchor.current),
   };
 }
 
@@ -312,18 +327,28 @@ export function useHoldPlace(ref: RefObject<HTMLElement | null>, atBottom: { cur
  * feed was all read, the fresh posts are still on the way) lands again on the first line that
  * appears (`anchor` goes from null to a ref) within BARE_WAIT_MS, until he scrolls himself: his
  * own input ends it.
- * After that a new post (`last`) follows only if he was at the bottom. Returns the list's onScroll.
+ * After that a new post (`last`) follows only if he was at the bottom, or when the message
+ * he just sent from this screen's box arrives (`sent`: its ref, null until it is in the list; one
+ * he wrote elsewhere moves nothing; owner 2026-12-24). An opening that brings him BACK (`resume`)
+ * lands where he left the list instead: at the end, the end with whatever came since; further up,
+ * the same message at the same height (gone from the list: as any opening). Returns the list's
+ * onScroll.
  */
 export function useUnreadLanding(
   ref: RefObject<HTMLElement | null>,
-  { last, anchor, divider, epoch = 0 }: { last: string; anchor: string | null; divider: string; epoch?: number },
+  { last, anchor, divider, epoch = 0, resume = false, sent = null }: { last: string; anchor: string | null; divider: string; epoch?: number; resume?: boolean; sent?: string | null },
 ): () => void {
   const landed = useRef(false);
   const bare = useRef(false);
   const landedAt = useRef(0);
   const atBottom = useRef(true);
+  const sentRef = useRef(sent);
   const epochRef = useRef(epoch);
-  if (epochRef.current !== epoch) { epochRef.current = epoch; landed.current = false; }
+  const back = useRef(false);
+  if (epochRef.current !== epoch) {
+    epochRef.current = epoch;
+    if (resume && landed.current) back.current = true; else landed.current = false;
+  }
   const measure = (el: HTMLElement) => { atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= FEED_AT_BOTTOM_PX; };
   // His own scroll (finger, wheel, key) ends the wait for a line: he chose where to read.
   useEffect(() => {
@@ -337,10 +362,21 @@ export function useUnreadLanding(
   // Every list this opens also keeps its place when its box changes (a thread panel beside it).
   // The anchor is noted at each scroll and after each of this hook's own writes, never per
   // commit: the commit that opens a thread panel has already narrowed the list by then.
-  const noteAnchor = useHoldPlace(ref, atBottom);
+  const place = useHoldPlace(ref, atBottom);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || !last) return;
+    // Put away (another page in front) nothing can be measured: the opening that shows it does this.
+    if (!el || !last || el.clientHeight === 0) return;
+    const justSent = sent !== null && sent !== sentRef.current;
+    if (sent !== null) sentRef.current = sent;
+    if (back.current) {
+      back.current = false;
+      bare.current = false;
+      if (justSent) atBottom.current = true;
+      if (atBottom.current) landAtUnread(el, null);
+      else if (!place.hold()) landed.current = false;
+      if (landed.current) { place.note(); return; }
+    }
     if (!landed.current) {
       landed.current = true;
       const line = el.querySelector(divider);
@@ -348,21 +384,23 @@ export function useUnreadLanding(
       landedAt.current = performance.now();
       landAtUnread(el, line);
       measure(el);
-      noteAnchor();
+      place.note();
       return;
     }
+    if (justSent) { bare.current = false; atBottom.current = true; }
     if (bare.current && performance.now() - landedAt.current > BARE_WAIT_MS) bare.current = false;
     if (bare.current && anchor) {
       const line = el.querySelector(divider);
-      if (line) { bare.current = false; landAtUnread(el, line, { glide: true }); noteAnchor(); return; }
+      if (line) { bare.current = false; landAtUnread(el, line, { glide: true }); place.note(); return; }
     }
     if (atBottom.current) followBottom(el, { drawn: true });
-    noteAnchor();
-  }, [ref, last, anchor, divider, epoch]);
+    else place.hold();
+    place.note();
+  }, [ref, last, anchor, divider, epoch, sent]);
   return () => {
     const el = ref.current;
     // A scroll the layout made (the box changed size) is not his: the observer puts the place back.
-    if (!el || !noteAnchor(true)) return;
+    if (!el || !place.note(true)) return;
     atBottom.current = gliding(el) || el.scrollHeight - el.scrollTop - el.clientHeight <= FEED_AT_BOTTOM_PX;
   };
 }

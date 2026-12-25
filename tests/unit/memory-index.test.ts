@@ -28,6 +28,9 @@ vi.mock('../../src/lib/person-gate.js', () => ({
   closedGateLine: () => null,
 }));
 
+// The setup files load `memory-index.js` and its readers before the mocks above (capacity → heat → …),
+// and it would keep the real ones: load the modules below afresh.
+vi.resetModules();
 const {
   buildMemoryIndex, bumpMemoryIndexKey, eventCounts, hasTaggedRecord, recordsForPaths, resetMemoryIndexMemo,
 } = await import('../../src/lib/memory-index.js');

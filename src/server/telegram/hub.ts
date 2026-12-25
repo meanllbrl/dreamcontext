@@ -27,6 +27,8 @@
  * Super (`ensureMemberSuper`, born on its first message), the Super's bot to the project's main
  * Super (`superOf`). The manager goes through `manager.ts`.
  */
+import { onOwnerLanguageMoved } from '../../lib/super/owner-lang.js';
+import { both } from '../../lib/telegram/both.js';
 import { phoneBound, phoneRoute, type PhoneRoute } from './route.js';
 import { appendOpenLog } from '../../lib/window-open-log.js';
 import { findLiveChat } from '../routes/agent-chat-live.js';
@@ -45,7 +47,7 @@ import { readSuperState, superIdOfMember } from '../../lib/super/store.js';
 import { ensureMemberSuper, type MemberBirth } from '../../lib/super/member-birth.js';
 import { memberScope } from '../../lib/agents/scope.js';
 import type { SuperId, SuperState } from '../../lib/super/types.js';
-import { isOwnerProse, OWNER_PROSE_MIN_CHARS, superKnownLanguage, superLanguageOf, superTurnCountsSoFar, superTurnFolds, superTurnMark, superTurnVerdict, type SuperTurnMark } from '../../lib/super/inbox.js';
+import { isOwnerProse, OWNER_PROSE_MIN_CHARS, superKnownLanguage, superTurnCountsSoFar, superTurnFolds, superTurnMark, superTurnVerdict, type SuperTurnMark } from '../../lib/super/inbox.js';
 import { telegramHold } from '../../lib/super/owner-text-gate.js';
 import { noteUndelivered } from '../../lib/super/undelivered.js';
 import type { OwnerLanguage } from '../../lib/super/owner-language.js';
@@ -67,15 +69,16 @@ import { onOwnerAtMac, type OwnerWordsAt } from '../../lib/telegram/back-at-mac.
 import { actorOf, admit, cleanLabel, commandOf, isAuthorized, mintPairingSecret, PairingBook, senderOf, StrangerCounter, type TgUpdateLike } from '../../lib/telegram/auth.js';
 import { isGroupKind, oneLine, ownerName, ROOM_LINES, ROOM_WORKING_EMOJI, type GroupKind } from '../../lib/telegram/rooms.js';
 import { roomLang, roomSays, tapLang, type RoomLang } from '../../lib/telegram/room-lines.js';
+import { anyOwnerLang, knownOwnerLang, langOf, ownerLangOf } from '../rooms/owner-lang.js';
 import type { RoomRunner } from './room-agent.js';
 import { identityFor } from './identity.js';
 import { TelegramTransport, type FetchLike, type UploadFile } from '../../lib/telegram/transport.js';
 import { TelegramPoller, type PollStateIO, type UpdateDisposition } from '../../lib/telegram/poller.js';
 import { hasHiddenChars, showHiddenChars } from '../../lib/hidden-chars.js';
 import { escapeHtml, markedOnly, redactSecrets, showsAsWritten, splitReplySections, stripReplyMarks, toTelegramMessages } from '../../lib/telegram/format.js';
-import { SILENT, cardAbout, closedCardHtml, jobStatusHtml, noticeHtml, permissionHtml, voiceEchoHtml, type NoticeKind } from '../../lib/telegram/system-lines.js';
+import { ALLOW_LABELS, SILENT, cardAbout, closedCardHtml, jobStatusHtml, noticeHtml, permissionHtml, voiceEchoHtml, type NoticeKind } from '../../lib/telegram/system-lines.js';
 import {
-  API_DOWN_LINE, HELD_CAP_MS, limitLine, limitTextReset, nextOccurrence, resetClock, NOTICE_ONCE_MS, OWNER_ACTIVE_MS, TEXT_GRACE_MS, agendaPinHtml, asksForText, dayOf, isApiErrorText, isNight,
+  API_DOWN_LINE, HELD_CAP_MS, limitLine, limitTextReset, nextOccurrence, resetClock, NOTICE_ONCE_MS, OWNER_ACTIVE_MS, TEXT_GRACE_MS, agendaPinHtml, asksForText, emptyPinHtml, dayOf, isApiErrorText, isNight,
   mergeHeld, nightDigestMarkdown, statusBlocks, voiceDayAnswer, voiceOffMark, chatterRemains, isOnlyMarks, type StatusBlock,
 } from './sade.js';
 import { formatAskCardMessages, formatAskQuestionHtml, withDrawingNotes } from '../../lib/telegram/ask-format.js';
@@ -141,8 +144,23 @@ const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.is
 export const MANAGER_PAIRING_TARGET = '@manager';
 /** Telegram out of reach this long raises one Mac banner (a blip does not). */
 export const REACH_BANNER_MS = 2 * 60_000;
-export const REACH_LOST_BANNER = "Telegram'a ulaşılamıyor: bağlantı yavaş ya da kapalı (VPN?). Yeniden deneniyor; bu arada yazılanlar bağlanınca gelir.";
-export const REACH_BACK_BANNER = 'Telegram bağlantısı geri geldi; bekleyen mesajlar işleniyor.';
+/** The Mac's own banners about Telegram. */
+export const BANNERS = both({
+  tr: {
+    lost: "Telegram'a ulaşılamıyor: bağlantı yavaş ya da kapalı (VPN?). Yeniden deneniyor; bu arada yazılanlar bağlanınca gelir.",
+    back: 'Telegram bağlantısı geri geldi; bekleyen mesajlar işleniyor.',
+    removed: 'Telegram bağlantısı kaldırıldı',
+    tamper: "Telegram kaydı Mac'te değişti; bağlantı durduruldu.",
+    stopped: 'Telegram bağlantısı durdu.',
+  },
+  en: {
+    lost: "Telegram can't be reached: the connection is slow or off (VPN?). Trying again; what you write meanwhile arrives once it connects.",
+    back: 'The Telegram connection is back; waiting messages are being handled.',
+    removed: 'The Telegram connection was removed',
+    tamper: "Telegram's record on the Mac changed; the connection was stopped.",
+    stopped: 'The Telegram connection stopped.',
+  },
+});
 /** How long a reopened Super has to register its injector (A3). */
 export const INJECTOR_WAIT_MS = 45_000;
 /** An owner message that cannot reach a closed Super waits this long for it, never dropped at the
@@ -170,41 +188,95 @@ const LAST_MESSAGE_TIMEOUT_MS = 5_000;
 /** Typing stops after this, whatever the turn does. */
 const TURN_TYPING_CAP_MS = 2 * 60 * 60 * 1000;
 
-export const LINES = {
-  superOff: "Bu projede Super kapalı; Mac'te açınca yazabilirsin.",
-  cannotOpen: "Super Mac'te açılamadı; uygulamaya bakıp tekrar yaz.",
-  holding: "Mac'te sohbet şu an açılamadı; mesajların bekliyor, açılınca sırayla iletirim.",
-  heldExpired: "Bekleyen mesajların Mac'e ulaşmadı: sohbet iki saattir açılamadı. Uygulamaya bakıp tekrar gönder.",
-  replaying: (n: number) => (n === 1 ? 'Uygulama yeniden başladı; bekleyen mesajını şimdi iletiyorum.' : `Uygulama yeniden başladı; bekleyen ${n} mesajını sırayla iletiyorum.`),
-  voiceRetrying: 'Sesli notu şu an yazıya çeviremedim (Mac meşgul); birkaç dakika içinde yeniden deniyorum.',
-  voiceFailed: "Sesli notu yazıya çeviremedim. Tekrar dene'ye bas ya da yazarak gönder.",
-  voiceTapMax: (n: number) => `Bu sesli not ${n} kez denendi, yazıya çevrilemedi; yazarak gönder.`,
-  voiceRetryTap: 'Yeniden deniyorum…',
-  voiceGone: 'Bu sesli notun dosyası artık yok; yazarak gönder.',
-  notWritten: "Mesajın Mac'e yazılamadı; tekrar gönder.",
-  writtenNotDone: "Mesajın Mac'e yazıldı ama iş bitmedi; tekrar göndermeden önce Mac'e bak.",
-  stale: 'Bu soru artık geçerli değil.',
-  /** A tap from a keyboard the hub just redrew on the same message (a toggle, `⋯` / Geri): the
-   *  question is still open, only that keyboard is gone (rich-asks D9). */
-  redrawn: 'Düğmeler yenilendi, tekrar dokun.',
-  working: '⏳ İşleniyor…',
-  /** The window took an answer and did not confirm in time: it may have acted, so it is never sent twice. */
-  unconfirmed: '✓ Gönderildi (Mac henüz onaylamadı)',
-  waitingOnMac: "Mac'te seni bekliyor.",
-  unknownCommand: 'Bu komut yok. Komutlar: /durum /gundem /dur /handsfree',
-  bound: (who: string) => `Bağlandı: ${who}. Buradan yazabilirsin.`,
-  unbound: () => "Telegram bağlantısı Mac'te kaldırıldı.",
-  conflict: "Bu bot başka yerde de dinleniyor, bağlantı durdu; BotFather'da token'ı yenile.",
-  tamper: "Bu botun Mac'teki kaydı değişti; güvenlik için bağlantı durdu.",
-  endedSilent: "Bu tur cevap yazmadan bitti; tekrar yaz ya da Mac'e bak.",
-  voiceMissing: "Sesli özet istedin ama cevapta ses kaydı yoktu, ses gönderilmedi. Tekrar «sesli özetle» yazabilirsin.",
-  memberUnknownCommand: 'Bu komut yok. Bu botun komutları: /dur /durum',
-  superOnlyCommand: (cmd: string) => `/${cmd} yalnız Super'in botunda var. Bu botun komutları: /dur /durum`,
-  memberNotFound: "Bu üyeyi Mac'te bulamadım; üyenin Mac'te kayıtlı olduğundan emin ol.",
-  memberOff: (who: string) => `${who} Mac'te kapalı; açınca buradan yazabilirsin.`,
-  memberUnapproved: (who: string) => `${who} Mac'te onayını bekliyor; onaylayınca buradan yazabilirsin.`,
-  memberNotOwner: (who: string) => `${who} bir ekip arkadaşının üyesi; buradan yazılamaz.`,
-} as const;
+export const LINES = both({
+  tr: {
+    superOff: "Bu projede Super kapalı; Mac'te açınca yazabilirsin.",
+    cannotOpen: "Super Mac'te açılamadı; uygulamaya bakıp tekrar yaz.",
+    holding: "Mac'te sohbet şu an açılamadı; mesajların bekliyor, açılınca sırayla iletirim.",
+    heldExpired: "Bekleyen mesajların Mac'e ulaşmadı: sohbet iki saattir açılamadı. Uygulamaya bakıp tekrar gönder.",
+    replaying: (n: number) => (n === 1 ? 'Uygulama yeniden başladı; bekleyen mesajını şimdi iletiyorum.' : `Uygulama yeniden başladı; bekleyen ${n} mesajını sırayla iletiyorum.`),
+    voiceRetrying: 'Sesli notu şu an yazıya çeviremedim (Mac meşgul); birkaç dakika içinde yeniden deniyorum.',
+    voiceFailed: "Sesli notu yazıya çeviremedim. Tekrar dene'ye bas ya da yazarak gönder.",
+    voiceTapMax: (n: number) => `Bu sesli not ${n} kez denendi, yazıya çevrilemedi; yazarak gönder.`,
+    voiceRetryTap: 'Yeniden deniyorum…',
+    voiceGone: 'Bu sesli notun dosyası artık yok; yazarak gönder.',
+    notWritten: "Mesajın Mac'e yazılamadı; tekrar gönder.",
+    writtenNotDone: "Mesajın Mac'e yazıldı ama iş bitmedi; tekrar göndermeden önce Mac'e bak.",
+    stale: 'Bu soru artık geçerli değil.',
+    /** A tap from a keyboard the hub just redrew on the same message (a toggle, `⋯` / Geri): the
+     *  question is still open, only that keyboard is gone (rich-asks D9). */
+    redrawn: 'Düğmeler yenilendi, tekrar dokun.',
+    working: '⏳ İşleniyor…',
+    /** The window took an answer and did not confirm in time: it may have acted, so it is never sent twice. */
+    unconfirmed: '✓ Gönderildi (Mac henüz onaylamadı)',
+    waitingOnMac: "Mac'te seni bekliyor.",
+    unknownCommand: 'Bu komut yok. Komutlar: /durum /gundem /dur /handsfree',
+    bound: (who: string) => `Bağlandı: ${who}. Buradan yazabilirsin.`,
+    unbound: () => "Telegram bağlantısı Mac'te kaldırıldı.",
+    conflict: "Bu bot başka yerde de dinleniyor, bağlantı durdu; BotFather'da token'ı yenile.",
+    tamper: "Bu botun Mac'teki kaydı değişti; güvenlik için bağlantı durdu.",
+    endedSilent: "Bu tur cevap yazmadan bitti; tekrar yaz ya da Mac'e bak.",
+    voiceMissing: "Sesli özet istedin ama cevapta ses kaydı yoktu, ses gönderilmedi. Tekrar «sesli özetle» yazabilirsin.",
+    memberUnknownCommand: 'Bu komut yok. Bu botun komutları: /dur /durum',
+    superOnlyCommand: (cmd: string) => `/${cmd} yalnız Super'in botunda var. Bu botun komutları: /dur /durum`,
+    memberNotFound: "Bu üyeyi Mac'te bulamadım; üyenin Mac'te kayıtlı olduğundan emin ol.",
+    memberOff: (who: string) => `${who} Mac'te kapalı; açınca buradan yazabilirsin.`,
+    memberUnapproved: (who: string) => `${who} Mac'te onayını bekliyor; onaylayınca buradan yazabilirsin.`,
+    memberNotOwner: (who: string) => `${who} bir ekip arkadaşının üyesi; buradan yazılamaz.`,
+    intro: (who: string, project: string) => `Ben ${who} (${project} projesi). Buradan yazabilirsin.`,
+    here: "Buradayım. Yaz, Super Mac'te okusun.",
+    memberHere: "Buradayım. Yaz, Mac'te okusun.",
+    confirmOnMac: "Mac'te onay bekleniyor: Mac'teki pencerede «Bağla»ya bas.",
+    needFfmpeg: "Sesli not için ffmpeg gerekli: Mac'te brew install ffmpeg yaz.",
+    tryAgain: '🔁 Tekrar dene',
+    allowedOnce: '✓ İzin verildi (bir kez)',
+    denied: '✗ Reddedildi',
+    group: 'Grup',
+    allProjects: 'Tüm projeler',
+  },
+  en: {
+    superOff: 'Super is off in this project; you can write once you turn it on on the Mac.',
+    cannotOpen: "Super couldn't be opened on the Mac; check the app and write again.",
+    holding: "The chat on the Mac can't be opened right now; your messages are waiting, I'll pass them on in order once it opens.",
+    heldExpired: "Your waiting messages didn't reach the Mac: the chat couldn't be opened for two hours. Check the app and send them again.",
+    replaying: (n: number) => (n === 1 ? "The app restarted; I'm passing on your waiting message now." : `The app restarted; I'm passing on your ${n} waiting messages in order.`),
+    voiceRetrying: "I couldn't transcribe the voice note right now (the Mac is busy); I'm trying again within a few minutes.",
+    voiceFailed: "I couldn't transcribe the voice note. Tap Try again, or send it as text.",
+    voiceTapMax: (n: number) => `This voice note was tried ${n} times and couldn't be transcribed; send it as text.`,
+    voiceRetryTap: 'Trying again…',
+    voiceGone: "This voice note's file is gone; send it as text.",
+    notWritten: "Your message couldn't be written to the Mac; send it again.",
+    writtenNotDone: "Your message reached the Mac but the work didn't finish; check the Mac before sending it again.",
+    stale: 'This question is no longer valid.',
+    redrawn: 'The buttons were refreshed, tap again.',
+    working: '⏳ Working on it…',
+    unconfirmed: '✓ Sent (the Mac has not confirmed yet)',
+    waitingOnMac: 'Waiting for you on the Mac.',
+    unknownCommand: 'No such command. Commands: /durum /gundem /dur /handsfree',
+    bound: (who: string) => `Connected: ${who}. You can write here.`,
+    unbound: () => 'The Telegram connection was removed on the Mac.',
+    conflict: 'This bot is also being listened to somewhere else, so the connection stopped; renew the token in BotFather.',
+    tamper: "This bot's record on the Mac changed; the connection stopped for safety.",
+    endedSilent: 'This turn ended without an answer; write again or check the Mac.',
+    voiceMissing: 'You asked for a spoken summary but the answer had no voice recording, so none was sent. You can ask for the voice summary again.',
+    memberUnknownCommand: "No such command. This bot's commands: /dur /durum",
+    superOnlyCommand: (cmd: string) => `/${cmd} is only on Super's bot. This bot's commands: /dur /durum`,
+    memberNotFound: "I couldn't find this member on the Mac; make sure the member is registered there.",
+    memberOff: (who: string) => `${who} is off on the Mac; once you turn it on you can write here.`,
+    memberUnapproved: (who: string) => `${who} is waiting for your approval on the Mac; once you approve it you can write here.`,
+    memberNotOwner: (who: string) => `${who} belongs to a teammate; you can't write to it here.`,
+    intro: (who: string, project: string) => `I'm ${who} (${project} project). You can write here.`,
+    here: "I'm here. Write, and Super reads it on the Mac.",
+    memberHere: "I'm here. Write, and it is read on the Mac.",
+    confirmOnMac: 'Waiting for your approval on the Mac: press Connect in the window there.',
+    needFfmpeg: 'A voice note needs ffmpeg: on the Mac, type brew install ffmpeg.',
+    tryAgain: '🔁 Try again',
+    allowedOnce: '✓ Allowed (once)',
+    denied: '✗ Denied',
+    group: 'Group',
+    allProjects: 'All projects',
+  },
+});
 
 /** The Super a binding talks to: the project's main Super, or the member's own. */
 export interface BoundSuper { root: string; id: SuperId }
@@ -312,7 +384,11 @@ export interface ActiveBinding {
   chain: Promise<void>;
   contextRoot: string | null;
   projectName: string;
+  /** His language on this bot (`langOf`, rooms/owner-lang.ts); set by `activate`. */
+  lang?: () => RoomLang;
   disabled?: TelegramStatusRow['disabledReason'];
+  /** Its poll record once another bot (or none) holds its place (`pollIO`). */
+  detachedPoll?: PollStateIO;
 }
 
 interface LivePairing {
@@ -370,8 +446,8 @@ export const EVENT_NOTES_MAX_CHARS = 1200;
 
 /** What a job's status message shows: its block, then the event lines folded into it, oldest
  *  first. A line the block itself now says is not repeated under it. */
-function statusWant(e: { lines: readonly string[]; done: boolean; notes: string[] }): string {
-  const html = jobStatusHtml(e.lines, e.done);
+function statusWant(e: { lines: readonly string[]; done: boolean; notes: string[] }, lang: RoomLang): string {
+  const html = jobStatusHtml(e.lines, e.done, lang);
   const said = new Set(e.lines.map((l) => l.replace(/\s+/g, ' ').trim().toLowerCase()));
   const shown: string[] = [];
   let room = EVENT_NOTES_MAX_CHARS;
@@ -487,6 +563,7 @@ export class TelegramHub implements TelegramHubApi {
       this.activate(row.scope, row.target, row.read.binding);
     }
     this.manager?.start();
+    this.unsubs.push(onOwnerLanguageMoved(() => this.syncProfileLanguages()));
     const tickMs = this.deps.sadeTickMs ?? 30_000;
     if (tickMs > 0) { this.sadeTimer = setInterval(() => { void this.tickSade().catch(() => {}); }, tickMs); this.sadeTimer.unref?.(); }
     // Every bot already bound is brought up to date once per start: a bot bound before a release
@@ -501,9 +578,19 @@ export class TelegramHub implements TelegramHubApi {
   private reachBannered = false;
   private identityChains = new Map<BindingKey, Promise<void>>();
 
-  /** Bots whose command menu this process has already set, by bot id and menu kind: once per
-   *  start (a bot rebound from the Super to a member, or back, gets the new menu). */
-  private commandsSet = new Set<string>();
+  /** The language of the command menu this process set, by bot id and menu kind: once per start
+   *  and language (a bot rebound from the Super to a member, or back, gets the new menu). */
+  private commandsSet = new Map<string, RoomLang>();
+  /** The language each binding's profile was last brought up to date in. */
+  private profileLang = new Map<BindingKey, RoomLang>();
+
+  /** His language moved (a message, a language rule): each bot set in the old one takes the new. */
+  syncProfileLanguages(): void {
+    for (const ab of this.active.values()) {
+      const was = this.profileLang.get(ab.key);
+      if (was && was !== langOf(ab)) void this.syncProfile(ab);
+    }
+  }
 
   /**
    * Brings a bound bot's Telegram profile up to date: its command menu, then its name,
@@ -516,10 +603,11 @@ export class TelegramHub implements TelegramHubApi {
     const next = prev.then(async () => {
       const live = () => this.active.get(ab.key) === ab && !ab.disabled && !ab.halted;
       if (!live()) return;
+      this.profileLang.set(ab.key, langOf(ab));
       await this.syncCommands(ab);
       if (!live()) return;
       const issue = await syncBotIdentity({
-        scope: ab.scope, target: ab.target, botId: ab.binding.botId, transport: ab.transport, contextRoot: ab.contextRoot, projectName: ab.projectName,
+        scope: ab.scope, target: ab.target, botId: ab.binding.botId, transport: ab.transport, contextRoot: ab.contextRoot, projectName: ab.projectName, lang: langOf(ab),
       }, this.home, this.deps.toJpeg, live).catch(() => undefined);
       // Removed or replaced meanwhile: nothing is recorded for a binding that is gone.
       if (!live()) { this.identityIssues.delete(ab.key); return; }
@@ -529,6 +617,10 @@ export class TelegramHub implements TelegramHubApi {
     return next;
   }
 
+  private vaults(): { name: string; contextRoot: string }[] {
+    return this.deps.vaults?.() ?? listVaults(this.home).map((v) => ({ name: v.name, contextRoot: join(v.path, '_dream_context') }));
+  }
+
   /**
    * The bot's command menu, set once per start per bot: the Super's four (/dur /durum /gundem
    * /handsfree), a member's two (/dur /durum, its own Super's work; commands.ts).
@@ -536,11 +628,12 @@ export class TelegramHub implements TelegramHubApi {
    */
   private async syncCommands(ab: ActiveBinding): Promise<void> {
     const isSuper = ab.target === 'super';
+    const lang = langOf(ab);
     const done = `${ab.binding.botId}:${isSuper ? 'super' : 'member'}`;
-    if (this.commandsSet.has(done)) return;
+    if (this.commandsSet.get(done) === lang) return;
     try {
-      await ab.transport.setMyCommands(isSuper ? TELEGRAM_COMMANDS : MEMBER_TELEGRAM_COMMANDS);
-      this.commandsSet.add(done);
+      await ab.transport.setMyCommands((isSuper ? TELEGRAM_COMMANDS : MEMBER_TELEGRAM_COMMANDS)[lang]);
+      this.commandsSet.set(done, lang);
     } catch (err) {
       console.warn(`[telegram] could not set the command menu of the ${isSuper ? 'super' : 'member'} bot @${ab.binding.botUsername}: ${redactToken((err as Error)?.message ?? String(err), ab.binding.token)}`);
     }
@@ -581,14 +674,20 @@ export class TelegramHub implements TelegramHubApi {
   /** Name + context root for a scope (a project), null for `global` / unknown. */
   projectOf(scope: TelegramScope): { name: string; contextRoot: string } | null {
     if (scope === 'global') return null;
-    const vaults = this.deps.vaults?.() ?? listVaults(this.home).map((v) => ({ name: v.name, contextRoot: join(v.path, '_dream_context') }));
-    for (const v of vaults) if (scopeOfContextRoot(v.contextRoot) === scope) return v;
+    for (const v of this.vaults()) if (scopeOfContextRoot(v.contextRoot) === scope) return v;
     return null;
   }
 
-  private pollIO(scope: TelegramScope, target: TelegramTarget): PollStateIO {
-    const dir = bindingDir(scope, target, this.home);
-    return { read: () => readPollState(dir, this.home), write: (s) => writePollState(dir, s, this.home) };
+  /** A binding's poll.json, for its poller and its journal. The file belongs to the bot bound there
+   *  NOW: a bot replaced or removed while it still handles an update goes on in memory. Its last
+   *  write would leave its own offset (every bot counts its own update ids) to the next bot, whose
+   *  messages below that offset would never come. The same bot bound again keeps the file. */
+  private pollIO(ab: ActiveBinding): PollStateIO {
+    const dir = bindingDir(ab.scope, ab.target, this.home);
+    const io = (): PollStateIO => (this.active.get(ab.key)?.binding.botId === ab.binding.botId
+      ? { read: () => readPollState(dir, this.home), write: (s) => writePollState(dir, s, this.home) }
+      : (ab.detachedPoll ??= memoryPollState()));
+    return { read: () => io().read(), write: (s) => io().write(s) };
   }
 
   /** Starts serving one hub-written binding. */
@@ -603,6 +702,9 @@ export class TelegramHub implements TelegramHubApi {
       key, scope, target, binding, transport: this.transportFor(binding.token), poller: null, done: Promise.resolve(), chain: Promise.resolve(),
       contextRoot: project?.contextRoot ?? null, projectName: project?.name ?? '',
     };
+    // A bot whose project is gone speaks the language he is known by elsewhere.
+    ab.lang = () => { const at = this.superOf(ab); return at ? ownerLangOf(at) : this.anyLang(); };
+    ab.transport.lang = ab.lang;
     // The bot's phone ledger: what it put in the chat, kept across restarts (phone-ledger.ts).
     ab.transport.ledger = PhoneLedger.forDir(bindingDir(scope, target, this.home), this.home, this.now);
     this.active.set(key, ab);
@@ -613,7 +715,7 @@ export class TelegramHub implements TelegramHubApi {
     ab.poller = new TelegramPoller({
       transport: ab.transport,
       token: binding.token,
-      state: this.pollIO(scope, target),
+      state: this.pollIO(ab),
       allowedUpdates: TG_ALLOWED_UPDATES,
       onUpdate: (u) => this.onUpdate(key, u),
       onStop: (why) => { reported = true; if (why !== 'stopped') void this.loseBinding(key, why === 'conflict' ? 'conflict' : 'unauthorized'); },
@@ -681,10 +783,10 @@ export class TelegramHub implements TelegramHubApi {
     const since = this.unreachableSince();
     if (since !== null && !this.reachBannered && this.now() - since >= REACH_BANNER_MS) {
       this.reachBannered = true;
-      this.deps.banner?.('Telegram', REACH_LOST_BANNER);
+      this.deps.banner?.('Telegram', BANNERS[this.anyLang()].lost);
     } else if (since === null && this.reachBannered) {
       this.reachBannered = false;
-      this.deps.banner?.('Telegram', REACH_BACK_BANNER);
+      this.deps.banner?.('Telegram', BANNERS[this.anyLang()].back);
     }
   }
 
@@ -795,7 +897,7 @@ export class TelegramHub implements TelegramHubApi {
     const out = live.book.onStart(u as unknown as TgUpdateLike);
     const chatId = Number(obj(obj(u.message)?.chat)?.id);
     if (out.result === 'pending' && Number.isSafeInteger(chatId)) {
-      await live.transport.sendMessage(chatId, escapeHtml("Mac'te onay bekleniyor: Mac'teki pencerede «Bağla»ya bas.")).catch(() => {});
+      await live.transport.sendMessage(chatId, escapeHtml(LINES[live.contextRoot ? ownerLangOf({ root: live.contextRoot, id: 'main' }) : this.anyLang()].confirmOnMac)).catch(() => {});
     }
   }
 
@@ -834,7 +936,7 @@ export class TelegramHub implements TelegramHubApi {
     // A confirmed bind that replaces an active one: the old bot says its last word first (C3).
     const key = keyOf(live.scope, live.target);
     const old = this.active.get(key);
-    if (old && old.binding.botId !== live.botId) await this.lastMessage(old, 'info', LINES.unbound());
+    if (old && old.binding.botId !== live.botId) await this.lastMessage(old, 'info', LINES[langOf(old)].unbound());
     if (old) this.halt(old);
     if (old && (old.binding.botId !== live.botId || old.binding.chatId !== user.chatId || old.binding.userId !== user.userId)) {
       removeBindingDir(live.scope, live.target, this.home);
@@ -853,7 +955,7 @@ export class TelegramHub implements TelegramHubApi {
   }
 
   async afterBound(ab: ActiveBinding, who: string): Promise<void> {
-    await this.notice(ab, 'info', LINES.bound(who));
+    await this.notice(ab, 'info', LINES[langOf(ab)].bound(who));
     await this.syncProfile(ab);
   }
 
@@ -866,7 +968,7 @@ export class TelegramHub implements TelegramHubApi {
     this.awaitingStart.delete(key);
     if (ab) {
       // The route only takes the owner's own page (fromPageHeaders), whose Remove button never sends the key: an unkeyed unbind is his own click, so the last line is quiet.
-      await this.lastMessage(ab, 'info', LINES.unbound(), false);
+      await this.lastMessage(ab, 'info', LINES[langOf(ab)].unbound(), false);
       this.halt(ab);
       this.offTelegram(ab);
       this.active.delete(key);
@@ -874,7 +976,7 @@ export class TelegramHub implements TelegramHubApi {
       if (ab.binding.managed && opts.replaceManagedToken) await opts.replaceManagedToken(ab.binding.botId).catch(() => { /* manager.ts marks the row */ });
     }
     removeBindingDir(scope, target, this.home);
-    if (!opts.keyed) this.deps.banner?.('Telegram', 'Telegram bağlantısı kaldırıldı');
+    if (!opts.keyed) this.deps.banner?.('Telegram', BANNERS[ab ? langOf(ab) : this.anyLang()].removed);
   }
 
   private async loseBinding(key: BindingKey, why: 'conflict' | 'unauthorized' | 'tamper'): Promise<void> {
@@ -883,11 +985,11 @@ export class TelegramHub implements TelegramHubApi {
     ab.disabled = why;
     this.halt(ab);
     this.offTelegram(ab);
-    if (why !== 'unauthorized') await (why === 'conflict' ? this.lastMessage(ab, 'warn', LINES.conflict, true) : this.lastMessage(ab, 'access', LINES.tamper, true));
+    if (why !== 'unauthorized') await (why === 'conflict' ? this.lastMessage(ab, 'warn', LINES[langOf(ab)].conflict, true) : this.lastMessage(ab, 'access', LINES[langOf(ab)].tamper, true));
     // A 401 on a bot the manager made: the manager token may be out (Z4, AA3).
     if (why === 'unauthorized' && ab.binding.managed) this.manager?.raise('unauthorized');
     this.deps.handsfree?.onBindingLost?.(ab.scope, ab.target);
-    this.deps.banner?.('Telegram', why === 'tamper' ? "Telegram kaydı Mac'te değişti; bağlantı durduruldu." : 'Telegram bağlantısı durdu.');
+    this.deps.banner?.('Telegram', why === 'tamper' ? BANNERS[langOf(ab)].tamper : BANNERS[langOf(ab)].stopped);
   }
 
   /** Best-effort, from the in-memory binding, never longer than 5 s (D3). */
@@ -929,7 +1031,7 @@ export class TelegramHub implements TelegramHubApi {
     // owner 2026-11-21, replacing the 2026-11-14 "never folds"); a question reads whole; a routine's forwarded result folds long.
     const first = this.replyParamsFor(ab, reply?.answers);
     let n = 0;
-    for (const html of toTelegramMessages(redactSecrets(md), { blocks, fold })) {
+    for (const html of toTelegramMessages(redactSecrets(md), { blocks, fold, lang: langOf(ab) })) {
       const sent = await this.send(ab, html, n++ === 0 && first ? first : {});
       if (reply && Number.isSafeInteger(sent?.message_id)) this.noteReply(ab, sent.message_id, { ref: reply.ref, quote: reply.quote ?? md, from: 'super' });
     }
@@ -1034,9 +1136,9 @@ export class TelegramHub implements TelegramHubApi {
     let r: MemberBirth;
     try { r = await birth(root, ab.target, this.home); } catch { r = { ok: false, status: 404, error: 'unknown_member', message: '' }; }
     if (r.ok) return r.session;
-    const line = r.error === 'member_off' ? LINES.memberOff(ab.target)
-      : r.error === 'member_unapproved' ? LINES.memberUnapproved(ab.target)
-        : r.error === 'not_owner' ? LINES.memberNotOwner(ab.target) : LINES.memberNotFound;
+    const line = r.error === 'member_off' ? LINES[langOf(ab)].memberOff(ab.target)
+      : r.error === 'member_unapproved' ? LINES[langOf(ab)].memberUnapproved(ab.target)
+        : r.error === 'not_owner' ? LINES[langOf(ab)].memberNotOwner(ab.target) : LINES[langOf(ab)].memberNotFound;
     await this.notice(ab, r.error === 'unknown_member' ? 'warn' : 'info', line, r.error === 'unknown_member');
     return null;
   }
@@ -1074,15 +1176,15 @@ export class TelegramHub implements TelegramHubApi {
       const intro = /^\/start(?:@\w+)?(?:\s|$)/.test(text) ? this.awaitingStart.get(key) : undefined;
       if (intro) {
         this.awaitingStart.delete(key);
-        await this.reply(ab, `Ben ${intro.name} (${intro.projectName} projesi). Buradan yazabilirsin.`);
+        await this.reply(ab, LINES[langOf(ab)].intro(intro.name, intro.projectName));
         return 'accepted';
       }
       if (await this.deps.handsfree?.onCommand?.(this, key, u)) return 'accepted';
       if (this.commandHook && await this.commandHook(ab, u)) return 'accepted';
       const isSuper = ab.target === 'super';
-      if (/^\/start(?:@\w+)?(?:\s|$)/.test(text)) { await this.reply(ab, isSuper ? 'Buradayım. Yaz, Super Mac\'te okusun.' : "Buradayım. Yaz, Mac'te okusun."); return 'accepted'; }
+      if (/^\/start(?:@\w+)?(?:\s|$)/.test(text)) { await this.reply(ab, isSuper ? LINES[langOf(ab)].here : LINES[langOf(ab)].memberHere); return 'accepted'; }
       const cmd = /^\/([a-z_]+)/i.exec(text)?.[1]?.toLowerCase() ?? '';
-      await this.notice(ab, 'info', isSuper ? LINES.unknownCommand : cmd === 'gundem' || cmd === 'handsfree' ? LINES.superOnlyCommand(cmd) : LINES.memberUnknownCommand);
+      await this.notice(ab, 'info', isSuper ? LINES[langOf(ab)].unknownCommand : cmd === 'gundem' || cmd === 'handsfree' ? LINES[langOf(ab)].superOnlyCommand(cmd) : LINES[langOf(ab)].memberUnknownCommand);
       return 'accepted';
     }
     if (text && this.interceptText && await this.interceptText(ab, msg)) return 'accepted';
@@ -1205,7 +1307,7 @@ export class TelegramHub implements TelegramHubApi {
       // No button is ever sent to a group (G4): a tap there reaches nothing.
       const presser = obj(cb.from);
       const own = Number(presser?.id) === ab.binding.userId && presser?.is_bot !== true;
-      await ab.transport.answerCallbackQuery(String(cb.id ?? ''), own ? LINES.stale : roomSays(tapLang(presser)).notYourButton(await this.ownerNameOf(ab))).catch(() => {});
+      await ab.transport.answerCallbackQuery(String(cb.id ?? ''), own ? LINES[langOf(ab)].stale : roomSays(tapLang(presser)).notYourButton(await this.ownerNameOf(ab))).catch(() => {});
       return;
     }
     const msg = obj(u.message);
@@ -1227,7 +1329,7 @@ export class TelegramHub implements TelegramHubApi {
     }
     if (Array.isArray(msg.new_chat_members)) {
       const names = (msg.new_chat_members as Obj[]).filter((m) => m && m.is_bot !== true).map((m) => oneLine(String(m.first_name ?? m.username ?? ''), 40)).filter(Boolean);
-      if (bound && names.length) await this.notice(ab, 'info', ROOM_LINES.joined(bound.title, names.join(', ')));
+      if (bound && names.length) await this.notice(ab, 'info', (await this.ownerLines(ab)).joined(bound.title, names.join(', ')));
       return;
     }
     if (obj(msg.left_chat_member)) {
@@ -1243,7 +1345,7 @@ export class TelegramHub implements TelegramHubApi {
     if (c && forMe && (c.cmd === 'bagla' || c.cmd === 'birak')) {
       // Only the owner binds or unbinds; anyone else's word changes nothing and gets no answer.
       if (actor !== 'owner' || !this.intact(ab)) return;
-      if (c.cmd === 'bagla') await this.askGroupBind(ab, chatId, cleanLabel(String(chat?.title ?? '')) || 'Grup');
+      if (c.cmd === 'bagla') await this.askGroupBind(ab, chatId, cleanLabel(String(chat?.title ?? '')) || LINES[langOf(ab)].group);
       else if (bound) await this.removeGroup(ab, chatId, 'owner');
       return;
     }
@@ -1273,15 +1375,20 @@ export class TelegramHub implements TelegramHubApi {
   private async unaskedLang(ab: ActiveBinding, chatId: number): Promise<RoomLang | null> {
     const known = this.knownRoomLang(ab, chatId);
     if (known) return known;
-    const b = this.superOf(ab);
-    if (!b) return null;
-    // A member's own Super he never wrote to takes main's, also when main was not read yet.
-    for (const id of b.id === 'main' ? [b.id] : [b.id, 'main' as const]) {
-      const state = await readSuperState(b.root, id).catch(() => null);
-      const lang = state && superLanguageOf(b.root, id, state);
-      if (lang) return lang === 'Turkish' ? 'tr' : 'en';
-    }
-    return null;
+    return knownOwnerLang(this.superOf(ab));
+  }
+
+  /** The owner's language where no one bot speaks (a Mac banner, the manager's bot): the first
+   *  bound Super that knows it, else a member's, else a project of this Mac (his first bot has no
+   *  bound one yet), else English. */
+  anyLang(): RoomLang {
+    const bots = [...this.active.values()].sort((a, b) => Number(b.target === 'super') - Number(a.target === 'super'));
+    return anyOwnerLang([...bots.map((ab) => this.superOf(ab)), ...this.vaults().map((v) => ({ root: v.contextRoot, id: 'main' as const }))]);
+  }
+
+  /** The fixed lines the owner reads about a group, in his language. */
+  private async ownerLines(ab: ActiveBinding): Promise<typeof ROOM_LINES['en']> {
+    return ROOM_LINES[await ownerLangOf(this.superOf(ab))];
   }
 
   private boundGroup(ab: ActiveBinding, chatId: number): { chatId: number; title: string } | null {
@@ -1291,12 +1398,13 @@ export class TelegramHub implements TelegramHubApi {
   /** D3: the owner's `/bagla` in a group opens the Mac's native confirm (Settings › Telegram). */
   private async askGroupBind(ab: ActiveBinding, chatId: number, title: string): Promise<void> {
     if (!Number.isSafeInteger(chatId) || chatId >= 0) return;
-    if (this.boundGroup(ab, chatId)) { await this.notice(ab, 'info', ROOM_LINES.alreadyBound(title)); return; }
+    if (this.boundGroup(ab, chatId)) { await this.notice(ab, 'info', (await this.ownerLines(ab)).alreadyBound(title)); return; }
     for (const [id, a] of [...this.groupAsks]) if (a.key === ab.key && a.chatId === chatId) this.groupAsks.delete(id);
     const id = mintPairingSecret();
     this.groupAsks.set(id, { id, key: ab.key, chatId, title, at: this.now() });
-    await this.notice(ab, 'info', ROOM_LINES.bindAsked(title), true);
-    this.deps.banner?.('Telegram', `«${title}» grubu bağlanmak istiyor: Ayarlar › Telegram`);
+    const say = await this.ownerLines(ab);
+    await this.notice(ab, 'info', say.bindAsked(title), true);
+    this.deps.banner?.('Telegram', say.bindBanner(title));
   }
 
   /** What Rust shows for a group bind (D3); null when the id is wrong, expired or used. */
@@ -1305,7 +1413,7 @@ export class TelegramHub implements TelegramHubApi {
     if (!a || this.now() - a.at > PAIRING_TTL_MS) return null;
     const ab = this.active.get(a.key);
     if (!ab || ab.disabled) return null;
-    const ident = ab.target === 'super' ? null : identityFor({ scope: ab.scope, target: ab.target, contextRoot: ab.contextRoot, projectName: ab.projectName }, this.home);
+    const ident = ab.target === 'super' ? null : identityFor({ scope: ab.scope, target: ab.target, contextRoot: ab.contextRoot, projectName: ab.projectName }, this.home, langOf(ab));
     return {
       projectName: ab.projectName, target: ab.target, targetLabel: ab.target === 'super' ? agentDisplayName({ target: 'super', projectName: ab.projectName }) : ident?.name ?? ab.target,
       botUsername: ab.binding.botUsername, botId: ab.binding.botId, chatId: a.chatId, title: a.title,
@@ -1336,8 +1444,8 @@ export class TelegramHub implements TelegramHubApi {
     const hears = await this.hearsMentions(ab, a.chatId);
     const says = roomSays(await this.unaskedLang(ab, a.chatId));
     await this.sendRoom(ab, a.chatId, 'room-line', escapeHtml(hears === false ? says.boundDeaf : says.bound(`@${ab.binding.botUsername}`)));
-    await this.notice(ab, 'info', ROOM_LINES.groupBound(a.title));
-    if (hears === false) await this.notice(ab, 'warn', ROOM_LINES.groupDeaf(a.title), true);
+    await this.notice(ab, 'info', (await this.ownerLines(ab)).groupBound(a.title));
+    if (hears === false) await this.notice(ab, 'warn', (await this.ownerLines(ab)).groupDeaf(a.title), true);
     return 'ok';
   }
 
@@ -1362,7 +1470,7 @@ export class TelegramHub implements TelegramHubApi {
     this.rooms?.stop(ab, chatId);
     this.writeGroups(ab, (ab.binding.groups ?? []).filter((x) => x.chatId !== chatId));
     if (why !== 'left') await ab.transport.call('leaveChat', { chat_id: chatId }).catch(() => {});
-    await this.notice(ab, 'info', ROOM_LINES.groupLeft(g.title));
+    await this.notice(ab, 'info', (await this.ownerLines(ab)).groupLeft(g.title));
     return true;
   }
 
@@ -1401,14 +1509,14 @@ export class TelegramHub implements TelegramHubApi {
   async hearVoice(ab: ActiveBinding, msg: Obj, contextRoot: string): Promise<{ ok: true; text: string } | { ok: false } | null> {
     const media = pickInboundMedia(msg);
     if (!media || (media.kind !== 'voice' && media.kind !== 'audio')) return null;
-    const saved = await saveInbound({ transport: ab.transport, contextRoot, media, now: this.now() });
+    const saved = await saveInbound({ transport: ab.transport, contextRoot, media, now: this.now(), lang: langOf(ab) });
     if (!saved.ok) return { ok: false };
     const heard = await this.transcribeVoiceNote(ab, saved.path, true);
     return heard.ok ? heard : { ok: false };
   }
 
   private journal(ab: ActiveBinding, fn: (pending: JournalEntry[]) => JournalEntry[]): void {
-    const io = this.pollIO(ab.scope, ab.target);
+    const io = this.pollIO(ab);
     const s = io.read();
     io.write({ ...s, pending: fn(s.pending) });
   }
@@ -1421,18 +1529,18 @@ export class TelegramHub implements TelegramHubApi {
    * or kept without its words) gets one notice per kind, as before. Then cleared.
    */
   private recoverJournal(ab: ActiveBinding): void {
-    const io = this.pollIO(ab.scope, ab.target);
+    const io = this.pollIO(ab);
     const s = io.read();
     if (!s.pending.length) return;
     const replay = s.pending.filter((e) => this.replayable(ab, e));
     // A note to a rating prompt has its own rule (W3 E7): replayed within its run's window.
     const notes = this.rateHook ? s.pending.filter((e) => e.kind === 'rate-note') : [];
-    const lines = s.pending.filter((e) => !replay.includes(e) && !notes.includes(e)).map((e) => (e.written ? LINES.writtenNotDone : LINES.notWritten));
+    const lines = s.pending.filter((e) => !replay.includes(e) && !notes.includes(e)).map((e) => (e.written ? LINES[langOf(ab)].writtenNotDone : LINES[langOf(ab)].notWritten));
     io.write({ ...s, pending: [...replay, ...notes] });
     for (const e of notes) this.rateHook!.replay(ab, e);
     void (async () => { for (const l of new Set(lines)) await this.notice(ab, 'warn', l, true); })();
     if (!replay.length) return;
-    void this.notice(ab, 'info', LINES.replaying(replay.length));
+    void this.notice(ab, 'info', LINES[langOf(ab)].replaying(replay.length));
     for (const e of replay) {
       ab.chain = ab.chain.then(() => this.replayOwnerMessage(ab, e)).catch(() => { /* one failed link never stops the next */ });
     }
@@ -1452,11 +1560,11 @@ export class TelegramHub implements TelegramHubApi {
     const drop = () => this.journal(ab, (p) => p.filter((x) => x.updateId !== e.updateId));
     const msg = e.msg as Obj;
     const root = this.rootOf(ab);
-    if (!root) { drop(); await this.notice(ab, 'warn', LINES.notWritten, true); return; }
+    if (!root) { drop(); await this.notice(ab, 'warn', LINES[langOf(ab)].notWritten, true); return; }
     let session: string | null;
     if (ab.target === 'super') {
       const state = await this.readBound(ab);
-      if (!state?.enabled || !state.session) { drop(); await (this.superOff ? this.superOff(ab) : this.notice(ab, 'info', LINES.superOff)); return; }
+      if (!state?.enabled || !state.session) { drop(); await (this.superOff ? this.superOff(ab) : this.notice(ab, 'info', LINES[langOf(ab)].superOff)); return; }
       session = state.session;
     } else {
       session = await this.memberSession(ab, root);
@@ -1467,17 +1575,17 @@ export class TelegramHub implements TelegramHubApi {
       await this.deliver(ab, e.updateId, msg, session, root);
     } catch {
       drop();
-      await this.notice(ab, 'warn', LINES.notWritten, true);
+      await this.notice(ab, 'warn', LINES[langOf(ab)].notWritten, true);
     }
   }
 
   private async onOwnerMessage(ab: ActiveBinding, updateId: number, msg: Obj): Promise<UpdateDisposition> {
     const root = this.rootOf(ab);
-    if (!root) { if (ab.target !== 'super') await this.notice(ab, 'warn', LINES.memberNotFound, true); return 'accepted'; }
+    if (!root) { if (ab.target !== 'super') await this.notice(ab, 'warn', LINES[langOf(ab)].memberNotFound, true); return 'accepted'; }
     let session: string | null;
     if (ab.target === 'super') {
       const state = await this.readBound(ab);
-      if (!state?.enabled || !state.session) { await (this.superOff ? this.superOff(ab) : this.notice(ab, 'info', LINES.superOff)); return 'accepted'; }
+      if (!state?.enabled || !state.session) { await (this.superOff ? this.superOff(ab) : this.notice(ab, 'info', LINES[langOf(ab)].superOff)); return 'accepted'; }
       session = state.session;
     } else {
       // A member's own Super: born on the first message, judged on every one (off, unapproved).
@@ -1491,7 +1599,7 @@ export class TelegramHub implements TelegramHubApi {
     const sid = session;
     ab.chain = ab.chain.then(() => this.deliver(ab, updateId, msg, sid, root).catch(async () => {
       this.journal(ab, (p) => p.filter((e) => e.updateId !== updateId));
-      await this.notice(ab, 'warn', LINES.notWritten, true);
+      await this.notice(ab, 'warn', LINES[langOf(ab)].notWritten, true);
     })).catch(() => { /* one failed link never stops the next delivery */ });
     return 'accepted';
   }
@@ -1502,7 +1610,7 @@ export class TelegramHub implements TelegramHubApi {
     let spoken: string | null = null;
     const media = pickInboundMedia(msg);
     if (media) {
-      const saved = await saveInbound({ transport: ab.transport, contextRoot: root, media, now: this.now() });
+      const saved = await saveInbound({ transport: ab.transport, contextRoot: root, media, now: this.now(), lang: langOf(ab) });
       if (!saved.ok) { await this.notice(ab, 'file', saved.line, true); if (!msg.text && !msg.caption) { drop(); return; } }
       else if (media.kind === 'voice' || media.kind === 'audio') {
         // Tried again while the Mac is busy; a note no pass cured waits on his "Tekrar dene"
@@ -1510,7 +1618,7 @@ export class TelegramHub implements TelegramHubApi {
         const heard = await this.transcribeVoiceNote(ab, saved.path, true);
         if (heard.ok) {
           spoken = heard.text;
-          await this.send(ab, voiceEchoHtml(spoken), SILENT).catch(() => {});
+          await this.send(ab, voiceEchoHtml(spoken, langOf(ab)), SILENT).catch(() => {});
         } else {
           if (heard.retryable) await this.offerVoiceRetry(ab, saved.path, sessionId, 1, msg.forward_origin ? inboundTurnText({ forward_origin: msg.forward_origin }) : '');
           if (!msg.text && !msg.caption) { drop(); return; }
@@ -1524,7 +1632,7 @@ export class TelegramHub implements TelegramHubApi {
     const head = this.turnPrefix ? this.turnPrefix(ab, msg) : '';
     if (head) text = `${head}\n\n${text}`;
     // His own words beside the turn (C3): the header, quotes, forwards and file paths stay out.
-    const arrivedAt = this.pollIO(ab.scope, ab.target).read().pending.find((e) => e.updateId === updateId)?.at ?? this.now();
+    const arrivedAt = this.pollIO(ab).read().pending.find((e) => e.updateId === updateId)?.at ?? this.now();
     const ref = await this.injectText(ab, updateId, text, sessionId, null, telegramOwnText(msg, spoken), { arrivedAt });
     // A hold cut short by a stop or a replaced binding keeps its journal entry: the next start
     // reports it (recoverJournal) instead of it vanishing.
@@ -1557,11 +1665,11 @@ export class TelegramHub implements TelegramHubApi {
       } catch (err) {
         const code = String((err as Error)?.message ?? '');
         if (/ffmpeg_missing/.test(code)) {
-          await this.notice(ab, 'warn', 'Sesli not için ffmpeg gerekli: Mac\'te brew install ffmpeg yaz.', true);
+          await this.notice(ab, 'warn', LINES[langOf(ab)].needFfmpeg, true);
           return { ok: false, retryable: false };
         }
         if (!VOICE_TRANSIENT.test(code) || pass >= delays.length || !this.started) return { ok: false, retryable: true };
-        if (!told) { told = true; await this.notice(ab, 'info', LINES.voiceRetrying); }
+        if (!told) { told = true; await this.notice(ab, 'info', LINES[langOf(ab)].voiceRetrying); }
         await sleep(delays[pass]);
       }
     }
@@ -1571,9 +1679,9 @@ export class TelegramHub implements TelegramHubApi {
    *  Super; past `VOICE_TAP_MAX` tries a plain line instead. `forwarded`: the forward's own label when
    *  somebody else speaks in it, kept with the button so a later transcript is never his words. */
   private async offerVoiceRetry(ab: ActiveBinding, path: string, sessionId: string, tries: number, forwarded: string): Promise<void> {
-    if (tries > VOICE_TAP_MAX) { await this.notice(ab, 'warn', LINES.voiceTapMax(VOICE_TAP_MAX), true); return; }
-    await this.sendButtons(ab, noticeHtml('warn', LINES.voiceFailed), [['🔁 Tekrar dene']], { kind: 'voice-retry', sessionId, singleUse: true }, { path, tries, ...(forwarded ? { forwarded } : {}) })
-      .catch(() => this.notice(ab, 'warn', LINES.voiceFailed, true));
+    if (tries > VOICE_TAP_MAX) { await this.notice(ab, 'warn', LINES[langOf(ab)].voiceTapMax(VOICE_TAP_MAX), true); return; }
+    await this.sendButtons(ab, noticeHtml('warn', LINES[langOf(ab)].voiceFailed), [[LINES[langOf(ab)].tryAgain]], { kind: 'voice-retry', sessionId, singleUse: true }, { path, tries, ...(forwarded ? { forwarded } : {}) })
+      .catch(() => this.notice(ab, 'warn', LINES[langOf(ab)].voiceFailed, true));
   }
 
   /**
@@ -1586,14 +1694,14 @@ export class TelegramHub implements TelegramHubApi {
     const tries = Number(rec.data?.tries) || 1;
     const forwarded = typeof rec.data?.forwarded === 'string' ? rec.data.forwarded : '';
     const sessionId = rec.sessionId ?? '';
-    if (!path || !sessionId || !existsSync(path)) return LINES.voiceGone;
+    if (!path || !sessionId || !existsSync(path)) return LINES[langOf(ab)].voiceGone;
     ab.chain = ab.chain.then(async () => {
       const heard = await this.transcribeVoiceNote(ab, path, false);
       if (!heard.ok) { if (heard.retryable) await this.offerVoiceRetry(ab, path, sessionId, tries + 1, forwarded); return; }
-      await this.send(ab, voiceEchoHtml(heard.text), SILENT).catch(() => {});
+      await this.send(ab, voiceEchoHtml(heard.text, langOf(ab)), SILENT).catch(() => {});
       await this.injectText(ab, this.syntheticUpdateId(), `🎙 ${heard.text}${forwarded ? `\n\n${forwarded}` : ''}`, sessionId, null, forwarded ? '' : heard.text, { arrivedAt: this.now() });
     }).catch(() => { /* one failed link never stops the next delivery */ });
-    return LINES.voiceRetryTap;
+    return LINES[langOf(ab)].voiceRetryTap;
   }
 
   // ── Native reply (B2): an answer to an OLDER owner message is a Telegram reply to it. Memory only. ──
@@ -1764,7 +1872,7 @@ export class TelegramHub implements TelegramHubApi {
       // Only his own message may reopen the Super's window; a run report or a schedule never
       // opens one (owner 2026-11-30: an automation popped a second app window over his work).
       inj = await this.waitInjector(ab, sessionId, { window: as === null });
-      if (!inj) { await this.notice(ab, 'warn', LINES.cannotOpen, true); return false; }
+      if (!inj) { await this.notice(ab, 'warn', LINES[langOf(ab)].cannotOpen, true); return false; }
     }
     const ref = this.mintRef(ab);
     telegramRefs.put(inj.chatRegistryId, ref, { updateId, at: this.now(), written: false, kind: as?.kind ?? 'text', ...(as?.kind === 'run-report' ? { cardRef: as.cardRef } : {}), ...(as?.kind === 'room-request' ? { requestId: as.requestId } : {}) });
@@ -1787,7 +1895,7 @@ export class TelegramHub implements TelegramHubApi {
       telegramRefs.forget(inj.chatRegistryId, ref);
       this.endTurn(ref);
       drop();
-      await this.notice(ab, 'warn', LINES.notWritten, true);
+      await this.notice(ab, 'warn', LINES[langOf(ab)].notWritten, true);
       return false;
     }
     // A run report or a scheduled job is the app's, not a message he wrote: it moves no presence.
@@ -1848,7 +1956,7 @@ export class TelegramHub implements TelegramHubApi {
     if (!inj && !spell) {
       spell = { deadline: arrivedAt + (this.deps.injectorHoldMs ?? INJECTOR_HOLD_MS), reported: false };
       this.holding.set(ab.key, spell);
-      await this.notice(ab, 'warn', LINES.holding, true);
+      await this.notice(ab, 'warn', LINES[langOf(ab)].holding, true);
     }
     const retryMs = this.deps.injectorRetryMs ?? INJECTOR_RETRY_MS;
     while (!inj && spell && this.serving(ab) && this.now() < spell.deadline) {
@@ -1859,7 +1967,7 @@ export class TelegramHub implements TelegramHubApi {
     // replays the message on the new binding (recoverJournal), so this chain must not write it too.
     if (inj && this.serving(ab)) { this.holding.delete(ab.key); return inj; }
     if (!this.serving(ab)) { if (this.holding.get(ab.key) === spell) this.holding.delete(ab.key); return 'stopped'; }
-    if (spell && !spell.reported) { spell.reported = true; await this.notice(ab, 'warn', LINES.heldExpired, true); }
+    if (spell && !spell.reported) { spell.reported = true; await this.notice(ab, 'warn', LINES[langOf(ab)].heldExpired, true); }
     return 'expired';
   }
 
@@ -1933,7 +2041,7 @@ export class TelegramHub implements TelegramHubApi {
 
   private onRefWritten(chatRegistryId: string, ref: string): void {
     for (const ab of this.active.values()) {
-      const s = this.pollIO(ab.scope, ab.target).read();
+      const s = this.pollIO(ab).read();
       if (!s.pending.some((e) => e.ref === ref && e.chatRegistryId === chatRegistryId && !e.written)) continue;
       this.journal(ab, (p) => p.map((e) => (e.ref === ref && e.chatRegistryId === chatRegistryId ? { ...e, written: true } : e)));
     }
@@ -1944,14 +2052,14 @@ export class TelegramHub implements TelegramHubApi {
     const t = this.turns.get(ref);
     if (t && (!written || getChat(chatRegistryId)?.status === 'gone' || !getChat(chatRegistryId))) this.endTurn(ref);
     for (const ab of this.active.values()) {
-      const s = this.pollIO(ab.scope, ab.target).read();
+      const s = this.pollIO(ab).read();
       const hit = s.pending.find((e) => e.ref === ref && e.chatRegistryId === chatRegistryId);
       if (!hit) continue;
       this.journal(ab, (p) => p.filter((e) => e !== hit && !(e.ref === ref && e.chatRegistryId === chatRegistryId)));
       // Settled on a clean result while the chat lives = done. Otherwise the owner is told (F5).
       const entry = getChat(chatRegistryId);
       const clean = written && !!entry && entry.status !== 'gone';
-      if (!clean) void this.notice(ab, 'warn', written ? LINES.writtenNotDone : LINES.notWritten, true);
+      if (!clean) void this.notice(ab, 'warn', written ? LINES[langOf(ab)].writtenNotDone : LINES[langOf(ab)].notWritten, true);
     }
   }
 
@@ -2059,7 +2167,7 @@ export class TelegramHub implements TelegramHubApi {
           if (t.answered) {
             // He asked for a voice and the answer carried no block (owner 2026-11-16: a member said
             // "sesli mesaj gidiyor" with none): say so, never let a claim stand for the voice.
-            if (t.wantsVoice && !t.voiced) await this.notice(ab, 'warn', LINES.voiceMissing, true);
+            if (t.wantsVoice && !t.voiced) await this.notice(ab, 'warn', LINES[langOf(ab)].voiceMissing, true);
             return;
           }
           if (t.held) {
@@ -2068,11 +2176,11 @@ export class TelegramHub implements TelegramHubApi {
             await (this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => { const h = setTimeout(r, ms); h.unref?.(); })))(HELD_RETELL_GRACE_MS);
             if ((this.landedCount.get(sid) ?? 0) > before) {
               // The corrected answer came (in a turn of its own): a voice he asked for that it did not carry is told.
-              if (t.wantsVoice && !t.voiced && (this.voicedCount.get(sid) ?? 0) === voicedBefore) await this.notice(ab, 'warn', LINES.voiceMissing, true);
+              if (t.wantsVoice && !t.voiced && (this.voicedCount.get(sid) ?? 0) === voicedBefore) await this.notice(ab, 'warn', LINES[langOf(ab)].voiceMissing, true);
               return;
             }
           }
-          await this.notice(ab, 'warn', LINES.endedSilent, true);
+          await this.notice(ab, 'warn', LINES[langOf(ab)].endedSilent, true);
         })();
       }
     }
@@ -2437,7 +2545,7 @@ export class TelegramHub implements TelegramHubApi {
         this.limitSeen.add(key);
         if (this.limitSeen.size > 200) this.limitSeen.delete(this.limitSeen.values().next().value as string);
         const resumes = findLiveChat(sessionId)?.resumeArmed?.() === true;
-        const landed = await this.send(ab, noticeHtml('warn', limitLine(clock, resumes)), {}).then(() => true, () => false);
+        const landed = await this.send(ab, noticeHtml('warn', limitLine(clock, resumes, langOf(ab))), {}).then(() => true, () => false);
         if (!landed) this.limitSeen.delete(key);
         return landed;
       });
@@ -2454,7 +2562,7 @@ export class TelegramHub implements TelegramHubApi {
         if (!ab || ab.disabled || !(this.onTelegram(ab) || this.telegramTurnOf(sessionId))) return false;
         // Spoken only when it went now: a turn whose line was already said today stays silent,
         // and its end says so (review r1: he must still learn his message got no answer).
-        return this.noticeOnce(ab, 'warn', API_DOWN_LINE, true);
+        return this.noticeOnce(ab, 'warn', API_DOWN_LINE[langOf(ab)], true);
       });
       return;
     }
@@ -2528,14 +2636,14 @@ export class TelegramHub implements TelegramHubApi {
     if (!ab || !this.serving(ab)) return false;
     const key = `${ab.key}:${b.id}`;
     const had = this.statusMsgs.get(key);
-    if (had) { had.lines = b.lines; had.done = b.done; had.want = statusWant(had); had.at = this.now(); }
+    if (had) { had.lines = b.lines; had.done = b.done; had.want = statusWant(had, langOf(ab)); had.at = this.now(); }
     else {
       // Its message from before a restart (phone ledger): edited, never a second one.
       const kept = this.ledgerOf(ab).unit(ab.binding.chatId, `status:${b.id}`)?.messageIds.at(-1);
       if (kept === undefined && !(this.onTelegram(ab) || this.telegramTurnOf(sessionId) || this.streams(ab))) return false;
       const st = kept !== undefined ? this.ledgerOf(ab).unitState(ab.binding.chatId, `status:${b.id}`) : null;
       const e = { shown: '', want: '', at: this.now(), lines: b.lines, done: b.done, notes: st?.notes ?? [], ...(kept !== undefined ? { messageId: kept } : {}) };
-      e.want = statusWant(e);
+      e.want = statusWant(e, langOf(ab));
       this.statusMsgs.set(key, e);
     }
     for (const [k, v] of [...this.statusMsgs]) if (k.startsWith(`${ab.key}:`) && this.now() - v.at > NOTICE_ONCE_MS) this.statusMsgs.delete(k);
@@ -2581,7 +2689,7 @@ export class TelegramHub implements TelegramHubApi {
     let from = e.notes.length;
     while (from > 0 && e.notes[from - 1].length <= room) { room -= e.notes[from - 1].length; from--; }
     e.notes = e.notes.slice(from);
-    e.want = statusWant(e);
+    e.want = statusWant(e, langOf(ab));
     this.keepStatus(ab, key);
     return this.drawStatus(ab, key);
   }
@@ -2645,6 +2753,8 @@ export class TelegramHub implements TelegramHubApi {
 
   /** The pinned agenda and the night's results, looked at on a timer (and at a turn's end). */
   async tickSade(): Promise<void> {
+    // A language rule is written by another process: seen here.
+    this.syncProfileLanguages();
     for (const ab of [...this.active.values()]) {
       if (ab.disabled) continue;
       await this.retryStatusEdits(ab).catch(() => {});
@@ -2678,7 +2788,7 @@ export class TelegramHub implements TelegramHubApi {
     const s = await readSuperState(ab.contextRoot).catch(() => null);
     if (!s?.enabled || !this.serving(ab)) return;
     file = readSade(dir, this.home);
-    const html = agendaPinHtml(s, this.now()) ?? (file.pin ? '📌 <b>Gündem</b>\n<i>Şu an süren iş yok.</i>' : null);
+    const html = agendaPinHtml(s, this.now(), langOf(ab)) ?? (file.pin ? emptyPinHtml(langOf(ab)) : null);
     if (!html || file.pin?.html === html) return;
     if (file.pin) {
       const edit = await editInPlace(ab, file.pin.messageId, html);
@@ -2715,7 +2825,7 @@ export class TelegramHub implements TelegramHubApi {
     const f = readSade(dir, this.home);
     if (!f.night?.length || (!force && this.nightHolds(ab))) return false;
     writeSade(dir, { v: 1, ...(f.pin ? { pin: f.pin } : {}) }, this.home);
-    try { return await this.sendAnswer(ab, nightDigestMarkdown(f.night), null, undefined, this.extrasMode()); } catch {
+    try { return await this.sendAnswer(ab, nightDigestMarkdown(f.night, langOf(ab)), null, undefined, this.extrasMode()); } catch {
       // Not sent: kept for the next look.
       const now = readSade(dir, this.home);
       writeSade(dir, { ...now, night: [...f.night, ...(now.night ?? [])] }, this.home);
@@ -2965,13 +3075,14 @@ export class TelegramHub implements TelegramHubApi {
     if (!ok) {
       // The record is gone because the hub redrew this message's keyboard (his phone still showed
       // the old one): the question is open, so never "no longer valid".
+      const says = LINES[langOf(ab)];
       const redrawn = !rec && [...this.buttons.values()].some((x) => x.key === ab.key && x.hubEdited === true && x.messageId === Number(message?.message_id));
-      await ab.transport.answerCallbackQuery(id, redrawn ? LINES.redrawn : LINES.stale).catch(() => {});
+      await ab.transport.answerCallbackQuery(id, redrawn ? says.redrawn : says.stale).catch(() => {});
       return;
     }
     if (rec!.singleUse) this.buttons.delete(rec!.id);
     const started = this.now();
-    const work = this.handleButton(ab, rec!, idx).catch(() => LINES.stale as string | null);
+    const work = this.handleButton(ab, rec!, idx).catch(() => LINES[langOf(ab)].stale as string | null);
     const finish = async (answer: string | null, late: boolean): Promise<void> => {
       if (!late) await ab.transport.answerCallbackQuery(id, answer ?? undefined).catch(() => {});
       if (answer && rec!.singleUse) {
@@ -2990,7 +3101,7 @@ export class TelegramHub implements TelegramHubApi {
     ]);
     clearTimeout(timer);
     if (quick) { await finish(quick.answer, false); return; }
-    await ab.transport.answerCallbackQuery(id, LINES.working).catch(() => {});
+    await ab.transport.answerCallbackQuery(id, LINES[langOf(ab)].working).catch(() => {});
     const kind = rec!.kind;
     const tail = work.then(async (answer) => {
       appendAskLog(this.home, `tap ${kind} answered at once; its work took ${this.now() - started} ms`);
@@ -3003,17 +3114,17 @@ export class TelegramHub implements TelegramHubApi {
   readonly lateTaps = new Set<Promise<void>>();
 
   private async handleButton(ab: ActiveBinding, rec: ButtonRecord & { data?: Obj }, idx: number): Promise<string | null> {
-    if (rec.kind === 'handsfree') return this.deps.handsfree?.onCallback?.(this, ab.key, rec, idx) ?? LINES.stale;
+    if (rec.kind === 'handsfree') return this.deps.handsfree?.onCallback?.(this, ab.key, rec, idx) ?? LINES[langOf(ab)].stale;
     if (rec.kind === 'voice-retry') return this.voiceRetryTap(ab, rec);
-    if (rec.kind === 'room-request') return this.rooms ? this.rooms.onButton(ab, rec, idx) : LINES.stale;
-    if (rec.kind === 'access') return this.rooms ? this.rooms.onAccessButton(ab, rec, idx) : LINES.stale;
+    if (rec.kind === 'room-request') return this.rooms ? this.rooms.onButton(ab, rec, idx) : LINES[langOf(ab)].stale;
+    if (rec.kind === 'access') return this.rooms ? this.rooms.onAccessButton(ab, rec, idx) : LINES[langOf(ab)].stale;
     if ((rec.kind === 'permission' || rec.kind === 'question') && rec.data?.queue !== true) {
       const sessionId = rec.sessionId ?? '';
       const entry = getChat(sessionId);
       const pending = [entry?.pendingQuestion, ...(entry?.earlierPending ?? [])].find((p) => p?.requestId === rec.requestId);
-      if (!pending) return LINES.stale;
+      if (!pending) return LINES[langOf(ab)].stale;
       const token = superTokenOfSession(sessionId) ?? (await import('../../lib/window-control.js')).tokenOfSession(sessionId);
-      if (!token) return LINES.waitingOnMac;
+      if (!token) return LINES[langOf(ab)].waitingOnMac;
       // A card that could not show its command whole offered Reddet only (its `choices`).
       const choices = Array.isArray(rec.data?.choices) ? rec.data.choices as string[] : null;
       const allow = choices ? choices[idx] === 'once' : idx === 0;
@@ -3021,10 +3132,10 @@ export class TelegramHub implements TelegramHubApi {
         ? { kind: 'permission', requestId: rec.requestId, choice: allow ? 'allow_once' : 'deny' }
         : { kind: 'question', requestId: rec.requestId, picked: { [String(rec.data?.question ?? '')]: String((rec.data?.labels as string[] | undefined)?.[idx] ?? '') } };
       const r = await sendHubCommand(token, 'answer_pending', args);
-      if (!r.ok) return r.error === 'no_window' ? (r.sent === true ? LINES.unconfirmed : LINES.waitingOnMac) : LINES.stale;
-      return rec.kind === 'permission' ? (allow ? '✓ İzin verildi (bir kez)' : '✗ Reddedildi') : `✓ ${String((rec.data?.labels as string[] | undefined)?.[idx] ?? '')}`;
+      if (!r.ok) return r.error === 'no_window' ? (r.sent === true ? LINES[langOf(ab)].unconfirmed : LINES[langOf(ab)].waitingOnMac) : LINES[langOf(ab)].stale;
+      return rec.kind === 'permission' ? (allow ? LINES[langOf(ab)].allowedOnce : LINES[langOf(ab)].denied) : `✓ ${String((rec.data?.labels as string[] | undefined)?.[idx] ?? '')}`;
     }
-    return this.extraButton ? this.extraButton(ab, rec, idx) : LINES.stale;
+    return this.extraButton ? this.extraButton(ab, rec, idx) : LINES[langOf(ab)].stale;
   }
 
   /** Kaldır on a managed target revokes its token through the manager first (X6); manager.ts sets it. */
@@ -3032,7 +3143,7 @@ export class TelegramHub implements TelegramHubApi {
   /** Settings → Telegram (W3 route proposal); manager.ts widens it. */
   managerStatus(): { manager: TelegramStatusRow | null; bots: { projectName: string; target: string; label: string; botUsername: string; state: string }[]; alarm?: 'conflict' | 'unauthorized' | 'tamper'; notice?: string } {
     const bots = [...this.active.values()].map((ab) => ({
-      projectName: ab.scope === 'global' ? 'Tüm projeler' : ab.projectName, target: ab.target,
+      projectName: ab.scope === 'global' ? LINES[this.anyLang()].allProjects : ab.projectName, target: ab.target,
       label: ab.target === 'super' ? 'Super' : ab.target, botUsername: ab.binding.botUsername, state: ab.disabled ? 'disabled' : 'active',
     }));
     return { manager: this.managerNow(), bots };
@@ -3087,8 +3198,8 @@ export class TelegramHub implements TelegramHubApi {
       // An Allow only for a command the message shows whole and as it is (G2): else Reddet and the Mac.
       const command = q.fullText ?? q.text;
       const whole = shownWhole(command);
-      const body = `${prefix}${permissionHtml(q.toolName, visibleCommand(command))}${whole ? '' : `\n${escapeHtml(NOT_SHOWN_WHOLE_LINE)}`}`;
-      await this.sendButtons(ab, body, whole ? [['İzin ver (bir kez)', 'Reddet']] : [['Reddet']], { kind: 'permission', requestId: q.requestId, sessionId, singleUse: true }, { choices: whole ? ['once', 'deny'] : ['deny'] });
+      const body = `${prefix}${permissionHtml(q.toolName, visibleCommand(command), undefined, langOf(ab))}${whole ? '' : `\n${escapeHtml(NOT_SHOWN_WHOLE_LINE[langOf(ab)])}`}`;
+      await this.sendButtons(ab, body, whole ? [[ALLOW_LABELS[langOf(ab)].once, ALLOW_LABELS[langOf(ab)].deny]] : [[ALLOW_LABELS[langOf(ab)].deny]], { kind: 'permission', requestId: q.requestId, sessionId, singleUse: true }, { choices: whole ? ['once', 'deny'] : ['deny'] });
       return;
     }
     const qs = q.questions ?? [];
@@ -3096,7 +3207,7 @@ export class TelegramHub implements TelegramHubApi {
     const previews = !!this.richQuestion && qs.some((x) => x.options.some((o) => typeof o.preview === 'string' && o.preview.trim()));
     if (qs.length === 1 && !qs[0].multiSelect && qs[0].options.length > 0 && qs[0].options.length <= 8 && !previews) {
       const labels = qs[0].options.map((o) => o.label);
-      await this.sendButtons(ab, formatAskQuestionHtml(withDrawingNotes(qs[0], 0, NOTHING_DRAWN), { title: q.title, project: ab.projectName, prefix }), labels.map((l) => [l.slice(0, 60)]), { kind: 'question', requestId: q.requestId, sessionId, singleUse: true }, { question: qs[0].question, labels });
+      await this.sendButtons(ab, formatAskQuestionHtml(withDrawingNotes(qs[0], 0, NOTHING_DRAWN, langOf(ab)), { title: q.title, project: ab.projectName, lang: langOf(ab), prefix }), labels.map((l) => [l.slice(0, 60)]), { kind: 'question', requestId: q.requestId, sessionId, singleUse: true }, { question: qs[0].question, labels });
       return;
     }
     if (this.richQuestion && await this.richQuestion(ab, sessionId, q).catch(() => false)) return;
@@ -3107,10 +3218,10 @@ export class TelegramHub implements TelegramHubApi {
       const wanted = qs.reduce((n, x) => n + x.options.filter((o) => o.preview?.trim()).length, 0);
       if (drawn) appendAskLog(this.home, `${q.requestId} question sent as text: the picture card did not go whole`);
       else if (wanted) appendAskLog(this.home, `${q.requestId} pictures 0/${wanted} NOT ALL SENT (sent as text: this card has no picture path)`);
-      for (const html of formatAskCardMessages(qs.map((x, i) => withDrawingNotes(x, i, drawn ?? NOTHING_DRAWN)), { title: q.title, project: ab.projectName, prefix, footer: escapeHtml(LINES.waitingOnMac) })) await this.send(ab, html).catch(() => {});
+      for (const html of formatAskCardMessages(qs.map((x, i) => withDrawingNotes(x, i, drawn ?? NOTHING_DRAWN, langOf(ab))), { title: q.title, project: ab.projectName, lang: langOf(ab), prefix, footer: escapeHtml(LINES[langOf(ab)].waitingOnMac) })) await this.send(ab, html).catch(() => {});
       return;
     }
-    await this.reply(ab, `${prefix ? `${prefix} ` : ''}❓ ${redactSecrets(q.text).slice(0, 300)}\n${LINES.waitingOnMac}`);
+    await this.reply(ab, `${prefix ? `${prefix} ` : ''}❓ ${redactSecrets(q.text).slice(0, 300)}\n${LINES[langOf(ab)].waitingOnMac}`);
   }
 }
 
@@ -3131,7 +3242,10 @@ export function visibleCommand(command: string): string {
 }
 
 /** The line a card says when it cannot show the command whole: no Allow there, the Mac has it. */
-export const NOT_SHOWN_WHOLE_LINE = "Komutun tamamı burada gösterilemiyor: Mac'te izin ver.";
+export const NOT_SHOWN_WHOLE_LINE = both({
+  tr: "Komutun tamamı burada gösterilemiyor: Mac'te izin ver.",
+  en: "The whole command can't be shown here: allow it on the Mac.",
+});
 
 export class HubError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
@@ -3154,7 +3268,7 @@ export function isGroupUpdate(u: Obj): boolean {
   return !!chat && chat.type !== 'private';
 }
 
-/** A pairing poll keeps no file (nothing is bound yet). */
+/** A poll that keeps no file: a pairing (nothing is bound yet), a bot no longer bound. */
 function memoryPollState(): PollStateIO {
   let s = { v: 1 as const, offset: 0, seenIds: [] as number[], notifiedIds: [] as number[], pending: [] as JournalEntry[] };
   return { read: () => s, write: (n) => { s = { ...n, v: 1 }; } };

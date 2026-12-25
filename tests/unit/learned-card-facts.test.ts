@@ -9,6 +9,9 @@ import type { OwnerTurnLine } from '../../src/lib/owner-words.js';
 import { handleLearnedGet, handleLearnedUndo, type LearnedCardFacts } from '../../src/server/routes/learned.js';
 import { learnedMessage } from '../../src/server/telegram/blocks.js';
 import { OWNER_PAGE_HEADERS } from '../helpers/owner-page.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 /**
  * The learned card says the right thing in his language (owner 2026-11-25, screenshot: an undone
@@ -112,7 +115,7 @@ describe('the learned card facts (c)', () => {
     expect(s.lines[1]).toBe('Bu kural zaten vardı, sözün eklendi: "Yapılıp yayına gitmemiş iş bırakılmaz" · bu projenin kuralları');
     const card = await get(a.id!);
     expect(card).toMatchObject({ again: true, status: 'active', quote: { text: remind } });
-    const tg = learnedMessage(root, JSON.stringify({ type: 'learned', id: a.id }), home)!;
+    const tg = learnedMessage(root, JSON.stringify({ type: 'learned', id: a.id }), 'tr', home)!;
     expect(tg.line).toBe('Bu kural zaten vardı, sözün eklendi: "Yapılıp yayına gitmemiş iş bırakılmaz" · bu projenin kuralları');
     // Undo here would take the whole older rule out of force (review r1): the card offers none.
     expect(tg.undo).toBe(false);

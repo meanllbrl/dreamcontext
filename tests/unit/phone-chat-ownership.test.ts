@@ -37,8 +37,15 @@ vi.mock('node:child_process', async (importOriginal) => {
   };
 });
 
-const { startChatSession, tagDeviceSocket, passiveAdopt, releasePhoneSessions, DEVICE_REVOKED_CLOSE } = await import('../../src/server/routes/agent-chat.js');
-const { findLiveChat } = await import('../../src/server/routes/agent-chat-live.js');
+/** What macOS says about memory: 1 fine, 2 short, 4 critical (null = could not ask). */
+const pressure: { level: number | null } = { level: null };
+vi.mock('../../src/lib/heat.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/lib/heat.js')>(),
+  readMemoryPressure: async () => pressure.level,
+}));
+
+const { startChatSession, tagDeviceSocket, tagSocketPage, passiveAdopt, releasePhoneSessions, DEVICE_REVOKED_CLOSE } = await import('../../src/server/routes/agent-chat.js');
+const { findLiveChat, DETACH_IDLE_MS, PHONE_KEEP_MS } = await import('../../src/server/routes/agent-chat-live.js');
 const { HandsfreeAuth, hashPassphrase, setMacHandsfreeAuthForTests, sha256Hex } = await import('../../src/server/handsfree-auth.js');
 const { HOLDER_PROBE_MS, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_TAKEN_OVER } = await import('../../src/lib/handsfree/mac/contract.js');
 
@@ -148,6 +155,53 @@ describe('one chat, every screen writes (owner 2026-12-20)', () => {
     await flush(); await flush();
     expect(typed(d.child, 'mid-turn note')).toBe(true);
     expect(chatSpawns()).toBe(1);
+  });
+
+  it('a phone beside the Mac gets its link check answered, and that never moves the chat', async () => {
+    const d = desktopChat();
+    const phone = phoneSocket(mac.store.createDevice());
+    expect(await passiveAdopt(findLiveChat(d.id)!, asWs(phone))).toBe('peered');
+    phone.emit('message', JSON.stringify({ type: 'app_ping', n: 7 }));
+    expect(phone.frames().filter((f) => f.subtype === 'app_pong')).toEqual([{ type: '_meta', subtype: 'app_pong', n: 7 }]);
+    expect(findLiveChat(d.id)!.holder!()).toBe(asWs(d.ws));
+  });
+
+  it('a message said again on the next socket is taken once, whichever copy comes first', async () => {
+    const d = desktopChat();
+    const phone = phoneSocket(mac.store.createDevice());
+    expect(await passiveAdopt(findLiveChat(d.id)!, asWs(phone))).toBe('peered');
+    const heard = (text: string) => d.child.stdin.write.mock.calls.filter((c) => String(c[0]).includes(text)).length;
+    const say = (ws: FakeWs, type: string, text: string, sayId: string) => ws.emit('message', JSON.stringify({ type, text, sayId }));
+    const said = (ws: FakeWs, id: string) => ws.frames().filter((f) => f.subtype === 'said' && f.id === id).length;
+    const [a, b] = [randomUUID(), randomUUID()];
+    // The first copy died with its socket: the second is the message.
+    say(phone, 'user_again', 'yolda kalan', a);
+    await flush();
+    expect(heard('yolda kalan')).toBe(1);
+    expect(said(phone, a)).toBe(1);
+    // It had arrived after all, late and on the older socket: only answered, shown nowhere twice.
+    say(d.ws, 'user', 'yolda kalan', a);
+    say(phone, 'user', 'varmıştı', b);
+    say(phone, 'user_again', 'varmıştı', b);
+    await flush();
+    expect(heard('yolda kalan')).toBe(1);
+    expect(heard('varmıştı')).toBe(1);
+    expect(d.ws.frames().filter((f) => f.subtype === 'owner_echo' && f.text === 'varmıştı')).toHaveLength(1);
+    expect(said(phone, b)).toBe(2);
+  });
+
+  it('a Stop said after a repeated message never passes it; an ordinary Stop never waits', async () => {
+    const d = desktopChat();
+    expect(d.ws.frames()).toContainEqual({ type: '_meta', subtype: 'said' });
+    const order = () => d.child.stdin.write.mock.calls.map((c) => String(c[0])).map((w) => (w.includes('"interrupt"') ? 'stop' : w.includes('önce bu') ? 'words' : '')).filter(Boolean);
+    d.ws.emit('message', JSON.stringify({ type: 'interrupt' }));
+    expect(order()).toEqual(['stop']);
+    d.child.stdout.emit('data', Buffer.from(`${JSON.stringify({ type: 'result' })}\n`));
+    d.ws.emit('message', JSON.stringify({ type: 'user_again', text: 'önce bu', sayId: randomUUID() }));
+    d.ws.emit('message', JSON.stringify({ type: 'interrupt' }));
+    await flush();
+    expect(order()).toEqual(['stop', 'words', 'stop']);
+    d.child.stdout.emit('data', Buffer.from(`${JSON.stringify({ type: 'result' })}\n`));
   });
 
   it('the holder closes its tab: the open peer holds the chat and it keeps running', async () => {
@@ -322,6 +376,87 @@ describe('AC8 takeover (server side)', () => {
       expect(phone2.closedWith(MAC_CLOSE_TAKEN_OVER)).toBe(false);
       expect(phone.terminate).toHaveBeenCalled();
       expect(chatSpawns()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a page picks between its own two sockets: the new one takes the chat on its first frame, never on a timer; another screen still gets the probe', async () => {
+    vi.useFakeTimers();
+    try {
+      const d = desktopChat();
+      const old = phoneSocket(mac.store.createDevice());
+      tagSocketPage(old, 'pageaaaa');
+      findLiveChat(d.id)!.adopt(asWs(old), 'takeover');
+      old.alive = false;
+      const next = phoneSocket(mac.store.createDevice());
+      tagSocketPage(next, 'pageaaaa');
+      const p = passiveAdopt(findLiveChat(d.id)!, asWs(next));
+      // However long the old one is silent, the page may still write into it.
+      await vi.advanceTimersByTimeAsync(HOLDER_PROBE_MS * 2);
+      expect(old.terminate).not.toHaveBeenCalled();
+      expect(adoptions(next)).toBe(0);
+      next.emit('message', JSON.stringify({ type: 'app_ping', n: 1 }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await p).toBe('adopted');
+      expect(old.terminate).toHaveBeenCalled();
+      next.alive = false;
+      const other = phoneSocket(mac.store.createDevice());
+      tagSocketPage(other, 'pagebbbb');
+      const p2 = passiveAdopt(findLiveChat(d.id)!, asWs(other));
+      await vi.advanceTimersByTimeAsync(HOLDER_PROBE_MS - 1);
+      expect(adoptions(other)).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await p2).toBe('adopted');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a page that kept its old socket after all: closing the new one leaves the chat where it was', async () => {
+    const d = desktopChat();
+    const old = phoneSocket(mac.store.createDevice());
+    tagSocketPage(old, 'pageaaaa');
+    findLiveChat(d.id)!.adopt(asWs(old), 'takeover');
+    const next = phoneSocket(mac.store.createDevice());
+    tagSocketPage(next, 'pageaaaa');
+    const p = passiveAdopt(findLiveChat(d.id)!, asWs(next));
+    await flush();
+    old.emit('message', JSON.stringify({ type: 'user', text: 'on the old one' }));
+    next.drop();
+    expect(await p).toBe('aborted');
+    expect(old.terminate).not.toHaveBeenCalled();
+    await flush();
+    expect(d.child.stdin.write.mock.calls.some((c) => String(c[0]).includes('on the old one'))).toBe(true);
+  });
+
+  it('an idle chat a phone left stays ready while memory is fine, ends when it is short, and after 2 h either way', async () => {
+    vi.useFakeTimers();
+    try {
+      const leave = () => {
+        const d = desktopChat();
+        const phone = phoneSocket(mac.store.createDevice());
+        findLiveChat(d.id)!.adopt(asWs(phone), 'takeover');
+        d.ws.drop();
+        phone.drop();
+        return d;
+      };
+      pressure.level = 1;
+      const kept = leave();
+      await vi.advanceTimersByTimeAsync(DETACH_IDLE_MS * 3);
+      expect(kept.child.stdin.end).not.toHaveBeenCalled();
+      pressure.level = 2;
+      await vi.advanceTimersByTimeAsync(DETACH_IDLE_MS);
+      expect(kept.child.stdin.end).toHaveBeenCalledTimes(1);
+      pressure.level = 1;
+      const long = leave();
+      await vi.advanceTimersByTimeAsync(PHONE_KEEP_MS + DETACH_IDLE_MS);
+      expect(long.child.stdin.end).toHaveBeenCalledTimes(1);
+      // A chat the Mac itself left keeps the 15 minutes it always had.
+      const desk = desktopChat();
+      desk.ws.drop();
+      await vi.advanceTimersByTimeAsync(DETACH_IDLE_MS);
+      expect(desk.child.stdin.end).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

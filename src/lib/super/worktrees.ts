@@ -11,6 +11,7 @@ import { acceptableWorktree, superWorktreeRoot } from './store.js';
 import { SUPER_BRANCH_RE, SUPER_SLUG_RE, validBase } from './types.js';
 import type { SuperChild } from './types.js';
 import { installedCutSha } from '../installed-cut.js';
+import { RemovalFailed, finishPendingRemovals, pendingRemoval, removeWorktreeDurably } from './worktree-removal.js';
 
 export { validBase };
 
@@ -47,11 +48,11 @@ export class WorktreeRefused extends Error {
 export interface GitResult { code: number; stdout: string; stderr: string }
 
 /** One git command, safe flags first. Never throws on a non-zero exit (the code says it). */
-export function git(cwd: string, args: readonly string[]): Promise<GitResult> {
+export function git(cwd: string, args: readonly string[], o: { timeoutMs?: number } = {}): Promise<GitResult> {
   return new Promise((resolve) => {
     execFile('git', [...GIT_SAFE_ARGS, ...args], {
       cwd,
-      timeout: GIT_TIMEOUT_MS,
+      timeout: o.timeoutMs ?? GIT_TIMEOUT_MS,
       maxBuffer: 4 * 1024 * 1024,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
     }, (err, stdout, stderr) => {
@@ -402,8 +403,7 @@ export async function discardFreshWorktree(w: CreatedWorktree): Promise<void> {
   await seeding.get(w.path)?.catch(() => undefined);
   const tip = (await git(w.repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${w.branch}`])).stdout.trim();
   if (tip !== w.base) return;
-  const removed = await git(w.repoPath, ['worktree', 'remove', w.path]);
-  if (removed.code !== 0) return;
+  try { await removeWorktreeDurably({ repoPath: w.repoPath, path: w.path }); } catch { return; }
   await git(w.repoPath, ['branch', '-D', w.branch]);
 }
 
@@ -561,11 +561,16 @@ export async function worktreeStatus(repoPath: string, worktree: string, branch:
  *  branch keeps the commits) or contained in another ref. Never `--force`; the branch is kept,
  *  merged or not (pattern a-delete-is-never-inferred-from-absence). */
 export async function removeChildWorktree(o: { repoPath: string; worktree: string; branch: string; home?: string }): Promise<void> {
+  const checkedAt = Date.now();
   await assertListedWorktree(o.repoPath, o.worktree, o.home);
   if (!SUPER_BRANCH_RE.test(o.branch)) throw new WorktreeRefused('no_branch', 'not a super/* branch');
   if (await isDirty(o.worktree)) throw new WorktreeRefused('dirty', `${o.worktree} has uncommitted changes`);
   if (!(await headIsKept(o.worktree))) throw new WorktreeRefused('unmerged', `${o.worktree} is on a detached HEAD whose commits no branch holds; switch to a branch first`);
-  await gitOk(o.repoPath, ['worktree', 'remove', o.worktree], 'git worktree remove');
+  try { await removeWorktreeDurably({ repoPath: o.repoPath, path: o.worktree, home: o.home, checkedAt }); }
+  catch (err) {
+    if (err instanceof RemovalFailed) throw new WorktreeRefused(err.code, err.message);
+    throw err;
+  }
 }
 
 /** Which linked repo holds `worktree` (by git's own listing), for verbs that name a child. */
@@ -628,7 +633,8 @@ export async function childCheckout(projectRoot: string, child: SuperChild, o: {
   let worktree: string | null = null;
   let live: string | null = null;
   let elsewhere: ChildCheckout['elsewhere'];
-  if (repo && child.worktree && !o.removing?.has(child.worktree)) {
+  // A half-removed folder is no checkout, whether its removal runs now or was cut off.
+  if (repo && child.worktree && !o.removing?.has(child.worktree) && !pendingRemoval(child.worktree, o.home)) {
     try {
       const listed = await listedWorktreesFor([repo.path], [child.worktree]);
       if (listed.has(child.worktree) && acceptableWorktree(child.worktree, { home: o.home, listedWorktrees: listed })) {
@@ -688,6 +694,12 @@ export async function reattachChildWorktree(o: {
   // What it waited for may have left the worktree in place (a strip, a refused removal): read again.
   const again = await childCheckout(o.projectRoot, o.child, { removing: o.removing, home: o.home });
   if (again.worktree && again.branch) return { worktree: again.worktree, branch: again.branch, repo: again.repo!.name };
+  // A removal that was cut off is finished first, so the worktree comes back whole.
+  if (pendingRemoval(path, o.home)) {
+    const { busyCheck } = await import('./worktree-sweep.js');
+    const done = await finishPendingRemovals({ home: o.home, only: path, busy: busyCheck() });
+    if (done.failed.length) return { why: `${path} could not be removed yet: ${done.failed[0].message}` };
+  }
   const holder = (await porcelain(co.repo.path)).find((e) => e.branch === branch);
   if (holder) return { why: `${branch} is checked out at ${holder.path}` };
   try { await fsp.lstat(path); return { why: `${path} exists and is not a worktree of ${branch}` }; } catch { /* free */ }

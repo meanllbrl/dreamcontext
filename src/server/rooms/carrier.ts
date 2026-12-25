@@ -116,7 +116,7 @@ export interface RoomCarrier {
   /** A file of this room by its id, read with the agent's own connection (Slack). `asked`: the
    *  request it is for: the owner's own or somebody's, its thread, the files its message carried.
    *  Absent where a file always comes with its message (Telegram). */
-  fetchFile?(id: string, asked: { own: boolean; thread?: string; known: readonly string[] }): Promise<RoomFileGot>;
+  fetchFile?(id: string, asked: { own: boolean; thread?: string; known: readonly string[]; lang: RoomLang | null }): Promise<RoomFileGot>;
   /** The carrier sends files and voice notes (Telegram: a voice note; Slack: an audio file). */
   readonly files: boolean;
   readonly voices: boolean;

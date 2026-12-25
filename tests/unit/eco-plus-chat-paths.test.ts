@@ -18,6 +18,7 @@ const SPAWN_PATHS: Record<string, { kind: Kind; why: string }> = {
   "meta.claudeId|launch.model ?? ''": { kind: 'saved', why: 'dormant or parked Resume: same' },
   "codexId|own.model": { kind: 'saved', why: 'another tool\'s saved default (never lowered: not the default tool)' },
   'cs.claudeId|pick ? pick.model : modelForSession(cs)': { kind: 'respawn-pick', why: 'resumeChatSession: the same conversation respawned; a tool move in place (1e4ac7d48) hands the owner\'s pick, its pick event written by the caller first; no pick = its saved record' },
+  "past.id|launch.model ?? ''": { kind: 'saved', why: 'a stopped chat of the phone opened by a tap: the model its stored tab ran on' },
   'chat.claudeId|modelForSession(chat)': { kind: 'saved', why: 'mode switch respawn: same' },
   "claudeId|sameTool ? modelForSession(chat) : ''": { kind: 'carry', why: 'agent switch: a NEW conversation; the old one\'s pick record is copied, none = saved (r3 + r4)' },
   'claudeId|pickedModel': { kind: 'pick', why: 'the model picker\'s cross-tool pick' },

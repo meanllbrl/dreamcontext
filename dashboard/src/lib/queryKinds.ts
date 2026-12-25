@@ -123,9 +123,9 @@ export const QUERY_KINDS: readonly QueryKindEntry[] = [
   out(['memory-view'], 'machine', 'the Memory screen reads its own records and rules; re-read on focus return and after its own edits'),
 
   // ── live chats and the Super
-  on(['drawer-live-chats'], '/agent/live-chats', { global: ['live', 'supers', 'agents'] }),
-  on(['remote-live-chats'], '/agent/live-chats', { global: ['live', 'supers', 'agents'] }),
-  on(['live-chats'], '/agent/live-chats', { global: ['live', 'supers', 'agents'] }),
+  on(['drawer-live-chats'], '/agent/live-chats', { global: ['live', 'supers', 'agents', 'runs'] }),
+  on(['remote-live-chats'], '/agent/live-chats', { global: ['live', 'supers', 'agents', 'runs'] }),
+  on(['live-chats'], '/agent/live-chats', { global: ['live', 'supers', 'agents', 'runs'] }),
   on(['agent-sessions'], '/agent/sessions', { vault: ['live', 'super', 'automations'], global: ['agents'] }),
   on(['super-questions'], '/agent/super-questions', { vault: ['super'], global: ['supers'] }),
   { key: ['super-member-summaries'], dispatch: true, reason: "starts a cold member's waiting work from the main Super even in the background (AgentSurface)" },

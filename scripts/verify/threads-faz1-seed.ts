@@ -4,6 +4,8 @@
  * and an invented member (scout) only. Prints ONE JSON line on stdout.
  *
  *   posts <orchardProj> <lighthouseProj>   every seeded post, older and newer, in both vaults
+ *   cellar <cellarProj> <ref>              S6's project NOT on the phone: a Priority post with a file, a
+ *                                          global agent's post (rover), an answer under orchard's <ref>
  *   reply <lighthouseProj> <ref>           E2E-FALLBACK only: lighthouse's answer as a reply post
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -63,6 +65,15 @@ if (verb === 'posts') {
     }),
   };
   process.stdout.write(`${JSON.stringify(refs)}\n`);
+} else if (verb === 'cellar') {
+  const [cellar, ref] = args;
+  mkdirSync(join(ctx(cellar), 'knowledge'), { recursive: true });
+  writeFileSync(join(ctx(cellar), 'knowledge', 'cellar-notes.md'), '# CELLAR-SECRET file\n');
+  process.stdout.write(`${JSON.stringify({
+    post: post('cellar', cellar, '_super', { title: 'CELLAR-SECRET plan', priority: 'priority', channel: 'growth', text: 'CELLAR-SECRET body', files: ['knowledge/cellar-notes.md'] }),
+    global: post('cellar', cellar, 'rover', { title: 'CELLAR-SECRET from a global agent', priority: 'priority', text: 'CELLAR-SECRET rover' }),
+    reply: post('cellar', cellar, '_super', { text: 'CELLAR-SECRET answer', replyTo: ref }),
+  })}\n`);
 } else if (verb === 'reply') {
   const [lighthouse, ref] = args;
   const reply = post('lighthouse', lighthouse, '_super', { text: LIGHTHOUSE_ANSWER, replyTo: ref });

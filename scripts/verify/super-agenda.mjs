@@ -524,7 +524,8 @@ async function main() {
     await stageSettled(page);
     await shot(page, '01-agenda-1440-light.png');
     // An event line's child name shows that child beside the centre (the agenda lists no children).
-    const name = page.locator('[data-super-slot="centre"] .super-event-line-name').first();
+    await page.locator('[data-super-slot="centre"] button[data-testid="super-event-line-toggle"]').first().click().catch(() => {});
+    const name = page.locator('[data-super-slot="centre"] [data-testid="super-event-job"]').first();
     if (await name.count()) {
       await name.click();
       ok('an event line\'s child name shows that child side by side', await until(page, async () => record().view?.mode === 'half', 5000), JSON.stringify(record().view));

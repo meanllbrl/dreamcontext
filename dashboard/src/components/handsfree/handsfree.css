@@ -151,9 +151,6 @@
 .hf-mac-address, .hf-mac-devices { display: flex; flex-direction: column; gap: var(--space-2); }
 .hf-mac-address .hf-url { word-break: break-all; }
 .hf-mac-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.hf-mac-projects { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; border: 0; min-width: 0; }
-.hf-mac-projects legend { padding: 0; margin-bottom: var(--space-1); }
-.hf-mac-project { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); }
 /* Bag mode: the whole row toggles the switch (a <label> around it). */
 .hf-mac-bag { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); font-size: var(--font-size-sm); cursor: pointer; }
 .hf-mac-bag-text { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
@@ -167,7 +164,6 @@
 /* D20: one main action. The first time it is a full-width button; later "Telefon ekle" sits left,
    the primary ("Şimdi aç" or "Dönüş") right with its hint. */
 .hf-btn--block { width: 100%; min-height: 36px; justify-content: center; }
-.hf-center { text-align: center; }
 .hf-mac-main { justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .hf-mac-main-end { display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; }
 .hf-mac-main-end .hf-quiet { margin: 0; font-size: var(--font-size-xs); }

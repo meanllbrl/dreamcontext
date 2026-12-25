@@ -1,7 +1,8 @@
 /**
- * The phone's Threads as a chat list (threads-sohbet-listesi C6, D7-D10): one conversation per
- * AGENT, the way WhatsApp lists its contacts. Pure: the posts come from the same feed the Mac's
- * Threads reads, and the read state is the same, so the two never disagree.
+ * The phone's Threads tab, Slack's way (threads-telefon-slack C1-C3): the home's rows and counts
+ * (`homeModel`), the posts of the place he opened (`placePosts`: a channel, Unreads, All posts,
+ * Sent, one agent), the search (`searchPosts`), and one conversation per AGENT. Pure: the posts come
+ * from the same feed the Mac's Threads reads, and the read state is the same, so the two never disagree.
  *
  * Grouping (D7): a Super post goes to its project's Super row; a member's or a global agent's post
  * to that agent; a routine run that calls an agent (`author.agent`) to that agent; a run that calls
@@ -9,7 +10,11 @@
  * (`noAgent`, told by the server: a scheduled job that names only itself, a deleted agent). His own channel message goes to the first agent
  * he tagged in it (it is his side of that conversation); one that reached no one has no row.
  */
-import { initials, isHidden, tintSlot, type FeedAuthor, type FeedPost, type FeedReply } from './threadsModel';
+import { foldCase, highlight } from '../sleepy/phoneList';
+import {
+  channelDisplay, initials, isHidden, localDay, openQuestions, postChannel, questionStates, stillAsks, tintSlot,
+  type ChannelSummary, type FeedAuthor, type FeedPost, type FeedReply, type QuestionState, type UnreadSummary,
+} from './threadsModel';
 
 export type ThreadsAgentKind = 'super' | 'member' | 'global';
 
@@ -28,7 +33,7 @@ export interface ThreadsAgentRow {
   last: { title: string; snippet: string; at: string; file?: true };
   /** Unread posts in this conversation. */
   unread: number;
-  /** A post here waits on his yes (unread, or nothing said by him under it yet). */
+  /** A post here still waits on his yes (`questionStates`). */
   asking: boolean;
   /** Newest activity in the conversation (posts and what was said under them). */
   at: string;
@@ -91,9 +96,9 @@ export function postActivity(post: FeedPost): string {
   return at;
 }
 
-/** A post's row line: its title and a one-line cut of its body, markdown marks and tags dropped. */
-export function snippetOf(post: FeedPost): { title: string; snippet: string } {
-  const plain = post.body
+/** A post's body as plain words: markdown marks and tags dropped, on one line. */
+export function plainBody(post: Pick<FeedPost, 'body'>): string {
+  return post.body
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/<[^>]*>/g, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
@@ -101,15 +106,15 @@ export function snippetOf(post: FeedPost): { title: string; snippet: string } {
     .replace(/[*_`#>~|]+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** A post's row line: its title and a one-line cut of its body. */
+export function snippetOf(post: FeedPost): { title: string; snippet: string } {
+  const plain = plainBody(post);
   const title = post.titleInBody ? '' : post.title.trim();
   let snippet = title && plain.startsWith(title) ? plain.slice(title.length).replace(/^[\s.:,-]+/, '') : plain;
   if (snippet.length > SNIPPET_MAX) snippet = `${snippet.slice(0, SNIPPET_MAX - 1).trimEnd()}…`;
   return { title, snippet };
-}
-
-function waitsOnHim(post: FeedPost): boolean {
-  if (post.postKind !== 'needs-yes' || post.author.kind === 'owner' || post.channelArchived) return false;
-  return !(post.said ?? []).some((s) => s.kind === 'owner');
 }
 
 /** A name for the row: the project for its Super (the Chats list's way), else the agent's own. */
@@ -145,12 +150,10 @@ export function globalSlugs(posts: readonly FeedPost[]): Set<string> {
 }
 
 /**
- * The phone list (D7, D8): one row per agent; a row waiting on his yes first, then the newest
- * activity. `total` is the unread posts on the same feed, the Threads tab's own count.
- * With a `channel`: only the agents with posts in it, each row made of those posts alone (its name
- * and face still come from everything the agent wrote).
+ * One row per agent (D7), newest activity first. `total` is the unread posts on the same feed, the
+ * Threads tab's own count.
  */
-export function threadsByAgent(posts: readonly FeedPost[], channel: string | null = null): { rows: ThreadsAgentRow[]; total: number } {
+export function threadsByAgent(posts: readonly FeedPost[], states: ReadonlyMap<string, QuestionState> = questionStates(posts)): { rows: ThreadsAgentRow[]; total: number } {
   const groups = new Map<string, { key: ConversationKey; posts: FeedPost[] }>();
   const globals = globalSlugs(posts);
   let total = 0;
@@ -163,11 +166,8 @@ export function threadsByAgent(posts: readonly FeedPost[], channel: string | nul
     else groups.set(key.id, { key, posts: [p] });
   }
   const rows: ThreadsAgentRow[] = [];
-  for (const { key, posts: every } of groups.values()) {
-    every.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-    const list = channel === null ? every : every.filter((p) => p.channel === channel);
-    if (!list.length) continue;
-    const everyAgent = every.filter((p) => p.author.kind !== 'owner');
+  for (const { key, posts: list } of groups.values()) {
+    list.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     // The row's words and face: its newest post an agent wrote (his own messages are his side).
     const agentPosts = list.filter((p) => p.author.kind !== 'owner');
     const newest = agentPosts[agentPosts.length - 1] ?? list[list.length - 1];
@@ -178,26 +178,135 @@ export function threadsByAgent(posts: readonly FeedPost[], channel: string | nul
       kind: key.kind,
       vault,
       slug: key.slug,
-      name: nameOf(key.kind, vault, everyAgent, key.slug),
-      face: faceOf(key.kind, everyAgent, newest, key.slug ?? vault),
+      name: nameOf(key.kind, vault, agentPosts, key.slug),
+      face: faceOf(key.kind, agentPosts, newest, key.slug ?? vault),
       last: { title, snippet, at: newest.at, ...(newest.files?.length ? { file: true as const } : {}) },
       unread: list.filter((p) => p.unread).length,
-      asking: list.some(waitsOnHim),
+      asking: list.some((p) => stillAsks(p, states)),
       at: list.reduce((m, p) => { const a = postActivity(p); return a > m ? a : m; }, ''),
       posts: list,
     });
   }
-  rows.sort((a, b) => (a.asking !== b.asking ? (a.asking ? -1 : 1) : a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  rows.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   return { rows, total };
 }
 
-/** The search over name, project, title and body (pure). */
-export function filterRows(rows: readonly ThreadsAgentRow[], words: readonly string[]): ThreadsAgentRow[] {
-  return rows.filter((r) => {
-    if (!words.length) return true;
-    const hay = [r.name, r.vault, ...r.posts.map((p) => `${p.project} ${p.title} ${p.body}`)].join(' ').toLocaleLowerCase();
-    return words.every((w) => hay.includes(w.toLocaleLowerCase()));
-  });
+// ─── The home (C1) ──────────────────────────────────────────────────────────
+
+/** A direct line to an agent. `badge`: its unread posts that count on no channel (D2); `unread` is
+ *  every unread post in the conversation, what its New line counts. */
+export interface HomeDm extends ThreadsAgentRow { badge: number }
+export interface HomeChannel { id: string; name: string; unread: number }
+export interface HomeModel {
+  /** Every question that waits on his yes, newest first. */
+  asks: FeedPost[];
+  /** Agents with a badge, newest activity first; an agent here is not drawn again in `dms`. */
+  unreadDms: HomeDm[];
+  /** Every open channel, in the server's order (as on the Mac). */
+  channels: HomeChannel[];
+  dms: HomeDm[];
+  /** null: the request that holds it has not answered, so nothing is claimed. */
+  tiles: { unread: number | null; today: number | null; onIt: number | null };
+}
+
+/**
+ * The home's rows and counts. ONE unread post has ONE badge (D2): in an open channel it counts on
+ * that channel; with no channel, or in an archived or unknown one, on its agent's row. So the badges
+ * add up to the unread posts that have a row (his message that reached no one has none: it shows in
+ * Unreads and All posts only). While the feed is on its way (`posts` null) the channels stand with
+ * the summary's own counts.
+ */
+export function homeModel(
+  posts: readonly FeedPost[] | null, summary: UnreadSummary | undefined,
+  states?: ReadonlyMap<string, QuestionState>, now: Date = new Date(),
+): HomeModel {
+  const list = posts ?? [];
+  const known = summary?.channels ?? [];
+  // Before the summary comes, a channel's own post is still a channel's, never an agent's badge.
+  const inChannel = (p: FeedPost): boolean => (summary ? postChannel(p, known) !== null : !!p.channel && !p.channelArchived);
+  const asked = states ?? questionStates(list);
+  const { rows, total } = threadsByAgent(list, asked);
+  const dms = rows.map((r): HomeDm => ({ ...r, badge: r.posts.filter((p) => p.unread && !inChannel(p)).length }));
+  const perChannel = new Map<string, number>();
+  for (const p of list) if (p.unread && p.channel) perChannel.set(p.channel, (perChannel.get(p.channel) ?? 0) + 1);
+  const today = localDay(now.toISOString());
+  return {
+    asks: openQuestions(list, asked),
+    unreadDms: dms.filter((d) => d.badge > 0),
+    channels: known.filter((c) => !c.archived).map((c) => ({ id: c.id, name: channelDisplay(c.name), unread: posts ? perChannel.get(c.id) ?? 0 : c.unread })),
+    dms: dms.filter((d) => d.badge === 0),
+    tiles: { unread: posts ? total : summary?.count ?? null, today: posts && list.filter((p) => localDay(p.at) === today).length, onIt: posts && onItCount(list) },
+  };
+}
+
+/** The jobs he handed out in his own messages that are not answered yet. */
+export function onItCount(posts: readonly FeedPost[]): number {
+  let n = 0;
+  for (const p of posts) {
+    if (p.author.kind !== 'owner') continue;
+    for (const h of p.handed) if (!isHidden(h) && h.intent === 'job' && (h.state === 'sent' || h.state === 'queued' || h.state === 'on-it')) n += 1;
+  }
+  return n;
+}
+
+// ─── A place: what he opened from the home (C2) ─────────────────────────────
+
+export type ThreadsPlace = { kind: 'channel'; id: string } | { kind: 'unreads' } | { kind: 'all' } | { kind: 'sent' } | { kind: 'agent'; id: string };
+
+/**
+ * The posts of a place, a slice of the one LIVE All feed. Unreads: the posts unread now plus the
+ * ones this visit already showed (`kept`), so a post that went read, or that he answered, stays
+ * where it was and shows its new reply until he leaves.
+ */
+export function placePosts(posts: readonly FeedPost[], place: ThreadsPlace, kept: ReadonlySet<string> = new Set()): FeedPost[] {
+  switch (place.kind) {
+    case 'channel': return posts.filter((p) => p.channel === place.id);
+    case 'unreads': return posts.filter((p) => p.unread || kept.has(p.ref));
+    case 'sent': return posts.filter((p) => p.author.kind === 'owner');
+    case 'agent': { const globals = globalSlugs(posts); return posts.filter((p) => conversationOf(p, globals)?.id === place.id); }
+    default: return [...posts];
+  }
+}
+
+// ─── The search (C3) ────────────────────────────────────────────────────────
+
+/** Does this text hold every word? Both sides folded (`foldCase`: İ, I and ı are one letter). */
+export function matchesWords(text: string, words: readonly string[]): boolean {
+  const hay = foldCase(text);
+  return words.every((w) => hay.includes(foldCase(w)));
+}
+
+/** The posts that hold every word in their title, body, author, project or channel, newest first. */
+export function searchPosts(posts: readonly FeedPost[], words: readonly string[], channels: readonly ChannelSummary[] = []): FeedPost[] {
+  if (!words.length) return [];
+  const names = new Map(channels.map((c) => [c.id, c.name]));
+  return posts
+    .filter((p) => matchesWords([p.title, p.body, p.author.name, p.project, p.channel ? `#${names.get(p.channel) ?? p.channel}` : ''].join(' '), words))
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}
+
+/** How much of the body a result keeps in front of the first hit. */
+const HIT_LEAD = 30;
+/** A result's body line: cut so that the first hit is in the two lines it draws. */
+export function hitSnippet(post: FeedPost, words: readonly string[]): string {
+  const { snippet } = snippetOf(post);
+  if (!words.length || highlight(snippet.slice(0, 60), words).some((r) => r.hit)) return snippet;
+  const plain = plainBody(post);
+  const runs = highlight(plain, words);
+  if (!runs.some((r) => r.hit)) return snippet;
+  let at = 0;
+  for (const r of runs) { if (r.hit) break; at += r.text.length; }
+  let from = Math.max(0, at - HIT_LEAD);
+  if (from > 0) { const gap = plain.indexOf(' ', from); if (gap >= 0 && gap < at) from = gap + 1; }
+  const cut = plain.slice(from, from + SNIPPET_MAX).trimEnd();
+  return `${from > 0 ? '…' : ''}${cut}${from + SNIPPET_MAX < plain.length ? '…' : ''}`;
+}
+
+/** The chat of the agent that wrote something: its project and slug (null: the project's Super);
+ *  null for his own words. */
+export function chatOf(author: FeedAuthor, project: string, globals?: ReadonlySet<string>): { vault: string; slug: string | null } | null {
+  const k = authorKey(author, project, globals);
+  return k ? { vault: k.vault, slug: k.slug } : null;
 }
 
 // ─── Inside a conversation (D9) ─────────────────────────────────────────────
@@ -235,10 +344,10 @@ export function unreadMark(posts: readonly FeedPost[]): UnreadMark | null {
 }
 
 /**
- * A conversation as WhatsApp draws one: oldest first, a day pill at each new day, ONE "N unread"
- * divider above the first unread post (`unreadFrom` pins it where it was when he opened it, so
- * posts going read never move it); the agent's posts as cards, his own words as his bubbles, and
- * the agent's replies under its posts as its bubbles, each at its own time.
+ * A conversation in one stream: oldest first, a day divider at each new day, ONE New line above the
+ * first unread post (`unreadFrom` pins it where it was when he opened it, so posts going read never
+ * move it); the agent's posts, his own words, and the replies under its posts, each a row at its
+ * own time.
  *
  * Every unread post has exactly ONE item that marks it read on screen (AC8): an agent's post its
  * card; his own post the newest bubble under it (the answer), else his own bubble (a refused or
@@ -290,12 +399,6 @@ export function conversationItems(posts: readonly FeedPost[], unreadFrom?: Unrea
   return out;
 }
 
-/** Whether a reply bubble's author is someone other than the row's own agent (then it wears a name). */
-export function isOtherSpeaker(row: Pick<ThreadsAgentRow, 'id'>, author: FeedAuthor, project: string, globals?: ReadonlySet<string>): boolean {
-  const k = authorKey(author, project, globals);
-  return !k || k.id !== row.id;
-}
-
 /** The post a reply from the composer answers: the conversation's newest agent post. */
 export function replyTarget(posts: readonly FeedPost[]): FeedPost | null {
   for (let i = posts.length - 1; i >= 0; i--) if (posts[i].author.kind !== 'owner') return posts[i];
@@ -304,9 +407,55 @@ export function replyTarget(posts: readonly FeedPost[]): FeedPost | null {
 
 /** Who answers what he writes under a post with no real agent behind it: its project's Super, named
  *  outright (the finished job or the deleted agent could not). Undefined: the post's own author,
- *  a run that still waits for his answer included. */
-export function superInstead(post: Pick<FeedPost, 'author' | 'project' | 'runWaits'>): string | undefined {
-  return post.author.noAgent && !post.runWaits ? `super:${post.project}` : undefined;
+ *  a run that still waits for his answer included. An agent he gave a job under that post keeps the
+ *  reply: `replyTo` is the server's answer, and one that is not the post's author wins. */
+export function superInstead(post: Pick<FeedPost, 'author' | 'project' | 'runWaits'>, replyTo?: { author?: boolean } | null): string | undefined {
+  return post.author.noAgent && !post.runWaits && !(replyTo && !replyTo.author) ? `super:${post.project}` : undefined;
+}
+
+/** Both reply boxes' route (pure). `targets` is the server's answer about the post, undefined until
+ *  it arrives (or when it failed). Until then a post with no real agent behind it cannot say who a
+ *  reply reaches, so a reply that names no one is held, never handed to the Super on a guess. */
+export function replyRoute(post: Pick<FeedPost, 'author' | 'project' | 'runWaits'>, targets: { replyTo?: { author?: boolean } | null } | undefined): { to: string | undefined; holds: boolean } {
+  if (!targets) return { to: undefined, holds: !!post.author.noAgent && !post.runWaits };
+  return { to: superInstead(post, targets.replyTo), holds: false };
+}
+
+/** Whom the conversation's box names (pure): the conversation's own agent, unless the server says a
+ *  reply that names no one reaches someone else there (he gave another agent a job under that post).
+ *  A send that names its target outright (`to`, {@link superInstead}) is never the server's pick. */
+export function replyName(rowName: string, to: string | undefined, replyTo: { name: string; author?: boolean } | null | undefined): string {
+  return to || !replyTo || replyTo.author ? rowName : replyTo.name;
+}
+
+/** What Yes and No bring, in the post's own words, and the rest of its body. */
+export interface YesNoMeans { yes: string; no: string; rest: string }
+
+const ANSWER = '(yes|evet|no|hayır|HAYIR)';
+/** `Yes: …`, `**Yes:** …`, `**Yes**: …` and a line that is bold as a whole; a list mark is let go. */
+const MEANS = [
+  new RegExp(`^(?:[-*]\\s+)?\\*\\*${ANSWER}(?:\\s*:\\s*\\*\\*|\\*\\*\\s*:)\\s*(\\S.*)$`, 'i'),
+  new RegExp(`^(?:[-*]\\s+)?\\*\\*${ANSWER}\\s*:\\s*((?:(?!\\*\\*).)+)\\*\\*$`, 'i'),
+  new RegExp(`^(?:[-*]\\s+)?${ANSWER}\\s*:\\s*(\\S.*)$`, 'i'),
+];
+
+function meaning(line: string | undefined): { yes: boolean; says: string } | null {
+  for (const form of MEANS) {
+    const m = form.exec(line?.trim() ?? '');
+    if (m) return { yes: /^(yes|evet)$/i.test(m[1]!), says: m[2]!.trim() };
+  }
+  return null;
+}
+
+/** The two lines a question ends with ("Yes: …", then "No: …", as the posting prompt teaches).
+ *  Anything else is null: the body stays as written, and nothing is made up. */
+export function yesNoMeans(body: string): YesNoMeans | null {
+  const lines = body.replace(/\r\n?/g, '\n').trimEnd().split('\n');
+  const no = meaning(lines.pop());
+  while (lines.length && !lines[lines.length - 1]!.trim()) lines.pop();
+  const yes = meaning(lines.pop());
+  if (!yes?.yes || !no || no.yes) return null;
+  return { yes: yes.says, no: no.says, rest: lines.join('\n').trimEnd() };
 }
 
 /** A face for a row with no photo: its initials on a stable tint (the Threads face rule). */

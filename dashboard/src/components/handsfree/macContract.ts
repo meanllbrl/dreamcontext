@@ -20,11 +20,16 @@ export const REATTACH_PASSIVE = 'passive';
 
 /** The longest a passive upgrade waits on the holder's pong (under the 15 s connect timeout). */
 export const HOLDER_PROBE_MS = 3000;
+/** The upgrade's `page=` value: which page load a chat socket belongs to. A page picks between its
+ *  own two sockets itself: the new one takes the chat on its first frame, never on a probe. */
+export const PAGE_PARAM = 'page';
 
 /** The client's own liveness check on coming back to the screen (contract.ts `APP_PING`). */
 export const APP_PING = 'app_ping';
 export const APP_PONG = 'app_pong';
-export const APP_PING_TIMEOUT_MS = 2500;
+/** A message's own id, answered and said again (contract.ts). */
+export const SAID = 'said';
+export const SAY_AGAIN = 'user_again';
 
 /** Dashboard-only: the desktop's status poller (`macStore.ts`) fires this on `window` when a run
  *  ends, whoever pressed Return: a chat pane the phone had taken over reattaches by itself and
@@ -41,7 +46,8 @@ export type MacOpenedBy = typeof MAC_OPENED_BY[number];
 
 /** Why a start that should have used the dreamcontext.app address ran on a quick tunnel. */
 export type MacAddressReason =
-  | 'edge_unreachable' | 'edge_full' | 'banned' | 'client_too_old' | 'clock_skew' | 'lease_budget' | 'lease_unreachable' | 'edge_error';
+  | 'edge_unreachable' | 'edge_full' | 'banned' | 'client_too_old' | 'clock_skew' | 'lease_budget' | 'lease_unreachable' | 'edge_error'
+  | 'program_download' | 'tunnel_blocked' | 'tunnel_failed' | 'listener_failed' | 'slow';
 
 /** GET /api/handsfree/mac/address. */
 export interface MacAddressInfo { registered: boolean; slug?: string; hostname?: string; offer: boolean; /** No address yet and the edge did not answer its health in ~3 s: the pairing goes on a quick tunnel and says so (D9). */ edgeDown?: boolean }
@@ -115,7 +121,7 @@ export interface MacStatus {
 }
 
 /** `pairing`: the owner's "Telefon ekle" window is open; absent from an older server. */
-export interface MacPhoneLinkStatus { phase: 'off' | 'starting' | 'up' | 'retrying'; url: string | null; mode: MacTunnelMode | null; reason: MacAddressReason | null; pairing?: boolean }
+export interface MacPhoneLinkStatus { phase: 'off' | 'starting' | 'up' | 'retrying'; url: string | null; mode: MacTunnelMode | null; reason: MacAddressReason | null; pairing?: boolean; /** Why the last try failed, kept until the link is up. */ failed?: MacAddressReason | null; /** One line to copy and send; null while all is well. */ detail?: string | null }
 
 /** POST /api/handsfree/mac/pair (D10): the status, the owner-minted QR URL, the passphrase when
  *  this tap minted one (shown once), and whether the permanent address could not be had now. */
@@ -141,7 +147,7 @@ export function isHotState(s: MacThermalState | null | undefined): boolean {
   return s != null && (HEAT_HOT as readonly string[]).includes(s);
 }
 
-export interface LiveChatWire { conversationId: string; vault: string | null; title: string | null; busy: boolean; state: 'working' | 'asking' | 'idle'; lastLine: string | null; updatedAt: number | null; tool?: 'codex' | 'antigravity' }
+export interface LiveChatWire { conversationId: string; vault: string | null; title: string | null; busy: boolean; state: 'working' | 'asking' | 'idle'; lastLine: string | null; updatedAt: number | null; tool?: 'codex' | 'antigravity'; /** Never on the wire: a row made from `tails`, a chat no process runs (`stoppedChatsOf`). */ stopped?: true }
 
 export interface LiveChatsWire {
   chats: LiveChatWire[];
@@ -154,7 +160,16 @@ export interface LiveChatsWire {
   parked?: string[];
   /** Each project's own logo as a stamp (its mtime); absent = it has none. */
   logos?: Record<string, number>;
+  /** The open tabs of the phone's own roster the Mac does not run now, by conversation: the row's
+   *  last line and time. Both null = nothing was ever said there; a chat it may not
+   *  or cannot read has no entry. The field itself is absent only from an older server. */
+  tails?: Record<string, ChatTailWire>;
 }
+
+/** An open chat's newest reply: its last line (as `LiveChatWire.lastLine`) and when, epoch ms.
+ *  `vault` (with its title and tool) = the phone lists it as a row of that project even when no
+ *  window there holds its tab; absent for an AI Team member's chat, which is its member row. */
+export interface ChatTailWire { lastLine: string | null; updatedAt: number | null; vault?: string; title?: string; tool?: 'codex' | 'antigravity' }
 
 /** The Super Agent row of a handed-over project; `live` false = the Mac runs no super chat now. */
 /** The work a Super Agent gave out, as the phone is told it: a name (the Mac's job card title, never

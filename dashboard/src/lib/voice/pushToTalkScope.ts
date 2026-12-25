@@ -38,7 +38,7 @@ let watching = false;
 /** Is this element on screen? A garaged pane is inside `display: none`, so it is not.
  *  `checkVisibility` where the engine has it (WebKit 17.4+, and the app's webview is WebKit),
  *  `offsetParent` as the fallback — which the pane layout already relies on elsewhere. */
-function visible(el: HTMLElement | null): el is HTMLElement {
+export function onScreen(el: HTMLElement | null): el is HTMLElement {
   if (!el || !el.isConnected) return false;
   const check = (el as { checkVisibility?: () => boolean }).checkVisibility;
   if (typeof check === 'function') return check.call(el);
@@ -82,7 +82,7 @@ export function pushToTalkOwner(): HTMLElement | null {
   const live: HTMLElement[] = [];
   for (const h of holders) {
     const el = h.el();
-    if (visible(el)) live.push(el);
+    if (onScreen(el)) live.push(el);
   }
   if (live.length === 0) return null;
   const focused = document.activeElement;

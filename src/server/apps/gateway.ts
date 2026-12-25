@@ -34,6 +34,7 @@ import { extname, join, relative, sep } from 'node:path';
 import type { Duplex, Transform } from 'node:stream';
 import { carriesCloudflareHeaders } from '../phone-origin.js';
 import { gzipStream } from '../tunnel-gzip.js';
+import { manifestInjector } from './page-manifest.js';
 import { guestFrameFilter } from './guest-ws-filter.js';
 import { claimOwnedPort } from '../owned-ports.js';
 import { HOP, ownCookies, rewriteLocation, rewriteSetCookie, upstreamHeaders } from '../proxy-shared.js';
@@ -46,6 +47,7 @@ import { realPath } from '../../lib/real-path.js';
 import { guestRoute } from './guest-routes.js';
 import { aiLifted, appShareKey, closeSharesFor, liveShare, type Share } from '../shares/registry.js';
 import { issueShareNonce } from './link-nonces.js';
+import { pageLang, type PageLang } from './widget-install-page.js';
 import { buildAppLink } from '../../lib/app-link.js';
 
 const ENTER_TTL_MS = 60_000;
@@ -94,10 +96,70 @@ const SHARED_LIVE = { error: 'shared_live', message: 'This app is shared over a 
 export const GUEST_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD']);
 const VIEW_ONLY = { error: 'view_only', message: 'This live link is view only: nothing can be changed through it.' };
 
+export const GATEWAY_WORDS = {
+  en: {
+    errorTitle: 'Gateway error',
+    errorLine: 'See the app log.',
+    usedTitle: 'This link was already used',
+    usedLine: 'Open the app again from dreamcontext.',
+    ownerStoppedLine: 'The app was stopped from dreamcontext.',
+    backendTitle: 'The app backend is not answering',
+    badPathTitle: 'Bad path',
+    notFoundTitle: 'Not found',
+    viewTitle: 'View only',
+    viewLine: 'This link is view only: nothing can be changed.',
+    stoppedTitle: 'Stopped',
+    stoppedLine: 'The owner stopped this app.',
+    syncTitle: 'Team data is on its way',
+    syncLine: 'Your teammates\' data is being put in place. The app opens by itself when it is done. If this takes long, ask Claude to finish the team sync.',
+    retry: 'Try again',
+    startingTitle: (name: string) => `${name} is opening…`,
+    startingLine: 'Its server is starting; this page opens by itself when it is ready.',
+    failedTitle: (name: string) => `${name} did not open`,
+    ownerHint: (name: string) => `Try again. If it still does not open, tell Claude on the Mac "${name} does not open"; it reads the log and fixes it.`,
+    guestLine: 'The app could not be opened right now. Try again in a while.',
+    whyNoAnswer: 'The app\'s server started but did not answer the first check in time.',
+    whyNotReady: 'The app\'s server started but never said it was ready.',
+    whyExposed: 'The app\'s server is listening to the network, not only to this Mac.',
+    whyMissing: 'The app\'s folder or start command was not found.',
+    whyBuild: 'The app failed while being built.',
+    whyOther: 'The app\'s server failed while starting.',
+  },
+  tr: {
+    errorTitle: 'Bağlantı hatası',
+    errorLine: 'App kaydına bak.',
+    usedTitle: 'Bu bağlantı zaten kullanıldı',
+    usedLine: 'App\'i dreamcontext\'ten yeniden aç.',
+    ownerStoppedLine: 'App dreamcontext\'ten durduruldu.',
+    backendTitle: 'App\'in sunucusu cevap vermiyor',
+    badPathTitle: 'Geçersiz adres',
+    notFoundTitle: 'Bulunamadı',
+    viewTitle: 'Yalnız görüntüleme',
+    viewLine: 'Bu link yalnız görüntüleme içindir: değişiklik yapılamaz.',
+    stoppedTitle: 'Durduruldu',
+    stoppedLine: 'Bu app\'i sahibi durdurdu.',
+    syncTitle: 'Ekipten veri geliyor',
+    syncLine: 'Takım arkadaşlarının verisi yerine konuyor. Bitince app kendiliğinden açılır. Uzun sürerse Claude\'dan ekip eşitlemesini bitirmesini iste.',
+    retry: 'Yeniden dene',
+    startingTitle: (name: string) => `${name} açılıyor…`,
+    startingLine: 'Sunucusu başlıyor; hazır olunca bu sayfa kendiliğinden açılır.',
+    failedTitle: (name: string) => `${name} açılamadı`,
+    ownerHint: (name: string) => `Yeniden dene. Yine açılmazsa Mac'te Claude'a "${name} açılmıyor" de; kaydına bakıp düzeltir.`,
+    guestLine: 'Uygulama şu an açılamadı. Biraz sonra yeniden dene.',
+    whyNoAnswer: 'App\'in sunucusu açıldı ama ilk denetime zamanında cevap vermedi.',
+    whyNotReady: 'App\'in sunucusu açıldı ama "hazırım" demedi.',
+    whyExposed: 'App\'in sunucusu yalnız bu Mac\'e değil, ağa açık dinliyor.',
+    whyMissing: 'App\'in klasörü ya da başlatma komutu bulunamadı.',
+    whyBuild: 'App derlenirken hata verdi.',
+    whyOther: 'App\'in sunucusu başlarken hata verdi.',
+  },
+} as const;
+
 function viewOnly(req: IncomingMessage, res: ServerResponse): void {
   req.resume();
   if (String(req.headers.accept ?? '').includes('text/html')) {
-    errorPage(res, 403, 'Yalnız görüntüleme', 'Bu link yalnız görüntüleme içindir: değişiklik yapılamaz.\nThis link is view only: nothing can be changed.');
+    const lang = pageLang(req);
+    errorPage(res, 403, GATEWAY_WORDS[lang].viewTitle, GATEWAY_WORDS[lang].viewLine, lang);
     return;
   }
   send(res, 403, VIEW_ONLY);
@@ -153,8 +215,47 @@ export interface GuestContext {
   access: 'view' | 'edit';
   /** The owner's own phone session (not a live-link guest): it may read why the App did not start. */
   owner?: boolean;
+  /** The App's fixed host only: the door's manifest, linked from every page so a phone can install it. */
+  manifestHref?: string;
   upstream: Set<Duplex>;
   live: () => boolean;
+}
+
+/**
+ * The manifest link one answer needs: an HTML page a guest navigated to on the App's fixed host. An
+ * answer the backend encoded itself is left alone. The answer grows, so its `Content-Length` goes.
+ */
+function installLink(req: IncomingMessage, guest: GuestContext | null, status: number, headers: Record<string, unknown>): Transform | null {
+  if (!guest?.manifestHref || status !== 200 || !navigatesHere(req)) return null;
+  const key = (name: string): string | undefined => Object.keys(headers).find((k) => k.toLowerCase() === name);
+  const type = key('content-type');
+  if (!type || !/^text\/html\b/i.test(String(headers[type])) || key('content-encoding')) return null;
+  // The page's bytes change, so nothing that names the App's own bytes goes with them: with its
+  // validator the phone would be told "304, keep your copy" about a page it was never given.
+  for (const name of ['content-length', 'etag', 'last-modified']) {
+    const k = key(name);
+    if (k) delete headers[k];
+  }
+  return manifestInjector(guest.manifestHref);
+}
+
+/**
+ * Before a page that may get the manifest link is asked for: the phone's validator never reaches the
+ * App, because its copy may be from before the link (or from an App update that only the App's
+ * validator knows nothing about), and a 304 would keep it. A file whose extension says it is not a
+ * page is never changed, so it keeps its 304.
+ */
+function askForWholePage(path: string, headers: Record<string, unknown>): void {
+  const ext = extname(path).toLowerCase();
+  if (ext in MIME && ext !== '.html') return;
+  delete headers['if-none-match'];
+  delete headers['if-modified-since'];
+}
+
+/** A GET of a whole page: not a HEAD, and not a script's fetch of an HTML piece. */
+function navigatesHere(req: IncomingMessage): boolean {
+  const mode = req.headers['sec-fetch-mode'];
+  return req.method === 'GET' && wantsPage(req, req.url ?? '/') && (mode === undefined || mode === 'navigate');
 }
 
 /** A quick share's guest as a {@link GuestContext} (its origin must be set). */
@@ -226,9 +327,10 @@ function send(res: ServerResponse, status: number, body: unknown): void {
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
-function errorPage(res: ServerResponse, status: number, title: string, detail: string): void {
+/** `lang` is the language of the words passed in. */
+function errorPage(res: ServerResponse, status: number, title: string, detail: string, lang: PageLang): void {
   if (res.headersSent) { res.destroy(); return; }
-  const html = `<!doctype html><meta charset="utf-8"><title>${escapeHtml(title)}</title><body style="font:14px -apple-system,sans-serif;padding:32px;color:#666"><h1 style="font-size:18px">${escapeHtml(title)}</h1><pre style="white-space:pre-wrap">${escapeHtml(detail)}</pre></body>`;
+  const html = `<!doctype html><html lang="${lang}"><meta charset="utf-8"><title>${escapeHtml(title)}</title><body style="font:14px -apple-system,sans-serif;padding:32px;color:#666"><h1 style="font-size:18px">${escapeHtml(title)}</h1><pre style="white-space:pre-wrap">${escapeHtml(detail)}</pre></body>`;
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff' });
   res.end(html);
 }
@@ -240,12 +342,8 @@ function errorPage(res: ServerResponse, status: number, title: string, detail: s
  */
 export function pausedForSync(req: IncomingMessage, res: ServerResponse, path: string): void {
   if (!wantsPage(req, path)) { send(res, 503, { error: 'paused_for_sync', message: 'Team data is landing for this app. Try again in a moment.' }); return; }
-  statePage(req, res, {
-    title: 'Ekipten veri geliyor',
-    lines: ['Takım arkadaşlarının verisi yerine konuyor. Bitince app kendiliğinden açılır. Uzun sürerse Claude\'dan ekip eşitlemesini bitirmesini iste.'],
-    en: 'Team data is landing. The app opens again by itself when it is done. If this stays, ask Claude to finish the team sync.',
-    refreshS: 3,
-  });
+  const w = GATEWAY_WORDS[pageLang(req)];
+  statePage(req, res, { title: w.syncTitle, lines: [w.syncLine], refreshS: 3 });
 }
 
 /** A page navigation (not an API call, not a runner path): it gets a page, never a JSON body. */
@@ -260,16 +358,17 @@ export function wantsPage(req: IncomingMessage, path: string): boolean {
  * itself, `retry` is a plain link that opens the app again (which starts it again). 503, never one
  * of the codes the phone's service worker turns into its "cannot open" page.
  */
-export function statePage(req: IncomingMessage, res: ServerResponse, o: { title: string; lines: string[]; en: string; refreshS?: number; retry?: string; detail?: string | null }): void {
+export function statePage(req: IncomingMessage, res: ServerResponse, o: { title: string; lines: string[]; refreshS?: number; retry?: string; detail?: string | null }): void {
   if (res.headersSent) { res.destroy(); return; }
   const refresh = o.refreshS ? `<meta http-equiv="refresh" content="${o.refreshS}">` : '';
-  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh}<title>${escapeHtml(o.title)}</title>`
+  const lang = pageLang(req);
+  const html = `<!doctype html><html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh}<title>${escapeHtml(o.title)}</title>`
     + '<body style="font:15px -apple-system,system-ui,sans-serif;padding:32px 24px;color:#555;max-width:560px;margin:0 auto;line-height:1.45">'
     + `<h1 style="font-size:19px;color:#222;margin:0 0 10px">${escapeHtml(o.title)}</h1>`
     + o.lines.map((l) => `<p style="margin:0 0 10px">${escapeHtml(l)}</p>`).join('')
     + (o.detail ? `<pre style="white-space:pre-wrap;font:12px ui-monospace,monospace;background:rgba(0,0,0,.05);padding:10px 12px;border-radius:8px;color:#444">${escapeHtml(o.detail)}</pre>` : '')
-    + (o.retry ? `<p style="margin:16px 0"><a href="${escapeHtml(o.retry)}" style="display:inline-block;padding:9px 16px;border-radius:10px;background:#5b4bd6;color:#fff;text-decoration:none;font-weight:600">Yeniden dene</a></p>` : '')
-    + `<p lang="en" style="margin-top:18px;font-size:13px;color:#888">${escapeHtml(o.en)}</p></body>`;
+    + (o.retry ? `<p style="margin:16px 0"><a href="${escapeHtml(o.retry)}" style="display:inline-block;padding:9px 16px;border-radius:10px;background:#5b4bd6;color:#fff;text-decoration:none;font-weight:600">${GATEWAY_WORDS[lang].retry}</a></p>` : '')
+    + '</body>';
   res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...(o.refreshS ? { 'Retry-After': String(o.refreshS) } : {}), 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff' });
   res.end((req.method ?? 'GET').toUpperCase() === 'HEAD' ? undefined : html);
 }
@@ -280,14 +379,15 @@ export const OPEN_PAGE_WAIT_MS = 8_000;
 export const ERROR_RETRY_GAP_MS = 5_000;
 
 /** One plain line for why an App did not start, from its last error (owner's eyes only). */
-export function whyNotStarted(lastError: string | null): string {
+export function whyNotStarted(lastError: string | null, lang: PageLang): string {
   const e = lastError ?? '';
-  if (/dcGuard missing/.test(e)) return 'App\'in sunucusu açıldı ama ilk denetime zamanında cevap vermedi.';
-  if (/health/i.test(e)) return 'App\'in sunucusu açıldı ama "hazırım" demedi.';
-  if (/reachable from the network|bind it to 127\.0\.0\.1/.test(e)) return 'App\'in sunucusu yalnız bu Mac\'e değil, ağa açık dinliyor.';
-  if (/not found|ENOENT|moved or deleted/i.test(e)) return 'App\'in klasörü ya da başlatma komutu bulunamadı.';
-  if (/build/i.test(e)) return 'App derlenirken hata verdi.';
-  return 'App\'in sunucusu başlarken hata verdi.';
+  const w = GATEWAY_WORDS[lang];
+  if (/dcGuard missing/.test(e)) return w.whyNoAnswer;
+  if (/health/i.test(e)) return w.whyNotReady;
+  if (/reachable from the network|bind it to 127\.0\.0\.1/.test(e)) return w.whyExposed;
+  if (/not found|ENOENT|moved or deleted/i.test(e)) return w.whyMissing;
+  if (/build/i.test(e)) return w.whyBuild;
+  return w.whyOther;
 }
 
 function readBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
@@ -330,7 +430,8 @@ export class AppGateway {
     this.server.on('request', (req, res) => {
       Promise.resolve(this.handle(req, res)).catch((err) => {
         this.runtime.log.push(`[gateway] ${this.runtime.scrub((err as Error).message)}`);
-        errorPage(res, 500, 'Gateway error', 'See the app log.');
+        const lang = pageLang(req);
+        errorPage(res, 500, GATEWAY_WORDS[lang].errorTitle, GATEWAY_WORDS[lang].errorLine, lang);
       });
     });
     this.server.on('upgrade', (req, sock, head) => {
@@ -454,7 +555,7 @@ export class AppGateway {
     const path = url.pathname;
     const method = (req.method ?? 'GET').toUpperCase();
 
-    if (path === '/__dc/enter') { this.enter(url, res); return; }
+    if (path === '/__dc/enter') { this.enter(url, req, res); return; }
 
     const ident = this.identify(req);
     if (ident.kind === 'none') { send(res, 401, { error: 'unauthorized', message: 'Open this app from dreamcontext.' }); return; }
@@ -490,11 +591,11 @@ export class AppGateway {
     await this.toApp(req, res);
   }
 
-  private enter(url: URL, res: ServerResponse): void {
+  private enter(url: URL, req: IncomingMessage, res: ServerResponse): void {
     const code = url.searchParams.get('code') ?? '';
     const hit = this.codes.get(code);
     this.codes.delete(code);
-    if (!hit || hit.exp < Date.now()) { errorPage(res, 403, 'This link was already used', 'Open the app again from dreamcontext.'); return; }
+    if (!hit || hit.exp < Date.now()) { const lang = pageLang(req); errorPage(res, 403, GATEWAY_WORDS[lang].usedTitle, GATEWAY_WORDS[lang].usedLine, lang); return; }
     const session = randomBytes(32).toString('base64url');
     this.sessions.add(session);
     if (this.sessions.size > 64) this.sessions.delete(this.sessions.values().next().value as string);
@@ -681,8 +782,9 @@ export class AppGateway {
   }
 
   /** The owner stopped the app: a guest reads "Durduruldu" (C9: `stoppedByOwner` wins over the lease). */
-  private stoppedPage(res: ServerResponse): void {
-    errorPage(res, 503, 'Durduruldu', 'Bu app\'i sahibi durdurdu. / The owner stopped this app.');
+  private stoppedPage(req: IncomingMessage, res: ServerResponse): void {
+    const lang = pageLang(req);
+    errorPage(res, 503, GATEWAY_WORDS[lang].stoppedTitle, GATEWAY_WORDS[lang].stoppedLine, lang);
   }
 
   private lastErrorRetry = 0;
@@ -709,24 +811,18 @@ export class AppGateway {
       return;
     }
     const name = rt.status().name || rt.rec.slug;
+    const lang = pageLang(req);
+    const w = GATEWAY_WORDS[lang];
     if (starting) {
-      statePage(req, res, {
-        title: `${name} açılıyor…`,
-        lines: ['Sunucusu başlıyor; hazır olunca bu sayfa kendiliğinden açılır.'],
-        en: 'The app is starting; this page opens by itself when it is ready.',
-        refreshS: 2,
-      });
+      statePage(req, res, { title: w.startingTitle(name), lines: [w.startingLine], refreshS: 2 });
       return;
     }
     const seesWhy = !guest || guest.owner === true;
     const raw = rt.lastError ? rt.scrub(rt.lastError).split('\n')[0].slice(0, 240) : null;
     statePage(req, res, {
-      title: `${name} açılamadı`,
-      lines: seesWhy
-        ? [whyNotStarted(rt.lastError), `Yeniden dene. Yine açılmazsa Mac'te Claude'a "${name} açılmıyor" de; kaydına bakıp düzeltir.`]
-        : ['Uygulama şu an açılamadı. Biraz sonra yeniden dene.'],
+      title: w.failedTitle(name),
+      lines: seesWhy ? [whyNotStarted(rt.lastError, lang), w.ownerHint(name)] : [w.guestLine],
       detail: seesWhy ? raw : null,
-      en: seesWhy ? 'The app could not start. Try again; if it still fails, ask Claude on the Mac to fix it.' : 'The app could not start. Try again in a while.',
       retry: /^\/(?![\/\\])/.test(req.url ?? '') ? req.url! : '/',
     });
   }
@@ -738,13 +834,13 @@ export class AppGateway {
    */
   private async toApp(req: IncomingMessage, res: ServerResponse, guest: GuestContext | null = null): Promise<void> {
     const rt = this.runtime;
-    if (guest && rt.rec.stoppedByOwner) { req.resume(); this.stoppedPage(res); return; }
-    if (!rt.manifest?.backend && rt.state !== 'stopped') { this.serveStatic(req, res); return; }
+    if (guest && rt.rec.stoppedByOwner) { req.resume(); this.stoppedPage(req, res); return; }
+    if (!rt.manifest?.backend && rt.state !== 'stopped') { this.serveStatic(req, res, guest); return; }
     const openPath = (req.url ?? '/').split('?')[0];
     const page = wantsPage(req, openPath);
     if (rt.rec.stoppedByOwner && (rt.state === 'starting' || rt.state === 'stopped')) {
       req.resume();
-      if (guest) this.stoppedPage(res); else errorPage(res, 503, 'Stopped', 'The app was stopped from dreamcontext.');
+      if (guest) this.stoppedPage(req, res); else errorPage(res, 503, GATEWAY_WORDS[pageLang(req)].stoppedTitle, GATEWAY_WORDS[pageLang(req)].ownerStoppedLine, pageLang(req));
       return;
     }
     // An open starts what is not running (apps-server-off): a backend the idle sweep stopped, and a
@@ -755,7 +851,7 @@ export class AppGateway {
       if (page) await Promise.race([up, new Promise((r) => setTimeout(r, OPEN_PAGE_WAIT_MS))]);
       else await up;
     }
-    if (!rt.manifest?.backend && rt.state !== 'starting') { this.serveStatic(req, res); return; }
+    if (!rt.manifest?.backend && rt.state !== 'starting') { this.serveStatic(req, res, guest); return; }
     const b = rt.backend;
     if (!b) {
       this.runtime.log.push('[gateway] request while the backend is down');
@@ -768,6 +864,11 @@ export class AppGateway {
     let headers: Record<string, string | string[]>;
     if (guest) {
       headers = guestUpstreamHeaders(req.headers, { origin, cookiePrefix: prefix }, b.port, rt.gatewaySecret);
+      // The page comes plain so the manifest link can go in; the phone still gets it gzipped below.
+      if (guest.manifestHref && navigatesHere(req)) {
+        headers['accept-encoding'] = 'identity';
+        askForWholePage((req.url ?? '/').split('?')[0], headers);
+      }
     } else {
       headers = upstreamHeaders(req.headers, this.origin, '127.0.0.1', b.port, { identity: false, prefix });
       delete headers.authorization;
@@ -788,21 +889,23 @@ export class AppGateway {
         if (k === 'set-cookie') { out[k] = (Array.isArray(v) ? v : [v]).map((l) => rewriteSetCookie(l, reqPath, prefix).line); continue; }
         out[k] = v;
       }
+      const link = installLink(req, guest, ur.statusCode ?? 502, out);
+      const body = link ? ur.pipe(link) : ur;
       // Over a tunnel a text answer goes gzipped (tunnel-gzip.ts), unless the backend encoded it.
       const z = req.method === 'HEAD' ? null : gzipStream(req, ur.statusCode ?? 502, out);
       if (z) {
         res.writeHead(ur.statusCode ?? 502, ur.statusMessage, z.headers);
         z.gz.on('error', () => res.destroy());
-        ur.pipe(z.gz).pipe(res);
+        body.pipe(z.gz).pipe(res);
       } else {
         res.writeHead(ur.statusCode ?? 502, ur.statusMessage, out);
-        ur.pipe(res);
+        body.pipe(res);
       }
       res.on('close', () => { if (!res.writableFinished) ur.destroy(); });
     });
     if (guest) up.once('socket', (s) => track([this.sockets, guest.upstream], s));
     res.on('close', () => { if (!res.writableFinished) up.destroy(); });
-    up.on('error', () => errorPage(res, 502, 'The app backend is not answering', guest ? '' : rt.lastError ? rt.scrub(rt.lastError) : ''));
+    up.on('error', () => errorPage(res, 502, GATEWAY_WORDS[pageLang(req)].backendTitle, guest ? '' : rt.lastError ? rt.scrub(rt.lastError) : '', pageLang(req)));
     req.pipe(up);
   }
 
@@ -923,13 +1026,13 @@ export class AppGateway {
     sock.once('close', () => u.destroy());
   }
 
-  private serveStatic(req: IncomingMessage, res: ServerResponse): void {
+  private serveStatic(req: IncomingMessage, res: ServerResponse, guest: GuestContext | null = null): void {
     const pub = join(this.runtime.rec.root, 'public');
     let rel: string;
-    try { rel = decodeURIComponent((req.url ?? '/').split('?')[0]); } catch { errorPage(res, 400, 'Bad path', ''); return; }
+    try { rel = decodeURIComponent((req.url ?? '/').split('?')[0]); } catch { errorPage(res, 400, GATEWAY_WORDS[pageLang(req)].badPathTitle, '', pageLang(req)); return; }
     if (rel.endsWith('/')) rel += 'index.html';
     const target = safeChildPath(pub, rel.replace(/^\/+/, ''));
-    const notFound = () => errorPage(res, 404, 'Not found', rel);
+    const notFound = () => errorPage(res, 404, GATEWAY_WORDS[pageLang(req)].notFoundTitle, rel, pageLang(req));
     if (!target) { notFound(); return; }
     try {
       const realPub = realPath(pub);
@@ -939,16 +1042,19 @@ export class AppGateway {
       if (!r || r.startsWith('..') || r.split(sep).some((s) => s.startsWith('.'))) { notFound(); return; }
       const st = statSync(real);
       if (!st.isFile()) { notFound(); return; }
-      const headers = { 'Content-Type': MIME[extname(real).toLowerCase()] ?? 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+      const headers: Record<string, string | number> = { 'Content-Type': MIME[extname(real).toLowerCase()] ?? 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+      const link = installLink(req, guest, 200, headers);
+      const file = createReadStream(real);
+      const body = link ? file.pipe(link) : file;
       // Over a tunnel a text file goes gzipped (tunnel-gzip.ts).
       const z = gzipStream(req, 200, headers);
       if (z) {
         res.writeHead(200, z.headers);
         z.gz.on('error', () => res.destroy());
-        createReadStream(real).pipe(z.gz).pipe(res);
+        body.pipe(z.gz).pipe(res);
       } else {
         res.writeHead(200, headers);
-        createReadStream(real).pipe(res);
+        body.pipe(res);
       }
     } catch {
       notFound();

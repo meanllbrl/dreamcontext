@@ -9,6 +9,8 @@
  * project Super's, else none (the Mac card alone), and every turn delivered by `deliverRoomTurn`.
  * A room is live while the agent is installed, the channel is one the bot is in, and it is not muted.
  */
+import { ownerLangOf } from '../../lib/super/owner-lang.js';
+import { both } from '../../lib/telegram/both.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -47,15 +49,26 @@ const CHANNELS_TTL_MS = 60_000;
 const WAKE_TICK_MS = 60_000;
 const WAKE_GAP_MS = 2 * 60_000;
 
-/** What the owner hears about Slack on the Mac (fixed text only). */
-export const SLACK_NOTICES = {
-  title: 'Slack',
-  notDelivered: 'A Slack message could not reach its agent. It will be asked again.',
-  reconnect: 'Slack needs you: open Settings › Slack and reconnect.',
-  card: 'Someone on Slack is waiting for your answer. Open dreamcontext.',
-  eventsOff: 'Slack is not passing messages to your agents right now. dreamcontext keeps trying; open Settings › Slack if it lasts.',
-  rescope: 'A Slack agent was added before its newest permissions, so it cannot post files or react yet. Open Settings › Slack and press "Add to Slack again" on it, once.',
-} as const;
+/** What the owner hears about Slack on the Mac (fixed text only), in his language. */
+export const SLACK_NOTICES = both({
+  tr: {
+    title: 'Slack',
+    notDelivered: 'Bir Slack mesajı ajanına ulaşamadı. Yeniden sorulacak.',
+    reconnect: 'Slack seni bekliyor: Ayarlar › Slack\'i açıp yeniden bağlan.',
+    card: 'Slack\'te biri cevabını bekliyor. dreamcontext\'i aç.',
+    eventsOff: 'Slack şu an mesajları ajanlarına iletmiyor. dreamcontext denemeyi sürdürüyor; uzarsa Ayarlar › Slack\'i aç.',
+    rescope: 'Bir Slack ajanı en yeni izinlerinden önce eklenmiş, bu yüzden henüz dosya gönderemiyor ve tepki veremiyor. Ayarlar › Slack\'i açıp onda "Add to Slack again"e bir kez bas.',
+  },
+  en: {
+    title: 'Slack',
+    notDelivered: 'A Slack message could not reach its agent. It will be asked again.',
+    reconnect: 'Slack needs you: open Settings › Slack and reconnect.',
+    card: 'Someone on Slack is waiting for your answer. Open dreamcontext.',
+    eventsOff: 'Slack is not passing messages to your agents right now. dreamcontext keeps trying; open Settings › Slack if it lasts.',
+    rescope: 'A Slack agent was added before its newest permissions, so it cannot post files or react yet. Open Settings › Slack and press "Add to Slack again" on it, once.',
+  },
+});
+type SlackNotice = Exclude<keyof typeof SLACK_NOTICES.en, 'title'>;
 
 /** How long a token's granted scopes are trusted before Slack is asked again. */
 const SCOPES_TTL_MS = 10 * 60_000;
@@ -196,10 +209,12 @@ export class SlackHubs {
   }
 
   /** A fixed line to the owner on the Mac (a banner and the notice list). */
-  notice(text: string, kind = 'info'): void {
+  notice(key: SlackNotice, kind = 'info'): void {
+    const L = SLACK_NOTICES[this.tg.anyLang()];
+    const text = L[key];
     this.notices.push({ at: this.now(), kind, text });
     if (this.notices.length > 50) this.notices.splice(0, this.notices.length - 50);
-    try { this.deps.notify?.(SLACK_NOTICES.title, text); } catch { /* no banner */ }
+    try { this.deps.notify?.(L.title, text); } catch { /* no banner */ }
   }
 
   link(scope: string, target: string): AgentLink {
@@ -230,16 +245,16 @@ export class SlackHubs {
         return r.ok ? r.session : null;
       },
       ownerName: async () => ownerName(hub.teamAndOwner().ownerLabel?.split(/\s+/)[0] ?? null),
-      notice: async (_kind, _text) => { hub.notice(SLACK_NOTICES.card, 'access'); },
+      notice: async (_kind, _text) => { hub.notice('card', 'access'); },
       noticeOnce: async (kind, text) => {
         const k = `${key} ${kind} ${text}`;
         if (hub.told.has(k)) return false;
         hub.told.add(k);
-        hub.notice(SLACK_NOTICES.card, 'access');
+        hub.notice('card', 'access');
         return true;
       },
       copyTarget: () => hub.copyTarget(scope, target),
-      cardOpened: () => { hub.notice(SLACK_NOTICES.card, 'access'); },
+      cardOpened: () => { hub.notice('card', 'access'); },
       sendPrivateFile: async () => false,
       echo: async () => { /* Slack has no private chat with the owner */ },
       deliver: async (session, text, requestId, hold, own) => {
@@ -249,7 +264,7 @@ export class SlackHubs {
           now: hub.now,
           ...(hub.deps.holdMs !== undefined ? { holdMs: hub.deps.holdMs, retryMs: Math.max(1, Math.floor(hub.deps.holdMs / 4)) } : {}),
         }, session, text, requestId, hold, own);
-        if (!ok) hub.notice(SLACK_NOTICES.notDelivered, 'warn');
+        if (!ok) hub.notice('notDelivered', 'warn');
         return ok;
       },
       enqueue: (fn) => {
@@ -472,7 +487,8 @@ export class SlackHubs {
     if (!root || !app.botToken) return { text: [a.text, shared].filter(Boolean).join('\n\n'), context: '', lang };
     const wait = this.deps.fileWait ?? SLACK_FILE_WAIT;
     const waiting: Promise<LateFile>[] = [];
-    const d: GatherDeps = { ...this.gatherDeps(root, app, app.botToken), wait, until: Date.now() + wait.turnMs, late: waiting };
+    const fileLang = lang ?? this.ownerLang(root, target);
+    const d: GatherDeps = { ...this.gatherDeps(root, app, app.botToken, fileLang), wait, until: Date.now() + wait.turnMs, late: waiting };
     const [files, ctx] = await Promise.all([
       savedFileLines(d, a.files),
       a.inThread ? threadContext(d, a.channel, a.thread, a.ts) : { text: '', missingScope: false },
@@ -487,13 +503,17 @@ export class SlackHubs {
   }
 
   /** What reading a Slack file into this project needs. */
-  private gatherDeps(root: string, app: SlackAgentApp, botToken: string): GatherDeps {
+  private ownerLang(root: string, target: string): RoomLang {
+    return ownerLangOf({ root, id: target === 'super' ? 'main' : superIdOfMember(target) });
+  }
+
+  private gatherDeps(root: string, app: SlackAgentApp, botToken: string, lang: RoomLang): GatherDeps {
     let saved = this.savedFiles.get(root);
     if (!saved) { saved = new Map(); this.savedFiles.set(root, saved); }
     const { teamId } = this.teamAndOwner();
     const transcribe = this.tg.deps.transcribeVoice;
     return {
-      web: this.web, botToken, botUserId: app.botUserId ?? '', contextRoot: root,
+      lang, web: this.web, botToken, botUserId: app.botUserId ?? '', contextRoot: root,
       ...(transcribe ? { transcribe } : {}),
       label: (user, team) => this.label(app, user, team, !!teamId && team !== teamId),
       teamId: teamId ?? '', now: this.now, saved, downloads: oneAtATime(), hearing: oneAtATime(),
@@ -506,19 +526,20 @@ export class SlackHubs {
    * in this channel, and for somebody else's request in that request's own thread. Slack's answer
    * (`files.info`) says where it is shared, so an id from another channel gets nothing.
    */
-  private async fetchFile(scope: string, target: string, channel: string, id: string, asked: { own: boolean; thread?: string; known: readonly string[] }): Promise<RoomFileGot> {
+  private async fetchFile(scope: string, target: string, channel: string, id: string, asked: { own: boolean; thread?: string; known: readonly string[]; lang: RoomLang | null }): Promise<RoomFileGot> {
     const root = this.link(scope, target).root();
     const app = this.app(scope, target);
     if (!root || !app?.botToken || app.state !== 'installed') return { ok: false, error: 'not_connected', message: 'this agent is not in Slack (Settings › Slack)' };
+    const lang = asked.lang ?? (asked.own ? this.ownerLang(root, target) : 'en');
     const info = await this.web.fileInfo(app.botToken, id);
-    if (!info.ok) return { ok: false, error: info.error, message: `${id}: ${SLACK_FILE_WHY[info.error]}` };
+    if (!info.ok) return { ok: false, error: info.error, message: `${id}: ${SLACK_FILE_WHY[lang][info.error]}` };
     const f = info.file;
     const here = f.places.filter((p) => p.channel === channel);
     const inThread = !!asked.thread && here.some((p) => p.threads.includes(asked.thread as string));
     if (!asked.known.includes(id) && !(asked.own ? f.channels.includes(channel) : inThread)) {
       return { ok: false, error: 'not_in_room', message: asked.own ? `${id} is not shared in this request's channel: ask for it to be posted there` : `${id} is not in this request's thread: only the files the person asking sees there may be opened for them` };
     }
-    const got = await fetchSlackFile(this.gatherDeps(root, app, app.botToken), f);
+    const got = await fetchSlackFile(this.gatherDeps(root, app, app.botToken, lang), f);
     if (!got.ok) return { ok: false, error: got.error, message: `${f.name}: ${got.why}` };
     return { ok: true, name: f.name, path: got.path, ...(got.heard ? { heard: got.heard } : {}) };
   }
@@ -633,7 +654,7 @@ export class SlackHubs {
       const host = this.host();
       if (!host) { this.reEnablePending = true; return 0; }
       const token = await configAccess(this.web, this.home, this.now);
-      if (!token) { this.reEnablePending = true; this.noticeOnceGlobal(SLACK_NOTICES.reconnect); return 0; }
+      if (!token) { this.reEnablePending = true; this.noticeOnceGlobal('reconnect'); return 0; }
       const urls = slackHostUrls(host);
       let n = 0;
       let failed = 0;
@@ -644,13 +665,13 @@ export class SlackHubs {
       if (failed) {
         this.reEnablePending = true;
         this.reEnableFails++;
-        if (this.reEnableFails >= REENABLE_TELL_AFTER) this.noticeOnceGlobal(SLACK_NOTICES.eventsOff);
+        if (this.reEnableFails >= REENABLE_TELL_AFTER) this.noticeOnceGlobal('eventsOff');
         return n;
       }
       const wasPending = this.reEnablePending;
       this.reEnablePending = false;
       this.reEnableFails = 0;
-      this.told.delete(`global ${SLACK_NOTICES.eventsOff}`);
+      this.told.delete('global eventsOff');
       if (wasPending) await this.catchUp().catch(() => 0);
       return n;
     } finally {
@@ -658,10 +679,10 @@ export class SlackHubs {
     }
   }
 
-  private noticeOnceGlobal(text: string): void {
-    if (this.told.has(`global ${text}`)) return;
-    this.told.add(`global ${text}`);
-    this.notice(text, 'warn');
+  private noticeOnceGlobal(key: SlackNotice): void {
+    if (this.told.has(`global ${key}`)) return;
+    this.told.add(`global ${key}`);
+    this.notice(key, 'warn');
   }
 
   async wake(): Promise<void> {
@@ -698,7 +719,7 @@ export class SlackHubs {
       const missing = await this.missingScopes(scope, target);
       if (!missing?.length) continue;
       this.told.add(k);
-      this.notice(SLACK_NOTICES.rescope, 'warn');
+      this.notice('rescope', 'warn');
     }
   }
 

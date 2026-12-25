@@ -46,7 +46,7 @@ function chat() {
 }
 const assistant = (h: reg.ChatHandle, text: string) => h.observe({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text }] } });
 const plain = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-const card = () => [...tg.sent()].reverse().find((c) => JSON.stringify(c.params.reply_markup ?? {}).includes(AUTO_LINES.reject));
+const card = () => [...tg.sent()].reverse().find((c) => JSON.stringify(c.params.reply_markup ?? {}).includes(AUTO_LINES.tr.reject));
 function tap(from: number, idx: number, chatId = from) {
   const msg = card()!;
   const kb = (msg.params.reply_markup as { inline_keyboard: { callback_data?: string }[][] }).inline_keyboard.flat().filter((b) => b.callback_data);
@@ -75,7 +75,7 @@ beforeEach(async () => {
   await vi.waitFor(() => expect(hub.pairingPreview(start.pairingId)).not.toBeNull(), { timeout: 5000 });
   await hub.confirmPairing(start.pairingId, { botId: 123456, userId: OWNER });
   await drained();
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SID, enabled: true }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SID, enabled: true }));
   resetSuperIndex();
   await readSuperState(root);
   createAutomation(root, { slug: SLUG, title: 'New orders', days: 'daily', at: '09:00', prompt: 'Summarise the new orders for the bakery.', condition: SCRIPT });
@@ -102,7 +102,7 @@ describe('automation approval on Telegram', () => {
     const text = String(card()!.params.text);
     expect(text).toContain('New orders');
     expect(text).toContain(`<pre>${SCRIPT}</pre>`);
-    expect(JSON.stringify(card()!.params.reply_markup)).toContain(AUTO_LINES.approve);
+    expect(JSON.stringify(card()!.params.reply_markup)).toContain(AUTO_LINES.tr.approve);
     expect(tg.texts().some((t) => t.includes('Onay bekliyor'))).toBe(false);
   });
 
@@ -120,6 +120,6 @@ describe('automation approval on Telegram', () => {
     tap(OWNER, 0);
     await vi.waitFor(() => expect(checkApproval(project, getAutomation(root, SLUG)!).approved).toBe(true));
     expect(getApproval(project, SLUG)?.conditionWitnessed).toBeTruthy();
-    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'editMessageText' && String(c.params.text).includes(AUTO_LINES.approved))).toBe(true));
+    await vi.waitFor(() => expect(tg.calls.some((c) => c.method === 'editMessageText' && String(c.params.text).includes(AUTO_LINES.tr.approved))).toBe(true));
   });
 });

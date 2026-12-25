@@ -160,11 +160,11 @@ describe('the neutral result and its words', () => {
 
   it('a ladder that answered on another rung, and one that stopped after a tool ran', () => {
     const took = fallbackFrame({ reason: 'capacity', from: { model: 'gemini-4-hydrogen', effort: 'high' }, to: { model: 'gemini-3.8-flash', effort: 'high' } });
-    expect(fallbackLine(took, 'Google')).toBe('gemini-4-hydrogen (high) şu an Google tarafında kapasite vermiyor; bu tur gemini-3.8-flash (high) ile cevaplandı.');
+    expect(fallbackLine(took, 'Google', 'tr')).toBe('gemini-4-hydrogen (high) şu an Google tarafında kapasite vermiyor; bu tur gemini-3.8-flash (high) ile cevaplandı.');
     const stopped = fallbackFrame({ reason: 'capacity', from: { model: 'gemini-4-hydrogen', effort: null }, to: null, ranTools: ['Bash', 'Edit'] });
-    expect(fallbackLine(stopped, 'Google')).toMatch(/yeniden denenmedi \(çalışanlar: Bash, Edit\)/);
-    expect(outcomeReason({ kind: 'signed-out' }, { label: 'Echo', vendor: 'Echo Labs' })).toMatch(/oturum açık değil/);
-    for (const line of [fallbackLine(took, 'G'), fallbackLine(stopped, 'G')]) expect(line).not.toContain('—');
+    expect(fallbackLine(stopped, 'Google', 'tr')).toMatch(/yeniden denenmedi \(çalışanlar: Bash, Edit\)/);
+    expect(outcomeReason({ kind: 'signed-out' }, { label: 'Echo', vendor: 'Echo Labs' }, null, 'tr')).toMatch(/oturum açık değil/);
+    for (const line of [fallbackLine(took, 'G', 'tr'), fallbackLine(stopped, 'G', 'tr'), fallbackLine(took, 'G', 'en')]) expect(line).not.toContain('—');
   });
 
   it('a task step\'s step and level come off the level argv the host built', () => {

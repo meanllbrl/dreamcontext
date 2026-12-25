@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PhoneAvatar } from './PhoneChatRow';
 import { haptic } from '../../../lib/haptics';
 import { onInApp, type InAppEvent } from '../../handsfree/phone/inAppNotices';
-import { superPictureUrl } from '../phonePictures';
-import { superPictureKey } from '../keptPictures';
+import { memberPictureUrl, superPictureUrl } from '../phonePictures';
+import { memberPictureKey, superPictureKey } from '../keptPictures';
 import { messageLine } from '../../../../../src/lib/message-preview.js';
 
 /** How long the banner stays after its latest notice (iOS's own banner time). */
@@ -27,7 +27,7 @@ export function mergeNotices(shown: readonly InAppEvent[], incoming: readonly In
 }
 
 /** Who the notice draws (the server's `who`, `agent-identity.ts`): the project's main agent with
- *  the project's logo, a member with its initial; a question or permission with no speaker is the
+ *  the project's logo, a member with its photo (its initial without one); a question or permission with no speaker is the
  *  project's main agent's to put to him. Never read from the title (it is the project's name). */
 export function avatarKind(e: Pick<InAppEvent, 'kind' | 'who'>): 'super' | 'member' {
   if (e.who) return e.who;
@@ -116,7 +116,7 @@ export function PhoneInAppBanner({ onOpen, initial = [], still = false, logos }:
           const kind = avatarKind(latest);
           return kind === 'super'
             ? <PhoneAvatar kind="super" initial={title} size={28} src={superPictureUrl({ logos }, latest.vault)} keep={superPictureKey(latest.vault)} />
-            : <PhoneAvatar kind="member" initial={title} size={28} />;
+            : <PhoneAvatar kind="member" initial={title} size={28} src={latest.member ? memberPictureUrl(latest.vault, latest.member.slug, latest.member.photo) : null} keep={memberPictureKey(latest.vault, latest.member?.slug)} />;
         })()}
         <span className="pg-inapp-t">
           <b>{title}</b>

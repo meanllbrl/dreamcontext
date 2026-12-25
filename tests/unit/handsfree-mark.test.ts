@@ -188,7 +188,9 @@ describe('one description, every rendering', () => {
     const key = (a: string[]) => a.join(' ');
     expect(manifest.icons.map((i) => key([i.src, i.sizes])).sort()).toEqual(PNG_ICONS.map((i) => key([`/icons/${i.file}`, `${i.size}x${i.size}`])).sort());
     const sw = readFileSync(join(REPO, 'src/server/handsfree-sw.ts'), 'utf8');
-    expect(sw).toContain("icon: '/icons/icon-192.png'");
+    // A sender's face may replace it (notice-face); the app icon stays the fallback and the badge.
+    expect(sw).toContain(": '/icons/icon-192.png';");
+    expect(sw).toContain("badge: '/icons/icon-192.png'");
   });
 });
 

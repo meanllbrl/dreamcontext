@@ -26,6 +26,7 @@ class FakeWebSocket {
   drop(code: number) { this.readyState = 3; this.onclose?.({ code }); }
   pings(): Array<{ type: string; n: number }> { return this.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'app_ping'); }
   users(): string[] { return this.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'user').map((f) => f.text); }
+  said(): Array<{ type: string; text: string; sayId: string }> { return this.sent.map((s) => JSON.parse(s)).filter((f) => f.type === 'user' || f.type === 'user_again'); }
 }
 
 const win = new EventTarget() as EventTarget & Record<string, unknown>;
@@ -141,7 +142,7 @@ describe('the chat client coming back to the screen', () => {
     s.dispose();
   });
 
-  it('a silent socket is replaced at once and the held message goes out on the new one', async () => {
+  it('a silent socket gets a rival beside it, and the held message goes out on the rival', async () => {
     const s = await openChat();
     const dead = FakeWebSocket.all[0];
     dead.open();
@@ -149,14 +150,261 @@ describe('the chat client coming back to the screen', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     goVisible();
     expect(s.send('kayboldu mu')).toBe(true);
-    await vi.advanceTimersByTimeAsync(2600);
-    expect(dead.closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(700);
     expect(FakeWebSocket.all).toHaveLength(2);
-    expect(dead.users()).toEqual([]);
+    // Not proven dead, only silent: still open, and nothing is said on screen.
+    expect(dead.closed).toBe(false);
+    expect(s.status).toBe('open');
     const fresh = FakeWebSocket.all[1];
     expect(fresh.url).toContain('reattach=passive');
     fresh.open();
+    expect(dead.closed).toBe(true);
+    expect(dead.users()).toEqual([]);
     expect(fresh.users()).toEqual(['kayboldu mu']);
+    expect(s.status).toBe('open');
+    s.dispose();
+  });
+
+  it('a LIVE socket that answers late (3 s) is kept, its rival dropped, and nothing is said', async () => {
+    const s = await openChat();
+    const slow = FakeWebSocket.all[0];
+    slow.open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    expect(s.send('yavaş ama canlı')).toBe(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(slow.closed).toBe(false);
+    slow.onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'app_pong', n: slow.pings()[0].n }) });
+    expect(slow.users()).toEqual(['yavaş ama canlı']);
+    expect(FakeWebSocket.all[1].closed).toBe(true);
+    expect(s.status).toBe('open');
+    expect(!!s.linkLost).toBe(false);
+    s.dispose();
+  });
+
+  it('the old socket closing while its rival is on the way hands the chat to that rival, no third one', async () => {
+    const s = await openChat();
+    const old = FakeWebSocket.all[0];
+    old.open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    s.send('tek sefer');
+    await vi.advanceTimersByTimeAsync(700);
+    old.drop(1006);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(FakeWebSocket.all).toHaveLength(2);
+    FakeWebSocket.all[1].open();
+    expect(FakeWebSocket.all[1].users()).toEqual(['tek sefer']);
+    s.dispose();
+  });
+
+  it('a rival that fails never closes a live link: the late answer still carries the chat', async () => {
+    const s = await openChat();
+    const slow = FakeWebSocket.all[0];
+    slow.open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    s.send('hala burada');
+    await vi.advanceTimersByTimeAsync(700);
+    FakeWebSocket.all[1].drop(1006);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(slow.closed).toBe(false);
+    slow.onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'app_pong', n: slow.pings()[0].n }) });
+    expect(slow.users()).toEqual(['hala burada']);
+    expect(s.status).toBe('open');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeWebSocket.all).toHaveLength(2);
+    expect(!!s.linkLost).toBe(false);
+    s.dispose();
+  });
+
+  it('a really dead link keeps trying, is said after 4 s, and the message goes out once', async () => {
+    const s = await openChat();
+    FakeWebSocket.all[0].open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    s.send('sonunda');
+    await vi.advanceTimersByTimeAsync(700);
+    FakeWebSocket.all[1].drop(1006);
+    await vi.advanceTimersByTimeAsync(1100);
+    FakeWebSocket.all[2].drop(1006);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(s.linkLost).toBe(true);
+    const n = FakeWebSocket.all.length;
+    if (FakeWebSocket.all[n - 1].readyState === 0) FakeWebSocket.all[n - 1].drop(1006);
+    // The Mac answered something else: the next try goes now, not on the 5 s rung.
+    s.retryIfWaiting?.();
+    const last = FakeWebSocket.all[FakeWebSocket.all.length - 1];
+    last.open();
+    expect(s.linkLost).toBe(false);
+    expect(s.status).toBe('open');
+    expect(FakeWebSocket.all.flatMap((w) => w.users())).toEqual(['sonunda']);
+    s.dispose();
+  });
+
+  it('Stop during the check waits for the socket that carries the chat', async () => {
+    const s = await openChat();
+    const dead = FakeWebSocket.all[0];
+    dead.open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    s.interrupt();
+    expect(dead.sent.some((f) => f.includes('interrupt'))).toBe(false);
+    await vi.advanceTimersByTimeAsync(700);
+    FakeWebSocket.all[1].open();
+    const frames = FakeWebSocket.all[1].sent.map((f) => JSON.parse(f).type);
+    // The page speaks first on the socket it picked: that is what moves the chat to it.
+    expect(frames[0]).toBe('app_ping');
+    expect(frames.filter((t) => t === 'interrupt')).toHaveLength(1);
+    s.dispose();
+  });
+
+  it.each(['return', 'on screen'] as const)('Stop pressed while the link is taken up again (%s) goes out once, and the queue waits', async (how) => {
+    const s = await openChat();
+    const old = FakeWebSocket.all[0];
+    old.open();
+    await vi.advanceTimersByTimeAsync(6000);
+    if (how === 'return') { goHidden(); await vi.advanceTimersByTimeAsync(10_000); goVisible(); }
+    old.drop(1006);
+    s.enqueue('sırada');
+    s.interrupt();
+    expect(s.getModel().queuePaused).toBe(true);
+    await vi.advanceTimersByTimeAsync(1100);
+    const next = FakeWebSocket.all[1];
+    next.open();
+    expect(next.sent.filter((f) => f.includes('"interrupt"'))).toHaveLength(1);
+    expect(next.users()).toEqual([]);
+    s.dispose();
+  });
+
+  it('Stop on one background command waits the same way and goes out once', async () => {
+    const s = await openChat();
+    const old = FakeWebSocket.all[0];
+    old.open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    s.stopTask('b1');
+    s.stopTask('b1');
+    expect(old.sent.some((f) => f.includes('stopTask'))).toBe(false);
+    await vi.advanceTimersByTimeAsync(700);
+    FakeWebSocket.all[1].open();
+    expect(FakeWebSocket.all.flatMap((w) => w.sent).filter((f) => f.includes('stopTask'))).toEqual([JSON.stringify({ type: 'stopTask', taskId: 'b1' })]);
+    s.dispose();
+  });
+
+  it('a Stop held through a long outage never ends a later turn', async () => {
+    const s = await openChat();
+    FakeWebSocket.all[0].open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    s.interrupt();
+    await vi.advanceTimersByTimeAsync(9000);
+    FakeWebSocket.all[1].open();
+    expect(FakeWebSocket.all[1].sent.some((f) => f.includes('interrupt'))).toBe(false);
+    s.dispose();
+  });
+
+  it('two messages typed on an open card during the check are both kept, in the queue he sees', async () => {
+    const { armTypedSend, disarmTypedSend } = await import('../../dashboard/src/components/sleepy/chat/composerScratch');
+    const s = await openChat();
+    const ws = FakeWebSocket.all[0];
+    ws.open();
+    ws.onmessage?.({ data: JSON.stringify({ type: 'control_request', request_id: 'q-1', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Hangisi?', header: 'Seç', multiSelect: false, options: [{ label: 'A' }, { label: 'B' }] }] } } }) });
+    expect(s.getModel().pending).toHaveLength(1);
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    for (const text of ['evet, ilki', 'bir de şunu değiştir']) { armTypedSend(text, text); s.send(text); disarmTypedSend(); }
+    expect(s.getModel().queued.map((q) => q.text)).toEqual(['evet, ilki', 'bir de şunu değiştir']);
+    s.dispose();
+  });
+
+  it('once a rival failed a card is not answered into the air: the card keeps the answer', async () => {
+    const s = await openChat();
+    FakeWebSocket.all[0].open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    await vi.advanceTimersByTimeAsync(700);
+    FakeWebSocket.all[1].drop(1006);
+    expect(s.answer('req-2', { behavior: 'allow' })).toBe(false);
+    s.dispose();
+  });
+
+  it('a card answered during the check is written once, on the socket that carries the chat', async () => {
+    const s = await openChat();
+    const dead = FakeWebSocket.all[0];
+    dead.open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    expect(s.answer('req-1', { behavior: 'allow' })).toBe(true);
+    expect(dead.sent.some((f) => f.includes('req-1'))).toBe(false);
+    await vi.advanceTimersByTimeAsync(700);
+    FakeWebSocket.all[1].open();
+    expect(FakeWebSocket.all[1].sent.filter((f) => f.includes('req-1'))).toHaveLength(1);
+    s.dispose();
+  });
+
+  it('a changed answer replaces the held one, even after a rival failed', async () => {
+    const s = await openChat();
+    FakeWebSocket.all[0].open();
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    s.answer('req-3', { behavior: 'allow' });
+    await vi.advanceTimersByTimeAsync(700);
+    FakeWebSocket.all[1].drop(1006);
+    expect(s.answer('req-3', { behavior: 'deny' })).toBe(true);
+    await vi.advanceTimersByTimeAsync(1100);
+    FakeWebSocket.all[2].open();
+    const frames = FakeWebSocket.all[2].sent.filter((f) => f.includes('req-3')).map((f) => JSON.parse(f).behavior);
+    expect(frames).toEqual(['deny']);
+    s.dispose();
+  });
+
+  it.each([500, 600_000])('locked again (%i ms) during the check: the old answer proves nothing, the new one does', async (awayMs) => {
+    const s = await openChat();
+    const ws = FakeWebSocket.all[0];
+    ws.open();
+    const pong = (n: number) => ws.onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'app_pong', n }) });
+    goHidden();
+    await vi.advanceTimersByTimeAsync(10_000);
+    goVisible();
+    s.send('bekleyen');
+    const first = ws.pings()[0].n;
+    goHidden();
+    vi.setSystemTime(Date.now() + awayMs);
+    pong(first);
+    expect(ws.users()).toEqual([]);
+    goVisible();
+    pong(first);
+    expect(ws.users()).toEqual([]);
+    expect(ws.pings()).toHaveLength(2);
+    pong(ws.pings()[1].n);
+    expect(ws.users()).toEqual(['bekleyen']);
+    s.dispose();
+  });
+
+  it('a drop on screen is said after 4 s, never before, and failed tries do not push that back', async () => {
+    const s = await openChat();
+    FakeWebSocket.all[0].open();
+    await vi.advanceTimersByTimeAsync(6000);
+    FakeWebSocket.all[0].drop(1006);
+    await vi.advanceTimersByTimeAsync(1100);
+    FakeWebSocket.all[1].drop(1006);
+    await vi.advanceTimersByTimeAsync(2100);
+    FakeWebSocket.all[2].drop(1006);
+    expect(!!s.linkLost).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(s.linkLost).toBe(true);
     s.dispose();
   });
 
@@ -171,6 +419,52 @@ describe('the chat client coming back to the screen', () => {
     ws.drop(1006);
     await vi.advanceTimersByTimeAsync(1);
     expect(FakeWebSocket.all).toHaveLength(2);
+    s.dispose();
+  });
+
+  it('a message written into a socket that opened and died while the app was frozen still arrives', async () => {
+    const s = await openChat();
+    FakeWebSocket.all[0].open();
+    FakeWebSocket.all[0].onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'said' }) });
+    await vi.advanceTimersByTimeAsync(6000);
+    FakeWebSocket.all[0].drop(1006);
+    await vi.advanceTimersByTimeAsync(1100);
+    const frozen = FakeWebSocket.all[1];
+    expect(s.send('donmadan önce')).toBe(true); // held: this one is still opening
+    goHidden();
+    vi.setSystemTime(Date.now() + 60_000); // iOS froze the page; the socket opened and died unheard
+    frozen.open(); // the open is told first on the way back, and the queue drains into it
+    goVisible();
+    await vi.advanceTimersByTimeAsync(700);
+    const last = FakeWebSocket.all[FakeWebSocket.all.length - 1];
+    expect(last).not.toBe(frozen);
+    last.open();
+    const [first] = frozen.said();
+    expect(last.said()).toEqual([{ ...first, type: 'user_again' }]);
+    // Answered: it is never said a third time.
+    last.onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'said', id: first.sayId }) });
+    last.drop(1006);
+    await vi.advanceTimersByTimeAsync(2100);
+    const third = FakeWebSocket.all[FakeWebSocket.all.length - 1];
+    expect(third).not.toBe(last);
+    third.open();
+    expect(third.said()).toEqual([]);
+    s.dispose();
+  });
+
+  it('what a server that never answers took is not said again to the one that replaces it', async () => {
+    vi.resetModules(); // a page of its own
+    const s = await openChat();
+    FakeWebSocket.all[0].open();
+    s.send('eski sunucu aldı');
+    expect(FakeWebSocket.all[0].said()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(6000);
+    FakeWebSocket.all[0].drop(1006);
+    await vi.advanceTimersByTimeAsync(1100);
+    const next = FakeWebSocket.all[1];
+    next.open();
+    next.onmessage?.({ data: JSON.stringify({ type: '_meta', subtype: 'said' }) });
+    expect(next.said()).toEqual([]);
     s.dispose();
   });
 

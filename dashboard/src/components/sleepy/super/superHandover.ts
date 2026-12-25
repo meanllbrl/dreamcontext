@@ -469,7 +469,7 @@ export function superEventText(kind: string, child: string, batch?: SuperBatchFr
   // chip and a history replay are read by ONE parser (`superBatchOf`).
   if (kind === 'batch' && batch) {
     const id = /^[A-Za-z0-9_-]{1,64}$/.test(batch.batch) ? batch.batch : 'b';
-    const lines = batch.items.slice(0, 8).map((i) => `- item=${safeToken(i.item)} child=${safeToken(i.child)} event=${safeToken(i.kind)}`);
+    const lines = batch.items.slice(0, 8).map((i) => `- item=${safeToken(i.item)} ${i.team ? `team=${safeToken(i.team)}` : `child=${safeToken(i.child)}`} event=${safeToken(i.kind)}`);
     return [`[super events] batch=${id} items=${lines.length}`, ...lines].join('\n');
   }
   const prefix = superEventPrefix(kind);
@@ -494,7 +494,7 @@ export function knownEventKind(kind: string): kind is SuperEventKind {
 }
 
 /** A `super_event` batch frame's payload (plan r4 D10): the batch id and what it carries. */
-export interface SuperBatchFrame { batch: string; items: Array<{ item: string; child: string; kind: string }> }
+export interface SuperBatchFrame { batch: string; items: Array<{ item: string; child: string; kind: string; team?: string }> }
 
 function safeToken(v: string): string {
   return String(v).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
@@ -524,10 +524,27 @@ export function superBatchOf(text: string): { kind: string; batch: string | null
   for (const line of text.split('\n')) {
     if (line.startsWith('<untrusted-project-output')) { fenced = !line.includes('</untrusted-project-output>'); continue; }
     if (fenced) { if (line.includes('</untrusted-project-output>')) fenced = false; continue; }
-    const m = /^- item=\S+ child=(\S+) event=(\S+)/.exec(line);
-    if (m) items.push({ child: m[1], kind: m[2] });
+    // `child=` is absent on a stored line that is about no job's chat, and names the Super itself on its live copy.
+    const m = /^- item=(\S+)(?: child=(\S+))? event=(\S+)/.exec(line);
+    if (!m) continue;
+    if (m[3] === 'start-failed') items.push({ child: `start:${m[1]}`, kind: m[3] });
+    else if (m[3] === 'automation') items.push({ child: '', kind: m[3] });
+    else if (m[2]) items.push({ child: m[2], kind: m[3] });
   }
   return { kind: 'batch', batch, items };
+}
+
+/** The AI Team jobs an injected turn names (`- item=… team=… [member=…] event=…`): the server's own lines only,
+ *  a fenced block (a job's text) skipped whole, as in {@link superBatchOf}. */
+export function superTeamItems(text: string): Array<{ team: string; kind: string }> {
+  const out: Array<{ team: string; kind: string }> = [];
+  let fenced = false;
+  for (const line of text.split('\n')) {
+    if (fenced || line.startsWith('<untrusted-project-output')) { fenced = !line.includes('</untrusted-project-output>'); continue; }
+    const m = /^- item=\S+ team=(\S+)(?: member=\S+)? event=(\S+)/.exec(line);
+    if (m) out.push({ team: m[1], kind: m[2] });
+  }
+  return out;
 }
 
 // ─── The event line (plan r4 D2, D8) ─────────────────────────────────────────────
@@ -562,14 +579,100 @@ export interface SuperEventGroup {
   items: Array<{ child: string; kind: string }>;
   commands: number;
   full: boolean;
+  /** AI Team jobs the turn carries: no child session, so `items` never names them. Absent when none. */
+  teams?: Array<{ team: string; kind: string }>;
   /** Ids of the items the compact line stands for (the anchor excluded). */
   folded: string[];
 }
 
-/** Two event turns that say the same thing: the same kind about the same jobs, the same way. */
-function sameEvent(a: Pick<SuperEventGroup, 'kind' | 'items'>, b: Pick<SuperEventGroup, 'kind' | 'items'>): boolean {
-  if (a.kind !== b.kind || a.items.length !== b.items.length) return false;
-  return a.items.every((x, i) => x.child === b.items[i].child && x.kind === b.items[i].kind);
+/** What an event says about a job, in the owner's terms. `waits`: it stopped until he does something. */
+export type EventJobState = 'reported' | 'closed' | 'stuck' | 'failed' | 'asked' | 'waits';
+
+/**
+ * EVERY event kind that tells the owner something about a job. A kind that is not here tells him
+ * nothing (the Super's own bookkeeping, or a job the server resumes by itself) and draws nothing:
+ * never "reported back" by default. Each server kind is sorted here or in {@link SILENT_KINDS}
+ * (super-event-line.test.ts walks the server's list).
+ */
+const EVENT_STATES: Readonly<Record<string, EventJobState>> = {
+  done: 'reported', answer: 'reported', idle: 'reported', working: 'reported',
+  gone: 'closed', ended: 'closed',
+  stuck: 'stuck', 'start-failed': 'failed',
+  question: 'asked', ask: 'asked', asking: 'asked', permission: 'asked',
+  owner: 'waits',
+};
+/** Server kinds with no line of a job's own; `automation` alone, and a session's own turns, have theirs. */
+export const SILENT_KINDS: ReadonlySet<string> = new Set([
+  'recap', 'handover', 'fresh', 'automation', 'approval', 'request', 'reply', 'owed', 'restarted', 'schedule', 'member', 'nudge', 'routine',
+  'parked', 'owner-result', 'member-note', 'progress', 'migration', 'thread-job', 'project-result',
+]);
+export function eventStateOf(kind: string): EventJobState | null {
+  return Object.hasOwn(EVENT_STATES, kind) ? EVENT_STATES[kind] : null;
+}
+
+/** Turns whose own rule says there is nothing to tell him (a job the server resumes, a debt asked again, a member told to close its job). */
+const BOOKKEEPING_KINDS: ReadonlySet<string> = new Set(['owed', 'restarted', 'parked', 'nudge']);
+
+/**
+ * May the short words written in this turn fold away? Under a line, yes: the line leads to them.
+ * A turn that draws no line folds them only when it is bookkeeping: an answer to his words, a
+ * result from another project or a reminder must never vanish with its line.
+ */
+function wordsFold(text: string, turn: EventTurn): boolean {
+  // A stored `[super owed]` names its debts: a message or a result he waits on is answered in it.
+  if (superEventOf(text)?.prefix === '[super owed]' && /^- owed=\S+ kind=(?:msg|result)\b/m.test(text)) return false;
+  return eventTells(turn) || isBookkeepingTurn(text, turn);
+}
+
+/** The Super's own bookkeeping and nothing else: a turn that draws no line and names no news. */
+function isBookkeepingTurn(text: string, turn: EventTurn): boolean {
+  if (eventTells(turn)) return false;
+  if (superEventOf(text)?.prefix === '[super owed]') return true;
+  // Fenced blocks out: what a job wrote is never the server's word (an unclosed one runs to the end).
+  const own = text.replace(/^<untrusted-project-output[\s\S]*?(?:<\/untrusted-project-output>|$(?![\s\S]))/gm, '');
+  const kinds = [...own.matchAll(/^- item=\S+(?: child=\S*)? event=(\S+)/gm)].map((m) => m[1]);
+  return kinds.length > 0 && kinds.every((k) => BOOKKEEPING_KINDS.has(k));
+}
+
+/** The jobs a turn tells about, in its order; `nameless`: no chat of its own to name (an AI Team
+ *  job, a start that failed). */
+export function superGroupJobs(g: Pick<SuperEventGroup, 'items' | 'teams'>): Array<{ id: string; kind: string; state: EventJobState; nameless: boolean }> {
+  return [
+    ...g.items.map((i) => ({ id: i.child, kind: i.kind, nameless: i.kind === 'start-failed' })),
+    ...(g.teams ?? []).map((x) => ({ id: `team:${x.team}`, kind: x.kind, nameless: true })),
+  ].flatMap((j) => { const state = eventStateOf(j.kind); return state ? [{ ...j, state }] : []; });
+}
+
+/** What the owner must never miss: a job that is stuck or never started, that asked, or that waits on him. */
+export function isAttentionState(state: EventJobState): boolean {
+  return state !== 'reported' && state !== 'closed';
+}
+
+/** His decision on an automation, and nothing else: a line of its own words. */
+export function isAutomationTurn(g: Pick<SuperEventGroup, 'items' | 'teams'>): boolean {
+  return g.items.length > 0 && !g.teams?.length && g.items.every((i) => i.kind === 'automation');
+}
+
+/** Is there anything to tell him in this turn? False: no line is drawn for it. */
+export function eventTells(g: Pick<SuperEventGroup, 'kind' | 'items' | 'teams'>): boolean {
+  return OWN_LINE.has(g.kind) || isAutomationTurn(g) || superGroupJobs(g).length > 0;
+}
+
+const OWN_LINE = new Set(['recap', 'handover', 'fresh']);
+type EventTurn = Pick<SuperEventGroup, 'kind' | 'items' | 'teams'>;
+
+/**
+ * Does `next` go on telling about the jobs of `line` (owner 2026-12-24: one job's events in a row
+ * are ONE line with its last state)? The jobs of one hold all of the other's; a turn that names no
+ * job tells nothing and joins any line. Never when it would paint over a "stuck" or an "asked".
+ */
+function continuesLine(line: EventTurn, next: EventTurn): boolean {
+  if (OWN_LINE.has(line.kind) || OWN_LINE.has(next.kind) || isAutomationTurn(line) || isAutomationTurn(next)) return false;
+  const was = new Map(superGroupJobs(line).map((j) => [j.id, j.kind]));
+  const now = new Map(superGroupJobs(next).map((j) => [j.id, j.kind]));
+  const [few, many] = was.size <= now.size ? [was, now] : [now, was];
+  if (![...few.keys()].every((id) => many.has(id))) return false;
+  return superGroupJobs(line).every((j) => !isAttentionState(j.state) || !now.has(j.id) || now.get(j.id) === j.kind);
 }
 
 function isSuperCommand(it: EventItemLike): boolean {
@@ -582,7 +685,8 @@ function isSuperCommand(it: EventItemLike): boolean {
  * Fold each event turn of a slice into ONE line (pure). A turn runs from its injected item to
  * the next user item (an owner message, steered or not, ends it and renders as his bubble) or
  * the next injected one. A turn whose batch is in `ownerBatches`, or that the owner expanded,
- * keeps every item; a folded one still keeps its owner prose ({@link isOwnerProse}). A recap is never kept flat: its whole turn is drawn inside the recap card,
+ * keeps every item (of bookkeeping alone only the words: with no line above them its steps would
+ * stay behind as a label about nothing); a folded one still keeps its owner prose ({@link isOwnerProse}). A recap is never kept flat: its whole turn is drawn inside the recap card,
  * which is open by default (owner 2026-10-23). Built per windowed slice, so a group never
  * straddles a window edge.
  */
@@ -590,6 +694,10 @@ export function groupSuperEventTurns<T extends EventItemLike>(
   items: readonly T[],
   opts: {
     ownerBatches: readonly string[]; expanded: ReadonlySet<string>;
+    /** Turns drawn whole as a block of their own (main Super's requests): no line joins them. */
+    whole?: ReadonlySet<string>;
+    /** A member's turns for main Super: marked so, never joined with its other turns. */
+    mainBatches?: readonly string[];
     /** Items that open a new Claude conversation (a context handoff, super-gecmis-kayip): the
      *  previous conversation's event turn ends there, so the fresh session's steps and words are
      *  never filed under it. Its (hidden) handoff note is what used to end it. */
@@ -599,23 +707,43 @@ export function groupSuperEventTurns<T extends EventItemLike>(
   const groups = new Map<string, SuperEventGroup>();
   const kept: T[] = [];
   let open: SuperEventGroup | null = null;
-  // The last line drawn, while nothing else has been drawn under it: a repeat of it folds into it.
+  // The last line drawn, while nothing written for him has been drawn under it: what its jobs did
+  // next joins it.
   let last: SuperEventGroup | null = null;
+  /** The running turn's short words fold with its steps ({@link wordsFold}). */
+  let folds = true;
   const owner = new Set(opts.ownerBatches);
+  const main = new Set(opts.mainBatches ?? []);
+  const joinable = (anchor: string, batch: string | null) => !opts.whole?.has(anchor) && !(batch !== null && owner.has(batch));
+  const forMain = (batch: string | null) => batch !== null && main.has(batch);
   for (const it of items) {
     const ev = it.kind === 'user' && typeof it.text === 'string' ? superBatchOf(it.text) : null;
     if (it.kind === 'user' || opts.breaks?.has(it.id)) open = null;
+    if (opts.breaks?.has(it.id)) last = null;
     if (ev) {
-      const full = ev.kind !== 'recap' && ((ev.batch !== null && owner.has(ev.batch)) || opts.expanded.has(it.id));
-      // The same jobs saying the same thing again with nothing drawn between (a sleep child ends
-      // each of its turns with a `done`, owner 12 Dec "aynı satır iki kez"): ONE line, the repeat
-      // and its steps fold under the first, its commands counted there.
-      if (last && !full && !last.full && ev.kind !== 'recap' && sameEvent(last, ev)) {
+      const teams = superTeamItems(it.text ?? '');
+      folds = wordsFold(it.text ?? '', { ...ev, teams });
+      // His to read, with no line of its own: its steps fold, and every word stays (the server told
+      // the Super to say something in it, which its item lines do not show). It parts no line.
+      if (ev.batch !== null && owner.has(ev.batch) && !opts.whole?.has(it.id) && !opts.expanded.has(it.id) && isBookkeepingTurn(it.text ?? '', { ...ev, teams })) {
+        folds = false;
+        open = { anchor: it.id, kind: ev.kind, batch: ev.batch, items: ev.items, commands: 0, full: false, folded: [] };
+        groups.set(it.id, open);
+        kept.push(it);
+        continue;
+      }
+      const full = ev.kind !== 'recap' && (!joinable(it.id, ev.batch) || opts.expanded.has(it.id));
+      // The same jobs again with nothing said to him between: ONE line, this turn and its steps
+      // fold under the first (drawn there while he holds that line open).
+      if (last && joinable(last.anchor, last.batch) && joinable(it.id, ev.batch) && forMain(last.batch) === forMain(ev.batch)
+        && continuesLine(last, { ...ev, teams })) {
         open = last;
+        open.items = [...open.items, ...ev.items];
+        if (teams.length) open.teams = [...(open.teams ?? []), ...teams];
         open.folded.push(it.id);
         continue;
       }
-      open = { anchor: it.id, kind: ev.kind, batch: ev.batch, items: ev.items, commands: 0, full, folded: [] };
+      open = { anchor: it.id, kind: ev.kind, batch: ev.batch, items: ev.items, commands: 0, full, ...(teams.length ? { teams } : {}), folded: [] };
       groups.set(it.id, open);
       last = open;
       kept.push(it);
@@ -624,25 +752,18 @@ export function groupSuperEventTurns<T extends EventItemLike>(
     if (open) {
       if (it.kind === 'tool' && !isSuperCommand(it)) open.commands += 1;
       // A reply to the owner never folds with the steps: it stays drawn under the line.
-      if (!open.full && !(open.kind !== 'recap' && isOwnerProse(it))) { open.folded.push(it.id); continue; }
+      if (open.kind === 'recap' || !(isOwnerProse(it) || (!folds && it.kind === 'text' && !!it.text?.trim()))) {
+        if (!open.full) { open.folded.push(it.id); continue; }
+        // Steps he opened are still that line's: the jobs' next event joins it as when it was folded.
+        kept.push(it);
+        if (!joinable(open.anchor, open.batch)) last = null;
+        continue;
+      }
     }
     last = null;
     kept.push(it);
   }
   return { kept, groups };
-}
-
-/** The words of an event line (D13: which jobs, what happened), at most 3 names then "+N". */
-export function eventLine(group: Pick<SuperEventGroup, 'kind' | 'items'>, titleFor: (child: string) => string): { names: Array<{ child: string; title: string }>; more: number; kinds: string[] } {
-  const seen = new Set<string>();
-  const names: Array<{ child: string; title: string }> = [];
-  for (const i of group.items) {
-    if (seen.has(i.child)) continue;
-    seen.add(i.child);
-    names.push({ child: i.child, title: titleFor(i.child) || i.child.slice(0, 8) });
-  }
-  const kinds = [...new Set(group.items.map((i) => (i.kind === 'asking' ? 'question' : i.kind)))];
-  return { names: names.slice(0, 3), more: Math.max(0, names.length - 3), kinds: kinds.length ? kinds : [group.kind] };
 }
 
 // ─── Status tone and model chip (owner 2026-10-21) ───────────────────────────────
@@ -767,6 +888,17 @@ export interface AgendaRow {
   auto?: boolean;
   /** A note no job keeps true, unchanged for PAD_STALE_MS: a Now note, or a Waiting note from an earlier day. */
   stale?: boolean;
+  /** A Now line whose job is over and which nobody has settled yet, and what is left of it. */
+  ended?: true;
+  left?: string;
+  /** The Super's started line no job keeps true, which the Super was asked about on an earlier day
+   *  and left alone: it rests under "From earlier days" (nothing is closed or lost). */
+  resting?: true;
+  /** An unanswered line's job; a last step's place, and the jobs on it right now. */
+  child?: string;
+  step?: { at?: SuperOwed['where']; target?: SuperOwed['target']; unchecked?: string; runs: string[] };
+  /** A last step whose job's result he was not told yet (that debt has no row of its own). */
+  untold?: true;
   /** A child's own question (`directChildQuestion`): pressing it opens that child's chat. */
   direct?: boolean;
   /** An AI Team member waiting on him (a `member` mirror): its slug. Named by the member, and
@@ -928,10 +1060,23 @@ export function agendaUpdatedAt(row: Pick<AgendaRow, 'note' | 'at' | 'for'>, chi
  * open for ten minutes. One row each, oldest first; the agenda draws them above Waiting on you as
  * "Cevaplanmadı". `now` decides the parked ones (the card arms one timer for the next).
  */
-export function superUnanswered(state: Pick<SuperState, 'owed'>, now = Date.now()): AgendaRow[] {
-  return (state.owed ?? []).filter((d) => owedVisible(d, now)).sort((a, b) => a.seq - b.seq).map((d) => {
+export function superUnanswered(state: Pick<SuperState, 'owed'> & Partial<Pick<SuperState, 'children'>>, now = Date.now()): AgendaRow[] {
+  const shown = (state.owed ?? []).filter((d) => owedVisible(d, now));
+  // One row per job: its last step stands for its result too, and says so while he was not told it
+  // (`untold`): such a row neither rests nor hides behind the job on the step.
+  const steps = new Set(shown.filter((d) => d.kind === 'step' && d.child).map((d) => d.child!));
+  const untold = new Set(shown.filter((d) => d.kind === 'result' && d.child).map((d) => d.child!));
+  const kids = Object.values(state.children ?? {}).filter((c) => c.endedAt === undefined && (c.row ? c.row !== 'done' && c.row !== 'gone' : c.finishedAt === undefined));
+  return shown.filter((d) => !(d.kind === 'result' && d.child && steps.has(d.child))).sort((a, b) => a.seq - b.seq).map((d) => {
     const thread = threadKeyOf({ owed: d });
-    return { key: `o:${d.id}`, section: 'unanswered' as const, text: d.gist, owed: d.id, owedKind: d.kind, at: d.at, ...(thread ? { thread } : {}) };
+    return { key: `o:${d.id}`, section: 'unanswered' as const, text: d.gist, owed: d.id, owedKind: d.kind, at: d.at, ...(d.child ? { child: d.child } : {}),
+      ...(d.kind === 'step' ? { step: {
+        ...(d.where ? { at: d.where } : {}), ...(d.target ? { target: d.target } : {}), ...(d.unchecked ? { unchecked: d.unchecked } : {}),
+        runs: [...(d.runs ? [d.runs] : []), ...kids.filter((c) => c.step === d.id || c.sessionId === d.child).map((c) => c.sessionId)],
+      } } : {}),
+      // Nobody ever said where it is, and a day went by: it rests, it does not wait on him.
+      ...(d.kind === 'step' && d.child && untold.has(d.child) ? { untold: true as const } : d.kind === 'step' && d.where === 'unknown' && d.at < new Date(now).setHours(0, 0, 0, 0) ? { resting: true as const } : {}),
+      ...(thread ? { thread } : {}) };
   });
 }
 export interface JobLook {
@@ -1045,6 +1190,7 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
     if (p.section === 'done' && p.at < dayStart) continue;
     // Mirrors padUnconfirmed: the Super's Waiting line from an earlier day, not kept again today.
     const unconfirmed = p.author !== 'owner' && p.section === 'waiting' && p.at < dayStart;
+    const asked = p.askedAt ?? p.toldAt;
     const stale = unconfirmed || (p.author !== 'owner' && (!p.for || p.by === 'owner' || p.by === 'auto') && now - p.at >= PAD_STALE_MS && p.section === 'now');
     (unconfirmed ? out.unconfirmed : out[p.section]).push({
       key: `n:${p.id}`, section: p.section, text: p.text, note: p.id, at: p.at, status: padStatusOf(p),
@@ -1054,6 +1200,10 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
       ...(p.by === 'owner' ? { byOwner: true as const } : {}),
       ...(p.section === 'done' && p.by === 'auto' ? { auto: true } : {}),
       ...(stale ? { stale: true } : {}),
+      ...(p.section === 'now' && p.by === 'auto' ? { ended: true as const } : {}),
+      ...(p.section === 'now' && p.left ? { left: p.left } : {}),
+      ...(p.section === 'now' && p.author !== 'owner' && p.by !== 'owner' && p.stage !== 'todo' && (p.by === 'auto' || !p.for)
+        && asked !== undefined && asked >= p.at && asked < dayStart ? { resting: true as const } : {}),
       ...(p.section === 'waiting' ? lat(`n:${p.id}`) : {}),
       thread: threadKeyOf({ line: p })!,
     });
@@ -1065,8 +1215,10 @@ export function superNotepad(state: { queue: NotepadQueueItem[]; pad?: SuperStat
 /** What waits on the owner everywhere a count is drawn (the tile, the phone chip, the Agenda
  *  button and pill): Waiting on you plus what the Super left unanswered. One rule, so no surface
  *  reads "nothing" while a line is unanswered. */
-export function agendaWaitingCount(state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later'>>, look: JobLook, now = Date.now()): number {
-  return superNotepad(state, look, now).waiting.filter((r) => r.laterUntil === undefined).length + superUnanswered(state, now).length;
+export function agendaWaitingCount(state: Pick<SuperState, 'queue' | 'pad' | 'owed'> & Partial<Pick<SuperState, 'later' | 'children'>>, look: JobLook, now = Date.now()): number {
+  return superNotepad(state, look, now).waiting.filter((r) => r.laterUntil === undefined).length
+    // A last step a job is on now, or one that rests, is not in Waiting on you (todayGroups).
+    + superUnanswered(state, now).filter((r) => !r.resting && (r.untold || !r.step?.runs.length)).length;
 }
 
 // ─── Writing about one agenda line (owner 2026-10-23) ────────────────────────────

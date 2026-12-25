@@ -8,6 +8,7 @@
  * never in button memory, so a tap after a restart lands. Nothing here calls a model: a note starts
  * its lesson draft through the same detached spawn as the Mac (D13).
  */
+import { both } from '../../lib/telegram/both.js';
 import { dirname, join } from 'node:path';
 import { listVaults } from '../../lib/vaults.js';
 import { projectKey } from '../../lib/local-store.js';
@@ -22,22 +23,37 @@ import { RATE_CALLBACK_RE, rateKeyboard, type JournalEntry } from '../../lib/tel
 import { escapeHtml } from '../../lib/telegram/format.js';
 import { TelegramError } from '../../lib/telegram/transport.js';
 import type { ActiveBinding, TelegramHub } from './hub.js';
+import { langOf } from '../rooms/owner-lang.js';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : null);
 
-export const RATE_LINES = {
-  saved: (n: number) => `${n}★ kaydedildi`,
-  expired: 'Bu işin puanlama süresi doldu.',
-  gone: 'Bu iş artık yok.',
-  damaged: "Karne dosyası bozuk; Mac'te karttan bak.",
-  failed: 'Kaydedilemedi; biraz sonra yeniden dokun.',
-  prompt: (member: string) => `Notunu söyle ya da yaz; ${member} bundan öğrenir.`,
-  noteSaved: (note: string) => `Not kaydedildi: «${note}»`,
-  notHeard: 'Notunu yazıya çeviremedim; yeniden söyle ya da yaz.',
-  starsFirst: 'Önce yıldız ver, sonra notu kaydederim.',
-  noteDamaged: "Not kaydedilemedi: Mac'teki karne dosyası bozuk; Mac'te karttan bak.",
-} as const;
+export const RATE_LINES = both({
+  tr: {
+    saved: (n: number) => `${n}★ kaydedildi`,
+    expired: 'Bu işin puanlama süresi doldu.',
+    gone: 'Bu iş artık yok.',
+    damaged: "Karne dosyası bozuk; Mac'te karttan bak.",
+    failed: 'Kaydedilemedi; biraz sonra yeniden dokun.',
+    prompt: (member: string) => `Notunu söyle ya da yaz; ${member} bundan öğrenir.`,
+    noteSaved: (note: string) => `Not kaydedildi: «${note}»`,
+    notHeard: 'Notunu yazıya çeviremedim; yeniden söyle ya da yaz.',
+    starsFirst: 'Önce yıldız ver, sonra notu kaydederim.',
+    noteDamaged: "Not kaydedilemedi: Mac'teki karne dosyası bozuk; Mac'te karttan bak.",
+  },
+  en: {
+    saved: (n: number) => `${n}★ saved`,
+    expired: 'The time to rate this work is over.',
+    gone: 'This work no longer exists.',
+    damaged: 'The scorecard file is damaged; look at the card on the Mac.',
+    failed: "Couldn't be saved; tap again in a moment.",
+    prompt: (member: string) => `Say or write your note; ${member} learns from it.`,
+    noteSaved: (note: string) => `Note saved: «${note}»`,
+    notHeard: "I couldn't transcribe your note; say it again or write it.",
+    starsFirst: "Give the stars first, then I'll save the note.",
+    noteDamaged: "The note couldn't be saved: the scorecard file on the Mac is damaged; look at the card on the Mac.",
+  },
+});
 
 /** The sweep's cadence and how many transient failures close a request's keyboard anyway. */
 export const SWEEP_EVERY_MS = 3_600_000;
@@ -163,7 +179,7 @@ async function removeKeyboard(ab: ActiveBinding, messageId: number): Promise<voi
 
 /** "Not ekle": one force-reply prompt, its id kept on the request. */
 async function sendPrompt(hub: TelegramHub, ab: ActiveBinding, found: FoundAsk, line: string): Promise<void> {
-  const sent = await hub.send(ab, escapeHtml(line), { reply_markup: { force_reply: true, input_field_placeholder: 'Notun' } }).catch(() => null);
+  const sent = await hub.send(ab, escapeHtml(line), { reply_markup: { force_reply: true, input_field_placeholder: both({ tr: 'Notun', en: 'Your note' })[langOf(ab)] } }).catch(() => null);
   const mid = Number(sent?.message_id);
   if (!Number.isSafeInteger(mid)) return;
   promptIndex.set(`${ab.key}:${mid}`, found.ask.askId);
@@ -177,17 +193,17 @@ export async function onRateTap(hub: TelegramHub, ab: ActiveBinding, cb: Obj): P
   const m = RATE_CALLBACK_RE.exec(typeof cb.data === 'string' ? cb.data : '');
   const messageId = Number(obj(cb.message)?.message_id);
   const answer = (text?: string) => ab.transport.answerCallbackQuery(id, text).catch(() => {});
-  if (!m) { await answer(RATE_LINES.gone); return; }
+  if (!m) { await answer(RATE_LINES[langOf(ab)].gone); return; }
   const found = findAsk(hub, ab, m[1]);
-  if (found === 'damaged') { await answer(RATE_LINES.damaged); return; }
-  if (!found || !ownBinding(ab, found.ask)) { await answer(RATE_LINES.gone); if (!found) await removeKeyboard(ab, messageId); return; }
+  if (found === 'damaged') { await answer(RATE_LINES[langOf(ab)].damaged); return; }
+  if (!found || !ownBinding(ab, found.ask)) { await answer(RATE_LINES[langOf(ab)].gone); if (!found) await removeKeyboard(ab, messageId); return; }
   // The window alone: a rated run's keyboard is past its window too.
-  if (!windowOpen(found.ask, hub.now())) { await answer(RATE_LINES.expired); await removeKeyboard(ab, messageId); return; }
-  if (!found.projectRoot) { await answer(RATE_LINES.gone); await removeKeyboard(ab, messageId); return; }
+  if (!windowOpen(found.ask, hub.now())) { await answer(RATE_LINES[langOf(ab)].expired); await removeKeyboard(ab, messageId); return; }
+  if (!found.projectRoot) { await answer(RATE_LINES[langOf(ab)].gone); await removeKeyboard(ab, messageId); return; }
   if (m[2] === 'n') {
-    if (!found.card.ratings[found.runKey]) { await answer(RATE_LINES.starsFirst); return; }
+    if (!found.card.ratings[found.runKey]) { await answer(RATE_LINES[langOf(ab)].starsFirst); return; }
     await answer();
-    await sendPrompt(hub, ab, found, RATE_LINES.prompt(memberName(found.projectRoot, found.member, hub.home)));
+    await sendPrompt(hub, ab, found, RATE_LINES[langOf(ab)].prompt(memberName(found.projectRoot, found.member, hub.home)));
     return;
   }
   const stars = Number(m[2]);
@@ -196,14 +212,14 @@ export async function onRateTap(hub: TelegramHub, ab: ActiveBinding, cb: Obj): P
     if (r.draft) hooks.spawn({ kind: 'draft', projectRoot: found.projectRoot, member: found.member, run: r.runKey, ...(r.slot ? { slot: r.slot } : {}) });
   } catch (err) {
     const code = err instanceof ScorecardRefused ? err.code : '';
-    if (code === 'scorecard_unreadable') { await answer(RATE_LINES.damaged); return; }
-    if (code === 'unknown_member' || code === 'unknown_run' || code === 'run_not_rateable') { await answer(RATE_LINES.gone); await removeKeyboard(ab, messageId); return; }
-    await answer(RATE_LINES.failed);
+    if (code === 'scorecard_unreadable') { await answer(RATE_LINES[langOf(ab)].damaged); return; }
+    if (code === 'unknown_member' || code === 'unknown_run' || code === 'run_not_rateable') { await answer(RATE_LINES[langOf(ab)].gone); await removeKeyboard(ab, messageId); return; }
+    await answer(RATE_LINES[langOf(ab)].failed);
     return;
   }
-  await answer(RATE_LINES.saved(stars));
+  await answer(RATE_LINES[langOf(ab)].saved(stars));
   // The tapped message is the one redrawn: a duplicate from a send retry works too.
-  if (Number.isSafeInteger(messageId)) await ab.transport.editMessageReplyMarkup(ab.binding.chatId, messageId, rateKeyboard(found.ask.askId, stars)).catch(() => {});
+  if (Number.isSafeInteger(messageId)) await ab.transport.editMessageReplyMarkup(ab.binding.chatId, messageId, rateKeyboard(found.ask.askId, stars, langOf(ab))).catch(() => {});
 }
 
 // ─── His note (E7) ───────────────────────────────────────────────────────────────
@@ -225,7 +241,7 @@ export async function onRateReply(hub: TelegramHub, ab: ActiveBinding, updateId:
 export function replayRateNote(hub: TelegramHub, ab: ActiveBinding, e: JournalEntry): void {
   if (!e.askId || !e.msg) {
     hub.editJournal(ab, (p) => p.filter((x) => x.updateId !== e.updateId));
-    void hub.notice(ab, 'warn', RATE_LINES.notHeard, true);
+    void hub.notice(ab, 'warn', RATE_LINES[langOf(ab)].notHeard, true);
     return;
   }
   const askId = e.askId;
@@ -236,26 +252,26 @@ async function storeNote(hub: TelegramHub, ab: ActiveBinding, updateId: number, 
   const drop = () => hub.editJournal(ab, (p) => p.filter((x) => x.updateId !== updateId));
   const say = (line: string) => hub.send(ab, escapeHtml(line)).catch(() => {});
   const found = findAsk(hub, ab, askId);
-  if (found === 'damaged') { drop(); await say(RATE_LINES.noteDamaged); return; }
-  if (!found || !ownBinding(ab, found.ask) || !found.projectRoot) { drop(); await say(RATE_LINES.gone); return; }
-  if (!windowOpen(found.ask, arrivedAt)) { drop(); await say(RATE_LINES.expired); return; }
+  if (found === 'damaged') { drop(); await say(RATE_LINES[langOf(ab)].noteDamaged); return; }
+  if (!found || !ownBinding(ab, found.ask) || !found.projectRoot) { drop(); await say(RATE_LINES[langOf(ab)].gone); return; }
+  if (!windowOpen(found.ask, arrivedAt)) { drop(); await say(RATE_LINES[langOf(ab)].expired); return; }
   const rating = found.card.ratings[found.runKey];
-  if (!rating) { drop(); await say(RATE_LINES.starsFirst); return; }
+  if (!rating) { drop(); await say(RATE_LINES[langOf(ab)].starsFirst); return; }
   let note = typeof msg.text === 'string' ? msg.text.trim() : '';
   if (!note) {
     const heard = await hub.hearVoice(ab, msg, join(found.projectRoot, '_dream_context'));
-    if (!heard || !heard.ok) { drop(); await sendPrompt(hub, ab, found, RATE_LINES.notHeard); return; }
+    if (!heard || !heard.ok) { drop(); await sendPrompt(hub, ab, found, RATE_LINES[langOf(ab)].notHeard); return; }
     note = heard.text;
   }
-  if (!note) { drop(); await sendPrompt(hub, ab, found, RATE_LINES.notHeard); return; }
+  if (!note) { drop(); await sendPrompt(hub, ab, found, RATE_LINES[langOf(ab)].notHeard); return; }
   try {
     const r = rateRun(found.projectRoot, found.member, { run: sessionKeyOf(found.runKey), stars: rating.stars, note, by: 'owner', via: 'telegram', home: hub.home, now: new Date(hub.now()) });
     if (r.draft) hooks.spawn({ kind: 'draft', projectRoot: found.projectRoot, member: found.member, run: r.runKey, ...(r.slot ? { slot: r.slot } : {}) });
     drop();
-    await say(RATE_LINES.noteSaved(r.rating?.note ?? note));
+    await say(RATE_LINES[langOf(ab)].noteSaved(r.rating?.note ?? note));
   } catch (err) {
     drop();
-    await say(err instanceof ScorecardRefused && err.code === 'scorecard_unreadable' ? RATE_LINES.noteDamaged : RATE_LINES.gone);
+    await say(err instanceof ScorecardRefused && err.code === 'scorecard_unreadable' ? RATE_LINES[langOf(ab)].noteDamaged : RATE_LINES[langOf(ab)].gone);
   }
 }
 
@@ -313,7 +329,7 @@ export function markRated(projectRoot: string, member: string, runKey: string, s
       if (!ask || ask.messageId === undefined || ask.closedAt || !windowOpen(ask, hub.now())) return;
       const ab = [...hub.active.values()].find((b) => !b.disabled && ownBinding(b, ask));
       if (!ab) return;
-      await ab.transport.editMessageReplyMarkup(ab.binding.chatId, ask.messageId, rateKeyboard(ask.askId, stars)).catch(() => {});
+      await ab.transport.editMessageReplyMarkup(ab.binding.chatId, ask.messageId, rateKeyboard(ask.askId, stars, langOf(ab))).catch(() => {});
     } catch { /* the route never fails for this */ }
   })();
 }

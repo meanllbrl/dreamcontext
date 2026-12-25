@@ -11,6 +11,9 @@
  */
 import { execFileSync } from 'node:child_process';
 import { killPortable } from '../lib/proc.js';
+import { commandKey, parkBackgroundCount, withoutStepShells, type ChatEntry } from '../lib/assistant/chat-registry.js';
+
+export { commandKey, withoutStepShells };
 
 /** A background roster entry of the child, as the registry knows it. */
 export interface ShellToClose { id: string; command?: string; description?: string }
@@ -38,19 +41,17 @@ function readTable(): ProcRow[] {
   let out: string;
   try { out = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf-8', timeout: 5_000, maxBuffer: 16 * 1024 * 1024 }); }
   catch { return []; }
+  return parseTable(out);
+}
+
+/** `ps -A -o pid=,ppid=,args=` as rows. */
+export function parseTable(out: string): ProcRow[] {
   const rows: ProcRow[] = [];
   for (const line of out.split('\n')) {
     const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
     if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), args: m[3] });
   }
   return rows;
-}
-
-/** The part of a command that survives the shell's quoting in `ps`: up to its first quote or
- *  line break, spaces collapsed. Too short to tell one process from another = no key. */
-export function commandKey(command: string): string | null {
-  const head = command.split(/['"\n\\]/)[0].replace(/\s+/g, ' ').trim();
-  return head.length >= 6 ? head : null;
 }
 
 /** Every process under `root` (not `root` itself), by pid. */
@@ -67,6 +68,54 @@ export function descendants(rows: readonly ProcRow[], root: number): Map<number,
     }
   }
   return out;
+}
+
+const HEAVY_CALL = /\bdreamcontext\S*\s+builder\s+(?:heavy|test)(?=\s|$)/;
+const SHELL_PROGRAM = /^-?(?:\S*\/)?(?:sh|bash|zsh|fish|dash|ksh)(?=\s|$)/;
+const MAX_HEAVY_WHAT = 160;
+
+/**
+ * The heavy step running or waiting in line under `root`, or null. Read from the process tree,
+ * never from the shell's own command: a child often waits through a script of its own (`bash
+ * wait.sh`), and that names no step. A shell's own line is skipped (its text may name a step that
+ * is long over). A `--wait <id>` names a detached runner, which is outside the tree on purpose (it
+ * outlives the child): its command is read from the runner's own row.
+ */
+export function heavyStepUnder(rows: readonly ProcRow[], root: number): { id?: string; what?: string } | null {
+  for (const p of descendants(rows, root).values()) {
+    if (SHELL_PROGRAM.test(p.args) || !HEAVY_CALL.test(p.args)) continue;
+    const id = /\s--wait[ =](h[0-9a-z]{6,24})(?=\s|$)/.exec(p.args)?.[1];
+    const row = id ? rows.find((r) => HEAVY_CALL.test(r.args) && new RegExp(`\\s--run-id[ =]${id}(?=\\s|$)`).test(r.args)) : p;
+    const cut = row ? row.args.indexOf(' -- ') : -1;
+    // No ` -- `: `builder test <slug>` is its own name.
+    const named = cut >= 0 ? row!.args.slice(cut + 4) : !id && row ? row.args.slice(row.args.search(/\bbuilder\s/)) : '';
+    const what = named.replace(/\s+/g, ' ').trim().slice(0, MAX_HEAVY_WHAT);
+    return { ...(id ? { id } : {}), ...(what ? { what } : {}) };
+  }
+  return null;
+}
+
+/** The command lines every heavy step under `root` hangs under (its own and its parents' up to
+ *  `root`), one list per topmost process: which of the child's shells carry a step. */
+export function heavyStepShells(rows: readonly ProcRow[], root: number): string[][] {
+  const tree = descendants(rows, root);
+  const byTop = new Map<number, string[]>();
+  for (const p of tree.values()) {
+    if (SHELL_PROGRAM.test(p.args) || !HEAVY_CALL.test(p.args)) continue;
+    const line = [p.args];
+    let top = p;
+    for (let up = tree.get(top.ppid); up; up = tree.get(top.ppid)) { line.push(up.args); top = up; }
+    byTop.set(top.pid, [...(byTop.get(top.pid) ?? []), ...line]);
+  }
+  return [...byTop.values()];
+}
+
+/** A child's background work besides its heavy step (what a park under critical memory may not
+ *  kill). The step's own shell is left out even when it prints: a `--wait` says "still running" on
+ *  every slice, so the silence rule alone would hold such a child for as long as the step runs. */
+export function workBesidesStep(e: ChatEntry | null | undefined, raw: number, now = Date.now(), mtime?: (path: string) => number): number {
+  if (!e?.backgroundShells) return raw;
+  return parkBackgroundCount({ ...e, heavyStep: undefined, backgroundShells: withoutStepShells(e.backgroundShells, e.heavyStep?.shells) }, raw, now, mtime);
 }
 
 /** The shells found in the child's tree, and the pids to signal for them. */

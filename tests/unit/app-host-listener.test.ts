@@ -10,7 +10,9 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { AppHostStore } from '../../src/server/shares/app-hosts.js';
 import { createAppHostListener, type AppHostListener } from '../../src/server/shares/app-host-listener.js';
-import { OFF_TEXT } from '../../src/server/shares/app-door.js';
+import { APP_DOOR_WORDS } from '../../src/server/shares/app-door.js';
+
+const OFF_TEXT = APP_DOOR_WORDS.tr.offTitle;
 import { guestUpstreamHeaders, type GuestContext } from '../../src/server/apps/gateway.js';
 
 const SLUG = 'abcdefghij';
@@ -87,7 +89,7 @@ afterEach(async () => {
 interface Res { status: number; headers: http.IncomingHttpHeaders; raw: string[]; text: string }
 function send(opts: { host: string; path: string; method?: string; headers?: Record<string, string>; cf?: boolean; body?: string }): Promise<Res> {
   return new Promise((resolve, reject) => {
-    const headers: Record<string, string> = { host: opts.host, ...(opts.cf === false ? {} : { 'cf-connecting-ip': '203.0.113.7' }), ...(opts.headers ?? {}) };
+    const headers: Record<string, string> = { host: opts.host, 'accept-language': 'tr-TR', ...(opts.cf === false ? {} : { 'cf-connecting-ip': '203.0.113.7' }), ...(opts.headers ?? {}) };
     const r = http.request({ host: '127.0.0.1', port: w.listener.port, method: opts.method ?? 'GET', path: opts.path, headers, agent: false }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
@@ -308,6 +310,8 @@ describe('sessionState: valid, paused, unknown', () => {
     expect(w.touched).toEqual(['dev1']);
     expect(w.served[0].ctx.access).toBe('edit');
     expect(w.served[0].ctx.cookiePrefix).toMatch(/^__Host-[a-z2-7]{10}\.$/);
+    // Every page of the App links the door's manifest: a phone can install it from the page itself.
+    expect(w.served[0].ctx.manifestHref).toBe('/__share/manifest.webmanifest');
     w.exposed.clear();
     expect(w.listener.sessionState(a.key, o.session.idSha256)).toBe('paused');
     w.exposed.add('app1');

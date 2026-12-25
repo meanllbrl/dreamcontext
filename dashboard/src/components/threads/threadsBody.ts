@@ -1,6 +1,7 @@
 import { marked, type Token } from 'marked';
 // The lexer here must read text the way the renderer does, `==highlight==` included.
 import '../../lib/markdownMark';
+import { splitPictureParts } from '../sleepy/chat/chatEntities';
 import type { MentionRow } from './threadsModel';
 
 /**
@@ -233,6 +234,30 @@ export function chatCardsAsText(md: string): string {
     return words ? `${words}${tail || '\n'}` : tail;
   });
   return changed ? out.join('') : md;
+}
+
+// ─── What he attached ───────────────────────────────────────────────────────
+
+/**
+ * A message's attached things out of its words: the box writes each as a line of its own
+ * (`[Picture 1: <path>]`, read by the chat's own parser), which the agent reads and the row draws
+ * as the picture. `paths`: pictures and videos; `voices`: voice notes' take refs. A line inside
+ * code stays as written.
+ */
+export function attachedIn(md: string): { text: string; paths: string[]; voices: string[] } {
+  const paths: string[] = [];
+  const voices: string[] = [];
+  if (!/^\[(?:Picture|Video|Voice) \d+: /m.test(md)) return { text: md, paths, voices };
+  let toks: Token[];
+  try { toks = lex(md.replace(/\r\n?/g, '\n')); } catch { return { text: md, paths, voices }; }
+  const text = toks.map((t) => {
+    const split = t.type === 'code' ? null : splitPictureParts(t.raw);
+    if (!split) return t.raw;
+    for (const p of split.parts) (p.kind === 'voice' ? voices : paths).push(p.path);
+    const words = [split.preamble, ...split.parts.map((p) => p.words)].filter(Boolean).join('\n');
+    return words + (/\n+$/.exec(t.raw)?.[0] ?? '');
+  }).join('');
+  return { text: text.trim(), paths, voices };
 }
 
 /** THE one way a Threads body becomes what MarkdownPreview draws: chat cards as words, data, then

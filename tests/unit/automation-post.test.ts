@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeTelegram } from '../helpers/fake-telegram.js';
+import { turkishRule } from '../helpers/owner-rule.js';
 import { CFG_ACCESS, FakeSlack, type FakeApp } from '../helpers/fake-slack.js';
 import { buildRoutinePosts, noteUndelivered, type RoutinePostInput } from '../../src/lib/automations/routine-posts.js';
 import { readThread } from '../../src/lib/automations/threads.js';
@@ -58,6 +59,10 @@ function installAgent(target: string, appId: string, botUserId: string): FakeApp
   recordInstall(scope, target, a.botToken!, botUserId, home);
   return a;
 }
+// His rule says Turkish: with no rule and no Super's memory, the fixed lines go out in English.
+let realHomeEnv: string | undefined;
+beforeEach(() => { realHomeEnv = process.env.HOME; process.env.HOME = home; turkishRule(home); });
+afterEach(() => { process.env.HOME = realHomeEnv; });
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });

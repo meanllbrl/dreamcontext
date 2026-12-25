@@ -28,8 +28,10 @@
  * labels; an option's letter is left out when its label already names it ("Yön A: ..."). Every
  * text is redacted; plain parts are HTML-escaped, markdown parts go through the converter.
  */
+import { both } from './both.js';
 import { TG_TEXT_MAX } from './contract.js';
 import { escapeHtml, inline, markdownToTelegramHtml, quoteSafe, redactSecrets, telegramHtmlToPlain } from './format.js';
+import type { RoomLang } from './room-lines.js';
 
 export interface AskCardQuestion {
   question: string;
@@ -38,6 +40,8 @@ export interface AskCardQuestion {
 }
 
 export interface AskCardOpts {
+  /** The owner's language. */
+  lang: RoomLang;
   /** The project that asks, on the italic context line under the bold line. */
   project?: string;
   /** The card's title, drawn bold. */
@@ -104,10 +108,12 @@ const WHY_CUT = 140;
 export const OPTION_MAX = 80;
 const OPTION_CUT = 70;
 
-export const MAC_LINE = "<i>Kalanı Mac'teki kartta.</i>";
-const FOLD_HEAD = '<b>Ayrıntı</b>';
-/** The note an option gets when its drawing did not reach Telegram (`withDrawingNotes`). */
-export const DRAWING_ON_MAC = "Çizimi Mac'te (Telegram'a çizilemedi).";
+/** The card's own words. `drawingOnMac`: the note an option gets when its drawing did not reach
+ *  Telegram (`withDrawingNotes`). */
+export const ASK_WORDS = both({
+  tr: { question: 'Bir sorum var', details: 'Ayrıntı', restOnMac: "<i>Kalanı Mac'teki kartta.</i>", drawingOnMac: "Çizimi Mac'te (Telegram'a çizilemedi)." },
+  en: { question: 'I have a question', details: 'Details', restOnMac: '<i>The rest is on the card on the Mac.</i>', drawingOnMac: "Its drawing is on the Mac (it couldn't be drawn on Telegram)." },
+});
 const COST_WORD = /^(?:\*\*|__)?(?:bedeli|bedel|maliyet|cost)(?:\*\*|__)?\s*:/iu;
 
 /** Plain text, redacted, cut on a code point (Turkish and emoji survive) with an ellipsis. */
@@ -292,7 +298,7 @@ function hardCut(u: Unit, within: number): [Unit, Unit] | null {
 }
 
 /** The units of a part, rendered: units of one block back together, then the converter. */
-function renderUnits(units: readonly Unit[]): string {
+function renderUnits(units: readonly Unit[], lang: RoomLang): string {
   const md: string[] = [];
   let lastBlock = -1;
   let lastKind: UnitKind | null = null;
@@ -308,7 +314,7 @@ function renderUnits(units: readonly Unit[]): string {
     lastBlock = u.block;
     lastKind = u.kind;
   }
-  return quoteSafe(markdownToTelegramHtml(md.join('')));
+  return quoteSafe(markdownToTelegramHtml(md.join(''), { lang }));
 }
 
 /** An open unit, inline in its slot (a list item's marker is left out). */
@@ -344,14 +350,14 @@ export function drawingCaption(oi: number, label: string): string {
  * "hangisi sade hangisi?"); with no note it has no block (its picture and its button already
  * say it, owner 2026-11-18). Every other drawing is said to be on the Mac, on its label line.
  */
-export function withDrawingNotes<Q extends { options: readonly DrawnOption[] }>(q: Q, qi: number, drawn: ReadonlySet<string>): Q {
+export function withDrawingNotes<Q extends { options: readonly DrawnOption[] }>(q: Q, qi: number, drawn: ReadonlySet<string>, lang: RoomLang): Q {
   if (!q.options.some((o) => o.preview?.trim())) return q;
   return {
     ...q,
     options: q.options.map((o, oi) => {
       if (!o.preview?.trim()) return o;
       if (drawn.has(drawingKey(qi, oi))) return { ...o, tag: drawingTag(oi) };
-      return { ...o, description: o.description?.trim() ? `${DRAWING_ON_MAC} ${o.description.trim()}` : DRAWING_ON_MAC };
+      return { ...o, description: o.description?.trim() ? `${ASK_WORDS[lang].drawingOnMac} ${o.description.trim()}` : ASK_WORDS[lang].drawingOnMac };
     }),
   };
 }
@@ -364,7 +370,8 @@ function letterIn(label: string, tag: string): boolean {
 interface OptionBlock { label: string; note: string; units: PlacedUnit[] }
 
 /** The question message: its HTML, whether it fits, and every unit's place (see the module doc). */
-export function formatAskQuestion(q: AskCardQuestion, opts: AskCardOpts = {}): AskQuestionOut {
+export function formatAskQuestion(q: AskCardQuestion, opts: AskCardOpts): AskQuestionOut {
+  const W = ASK_WORDS[opts.lang];
   const max = opts.max ?? TG_TEXT_MAX;
   const keyboard = opts.keyboard !== false;
   const report = !!opts.report;
@@ -372,7 +379,7 @@ export function formatAskQuestion(q: AskCardQuestion, opts: AskCardOpts = {}): A
   // Head (D2).
   const title = clip(opts.title, TITLE_MAX);
   const question = clipLines(q.question, QUESTION_MAX);
-  const bold = title || question || 'Bir sorum var';
+  const bold = title || question || W.question;
   const ctx = [clip(opts.project, PROJECT_MAX), clip(opts.asker, ASKER_MAX), title ? '' : jobLabel(opts.job)].filter(Boolean);
   const suffix = opts.suffix ? escapeHtml(opts.suffix) : '';
   const askLine = question && norm(question) !== norm(bold) ? question : '';
@@ -412,7 +419,8 @@ export function formatAskQuestion(q: AskCardQuestion, opts: AskCardOpts = {}): A
   (q.options ?? []).forEach((o, oi) => {
     let note = '';
     let desc = typeof o.description === 'string' ? o.description.trim() : '';
-    if (desc.startsWith(DRAWING_ON_MAC)) { note = DRAWING_ON_MAC; desc = desc.slice(DRAWING_ON_MAC.length).trim(); }
+    const drawing = [ASK_WORDS.tr.drawingOnMac, ASK_WORDS.en.drawingOnMac].find((d) => desc.startsWith(d));
+    if (drawing) { note = drawing; desc = desc.slice(drawing.length).trim(); }
     if (!desc && !note) return; // no note: no block (18 Nov rule)
     const label = clip(o.label, LABEL_MAX);
     const tag = o.tag && !letterIn(label, o.tag) ? `${o.tag} · ` : '';
@@ -436,12 +444,12 @@ export function formatAskQuestion(q: AskCardQuestion, opts: AskCardOpts = {}): A
     const hasFold = fa.length + fb.length + fc.length > 0;
     if (hasFold) {
       const body = [
-        ...(fa.length ? [renderUnits(fa)] : []),
-        ...(fb.length ? [renderUnits(fb)] : []),
-        ...fc.map(({ b, units }) => `<b>${escapeHtml(b.label)}</b>: ${renderUnits(units)}`),
-        ...(mac ? [MAC_LINE] : []),
+        ...(fa.length ? [renderUnits(fa, opts.lang)] : []),
+        ...(fb.length ? [renderUnits(fb, opts.lang)] : []),
+        ...fc.map(({ b, units }) => `<b>${escapeHtml(b.label)}</b>: ${renderUnits(units, opts.lang)}`),
+        ...(mac ? [W.restOnMac] : []),
       ];
-      sections.push(`<blockquote expandable>${FOLD_HEAD}\n${body.join('\n')}</blockquote>`);
+      sections.push(`<blockquote expandable><b>${W.details}</b>\n${body.join('\n')}</blockquote>`);
     }
     if (labels) {
       const opt = blocks.map((b) => {
@@ -455,7 +463,7 @@ export function formatAskQuestion(q: AskCardQuestion, opts: AskCardOpts = {}): A
       const notes = blocks.filter((b) => b.note).map((b) => `<b>${escapeHtml(b.label)}</b>: ${escapeHtml(b.note)}`);
       if (notes.length) sections.push(notes.join('\n'));
     }
-    if (mac && !hasFold) sections.push(MAC_LINE);
+    if (mac && !hasFold) sections.push(W.restOnMac);
     return `${sections.join('\n\n')}${foot}`;
   };
 
@@ -488,7 +496,7 @@ export function formatAskQuestion(q: AskCardQuestion, opts: AskCardOpts = {}): A
 }
 
 /** The question message as Telegram HTML (`formatAskQuestion(...).html`). */
-export function formatAskQuestionHtml(q: AskCardQuestion, opts: AskCardOpts = {}): string {
+export function formatAskQuestionHtml(q: AskCardQuestion, opts: AskCardOpts): string {
   return formatAskQuestion(q, opts).html;
 }
 
@@ -497,9 +505,10 @@ export function formatAskQuestionHtml(q: AskCardQuestion, opts: AskCardOpts = {}
  * job, asker and finding on the first, " (i/n)" on each when there are several, the footer on
  * the last.
  */
-export function formatAskCardMessages(questions: readonly AskCardQuestion[], opts: Omit<AskCardOpts, 'suffix'> = {}): string[] {
+export function formatAskCardMessages(questions: readonly AskCardQuestion[], opts: Omit<AskCardOpts, 'suffix'>): string[] {
   const n = questions.length;
   return questions.map((q, i) => formatAskQuestionHtml(q, {
+    lang: opts.lang,
     ...(i === 0 ? { title: opts.title, job: opts.job, asker: opts.asker, prefix: opts.prefix, finding: opts.finding } : { prefix: opts.prefix, asker: opts.asker }),
     ...(opts.project ? { project: opts.project } : {}),
     ...(n > 1 ? { suffix: ` (${i + 1}/${n})` } : {}),

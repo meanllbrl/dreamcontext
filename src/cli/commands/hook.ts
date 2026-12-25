@@ -2976,6 +2976,15 @@ export function registerHookCommand(program: Command): void {
         }
       } catch { /* advisory — must never break the prompt path */ }
 
+      // ── A dev server the app closed while this chat was idle ───────────────
+      // Said once, on the next turn (lib/closed-servers.ts). Nested-guarded like the lines above.
+      try {
+        if (process.env.DREAMCONTEXT_TAB_SESSION && !isNestedClaudeHook()) {
+          const { takeClosedServerLines } = await import('../../lib/closed-servers.js');
+          for (const line of takeClosedServerLines([process.env.DREAMCONTEXT_TAB_SESSION, typeof input.session_id === 'string' ? input.session_id : null])) console.log(line);
+        }
+      } catch { /* advisory — must never break the prompt path */ }
+
       // ── A chat carried over from another tool (Track T W4) ──────────────────
       // Once: the owner's pick in the model picker left this pane the other tool's text. Every
       // other turn finds no file and prints nothing. Nested-guarded like the lines above.

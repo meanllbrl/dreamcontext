@@ -65,8 +65,8 @@ import { phoneScript, phoneScriptName } from '../../lib/apps/widget/phone-script
 import { readSuperState, superStatePath } from '../../lib/super/store.js';
 import { superDigestFor } from '../../lib/super/phone-mirror.js';
 import { agendaRowLabel, agendaRowsFromDigest, dcWidgetDoc } from '../../lib/super/agenda-rows.js';
-import { appWidgets, declStates, widgetBoardFace } from './widget-service.js';
-import { gonePage, installPage, pageLang, sendPage } from './widget-install-page.js';
+import { appWidgets, declStates, widgetBoardFace, widgetError } from './widget-service.js';
+import { gonePage, installPage, pageLang, sendPage, type PageLang } from './widget-install-page.js';
 import { bumpWidgets } from './widget-stamp.js';
 import { attachWidgetGrant } from '../handsfree-auth.js';
 
@@ -493,9 +493,12 @@ export async function buildGallery(c: Caller, opts: { seed?: boolean } = {}): Pr
 
 // ─── Routes ─────────────────────────────────────────────────────────────────
 
+/** A widget's stored error line is worded for the screen that asked (the phone or the Mac). */
 function answer(res: ServerResponse, body: unknown): void {
+  const items = (body as { items?: Array<{ error?: { code: string; text: string } | null }> } | null)?.items;
+  const out = items ? { ...(body as object), items: items.map((i) => (i.error ? { ...i, error: widgetError(i.error, pageLang(res.req ?? { headers: {} })) } : i)) } : body;
   res.setHeader('Cache-Control', 'no-store');
-  sendJson(res, 200, body);
+  sendJson(res, 200, out);
 }
 
 export async function handleWidgetBoardGet(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -817,7 +820,7 @@ async function homeAgents(model: AgentsWidgetModel, vaults: readonly VaultView[]
   return { agents: { faces, more: model.more }, compat, imgs };
 }
 
-async function threadsRows(res: ServerResponse, entry: WidgetEntry, asked: string): Promise<void> {
+async function threadsRows(res: ServerResponse, entry: WidgetEntry, asked: string, lang: PageLang): Promise<void> {
   if ((asked !== THREADS_ID && asked !== 'summary') || !deps.fixedHost() || !entry.widgets?.[THREADS_ID]?.on) { gone(res); return; }
   const vaults = visibleVaults('rows');
   if (!vaults.length) { gone(res); return; }
@@ -826,7 +829,7 @@ async function threadsRows(res: ServerResponse, entry: WidgetEntry, asked: strin
   const head = { v: 1, kind: 'agents', app: { name: 'dreamcontext' }, widget, every: DC_EVERY };
   const model = await agentsModelFor(vaults);
   // A failed read sends no faces: the script draws its last good copy, never an empty grid.
-  if (!model) { sendRows(res, 200, { ...head, fetchedAt: null, agents: null, threads: null, error: { code: 'read_failed', text: 'Okunamadı' } }); return; }
+  if (!model) { sendRows(res, 200, { ...head, fetchedAt: null, agents: null, threads: null, error: widgetError({ code: 'read_failed', text: '' }, lang) }); return; }
   const { agents, compat, imgs } = await homeAgents(model, vaults);
   const body = { ...head, fetchedAt: new Date(deps.now()).toISOString(), agents, threads: compat, imgs };
   const keys = Object.keys(imgs);
@@ -892,7 +895,7 @@ async function answerRows(req: IncomingMessage, res: ServerResponse, pathname: s
   attachWidgetGrant(res, key);
   // Each key answers only its own source: the Threads key `threads`/`summary`, an insight's key
   // `insight`/`summary`; a vault's key never answers `threads` or `insight`.
-  if (isThreadsDc(hit.entry.dc)) { await threadsRows(res, hit.entry, m[1]); return; }
+  if (isThreadsDc(hit.entry.dc)) { await threadsRows(res, hit.entry, m[1], pageLang(req)); return; }
   const lab = dcLabOf(hit.entry);
   if (lab) { labRows(res, hit.source, hit.entry, lab, m[1]); return; }
   if (m[1] === 'threads' || m[1] === 'insight') { gone(res); return; }
@@ -904,7 +907,7 @@ async function answerRows(req: IncomingMessage, res: ServerResponse, pathname: s
   const widget = { id, title: DC_WORDS[id].title, sizes: [...DC_WIDGET_SIZES[id]], every: DC_EVERY };
   // A failed read sends no doc: the script draws its last good copy, never a false "nothing waits".
   if (f.failed) {
-    sendRows(res, 200, { v: 1, app: { name: 'dreamcontext' }, widget, every: DC_EVERY, fetchedAt: null, doc: null, error: { code: 'read_failed', text: 'Okunamadı' } });
+    sendRows(res, 200, { v: 1, app: { name: 'dreamcontext' }, widget, every: DC_EVERY, fetchedAt: null, doc: null, error: widgetError({ code: 'read_failed', text: '' }, pageLang(req)) });
     return;
   }
   sendRows(res, 200, {

@@ -8,6 +8,7 @@
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { appendPostEntry } from '../../src/lib/automations/threads.js';
+import { writeChannel } from '../../src/lib/threads/channels.js';
 import { formatRef } from '../../src/lib/threads/ref.js';
 
 const [proj, pdf, png] = process.argv.slice(2);
@@ -16,8 +17,9 @@ const dir = join(brain, 'tmp', 'super', 'status');
 mkdirSync(dir, { recursive: true });
 copyFileSync(pdf, join(dir, 'status-1400.pdf'));
 copyFileSync(png, join(dir, 'hourly-chart.png'));
+writeChannel('create', { name: 'status', purpose: 'Hourly numbers' });
 const e = appendPostEntry(brain, '_super', {
-  title: '14:00 status report', postKind: 'report',
+  title: '14:00 status report', postKind: 'report', channel: 'status',
   text: [
     '**Verdict: today is below the line.** Score 1.1 against a bar of 1.3.',
     '',

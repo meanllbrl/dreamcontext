@@ -77,7 +77,7 @@ let project: string;
 let root: string;
 
 async function record(state: Record<string, unknown>): Promise<void> {
-  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: SUPER, ...state }));
+  writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), ownerLanguage: 'Turkish' as const, session: SUPER, ...state }));
   await readSuperState(root);
 }
 function start() {

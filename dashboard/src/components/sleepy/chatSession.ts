@@ -25,7 +25,8 @@ import { postToSession } from './chat/postToSession';
 import type { TermStatus } from './agentSession';
 import { isMacPhoneSurface } from '../../lib/phoneSurface';
 import { softFocus } from '../../lib/softFocus';
-import { APP_PING, APP_PING_TIMEOUT_MS, APP_PONG, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, REATTACH_EVICT, REATTACH_PASSIVE } from '../handsfree/macContract';
+import { APP_PING, APP_PONG, MAC_CLOSE_HANDED_OVER, MAC_CLOSE_MODE_ENDED, MAC_CLOSE_SIGNED_OUT, PAGE_PARAM, REATTACH_EVICT, REATTACH_PASSIVE, SAID, SAY_AGAIN } from '../handsfree/macContract';
+import { watchLink } from './chat/linkWatch';
 import { agentRunRunning, runStatusFrom, startSubAgentRun, bashCommandFor, type SubAgentRun } from './chat/chatEntities';
 import * as queue from './chat/chatQueue';
 import { claimParked, releaseParked, saveParked } from './chat/parkedQueueStore';
@@ -132,6 +133,9 @@ export interface ChatUserItem {
   /** Sent by the queue's own drain (`maybeFlushQueue`), minutes after his press: the press moved
    *  the Super view (ChatPane `onQueued`), so this arrival never moves it again (scroll rule 1). */
   queued?: true;
+  /** His own send that waited on the wire as his bubble (`outbox`): the press moved the view, so this
+   *  arrival keeps a reader who scrolled away since where he is (ChatPane). */
+  waited?: true;
   /** An opening prompt the server submitted for this chat (`prompt_echo`: sleep, a delegate run,
    *  brain-resolve): drawn as his message so the run shows what it was asked, but no send of his,
    *  so it never stops the view at its answer (ChatPane `lastOwnItem`). */
@@ -274,7 +278,7 @@ export type ParkVerdict =
   | { ok: false; error: 'busy' | 'asking' | 'background' | 'queued' | 'focused' | 'refused' };
 /** `focusGraceMs`: how recently looked-at or typed-in counts as the owner's, as the server
  *  applies it (2 min; a verify run shortens it), capped at 2 min here. */
-export type ParkHandler = (req: { reason: string; focusGraceMs: number; end?: boolean; force?: boolean }) => ParkVerdict;
+export type ParkHandler = (req: { reason: string; focusGraceMs: number; end?: boolean; force?: boolean; overShells?: boolean }) => ParkVerdict;
 export const PARK_FOCUS_GRACE_MS = 2 * 60_000;
 /** The grace a park frame asks for, never longer than {@link PARK_FOCUS_GRACE_MS}. */
 export function parkGraceOf(asked: unknown): number {
@@ -546,6 +550,9 @@ export interface ChatSession {
   claudeId: string;
   container: HTMLDivElement;
   status: TermStatus;
+  /** The link has been down for LINK_LOST_MS (chat/linkWatch.ts) of time ON SCREEN: the one fact every
+   *  "Reconnecting…" is drawn from. A drop or a return that heals before that is never said. */
+  linkLost?: boolean;
   /** This chat is a Super Agent child of a handed-over project and this screen only WATCHES it
    *  (the server closed this socket 4403, or joined it as a watch-only mirror): no composer and
    *  no "Buraya al", which would only reopen into another 4403. Cleared by an ordinary reattach
@@ -623,6 +630,10 @@ export interface ChatSession {
   /** This pane shows the Super Agent's conversation although its mode is not `super`: the
    *  hands-free phone's mirror (AgentSurface `openSuperOnPhone`). Client-only, never sent. */
   readonly superMirror: boolean;
+  /** The settings the conversation really runs on, told to a tab that joined its running process
+   *  before the phone's roster (which holds them) was read. The process is not touched: what this
+   *  object says, and what a reconnect or a respawn of it asks for, stop being the defaults. */
+  adoptLaunch: (launch: { bypass: boolean; mode?: ChatMode; agent?: string; model?: string; effort?: string; account?: string }) => void;
   ensureOpen: () => void;
   fitAndResize: () => void;
   applyZoom: (zoom: number) => void;
@@ -767,7 +778,8 @@ export interface ChatSession {
   markFocus: () => void;
   /** Something a park would lose: a turn, a card waiting, agents this conversation started,
    *  a background shell, or queued messages not sent yet. */
-  hasLiveWork: () => boolean;
+  /** `overShells`: a running background shell does not count (a park under critical memory). */
+  hasLiveWork: (overShells?: boolean) => boolean;
   /** What a park refusal names while {@link hasLiveWork}. */
   liveWorkError: () => 'asking' | 'busy' | 'background' | 'queued';
   /** The Super Agent's window-side verbs (`delegate`, `answer`). Only the super chat gets one;
@@ -808,6 +820,9 @@ export interface ChatSession {
    *  up on an attempt that has hung for more than {@link HUNG_ATTEMPT_MS}. Never faster than
    *  the backoff floor; a no-op while open, taken over or ended. */
   reconnectSoon: () => void;
+  /** The Mac answered something else while this chat waits out its backoff: try now. Never
+   *  touches an attempt already on its way (a busy Mac may just be slow to open it). */
+  retryIfWaiting?: () => void;
   /** Ask the server to interrupt the in-flight turn (Stop button while busy). */
   interrupt: () => void;
   /** Silence spoken audio and bank the autoplay activation. Called by the composer's mic
@@ -889,6 +904,18 @@ export interface ChatSession {
   retry: (assistantItemId: string) => Promise<void>;
   /** A saved transcript with no process behind it: nothing here can be rewound or resent. */
   savedOnly?: true;
+  /** The Super's chat before the server confirmed its record (transcriptSession.ts): no process yet,
+   *  what he sends is held for the live chat that takes over. */
+  waits?: true;
+  /** This live chat took a waiting one's place on screen. */
+  tookOver?: true;
+  /** `ComposerHost.holdsTake`: only a waiting chat asks. */
+  holdsTake?: (on: boolean) => void;
+  /** The pane that drew this conversation before this one hands its view over here; the new pane
+   *  opens on it (ChatPane), once. */
+  openAt?: ChatViewAt | null;
+  /** Set by the pane that draws this session: where its view stands now ({@link ChatViewAt}). */
+  viewAt?: (() => ChatViewAt | null) | null;
   /** Session-scoped "Always allow this session" (state 6's permission card checkbox):
    *  every future permission request for this EXACT tool name auto-allows without ever
    *  pushing a card. Client-side only — no protocol change. Never applies to an
@@ -1047,6 +1074,43 @@ export function historyChatItem(h: HistoryEntry, idStr: string): ChatItem | null
   return null;
 }
 
+/** A replayed Super row as the Super chat draws it: its words and which messages it answers, never the mark. */
+export function superHistoryItem(it: ChatItem | null): ChatItem | null {
+  if (!it || it.kind !== 'text') return it;
+  const split = splitReplyMark(it.text);
+  if (split.pending) return it;
+  return {
+    ...it, text: split.body,
+    ...(split.refs.length ? { replyTo: split.refs } : {}),
+    ...(split.sections.length ? { replySections: split.sections } : {}),
+  };
+}
+
+/** What makes a replayed row the same row in another read of the same transcript. */
+export function historyRowKey(it: ChatItem): string {
+  if (it.kind === 'tool') return `tool|${it.toolUseId}`;
+  if (it.kind === 'user' && it.uuid) return `user|${it.uuid}`;
+  const at = 'ts' in it ? it.ts : 0;
+  return `${it.kind}|${at}|${'text' in it && typeof it.text === 'string' ? it.text : ''}`;
+}
+
+/** The server's read of a transcript whose kept tail is already drawn: a row that is in both keeps
+ *  the id it was drawn under, so React keeps its element and the reader stays on it. */
+export function keepRowIds(drawn: readonly ChatItem[], next: ChatItem[]): ChatItem[] {
+  if (!drawn.length) return next;
+  const ids = new Map<string, string[]>();
+  for (const it of drawn) { const k = historyRowKey(it); const l = ids.get(k); if (l) l.push(it.id); else ids.set(k, [it.id]); }
+  // From the end: the kept copy is the transcript's tail, so a repeated row pairs with the newest.
+  const out = [...next];
+  for (let i = out.length - 1; i >= 0; i--) { const id = ids.get(historyRowKey(out[i]))?.pop(); if (id) out[i] = { ...out[i], id }; }
+  return out;
+}
+
+/** Where a chat's view stood when another pane of the SAME conversation took over from it: the row
+ *  at the top (its {@link historyRowKey}) and how far under the edge; no `row` = it was at the end.
+ *  `landed`: the opening's jump to the first unread was already made there. */
+export interface ChatViewAt { row?: string; offset?: number; landed: boolean }
+
 // ─── Reconnect + replay (pure helpers) ─────────────────────────────────────────────────
 
 /** Waits between reconnect attempts after a dropped socket; the last value repeats. */
@@ -1057,6 +1121,8 @@ export const RESUME_EMPTY_RETRY_MS = [600, 1200, 2500, 5000] as const;
 /** One attempt (a WS upgrade, a chat-history fetch) that has not answered in this long is
  *  abandoned and retried on the backoff — the cloud's port forwarder can hang a request. */
 export const CONNECT_TIMEOUT_MS = 15000;
+/** This page, so the server knows a socket and the one replacing it are the same screen. */
+const PAGE_ID = Math.random().toString(36).slice(2, 12);
 /** How long a socket must stay open before the backoff starts again from its first rung. An
  *  open that drops at once is part of the same outage: resetting on the open edge made an
  *  open-then-drop loop retry every second forever (the jumping phone chat, 2026-10-23). */
@@ -1066,6 +1132,19 @@ export const HUNG_ATTEMPT_MS = 3000;
 /** Out of sight at least this long, the socket is checked on the way back: iOS freezes a
  *  backgrounded app within seconds, and its socket dies while still saying OPEN. */
 export const RETURN_VERIFY_AFTER_MS = 2000;
+/** A socket that has not answered a return's check in this long gets a RIVAL beside it: whichever
+ *  is usable first carries the chat. A late answer is not a dead link, so the old socket is never
+ *  closed for being late, only once the rival is open. */
+export const RETURN_RIVAL_MS = 600;
+/** How long a Stop pressed during that check is still meant for the turn he saw. */
+export const HELD_STOP_MS = 8000;
+/** At most this many messages wait for the server's answer. */
+const UNHEARD_MAX = 20;
+/** This page's server answers for his messages (it says so on every join). An older one takes them in
+ *  silence, so what it took is never kept: the update that replaces it would take them all again. */
+let serverAnswers = false;
+const newSayId = (): string => globalThis.crypto?.randomUUID?.()
+  ?? `say-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12).padEnd(10, '0')}`;
 /** A drop within this long of a return reconnects at once instead of on the backoff. */
 export const RETURN_FAST_MS = 5000;
 
@@ -1306,17 +1385,17 @@ export function createChatSession(
   const firstReattach = resume ? reattach : '';
   const idParam = (resume ? `&resume=${encodeURIComponent(claudeId)}` : `&sessionId=${encodeURIComponent(claudeId)}`)
     + (firstReattach ? `&reattach=${firstReattach}` : '');
-  const modelParam = (model ? `&model=${encodeURIComponent(model)}` : '') + chatModelSourceParam(claudeId);
-  const effortParam = effort ? `&effort=${encodeURIComponent(effort)}` : '';
+  let modelParam = (model ? `&model=${encodeURIComponent(model)}` : '') + chatModelSourceParam(claudeId);
+  let effortParam = effort ? `&effort=${encodeURIComponent(effort)}` : '';
   // Omitted for `basic`, not sent as `&mode=basic`: the server's `sanitizeChatMode` already
   // resolves an absent param to the same value, so the default costs no bytes and every
   // pre-mode caller's URL is unchanged byte-for-byte. A mode that IS in the URL therefore
   // always means somebody asked for one.
-  const modeParam = mode !== DEFAULT_CHAT_MODE ? `&mode=${encodeURIComponent(mode)}` : '';
+  let modeParam = mode !== DEFAULT_CHAT_MODE ? `&mode=${encodeURIComponent(mode)}` : '';
   // Omitted when empty, like `mode`: an absent `account` means "resolve the default" on the
   // server (the preferred account, else account #0), so a single-account machine's URL is
   // unchanged byte-for-byte and an `account` in the URL always means somebody chose one.
-  const accountParam = accountId ? `&account=${encodeURIComponent(accountId)}` : '';
+  let accountParam = accountId ? `&account=${encodeURIComponent(accountId)}` : '';
   // Set only for a chat the Assistant started in this project (the doorbell's openChat). The
   // server reads it as "delegated": cheaper recall and a medium effort default — it grants no
   // capability, so a forged one costs nothing. A respawn of this chat re-derives the marker on
@@ -1327,7 +1406,7 @@ export function createChatSession(
   const cardParam = card ? `&cardAgent=${encodeURIComponent(card.agent)}&cardBoard=${encodeURIComponent(card.board)}` : '';
   // The agent this Chat tab speaks as, on BOTH URLs for the same reason. Never beside a card.
   const agent = card ? '' : chatAgentFor(claudeId);
-  const agentParam = agent ? `&chatAgent=${encodeURIComponent(agent)}` : '';
+  let agentParam = agent ? `&chatAgent=${encodeURIComponent(agent)}` : '';
   // An agent's stage conversation: the server records its first accepted one as the stage's home.
   const stageParam = agent && isStageChat(claudeId) ? '&stage=1' : '';
   // On BOTH URLs too: a reconnect that respawns a lean child must respawn it lean.
@@ -1349,7 +1428,7 @@ export function createChatSession(
       : `&prompt=${encodeURIComponent(initialPrompt)}`;
   const deferParam = serverSubmitsPrompt && deferPrompt ? '&deferPrompt=1' : '';
   const url = `${proto}://${location.host}/api/agent/chat?vault=${encodeURIComponent(vault)}`
-    + `&bypass=${bypassParam}${idParam}${modelParam}${effortParam}${modeParam}${accountParam}${originParam}${promptParam}${deferParam}${cardParam}${agentParam}${stageParam}${leanParam}${crewParam}${toolParam}${appParam}`;
+    + `&bypass=${bypassParam}${idParam}${modelParam}${effortParam}${modeParam}${accountParam}${originParam}${promptParam}${deferParam}${cardParam}${agentParam}${stageParam}${leanParam}${crewParam}${toolParam}${appParam}&${PAGE_PARAM}=${PAGE_ID}`;
   /** The reconnect after a DROPPED socket: the same conversation, `reattach` so the server
    *  adopts the live child instead of spawning a twin — PASSIVE, because it is automatic: a
    *  live screen holding the chat is never evicted by it (the server answers 4409 instead).
@@ -1357,7 +1436,7 @@ export function createChatSession(
    *  out) nor `origin` (the server re-derives it). `bypass` is read now, not at construction:
    *  a live permission switch may have moved it. */
   const reconnectUrl = (how: typeof REATTACH_EVICT | typeof REATTACH_PASSIVE = REATTACH_PASSIVE): string => `${proto}://${location.host}/api/agent/chat?vault=${encodeURIComponent(vault)}`
-    + `&bypass=${session.bypass ? '1' : '0'}&resume=${encodeURIComponent(claudeId)}&reattach=${how}`
+    + `&bypass=${session.bypass ? '1' : '0'}&resume=${encodeURIComponent(claudeId)}&reattach=${how}&${PAGE_PARAM}=${PAGE_ID}`
     + `${modelParam}${effortParam}${modeParam}${accountParam}${cardParam}${agentParam}${stageParam}${leanParam}${crewParam}${toolParam}${appParam}`;
   // Reassigned by every reconnect attempt; handlers check they belong to the CURRENT socket.
   let ws = new WebSocket(url);
@@ -1624,6 +1703,18 @@ export function createChatSession(
     tool: chatToolFor(claudeId),
     superMirror,
     accountId,
+    adoptLaunch: (l) => {
+      // A read-only field changes here alone: the process was started with these, this object was not.
+      Object.assign(session, {
+        bypass: l.bypass, ...(l.mode ? { mode: l.mode } : {}), ...(l.agent ? { agent: l.agent } : {}),
+        ...(l.model ? { model: l.model } : {}), ...(l.effort ? { effort: l.effort } : {}), ...(l.account ? { accountId: l.account } : {}),
+      });
+      if (l.model) modelParam = `&model=${encodeURIComponent(l.model)}` + chatModelSourceParam(claudeId);
+      if (l.effort) effortParam = `&effort=${encodeURIComponent(l.effort)}`;
+      if (l.mode) modeParam = l.mode !== DEFAULT_CHAT_MODE ? `&mode=${encodeURIComponent(l.mode)}` : '';
+      if (l.account) accountParam = `&account=${encodeURIComponent(l.account)}`;
+      if (l.agent) agentParam = `&chatAgent=${encodeURIComponent(l.agent)}`;
+    },
     ensureOpen: () => { /* no DOM-open step — the AgentSurface portal mount IS "open" */ },
     // No terminal grid to refit — the transcript's equivalent is "you were just moved or
     // resized; put the view back where it belongs" (see `setTranscriptRepin`).
@@ -1659,6 +1750,7 @@ export function createChatSession(
     answer,
     answerQuestion,
     reconnectSoon,
+    retryIfWaiting,
     setCommandHandler,
     setOwnerWordsHook,
     setWindowHandler,
@@ -2600,6 +2692,33 @@ export function createChatSession(
   let verifying = false;
   let verifyTimer: ReturnType<typeof setTimeout> | null = null;
   let verifySeq = 0;
+  /** The ping the running check waits on: an older one's late answer proves nothing about now. */
+  let verifyN = 0;
+  /** The socket opened beside one that has not answered a return's check yet. */
+  let rival: WebSocket | null = null;
+  /** Rivals of this check that failed: the backoff's rung for the next. */
+  let rivalTries = 0;
+  /** What he did while the socket was under its check (a card's answer, Stop), by key: written the
+   *  moment a socket carries the chat, never into one that may be dead. */
+  const whenReady = new Map<string, () => void>();
+  /** His messages the server has not answered for yet, oldest first: the socket may have died with
+   *  them inside (iOS tells a frozen page of an open whose socket is long gone). */
+  const unheard = new Map<string, Record<string, unknown>>();
+  /** Said again on the socket that carries the chat now, under the same id: taken once. */
+  function sayUnheard(): void {
+    for (const frame of unheard.values()) { try { ws.send(JSON.stringify({ ...frame, type: SAY_AGAIN })); } catch { return; } }
+  }
+  function runWhenReady(): void {
+    const due = [...whenReady.values()];
+    whenReady.clear();
+    for (const run of due) run();
+  }
+  let rivalTimer: ReturnType<typeof setTimeout> | null = null;
+  const link = watchLink((lost) => {
+    if (disposed || !!session.linkLost === lost) return;
+    applyAndNotify(() => { session.linkLost = lost; });
+  });
+  link.down(); // the first open is a wait like any other
   /** The socket can take a frame now: open, and not under a return's liveness check. */
   const socketReady = (): boolean => ws.readyState === WebSocket.OPEN && !verifying;
 
@@ -2629,25 +2748,7 @@ export function createChatSession(
     ws.onopen = () => {
       if (!isCurrentSocket(ws)) return;
       clearConnectTimer();
-      // NOT reset here: only an open that lasts climbs back down the backoff.
-      clearStableTimer();
-      stableTimer = setTimeout(() => { stableTimer = null; if (!disposed) reconnectAttempt = 0; }, STABLE_OPEN_MS);
-      recordPhoneEvent('open', claudeId);
-      applyAndNotify(() => { session.status = 'open'; });
-      if (isReconnect) void replayMissed();
-      // THE OPEN EDGE IS A DRAIN EDGE. Until this fires, `writeUser` refuses every frame
-      // (`readyState !== OPEN`) — so anything queued before the socket came up would sit there
-      // until the NEXT inbound frame happened to call `maybeFlushQueue`, and a session whose
-      // first turn has not started yet may wait a long time for one. The account-switch restart
-      // is the caller that made this matter: it hands the held turn to a session that is still
-      // connecting, and that turn must go out the moment the wire exists. A reconnect is the
-      // same edge: whatever was queued while the socket was away goes out now. Outside the
-      // reducer, for the same reason the `onmessage` drain is: a drain SENDS a frame and
-      // appends an item, which is a second mutation with its own notify.
-      maybeFlushQueue();
-      if (commandHandler) declareSurface();
-      // Every (re)attach tells the server whether this chat is on the phone's screen.
-      sendVisibility();
+      onSocketOpen();
     };
     ws.onmessage = (e) => { if (isCurrentSocket(ws)) onSocketMessage(e); };
     // Every error is followed by a close; the close decides.
@@ -2655,42 +2756,96 @@ export function createChatSession(
     ws.onclose = (e: CloseEvent) => { if (isCurrentSocket(ws)) onSocketClosed(e?.code ?? 0); };
   }
 
+  /** The current socket carries the chat from here (its own open, or a rival taking over). */
+  function onSocketOpen(): void {
+    // NOT reset here: only an open that lasts climbs back down the backoff.
+    clearStableTimer();
+    stableTimer = setTimeout(() => { stableTimer = null; if (!disposed) reconnectAttempt = 0; }, STABLE_OPEN_MS);
+    recordPhoneEvent('open', claudeId);
+    link.up();
+    applyAndNotify(() => { session.status = 'open'; session.linkLost = false; });
+    // The page picked THIS socket: the server moves the chat off the page's older one on its first
+    // frame and not before (`passiveAdopt`), so the two never choose differently.
+    if (isReconnect) { try { ws.send(JSON.stringify({ type: APP_PING, n: ++verifySeq })); } catch { /* the close decides */ } }
+    if (isReconnect) void replayMissed();
+    sayUnheard();
+    runWhenReady();
+    // THE OPEN EDGE IS A DRAIN EDGE. Until this fires, `writeUser` refuses every frame
+    // (`readyState !== OPEN`) — so anything queued before the socket came up would sit there
+    // until the NEXT inbound frame happened to call `maybeFlushQueue`, and a session whose
+    // first turn has not started yet may wait a long time for one. The account-switch restart
+    // is the caller that made this matter: it hands the held turn to a session that is still
+    // connecting, and that turn must go out the moment the wire exists. A reconnect is the
+    // same edge: whatever was queued while the socket was away goes out now. Outside the
+    // reducer, for the same reason the `onmessage` drain is: a drain SENDS a frame and
+    // appends an item, which is a second mutation with its own notify.
+    maybeFlushQueue();
+    if (commandHandler) declareSurface();
+    // Every (re)attach tells the server whether this chat is on the phone's screen.
+    sendVisibility();
+  }
+
   function onSocketClosed(code = 0): void {
     // First: a drop before the open settled must not reset the backoff behind its back.
     clearStableTimer();
     clearConnectTimer();
-    // A return's check belonged to this socket: its close already answered it.
+    // A return's check belonged to this socket: its close already answered it. A rival already on
+    // its way is the reconnect, so it is kept for the end of this function.
+    const onTheWay = rival;
+    rival = null;
     endVerify();
     recordPhoneEvent('close', claudeId, { code });
     // A spoken turn's end may be lost with the socket: the server re-announces it on reattach.
     voiceTurn = false;
-    if (disposed) return;
+    const dropOnTheWay = (): void => { if (onTheWay) { try { onTheWay.close(); } catch { /* gone */ } } };
+    if (disposed) { dropOnTheWay(); return; }
     // Another screen having this chat open never shuts this one out (owner 2026-12-20): the
     // server joins every screen beside the holder, so a 4409 (a full peer set, a replaced
     // mirror) is just a drop and the loop below reconnects.
     if (code === MAC_CLOSE_HANDED_OVER) {
+      dropOnTheWay();
       // A Super Agent child now: this screen only watches it. Reconnecting would get 4403 again.
-      applyAndNotify(() => { session.handedOver = true; session.status = 'closed'; clearResubmit(); });
+      applyAndNotify(() => { session.handedOver = true; ended(); clearResubmit(); });
       return;
     }
     if (code === MAC_CLOSE_MODE_ENDED && isMacPhoneSurface()) {
+      dropOnTheWay();
       // Hands-free ended (Return, the auto-close): a kept phone stays paired. A reload lets the
       // service worker show the off page (write to the Mac, Uyandır), never the login page.
       try { location.reload(); } catch { /* not a browser */ }
-      applyAndNotify(() => { session.status = 'closed'; clearResubmit(); });
+      applyAndNotify(() => { ended(); clearResubmit(); });
       return;
     }
     if (code === MAC_CLOSE_SIGNED_OUT && isMacPhoneSurface()) {
+      dropOnTheWay();
       // The phone was signed out ("Hepsini çıkar", a new password, a session device): to the login page.
       try { location.assign('/login?revoked=1'); } catch { /* not a browser */ }
-      applyAndNotify(() => { session.status = 'closed'; clearResubmit(); });
+      applyAndNotify(() => { ended(); clearResubmit(); });
       return;
     }
     if (conv.exited || sawServerError) {
-      applyAndNotify(() => { session.busy = false; session.asking = false; session.status = 'closed'; clearResubmit(); });
+      dropOnTheWay();
+      applyAndNotify(() => { session.busy = false; session.asking = false; ended(); clearResubmit(); });
+      return;
+    }
+    if (onTheWay && onTheWay.readyState === WebSocket.CONNECTING) {
+      attemptAbandoned = false;
+      attemptHow = REATTACH_PASSIVE;
+      isReconnect = true;
+      ws = onTheWay;
+      bindSocket(ws);
+      link.down();
+      if (session.status !== 'connecting') applyAndNotify(() => { session.status = 'connecting'; });
       return;
     }
     scheduleReconnect();
+  }
+
+  /** The chat ended: its own banner says so, and no link is waited for any more. */
+  function ended(): void {
+    session.status = 'closed';
+    session.linkLost = false;
+    link.up();
   }
 
   /** Next attempt on the backoff (1, 2, 5, 10, then every 30 s). Never faster: a cloud
@@ -2703,6 +2858,7 @@ export function createChatSession(
       ? 0
       : RECONNECT_BACKOFF_MS[Math.min(reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1)];
     reconnectAttempt += 1;
+    link.down();
     if (session.status !== 'connecting') applyAndNotify(() => { session.status = 'connecting'; });
     reconnectTimer = setTimeout(() => { reconnectTimer = null; reconnectNow(); }, delay);
   }
@@ -2726,9 +2882,13 @@ export function createChatSession(
   function onWake(e?: Event): void {
     if (typeof document === 'undefined') return;
     const now = Date.now();
-    if (document.visibilityState === 'hidden') { if (hiddenAt === null) hiddenAt = now; return; }
+    // An answer that reaches a frozen page says nothing about the link he comes back to: a check
+    // under way counts for nothing once hidden, and asks again on the return.
+    if (document.visibilityState === 'hidden') { if (hiddenAt === null) hiddenAt = now; verifyN = 0; return; }
     const hiddenMs = hiddenAt === null ? 0 : now - hiddenAt;
     hiddenAt = null;
+    // The time away is not time without a link: the wait is counted from what he can see.
+    if (hiddenMs > 0) link.restart();
     const how = returnAction({
       hiddenMs,
       // A page restored from the back-forward cache, or the network coming back, is a return too.
@@ -2737,7 +2897,7 @@ export function createChatSession(
       timerPending: !!reconnectTimer,
       sinceAttemptMs: now - lastAttemptAt,
     });
-    if (how === 'none') return;
+    if (how === 'none') { if (verifying && hiddenMs > 0) askAgain(); return; }
     lastReturnAt = now;
     if (how === 'verify') { verifySocket(); return; }
     if (how === 'replace') { reconnectSoon(); return; }
@@ -2754,37 +2914,100 @@ export function createChatSession(
   // iOS freezes a backgrounded app; its socket dies with it but stays `OPEN` until something is
   // written into it, and a message sent then is lost with no error. So on a return the socket is
   // asked (APP_PING); until it answers, nothing is written into it (`socketReady`), a send waits
-  // in the queue, and no answer in APP_PING_TIMEOUT_MS replaces it at once.
+  // in the queue. No answer in RETURN_RIVAL_MS opens a second socket BESIDE it, and the first of the
+  // two that can carry the chat does: a dead socket costs one connect, not a wait and then a
+  // connect, and a live one that answers late is kept (2026-12-24: closing it at 2.5 s cut links
+  // that were only slow, and put "Connecting…" on screen).
   function endVerify(): void {
     verifying = false;
     if (verifyTimer) { clearTimeout(verifyTimer); verifyTimer = null; }
+    dropRival();
+  }
+  function dropRival(): void {
+    if (rivalTimer) { clearTimeout(rivalTimer); rivalTimer = null; }
+    const r = rival;
+    rival = null;
+    if (r) { try { r.close(); } catch { /* gone */ } }
+  }
+  /** The next rival goes now instead of on the backoff (a tap, a return, the Mac answered). One on
+   *  its way is left alone unless it hangs. */
+  function rivalNow(): void {
+    if (rival && Date.now() - lastAttemptAt <= HUNG_ATTEMPT_MS) return;
+    if (verifyTimer) { clearTimeout(verifyTimer); verifyTimer = null; }
+    dropRival();
+    openRival(ws);
+  }
+  function openRival(old: WebSocket): void {
+    lastAttemptAt = Date.now();
+    recordPhoneEvent('attempt', claudeId);
+    const r = new WebSocket(reconnectUrl(REATTACH_PASSIVE));
+    rival = r;
+    /** The rival did not make it. The old socket is still only LATE, so it stays under its check and
+     *  another rival goes on the backoff; the chat is not usable meanwhile, and says so in time. */
+    const failed = (): void => {
+      if (rival !== r) return;
+      dropRival();
+      if (disposed || !verifying || !isCurrentSocket(old)) return;
+      if (session.status !== 'connecting') applyAndNotify(() => { session.status = 'connecting'; });
+      const wait = RECONNECT_BACKOFF_MS[Math.min(rivalTries, RECONNECT_BACKOFF_MS.length - 1)];
+      rivalTries += 1;
+      verifyTimer = setTimeout(() => { verifyTimer = null; openRival(old); }, wait);
+    };
+    rivalTimer = setTimeout(failed, CONNECT_TIMEOUT_MS);
+    r.onopen = () => {
+      if (disposed || rival !== r || !isCurrentSocket(old)) { try { r.close(); } catch { /* gone */ } return; }
+      rival = null; // it is the chat's socket now: endVerify must not close it
+      endVerify();
+      clearStableTimer();
+      attemptAbandoned = false;
+      attemptHow = REATTACH_PASSIVE;
+      isReconnect = true;
+      ws = r;
+      bindSocket(r);
+      clearConnectTimer();
+      try { old.close(); } catch { /* gone */ }
+      onSocketOpen();
+    };
+    r.onclose = failed;
+  }
+  /** A check already under way, asked anew: only an answer to THIS question counts from here. */
+  function askAgain(): void {
+    verifyN = ++verifySeq;
+    try { ws.send(JSON.stringify({ type: APP_PING, n: verifyN })); } catch { /* the rival decides */ }
   }
   function verifySocket(): void {
-    if (disposed || verifying || ws.readyState !== WebSocket.OPEN) return;
+    if (disposed || ws.readyState !== WebSocket.OPEN) return;
+    if (verifying) { askAgain(); if (rival || rivalTries > 0) rivalNow(); return; }
     const sock = ws;
     verifying = true;
+    rivalTries = 0;
+    link.down();
     const n = ++verifySeq;
+    verifyN = n;
     try { sock.send(JSON.stringify({ type: APP_PING, n })); } catch { endVerify(); replaceDeadSocket(sock); return; }
     verifyTimer = setTimeout(() => {
       verifyTimer = null;
       if (!verifying || !isCurrentSocket(sock)) return;
-      endVerify();
-      replaceDeadSocket(sock);
-    }, APP_PING_TIMEOUT_MS);
+      openRival(sock);
+    }, RETURN_RIVAL_MS);
   }
-  function onAppPong(): void {
-    if (!verifying) return;
+  function onAppPong(raw: string): void {
+    if (!verifying || !raw.includes(`"n":${verifyN}}`)) return;
     endVerify();
+    link.up();
+    if (session.linkLost || session.status !== 'open') applyAndNotify(() => { session.linkLost = false; session.status = 'open'; });
+    runWhenReady();
     // Whatever was sent while the check ran goes out now.
     maybeFlushQueue();
   }
-  /** A socket that did not answer is dead: closed FIRST (a server that still hears it detaches
+  /** A socket that cannot even be asked is dead: closed FIRST (a server that still hears it detaches
    *  the chat at once), then a fresh attempt, from the backoff's first rung. */
   function replaceDeadSocket(sock: WebSocket): void {
     if (disposed) return;
     try { sock.close(); } catch { /* gone */ }
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     reconnectAttempt = 0;
+    link.down();
     if (session.status !== 'connecting') applyAndNotify(() => { session.status = 'connecting'; });
     reconnectNow();
   }
@@ -2800,6 +3023,7 @@ export function createChatSession(
       reconnectTimer = setTimeout(() => { reconnectTimer = null; reconnectNow(); }, wait);
       return;
     }
+    if (verifying) { if (rivalTries > 0) rivalNow(); return; }
     if (ws.readyState === WebSocket.CONNECTING) {
       if (attemptAbandoned || now - lastAttemptAt <= HUNG_ATTEMPT_MS) return;
       // Close the hung attempt FIRST (the server then skips the holder probe); `reconnectNow`
@@ -2814,6 +3038,11 @@ export function createChatSession(
     }
     // Open: nothing to do. Closed with no timer armed (taken over, exited, refused): that
     // state's own banner is the answer, not a reconnect.
+  }
+
+  function retryIfWaiting(): void {
+    if (verifying) { if (!rival && rivalTries > 0) rivalNow(); return; }
+    if (reconnectTimer) reconnectSoon();
   }
 
   /**
@@ -2842,7 +3071,10 @@ export function createChatSession(
       return;
     }
     // The answer to this side's liveness check (coming back to the screen): transport only.
-    if (raw.length < 120 && raw.includes(`"${APP_PONG}"`)) { onAppPong(); return; }
+    if (raw.length < 120 && raw.includes(`"${APP_PONG}"`)) { onAppPong(raw); return; }
+    if (raw.length < 200 && raw.includes(`"subtype":"${SAID}"`)) {
+      try { const m = JSON.parse(raw) as { type?: unknown; id?: unknown }; if (m.type === '_meta') { serverAnswers = true; unheard.delete(String(m.id)); return; } } catch { /* not it */ }
+    }
     // The chat's MCP status and sign-ins (task mcp-management): session state, never transcript.
     if (raw.includes('"subtype":"mcp_')) {
       if (applyMcpFrame(raw)) return;
@@ -3031,8 +3263,8 @@ export function createChatSession(
     const spoken = saidAloud && readAloudEnabled() && !isMacPhoneSurface();
     const take = voiceTakes.get(clean);
     voiceTakes.delete(clean);
-    const frame: ClientControl = {
-      type: 'user', text: clean, ...(spoken ? { voice: true as const } : {}), ...(take ? { voiceTake: take } : {}),
+    const frame: Extract<ClientControl, { type: 'user' }> = {
+      type: 'user', text: clean, sayId: newSayId(), ...(spoken ? { voice: true as const } : {}), ...(take ? { voiceTake: take } : {}),
     };
     // The Composer's mark (learning loop C3, contract D): only a draft he typed carries
     // `typed: true` and `own` (his words without any chip's block, quote or path). Nothing else
@@ -3040,6 +3272,8 @@ export function createChatSession(
     const own = opts.own?.trim();
     const wire = own ? { ...frame, typed: true as const, own } : frame;
     try { ws.send(JSON.stringify(wire)); } catch { return false; }
+    if (serverAnswers) unheard.set(frame.sayId as string, wire);
+    if (unheard.size > UNHEARD_MAX) unheard.delete(unheard.keys().next().value as string);
     turnTrace.mark(vault, 'sent');
     // The frame carried the text as it came (a resubmitted Telegram turn keeps its sentinel pair,
     // so the server honours its ref again, E1); the bubble shows the body and keeps the ref.
@@ -3049,6 +3283,7 @@ export function createChatSession(
         kind: 'user', id: nextItemId(), text: claim.body.trim() || clean, ts: Date.now(),
         ...(opts.steered ? { steered: true as const } : {}),
         ...(draining ? { queued: true as const } : {}),
+        ...(waitedSend ? { waited: true as const } : {}),
         ...(claim.ref ? { ref: claim.ref, source: 'telegram' as const } : {}),
         ...(take ? { voiceTake: { ref: take } } : {}),
       };
@@ -3090,7 +3325,9 @@ export function createChatSession(
     // `super send`, a run report, a receipt, a retry or a re-sent row is never his answer, and
     // waits behind the card as before (review r1, answer provenance).
     // His own words (the Composer's mark), never the About block, quote or paths it sent with them.
-    const own = typed ? typedOwnFor(text) : null;
+    // Under a return's check nothing can be written yet: his words take the queue, which he sees and
+    // which outlives a reload, never the held answer in memory.
+    const own = typed && !verifying ? typedOwnFor(text) : null;
     const answer = own ? typedAnswerFor(conv.pending, own) : null;
     return !!answer && answerQuestion(answer.requestId, answer.questions, answer.picked, answer.notes);
   }
@@ -3345,6 +3582,8 @@ export function createChatSession(
 
   /** True only while the queue's drain writes a row (the `queued` mark on its item). */
   let draining = false;
+  /** True only while an outbox row is written (the `waited` mark on its item). */
+  let waitedSend = false;
   /**
    * Send the next queued message if this is the moment for it. Called after every applied
    * socket frame (i.e. wherever a busy→idle edge can be observed) rather than from inside the
@@ -3366,7 +3605,8 @@ export function createChatSession(
     if (!row.outbox) return write();
     const was = draining;
     draining = false;
-    try { return write(); } finally { draining = was; }
+    waitedSend = true;
+    try { return write(); } finally { draining = was; waitedSend = false; }
   }
   function maybeFlushQueue(): void {
     const was = draining;
@@ -3416,7 +3656,11 @@ export function createChatSession(
     // Not written = not answered: the card STAYS. Removing it anyway (the old "optimistic"
     // path) lost the answer on a dropped phone socket — the server still held the request and
     // re-sent it on reattach, and the card came back empty.
-    if (ws.readyState !== WebSocket.OPEN) { recordPhoneEvent('submit-held', claudeId, { requestId, reason: 'offline' }); return false; }
+    // The first moments of a return's check: held for the socket that wins. Once a rival failed the
+    // link is down like any other, and the card itself holds the answer.
+    // An answer already held is replaced by his newer one, whatever became of the link meanwhile.
+    if (whenReady.has(requestId) || (verifying && session.status === 'open')) { whenReady.set(requestId, () => { answer(requestId, opts); }); return true; }
+    if (verifying || ws.readyState !== WebSocket.OPEN) { recordPhoneEvent('submit-held', claudeId, { requestId, reason: 'offline' }); return false; }
     const frame: ClientControl = { type: 'answer', requestId, behavior: opts.behavior, updatedInput: opts.updatedInput, message: opts.message };
     try { ws.send(JSON.stringify(frame)); } catch { recordPhoneEvent('submit-held', claudeId, { requestId, reason: 'unsent' }); return false; }
     // Optimistic local removal after the write: the protocol has no "answer accepted" ack frame.
@@ -3435,14 +3679,24 @@ export function createChatSession(
     return answer(requestId, { behavior: 'allow', updatedInput: buildQuestionAnswer(questions, picked, { input: item?.input, notes }) });
   }
 
+  /** Both of his Stops (the turn, one background command) leave here, once: now, or, with the link
+   *  being checked or taken up again, on the socket that carries the chat. */
+  function sendStop(key: string, frame: ClientControl, goodForMs = Infinity): void {
+    if (session.status === 'closed') return;
+    if (socketReady()) { sendControl(frame); return; }
+    const at = Date.now();
+    whenReady.set(key, () => { if (Date.now() - at < goodForMs) sendControl(frame); });
+  }
+
   function interrupt(): void {
     // Before the socket check, on purpose: Stop must silence the audio even when the socket
     // has already gone away, or a dead session keeps talking.
     silenceSpeech('stopped');
     // Stop turns a held, already-sent row back into one the owner can see and edit.
     if (conv.queued.some((q) => q.resubmit)) applyAndNotify(() => clearResubmit());
-    if (ws.readyState !== WebSocket.OPEN) return;
-    try { ws.send(JSON.stringify({ type: 'interrupt' } as ClientControl)); } catch { /* best-effort */ }
+    if (session.status === 'closed') return;
+    // It is for the turn he saw: one held longer than this could end a later turn.
+    sendStop('interrupt', { type: 'interrupt' }, HELD_STOP_MS);
     // Stop means stop — including whatever was lined up behind this turn. The queue is held,
     // not dropped: the interrupt's own `result` frame is a busy→idle edge, and without this the
     // next queued message would go out in the same breath as the interrupt.
@@ -3539,11 +3793,11 @@ export function createChatSession(
   // ── Parking under load (src/server/chat-park.ts) ──────────────────────────────────
   let parkHandler: ParkHandler | null = null;
   function setParkHandler(fn: ParkHandler | null): void { parkHandler = fn; }
-  function hasLiveWork(): boolean {
+  function hasLiveWork(overShells = false): boolean {
     // Queued composer rows (a paused queue included) die with the process: they count as work.
     return session.busy || session.asking || session.agentsWorking
       || conv.queued.length > 0
-      || conv.subAgents.some((r) => r.status === 'running');
+      || (!overShells && conv.subAgents.some((r) => r.status === 'running'));
   }
   /** Why a park is refused. A waiting composer row is no background job: said as what it is. */
   function liveWorkError(): 'asking' | 'busy' | 'background' | 'queued' {
@@ -3551,14 +3805,15 @@ export function createChatSession(
     if (session.busy) return 'busy';
     return session.agentsWorking || conv.subAgents.some((r) => r.status === 'running') ? 'background' : 'queued';
   }
-  function runPark(req: { id: string; reason: string; focusGraceMs?: number; end?: boolean; force?: boolean }): void {
+  function runPark(req: { id: string; reason: string; focusGraceMs?: number; end?: boolean; force?: boolean; overShells?: boolean }): void {
     let verdict: ParkVerdict;
     // `force` (`super end --force`, only on the owner's word): live work does not refuse it.
-    if (!req.force && hasLiveWork()) verdict = { ok: false, error: liveWorkError() };
+    // `overShells` (critical memory, a child that only waits on a heavy step): its shell does not.
+    if (!req.force && hasLiveWork(req.overShells)) verdict = { ok: false, error: liveWorkError() };
     else {
       try {
         verdict = parkHandler
-          ? parkHandler({ reason: req.reason, focusGraceMs: parkGraceOf(req.focusGraceMs), ...(req.end ? { end: true } : {}), ...(req.force ? { force: true } : {}) })
+          ? parkHandler({ reason: req.reason, focusGraceMs: parkGraceOf(req.focusGraceMs), ...(req.end ? { end: true } : {}), ...(req.force ? { force: true } : {}), ...(req.overShells ? { overShells: true } : {}) })
           : { ok: false, error: 'refused' };
       }
       catch { verdict = { ok: false, error: 'refused' }; }
@@ -3671,7 +3926,7 @@ export function createChatSession(
    *  reducer applies. Nothing is marked stopped locally on the strength of having asked. */
   function stopTask(taskId: string): void {
     if (!taskId) return;
-    sendControl({ type: 'stopTask', taskId });
+    sendStop(`stop:${taskId}`, { type: 'stopTask', taskId });
   }
 
   function setPermissionMode(mode: 'auto' | 'bypass', onFail?: () => void): void {
@@ -3988,16 +4243,7 @@ export function createChatSession(
   function toChatItem(h: HistoryEntry): ChatItem | null {
     const it = historyChatItem(h, `hist-${++itemSeq}`);
     if (!it || it.kind !== 'text') return it;
-    // A replayed Super block keeps its words and which messages it answers, never the mark.
-    if (superView) {
-      const split = splitReplyMark(it.text);
-      if (split.pending) return it;
-      return {
-        ...it, text: split.body,
-        ...(split.refs.length ? { replyTo: split.refs } : {}),
-        ...(split.sections.length ? { replySections: split.sections } : {}),
-      };
-    }
+    if (superView) return superHistoryItem(it);
     // A replayed Assistant block keeps its words, never its notch cue (lib/notchCue.ts).
     return mode === 'assistant' ? { ...it, text: stripNotchCue(it.text) } : it;
   }
@@ -4028,6 +4274,7 @@ export function createChatSession(
     // Still pending while the read is out: the server's answer is what settles it. A failed read
     // with a kept copy on screen keeps it, says so, and is asked again (slower each time) until
     // the server answers; with nothing kept it settles empty, as before.
+    let readEmpty = false;
     for (let attempt = 0; ; attempt++) {
       const page = await readTranscriptPage();
       if (disposed) return;
@@ -4044,11 +4291,12 @@ export function createChatSession(
       // arriving meanwhile end the wait.
       if (resume && got.length === 0 && !keptShown && attempt < RESUME_EMPTY_RETRY_MS.length
         && conv.items.length === 0 && conv.pending.length === 0) {
+        if (page) readEmpty = true;
         await new Promise((r) => setTimeout(r, RESUME_EMPTY_RETRY_MS[attempt]));
         if (disposed) return;
         continue;
       }
-      const items = got.map(toChatItem).filter((x): x is ChatItem => !!x);
+      const items = keepRowIds(keptShown ? conv.history : [], got.map(toChatItem).filter((x): x is ChatItem => !!x));
       // A conversation that took over another by a handoff: the earlier one comes along before the
       // first paint whenever this one alone is too short to read (super-gecmis-kayip).
       if (page) { noteChainHead(page); await fillOlder(items.length); }
@@ -4058,6 +4306,14 @@ export function createChatSession(
       currentRaw = got;
       keepJoined();
       // Settled either way: an empty or unreadable transcript is a seed too (historyPending).
+      // A conversation read empty a moment ago holds only what was written since, which is live
+      // already: folded, never drawn twice. One that had a past is never folded here: a repeated
+      // "devam" would match the old one and take the new bubble off the screen (review 0792eae82).
+      if (readEmpty && items.length && conv.items.length) {
+        applyReplay(got, items);
+        applyAndNotify(() => { conv = { ...conv, historyPending: undefined, historyKept: undefined }; });
+        return;
+      }
       const joined = joinHistory(items);
       applyAndNotify(() => { conv = { ...conv, ...(joined.history.length ? joined : { historyMore: joined.historyMore }), historyPending: undefined, historyKept: undefined }; });
       return;
@@ -4102,13 +4358,15 @@ export function createChatSession(
     }
   }
 
-  function applyReplay(entries: HistoryEntry[]): void {
+  /** `matchIn`: the only rows a live item may be matched with (absent: the whole joined chain). */
+  function applyReplay(entries: HistoryEntry[], matchIn?: ChatItem[]): void {
     const current = entries.map(toChatItem).filter((x): x is ChatItem => !!x);
     if (!current.length) return;
     // Matched against the whole chain: a live row of the conversation before a handoff is in an
     // earlier page now, and must not stay behind as a second copy at the bottom.
     const { history: transcript, historyMore, historyBreaks } = joinHistory(current);
-    const { history, kept } = mergeReplay(transcript, conv.items);
+    const { kept } = mergeReplay(matchIn ?? transcript, conv.items);
+    const history = transcript;
     const remap = new Map<number, number>();
     kept.forEach((oldPos, newPos) => remap.set(oldPos, newPos));
     // Live position bookkeeping follows the items that stayed; a block whose item went to the
@@ -4198,6 +4456,7 @@ export function createChatSession(
     window.removeEventListener('pageshow', onWake);
     document.removeEventListener('visibilitychange', onWake);
     endVerify();
+    link.up();
     document.removeEventListener('visibilitychange', onPageVisibility);
     // Goodbye on purpose: the server ends the child as it always did on a closed tab, instead
     // of keeping it detached for a reattach that will never come.

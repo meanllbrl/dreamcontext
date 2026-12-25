@@ -151,7 +151,10 @@ describe('chat session', () => {
     expect(open).toBeGreaterThan(-1);
     const next = session.indexOf('ws.onmessage', open);
     const handler = session.slice(open, next > -1 ? next : session.length);
-    expect(handler).toMatch(/maybeFlushQueue\(\)/);
+    expect(handler).toMatch(/onSocketOpen\(\)/);
+    const edge = session.indexOf('function onSocketOpen(');
+    expect(edge).toBeGreaterThan(-1);
+    expect(session.slice(edge, session.indexOf('function onSocketClosed(', edge))).toMatch(/maybeFlushQueue\(\)/);
   });
 
   it('still refuses to write a user frame on a socket that is not open', () => {

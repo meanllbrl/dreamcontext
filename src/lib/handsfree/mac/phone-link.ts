@@ -11,8 +11,10 @@
  * Hands-free itself (power, Telegram, push) is the session's; this link never needs sudo.
  * `paired` alone never opens or keeps a quick tunnel: an installed app knows only the fixed address.
  */
+import { HF_MAC, macOwnerLang } from './words.js';
+import type { RoomLang } from '../../telegram/room-lines.js';
 import { randomBytes } from 'node:crypto';
-import { homedir } from 'node:os';
+import { arch, homedir, platform, release } from 'node:os';
 import { join } from 'node:path';
 import { MAC_PROBE_HEADER, type MacAddressReason, type MacErrorCode, type MacTunnelMode } from './contract.js';
 import { reasonOfEdgeCode, type FallbackReason } from './address.js';
@@ -21,6 +23,7 @@ import { readEdgeRecord, readIdentity, readStoreJson, removeStoreFile, writeStor
 import { KEEPER_RETRY_MAX_MS, KEEPER_RETRY_MS, type LeaseKeeper } from './lease-keeper.js';
 import { MacModeError } from './errors.js';
 import * as tunnel from './tunnel.js';
+import { dreamcontextVersion } from '../../manifest.js';
 
 export type PhoneLinkReason = 'paired' | 'pairing' | 'run';
 export type PhoneLinkPhase = 'off' | 'starting' | 'up' | 'retrying';
@@ -41,6 +44,9 @@ export const PHONE_ACTIVITY_HOLD_MS = 10 * 60_000;
 export const PAIRING_WINDOW_MS = 10 * 60_000;
 /** How often an up link checks its own tunnel and the registered projects. */
 export const PHONE_LINK_CHECK_MS = 15_000;
+/** The first try may say "Connecting" for this long; past it the link says it cannot connect and
+ *  why, while the same try goes on. */
+export const CONNECTING_MAX_MS = 2 * 60_000;
 /** setTimeout's ceiling: a longer device expiry is re-armed when this fires. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -101,6 +107,7 @@ export interface PhoneLinkDeps {
   makeSupervisor?: (o: ConstructorParameters<typeof tunnel.TunnelSupervisor>[0], e: tunnel.SupervisorEvents) => LinkSupervisor;
   probe?: (url: string, nonce: string, o?: { mode: MacTunnelMode }) => Promise<boolean>;
   notify: (title: string, body: string) => void;
+  lang?: () => RoomLang;
   /** The process's one awake hold (shares/awake.ts), for D8. */
   awake?: { acquire(id: string): void; release(id: string): void };
   /** The link went down for good: phone-held chats let go (4411), then (after the listener
@@ -115,6 +122,17 @@ export interface PhoneLinkDeps {
 type Transport = 'lease' | 'own' | 'quick';
 type Events = { up: PhoneLinkStatus; down: PhoneLinkStatus; url: { url: string; restarted: boolean } };
 
+/** Why a try failed, from the error it threw (or what caused it). */
+function reasonOf(e: unknown): FallbackReason {
+  for (let x: unknown = e, i = 0; x && i < 5; x = (x as Error).cause, i++) {
+    if (x instanceof EdgeError) return reasonOfEdgeCode(x.code, x.status);
+    if (x instanceof tunnel.TunnelProgramError) return 'program_download';
+    if (x instanceof tunnel.TunnelBlockedError) return 'tunnel_blocked';
+    if (x instanceof MacModeError && x.code === 'mac_tunnel_failed' && !x.cause) return 'tunnel_failed';
+  }
+  return /^tunnel_failed|did not start/.test((e as Error)?.message ?? '') ? 'tunnel_failed' : 'lease_unreachable';
+}
+
 const codeOf = (e: unknown): string => (e instanceof EdgeError ? e.code : (e as Error)?.message ?? String(e));
 
 export class PhoneLink {
@@ -122,6 +140,8 @@ export class PhoneLink {
   private reasons = new Set<PhoneLinkReason>();
   private phase: PhoneLinkPhase = 'off';
   private port: number | null = null;
+  /** The last lease try found no tunnel program. */
+  private programMissing = false;
   private nonce: string | null = null;
   private url: string | null = null;
   private mode: MacTunnelMode | null = null;
@@ -150,6 +170,11 @@ export class PhoneLink {
   private closed = false;
   private keeperSubbed = false;
   private lastErrorCode: MacErrorCode | null = null;
+  /** The last failed try, kept until the link is up: its reason, its words, how many in a row. */
+  private failure: { reason: FallbackReason; text: string; tries: number; since: number } | null = null;
+  private slowTimer: NodeJS.Timeout | null = null;
+  /** A bring-up runs now (a retry's says "Cannot connect" all along). */
+  private bringing = false;
   private readonly subs: { [K in keyof Events]: Set<(e: Events[K]) => void> } = { up: new Set(), down: new Set(), url: new Set() };
 
   constructor(private readonly d: PhoneLinkDeps) {
@@ -174,6 +199,27 @@ export class PhoneLink {
   status(): PhoneLinkStatus {
     const up = this.phase === 'up';
     return { phase: this.phase, url: up ? this.url : null, mode: up ? this.mode : null, reason: this.reason };
+  }
+
+  /** Why the last try failed, until the link is up. */
+  failedReason(): FallbackReason | null { return this.phase === 'up' ? null : this.failure?.reason ?? this.reason; }
+
+  /** The one line to copy while the link is not up: never an address, a name or a home folder. */
+  detail(extra: string | null = null): string | null {
+    const f = this.phase === 'up' ? null : this.failure;
+    const reason = this.phase === 'retrying' ? this.reason ?? 'unknown' : f?.reason ?? null;
+    if (!reason && !extra) return null;
+    const since = f ? `${f.tries} failed since ${new Date(f.since).toISOString().slice(0, 16)}Z` : null;
+    const text = f?.text.split(this.home).join('~')
+      .replace(/[\w-]+\.(?:dreamcontext\.app|trycloudflare\.com)/g, '<address>')
+      .replace(this.fixedRecord()?.hostname ?? /$^/, '<address>').replace(/\s+/g, ' ').slice(0, 160);
+    return [`dreamcontext ${dreamcontextVersion()}`, `${platform()} ${release()} ${arch()}`, `phone link ${this.phase}${reason ? ` (${reason})` : ''}`, since, text, extra].filter(Boolean).join(' · ');
+  }
+
+  private failed(e: unknown, reason: FallbackReason = reasonOf(e)): FallbackReason {
+    const p = this.failure;
+    this.failure = { reason, text: codeOf(e), tries: (p?.tries ?? 0) + 1, since: p?.since ?? (this.d.now ?? Date.now)() };
+    return reason;
   }
 
   /** The projects the link exposes now (empty while it is down). */
@@ -209,14 +255,14 @@ export class PhoneLink {
 
   /** A verified wake found the link down while `paired` holds: try the transport now (D6). */
   retryNow(): void {
-    if (this.closed || this.phase === 'up' || this.phase === 'starting') return;
+    if (this.closed || this.phase === 'up' || this.phase === 'starting' || this.bringing) return;
     this.clearRetry();
     this.retrying = this.retry().finally(() => { this.retrying = null; });
   }
 
   /** Tests: the retry in flight, if any. */
   settleRetry(): Promise<void> { return this.retrying ?? Promise.resolve(); }
-  /** Tests: every queued step done. */
+  /** Every step queued so far is done. */
   settle(): Promise<void> { return this.queue; }
 
   /** An authenticated request or socket of a KEPT device (D8): the Mac stays awake 10 more minutes. */
@@ -237,6 +283,7 @@ export class PhoneLink {
     this.closed = true;
     this.clearRetry();
     this.clearCheck();
+    this.clearSlow();
     this.clearPairing();
     if (this.expiryTimer) clearTimeout(this.expiryTimer);
     this.expiryTimer = null;
@@ -251,6 +298,8 @@ export class PhoneLink {
   }
 
   // ─── Reasons ─────────────────────────────────────────────────────────────────
+
+  private words(): (typeof HF_MAC)[RoomLang] { return HF_MAC[this.d.lang?.() ?? macOwnerLang()]; }
 
   private fixedRecord(): tunnel.FixedTunnelRecord | null { return tunnel.readFixedRecord(this.macDir); }
 
@@ -322,11 +371,34 @@ export class PhoneLink {
 
   /** The listener, then the fixed transport (lease or own domain), then quick only for a person in front of it. */
   private async bringUp(): Promise<void> {
-    const wasRetrying = this.phase === 'retrying';
-    this.phase = 'starting';
+    this.bringing = true;
+    // Only the first try says "Connecting". A retry keeps "Cannot connect" and its reason until it
+    // works: before, every retry wiped the reason for as long as it ran (Ekrem, 24 Dec).
+    if (this.phase !== 'retrying') {
+      this.phase = 'starting';
+      this.clearSlow();
+      this.slowTimer = setTimeout(() => {
+        this.slowTimer = null;
+        if (this.phase !== 'starting') return;
+        this.phase = 'retrying';
+        this.reason ??= this.failure?.reason ?? 'slow';
+      }, CONNECTING_MAX_MS);
+      this.slowTimer.unref?.();
+    }
+    try { await this.bringUpNow(this.phase === 'retrying'); }
+    finally { this.bringing = false; this.clearSlow(); }
+  }
+
+  private clearSlow(): void {
+    if (this.slowTimer) clearTimeout(this.slowTimer);
+    this.slowTimer = null;
+  }
+
+  private async bringUpNow(wasRetrying: boolean): Promise<void> {
     try { await this.ensureListener(); }
     catch (e) {
       this.lastErrorCode = e instanceof MacModeError ? e.code : 'mac_tunnel_failed';
+      this.reason = this.failed(e, 'listener_failed');
       console.warn(`[phone-link] the phone listener did not start (${codeOf(e)})`);
       this.toRetrying();
       return;
@@ -335,8 +407,10 @@ export class PhoneLink {
     const fixed = await this.tryFixed(false);
     if (fixed) { this.setUp(fixed.url, fixed.mode, fixed.transport, null); return; }
     if (!this.quickAllowed() || this.fixedRecord()) { this.toRetrying(wasRetrying); return; }
+    // The quick tunnel runs the same program: with no program it would only download, and wait, again.
+    if (this.programMissing) { this.lastErrorCode = 'mac_binary_failed'; this.toRetrying(wasRetrying); return; }
     const quick = await this.tryQuick();
-    if (quick) { this.setUp(quick.url, 'quick', 'quick', this.reason); this.sup = quick.sup; this.armWinBack(); return; }
+    if (quick) { this.setUp(quick.url, 'quick', 'quick', this.hasFixedAddress() ? this.reason : null); this.sup = quick.sup; this.armWinBack(); return; }
     this.toRetrying(wasRetrying);
   }
 
@@ -353,6 +427,7 @@ export class PhoneLink {
   /** The fixed transport once: the owner's domain, else the dreamcontext.app lease. Null when it
    *  did not come up (`this.reason` says why for a lease). Never touches a quick tunnel serving now. */
   private async tryFixed(onQuick: boolean): Promise<{ url: string; mode: MacTunnelMode; transport: Transport; sup?: LinkSupervisor } | null> {
+    this.programMissing = false;
     const fixed = this.fixedRecord();
     if (fixed) {
       try {
@@ -361,6 +436,7 @@ export class PhoneLink {
         return { url: r.url, mode: 'fixed', transport: 'own', sup: r.sup };
       } catch (e) {
         this.lastErrorCode = e instanceof MacModeError ? e.code : 'mac_tunnel_failed';
+        this.reason = this.failed(e);
         console.warn(`[phone-link] the own-domain tunnel did not come up (${codeOf(e)})`);
         return null;
       }
@@ -376,7 +452,8 @@ export class PhoneLink {
       this.reason = null;
       return { url, mode: 'lease', transport: 'lease' };
     } catch (e) {
-      this.reason = e instanceof EdgeError ? reasonOfEdgeCode(e.code, e.status) : 'lease_unreachable';
+      this.reason = this.failed(e);
+      this.programMissing = this.reason === 'program_download';
       this.lastErrorCode = 'mac_tunnel_failed';
       // The edge's code is logged, never shown raw (address.ts).
       console.warn(`[phone-link] the dreamcontext.app address did not open (${codeOf(e)})`);
@@ -392,6 +469,8 @@ export class PhoneLink {
     try { return await this.runTunnel(null, 'quick'); }
     catch (e) {
       this.lastErrorCode = e instanceof MacModeError ? e.code : 'mac_tunnel_failed';
+      // With a permanent address its own reason stays: that is the one the phone needs back.
+      if (!this.hasFixedAddress()) this.reason = this.failed(e);
       console.warn(`[phone-link] the quick tunnel did not come up (${codeOf(e)})`);
       return null;
     }
@@ -401,11 +480,11 @@ export class PhoneLink {
   private async runTunnel(fixed: tunnel.FixedTunnelRecord | null, mode: MacTunnelMode): Promise<{ url: string; sup: LinkSupervisor }> {
     let bin: string;
     try { bin = await (this.d.ensureBinary ?? (() => tunnel.ensureCloudflared({ home: this.home })))(); }
-    catch (e) { throw new MacModeError('mac_binary_failed', `Could not get cloudflared: ${(e as Error).message}`); }
+    catch (e) { throw Object.assign(new MacModeError('mac_binary_failed', `Could not get cloudflared: ${(e as Error).message}`), { cause: new tunnel.TunnelProgramError(e) }); }
     const make = this.d.makeSupervisor ?? ((so, ev) => new tunnel.TunnelSupervisor(so, ev));
     let current = false;
     let sup: LinkSupervisor | null = null;
-    sup = make({ bin, macDir: this.macDir, phonePort: this.port!, fixed, lease: null, serverPid: this.d.serverPid ?? process.pid }, {
+    sup = make({ bin, macDir: this.macDir, phonePort: this.port!, fixed, lease: null, confirm: true, serverPid: this.d.serverPid ?? process.pid }, {
       onUrl: (url, restarted) => {
         if (!current || this.sup !== sup || !restarted) return;
         this.recordPid();
@@ -413,13 +492,13 @@ export class PhoneLink {
         this.d.setPublicOrigin(new URL(url).origin);
         this.emit('url', { url, restarted: true });
         // A quick restart is a new address: the phone signs in again from a new QR.
-        if (mode === 'quick') { try { this.d.notify('Hands-free: new address', 'The tunnel restarted. Show the new QR on your Mac to sign the phone in again.'); } catch { /* best-effort */ } }
+        if (mode === 'quick') { try { this.d.notify(this.words().newAddressTitle, this.words().newAddress); } catch { /* best-effort */ } }
       },
       onGiveUp: (why) => { if (current && this.sup === sup) this.lost(`the ${mode} tunnel gave up (${why})`); },
     });
     let url: string;
     try { url = (await sup.start()).url; }
-    catch (e) { try { await sup.stop(); } catch { /* gone */ } throw new MacModeError('mac_tunnel_failed', `The tunnel did not start: ${(e as Error).message}`); }
+    catch (e) { try { await sup.stop(); } catch { /* gone */ } throw Object.assign(new MacModeError('mac_tunnel_failed', `The tunnel did not start: ${(e as Error).message}`), { cause: e }); }
     const quick = { firstAskAfterMs: tunnel.QUICK_DNS_GRACE_MS, budgetMs: tunnel.QUICK_PROBE_BUDGET_MS };
     const probe = this.d.probe ?? ((u: string, n: string) => tunnel.probeReachable(u, n, { header: MAC_PROBE_HEADER, ...(mode === 'quick' ? quick : {}) }));
     if (!(await probe(url, this.nonce ?? '', { mode }))) {
@@ -437,6 +516,7 @@ export class PhoneLink {
     this.reason = transport === 'quick' ? reason : null;
     this.phase = 'up';
     this.lastErrorCode = null;
+    this.failure = null;
     this.lostNoticed = false;
     this.d.setPublicOrigin(new URL(url).origin);
     this.d.setHostMode?.(mode);
@@ -482,7 +562,7 @@ export class PhoneLink {
     this.phase = 'retrying';
     if (!this.lostNoticed) {
       this.lostNoticed = true;
-      try { this.d.notify('Telefon bağlantısı koptu', "dreamcontext kendiliğinden yeniden bağlanmayı deniyor; durum Mac'teki Eller serbest panelinde."); } catch { /* best-effort */ }
+      try { this.d.notify(this.words().linkLostTitle, this.words().linkLost); } catch { /* best-effort */ }
     }
     this.retryDelay = 0;
     this.scheduleRetry();
@@ -520,7 +600,7 @@ export class PhoneLink {
       try { await old?.stop(); } catch { /* gone */ }
       this.setUp(fixed.url, fixed.mode, fixed.transport, null);
       console.warn('[phone-link] the permanent address is open again; the quick tunnel stopped');
-      try { this.d.notify('Hands-free: permanent address back', `${new URL(fixed.url).hostname} works again. The temporary address is closed.`); } catch { /* best-effort */ }
+      try { this.d.notify(this.words().addressBackTitle, this.words().addressBack(new URL(fixed.url).hostname)); } catch { /* best-effort */ }
     });
   }
 

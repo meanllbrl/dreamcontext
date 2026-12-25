@@ -210,7 +210,7 @@ describe('the hook shows the take from the start of transcription', () => {
   });
   it('retry writes a kept copy out again as a new take', () => {
     const retry = capture.slice(capture.indexOf('const retry = useCallback'));
-    expect(retry).toContain('canRetryTake(a, !!maxMsRef.current)');
+    expect(retry).toContain('canRetryTake(a, phoneRef.current)');
     expect(retry).toContain('void upload(a.blob');
   });
 });

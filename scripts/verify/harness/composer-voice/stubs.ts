@@ -13,7 +13,8 @@ const params = new URLSearchParams(location.search);
 let perm = params.get('perm');
 const invokes: string[] = [];
 w.__invokes = invokes;
-w.__TAURI_INTERNALS__ = {
+// `?shell=mac`: the script brought its own shell (lib/mac-mic-shell.mjs), which records.
+if (params.get('shell') !== 'mac') w.__TAURI_INTERNALS__ = {
   invoke: async (cmd: string) => {
     invokes.push(cmd);
     if (perm && cmd === 'mic_permission') return perm;
@@ -24,7 +25,7 @@ w.__TAURI_INTERNALS__ = {
   transformCallback: () => 0,
   metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
 };
-w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+if (params.get('shell') !== 'mac') w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
 
 localStorage.setItem('dreamcontext-theme', params.get('theme') === 'light' ? 'light' : 'dark');
 if (params.has('readAloud')) localStorage.setItem('dreamcontext-read-aloud', params.get('readAloud') === '1' ? '1' : '0');
@@ -41,7 +42,7 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (!path.startsWith('/api/')) return realFetch(input, init);
   if (path.startsWith('/api/agent/voice/dictation')) return dictation(init?.method ?? 'GET');
   if (path.startsWith('/api/agent/voice/status')) {
-    return json({ pushToTalk: params.get('chord') ?? 'Shift+V', pushToTalkMode: 'hold', speech: true, speechRate: 1, key: true });
+    return json({ pushToTalk: params.get('chord') ?? 'Shift+V', pushToTalkMode: params.get('ptt') === 'toggle' ? 'toggle' : 'hold', speech: true, speechRate: 1, key: true });
   }
   if (path.startsWith('/api/agent/voice/tts')) { (w as { __tts: number }).__tts += 1; return new Response(null, { status: 204 }); }
   // `?stt=garbled`: the Mac could not understand the take twice (task sesli-giris-bozuk…), so
@@ -50,6 +51,9 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (path.startsWith('/api/agent/voice/stt') && params.get('stt') === 'garbled') {
     return json({ garbled: true, heard: 'Men bisverðir hens frímóðundæðin', take: `vt_${'0'.repeat(32)}`, ms: 2100, passes: 2, cue: { mime: 'audio/wav', b64: silentWav() } });
   }
+  // `?stt=words`: the words come at once, so a script sees where a take goes.
+  if (path.startsWith('/api/agent/voice/stt') && params.get('stt') === 'words') return json({ text: 'the spoken words' });
+  if (path.startsWith('/api/agent/drop')) return json({ path: '/tmp/dropped/one.png' });
   if (path.startsWith('/api/agent/voice/stt')) return new Promise<Response>(() => {});
   return json({});
 }) as typeof fetch;

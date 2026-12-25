@@ -12,6 +12,7 @@ import {
   type LearnContext,
   type LearnJudgeFn,
 } from '../../src/cli/commands/learn.js';
+import { setLiveOwnerLanguage } from '../../src/lib/super/owner-lang.js';
 import type { OwnerTurnLine } from '../../src/lib/owner-words.js';
 import type { RuleVerdict } from '../../src/lib/learn-judge.js';
 import { SLOT_HEADLINE, SLOT_QUOTE, SLOT_TEXT, SLOT_WHY } from '../../src/lib/learn-next-step.js';
@@ -27,6 +28,8 @@ import {
   visibleStores,
   type RuleView,
 } from '../../src/lib/rules-store.js';
+
+setLiveOwnerLanguage(() => 'Turkish'); // the owner these lines speak to
 
 /**
  * Plan kural-oneri-kok (owner 2026-12-04): an agent improves a rule in place with his words, a why and

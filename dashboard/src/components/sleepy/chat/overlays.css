@@ -451,7 +451,7 @@
 .chat-banner-empty-title { margin: 0; font-family: var(--font-family-display); font-size: var(--font-size-xl, 22px); color: var(--color-text); }
 .chat-banner-empty-sub { margin: 0; color: var(--color-text-tertiary); font-size: var(--font-size-sm, 13px); }
 /* The main Super stage's empty state (plan ilk-acilis C13): the title wraps to two lines, then
-   ellipsis; the chips are the stage's pill (`.super-event-line-toggle`) at body text size. */
+   ellipsis; the chips are the stage's pill (`.super-recap-card-toggle`) at body text size. */
 .chat-banner-empty--hero .chat-banner-empty-title {
   max-width: min(560px, 100%);
   display: -webkit-box;

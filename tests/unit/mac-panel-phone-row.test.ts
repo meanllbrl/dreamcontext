@@ -96,8 +96,14 @@ describe('the Telefon card (criterion 12)', () => {
     expect(bare).toContain('data-testid="hf-mac-phone-why">handsfree.mac.phoneRowTrying<');
   });
 
+  it('offers the one line to copy only when the server has one', () => {
+    const bad = { phase: 'retrying', url: null, mode: null, reason: 'tunnel_blocked', detail: 'dreamcontext 1 · x' };
+    expect(render({ phone: bad })).toContain('data-testid="hf-mac-copy-detail"');
+    expect(render()).not.toContain('hf-mac-copy-detail');
+  });
+
   it('every link reason has its line in both languages', () => {
-    for (const r of ['edge_unreachable', 'edge_full', 'banned', 'client_too_old', 'clock_skew', 'lease_budget', 'lease_unreachable', 'edge_error']) {
+    for (const r of ['edge_unreachable', 'edge_full', 'banned', 'client_too_old', 'clock_skew', 'lease_budget', 'lease_unreachable', 'edge_error', 'program_download', 'tunnel_blocked', 'tunnel_failed', 'listener_failed', 'slow']) {
       const key = `handsfree.mac.phoneRowReason.${r}`;
       expect(I18N.split(`'${key}':`).length - 1, key).toBe(2);
     }

@@ -182,6 +182,7 @@ export const ASSET_HEADERS_FILE = '/assets/*\n  X-Content-Type-Options: nosniff\
 export const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
 export const DOOR_PAGE_STYLE = [
+  '[hidden]{display:none!important}',
   ':root{color-scheme:light dark;--bg:#fff;--text:#292d34;--text2:#646464;--border:#e8e8e8;--bg2:#f6f7fa;--accent:#6647f0;--bad:#b91c1c}',
   '@media (prefers-color-scheme:dark){:root{--bg:#16171b;--text:#ececf1;--text2:#a1a1aa;--border:#2c2d33;--bg2:#1f2026;--accent:#8b74ff;--bad:#f87171}}',
   '*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text)}',
@@ -204,18 +205,65 @@ export const DOOR_PAGE_STYLE = [
  */
 export type DoorReferrer = 'no-referrer' | 'same-origin';
 
-export function doorPage(title: string, body: string, referrer: DoorReferrer = 'no-referrer'): string {
-  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
-    + `<meta name="referrer" content="${referrer}"><title>${escapeHtml(title)}</title><style>${DOOR_PAGE_STYLE}</style></head>`
-    + `<body><main>${body}</main><footer>dreamcontext canlı link</footer></body></html>`;
+/** The words every door page and the closed page need, per language. */
+export const DOOR_WORDS = {
+  en: {
+    footer: 'dreamcontext live link',
+    closedTitle: 'This share is closed',
+    closedLine: 'The person who sent the link closed the share, or the link was never valid. Ask them for a new link to see it again.',
+  },
+  tr: {
+    footer: 'dreamcontext canlı link',
+    closedTitle: 'Bu paylaşım kapandı',
+    closedLine: 'Linki gönderen kişi paylaşımı kapattı ya da link hiç geçerli değildi. Yeniden görmek için ondan yeni bir link iste.',
+  },
+} as const;
+
+export type DoorLang = keyof typeof DOOR_WORDS;
+
+/**
+ * The ONE language rule of every page a phone or a visitor opens, on the Mac and on the Worker:
+ * tr when the first language of `Accept-Language` is Turkish, else en. The header is untrusted
+ * input: it only ever chooses between two tables.
+ */
+export function langOf(acceptLanguage: unknown): DoorLang {
+  return /^tr\b/.test(String(acceptLanguage ?? '').trim().toLowerCase()) ? 'tr' : 'en';
 }
 
-export const CLOSED_TITLE = 'Bu paylaşım kapandı';
-export const CLOSED_BODY = `<h1>${CLOSED_TITLE}</h1><p class="sub">Linki gönderen kişi paylaşımı kapattı ya da link hiç geçerli değildi. Yeniden görmek için ondan yeni bir link iste.</p>`
-  + '<p class="en" lang="en">This share is closed, or the link was never valid. Ask the person who sent it for a new link.</p>';
+/** The Worker's offline copy: its password page and its bounce. */
+export const WORKER_WORDS = {
+  en: {
+    offline: 'The Mac is offline. Enter the password to see the last state of the board.',
+    password: 'Password',
+    open: 'Open',
+    opening: 'Opening',
+    openingHeading: 'Opening…',
+    tapIfNot: 'If it does not open, tap here.',
+    tooMany: 'Too many tries. Try again in a minute.',
+    wrong: 'Wrong password.',
+  },
+  tr: {
+    offline: 'Mac çevrimdışı; panonun son hâlini görmek için şifreyi gir.',
+    password: 'Şifre',
+    open: 'Aç',
+    opening: 'Açılıyor',
+    openingHeading: 'Açılıyor…',
+    tapIfNot: 'Açılmazsa buraya dokun.',
+    tooMany: 'Çok fazla deneme. Bir dakika sonra yeniden dene.',
+    wrong: 'Şifre yanlış.',
+  },
+} as const;
 
-/** The one closed page: unknown, wrong, expired and closed tokens all get it (no oracle). */
-export const closedPage = (): string => doorPage(CLOSED_TITLE, CLOSED_BODY);
+export function doorPage(title: string, body: string, referrer: DoorReferrer, lang: DoorLang): string {
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
+    + `<meta name="referrer" content="${referrer}"><title>${escapeHtml(title)}</title><style>${DOOR_PAGE_STYLE}</style></head>`
+    + `<body><main>${body}</main><footer>${DOOR_WORDS[lang].footer}</footer></body></html>`;
+}
+
+/** The closed page's body in one language (the Mac's doors). */
+export const closedBody = (lang: DoorLang): string => `<h1>${DOOR_WORDS[lang].closedTitle}</h1><p class="sub">${DOOR_WORDS[lang].closedLine}</p>`;
+
+export const closedPage = (lang: DoorLang): string => doorPage(DOOR_WORDS[lang].closedTitle, closedBody(lang), 'no-referrer', lang);
 
 // ─── client keys (the live door and the Worker limit the same way) ─────────
 

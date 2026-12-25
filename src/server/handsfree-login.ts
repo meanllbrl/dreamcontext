@@ -14,6 +14,7 @@ import { EDGE_ORIGIN } from '../lib/handsfree/mac/edge-contract.js';
 import { edgeOrigin } from '../lib/handsfree/mac/edge-client.js';
 import { readEdgeRecord } from '../lib/handsfree/mac/identity.js';
 import { sendError } from './middleware.js';
+import { pageLang, type PageLang } from './apps/widget-install-page.js';
 import { gzipBody } from './tunnel-gzip.js';
 import { MANIFEST_PATH, OFFLINE_PATH, SW_PATH, serviceWorkerSource, shortHash } from './handsfree-sw.js';
 import { HANDSFREE_DECOR_SVG, HANDSFREE_MARK_CSS, HANDSFREE_MARK_SVG } from './handsfree-mark.js';
@@ -29,25 +30,7 @@ import { HANDSFREE_DECOR_SVG, HANDSFREE_MARK_CSS, HANDSFREE_MARK_SVG } from './h
  * since it is cached once).
  */
 
-type Lang = 'en' | 'tr';
-
-/** The first of en/tr the client prefers (by q), default en. */
-export function pickLang(acceptLanguage: string | undefined): Lang {
-  const tags = String(acceptLanguage || '')
-    .split(',')
-    .map((part, i) => {
-      const [tag, ...params] = part.trim().toLowerCase().split(';');
-      const q = params.map((p) => /^\s*q=([0-9.]+)\s*$/.exec(p)?.[1]).find(Boolean);
-      return { tag: tag.trim(), q: q === undefined ? 1 : Number(q), i };
-    })
-    .filter((t) => t.tag && Number.isFinite(t.q) && t.q > 0)
-    .sort((a, b) => b.q - a.q || a.i - b.i);
-  for (const t of tags) {
-    if (t.tag === 'tr' || t.tag.startsWith('tr-')) return 'tr';
-    if (t.tag === 'en' || t.tag.startsWith('en-')) return 'en';
-  }
-  return 'en';
-}
+type Lang = PageLang;
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -188,7 +171,7 @@ function sendPage(res: ServerResponse, status: number, p: { html: string; csp: s
 
 // ─── Mac mode's login page (the phone listener) ─────────────────────────────
 
-const MAC_LOGIN_STRINGS = {
+export const MAC_LOGIN_STRINGS = {
   en: {
     title: 'Sign in · dreamcontext',
     eyebrow: 'Hands-free · dreamcontext',
@@ -455,7 +438,7 @@ const MAC_LOGIN_HEADERS = { 'Referrer-Policy': 'no-referrer', 'Cache-Control': '
  * logged.
  */
 function handleMacLogin(req: IncomingMessage, res: ServerResponse, url: URL): void {
-  const lang = pickLang(req.headers['accept-language']);
+  const lang = pageLang(req);
   const cookie = deviceCookieValue(req);
   if (cookie !== null && hasValidDeviceSession(req)) {
     res.writeHead(302, { Location: '/', ...MAC_LOGIN_HEADERS });
@@ -541,7 +524,7 @@ export function setMacPhoneSource(source: (() => MacPhonePayload) | null): void 
 
 // ─── Offline page ───────────────────────────────────────────────────────────
 
-const OFFLINE_STRINGS = {
+export const OFFLINE_STRINGS = {
   en: {
     title: 'Your Mac cannot be reached · dreamcontext',
     eyebrow: 'Hands-free · dreamcontext',
@@ -657,7 +640,7 @@ export const OFFLINE_LAST_WAKE_KEY = 'dc-hf-last-wake';
 const OFFLINE_JS = `(function(){
   var d=JSON.parse(document.getElementById('dc-data').textContent);
   var langs=(navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||'en']);
-  var lang='en';for(var i=0;i<langs.length;i++){var l=String(langs[i]).toLowerCase();if(l==='tr'||l.indexOf('tr-')===0){lang='tr';break;}if(l==='en'||l.indexOf('en-')===0){break;}}
+  var lang=/^tr\\b/i.test(String(langs[0]))?'tr':'en';
   var s=d.strings[lang];document.documentElement.lang=lang;document.title=s.title;
   function $(id){return document.getElementById(id);}
   var h=$('h'),lead=$('lead'),st=$('st'),card=$('card'),cardp=$('cardp'),why=$('why'),cf=$('cf'),tx=$('tx'),sendB=$('send'),to=$('to'),toT=$('tot'),bub=$('bub'),bt=$('bt'),wakeB=$('wake'),prog=$('prog'),retry=$('retry');

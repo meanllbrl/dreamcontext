@@ -138,6 +138,19 @@ export function readCloudflaredFromTgz(tgz: Buffer): Buffer {
   return found;
 }
 
+/** A download with no byte for this long has stopped; the caller fails and tries again later. */
+export const DOWNLOAD_STALL_MS = 20_000;
+
+/** The tunnel program could not be had (download, checksum, disk): `cause` says why. */
+export class TunnelProgramError extends Error {
+  constructor(cause: unknown) { super((cause as Error)?.message ?? String(cause), { cause }); this.name = 'TunnelProgramError'; }
+}
+
+/** cloudflared runs, but this network lets it out over neither UDP nor TCP (port 7844). */
+export class TunnelBlockedError extends Error {
+  constructor(message: string) { super(message); this.name = 'TunnelBlockedError'; }
+}
+
 export interface EnsureOptions {
   home?: string;
   pins?: CloudflaredPins;
@@ -148,6 +161,8 @@ export interface EnsureOptions {
   /** This caller stops waiting (a share closed while starting). The download goes on while another
    *  caller still waits for it. */
   signal?: AbortSignal;
+  /** Give up when the server sends nothing for this long ({@link DOWNLOAD_STALL_MS}; tests). */
+  stallMs?: number;
   /** The download's own deadline, set by the caller that starts it (a share: 120 s). None = none. */
   deadlineMs?: number;
 }
@@ -226,7 +241,7 @@ async function ensureCloudflaredOnce(o: EnsureOptions & { home: string; pins: Cl
     const archive = join(tmp, pin.asset);
     const base = o.baseOverride ?? pins.base;
     await downloadVerified(new URL(pin.asset, base).toString(), {
-      sha256: pin.sha256, maxBytes: pin.size + 1024 * 1024, dest: archive, fetchImpl: o.fetchImpl, signal,
+      sha256: pin.sha256, maxBytes: pin.size + 1024 * 1024, dest: archive, fetchImpl: o.fetchImpl, signal, stallMs: o.stallMs ?? DOWNLOAD_STALL_MS,
       allowLoopback: !!o.baseOverride && /^http:\/\/127\.0\.0\.1[:/]/.test(o.baseOverride),
     });
     const bytes = readCloudflaredFromTgz(readFileSync(archive));
@@ -386,6 +401,8 @@ export interface StartTunnelOptions {
   lease?: LeaseTunnelOptions | null;
   spawnImpl?: SpawnImpl;
   timeoutMs?: number;
+  /** Quick tunnel: resolve once it is CONNECTED, not when its URL is printed (see {@link startChild}). */
+  confirm?: boolean;
 }
 
 /**
@@ -396,15 +413,50 @@ export interface StartTunnelOptions {
 export async function startTunnel(o: StartTunnelOptions): Promise<RunningTunnel> {
   const fixed = o.fixed ?? null;
   const lease = fixed ? null : o.lease ?? null;
-  if (!fixed && !lease) return startQuickTunnel({ bin: o.bin, dir: o.macDir, port: o.phonePort, home: o.home, spawnImpl: o.spawnImpl, timeoutMs: o.timeoutMs });
+  if (!fixed && !lease) return startQuickTunnel({ bin: o.bin, dir: o.macDir, port: o.phonePort, home: o.home, spawnImpl: o.spawnImpl, timeoutMs: o.timeoutMs, confirm: o.confirm });
   const home = o.home ?? join(o.macDir, 'cf-home');
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const named = lease ? { hostname: lease.hostname, tunnelId: lease.tunnelId, name: 'lease' } : fixed!;
   if (lease && (!isValidHostname(lease.hostname) || !/^[0-9a-f-]{36}$/.test(lease.tunnelId))) return Promise.reject(new Error('invalid lease'));
   const config = lease ? lease.configFile : writeFixedConfig(o.macDir, fixed!, o.phonePort);
-  const args = ['tunnel', '--no-autoupdate', '--config', config, 'run', named.tunnelId];
-  const child = (o.spawnImpl ?? defaultSpawn)(o.bin, args, { env: cloudflaredEnv(home), cwd: o.macDir });
-  return awaitTunnelUrl(child, named, o.timeoutMs ?? 30_000, undefined, lease ? 'lease' : 'fixed');
+  const spawnIt = (extra: string[]): ChildProcess => (o.spawnImpl ?? defaultSpawn)(o.bin, ['tunnel', '--no-autoupdate', '--config', config, ...extra, 'run', named.tunnelId], { env: cloudflaredEnv(home), cwd: o.macDir });
+  return startChild(spawnIt, (child, quic) => awaitTunnelUrl(child, named, o.timeoutMs ?? 30_000, undefined, lease ? 'lease' : 'fixed', { quic }));
+}
+
+/** cloudflared's line for one failed try over UDP, about one every 5 s. */
+const QUIC_FAIL_RE = /Failed to dial a quic connection/g;
+/** This many failed tries over UDP, with none that worked, and the tunnel starts again over TCP. */
+export const QUIC_FAILS_BEFORE_TCP = 2;
+/** After UDP failed, every start goes over TCP for this long (then UDP, the faster way, is tried again). */
+export const TCP_PREFERRED_MS = 30 * 60_000;
+let tcpUntil = 0;
+/** Tests: forget what the last network was like. */
+export function forgetNetworkForTests(): void { tcpUntil = 0; }
+
+/** Internal: this start got nowhere over UDP. */
+class QuicFailedError extends Error {}
+
+/**
+ * One start, over UDP (QUIC) first and over TCP (http2) when the network drops UDP. cloudflared was
+ * measured asking over UDP for 50 s and more on such a network (2026-12-24, 2026.10.1) while the
+ * same tunnel over TCP got through in one second; we stop it after 30 s, so it never connected
+ * there, on any retry. A network that lets neither out is a {@link TunnelBlockedError}.
+ */
+async function startChild(spawnIt: (extra: string[]) => ChildProcess, wait: (child: ChildProcess, quic: boolean) => Promise<RunningTunnel>): Promise<RunningTunnel> {
+  if (Date.now() >= tcpUntil) {
+    try { return await wait(spawnIt([]), true); }
+    catch (e) { if (!(e instanceof QuicFailedError)) throw e; }
+  }
+  try {
+    const run = await wait(spawnIt(['--protocol', 'http2']), false);
+    tcpUntil = Date.now() + TCP_PREFERRED_MS;
+    return run;
+  } catch (e) {
+    tcpUntil = 0;
+    const msg = (e as Error).message;
+    if (msg === 'lease_reaped' || msg === 'aborted') throw e;
+    throw new TunnelBlockedError(`no way out over UDP or TCP (${msg})`);
+  }
 }
 
 /**
@@ -427,6 +479,9 @@ export interface QuickTunnelOptions {
   signal?: AbortSignal;
   /** Called right after the spawn, before any URL: the caller starts its watchdog here. */
   onSpawn?: (child: ChildProcess) => void;
+  /** Resolve once the tunnel is connected, going over TCP when UDP is dropped. A share does not
+   *  ask for it: it watches one child from its spawn. */
+  confirm?: boolean;
 }
 
 /**
@@ -439,15 +494,22 @@ export async function startQuickTunnel(o: QuickTunnelOptions): Promise<RunningTu
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const args = ['tunnel', '--no-autoupdate', '--config', writeQuickConfig(o.dir), '--url', `http://127.0.0.1:${o.port}`];
   if (o.signal?.aborted) return Promise.reject(new Error('aborted'));
-  const child = (o.spawnImpl ?? defaultSpawn)(o.bin, args, { env: cloudflaredEnv(home), cwd: o.dir });
-  try { o.onSpawn?.(child); } catch { /* the caller's own bookkeeping */ }
-  return awaitTunnelUrl(child, null, o.timeoutMs ?? 30_000, o.signal);
+  const spawnIt = (extra: string[]): ChildProcess => {
+    const child = (o.spawnImpl ?? defaultSpawn)(o.bin, [...args, ...extra], { env: cloudflaredEnv(home), cwd: o.dir });
+    try { o.onSpawn?.(child); } catch { /* the caller's own bookkeeping */ }
+    return child;
+  };
+  const ms = o.timeoutMs ?? 30_000;
+  if (o.confirm) return startChild(spawnIt, (child, quic) => awaitTunnelUrl(child, null, ms, o.signal, 'fixed', { quic, confirm: true }));
+  return awaitTunnelUrl(spawnIt(Date.now() < tcpUntil ? ['--protocol', 'http2'] : []), null, ms, o.signal);
 }
 
-function awaitTunnelUrl(child: ChildProcess, fixed: FixedTunnelRecord | null, timeoutMs: number, signal?: AbortSignal, namedMode: 'fixed' | 'lease' = 'fixed'): Promise<RunningTunnel> {
+function awaitTunnelUrl(child: ChildProcess, fixed: FixedTunnelRecord | null, timeoutMs: number, signal?: AbortSignal, namedMode: 'fixed' | 'lease' = 'fixed', how: { quic?: boolean; confirm?: boolean } = {}): Promise<RunningTunnel> {
   return new Promise<RunningTunnel>((resolveRun, reject) => {
     let settled = false;
     let buf = '';
+    let quickUrl: string | null = null;
+    let quicFails = 0;
     const done = (err: Error | null, url?: string): void => {
       if (settled) return;
       settled = true;
@@ -462,20 +524,30 @@ function awaitTunnelUrl(child: ChildProcess, fixed: FixedTunnelRecord | null, ti
     };
     const onData = (d: Buffer): void => {
       if (settled) return;
-      buf = (buf + d.toString('utf8')).slice(-16_384);
+      const text = d.toString('utf8');
+      buf = (buf + text).slice(-16_384);
+      if (how.quic) {
+        quicFails += (text.match(QUIC_FAIL_RE) ?? []).length;
+        if (quicFails >= QUIC_FAILS_BEFORE_TCP && !/Registered tunnel connection/i.test(buf)) { done(new QuicFailedError('UDP did not get out')); return; }
+      }
       if (fixed) {
         if (/Registered tunnel connection/i.test(buf)) done(null, `https://${fixed.hostname}`);
         else if (namedMode === 'lease' && REAPED_TUNNEL_RE.test(buf)) done(new Error('lease_reaped'));
         return;
       }
       const m = QUICK_URL_RE.exec(buf);
-      if (m && !/api\.trycloudflare\.com/.test(m[0])) done(null, m[0]);
+      if (m && !/api\.trycloudflare\.com/.test(m[0])) quickUrl = m[0];
+      if (quickUrl && (!how.confirm || /Registered tunnel connection/i.test(buf))) done(null, quickUrl);
     };
     child.stdout?.on('data', onData);
     child.stderr?.on('data', onData);
     child.once('error', (e) => done(e));
     child.once('exit', (code) => done(new Error(`cloudflared exited early (${code})`)));
-    const timer = setTimeout(() => done(new Error('cloudflared did not report a URL in time')), timeoutMs);
+    const timer = setTimeout(() => {
+      if (quicFails) done(new QuicFailedError('UDP did not get out'));
+      else if (quickUrl) done(null, quickUrl); // the caller's own probe decides
+      else done(new Error('cloudflared did not report a URL in time'));
+    }, timeoutMs);
     const onAbort = (): void => done(new Error('aborted'));
     signal?.addEventListener('abort', onAbort, { once: true });
   });
@@ -505,6 +577,8 @@ export async function zoneServers(hostname: string, q: ZoneQuery): Promise<strin
 /** No answer from a stage within this → the next stage. Short, so the system resolver is reached
  *  even where port 53 to anything but the network's own resolver is dropped. */
 export const DNS_STAGE_MS = 1500;
+/** The system resolver's share of one ask. */
+const SYSTEM_DNS_MS = 5_000;
 /** A zone whose servers did not answer is skipped for this long (no 3-stage cost per attempt). */
 const ZONE_UNREACHABLE_MS = 60_000;
 
@@ -569,7 +643,11 @@ export async function resolveFreshName(hostname: string, st: FreshDnsStages = re
   }
   const pub = await within(st.at(PUBLIC_RESOLVERS, hostname), ms, 'ETIMEOUT');
   if (Array.isArray(pub) && pub.length) return pub[0];
-  return st.system(hostname);
+  // The Mac's own resolver has no timer of its own: a network that swallows the question must not
+  // hold the probe past its budget.
+  const sys = await within(st.system(hostname).catch((e: NodeJS.ErrnoException) => e), SYSTEM_DNS_MS, null);
+  if (typeof sys === 'string') return sys;
+  throw sys ?? Object.assign(new Error(`no answer for ${hostname}`), { code: 'ETIMEOUT' });
 }
 
 /**
