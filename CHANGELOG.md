@@ -2,6 +2,12 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.23] - 2026-12-25
+
+Local build: nothing changes in the app; a new version reaches you sooner after it is approved.
+
+- **Releases are faster.** The checks a version needs now start by themselves when it is installed on the maker's Mac, not when it is published, and a release is tested once on GitHub.
+
 ## [0.50.22] - 2026-12-25
 
 Stable release: an App with a see-through logo keeps a readable icon on the iPhone home screen.
