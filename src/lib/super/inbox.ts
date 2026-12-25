@@ -2887,7 +2887,13 @@ async function queueHeldPool(key: string, s: SuperState): Promise<void> {
   if (!s.enabled || !s.session || !s.member || !heldPoolRows(s).length || memberBlocked(rootOf(key), s.member)) return;
   let added = false;
   await writeSuper(key, (d) => {
-    if (!d.enabled || !d.session || d.queue.some((q) => q.kind === 'pool' && q.state !== 'done')) return;
+    if (!d.enabled || !d.session) return;
+    const open = d.queue.find((q) => q.kind === 'pool' && q.state !== 'done');
+    if (open) {
+      // Delivered into a turn a dead server never closed: no turn owns it now, so it goes again.
+      if (open.state === 'delivered') { open.state = 'pending'; delete open.batch; added = true; }
+      return;
+    }
     d.queue.push({ id: newQueueId(), sessionId: d.session, kind: 'pool', state: 'pending', createdAt: Date.now() });
     countEvent(d);
     added = true;
@@ -3172,7 +3178,7 @@ function requestItemLines(vault: string, item: SuperQueueItem): string[] {
 }
 
 /** The member's instructions for one request or reply turn: in full, never the one-line rule. */
-export const REQUEST_LAST_LINE = `This is work the Super Agent gave you (main Super), not the owner's: it is shown on your stage as "${REQUEST_FROM}". Do it through your children when it is real work (\`super delegate --for <item>\`, passing any model= and effort= above to them; at most two at once, more wait in your pool), and answer in text as you go. A question about it goes to the Super Agent (\`super ask --for <item>\`), never the owner. When it is finished, close it: \`dreamcontext super team done <item> "<the result in a few lines>"\`, its result ending with two lines: \`Where: draft | test | live | device\` and \`Unchecked: <what you did not look at, or none>\`.`;
+export const REQUEST_LAST_LINE = `This is work the Super Agent gave you (main Super), not the owner's: it is shown on your stage as "${REQUEST_FROM}". Do it through your children when it is real work (\`super delegate --for <item>\`, passing any model= and effort= above to them; start each at once: you have no child limit of your own), and answer in text as you go. A question about it goes to the Super Agent (\`super ask --for <item>\`), never the owner. When it is finished, close it: \`dreamcontext super team done <item> "<the result in a few lines>"\`, its result ending with two lines: \`Where: draft | test | live | device\` and \`Unchecked: <what you did not look at, or none>\`.`;
 export const CANCEL_LAST_LINE = `The Super Agent cancelled that request: it is closed. Stop its work now (\`super end\` each child you opened for it), start nothing more for it and do not \`team done\` it. When something it did matters to the Super Agent (a change already made, a send already gone), tell it with \`super team tell "<what>"\`.`;
 export const REPLY_LAST_LINE = `The Super Agent answered your question about its request. Go on with that request (its item is named in your question), and close it with \`dreamcontext super team done <item> "<result>"\` when it is finished.`;
 /** A reply whose part a child of the Super Agent still does (`team answer --after`, uye-bekleme-haber). */

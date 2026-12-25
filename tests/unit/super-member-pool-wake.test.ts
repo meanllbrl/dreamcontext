@@ -15,14 +15,14 @@ vi.hoisted(() => {
   process.env.HOME = mkdtempSync(`${tmpdir()}/super-pool-wake-home-`);
 });
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, superRecordPath } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperPoolItem } from '../../src/lib/super/types.js';
 import {
-  POOL_LINE, _resetSuperInbox, _superInboxDrained, setMemberGateForTest, setSuperWaker, startSuperInbox, superBatchText, wakeCause,
+  POOL_LINE, REQUEST_LAST_LINE, _resetSuperInbox, _superInboxDrained, setMemberGateForTest, setSuperWaker, startSuperInbox, superBatchText, wakeCause,
 } from '../../src/lib/super/inbox.js';
 import { createAgent } from '../../src/lib/agents/store.js';
 
@@ -74,6 +74,25 @@ describe('a member\'s held pool jobs after a restart', () => {
     // Nothing held left: the event is moot and wakes nobody.
     expect(wakeCause({ ...s, pool: [job('p-later')] })).toBeNull();
     expect((await readSuperState(root)).queue.filter((q) => q.kind === 'pool')).toEqual([]);
+  });
+
+  it('an event a dead server left delivered goes again, never stranded', async () => {
+    writeMember([job('p-held', { held: true })]);
+    await boot();
+    const file = superRecordPath(root, 'm:rota');
+    const raw = JSON.parse(readFileSync(file, 'utf-8'));
+    for (const q of raw.queue) { q.state = 'delivered'; q.batch = 'b-dead'; }
+    writeFileSync(file, JSON.stringify(raw));
+    await boot();
+    const events = (await rota()).queue.filter((q) => q.kind === 'pool');
+    expect(events).toHaveLength(1);
+    expect(events[0].state).toBe('pending');
+    expect(events[0].batch).toBeUndefined();
+  });
+
+  it('the request turn main sends a member names no cap of two', () => {
+    expect(REQUEST_LAST_LINE).not.toContain('at most two');
+    expect(REQUEST_LAST_LINE).toContain('no child limit of your own');
   });
 
   it('no held job, or a member that may not run: no event', async () => {

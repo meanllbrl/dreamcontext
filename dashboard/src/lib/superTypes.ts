@@ -650,7 +650,7 @@ export function parseSuperId(raw: unknown): SuperId | null {
 /** Whose work a member Super's turn, child or question is (MIRROR of src/lib/super/types.ts). */
 export type SuperWorkOrigin = 'owner' | 'routine' | `main:${string}`;
 
-/** A member's Super: at most two live children; the vault-wide ceiling over every super. */
+/** The vault-wide ceiling over every super's live children; a member has no cap of its own. */
 export const MAX_VAULT_LIVE_CHILDREN = 15;
 
 /** One member in `GET /api/agent/sessions?summary=1` `members` (plan-r10 1, 1f; MIRROR of
