@@ -2,7 +2,7 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
-## [0.50.29] - 2026-12-26
+## [0.50.29] - 2026-12-25
 
 Local build: Threads no longer asks you for a yes, and after the app's server crashes your chats go on by themselves.
 
