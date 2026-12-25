@@ -260,9 +260,11 @@ describe('whose turn it is', () => {
     expect(src).toMatch(/const ownerProof = serverWritten \? null : settleOwnerTurnSource\(source, /);
     expect(src).toMatch(/superTurnWho\(chatRegistryId, \{\s+proof: ownerProof\?\.writes === true, midTurn, roomRequest: tgSource === 'room-request', ownFiles: tg\.entry\?\.ownFiles === true, data: hisData,/);
     expect(src).toMatch(/continues: serverContinue, serverWritten,/);
-    expect(src).toMatch(/noteSlackAsOwner\(ledgerKeys\(\), ownerProof\?\.writes \? ownerProof\.own : null\)/);
+    // The Slack connector goes by the same proof, and by the same record of whose turn it is.
+    expect(src).toMatch(/noteSlackAsOwner\(ledgerKeys\(\), \{\s+own: ownerProof\?\.writes \? ownerProof\.own : null,\s+turn: isSuper \? superOwnerMsgEntry\(chatRegistryId\)\?\.own === true : ownerProof\?\.writes === true,/);
+    expect(src.indexOf('noteSuperOwnerMsg(chatRegistryId, own, own ?')).toBeLessThan(src.indexOf('own: ownerProof?.writes ? ownerProof.own : null,'));
     // A turn the server opens from the inbox takes the mark away before it is written.
-    expect(src).toMatch(/noteSlackAsOwner\(ledgerKeys\(\), null\);\n\s+const wrote = writeStdin\(/);
+    expect(src).toMatch(/noteSlackAsOwner\(ledgerKeys\(\), \{ own: null, turn: false \}\);\n\s+const wrote = writeStdin\(/);
   });
 });
 

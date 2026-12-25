@@ -1,16 +1,23 @@
 /**
- * Sending in the owner's name (owner 2026-12-23): the owner's own Slack connector (an MCP tool)
- * writes from the OWNER's account. An agent that has its own Slack app reached for it to post to
- * another channel, and the message went out in the owner's name. So a connector call that writes is
- * stopped before it runs, unless the owner asked for their own name in their own words.
+ * Sending in the owner's name (owner 2026-12-23, loosened 2026-12-25): the owner's own Slack
+ * connector (an MCP tool) writes from the OWNER's account. An agent that has its own Slack app once
+ * reached for it to post to another channel, and the message went out in the owner's name although
+ * they had not wanted that. So the PreToolUse gate asks here before a connector call that writes.
  *
- * What counts as those words is never the agent's claim: the server reads every turn of a chat, and
- * only text it proved the owner typed (`settleOwnerTurnSource`, the owner-words check) that asks for
- * their own name leaves the mark below for that conversation. Any other turn (somebody else's
- * request, a server turn, the owner's next message about something else) takes it away. A routine's
- * run has no such turn: its approved prompt is read the same way ({@link SLACK_AS_OWNER_ENV}).
+ * Facts first, words second:
+ *  1. Whose turn it is. The server reads every turn of a chat and notes whether it proved the owner
+ *     typed it (the same proof as `super room post`). In any other turn (somebody else's request, a
+ *     server turn, a job's result) nothing goes, whatever was said before.
+ *  2. Where it goes. A direct message to a person has no other way out (the agent's app cannot write
+ *     there), so in the owner's turn it goes with no special wording. Everything else is a channel.
+ *  3. A channel post goes in their name when they want that: said in any ordinary wording, or a plain
+ *     yes after the agent said it goes from their account. It holds for that conversation; said for
+ *     good ("hep", "always") it holds for the project. Their latest word wins, and a no closes both.
  *
- * Light: the PreToolUse gate loads this on every call. No store, no network.
+ * A child has only its own chat: it opens when the owner types there, never by its brief. A routine's
+ * run has no turn of the owner's: its approved prompt is read instead ({@link SLACK_AS_OWNER_ENV}).
+ *
+ * Light: the PreToolUse gate loads this on every call. No network.
  */
 import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -19,73 +26,182 @@ import { foldTr } from '../model-facts.js';
 
 /** Set by the runner on a routine whose approved prompt asks for the owner's own name. */
 export const SLACK_AS_OWNER_ENV = 'DREAMCONTEXT_SLACK_AS_OWNER';
-/** `~/.dreamcontext/<this>/<conversation>.json`: an owner store, no agent may write it (`member-file-guard.ts`). */
+/** `~/.dreamcontext/<this>/`: an owner store, no agent may write it (`member-file-guard.ts`). */
 export const SLACK_AS_OWNER_DIR = 'slack-as-owner';
-/** The mark dies with the next turn; this only bounds one long turn (and a server that stopped). */
+/** The owner's turn ends with the next turn; this only bounds one long turn (and a server that stopped). */
 export const SLACK_AS_OWNER_MS = 2 * 60 * 60 * 1000;
 const KEY_RE = /^[A-Za-z0-9_-]{6,80}$/;
 
-const OWN_NAME_TR = new RegExp([
-  String.raw`\b(?:benim|kendi) (?:slack )?(?:adima|adimla|adimdan|ismimle|ismimden|hesabimdan|hesabimla|agzimdan)\b`,
-  String.raw`\b(?:adimla|adima|hesabimdan|benden) (?:gonder|yaz|at|yolla|paylas|ilet|gitsin)`,
-  String.raw`\bben (?:yazmisim|gondermisim|atmisim) gibi\b`,
+// ─── What the words say ───────────────────────────────────────────────────────
+
+/** The owner's own name or account, as the owner says it. */
+const MINE = new RegExp([
+  String.raw`\b(?:benim|kendi) (?:slack )?(?:adima|adimla|adimdan|ismimle|ismimden|hesabimi|agzimdan)\b|\b(?:hesabimdan|hesabimla|ismimle)\b`,
+  String.raw`(?<!\b(?:her|ilk|son|bir|bu) )\b(?:adimla|adima|benden) (?=gonder|yaz|at|yolla|paylas|ilet|gitsin)|\bben (?:yazmisim|gondermisim|atmisim) gibi\b`,
+  String.raw`\b(?:as me|as myself|on my behalf|(?:in|under|with|use) my (?:own )?name|(?:from|with|using|use|through|via) my (?:own )?(?:slack account|slack|account))\b`,
 ].join('|'));
-const OWN_NAME_EN = /\b(?:as me|as myself|on my behalf|(?:in|under|with) my (?:own )?name|(?:from|with|using) my (?:own )?(?:slack )?account)\b/;
-/** The sentence sends something: "toplantıya benim adıma Can katılacak" or "same role as me" does not. */
-const SENDS_RE = /\b(?:gonder|yaz(?!il)|yolla|paylas|ilet(?!is)|duyur|cevapla|git(?:sin|meli)|send|post|write|message|reply|share|schedule|publish|dm\b)/;
-/** Turkish "at" (send) is also an English word, so it counts only beside the Turkish patterns. */
-const AT_RE = /\bat(?:ar|arsin|sana|ip|iver|abilir)?\b/;
-/** The same words said to forbid it, to ask about it, or to complain that it happened. */
-const NOT_ASKING_RE = new RegExp([
-  String.raw`\b(?:degil|sakin|asla|yerine|olmasin|olmadan|neden|niye|nicin|mi|mu)\b`,
-  String.raw`\b(?:gonder|yaz|at|yolla|paylas|ilet|git|kullan)(?:il|in)?m(?:a|e|asin|esin|ayin|eyin|iyor|uyor)\b`,
-  String.raw`\b(?:gitti|gitmis|gidiyor|gonderdin|gondermis|gonderilmis|yazdin|yazmissin|attin|atmissin|yolladin)\b`,
-  String.raw`\b(?:not|never|don'?t|no longer|without|instead|why|did|was|went|sent|posted|wrote)\b`,
+/** The same, as an agent says it to the owner: "senin hesabından", "from your account". */
+const YOURS = /\b(?:senin|sizin) (?:kendi )?(?:slack )?(?:ad|ism|hesab)in(?:iz)?(?:a|la|le|dan|den)\b|\bin your (?:own )?name\b|\b(?:from|with|using) your (?:own )?(?:slack account|slack|account)\b/;
+/** The agent's own name or app, as the owner says it to the agent, and as the agent says it. */
+const THEIR_APP = /\bkendi (?:slack )?(?:(?:ad|ism|hesab)in|uygulaman)(?:iz)?(?:a|la|le|dan|den)\b|\bas yourself\b|\bin your own name\b|\b(?:from|with|as) (?:your own (?:account|app|bot)|your (?:app|bot)|the bot)\b/;
+const MY_APP = /\bkendi (?:slack )?(?:(?:ad|ism|hesab)im|uygulamam)(?:a|la|le|dan|den)\b|\bas myself\b|\bin my own name\b|\b(?:from|with|as) my (?:own )?(?:slack )?(?:account|app|bot)\b/;
+
+/** The sentence sends something: "toplantıya benim adıma Can katılacak", "the same role as me" do not. */
+const SENDS = /\b(?:gonder|yaz|yolla|paylas|ilet(?!is)|duyur|cevapla|git(?:sin|me)|send|post|writ|messag|reply|share|schedul|publish|dm\b|slack)|\bat(?:ar|arsin|sana|ip|iver|abilir|ma|mayin|masin)?\b(?! (?:work|the|a)\b)/;
+/** What may stand beside the name when it is the whole answer: "evet, benim adımla olsun". */
+const FILLER = /\b(?:evet|tamam|olur|olsun|hep|her zaman|lutfen|yes|ok|always|please)\b|[^\w]/g;
+const NO = new RegExp([
+  String.raw`\b(?:gonder|yaz|at|yolla|paylas|ilet|git|kullan|yap|ol)(?:il|in)?m(?:[ae](?:sin\w*|yin\w*|y[ae]c\w*|z\w*)?|[iu]yor\w*)\b`,
+  String.raw`m[ae]y[iu] (?:birak|kes|durdur|kapat)|m[ae]kten vazgec|m[ae]ktan vazgec|\bgerek yok\b|\bistemiyorum\b`,
+  // "not" is also a note in Turkish ("benim adıma not yaz").
+  String.raw`\b(?:never|don'?t|no longer|without|stop|instead of|not (?=in|from|as|to|send|post|under|with|use|on))\b`,
 ].join('|'));
+/** Turkish puts these behind what they refuse: "benim adımla değil", never "onunla değil benim adımla". */
+const NO_BEHIND = /^(?: ?\S+){0,3}? ?\b(?:degil|yerine)\b/;
+/** Told as something that happened, and asked about. */
+const PAST = /\b(?:git|gonder|gonderil|yaz|yazil|at|atil|yolla|paylas)(?:[td][iu](?:n|niz|m|k)?|m[iu]s(?:sin|siniz|ler)?|iyor(?:sun|lar)?)\b|\b(?:did|was|were|went|sent|posted|wrote)\b/;
+const ASKED = /\b(?:neden|niye|nicin|mi|mu|why)\b/;
+const LASTING = /\b(?:hep|her zaman|daima|surekli|bundan (?:sonra|boyle)|artik|bir daha|asla|always|from now on|every time|never|any ?more|no longer)\b/;
+
+/** `yes`: in the owner's name; `own`: under the agent's own; `no`: never in the owner's name. */
+export type OwnNameWord = 'yes' | 'own' | 'no';
+export interface OwnNameSaid { word: OwnNameWord; lasting: boolean }
+
+const plain = (s: string): string => foldTr(s).replace(/[’`]/g, "'").replace(/\s+/g, ' ').trim();
+const sentencesOf = (text: string): string[] => text.split(/\n|(?<=[.!?;])\s+/).map(plain).filter(Boolean);
+/** The owner's own lines: a quoted line or a pasted block is somebody's text, not their wish. */
+const typedOnly = (text: string): string => text.replace(/<pasted_content\b[\s\S]*?(?:<\/pasted_content[^>]*>|$)/gi, '\n').replace(/```[\s\S]*?(?:```|$)/g, '\n').replace(/^\s*>.*$/gm, '');
+const refused = (s: string, name: RegExp): boolean => {
+  const m = name.exec(s);
+  return NO.test(s) || (!!m && NO_BEHIND.test(s.slice(m.index + m[0].length)));
+};
+
+/** One sentence of the owner's about their own name: a wish, a no, `told` (a complaint, a question), or null. */
+function wordIn(sentence: string): 'yes' | 'no' | 'told' | null {
+  let out: 'yes' | 'told' | null = null;
+  for (const clause of sentence.split(/[,:]| (?:ama|fakat|but) /)) {
+    if (!MINE.test(clause)) continue;
+    // A clause with no verb of its own takes the sentence around it: "Fatih'e yaz, benim adımla".
+    const s = SENDS.test(clause) || refused(clause, MINE) ? clause : sentence;
+    if (PAST.test(s) || ASKED.test(s)) out ??= 'told';
+    else if (refused(s, MINE)) return 'no';
+    else if (SENDS.test(s) || s.replace(MINE, '').replace(FILLER, '') === '') out = 'yes';
+  }
+  return out;
+}
+
+/** What these words say about the owner's own name on Slack, or null when they say nothing. A no wins. */
+export function ownNameSaid(text: string): OwnNameSaid | null {
+  const all = sentencesOf(typedOnly(text)).map((s) => ({ s, word: wordIn(s) }));
+  const as = (word: OwnNameWord, from: typeof all): OwnNameSaid | null => (from.length ? { word, lasting: from.some((r) => LASTING.test(r.s)) } : null);
+  return as('no', all.filter((r) => r.word === 'no'))
+    ?? as('yes', all.filter((r) => r.word === 'yes'))
+    // "Neden benim adımla gitti? Bir daha olmasın."
+    ?? (all.some((r) => r.word === 'told') ? as('no', all.filter((r) => r.word === null && NO.test(r.s))) : null)
+    ?? (all.some(({ s }) => THEIR_APP.test(s) && SENDS.test(s) && !NO.test(s) && !PAST.test(s)) ? { word: 'own', lasting: false } : null);
+}
 
 /** Do these words ask for a message in the owner's own name or from their own account? */
-export function asksOwnName(text: string): boolean {
-  return text.split(/\n|(?<=[.!?;])\s+/).some((s) => {
-    const f = foldTr(s).replace(/[’`]/g, "'").replace(/\s+/g, ' ');
-    const asks = OWN_NAME_TR.test(f) ? SENDS_RE.test(f) || AT_RE.test(f) : OWN_NAME_EN.test(f) && SENDS_RE.test(f);
-    return asks && !NOT_ASKING_RE.test(f);
-  });
+export const asksOwnName = (text: string): boolean => ownNameSaid(text)?.word === 'yes';
+
+/** A bare go-ahead ("evet, gönder") or a bare no: it answers what the agent said last. */
+const GO_RE = /^(?:evet|tamam|olur|aynen|onayliyorum|ok|okay|yes|yep|sure|go|go ahead|send|send it|gonder|yolla|yaz|at|yap)(?:[\s,.!]+(?:evet|tamam|olur|gonder|gonderebilirsin|yazabilirsin|yolla|yaz|at|yap|gitsin|hemen|lutfen|send|send it|go|go ahead|please))*[\s.!]*$/;
+const STOP_RE = /^(?:hayir|yok|olmaz|dur|vazgec|gonderme|yazma|atma|no|nope|don'?t|stop|cancel)\b/;
+
+/** Did the agent's last words say that the message goes from the owner's account, and only that? */
+function saidFromYours(said: string): boolean {
+  const all = sentencesOf(said);
+  // "Kendi adımla mı, senin hesabından mı?" and "it went from your account" leave a yes unclear.
+  return !all.some((s) => MY_APP.test(s)) && all.some((s) => YOURS.test(s) && !refused(s, YOURS) && !PAST.test(s));
 }
 
-/** A bare go-ahead ("evet, gönder"): it continues what was said before, so the mark stays. */
-const GO_RE = /^(?:evet|tamam|olur|onayliyorum|ok|okay|yes|yep|sure|go|go ahead|send|send it|gonder|yolla|at|yap)(?:[\s,.!]+(?:evet|tamam|olur|gonder|yolla|at|yap|gitsin|hemen|lutfen|send|send it|go|please))*[\s.!]*$/;
+// ─── The marks ────────────────────────────────────────────────────────────────
+
+/** `turn`: when the owner's running turn began, 0 in any other turn; `word`: their last word, and when. */
+interface Mark { seen: number; turn: number; word?: OwnNameWord; at?: number }
 
 const fileOf = (key: string, home: string): string => join(home, '.dreamcontext', SLACK_AS_OWNER_DIR, `${key}.json`);
+/** The project's lasting word; the dot keeps it apart from every conversation's key. */
+const projectFile = (scope: string, home: string): string => fileOf(`p.${scope}`, home);
 
-/**
- * One turn of a conversation: `own` is what the server proved the owner typed, or null for every
- * other turn. Never throws: a mark that cannot be written only leaves the connector stopped.
- */
-export function noteSlackAsOwner(keys: readonly string[], own: string | null, home: string = homedir(), now: number = Date.now()): void {
-  const asked = own !== null && asksOwnName(own);
-  if (own !== null && !asked && GO_RE.test(foldTr(own).trim())) return;
-  for (const key of new Set(keys)) {
-    if (!KEY_RE.test(key)) continue;
-    try {
-      rmSync(fileOf(key, home), { force: true });
-      if (!asked) continue;
-      mkdirSync(join(home, '.dreamcontext', SLACK_AS_OWNER_DIR), { recursive: true, mode: 0o700 });
-      writeFileSync(fileOf(key, home), `${JSON.stringify({ at: now })}\n`, { mode: 0o600, flag: 'wx' });
-    } catch { /* stays stopped */ }
+function readMark(file: string): Mark | null {
+  try {
+    if (!lstatSync(file).isFile()) return null;
+    const v = JSON.parse(readFileSync(file, 'utf-8')) as Record<string, unknown>;
+    const num = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+    const word = v.word === 'yes' || v.word === 'own' || v.word === 'no' ? v.word : undefined;
+    return { seen: num(v.seen), turn: num(v.turn), ...(word ? { word, at: num(v.at) } : {}) };
+  } catch { return null; }
+}
+function writeMark(file: string, mark: Mark | null, home: string): void {
+  try {
+    rmSync(file, { force: true });
+    if (!mark) return;
+    mkdirSync(join(home, '.dreamcontext', SLACK_AS_OWNER_DIR), { recursive: true, mode: 0o700 });
+    writeFileSync(file, `${JSON.stringify(mark)}\n`, { mode: 0o600, flag: 'wx' });
+  } catch { /* stays stopped */ }
+}
+/** One conversation has several ids and gains more as it goes: the mark written last is the true one. */
+const conversationMark = (keys: readonly string[], home: string): Mark | null => keys
+  .filter((k) => KEY_RE.test(k)).map((k) => readMark(fileOf(k, home)))
+  .reduce<Mark | null>((a, b) => (b && (!a || b.seen > a.seen) ? b : a), null);
+
+export interface SlackTurn {
+  /** What the server proved the owner typed, or null. */
+  own: string | null;
+  /** Is the running turn the owner's? Not when their words joined a turn on somebody else's request. */
+  turn: boolean;
+  /** The agent's last words to the owner, for a plain yes or no. */
+  said?: string;
+  /** The project (`scopeOfContextRoot`), for a lasting word. */
+  project?: string | null;
+}
+
+/** One turn of a conversation. Never throws: a mark that cannot be written leaves the connector stopped. */
+export function noteSlackAsOwner(keys: readonly string[], t: SlackTurn, home: string = homedir(), now: number = Date.now()): void {
+  const before = conversationMark(keys, home);
+  let word: Pick<Mark, 'word' | 'at'> = before?.word ? { word: before.word, at: before.at } : {};
+  let turn = t.turn;
+  if (t.own !== null) {
+    const said = ownNameSaid(t.own);
+    const bare = plain(t.own);
+    if (said) {
+      word = { word: said.word, at: now };
+      if (t.project) {
+        const file = projectFile(t.project, home);
+        if (said.lasting) writeMark(file, { seen: now, turn: 0, ...word }, home);
+        // A no takes a lasting wish back, whatever the conversation it was said in.
+        else if (said.word === 'no' && readMark(file)?.word === 'yes') writeMark(file, null, home);
+      }
+    } else if (t.said && saidFromYours(t.said)) {
+      if (GO_RE.test(bare)) word = { word: 'yes', at: now };
+      // Not this message: what holds for the conversation is untouched.
+      else if (STOP_RE.test(bare)) turn = false;
+    }
   }
+  const mark: Mark = { seen: now, turn: turn ? now : 0, ...word };
+  for (const key of new Set(keys)) if (KEY_RE.test(key)) writeMark(fileOf(key, home), mark, home);
 }
 
-/** Did the owner ask for their own name in the running turn of one of these conversations? */
-export function slackAsOwner(keys: readonly string[], home: string = homedir(), now: number = Date.now()): boolean {
-  return keys.some((key) => {
-    if (!KEY_RE.test(key)) return false;
-    try {
-      if (!lstatSync(fileOf(key, home)).isFile()) return false;
-      const at = (JSON.parse(readFileSync(fileOf(key, home), 'utf-8')) as { at?: unknown }).at;
-      return typeof at === 'number' && at <= now + 60_000 && now - at < SLACK_AS_OWNER_MS;
-    } catch { return false; }
-  });
+/** Why a message may not go from the owner's account: whose turn it is, their no, or a channel. */
+export type SlackStop = 'turn' | 'no' | 'channel';
+
+/** May this conversation write from the owner's account now? Null: yes. */
+export function slackAsOwnerStop(
+  keys: readonly string[], o: { direct: boolean; project?: string | null }, home: string = homedir(), now: number = Date.now(),
+): SlackStop | null {
+  const c = conversationMark(keys, home);
+  if (!c || c.turn <= 0 || c.turn > now + 60_000 || now - c.turn >= SLACK_AS_OWNER_MS) return 'turn';
+  const p = o.project ? readMark(projectFile(o.project, home)) : null;
+  const word = p?.word && (!c.word || (p.at ?? 0) > (c.at ?? 0)) ? p.word : c.word;
+  if (word === 'no') return 'no';
+  return o.direct || word === 'yes' ? null : 'channel';
 }
+
+/** The owner's lasting no: it closes a routine too, whatever its prompt says. */
+export const slackNeverAsOwner = (project: string, home: string = homedir()): boolean => readMark(projectFile(project, home))?.word === 'no';
+
+// ─── The tool ─────────────────────────────────────────────────────────────────
 
 const READS = new Set(['get', 'list', 'read', 'search', 'find', 'fetch', 'lookup', 'view', 'download', 'info', 'history']);
 const WRITES = new Set([
@@ -93,6 +209,12 @@ const WRITES = new Set([
   'add', 'upload', 'invite', 'kick', 'join', 'leave', 'open', 'archive', 'unarchive', 'rename', 'set', 'pin', 'unpin', 'react', 'write', 'complete',
 ]);
 const wordsOf = (name: string): string[] => name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+/** The tool's own part: after the server in the double form, after the last "slack" in Gemini's. */
+function toolWords(toolName: string): string[] {
+  if (/^mcp__.+?__./i.test(toolName)) return wordsOf(toolName.replace(/^mcp__.+?__/i, ''));
+  const all = wordsOf(toolName);
+  return all.slice(all.lastIndexOf('slack') + 1);
+}
 
 /**
  * Is this an MCP tool that WRITES to Slack? By its name (`mcp__<server>__<tool>` in Claude and
@@ -102,9 +224,7 @@ const wordsOf = (name: string): string[] => name.replace(/([a-z0-9])([A-Z])/g, '
  */
 export function slackWriteTool(toolName: string): boolean {
   if (!/^mcp_/i.test(toolName) || !/slack/i.test(toolName)) return false;
-  // The tool's own part: after the server in the double form, after the last "slack" in Gemini's.
-  const all = wordsOf(toolName);
-  const tool = /^mcp__.+?__./i.test(toolName) ? wordsOf(toolName.replace(/^mcp__.+?__/i, '')) : all.slice(all.lastIndexOf('slack') + 1);
+  const tool = toolWords(toolName);
   const verb = tool.find((w) => READS.has(w) || WRITES.has(w));
   if (!verb || READS.has(verb)) return false;
   // A draft waits in Slack until the owner sends it; sending or scheduling one (`send_draft`) is a send.
@@ -112,17 +232,45 @@ export function slackWriteTool(toolName: string): boolean {
   return true;
 }
 
-/** The refusal: what to do instead, and how to go on when the owner did ask for their own name. */
-export function slackAsOwnerRefusal(o: { tool: string; app: string; who: 'agent' | 'child' | 'routine' }): string {
+/** A person (`U…`, `W…`) or the direct message with them (`D…`). A group message (`G…`, `C…`) is a channel. */
+const PERSON_RE = /^[DUW][A-Z0-9]{7,}$/;
+
+/**
+ * Does this call send a message to ONE person? Every place the input names must be a person or a
+ * direct message; opening one (`user_ids` with a single person and no channel) counts too. Anything
+ * that cannot be told from the input, and every write that is not a message, is a channel.
+ */
+export function slackDirectMessage(toolName: string, input: unknown): boolean {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
+  const tool = toolWords(toolName);
+  const verb = tool.find((w) => WRITES.has(w)) ?? '';
+  const sends = ['send', 'post', 'schedule', 'reply', 'write'].includes(verb) || (verb === 'add' && tool.includes('message'));
+  const opens = ['create', 'open'].includes(verb) && tool.some((w) => /^conversations?$|^dm$|^im$/.test(w));
+  if (!sends && !opens) return false;
+  const places = Object.entries(input as Record<string, unknown>)
+    .filter(([k, v]) => /channel|conversation|user|recipient|target|room|^to$/i.test(k) && typeof v !== 'boolean' && v !== null && v !== undefined && v !== '')
+    .flatMap(([, v]) => (Array.isArray(v) ? (v.length === 1 ? v : [null]) : [v]));
+  return places.length > 0 && places.every((p) => typeof p === 'string' && PERSON_RE.test(p.trim()));
+}
+
+/** The refusal: why, what to do instead, and how the owner's account opens. */
+export function slackAsOwnerRefusal(o: { tool: string; app: string; who: 'agent' | 'child' | 'routine'; why?: SlackStop }): string {
   const lead = `Not sent: \`${o.tool}\` writes from the owner's own Slack account, in the owner's name, and you have your own Slack app ("${o.app}").`;
   const post = '`dreamcontext super room post <#channel> "<text>"`';
+  const ask = 'say in one line that it goes from their account, and a plain yes they type in this chat opens it (a pressed card does not)';
   const instead = o.who === 'child'
-    ? `Put the finished text, the channel and any file in your report: the Super Agent that gave you this job posts it with ${post}.`
+    ? `Put the finished text, the person or channel and any file in your report: the Super Agent that gave you this job sends it (a channel with ${post}).`
     : o.who === 'routine'
       ? `Your result goes to a channel through your own app: \`dreamcontext automations edit <routine> --post slack:<channel id>\` (the owner approves it once). A one-time post to another channel is ${post}, on the owner's own request in your chat, not from a run.`
       : `Write to a channel as yourself, when the owner asks for it: ${post} (\`--file <path>\` for a file). The answer to a channel request goes with \`dreamcontext super room say\`.`;
   const his = o.who === 'routine'
-    ? 'If the owner wants it sent in their own name, this routine\'s approved prompt has to say so ("send it in my name").'
-    : 'If the owner did ask for their own name, a message they typed in this chat has to say so ("send it in my name", "benim adımla gönder"): ask them once, in one line, and after that answer this tool goes through.';
+    ? o.why === 'no'
+      ? 'The owner said that nothing goes in their name; only they can take that back, in their own chat.'
+      : 'It goes in the owner\'s name only when this routine\'s approved prompt asks for that, in any wording.'
+    : o.why === 'no'
+      ? `The owner said no to messages in their name, and that holds until they say otherwise. If this one needs their account, ${ask}.`
+      : o.why === 'channel'
+        ? `A direct message to a person goes through with no question; this is a channel, or its input does not show a person's id (U…) or a direct message's (D…). If the owner wants a channel post in their own name, any wording of theirs is enough; if you are not sure, ${ask}.`
+        : 'The running turn is not one the owner typed (somebody else\'s request, a job\'s result, a server turn), so their account stays closed. In a turn they type, a direct message to a person goes with no special wording, and a channel post when they want their own name.';
   return [lead, instead, his, 'Reading, searching and an unsent draft stay open.'].join(' ');
 }

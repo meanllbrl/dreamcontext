@@ -49,7 +49,8 @@ import { listAgentTargets } from '../../lib/agents/store.js';
 import { pendingGateCutNotes } from '../../lib/gate-cut.js';
 import { lateRecallForCall } from '../../lib/recall-render.js';
 import { configLinkRefusal } from '../../lib/config-link-path.js';
-import { SLACK_AS_OWNER_ENV, slackAsOwner, slackAsOwnerRefusal, slackWriteTool } from '../../lib/slack/as-owner.js';
+import { SLACK_AS_OWNER_ENV, slackAsOwnerRefusal, slackAsOwnerStop, slackDirectMessage, slackNeverAsOwner, slackWriteTool, type SlackStop } from '../../lib/slack/as-owner.js';
+import { scopeOfContextRoot } from '../../lib/telegram/config.js';
 import { ownSlackApp } from '../../lib/slack/own-app.js';
 import { listVaults } from '../../lib/vaults.js';
 import { conversationKeysFromEnv } from '../../lib/owner-words.js';
@@ -353,7 +354,7 @@ export function ciGateRefusal(command: string, cwd: string, sessionId: string): 
  * for an agent with its OWN installed Slack app: a member (its run, its chat, its crew), the
  * project's Super, or a job that Super gave out. The owner's own chat with no such agent, and an
  * agent with no app, keep today's behaviour. A call that does not write to Slack returns before
- * anything is read.
+ * anything is read. Whether it may go is the owner's turn, the kind of place and their word.
  */
 export function slackConnectorRefusal(
   input: Record<string, unknown>,
@@ -365,7 +366,6 @@ export function slackConnectorRefusal(
   const home = opts.home ?? homedir();
   const ids = [...new Set([typeof input.session_id === 'string' ? input.session_id : '', ...conversationKeysFromEnv(env)].filter(Boolean))];
   const run = !!env.DREAMCONTEXT_AUTOMATION_RUN;
-  if (run ? env[SLACK_AS_OWNER_ENV] === '1' : slackAsOwner(ids, home)) return null;
   // The shell may stand in another folder that has a brain of its own (a code repo, a worktree), and a
   // child may have started in one: the project it began in, then every brain of this Mac, is asked too.
   // A member's name counts only in the first two: another project may have a member called the same.
@@ -379,7 +379,14 @@ export function slackConnectorRefusal(
     const named = here.includes(root) ? sessionMember(env, root, home) : null;
     if (!named && !child && !ids.some((id) => superSessionOnDisk(root, id))) continue;
     const own = ownSlackApp(root, (named ?? sessionMember(env, root, home))?.slug ?? 'super', home);
-    if (own) return slackAsOwnerRefusal({ tool: toolName, app: own.app.name, who: run ? 'routine' : child ? 'child' : 'agent' });
+    if (!own) continue;
+    const project = scopeOfContextRoot(root);
+    // Antigravity's call carries its arguments in its own shape.
+    const args = input.tool_input ?? (input.toolCall as { args?: unknown } | undefined)?.args;
+    const why: SlackStop | null = run
+      ? slackNeverAsOwner(project, home) ? 'no' : env[SLACK_AS_OWNER_ENV] === '1' ? null : 'turn'
+      : slackAsOwnerStop(ids, { direct: slackDirectMessage(toolName, args), project }, home);
+    return why && slackAsOwnerRefusal({ tool: toolName, app: own.app.name, who: run ? 'routine' : child ? 'child' : 'agent', why });
   }
   return null;
 }
