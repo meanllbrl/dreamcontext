@@ -868,10 +868,17 @@ export function maybeTriggerAppUpdate(
 
 // ─── Command actions ────────────────────────────────────────────────────────────
 
+/**
+ * Set to `1` by whoever runs `app install` for the user (install.sh, install.ps1, `setup`): a
+ * newer app already on disk stays. A hand-typed `app install` may still go back. A variable, not
+ * a flag: the scripts also drive older published CLIs, which would refuse an unknown flag.
+ */
+export const KEEP_NEWER_ENV = 'DREAMCONTEXT_APP_KEEP_NEWER';
+
 async function doInstall(from: string | undefined, dir: string | undefined, onlyOverOlder = false): Promise<void> {
   const plat = detectPlatform();
   if (plat.os === 'win32') {
-    await doWindowsInstall(from, { update: false, background: false });
+    await doWindowsInstall(from, { update: onlyOverOlder, background: false });
     return;
   }
   if (plat.os !== 'darwin') {
@@ -1264,7 +1271,7 @@ export function registerAppCommand(program: Command): void {
     .option('--from <path>', 'Install from a local .app, .tar.gz, or .zip (Windows: a setup .exe) instead of GitHub Releases')
     .option('--dir <dir>', 'Install directory (default: beside the installed app, else ~/Applications)')
     .action(async (opts: { from?: string; dir?: string }) => {
-      await doInstall(opts.from, opts.dir);
+      await doInstall(opts.from, opts.dir, !opts.from && process.env[KEEP_NEWER_ENV] === '1');
     });
 
   app
