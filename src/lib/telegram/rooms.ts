@@ -22,10 +22,12 @@ export function isGroupKind(kind: unknown): kind is GroupKind {
   return (GROUP_KINDS as readonly unknown[]).includes(kind);
 }
 
-/** The reaction on a room message, the owner's or anyone's, that says "I'm on it" (owner 2026-12-14
+/** The reaction on a room message, the owner's or anyone's, that says "it reached me, I'm on it", placed as it arrives (owner 2026-12-14
  *  and 2026-12-24: an emoji instead of the "Tamam, bakıyorum." line). Telegram takes the emoji; Slack takes its name. */
 export const ROOM_WORKING_EMOJI = '👀';
 export const ROOM_WORKING_SLACK = 'eyes';
+/** A message that reached its agent this long after it was written says so in its thread (`arrivedLate`). */
+export const ROOM_LATE_MS = 2 * 60_000;
 
 /** The fixed lines the OWNER reads about a room, in his private chat and on his cards, in both
  *  languages: always HIS language (`ownerLangOf`, server/rooms/owner-lang.ts), never the asker's.

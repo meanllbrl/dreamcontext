@@ -25,6 +25,10 @@ export interface SlackMessageLike {
   text?: string;
   ts?: string;
   thread_ts?: string;
+  /** On a live event: when it happened (an edit: the edit's moment). */
+  event_ts?: string;
+  /** On a thread's parent as history lists it: its newest reply. */
+  latest_reply?: string;
   channel?: string;
   channel_type?: string;
   /** Files shared with the message (`file_share`): read with `files:read` from Slack's file host. */
