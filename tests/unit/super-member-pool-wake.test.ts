@@ -1,7 +1,8 @@
 /**
  * A job a member's old two-child cap left in its pool (owner 2026-12-25) has nothing to start it:
  * only the member's own turn runs `delegate --from`, and it may have none coming after the update.
- * At the app's start the server queues ONE `pool` event for such a member, which wakes it.
+ * At the app's start the server queues ONE `pool` event for such a member, which wakes it. The
+ * same event wakes a member whose job waits on the project's cap once a slot frees.
  *
  * Scratch HOME and vault only.
  */
@@ -18,11 +19,11 @@ vi.hoisted(() => {
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
+import { _resetChatRegistry, registerChat } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex, superRecordPath } from '../../src/lib/super/store.js';
-import { emptySuperState, type SuperPoolItem } from '../../src/lib/super/types.js';
+import { emptySuperState, type SuperId, type SuperPoolItem } from '../../src/lib/super/types.js';
 import {
-  POOL_LINE, REQUEST_LAST_LINE, _resetSuperInbox, _superInboxDrained, setMemberGateForTest, setSuperWaker, startSuperInbox, superBatchText, wakeCause,
+  POOL_LINE, attachSuperInbox, superTurnEnded, REQUEST_LAST_LINE, _resetSuperInbox, _superInboxDrained, setMemberGateForTest, setSuperWaker, startSuperInbox, superBatchText, wakeCause, writeSuper,
 } from '../../src/lib/super/inbox.js';
 import { createAgent } from '../../src/lib/agents/store.js';
 
@@ -116,5 +117,102 @@ describe('a member\'s held pool jobs after a restart', () => {
     setMemberGateForTest(() => 'off');
     await boot();
     expect((await rota()).queue).toEqual([]);
+  });
+});
+
+describe('a slot frees under the project cap (uye-yer-acildi)', () => {
+  /** Main's record with `n` running children (young, unregistered ones count as live). */
+  const fill = (n: number) => {
+    const children = Object.fromEntries(Array.from({ length: n }, (_, i) => {
+      const sid = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+      return [sid, { sessionId: sid, brief: `Job ${i}`, adopted: false, startedAt: Date.now(), row: 'done' }];
+    }));
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sess-main', enabled: true, children }));
+  };
+  const poolEvents = async (id: SuperId = 'm:rota') => (await readSuperState(root, id)).queue.filter((q) => q.kind === 'pool');
+  /** The member keeps a job while the server runs, as `delegate` does at the cap. */
+  const hold = (id: SuperId, rows: SuperPoolItem[]) => writeSuper(root, id, (s) => { s.pool.push(...rows); });
+  const ticks = () => new Promise((r) => { setTimeout(r, 250); });
+  /** The event's turn is over and nothing was started. */
+  const closeEvents = () => writeSuper(root, 'm:rota', (s) => { for (const q of s.queue) if (q.kind === 'pool') q.state = 'done'; });
+
+  beforeEach(() => { process.env.DREAMCONTEXT_SUPER_SWEEP_MS = '30'; });
+  afterEach(() => { delete process.env.DREAMCONTEXT_SUPER_SWEEP_MS; });
+
+  it('wakes the member once, with no child of its own running', async () => {
+    fill(15);
+    writeMember([]);
+    await boot();
+    await hold('m:rota', [job('p-held', { held: true })]);
+    await ticks();
+    expect(await poolEvents()).toEqual([]);
+    fill(14);
+    await vi.waitFor(async () => expect(await poolEvents()).toHaveLength(1), { timeout: 5_000 });
+    // Told and left waiting: later ticks and a restart say nothing more about the same job.
+    await closeEvents();
+    await ticks();
+    await boot();
+    await ticks();
+    expect((await poolEvents()).filter((q) => q.state !== 'done')).toEqual([]);
+    expect(await poolEvents('main')).toEqual([]);
+  });
+
+  it('a turn that ended on an error does not spend the wake: it comes again after a pause', async () => {
+    fill(14);
+    writeMember([]);
+    await boot();
+    const chat = registerChat({ sessionId: 'sess-rota', conversationId: null, vault: 'acme', mode: 'super', bypass: false });
+    chat.userSent(''); chat.observe({ type: 'result' });
+    let sent = 0;
+    attachSuperInbox({ id: 'inbox-rota', sessionId: 'sess-rota', attached: () => true, idle: () => true, deliver: async () => { sent += 1; chat.userSent('go'); return true; } });
+    await hold('m:rota', [job('p-held', { held: true })]);
+    await vi.waitFor(() => expect(sent).toBe(1), { timeout: 5_000 });
+    chat.observe({ type: 'result', is_error: true });
+    superTurnEnded('sess-rota', { inboxId: 'inbox-rota' });
+    await vi.waitFor(async () => expect((await rota()).pool[0].wakeAfter).toBeGreaterThan(Date.now()), { timeout: 5_000 });
+    expect((await rota()).pool[0].woken).toBeUndefined();
+    await ticks();
+    expect(sent).toBe(1);
+    // The pause is over; this turn ends well and starts nothing: said once, never again.
+    await writeSuper(root, 'm:rota', (s) => { s.pool[0].wakeAfter = 1; });
+    await vi.waitFor(() => expect(sent).toBe(2), { timeout: 5_000 });
+    chat.observe({ type: 'result' });
+    superTurnEnded('sess-rota', { inboxId: 'inbox-rota' });
+    await ticks();
+    expect(sent).toBe(2);
+    expect((await rota()).pool[0]).toMatchObject({ woken: true });
+  });
+
+  it('a job put in the pool by hand, a member that may not run, and main\'s own job wake nobody', async () => {
+    fill(3);
+    writeMember([]);
+    await boot();
+    await hold('m:rota', [job('p-hand')]);
+    await hold('main', [job('p-main', { held: true })]);
+    await ticks();
+    expect(await poolEvents()).toEqual([]);
+    expect(await poolEvents('main')).toEqual([]);
+    setMemberGateForTest(() => 'unapproved');
+    await hold('m:rota', [job('p-held', { held: true })]);
+    await ticks();
+    expect(await poolEvents()).toEqual([]);
+  });
+
+  it('one free slot wakes the member that waits longest, not every one', async () => {
+    createAgent(root, { slug: 'ege', title: 'Ege', prompt: 'You keep the sea.' }, { approve: { now: new Date() } });
+    fill(15);
+    writeMember([]);
+    const ege = superRecordPath(root, 'm:ege');
+    mkdirSync(dirname(ege), { recursive: true });
+    writeFileSync(ege, JSON.stringify({ ...emptySuperState(), member: 'ege', session: 'sess-ege', enabled: true }));
+    await boot();
+    await hold('m:rota', [job('p-new', { held: true })]);
+    await hold('m:ege', [job('p-old', { held: true, createdAt: Date.now() - 60_000 })]);
+    fill(14);
+    await vi.waitFor(async () => expect(await poolEvents('m:ege')).toHaveLength(1), { timeout: 5_000 });
+    await ticks();
+    expect(await poolEvents()).toEqual([]);
+    fill(13);
+    await vi.waitFor(async () => expect(await poolEvents()).toHaveLength(1), { timeout: 5_000 });
   });
 });

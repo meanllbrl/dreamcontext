@@ -15,7 +15,7 @@ import {
 } from '../../lib/window-control.js';
 import { PhoneHeldError, SuperStoreRefused, isReservedId, keyOfRef, memberOfSuperId, memberTeamCardId, okMember, parseSuperId, parseSuperKey, phoneHeld, readSuperState, superIdOfMember, superKey, superRecordPath, superHoldingChild, superOfChild, superOfEnded, superOfSession, superWorktreeRoot } from '../../lib/super/store.js';
 import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receipts.js';
-import { JOB_RISKS, MAIN_MEMBER_CARD_REF, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
+import { JOB_RISKS, MAIN_MEMBER_CARD_REF, poolWakeFailed, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
 import { ownerPictureOk } from '../../lib/t3-bridge/pictures.js';
 import { forgetChildParking, isResuming, noteChildParking, ownerCardLiveEdge, setBootChildReopener, setCutChildResumer, setSuperToolResolver } from '../../lib/super/inbox.js';
@@ -1376,7 +1376,7 @@ async function keepInPool(root: string, job: Job, extra: { held?: boolean; note?
     const have = s.pool.find((p) => p.hash === hash);
     // The same job again: a grant his message made now rides the row it already has.
     if (have) {
-      if (extra.held) have.held = true; if (extra.outward) have.outward = extra.outward; if (extra.workOrigin) have.workOrigin = extra.workOrigin;
+      if (extra.held) { have.held = true; delete have.woken; delete have.wakeAfter; } if (extra.outward) have.outward = extra.outward; if (extra.workOrigin) have.workOrigin = extra.workOrigin;
       // C11: the new acceptance's context replaces the old one's (never a mix of two turns).
       if (extra.context) have.context = extra.context; else delete have.context;
       out = { id: have.id, reused: true }; return;
@@ -1422,7 +1422,7 @@ export function startOrigin(named: SuperWorkOrigin | undefined, fromRow: Pick<Su
 /** The pool as the agent reads it: what it wrote is fenced like every other stored line. */
 function poolRows(vault: string, pool: readonly SuperPoolItem[]): Array<Record<string, unknown>> {
   return pool.map((p) => {
-    const { prompt, hash: _hash, title, note, outward, ...rest } = p;
+    const { prompt, hash: _hash, woken: _woken, wakeAfter: _wakeAfter, title, note, outward, ...rest } = p;
     return {
       ...rest,
       title: wrapUntrusted(vault, title),
@@ -1674,8 +1674,15 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
     }
     if (fromRow) {
       // A grant given with this start stays with the row, so the later start still has it.
-      if (outward && fromRow.outward !== outward) {
-        await writeSuper(root, c.superId, (s) => { const p = s.pool.find((x) => x.id === fromRow.id); if (p) p.outward = outward; });
+      // A member's job the cap refused waits on it from here: its next free slot wakes the member.
+      const waits = c.superId !== 'main';
+      if (waits || (outward && fromRow.outward !== outward)) {
+        await writeSuper(root, c.superId, (s) => {
+          const p = s.pool.find((x) => x.id === fromRow.id);
+          if (!p) return;
+          if (outward) p.outward = outward;
+          if (waits) { p.held = true; delete p.woken; delete p.wakeAfter; }
+        });
       }
       refuse(res, 409, 'held', `${running}; the job stays in the pool as ${fromRow.id}`, { ...facts, pooled: fromRow.id });
       return;
@@ -2071,7 +2078,7 @@ async function delegateJob(c: SuperCaller, res: ServerResponse, root: string, jo
           const row = s.pool.find((x) => x.id === fromRow.id);
           if (!row) return;
           row.note = why;
-          if (sure && !keptWt) { delete row.maybeStarted; delete row.startedIn; delete row.startedBranch; }
+          if (sure && !keptWt) { delete row.maybeStarted; delete row.startedIn; delete row.startedBranch; poolWakeFailed(row); }
           else if (keptWt) { row.maybeStarted = true; row.startedIn = keptWt.path; row.startedBranch = keptWt.branch; }
         });
       } else {

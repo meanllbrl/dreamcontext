@@ -77,6 +77,8 @@ import {
 } from './owed.js';
 import { recordStepWords } from './step-card.js';
 import { requestOutwardLine } from './outward.js';
+import { vaultLiveChildren } from './capacity.js';
+import { vaultDelegating } from './delegating.js';
 import {
   MAIN_CLOSED_GRACE_MS, childWorktree, dropSuperIndex, isSuperChild, keyOfRef, superHasOpenMainRequest, listMemberSupers, memberOfSuperId, okMember, parseSuperKey, primeSuperIndex, readSuperState, superEntry, superGeneration, superIdOfMember, superKey, superOfChild, superOfEnded, superOfSession,
   updateSuperState, type SanitizeOpts,
@@ -86,7 +88,7 @@ import {
   SUPER_FRAME_STATE, floatCount, leaveGroups, AGENDA_REF, AGENDA_SIZE, MEMBER_CARD_DEFAULTS, MEMBER_CARD_REFS, missingMemberCards,
   MEMBER_ITEM_OF, type MemberItemOf, type ChildRow, type QueueKind, type StuckReason, type SuperChild, type SuperContainer, type SuperEventKind,
   MAX_HELD, MAX_MAIN_BATCHES, MAX_COUNT_BATCHES, MSG_REF_RE, MAX_OWED_MSG_GIST, PAD_ID_RE, QUEUE_ID_RE, aboutHeads, msgRef as msgRefOf, splitPageContext, type SuperHeldEvent, type SuperOwed, type SuperRoomRef, type SuperId, type SuperQueueItem, type SuperState, type SuperStateView, type SuperWorkOrigin,
-  ROUTINE_FACT_RE, SAFETY_REWRITE_REASON, isSafetyRefusal, type GrantOffer, type GrantSize, type RefusalFact,
+  MAX_VAULT_LIVE_CHILDREN, poolWakeFailed, ROUTINE_FACT_RE, SAFETY_REWRITE_REASON, isSafetyRefusal, type GrantOffer, type GrantSize, type RefusalFact,
   MAX_OWNER_RESULT_TEXT, MAX_REQUEST_RESULT, MAX_REQUEST_TEXT, THREAD_HANDOFF_RE, MAX_PROGRESS_JOBS, TEAM_SAID_NOTES, type ProgressJob, type TeamJobStatus, type SuperTeamJob, type TeamSaidNote, type OwnerCardHandle, type OwnerDeliverOutcome, type OwnerDeliveryState, type OwnerReceiptEntry, type OwnerResultFact,
 } from './types.js';
 
@@ -1330,6 +1332,13 @@ function cardAbout(pq: { questions?: Array<{ description?: string }> }): string 
   return about.length > MAX_CARD_ABOUT ? `${about.slice(0, MAX_CARD_ABOUT - 1)}…` : about;
 }
 
+/** Did this turn end without doing its work: its process died, an error, a usage limit? */
+function turnFailed(e: TurnEnd): boolean {
+  if (e.exited) return true;
+  const lt = getChat(e.session)?.lastTurn;
+  return !!lt && lt.resultSeq === e.resultSeq && (lt.limited === true || (lt.isError === true && !lt.interrupted));
+}
+
 /**
  * The turn that carried delivered items ended (or its process did). A `result` end (any
  * non-exit end numbered after the item wins over an exit in the same pass, r2-E4): every
@@ -1428,6 +1437,7 @@ async function settleCarried(key: string): Promise<boolean> {
             it.state = 'escalated'; if (!it.direct) it.ownerText = childQuestionText(it.sessionId, it.requestId); continue;
           }
           if (it.kind === 'owner') { it.state = ownerWaitStands(it) ? 'escalated' : 'done'; continue; }
+          if (it.kind === 'pool') s.pool.forEach((p) => poolWakeFailed(p));
           it.state = 'done';
           continue;
         }
@@ -1443,6 +1453,8 @@ async function settleCarried(key: string): Promise<boolean> {
         }
         if (it.kind !== 'question') {
           it.state = 'done';
+          // An error or a usage limit ended the turn: what it left waiting may wake its member again.
+          if (it.kind === 'pool' && ends(c).every(turnFailed)) s.pool.forEach((p) => poolWakeFailed(p));
           // The owner's job stays his until the child is gone: its second and later results reach
           // him too (field d8b7741d: the done after his notes went in came as a plain event=done).
           const ch = s.children[it.sessionId];
@@ -2881,23 +2893,63 @@ function heldPoolRows(state: Pick<SuperState, 'pool'>): SuperState['pool'] {
 
 export const POOL_LINE = 'An item whose own server line says event=pool lists jobs you delegated that a limit kept waiting in your pool, and nothing starts them but you. Start each now with `dreamcontext super delegate --from <id>` (`super pool list` shows them); remove one that no longer applies with `super pool remove <id>`. Ask nobody first.';
 
-/** A member's held jobs wait for its own turn, and after an update that lifts a limit it may have
- *  none coming: one `pool` event at the app's start (it wakes the member). */
-async function queueHeldPool(key: string, s: SuperState): Promise<void> {
-  if (!s.enabled || !s.session || !s.member || !heldPoolRows(s).length || memberBlocked(rootOf(key), s.member)) return;
+/** Held jobs their member was not woken for yet: one wake per hold (the cap holding it again is a new one). */
+function unwokenPoolRows(state: Pick<SuperState, 'pool'>): SuperState['pool'] {
+  return heldPoolRows(state).filter((p) => !p.woken);
+}
+/** Those of them that may wake their member now (a failed wake waits its pause first). */
+function wakeablePoolRows(state: Pick<SuperState, 'pool'>, now = Date.now()): SuperState['pool'] {
+  return unwokenPoolRows(state).filter((p) => !p.wakeAfter || p.wakeAfter <= now);
+}
+
+/** How long a woken member's jobs keep their free slots from the other waiting members: past it,
+ *  one that does not come up no longer holds them back. */
+const POOL_CLAIM_MS = 5 * 60_000;
+
+/** Is there a free slot under the project's cap for this member's oldest unwoken job, after the
+ *  jobs of the other members that wait longer or were just woken? One slot never wakes them all. */
+async function poolSlotFree(key: string, s: SuperState, now: number): Promise<boolean> {
+  const root = rootOf(key);
+  const opts = superSanitizeOpts();
+  const free = MAX_VAULT_LIVE_CHILDREN - await vaultLiveChildren(root, now, opts) - vaultDelegating(root);
+  if (free <= 0) return false;
+  const oldest = Math.min(...wakeablePoolRows(s, now).map((p) => p.createdAt));
+  let ahead = 0;
+  for (const slug of await listMemberSupers(root)) {
+    if (slug === s.member || memberBlocked(root, slug)) continue;
+    const o = await readSuperState(root, superIdOfMember(slug), opts).catch(() => null);
+    if (!o?.enabled || !o.session) continue;
+    const claimed = o.queue.some((q) => q.kind === 'pool' && q.state !== 'done' && now - q.createdAt < POOL_CLAIM_MS);
+    // The same age: the name decides, so two members never both yield or both go.
+    ahead += claimed ? heldPoolRows(o).length
+      : wakeablePoolRows(o, now).filter((p) => p.createdAt < oldest || (p.createdAt === oldest && slug < s.member!)).length;
+  }
+  return free > ahead;
+}
+
+/** A member's held jobs wait for its own turn, and it may have none coming: one `pool` event wakes
+ *  it, at the app's start (`boot`: an update may have lifted a limit) and, from its sweep, once a
+ *  slot is free under the project's cap. */
+async function queueHeldPool(key: string, s: SuperState, boot = false): Promise<void> {
+  if (!s.enabled || !s.session || !s.member || !(boot ? heldPoolRows(s) : wakeablePoolRows(s)).length || memberBlocked(rootOf(key), s.member)) return;
+  if (!boot && !(await poolSlotFree(key, s, Date.now()))) return;
   let due = false;
   await writeSuper(key, (d) => {
     if (!d.enabled || !d.session) return;
     const open = d.queue.find((q) => q.kind === 'pool' && q.state !== 'done');
+    // Its turn runs now: what that turn leaves waiting is looked at after it ends.
+    if (open?.state === 'delivered' && !boot) return;
+    const rows = wakeablePoolRows(d);
     if (open) {
       // Delivered into a turn a dead server never closed: no turn owns it now, so it goes again.
       if (open.state === 'delivered') { open.state = 'pending'; delete open.batch; }
-      // One still pending from an earlier start is pumped again: its wake died with that process.
-      due = open.state === 'pending';
-      return;
+    } else {
+      if (!rows.length) return;
+      d.queue.push({ id: newQueueId(), sessionId: d.session, kind: 'pool', state: 'pending', createdAt: Date.now() });
+      countEvent(d);
     }
-    d.queue.push({ id: newQueueId(), sessionId: d.session, kind: 'pool', state: 'pending', createdAt: Date.now() });
-    countEvent(d);
+    for (const p of rows) { p.woken = true; delete p.wakeAfter; }
+    // One still pending from an earlier start is pumped again: its wake died with that process.
     due = true;
   });
   if (due) void pumpSuper(rootOf(key), idOf(key));
@@ -5708,7 +5760,7 @@ function wakeMail(s: SuperState, q: SuperQueueItem, questionOpen = ownerQuestion
   if (q.state !== 'pending') return false;
   if (q.kind === 'question' && questionOpen) return false;
   if (q.kind === 'request' || q.kind === 'reply' || q.kind === 'thread-job') return true;
-  // Jobs a limit held, found at the app's start: nothing else would start them.
+  // Jobs a limit held, at the app's start or once a slot frees: nothing else would start them.
   if (q.kind === 'pool') return !staleItem(s, q);
   // A scheduled job that fired (super-schedule.ts): the server wakes the Super for it with no
   // window (owner 2026-11-30: "otomasyon çalışınca var olan pencereden ayrı pencere açıyor").
@@ -6721,6 +6773,7 @@ export async function reconcileRows(contextRoot: string, now = Date.now()): Prom
   if (!s.enabled) { stopSweep(key); return; }
   checkQuietRequests(key, s, now);
   armPermissionGraces(key, s, now);
+  void track(queueHeldPool(key, s).catch((err) => console.warn(`[super] ${key}: the held pool jobs were not queued: ${(err as Error).message}`)));
   // The Super sweep reads the routines' facts too (K7): a fact that appeared or left the disk.
   if (idOf(key) === 'main') void track(syncRoutineNeeds(key, now));
   // An allowed call whose one-shot was spent: its item closes (K3).
@@ -6756,11 +6809,13 @@ function armPermissionGraces(key: string, s: SuperState, now: number): void {
   }
 }
 
-/** Does this record need the sweep: handed over, and a row works or is stuck as stale. */
+/** Does this record need the sweep: handed over, and a row works or is stuck as stale, or one of the below. */
 function needsSweep(s: SuperState): boolean {
   return s.enabled && (holdsOpenRequest(s) || Object.values(s.children).some((c) => c.endedAt === undefined && (c.row === 'working' || (c.row === 'stuck' && c.stuckReason === 'stale')))
     // An awaited team job still open in main's record: the progress rule watches it (C7).
     || (!s.member && s.team.some((j) => j.awaited === true && j.open === true))
+    // A member's job waits on the project's cap: the sweep sees the slot that frees.
+    || (!!s.member && unwokenPoolRows(s).length > 0)
     // A permission its super agent decides first: the sweep re-arms its grace after a restart.
     || s.queue.some((q) => q.kind === 'permission' && q.toSuper === true && q.state !== 'done'));
 }
@@ -7541,7 +7596,7 @@ async function startMemberSupers(root: string, opts: { parked?: (sessionId: stri
     const boot = await settleFinishedAtBoot(key, s);
     s = await resumeCutChildren(key, boot.s, opts.parked, boot.settled);
     syncSweep(key, s);
-    try { await queueHeldPool(key, s); } catch (err) {
+    try { await queueHeldPool(key, s, true); } catch (err) {
       console.warn(`[super] ${root}: ${slug}'s held pool jobs were not queued: ${(err as Error).message}`);
     }
     // What already waited on the owner before this start (or before mirrors existed) reaches main.

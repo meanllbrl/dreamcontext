@@ -26,7 +26,7 @@ import {
 } from '../../src/lib/super/store.js';
 import { emptySuperState, type SuperId } from '../../src/lib/super/types.js';
 import { delegationAllowed } from '../../src/lib/super/capacity.js';
-import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, writeSuper } from '../../src/lib/super/inbox.js';
 import { _resetChatRegistry } from '../../src/lib/assistant/chat-registry.js';
 import { ensureMemberSuper } from '../../src/lib/super/member-birth.js';
 import { handleSuperMember, handleSuperVerb, superVerbRefusal } from '../../src/server/routes/super.js';
@@ -222,6 +222,19 @@ describe('caps: a member has none of its own, the vault 15 together', () => {
     const m = await readSuperState(root, 'm:rota');
     expect(m.pool.map((p) => p.title)).toEqual(['Friday routes']);
     expect((await readSuperState(root)).pool).toEqual([]);
+  });
+
+  it('a start from the pool the cap refuses waits on it again, so the next free slot wakes the member', async () => {
+    writeMain({ children: youngChildren(15, 'mc') });
+    await writeMember('rota', { session: ROTA });
+    const d = await verb(tokenFor(ROTA, 'm:rota'), 'delegate', { model: 'sonnet', prompt: 'one more route', brief: 'route' });
+    expect(d.json).toMatchObject({ error: 'held', reason: 'vault_cap', kept: true });
+    await writeSuper(root, 'm:rota', (s) => { s.pool[0].woken = true; });
+    const again = await verb(tokenFor(ROTA, 'm:rota'), 'delegate', { from: d.json.pooled });
+    expect(again.json).toMatchObject({ error: 'held', pooled: d.json.pooled });
+    const row = (await readSuperState(root, 'm:rota')).pool[0];
+    expect(row.held).toBe(true);
+    expect(row.woken).toBeUndefined();
   });
 
   it('the vault-wide ceiling binds main and members together (a young unregistered child counts)', async () => {

@@ -1899,6 +1899,10 @@ export interface SuperPoolItem {
   context?: JobContext;
   /** Kept because `delegate` hit the cap. */
   held?: boolean;
+  /** Its member was woken to start it (a `pool` event); cleared when the cap holds it again. */
+  woken?: boolean;
+  /** That wake started nothing because it failed: its member may be woken again from here. */
+  wakeAfter?: number;
   /** A member Super's job kept at its cap: whose work it does (as its child's `workOrigin`), so
    *  the card of the request it serves shows it waiting. */
   workOrigin?: SuperWorkOrigin;
@@ -1910,6 +1914,15 @@ export interface SuperPoolItem {
   startedIn?: string;
   startedBranch?: string;
   createdAt: number;
+}
+
+/** The pause before a member is woken again for a job whose wake or late start failed. */
+export const POOL_WAKE_RETRY_MS = 15 * 60_000;
+/** A wake that failed is not spent: the job may wake its member again after the pause. */
+export function poolWakeFailed(p: SuperPoolItem, now = Date.now()): void {
+  if (!p.woken) return;
+  delete p.woken;
+  p.wakeAfter = now + POOL_WAKE_RETRY_MS;
 }
 
 /** The note a child's next OWNER message carries (D17). */

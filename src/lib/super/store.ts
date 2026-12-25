@@ -1075,6 +1075,8 @@ function sanitizePool(raw: unknown, opts: SanitizeOpts): SuperPoolItem[] {
       ...(j.laneIntent ? { laneIntent: j.laneIntent } : {}),
       ...(j.sleep ? { sleep: true as const } : {}),
       ...(p.held === true ? { held: true } : {}),
+      ...(p.woken === true ? { woken: true } : {}),
+      ...(finite(p.wakeAfter) !== undefined ? { wakeAfter: finite(p.wakeAfter) } : {}),
       ...(p.maybeStarted === true ? { maybeStarted: true } : {}),
     };
     const outward = sanitizeOutward(p.outward);

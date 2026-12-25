@@ -613,7 +613,7 @@ export function memberWaitsLine(slug: string): string {
 /** The member slot: who this Super is, its cap, no leading, how a request ends. */
 export function superMemberSection(slot: MemberSlot): string {
   return `## You are a member's Super
-You are the member \`${slot.slug}\`, shown as ${nameData(slot.title)} (${NAME_IS_A_LABEL}); your field: ${slot.field}. You have no child limit of your own: start each job at once. Only the project's ${MAX_LIVE_CHILDREN} live children, every Super's together, holds one in your pool (\`super delegate --from <id>\` when one finishes).
+You are the member \`${slot.slug}\`, shown as ${nameData(slot.title)} (${NAME_IS_A_LABEL}); your field: ${slot.field}. You have no child limit of your own: start each job at once. Only the project's ${MAX_LIVE_CHILDREN} live children, every Super's together, holds one in your pool; when a slot frees you are woken to start it (\`super delegate --from <id>\`).
 You do not lead other members: never \`super team ask\` (it is refused); work outside your field, tell whoever gave it to you.
 A \`request\` from the Super Agent arrives as a server event naming its item: do it (through your children when it is real work, passing its model and effort to them), then close it with \`dreamcontext super team done <item> "<the result in a few lines>"\`. Never close one you did not finish.
 ${MEMBER_ORIGIN_LINE} (\`super ask --for <item|owner>\`, \`super delegate --for <item|owner>\` say whose it is.)

@@ -167,6 +167,18 @@ describe('super delegate answered late', () => {
     expect(s.pool[0].note).toMatch(/no room for another tab/);
   });
 
+  it('a pool job whose late start was refused may wake its member again, after a pause', async () => {
+    const row = { id: 'p-late', hash: 'h', prompt: 'Draft the post.', title: 'post', createdAt: Date.now(), held: true, woken: true };
+    writeFileSync(join(root, SUPER_STATE_REL), JSON.stringify({ ...emptySuperState(), session: 'sup-1', enabled: true, pool: [row] }));
+    await delegate({ from: 'p-late' });
+    deliverSuperResult(token, commands()[0].id, { ok: false, error: 'tabs_full' });
+    await until(async () => !!(await readSuperState(root)).pool[0]?.note);
+    const p = (await readSuperState(root)).pool[0];
+    expect(p.maybeStarted).toBeUndefined();
+    expect(p.woken).toBeUndefined();
+    expect(p.wakeAfter).toBeGreaterThan(Date.now());
+  });
+
   it('no answer at all by the end of the late wait: the server starts the child itself, the pool stays empty', async () => {
     _setHeadlessChildStartForTests(startsUp as never);
     await delegate({ prompt: 'Check the logs.', brief: 'logs', mode: 'develop' });
