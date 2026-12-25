@@ -86,7 +86,9 @@ beforeEach(() => {
   process.env.HOME = home;
   projectRoot = realpathSync(mkdtempSync(join(tmpdir(), 'dc-threads-routes-')));
   contextRoot = join(projectRoot, '_dream_context');
-  mkdirSync(contextRoot, { recursive: true });
+  // With no state/ folder every reply warns from a background path, and a warning still on its way
+  // when the file ends fails the whole run (vitest: closing rpc while onUserConsoleLog was pending).
+  mkdirSync(join(contextRoot, 'state'), { recursive: true });
   resumeWithMessage.mockReset();
   resumeWithMessage.mockResolvedValue({ status: 'ok', error: null, result: null });
   latestBoundSession.mockReset();
