@@ -243,6 +243,7 @@ describe('unread', () => {
       expect(count()).toEqual({ all: 0, priority: false, 'phone-app': 0, news: 0 });
 
       const ref = await post(superIdOfMember('scout'), { title: 'Morning' });
+      await tick(); // a ref is its millisecond: without the wait the two posts can share one
       const runId = new Date().toISOString();
       appendThreadEntry(root, 'scout', { runId, kind: 'agent', text: 'Two things.', via: 'cli', title: 'Today', channel: 'phone-app' });
       expect(count()).toEqual({ all: 2, priority: false, 'phone-app': 2, news: 0 });
