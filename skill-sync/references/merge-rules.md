@@ -111,7 +111,7 @@ Runs before EVERY commit: in-tree commits, the full-repo whole-project push, and
 |---|---|
 | `core/CHANGELOG.json` | Set-union by fingerprint = hash(`date`+`type`+`scope`+`description`). Dedupe, sort date desc (LIFO). No entry lost. |
 | `core/RELEASES.json` | Union by `version`/`id`. Same key both sides → field-merge: union `features[]`/`tasks[]`/`changelog[]`; scalars (`date`/`summary`/`status`/`breaking`) — non-empty side wins. |
-| `state/*.md` (tasks) | **Furthest status wins** (`todo < in_progress < in_review < completed`) + **changelog LIFO union** (dedup by normalized text) + everything else via `merge3Bodies`. |
+| `state/*.md` (tasks) | **Furthest status wins** (`todo < in_progress < in_review < completed`) + **changelog LIFO union** (dedup by normalized text) + sections and fields one side changed. Both changed one section or field, differently: held, the next sleep joins them. |
 | `state/.config.json` | `people[]`/`packs[]`/`platforms[]` union; `peopleIdentity` key-union; other scalars — "ours" (local) wins on conflict. |
 | `core/taxonomy.json` | Union tag entries per facet. |
 | `knowledge/**` (incl. `knowledge/features/**` — features are typed knowledge) | **Clean union via `merge3Bodies` ONLY when no section was touched differently by both sides.** Otherwise (§8) the note merge of §11 writes it; one it cannot write is held (§9). |
@@ -274,9 +274,9 @@ note is held instead. `DREAMCONTEXT_BRAIN_MERGE_MODEL=off`: the union only.
 
 **What a rule of §7 cannot take.** A rule never answers with one side's text missing and nothing said. A
 file one side deleted or renamed (boards and agents excepted: the copy that is left stays), broken JSON and a
-task header nobody can read are held and asked about. Where a rule had to choose (both wrote another text in
-one place of a board or a header), the side it did not take is in `state/.brain-merge/kept/`, whole, and the
-sync's note names the file.
+task header nobody can read are held and asked about; so is a task where both changed one section or one
+field, each to something else. Where another rule had to choose (both changed one card of a board), the side
+it did not take is in `state/.brain-merge/kept/`, whole, and the sync's note names the file.
 
 ## 12. Pull-only
 

@@ -345,12 +345,11 @@ describe('semantic-merge: status by rank, unknown preserved and named', () => {
     expect(mergeTaskMd(doc('todo'), doc('completed'), doc('cancelled'), { statuses: set }).merged).toMatch(/status: completed/);
   });
 
-  it('known vs unknown (no override on this machine): the unknown side survives and is named', () => {
+  it('known vs unknown (no override on this machine): the unknown side survives', () => {
     const r1 = mergeTaskMd(doc('todo'), doc('completed'), doc('cancelled'));
     const r2 = mergeTaskMd(doc('todo'), doc('cancelled'), doc('completed'));
     expect(r1.merged).toMatch(/status: cancelled/);
     expect(r2.merged).toMatch(/status: cancelled/);
-    expect(r1.unknownStatuses).toEqual(['cancelled']);
   });
 
   it('both unknown: later updated_at wins from either side', () => {

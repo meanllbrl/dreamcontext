@@ -509,8 +509,6 @@ export function mergeTaskMd(
   opts: MergeTaskMdOptions = {},
 ): {
   merged: string;
-  /** Status keys the loaded set did not recognise (preserved, never buried) — for the report. */
-  unknownStatuses?: string[];
   /**
    * Set ONLY on an add/add of two DISTINCT tasks (no common ancestor AND
    * differing `id:` dcId) — two people independently created a task under the
@@ -523,6 +521,8 @@ export function mergeTaskMd(
    * cross-file lookup needed. `null` on every ordinary same-task merge.
    */
   sibling?: { content: string } | null;
+  /** Both changed one section, or one field, each to something else: `merged` has one of the two. */
+  clash?: boolean;
 } {
   // With options, or gray-matter's cache answers the second read of a broken header with an empty one.
   const [baseParsed, oursParsed, theirsParsed] = [base, ours, theirs].map((text) => matter(text || '---\n---\n', {})) as [Parsed, Parsed, Parsed];
@@ -554,13 +554,17 @@ export function mergeTaskMd(
   else sections.push({ name: 'Changelog', content: clContent });
   const mergedBody = joinSections(sections);
 
-  const mergedData: Record<string, unknown> = {
-    ...theirsParsed.data,
-    ...oursParsed.data,
-    ...(winnerStatus !== undefined ? { status: winnerStatus } : {}),
-  };
+  const [b, o, t] = [baseParsed, oursParsed, theirsParsed].map((p) => p.data) as [Record<string, unknown>, Record<string, unknown>, Record<string, unknown>];
+  const mergedData: Record<string, unknown> = {};
+  let clash = bodyMerge.conflictSections.some((name) => name.toLowerCase() !== 'changelog');
+  for (const key of new Set([...Object.keys(t), ...Object.keys(o)])) {
+    const v = sameValue(o[key], b[key]) ? t[key] : o[key];
+    if (v !== undefined) mergedData[key] = v;
+    if (![t[key], b[key]].some((x) => sameValue(v, x)) && !sameValue(t[key], b[key]) && !/^(status|updated(_at)?)$/.test(key)) clash = true;
+  }
+  if (winnerStatus !== undefined) mergedData.status = winnerStatus;
   const merged = matter.stringify(mergedBody, mergedData);
-  return { merged, sibling: null, ...(pick.unknown.length > 0 ? { unknownStatuses: pick.unknown } : {}) };
+  return { merged, sibling: null, clash };
 }
 
 // ─── whiteboards/<slug>/<slug>.excalidraw.md — element-level merge ───────────
@@ -904,17 +908,21 @@ export interface MergeResult {
    * untouched in the tree with git's native conflict markers.
    */
   deferredToHuman: { path: string; class: MergeClass }[];
-  /** full-repo: generated files (class `derived`) settled by taking a side; also in `resolved`. */
-  derived?: string[];
   /** Whole sides a rule chose against, somewhere: the caller keeps them. */
   leftOut: { path: string; side: 'mine' | 'team'; text: string }[];
 }
 
-/** Does `side` say something new that `merged` does not? Its stamps (a status, a time) are no writing. */
-function saysMore(side: string, base: string, merged: string): boolean {
-  const words = (text: string): string[] => text.replace(/^\W*(updated_at|status|at|version|versionNonce|updated)\b.*$/gm, '').match(/[\p{L}\p{N}_]+/gu) ?? [];
-  const known = new Set([...words(base), ...words(merged)]);
-  return words(side).some((w) => !known.has(w));
+/** Did `side` change a line that `merged` does not have so? A line counts with the entry or heading it stands in. */
+export function saysMore(side: string, base: string, merged: string): boolean {
+  const lines = (text: string): string[] => {
+    let at = '';
+    return text.split('\n').filter((l) => !/^\s*"(version|versionNonce|updated|updated_at|setupVersion)":/.test(l)).map((l) => l.replace(/["']|,\s*$/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean).map((l) => {
+      if (/^(- )?(id:|#)/.test(l)) at = l;
+      return `${at}\n${l}`;
+    });
+  };
+  const known = new Set([...lines(base), ...lines(merged)]);
+  return lines(side).some((l) => !known.has(l));
 }
 
 export interface ResolveConflictsOptions {
@@ -1046,7 +1054,6 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
   const resolved: string[] = [];
   const deferredToAgent: { path: string; class: MergeClass }[] = [];
   const deferredToHuman: { path: string; class: MergeClass }[] = [];
-  const derived: string[] = [];
   const leftOut: MergeResult['leftOut'] = [];
   let statuses: readonly StatusDef[] | undefined;
   const statusSet = (): readonly StatusDef[] => {
@@ -1076,7 +1083,6 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
       try {
         resolveDerivedConflict(cwd, relPath);
         resolved.push(relPath);
-        derived.push(relPath);
         continue;
       } catch {
         // git could not take a side: the human, like code.
@@ -1114,6 +1120,7 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
       case 'task-md': {
         let taskResult: ReturnType<typeof mergeTaskMd>;
         try { taskResult = mergeTaskMd(base, ours, theirs, { statuses: statusSet() }); } catch { break; } // a header nobody can read
+        if (taskResult.clash) break; // the next sleep joins the two
         mergedContent = taskResult.merged;
         if (taskResult.sibling) {
           const siblingPath = reslugSiblingPath(cwd, relPath);
@@ -1270,12 +1277,12 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
 
     if (mergedContent === null) deferredToHuman.push({ path: relPath, class: cls });
     else {
-      if (cls !== 'agent-active') for (const [side, text] of [['mine', ours], ['team', theirs]] as const) if (saysMore(text, base, `${mergedContent}\n${beside}`)) leftOut.push({ path: relPath, side, text });
+      if (cls !== 'agent-active' && cls !== 'task-md') for (const [side, text] of [['mine', ours], ['team', theirs]] as const) if (saysMore(text, base, `${mergedContent}\n${beside}`)) leftOut.push({ path: relPath, side, text });
       writeFileSync(join(cwd, relPath), mergedContent, 'utf-8');
       addPath(cwd, relPath);
       resolved.push(relPath);
     }
   }
 
-  return { resolved, deferredToAgent, deferredToHuman, leftOut, ...(derived.length > 0 ? { derived } : {}) };
+  return { resolved, deferredToAgent, deferredToHuman, leftOut };
 }

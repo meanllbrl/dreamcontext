@@ -29,7 +29,7 @@ import {
   type FileContent, type HeldFile,
 } from './held-files.js';
 import { joinVersions } from './held-join.js';
-import { classifyPath, mergePure } from './semantic-merge.js';
+import { classifyPath, mergePure, saysMore } from './semantic-merge.js';
 import { withSyncRun } from './sync-hold.js';
 import { ensureSyncStateDir, logSync, ownFolder, rethrowBroken, runGit, syncStateDir } from './sync-run.js';
 
@@ -293,7 +293,7 @@ function prepareOne(contextRoot: string, top: string, h: HeldFile, disk: 'none' 
 
   let own: string | null = null;
   try { own = mergePure(cls, sides.base, sides.ours, sides.theirs); } catch { own = null; }
-  if (own !== null && formatProblem(h.path, sides, own) === null) return code('joined', 'both sides\' entries joined', Buffer.from(own, 'utf-8'));
+  if (own !== null && ![sides.ours, sides.theirs].some((side) => saysMore(side, sides.base, own!)) && formatProblem(h.path, sides, own) === null) return code('joined', 'both sides\' entries joined', Buffer.from(own, 'utf-8'));
   const draft = draftOf(h.path, sides);
   if (!draft) return null;
   if (draft.places === 0 && formatProblem(h.path, sides, draft.text) === null) return code('joined', 'the two changes were at different places, both kept', Buffer.from(draft.text, 'utf-8'));

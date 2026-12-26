@@ -205,6 +205,29 @@ describe('a rule that joins a file and cannot take both', () => {
     expect(r.note).toContain(`changed the same words of ${BOARD}`);
   });
 
+  // No word of mine is new in any of these: what counts is the line I changed.
+  it.each([
+    ['ticked neighbouring criteria', ['- [ ] two', '- [x] two'], ['- [ ] one', '- [x] one']],
+    ['wrote another number', ['limit 10', 'limit 50'], ['limit 10', 'limit 30']],
+    ['gave it another priority', ['priority: medium', 'priority: low'], ['priority: medium', 'priority: high']],
+    ['deleted the section, I wrote in it', ['## Limits\n\nlimit 10, 30 at most\n', ''], ['limit 10', 'limit 30']],
+  ] as const)('one task, the team and I %s: mine stays on my disk and is asked about', async (_n, theirs, mine) => {
+    const t = `---\nid: t-1\nname: t\npriority: medium\nstatus: todo\n---\n\n## Acceptance Criteria\n\n- [ ] one\n- [ ] two\n\n## Limits\n\nlimit 10, 30 at most\n`;
+    const m = await twoMacs({ [TASK]: t });
+    write(m.a, TASK, t.replace(...theirs)); await sync(m.a);
+    write(m.b, TASK, t.replace(...mine)); await syncs(m);
+    expect([on(m, TASK), read(m.b, TASK), heldNames(m.b)]).toEqual([t.replace(...theirs), t.replace(...mine), [TASK]]);
+  });
+
+  it('one task, each of us another section and another field: both are in it, nothing is asked', async () => {
+    const t = `---\nid: t-1\nname: t\npriority: medium\nstatus: todo\n---\n\n## Why\n\nold\n\n## Limits\n\nlimit 10\n`;
+    const m = await twoMacs({ [TASK]: t });
+    write(m.a, TASK, t.replace('medium', 'low').replace('limit 10', 'limit 50')); await sync(m.a);
+    write(m.b, TASK, t.replace('name: t', 'name: u').replace('old', 'new')); await syncs(m);
+    for (const x of ['priority: low', 'limit 50', 'name: u', 'new']) expect(on(m, TASK)).toContain(x);
+    expect([heldNames(m.b), keptTexts(m.b)]).toEqual([[], []]);
+  });
+
   it('both added an entry: both are in the file, nothing is kept and nothing is said', async () => {
     const m = await twoMacs({ [LOG]: log('one') });
     write(m.a, LOG, log('mine of A', 'one')); await sync(m.a);
