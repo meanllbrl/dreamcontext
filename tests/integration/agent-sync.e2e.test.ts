@@ -27,6 +27,7 @@ import { placement, writeActiveHere } from '../../src/lib/agents/active.js';
 import { listInboxRows } from '../../src/lib/owner-inbox.js';
 import { runAutomation } from '../../src/lib/automations/runner.js';
 import { commitAssignment, prepareAssignment } from '../../src/lib/agents/task-assignment.js';
+import { noNetwork, openOldMerge } from '../setup/two-macs.js';
 
 function git(cwd: string, args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf-8' });
@@ -128,11 +129,13 @@ function output(m: Machine, slug: string, name: string, text: string): string {
 const P = '_dream_context/';
 
 beforeAll(() => {
+  noNetwork(true); // no real merge model
   process.env.GITHUB_TOKEN = 'b1-dummy-token';
 });
 
 afterAll(() => {
   if (ORIGINAL_HOME === undefined) delete process.env.HOME; else process.env.HOME = ORIGINAL_HOME;
+  noNetwork(false);
   if (ORIGINAL_TOKEN === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = ORIGINAL_TOKEN;
   for (const d of made) rmSync(d, { recursive: true, force: true });
 });
@@ -269,7 +272,7 @@ describe('B1 e2e: agents ride the brain sync', { timeout: 120_000 }, () => {
     expect(existsSync(join(m2.ctx, 'automations', 'output', 'helper', '2026-10-26.md'))).toBe(false);
   });
 
-  it('AC-B1-1: on an unconfirmed machine, a --continue merge with an incoming generic-assignment output commits it unchanged; the teammate\'s file is intact after both sync', async () => {
+  it('AC-B1-1: on an unconfirmed machine, a --continue of the merge an older version left open, with an incoming generic-assignment output commits it unchanged; the teammate\'s file is intact after both sync', async () => {
     const bare = newBare();
     const m1 = machine('m1', 'alice', bare, true);
     writeFileSync(join(m1.ctx, 'knowledge', 'shared.md'), '# shared\n\n## Notes\n\nbase\n', 'utf-8');
@@ -283,8 +286,7 @@ describe('B1 e2e: agents ride the brain sync', { timeout: 120_000 }, () => {
     writeFileSync(join(m1.ctx, 'knowledge', 'shared.md'), '# shared\n\n## Notes\n\nalice\n', 'utf-8');
     expect((await sync(m1)).action).toBe('pushed');
     writeFileSync(join(m2.ctx, 'knowledge', 'shared.md'), '# shared\n\n## Notes\n\nbob\n', 'utf-8');
-    const deferred = await sync(m2);
-    expect(deferred.action).toBe('awaiting-agent');
+    expect(openOldMerge(m2.repo, { hours: 1 })).toEqual([`${P}knowledge/shared.md`]);
     writeFileSync(join(m2.ctx, 'knowledge', 'shared.md'), '# shared\n\n## Notes\n\nalice\nbob\n', 'utf-8');
     expect((await sync(m2, { continue: true })).action).toBe('pushed');
     // Line endings aside: a fake HOME drops the job's autocrlf=false, and Git for Windows defaults it on.
@@ -584,7 +586,7 @@ describe('B1 e2e: agents ride the brain sync', { timeout: 120_000 }, () => {
     expect(getAgent(a.ctx, 'researcher-2')?.owner).toBe('bob');
   });
 
-  it('AC-B1-6 variants: a machine the switch has not reached yet keeps its researcher as researcher-2, through an aborted pull, a blocked pull and a deferred merge', async () => {
+  it('AC-B1-6 variants: a machine the switch has not reached yet keeps its researcher as researcher-2, when the pull also carries a note both changed', async () => {
     const bare = newBare();
     const a = machine('a', 'alice', bare, true);
     writeFileSync(join(a.ctx, 'knowledge', 'shared.md'), '# shared\n\n## Notes\n\nbase\n', 'utf-8');
@@ -595,23 +597,14 @@ describe('B1 e2e: agents ride the brain sync', { timeout: 120_000 }, () => {
     use(a);
     confirmAgentSyncHere(a.ctx);
 
-    // (a) The pull also carries a prose conflict: pull-only aborts; the local researcher is back in place.
+    // The pull also carries a note both changed: it is merged, the merge lands, researcher-2 appears, one row.
     writeFileSync(join(a.ctx, 'knowledge', 'shared.md'), '# shared\n\n## Notes\n\nalice wrote this\n', 'utf-8');
     expect((await sync(a)).action).toBe('pushed');
     writeFileSync(join(c.ctx, 'knowledge', 'shared.md'), '# shared\n\n## Notes\n\ncarol wrote that\n', 'utf-8');
-    const aborted = await sync(c, { mode: 'pull-only' });
-    expect(aborted.action).toBe('awaiting-agent');
-    expect(readFileSync(join(c.ctx, 'agents', 'researcher.md'), 'utf-8')).toContain('from carol');
-    expect(existsSync(join(c.ctx, 'agents', 'researcher-2.md'))).toBe(false);
-
-    // (c) The attended redo leaves the merge open (deferred): still pending, still in place.
-    const resumed = await sync(c, { resume: true });
-    expect(resumed.action).toBe('awaiting-agent');
-    expect(existsSync(join(c.ctx, 'agents', 'researcher-2.md'))).toBe(false);
-    // The human resolves the prose and continues: the merge commits, researcher-2 appears, one row.
-    writeFileSync(join(c.ctx, 'knowledge', 'shared.md'), '# shared\n\n## Notes\n\nalice wrote this\ncarol wrote that\n', 'utf-8');
-    const continued = await sync(c, { continue: true });
-    expect(continued.action).toBe('pushed');
+    expect((await sync(c, { mode: 'pull-only' })).action).toBe('pulled');
+    const merged = readFileSync(join(c.ctx, 'knowledge', 'shared.md'), 'utf-8');
+    expect(merged).toContain('alice wrote this');
+    expect(merged).toContain('carol wrote that');
     use(c);
     expect(getAgent(c.ctx, 'researcher')?.owner).toBe('alice');
     expect(readFileSync(join(c.ctx, 'agents', 'researcher-2.md'), 'utf-8')).toContain('from carol');

@@ -36,6 +36,7 @@ vi.mock('../../src/lib/git-sync/git.js', () => {
     __clearFixtures: () => fixtures.clear(),
     readOursTheirsBase: (_cwd: string, path: string) => fixtures.get(path) ?? { base: '', ours: '', theirs: '' },
     addPath: () => {},
+    indexPaths: () => [],
     // app-veri-ortak K5 `app-data` lane: the stages a conflicted app file has, and the side taken.
     __stages: stages,
     __taken: taken,

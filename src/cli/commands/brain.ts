@@ -5,6 +5,10 @@ import { success, error, warn, info, header } from '../../lib/format.js';
 import { readSetupConfig, updateSetupConfig, readBrainLocal } from '../../lib/setup-config.js';
 import { runBrainSync, type SyncResult } from '../../lib/git-sync/sync-engine.js';
 import { largeDataLine } from '../../lib/apps/data-share.js';
+import { readHeld } from '../../lib/git-sync/held-files.js';
+import { isTake, settleHeld, showHeld, type Take } from '../../lib/git-sync/held-settle.js';
+import { readSyncHealth, syncProblems } from '../../lib/git-sync/sync-health.js';
+import { RUN_LIMIT_MS, startSyncWatchdog } from '../../lib/git-sync/sync-run.js';
 import { runTeamFetch } from '../../lib/git-sync/team-fetch.js';
 import {
   resolveMode,
@@ -20,6 +24,49 @@ import { classifySyncError } from '../../lib/git-sync/failure.js';
 import { isPerProjectToken } from '../../lib/git-sync/token-fallback.js';
 import * as git from '../../lib/git-sync/git.js';
 import { GitSyncError } from '../../lib/git-sync/git.js';
+
+/** `brain held …`: the files two people changed at the same place. The sleep agent settles them. */
+function registerHeldCommands(brain: Command): void {
+  const held = brain.command('held').description('Files two people changed at the same place: held on this Mac until the next sleep joins them');
+  held
+    .command('list')
+    .description('Every held file: id, path, why, since when')
+    .option('--json', 'JSON output')
+    .action((opts: { json?: boolean }) => {
+      const contextRoot = ensureContextRoot();
+      let all;
+      try { all = readHeld(contextRoot); } catch (err) { error((err as Error).message); process.exitCode = 1; return; }
+      if (opts.json) { console.log(JSON.stringify(all.map(({ id, path, branch, since, reason, mineAt, teamAt }) => ({ id, path, branch, since, reason, mineAt, teamAt })), null, 2)); return; }
+      if (!all.length) { info('No held files.'); return; }
+      const why = { 'both-changed': 'two people changed the same place', 'kept-out': 'your copy holds a secret', busy: 'it was being written while the update landed' } as const;
+      for (const h of all) info(`${h.id}  ${h.path}  ${why[h.reason]}  since ${h.since.slice(0, 10)}  (${h.branch})`);
+    });
+  held
+    .command('show <id>')
+    .description('Only the places in question of one held file\'s draft (written by `sleep start`)')
+    .action((id: string) => {
+      let r;
+      try { r = showHeld(ensureContextRoot(), id); } catch (err) { r = { ok: false as const, why: (err as Error).message }; }
+      if (r.ok) console.log(r.text);
+      else { error(r.why); process.exitCode = 1; }
+    });
+  held
+    .command('settle <id>')
+    .description('Settle one held file: the edited draft, or one side as it is')
+    .option('--draft', 'Take the draft you edited')
+    .option('--take <side>', 'Take one side as it is: mine, team, or team-2 (one of several versions, as the draft numbers them)')
+    .requiredOption('--how <line>', 'One line: how it was settled (the changelog shows it)')
+    .action(async (id: string, opts: { draft?: boolean; take?: string; how: string }) => {
+      if (opts.take !== undefined && !isTake(opts.take)) { error('--take must be mine, team or team-<n>.'); process.exitCode = 1; return; }
+      let r;
+      try { r = await settleHeld(ensureContextRoot(), id, { draft: opts.draft, take: opts.take as Take | undefined, how: opts.how }); } catch (err) { r = { ok: false as const, why: (err as Error).message }; }
+      if (!r.ok) { error(r.why); process.exitCode = 1; return; }
+      if (r.state === 'applied') success(`Settled ${id}.`);
+      else if (r.state === 'waiting') info(`Decided ${id}: your copy was touched within the hour, so the next sync after a quiet hour writes it.`);
+      else if (r.state === 'later') info(`Decided ${id}: a sync holds the brain and writes it.`);
+      else info(`${id} changed since it was read, so it waits for the next sleep. Go on with the next file.`);
+    });
+}
 
 /** `dreamcontext brain …` — see `skill-sync/references/merge-rules.md` for the full contract. */
 export function registerBrainCommand(program: Command): void {
@@ -50,7 +97,19 @@ export function registerBrainCommand(program: Command): void {
       info(`Merge in progress: ${git.isGitRepo(projectRoot) && git.hasMergeHead(projectRoot) ? 'yes' : 'no'}`);
       info(`Pending team-merge handoff: ${local.pendingAgentMerge ? 'yes' : 'no'}`);
       if (local.pulledUpdates) info(`Last pull merged ${local.pulledUpdates} update(s).`);
+      if (mode !== 'full-repo' || !git.isGitRepo(projectRoot)) return;
+      const h = readSyncHealth(projectRoot);
+      const n = (v: number | null): string => (v === null ? 'unknown' : String(v));
+      info(`Lock: ${h.lock ? `${h.lock.text}${h.lock.stuck ? ' · STUCK' : ''}` : 'free'}`);
+      info(`Last full sync: ${h.lastFullSyncAt ? new Date(h.lastFullSyncAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never on this machine'}`);
+      info(`To send: ${n(h.ahead)} commit(s) · to take: ${n(h.behind)} · unmerged files: ${n(h.unmerged)}`);
+      info(`Held files: ${h.held === null ? 'unknown (a record cannot be read)' : h.held.count === 0 ? 'none' : `${h.held.count}, oldest ${h.held.oldest?.slice(0, 10)}${h.held.keptOut ? `, ${h.held.keptOut} with a secret on this Mac` : ''} (the next sleep joins them)`}`);
+      info(`Originals kept for 30 days: ${h.kept}${h.leftovers ? ` · left by an older version: ${h.leftovers} file(s)` : ''}`);
+      info(`Auto sleep: ${{ ok: 'on', off: 'off', consent: 'on, waits for its approval', stalled: 'on, but none ran for over a day' }[h.autoSleep]}`);
+      for (const p of syncProblems(h)) warn(`${p.text} Fix: ${p.fix}`);
     });
+
+  registerHeldCommands(brain);
 
   brain
     .command('adopt')
@@ -122,7 +181,7 @@ export function registerBrainCommand(program: Command): void {
     .option('--vault <name>', 'Only this registered vault')
     .option('--json', 'Machine output (always on)')
     .action(async (opts: { vault?: string }) => {
-      const results = await runTeamFetch({ vault: opts.vault });
+      const results = await runTeamFetch({ vault: opts.vault, watch: (root) => startSyncWatchdog(root, 'team fetch', RUN_LIMIT_MS) });
       process.stdout.write(JSON.stringify({ results }) + '\n');
     });
 
@@ -132,9 +191,9 @@ export function registerBrainCommand(program: Command): void {
     .option('--pull-only', 'Only pull team content in — never pushes')
     .option('--push-only', 'Only stage/scrub/commit/push local changes')
     .option('--strict', 'Treat WARN-tier scrub hits as blocking too')
-    .option('--continue', 'Commit an in-progress agent-resolved merge')
-    .option('--resume', 'Attended redo of a pull-only-deferred handoff')
-    .option('--headless', 'Nobody watches: a note a teammate also changed is merged here (nothing dropped); one that cannot be is backed out to a clean tree and waits for /dream-sync')
+    .option('--continue', 'Commit an open team merge an older version left and you resolved')
+    .option('--resume', 'Take up a team merge an older version backed out')
+    .option('--headless', 'Nobody watches (the desktop app\'s background sync). Every sync behaves the same: what two people changed at the same place is held for the next sleep')
     .option('--json', 'One JSON line instead of text: {"action","note"} (the desktop server\'s background sync reads it)')
     .action(async (opts: { pullOnly?: boolean; pushOnly?: boolean; strict?: boolean; continue?: boolean; resume?: boolean; json?: boolean; headless?: boolean }) => {
       if (opts.continue && opts.resume) {
@@ -151,6 +210,7 @@ export function registerBrainCommand(program: Command): void {
       const contextRoot = ensureContextRoot();
       const syncMode: 'auto' | 'pull-only' | 'push-only' = opts.pullOnly ? 'pull-only' : opts.pushOnly ? 'push-only' : 'auto';
 
+      startSyncWatchdog(contextRoot, 'brain sync', RUN_LIMIT_MS + 5 * 60_000);
       try {
         const result = await runBrainSync({
           cwd: contextRoot,
@@ -158,8 +218,6 @@ export function registerBrainCommand(program: Command): void {
           strict: opts.strict,
           continue: opts.continue,
           resume: opts.resume,
-          headless: opts.headless,
-          autoResolve: opts.headless,
         });
         if (opts.json) console.log(JSON.stringify({ action: result.action, note: jsonNote(result) }));
         else renderBrainSyncResult(result);
@@ -210,7 +268,8 @@ function jsonNote(result: SyncResult): string | null {
 export function renderBrainSyncResult(result: SyncResult): void {
   switch (result.action) {
     case 'noop':
-      info('Brain sync: nothing to do.');
+      // A branch that waits, a pull that was skipped: the reason, never "nothing to do".
+      info(`Brain sync: ${(!result.healedStaleProjectToken && result.note) || 'nothing to do.'}`);
       break;
     case 'pushed':
       success('Brain sync: pushed.');
@@ -225,7 +284,7 @@ export function renderBrainSyncResult(result: SyncResult): void {
       info(result.note ?? 'Brain sync: cloud sync is off for this project.');
       break;
     case 'locked':
-      warn('Brain sync: another sync is already running.');
+      warn(`Brain sync: ${result.note ?? 'another sync is already running.'}`);
       break;
     case 'no-remote':
       warn(result.note ?? 'Brain sync: no git remote (origin) configured yet.');
@@ -237,7 +296,7 @@ export function renderBrainSyncResult(result: SyncResult): void {
       break;
     case 'awaiting-agent':
     case 'already-awaiting-agent':
-      warn('Brain sync paused on a team merge — run /dream-sync to reconcile (it will resume or continue as needed).');
+      warn(result.note ?? 'A team merge an older version left open may be in somebody\'s hands; run /dream-sync to finish it now.');
       break;
     case 'invalid-flag':
       error(result.note ?? 'Invalid flag combination.');
@@ -251,6 +310,7 @@ export function renderBrainSyncResult(result: SyncResult): void {
     default:
       info(`Brain sync: ${result.action}.`);
   }
+  if (result.held) info(`Brain sync: ${result.held} file${result.held === 1 ? '' : 's'} two people changed at the same place wait${result.held === 1 ? 's' : ''} for the next sleep, which joins them (dreamcontext brain held list).`);
   // Surface the stale-per-project-token self-heal on ANY successful outcome (the
   // note isn't printed by the success/pushed/pulled cases above).
   if (result.healedStaleProjectToken && result.note) info(result.note);

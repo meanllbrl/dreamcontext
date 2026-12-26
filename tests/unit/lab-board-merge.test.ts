@@ -157,7 +157,7 @@ describe('unreadable sides', () => {
     expect(parseBoardText('growth', oursBad.merged).error?.kind).toBe('conflict');
   });
 
-  it('resolveConflicts routes a board file through the class, writes it and reports its notes', () => {
+  it('resolveConflicts routes a board file through the class and writes it', () => {
     const cwd = tmp('dc-lab-merge-resolve-');
     mkdirSync(join(cwd, 'lab', 'boards'), { recursive: true });
     const base = board([card('c-a', 0), card('c-b', 3)]);
@@ -170,7 +170,6 @@ describe('unreadable sides', () => {
     expect(r.resolved).toEqual(['lab/boards/growth.md']);
     expect(r.deferredToAgent).toEqual([]);
     expect(ids(readFileSync(join(cwd, 'lab', 'boards', 'growth.md'), 'utf-8'))).toEqual(['c-b', 'c-a']);
-    expect(r.notes?.some((n) => n.startsWith('lab/boards/growth.md:') && n.includes('"c-a"'))).toBe(true);
   });
 });
 

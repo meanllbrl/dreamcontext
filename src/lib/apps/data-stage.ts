@@ -196,14 +196,13 @@ export function teamBlobRefusal(top: string, rel: string, mode: string, sha: str
  * Every `apps/` entry a commit of the push range introduces that this Mac may not send, with the
  * rule. THROWS when git cannot answer (the caller holds the push: fail closed).
  */
-export function appDataPushRefusals(gitCwd: string, contextRoot: string, remoteRef: string | null, opts: { home: string; mode?: { fullRepo: boolean; cloudSyncOn: boolean } }): AppDataRefusal[] {
+export function appDataPushRefusals(gitCwd: string, contextRoot: string, what: git.Unsent, opts: { home: string; mode?: { fullRepo: boolean; cloudSyncOn: boolean } }): AppDataRefusal[] {
   const prefix = brainPrefix(gitCwd, contextRoot);
   if (prefix === null) return [];
   const top = git.topLevel(gitCwd);
   if (!top) throw new Error('no git top folder');
   const projectRoot = realpathSync.native(`${contextRoot}/..`);
   const spec = `:(top,icase)${prefix}${APPS_DATA_FOLDER}`;
-  const ref = remoteRef && git.revParse(gitCwd, remoteRef) ? remoteRef : null;
   const views = new Map<string, AppShareView>();
   const view = (slug: string): AppShareView => {
     let v = views.get(slug);
@@ -217,7 +216,7 @@ export function appDataPushRefusals(gitCwd: string, contextRoot: string, remoteR
     seen.add(path);
     out.push({ path, rule });
   };
-  for (const c of git.commitsToPush(gitCwd, ref)) {
+  for (const c of git.unsent(gitCwd, what)) {
     for (const e of git.introducedEntries(top, c, [spec])) {
       const at = splitAppPath(prefix, e.path);
       if (!at) { refuse(e.path, 'name'); continue; }
@@ -234,8 +233,8 @@ export function appDataPushRefusals(gitCwd: string, contextRoot: string, remoteR
       // approved, then superseded by a merge whose result is the team's copy) is history, not
       // an overwrite: the team's copy stays on top.
       if (v.conflicts.has(at.rel)) {
-        const tip = git.blobId(top, `HEAD:${e.path}`);
-        const team = ref ? git.blobId(top, `${ref}:${e.path}`) : null;
+        const tip = git.blobId(top, `${what.tip}:${e.path}`);
+        const team = what.team ? git.blobId(top, `${what.team}:${e.path}`) : null;
         if (tip !== team) { refuse(e.path, 'conflict'); continue; }
       }
       if (!v.sends(at.rel)) refuse(e.path, 'not_shared_here');
@@ -248,8 +247,8 @@ export function appDataPushRefusals(gitCwd: string, contextRoot: string, remoteR
  * The push gate in the sync engine's shape: the first refusal as `<path> (<rule>)`, or null.
  * THROWS when git cannot answer.
  */
-export function appDataInPushRange(gitCwd: string, contextRoot: string, remoteRef: string | null, opts: { home: string; mode?: { fullRepo: boolean; cloudSyncOn: boolean } } = { home: homedir() }): string | null {
-  const r = appDataPushRefusals(gitCwd, contextRoot, remoteRef, opts);
+export function appDataInPushRange(gitCwd: string, contextRoot: string, what: git.Unsent, opts: { home: string; mode?: { fullRepo: boolean; cloudSyncOn: boolean } } = { home: homedir() }): string | null {
+  const r = appDataPushRefusals(gitCwd, contextRoot, what, opts);
   if (!r.length) return null;
   return `${r[0].path} (${r[0].rule})${r.length > 1 ? ` +${r.length - 1}` : ''}`;
 }

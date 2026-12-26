@@ -186,6 +186,9 @@ describe('a fresh V1 install equals 8a99127b4 (criterion 1)', () => {
     // hands-free.md: what `--project` does on the phone (0.50.13) and the memory-short heavy line
     // (0.50.16); no memory-layer text, V1 installs the current file.
     v2Only.add('skill/references/hands-free.md');
+    // Team sync never stops on a merge (23 Dec): the same sync on V1 and V2, no memory text; the
+    // texts that DO have an overlay copy (SKILL, cli-reference, integrations, sleep, sleep-state) carry the lines too.
+    for (const f of ['skill/references/brain-sync.md', 'skill/references/troubleshooting.md', 'skill-sync/references/merge-rules.md']) v2Only.add(f);
     const overlayRel = (f: string): string => (f.startsWith('src/templates/') ? `templates/${f.slice('src/templates/'.length)}` : f);
     const v1Bytes = (f: string): string => execFileSync('git', ['-C', ROOT, 'show', `${V1_COMMIT}:${f}`], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] });
     const missing = changed.filter((f) => !v2Only.has(f) && existsSync(join(ROOT, f))
@@ -228,6 +231,15 @@ describe('a fresh V1 install equals 8a99127b4 (criterion 1)', () => {
         head = execFileSync('git', ['-C', ROOT, 'show', `${V1_COMMIT}:${at}`], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024 });
       } catch {
         continue; // the commit is not in this clone
+      }
+      // The team sync's lines (23 Dec): three frozen texts say what the sync does now, on purpose. At most
+      // three lines each differ from 8a99127b4, so nothing else rides in.
+      if (['agents/sleep-state.md', 'skill/references/sleep.md', 'skill/references/integrations.md'].includes(rel)) {
+        const was = new Set(head.split('\n'));
+        const own = read(join(OVERLAY, rel)).split('\n').filter((l) => !was.has(l));
+        expect(own.length, rel).toBeLessThanOrEqual(3);
+        for (const l of own) expect(l, rel).toMatch(/held|Cloud-sync/i);
+        continue;
       }
       expect(read(join(OVERLAY, rel)), rel).toBe(head);
     }

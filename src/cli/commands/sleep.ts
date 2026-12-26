@@ -66,6 +66,7 @@ import {
   loadFold,
   newEid,
   recordsDamageLine,
+  retireRecord,
   writeRecord,
   recordKey,
   type Fold,
@@ -79,6 +80,9 @@ import { dreamcontextVersion } from '../../lib/manifest.js';
 import { isDelegatedSuperChild } from '../../lib/super/handoff-task.js';
 import { acquireFileLock, releaseFileLock } from '../../lib/file-lock.js';
 import { withSleepStateLock } from '../../lib/sleep-state-lock.js';
+import { prepareHeld, recordSettled } from '../../lib/git-sync/held-settle.js';
+import { SYNC_AFTER_LIMIT_MS, logSync, startSyncWatchdog } from '../../lib/git-sync/sync-run.js';
+import { noteSyncOutcome } from '../../lib/brain-auto-sync.js';
 import { runBrainSync } from '../../lib/git-sync/sync-engine.js';
 import { classifySyncError } from '../../lib/git-sync/failure.js';
 import { resolveBrainSyncToken, resolveBrainSyncEnabled } from '../../lib/git-sync/brain-repo.js';
@@ -927,32 +931,24 @@ export async function runPostSleepBrainSync(root: string): Promise<void> {
   try {
     const cfg = readSetupConfig(dirname(root));
     if (!cfg?.brainRepo?.autoSync) return;
-    // The background child: nobody is there to run /dream-sync, so a note a teammate also changed
-    // is merged here and one that cannot be is backed out, never left open (owner, 2026-11-25).
-    const result = await runBrainSync({ cwd: root, mode: 'auto', headless: true, autoResolve: true });
+    const result = await runBrainSync({ cwd: root, mode: 'auto' });
     renderBrainSyncResult(result);
-    if (result.action === 'awaiting-agent' || result.action === 'already-awaiting-agent') {
-      // D11/D12: no person is asked to run anything; the next agent session settles it from an alert.
-      // One open alert for a paused merge, whatever HEAD is; a later pause after it was settled is a new one.
-      const text = 'Brain sync paused on a team merge: the next agent session runs /dream-sync to settle it.';
-      let id: string = BRAIN_SYNC_ALERT_ID;
+    // Once a sync lands, the alert an older version raised for a waiting merge is answered.
+    if (result.action === 'pushed') {
       try {
-        const plan = planSleepAlert(loadFold(root).fold, BRAIN_SYNC_ALERT_ID, text, 'generation');
-        id = plan.id;
-        if (plan.action !== 'noop') {
-          writeRecord(root, { id, kind: 'alert', text, by: 'sleep', alert: { for: 'agents' }, source: alertWriteSource(id, text) });
+        for (const r of loadFold(root).fold.records.values()) {
+          if (r.kind === 'alert' && r.status === 'open' && (r.id === BRAIN_SYNC_ALERT_ID || r.id.startsWith(`${BRAIN_SYNC_ALERT_ID}.`))) retireRecord(root, r.id, { by: 'sleep', because: 'the brain sync went through' });
         }
-        warn(`Brain sync paused on a team merge: an alert for the next agent session holds it (${id}).`);
-      } catch {
-        warn('Brain sync paused on a team merge: the next agent session runs /dream-sync to settle it.');
-      }
+      } catch { /* the next sync closes it */ }
     }
+    noteSyncOutcome(dirname(root), { action: result.action, note: result.note ?? null });
     // C2 (M3): a merge that touched task files flags the mirrors out of date; the
     // task sync that runs right after this in the same child clears the flag.
     if (result.needsTaskSync) writeBrainLocal(dirname(root), { needsTaskSync: true });
   } catch (err) {
     const projectRoot = dirname(root);
     warn(`Brain sync: skipped — ${(err as Error).message ?? err}`);
+    noteSyncOutcome(projectRoot, { action: 'error', note: (err as Error).message ?? String(err) });
     // Tier-aware hint: a stale per-project token shadowing the signed-in
     // account is the usual cause of a persistent auth/permission failure.
     const perProjectToken = isPerProjectToken(resolveBrainSyncToken(projectRoot));
@@ -1391,6 +1387,12 @@ function registerSleepCommandTree(program: Command): void {
         // newest with every owner-typed turn, the open board, ready-to-close, git, flags, and
         // the facts that switch prompt sections off). Best-effort: without it the coordinator
         // fall back to building their input themselves, and the line says so.
+        // Files two people changed at the same place: what code can settle is settled now, the
+        // rest gets a draft the packet lists. A sync at work: they wait for the next sleep.
+        const heldNow = await prepareHeld(root);
+        if (heldNow.busy) say.info('Held files: a sync holds the brain, so they wait for the next sleep.');
+        else if (heldNow.drafts.length) say.info(`Held files: ${heldNow.drafts.length} to join, listed in the packet's "Held files" block.`);
+
         let packetPath: string | null = null;
         let packetSummary: Record<string, unknown> | null = null;
         let due: SleepCheck[] = [];
@@ -1948,6 +1950,10 @@ function registerSleepCommandTree(program: Command): void {
       timer.lap('digests');
 
 
+      // The files this sleep joined: one changelog entry, before the sync that sends them.
+      const joined = recordSettled(root);
+      if (joined) info(`Joined ${joined} file${joined === 1 ? '' : 's'} two people had changed at the same place (named in the changelog).`);
+
       // Post-sleep syncs: brain sync (whole project, when autoSync is on) THEN the
       // task backend sync, in ONE detached child (`sleep sync-after`), in that order
       // so the two never race. Neither may hold `sleep done` open: git runs
@@ -2052,9 +2058,13 @@ function registerSleepCommandTree(program: Command): void {
         return;
       }
       info(`Post-sleep sync started ${new Date().toISOString()}`);
+      // Whatever it waits for, it ends: per call, per step, and as a whole.
+      startSyncWatchdog(root, 'sleep sync-after', SYNC_AFTER_LIMIT_MS);
       await runPostSleepBrainSync(root);
       console.log(BRAIN_SYNC_DONE_MARK);
+      logSync(root, 'sync-after: task sync started');
       await runPostSleepTaskSync(root);
+      logSync(root, 'sync-after: task sync finished');
       info(`Post-sleep sync finished ${new Date().toISOString()}`);
     });
 

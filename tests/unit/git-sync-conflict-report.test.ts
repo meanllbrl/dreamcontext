@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { writeConflictReport, readConflictReport, clearConflictReport } from '../../src/lib/git-sync/conflict-report.js';
+import { readConflictReport, clearConflictReport } from '../../src/lib/git-sync/conflict-report.js';
+import { writeConflictReport } from '../setup/old-report.js';
 
 describe('git-sync/conflict-report', () => {
   let contextRoot: string;

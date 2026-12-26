@@ -24,13 +24,18 @@ import { readSetupConfig } from '../../src/lib/setup-config.js';
 import { generateSnapshot, generateSubagentBriefing } from '../../src/cli/commands/snapshot.js';
 
 // The ONLY real-git call in this file is cloneLinkedRepo's transport-argv test
-// (S1c). Everything else injects a fake git module, so mocking execFileSync
-// here is harmless and lets that one test capture the argv git.clone builds.
+// (S1c). Everything else injects a fake git module, so mocking the git process
+// here is harmless and lets that one test capture the argv git.clone builds
+// (`runGit` starts git with spawnSync; nothing here may ever reach the network).
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
-  return { ...actual, execFileSync: vi.fn(() => Buffer.from('')) };
+  return {
+    ...actual,
+    execFileSync: vi.fn(() => Buffer.from('')),
+    spawnSync: vi.fn(() => ({ pid: 1, status: 0, signal: null, output: [], stdout: Buffer.from(''), stderr: Buffer.from('') })),
+  };
 });
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 // ─── Fakes / helpers ───────────────────────────────────────────────────────────
 
@@ -76,6 +81,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'dc-lr-home-'));
   projectRoot = makeProject();
   (execFileSync as unknown as ReturnType<typeof vi.fn>).mockClear();
+    (spawnSync as unknown as ReturnType<typeof vi.fn>).mockClear();
 });
 
 afterEach(() => {
@@ -391,15 +397,15 @@ describe('cloneLinkedRepo — S1 (RCE guard, gates BEFORE any git)', () => {
 
   it('S1c (transport argv): the REAL git.clone argv carries `--` and protocol.ext.allow=never, with the canonical url', async () => {
     seedEntry('api', 'acme/api');
-    // No gitModule injection → real git.clone runs, execFileSync is mocked to capture argv.
+    // No gitModule injection → real git.clone runs, spawnSync is mocked to capture argv.
     // The setup files reach git.js through the Super store before this file's vi.mock applies,
-    // so the cached git.js holds the REAL execFileSync: load a fresh module graph under the mock.
+    // so the cached git.js holds the REAL spawnSync: load a fresh module graph under the mock.
     vi.resetModules();
     const freshGit = await import('../../src/lib/git-sync/git.js');
     const freshLinked = await import('../../src/lib/linked-repos.js');
     const freshCp = await import('node:child_process');
     const dest = await freshLinked.cloneLinkedRepo(projectRoot, 'api', { confirmed: true, home, resolveToken: resolveTokenOk });
-    const spy = freshCp.execFileSync as unknown as ReturnType<typeof vi.fn>;
+    const spy = freshCp.spawnSync as unknown as ReturnType<typeof vi.fn>;
     expect(spy).toHaveBeenCalled();
     const [bin, argv] = spy.mock.calls[spy.mock.calls.length - 1];
     expect(bin).toBe('git');
@@ -548,6 +554,7 @@ describe('generateSnapshot — Linked repos glance (hot-path safe)', () => {
     linkRepo(projectRoot, 'api', repoDir, { url: 'acme/api', home, gitModule: fakeGit({ origin: null }).module });
 
     (execFileSync as unknown as ReturnType<typeof vi.fn>).mockClear();
+    (spawnSync as unknown as ReturnType<typeof vi.fn>).mockClear();
     const output = generateSnapshot(join(projectRoot, '_dream_context'));
 
     expect(output).toContain('## Linked repos');
@@ -556,6 +563,7 @@ describe('generateSnapshot — Linked repos glance (hot-path safe)', () => {
     expect(output).toContain(repoDir);
     // Hot-path regression guard: no git/network call happened building the snapshot.
     expect(execFileSync).not.toHaveBeenCalled();
+    expect(spawnSync).not.toHaveBeenCalled();
   });
 
   it('a missing linked repo still renders (with the clone hint), never a raw path claim', () => {

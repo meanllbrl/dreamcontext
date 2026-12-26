@@ -457,6 +457,16 @@ function legacySharedKeys(gitCwd: string, contextRoot: string, inMerge: boolean,
   return out;
 }
 
+/** Does the file on this disk hold what the staging pass keeps back? */
+export function holdsSecret(abs: string, repoPath: string): boolean {
+  let text: string;
+  try {
+    if (!lstatSync(abs).isFile()) return false;
+    text = readFileSync(abs, 'utf-8');
+  } catch { return false; }
+  return scrubContent(repoPath, text).some((h) => h.severity === 'block' || h.rule === 'generic-secret-assignment');
+}
+
 /** Repo-relative paths held back for a secret right now (their open owner-inbox rows). */
 export function heldSecretPaths(contextRoot: string, home?: string): Set<string> {
   const out = new Set<string>();
@@ -464,14 +474,8 @@ export function heldSecretPaths(contextRoot: string, home?: string): Set<string>
     const gitCwd = dirname(contextRoot);
     for (const r of listInboxRows(gitCwd, home)) {
       if (r.kind !== 'secret-held') continue;
-      // Still holding a secret? Once it is gone the file is a change again, so the next staging
-      // pass sends it and closes the row.
-      let text: string;
-      try {
-        if (!lstatSync(join(gitCwd, r.ref)).isFile()) continue;
-        text = readFileSync(join(gitCwd, r.ref), 'utf-8');
-      } catch { continue; }
-      if (scrubContent(r.ref, text).some((h) => h.severity === 'block' || h.rule === 'generic-secret-assignment')) out.add(r.ref);
+      // Once it is gone the file is a change again, so the next staging pass sends it and closes the row.
+      if (holdsSecret(join(gitCwd, r.ref), r.ref)) out.add(r.ref);
     }
   } catch {
     // nothing held: the staging pass decides again

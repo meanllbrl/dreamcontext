@@ -2727,9 +2727,6 @@ export function registerHookCommand(program: Command): void {
           if (local.pulledUpdates && local.pulledUpdates > 0) {
             console.log(`ℹ ${local.pulledUpdates} update(s) from your team were merged in.`);
           }
-          if (local.pendingAgentMerge) {
-            console.log('⚠ Some brain updates need /dream-sync to reconcile.');
-          }
           // C2 (github-cloud-collaboration-brain-repo-sync M3): the background
           // pull never auto-runs the task backend sync itself (best-effort,
           // non-blocking) — surface the instruction instead of doing it silently.

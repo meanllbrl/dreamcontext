@@ -1,4 +1,6 @@
 import { removeOldNpmCopies } from '../../lib/old-npm-cli.js';
+import { resolveBrainSyncEnabled, resolveMode } from '../../lib/git-sync/brain-repo.js';
+import { readSyncHealth, syncProblems } from '../../lib/git-sync/sync-health.js';
 import { Command } from 'commander';
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -1622,6 +1624,25 @@ export function checkNodeVersion(version: string = process.versions.node, execPa
   };
 }
 
+/** The whole-project sync (C9): one line per problem with the command that settles it, the held
+ *  files as information. Nothing on a healthy project, nothing with cloud sync off. */
+export function checkBrainSync(root: string, now: number = Date.now()): CheckResult[] {
+  const NAME = 'Brain sync';
+  try {
+    const projectRoot = dirname(root);
+    const cfg = readSetupConfig(projectRoot);
+    if (resolveMode(cfg) !== 'full-repo' || !resolveBrainSyncEnabled(projectRoot, cfg).enabled) return [];
+    const h = readSyncHealth(projectRoot, now);
+    const out: CheckResult[] = syncProblems(h, now).map((p) => ({
+      name: NAME, status: 'warn' as const, code: `doctor/brain-sync-${p.code}`, message: `Brain sync: ${p.text} Fix: ${p.fix}`, supportedFixes: [p.fix],
+    }));
+    if (h.held?.count) {
+      out.push({ name: NAME, status: 'info', code: 'doctor/brain-sync-held', message: `Brain sync: ${h.held.count} file${h.held.count === 1 ? '' : 's'} two people changed at the same place, settled at the next sleep.`, evidence: { held: h.held.count, oldest: h.held.oldest, keptOut: h.held.keptOut } });
+    }
+    return out;
+  } catch { return []; }
+}
+
 /** Days after which a queued write counts as stuck rather than in flight. */
 const QUEUE_STALE_DAYS = 3;
 
@@ -2054,6 +2075,7 @@ export function registerDoctorCommand(program: Command): void {
         ...checkTmpSize(root),
         checkNodeVersion(),
         ...checkTaskSyncQueue(root),
+        ...checkBrainSync(root),
         ...checkDesignDuplicates(root),
         ...checkMemoryIndex(root),
 

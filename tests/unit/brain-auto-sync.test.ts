@@ -9,6 +9,7 @@ import {
   AUTO_SYNC_AFTER_MS,
   classifyOutcome,
   FAILED_RETRY_MS,
+  noteSyncOutcome,
   parseOutcome,
   runBrainAutoSync,
   type AutoSyncOutcome,
@@ -226,6 +227,39 @@ describe('runBrainAutoSync: a stop only the owner settles', () => {
     clock += 10 * 60_000;
     await runBrainAutoSync(deps());
     expect(runSync).toHaveBeenCalledTimes(2);
+  });
+
+  it('a lock stuck for a day is told once, with who holds it (criterion 15)', async () => {
+    writeBrainLocal(root, { lastFullSyncAt: T0 - 25 * H });
+    outcome = { action: 'locked', note: 'A sync runs here (boards) (61 min), pid 4242.' };
+    const stuck = deps({ lockStuck: () => true });
+    await runBrainAutoSync(stuck);
+    expect(rows()).toHaveLength(1);
+    // The holder's age grows; it is still the same stop, told once.
+    outcome = { action: 'locked', note: 'A sync runs here (boards) (125 min), pid 4242.' };
+    clock += FAILED_RETRY_MS;
+    await runBrainAutoSync(stuck);
+    expect(rows()).toHaveLength(1);
+    outcome = { action: 'pushed', note: null };
+    clock += FAILED_RETRY_MS;
+    await runBrainAutoSync(stuck);
+    expect(rows()).toEqual([]);
+  });
+
+  it('the sync after a sleep tells its failure by the same row, only a day behind and with something waiting; held files alone never do', () => {
+    const fail: AutoSyncOutcome = { action: 'error', note: 'git push timed out at push' };
+    const told = (waits: boolean): void => noteSyncOutcome(root, fail, { home, now: clock, waits: () => waits });
+    writeBrainLocal(root, { lastFullSyncAt: T0 - 2 * H });
+    told(true);
+    expect(rows()).toEqual([]);
+    writeBrainLocal(root, { lastFullSyncAt: T0 - 25 * H });
+    told(false); // only a held file is there: it waits for sleep, not for a sync
+    expect(rows()).toEqual([]);
+    told(true);
+    told(true);
+    expect(rows()).toHaveLength(1);
+    noteSyncOutcome(root, { action: 'pushed', note: null }, { home, now: clock });
+    expect(rows()).toEqual([]);
   });
 
   it('one project throwing never stops the next', async () => {

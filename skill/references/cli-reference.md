@@ -782,14 +782,16 @@ Sync the WHOLE brain (`_dream_context/`) — tasks, knowledge, features, sleep s
 
 | Command | Description |
 |---|---|
-| `brain status` | Show sync mode (`full-repo`/`in-tree`), remote, sync state, and whether cloud sync is ON. Reports `mergeInProgress` / `pendingAgentMerge` (the `/dream-sync` handoff signals). |
+| `brain status` | Show sync mode (`full-repo`/`in-tree`), remote, sync state, and whether cloud sync is ON. Also the lock and its holder, the last full sync, ahead / behind, held files, an old open merge, a stalled auto sleep. |
 | `brain enable` | Turn cloud sync ON — sync the WHOLE project (code + `.claude/` + `_dream_context/`) to its GitHub `origin` on the current branch (`full-repo`). Needs a GitHub `origin`. |
 | `brain disable` | Turn cloud sync OFF — revert to `in-tree` (the brain is still committed locally, never pushed). |
-| `brain sync` | Fetch → semantic-merge-on-conflict → commit → push (or, in `in-tree` mode, commit-only — never auto-pushes). `--pull-only` (take team content in, never push), `--push-only`, `--strict` (WARN scrub hits block too), `--resume` / `--continue` (the attended `/dream-sync` handoff — see below). |
+| `brain sync` | Fetch → semantic-merge-on-conflict → commit → push (or, in `in-tree` mode, commit-only — never auto-pushes). `--pull-only` (take team content in, never push), `--push-only`, `--strict` (WARN scrub hits block too), `--resume` / `--continue` (only for a merge an older version left open). |
+| `brain held list` | Files two people changed at the same place: held here until the next sleep joins them. |
+| `brain held show <id>` / `brain held settle <id> (--draft \| --take mine\|team\|team-2) --how "<one line>"` | The sleep agent's: the places in question of one draft, and settling it (refused while a marker, broken JSON or a lost side is in it; `team-2`: that one of several team versions, as the draft numbers them). |
 | `brain scrub` | Dry-run the secrets/absolute-path scrub gate against the current staged tree. |
 | `brain adopt` | Make THIS folder the brain's home for outward syncs, after you moved the project on purpose (a copy never syncs on its own). |
 
-**Automatic sync:** every `dreamcontext sleep done` runs a brain sync (fetch/merge/commit/push); failure never fails sleep. Session-start does a non-blocking background pull. **On an agent-class merge conflict** (two people edited the same prose section) an attended `brain sync` stops at `already-awaiting-agent` and defers to the **`/dream-sync` skill** — the agent half that reads base/ours/theirs and writes the semantic merge, then `brain sync --continue`. The syncs nobody watches (after `sleep done`, the daily background sync: `--headless`) merge a markdown note on the spot instead (a model, else git's line union, nothing dropped) and finish a merge left waiting over 12 hours.
+**Automatic sync:** every `dreamcontext sleep done` runs a brain sync (fetch/merge/commit/push); failure never fails sleep. Session-start does a non-blocking background pull. **When two people changed the same place** no sync stops: notes are merged on the spot (a model, else git's line union, nothing dropped), anything else is held on this Mac and joined by the next sleep, while everything else keeps syncing.
 
 ---
 
