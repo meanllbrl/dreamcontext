@@ -2,6 +2,13 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.34] - 2026-12-26
+
+Local build: the phone stays connected to the Mac.
+
+- **A second dashboard leaves your phone alone.** Only the server the app itself started holds the phone's address.
+- **One error line no longer drops the phone.** The Mac asks first and keeps a line that still answers; a dead one is renewed at once.
+
 ## [0.50.33] - 2026-12-26
 
 Local build: the new team sync. It no longer stops or asks you about what two people changed: the other files keep flowing and the next sleep joins the rest.
