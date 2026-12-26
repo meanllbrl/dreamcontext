@@ -123,6 +123,8 @@ export interface MacSessionDeps {
   auth: () => MacAuthLike;
   /** Every registered project whose folder exists, read at start (D18). */
   listProjects?: () => string[];
+  /** This server is the app's own and may hold the phone connection (desktop.ts); default yes. */
+  ownsPhone?: boolean;
   /** The edge client (edge-client.ts); the verify seam points it at a local fake edge. */
   edgeClient?: () => EdgeClient;
   /** The process's lease keeper (C2). Absent = the session builds one from its own seams
@@ -381,7 +383,7 @@ export class MacSession {
       };
     };
     this.link = new PhoneLink({
-      home: this.home, serverPid: d.serverPid, keeper: () => this.leaseKeeper(), store, supported: () => this.supported,
+      home: this.home, serverPid: d.serverPid, keeper: () => this.leaseKeeper(), store, supported: () => this.supported && this.ownsPhone,
       listProjects: () => this.d.listProjects?.() ?? [],
       startListener: d.startListener, stopListener: d.stopListener,
       setPublicOrigin: d.setPublicOrigin, setProbeNonce: d.setProbeNonce, setHostMode: d.setHostMode, setExposedVaults: d.setExposedVaults,
@@ -422,6 +424,7 @@ export class MacSession {
       ensureBinary: this.d.ensureBinary, makeSupervisor: this.d.makeSupervisor,
       ...(probe ? { probe: (t: tunnel.ProbeTarget) => probe(t.url, t.nonce, { mode: 'lease' }) } : {}),
       isAlive: this.d.isAlive, commandOf: this.d.commandOf, kill: this.d.kill,
+      mayHold: () => this.ownsPhone,
     });
     // The keeper's `down`/`up` are the phone link's (it holds the `handsfree` reason, C1).
     this.keeperInst = k;
@@ -460,6 +463,14 @@ export class MacSession {
 
   private assertMacOs(): void {
     if (!this.supported) throw new MacModeError('mac_unsupported_platform', 'Mac mode runs on macOS only.');
+    this.assertOwnsPhone();
+  }
+
+  /** False in a second server of this Mac: the phone connection is the running app's. */
+  private get ownsPhone(): boolean { return this.d.ownsPhone !== false; }
+
+  private assertOwnsPhone(): void {
+    if (!this.ownsPhone) throw new MacModeError('mac_unsupported_platform', 'The phone connection belongs to the dreamcontext app; use it there.');
   }
 
   private sudoersInstalled(): boolean {
@@ -566,6 +577,7 @@ export class MacSession {
 
   /** "Çıkar" on one device (by the list's short id). How many went. */
   revokeDevice(listId: string): number {
+    this.assertOwnsPhone();
     return this.d.auth().store.revokeDeviceByListId(listId);
   }
 
@@ -596,6 +608,7 @@ export class MacSession {
   /** A new passphrase (shown once): bumps the generation and signs every Mac device out.
    *  `ownerMinted` only from the owner's tap (the route's D16 gate): a device it pairs is kept. */
   async setPassword(o: { ownerMinted?: boolean } = {}): Promise<string> {
+    this.assertOwnsPhone();
     const p = this.d.generatePassphrase();
     this.d.auth().store.setPassphrase(await this.d.hashPassphrase(p) as never, { ownerMinted: o.ownerMinted === true });
     // Every device was signed out: `paired` is decided again (the link goes down with no kept phone).
@@ -654,6 +667,7 @@ export class MacSession {
 
   /** "Hepsini çıkar": every Mac device signed out (phone sockets 4401, phone-held turns cut). */
   revokeAll(): number {
+    this.assertOwnsPhone();
     this.d.auth().clearLoginToken();
     const n = this.d.auth().store.revokeAll();
     void this.link.sync();
@@ -816,6 +830,7 @@ export class MacSession {
    * whenever the wake keys change.
    */
   syncStandby(): void {
+    if (!this.ownsPhone) return;
     const identity = readIdentity(this.home);
     const edge = readEdgeRecord(this.home);
     const want = !!identity && !!edge && !tunnel.readFixedRecord(this.macDir) && this.d.auth().store.wakeKeys().length > 0;
@@ -842,6 +857,7 @@ export class MacSession {
 
   /** The kept devices' wake keys to the edge (the whole list; an empty one clears it). */
   async publishDevices(): Promise<boolean> {
+    if (!this.ownsPhone) return false;
     const identity = readIdentity(this.home);
     const edge = readEdgeRecord(this.home);
     if (!identity || !edge) return false;
@@ -923,6 +939,7 @@ export class MacSession {
   /** "Adresi bırak" (an owner act): the edge releases the slug (tombstoned), then the identity,
    *  `edge.json`, the lease files, the nonces and every device go. The edge must confirm. */
   async release(): Promise<void> {
+    this.assertOwnsPhone();
     if (this.phase !== 'off' || this.openingBy) throw new MacModeError('mac_already_on', 'Press Return before changing the address.');
     const identity = readIdentity(this.home);
     const edge = readEdgeRecord(this.home);
@@ -1237,6 +1254,7 @@ export class MacSession {
   }
 
   removeFixed(): void {
+    this.assertOwnsPhone();
     if (this.phase !== 'off') throw new MacModeError('mac_already_on', 'Press Return before changing the address.');
     tunnel.removeFixedTunnel(this.macDir);
     this.syncStandby();
@@ -1248,6 +1266,7 @@ export class MacSession {
    *  the identity and the address (`identity.json`, `edge.json`, D13): only "Adresi bırak"
    *  ends those. The device store and `push.json` go, so every phone pairs again. */
   async uninstall(): Promise<void> {
+    this.assertOwnsPhone();
     await this.stop();
     // While the sleep permission still exists: the Mac folder (and its pending file) goes below.
     await this.releasePendingPower();
