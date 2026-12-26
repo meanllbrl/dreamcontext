@@ -24,7 +24,7 @@ import { handleProjectLogo } from './routes/project-logo.js';
 import { carriesCloudflareHeaders, isPhoneSocket, macExposedVaults, markPhoneSocket } from './phone-origin.js';
 import { checkNetworkAuth, generateNetworkToken } from './network-auth.js';
 import { remoteAccessEnabled } from './remote-access.js';
-import { isDesktop } from './desktop.js';
+import { isDesktop, ownsPhoneConnection } from './desktop.js';
 import { wireSuperWake } from './headless-super.js';
 import { isLoopback } from './routes/agent-spawn-shared.js';
 import { assistantContextRoot, assistantExists, isAssistantVault } from '../lib/assistant/home.js';
@@ -1965,8 +1965,10 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
           });
           // App hosts (app-sabit-pwa): the desktop server on macOS. The widget service starts once the
           // first App host set is decided, so a widget App already on its permanent host opens no quick tunnel (W-ADDR).
+          // A second server of this Mac (an agent's `dashboard`) leaves the app's address and widgets alone.
           if (isDesktop() && process.platform === 'darwin') {
-            void bootAppHosts(dashboardDir)
+            if (!ownsPhoneConnection()) console.log('  [phone] left to the app: this server was not started by it');
+            else void bootAppHosts(dashboardDir)
               .catch((err) => console.warn(`[app-hosts] boot failed: ${(err as Error).message}`))
               .finally(startWidgets);
           } else if (isDesktop()) startWidgets();
@@ -2071,7 +2073,7 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       startTaskJobLoop();
       // Mac mode lives in the desktop server: the CLI finds it through this hint, and a state
       // left `on` by a crashed server is repaired now (orphan tunnel, sleep, LPM, devices).
-      if (isDesktop() && process.platform === 'darwin') {
+      if (ownsPhoneConnection() && process.platform === 'darwin') {
         const a = server.address();
         if (a && typeof a === 'object') writeMacServerHint(a.port);
         void macSession().recoverOnBoot().catch((err) => console.warn(`[handsfree-mac] boot recovery failed: ${(err as Error).message}`));

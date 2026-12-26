@@ -390,6 +390,9 @@ export interface RunningTunnel { child: ChildProcess; url: string; mode: TunnelM
 /** A lease run's tunnel (lease.ts wrote its credentials and config, 0600, in the Mac store). */
 export interface LeaseTunnelOptions { hostname: string; tunnelId: string; credentialsFile: string; configFile: string }
 
+/** What the address service says of the lease a tunnel runs on; `unknown` = it could not be asked. */
+export type LeaseVerdict = 'stands' | 'gone' | 'unknown';
+
 export interface StartTunnelOptions {
   bin: string;
   macDir: string;
@@ -403,6 +406,9 @@ export interface StartTunnelOptions {
   timeoutMs?: number;
   /** Quick tunnel: resolve once it is CONNECTED, not when its URL is printed (see {@link startChild}). */
   confirm?: boolean;
+  /** Lease: does it still stand at the address service? Asked before a {@link REAPED_TUNNEL_RE} line
+   *  ends anything. Absent = not asked. */
+  leaseStands?: () => Promise<LeaseVerdict>;
 }
 
 /**
@@ -420,7 +426,7 @@ export async function startTunnel(o: StartTunnelOptions): Promise<RunningTunnel>
   if (lease && (!isValidHostname(lease.hostname) || !/^[0-9a-f-]{36}$/.test(lease.tunnelId))) return Promise.reject(new Error('invalid lease'));
   const config = lease ? lease.configFile : writeFixedConfig(o.macDir, fixed!, o.phonePort);
   const spawnIt = (extra: string[]): ChildProcess => (o.spawnImpl ?? defaultSpawn)(o.bin, ['tunnel', '--no-autoupdate', '--config', config, ...extra, 'run', named.tunnelId], { env: cloudflaredEnv(home), cwd: o.macDir });
-  return startChild(spawnIt, (child, quic) => awaitTunnelUrl(child, named, o.timeoutMs ?? 30_000, undefined, lease ? 'lease' : 'fixed', { quic }));
+  return startChild(spawnIt, (child, quic) => awaitTunnelUrl(child, named, o.timeoutMs ?? 30_000, undefined, lease ? 'lease' : 'fixed', { quic, leaseStands: o.leaseStands }));
 }
 
 /** cloudflared's line for one failed try over UDP, about one every 5 s. */
@@ -466,6 +472,61 @@ async function startChild(spawnIt: (extra: string[]) => ChildProcess, wait: (chi
  */
 export const REAPED_TUNNEL_RE = /tunnel not found|Unauthorized: Failed to get tunnel|failed to authenticate|Invalid tunnel secret|tunnel credentials.*invalid/i;
 
+/**
+ * The error line that matched {@link REAPED_TUNNEL_RE}, safe to write down: plain words only. An id,
+ * a hostname, an ip, a path and a secret all hold a digit, a dot, a dash or a slash, or are far
+ * longer than a word, so each becomes `…`.
+ */
+export function safeErrorLine(text: string): string {
+  const line = text.split('\n').find((l) => REAPED_TUNNEL_RE.test(l)) ?? '';
+  const words = line.split(/[\s"'=]+/).filter(Boolean).map((w) => (/^[A-Z]{0,4}[a-z]{0,14}[:,.]?$/.test(w) ? w : '…'));
+  return words.join(' ').replace(/…(?: …)+/g, '…').slice(0, 200);
+}
+
+/** What the tunnel's own public address answered: ours (`alive`), another server's (`other`), and in words for the log. */
+export interface AddressAnswer { alive: boolean; saw: string; other?: boolean }
+
+const REGISTERED_RE = /\bRegistered tunnel connection/i;
+const LOST_RE = /\bUnregistered tunnel connection|Retrying connection in up to|Register tunnel error/i;
+const CONN_INDEX_RE = /connIndex=(?:\x1b\[[0-9;]*m)*(\d+)/;
+
+/** Which of cloudflared's connections (it holds up to four) are up after this line. A refusal that
+ *  names no connection counts against all of them. */
+function noteConnection(live: Set<string>, line: string): void {
+  const index = CONN_INDEX_RE.exec(line)?.[1];
+  if (REGISTERED_RE.test(line)) live.add(index ?? '0');
+  else if (index) { if (LOST_RE.test(line) || REAPED_TUNNEL_RE.test(line)) live.delete(index); }
+  else if (REAPED_TUNNEL_RE.test(line)) live.clear();
+}
+
+/** An error line's question to the address takes at most this long; no answer by then = gone. */
+export const REAPED_CHECK_MS = 10_000;
+/** A line kept because the address still answered is asked again after these: Cloudflare may go on
+ *  serving a tunnel for a moment after it was deleted. */
+export const REAPED_RECHECK_MS: readonly number[] = [20_000, 60_000];
+
+/**
+ * Does the address still reach THIS Mac? Asks until our nonce comes back or `budgetMs` is over.
+ * Another value is final at once: another server holds the address now.
+ */
+export async function askAddress(t: ProbeTarget, o: { budgetMs?: number; stepMs?: number; get?: typeof getWithFreshDns } = {}): Promise<AddressAnswer> {
+  const ac = new AbortController();
+  let other = false;
+  let last = 'no answer';
+  const get = o.get ?? getWithFreshDns;
+  const alive = await probeReachable(t.url, t.nonce, {
+    header: t.header, path: t.path, budgetMs: o.budgetMs ?? REAPED_CHECK_MS - 1000, stepMs: o.stepMs ?? 1000, signal: ac.signal,
+    get: async (url, header) => {
+      const r = await get(url, header);
+      if (r.value !== null && r.value !== t.nonce) { other = true; ac.abort(); }
+      return r;
+    },
+    onMiss: (m) => { last = m.last; },
+  });
+  if (alive) return { alive: true, saw: 'it answers' };
+  return other ? { alive: false, other: true, saw: 'another server answers there' } : { alive: false, saw: last };
+}
+
 export interface QuickTunnelOptions {
   bin: string;
   /** Its own dir (0700): the config and `cf-home` live here, nothing else. */
@@ -504,12 +565,13 @@ export async function startQuickTunnel(o: QuickTunnelOptions): Promise<RunningTu
   return awaitTunnelUrl(spawnIt(Date.now() < tcpUntil ? ['--protocol', 'http2'] : []), null, ms, o.signal);
 }
 
-function awaitTunnelUrl(child: ChildProcess, fixed: FixedTunnelRecord | null, timeoutMs: number, signal?: AbortSignal, namedMode: 'fixed' | 'lease' = 'fixed', how: { quic?: boolean; confirm?: boolean } = {}): Promise<RunningTunnel> {
+function awaitTunnelUrl(child: ChildProcess, fixed: FixedTunnelRecord | null, timeoutMs: number, signal?: AbortSignal, namedMode: 'fixed' | 'lease' = 'fixed', how: { quic?: boolean; confirm?: boolean; leaseStands?: () => Promise<LeaseVerdict> } = {}): Promise<RunningTunnel> {
   return new Promise<RunningTunnel>((resolveRun, reject) => {
     let settled = false;
     let buf = '';
     let quickUrl: string | null = null;
     let quicFails = 0;
+    let doubted = false;
     const done = (err: Error | null, url?: string): void => {
       if (settled) return;
       settled = true;
@@ -532,7 +594,13 @@ function awaitTunnelUrl(child: ChildProcess, fixed: FixedTunnelRecord | null, ti
       }
       if (fixed) {
         if (/Registered tunnel connection/i.test(buf)) done(null, `https://${fixed.hostname}`);
-        else if (namedMode === 'lease' && REAPED_TUNNEL_RE.test(buf)) done(new Error('lease_reaped'));
+        else if (namedMode === 'lease' && !doubted && REAPED_TUNNEL_RE.test(buf)) {
+          doubted = true;
+          if (!how.leaseStands) { done(new Error('lease_reaped')); return; }
+          // A new tunnel may not be known everywhere yet, and cloudflared tries again by itself: only
+          // the address service's "gone" ends the wait early.
+          void how.leaseStands().then((v) => { if (v === 'gone') done(new Error('lease_reaped')); }, () => { /* the wait's own end decides */ });
+        }
         return;
       }
       const m = QUICK_URL_RE.exec(buf);
@@ -544,7 +612,8 @@ function awaitTunnelUrl(child: ChildProcess, fixed: FixedTunnelRecord | null, ti
     child.once('error', (e) => done(e));
     child.once('exit', (code) => done(new Error(`cloudflared exited early (${code})`)));
     const timer = setTimeout(() => {
-      if (quicFails) done(new QuicFailedError('UDP did not get out'));
+      if (doubted) done(new Error('lease_reaped')); // refused for the whole wait
+      else if (quicFails) done(new QuicFailedError('UDP did not get out'));
       else if (quickUrl) done(null, quickUrl); // the caller's own probe decides
       else done(new Error('cloudflared did not report a URL in time'));
     }, timeoutMs);
@@ -810,10 +879,20 @@ export type SupervisorOptions = StartTunnelOptions & {
   startImpl?: typeof startTunnel;
   watchdogImpl?: typeof startWatchdog;
   /**
-   * The credentials-refresh seam (lease mode): a reaped lease is replaced ONCE per run by a
-   * fresh one for the same hostname (D2). Returns the new lease, or null when none could be had.
+   * The credentials-refresh seam (lease mode): a reaped lease is replaced by a fresh one for the
+   * same hostname (D2), at most once per {@link RESTART_WINDOW_MS}. Returns the new lease, or null
+   * when none could be had.
    */
   refreshLease?: () => Promise<LeaseTunnelOptions | null>;
+  /**
+   * Asked before an error line ends a running tunnel: does its address still reach this Mac? While
+   * it does, the tunnel stays. Absent = the line alone decides.
+   */
+  checkAddress?: () => Promise<AddressAnswer>;
+  /** Tests: the check's bound and the later asks. */
+  checkMs?: number;
+  recheckMs?: readonly number[];
+  log?: (line: string) => void;
 };
 
 export class TunnelSupervisor {
@@ -824,7 +903,8 @@ export class TunnelSupervisor {
   /** The run's options; a re-lease swaps `lease` (every restart reuses the rest). */
   private opts: SupervisorOptions;
   private reaped = false;
-  private releasedOnce = false;
+  /** When the last re-lease was made; a second one soon after means the lease does not hold. */
+  private releasedAt: number | null = null;
   private restarting = false;
 
   constructor(opts: SupervisorOptions, private readonly events: SupervisorEvents) { this.opts = { ...opts }; }
@@ -856,16 +936,96 @@ export class TunnelSupervisor {
     }
     if (run.mode === 'lease') {
       // cloudflared keeps retrying a deleted tunnel instead of exiting: end it ourselves.
-      let tail = '';
-      const watch = (d: Buffer): void => {
-        if (this.reaped || this.current !== run) return;
-        tail = (tail + d.toString('utf8')).slice(-4096);
-        if (REAPED_TUNNEL_RE.test(tail)) { this.reaped = true; try { run.child.kill('SIGTERM'); } catch { /* gone */ } }
+      const live = new Set(['0']); // the run resolved on its first connection, which is index 0
+      const watcher = (): ((d: Buffer) => void) => {
+        let rest = '';
+        return (d) => {
+          if (this.reaped || this.current !== run) return;
+          const lines = (rest + d.toString('utf8')).split('\n');
+          rest = lines.pop()!.slice(-4096);
+          for (const l of lines) {
+            noteConnection(live, l);
+            if (!REAPED_TUNNEL_RE.test(l)) continue;
+            const line = safeErrorLine(l);
+            if (this.judging?.run === run) { this.judging.again = line; this.judging.wake?.(); }
+            else void this.judge(run, line, live);
+          }
+        };
       };
-      run.child.stdout?.on('data', watch);
-      run.child.stderr?.on('data', watch);
+      run.child.stdout?.on('data', watcher());
+      run.child.stderr?.on('data', watcher());
     }
     run.child.once('exit', () => { if (!this.stopped && this.current === run) void this.restart(); });
+  }
+
+  /** The error line being judged; a new one meanwhile (`again`) is asked about at once. */
+  private judging: { run: RunningTunnel; again: string | null; wake: (() => void) | null } | null = null;
+
+  /** An error line said the tunnel is gone: its address decides, now and twice more while it answers. */
+  private async judge(run: RunningTunnel, line: string, live: ReadonlySet<string>): Promise<void> {
+    const mine = (): boolean => !this.stopped && !this.reaped && this.current === run && run.child.exitCode === null && run.child.signalCode === null;
+    const waits = this.opts.recheckMs ?? REAPED_RECHECK_MS;
+    const j: NonNullable<TunnelSupervisor['judging']> = { run, again: null, wake: null };
+    this.judging = j;
+    try {
+      for (let i = 0; ;) {
+        const a = await this.ask(live);
+        if (!mine()) return;
+        this.log(`${i ? 'asked again after' : 'error line'} "${line}"; the address: ${a.saw}; ${a.alive ? 'the connection is kept' : 'the connection is replaced'}`);
+        if (!a.alive) {
+          this.reaped = true;
+          try { run.child.kill('SIGTERM'); } catch { /* gone */ }
+          return;
+        }
+        if (j.again === null) {
+          if (i >= waits.length) return;
+          await new Promise<void>((r) => { const t = setTimeout(r, waits[i]); t.unref?.(); j.wake = () => { clearTimeout(t); r(); }; });
+          j.wake = null;
+          if (!mine()) return;
+        }
+        if (j.again !== null) { line = j.again; j.again = null; i = 0; } else i++;
+      }
+    } finally { if (this.judging === j) this.judging = null; }
+  }
+
+  /**
+   * The address and the address service are asked together, both within the bound. Another server at
+   * the address, or a lease the service no longer knows, is final. An address that answers keeps the
+   * tunnel; one that is only silent (a busy Mac, a slow lookup) keeps it only while the lease stands
+   * and one of cloudflared's own connections is up.
+   */
+  private async ask(live: ReadonlySet<string>): Promise<AddressAnswer> {
+    const ms = this.opts.checkMs ?? REAPED_CHECK_MS;
+    const bounded = <T>(p: Promise<T> | undefined, late: T): Promise<T> => (p ? within(p, ms, late) : Promise.resolve(late));
+    const address = bounded(this.opts.checkAddress?.(), { alive: false, saw: 'no answer in time' } as AddressAnswer);
+    const lease = bounded(this.opts.leaseStands?.(), 'unknown' as LeaseVerdict);
+    const gone: AddressAnswer = { alive: false, saw: 'the address service no longer knows it' };
+    const final = await Promise.race([
+      address.then((a) => (a.other ? a : null)),
+      lease.then((v) => (v === 'gone' ? gone : null)),
+    ]);
+    if (final) return final;
+    const [a, v] = await Promise.all([address, lease]);
+    if (a.other) return a;
+    if (v === 'gone') return gone;
+    if (!a.alive && v === 'stands' && live.size > 0) return { alive: true, saw: `${a.saw}, but the lease stands and ${live.size} connection(s) are up` };
+    return a;
+  }
+
+  private log(line: string): void {
+    (this.opts.log ?? console.warn)(`[tunnel] ${new Date().toISOString()} ${line}`);
+  }
+
+  /** Gone for good: nothing is left to watch, so the watchdog ends too. */
+  private giveUp(reason: string): void {
+    this.current = null;
+    try { this.watchdog?.kill('SIGTERM'); } catch { /* gone */ }
+    this.watchdog = null;
+    this.events.onGiveUp(reason);
+  }
+
+  private mayRelease(now: number): boolean {
+    return !!this.opts.refreshLease && (this.releasedAt === null || now - this.releasedAt >= RESTART_WINDOW_MS);
   }
 
   private async restart(): Promise<void> {
@@ -876,16 +1036,16 @@ export class TunnelSupervisor {
   private async restartOnce(): Promise<void> {
     const now = (this.opts.now ?? Date.now)();
     this.restarts = this.restarts.filter((t) => t > now - RESTART_WINDOW_MS);
-    if (this.restarts.length >= MAX_RESTARTS) { this.current = null; this.events.onGiveUp('restart_budget'); return; }
+    if (this.restarts.length >= MAX_RESTARTS) { this.giveUp('restart_budget'); return; }
     this.restarts.push(now);
     try {
       if (this.reaped) {
         this.reaped = false;
-        if (this.releasedOnce || !this.opts.refreshLease) { this.current = null; this.events.onGiveUp('lease_reaped'); return; }
-        this.releasedOnce = true;
-        const lease = await this.opts.refreshLease();
+        if (!this.mayRelease(now)) { this.giveUp('lease_reaped'); return; }
+        this.releasedAt = now;
+        const lease = await this.opts.refreshLease!();
         if (this.stopped) return;
-        if (!lease) { this.current = null; this.events.onGiveUp('lease_reaped'); return; }
+        if (!lease) { this.giveUp('lease_reaped'); return; }
         this.opts = { ...this.opts, lease };
       }
       const run = await (this.opts.startImpl ?? startTunnel)(this.opts);
@@ -894,12 +1054,12 @@ export class TunnelSupervisor {
       this.events.onUrl(run.url, true);
     } catch (err) {
       // The restart itself found the tunnel gone: the one re-lease, then the same restart.
-      if ((err as Error).message === 'lease_reaped' && !this.releasedOnce && this.opts.refreshLease && !this.stopped) {
+      if ((err as Error).message === 'lease_reaped' && this.mayRelease(now) && !this.stopped) {
         this.reaped = true;
         return this.restartOnce();
       }
-      this.current = null;
-      this.events.onGiveUp((err as Error).message);
+      if (this.stopped) return;
+      this.giveUp((err as Error).message);
     }
   }
 

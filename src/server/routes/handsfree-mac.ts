@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import type { PowerRunner } from '../../lib/handsfree/mac/power.js';
 import { parseJsonBody, sendError, sendJson } from '../middleware.js';
 import type { Router } from '../router.js';
-import { isDesktop } from '../desktop.js';
+import { isDesktop, ownsPhoneConnection } from '../desktop.js';
 import { isLoopback } from './agent-spawn-shared.js';
 import { AUTH_COOKIE } from '../network-auth.js';
 import { notifyViaBundle } from '../../lib/automations/notifier.js';
@@ -232,6 +232,7 @@ export function macSession(): MacSession {
       // D18: every registered project whose folder exists, read at each start.
       listProjects: () => listVaults().filter((v) => existsSync(v.path)).map((v) => v.name),
       edgeClient: () => new EdgeClient({ origin: edgeOrigin() }),
+      ownsPhone: ownsPhoneConnection(),
       releasePhoneSessions,
       landPhoneTabs,
       phoneChatNote,
