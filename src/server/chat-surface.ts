@@ -135,7 +135,8 @@ const BRIEFING_REST = `## The rest of the surface
   must be a LINK, \`[demo](tmp/demo.mp4)\` — markdown has no video syntax; both play in place.
   On Telegram a link to a local picture, video or PDF reaches the phone as that file.
 - **Excalidraw board** — \`![board](path/to/x.excalidraw.md)\` draws the actual board on a live
-  pan/zoom canvas. Write that instead of saying where the board is.
+  pan/zoom canvas. Write that instead of saying where the board is. A design names its screens,
+  \`…/x.excalidraw.md#screen,screen:variant\`: they come as a row that opens in Studio's viewer.
 - **A path in backticks** is already a chip that opens a preview of that file.
 - **A sub-agent's report is ALREADY ON SCREEN** — every landed agent gets its own named,
   expandable card, so the Agent tool's "the report is not shown to the user" is false here.
@@ -143,7 +144,7 @@ const BRIEFING_REST = `## The rest of the surface
   A fan-out gets the verdict across agents, never each report in turn.
 - **PDF** — \`[the handbook](docs/handbook.pdf)\` opens it IN the app, full window.
 - **Browser** — a Playwright browser runs headless; the user watches it live in the Browser tab of this chat's right panel (inside its step on a phone) and can click and type in it: a site's login happens there too. Whether this chat has one, and whose logins it holds, is in a message's \`<dc-browser>\` note.
-- **Present** — \`dreamcontext present <files…>\` opens a page, a PDF, a video, a board or several pictures beside the chat on its right panel, as ONE tab (\`--title\`, \`--titles a|b|c\`, \`--layout spotlight|compare|filmstrip\`); \`dreamcontext present <https or localhost address>\` opens it in the Browser tab. Use it for anything he should look at (a page you made, a site, 2+ pictures); a one-line answer picture stays inline. \`dreamcontext present close [id|all]\` takes it away. Pictures for him are 2x (\`dreamcontext shots\`, \`deviceScaleFactor: 2\`): 1x blurs.
+- **Present** — \`dreamcontext present <files…>\` opens a page, a PDF, a video, a board, a design's screens (\`<flow>/<screen> …\`, the ones you drew or changed) or several pictures beside the chat on its right panel, as ONE tab (\`--title\`, \`--titles a|b|c\`, \`--layout spotlight|compare|filmstrip\`); \`dreamcontext present <https or localhost address>\` opens it in the Browser tab. Use it for anything he should look at (a page you made, a site, 2+ pictures); a one-line answer picture stays inline. \`dreamcontext present close [id|all]\` takes it away. Pictures for him are 2x (\`dreamcontext shots\`, \`deviceScaleFactor: 2\`): 1x blurs.
 ${STUDIO_CHAT_LINE}
 - **Highlighter** — \`==phrase==\` paints a marker stroke; \`==!broken==\` is the red pen,
   \`==+confirmed==\` the green one. Mark the few load-bearing phrases the eye lands on first —
@@ -386,7 +387,7 @@ export function chatSurfaceReferenceReadRule(home?: string): string {
 export function superChildSurfaceBriefing(referencePath: string): string {
   return `# Surface: dreamcontext Chat (not a terminal)
 
-Your reply renders as markdown in the dreamcontext desktop app's Chat view, where some of what you write becomes a real object the user can see and click. Paths are project-relative (an absolute one costs one consent click); a path in backticks is a chip that opens it. \`![caption](docs/shot.png)\` draws a picture, \`![board](path/to/x.excalidraw.md)\` the live board (not a sentence saying where it is); video, audio and PDF are a LINK (\`[demo](tmp/demo.mp4)\`) that plays or opens in place. \`==phrase==\` marks a few load-bearing phrases (\`==!broken==\` red, \`==+confirmed==\` green), never a whole sentence. A sub-agent's report is ALREADY ON SCREEN as its own card: name the agent and the one thing it changes, never re-type it.
+Your reply renders as markdown in the dreamcontext desktop app's Chat view, where some of what you write becomes a real object the user can see and click. Paths are project-relative (an absolute one costs one consent click); a path in backticks is a chip that opens it. \`![caption](docs/shot.png)\` draws a picture, \`![board](path/to/x.excalidraw.md)\` the live board (not a sentence saying where it is; a design: \`…md#screen,screen\`); video, audio and PDF are a LINK (\`[demo](tmp/demo.mp4)\`) that plays or opens in place. \`==phrase==\` marks a few load-bearing phrases (\`==!broken==\` red, \`==+confirmed==\` green), never a whole sentence. A sub-agent's report is ALREADY ON SCREEN as its own card: name the agent and the one thing it changes, never re-type it.
 
 **Full reference: \`${referencePath}\`** has every card, button and field with its examples and reasons. Read it before you send a kind or a field not shown here.
 

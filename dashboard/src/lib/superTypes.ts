@@ -9,6 +9,7 @@
  * file (the `chatModes.ts` trick). The one type-only import below is erased at build.
  */
 
+import type { BoardFocus, DesignShown } from './designShown';
 import type { ChecklistViewSpec, McpViewSpec, RunViewSpec, SecretViewSpec } from './chatViewSpec';
 
 export const SUPER_STATE_VERSION = 1 as const;
@@ -74,6 +75,10 @@ export interface SuperContainer {
   forAt?: number;
   /** A picture's width/height, server-read from its file header (absent = unknown). */
   aspect?: number;
+  /** A design's screens and what is new in each (whiteboard cards, server-computed at the open). */
+  design?: { screens: DesignShown[] };
+  /** The place a plain whiteboard card opens at. */
+  focus?: BoardFocus;
 }
 
 /** First-open defaults of a member's cards (MIRROR of src/lib/super/types.ts). */

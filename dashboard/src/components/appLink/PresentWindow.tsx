@@ -5,6 +5,8 @@ import { whiteboardSlugOf } from '../../lib/boardFit';
 import { joinSuperRelay } from '../../lib/superWindowRelay';
 import { startTitleBarDrag } from '../../lib/desktop';
 import { readPresentPayload } from './presentPayload';
+import type { PresentWindowSlide } from '../../lib/desktop';
+import { BoardFaceView } from '../../pages/design/DesignCard';
 import { DocumentReader } from './DocumentReader';
 import { pairOf, stepIndex } from '../sleepy/super/presentTabs';
 import '../sleepy/chat/cards.css';
@@ -76,7 +78,7 @@ export default function PresentWindow({ payload: raw }: { payload: string }) {
           if (slug) {
             return (
               <section key={id} className="present-window-slide present-window-slide--board" aria-label={s.title} data-testid="present-window-board">
-                <BoardSlide slug={slug} />
+                <BoardSlide slug={slug} design={s.design} focus={s.focus} />
               </section>
             );
           }
@@ -101,17 +103,20 @@ export default function PresentWindow({ payload: raw }: { payload: string }) {
 }
 
 /** One whiteboard, the page's editor: a board link on it opens that board here. */
-function BoardSlide({ slug: first }: { slug: string }) {
+function BoardSlide({ slug: first, design, focus }: { slug: string; design?: PresentWindowSlide['design']; focus?: PresentWindowSlide['focus'] }) {
   const [slug, setSlug] = useState(first);
+  // "Open in canvas" stays in this window: there is no app page here to go to.
+  const [canvas, setCanvas] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   // A board deleted elsewhere moves here like on the page (onGone, then onOpen) and says so there.
   const goneRef = useRef(false);
   useEffect(() => { setSlug(first); setNote(null); }, [first]);
-  return (
+  const editor = () => (
     <Suspense fallback={null}>
-      <WhiteboardEditor key={slug} slug={slug} ownWindow goneNote={note}
-        onOpen={(next) => { if (goneRef.current) goneRef.current = false; else setNote(null); setSlug(next); }}
+      <WhiteboardEditor key={slug} slug={slug} ownWindow goneNote={note} focus={slug === first ? focus : undefined}
+        onOpen={(next) => { if (goneRef.current) goneRef.current = false; else setNote(null); setCanvas(true); setSlug(next); }}
         onGone={(_next, text) => { goneRef.current = true; setNote(text); }} />
     </Suspense>
   );
+  return canvas ? editor() : <BoardFaceView slug={slug} design={design} alone onCanvas={() => setCanvas(true)} canvas={editor} />;
 }

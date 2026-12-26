@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../../api/client';
+import { boardCardFields, type BoardFocus, type DesignShown } from '../../../lib/designShown';
 import type { PanelBrowserAnswer } from '../super/superApi';
 
 /**
@@ -15,7 +16,11 @@ import type { PanelBrowserAnswer } from '../super/superApi';
 
 export type ChatPanelCardKind = 'image' | 'pdf' | 'video' | 'html' | 'md' | 'board';
 
-export interface ChatPanelCard { path: string; kind: ChatPanelCardKind; title: string }
+export interface ChatPanelCard {
+  path: string; kind: ChatPanelCardKind; title: string;
+  /** A design's screens, or the place a plain board opens at (the Super card's own two fields). */
+  design?: { screens: DesignShown[] }; focus?: BoardFocus;
+}
 
 export interface ChatPanelPresentation {
   id: string;
@@ -48,7 +53,7 @@ export function readStage(raw: unknown): ChatPanelStage | null {
     const cards = q.cards.flatMap((c): ChatPanelCard[] => {
       const x = c as Record<string, unknown> | null;
       return x && typeof x.path === 'string' && typeof x.kind === 'string' && KINDS.has(x.kind) && typeof x.title === 'string'
-        ? [{ path: x.path, kind: x.kind as ChatPanelCardKind, title: x.title }] : [];
+        ? [{ path: x.path, kind: x.kind as ChatPanelCardKind, title: x.title, ...(x.kind === 'board' ? boardCardFields(x) : {}) }] : [];
     });
     if (!cards.length) continue;
     presentations.push({

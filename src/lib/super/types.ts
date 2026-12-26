@@ -17,6 +17,7 @@ import { MAX_TASK_SLUG_LENGTH } from '../task-slug.js';
 import type { OutwardGrant } from './outward.js';
 import type { WhereAt, WhereTarget } from './where.js';
 import type { AskStep } from './step-card.js';
+import type { BoardFocus, DesignShown } from '../whiteboards/design-shown.js';
 
 export const SUPER_STATE_VERSION = 1 as const;
 
@@ -175,6 +176,12 @@ export interface SuperContainer {
    *  an agent opens, presents or asks with it (image-aspect.ts); never written by the owner's
    *  layout. Images only, in [ASPECT_MIN, ASPECT_MAX]; absent = unknown (drawn as today). */
   aspect?: number;
+  /** A whiteboard that is a design: the screens it shows and what is new in each, computed at the
+   *  open (whiteboards/design-changes.ts). Read back by `readDesignShown`; absent on an older card. */
+  design?: { screens: DesignShown[] };
+  /** A plain whiteboard: the place it opens at (`super open whiteboard … --at`, else the last agent
+   *  write). Read back by `readBoardFocus`. */
+  focus?: BoardFocus;
 }
 
 /**
@@ -3020,6 +3027,7 @@ export const SUPER_SHOW_SECTION = `## Show, don't tell
   card to make room, never skip an item, never say what you moved. Only a full record
   (\`limit: record\`): open what fits and say in one sentence how many did not.
 - A dreamcontext whiteboard opens with \`super open whiteboard <slug>\`, never \`board\`. Never its export PNG.
+  A design: its drawn or changed screens, \`super open studio <flow>/<screen> …\`.
   Pictures, PDFs and clips open in ONE call as one group, \`--for <child>\` when they are a child's
   work; pictures you show as a result take \`--present\` (a group card alone is not showing).
   Every card gets a short human \`--title\`; what is decided or finished goes to Others

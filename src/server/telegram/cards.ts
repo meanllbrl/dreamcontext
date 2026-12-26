@@ -12,7 +12,8 @@
  *     a picture or PDF → the
  *     file; anything else, or a page that could not be printed → "Mac'te açık".
  *   - whiteboard → its phone pictures (`whiteboard export --split tags`) when a renderer is
- *     wired, else its text line (2026-12-01);
+ *     wired, else its text line (2026-12-01); a design's card is its own screens, one picture
+ *     each, a changed one as before and after (plan tasarimi-dogru-ac C11);
  * Text in v1: board, task, knowledge, agenda, team, chat, member, app/v1 insights,
  * and web / live browser (a public https page as a link line, never a picture).
  */
@@ -25,6 +26,7 @@ import { validateSuperWebUrl } from '../../lib/super/web-url.js';
 import { readWhiteboard } from '../../lib/whiteboards/store.js';
 import { widgetPayloadOf } from '../../lib/whiteboards/widgets.js';
 import type { SuperContainer } from '../../lib/super/types.js';
+import type { DesignShown } from '../../lib/whiteboards/design-shown.js';
 import type { UploadFile } from '../../lib/telegram/transport.js';
 import { findLocalAssets, inlineLocalAssets, MAX_ASSET_BYTES, MAX_TOTAL_BYTES } from '../../lib/telegram/html-local-assets.js';
 import { renderPagePdf, type PagePdfRenderer } from './page-pdf.js';
@@ -49,7 +51,7 @@ export interface CardContext {
   renderInsight?: (containerId: string) => Promise<Buffer[] | null>;
   /** A whiteboard → its phone pictures (`whiteboard export --split tags`), or null (text).
    *  Unwired (tests) = the text line. */
-  renderWhiteboard?: (contextRoot: string, slug: string) => Promise<{ png: Buffer; label: string }[] | null>;
+  renderWhiteboard?: (contextRoot: string, slug: string, screens?: readonly DesignShown[], lang?: RoomLang) => Promise<{ png: Buffer; label: string }[] | null>;
   isGitIgnored?: ClassifyOptions['isGitIgnored'];
   /** Media-only roots outside the project (`media-roots.ts` `superMediaRoots`): a picture the
    *  Super shows from a child's worktree, a linked repo or the temp folder. */
@@ -258,9 +260,10 @@ export async function cardOut(ctx: CardContext, c: SuperContainer): Promise<Card
         // The board as its pictures (2026-12-01): a text line here is why a Super showed the
         // owner a board's exported PNG instead of the live board, so his phone got a picture.
         if (ctx.pictures && ctx.renderWhiteboard) {
-          const pics = await ctx.renderWhiteboard(ctx.contextRoot, c.ref);
+          const pics = await ctx.renderWhiteboard(ctx.contextRoot, c.ref, c.design?.screens, lang);
           if (pics?.length) {
-            const many = pics.length > 1;
+            // A design's picture is always named by its screen; a board's only when there are several.
+            const many = pics.length > 1 || !!c.design;
             return { kind: 'media', items: pics.map((p, i) => ({ kind: 'photo' as const, file: pngFile(`${c.ref}-${i + 1}`, p.png), title: many ? `${title} · ${p.label}` : title })), title };
           }
         }

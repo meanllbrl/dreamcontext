@@ -6,7 +6,9 @@
  * pixels, a specimen's pixels).
  *
  * Over a scrolling page (a screen), the wheel and a finger's drag scroll that page through
- * `onScrollBy`; on a touch screen a long press, then a drag, draws a region.
+ * `scroll`; on a touch screen a long press, then a drag, draws a region. The layer is the one thing
+ * under the finger, so it alone tells its host whose drag it is: `data-scrolled` while its page is
+ * not at the top, `data-own-drag` while a region is drawn (the phone's viewer reads both).
  *
  * One click is enough (owner, 2026-12-22): the spot gets a pin, the part under it an outline, and the
  * composer opens beside them (`pop`, SpotComments.tsx). A pin's thread opens at the pin the same way.
@@ -34,8 +36,8 @@ export interface CommentOverlayProps {
   part?: Box | null;
   /** What hangs beside the draft or a pin: the composer, a thread. */
   pop?: OverlayPop | null;
-  /** The page under the layer scrolls by this many layer pixels (a screen); absent: nothing scrolls. */
-  onScrollBy?: (dy: number) => void;
+  /** The page under the layer scrolls (a screen): where it stands, and by how many layer pixels to move it; absent: nothing scrolls. */
+  scroll?: { at: number; by: (dy: number) => void };
   /** No new gesture starts (a post is on its way). */
   busy?: boolean;
   /** The layer is drawn zoomed by this much (a CSS scale): pointers are turned back into layer pixels. */
@@ -56,7 +58,7 @@ export function boxOf(a: Pt, b: Pt): Box {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
 }
 
-export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, draftAt, part, pop, onScrollBy, busy, scale = 1, testId = 'std-overlay' }: CommentOverlayProps) {
+export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, draftAt, part, pop, scroll, busy, scale = 1, testId = 'std-overlay' }: CommentOverlayProps) {
   // The gesture: where it began, the last point a scroll moved from, and whether a finger is scrolling.
   const g = useRef<{ from: Pt; last: Pt; touch: boolean; scrolling: boolean; region: boolean } | null>(null);
   const timer = useRef<number | null>(null);
@@ -78,12 +80,14 @@ export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, dr
     if (!commenting || busy || e.button > 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const p = local(e);
-    const touch = e.pointerType === 'touch' && !!onScrollBy;
+    const touch = e.pointerType === 'touch' && !!scroll;
     g.current = { from: p, last: p, touch, scrolling: false, region: !touch };
     setDrag(null);
     clear();
     // A finger that rests draws a region; one that moves first scrolls.
-    if (touch) timer.current = window.setTimeout(() => { if (g.current && !g.current.scrolling) g.current.region = true; }, LONG_PRESS_MS);
+    // `data-own-drag`: the drag that follows is this layer's, not its host's (the phone's viewer).
+    const el = e.currentTarget;
+    if (touch) timer.current = window.setTimeout(() => { if (g.current && !g.current.scrolling) { g.current.region = true; el.dataset.ownDrag = ''; } }, LONG_PRESS_MS);
   };
   const onMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const s = g.current;
@@ -93,7 +97,7 @@ export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, dr
       if (!s.scrolling && !isRegion(s.from, p)) return;
       s.scrolling = true;
       clear();
-      onScrollBy?.(s.last.y - p.y);
+      scroll?.by(s.last.y - p.y);
       s.last = p;
       return;
     }
@@ -104,14 +108,15 @@ export function CommentOverlay({ commenting, marks, onMark, onPick, draftBox, dr
     g.current = null;
     clear();
     setDrag(null);
+    delete e.currentTarget.dataset.ownDrag;
     if (!s || s.scrolling) return;
     onPick(s.from, local(e));
   };
-  const onCancel = () => { g.current = null; clear(); setDrag(null); };
-  const onWheel = (e: ReactWheelEvent<HTMLDivElement>) => { if (commenting && onScrollBy) onScrollBy(e.deltaY); };
+  const onCancel = (e: ReactPointerEvent<HTMLDivElement>) => { g.current = null; clear(); setDrag(null); delete e.currentTarget.dataset.ownDrag; };
+  const onWheel = (e: ReactWheelEvent<HTMLDivElement>) => { if (commenting) scroll?.by(e.deltaY); };
 
   return (
-    <div ref={setLayer} className="std-overlay" data-commenting={commenting ? '' : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} onWheel={onWheel} data-testid={testId}>
+    <div ref={setLayer} className="std-overlay" data-commenting={commenting ? '' : undefined} data-scrolled={scroll && scroll.at > 0 ? '' : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} onWheel={onWheel} data-testid={testId}>
       {marks.map((m) => (typeof m.w === 'number' && typeof m.h === 'number' && m.w > 0 && m.h > 0
         ? <button key={m.id} type="button" className="std-region" data-pop-anchor={anchorOf(m)} data-pic={m.pic ? '' : undefined} data-focus={m.focus ? '' : undefined} data-work={m.work ? '' : undefined} style={{ left: m.x, top: m.y, width: m.w, height: m.h }} onPointerDown={(e) => e.stopPropagation()} onClick={() => onMark(m.id)} aria-label={m.label}><i>{m.n}</i></button>
         : <button key={m.id} type="button" className="dsn-pin std-pin" data-pop-anchor={anchorOf(m)} data-pic={m.pic ? '' : undefined} data-focus={m.focus ? '' : undefined} data-work={m.work ? '' : undefined} style={{ left: m.x, top: m.y }} onPointerDown={(e) => e.stopPropagation()} onClick={() => onMark(m.id)} aria-label={m.label}>{m.n}</button>))}

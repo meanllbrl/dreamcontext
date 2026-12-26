@@ -88,6 +88,7 @@ export const QUERY_KINDS: readonly QueryKindEntry[] = [
   out(['wb-lib-design'], 'board library', "refreshed by the open board's own rev poll; a focus or a remount never refetches"),
   on(['design'], '/design', { vault: ['whiteboards'] }),
   out(['design', '*', 'page'], 'design rev', KEYED_BY_REV),
+  out(['board-face'], 'open door', 'asked once per door: a look marks a screen seen, so a set read again would drop the screen he is on'),
   out(['design', '*', 'specimen'], 'design rev', KEYED_BY_REV),
   out(['design', '*', 'themes'], 'design rev', KEYED_BY_REV),
   on(['studio'], '/studio', { vault: ['studio'] }),

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { boardCardFields } from '../../../lib/designShown';
 import { useI18n } from '../../../context/I18nContext';
 import { useApi, useVaultId } from '../../../context/VaultContext';
 import { tr } from '../../../lib/assignToAgent';
@@ -157,7 +158,7 @@ function PresentationBody({ p, width, height, vault, session, slide, pair, onSli
           const c = p.cards.find((x) => x.path === id);
           return c ? (
             <section key={id} className="chat-panel-slide" aria-label={c.title} data-testid="chat-panel-slide" data-path={c.path}>
-              <DocumentReader path={c.path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions />
+              <DocumentReader path={c.path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions shown={c} />
             </section>
           ) : null;
         })}
@@ -495,6 +496,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     canReopen: all.some((p) => closed.has(p.id)),
   };
   const nameOf = (tab: PageTab) => tabsList.find((p) => presentationKey(p.id) === tab.key)?.title ?? '';
+  const countOf = (tab: PageTab) => { const cards = tabsList.find((p) => presentationKey(p.id) === tab.key)?.cards ?? []; return cards.length === 1 ? cards[0].design?.screens.length ?? 0 : 0; };
 
   const rect = { x: size.width - shownW, y: 0, width: shownW, height: size.height };
   const panel: PagePanel = {
@@ -527,7 +529,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
     const labels = slideLabels(p.cards.map((c) => c.title));
     void openPresentWindow(vault, `chat:${key}:${p.id}`, {
       name: p.title,
-      slides: p.cards.map((c, i) => ({ id: c.path, title: c.title, label: labels[i], path: c.path })),
+      slides: p.cards.map((c, i) => ({ id: c.path, title: c.title, label: labels[i], path: c.path, ...boardCardFields(c) })),
       pair: !!pairs[p.id],
       at,
     }, () => undefined).then(() => closeTab(p.id)).catch((err) => console.warn('[chat-panel] could not open the presentation window:', err));
@@ -603,7 +605,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
         </div>
         {(panelOpen || drawn) && shownW > 0 && (
           <div className="chat-side-slide" data-testid="chat-side-slide">
-            <PagePanelView panel={panel} jobs={[]} waiting={0} tabs={model} nameOf={nameOf} side="panel" onSide={() => undefined}
+            <PagePanelView panel={panel} jobs={[]} waiting={0} tabs={model} nameOf={nameOf} countOf={countOf} side="panel" onSide={() => undefined}
               today={null} todayLabel="" head={head} reveal={glass ? undefined : reveal} note={revealNote} pageWidth={size.width} onWant={onWant} detached={[]} onBringBack={() => undefined}
               browser={browserTab} terminal={terminalTab} noToday slot="chat" cardBody={cardBody} />
           </div>
@@ -634,7 +636,7 @@ export function ChatSidePanel({ session, enabled, children }: { session: ChatSes
                   onClose={() => closeTab(sheetP.id)} />
               ) : (
                 <section className="chat-panel-slide" data-testid="chat-panel-slide" data-path={sheetP.cards[0].path}>
-                  <DocumentReader path={sheetP.cards[0].path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions />
+                  <DocumentReader path={sheetP.cards[0].path} onOpen={() => undefined} onClose={() => undefined} embedded fill hostFileActions shown={sheetP.cards[0]} />
                 </section>
               )}
             </div>

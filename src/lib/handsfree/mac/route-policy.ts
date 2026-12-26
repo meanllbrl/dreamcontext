@@ -781,6 +781,8 @@ export const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/design/cover/:slug/:card': allow(READ),
   'GET /api/design/specimen/:master': allow(READ),
   'GET /api/design/themes': allow(READ),
+  'GET /api/design/changes/:flow': allow(READ),
+  'POST /api/design/seen': allow(PROJECT_WRITE),
   'POST /api/design/system': allow(PROJECT_WRITE),
   'POST /api/design/flows': allow(PROJECT_WRITE),
   // Studio (plan studio-video decision 18): the phone browses, watches and comments; render,

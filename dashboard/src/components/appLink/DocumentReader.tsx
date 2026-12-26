@@ -34,7 +34,9 @@ import { FileUnavailable } from '../sleepy/chat/FileUnavailable';
 import { InlineAudioPortals } from '../sleepy/chat/AgentAudio';
 import { MediaEmbed } from '../sleepy/chat/MediaEmbed';
 import { PdfViewer } from '../sleepy/chat/PdfViewer';
-import { BoardEmbed, BoardFullscreen } from '../sleepy/chat/BoardEmbed';
+import { BoardEmbed, BoardFullscreen, type BoardShown } from '../sleepy/chat/BoardEmbed';
+import { BoardFaceView, type DesignCardProps } from '../../pages/design/DesignCard';
+import { whiteboardSlugOf } from '../../lib/boardFit';
 import { CloseIcon } from '../whiteboard/PanelIcons';
 import { fileNameOf, resolveDocumentRef, stripFrontmatter } from './viewerPaths';
 import { ZOOM_BRIDGE } from '../layout/frameZoomBridge';
@@ -125,6 +127,10 @@ export interface DocumentReaderProps {
    *  image pixels it needs, so the server sends a downscaled copy (`agentFileUrl`'s `thumb`).
    *  A host that zooms or goes full screen leaves it out and gets the original. */
   thumb?: number;
+  /** A board shown by an agent's card: the screens of a design, or the place on a plain board. */
+  shown?: BoardShown;
+  /** The phone's full-screen viewer holds a design's Comment button and names its screen. */
+  phone?: DesignCardProps['phone'];
 }
 
 const CONTEXT_PREFIX = '_dream_context/';
@@ -164,7 +170,7 @@ function useText(): (key: string, fallback: string) => string {
 
 export function DocumentReader({
   path, onOpen, onClose, embedded = false, onWikilink, vaultReads = false, hostFileActions = false,
-  variant = 'default', allowAbsolute = false, zoomBridge = false, fill = false, desktop = false, onPageFit, thumb,
+  variant = 'default', allowAbsolute = false, zoomBridge = false, fill = false, desktop = false, onPageFit, thumb, shown, phone,
 }: DocumentReaderProps) {
   const api = useApi();
   const { vault } = useVaultId();
@@ -202,11 +208,12 @@ export function DocumentReader({
   const page = variant === 'page' ? ' doc-reader--page' : '';
 
   if (kind === 'board') {
-    if (!embedded) return <BoardFullscreen path={path} onClose={close} />;
+    if (!embedded) return <BoardFullscreen path={path} {...shown} onClose={close} />;
     return (
       <div className={`doc-reader doc-reader--board${page}`}>
-        <BoardEmbed path={path} onOpenBoard={() => setBoardFull(true)} />
-        {boardFull && <BoardFullscreen path={path} onClose={() => setBoardFull(false)} />}
+        <BoardFaceView slug={whiteboardSlugOf(path)} design={shown?.design} phone={phone}
+          canvas={() => <BoardEmbed path={path} focus={shown?.focus} onOpenBoard={() => setBoardFull(true)} />} />
+        {boardFull && <BoardFullscreen path={path} {...shown} onClose={() => setBoardFull(false)} />}
       </div>
     );
   }

@@ -211,7 +211,10 @@ export function serverBehindLine(server: string | null, cli: string): string | n
 /** What each `super open` kind takes as its ref (2026-10-29: `board <whiteboard slug>` drew a dead card). */
 export const OPEN_REF_HELP = [
   'ref per kind:',
-  '  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board)',
+  '  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board).',
+  '              A design opens as its screens in Studio\'s viewer: name the ones you changed, <flow>/<screen>',
+  '              <flow>/<screen>:<variant> …; unnamed, the new and changed ones. A plain board opens on what was',
+  '              written last, or on --at <place>',
   '  board       a project .excalidraw.md file OUTSIDE _dream_context/whiteboards/, project-relative; it must exist',
   '  chat, browser  one of your children\'s session ids',
   '  team        an AI Team job id (`super state`)',
@@ -219,7 +222,8 @@ export const OPEN_REF_HELP = [
   '  web         an https URL or a dev server on localhost (opens as a tab of the owner\'s browser;',
   '              --card for a separate card), or a project file (a card)',
   '  image, pdf, video  a project-relative file path',
-  '  studio      a Studio asset slug (`dreamcontext studio list`): its viewer (play, comment at a second,',
+  '  studio      a design\'s screens (<flow>/<screen> …, the same card as whiteboard), or a Studio asset slug',
+  '              (`dreamcontext studio list`): its viewer (play, comment at a second,',
   '              versions) with "Studio\'da aç" and "Yan panelde aç"; the way to show him a video or image he asked for',
   '  agenda      no ref: brings back the owner\'s agenda card (Waiting on you, Now, Done, Up next)',
 ].join('\n');
@@ -324,14 +328,15 @@ export function registerSuperCommand(program: Command): void {
     .option('--titles <a|b|c>', 'One label per ref, in order, separated by | (several refs)')
     .option('--for <child>', 'Images, PDFs and videos only: the child whose job these show; they go to Others once that job moves on (you send it new work, it is ended, or the owner saw a newer result)')
     .option('--card', 'web only: open an address as a separate web card instead of a tab of the owner\'s browser')
+    .option('--at <place>', 'whiteboard only, one plain board: open it on this element id, tag or section title, framed and ringed')
     .option('--as-is', 'web only: open a page file without the look the app takes first (`dreamcontext report check`); a refused open (report_not_ready) names what to fix')
     .option('--present', 'Images, PDFs and videos only: open AND present them at once (their group whole, else the cards; the layout the cards pick; the owner\'s own layout for the same cards is kept). Pictures you show as a result: always')
-    .action((kind: string, refs: string[], o: { shape?: string; size?: string; title?: string; titles?: string; group?: string | false; for?: string; present?: boolean; card?: boolean; asIs?: boolean }) => {
+    .action((kind: string, refs: string[], o: { shape?: string; size?: string; title?: string; titles?: string; group?: string | false; for?: string; present?: boolean; card?: boolean; asIs?: boolean; at?: string }) => {
       if (kind === 'image') for (const ref of refs) if (isLayoutCheckFile(ref)) process.stderr.write(`⚠ ${layoutRenderWarning(ref)}\n`);
-      const present = { ...(o.present ? { present: true } : {}), ...(o.card ? { card: true } : {}), ...(o.asIs ? { asIs: true } : {}) };
+      const present = { ...(o.present ? { present: true } : {}), ...(o.card ? { card: true } : {}), ...(o.asIs ? { asIs: true } : {}), ...(o.at !== undefined ? { at: o.at } : {}) };
       return kind !== 'agenda' && !refs.length ? usage('name at least one ref') : run('open', refs.length <= 1
         ? { kind, ref: refs[0] ?? '', shape: o.shape, size: o.size, title: o.title ?? o.titles?.split('|')[0], group: o.group, for: o.for, ...present }
-        : { kind, refs, shape: o.shape, size: o.size, group: o.group, for: o.for, ...present, ...(o.titles ? { titles: o.titles.split('|').map((t) => t.trim()) } : {}) });
+        : { kind, refs, shape: o.shape, size: o.size, ...(o.title ? { title: o.title } : {}), group: o.group, for: o.for, ...present, ...(o.titles ? { titles: o.titles.split('|').map((t) => t.trim()) } : {}) });
     });
 
   s.command('shape <card> <shape>')

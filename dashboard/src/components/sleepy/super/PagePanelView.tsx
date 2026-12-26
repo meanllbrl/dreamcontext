@@ -142,7 +142,7 @@ const FullGlyph = () => (
  * Super's), its own width `slot`, and the shown presentation as `cardBody` (it has no stage loop
  * drawing cards at the body rect).
  */
-export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, side, onSide, today, todayLabel, todayActions, terminal, head, reveal, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
+export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, countOf, side, onSide, today, todayLabel, todayActions, terminal, head, reveal, note, pageWidth, onWant, onDetach, detached, onBringBack, browser, noToday, slot: slotOverride, cardBody }: {
   /** The Browser tab; absent where the panel has no browser (the phone, a browser dashboard). */
   browser?: PanelBrowserTab;
   /** A normal chat's panel: no Today tab, and the row's end shows the shown tab's actions. */
@@ -160,6 +160,8 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
   /** The tab row's model: the Super's usePageTabs, or a normal chat's own (only what the row reads). */
   tabs: PanelTabsModel;
   nameOf: (tab: PageTab) => string;
+  /** How many screens a design tab shows; none: the tab's own cards are counted. */
+  countOf?: (tab: PageTab) => number;
   /** The tab's kind glyph (its first card's), drawn at its left; absent = a page glyph. */
   glyphOf?: (tab: PageTab) => string | undefined;
   side: 'chat' | 'panel';
@@ -316,6 +318,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
               )}
               {tabs.tabs.map((tab) => {
                 const name = nameOf(tab);
+                const count = tab.kind === 'present' && tab.cards.length >= 2 ? tab.cards.length : countOf?.(tab) ?? 0;
                 return (
                   <span key={tab.key} className="super-page-tabwrap" role="presentation" data-active={activeKey === tab.key ? 'true' : undefined}
                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ key: tab.key, at: { x: e.clientX, y: e.clientY } }); }}
@@ -327,7 +330,7 @@ export function PagePanelView({ panel, jobs, waiting, tabs, nameOf, glyphOf, sid
                         {(tab.queued || tab.unseen) && <span className={`super-page-tab-dot${tab.queued ? "" : " super-page-tab-dot--new"}`} data-testid="super-page-tab-dot" aria-hidden />}
                       </span>
                       <span className="super-page-tab-name">{name}</span>
-                      {tab.kind === 'present' && tab.cards.length >= 2 && <span className="super-page-tab-count" data-testid="super-page-tab-count">{tab.cards.length}</span>}
+                      {count >= 2 && <span className="super-page-tab-count" data-testid="super-page-tab-count">{count}</span>}
                     </button>
                     <button type="button" className="super-page-tab-x" aria-label={`${t('super.tabs.close')}: ${name}`} title={t('super.tabs.close')} data-testid="super-page-tab-close" onClick={() => tabs.close(tab.key, 'one')}>
                       <CloseGlyph size={14} />

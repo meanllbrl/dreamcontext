@@ -72,6 +72,8 @@ import { SlideOver } from './chat/SlideOver';
 import { Lightbox } from './chat/Lightbox';
 import { PdfViewer } from './chat/PdfViewer';
 import { BoardEmbed, BoardFullscreen } from './chat/BoardEmbed';
+import { whiteboardSlugOf } from '../../lib/boardFit';
+import { askBoardFace } from '../../hooks/useBoardFace';
 import { AutomationRunHeader } from './chat/AutomationRunHeader';
 import type { AutomationRunRef } from '../../lib/automationRunChat';
 import {
@@ -2699,8 +2701,14 @@ export function ChatPane({
     // for it — its text branch asks the JSON endpoint for a binary, which for any real PDF
     // answers "exceeds the preview size cap" and for a small one answers mojibake.
     if (ref.kind === 'pdf') { setPdf({ path, label: ref.label }); return; }
+    // A design opens as its screens; any other whiteboard as before, in the panel.
+    const board = whiteboardSlugOf(path);
+    if (board) {
+      void askBoardFace(api, board).then((face) => (face.kind === 'design' ? setBoardFull(path) : setSlideOver({ mode: 'file', path })));
+      return;
+    }
     setSlideOver({ mode: 'file', path });
-  }, [vault]);
+  }, [vault, api]);
   const handleOpenBoard = useCallback((path: string) => setBoardFull(path), []);
   // The sub-agent card now also holds headless `claude` runs (see `isHeadlessAgentShell`),
   // and those are `local_bash` tasks: the CLI writes no sidechain transcript for them, so

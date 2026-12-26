@@ -1,9 +1,13 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs';
-import { basename, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { pushFrame, tokensOfSession } from '../lib/window-control.js';
 import { validateSuperWebUrl } from '../lib/super/web-url.js';
 import { isWebRef, panelKindOf, type PanelCardKind } from '../lib/panel-ref.js';
+import { designRefOf } from '../lib/super/board-ref.js';
+import { boardCard, shownNote } from '../lib/whiteboards/board-card.js';
+import { rememberShown } from '../lib/whiteboards/design-changes.js';
+import type { BoardFocus, DesignShown } from '../lib/whiteboards/design-shown.js';
 import { ownedLoopbackPorts } from './owned-ports.js';
 import type { BrowserMirror } from './browser-mirror.js';
 import type { GateAnswer, PageCheckSummary } from './report-gate.js';
@@ -33,6 +37,9 @@ export interface PanelCard {
   kind: PanelCardKind;
   /** Its label in the presentation (the file's name, or `--titles`). */
   title: string;
+  /** A design's screens, or the place a plain board opens at (the Super card's own two fields). */
+  design?: { screens: DesignShown[] };
+  focus?: BoardFocus;
 }
 
 export type PanelLayout = 'spotlight' | 'compare' | 'filmstrip';
@@ -143,10 +150,12 @@ export interface PresentArgs {
   title?: unknown;
   titles?: unknown;
   layout?: unknown;
+  /** A place on one plain whiteboard (`--at`). */
+  at?: unknown;
 }
 
 export type PresentResult =
-  | { ok: true; presented?: { id: string; title: string; count: number; kinds: PanelCardKind[]; paths: string[] }; browser?: { url: string }; check?: PageCheckSummary; window: 'sent' | 'none' }
+  | { ok: true; presented?: { id: string; title: string; count: number; kinds: PanelCardKind[]; paths: string[] }; browser?: { url: string }; check?: PageCheckSummary; note?: string; window: 'sent' | 'none' }
   | { ok: false; refusal: Extract<GateAnswer, { ok: false }>['body'] }
   | { ok: false; status: number; error: string; message: string; todo?: string };
 
@@ -157,7 +166,7 @@ const LAYOUTS: readonly PanelLayout[] = ['spotlight', 'compare', 'filmstrip'];
  * pictures in one call are one tab, the Super's rule); a web address goes to this chat's Browser
  * tab, never a card (C3). All or nothing: one bad ref refuses the call.
  */
-export async function presentToChat(pinId: string, projectRoot: string, args: PresentArgs, deps: { navigate?: (url: string) => Promise<boolean>; look?: (pages: string[]) => Promise<GateAnswer> } = {}): Promise<PresentResult> {
+export async function presentToChat(pinId: string, projectRoot: string, args: PresentArgs, deps: { navigate?: (url: string) => Promise<boolean>; look?: (pages: string[]) => Promise<GateAnswer>; contextRoot?: string } = {}): Promise<PresentResult> {
   const raw = Array.isArray(args.refs) ? args.refs : [];
   if (!raw.length || raw.length > MAX_PANEL_REFS || raw.some((r) => typeof r !== 'string' || !r.trim())) {
     return { ok: false, status: 400, error: 'invalid_args', message: `name 1 to ${MAX_PANEL_REFS} files or one web address` };
@@ -193,12 +202,46 @@ export async function presentToChat(pinId: string, projectRoot: string, args: Pr
   if (rawTitles.length > refs.length || rawTitles.some((t) => typeof t !== 'string')) {
     return { ok: false, status: 400, error: 'invalid_args', message: 'titles: at most one label per file, in the files\' order' };
   }
-  for (const [i, r] of refs.entries()) {
+  const contextRoot = deps.contextRoot ?? join(projectRoot, '_dream_context');
+  const boardFile = (slug: string) => `${basename(contextRoot)}/whiteboards/${slug}/${slug}.excalidraw.md`;
+  // A whiteboard by its slug, its file or `<design>/<screen>`: one card per board, its named screens beside it.
+  const screens = new Map<string, string[]>();
+  const slugs = new Map<string, string>();
+  /** The label an agent gave a card: the first one among the refs that are this card. */
+  const labels = new Map<string, string>();
+  for (const [i, raw] of refs.entries()) {
+    const board = dirname(contextRoot) === projectRoot ? designRefOf(raw, basename(contextRoot)) : null;
+    const isBoard = !!board && checkFileRef(projectRoot, boardFile(board.slug)).ok;
+    const r = isBoard ? boardFile(board.slug) : raw;
+    if (isBoard) {
+      slugs.set(r, board.slug);
+      if (board.key) screens.set(r, [...(screens.get(r) ?? []), board.key]);
+    }
     const f = checkFileRef(projectRoot, r);
     if (!f.ok) return { ok: false, status: 400, error: 'invalid_ref', message: f.error };
-    if (cards.some((c) => c.path === f.path)) continue;
     const t = oneLine(String(rawTitles[i] ?? '')).slice(0, MAX_TITLE);
+    if (t && !labels.has(f.path)) labels.set(f.path, t);
+    const twin = cards.find((c) => c.path === f.path);
+    if (twin) { twin.title = labels.get(f.path) ?? twin.title; continue; }
     cards.push({ path: f.path, kind: f.kind, title: t || labelOf(f.path) });
+  }
+  const at = typeof args.at === 'string' && args.at.trim() ? args.at.trim() : undefined;
+  if (args.at !== undefined && (!at || cards.length !== 1 || !slugs.has(cards[0].path))) return { ok: false, status: 400, error: 'invalid_args', message: '--at names a place on ONE plain whiteboard: an element id, a tag or a section title' };
+  const notes: string[] = [];
+  const shownSets: Array<[string, DesignShown[]]> = [];
+  let boardTitle: string | undefined;
+  for (const c of cards) {
+    const slug = slugs.get(c.path);
+    if (!slug) continue;
+    const b = await boardCard(contextRoot, slug, { keys: screens.get(c.path), at });
+    if (!b.ok) return { ok: false, status: 404, error: at ? 'unknown_place' : 'unknown_screen', message: b.message };
+    if (b.focus) c.focus = b.focus;
+    if (!b.design) continue;
+    c.design = b.design;
+    shownSets.push([slug, b.design.screens]);
+    notes.push(shownNote(slug, b.design.screens, b.source));
+    // Its own name, not its slug, unless the agent gave one.
+    if (b.title && !labels.has(c.path)) { c.title = b.title.slice(0, MAX_TITLE); if (cards.length === 1) boardTitle = c.title; }
   }
   const layout = typeof args.layout === 'string' && (LAYOUTS as readonly string[]).includes(args.layout) ? args.layout as PanelLayout : undefined;
   if (args.layout !== undefined && !layout) return { ok: false, status: 400, error: 'invalid_args', message: `layout is one of ${LAYOUTS.join(' | ')}` };
@@ -208,12 +251,13 @@ export async function presentToChat(pinId: string, projectRoot: string, args: Pr
   const gate = pages.length && deps.look ? await deps.look(pages) : null;
   if (gate && !gate.ok) return { ok: false, refusal: gate.body };
   const e = entryOf(pinId, projectRoot);
-  const p: PanelPresentation = { id: `p-${randomBytes(5).toString('hex')}`, title: presentationTitle(cards, title), cards, ...(layout ? { layout } : {}), at: Date.now() };
+  const p: PanelPresentation = { id: `p-${randomBytes(5).toString('hex')}`, title: presentationTitle(cards, title ?? boardTitle), cards, ...(layout ? { layout } : {}), at: Date.now() };
   // The same set presented again replaces its older self (one tab per presentation).
   const key = (x: PanelPresentation) => x.cards.map((c) => c.path).sort().join('\n');
   e.stage.presentations = [...e.stage.presentations.filter((x) => key(x) !== key(p)), p].slice(-MAX_PANEL_PRESENTATIONS);
+  for (const [slug, set] of shownSets) rememberShown(contextRoot, slug, set);
   const sent = pushChatStage(pinId);
-  return { ok: true, presented: { id: p.id, title: p.title, count: cards.length, kinds: cards.map((c) => c.kind), paths: cards.map((c) => c.path) }, ...(gate?.check ? { check: gate.check } : {}), window: sent ? 'sent' : 'none' };
+  return { ok: true, ...(notes.length ? { note: notes.join('. ') } : {}), presented: { id: p.id, title: p.title, count: cards.length, kinds: cards.map((c) => c.kind), paths: cards.map((c) => c.path) }, ...(gate?.check ? { check: gate.check } : {}), window: sent ? 'sent' : 'none' };
 }
 
 /** `dreamcontext present close [id|all]`: the agent takes a presentation (or all) off its panel. */

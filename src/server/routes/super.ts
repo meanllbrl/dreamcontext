@@ -140,8 +140,12 @@ import { validateSuperWebUrl } from '../../lib/super/web-url.js';
 import { IMAGE_EXT_RE, PDF_EXT_RE, VIDEO_EXT_RE, ownerFileTarget } from '../../lib/super/owner-file.js';
 import { ownedLoopbackPorts } from '../owned-ports.js';
 import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync, statSync } from 'node:fs';
-import { BOARD_EXT_RE, boardRerouteNote, exportRerouteNote, projectFileHead, whiteboardOfExportPicture, whiteboardSlugOfBoardRef } from '../../lib/super/board-ref.js';
+import { BOARD_EXT_RE, boardRerouteNote, designRefOf, exportRerouteNote, groupDesignRefs, projectFileHead, whiteboardOfExportPicture } from '../../lib/super/board-ref.js';
 import { insightPath } from '../../lib/lab/store.js';
+import type { SuperContainer } from '../../lib/super/types.js';
+import { boardCard, shownNote, type BoardCard } from '../../lib/whiteboards/board-card.js';
+import { rememberShown } from '../../lib/whiteboards/design-changes.js';
+import { boardCardFields } from '../../lib/whiteboards/design-shown.js';
 import { DEFAULT_WHITEBOARD, ensureDefaultWhiteboard, listWhiteboards, resolveWhiteboardPath } from '../../lib/whiteboards/store.js';
 import { noteDismissed } from '../../lib/super/proactive.js';
 import { RECORD_FULL_MESSAGE, cardCounts, cardOutcome, makeRoom, noCardWarnings, roomPossible } from '../../lib/super/room.js';
@@ -2572,13 +2576,38 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   // A whiteboard named through `board` (its slug, folder or file) opens as the whiteboard it
   // is (board-ref.ts, 2026-10-29: a `board <slug>` card read "not in this project yet" forever).
   let note: string | undefined;
-  if (kind === 'board') {
-    const slugs = rawRefs.map((r) => (typeof r === 'string' ? whiteboardSlugOfBoardRef(r, basename(c.who.contextRoot)) : null));
-    if (slugs.every((x): x is string => !!x)) {
+  // The screens an agent names of a design (`<flow>/<screen>`, plan tasarimi-dogru-ac C1): one card
+  // per flow holds them, whatever kind it was spelled with.
+  const named = new Map<string, string[]>();
+  const nameScreens = (all: readonly { slug: string; key: string | null }[]) => {
+    for (const [slug, keys] of groupDesignRefs(all)) named.set(slug, keys);
+    // Labels came one per screen named: a flow's card takes the first one given for it.
+    const given: unknown[] | null = Array.isArray(b.titles) && b.titles.length <= all.length ? b.titles : null;
+    rawRefs = [...named.keys()];
+    if (given?.every((x) => typeof x === 'string')) b = { ...b, titles: rawRefs.map((slug) => given.find((x, i) => all[i].slug === slug && String(x).trim()) ?? '') };
+  };
+  const contextDir = basename(c.who.contextRoot);
+  const parsed = rawRefs.map((r) => (typeof r === 'string' ? designRefOf(r, contextDir) : null));
+  if (kind === 'studio') {
+    // An image or a video keeps today's meaning; anything else a design is named by opens as its screens.
+    const asset = rawRefs.map((r) => typeof r === 'string' && studioAssetExists(c.who.contextRoot, r.trim()));
+    const flows = parsed.map((r, i) => (!asset[i] && r && whiteboardExists(c.who.contextRoot, r.slug) ? r : null));
+    if (flows.every((x): x is NonNullable<typeof x> => !!x)) {
       kind = 'whiteboard';
-      rawRefs = slugs;
-      note = boardRerouteNote(slugs);
-    } else if (slugs.some(Boolean)) {
+      nameScreens(flows);
+    } else if (flows.some(Boolean)) {
+      refuse(res, 400, 'invalid_ref', 'designs and Studio images or videos mixed in one open: open the screens with `super open studio <flow>/<screen> …` and the images on their own');
+      return;
+    }
+  } else if (kind === 'whiteboard') {
+    // A ref that is no board's name stays as it came: `refFor` refuses it in its own words.
+    if (parsed.every((x): x is NonNullable<typeof x> => !!x)) nameScreens(parsed);
+  } else if (kind === 'board') {
+    if (parsed.every((x): x is NonNullable<typeof x> => !!x)) {
+      kind = 'whiteboard';
+      nameScreens(parsed);
+      note = boardRerouteNote([...named.keys()]);
+    } else if (parsed.some(Boolean)) {
       refuse(res, 400, 'invalid_ref', 'whiteboards and board files mixed in one open: open the whiteboards with `super open whiteboard <slug>` and the files with `super open board <path>`');
       return;
     }
@@ -2619,7 +2648,7 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   for (const [i, raw] of rawRefs.entries()) {
     const r = refFor(c, kind as ContainerKind, raw);
     if ('error' in r) { refuse(res, 400, 'invalid_ref', r.error); return; }
-    if (kind === 'studio' && !studioAssetExists(c.who.contextRoot, r.ref)) { refuse(res, 404, 'unknown_studio_asset', `no Studio asset named ${r.ref} (\`dreamcontext studio list\`)`); return; }
+    if (kind === 'studio' && !studioAssetExists(c.who.contextRoot, r.ref)) { refuse(res, 404, 'unknown_studio_asset', `no Studio image, video or design named ${r.ref} (\`dreamcontext studio list\`, \`dreamcontext design status\`)`); return; }
     if (kind === 'insight' && !insightExists(c.who.contextRoot, r.ref)) { refuse(res, 404, 'unknown_insight', `no insight named ${r.ref} (\`dreamcontext insight list\`)`); return; }
     // The default board is made on first ask, as the whiteboards page makes it.
     if (kind === 'whiteboard' && r.ref === DEFAULT_WHITEBOARD.slug) await ensureDefaultWhiteboard(c.who.contextRoot).catch(() => {});
@@ -2638,6 +2667,19 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
     const t = oneLine(String(rawTitles[i] ?? '')).slice(0, MAX_TITLE).trim();
     if (t && !titles.has(r.ref)) titles.set(r.ref, t);
   }
+  // What each whiteboard card opens at: a design's screens, or a place on a plain board.
+  const at = str(b.at)?.trim() || undefined;
+  if (b.at !== undefined && (!at || kind !== 'whiteboard' || refs.length !== 1)) { refuse(res, 400, 'invalid_args', '--at names a place on ONE plain whiteboard (kind whiteboard): an element id, a tag or a section title'); return; }
+  const boards = new Map<string, Extract<BoardCard, { ok: true }>>();
+  if (kind === 'whiteboard') {
+    for (const ref of refs) {
+      const card = await boardCard(c.who.contextRoot, ref, { keys: named.get(ref), at });
+      if (!card.ok) { refuse(res, 404, at ? 'unknown_place' : 'unknown_screen', card.message); return; }
+      // His own reopen of a card he closed: the same screens with the same marks, not a new look.
+      const again = door !== AGENT_DOOR && refs.length === 1 ? boardCardFields(b) : {};
+      boards.set(ref, again.design && card.design ? { ...card, design: again.design } : again.focus && !card.design ? { ...card, focus: again.focus } : card);
+    }
+  }
   if (b.asIs !== undefined && typeof b.asIs !== 'boolean') { refuse(res, 400, 'invalid_args', 'asIs is true or false'); return; }
   // An agent's page is looked at before the owner sees it (report-gate.ts); his own open never is.
   let checked: PageCheckSummary | undefined;
@@ -2651,6 +2693,14 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   }
   const title = refs.length === 1 && str(b.title) ? oneLine(str(b.title) as string).slice(0, MAX_TITLE) : undefined;
   const titleOf = (ref: string): string | undefined => title ?? titles.get(ref);
+  /** The card's own content, replaced whole at every open: the set and its marks are the open's. */
+  const setBoard = (k: SuperContainer, ref: string): void => {
+    const card = boards.get(ref);
+    if (!card) return;
+    if (card.design) k.design = card.design; else delete k.design;
+    if (card.focus) k.focus = card.focus; else delete k.focus;
+    if (!k.title && card.design && card.title) k.title = card.title.slice(0, MAX_TITLE);
+  };
   const groupName = str(b.group) ? cleanGroupName(b.group) : '';
   if (str(b.group) && !groupName) { refuse(res, 400, 'invalid_args', 'a group needs a name'); return; }
   // `--no-group`: the cards stand alone and the picture chain ends here.
@@ -2771,6 +2821,7 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
         if (forChild && s.children[forChild]) { have.forChild = forChild; have.forAt = now; }
         else if (have.forChild) have.forAt = now;
         setAspect(have, aspects);
+        setBoard(have, ref);
         return;
       }
       // Its kind's opening size (the agenda, a clip, a PDF: defaultSizeFor), unless a size is named.
@@ -2783,6 +2834,7 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
         ...(forChild && s.children[forChild] ? { forChild, forAt: now } : {}),
         ...(kind === 'image' && aspects.get(ref) !== undefined ? { aspect: aspects.get(ref) } : {}),
       });
+      setBoard(s.containers[s.containers.length - 1], ref);
     });
     // A page the agent opens is shown side by side at once (owner 2026-10-22: "if it adds a
     // web page as a card it should show it side by side, directly"): the first one named,
@@ -2829,6 +2881,13 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
   if (refused) { door.full(res, state, refusedBy); return; }
   const made = ids.map((id) => state.containers.find((k) => k.id === id)).filter((k): k is NonNullable<typeof k> => !!k);
   if (made.length !== ids.length) { door.full(res, state, 'record'); return; }
+  // The set an agent put in front of him is what "shown last" means (design-changes.ts).
+  const notes: string[] = note ? [note] : [];
+  for (const [ref, card] of boards) {
+    if (!card.design || door !== AGENT_DOOR) continue;
+    rememberShown(root, ref, card.design.screens);
+    notes.push(shownNote(ref, card.design.screens, card.source));
+  }
   // Opened by the super: touched now (tidy.ts), the group it went into too.
   touchCards(root, groupId ? [...ids, groupId] : ids);
   const group = groupId ? state.groups.find((g) => g.id === groupId) : undefined;
@@ -2843,7 +2902,7 @@ async function openCards(c: OpenCaller, b: Record<string, unknown>, res: ServerR
     ...(presentNow ? queuedPart(presented, ids, phoneWatching(state)) : {}),
     ...(isPageKind(kind as ContainerKind) && !groupId && !presentNow ? { where: pageWhere(state.view, ids[0], pageWaits, phoneWatching(state)) } : {}),
     ...(checked ? { check: checked } : {}),
-    ...(note ? { kind, note } : {}) }, state);
+    ...(notes.length ? { kind, note: notes.join('. ') } : {}) }, state);
 }
 
 /** Each verb's work. */

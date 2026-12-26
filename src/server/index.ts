@@ -271,7 +271,7 @@ import {
   handleWhiteboardGuestUndo,
 } from './routes/whiteboards.js';
 import { handleChatHtmlKitGet } from './routes/chat-html-kit.js';
-import { handleDesignCover, handleDesignPage, handleDesignRev, handleDesignSpecimen, handleDesignState, handleDesignThemes, handleDesignSystemInit, handleDesignFlowCreate } from './routes/design.js';
+import { handleDesignChanges, handleDesignCover, handleDesignPage, handleDesignRev, handleDesignSeen, handleDesignSpecimen, handleDesignState, handleDesignThemes, handleDesignSystemInit, handleDesignFlowCreate } from './routes/design.js';
 import { handleStudioAsset, handleStudioBrief, handleStudioCurrent, handleStudioFile, handleStudioFolders, handleStudioLayer, handleStudioLibrary, handleStudioRender, handleStudioThumb, handleStudioVersionFile, handleStudioVersionPath } from './routes/studio.js';
 import {
   handleAgentCapabilities,
@@ -1362,6 +1362,8 @@ export function buildRouter(): Router {
   router.get('/api/design/cover/:slug/:card', handleDesignCover);
   router.get('/api/design/specimen/:master', handleDesignSpecimen);
   router.get('/api/design/themes', handleDesignThemes);
+  router.get('/api/design/changes/:flow', handleDesignChanges);
+  router.post('/api/design/seen', handleDesignSeen);
   router.post('/api/design/system', handleDesignSystemInit);
   router.post('/api/design/flows', handleDesignFlowCreate);
   // Studio (plan studio-video C7, C9): the Library, one asset, its files, render, layers, briefs (no generation of its own: Claude makes it in chat).

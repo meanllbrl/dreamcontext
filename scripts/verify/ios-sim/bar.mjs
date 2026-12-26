@@ -21,7 +21,6 @@
  * Exit 0 when every measured flow met its target.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import dns from 'node:dns';
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -29,7 +28,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { cleanEnv, freePort, startServer } from '../lib/super-scratch.mjs';
-import { ensureCompanion, openUrl, pickDevice, press, quitSafari, record, screenshot, serverTunnel, sleep, startBridgeProxy, startQuickTunnel, swipe, tap, until } from './sim.mjs';
+import { ensureCompanion, openUrl, pickDevice, press, quitSafari, record, screenshot, serverTunnel, sleep, startBridgeProxy, openOwnTunnel, swipe, tap, until } from './sim.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..', '..');
@@ -88,19 +87,6 @@ function setupScratch() {
 async function mac(port, method, path, body) {
   const res = await fetch(`http://127.0.0.1:${port}/api/handsfree/mac/${path}`, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   return { status: res.status, json: await res.json().catch(() => ({})) };
-}
-
-/** A fresh quick-tunnel name: wait before the first query (a public resolver that sees the name
- *  before it exists caches the NXDOMAIN for a while), then ask several resolvers in turn. */
-async function publicDns(host) {
-  await sleep(10000);
-  const servers = ['1.1.1.1', '8.8.8.8', '1.0.0.1', '8.8.4.4', '9.9.9.9'];
-  let i = 0;
-  return until(() => new Promise((ok) => {
-    const r = new dns.Resolver({ timeout: 2000, tries: 1 });
-    r.setServers([servers[i++ % servers.length]]);
-    r.resolve4(host, (e, a) => ok(!e && a.length > 0));
-  }), 150000, 2500);
 }
 
 // ── page helpers (sent once per page; every measurement is real iOS WebKit) ──────────────────
@@ -769,18 +755,8 @@ try {
   EV = proxy;
   let origin = `http://127.0.0.1:${proxy.port}`;
   if (!flag('--loopback')) {
-    tunnel = await startQuickTunnel(cf.bin, proxy.port, { ...process.env, HOME: (mkdirSync(join(SCRATCH, 'cf-home'), { recursive: true }), join(SCRATCH, 'cf-home')) });
+    tunnel = await openOwnTunnel(cf.bin, proxy.port, join(SCRATCH, 'cf-home'));
     origin = tunnel.url;
-    console.log(`· own tunnel ${origin}`);
-    // Never ask this Mac's resolver before the name exists: macOS caches the NXDOMAIN and the
-    // Simulator (which shares it) would then fail. Public resolvers first, then the system one.
-    if (!(await publicDns(new URL(origin).hostname))) throw new Error('the tunnel name never resolved on 1.1.1.1');
-    await sleep(3000);
-    const sys = await until(() => new Promise((r) => dns.lookup(new URL(origin).hostname, (e) => r(!e))), 30000, 2000);
-    if (!sys) throw new Error(`this Mac cannot resolve ${origin} (cached NXDOMAIN?): sudo dscacheutil -flushcache, or run again`);
-    // The edge can answer 404 for a few seconds after the name resolves: wait for our proxy.
-    const up = await until(async () => { try { return (await fetch(`${origin}/__sim/cmd`)).ok; } catch { return false; } }, 60000, 1500);
-    if (!up) throw new Error(`${origin} never reached the proxy (edge 404)`);
   }
   console.log(`· Mac mode ${started.json.url} (phone listener :${cf.port}); measured address ${origin}`);
   const link = (await mac(port, 'POST', 'qr')).json.url;

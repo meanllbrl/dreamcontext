@@ -49,7 +49,8 @@ export async function handlePanelVerb(req: IncomingMessage, res: ServerResponse,
     sendJson(res, 200, { ok: true, result: closeInChat(pin, which) });
     return;
   }
-  const r = await presentToChat(pin, projectRoot, { refs: body.refs, title: body.title, titles: body.titles, layout: body.layout }, {
+  const r = await presentToChat(pin, projectRoot, { refs: body.refs, title: body.title, titles: body.titles, layout: body.layout, at: body.at }, {
+    contextRoot: who.contextRoot,
     navigate: (url) => navigateChatBrowser(pin, url),
     ...(body.asIs === true ? {} : { look: (paths: string[]) => { if (typeof res.setTimeout === 'function') res.setTimeout(GATE_SOCKET_MS); return gatePages(who.contextRoot, paths); } }),
   });

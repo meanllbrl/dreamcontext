@@ -370,7 +370,8 @@ export type ProtoMessage =
   | { type: 'dc-proto-key'; key: 'ArrowLeft' | 'ArrowRight' | 'Escape' | 'c' | 'r' }
   | { type: 'dc-proto-point'; x: number; y: number }
   | { type: 'dc-proto-scroll'; y: number }
-  | { type: 'dc-proto-part'; n: number; x: number; y: number; w: number; h: number };
+  | { type: 'dc-proto-part'; n: number; x: number; y: number; w: number; h: number }
+  | { type: 'dc-proto-boxes'; boxes: { x: number; y: number; w: number; h: number }[] };
 
 const KEYS: Record<string, 'ArrowLeft' | 'ArrowRight' | 'Escape' | 'c' | 'r'> = { ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', Escape: 'Escape', c: 'c', C: 'c', r: 'r', R: 'r' };
 
@@ -395,6 +396,17 @@ export function readProtoMessage(event: { source: unknown; data: unknown }, fram
       const [n, x, y, w, h] = v;
       return w > 0 && h > 0 ? { type: 'dc-proto-part', n, x, y, w, h } : null;
     }
+    case 'dc-proto-boxes': {
+      if (!Array.isArray(d.boxes) || d.boxes.length > 20) return null;
+      const boxes = (d.boxes as unknown[]).flatMap((raw) => {
+        const b = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+        const v = [b.x, b.y, b.w, b.h];
+        if (!v.every((k): k is number => typeof k === 'number' && Number.isFinite(k) && Math.abs(k) < 20000)) return [];
+        const [x, y, w, h] = v;
+        return w > 0 && h > 0 ? [{ x, y, w, h }] : [];
+      });
+      return { type: 'dc-proto-boxes', boxes };
+    }
     default: return null;
   }
 }
@@ -404,7 +416,8 @@ export function readProtoMessage(event: { source: unknown; data: unknown }, fram
  * document point instead (design px, scroll included), ← → Esc C R reach the host even while the
  * frame has focus (never from a field), and its scroll top rides out so the host's pins move with
  * the page. The host answers with `dc-proto-mode` and `dc-proto-flash`, and asks `dc-proto-part`: the
- * box of the part under a document point, which the comment layer outlines.
+ * box of the part under a document point, which the comment layer outlines; `dc-proto-boxes` asks for
+ * the boxes of the parts at some paths (changedParts.ts: element children from the page's top).
  */
 export const PROTO_BRIDGE = `(function () {
   var mode = 'nav';
@@ -433,12 +446,24 @@ export const PROTO_BRIDGE = `(function () {
     var r = el.getBoundingClientRect();
     return { x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height };
   }
+  function at(path) {
+    var kids = [].filter.call(document.body.children, function (n) { return !/^(STYLE|SCRIPT|LINK|TEMPLATE)$/.test(n.tagName); });
+    var el = null;
+    for (var i = 0; i < path.length; i++) { el = kids[path[i]]; if (!el) return null; kids = el.children; }
+    // A wrapper that draws no box of its own is where its children are.
+    var r = el && el.getBoundingClientRect();
+    if (el && !(r.width * r.height)) {
+      var all = document.createRange(); all.selectNodeContents(el); r = all.getBoundingClientRect();
+    }
+    return r ? { x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height } : null;
+  }
   window.addEventListener('message', function (e) {
     if (e.source !== parent) return;
     var d = e.data || {};
     if (d.type === 'dc-proto-mode') { mode = d.mode === 'comment' ? 'comment' : 'nav'; document.documentElement.style.cursor = mode === 'comment' ? 'crosshair' : ''; }
     else if (d.type === 'dc-proto-flash') flash();
     else if (d.type === 'dc-proto-part') { var b = part(Number(d.x) || 0, Number(d.y) || 0); if (b) post({ type: 'dc-proto-part', n: d.n, x: b.x, y: b.y, w: b.w, h: b.h }); }
+    else if (d.type === 'dc-proto-boxes' && Array.isArray(d.paths)) { post({ type: 'dc-proto-boxes', boxes: d.paths.slice(0, 20).map(function (p) { return Array.isArray(p) ? at(p) : null; }).filter(Boolean) }); }
     // C4 takvim: the comment layer over the frame takes the wheel and the finger; it scrolls the page through here.
     else if (d.type === 'dc-proto-scrollto') { var y = Number(d.y); if (isFinite(y)) window.scrollTo(0, Math.max(0, y)); }
     else if (d.type === 'dc-proto-scrollby') { var dy = Number(d.dy); if (isFinite(dy)) window.scrollBy(0, Math.max(-4000, Math.min(4000, dy))); }

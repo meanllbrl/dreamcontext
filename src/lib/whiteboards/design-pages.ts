@@ -5,11 +5,12 @@
  */
 import {
   designPageOf, designResetCss, escapeHtml, expandUse, masterEntryOf, normalizeLevel, resolveTheme,
-  themeCss, useKey, type BoardDesign, type DesignElementLike, type DesignTheme,
+  themeCss, useKey, type BoardDesign, type DesignElementLike, type DesignMaster, type DesignTheme,
 } from './design.js';
 import { designWithLibraries } from './design-libraries.js';
 import { systemBoard } from './design-roles.js';
 import { inlineBoardPictures } from './design-pictures.js';
+import { screenVersion } from './design-versions.js';
 import { readWhiteboard } from './store.js';
 
 export interface PagePayload {
@@ -31,11 +32,27 @@ function boardDesign(root: string, slug: string): { design: BoardDesign; element
   return { design: designWithLibraries(root, board, slug), elements: board.elements as unknown as DesignElementLike[], own };
 }
 
-/** One design card of a board as its page, or null when the board has no such card. */
-export function designCardPage(root: string, slug: string, cardId: string): PagePayload | null {
-  const { design, elements } = boardDesign(root, slug);
-  const el = elements.find((e) => e.id === cardId && (e as { isDeleted?: boolean }).isDeleted !== true);
+/** The design with one of the board's own masters as `v` kept it; everything else (tokens, shared parts) is today's. */
+export function designWithMaster(design: BoardDesign, name: string, v: { master: DesignMaster; html: string }): BoardDesign {
+  const cur = design.masters.get(name);
+  if (!cur) return design;
+  return { ...design, masters: new Map(design.masters).set(name, { ...cur, master: v.master, html: v.html }) };
+}
+
+/**
+ * One design card of a board as its page, or null when the board has no such card. `version`:
+ * drawn from that kept version of its screen, with today's design system.
+ */
+export function designCardPage(root: string, slug: string, cardId: string, version?: number): PagePayload | null {
+  const read = boardDesign(root, slug);
+  let design = read.design;
+  const el = read.elements.find((e) => e.id === cardId && (e as { isDeleted?: boolean }).isDeleted !== true);
   if (!el) return null;
+  if (version !== undefined) {
+    const use = design.uses.find((u) => u.id === cardId)?.use;
+    if (!use || use.lib) return null;
+    design = designWithMaster(design, use.master, screenVersion(root, slug, use.master, version));
+  }
   const p = designPageOf(design, el);
   if (!p) return null;
   // C2 studio-yapi: a picture screen's bytes, filled after expansion (the flow board holds them).

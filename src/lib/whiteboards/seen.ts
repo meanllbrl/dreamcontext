@@ -145,6 +145,50 @@ export function unseenBySession(root: string, slug: string, ids: readonly string
   return ids.filter((id) => now[id] && (!rec.els[id] || rec.els[id][0] !== now[id][0]));
 }
 
+/** What an agent wrote last on a board: where its card opens (plan tasarimi-dogru-ac C10). */
+export interface LastWrite { at: string; session: string; ids: string[] }
+
+/** Writes of one session this close together are one piece of work. */
+const SAME_WORK_MS = 30 * 60 * 1000;
+
+const lastWriteDirs = (root: string): string[] => {
+  const locks = join(whiteboardsDir(root), '.locks');
+  return [whiteboardsDir(root), locks, join(locks, 'last-write')];
+};
+
+export function readLastWrite(root: string, slug: string): LastWrite | null {
+  try {
+    const file = join(lastWriteDirs(root)[2], `${slug}.json`);
+    if (!lstatSync(file).isFile()) return null;
+    const rec = JSON.parse(readFileSync(file, 'utf-8')) as LastWrite;
+    return rec && typeof rec.at === 'string' && typeof rec.session === 'string' && Array.isArray(rec.ids)
+      ? { at: rec.at, session: rec.session, ids: rec.ids.filter((x) => typeof x === 'string') } : null;
+  } catch {
+    return null;
+  }
+}
+
+function noteLastWrite(root: string, slug: string, touched: readonly string[]): void {
+  if (!touched.length) return;
+  try {
+    const dirs = lastWriteDirs(root);
+    for (const d of dirs) {
+      try { lstatSync(d); } catch { mkdirSync(d); }
+      if (!lstatSync(d).isDirectory()) return;
+    }
+    const session = sessionKey();
+    const prev = readLastWrite(root, slug);
+    const same = prev && prev.session === session && Date.now() - Date.parse(prev.at) < SAME_WORK_MS;
+    const rec: LastWrite = { at: new Date().toISOString(), session, ids: [...new Set([...(same ? prev.ids : []), ...touched])] };
+    const file = join(dirs[2], `${slug}.json`);
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(rec), 'utf-8');
+    renameSync(tmp, file);
+  } catch {
+    /* the card then opens on the whole board */
+  }
+}
+
 /**
  * Called after this session's own successful write. When nothing else wrote since the
  * session last looked, the record simply moves to the new rev. When something did, only the
@@ -156,6 +200,7 @@ export function foldOwnWrite(
   write: { before: string; rev: string; elements: readonly WhiteboardElement[] },
   touched: readonly string[],
 ): void {
+  noteLastWrite(root, slug, touched);
   const rec = readRecord(root, slug);
   if (!rec) return;
   const now = snapshot(write.elements);
