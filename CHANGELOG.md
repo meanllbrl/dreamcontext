@@ -4,13 +4,14 @@ All notable changes to dreamcontext will be documented in this file.
 
 ## [0.50.31] - 2026-12-26
 
-Local build: the voice message player starts at the first tap, remembers its place and can be dragged, and a Threads channel can belong to an AI Team member.
+Local build: the voice message player starts at the first tap, remembers its place and can be dragged, a Threads channel can belong to an AI Team member, and member photos and chats stay when the server restarts.
 
 - **One tap plays.** Tapping several times no longer loads the sound again.
 - **It goes on where you left it.** Leave the chat and come back, and the message is still at your place.
 - **Drag to any point.** Pull along the sound wave to move forward or back.
 - **A clear failure.** A sound that cannot open says so in one line with a Try again button.
 - **A channel can have an owner.** Give a Threads channel to an AI Team member and what you write there without @ is that member's job, answered in the same thread.
+- **Members come back by themselves.** AI Team photos show at once, and a member's chat that lost the server returns without you doing anything, with what you had typed.
 
 ## [0.50.30] - 2026-12-26
 

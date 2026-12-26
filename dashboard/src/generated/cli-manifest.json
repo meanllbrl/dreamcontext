@@ -6588,6 +6588,31 @@
       "group": true
     },
     {
+      "path": "threads channel",
+      "desc": "Open a channel, or say which AI Team member it belongs to (the project's Super Agent, or your own terminal)",
+      "args": [],
+      "group": true
+    },
+    {
+      "path": "threads channel create",
+      "desc": "Open a channel",
+      "args": [
+        "<name>"
+      ],
+      "valueFlags": [
+        "--purpose",
+        "--member"
+      ]
+    },
+    {
+      "path": "threads channel member",
+      "desc": "Say which member an existing channel belongs to",
+      "args": [
+        "<channel>",
+        "[slug]"
+      ]
+    },
+    {
       "path": "threads channels",
       "desc": "The owner's active channels: post into the one whose purpose fits, else none (All)",
       "args": []
