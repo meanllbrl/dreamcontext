@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prepareHeld, settleHeld } from '../../src/lib/git-sync/held-settle.js';
-import { CODE, cleanUp, code, ctx, git, has, held, heldNames, noNetwork, read, sync, twoMacs, write, type Macs } from '../setup/two-macs.js';
+import { CODE, cleanUp, code, ctx, git, has, held, heldNames, keptTexts, noNetwork, read, sync, twoMacs, write, type Macs } from '../setup/two-macs.js';
 
 /** One question, one name: whoever moves a file, each path stands for itself, and until its question
  *  ends the branch has there exactly what the team has. */
@@ -107,6 +107,22 @@ describe('a merge with a rename in it', () => {
     expect([on(m, CODE), on(m, Z), heldNames(m.b)]).toEqual([long('20 (A)'), long('30'), [CODE]]);
   });
 
+  // Only the merge without rename detection sees the old name as deleted; the rule that joins such files read that as an empty text.
+  const TASK = '_dream_context/state/price.md', TALK = '_dream_context/whiteboards/plan/plan.comments.json';
+  const task = (more = ''): string => `---\nid: t-1\nname: price\nstatus: in_progress\n---\n\n## Why\n\nThey ask for the price.\n\n## Technical Details\n\nOne file.\n${more}\n## Changelog\n\n### 2026-12-20\n- Opened.\n`;
+  const talk = (...says: string[]): string => `${JSON.stringify({ comments: ['one', 'two', 'three', ...says].map((text, i) => ({ id: `c00000${i}`, at: '2026-12-01T10:00:00.000Z', author: 'A', by: 'owner', x: 1, y: 1, text, replies: [] })) }, null, 2)}\n`;
+  it.each([
+    ['gave a task another name', TASK, task(), task('MINE is here.\n'), '_dream_context/state/price-page.md', true],
+    ['deleted a task', TASK, task(), task('MINE is here.\n'), null, false],
+    ['gave a board\'s comments another name', TALK, talk(), talk('MINE is here.'), '_dream_context/whiteboards/road/road.comments.json', true],
+  ])('the team %s, I wrote in it: what I wrote stays and is asked about', async (_n, p, was, mine, to, other) => {
+    const m = await twoMacs({ [p]: was, [CODE]: code('10') });
+    if (to) { write(m.a, to, was); }
+    rmSync(join(m.a, p)); if (other) write(m.a, CODE, code('20 (A)')); await sync(m.a);
+    write(m.b, p, mine); if (other) write(m.b, CODE, code('30 (B)')); await syncs(m);
+    expect([read(m.b, p), heldNames(m.b)]).toEqual([mine, [p, ...(other ? [CODE] : [])]]);
+  });
+
   // git stops at a question about the folder itself then, and names no file.
   it.each([
     ['split the folder in two, and I added a file to it', false],
@@ -171,6 +187,40 @@ describe('a merge with a rename in it', () => {
     expect(heldNames(m.b)).toEqual([CODE, Y]);
     await sleep(m, { [CODE]: 'team', [Y]: 'team' });
     expect([on(m, CODE), on(m, Y)]).toEqual([long('20 (A)'), NEW]);
+  });
+});
+
+describe('a rule that joins a file and cannot take both', () => {
+  const [BOARD, LOG, TASK] = ['_dream_context/lab/boards/b.md', '_dream_context/core/CHANGELOG.json', '_dream_context/state/t.md'];
+  const board = (v: string): string => `---\nid: b\ntitle: Board\n---\n\nprice ${v}\n`;
+  const log = (...d: string[]): string => `${JSON.stringify(d.map((description) => ({ date: '2026-12-01', type: 'fix', scope: 'x', description })), null, 2)}\n`;
+  const task = (v: string, head = 'name: t'): string => `---\nid: t-1\n${head}\nstatus: todo\n---\n\n## Why\n\n${v}\n`;
+
+  it('both wrote another text for one board: one is in the file, the other is kept and the sync says so', async () => {
+    const m = await twoMacs({ [BOARD]: board('10') });
+    write(m.a, BOARD, board('twenty')); await sync(m.a);
+    write(m.b, BOARD, board('thirty')); const r = await sync(m.b);
+    expect([on(m, BOARD), held(m.b)]).toEqual([expect.stringContaining('price thirty'), []]);
+    expect(keptTexts(m.b)).toContain(board('twenty'));
+    expect(r.note).toContain(`changed the same words of ${BOARD}`);
+  });
+
+  it('both added an entry: both are in the file, nothing is kept and nothing is said', async () => {
+    const m = await twoMacs({ [LOG]: log('one') });
+    write(m.a, LOG, log('mine of A', 'one')); await sync(m.a);
+    write(m.b, LOG, log('mine of B', 'one')); const r = await sync(m.b);
+    for (const t of ['mine of A', 'mine of B']) expect(on(m, LOG)).toContain(t);
+    expect([keptTexts(m.b), r.note ?? '']).toEqual([[], '']);
+  });
+
+  it.each([
+    ['JSON', LOG, log('one'), log('two (A)', 'one'), log('MINE', 'one').replace(']', '')],
+    ['a task\'s header', TASK, task('one'), task('two (A)'), task('MINE', '- broken')],
+  ])('%s of mine that no reader takes: no sync fails, my text stays and is asked about', async (_n, p, was, theirs, mine) => {
+    const m = await twoMacs({ [p]: was });
+    write(m.a, p, theirs); await sync(m.a);
+    write(m.b, p, mine); await syncs(m);
+    expect([on(m, p), read(m.b, p), heldNames(m.b)]).toEqual([theirs, mine, [p]]);
   });
 });
 

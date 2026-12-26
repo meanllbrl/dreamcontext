@@ -529,6 +529,7 @@ describe('my held text, committed on the branch I switched to', () => {
       git(m.a, 'rm', '-q', '--cached', CODE); rmSync(join(m.a, CODE));
       git(m.a, 'update-index', '--add', '--cacheinfo', `160000,${commit},${CODE}`);
       git(m.a, 'commit', '-qm', 'a submodule'); git(m.a, 'push', '-q', 'origin', 'main');
+      await new Promise((r) => setTimeout(r, 1100)); // in one second neither commit is the newer
       write(m.b, CODE, long('30 (B)'));
       const at = new Date(Date.now() + (newer === 'mine' ? 3600_000 : -3600_000));
       utimesSync(join(m.b, CODE), at, at);

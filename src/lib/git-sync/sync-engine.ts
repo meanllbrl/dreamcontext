@@ -23,7 +23,7 @@ import { withSyncRun } from './sync-hold.js';
 import { APP_STEP_LIMIT_MS, extendLease, inFreshScope, logStep, logSync, rethrowBroken, setStage } from './sync-run.js';
 import { sendCommit } from './push-door.js';
 import { scrubStagedFiles, scrubCommitRange, summarizeScrub, type ScrubHit } from './scrub.js';
-import { isDerivedPath, resolveConflicts } from './semantic-merge.js';
+import { isDerivedPath, resolveConflicts, type MergeResult } from './semantic-merge.js';
 import { commandsDir, syncPatternShims } from '../patterns.js';
 import { readConflictReport, clearConflictReport, retireReport, type ConflictReport } from './conflict-report.js';
 import { autoMergeable, hasConflictMarkers, mergeProse } from './auto-merge.js';
@@ -777,17 +777,17 @@ async function guardedSync(ctx: Ctx, opts: SyncOptions): Promise<SyncResult> {
 
   if (!d.git.hasMergeHead(gitCwd)) {
     // What a person wrote into a merge that was taken back goes back first, also after a cut run.
-    let left: string[] | null;
-    try { left = d.finishUndo(contextRoot, topOf(ctx), ctx.branch, !hasMerge); } catch (err) {
+    let told: string | null;
+    try { told = d.finishUndo(contextRoot, topOf(ctx), ctx.branch, !hasMerge); } catch (err) {
       rethrowBroken();
       return undoStopped(ctx, err);
     }
-    if (left) {
+    if (told !== null) {
       writeBrainLocal(projectRoot, { pendingAgentMerge: false });
       // As after `git merge --abort`: its app pulls end here, before the new merge opens its own.
       for (const slug of d.finishAppPulls(pullCtx(ctx)).finished) await d.resumeAfterSync(slug, { cwd: projectRoot, home: ctx.home }).catch(() => false);
     }
-    if (left?.length) ctx.undoNote = `An unfinished team merge was taken back and made again. Written into it and kept beside it, in _dream_context/state/.brain-merge: ${left.join(', ')}.`;
+    if (told) ctx.undoNote = told;
     // What an older version's waiting merge wrote for its agent goes to kept/.
     retireReport(contextRoot);
   }
@@ -1083,6 +1083,7 @@ async function mergeInSide(ctx: Ctx, head: string, team: string, effectiveStrict
       const conflicts = d.git.listConflictedFiles(side.dir);
       let resolved: string[] = [];
       let note: string | undefined;
+      let leftOut: MergeResult['leftOut'] = [];
       if (conflicts.length > 0) {
         const r = d.resolveConflicts(side.dir, conflicts, {
           fullRepo: ctx.mode === 'full-repo',
@@ -1091,7 +1092,7 @@ async function mergeInSide(ctx: Ctx, head: string, team: string, effectiveStrict
           contextRoot, login: currentLogin(), remoteSha: team,
           park: (path, content) => { parks.push({ path, content }); },
         });
-        resolved = r.resolved;
+        ({ resolved, leftOut } = r);
         note = await mergeNotes(ctx, side, r.deferredToAgent);
       }
       const rest = d.settleUnmerged(side, head, team, { noRenames, appsPrefix: apps });
@@ -1102,6 +1103,8 @@ async function mergeInSide(ctx: Ctx, head: string, team: string, effectiveStrict
       if (isBlockingScrub(scrub, effectiveStrict || ctx.strict)) return { blocked: { action: 'blocked-scrub', scrub, note: MERGE_SCRUB_NOTE } };
       const target = d.git.commit(side.dir, note ? AUTO_MERGE_COMMIT_MESSAGE : MERGE_COMMIT_MESSAGE, authorFor(ctx));
       if (!target) throw new GitSyncError('The team merge could not be committed.');
+      for (const x of leftOut) keepBytes(contextRoot, x.path, x.side, Buffer.from(x.text, 'utf-8'));
+      if (leftOut.length) note = [note, `You and a teammate changed the same words of ${[...new Set(leftOut.map((x) => x.path))].join(', ')}: one of the two is in the file, the other is kept in _dream_context/state/.brain-merge/kept.`].filter(Boolean).join(' ');
       const wrong = d.heldDiff(side.dir, target, ctx.holds);
       if (wrong.length) throw new GitSyncError(`The team merge does not carry the team's version of ${wrong[0]}, which is held here.`);
       return { target, holds: rest.holds, parks, needsTaskSync: computeNeedsTaskSync(ctx.config, resolved), ...(note ? { note } : {}) };

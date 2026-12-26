@@ -17,13 +17,12 @@
 
 import { randomBytes } from 'node:crypto';
 import {
-  appendFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync,
+  appendFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { isPatternShim } from '../patterns.js';
 import * as git from './git.js';
-import { hasConflictMarkers, mergeFile, mergeFrontmatter, noteProblem, splitFrontmatter, validMarkdown } from './auto-merge.js';
+import { hasConflictMarkers, mergeFrontmatter, mergeTexts, noteProblem, splitFrontmatter, validMarkdown } from './auto-merge.js';
 import {
   blockerOf, contained, diskEntry, diskShas, dropHeld, entryContent, heldDir, heldOn, keepAside, keepBytes, keptFile, metMixed, metPast, metTexts, onDisk, ownDir, putFile, readHeld, recheckHolds, refreshHolds, safeRepoPath, saveHeld,
   submoduleCommit, treeEntries, writeJsonAtomic,
@@ -161,16 +160,10 @@ export function draftOf(repoPath: string, sides: { base: string; ours: string; t
       s = { base: b.body, ours: o.body, theirs: t.body };
     }
   }
-  const dir = mkdtempSync(join(tmpdir(), 'dc-held-'));
-  try {
-    for (const [n, text] of [['mine', s.ours], ['before', s.base], ['team', s.theirs]] as const) writeFileSync(join(dir, n), text, { mode: 0o600 });
-    const merged = mergeFile(dir, ['--diff3', '-L', 'mine', '-L', 'before', '-L', 'team', 'mine', 'before', 'team']);
-    if (merged === null && (s.ours || s.theirs)) return null;
-    const text = head + (merged ?? '');
-    return { text, places: (text.match(/^<{7} mine$/gm) ?? []).length };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const merged = mergeTexts(s.ours, s.base, s.theirs, '--diff3', '-L', 'mine', '-L', 'before', '-L', 'team');
+  if (merged === null && (s.ours || s.theirs)) return null;
+  const text = head + (merged ?? '');
+  return { text, places: (text.match(/^<{7} mine$/gm) ?? []).length };
 }
 
 /** The marked places, first line and last. */
@@ -266,6 +259,7 @@ function prepareOne(contextRoot: string, top: string, h: HeldFile, disk: 'none' 
   const mixed = metMixed(top, h.path, h.met ?? []);
   if (mixed.length) return oneOf(mixed);
   if (disk === 'none' && h.teamSha === null) return code('team', 'both sides deleted it', null, true);
+  if (h.baseSha && h.mineSha === h.baseSha && h.teamSha) return code('team', 'nothing of it was changed here');
   if (disk === 'other' && h.mineSha === null) return code('team', 'one side made a folder of it, the other changed the file: both stay, the file beside the folder');
   const moved = h.reason === 'both-changed' && (h.teamSha === null || disk === 'none') ? movedTo(top, h.path) : null;
   if (moved) {

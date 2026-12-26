@@ -65,6 +65,6 @@ describe('one writer for a settled file', () => {
     // `sleep start`, `brain held settle`, and every sync before its checkpoint.
     expect(uses(/\bapplyDecisions\(/g)).toEqual({ 'lib/git-sync/held-settle.ts': 3, 'lib/git-sync/sync-engine.ts': 1 });
     // Whatever else puts a whole file down: an old merge taken back (my own version, and what a person wrote there).
-    expect(uses(/\bputFile\(/g)).toEqual({ 'lib/git-sync/held-files.ts': 1, 'lib/git-sync/held-settle.ts': 1, 'lib/git-sync/undo-merge.ts': 2 });
+    expect(uses(/\bputFile\(/g)).toEqual({ 'lib/git-sync/held-files.ts': 1, 'lib/git-sync/held-settle.ts': 1, 'lib/git-sync/undo-merge.ts': 3 });
   });
 });

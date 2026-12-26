@@ -500,6 +500,8 @@ function renderChangelogEntries(entries: string[]): string {
   return entries.length > 0 ? `\n${entries.join('\n\n')}\n` : '\n';
 }
 
+type Parsed = matter.GrayMatterFile<string>;
+
 export function mergeTaskMd(
   base: string,
   ours: string,
@@ -522,9 +524,8 @@ export function mergeTaskMd(
    */
   sibling?: { content: string } | null;
 } {
-  const baseParsed = matter(base || '---\n---\n');
-  const oursParsed = matter(ours || '---\n---\n');
-  const theirsParsed = matter(theirs || '---\n---\n');
+  // With options, or gray-matter's cache answers the second read of a broken header with an empty one.
+  const [baseParsed, oursParsed, theirsParsed] = [base, ours, theirs].map((text) => matter(text || '---\n---\n', {})) as [Parsed, Parsed, Parsed];
 
   const oursId = typeof oursParsed.data?.id === 'string' ? oursParsed.data.id : undefined;
   const theirsId = typeof theirsParsed.data?.id === 'string' ? theirsParsed.data.id : undefined;
@@ -868,6 +869,8 @@ function writeMergedMemberRules(cwd: string, relPath: string, mergedJson: string
  * only because somebody kept writing it.
  */
 export function mergePure(cls: MergeClass, base: string, ours: string, theirs: string): string | null {
+  // A side that is broken JSON would be read as an empty one, and all it says dropped.
+  if (cls !== 'records-jsonl' && cls !== 'agent-active') try { for (const side of [ours, theirs]) if (side.trim()) JSON.parse(side); } catch { return null; }
   switch (cls) {
     case 'changelog-json': return mergeChangelogJson(base, ours, theirs).merged;
     case 'releases-json': return mergeReleasesJson(base, ours, theirs).merged;
@@ -901,14 +904,17 @@ export interface MergeResult {
    * untouched in the tree with git's native conflict markers.
    */
   deferredToHuman: { path: string; class: MergeClass }[];
-  /**
-   * Human-facing notes about a resolved file — today: a task whose merged
-   * status is a key this machine's status set does not declare (kept, never
-   * buried; pull `overrides/task.md` to learn it). Absent/empty when nothing to say.
-   */
-  notes?: string[];
   /** full-repo: generated files (class `derived`) settled by taking a side; also in `resolved`. */
   derived?: string[];
+  /** Whole sides a rule chose against, somewhere: the caller keeps them. */
+  leftOut: { path: string; side: 'mine' | 'team'; text: string }[];
+}
+
+/** Does `side` say something new that `merged` does not? Its stamps (a status, a time) are no writing. */
+function saysMore(side: string, base: string, merged: string): boolean {
+  const words = (text: string): string[] => text.replace(/^\W*(updated_at|status|at|version|versionNonce|updated)\b.*$/gm, '').match(/[\p{L}\p{N}_]+/gu) ?? [];
+  const known = new Set([...words(base), ...words(merged)]);
+  return words(side).some((w) => !known.has(w));
 }
 
 export interface ResolveConflictsOptions {
@@ -1040,8 +1046,8 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
   const resolved: string[] = [];
   const deferredToAgent: { path: string; class: MergeClass }[] = [];
   const deferredToHuman: { path: string; class: MergeClass }[] = [];
-  const notes: string[] = [];
   const derived: string[] = [];
+  const leftOut: MergeResult['leftOut'] = [];
   let statuses: readonly StatusDef[] | undefined;
   const statusSet = (): readonly StatusDef[] => {
     if (!statuses) statuses = opts.contextRoot ? loadStatuses(opts.contextRoot) : DEFAULT_STATUSES;
@@ -1084,9 +1090,13 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
     }
     const cls = classifyPath(relPath);
     const { base, ours, theirs, notText } = readOursTheirsBase(cwd, relPath);
-    // No text to join: it stays unmerged, whole on both sides, and is held for the next sleep.
-    if (notText) { deferredToHuman.push({ path: relPath, class: cls }); continue; }
+    // No text to join, or one side has no such file (it deleted it, or gave it another name): an empty text
+    // would win over what the other wrote. It stays unmerged, whole, and is held for the next sleep. Not a
+    // board or an agent: their own rule keeps the copy that is left.
+    const whole = ['whiteboard-md', 'lab-board', 'agent-manifest'].includes(cls) || [2, 3].every((side) => unmergedStages(cwd, relPath).includes(side));
+    if (notText || !whole) { deferredToHuman.push({ path: relPath, class: cls }); continue; }
     let mergedContent: string | null = null;
+    let beside = ''; // what stands in a file of its own
 
     switch (cls) {
       case 'changelog-json':
@@ -1102,16 +1112,15 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         mergedContent = mergePure(cls, base, ours, theirs);
         break;
       case 'task-md': {
-        const taskResult = mergeTaskMd(base, ours, theirs, { statuses: statusSet() });
+        let taskResult: ReturnType<typeof mergeTaskMd>;
+        try { taskResult = mergeTaskMd(base, ours, theirs, { statuses: statusSet() }); } catch { break; } // a header nobody can read
         mergedContent = taskResult.merged;
-        for (const key of taskResult.unknownStatuses ?? []) {
-          notes.push(`${relPath}: kept status '${key}', which this machine's status set does not declare — pull overrides/task.md to learn it.`);
-        }
         if (taskResult.sibling) {
           const siblingPath = reslugSiblingPath(cwd, relPath);
           writeFileSync(join(cwd, siblingPath), taskResult.sibling.content, 'utf-8');
           addPath(cwd, siblingPath);
           resolved.push(siblingPath);
+          beside = taskResult.sibling.content;
         }
         break;
       }
@@ -1125,9 +1134,7 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         break;
       }
       case 'lab-board': {
-        const board = mergeLabBoard(base, ours, theirs, basename(relPath, '.md'));
-        mergedContent = board.merged;
-        for (const note of board.notes) notes.push(`${relPath}: ${note}`);
+        mergedContent = mergeLabBoard(base, ours, theirs, basename(relPath, '.md')).merged;
         break;
       }
       case 'agent-manifest': {
@@ -1143,7 +1150,7 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
             deferredToAgent.push({ path: relPath, class: cls });
             continue;
           }
-          notes.push(`${relPath}: a teammate's member arrived with the same name; yours comes back renamed after the merge.`);
+          beside = ours;
         }
         mergedContent = pick.merged;
         break;
@@ -1154,6 +1161,7 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
           try {
             if (opts.park) opts.park(relPath, ours); else parkConflictCopy(opts.contextRoot, relPath, ours, opts.remoteSha ?? '', opts.home);
             mergedContent = theirs;
+            beside = ours;
             break;
           } catch {
             deferredToAgent.push({ path: relPath, class: cls });
@@ -1187,7 +1195,6 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
           for (const w of writeMergedPersonRules(cwd, relPath, merged, opts)) addPath(cwd, w);
           rulesWritten.add(key);
           resolved.push(relPath);
-          if (cls === 'person-rules-json') notes.push(`${relPath}: a person's rules merged by id and event; the view was regenerated.`);
         } catch {
           deferredToHuman.push({ path: relPath, class: cls });
         }
@@ -1199,7 +1206,6 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         const merged = mergeMemoryTags([ours, theirs, working]);
         if (merged === null) { deferredToHuman.push({ path: relPath, class: cls }); continue; }
         mergedContent = merged;
-        notes.push(`${relPath}: memory tags merged per record, the newest write winning.`);
         break;
       }
       case 'records-jsonl': {
@@ -1207,7 +1213,6 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         try { working = readFileSync(join(cwd, relPath), 'utf-8'); } catch { working = ''; }
         const r = mergeRecordsJsonl(base, ours, theirs, working);
         mergedContent = r.merged;
-        notes.push(`${relPath}: memory records merged by event${r.dropped > 0 ? ` (${r.dropped} unreadable line${r.dropped === 1 ? '' : 's'} left out)` : ''}.`);
         break;
       }
       case 'rules-json':
@@ -1232,7 +1237,6 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
           for (const w of writeMergedRules(cwd, prefix, merged, opts)) addPath(cwd, w);
           rulesWritten.add(prefix);
           resolved.push(relPath);
-          if (cls === 'rules-json') notes.push(`${relPath}: learned rules merged by id and event; the view was regenerated.`);
         } catch {
           deferredToHuman.push({ path: relPath, class: cls });
         }
@@ -1246,7 +1250,6 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
         try {
           addPath(cwd, writeMergedMemberRules(cwd, relPath, merged, opts));
           resolved.push(relPath);
-          notes.push(`${relPath}: a member's rules merged by id and event.`);
         } catch {
           deferredToHuman.push({ path: relPath, class: cls });
         }
@@ -1265,15 +1268,14 @@ export function resolveConflicts(cwd: string, conflicts: string[], opts: Resolve
       }
     }
 
-    if (mergedContent !== null) {
+    if (mergedContent === null) deferredToHuman.push({ path: relPath, class: cls });
+    else {
+      if (cls !== 'agent-active') for (const [side, text] of [['mine', ours], ['team', theirs]] as const) if (saysMore(text, base, `${mergedContent}\n${beside}`)) leftOut.push({ path: relPath, side, text });
       writeFileSync(join(cwd, relPath), mergedContent, 'utf-8');
       addPath(cwd, relPath);
       resolved.push(relPath);
     }
   }
 
-  if (derived.length > 0) {
-    notes.push(`Took one side of ${derived.length} generated file${derived.length === 1 ? '' : 's'} (${derived.slice(0, 3).join(', ')}${derived.length > 3 ? ` +${derived.length - 3}` : ''}); regenerated from the merged source.`);
-  }
-  return { resolved, deferredToAgent, deferredToHuman, notes, ...(derived.length > 0 ? { derived } : {}) };
+  return { resolved, deferredToAgent, deferredToHuman, leftOut, ...(derived.length > 0 ? { derived } : {}) };
 }

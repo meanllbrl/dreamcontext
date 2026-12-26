@@ -22,12 +22,12 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { holdsSecret } from '../agents/agent-sync.js';
 import { updateJsonAt } from '../local-store.js';
-import { mergeFile } from './auto-merge.js';
+import { mergeTexts } from './auto-merge.js';
 import * as git from './git.js';
 import { GitSyncError } from './git-errors.js';
 import { joinVersions } from './held-join.js';
@@ -557,11 +557,7 @@ const MAX_TEXT_BYTES = 1024 * 1024;
 function carries(base: string | null, text: string | null, change: string | null): boolean {
   if (base === change || text === change) return true;
   if (text === null || change === null) return false;
-  const dir = mkdtempSync(join(tmpdir(), 'dc-held-'));
-  try {
-    for (const [n, t] of [['text', text], ['base', base ?? ''], ['change', change]] as const) writeFileSync(join(dir, n), t, { mode: 0o600 });
-    return (mergeFile(dir, ['text', 'base', 'change']) ?? '') === text;
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  return (mergeTexts(text, base ?? '', change) ?? '') === text;
 }
 
 /**
@@ -937,7 +933,7 @@ function rereadHolds(contextRoot: string, top: string, branch: string, team: str
     if (h.reason === 'kept-out' && !holdsSecret(join(top, h.path), h.path)) next.reason = 'both-changed';
     if (next.mineSha !== h.mineSha) next.mineAt = mineChangedAt(top, h.path, diskEntry(join(top, h.path)));
     const equal = next.mineSha === next.teamSha;
-    if (teamHas !== null && equal && h.equalOnce) {
+    if (teamHas !== null && equal && h.equalOnce && (teamHas.get(h.path)?.sha ?? null) === next.mineSha) {
       logSync(contextRoot, `no longer held ${h.path}: this Mac has the team's version`);
       // What the disk had before: it may still be in a stash.
       dropHeld(contextRoot, h, new Date(), { watch: true, answered: true });

@@ -184,24 +184,16 @@ export function unionMerge(sides: Pick<ProseSides, 'base' | 'ours' | 'theirs'>):
   return unionLines(sides);
 }
 
-function unionLines(sides: Pick<ProseSides, 'base' | 'ours' | 'theirs'>): string | null {
-  const dir = mkdtempSync(join(tmpdir(), 'dc-union-'));
-  try {
-    const f = (name: string, text: string): string => { const p = join(dir, name); writeFileSync(p, text, 'utf-8'); return p; };
-    const ours = f('ours', sides.ours);
-    const base = f('base', sides.base);
-    const theirs = f('theirs', sides.theirs);
-    return mergeFile(dir, ['--union', ours, base, theirs]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
+const unionLines = (s: Pick<ProseSides, 'base' | 'ours' | 'theirs'>): string | null => mergeTexts(s.ours, s.base, s.theirs, '--union');
 
-/** `git merge-file -p`: its text, or null when git failed. Its exit code is the number of
- *  conflicts (at most 127), not a failure: the text is there all the same. */
-export function mergeFile(cwd: string, args: string[]): string | null {
-  const out = runGitBuffer(cwd, ['merge-file', '-p', ...args], { okUpTo: 127 }).toString('utf-8');
-  return out === '' ? null : out;
+/** `git merge-file -p` of three texts: its text, or null when git failed or it is empty. Its exit code is the
+ *  number of conflicts (at most 127), not a failure: the text is there all the same. */
+export function mergeTexts(ours: string, base: string, theirs: string, ...how: string[]): string | null {
+  const dir = mkdtempSync(join(tmpdir(), 'dc-join-'));
+  try {
+    for (const [n, text] of [['mine', ours], ['before', base], ['team', theirs]] as const) writeFileSync(join(dir, n), text, { mode: 0o600 });
+    return runGitBuffer(dir, ['merge-file', '-p', ...how, 'mine', 'before', 'team'], { okUpTo: 127 }).toString('utf-8') || null;
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 export const MODEL_MERGE_PROMPT = `Two people edited the same markdown file of a project's memory (an AI agent's notes: rules, decisions,

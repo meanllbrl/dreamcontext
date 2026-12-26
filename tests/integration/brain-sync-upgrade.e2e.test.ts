@@ -540,6 +540,8 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       try { git(m.b, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main'); } catch { settle(m); git(m.b, 'commit', '-qam', 'pulled by hand'); }
       const r = await sync(m.b);
       expect([r.action, r.note]).toEqual(['pushed', expect.stringContaining(CLEAN)]);
+      expect(r.note).toContain('files or commits changed since');
+      expect((await sync(m.b)).note ?? '').not.toContain('changed since');
       expect(keptTexts(m.b)).toContain(typed);
       expect([remote(m, ONLY), remote(m, ADDED), existsSync(undo(m))]).toEqual([long('20 (A)'), 'new of A\n', false]);
     }, 120_000);
@@ -577,7 +579,7 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       const m = await busy();
       // The plan is there and MERGE_HEAD too: what a cut between the two leaves.
       mkdirSync(join(m.b, '.git/dreamcontext-sync'), { recursive: true });
-      writeFileSync(undo(m), JSON.stringify({ branch: 'main', head: git(m.b, 'rev-parse', 'HEAD').trim(), team: git(m.b, 'rev-parse', 'MERGE_HEAD').trim(), names: [CODE, NOTE, JSON_FILE], items: [] }));
+      writeFileSync(undo(m), JSON.stringify({ branch: 'main', head: git(m.b, 'rev-parse', 'HEAD').trim(), team: git(m.b, 'rev-parse', 'MERGE_HEAD').trim(), was: Object.fromEntries([CODE, NOTE, JSON_FILE].map((f) => [f, [git(m.b, 'hash-object', f).trim(), git(m.b, 'rev-parse', `HEAD:${f}`).trim()]])), items: [] }));
       settle(m); write(m.b, NOTE, 'done\n'); write(m.b, JSON_FILE, '{}\n');
       git(m.b, 'add', '-A'); git(m.b, 'commit', '-qm', 'finished by hand');
       expect((await sync(m.b)).action).toBe('pushed');

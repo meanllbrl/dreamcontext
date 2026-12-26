@@ -360,10 +360,9 @@ describe('semantic-merge: status by rank, unknown preserved and named', () => {
     expect(mergeTaskMd(doc('todo'), b, a).merged).toMatch(/status: blocked/);
   });
 
-  it('resolveConflicts returns notes naming the unknown status', () => {
-    // No git repo here — exercise only the shape of a clean result on no conflicts.
-    const r = resolveConflicts(root, [], { contextRoot: root });
-    expect(r.notes).toEqual([]);
+  it('a header nobody can read is never taken for an empty one, asked twice too', () => {
+    const broken = doc('todo').replace('---\n', '---\n- broken\n');
+    for (let i = 0; i < 2; i++) expect(() => mergeTaskMd(doc('todo'), broken, doc('in_progress'))).toThrow();
   });
 
   it('shipped behaviour unchanged with no set: furthest status wins', () => {

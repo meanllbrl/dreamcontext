@@ -187,7 +187,7 @@ describe('git-sync/sync-engine — runBrainSync', () => {
       deferredToHuman?: { path: string; class: 'code' }[];
     } = { resolved: [], deferredToAgent: [] },
   ): Partial<SyncEngineDeps> {
-    const resolution = { deferredToHuman: [] as { path: string; class: 'code' }[], ...resolvedConflicts };
+    const resolution = { leftOut: [], deferredToHuman: [] as { path: string; class: 'code' }[], ...resolvedConflicts };
     return {
       git: makeFakeGit(state),
       scrubStagedFiles: () => [],
@@ -1089,7 +1089,7 @@ describe('git-sync/sync-engine — stale per-project token self-heal', () => {
       git: tokenAwareGit(state, opts.badTokens, opts.throwMessage),
       scrubStagedFiles: () => [],
       scrubCommitRange: () => [],
-      resolveConflicts: () => ({ resolved: [], deferredToAgent: [], deferredToHuman: [] }),
+      resolveConflicts: () => ({ resolved: [], deferredToAgent: [], deferredToHuman: [], leftOut: [] }),
       // Per-project token WINS resolution (the shadowing slot) — the real bug.
       resolveBrainSyncToken: () => ({ token: STALE, source: 'project', via: 'token', fingerprint: tokenFingerprint(STALE) }),
       readGlobalGitHubCredential: () => opts.global,

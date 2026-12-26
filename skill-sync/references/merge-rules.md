@@ -241,7 +241,9 @@ touched in the last hour. `sleep done` writes one changelog entry naming the fil
 3. Refuses, touching nothing: `user-merge-in-progress` (a merge the user opened: no report of ours),
    `detached-head`. A merge an OLDER version left open: taken back when 12 hours old, and step 5 makes
    it again. Every text a person wrote in it is copied to `kept/` and read back first, then put back
-   in its place; when that cannot be proven nothing is changed and the sync says so. Younger, it
+   in its place; when that cannot be proven nothing is changed and the sync says so. Stopped half way and
+   nothing touched since: the next sync goes on. A file or a commit changed since: it does not go on; each
+   file that is not my own version is a question, and one note names them and the kept texts. Younger, it
    answers `already-awaiting-agent`, or `code-conflict` when it holds code files.
 4. Fetches, applies what sleep decided, commits this Mac's own changes (the checkpoint).
 5. Makes the merge in a **side worktree** in the machine's local folder: the rules of §7, the note
@@ -269,6 +271,12 @@ note is held instead. `DREAMCONTEXT_BRAIN_MERGE_MODEL=off`: the union only.
 - **`--continue`** commits an open merge an older version left (needs its `MERGE_HEAD`).
 - **`--resume`** is a normal sync that also clears an older version's pending flag.
 - `--headless` is accepted and changes nothing.
+
+**What a rule of §7 cannot take.** A rule never answers with one side's text missing and nothing said. A
+file one side deleted or renamed (boards and agents excepted: the copy that is left stays), broken JSON and a
+task header nobody can read are held and asked about. Where a rule had to choose (both wrote another text in
+one place of a board or a header), the side it did not take is in `state/.brain-merge/kept/`, whole, and the
+sync's note names the file.
 
 ## 12. Pull-only
 
