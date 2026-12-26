@@ -718,8 +718,10 @@ export function addPath(cwd: string, relPath: string): void {
  * caller must re-scrub the staged merge result before committing, since a
  * merge can reintroduce a secret with no textual conflict); `clean:false`
  * with the conflicted paths on a real conflict (merge left mid-flight,
- * `MERGE_HEAD` set). A conflict about a FOLDER names no path: `conflicts` is empty then, and it
- * exists only with rename detection. Rethrows for any OTHER failure (e.g. no such ref).
+ * `MERGE_HEAD` set). `conflicts` is EMPTY when git's rename detection asks about names, and not about the
+ * text of a file: a folder that was moved (git lists no path), a file both sides moved apart (its old name
+ * is listed, with neither side's text). Only the merge without rename detection has an answer to those.
+ * Rethrows for any OTHER failure (e.g. no such ref).
  */
 export function attemptMerge(cwd: string, remoteRef: string, opts: { noFf?: boolean; noRenames?: boolean } = {}): { clean: boolean; conflicts: string[] } {
   try {
@@ -727,8 +729,9 @@ export function attemptMerge(cwd: string, remoteRef: string, opts: { noFf?: bool
     return { clean: true, conflicts: [] };
   } catch (err) {
     const conflicts = listConflictedFiles(cwd);
-    if (conflicts.length > 0 || (!opts.noRenames && mergeHeadSha(cwd))) return { clean: false, conflicts };
-    throw err;
+    if (!conflicts.length && (opts.noRenames || !mergeHeadSha(cwd))) throw err;
+    const sided = new Set(run(cwd, ['ls-files', '-u', '-z']).split('\0').map((l) => /^\S+ \S+ [23]\t([\s\S]+)$/.exec(l)?.[1]));
+    return { clean: false, conflicts: opts.noRenames || conflicts.every((p) => sided.has(p)) ? conflicts : [] };
   }
 }
 

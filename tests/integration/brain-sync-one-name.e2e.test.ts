@@ -125,6 +125,22 @@ describe('a merge with a rename in it', () => {
     expect(heldNames(m.b)).toEqual([]);
   });
 
+  it.each([
+    ['a note', 'knowledge/sub/moved.md', (n: number) => `---\nname: moved\ndescription: A note\ntags: [domain]\n---\n\n${Array.from({ length: 12 }, (_, i) => `- line ${i}`).join('\n')}\n${'- more\n'.repeat(n)}`],
+    ['a lab board', 'lab/boards/moved.md', (n: number) => `---\nid: moved\ntitle: Moved\n---\n\n${Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n')}\n${'more\n'.repeat(n)}`],
+    ['a code file', '../src/sub/moved.ts', (n: number) => Array.from({ length: 14 + n }, (_, i) => `const a${i} = ${i};\n`).join('')],
+  ])('each of us moved %s to another place: both arrive, the old name is gone and the sync ends', async (_n, at, text) => {
+    const from = join('_dream_context', at), [X, Y] = [from.replace('moved', 'team/moved'), from.replace('moved', 'mine/moved')];
+    const m = await twoMacs({ [from]: text(0) });
+    for (const [r, to, n] of [[m.a, X, 1], [m.b, Y, 2]] as const) { git(r, 'rm', '-q', from); write(r, to, text(n)); }
+    await sync(m.a);
+    expect((await sync(m.b)).action).toBe('pushed');
+    expect((await sync(m.b)).action).toBe('noop');
+    expect((await sync(m.a)).action).toBe('pushed');
+    for (const r of [m.a, m.b]) expect([read(r, X), read(r, Y), has(r, from)]).toEqual([text(1), text(2), false]);
+    expect([heldNames(m.b), git(m.bare, 'ls-tree', '--name-only', 'main', from)]).toEqual([[], '']);
+  });
+
   it('the team moved it, I changed it: the draft says where it went, sleep puts mine there and the old name goes', async () => {
     const m = await open();
     const { drafts } = await prepareHeld(ctx(m.b), { now: later });

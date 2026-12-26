@@ -10,14 +10,12 @@
  *     A commit somebody makes from a half-way state then has one parent, and the next merge brings
  *     whatever of the team's it lacks; with MERGE_HEAD it would say the team's text was taken out.
  *  4. The files go back, then the index.
- *  5. {@link finishUndo}: what a person wrote goes back over my own version, as an edit like any other:
- *     only that, never the team's change git had joined into the same file ({@link onlyWritten}). Where the
- *     two cannot be told apart the text goes back as it is, held, with the team's text of then as the base.
+ *  5. {@link finishUndo}: what a person wrote, without the team's change git had joined into it, goes back over
+ *     my own version. Where the two cannot be told apart, the whole text, held against the team's of then.
  *
- * Cut before 3, the merge is open as it was. Cut after it, the next sync does 1, 2, 4 and 5 from the plan,
- * and as nobody can say what was written over which version in between, EVERY file of that merge that is then
- * neither my own version nor the very text step 5 put there is held, against no base: a question, never a
- * text chosen in silence. Not when somebody finished that merge by hand: his result stands.
+ * Cut before 3, the merge is open as it was. Cut after it, the next sync does 1, 2, 4 and 5 from the plan, and
+ * EVERY file of that merge that is then neither my version nor the very text step 5 put there is held against no
+ * base: a question, never a text chosen in silence. The team's commit in my history proves nothing about it.
  */
 
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -81,12 +79,10 @@ function onlyWritten(mine: Buffer, joined: Buffer, typed: Buffer): { text: Buffe
 /** Steps 1 to 4. THROWS when a text cannot be shown to be safe, or git refuses; while MERGE_HEAD is there, nothing was changed. */
 export function undoOldMerge(contextRoot: string, top: string, branch: string): void {
   const [head, open, last] = [git.revParse(top, 'HEAD'), git.mergeHeadSha(top), readUndo(contextRoot)];
-  const before = last?.left ? null : last;
-  const team = open ?? before?.team;
+  const before = last?.left ? null : last, team = open ?? before?.team;
   if (!head || !team) throw new GitSyncError('git does not name the two sides of the open merge');
   if (before && (before.head !== head || before.team !== team)) throw new GitSyncError(`an earlier one on ${before.branch} is not finished yet`);
-  const earlier = open ? [] : before?.items ?? [];
-  const items: Aside[] = [];
+  const earlier = open ? [] : before?.items ?? [], items: Aside[] = [];
 
   // What git makes of the two sides (null: a git too old to say; then every joined text counts as somebody's).
   let made: string | null = null;
@@ -117,8 +113,7 @@ export function undoOldMerge(contextRoot: string, top: string, branch: string): 
   };
   const shas = diskShas(top, [...there]);
   for (const p of there) {
-    const e = diskEntry(join(top, p));
-    const sha = shas.get(p);
+    const [e, sha] = [diskEntry(join(top, p)), shas.get(p)];
     if ((e.kind !== 'file' && e.kind !== 'link') || !sha) throw new GitSyncError(`${p} is a git folder of its own, or changes right now`);
     if ([mine.get(p), theirs.get(p)].some((x) => x?.sha === sha && x.mode === (e.kind === 'link' ? '120000' : e.mode))) continue;
     // Cut while git wrote my version there.
@@ -168,14 +163,14 @@ export function undoOldMerge(contextRoot: string, top: string, branch: string): 
  */
 export function finishUndo(contextRoot: string, top: string, branch: string, cut: boolean): string[] | null {
   let undo = readUndo(contextRoot);
-  if (!undo || undo.branch !== branch) return null;
-  if (undo.left) return undo.left;
+  if (!undo || undo.branch !== branch || undo.left) return undo?.branch === branch ? undo.left! : null;
   // With a commit made since (by hand, a pull) the files are as somebody wants them: each text goes back or is named.
   if (cut && git.revParse(top, 'HEAD') === undo.head) { undoOldMerge(contextRoot, top, branch); undo = readUndo(contextRoot)!; }
   const [was, then] = [undo.head, undo.team].map((rev) => treeEntries(top, rev, [...undo!.names, ...undo!.items.map((i) => i.path)])) as [ReturnType<typeof treeEntries>, ReturnType<typeof treeEntries>];
-  const hold = (path: string, baseSha: string | null): void => holdUnproven(contextRoot, top, branch, undo!.team, [{ path, reason: 'both-changed', baseSha }]);
-  const left: string[] = [];
-  const known = new Set<string>();
+  // Against the newest the team is known to have: a pull by hand may have brought it into my history already.
+  const team = git.revParse(top, `refs/remotes/origin/${branch}`) ?? undo.team;
+  const hold = (path: string, baseSha: string | null): void => holdUnproven(contextRoot, top, branch, team, [{ path, reason: 'both-changed', baseSha }]);
+  const left: string[] = [], known = new Set<string>();
   for (const i of undo.items) {
     if (i.told) left.push(`${i.path} (${i.kept})`);
     if (!i.back) continue;
@@ -192,14 +187,14 @@ export function finishUndo(contextRoot: string, top: string, branch: string, cut
     if (i.base !== undefined) hold(i.path, i.base);
     known.add(i.path);
   }
-  if (cut && !git.isAncestor(top, undo.team, 'HEAD')) for (const [p, sha] of diskShas(top, undo.names)) {
+  if (cut) for (const [p, sha] of diskShas(top, undo.names)) {
     const [my, t] = [was.get(p)?.sha ?? null, then.get(p)?.sha ?? null];
     if (known.has(p) || (sha ?? null) === my || (my === null && t === null)) continue;
     // A file I had moved cannot be held (see `alone`): it is named. The team's own text is nobody's question.
     if (t === null && sha) left.push(`${p} (as it is: it may carry the team's change of then)`); else hold(p, sha === t ? t : null);
   }
   for (const l of left) logSync(contextRoot, `old merge: kept, not put back: ${l}`);
-  if (left.length) writeJsonAtomic(undoPath(contextRoot), { ...undo, names: [], items: [], left } satisfies Undo); else undoTold(contextRoot);
+  if (left.length) writeJsonAtomic(undoPath(contextRoot), { ...undo, left } satisfies Undo); else undoTold(contextRoot);
   return left;
 }
 

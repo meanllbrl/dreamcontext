@@ -544,6 +544,22 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       expect([remote(m, ONLY), remote(m, ADDED), existsSync(undo(m))]).toEqual([long('20 (A)'), 'new of A\n', false]);
     }, 120_000);
 
+    it.each(['merge', 'rebase'])('a folder git cannot write in, the user commits and pulls by hand (%s), and the team had taken its change back: theirs is not undone in silence', async (how) => {
+      const m = await team();
+      await CUT['a folder git cannot write in']!(m);
+      write(m.b, 'src/ro/x.ts', `${read(m.b, 'src/ro/x.ts')}// after\n`);
+      settle(m); git(m.b, 'add', '-A'); git(m.b, 'commit', '-qm', 'by hand');
+      write(m.a, 'src/ro/x.ts', long('10')); await sync(m.a);
+      try { git(m.b, 'pull', '-q', how === 'merge' ? '--no-rebase' : '--rebase', '--no-edit', 'origin', 'main'); } catch {
+        settle(m); git(m.b, 'add', '-A');
+        git(m.b, '-c', 'core.editor=true', ...(how === 'merge' ? ['commit', '-qm', 'pulled by hand'] : ['rebase', '--continue']));
+      }
+      await sync(m.b);
+      expect(remote(m, 'src/ro/x.ts')).not.toContain('20 (A)');
+      const { drafts } = await prepareHeld(ctx(m.b));
+      if (read(m.b, 'src/ro/x.ts').includes('20 (A)')) expect(readFileSync(drafts.find((d) => d.path === 'src/ro/x.ts')!.draft, 'utf-8')).toMatch(/20 \(A\)[\s\S]*'10'/);
+    }, 120_000);
+
     it('killed right after the undo: what is only in the backup is named by the next sync, once', async () => {
       const m = await team();
       write(m.b, CODE, `${read(m.b, CODE)}// typed between their marks\n`);
@@ -557,7 +573,7 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       expect(existsSync(undo(m))).toBe(false);
     }, 120_000);
 
-    it('cut before the merge ended, and the user finishes it: his result stands', async () => {
+    it('cut before the merge ended, and the user finishes it: his result stays on his disk, and is asked about', async () => {
       const m = await busy();
       // The plan is there and MERGE_HEAD too: what a cut between the two leaves.
       mkdirSync(join(m.b, '.git/dreamcontext-sync'), { recursive: true });
@@ -565,7 +581,8 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       settle(m); write(m.b, NOTE, 'done\n'); write(m.b, JSON_FILE, '{}\n');
       git(m.b, 'add', '-A'); git(m.b, 'commit', '-qm', 'finished by hand');
       expect((await sync(m.b)).action).toBe('pushed');
-      expect([read(m.b, CODE), remote(m, CODE), existsSync(undo(m))]).toEqual([code('20 (A) and 30 (B)'), code('20 (A) and 30 (B)'), false]);
+      expect([read(m.b, CODE), remote(m, CODE), existsSync(undo(m))]).toEqual([code('20 (A) and 30 (B)'), code('20 (A)'), false]);
+      expect(heldNames(m.b)).toContain(CODE);
     });
   });
 

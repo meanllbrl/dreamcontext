@@ -1066,7 +1066,7 @@ async function mergeInSide(ctx: Ctx, head: string, team: string, effectiveStrict
     try {
       try {
         const m = d.git.attemptMerge(side.dir, team, { noFf: true, noRenames });
-        if (!m.clean && !m.conflicts.length) continue; // a question about a folder: no file of it could be held
+        if (!m.clean && !m.conflicts.length) continue; // a question about names, not about a file's text
       } catch (err) {
         // A repo created on GitHub WITH a README/gitignore shares no ancestry with the local
         // brain. Merging unrelated histories is never safe under the S6 trust model.
