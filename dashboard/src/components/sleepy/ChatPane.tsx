@@ -3582,6 +3582,9 @@ export function ChatPane({
     && viewHistory.length === 0
     && (!feed || (feedLen === 0 && inlineFeed.length === 0 && !feed.loading && !feed.failed));
 
+  // The past has not landed and none of it is on screen (the feed says its own loading).
+  const historyAwaited = !!conv.historyPending && conv.history.length === 0 && !feed?.loading && !feed?.failed;
+
   // ── The feed segment: an agent's past sessions above this conversation (chatFeed.ts) ──
   const feedNodes: React.ReactNode[] = [];
   if (feed) {
@@ -4165,6 +4168,16 @@ export function ChatPane({
               </button>
             )}
             {feed && feedNodes}
+            {/* The past is on its way (a busy Mac can take many seconds): said, never an empty chat
+                that looks like a new one; if it does not come, that is said with a Retry. */}
+            {historyAwaited && (conv.historyFailed
+              ? (
+                <div className="chat-feed-note" role="alert" data-history-failed>
+                  {t('aiteam.history.failedRead')}{' '}
+                  <button type="button" className="chat-feed-link" onClick={() => session.retryHistory?.()} data-history-retry>{t('aiteam.history.retry')}</button>
+                </div>
+              )
+              : <div className="chat-feed-note chat-history-loading" role="status" data-history-loading>{t('aiteam.history.loading')}</div>)}
             {headCards}
             {showsHistory && (
               <>

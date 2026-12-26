@@ -173,3 +173,203 @@ describe('the Super chat draws its kept tail before the history arrives (masaust
     s.dispose();
   });
 });
+
+describe('a history answer that comes late (brief bos-sohbet, 2026-12-26)', () => {
+  const [HEAD, P1, P2] = ['1', '2', '3'].map((n) => `${n.repeat(8)}-1111-4111-8111-111111111111`);
+  const LATE = 9000;
+  const pages: Record<string, unknown> = {
+    [HEAD]: { items: [{ kind: 'text', text: 'newest', at: 3 }], session: HEAD, older: P1 },
+    [P1]: { items: [{ kind: 'text', text: 'middle', at: 2 }], session: P1, older: P2 },
+    [P2]: { items: [{ kind: 'text', text: 'oldest', at: 1 }], session: P2 },
+  };
+  /** Each history answer takes `ms`; `status` is what the server says. */
+  function serve(answer: () => { ms: number; status?: number }) {
+    vi.stubGlobal('fetch', vi.fn((url: string) => new Promise<Response>((resolve) => {
+      const { ms, status = 200 } = answer();
+      const want = /[?&]session=([0-9a-f-]+)/.exec(String(url))?.[1] ?? HEAD;
+      const body = status === 200 ? pages[want] : { error: 'busy', message: 'busy' };
+      setTimeout(() => resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })), ms);
+    })));
+  }
+  const texts = (s: { getModel(): { history: unknown[]; items: unknown[] } }) => [...s.getModel().history, ...s.getModel().items].map((i) => (i as { text?: string }).text);
+
+  it('shows with the first late answer; the conversations before it join above, no wait on top', async () => {
+    serve(() => ({ ms: LATE }));
+    const s = await open(true, '6f1c2e9a-a001-4a5b-8c9d-0123456789c1');
+    await vi.advanceTimersByTimeAsync(LATE - 1);
+    expect(s.getModel().historyPending).toBe(true);
+    await vi.advanceTimersByTimeAsync(501);
+    // Red before: nothing until every earlier conversation had its own 9 s.
+    expect(texts(s)).toEqual(['newest']);
+    expect(s.getModel().historyPending).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2 * LATE);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest']);
+    expect(s.getModel().historyMore).toBeUndefined();
+    s.dispose();
+  });
+
+  it('another read of the same conversation that answers first is drawn at once', async () => {
+    const { keepChatTranscript } = await import('../../dashboard/src/components/sleepy/super/superKept');
+    serve(() => ({ ms: LATE }));
+    const id = '6f1c2e9a-a001-4a5b-8c9d-0123456789c4';
+    const s = await open(true, id);
+    await vi.advanceTimersByTimeAsync(1000);
+    keepChatTranscript('other', id, [{ kind: 'text', text: 'not mine', at: 3 }] as never);
+    expect(texts(s)).toEqual([]);
+    keepChatTranscript('demo', id, [{ kind: 'text', text: 'newest', at: 3 }] as never);
+    expect(texts(s)).toEqual(['newest']);
+    await vi.advanceTimersByTimeAsync(3 * LATE);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest']);
+    s.dispose();
+  });
+
+  it('a reconnect\'s replay keeps the ids of the rows on screen (the view follows them)', async () => {
+    const sockets: FakeWebSocket[] = [];
+    vi.stubGlobal('WebSocket', class extends FakeWebSocket { constructor(url: string) { super(url); sockets.push(this); } });
+    serve(() => ({ ms: 0 }));
+    const s = await open(true, '6f1c2e9a-a001-4a5b-8c9d-0123456789c6');
+    const up = () => { const w = sockets.at(-1)!; w.readyState = 1; w.onopen?.(); };
+    up();
+    await vi.advanceTimersByTimeAsync(300);
+    const ids = s.getModel().history.map((i) => i.id);
+    expect(ids).toHaveLength(3);
+    const asked = vi.mocked(fetch).mock.calls.length;
+    sockets.at(-1)!.readyState = 3;
+    sockets.at(-1)!.onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(sockets.length).toBeGreaterThan(1);
+    up();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(asked);
+    expect(s.getModel().history.map((i) => i.id)).toEqual(ids);
+    s.dispose();
+  });
+
+  it('a kept copy with the earlier conversations never loses them while they are read again', async () => {
+    const { keepChatTranscript } = await import('../../dashboard/src/components/sleepy/super/superKept');
+    const id = '6f1c2e9a-a001-4a5b-8c9d-0123456789c5';
+    keepChatTranscript('demo', id, ['oldest', 'middle', 'newest'].map((t, i) => ({ kind: 'text', text: t, at: i + 1 })) as never);
+    serve(() => ({ ms: LATE }));
+    const s = await open(true, id);
+    for (let i = 0; i < 6; i++) {
+      await vi.advanceTimersByTimeAsync(LATE / 2);
+      expect(texts(s)).toEqual(['oldest', 'middle', 'newest']);
+    }
+    await vi.advanceTimersByTimeAsync(LATE);
+    expect(s.getModel().historyPending).toBeUndefined();
+    s.dispose();
+  });
+
+  it('a history that does not come is said, never an empty chat; Retry brings it', async () => {
+    let status = 500;
+    serve(() => ({ ms: 0, status }));
+    const s = await open(true, '6f1c2e9a-a001-4a5b-8c9d-0123456789c2');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(s.getModel()).toMatchObject({ historyPending: true, historyFailed: true });
+    status = 200;
+    s.retryHistory?.();
+    expect(s.getModel().historyFailed).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest']);
+    expect(s.getModel().historyPending).toBeUndefined();
+    s.dispose();
+  });
+
+  it('an answer that hangs past the client\'s own deadline is said by 20 s, and lands when it comes', async () => {
+    // The client gives a request up at 25 s: each read below ends in that, as in the app.
+    let hang = true;
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+      const want = /[?&]session=([0-9a-f-]+)/.exec(String(url))?.[1] ?? HEAD;
+      if (!hang) { resolve(new Response(JSON.stringify(pages[want]), { status: 200, headers: { 'Content-Type': 'application/json' } })); return; }
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    })));
+    const s = await open(true, '6f1c2e9a-a001-4a5b-8c9d-0123456789c3');
+    await vi.advanceTimersByTimeAsync(20_100);
+    expect(s.getModel()).toMatchObject({ historyPending: true, historyFailed: true });
+    hang = false;
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest']);
+    expect(s.getModel().historyFailed).toBeUndefined();
+    s.dispose();
+  });
+
+  it('a new answer shows over a kept copy as it comes; the kept earlier ones stay, once', async () => {
+    const { keepChatTranscript } = await import('../../dashboard/src/components/sleepy/super/superKept');
+    const id = '6f1c2e9a-a001-4a5b-8c9d-0123456789c7';
+    keepChatTranscript('demo', id, [{ kind: 'text', text: 'oldest', at: 1 }, { kind: 'text', text: 'middle', at: 2 }] as never);
+    serve(() => ({ ms: LATE }));
+    const s = await open(true, id);
+    await vi.advanceTimersByTimeAsync(LATE + 500);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest']);
+    await vi.advanceTimersByTimeAsync(3 * LATE);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest']);
+    s.dispose();
+  });
+
+  it('a kept copy that ends partway through an earlier conversation is completed in order', async () => {
+    const { keepChatTranscript } = await import('../../dashboard/src/components/sleepy/super/superKept');
+    const id = '6f1c2e9a-a001-4a5b-8c9d-0123456789c9';
+    const row = (text: string, at: number) => ({ kind: 'text', text, at });
+    const was = pages[P1];
+    pages[P1] = { items: [row('middle', 2), row('middle end', 2.5)], session: P1, older: P2 };
+    keepChatTranscript('demo', id, [row('oldest', 1), row('middle', 2)] as never);
+    serve(() => ({ ms: LATE }));
+    const s = await open(true, id);
+    await vi.advanceTimersByTimeAsync(LATE + 500);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest']);
+    await vi.advanceTimersByTimeAsync(LATE);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'middle end', 'newest']);
+    await vi.advanceTimersByTimeAsync(LATE);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'middle end', 'newest']);
+    pages[P1] = was;
+    s.dispose();
+  });
+
+  it('live words said before a handoff show once when the fresh conversation is still empty', async () => {
+    const sockets: FakeWebSocket[] = [];
+    vi.stubGlobal('WebSocket', class extends FakeWebSocket { constructor(url: string) { super(url); sockets.push(this); } });
+    const NEXT = '44444444-1111-4111-8111-111111111111';
+    const was = pages[HEAD];
+    serve(() => ({ ms: 0 }));
+    const s = await open(true, '6f1c2e9a-a001-4a5b-8c9d-0123456789ca');
+    const up = () => { const w = sockets.at(-1)!; w.readyState = 1; w.onopen?.(); };
+    up();
+    await vi.advanceTimersByTimeAsync(300);
+    sockets[0].onmessage?.({ data: JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'said live' }] } }) });
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest', 'said live']);
+    // The handoff: the pane's current page is the fresh, still empty conversation.
+    const before = { items: [{ kind: 'text', text: 'newest', at: 3 }, { kind: 'text', text: 'said live', at: 4 }], session: HEAD, older: P1 };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const want = /[?&]session=([0-9a-f-]+)/.exec(String(url))?.[1];
+      const body = !want ? { items: [], session: NEXT, older: HEAD } : want === HEAD ? before : pages[want];
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }));
+    sockets.at(-1)!.readyState = 3;
+    sockets.at(-1)!.onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(1500);
+    up();
+    await vi.advanceTimersByTimeAsync(300);
+    s.loadOlderHistory?.();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest', 'said live']);
+    pages[HEAD] = was;
+    s.dispose();
+  });
+
+  it('a repeated word written while a failed read is asked again stays on screen', async () => {
+    const sockets: FakeWebSocket[] = [];
+    vi.stubGlobal('WebSocket', class extends FakeWebSocket { constructor(url: string) { super(url); sockets.push(this); } });
+    let status = 500;
+    serve(() => ({ ms: 0, status }));
+    const s = await open(true, '6f1c2e9a-a001-4a5b-8c9d-0123456789c8');
+    await vi.advanceTimersByTimeAsync(100);
+    sockets[0].readyState = 1;
+    sockets[0].onopen?.();
+    sockets[0].onmessage?.({ data: JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'newest' }] } }) });
+    status = 200;
+    await vi.advanceTimersByTimeAsync(3000);
+    // The transcript's 'newest' is an old one: the live one is not it.
+    expect(texts(s)).toEqual(['oldest', 'middle', 'newest', 'newest']);
+    s.dispose();
+  });
+});
