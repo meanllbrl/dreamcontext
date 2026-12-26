@@ -17,7 +17,7 @@ export function edgeBackCommits(dx: number, width: number, pxPerMs: number): boo
 }
 
 /** Overlays with gestures of their own: an edge drag never starts on one. */
-const OWN_GESTURES = '.pg-present, .phone-sheet, .phone-sheet-layer, [role="dialog"], pre, table, textarea, input';
+const OWN_GESTURES = '.pg-present, .phone-sheet, .phone-sheet-layer, [role="dialog"], pre, table, textarea, input, [role="slider"]';
 
 /**
  * The phone's way back from a chat, as iOS and Telegram do it (owner 2026-12-06, his Telegram

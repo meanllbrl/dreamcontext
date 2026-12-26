@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../../../context/I18nContext';
 import { clockOf } from '../../../lib/voice/liveTake';
+import { readSpeed } from '../../../lib/voice/playbackSpeed';
+import { useVoicePlayer } from '../../../lib/voice/useVoicePlayer';
 import { drawVideoFrame, type VideoFrame } from '../../../lib/videoFrame';
 import { GLYPH_IMAGE } from './composerRefs';
 import { PictureChip } from './ComposerRefLayer';
@@ -39,21 +41,6 @@ function useMediaInfo(src: string | undefined): VideoFrame | null {
   return info;
 }
 
-// ── One player for every sent voice note: a tap plays it, a second tap stops it ─────────
-let sentPlayer: HTMLAudioElement | null = null;
-let sentPlayerSrc = '';
-/** Play a sent voice note, or stop it when it is the one playing. False when it cannot play. */
-export function toggleSentVoice(src: string): boolean {
-  try {
-    if (sentPlayer && sentPlayerSrc === src && !sentPlayer.paused) { sentPlayer.pause(); return true; }
-    if (sentPlayer) sentPlayer.pause();
-    sentPlayer = new Audio(src);
-    sentPlayerSrc = src;
-    void sentPlayer.play().catch(() => { sentPlayerSrc = ''; });
-    return true;
-  } catch { return false; }
-}
-
 /** A sent video (`src`: its file) or voice note (`src`: its take's audio, none when the Mac kept
  *  no recording): its chip, its length read from the file. */
 export function SentMediaChip({ media, src, title, onOpen }: {
@@ -65,7 +52,12 @@ export function SentMediaChip({ media, src, title, onOpen }: {
 }) {
   const { t } = useI18n();
   const info = useMediaInfo(src);
-  const label = info?.ms ? clockOf(info.ms) : t(media === 'video' ? 'chat.chip.video' : 'chat.chip.voice');
+  // The app's one player (`useVoicePlayer`): a tap plays it from where he left it, a second pauses.
+  const player = useVoicePlayer({ url: media === 'voice' ? src ?? '' : '', id: src ?? '', ms: info?.ms ?? 0, speed: readSpeed() });
+  const length = info?.ms ? clockOf(info.ms) : t(media === 'video' ? 'chat.chip.video' : 'chat.chip.voice');
+  const label = player.state === 'failed' ? `${t('phone.chat.playFailed')} ${t('phone.chat.playRetry')}`
+    : player.state === 'loading' ? t('phone.chat.loading')
+    : media === 'voice' && player.sec > 0 ? `${clockOf(player.sec * 1000)} / ${length}` : length;
   return (
     <PictureChip
       sent
@@ -76,7 +68,9 @@ export function SentMediaChip({ media, src, title, onOpen }: {
       rest={` ${label}`}
       title={title ?? label}
       testId={media === 'video' ? 'chat-msg-video' : 'chat-msg-voice'}
-      onOpen={media === 'voice' ? (src ? () => { toggleSentVoice(src); } : undefined) : onOpen}
+      state={player.state === 'loading' ? 'uploading' : player.state === 'failed' ? 'failed' : undefined}
+      playing={player.state === 'playing'}
+      onOpen={media === 'voice' ? (src ? player.toggle : undefined) : onOpen}
     />
   );
 }

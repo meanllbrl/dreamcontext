@@ -295,6 +295,8 @@ export const PhonePresent = forwardRef<HTMLDivElement, PhonePresentProps>(functi
         return;
       }
       if (e.touches.length !== 1) return;
+      // A voice message's wave in a shown document: that finger drags the audio, not the pages.
+      if ((e.target as Element | null)?.closest?.('[role="slider"]')) return;
       // Zoomed in: the finger pans the slide, never the pages.
       if (z.zoomed() && live.current.zoomable) {
         z.panStart(pt(e.touches[0]));

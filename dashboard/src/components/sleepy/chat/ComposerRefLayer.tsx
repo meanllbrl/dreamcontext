@@ -99,11 +99,13 @@ export function chipIcon(att: Pick<Attachment, 'kind' | 'cardKind'>): string {
  * textarea paints them); a sent bubble draws it with `sent` (the words visible, a click opens
  * the picture). `lead` is the glyph's text (the thumbnail's room), `rest` everything after it.
  */
-export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId, sent, title, onOpen, testId, peek, media, lazy }: {
+export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId, sent, title, onOpen, testId, peek, media, lazy, playing }: {
   /** The picture is asked for only near the screen (a long feed of chips). */
   lazy?: boolean;
   /** A video (its first frame with a play mark, owner 2026-12-12) or a voice note (a play disc). */
   media?: 'video' | 'voice';
+  /** The voice note plays now: its disc shows pause. */
+  playing?: boolean;
   img?: string;
   /** No thumbnail (a file, a folder, an element with no picture): its kind's icon in the room. */
   icon?: string;
@@ -135,6 +137,7 @@ export function PictureChip({ img, icon, lead, rest, muted, state, flash, refId,
       data-ref-id={refId}
       data-state={state}
       data-kind={media}
+      data-playing={playing || undefined}
       data-testid={testId ?? (sent ? 'chat-msg-picture' : 'chat-cmp-hl-img')}
       // The card shows the picture; a native tooltip on top of it would only cover it.
       title={canPeek ? undefined : title}

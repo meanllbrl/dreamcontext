@@ -1935,7 +1935,7 @@ export function SuperSurface(props: SuperSurfaceProps) {
   const swipe = {
     onTouchStart: (e: ReactTouchEvent<HTMLDivElement>) => {
       const p = e.touches[0];
-      if (!swipeArea || !p || e.touches.length > 1) { swipeAt.current = null; return; }
+      if (!swipeArea || !p || e.touches.length > 1 || (e.target as Element).closest('[role="slider"]')) { swipeAt.current = null; return; }
       const y = p.clientY - e.currentTarget.getBoundingClientRect().top;
       swipeAt.current = y > swipeArea.top && y < swipeArea.bottom ? { x: p.clientX, y: p.clientY } : null;
     },

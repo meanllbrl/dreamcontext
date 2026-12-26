@@ -1,3 +1,4 @@
+import { audioLength } from '../../../lib/voice/audioLength';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { agentFileUrl } from '../../../api/client';
 import { useVaultId } from '../../../context/VaultContext';
@@ -3169,11 +3170,11 @@ export function useInlineMedia(
         if (cache.current.size >= MEDIA_KEEP_MAX) cache.current.delete(cache.current.keys().next().value as string);
         cache.current.set(path, host);
         // A file the page cannot load (consent, gone, unreachable) gets the same Allow / Open
-        // card as any media: a detached probe reports it, the host is swapped for the card.
-        const probe = new Audio();
-        probe.preload = 'metadata';
-        probe.addEventListener('error', () => { audioMeta.current.delete(host); onMediaFailed(host); }, { once: true });
-        probe.src = rawUrl(vault, path, live.current.session);
+        // card as any media: the player's own length probe reports it, the host is swapped for
+        // the card.
+        void audioLength(rawUrl(vault, path, live.current.session)).then((ms) => {
+          if (ms === null) { audioMeta.current.delete(host); onMediaFailed(host); }
+        });
         // The host is placed by the caller right after this returns; look again then.
         queueMicrotask(() => syncRef.current());
         return host;

@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import './agentVoice.css';
 import { getByRef, getByChat } from './phoneVoiceStore';
 import { bubbleTime } from './phoneDays';
 import { useVaultId } from '../../context/VaultContext';
 import { takeAudioUrl } from '../../lib/voice/liveTake';
-import { playReply, pauseReply, resumeReply, stopReply, holdsReply, setReplySpeed, type ReplyToken } from '../../lib/voice/replyPlayer';
-import { applySpeed, nextSpeed, readSpeed, saveSpeed, speedLabel, type Speed } from '../../lib/voice/playbackSpeed';
+import { useVoicePlayer } from '../../lib/voice/useVoicePlayer';
+import { VoiceWave } from './VoiceWave';
+import { nextSpeed, readSpeed, saveSpeed, speedLabel, type Speed } from '../../lib/voice/playbackSpeed';
 
 /**
  * The phone's own message bubble parts (plan pwa-liquid-glass C5, D16): the time and the sent
@@ -113,27 +114,14 @@ function clock(ms: number): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** A steady waveform from the take's ref: the same bars every time it is drawn. */
-function bars(ref: string, n = 28): number[] {
-  let h = 2166136261;
-  for (let i = 0; i < ref.length; i++) { h ^= ref.charCodeAt(i); h = Math.imul(h, 16777619); }
-  const out: number[] = [];
-  for (let i = 0; i < n; i++) {
-    h ^= h << 13; h ^= h >>> 17; h ^= h << 5;
-    out.push(0.25 + ((h >>> 0) % 1000) / 1333);
-  }
-  return out;
-}
-
 /** The own voice message: the audio, and under it the words the Mac wrote out (owner 2026-12-05:
  *  the transcript is shown with the audio). `from="agent"` is an agent's spoken answer (a
  *  `dream-voice` block, owner 2026-12-12): the same bubble on the answer's side, no sent tick;
- *  `busy` while its voice is being made (the play button waits, the length reads "…"). */
+ *  `busy` while its voice is being made (the play button waits, the length reads "…"). Every kind
+ *  plays, remembers its place and is dragged through the one `useVoicePlayer`. */
 export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy = false, autoPlaySince, sending = false }: { take: BubbleTake; ts: number; text?: string; children?: ReactNode; from?: 'own' | 'agent'; busy?: boolean; autoPlaySince?: number; sending?: boolean }) {
   const { t } = useI18n();
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const host = useRef<HTMLDivElement | null>(null);
   const [speed, setSpeed] = useState<Speed>(readSpeed);
   // Made and revoked by the same effect: StrictMode's second mount gets a fresh URL instead of a
   // revoked one.
@@ -145,71 +133,41 @@ export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy 
     setUrl(made);
     return () => { URL.revokeObjectURL(made); };
   }, [take.blob, take.url]);
-  const wave = useMemo(() => bars(take.ref), [take.ref]);
-  // An agent's answer plays through the shared element (`replyPlayer`): the iPhone's unlock
-  // carries over and two replies never talk at once. His own take keeps its own element.
-  const token = useRef<ReplyToken | null>(null);
-  const autoDone = useRef(false);
-  const startReply = async (since?: number) => {
-    const halt = () => { setPlaying(false); setProgress(0); };
-    token.current = await playReply(url, { onEnd: halt, onStop: halt, onProgress: setProgress }, since === undefined ? { speed } : { since, speed });
-    // A refused autoplay leaves the card ready: one tap plays it.
-    setPlaying(!!token.current);
-  };
-  useEffect(() => () => { stopReply(token.current); }, []);
-  useEffect(() => {
-    if (from !== 'agent' || autoPlaySince === undefined || busy || !url || autoDone.current) return;
-    autoDone.current = true;
-    void startReply(autoPlaySince);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, autoPlaySince, busy, url]);
-  const toggle = () => {
-    if (from === 'agent') {
-      if (!url) return;
-      if (playing) { pauseReply(token.current); setPlaying(false); return; }
-      if (holdsReply(token.current)) { void resumeReply(token.current).then(setPlaying); return; }
-      void startReply();
-      return;
-    }
-    const a = audioRef.current;
-    if (!a) return;
-    if (a.paused) { void a.play().then(() => setPlaying(true)).catch(() => setPlaying(false)); } else { a.pause(); setPlaying(false); }
-  };
+  const player = useVoicePlayer({ url: busy ? '' : url, id: take.ref, ms: take.ms, speed, host, autoPlaySince });
+  /** The place under his finger while he drags; the audio moves when he lets go. */
+  const [drag, setDrag] = useState<number | null>(null);
+  const sec = drag ?? player.sec;
+  const loading = player.state === 'loading';
+  const failed = player.state === 'failed';
+  const showsPlace = drag !== null || loading || player.state === 'playing' || player.state === 'paused';
   const cycle = () => {
     const n = nextSpeed(speed);
     setSpeed(n);
     saveSpeed(n);
-    if (audioRef.current) applySpeed(audioRef.current, n);
-    setReplySpeed(token.current, n);
+    player.setSpeed(n);
   };
   return (
-    <div className={from === 'agent' ? 'pg-voice-bubble pg-voice-bubble--agent' : 'chat-msg-user-bubble pg-voice-bubble'} data-testid="pg-voice-bubble" data-from={from} data-busy={busy || undefined}>
+    <div ref={host} className={from === 'agent' ? 'pg-voice-bubble pg-voice-bubble--agent' : 'chat-msg-user-bubble pg-voice-bubble'} data-testid="pg-voice-bubble" data-from={from} data-state={player.state} data-busy={busy || undefined}>
       <div className="pg-voice-row">
-      <button type="button" className="pg-voice-play" data-haptic="light" aria-label={playing ? t('phone.chat.pause') : t('phone.chat.play')} onClick={toggle} disabled={busy} aria-busy={busy || undefined}>
-        {busy ? <span className="pg-voice-spin" aria-hidden="true" />
-          : playing
+      <button type="button" className="pg-voice-play" data-haptic="light" aria-label={loading ? t('phone.chat.loading') : player.state === 'playing' ? t('phone.chat.pause') : t('phone.chat.play')} onClick={player.toggle} disabled={busy} aria-busy={busy || loading || undefined}>
+        {busy || loading ? <span className="pg-voice-spin" aria-hidden="true" />
+          : player.state === 'playing'
           ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h3v14H8zM13 5h3v14h-3z" /></svg>
           : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>}
       </button>
-      <span className="pg-voice-wave" aria-hidden="true">
-        {wave.map((v, i) => <i key={i} style={{ height: `${Math.round(v * 100)}%` }} data-on={i / wave.length < progress ? '' : undefined} />)}
-      </span>
-      <span className="pg-voice-len">{busy ? '…' : clock(take.ms)}</span>
+      <VoiceWave id={take.ref} sec={sec} dur={busy ? 0 : player.dur} label={t('phone.chat.seek')} valueText={`${clock(sec * 1000)} / ${clock(player.dur * 1000)}`} dragging={drag !== null} onDrag={setDrag} onSeek={player.seek} />
+      <span className="pg-voice-len">{busy || !(player.dur > 0) ? '…' : clock((showsPlace ? sec : player.dur) * 1000)}</span>
       <button type="button" className="pg-voice-speed" data-haptic="selection" data-testid="pg-voice-speed" aria-label={`${t('phone.chat.speed')} ${speedLabel(speed)}`} onClick={cycle}>{speedLabel(speed)}</button>
       </div>
+      {failed && (
+        <div className="pg-voice-failed" role="alert" data-testid="pg-voice-failed">
+          <span>{t('phone.chat.playFailed')}</span>
+          <button type="button" data-haptic="light" onClick={player.toggle}>{t('phone.chat.playRetry')}</button>
+        </div>
+      )}
       {text ? <p className="pg-voice-text" data-testid="pg-voice-text">{text}</p> : null}
       {children}
       {from === 'own' && <PhoneBubbleMeta ts={ts} sending={sending} />}
-      {url && from === 'own' ? (
-        <audio
-          ref={audioRef}
-          src={url}
-          preload="metadata"
-          onLoadedMetadata={(e) => applySpeed(e.currentTarget, speed)}
-          onTimeUpdate={(e) => { const a = e.currentTarget; setProgress(a.duration > 0 ? a.currentTime / a.duration : 0); }}
-          onEnded={() => { setPlaying(false); setProgress(0); }}
-        />
-      ) : null}
     </div>
   );
 }
