@@ -77,7 +77,8 @@ import {
   threadUnread,
 } from '../../lib/automations/threads.js';
 import { RUN_POST_STAMP_ENV, runPostStamp } from '../../lib/telegram/member-forward.js';
-import { resolvePostChannel } from '../../lib/threads/channels.js';
+import { ownChannelOf, resolvePostChannel } from '../../lib/threads/channels.js';
+import { vaultAtPath } from '../../lib/vaults.js';
 import { approvalQuestionTarget, proposeFromRun, resumeWithAnswer } from '../../lib/automations/verdict.js';
 import { approvalCardBlock, nextFireIso, staleApprovalBlock } from '../../lib/automations/approval-card.js';
 import { checkRoutineCreate, ownerInTurn, recordRoutineCreated } from '../../lib/automations/routine-gate.js';
@@ -238,11 +239,12 @@ const THREADS_TITLE_MAX = 140;
 /**
  * `post --title --kind --channel` as the entry fields `title`, `postKind`, `channel`, or a refusal.
  * An unknown or archived channel is not a refusal: the post goes without one (All) and `notice`
- * says so once (C9, Decision 4).
+ * says so once (C9, Decision 4). None named: the member's own channel (`own`), when it has one.
  */
 export function threadsPostFields(
   opts: { title?: string; kind?: string; channel?: string },
   home?: string,
+  own?: { project: string; slug: string } | null,
 ): { fields: { title?: string; postKind?: ThreadPostKind; channel?: string }; notice?: string } | { error: string } {
   const fields: { title?: string; postKind?: ThreadPostKind; channel?: string } = {};
   if (opts.title !== undefined) {
@@ -259,6 +261,9 @@ export function threadsPostFields(
     const resolved = resolvePostChannel(opts.channel.trim(), home);
     if (resolved.channel) fields.channel = resolved.channel;
     if (resolved.notice) notice = resolved.notice;
+  } else if (own) {
+    const channel = ownChannelOf(own.project, own.slug, home);
+    if (channel) fields.channel = channel.id;
   }
   return notice !== undefined ? { fields, notice } : { fields };
 }
@@ -2089,10 +2094,10 @@ export function registerAutomationsCommand(program: Command): void {
         // for a bad --title or --kind.
         const wantsThreadFields = opts.title !== undefined || opts.kind !== undefined
           || (opts.channel !== undefined && opts.channel.trim() !== '');
-        const firstAgentEntry = wantsThreadFields
-          && !readThread(root, slug, { runId }).some((e) => e.kind === 'agent');
+        const firstAgentEntry = !readThread(root, slug, { runId }).some((e) => e.kind === 'agent');
+        const project = vaultAtPath(projectRootFor(root))?.name;
         const threadFields: ReturnType<typeof threadsPostFields> = firstAgentEntry
-          ? threadsPostFields(opts)
+          ? threadsPostFields(opts, undefined, project ? { project, slug: manifest.agent || slug } : null)
           : { fields: {} };
         if ('error' in threadFields) {
           error(threadFields.error);

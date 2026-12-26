@@ -726,6 +726,9 @@ export interface ThreadHandoff {
   /** `super:<vault>`, `member:<vault>/<slug>` or `global:<slug>`. */
   target: string;
   intent: 'job' | 'fyi';
+  /** A global agent's hand-off: the project it ran in (its target names none), so a follow-up goes
+   *  back to the same one. Absent on older entries: the post's own project. */
+  project?: string;
 }
 
 /** Where an entry came from. Provenance, for the same reason `ReviewChannel`

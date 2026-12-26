@@ -278,7 +278,8 @@ function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
       if (typeof x.id !== 'string' || !POST_TOKEN.test(x.id)) continue;
       if (typeof x.target !== 'string' || !HANDOFF_TARGET.test(x.target)) continue;
       if (x.intent !== 'job' && x.intent !== 'fyi') continue;
-      list.push({ id: x.id, target: x.target, intent: x.intent });
+      const project = typeof x.project === 'string' && x.project.length > 0 && x.project.length <= 200 && !/[\u0000-\u001f\u007f]/.test(x.project) ? x.project : null;
+      list.push({ id: x.id, target: x.target, intent: x.intent, ...(project ? { project } : {}) });
     }
     if (list.length > 0) out.handoffs = list;
   }
@@ -917,7 +918,7 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
       const id = checkToken(h?.id, 'hand-off id');
       if (typeof h?.target !== 'string' || !HANDOFF_TARGET.test(h.target)) throw new AutomationError(`Invalid hand-off target "${String(h?.target)}".`);
       if (h.intent !== 'job' && h.intent !== 'fyi') throw new AutomationError(`Invalid hand-off intent "${String(h?.intent)}".`);
-      list.push({ id, target: h.target, intent: h.intent });
+      list.push({ id, target: h.target, intent: h.intent, ...(h.project ? { project: h.project } : {}) });
     }
     if (list.length > 0) fields.handoffs = list;
   }

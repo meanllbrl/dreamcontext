@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react';
 import { useI18n } from '../../context/I18nContext';
 import { AllGlyph } from './ChannelList';
-import { channelDisplay, openedOn, type ChannelSummary } from './threadsModel';
+import { ThreadFace } from './ThreadMessage';
+import { channelDisplay, channelOwnerFace, openedOn, type ChannelSummary } from './threadsModel';
 
 /**
  * The feed's header (drawings 2 and 3): "All" with "Every post from every agent, whatever its
  * channel", or "# name ▾" with the channel's purpose. The name opens the channel details dialog
- * (format decision: a dialog, not a ••• menu). The right side holds the filters.
+ * (format decision: a dialog, not a ••• menu). A member's own channel wears that member's face and
+ * name. The right side holds the filters.
  */
 export function ChannelHeader({ channel, onDetails, children }: {
   /** null: All. */
@@ -15,6 +17,7 @@ export function ChannelHeader({ channel, onDetails, children }: {
   children?: ReactNode;
 }) {
   const { t } = useI18n();
+  const owner = channelOwnerFace(channel?.member);
   return (
     <header className="th-head" data-testid="threads-feed-head">
       {channel ? (
@@ -23,6 +26,7 @@ export function ChannelHeader({ channel, onDetails, children }: {
             # {channelDisplay(channel.name)}
             <span className="th-car" aria-hidden="true">▾</span>
           </button>
+          {owner && <span className="th-head-owner" data-testid="threads-channel-owner"><ThreadFace author={owner} size={24} />{owner.name}</span>}
           {channel.archived && <span className="th-chip-archived">{t('threads.archivedTag')}</span>}
           <span className="th-head-topic" title={channel.purpose || undefined}>{channel.purpose}</span>
         </>

@@ -22,7 +22,7 @@ import { usePhoneEdgeBack } from '../phone/usePhoneEdgeBack';
 import { useIsNarrowWindow } from '../../hooks/useIsNarrowWindow';
 import { PhoneThreadsHome } from './PhoneThreadsHome';
 import { PhoneThreadsChat, postText, type RowSubject } from './PhoneThreadsChat';
-import type { ThreadRowActions } from './ThreadMessage';
+import { ThreadFace, type ThreadRowActions } from './ThreadMessage';
 import { writeClipboard } from '../../lib/clipboard';
 import { chatHash } from '../../lib/phoneDeepLink';
 import { useThreadPanelEdge } from './useThreadPanelEdge';
@@ -30,7 +30,7 @@ import { quoteIntoThread } from './threadQuote';
 import { unsentClosed, unsentShown, useUnsent, type Unsent } from './threadOutbox';
 import { chatOf, globalSlugs, homeModel, placePosts, type ThreadsAgentRow, type ThreadsPlace } from './phoneThreadsModel';
 import {
-  EMPTY_FILTERS, THREAD_OVERLAY_PX, channelDisplay, comesBack, feedInFront, isNewView, localDay, phoneBack, phoneChannelChips, selectionGone, viewNow,
+  EMPTY_FILTERS, THREAD_OVERLAY_PX, channelDisplay, channelOwnerFace, comesBack, feedInFront, isNewView, localDay, phoneBack, phoneChannelChips, selectionGone, viewNow,
   type ChannelSel, type FeedFilterState, type PhoneStep, type ThreadsTarget,
 } from './threadsModel';
 import '../sleepy/ChatPane.css';
@@ -372,7 +372,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         sentRef={sentRef}
         onComment={(ref, who, at, selected) => { open(ref); quoteIntoThread(ref, who, at, selected); }}
         empty={effective.unreadOnly ? t('threads.feed.noUnread') : t('threads.feed.empty')}
-        composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel ? { id: channel.id, name: channel.name } : null} short={phone} project={project} onSent={setSentRef} />}
+        composer={channel?.archived ? undefined : <ChannelComposer key={channel?.id ?? 'all'} channel={channel} short={phone} project={project} onSent={setSentRef} />}
       />
     </section>
   );
@@ -392,11 +392,14 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
         : at.kind === 'all' ? { title: t('threads.home.allPosts') }
           : { title: t('threads.home.sent'), sub: homeRows?.tiles.onIt ? t('threads.home.onIt').replace('{n}', String(homeRows.tiles.onIt)) : undefined };
     const box = at.kind === 'unreads' || (at.kind === 'channel' && (!ch || ch.archived)) ? null
-      : <ChannelComposer key={placeKey} channel={ch ? { id: ch.id, name: ch.name } : null} short project={project} />;
+      : <ChannelComposer key={placeKey} channel={ch} short project={project} />;
+    // A member's own channel wears its face in the header, as its direct line does.
+    const owner = channelOwnerFace(ch?.member);
     return (
       <section className="th-main" data-testid="threads-place" data-place={placeKey} aria-label={head.title}>
-        <PhoneNavHeader back={{ count: 0, onBack: back }} heading={head} state="idle"
-          labels={{ back: t('threads.back'), search: '', closeSearch: '', info: '' }} />
+        <PhoneNavHeader back={{ count: 0, onBack: back }} state="idle"
+          {...(owner ? { avatar: <ThreadFace author={owner} />, title: head.title, sub: owner.name } : { heading: head })}
+          labels={{ back: t('threads.back'), search: '', closeSearch: '', info: head.title }} />
         <ThreadsFeed
           key={placeKey}
           posts={placed}
@@ -471,10 +474,10 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
       )}
       {!(home && homeRows && homeFront) && unsentLine}
       {dialog?.kind === 'create' && (
-        <CreateChannelDialog onClose={() => setDialog(null)} onCreated={(id) => { setDialog(null); if (home) openPlace({ kind: 'channel', id }); else select(id); }} />
+        <CreateChannelDialog project={project} onClose={() => setDialog(null)} onCreated={(id) => { setDialog(null); if (home) openPlace({ kind: 'channel', id }); else select(id); }} />
       )}
       {dialog?.kind === 'details' && channel && (
-        <ChannelDetailsDialog channel={channel} postsToday={postsToday} initialEdit={dialog.edit} onClose={() => setDialog(null)} />
+        <ChannelDetailsDialog channel={channel} project={project} postsToday={postsToday} initialEdit={dialog.edit} onClose={() => setDialog(null)} />
       )}
     </div>
   );
