@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { runAutomation, type RunOptions, type RunOutcome } from '../lib/automations/runner.js';
 import { enqueueFire } from '../lib/automations/queue.js';
 import {
@@ -14,6 +14,7 @@ import {
 import type { BoardTurnInput, RunKind, RunStatus, SpawnModelOverride, ThreadEntry } from '../lib/automations/types.js';
 import type { TaskRef } from '../lib/automations/runner.js';
 import type { AppRunBrief } from '../lib/apps/brief.js';
+import { processStart } from '../lib/agents/scorecard.js';
 import { getAgent } from '../lib/agents/store.js';
 import { logAssignmentResult } from '../lib/agents/task-assignment.js';
 import { pendingQuestionOfRun } from '../lib/automations/hitl.js';
@@ -647,6 +648,7 @@ export function startAutomationReplyJob(
     noAnswer?: boolean;
   } & BoardTurnInput,
 ): ReplyJobState {
+  keepWaiting(contextRoot, slug, opts);
   pruneSettledReplyJobs();
   const job: ReplyJobState = {
     // Sortable and unique, the same generator the entries use — a job id that sorts is
@@ -730,7 +732,7 @@ async function runReplyJob(
       // minute, which is the longest the turn ahead of it can legitimately take.
       lockWaitMs: ((manifest?.timeoutMinutes ?? 30) + 1) * 60_000,
       ...(opts.lockPollMs ? { lockPollMs: opts.lockPollMs } : {}),
-      onLockAcquired: () => { job.phase = 'delivering'; job.deliveredAt = new Date().toISOString(); },
+      onLockAcquired: () => { dropWaiting(contextRoot, job.slug, job.entryId); job.phase = 'delivering'; job.deliveredAt = new Date().toISOString(); },
       // The board the reply came from, so the resumed turn carries its context.
       ...(opts.board ? { board: opts.board } : {}),
       ...(opts.override ? { override: opts.override } : {}),
@@ -743,8 +745,71 @@ async function runReplyJob(
     job.reason = (err as Error).message ?? String(err);
   } finally {
     job.finishedAt = new Date().toISOString();
+    dropWaiting(contextRoot, job.slug, job.entryId);
     settleReplyThread(contextRoot, job, outcome, opts.home);
   }
+}
+
+// ─── A reply that WAITS outlives the server ─────────────────────────────────
+//
+// His words behind another turn of the same conversation had reached nobody when the server stopped:
+// they are kept beside the run's own locks (machine-local, never synced) until the turn takes them,
+// and the next server starts them again under the same entry. One already being delivered is not kept:
+// whether it was answered is not known, so it is closed as unknown and never said twice.
+
+type WaitingReply = Parameters<typeof startAutomationReplyJob>[2];
+/** The server that holds it: a pid alone may belong to another program after a restart of the Mac. */
+type WaitingHolder = { pid: number; started: string | null };
+let ownStart: string | null | undefined;
+const thisServer = (): WaitingHolder => ({ pid: process.pid, started: (ownStart ??= processStart(process.pid)) });
+/** Is the server that holds this waiting reply still there (it sends it itself)? */
+const heldElsewhere = (by: WaitingHolder | undefined): boolean =>
+  !!by && by.pid !== process.pid && typeof by.started === 'string' && processStart(by.pid) === by.started;
+const holdsReply = (entryId: string): boolean => [...replyJobs.values()].some((j) => j.entryId === entryId && j.status === 'running');
+const waitingDir = (contextRoot: string, slug: string): string => dirname(lockPathFor(contextRoot, slug));
+const waitingPath = (contextRoot: string, slug: string, entryId: string): string =>
+  join(waitingDir(contextRoot, slug), `.${slug}.reply-${entryId}.run.json`);
+
+function keepWaiting(contextRoot: string, slug: string, opts: WaitingReply): void {
+  try {
+    const { runId, text, entryId, board, override, noAnswer } = opts;
+    mkdirSync(waitingDir(contextRoot, slug), { recursive: true });
+    writeFileSync(waitingPath(contextRoot, slug, entryId), JSON.stringify({ runId, text, entryId, board, override, noAnswer, by: thisServer() }), { encoding: 'utf-8', mode: 0o600 });
+  } catch { /* the reply still goes; only a restart would lose its place */ }
+}
+
+function dropWaiting(contextRoot: string, slug: string, entryId: string): boolean {
+  try { rmSync(waitingPath(contextRoot, slug, entryId)); return true; } catch { return false; }
+}
+
+/** Start again every reply an earlier server left waiting, never one a living server (this one too)
+ *  still holds. Removing its file is the claim, so two servers never both send it. Called at boot, and before {@link reconcileReplyThreads} judges. */
+export function resumeWaitingReplies(contextRoot: string, opts: { processStartedAt?: number; home?: string; lockPollMs?: number } = {}): number {
+  const cutoff = opts.processStartedAt ?? PROCESS_STARTED_AT;
+  let n = 0;
+  for (const { slug } of listAutomations(contextRoot)) {
+    const prefix = `.${slug}.reply-`;
+    let names: string[] = [];
+    try { names = readdirSync(waitingDir(contextRoot, slug)).filter((f) => f.startsWith(prefix) && f.endsWith('.run.json')).sort(); } catch { continue; }
+    for (const name of names) {
+      const entryId = name.slice(prefix.length, -'.run.json'.length);
+      const at = entryIdMs(entryId);
+      if (!Number.isFinite(at) || at >= cutoff || holdsReply(entryId)) continue;
+      let kept: WaitingReply & { by?: WaitingHolder };
+      try {
+        const path = waitingPath(contextRoot, slug, entryId);
+        if (!lstatSync(path).isFile()) continue;
+        kept = JSON.parse(readFileSync(path, 'utf-8')) as WaitingReply & { by?: WaitingHolder };
+      } catch { continue; }
+      if (heldElsewhere(kept.by)) continue;
+      if (!dropWaiting(contextRoot, slug, entryId)) continue;
+      if (typeof kept.runId !== 'string' || typeof kept.text !== 'string' || kept.entryId !== entryId) continue;
+      const { by: _by, ...again } = kept;
+      startAutomationReplyJob(contextRoot, slug, { ...again, ...(opts.home ? { home: opts.home } : {}), ...(opts.lockPollMs ? { lockPollMs: opts.lockPollMs } : {}) });
+      n += 1;
+    }
+  }
+  return n;
 }
 
 /**
@@ -792,6 +857,7 @@ async function doReconcileReplyThreads(
   opts: { processStartedAt?: number; now?: () => Date },
 ): Promise<void> {
   const cutoff = opts.processStartedAt ?? PROCESS_STARTED_AT;
+  resumeWaitingReplies(contextRoot, { processStartedAt: cutoff });
   for (const manifest of listAutomations(contextRoot)) {
     // A live sidecar means a child is STILL WORKING on this slug — its reply may yet
     // report. Skipped rather than closed; a later process's first request closes it if
@@ -801,7 +867,8 @@ async function doReconcileReplyThreads(
     const entries = readThread(contextRoot, manifest.slug);
     const byId = new Set(entries.map((e) => e.id));
     for (const entry of entries) {
-      if (entry.kind !== 'user') continue;
+      // Still on its way, here or in another server that is open: its own job closes it.
+      if (entry.kind !== 'user' || holdsReply(entry.id) || existsSync(waitingPath(contextRoot, manifest.slug, entry.id))) continue;
       // Only a PREVIOUS process can have orphaned it — see PROCESS_STARTED_AT.
       const at = entryIdMs(entry.id);
       if (!Number.isFinite(at) || at >= cutoff) continue;

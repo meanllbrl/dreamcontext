@@ -4,7 +4,8 @@ import { fromOwnerPage, ownerRefusalMessage } from './assistant.js';
 import { isMacExposed, isMacOriginAllowed, isPhoneSocket, macExposedVaults } from '../phone-origin.js';
 import { hasValidDeviceSession } from '../handsfree-auth.js';
 import { buildThreadsFeed, readThreadDetail, threadsViewOpts, unreadSummary, type FeedFilters } from '../../lib/threads/feed.js';
-import { parseRef } from '../../lib/threads/ref.js';
+import { parseRef, resolvePostRef } from '../../lib/threads/ref.js';
+import { agentActivity } from '../automation-job.js';
 import { markPostRead, markPostsRead } from '../../lib/threads/read.js';
 import { CHANNEL_OPS, writeChannel, type ChannelArgs, type ChannelOp } from '../../lib/threads/channels.js';
 import { checkChannelMember, listThreadTargets, replyTargetsOf, recordHandoffEvent, sayToChannel, sayToThread, type Outcome, type SayDeps } from '../../lib/threads/handoff.js';
@@ -167,7 +168,10 @@ export const THREADS_HANDLERS = {
     let detail: unknown = null;
     try { detail = readThreadDetail(ref, phoneOpts(req)); } catch { detail = null; }
     if (!detail) { refuse(res, 404, 'unknown_post', 'no such post'); return; }
-    sendJson(res, 200, detail);
+    // His words to a run itself (no member behind its routine): the ones that wait behind its turn.
+    const where = resolvePostRef(ref);
+    const waiting = where?.source === 'run' ? agentActivity(where.root, where.author)?.queued.filter((q) => q.runId === where.postId).map((q) => q.entryId) ?? [] : [];
+    sendJson(res, 200, waiting.length ? { ...detail, waiting } : detail);
   },
   async read(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>): Promise<void> {
     if (!threadsOwnerProof(req)) { refuseOwner(req, res); return; }
@@ -204,6 +208,7 @@ export const THREADS_HANDLERS = {
         text: typeof body.text === 'string' ? body.text : '',
         mentions: body.mentions,
         intent: body.intent,
+        sayId: body.sayId,
         via: p.phone ? 'phone' : 'composer',
         ...(p.phone ? { phone: p.phone } : {}),
       }, deps), deps.home);
@@ -216,6 +221,7 @@ export const THREADS_HANDLERS = {
       files: body.files,
       mentions: body.mentions,
       intent: body.intent,
+      sayId: body.sayId,
       via: p.phone ? 'phone' : 'composer',
       ...(p.phone ? { phone: p.phone } : {}),
     }, deps), deps.home);
@@ -278,5 +284,5 @@ let sinksArmed = false;
 export function armThreadsSinks(): void {
   if (sinksArmed) return;
   sinksArmed = true;
-  setThreadJobEventSink((ev) => { recordHandoffEvent(ev.ref, ev.handoff, ev.event, ev.at); });
+  setThreadJobEventSink((ev) => { recordHandoffEvent(ev.ref, ev.handoff, ev.event, ev.at, ev.line); });
 }

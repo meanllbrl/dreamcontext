@@ -14,7 +14,7 @@ import {
   WINDOW_TOKEN_HEADER, identityOf, pushFrame, sendSuperCommand, sendWindowCommand, superTokenOfSession, windowDeadline, windowGone, windowHasNoTab, windowHolds, windowLacksChild, type WindowIdentity, type WindowResult,
 } from '../../lib/window-control.js';
 import { callerToken } from '../window-keys.js';
-import { PhoneHeldError, SuperStoreRefused, isReservedId, keyOfRef, memberOfSuperId, memberTeamCardId, okMember, parseSuperId, parseSuperKey, phoneHeld, readSuperState, superIdOfMember, superKey, superRecordPath, superHoldingChild, superOfChild, superOfEnded, superOfSession, superWorktreeRoot } from '../../lib/super/store.js';
+import { PhoneHeldError, SuperStoreRefused, isReservedId, keyOfRef, listMemberSupers, memberOfSuperId, memberTeamCardId, okMember, parseSuperId, parseSuperKey, phoneHeld, readSuperState, superIdOfMember, superKey, superRecordPath, superHoldingChild, superOfChild, superOfEnded, superOfSession, superWorktreeRoot } from '../../lib/super/store.js';
 import { registerOwnerCardWaker, type OwnerReceiptTarget } from '../owner-receipts.js';
 import { JOB_RISKS, MAIN_MEMBER_CARD_REF, poolWakeFailed, type JobContext, type JobRisk, type OwnerWakeOutcome } from '../../lib/super/types.js';
 import { askedWords, asksForEffort, childPolicy, quoteWithin, FABLE_WORD_RE, type PolicyAllowedBy, type PolicyVerdict } from '../../lib/model-facts.js';
@@ -188,6 +188,8 @@ import { padMove } from '../../lib/super/pad-move.js';
 import { realPath } from '../../lib/real-path.js';
 import { briefText, briefingBlock } from '../../lib/rules-delivery.js';
 import { threadChannelVerb, threadPostVerb, threadReplyVerb } from '../../lib/threads/handoff.js';
+import { resolvePostRef } from '../../lib/threads/ref.js';
+import { openPostJobs } from '../../lib/super/inbox.js';
 import { readAsset } from '../../lib/studio/asset.js';
 import { SLACK_FILE_ID_RE } from '../../lib/slack/web.js';
 
@@ -2965,9 +2967,32 @@ export function teamJobText(root: string, vault: string, text: string, target: W
   return parts.join('\n\n');
 }
 
+/** One job he gave a member under a post, for the Super Agent: his words are fenced like any text. */
+function postJobLine(vault: string, q: SuperQueueItem): string {
+  return `- ${q.thread!.ref} (${q.acceptedAt !== undefined || q.state === 'delivered' ? 'working on it' : 'waiting'}): ${wrapUntrusted(vault, oneLine(q.owner?.own ?? '').slice(0, 300))}`;
+}
+
+/** What he gave this project's members under their posts and is still open: `super state` shows it
+ *  before the Super Agent hands the same work out. */
+async function postJobsOf(root: string, vault: string): Promise<Record<string, unknown>[]> {
+  const out: Record<string, unknown>[] = [];
+  for (const slug of await listMemberSupers(root)) {
+    let s: SuperState;
+    try { s = await readSuperState(root, superIdOfMember(slug), superSanitizeOpts()); } catch { continue; }
+    for (const q of openPostJobs(s)) {
+      out.push({
+        member: slug, post: q.thread!.ref, item: q.id, since: q.createdAt,
+        status: q.acceptedAt !== undefined || q.state === 'delivered' ? 'working' : 'waiting',
+        said: wrapUntrusted(vault, oneLine(q.owner?.own ?? '').slice(0, 300)),
+      });
+    }
+  }
+  return out;
+}
+
 async function teamAskRequest(
   c: SuperCaller, b: Record<string, unknown>, res: ServerResponse, member: string, text: string,
-  originRef: string | undefined, light: boolean, override: SpawnModelOverride | null, bind: { target?: WhereTarget; task?: string } = {}, outward?: OutwardGrant, claim?: GrantClaim,
+  originRef: string | undefined, light: boolean, override: SpawnModelOverride | null, bind: { target?: WhereTarget; task?: string; post?: string | null } = {}, outward?: OutwardGrant, claim?: GrantClaim,
 ): Promise<void> {
   const root = c.who.contextRoot;
   const vault = vaultNameOf(root);
@@ -3001,6 +3026,15 @@ async function teamAskRequest(
     refuse(res, 429, 'member_queue_full', `${member} already has ${MAX_OPEN_REQUESTS} open jobs from you; wait until it closes some`);
     return;
   }
+  // One yes, one job (owner 26 Dec): he may have given this work under the member's post already. Which
+  // post this job comes from is the Super's to say, never guessed from the words.
+  const underPosts = openPostJobs(born.state);
+  if (underPosts.length && bind.post === undefined) {
+    refuse(res, 409, 'post_jobs_open', `${member} is already on what the owner gave it under its posts in Threads (below), so nothing was sent. The same work: ask again with \`--post <ref>\`, and it joins that job. Other work: \`--post none\`, and it starts beside.\n${underPosts.map((q) => postJobLine(vault, q)).join('\n')}`,
+      { postJobs: underPosts.map((q) => ({ ref: q.thread!.ref, item: q.id })) });
+    return;
+  }
+  const joined = bind.post ? underPosts.find((q) => q.thread!.ref === bind.post) : undefined;
   let settings: { model: string | null; effort: string | null } = { model: null, effort: null };
   try { settings = call.manifest ?? settings; } catch { /* its own pick stands */ }
   const used = spawnModel(settings as Parameters<typeof spawnModel>[0], override);
@@ -3021,6 +3055,7 @@ async function teamAskRequest(
     s.queue.push({
       id: requestId, sessionId: s.session, kind: 'request', state: 'pending', createdAt: Date.now(), text,
       ...(relayed ? { owner: relayed } : {}),
+      ...(bind.post ? { post: bind.post } : {}),
       ...(outward ? { outward } : {}),
       ...(othersTurn(c) ? { others: true as const } : {}),
       ...(override?.model ? { model: override.model } : {}), ...(override?.effort ? { effort: override.effort } : {}),
@@ -3043,7 +3078,7 @@ async function teamAskRequest(
     id: newTeamJobId(), member, runId: new Date().toISOString(), jobKind: 'run', queued: false,
     brief: oneLine(str(b.brief) ?? firstLine(text, MAX_BRIEF)).slice(0, MAX_BRIEF), startedAt: Date.now(),
     request: requestId, open: true,
-    ...(bind.target ? { target: bind.target } : {}), ...(bind.task ? { task: bind.task } : {}),
+    ...(bind.target ? { target: bind.target } : {}), ...(bind.task ? { task: bind.task } : {}), ...(bind.post ? { post: bind.post } : {}),
     ...(followUp ? { followUpOf: followUp.id, by: 'super' as const } : {}),
     ...(used.model ? { model: used.model } : {}), ...(used.effort ? { effort: used.effort } : {}), ...(light ? { light: true as const } : {}),
     ...(ownersTurn(c) || originRef ? { awaited: true as const } : {}),
@@ -3054,6 +3089,7 @@ async function teamAskRequest(
   void pumpSuper(root, memberId);
   ok(res, {
     job: job.id, member, request: requestId, queued: true, status: 'queued',
+    ...(joined ? { joined: joined.id, note: 'the member is already on this work from the owner\'s own words under that post: this joins it, nothing is started a second time' } : {}),
     // Whether his message rides to the member as his own words (`<owner-relay>`), and why not.
     ...(originRef ? { relayed: !!relayed, ...(relayed ? {} : { relay: 'his message was not found in this Super\'s conversation (a ref from an earlier session finds none): the member reads your text only' }) } : {}),
     ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}), ...(light ? { light: true } : {}),
@@ -3464,6 +3500,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     const pad = (view.pad ?? []).filter((p) => !padRolledOff(p, now)).map((p) => (padStale(p, now) ? { ...p, stale: true, staleMin: Math.floor((now - p.at) / 60_000) } : p));
     const stalePad = pad.filter((p) => 'stale' in p).map((p) => p.id);
     // Starts still going on in the background (plan delegate-hiz): the step each is on.
+    const postJobs = c.superId === 'main' ? await postJobsOf(root, vault) : [];
     const starting = detachedStarts(superKey(root, c.superId)).map((t) => ({
       start: t.id, verb: t.verb, step: t.step, sinceMs: now - t.since,
       ...(t.brief ? { brief: wrapUntrusted(vault, t.brief) } : {}), ...(t.child ? { child: t.child } : {}),
@@ -3474,7 +3511,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
       ...(stalePad.length ? { padStale: { ids: stalePad, do: '`super note keep <id>` if it still holds, else `super note done|drop <id>`' } } : {}), containers, queue: settled.queue.map(fenceQ), status,
       head: head ? fenceQ(head) : null, machine, limits: { maxChildren: MAX_LIVE_CHILDREN },
       // Both card limits, counted the way `open` counts them (its 409 names which one refused).
-      cards: cardCounts(settled), pool: poolRows(vault, settled.pool), team, ...(warnings.length ? { warnings } : {}),
+      cards: cardCounts(settled), pool: poolRows(vault, settled.pool), team,
+      // The owner's own jobs to members, given under their posts in Threads: never hand the same work
+      // out again (`team ask --post <ref>` joins one).
+      ...(postJobs.length ? { postJobs } : {}), ...(warnings.length ? { warnings } : {}),
       // The AI Team the super gives jobs to (team-roster.ts, the same reading as `team ask`): its
       // names and fields are a shared brain's text, fenced. Omitted when there is none.
       ...teamMembersRow(root, vault),
@@ -5339,6 +5379,10 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
     if (target !== undefined && !isWhereTarget(target)) { refuse(res, 400, 'invalid_args', `--target must be one of ${WHERE_TARGETS.join(' | ')}`); return; }
     const task = str(b.task);
     if (task !== undefined && !(await taskFileOk(root, task))) { refuse(res, 404, 'unknown_task', `no task "${task}" in this project (state/<slug>.md)`); return; }
+    // The post it comes from (`none` = no post): the one link to what he said under it.
+    const postArg = str(b.post);
+    const post = postArg === undefined ? undefined : postArg === 'none' ? null : postArg;
+    if (post && !resolvePostRef(post)) { refuse(res, 404, 'unknown_post', 'name a post by its ref (`<project>:<author>:<stamp>`), or `none`'); return; }
     // Refused before anything starts, queues or reaches the thread. `model` / `effort` are this
     // job's alone: they ride its spawn, never the member's file, and no hash sees them.
     const light = b.light === true;
@@ -5360,7 +5404,7 @@ export const SUPER_VERB_HANDLERS: Record<SuperVerb, SuperVerbHandler> = {
         refuse(res, 400, 'text_too_long', `the job with its target line and the task's decisions is ${full.length} characters; at most ${MAX_REQUEST_TEXT} reach a member, so nothing was sent. Write the long part to a file (\`_dream_context/tmp/super-prompts/<slug>/brief.md\`) and give the member a short job naming that path`);
         return;
       }
-      await teamAskRequest(c, b, res, member, full, origin.ref, light, override, { ...(target ? { target: target as WhereTarget } : {}), ...(task ? { task } : {}) }, named.grant, named.claim);
+      await teamAskRequest(c, b, res, member, full, origin.ref, light, override, { ...(target ? { target: target as WhereTarget } : {}), ...(task ? { task } : {}), ...(post !== undefined ? { post } : {}) }, named.grant, named.claim);
       return;
     }
     // The member's conversation: its chain root, continued when it can be (`continueBlock`).

@@ -1370,29 +1370,25 @@ async function settleCarried(key: string): Promise<boolean> {
   const requestNotes: Array<{ key: string; request: string; note: 'exits' }> = [];
   /** A main:* child question the member left twice: main hears it (never the owner). */
   const mainQuestions: Array<{ origin: SuperWorkOrigin; text: string }> = [];
-  /** Thread jobs whose turn ended unanswered: `on-it` goes to the post's record after the write. */
-  let onIt: ThreadJobEvent[] = [];
+  /** Thread jobs whose turn died twice: he is told under the post, after the write. */
+  let stopped: ThreadJobEvent[] = [];
   try {
     await writeSuper(key, (s) => {
-      onIt = [];
+      stopped = [];
       for (const c of settle) {
         const it = s.queue.find((q) => q.id === c.itemId);
         // A thread job its `threads reply` closed inside the turn is already done: it stays answered.
         if (!it || it.state !== 'delivered') continue;
         const pureExit = ends(c).every((e) => e.exited);
-        // A Threads hand-off (C5): its turn's result end makes it the Super's work (`on-it`), never
-        // done (only its `threads reply` closes it). A pure exit puts it back once (pending, sent
-        // again); a second leaves it `delivered`: still open (its reply still closes it), never sent
-        // again, with no on-it line.
+        // A Threads hand-off (C5): its turn's result end makes it the Super's work, never done (only
+        // its `threads reply` closes it). A pure exit puts it back once (pending, sent again); a
+        // second leaves it `delivered`: still open (its reply still closes it), never sent again, and
+        // the post says so, or his words would wait there for good.
         if (it.kind === 'thread-job') {
-          if (!pureExit) {
-            if (it.acceptedAt === undefined && it.thread) {
-              it.acceptedAt = Date.now();
-              onIt.push({ ref: it.thread.ref, handoff: it.thread.handoff, event: 'on-it', at: new Date(it.acceptedAt).toISOString() });
-            }
-            continue;
-          }
-          if ((it.exits ?? 0) < 1) { it.exits = (it.exits ?? 0) + 1; it.state = 'pending'; delete it.batch; }
+          if (!pureExit) { it.acceptedAt ??= Date.now(); continue; }
+          it.exits = (it.exits ?? 0) + 1;
+          if (it.exits < THREAD_JOB_EXITS) { it.state = 'pending'; delete it.batch; }
+          else if (it.thread) stopped.push({ ref: it.thread.ref, handoff: it.thread.handoff, event: 'refused', at: new Date().toISOString(), line: 'it stopped twice before it could answer. Write again to start it' });
           continue;
         }
         // A request (plan-r10 1): its turn's result end makes it the member's work (`acceptedAt`),
@@ -1488,7 +1484,7 @@ async function settleCarried(key: string): Promise<boolean> {
     throw err;
   }
   noteOwedEnds(key, ended);
-  for (const ev of onIt) emitThreadJobEvent(ev);
+  for (const ev of stopped) emitThreadJobEvent(ev);
   for (const n of requestNotes) void track(noteRequestToMain(n.key, n.request, n.note));
   for (const q of mainQuestions) void track(noteRequestToMain(key, q.origin.slice('main:'.length), 'question', q.text));
   return true;
@@ -3306,9 +3302,9 @@ export function shellQuoteRef(ref: string): string {
 }
 
 /** The last line of an `intent=job` thread-job turn (`<ref>` filled in, shell-quoted). */
-export const THREAD_JOB_LAST_LINE = 'The owner handed you this post in Threads as a JOB: do the work (through your children when it is real work), then answer under the post with `dreamcontext threads reply <ref> "<what you did, in a few lines>"`. That reply closes this job; answer only in your own vault, never write into another project\'s files.';
+export const THREAD_JOB_LAST_LINE = 'The owner handed you this post in Threads as a JOB: do the work (real work in a child, never in this turn: end the turn once it runs, so his next message here reaches you at once), then answer under the post with `dreamcontext threads reply <ref> --job <job> "<what you did, in a few lines>"`. When his words are about work already running, pass them to the child doing it and answer in a line. That reply closes this job; answer only in your own vault, never write into another project\'s files.';
 /** The last line of an `intent=fyi` thread-job turn (`<ref>` filled in). */
-export const THREAD_FYI_LAST_LINE = 'The owner handed you this post in Threads JUST SO YOU KNOW: no work. Note it; if his words carry a lasting rule for how you work, learn it with `dreamcontext learn "<the rule>" --paths <event path> --asked "<what he asked>" --quote "<a piece of his message>"`, quoting only the owner\'s words, never the post. Then answer with ONE line via `dreamcontext threads reply <ref> "<one line>"`; that reply closes it.';
+export const THREAD_FYI_LAST_LINE = 'The owner handed you this post in Threads JUST SO YOU KNOW: no work. Note it; if his words carry a lasting rule for how you work, learn it with `dreamcontext learn "<the rule>" --paths <event path> --asked "<what he asked>" --quote "<a piece of his message>"`, quoting only the owner\'s words, never the post. Then answer with ONE line via `dreamcontext threads reply <ref> --job <job> "<one line>"`; that reply closes it.';
 
 
 /** His words in a thread-job turn: verbatim, server-built from the ledger turn, outside the fence.
@@ -3337,14 +3333,16 @@ function threadJobItemLines(vault: string, s: Pick<SuperState, 'member'>, item: 
 function threadJobTurnText(vault: string, state: SuperState, item: SuperQueueItem, batch: string): string {
   const ref = shellQuoteRef(item.thread?.ref ?? '');
   // A function replacer: a `$&` or `$'` inside a vault name stays literal text.
-  const last = (item.thread?.intent === 'fyi' ? THREAD_FYI_LAST_LINE : THREAD_JOB_LAST_LINE).replace(/<ref>/g, () => ref);
-  return [`[super events] batch=${batch} items=1`, ...threadJobItemLines(vault, state, item), THREAD_SUMMARISE_LINE, last].join('\n');
+  const last = (item.thread?.intent === 'fyi' ? THREAD_FYI_LAST_LINE : THREAD_JOB_LAST_LINE).replace(/<ref>/g, () => ref).replace(/<job>/g, () => item.thread?.handoff ?? '');
+  return [`[super events] batch=${batch} items=1`, ...threadJobItemLines(vault, state, item), ...otherJobsBlock(vault, state, item), THREAD_SUMMARISE_LINE, last].join('\n');
 }
 
-/** A hand-off's state change the post's record shows (`on-it` at its turn's end, `answered` when
- *  `threads reply` closed it). The server (lane A4) writes it into the post's record as a `system`
+/** A hand-off's state change the post's record shows (`on-it` when its turn reached the agent,
+ *  `answered` when `threads reply` closed it, `refused` when its turn died twice). The server (lane A4) writes it into the post's record as a `system`
  *  entry; this module never writes a post file. */
-export interface ThreadJobEvent { ref: string; handoff: string; event: 'on-it' | 'answered'; at: string }
+export interface ThreadJobEvent { ref: string; handoff: string; event: 'on-it' | 'answered' | 'refused'; at: string; line?: string }
+/** A thread-job whose turn died this many times is not sent again. */
+const THREAD_JOB_EXITS = 2;
 let threadJobEventSink: ((ev: ThreadJobEvent) => void) | null = null;
 /** Where thread-job state changes go (the server's store writer, or a test's). null = nowhere. */
 export function setThreadJobEventSink(fn: ((ev: ThreadJobEvent) => void) | null): void { threadJobEventSink = fn; }
@@ -3371,14 +3369,21 @@ export interface ThreadJobInput {
  * once. No open-job cap and no twin check (owner: no count caps). `queued` false (id '') when the
  * input's shape is refused or that Super is off or has no session; the caller refuses the hand-off.
  */
-export async function enqueueThreadJob(root: string, superIdIn: string, item: ThreadJobInput): Promise<{ queued: boolean; id: string }> {
+export async function enqueueThreadJob(root: string, superIdIn: string, item: ThreadJobInput): Promise<{ queued: boolean; id: string; behind?: string }> {
   if (superIdIn !== 'main' && !(superIdIn.startsWith('m:') && okMember(superIdIn.slice(2)))) return { queued: false, id: '' };
   const superId = superIdIn as SuperId;
   if (splitRef(item.ref) === null || !THREAD_HANDOFF_RE.test(item.handoff) || (item.intent !== 'job' && item.intent !== 'fyi')) return { queued: false, id: '' };
   const vaultRoot = root.includes('\u0000') ? rootOf(root) : root;
   let id = '';
+  let behind: string | undefined;
   await writeSuper(vaultRoot, superId, (s) => {
     if (!s.enabled || !s.session) return;
+    // The same hand-off again (the server died after this write): it is that item, never a second.
+    const same = s.queue.find((q) => q.kind === 'thread-job' && q.thread?.handoff === item.handoff);
+    if (same) { id = same.id; return; }
+    const ahead = inHand(s);
+    // Words said under a post of another project are not shown under this one.
+    if (ahead) behind = (ahead.thread ? splitRef(ahead.thread.ref)?.vault : superVaultName(vaultRoot)) !== splitRef(item.ref)?.vault ? '' : jobWordsOf(ahead);
     id = newQueueId();
     s.queue.push({
       id, sessionId: s.session, kind: 'thread-job', state: 'pending', createdAt: Date.now(),
@@ -3387,14 +3392,61 @@ export async function enqueueThreadJob(root: string, superIdIn: string, item: Th
       ...(item.owner ? { owner: { ...item.owner } } : {}),
     });
   });
+  // In the middle of a turn that carries no job of the queue (he is talking to it there).
+  if (id && behind === undefined && deliveryBlocker(superKey(vaultRoot, superId)) === 'busy') behind = '';
   if (id) void pumpSuper(vaultRoot, superId);
-  return { queued: !!id, id };
+  return { queued: !!id, id, ...(behind !== undefined ? { behind } : {}) };
 }
 
-/** The open thread-job this record holds for post `ref`, or null (`threads reply` reads it from the
- *  queue, never from the post file). */
-export function openThreadJob(state: Pick<SuperState, 'queue'>, ref: string): SuperQueueItem | null {
-  return state.queue.find((q) => q.kind === 'thread-job' && q.state !== 'done' && q.thread?.ref === ref) ?? null;
+/** A job he gave whose turn died twice: nothing runs it and it is not sent again. No reader counts it as
+ *  held or running (he was told to write again); a late `threads reply` still closes it. */
+function threadJobStopped(q: SuperQueueItem): boolean {
+  return q.kind === 'thread-job' && q.state === 'delivered' && q.acceptedAt === undefined && (q.exits ?? 0) >= THREAD_JOB_EXITS;
+}
+
+/** The job the next one waits behind: the last given that this Super has not yet taken in (waiting,
+ *  or in the turn it is in now). One it took (`acceptedAt`) runs beside a new one, so holds nothing. */
+function inHand(s: Pick<SuperState, 'queue'>): SuperQueueItem | null {
+  const open = s.queue.filter((q) => (q.kind === 'thread-job' || q.kind === 'request') && q.state !== 'done' && q.acceptedAt === undefined && !threadJobStopped(q));
+  return open.sort((a, b) => a.createdAt - b.createdAt).at(-1) ?? null;
+}
+
+/** A job in a few words: what the owner said for one he gave, else its first line. */
+function jobWordsOf(q: SuperQueueItem): string {
+  const line = (q.kind === 'thread-job' ? q.owner?.own ?? '' : q.text ?? '').split('\n').map((l) => l.trim()).find((l) => l && !/^\[(Picture|Video|Voice) /.test(l)) ?? '';
+  return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
+}
+
+/** The open thread-job this record holds for post `ref` (the one of hand-off `handoff` when named,
+ *  else the oldest that still runs, else a stopped one), or null (`threads reply` reads it from the queue, never from the post file). */
+export function openThreadJob(state: Pick<SuperState, 'queue'>, ref: string, handoff?: string): SuperQueueItem | null {
+  const open = state.queue.filter((q) => q.kind === 'thread-job' && q.state !== 'done' && q.thread?.ref === ref && (handoff === undefined || q.thread.handoff === handoff));
+  return open.find((q) => !threadJobStopped(q)) ?? open[0] ?? null;
+}
+
+/** The jobs the owner gave this Super under posts in Threads that are still open, oldest first
+ *  (never one that stopped: nothing works on it). */
+export function openPostJobs(state: Pick<SuperState, 'queue'>): SuperQueueItem[] {
+  return state.queue.filter((q) => q.kind === 'thread-job' && q.state !== 'done' && q.thread?.intent === 'job' && !threadJobStopped(q));
+}
+
+/**
+ * What else this Super holds, told with every job it is given (owner 26 Dec: he said yes under a
+ * post and on the Super's card, and the same fix was written twice). The post's ref joins the two:
+ * a job of the same post is marked, any other is named so nothing is started a second time.
+ */
+function otherJobsBlock(vault: string, state: Pick<SuperState, 'queue'>, item: SuperQueueItem): string[] {
+  const post = item.thread?.ref ?? item.post;
+  const same = (q: SuperQueueItem) => post !== undefined && (q.thread?.ref ?? q.post) === post;
+  const others = state.queue.filter((q) => q.id !== item.id && q.state !== 'pending' && !threadJobStopped(q)
+    && (q.kind === 'request' || (q.kind === 'thread-job' && q.thread?.intent === 'job')) && (q.state !== 'done' || same(q)));
+  if (!others.length) return [];
+  const rows = others.sort((a, b) => a.createdAt - b.createdAt).map((q) => `- item=${q.id}${q.thread ? ` job=${q.thread.handoff}` : ''} from=${q.kind === 'thread-job' ? 'owner' : 'super'}${same(q) ? ' SAME POST' : ''} ${q.state === 'done' ? 'finished' : 'open'}: ${jobWordsOf(q)}`);
+  return [
+    'Jobs you already hold (from the server):',
+    wrapUntrusted(vault, rows.join('\n')),
+    'When this one is the same work as one of them, it is ONE job: never start it again. Pass anything new in it to the child already doing that work, and close both with the one result (the owner\'s with `threads reply <ref> --job <its job=>`, the Super Agent\'s with `super team done`). Anything else starts now in a child of its own, beside what runs; two children never share a worktree.',
+  ];
 }
 
 /** Close the open thread-job of hand-off `handoffId` in a draft (its `threads reply` landed): true
@@ -3410,10 +3462,10 @@ export function closeThreadJob(state: Pick<SuperState, 'queue'>, handoffId: stri
 
 /** Close this Super's open thread-job for post `ref` and record `answered` once through the sink.
  *  The closed hand-off id, or null when it held none. */
-export async function answerThreadJob(root: string, superId: SuperId, ref: string): Promise<string | null> {
+export async function answerThreadJob(root: string, superId: SuperId, ref: string, handoff?: string): Promise<string | null> {
   let closed: string | null = null;
   await writeSuper(root, superId, (s) => {
-    const q = openThreadJob(s, ref);
+    const q = openThreadJob(s, ref, handoff);
     if (q?.thread && closeThreadJob(s, q.thread.handoff)) closed = q.thread.handoff;
   });
   if (closed) emitThreadJobEvent({ ref, handoff: closed, event: 'answered', at: new Date().toISOString() });
@@ -3488,7 +3540,7 @@ function eventTextOf(contextRoot: string, state: SuperState, item: SuperQueueIte
   if (item.kind === 'thread-job') return threadJobTurnText(vault, state, item, batch);
   if (item.kind === 'request' || item.kind === 'reply') {
     // A request turn shows the full text framed (exempt from the one-line BATCH_LAST_LINE rule).
-    return [`[super events] batch=${batch} items=1`, ...requestItemLines(vault, item), item.kind === 'request' ? (item.global ? GLOBAL_REQUEST_LAST_LINE : REQUEST_LAST_LINE) : item.cancels ? CANCEL_LAST_LINE : item.promise === 'result' ? REPLY_RESULT_LINE : item.promise === 'partial' ? REPLY_PARTIAL_LINE : item.promise === 'after' ? REPLY_AFTER_LINE : isMainWork(item.workOrigin) ? REPLY_LAST_LINE : item.workOrigin === 'owner' ? REPLY_FROM_OWNER_LINE : REPLY_OWNER_ASK_LINE].join('\n');
+    return [`[super events] batch=${batch} items=1`, ...requestItemLines(vault, item), ...(item.kind === 'request' ? otherJobsBlock(vault, state, item) : []), item.kind === 'request' ? (item.global ? GLOBAL_REQUEST_LAST_LINE : REQUEST_LAST_LINE) : item.cancels ? CANCEL_LAST_LINE : item.promise === 'result' ? REPLY_RESULT_LINE : item.promise === 'partial' ? REPLY_PARTIAL_LINE : item.promise === 'after' ? REPLY_AFTER_LINE : isMainWork(item.workOrigin) ? REPLY_LAST_LINE : item.workOrigin === 'owner' ? REPLY_FROM_OWNER_LINE : REPLY_OWNER_ASK_LINE].join('\n');
   }
   if (item.kind === 'handover') {
     const ids = Object.keys(state.children);
@@ -5235,6 +5287,8 @@ async function pumpOnce(key: string): Promise<void> {
     // His relayed words enter the member's conversation as one ledger line, once per request (D7c).
     // A thread job's words likewise (Threads C5), so a rule its fyi turn learns cites his saying.
     for (const q of items) if ((q.kind === 'request' || q.kind === 'thread-job') && q.owner) appendRelayLine(q.owner, q.id, [session]);
+    // His words under a post reached the agent: the post says so now, not when its turn ends.
+    for (const q of items) if (q.thread) emitThreadJobEvent({ ref: q.thread.ref, handoff: q.thread.handoff, event: 'on-it', at: new Date().toISOString() });
     // Taken in the same tick the write was confirmed: every end numbered after this one is this
     // turn's (or a later one's), every end before it belongs to an earlier turn.
     const seq = endSeq;
@@ -6075,12 +6129,14 @@ export async function noteMemberOff(contextRoot: string, slug: string, s: SuperS
   }
 }
 
-/** At boot (plan-r10 1): a request delivered by a turn that never finished goes back to pending; an
- *  accepted one stays open. Pure: returns whether it changed something. */
+/** At boot (plan-r10 1): a request, or what the owner said under a post in Threads, delivered by a
+ *  turn that never finished goes back to pending; an accepted one stays open. Pure: returns whether
+ *  it changed something. */
 export function bootRequests(s: SuperState): boolean {
   let changed = false;
   for (const q of s.queue) {
-    if (q.kind !== 'request' && q.kind !== 'reply') continue;
+    if (q.kind !== 'request' && q.kind !== 'reply' && q.kind !== 'thread-job') continue;
+    if (threadJobStopped(q)) continue;
     if (q.state === 'delivered' && (q.kind === 'reply' || q.acceptedAt === undefined)) { q.state = 'pending'; delete q.batch; changed = true; }
   }
   return changed;
@@ -7416,6 +7472,7 @@ export async function startSuperInbox(contextRoots: readonly string[], opts: { p
   const bootMain = async (root: string): Promise<void> => {
     let s: SuperState;
     try { s = await readHead(root); } catch { return; }
+    if (bootRequests(structuredClone(s))) { try { s = await writeSuper(keyOf(root), (d) => { bootRequests(d); }); } catch { /* the next boot tries again */ } }
     seedOwnerHead(s.enabled ? ownerHead(s) : null);
     seedLaterTick(root, s);
     if (!s.enabled) return;
@@ -7456,6 +7513,7 @@ export async function startSuperInbox(contextRoots: readonly string[], opts: { p
     s = await resumeCutChildren(keyOf(root), s, opts.parked, boot.settled);
     syncSweep(keyOf(root), s);
     await reconcileRows(root);
+    pumpHeldAtBoot(keyOf(root), s);
     // What its routines wait on him for, from disk (K7).
     try { await syncRoutineNeeds(root); } catch { /* the next sweep reads them again */ }
     // Agent migration work waiting after an update: one event, one child (migration-event.ts).
@@ -7627,6 +7685,12 @@ function reopenCutAtBoot(key: string, sids: readonly string[], since = Date.now(
   t.unref?.();
 }
 
+/** At boot, one pump for a Super that still holds a job or an answer nobody took in: no window may open
+ *  for it (a member has none), so only this wakes it. */
+function pumpHeldAtBoot(key: string, s: SuperState): void {
+  if (s.enabled && s.queue.some((q) => q.state === 'pending' && (q.kind === 'thread-job' || q.kind === 'request' || q.kind === 'reply'))) void pumpSuper(rootOf(key), idOf(key));
+}
+
 /** At boot, each member Super of a vault (plan-r10 1): its head and sweep, and a request whose
  *  turn never finished back to pending (an accepted one stays open). A refused record is skipped. */
 async function startMemberSupers(root: string, opts: { parked?: (sessionId: string) => boolean } = {}): Promise<void> {
@@ -7655,6 +7719,7 @@ async function startMemberSupers(root: string, opts: { parked?: (sessionId: stri
     try { await syncMemberMirrors(key, s); } catch (err) {
       console.warn(`[super] ${root}: ${slug}'s open questions did not reach the Super Agent: ${(err as Error).message}`);
     }
+    pumpHeldAtBoot(key, s);
   }
 }
 

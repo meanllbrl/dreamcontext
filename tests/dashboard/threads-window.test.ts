@@ -31,6 +31,9 @@ const EN: Record<string, string> = {
   'threads.handed.onIt': 'on it',
   'threads.handed.answered': 'answered',
   'threads.handed.refused': 'refused',
+  'threads.handed.starting': 'starting',
+  'threads.handed.waits': 'waits behind “{what}”',
+  'threads.handed.waitsTurn': 'waits for what it is doing now',
   'threads.from.global': 'Global team',
   'threads.from.team': '{project} team',
   'threads.mention.superWhere': "{project}'s Super Agent · wakes even when {project} is closed",
@@ -392,6 +395,11 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
     expect(handedLine(h, t)).toBe('Handed to Super Agent · Lighthouse as a job · on it 14:02 · answered 14:20');
     expect(handedLine({ ...h, intent: 'fyi', events: [] }, t, [{ target: 'super:Lighthouse', kind: 'super', name: 'Super Agent', project: 'Lighthouse', group: 'super', available: true }]))
       .toBe('Sent to Super Agent · Lighthouse as FYI');
+    // Seen and not begun: he reads what it waits behind, before any model spoke.
+    const seen = { ...h, state: 'queued' as const, events: [h.events[0]] };
+    expect(handedLine(seen, t)).toBe('Handed to Super Agent · Lighthouse as a job · starting');
+    expect(handedLine({ ...seen, behind: 'Fix the $& bar' }, t)).toBe('Handed to Super Agent · Lighthouse as a job · waits behind “Fix the $& bar”');
+    expect(handedLine({ ...seen, behind: '' }, t)).toBe('Handed to Super Agent · Lighthouse as a job · waits for what it is doing now');
     expect(handedLine({ ...h, events: [{ event: 'refused', at: h.at, line: "Lighthouse's Super Agent is off", id: 'e4' }] }, t))
       .toBe("Handed to Super Agent · Lighthouse as a job · refused: Lighthouse's Super Agent is off");
   });

@@ -283,6 +283,8 @@ function parsePostFields(r: Record<string, unknown>): Partial<ThreadEntry> {
     }
     if (list.length > 0) out.handoffs = list;
   }
+  if (r.kind === 'system' && typeof r.behind === 'string') out.behind = plainTitle(r.behind).slice(0, THREAD_POST_TITLE_MAX_CHARS);
+  if (r.kind === 'user' && typeof r.sayId === 'string' && POST_TOKEN.test(r.sayId)) out.sayId = r.sayId;
   return out;
 }
 
@@ -812,8 +814,12 @@ export interface PostEntryInput {
   handoff?: string;
   /** `role: 'user'` only. */
   handoffs?: ThreadHandoff[];
+  /** `role: 'user'` only: the message's own id (`ThreadEntry.sayId`). */
+  sayId?: string;
   /** `role: 'system'` only. */
   event?: ThreadHandoffEvent;
+  /** A `queued` line only (`ThreadEntry.behind`). */
+  behind?: string;
   /** Default: `super` for an agent entry, `dashboard` for the owner's and the server's. */
   via?: ThreadVia;
   now?: Date;
@@ -839,6 +845,11 @@ export function readPostRecord(root: string, author: string, postId: string, hom
   let dir: string;
   try { dir = postAuthorDir(root, author, home); } catch { return []; }
   return readPostsFolder(dir).filter((e) => e.runId === postId);
+}
+
+/** The owner's message with this id of its own (`ThreadEntry.sayId`) in one author's folder, or undefined. */
+export function findSaid(root: string, author: string, sayId: string, home?: string): ThreadEntry | undefined {
+  try { return readPostsFolder(postAuthorDir(root, author, home)).find((e) => e.kind === 'user' && e.sayId === sayId); } catch { return undefined; }
 }
 
 /**
@@ -926,9 +937,11 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
     if (!input.event || !(THREAD_HANDOFF_EVENTS as readonly string[]).includes(input.event)) {
       throw new AutomationError(`A post's system entry is a hand-off event (${THREAD_HANDOFF_EVENTS.join(', ')}).`);
     }
+    if (input.behind !== undefined) fields.behind = plainTitle(input.behind).slice(0, THREAD_POST_TITLE_MAX_CHARS);
   } else if (input.event !== undefined) {
     throw new AutomationError('Only a system entry carries an event.');
   }
+  if (role === 'user' && input.sayId !== undefined) fields.sayId = checkToken(input.sayId, 'message id');
 
   const dayPath = join(dir, `${threadDateStamp(now)}-${readMachineIdentity(home).id}.md`);
   if (existsSync(dayPath)) {

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { processStart } from '../../src/lib/agents/scorecard.js';
 import { tmpdir } from 'node:os';
 
 /**
@@ -310,6 +311,46 @@ describe('reconciliation closes what a previous process left open', () => {
       text: 'Outcome unknown — the server restarted during this reply.',
     });
     expect(readThread(contextRoot, 'digest').filter((e) => e.id === `${entryId}~r`)).toHaveLength(1);
+  });
+
+  it('a reply that still WAITED for its turn is sent after the restart, once; one being delivered is not', async () => {
+    const waited = oldUserEntry('digest');
+    const mid = oldUserEntry('watcher');
+    // The server that stops: digest's turn never came, watcher's was under way.
+    const stop: (() => void)[] = [];
+    resumeWithMessage.mockImplementation((_root: string, slug: string, _text: string, opts: { onLockAcquired?: () => void }) => {
+      if (slug === 'watcher') opts.onLockAcquired?.();
+      return new Promise((done) => { stop.push(() => done({ status: 'refused', error: 'stopped', result: null })); });
+    });
+    const old = [startAutomationReplyJob(contextRoot, 'digest', { runId: RUN, text: 'what changed?', entryId: waited, home }),
+      startAutomationReplyJob(contextRoot, 'watcher', { runId: RUN, text: 'what changed?', entryId: mid, home })];
+    await vi.waitFor(() => expect(resumeWithMessage).toHaveBeenCalledTimes(2));
+    resumeWithMessage.mockReset();
+
+    // The next server: a process of its own, with none of the first one's jobs in it.
+    const waitingFile = join(dirname(lockPathFor(contextRoot, 'digest')), `.digest.reply-${waited}.run.json`);
+    const kept = JSON.parse(readFileSync(waitingFile, 'utf-8'));
+    expect(kept.by.pid).toBe(process.pid);
+    vi.resetModules();
+    const next = await import('../../src/server/automation-job.js');
+    // While the first one still lives, the reply is the first one's to send.
+    writeFileSync(waitingFile, JSON.stringify({ ...kept, by: { pid: process.ppid, started: processStart(process.ppid) } }));
+    expect(next.resumeWaitingReplies(contextRoot, { home })).toBe(0);
+    writeFileSync(waitingFile, JSON.stringify({ ...kept, by: { pid: process.ppid, started: 'another program' } }));
+    let answer: (() => void) | undefined;
+    resumeWithMessage.mockImplementation(() => new Promise((done) => { answer = () => done({ status: 'ok', error: null, result: 'Down 4%.' }); }));
+    expect(next.resumeWaitingReplies(contextRoot, { home })).toBe(1);
+    // It waits again there: another look sends no second one and closes nothing.
+    expect(next.resumeWaitingReplies(contextRoot, { home })).toBe(0);
+    await next.reconcileReplyThreads(contextRoot);
+    expect(readThread(contextRoot, 'digest').some((e) => e.id === `${waited}~r`)).toBe(false);
+    await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+    answer?.();
+    await vi.waitFor(() => expect(readThread(contextRoot, 'digest').some((e) => e.kind === 'agent' && e.text === 'Down 4%.')).toBe(true));
+    expect(resumeWithMessage).toHaveBeenCalledTimes(1);
+    expect(readThread(contextRoot, 'digest').filter((e) => e.kind === 'user')).toHaveLength(1);
+    for (const s of stop) s();
+    for (const j of old) await settled(j.id);
   });
 
   it('two concurrent calls in one process share one reconcile', async () => {

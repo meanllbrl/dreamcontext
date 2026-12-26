@@ -98,11 +98,11 @@ export function buildPostBody(title: string, opts: PostOpts): { body: Record<str
 }
 
 /** The `thread-reply` body, or a refusal line. */
-export function buildReplyBody(ref: string, text: string, files: string[]): { body: Record<string, unknown> } | { error: string } {
+export function buildReplyBody(ref: string, text: string, files: string[], job?: string): { body: Record<string, unknown> } | { error: string } {
   const r = ref.trim();
   if (!r) return { error: 'A reply needs the post\'s ref.' };
   if (!text.trim()) return { error: 'A reply needs something to say.' };
-  const body: Record<string, unknown> = { ref: r, text };
+  const body: Record<string, unknown> = { ref: r, text, ...(job?.trim() ? { job: job.trim() } : {}) };
   const kept = files.map((f) => f.trim()).filter(Boolean);
   if (kept.length > 0) body.files = kept;
   return { body };
@@ -145,8 +145,9 @@ export function registerThreadsCommand(program: Command, deps: ThreadsDeps = {})
     .argument('<text>', 'Your answer, in skimmable markdown; summarise the post, never copy it')
     .description('Answer under a post: your own, or one the owner handed you (Super sessions only)')
     .option('--file <path>', 'Brain-relative path to attach (repeatable)', collect, [])
-    .action(async (ref: string, text: string, opts: { file: string[] }) => {
-      const built = buildReplyBody(ref, text, opts.file);
+    .option('--job <id>', 'Which message of the owner this answers, when several are open under the post (the handoff= of its turn; default: the oldest)')
+    .action(async (ref: string, text: string, opts: { file: string[]; job?: string }) => {
+      const built = buildReplyBody(ref, text, opts.file, opts.job);
       if ('error' in built) {
         process.stderr.write(`${built.error}\n`);
         process.exitCode = 1;

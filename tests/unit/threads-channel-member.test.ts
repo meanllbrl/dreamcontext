@@ -213,10 +213,10 @@ describe('the member\'s own posts', () => {
     expect(quotePostFor(ref, 'orchard', 'orchard')).toContain('Two things worth doing.');
   });
 
-  it('a run\'s post outside its channel still resumes the run', () => {
+  it('a run\'s post outside its channel goes to its member too', () => {
     const runId = new Date(Date.now() - 60_000).toISOString();
     appendThreadEntry(root, 'scout', { runId, kind: 'agent', text: 'Hello.', via: 'cli', title: 'Today' });
-    expect(replyTargetsOf(`orchard:scout:${runId}`).targets).toEqual([]);
+    expect(replyTargetsOf(`orchard:scout:${runId}`).targets).toEqual([SCOUT]);
   });
 
   it('its run is told its posts land there, another member\'s run gets the list', () => {

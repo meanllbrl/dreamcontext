@@ -1,13 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { appendPostEntry, isContainedBrainRel, OWNER_POST_AUTHOR, prunePosts } from '../automations/threads.js';
+import { appendPostEntry, isContainedBrainRel, OWNER_POST_AUTHOR, prunePosts, findSaid, readPostRecord } from '../automations/threads.js';
 import { getAutomation } from '../automations/store.js';
 import { pendingQuestionOfRun } from '../automations/hitl.js';
-import { AutomationError, postKindOf, THREAD_POST_KINDS, type ThreadHandoff } from '../automations/types.js';
-import { formatRef, parseRef, resolvePostRef } from './ref.js';
+import { AutomationError, postKindOf, THREAD_POST_KINDS, type ThreadEntry, type ThreadHandoff } from '../automations/types.js';
+import { formatRef, parseRef, resolvePostRef, type ResolvedPostRef } from './ref.js';
+import { SAY_ID } from './say-once.js';
 import { channelById, channelMemberOf, ChannelError, ownChannelOf, resolvePostChannel, writeChannel, type ChannelMember } from './channels.js';
 import { notifyPriorityPost } from './notify.js';
-import { appFaceOf, channelTargetOf, PHONE_HIDDEN_LINE, readThreadDetail, titleOfUntitled, type AppFace, type FeedReply } from './feed.js';
+import { appFaceOf, channelTargetOf, isRealAgent, PHONE_HIDDEN_LINE, readThreadDetail, titleOfUntitled, type AppFace, type FeedReply } from './feed.js';
 import { answerThreadJob, enqueueThreadJob, openThreadJob, pumpSuper, superSanitizeOpts } from '../super/inbox.js';
 import { memberOfSuperId, readSuperState, superIdOfMember } from '../super/store.js';
 import type { SuperId, SuperState } from '../super/types.js';
@@ -153,8 +154,11 @@ export async function threadReplyVerb(c: ThreadCaller, b: Record<string, unknown
   if (text.length > THREAD_BODY_MAX) return no(400, 'body_too_long', LONG_REPORT);
   const author = authorOfSuper(c.superId);
   const own = parsed.vault === c.who.vault && parsed.author === author;
-  // Who may answer is read from THIS Super's queue, never from the post file (C3).
-  const job = openThreadJob(c.state, ref);
+  // Who may answer is read from THIS Super's queue, never from the post file (C3). He may have
+  // several messages open under one post: `job` names which one this answers.
+  const named = typeof b.job === 'string' && b.job.trim() ? b.job.trim() : undefined;
+  const job = openThreadJob(c.state, ref, named);
+  if (named && !job) return no(404, 'unknown_job', 'that message of his is not open under this post: it was answered already, or the job id is wrong (`dreamcontext super state`)');
   const handoff = job?.thread?.handoff;
   if (!own && !handoff) {
     return no(403, 'not_your_thread', 'you answer only under your own post, or a post the owner handed to you (`dreamcontext super state` lists your thread jobs)');
@@ -171,7 +175,7 @@ export async function threadReplyVerb(c: ThreadCaller, b: Record<string, unknown
     });
   } catch (err) { return storeError(err); }
   // Closes the job and records its ONE `answered` line through the queue's event sink.
-  const closed = handoff ? await answerThreadJob(root, c.superId, ref) : null;
+  const closed = handoff ? await answerThreadJob(root, c.superId, ref, handoff) : null;
   return okOut({ ref: formatRef(c.who.vault, author, entry.runId), ...(closed ? { closed } : {}) });
 }
 
@@ -234,14 +238,16 @@ const RECORDED_KEEP = 2000;
 export function _resetHandoffEvents(): void { recorded.clear(); }
 
 /** Append a hand-off's state as a `system` entry in the post's own record. Never throws. */
-export function recordHandoffEvent(ref: string, handoff: string, event: HandoffEvent, at: string, line?: string): boolean {
+export function recordHandoffEvent(ref: string, handoff: string, event: HandoffEvent, at: string, line?: string, behind?: string): boolean {
   const key = `${handoff}:${event}`;
   if (event !== 'queued' && event !== 'refused' && recorded.has(key)) return false;
   const where = resolvePostRef(ref);
   if (!where) return false;
+  // Said before a restart (the set above is this process's): one line, never two.
+  if ((event === 'on-it' || event === 'answered') && readPostRecord(where.root, where.author, where.postId).some((e) => e.kind === 'system' && e.handoff === handoff && e.event === event)) { recorded.add(key); return false; }
   const text = line ?? (event === 'on-it' ? `on it ${clock(at)}` : event === 'answered' ? `answered ${clock(at)}` : event);
   try {
-    appendPostEntry(where.root, where.author, { role: 'system', event, handoff, text, postId: where.postId });
+    appendPostEntry(where.root, where.author, { role: 'system', event, handoff, text, postId: where.postId, ...(behind !== undefined ? { behind } : {}) });
   } catch { return false; }
   recorded.add(key);
   if (recorded.size > RECORDED_KEEP) recorded.delete(recorded.values().next().value as string);
@@ -335,8 +341,9 @@ export async function listThreadTargets(opts: { phone?: { exposed: readonly stri
   const home = opts.home;
   const exposed = opts.phone ? new Set(opts.phone.exposed) : null;
   const post = opts.postRef ? parseRef(opts.postRef) : null;
+  const at = opts.postRef ? resolvePostRef(opts.postRef, home) : null;
   const postVault = post ? vaultNamed(post.vault, home) : null;
-  const authorTarget = post && postVault ? authorTargetOf(contextOf(postVault), post.vault, post.author, home) : null;
+  const authorTarget = at ? postAuthorTarget(at, home) : post && postVault ? authorTargetOf(contextOf(postVault), post.vault, post.author, home) : null;
   const out: ThreadTarget[] = [];
   const vaults = listVaults(home).filter((v) => !exposed || exposed.has(v.name));
   for (const v of vaults) {
@@ -384,17 +391,24 @@ function threadHandedOf(ref: string, home?: string): { jobs: string[]; handed: s
 
 /**
  * The server's one rule for a reply with no `@` (owner 2026-12-24): whoever he last gave a job in
- * this thread; else the post's own author; else (his own message, a run's post) no one. A closed
- * or deleted target is refused as itself, never swapped for another.
+ * this thread; else the post's own author; else (his own message) no one. A closed or deleted
+ * target is refused as itself, never swapped for another.
+ *
+ * A post a member's routine made is that MEMBER's (owner 26 Dec: his three messages under one stood in
+ * line behind each other for 24 minutes, and the Super Agent's job for the same work knew nothing of
+ * them). The routine's run is one conversation that takes one message at a time and that nobody else
+ * sees; the member's own Super takes each at once, works on several beside each other, and is where the
+ * Super Agent's jobs land too. Only a run that waits for his answer still gets it, and a routine with no
+ * member behind it is continued itself (no target).
  *
  * In a member's own channel (`channelTarget`) that member stands where there was no one: under his own
- * message, and under a post its own routine made (a run that waits for his answer still gets it).
+ * message.
  */
 export function replyTargetsOf(ref: string, home?: string): { targets: string[]; authorTarget: string | null; channelTarget: string | null; handed: string[]; projectOf: (target: string) => string | null } {
   const parsed = parseRef(ref, home);
   const where = parsed ? resolvePostRef(ref, home) : null;
   if (!parsed || !where) return { targets: [], authorTarget: null, channelTarget: null, handed: [], projectOf: () => parsed?.vault ?? null };
-  const authorTarget = parsed.author === OWNER_POST_AUTHOR ? null : authorTargetOf(where.root, parsed.vault, parsed.author, home);
+  const authorTarget = parsed.author === OWNER_POST_AUTHOR ? null : postAuthorTarget(where, home);
   const { jobs, handed, ranIn, channelMember } = threadHandedOf(ref, home);
   const channelTarget = channelMember ? channelTargetOf(channelMember, home) : null;
   // A global agent is in many projects and its target names none. In one thread it stays in the one it
@@ -403,19 +417,25 @@ export function replyTargetsOf(ref: string, home?: string): { targets: string[];
     ?? (channelMember && target === channelTarget && target !== authorTarget && !handed.includes(target) ? channelMember.project : parsed.vault);
   const out = (targets: string[]) => ({ targets, authorTarget, channelTarget, handed, projectOf });
   if (jobs.length) return out(jobs);
-  if (where.source === 'run') return out(channelMember && channelTarget && runOfMember(where, channelMember, home) ? [channelTarget] : []);
+  if (where.source === 'run') return out(authorTarget && !runAsks(where) ? [authorTarget] : []);
   return out(authorTarget ? [authorTarget] : channelTarget ? [channelTarget] : []);
 }
 
-/** Is this run one of `member`'s own routines, with no question of its own still open, and the member
- *  still there? */
-function runOfMember(where: { root: string; vault: string; author: string; postId: string }, member: ChannelMember, home?: string): boolean {
-  if (where.vault !== member.project) return false;
+/** The target that is this post's author: a session post's own, a run's the member its routine calls;
+ *  null when no member stands behind the routine. */
+function postAuthorTarget(where: ResolvedPostRef, home?: string): string | null {
+  if (where.source !== 'run') return authorTargetOf(where.root, where.vault, where.author, home);
   try {
-    if ((getAutomation(where.root, where.author, home)?.agent || where.author) !== member.slug) return false;
-    if (memberCallState(where.root, member.slug, home).state === 'missing') return false;
-    return pendingQuestionOfRun(where.root, where.author, where.postId) === null;
-  } catch { return false; }
+    const slug = getAutomation(where.root, where.author, home)?.agent || where.author;
+    if (memberCallState(where.root, slug, home).state === 'missing') return null;
+    return isRealAgent(where.root, slug, home) || isGlobalAgentHere(where.root, slug, home) ? authorTargetOf(where.root, where.vault, slug, home) : null;
+  } catch { return null; }
+}
+
+/** Does this run wait for his answer to its own question? Unreadable counts as yes: the run's own
+ *  path says what is wrong. */
+function runAsks(where: ResolvedPostRef): boolean {
+  try { return pendingQuestionOfRun(where.root, where.author, where.postId) !== null; } catch { return true; }
 }
 
 // ─── C5: say ─────────────────────────────────────────────────────────────────
@@ -431,6 +451,9 @@ export interface SayInput {
    *  and every mention that names none of its own. Anything else is refused (400 invalid_args). */
   intent?: unknown;
   via: Extract<OwnerTurnVia, 'composer' | 'phone'>;
+  /** The message's own id (say-once.ts): sent again after a server died in the middle, it finishes the
+   *  entry already written instead of saying it twice. */
+  sayId?: unknown;
   /** A phone request: every vault it touches must be exposed. */
   phone?: { exposed: readonly string[] };
 }
@@ -604,10 +627,13 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
     return okOut({ handoffs: [], reply: 'run', intent }, 202);
   }
 
+  const sayId = typeof input.sayId === 'string' && SAY_ID.test(input.sayId) ? input.sayId : undefined;
+  const before = sayId ? readPostRecord(where.root, where.author, where.postId, home).find((e) => e.kind === 'user' && e.sayId === sayId) : undefined;
+  if (before) return finishSaid(ref, parsed.vault, where, before, relay, deps);
   const handoffs = plans.map(({ m, plan }) => ({ id: newHandoffId(), m, plan }));
   try {
     appendPostEntry(where.root, where.author, {
-      role: 'user', text, postId: where.postId,
+      role: 'user', text, postId: where.postId, ...(sayId ? { sayId } : {}),
       handoffs: handoffs.map(handoffEntry),
       ...(files.files.length ? { files: files.files } : {}),
     });
@@ -615,6 +641,19 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
   writeLedger();
 
   return okOut({ handoffs: await deliverHandoffs(ref, parsed.vault, handoffs, relay, at, deps) }, 202);
+}
+
+/** The same message again, its entry already there: the hand-offs with no state line yet are made now
+ *  (`enqueueThreadJob` takes each one once), the others are answered as they stand. */
+async function finishSaid(ref: string, vault: string, where: ResolvedPostRef, said: ThreadEntry, relay: RelayedOwnerWords, deps: SayDeps): Promise<Outcome> {
+  const told = new Map<string, ThreadEntry>();
+  for (const e of readPostRecord(where.root, where.author, where.postId, deps.home)) if (e.kind === 'system' && e.handoff && !told.has(e.handoff)) told.set(e.handoff, e);
+  const all = said.handoffs ?? [];
+  const missing: { id: string; m: SayMention; plan: TargetPlan }[] = [];
+  for (const h of all) if (!told.has(h.id)) missing.push({ id: h.id, m: { target: h.target, intent: h.intent }, plan: await planTarget(h.target, h.project ?? vault, deps.home) });
+  const made = new Map((await deliverHandoffs(ref, vault, missing, relay, said.at, deps)).map((h) => [h.id, h]));
+  const handoffs = all.map((h): SayHandoff => made.get(h.id) ?? { id: h.id, target: h.target, state: told.get(h.id)?.event === 'refused' ? 'refused' : 'queued', line: told.get(h.id)?.text });
+  return okOut({ handoffs }, 202);
 }
 
 /**
@@ -644,11 +683,13 @@ async function deliverHandoffs(
       continue;
     }
     let queued = false;
+    let behind: string | undefined;
     try {
       // `text` is the post and thread as the server quotes them (data); his words ride only in `owner`.
       const quoted = quotePostFor(ref, postVault, plan.vault, home, h.id);
       const r = await enqueueThreadJob(plan.contextRoot, superId, { ref, handoff: h.id, intent: h.m.intent, text: quoted, owner: relay });
       queued = !!r?.queued;
+      behind = r?.behind;
     } catch { queued = false; }
     if (!queued) {
       const line = `${plan.name} could not take it now`;
@@ -657,7 +698,7 @@ async function deliverHandoffs(
       continue;
     }
     const line = `Handed to ${plan.name} ${h.m.intent === 'fyi' ? 'just so it knows' : 'as a job'}`;
-    recordHandoffEvent(ref, h.id, 'queued', at, line);
+    recordHandoffEvent(ref, h.id, 'queued', at, line, behind);
     void pumpSuper(plan.contextRoot, superId).catch(() => undefined);
     out.push({ id: h.id, target: h.m.target, state: 'queued', line });
   }
@@ -672,6 +713,8 @@ export interface ChannelSayInput {
   text: string;
   mentions?: unknown;
   intent?: unknown;
+  /** As {@link SayInput.sayId}. */
+  sayId?: unknown;
   via: Extract<OwnerTurnVia, 'composer' | 'phone'>;
   phone?: { exposed: readonly string[] };
 }
@@ -734,6 +777,18 @@ export async function sayToChannel(input: ChannelSayInput, deps: SayDeps = {}): 
     }
   }
   const placed: { channel: string | null; notice?: string } = asked ? resolvePostChannel(asked, home) : { channel: null };
+  // Sent again after a server died in the middle: the post already written is finished, never a second.
+  const sayId = typeof input.sayId === 'string' && SAY_ID.test(input.sayId) ? input.sayId : undefined;
+  const before = sayId ? findSaid(root, OWNER_POST_AUTHOR, sayId, home) : undefined;
+  if (before) {
+    const ref = formatRef(vault.name, OWNER_POST_AUTHOR, before.runId);
+    const where = resolvePostRef(ref, home);
+    if (where) {
+      const again: RelayedOwnerWords = { ref: newOwnerMsgRef(), turn: newOwnerTurnId(), via: input.via, own: text, at: before.at, vault: dirname(root), session: `threads:${ref}` };
+      const out = await finishSaid(ref, vault.name, where, before, again, deps);
+      return out.ok ? okOut({ ref, channel: before.channel ?? null, ...out.result }, 202) : out;
+    }
+  }
   const titled = titleOfUntitled(text);
   const title = (titled.title || oneLine(text)).slice(0, TITLE_MAX);
 
@@ -743,7 +798,7 @@ export async function sayToChannel(input: ChannelSayInput, deps: SayDeps = {}): 
   let entry: { runId: string };
   try {
     entry = appendPostEntry(root, OWNER_POST_AUTHOR, {
-      role: 'user', text, title,
+      role: 'user', text, title, ...(sayId ? { sayId } : {}),
       ...(placed.channel ? { channel: placed.channel } : {}),
       ...(handoffs.length ? { handoffs: handoffs.map(handoffEntry) } : {}),
       now,

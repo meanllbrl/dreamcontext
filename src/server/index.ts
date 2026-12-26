@@ -30,6 +30,7 @@ import { isLoopback } from './routes/agent-spawn-shared.js';
 import { assistantContextRoot, assistantExists, isAssistantVault } from '../lib/assistant/home.js';
 import { globalTeamContextRoot, isGlobalTeamVault } from '../lib/global-team/home.js';
 import { globalHomeIsReady, globalTeamRequestRefusal, handleGlobalTeamOpen } from './routes/global-team.js';
+import { resumeWaitingReplies } from './automation-job.js';
 import { armThreadsSinks, handleThreadsChannels, handleThreadsDetail, handleThreadsFeed, handleThreadsRead, handleThreadsSay, handleThreadsTargets, handleThreadsUnread } from './routes/threads.js';
 import { declineAllProposals } from '../lib/assistant/proposals.js';
 import {
@@ -2118,6 +2119,8 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
     startTranscriptIndex();
     // The panel browser's lazy door (super-sag-panel C3): up before any Super spawn writes its argv.
     void startPanelEndpoint().catch(() => { /* the Super then spawns without the panel attach */ });
+    // What he said under a run that was still waiting when the last server stopped goes on.
+    for (const v of listVaults()) { try { resumeWaitingReplies(join(v.path, '_dream_context')); } catch { /* the Agents page tries again */ } }
     void startSuperInbox(listVaults().map((v) => join(v.path, '_dream_context')), { parked: (sid) => parkedSince(sid) !== null })
       .catch((err) => console.warn(`[super] boot failed: ${(err as Error).message}`))
       // Queued super sends a relaunch must not lose (lib/super/outbox.ts).

@@ -152,6 +152,8 @@ const TEAM_RULES = [
   '  only; `--light` for a one-source read you cannot reach yourself (read-only tools, cheap model). Never a plain child for',
   '  a member\'s job. Its result comes back as an event (`team=<job> event=done`, with its Answer); `dreamcontext super read',
   '  <team-id>` gives it whole; relay it when the owner waits on it. A follow-up is another `super team ask` to that member.',
+  '- the job is a plan from a member\'s post in Threads: add `--post <ref>`. `postJobs` in `super state` is what he already',
+  '  told members to do under their posts: never delegate that again; the same work joins it with `--post <ref>`.',
   '- needs approval: still `super team ask` it (the owner gets the approval question); tell him in one line; a plain child',
   '  only if he says so.',
   '- off: tell him once, then the plain way.',
