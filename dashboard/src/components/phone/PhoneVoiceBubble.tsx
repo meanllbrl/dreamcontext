@@ -165,7 +165,8 @@ export function PhoneVoiceBubble({ take, ts, text, children, from = 'own', busy 
           <button type="button" data-haptic="light" onClick={player.toggle}>{t('phone.chat.playRetry')}</button>
         </div>
       )}
-      {text ? <p className="pg-voice-text" data-testid="pg-voice-text">{text}</p> : null}
+      {/* Not a <p>: an agent's card stands inside the answer's markdown, whose paragraphs bring their own gap below. */}
+      {text ? <div className="pg-voice-text" data-testid="pg-voice-text">{text}</div> : null}
       {children}
       {from === 'own' && <PhoneBubbleMeta ts={ts} sending={sending} />}
     </div>
