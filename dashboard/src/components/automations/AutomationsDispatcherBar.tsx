@@ -45,8 +45,8 @@ function headAndRest(text: string): [string, string] {
 /**
  * `variant`:
  *   full    — every state as a bar (the zero-state's column, where there is room).
- *   inline  — the page header's pill: only the two HEALTHY states (on / off), as one small
- *             control on the header row. They are true every time the page opens, so a
+ *   inline  — the page header's pill: on, off, or needs a refresh, as one small control on the
+ *             header row. They are true every time the page opens, so a
  *             full-width bar for them was 60px of channel spent on the same news forever.
  *   alerts  — only the two WARN states, as ONE flat row of the header's notice tray: the
  *             headline and the button, with the "why" on the headline's and the button's
@@ -108,7 +108,26 @@ export function AutomationsDispatcherBar({
     && (!dispatcher.current || !dispatcher.projectRegistered);
   if (variant === 'alerts' && !warn) return null;
   if (variant === 'inline') {
-    if (warn || !dispatcher.supported) return null;
+    if (!dispatcher.supported) return null;
+    // The header draws no `alerts` row, so the pill itself says a scheduler that needs a hand:
+    // vanishing here was the only sign of a broken one.
+    if (warn) {
+      const label = busy ? 'Turning on…' : 'Scheduler needs a refresh';
+      return (
+        <button
+          type="button"
+          className="auto-dispatch-pill auto-dispatch-pill--warn"
+          onClick={() => doInstall(!dispatcher.current)}
+          disabled={busy}
+          aria-busy={busy}
+          aria-label={label}
+          title={t(dispatcher.current ? 'scheduler.unwatched.why' : 'scheduler.stale.why')}
+        >
+          <span className="auto-dispatch-dot" aria-hidden="true" />
+          <span className="auto-dispatch-pill-label">{label}</span>
+        </button>
+      );
+    }
     const on = dispatcher.installed;
     const label = busy
       ? (on ? 'Turning off…' : 'Turning on…')
