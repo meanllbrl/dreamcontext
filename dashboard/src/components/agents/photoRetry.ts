@@ -1,3 +1,4 @@
+import { serverAnswered } from '../../lib/phoneSurface';
 import { onWake } from '../../lib/wake';
 
 /**
@@ -71,7 +72,8 @@ async function ask(src: string, e: Entry): Promise<void> {
   let status = 0;
   try {
     const res = await fetch(src);
-    status = res.status;
+    // The tunnel's own 404 is no answer about the photo.
+    status = serverAnswered(res) ? res.status : 0;
     // Read to its end, so the browser's kept copy is whole before the faces ask for it.
     await res.arrayBuffer();
   } catch { status = 0; }

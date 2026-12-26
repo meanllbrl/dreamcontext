@@ -53,6 +53,43 @@ describe('a photo that failed to load', () => {
   });
 });
 
+describe('on the phone, the tunnel answering for a Mac it cannot reach', () => {
+  const mac = (status: number) => new Response(status === 200 ? '{}' : null, { status, headers: { 'X-Dreamcontext-Surface': 'mac' } });
+  let offPhone: () => void;
+  let retry: typeof import('../../dashboard/src/components/agents/photoRetry.js');
+  let client: typeof import('../../dashboard/src/api/client.js');
+  beforeEach(async () => {
+    // The surface flag is read once per page: a fresh page, on the phone.
+    vi.resetModules();
+    vi.stubGlobal('document', { querySelector: () => ({ getAttribute: () => 'mac' }), addEventListener: () => {}, removeEventListener: () => {}, visibilityState: 'visible' });
+    retry = await import('../../dashboard/src/components/agents/photoRetry.js');
+    client = await import('../../dashboard/src/api/client.js');
+    offPhone = retry.subscribePhotoTries(() => {});
+  });
+  afterEach(() => { offPhone(); vi.resetModules(); });
+
+  it.each([404, 502, 530])('its %i never ends a photo: the Mac answering again brings it back', async (edge) => {
+    fetchMock.mockImplementation(async () => answer(edge));
+    retry.photoFailed(SRC);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(retry.photoTry(SRC).state).toBe('waiting');
+    expect(fetchMock).toHaveBeenCalledTimes(PHOTO_RETRY_MS.length);
+    await new client.ApiClient('proj').get('/agents').catch(() => {});
+    fetchMock.mockImplementation(async () => mac(200));
+    await new client.ApiClient('proj').get('/agents');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(retry.photoTry(SRC).state).toBe('ok');
+  });
+
+  it("the Mac's own 404 still ends it", async () => {
+    fetchMock.mockImplementation(async () => mac(404));
+    retry.photoFailed(SRC);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(retry.photoTry(SRC).state).toBe('gone');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('the photo address', () => {
   it('follows the version the lists give, per project; an older server changes nothing', () => {
     notePhotoVersions('proj', 'agent', [{ slug: 'rota', photoVersion: 'a-1' }]);

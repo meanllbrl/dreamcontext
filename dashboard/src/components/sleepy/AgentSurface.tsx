@@ -1116,7 +1116,11 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
     // sessions the roster reads are still here (the debounced save dies with this surface).
     let memberSent = false;
     for (const waiting of memberHeldRef.current.values()) {
-      if (!waiting.getModel().queued.length) continue;
+      if (!waiting.getModel().queued.length) {
+        // As main's below: a send still waiting on its upload is refused, its words stay a draft.
+        setTimeout(() => { if (!mountedRef.current) waiting.takeQueued(); }, 0);
+        continue;
+      }
       memberSent = true;
       keepWaitingAsDraft(waiting, vault);
     }

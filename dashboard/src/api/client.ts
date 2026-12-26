@@ -1,5 +1,5 @@
 import { fileSessionParam } from '../lib/chatAppBinding';
-import { phoneAllows } from '../lib/phoneSurface';
+import { phoneAllows, serverAnswered } from '../lib/phoneSurface';
 
 const BASE_URL = '/api';
 
@@ -221,7 +221,7 @@ function noteServer(answered: boolean): void {
 async function noted(p: Promise<Response>): Promise<Response> {
   try {
     const res = await p;
-    noteServer(true);
+    noteServer(serverAnswered(res));
     return res;
   } catch (err) {
     if (!isAbort(err)) noteServer(false);
