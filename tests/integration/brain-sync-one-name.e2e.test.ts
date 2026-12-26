@@ -107,6 +107,24 @@ describe('a merge with a rename in it', () => {
     expect([on(m, CODE), on(m, Z), heldNames(m.b)]).toEqual([long('20 (A)'), long('30'), [CODE]]);
   });
 
+  // git stops at a question about the folder itself then, and names no file.
+  it.each([
+    ['split the folder in two, and I added a file to it', false],
+    ['renamed the folder, and I have a new file of one name in both', true],
+  ])('the team %s: everybody\'s files arrive and the sync ends', async (_n, renamed) => {
+    const long = (k: string): string => Array.from({ length: 12 }, (_, i) => `const ${k}${i} = ${i};\n`).join('');
+    const m = await twoMacs({ 'src/old/x.ts': long('x'), 'src/old/y.ts': long('y') });
+    const [X, Y] = renamed ? ['src/new/x.ts', 'src/new/y.ts'] : ['src/p/x.ts', 'src/q/y.ts'];
+    git(m.a, 'rm', '-rq', 'src/old'); write(m.a, X!, long('x')); write(m.a, Y!, long('y')); await sync(m.a);
+    const mine = ['src/old/n.ts', ...(renamed ? ['src/new/n.ts'] : [])];
+    for (const f of mine) write(m.b, f, `mine, ${f}\n`);
+    expect((await sync(m.b)).action).toBe('pushed');
+    expect((await sync(m.b)).action).toBe('noop');
+    expect((await sync(m.a)).action).toBe('pushed');
+    for (const at of [m.a, m.b]) expect([X!, Y!, ...mine].map((f) => read(at, f))).toEqual([long('x'), long('y'), ...mine.map((f) => `mine, ${f}\n`)]);
+    expect(heldNames(m.b)).toEqual([]);
+  });
+
   it('the team moved it, I changed it: the draft says where it went, sleep puts mine there and the old name goes', async () => {
     const m = await open();
     const { drafts } = await prepareHeld(ctx(m.b), { now: later });

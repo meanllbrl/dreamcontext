@@ -18,7 +18,7 @@ import { GitSyncError } from './git-errors.js';
 import { foreignHeldPaths, gateBranch, heldDiff, heldOn, heldPaths, keepBytes, pruneKept, holdOldText, holdUnproven, readHeld, recheckHolds, refreshHolds, unproven, type HeldFile, type NewHold } from './held-files.js';
 import { applyDecisions } from './held-settle.js';
 import { carriesMachineLocal, closeSide, dropMachineLocal, landMerge, openSide, settleUnmerged, takeTeamEntries, type Side } from './side-merge.js';
-import { finishUndo, openedBySync, undoOldMerge } from './undo-merge.js';
+import { finishUndo, openedBySync, undoOldMerge, undoTold } from './undo-merge.js';
 import { withSyncRun } from './sync-hold.js';
 import { APP_STEP_LIMIT_MS, extendLease, inFreshScope, logStep, logSync, rethrowBroken, setStage } from './sync-run.js';
 import { sendCommit } from './push-door.js';
@@ -801,6 +801,7 @@ async function guardedSync(ctx: Ctx, opts: SyncOptions): Promise<SyncResult> {
   else if (opts.mode === 'push-only') result = await pushOnlySync(ctx);
   else result = await autoSync(ctx);
   if (ctx.autoNote || ctx.undoNote) result = { ...result, note: [ctx.undoNote, ctx.autoNote, result.note].filter(Boolean).join(' ') };
+  if (ctx.undoNote) undoTold(contextRoot);
   // Parked agent files come back at the end of EVERY sync call (renamed once a merge committed).
   const restored = await d.resolvePendingRestores(gitCwd, contextRoot);
   if (restored.length > 0) result = { ...result, note: [result.note, ...restored].filter(Boolean).join(' ') };
@@ -1064,7 +1065,8 @@ async function mergeInSide(ctx: Ctx, head: string, team: string, effectiveStrict
     const side = d.openSide(gitCwd, contextRoot, head);
     try {
       try {
-        d.git.attemptMerge(side.dir, team, { noFf: true, noRenames });
+        const m = d.git.attemptMerge(side.dir, team, { noFf: true, noRenames });
+        if (!m.clean && !m.conflicts.length) continue; // a question about a folder: no file of it could be held
       } catch (err) {
         // A repo created on GitHub WITH a README/gitignore shares no ancestry with the local
         // brain. Merging unrelated histories is never safe under the S6 trust model.

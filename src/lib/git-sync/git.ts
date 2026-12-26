@@ -718,16 +718,16 @@ export function addPath(cwd: string, relPath: string): void {
  * caller must re-scrub the staged merge result before committing, since a
  * merge can reintroduce a secret with no textual conflict); `clean:false`
  * with the conflicted paths on a real conflict (merge left mid-flight,
- * `MERGE_HEAD` set). Rethrows for any OTHER failure (not a conflict — e.g.
- * no such ref).
+ * `MERGE_HEAD` set). A conflict about a FOLDER names no path: `conflicts` is empty then, and it
+ * exists only with rename detection. Rethrows for any OTHER failure (e.g. no such ref).
  */
 export function attemptMerge(cwd: string, remoteRef: string, opts: { noFf?: boolean; noRenames?: boolean } = {}): { clean: boolean; conflicts: string[] } {
   try {
-    run(cwd, ['merge', '--no-commit', '--no-edit', ...(opts.noFf ? ['--no-ff'] : []), ...(opts.noRenames ? ['-X', 'no-renames'] : []), remoteRef]);
+    run(cwd, ['-c', 'rerere.enabled=false', 'merge', '--no-commit', '--no-edit', ...(opts.noFf ? ['--no-ff'] : []), ...(opts.noRenames ? ['-X', 'no-renames'] : []), remoteRef]);
     return { clean: true, conflicts: [] };
   } catch (err) {
     const conflicts = listConflictedFiles(cwd);
-    if (conflicts.length > 0) return { clean: false, conflicts };
+    if (conflicts.length > 0 || (!opts.noRenames && mergeHeadSha(cwd))) return { clean: false, conflicts };
     throw err;
   }
 }

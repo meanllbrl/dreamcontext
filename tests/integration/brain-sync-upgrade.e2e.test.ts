@@ -454,6 +454,24 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       expect([remote(m, CLEAN), read(m.b, CLEAN)]).toEqual([`${long('10', 'A too')}// typed\n`, `${long('10', 'A too')}// typed\n`]);
     });
 
+    it('the text went back and the sync stopped before its question was written, then I edit on: still a question, never sent as mine', async () => {
+      const m = await twoMacs({ [CLEAN]: long('10', 'one') });
+      write(m.a, CLEAN, long('20 (A)', 'two')); await sync(m.a);
+      write(m.b, CLEAN, long('30 (B)', 'one'));
+      openOldMerge(m.b, { hours: 72 });
+      write(m.b, CLEAN, long('20 and 30', 'two'));
+      const fake = fakeGit('if [ "$sub" = hash-object ]; then for x in "$@"; do if [ "$x" = -w ]; then echo "fatal: no space left on device" >&2; exit 128; fi; done; fi');
+      fake.on();
+      try { expect((await sync(m.b)).note).toMatch(/only half way/); } finally { fake.off(); }
+      write(m.b, CLEAN, long('20 and 30', 'two').replace('const x5 = 5;', 'const x5 = 5; // after'));
+      write(m.a, CLEAN, long('20 (A)', 'one')); await sync(m.a);
+      await sync(m.b);
+      expect([remote(m, CLEAN), heldNames(m.b)]).toEqual([long('20 (A)', 'one'), [CLEAN]]);
+      const { drafts } = await prepareHeld(ctx(m.b));
+      const draft = readFileSync(drafts.find((d) => d.path === CLEAN)!.draft, 'utf-8');
+      for (const t of ["const z = 'one'", "const z = 'two'", '20 and 30', '// after']) expect(draft).toContain(t);
+    });
+
     it('nothing typed by me: what the team has now simply comes in', async () => {
       const m = await twoMacs({ [CLEAN]: T2, [CODE]: code('10') });
       write(m.a, CLEAN, long('20 (A)'));
@@ -507,7 +525,10 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       expect((await sync(m.b)).action).toBe('pushed');
       expect([remote(m, ONLY), remote(m, 'src/ro/x.ts'), remote(m, ADDED), remote(m, CODE)]).toEqual([long('20 (A)'), long('20 (A)'), 'new of A\n', code('20 (A)')]);
       expect(remote(m, CLEAN)).toContain("'20 (A)'");
-      expect([read(m.b, ONLY), read(m.b, ADDED), read(m.b, CODE), heldNames(m.b), quiet(m.b)]).toEqual([long('20 (A)'), 'new of A\n', code('20 (A) and 30 (B)'), [CODE], QUIET]);
+      expect([read(m.b, ONLY), read(m.b, ADDED), read(m.b, CODE), quiet(m.b)]).toEqual([long('20 (A)'), 'new of A\n', code('20 (A) and 30 (B)'), QUIET]);
+      // A file of theirs git had not put back yet waits one sleep, which settles it without a question.
+      expect(heldNames(m.b).filter((f) => f !== 'src/ro/x.ts')).toEqual([CODE]);
+      expect((await prepareHeld(ctx(m.b))).drafts.map((d) => d.path)).toEqual([CODE]);
     }, 120_000);
 
     it.each(Object.keys(CUT))('%s, and the user pulls by hand: a line I typed into that merge is named, never dropped in silence', async (cut) => {
@@ -523,11 +544,24 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       expect([remote(m, ONLY), remote(m, ADDED), existsSync(undo(m))]).toEqual([long('20 (A)'), 'new of A\n', false]);
     }, 120_000);
 
+    it('killed right after the undo: what is only in the backup is named by the next sync, once', async () => {
+      const m = await team();
+      write(m.b, CODE, `${read(m.b, CODE)}// typed between their marks\n`);
+      const once = join(m.b, '..', 'once');
+      const fake = fakeGit(`if [ "$sub" = commit ] && [ ! -e "${once}" ]; then touch "${once}"; kill -KILL $PPID; exit 1; fi`);
+      expect(cli(m.b, ['brain', 'sync'], fake.env).signal).toBe('SIGKILL');
+      expect(quiet(m.b).mergeHead).toBe(false);
+      const r = await sync(m.b);
+      expect([r.action, r.note]).toEqual(['pushed', expect.stringContaining(`${CODE} (kept/`)]);
+      expect((await sync(m.b)).note ?? '').not.toContain('kept/');
+      expect(existsSync(undo(m))).toBe(false);
+    }, 120_000);
+
     it('cut before the merge ended, and the user finishes it: his result stands', async () => {
       const m = await busy();
       // The plan is there and MERGE_HEAD too: what a cut between the two leaves.
       mkdirSync(join(m.b, '.git/dreamcontext-sync'), { recursive: true });
-      writeFileSync(undo(m), JSON.stringify({ branch: 'main', head: git(m.b, 'rev-parse', 'HEAD').trim(), team: git(m.b, 'rev-parse', 'MERGE_HEAD').trim(), items: [] }));
+      writeFileSync(undo(m), JSON.stringify({ branch: 'main', head: git(m.b, 'rev-parse', 'HEAD').trim(), team: git(m.b, 'rev-parse', 'MERGE_HEAD').trim(), names: [CODE, NOTE, JSON_FILE], items: [] }));
       settle(m); write(m.b, NOTE, 'done\n'); write(m.b, JSON_FILE, '{}\n');
       git(m.b, 'add', '-A'); git(m.b, 'commit', '-qm', 'finished by hand');
       expect((await sync(m.b)).action).toBe('pushed');
