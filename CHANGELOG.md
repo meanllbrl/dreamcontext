@@ -9,6 +9,7 @@ Local build: a design an agent shows you opens on the screens that changed, not 
 - **Only what changed.** The design opens in Studio's own viewer with just the new and changed screens.
 - **Before and after.** A changed screen stands beside its earlier version with the changed places outlined. On the phone a Before / After button switches between them.
 - **A plain whiteboard is still a whiteboard.** It opens as before, at the place the agent named.
+- **A lighter window.** While agents work, the app no longer keeps old copies of the Super's record in memory.
 
 ## [0.50.31] - 2026-12-26
 
