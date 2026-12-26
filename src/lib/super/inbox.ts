@@ -77,6 +77,7 @@ import {
 } from './owed.js';
 import { recordStepWords } from './step-card.js';
 import { othersJobLine, requestOutwardLine } from './outward.js';
+import { lastTurnOthers } from '../slack/as-owner.js';
 import { vaultLiveChildren } from './capacity.js';
 import { vaultDelegating } from './delegating.js';
 import {
@@ -1577,7 +1578,19 @@ const othersTurns = new Set<string>();
 /** What those turns started, per session: their message refs and when each ran (a job started in a
  *  result turn carries no ref). Memory only: after an app restart a running job's result is nobody's. */
 const othersWork = new Map<string, { refs: Set<string>; spans: { from: number; to?: number }[] }>();
+/** Sessions whose running turn this process knows: it opened one, or read the mark of the last. */
+const turnsKnown = new Set<string>();
+/**
+ * A turn can outlive the server that opened it (a crash, a restart): its Super works on in the old
+ * process, or is told to go on in a new one. Whose turn that is then stands only in the mark on disk,
+ * so it is read once, before anything asks. `keys`: every id the conversation is marked under.
+ */
+export function recallOthersTurn(sessionId: string, keys: readonly string[], home?: string): void {
+  if (turnsKnown.has(sessionId)) return;
+  setOthersTurn(sessionId, lastTurnOthers(keys, home) === true);
+}
 function setOthersTurn(sessionId: string, others: boolean): void {
+  turnsKnown.add(sessionId);
   if (others === othersTurns.has(sessionId)) return;
   const w = othersWork.get(sessionId) ?? { refs: new Set<string>(), spans: [] };
   if (others) { othersTurns.add(sessionId); w.spans = [...w.spans, { from: Date.now() }].slice(-500); }
@@ -7693,6 +7706,7 @@ export function _resetSuperInbox(): void {
   openBatch.clear();
   ownerMsgEntries.clear();
   othersTurns.clear();
+  turnsKnown.clear();
   othersWork.clear();
   noticeTurns.clear();
   agendaMovedKeys.clear();

@@ -200,7 +200,7 @@ import { noteOwnerWords, waitingCards } from '../../lib/super/owner-consent.js';
 import { ChatPeers, drivingFrameType, quietErrors } from '../../lib/handsfree/mac/peers.js';
 import { childDigestName, MIRROR_CLOSE_ENDED, mirrorCarriesLine, MirrorSet, mirrorOwnerText, ownerEchoFrame, phoneLiveChats, type PhoneMemberSuper, type PhoneSuperRecord, opensSession, phoneSuperOpen, stageImageItems, stageMediaFrame, superDigestFor, superDigestFrame } from '../../lib/super/phone-mirror.js';
 import {
-  attachSuperInbox, isOwnerProse, markSuperEventTurn, superOthersTurn, noteNoticeDelivery, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, superTurnWho, superAskOthers, superOwnerMsgEntry, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superAsksBeside, superStepTargets, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
+  attachSuperInbox, isOwnerProse, markSuperEventTurn, recallOthersTurn, superOthersTurn, noteNoticeDelivery, noteChatStarted, noteChildMcpGrant, noteChildModel, noteChildStartFailed, noteSuperOwnerMsg, superTurnWho, superAskOthers, superOwnerMsgEntry, setSuperDigestSink, ownerAbouts, superAnswerDigest, superAskStillOpen, superAsksBeside, superStepTargets, superKnownLanguage, superOwedBlock, superOwnerMarksBlock, superOwnerMarksCarried, superOwnerMarksReturned, superOwnerLanguage, superOwnerOwes, superOwnerSpoke, superSaid, superSanitizeOpts, superSocketAttached, superTurnEnded, superTurnMark, superTurnQuiet, superVaultName, chatVaultName,
   childHasOpenCard, deliverHeldOwnerReceipts, lookupOwnerCard, noteChildEnding, noteChildParking, ownerCardLiveEdge, ownerItemRecord, retryHeldOwnerCards,
 } from '../../lib/super/inbox.js';
 import { SUPER_ANSWER_PREFIX, answerOwnerItem } from '../../lib/super/answer.js';
@@ -5761,6 +5761,7 @@ function openChatSession(
     // The message this turn answers: a job the super starts in it records it (`origin`). A slash
     // command is no message of his: it answers none.
     if (isSuper) {
+      recallOthersTurn(chatRegistryId, ledgerKeys());
       const answered = text.trimStart().startsWith(SUPER_ANSWER_PREFIX);
       const who = superTurnWho(chatRegistryId, {
         proof: ownerProof?.writes === true, midTurn, roomRequest: tgSource === 'room-request', ownFiles: tg.entry?.ownFiles === true, data: hisData,

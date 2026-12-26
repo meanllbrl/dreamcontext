@@ -18,12 +18,13 @@ import { handleSuperVerb } from '../../src/server/routes/super.js';
 import { mintWindowToken, resetWindowControl } from '../../src/lib/window-control.js';
 import { SUPER_STATE_REL, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
-import { _resetSuperInbox, markSuperEventTurn, noteSuperOwnerMsg, superOthersTurn, superOthersWork, superOwnerMsgRef, superTurnWho } from '../../src/lib/super/inbox.js';
+import { _resetSuperInbox, markSuperEventTurn, noteSuperOwnerMsg, recallOthersTurn, superOthersTurn, superOthersWork, superOwnerMsgRef, superTurnWho } from '../../src/lib/super/inbox.js';
 import { telegramRefs } from '../../src/lib/assistant/chat-registry.js';
 import { deliverRoomTurn } from '../../src/server/rooms/deliver.js';
 import { slackLetters } from '../../src/lib/slack/web.js';
 import { scopeOfContextRoot } from '../../src/lib/telegram/config.js';
 import { forgetHeldSlackHashes, writeSlackApps } from '../../src/lib/slack/store.js';
+import { noteSlackAsOwner, othersJobAt } from '../../src/lib/slack/as-owner.js';
 import type { SlackAgentApp } from '../../src/lib/slack/contract.js';
 
 const SID = '11111111-2222-4333-8444-555555555555';
@@ -39,12 +40,12 @@ const agentApp = (over: Partial<SlackAgentApp> = {}): SlackAgentApp => ({
   name: 'acme Super', state: 'installed', botUserId: 'U0BOTA', botToken: TOKEN, muted: [], ...over,
 } as SlackAgentApp);
 
-async function post(body: Record<string, unknown>) {
+async function post(body: Record<string, unknown>, verb = 'room-post') {
   const r = new PassThrough() as unknown as IncomingMessage & PassThrough;
   Object.assign(r, { headers: { host: '127.0.0.1:4173', 'x-dreamcontext-window-token': token }, socket: { remoteAddress: '127.0.0.1' }, method: 'POST', url: '/' });
   setImmediate(() => { (r as unknown as PassThrough).end(JSON.stringify(body)); });
   const out = { status: 0, json: {} as Record<string, unknown> };
-  await handleSuperVerb(r, { writeHead: (s: number) => { out.status = s; }, end: (b?: string) => { out.json = b ? JSON.parse(b) : {}; }, setHeader: () => undefined } as unknown as ServerResponse, { verb: 'room-post' });
+  await handleSuperVerb(r, { writeHead: (s: number) => { out.status = s; }, end: (b?: string) => { out.json = b ? JSON.parse(b) : {}; }, setHeader: () => undefined } as unknown as ServerResponse, { verb });
   return { status: out.status, error: out.json.error as string | undefined, message: String(out.json.message ?? ''), result: out.json.result as Record<string, unknown> | undefined };
 }
 /** A turn of the super's chat, as agent-chat.ts notes it: `own` = the server proved the owner typed it. */
@@ -249,6 +250,54 @@ describe('whose turn it is', () => {
     serverTurn(true);
     turn(true, true);
     expect(await post({ channel: '#dreamco-pod', text: 'y' })).toMatchObject({ status: 403 });
+  });
+
+  describe('a server that died in the middle of a turn (the mark on disk is all that is left)', () => {
+    /** The chat notes the turn as agent-chat.ts does, then the server is gone. */
+    const died = (others: boolean): void => {
+      turn(!others);
+      noteSlackAsOwner([SID], { own: others ? null : 'devam et', turn: !others, others: superOthersTurn(SID) });
+      _resetSuperInbox();
+      expect(superOthersTurn(SID)).toBe(false);
+    };
+    /** "Your session was cut, go on": the server's own text, in the new process. */
+    const cutNotice = (): void => {
+      recallOthersTurn(SID, ['a-fresh-id', SID]);
+      serverTurn(false);
+      noteSlackAsOwner([SID], { own: null, turn: false, others: superOthersTurn(SID) });
+    };
+
+    it('told to go on, somebody else\'s work stays theirs until the owner writes; the owner\'s own gets no gate', () => {
+      died(true);
+      cutNotice();
+      expect(superOthersTurn(SID)).toBe(true);
+      expect(othersJobAt([SID])).toEqual({ granted: null });
+      recallOthersTurn(SID, [SID]);
+      turn(true);
+      expect(superOthersTurn(SID)).toBe(false);
+      // Known now: the older mark on disk is not read again.
+      recallOthersTurn(SID, [SID]);
+      expect(superOthersTurn(SID)).toBe(false);
+
+      died(false);
+      cutNotice();
+      expect(superOthersTurn(SID)).toBe(false);
+      expect(othersJobAt([SID])).toBeNull();
+    });
+
+    it.each([[true], [undefined]] as const)('its old process hands a job on to the new server: whose it is goes with it (%s)', async (others) => {
+      died(others === true);
+      const r = await post({ model: 'sonnet', prompt: 'Eski yazıları ayır ve listeyi gönder.', title: 'Liste' }, 'pool-add');
+      expect(r.status).toBe(200);
+      const pool = (JSON.parse(readFileSync(join(root, SUPER_STATE_REL), 'utf-8')) as { pool: { others?: true }[] }).pool;
+      expect(pool.map((p) => p.others)).toEqual([others]);
+    });
+
+    it('the chat reads it before it says whose a turn is (agent-chat.ts)', () => {
+      const src = readFileSync(join(__dirname, '../../src/server/routes/agent-chat.ts'), 'utf-8');
+      expect(src.indexOf('recallOthersTurn(chatRegistryId, ledgerKeys());')).toBeGreaterThan(0);
+      expect(src.indexOf('recallOthersTurn(chatRegistryId, ledgerKeys());')).toBeLessThan(src.indexOf('const who = superTurnWho(chatRegistryId'));
+    });
   });
 
   it('late files are marked as the owner\'s request only when the request had their words', async () => {

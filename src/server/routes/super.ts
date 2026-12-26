@@ -80,7 +80,7 @@ import { noteOthersJob } from '../../lib/slack/as-owner.js';
 import type { GrantedStep } from '../../lib/super/owner-step.js';
 import type { OwnerAnswerRequest, OwnerAnswerResult } from '../../lib/super/types.js';
 import { superLanguageOf, superPushMark, superPushedSince } from '../../lib/super/inbox.js';
-import { dropOwed, freshInFlight, isMainWork, isSuperEventTurn, superOthersTurn, noteMemberOff, memberTurnOrigin, noteMemberToMain, noteRequestDone, openRequests, retireMemberSuper, setMemberTitleSource, superOwnerMsgAt, superOwnerMsgEntry, superOwnerMsgRef, superOwnerMsgWords, superRoomSaid, superTurnOrigin, sweepOrphanFresh } from '../../lib/super/inbox.js';
+import { dropOwed, freshInFlight, isMainWork, isSuperEventTurn, recallOthersTurn, superOthersTurn, noteMemberOff, memberTurnOrigin, noteMemberToMain, noteRequestDone, openRequests, retireMemberSuper, setMemberTitleSource, superOwnerMsgAt, superOwnerMsgEntry, superOwnerMsgRef, superOwnerMsgWords, superRoomSaid, superTurnOrigin, sweepOrphanFresh } from '../../lib/super/inbox.js';
 import { linkStepCard, owedClock, ownerMessageGist, settleAsks } from '../../lib/super/owed.js';
 import { WHERE_TARGETS, isWhereTarget, whereBriefLine, type WhereTarget } from '../../lib/super/where.js';
 import { taskDecisionsBlock } from '../../lib/super/task-decisions.js';
@@ -604,6 +604,8 @@ export async function authorizeSuperAgent(req: IncomingMessage, res: ServerRespo
     sendError(res, 403, 'not_the_super_agent', member === null ? 'this chat is not the project\'s recorded Super Agent' : 'this chat is not that member\'s recorded Super');
     return null;
   }
+  // The chat may be one an earlier server left working (window-keys.ts): whose turn it is in.
+  recallOthersTurn(who.sessionId, [who.sessionId]);
   return { token, who, superId, state };
 }
 
