@@ -67,3 +67,13 @@ export function jobProgress(items: readonly ChatItem[]): JobProgress {
     step: steps.length ? { n: inHandAt >= 0 ? inHandAt + 1 : Math.min(steps.length, done + 1), of: steps.length } : null,
   };
 }
+
+/** Would `jobProgress` read these two lists the same? A streamed token only lengthens a text. */
+export function sameProgressItems(a: readonly ChatItem[], b: readonly ChatItem[]): boolean {
+  return a === b || (a.length === b.length && a.every((it, i) => {
+    const other = b[i];
+    if (it === other) return true;
+    if (it.kind === 'tool' || it.kind !== other.kind) return false;
+    return it.kind !== 'text' || other.kind !== 'text' || !it.text?.trim() === !other.text?.trim();
+  }));
+}

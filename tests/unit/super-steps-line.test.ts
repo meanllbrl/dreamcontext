@@ -26,7 +26,7 @@ describe('the quiet steps line', () => {
   // Owner 2026-11-28 ("bu olabilir"): the plain Chat folds its steps into the same line.
   it('wires one rule into ChatPane for every view: dreamcontext calls group, team done stays out', () => {
     const pane = src('dashboard/src/components/sleepy/ChatPane.tsx');
-    expect(pane).toContain('return teamDoneText(bashCommand(item) ?? undefined) === null;');
+    expect(pane).toContain('return teamDoneOf(item) === null;');
     expect(pane).not.toContain('if (superView) return teamDoneText(');
     expect(pane).not.toContain('isDreamcontextCommand(');
     expect(pane).toContain('const minToolRun = 1;');
@@ -37,7 +37,7 @@ describe('the quiet steps line', () => {
     expect(pane).not.toContain('ToolRunCard');
     expect(pane).toContain('if (!superView) break;');
     // A `dreamcontext present` row stays its own row in the plain Chat.
-    expect(pane).toContain('if (!superView && presentRowOf(item)) return false;');
+    expect(pane).toContain('if (!superView && presentedBy(item)) return false;');
   });
 
   // What never folds, in any view: a sub-agent's card, a teammate's party card, a drawn board, the
@@ -47,8 +47,8 @@ describe('the quiet steps line', () => {
     const rule = pane.slice(pane.indexOf('const isPlainToolCard = '), pane.indexOf('const minToolRun = 1;'));
     expect(rule).toContain('if (suppressedToolUseIds.has(item.toolUseId)) return false;');
     expect(rule).toContain('if (headlessToolUseIds.has(item.toolUseId) || partyByAnchor.has(item.id)) return false;');
-    expect(rule).toContain("if (path && classifyReference(path).kind === 'board' && item.status !== 'running') return false;");
-    expect(rule).toContain('if (command && isGuardedCommand(command)) return false;');
+    expect(rule).toContain('if (drawnBoardOf(item)) return false;');
+    expect(rule).toContain('if (inBypass && guardedCommandOf(item)) return false;');
     expect(rule).toContain("if (item.kind !== 'tool') return false;");
   });
 

@@ -32,7 +32,7 @@ import type { ToolPick } from './chat/ComposerMenus';
 import { isJudgeRole } from '../../lib/agentRoles';
 import type { QuestLineage, QuestView } from '../../lib/quest';
 import {
-  classifyReference, subAgentToolUseIds, isGuardedCommand, turnHasVisibleProgress, workingPillShown, answerStandsInForRun,
+  classifyReference, subAgentToolUseIds, turnHasVisibleProgress, workingPillShown, answerStandsInForRun,
   nextStickToBottom, nextComposerFolded, nextRestoreTop, isAtBottom, screenScaleOf, wheelIntent, keyIntent, touchIntent, isStreamGrowth,
   nextFirstShown, splitWindow, anchorHoldCorrection, revealZonePx, shouldAutoReveal, revealPath, chainedRevealStep,
   remainingSettleMs, SCROLL_SETTLE_MS, segmentToolRuns, toolRunKeyItem,
@@ -40,8 +40,8 @@ import {
   isHeadlessAgentShell, isTeammateRun, contentTopOf, settleShiftOf, movesWithContent,
   type SubAgentRun, type ScrollIntent, type RunSegment, type CardWindow,
 } from './chat/chatEntities';
-import { teamDoneRepeats, teamDoneText } from './chat/dreamCommand';
-import { isQuestOnlyCommand, stepStretches, type StretchProbe } from './chat/toolAction';
+import { teamDoneRepeats } from './chat/dreamCommand';
+import { stepStretches, type StretchProbe } from './chat/toolAction';
 import { chatLineage, deriveChatQuest, questTaskSlug, partyBatches, type Party } from './chat/questModel';
 import { ChatQuestBar } from './chat/ChatQuestBar';
 import { ItemView } from './chat/TranscriptItem';
@@ -60,7 +60,7 @@ import { QueuedMessages } from './chat/QueuedMessages';
 import { OutboxBubbles } from './chat/OutboxBubbles';
 import { BrowserHostProvider, BrowserSlot, lastBrowserToolId } from './chat/browserHost';
 import { PresentRow } from './chat/PresentRow';
-import { presentRowOf } from '../../lib/presentRow';
+import { drawnBoardOf, guardedCommandOf, isQuestStep, presentedBy, sameQuestItems, teamDoneOf } from './chat/itemFacts';
 import { PeerSessionHolder } from './chat/PeerSessionCard';
 import { usePeerMentions } from '../../hooks/usePeerMentions';
 import type { PeerMention } from '../../lib/agentComposer';
@@ -240,27 +240,6 @@ function safeStringify(v: unknown): string {
   try { return JSON.stringify(v, null, 2); } catch { return String(v); }
 }
 
-/** A Bash tool call's command — the text the bypass notice reports as having run. */
-function bashCommand(item: ChatToolItem): string | null {
-  if (item.name !== 'Bash' || !item.input || typeof item.input !== 'object') return null;
-  const cmd = (item.input as Record<string, unknown>).command;
-  return typeof cmd === 'string' && cmd ? cmd : null;
-}
-
-/** The tool's primary path/file argument, if it has one — mirrors `ToolCard.tsx`'s private
- *  `primaryPath` (not exported; that file is frozen T5 ownership) so this orchestrator can
- *  decide, WITHOUT duplicating ToolCard's own rendering, whether a tool item references an
- *  Excalidraw board and should render as a {@link BoardEmbed} instead. */
-function primaryToolPath(input: unknown): string | null {
-  if (!input || typeof input !== 'object') return null;
-  const obj = input as Record<string, unknown>;
-  for (const key of ['file_path', 'path', 'notebook_path']) {
-    const v = obj[key];
-    if (typeof v === 'string' && v) return v;
-  }
-  return null;
-}
-
 /** What a strip or a section head reads of one owner message: his own words (without an About
  *  block it opened with), or a question card's answer, clipped to `max` characters. */
 function ownerQuoteOf(it: ChatItem | undefined): ReplyQuote | null {
@@ -291,21 +270,6 @@ function ownerQuote(it: ChatItem | undefined, max: number): string {
 
 /** The first thing he attached to a message, for a reply quote's preview. */
 const ownerMedia = (it: ChatItem | undefined): QuoteMedia | null => ownerQuoteOf(it)?.media ?? null;
-
-/** What the quest model reads of the live items, as a memo key. A streamed token replaces the
- *  items array but changes only an unfinished block's text, which the quest never reads (it
- *  reads which items exist, a call's status, and whether a block is finished and non-empty;
- *  the reply links also read a Super block's `replyTo` and `replySections`, which change only
- *  when a mark closes or a section gets its first words).
- *  Keying on this keeps the whole-conversation quest pass off the per-token render path. */
-function questItemsKey(items: readonly ChatItem[]): string {
-  return items.map((it) => (
-    it.kind === 'tool' || it.kind === 'compact' ? `${it.id}:${it.status}`
-      : it.kind === 'user' ? it.id
-        : `${it.id}:${it.done ? 1 : 0}${it.text ? 1 : 0}${it.kind === 'text' && it.replyTo ? it.replyTo.join() : ''}${
-          it.kind === 'text' && it.replySections ? `/${it.replySections.map((s) => `${s.at}:${s.refs.join()}`).join(';')}` : ''}`
-  )).join('|');
-}
 
 // ─── Live rail — linked task chip + this conversation's live orchestration bars ─────
 //
@@ -1560,10 +1524,12 @@ export function ChatPane({
   // judge's second visit all depend on what came before, and scrolling must not renumber them.
   // A party is one dispatch batch (see `partyBatches`), drawn as one card where its first call
   // sat. Only Plan and Develop chats are quests; the parties are drawn in every mode.
-  const questKey = questItemsKey(conv.items);
-  // Keyed on `questKey`, not the items array: see `questItemsKey`.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const questEntries = useMemo(() => [...conv.history, ...conv.items], [conv.history, questKey]);
+  // The live items as last read here: the same list until the quest would read a difference, so a
+  // streamed token rebuilds none of what is derived below (`sameQuestItems`).
+  const questLive = useRef(conv.items);
+  if (!sameQuestItems(questLive.current, conv.items)) questLive.current = conv.items;
+  const questItems = questLive.current;
+  const questEntries = useMemo(() => [...conv.history, ...questItems], [conv.history, questItems]);
   // Where a new Claude conversation opens (super-gecmis-kayip): each earlier conversation's first
   // row in the joined history, and the first row after a handoff that ran while this pane watched.
   // An event turn of the conversation before never runs past one.
@@ -1712,7 +1678,7 @@ export function ChatPane({
   );
   /** Quest-map bookkeeping on its own (`dreamcontext goal-live …`): nothing alone, a quiet line
    *  inside a work beat. A goal-live call chained onto real work is not this. */
-  const isQuestOnlyItem = (item: ChatItem): boolean => item.kind === 'tool' && isQuestOnlyCommand(bashCommand(item) ?? undefined);
+  const isQuestOnlyItem = (item: ChatItem): boolean => item.kind === 'tool' && isQuestStep(item);
 
   // ── What a slice RENDERS AS: the two predicates the window and the transcript share ──
   //
@@ -1744,12 +1710,8 @@ export function ChatPane({
     // A headless teammate's Bash call keeps its own row, and the first one of a batch is where
     // its party card goes (just after it). A card cannot sit inside a folded run.
     if (headlessToolUseIds.has(item.toolUseId) || partyByAnchor.has(item.id)) return false;
-    const path = primaryToolPath(item.input);
-    if (path && classifyReference(path).kind === 'board' && item.status !== 'running') return false;
-    if (inBypass) {
-      const command = bashCommand(item);
-      if (command && isGuardedCommand(command)) return false;
-    }
+    if (drawnBoardOf(item)) return false;
+    if (inBypass && guardedCommandOf(item)) return false;
     // Quest-map bookkeeping is a `dreamcontext` call too, but it is not news: it may ride
     // inside a run (as a quiet line) and must never break one. Checked before the rule below,
     // which would otherwise give it a row of its own. `segmentToolRuns` is told it weighs
@@ -1757,7 +1719,7 @@ export function ChatPane({
     if (isQuestOnlyItem(item)) return true;
     // A `dreamcontext present` call is its own row in the plain Chat: the files it put on the
     // right are what the owner looks at.
-    if (!superView && presentRowOf(item)) return false;
+    if (!superView && presentedBy(item)) return false;
     // Every other step folds into one quiet line (`SuperStepsLine`), in the Super view (owner
     // 2026-11-06, draft A) and in the plain Chat (owner 2026-11-28, "bu olabilir"), a
     // dreamcontext call included. The 08-01 rule that gave each dreamcontext call its own row
@@ -1765,7 +1727,7 @@ export function ChatPane({
     // every write by kind ("Task created · Task status → in_review", `stepChanges`). A failed
     // step folds in with the rest (owner 2026-11-14), counted on the chip. Only a member's
     // answer to Super (`super team done`, drawn as a quote) keeps its own place.
-    return teamDoneText(bashCommand(item) ?? undefined) === null;
+    return teamDoneOf(item) === null;
   };
   /** One step is already a line: the quiet line replaces every step card, in every view. */
   const minToolRun = 1;
@@ -2861,13 +2823,13 @@ export function ChatPane({
     // canvas an answer's own `![](x.excalidraw.md)` renders, so "I drew this" and "I
     // edited this" look alike. Only once the call has finished: a board mid-write is
     // half a scene.
-    const path = primaryToolPath(item.input);
-    if (path && classifyReference(path).kind === 'board' && item.status !== 'running') return { draw: 'board', path, parties };
+    const path = drawnBoardOf(item);
+    if (path) return { draw: 'board', path, parties };
     // Under bypass the CLI never asks — so the guarded commands it ran anyway get the
     // receipt a permission card would have been. Only the guarded ones: a notice on every
     // Bash call is noise, and noise is how a real one gets missed.
-    const command = inBypass ? bashCommand(item) : null;
-    return { draw: 'row', parties, guarded: command && isGuardedCommand(command) ? { command, toolName: item.name } : null };
+    const command = inBypass ? guardedCommandOf(item) : null;
+    return { draw: 'row', parties, guarded: command ? { command, toolName: item.name } : null };
   };
 
   /** Parties drawn by this pass, so the ones it never reached can trail (see below). */
@@ -2979,7 +2941,7 @@ export function ChatPane({
     if (item.kind === 'text' && doneRepeats.has(item.id)) return null;
     // `dreamcontext present` in a normal chat: one quiet row, the files themselves on the right.
     if (!superView && item.kind === 'tool') {
-      const presented = presentRowOf(item);
+      const presented = presentedBy(item);
       if (presented) return <PresentRow key={item.id} row={presented} session={session.claudeId} />;
     }
     // The phone says it on the one live line under the chat (`compacting`), never on a card too.
