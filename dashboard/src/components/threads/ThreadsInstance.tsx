@@ -192,11 +192,12 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   // The phone tab reads the whole feed (All, no filter): every place is a slice of it.
   const feedQ = useThreadsFeed(home ? 'all' : sel, home ? EMPTY_FILTERS : effective);
   // Opened on an empty channel with news elsewhere: All, once per opening, and never under his hand.
+  // Not asked of `resumed`: a window mounted already in front (the first open after a restart) has none.
   const allQ = useThreadsFeed('all', EMPTY_FILTERS);
   const landing = useRef<{ epoch: number; until: number | null }>({ epoch: -1, until: null });
   const settle = () => { landing.current.until = 0; };
   useLayoutEffect(() => {
-    if (!shown || !resumed) return;
+    if (!shown) return;
     if (landing.current.epoch !== viewEpoch) landing.current = { epoch: viewEpoch, until: null };
     if (!summary || !allQ.data || openRef) return;
     const { until } = landing.current;
@@ -208,7 +209,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
     }
     settle();
     if (home) setPlace({ kind: 'all' }); else setSel('all');
-  }, [shown, resumed, viewEpoch, summary, allQ.data, sel, place, home, openRef]);
+  }, [shown, viewEpoch, summary, allQ.data, sel, place, home, openRef]);
   const retryFeed = useRetryThreadsFeed();
   const posts = useMemo(() => feedQ.data?.posts ?? [], [feedQ.data]);
   const failed = feedQ.data?.failed ?? [];
