@@ -2,6 +2,14 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.30] - 2026-12-26
+
+Local build: one Approve covers a teammate's whole Slack job, and your Slack team can start from one permission.
+
+- **One Approve, the whole job.** What the same person adds in that Slack thread goes on without another card. A new job, another person or a guest still asks you.
+- **Spending, publishing and deleting still ask.** Inside a job you approved, the known commands for these stop and a card comes. Code an agent writes itself is not seen by this check.
+- **One starting permission for your Slack team.** People & permissions has a new row, Everyone in your Slack team. It is off until you turn it on, and a person's own choice comes before it. Nobody's permission changes with the update.
+
 ## [0.50.29] - 2026-12-25
 
 Local build: Threads no longer asks you for a yes, and after the app's server crashes your chats go on by themselves.
