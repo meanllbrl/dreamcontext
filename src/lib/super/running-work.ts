@@ -4,7 +4,7 @@ import { fastQueueDir, heavySlotQueueDir } from '../heavy-acquire.js';
 import { readTickets } from '../heavy-queue.js';
 import { lastLineOf } from './last-line.js';
 import { childIsLive } from './live.js';
-import { itemWork, msgWork, type MemberWork } from './member-work.js';
+import { itemWork, msgWork, type MemberWork, type WorkRef, type Works } from './member-work.js';
 import { cutGist } from './owed.js';
 import type { SuperState } from './types.js';
 
@@ -56,8 +56,9 @@ let runSource: ((contextRoot: string, member: string) => RunningRow[]) | null = 
 /** A member's thread runs (server/member-runs.ts). */
 export function setMemberRunSource(fn: typeof runSource): void { runSource = fn; }
 
-let turnSource: ((session: string, s: Pick<SuperState, 'queue' | 'owed'>) => MemberWork) | null = null;
-/** The jobs a member's session works on, its turn's and each background task's (member-work.ts, by inbox.ts). */
+let turnSource: ((session: string, s: Pick<SuperState, 'queue' | 'owed'>, now: number) => MemberWork) | null = null;
+/** The jobs a member's session works on: its turn's, each background task's, and those whose result
+ *  waits to be read (member-work.ts, by inbox.ts). */
 export function setRunningTurnSource(fn: typeof turnSource): void { turnSource = fn; }
 
 /** The builder processes waiting in the machine's lines now. Tests inject their own. */
@@ -108,18 +109,21 @@ function memberRows(contextRoot: string, s: RunningSource, member: string, now: 
   const e = s.session ? getChat(s.session) : null;
   const mail = s.queue.filter((q) => (q.kind === 'thread-job' || q.kind === 'request') && words(q));
   if (e && s.session && e.status !== 'gone') {
-    // Every job it is on, each its own row: what its running turn works on, and what a background
-    // task of its own still runs for. A process that only started is on nothing yet.
-    const work = turnSource?.(s.session, s as unknown as Pick<SuperState, 'queue' | 'owed'>) ?? { turn: [], tasks: new Map() };
-    const turn = new Set(e.status === 'working' || e.status === 'asking' ? work.turn : []);
+    // Every job it is on, each its own row: what its running turn works on, what a background task of
+    // its own runs for, and what a task ran for whose result it has not read. A process that only
+    // started is on nothing yet.
+    const work = turnSource?.(s.session, s as unknown as Pick<SuperState, 'queue' | 'owed'>, now) ?? { turn: NO_WORK, tasks: new Map<string, Works>(), unread: [] };
+    const rowsOf = (w: Works): WorkRef[] => workRows(s, mail, w, now);
+    const turn = new Set(e.status === 'working' || e.status === 'asking' ? rowsOf(work.turn) : []);
     const open = openBackground(e, now);
+    const tasks = new Map(open.map((b) => [b.id, rowsOf(work.tasks.get(b.id) ?? NO_WORK)]));
     const inLine = childStep(e, now, queued) === 'queue';
     const carriers = inLine ? queuedTasks(e, open, now) : new Set<string>();
-    for (const ref of new Set([...turn, ...open.flatMap((b) => work.tasks.get(b.id) ?? [])])) {
-      const tasks = open.filter((b) => work.tasks.get(b.id)?.includes(ref));
-      const step = inLine && (carriers.size ? tasks.some((b) => carriers.has(b.id)) : true) ? 'queue' : tasks.length && !turn.has(ref) ? 'background' : undefined;
-      const row = workRow(s, mail, ref, tasks.length > 0, now);
-      if (row) out.push({ ...row, ...(step ? { step } : {}) });
+    for (const ref of new Set([...turn, ...[...tasks.values()].flat(), ...work.unread.flatMap(rowsOf)])) {
+      const its = [...tasks].filter(([, refs]) => refs.includes(ref)).map(([id]) => id);
+      const step = inLine && (carriers.size ? its.some((id) => carriers.has(id)) : true) ? 'queue' : !turn.has(ref) ? 'background' : undefined;
+      const job = jobOf(s, mail, ref, now);
+      if (job?.row) out.push({ ...job.row, ...(step ? { step } : {}) });
     }
   }
   const behind = out[0]?.title;
@@ -130,16 +134,26 @@ function memberRows(contextRoot: string, s: RunningSource, member: string, now: 
   return out;
 }
 
-/** The row of one job. Answered is not finished: its own task still open (`runs`) keeps the row. */
-function workRow(s: RunningSource, mail: RunningSource['queue'], ref: string, runs: boolean, now: number): RunningRow | null {
+const NO_WORK: Works = { own: [], more: [], said: [] };
+
+/** One job as the record holds it: its row, and whether it is still open. None: cancelled, taken
+ *  back, not a job of this member, or not in the record. */
+function jobOf(s: RunningSource, mail: RunningSource['queue'], ref: WorkRef, now: number): { open: boolean; row?: RunningRow } | null {
   const q = mail.find((x) => itemWork(x.id) === ref);
   if (q) {
-    const cancelled = s.queue.some((x) => x.cancels && x.workOrigin === `main:${q.id}`);
-    return q.state === 'delivered' || (q.state === 'done' && runs && !cancelled) ? { key: `msg:${q.id}`, kind: 'message', title: words(q), startedAt: q.createdAt } : null;
+    if ((q.state !== 'delivered' && q.state !== 'done') || s.queue.some((x) => x.cancels && x.workOrigin === `main:${q.id}`)) return null;
+    return { open: q.state === 'delivered', row: { key: `msg:${q.id}`, kind: 'message', title: words(q), startedAt: q.createdAt } };
   }
   const d = (s.owed ?? []).filter((x) => x.kind === 'msg' && msgWork(x.ref) === ref).sort((a, b) => b.at - a.at)[0];
-  if (!d || d.others || d.closed?.by === 'takeback' || now - d.at < TURN_ROW_MS) return null;
-  return { key: `turn:${d.id}`, kind: 'turn', title: cutGist(d.gist, RUNNING_TITLE_MAX), startedAt: d.at };
+  if (!d || d.others || d.closed?.by === 'takeback') return null;
+  return { open: !d.closed, ...(now - d.at < TURN_ROW_MS ? {} : { row: { key: `turn:${d.id}`, kind: 'turn' as const, title: cutGist(d.gist, RUNNING_TITLE_MAX), startedAt: d.at } }) };
+}
+
+/** Which jobs of a turn or a task are rows (`Works`). Answered is not finished: its own jobs stay
+ *  as long as it runs; an answered question beside them does not. */
+function workRows(s: RunningSource, mail: RunningSource['queue'], w: Works, now: number): WorkRef[] {
+  const isOpen = (ref: WorkRef): boolean => jobOf(s, mail, ref, now)?.open === true;
+  return [...new Set([...(w.own.length ? w.own : w.said.slice(0, 1)), ...[...w.said, ...w.more].filter(isOpen)])];
 }
 
 /** The rows without what moves on every reply: a window is told again only when this changes. */

@@ -222,6 +222,11 @@ describe('the nudge, then the owner', () => {
     h.observe({ type: 'result', subtype: 'success', is_error: false });
     expect(await rows()).toEqual([[`msg:${request}`, 'background']]);
     h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+    // Its result is not read yet: the job stays. Read in the turn that end wakes, it is over.
+    expect(await rows()).toEqual([[`msg:${request}`, 'background']]);
+    h.observe({ type: 'assistant', message: { content: [{ type: 'text', text: 'The check passed.' }] } });
+    expect(await rows()).toEqual([[`msg:${request}`, undefined]]);
+    h.observe({ type: 'result' });
     expect(await rows()).toEqual([]);
   });
 

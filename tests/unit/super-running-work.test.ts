@@ -40,7 +40,7 @@ let root: string;
 let home: string;
 const realHome = process.env.HOME;
 /** What the bridge or the pump says of a turn it opened (the whole way: super-member-work.test.ts). */
-const on = (...refs: string[]) => setTurnWork(SUP, refs);
+const on = (...refs: string[]) => setTurnWork(SUP, { own: refs });
 
 const rec = (over: Partial<SuperState> = {}): SuperState => ({
   ...emptySuperState(), session: SUP, enabled: true, member: 'rota',
@@ -143,7 +143,9 @@ describe('a member: its messages and its own turn', () => {
     const owed = [{ id: 'd1', kind: 'msg', ref: 'abc123', seq: 1, at: NOW - 60_000, gist: 'Make the list bigger', nudges: 0, closed: { at: NOW, by: 'mark' } }] as never;
     expect(runningWork(root, rec({ children: {}, owed }))).toMatchObject([{ key: 'turn:d1', step: 'queue' }]);
     h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
-    expect(runningWork(root, rec({ children: {}, owed, queue })).map((r) => r.key)).toEqual(['msg:q2']);
+    // Ended, its result not read yet: still there. No turn ever came to read it: not for ever.
+    expect(runningWork(root, rec({ children: {}, owed, queue })).map((r) => r.key).sort()).toEqual(['msg:q1', 'msg:q2', 'turn:d1']);
+    expect(runningWork(root, rec({ children: {}, owed, queue }), Date.now() + 200_000).map((r) => r.key)).toEqual(['msg:q2']);
   });
 
   it('main\'s own record lists its children only', () => {

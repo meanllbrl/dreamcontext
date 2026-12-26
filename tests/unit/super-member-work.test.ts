@@ -53,13 +53,19 @@ async function verb(sessionId: string, name: string, body: Record<string, unknow
   return out;
 }
 const rota = () => readSuperState(root, 'm:rota');
-/** The rows a minute on: `[his words, step, behind]`, by words. */
-const rows = async () => runningWork(root, await rota(), Date.now() + 2 * TURN_ROW_MS)
+/** The rows half a minute on (a chat message is one only then): `[his words, step, behind]`, by words. */
+const rows = async () => runningWork(root, await rota(), Date.now() + TURN_ROW_MS + 1000)
   .map((r) => [r.title, r.step, ...(r.behind ? [r.behind] : [])]).sort((a, b) => (`${a[0]}` < `${b[0]}` ? -1 : 1));
 
 const roster = () => h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: shells.map((id) => ({ task_id: id, task_type: 'local_bash', description: `npm test ${id}` })) });
 const start = (id: string) => { shells.push(id); roster(); };
 const close = (id: string) => { shells = shells.filter((x) => x !== id); roster(); };
+/** The member's own stop: its call, the CLI's answer, then the roster without the task. */
+const stop = (id: string) => {
+  h.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `stop-${id}`, name: 'TaskStop', input: { task_id: id } }] } });
+  h.observe({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `stop-${id}`, content: `Successfully stopped task: ${id}` }] } });
+  close(id);
+};
 async function endTurn() {
   h.observe({ type: 'result', subtype: 'success', is_error: false });
   superTurnEnded(session);
@@ -154,9 +160,11 @@ describe('a job whose test runs stays on the list, whatever reaches the member n
     await endTurn();
     expect(await rows()).toEqual([['Add Show more', 'background'], [JOB, 'background']]);
     close('b2');
-    expect(await rows()).toEqual([[JOB, 'background']]);
+    // Ended, and its result not read yet.
+    expect(await rows()).toEqual([['Add Show more', 'background'], [JOB, 'background']]);
     wake();
     await endTurn();
+    expect(await rows()).toEqual([[JOB, 'background']]);
     // The first job's own wake is about the first job.
     close('b1');
     wake();
@@ -184,6 +192,131 @@ describe('a job whose test runs stays on the list, whatever reaches the member n
     expect(await rows()).toEqual([[JOB, 'background']]);
     await writeSuper(root, 'm:rota', (s) => { s.queue.push({ id: 'q-cancel-0000001', sessionId: session, kind: 'reply', state: 'done', createdAt: Date.now(), workOrigin: `main:${id}`, cancels: true, text: 'stop' }); });
     expect(await rows()).toEqual([]);
+  });
+});
+
+/**
+ * One rule, in every order: a job is on the list from its test's start until that test ended and
+ * its result was read. `J` is the job, `Q` / `R` his questions, `P` a second job; `~` = its turn is
+ * over and its work still runs or its result still waits. Each order runs twice: the job still
+ * open, and the job already handed back, where only the rule keeps it on the list.
+ */
+const Q = 'How is it going?';
+const R = 'Is it nearly done?';
+const P = 'Add Show more';
+const NAMES: Record<string, string> = { J: JOB, Q, R, P };
+const STEPS: Record<string, () => unknown> = {
+  'test starts': () => start('t1'),
+  'test ends': () => close('t1'),
+  'test restarts': () => start('t2'),
+  'second test ends': () => close('t2'),
+  'member stops the test': () => stop('t1'),
+  'turn ends': () => endTurn(),
+  'wake': () => wake(),
+  'he asks Q': () => he(Q),
+  'he asks R': () => he(R),
+  'he writes Q into the turn': () => he(Q, true),
+  'Q answered': () => answers(Q),
+  'R answered': () => answers(R),
+  'P arrives': () => post(P),
+  'P answered': () => answerThreadJob(root, 'm:rota', REF),
+};
+/** `ifOpen`: the rows when the job is still open and that differs. */
+type Order = [name: string, steps: Array<[step: keyof typeof STEPS & string, rows: string, ifOpen?: string]>];
+const ORDERS: Order[] = [
+  // At its end an open job nobody closed is reminded of (`event=nudge`): a turn about it again.
+  ['ends while idle, read in its own turn, restarted there', [
+    ['test starts', 'J'], ['turn ends', 'J~'], ['test ends', 'J~'], ['wake', 'J'], ['test restarts', 'J'], ['turn ends', 'J~'],
+    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '', 'J']]],
+  ['question, end, restart (all in the turn of his question)', [
+    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['test ends', 'J Q'], ['test restarts', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
+    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['question answered first, then end, then restart', [
+    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['test ends', 'J'], ['test restarts', 'J'], ['turn ends', 'J~'],
+    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['question, restart, end (the new test starts before the old one ends)', [
+    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['test restarts', 'J~ Q'], ['test ends', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
+    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['end, question, restart (his question opens the turn that reads the result)', [
+    ['test starts', 'J'], ['turn ends', 'J~'], ['test ends', 'J~'], ['he asks Q', 'J Q'], ['test restarts', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
+    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['end, restart, question', [
+    ['test starts', 'J'], ['turn ends', 'J~'], ['test ends', 'J~'], ['wake', 'J'], ['test restarts', 'J'], ['turn ends', 'J~'],
+    ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['turn ends', 'J~'], ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['restart, end, question', [
+    ['test starts', 'J'], ['test restarts', 'J'], ['test ends', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
+    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['the member stops the test in the turn of his question and starts it again', [
+    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['member stops the test', 'J Q'], ['test restarts', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
+    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['his question is written into the running turn', [
+    ['test starts', 'J'], ['he writes Q into the turn', 'J Q'], ['test ends', 'J Q'], ['test restarts', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
+    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['two questions, the test ends in the second', [
+    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['turn ends', 'J~'], ['he asks R', 'J~ R'], ['test ends', 'J R'],
+    ['test restarts', 'J R'], ['R answered', 'J'], ['turn ends', 'J~'], ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['the test ends in the turn of a second job and is started again there', [
+    ['test starts', 'J'], ['turn ends', 'J~'], ['P arrives', 'J~ P'], ['test ends', 'J P'], ['test restarts', 'J P'], ['P answered', 'J P'], ['turn ends', 'J~ P~'],
+    ['second test ends', 'J~ P~'], ['wake', 'J P'], ['turn ends', '']]],
+  ['the test ends in his turn and nothing is started again: read there', [
+    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['test ends', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+];
+
+describe('test ends, a question comes, the test is started again: in every order the job keeps its row', () => {
+  const state = async () => (await rows()).map(([title, step]) => `${Object.keys(NAMES).find((k) => NAMES[k] === title) ?? title}${step === 'background' ? '~' : step ?? ''}`).sort().join(' ');
+  for (const handedBack of [false, true]) {
+    it.each(ORDERS)(`${handedBack ? 'handed back' : 'still open'}: %s`, async (_name, steps) => {
+      if (handedBack) await writeSuper(root, 'm:rota', (s) => { for (const q of s.queue) if (q.kind === 'request') { q.state = 'done'; q.doneAt = Date.now(); } });
+      const seen: string[] = [];
+      for (const [step] of steps) { await STEPS[step](); seen.push(`${step}: ${await state()}`); }
+      expect(seen).toEqual(steps.map(([step, want, ifOpen]) => `${step}: ${handedBack ? want : ifOpen ?? want}`));
+    });
+  }
+
+  it('its result was read before he asks, and the job is still open: a restart in his turn is the job\'s', async () => {
+    start('t1');
+    await endTurn();
+    close('t1');
+    wake();
+    await endTurn();
+    // Main's reminder that the job is still open is a turn about it.
+    expect(delivered.at(-1)).toContain('event=nudge');
+    expect(await rows()).toEqual([[JOB, undefined]]);
+    await endTurn();
+    expect(await rows()).toEqual([]);
+    await he(Q);
+    start('t2');
+    await answers(Q);
+    await endTurn();
+    expect((await rows()).map((r) => r[0])).toContain(JOB);
+  });
+
+  it('a server left running is no job\'s work', async () => {
+    shells.push('dev');
+    h.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'dev', task_type: 'local_bash', description: 'Start dev server' }] });
+    await endTurn();
+    expect(await rows()).toEqual([]);
+  });
+
+  it('a child sent a word during his question brings back its own job, not the answered question', async () => {
+    await endTurn();
+    await he('Fix the login');
+    const kid = 'sess-kid-2';
+    noteMadeFor(kid, turnWorkOf(session));
+    await answers('Fix the login');
+    await endTurn();
+    await he(Q);
+    noteMadeFor(kid, turnWorkOf(session));
+    await answers(Q);
+    await endTurn();
+    const n = delivered.length;
+    await writeSuper(root, 'm:rota', (s) => {
+      s.children[kid] = { sessionId: kid, brief: 'Login fix', adopted: false, startedAt: Date.now(), row: 'done', rowAt: Date.now() };
+      s.queue.push({ id: 'q-kid-00000002', sessionId: kid, kind: 'done', state: 'pending', createdAt: Date.now(), text: 'fixed' });
+    });
+    await pumpSuper(root, 'm:rota');
+    await arrived(n);
+    expect(await rows()).toEqual([['Fix the login', undefined]]);
   });
 });
 

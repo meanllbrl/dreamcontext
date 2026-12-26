@@ -42,7 +42,7 @@ import { superRestoreHold } from './restore.js';
 import { sanitizeModel } from '../claude-args.js';
 import { makeRoom } from './room.js';
 import { bringLiveCard, floatLiveChildren } from './live.js';
-import { itemWork, madeFor, memberWorkOf, msgWork, resetMemberWork, resumeTurnWork, setTurnWork, wireMemberWork } from './member-work.js';
+import { itemWork, joinTurnWork, madeFor, memberWorkOf, msgWork, resetMemberWork, resumeTurnWork, setTurnWork, wireMemberWork, worksFor, type Works } from './member-work.js';
 import { runningShape, runningWork, setRunningTurnSource } from './running-work.js';
 import { _resetResuming, isResuming, noteResuming } from './resuming.js';
 import { BACKGROUND_CUT_TEXT, REASK_TEXT, STEP_LEFT_TEXT, addToOutbox, firstPromptsLost, keepQuestionsAcrossRelaunch, keepWorkAcrossRelaunch } from './outbox.js';
@@ -1864,8 +1864,9 @@ export function superOwnerSpoke(sessionId: string, now = Date.now(), told: reado
   // a server's continue or a receipt with what the turn before it was on, his words with themselves.
   const asked = ownWords ? /^\s*\[super answer\] item=([A-Za-z0-9_-]{1,64})/.exec(text)?.[1] : undefined;
   const ref = superOwnerMsgRef(sessionId);
-  if (madeFor(asked).length) setTurnWork(sessionId, madeFor(asked), midTurn);
-  else if (ownWords && !ownerCardNote(text)) setTurnWork(sessionId, ref ? [msgWork(ref)] : [], midTurn);
+  const opens = midTurn ? joinTurnWork : setTurnWork;
+  if (madeFor(asked).length) opens(sessionId, worksFor(madeFor(asked)));
+  else if (ownWords && !ownerCardNote(text)) opens(sessionId, { said: ref ? [msgWork(ref)] : [] });
   else if (!midTurn) resumeTurnWork(sessionId);
   // Written while the super was idle (`midTurn` false: the bridge had no turn in flight): the
   // turn it starts is his, and its end ends the lease. Written into a running turn, it may be
@@ -5487,12 +5488,9 @@ function unseenWork(s: Pick<SuperState, 'queue' | 'owed'>, session: string): str
 }
 
 /** The works a delivered turn is about: every item's own, never the first one's alone. */
-function deliveredWork(s: SuperState, items: readonly SuperQueueItem[], owed: readonly SuperOwed[]): string[] {
+function deliveredWork(s: SuperState, items: readonly SuperQueueItem[], owed: readonly SuperOwed[]): Partial<Works> {
   const of = (q: SuperQueueItem): readonly string[] => {
     if (q.kind === 'request' || q.kind === 'thread-job') return [itemWork(q.id)];
-    // A child's event goes back to what the child was given for, an answer to what its question was about.
-    const known = [...madeFor(q.sessionId), ...madeFor(q.kind === 'reply' ? q.answers : undefined)];
-    if (known.length) return known;
     const origin = turnOriginOf(s, [q]);
     if (isMainWork(origin)) {
       const id = origin.slice('main:'.length);
@@ -5502,11 +5500,19 @@ function deliveredWork(s: SuperState, items: readonly SuperQueueItem[], owed: re
     const ref = q.origin ?? s.children[q.sessionId]?.origin;
     return ref ? [msgWork(ref)] : [];
   };
-  return [...items.flatMap(of), ...owed.filter((d) => d.kind !== 'room').map((d) => msgWork(d.ref))];
+  const works = items.flatMap((q): Works[] => {
+    // A child's event goes back to what the child was given for, an answer to what its question was about.
+    const known = [madeFor(q.sessionId), madeFor(q.kind === 'reply' ? q.answers : undefined)].filter((refs) => refs.length);
+    return q.kind !== 'request' && q.kind !== 'thread-job' && known.length ? known.map(worksFor) : [worksFor(of(q))];
+  });
+  return {
+    own: [...works.flatMap((w) => w.own), ...owed.filter((d) => d.kind !== 'room').map((d) => msgWork(d.ref))],
+    more: works.flatMap((w) => w.more),
+  };
 }
 
 // The member's Agenda says what it works on (running-work.ts).
-setRunningTurnSource((session, s) => memberWorkOf(session, () => unseenWork(s, session)));
+setRunningTurnSource((session, s, now) => memberWorkOf(session, () => unseenWork(s, session), now));
 
 /** Which session the owner is looking at right now (the notch's presence; set at its load). */
 let watchedSession: () => string | null = () => null;
