@@ -161,7 +161,6 @@ function mergeFakes(state: FakeState, projectRoot: string, held: { path: string 
     foreignHeldPaths: () => [],
     gateBranch: () => null,
     openedBySync: () => true,
-    holdTakenBack: () => false,
     heldDiff: () => [],
   };
 }

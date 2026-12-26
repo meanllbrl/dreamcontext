@@ -18,7 +18,7 @@ import { GitSyncError } from './git-errors.js';
 import { foreignHeldPaths, gateBranch, heldDiff, heldOn, heldPaths, keepBytes, pruneKept, holdOldText, holdUnproven, readHeld, recheckHolds, refreshHolds, unproven, type HeldFile, type NewHold } from './held-files.js';
 import { applyDecisions } from './held-settle.js';
 import { carriesMachineLocal, closeSide, dropMachineLocal, landMerge, openSide, settleUnmerged, takeTeamEntries, type Side } from './side-merge.js';
-import { finishUndo, holdTakenBack, openedBySync, undoOldMerge } from './undo-merge.js';
+import { finishUndo, openedBySync, undoOldMerge } from './undo-merge.js';
 import { withSyncRun } from './sync-hold.js';
 import { APP_STEP_LIMIT_MS, extendLease, inFreshScope, logStep, logSync, rethrowBroken, setStage } from './sync-run.js';
 import { sendCommit } from './push-door.js';
@@ -290,7 +290,6 @@ export interface SyncEngineDeps {
   openedBySync: typeof openedBySync;
   undoOldMerge: typeof undoOldMerge;
   finishUndo: typeof finishUndo;
-  holdTakenBack: typeof holdTakenBack;
   /** The merge of one prose file both sides changed (model, else line union, never dropping a side). */
   mergeProse: typeof mergeProse;
   /** Regenerate the files sync derives from brain sources (pattern shims); returns the absolute
@@ -357,7 +356,6 @@ const defaultDeps: SyncEngineDeps = {
   openedBySync,
   undoOldMerge,
   finishUndo,
-  holdTakenBack,
   mergeProse,
 };
 
@@ -945,7 +943,6 @@ function branchWaits(ctx: Ctx, path: string): SyncResult {
 }
 
 function gateHeld(ctx: Ctx, team: string | null): void {
-  if (team && ctx.d.holdTakenBack(ctx.contextRoot, topOf(ctx), ctx.branch, team)) loadHolds(ctx);
   if (ctx.mode === 'full-repo' && ctx.d.holdOldText(ctx.contextRoot, topOf(ctx), ctx.branch, team)) loadHolds(ctx);
   if (!ctx.holds.length || ctx.holds.some((h) => h.unsure)) return;
   const fixed = ctx.d.gateBranch(topOf(ctx), ctx.branch, team, ctx.holds, authorFor(ctx));

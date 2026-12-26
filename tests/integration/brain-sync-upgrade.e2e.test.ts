@@ -358,7 +358,7 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       ['a line typed elsewhere in the file', CLEAN, (): string => `${long('20 (A)')}// typed\n`],
       ['a conflict settled by hand', CODE, (): string => code('20 (A) and 30 (B)')],
       ['the file typed into, and the undo cut after its last step', CLEAN, (): string => `${long('20 (A)')}// typed\n`],
-    ])('%s: the file is held against what the team has now, and sleep sees the right base', async (name, path, typed) => {
+    ])('%s: only what I wrote goes back, what the team took back stays taken back', async (name, path, typed) => {
       const m = await twoMacs({ [CLEAN]: T2, [CODE]: code('10') });
       write(m.a, CLEAN, long('20 (A)'));
       await bothChanged(m, [CODE]);
@@ -374,18 +374,18 @@ describe('an older version\'s open merge is taken back, and made again', () => {
         expect(existsSync(once)).toBe(true);
       }
       expect((await sync(m.b)).action).toBe('pushed');
-      expect([remote(m, path), read(m.b, path)]).toEqual([now, typed()]);
-      const h = held(m.b).find((x) => x.path === path)!;
-      expect(git(m.b, 'cat-file', 'blob', h.baseSha!)).toBe(then);
-      const { drafts } = await prepareHeld(ctx(m.b));
-      await sync(m.b);
-      // The two do not touch: joined by themselves, on what the team has now. The settled conflict: a draft with both.
-      if (path === CLEAN) expect([remote(m, CLEAN), read(m.b, CLEAN)]).toEqual([`${T2}// typed\n`, `${T2}// typed\n`]);
-      else for (const t of ['10, taken back', '20 (A) and 30 (B)']) expect(readFileSync(drafts.find((d) => d.path === path)!.draft, 'utf-8')).toContain(t);
+      if (path === CLEAN) expect([remote(m, path), read(m.b, path)]).toEqual([`${T2}// typed\n`, `${T2}// typed\n`]);
+      else {
+        // A settled conflict cannot be taken apart: asked, with the team's text of then as the base.
+        expect([remote(m, path), read(m.b, path)]).toEqual([now, typed()]);
+        expect(git(m.b, 'cat-file', 'blob', held(m.b).find((x) => x.path === path)!.baseSha!)).toBe(then);
+        const { drafts } = await prepareHeld(ctx(m.b));
+        for (const t of ['10, taken back', '20 (A) and 30 (B)']) expect(readFileSync(drafts.find((d) => d.path === path)!.draft, 'utf-8')).toContain(t);
+      }
       expect([existsSync(undo(m)), quiet(m.b)]).toEqual([false, QUIET]);
     }, 120_000);
 
-    it.each(['the network was away', 'the undo stopped half way'])('%s, I then edit a file the team changed, and the team adds to it: an ordinary merge, their change stays', async (stop) => {
+    it.each(['the network was away', 'the undo stopped half way'])('%s, I then edit a file the team changed, and the team adds to it: their change stays', async (stop) => {
       const m = await twoMacs({ [CLEAN]: T2, 'src/ro/x.ts': '1\n' });
       write(m.a, CLEAN, long('20 (A)')); write(m.a, 'src/ro/x.ts', '2\n');
       await bothChanged(m, [CODE]);
@@ -401,10 +401,58 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       write(m.b, CLEAN, `${read(m.b, CLEAN)}// typed after\n`);
       write(m.a, CLEAN, long('20 (A)').replace('const x5 = 5;', 'const x5 = 5; // later')); await sync(m.a);
       expect((await sync(m.b)).action).toBe('pushed');
-      await prepareHeld(ctx(m.b)); await sync(m.b);
+      const { drafts } = await prepareHeld(ctx(m.b)); await sync(m.b);
+      if (stop.startsWith('the undo')) {
+        // Over my version or over the joined text? Nobody can tell: asked, never taken as my undoing theirs.
+        expect([remote(m, CLEAN), read(m.b, CLEAN)]).toEqual([long('20 (A)').replace('const x5 = 5;', 'const x5 = 5; // later'), `${T2}// typed after\n`]);
+        const draft = readFileSync(drafts.find((d) => d.path === CLEAN)!.draft, 'utf-8');
+        for (const t of ['20 (A)', '// later', '// typed after']) expect(draft).toContain(t);
+        return;
+      }
       const want = `${long('20 (A)').replace('const x5 = 5;', 'const x5 = 5; // later')}// typed after\n`;
       expect([remote(m, CLEAN), read(m.b, CLEAN)]).toEqual([want, want]);
     }, 120_000);
+
+    it('a line typed into that merge, the network away, one of the two places they changed reworded: only that place is asked about', async () => {
+      const typed = (v: string, e: string): string => long(v, e).replace('const x5 = 5;', 'const x5 = 5; // typed');
+      const m = await twoMacs({ [CLEAN]: long('10', 'one') });
+      write(m.a, CLEAN, long('20 (A)', 'two'));
+      await bothChanged(m, [CODE]);
+      openOldMerge(m.b, { hours: 72 });
+      write(m.b, CLEAN, typed('20 (A)', 'two'));
+      renameSync(m.bare, `${m.bare}-away`);
+      try { await sync(m.b).catch(() => null); } finally { renameSync(`${m.bare}-away`, m.bare); }
+      expect(read(m.b, CLEAN)).toBe(typed('10', 'one'));
+      write(m.b, CLEAN, typed('25 (B)', 'one'));
+      write(m.a, CLEAN, long('20 (A)', 'one')); await sync(m.a);
+      expect((await sync(m.b)).action).toBe('pushed');
+      expect(remote(m, CLEAN)).toBe(long('20 (A)', 'one'));
+      expect((await prepareHeld(ctx(m.b))).drafts.find((d) => d.path === CLEAN)!.places).toBe(1);
+    });
+
+    it('I had moved the file and wrote on a line they changed: only that line is mine, the other place follows the team', async () => {
+      const Y = 'src/moved.ts';
+      const m = await twoMacs({ [CLEAN]: long('10', 'one') });
+      git(m.b, 'mv', CLEAN, Y); write(m.a, CLEAN, long('20 (A)', 'two'));
+      await bothChanged(m, [CODE]);
+      openOldMerge(m.b, { hours: 72 });
+      write(m.b, Y, long('20 (A) typed', 'two'));
+      write(m.a, CLEAN, long('10', 'one')); await sync(m.a);
+      expect((await sync(m.b)).action).toBe('pushed');
+      expect([remote(m, Y), read(m.b, Y)]).toEqual([long('20 (A) typed', 'one'), long('20 (A) typed', 'one')]);
+    });
+
+    it('a line of theirs I set back in that merge is my answer, not lost: asked, and sleep keeps it', async () => {
+      const m = await twoMacs({ [CLEAN]: T2, [CODE]: code('10') });
+      write(m.a, CLEAN, long('20 (A)', 'A too'));
+      await bothChanged(m, [CODE]);
+      openOldMerge(m.b, { hours: 72 });
+      write(m.b, CLEAN, `${long('10', 'A too')}// typed\n`);
+      expect((await sync(m.b)).action).toBe('pushed');
+      expect([remote(m, CLEAN), held(m.b).some((h) => h.path === CLEAN)]).toEqual([long('20 (A)', 'A too'), true]);
+      await prepareHeld(ctx(m.b)); await sync(m.b);
+      expect([remote(m, CLEAN), read(m.b, CLEAN)]).toEqual([`${long('10', 'A too')}// typed\n`, `${long('10', 'A too')}// typed\n`]);
+    });
 
     it('nothing typed by me: what the team has now simply comes in', async () => {
       const m = await twoMacs({ [CLEAN]: T2, [CODE]: code('10') });
