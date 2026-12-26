@@ -6,8 +6,9 @@ import { readBrainLocal, readSetupConfig } from './setup-config.js';
 import { resolveBrainSyncEnabled, resolveMode } from './git-sync/brain-repo.js';
 import { tryHoldSync } from './git-sync/sync-hold.js';
 import { RUN_LIMIT_MS, landingJournalPath, processInfo, readSyncLock } from './git-sync/sync-run.js';
-import { readSyncHealth, waitsToSync } from './git-sync/sync-health.js';
-import { closeInboxRows, raiseInboxRow } from './owner-inbox.js';
+import type { WaitingFile } from './git-sync/held-files.js';
+import { readSyncHealth, waitingFiles, waitsToSync } from './git-sync/sync-health.js';
+import { closeInboxRows, listInboxRows, raiseInboxRow, type InboxRow } from './owner-inbox.js';
 import { readLocalJson, updateLocalJson } from './local-store.js';
 import { listVaults, type Vault } from './vaults.js';
 
@@ -36,6 +37,9 @@ import { listVaults, type Vault } from './vaults.js';
  *   place on the next day's try too is stuck: the row becomes one line naming the days and the
  *   place, told once, and the notch lists it from every project (a project he never opens is
  *   never silent, 2026-11-25);
+ * - a file two people changed at the same place is named in the same notice (2026-12-26), as news,
+ *   not as a question: the next sleep joins it, and the row goes with it. Only one that holds a
+ *   secret waits on him;
  * - a failure (network, auth) waits an hour; nothing here ever throws.
  */
 
@@ -69,12 +73,16 @@ interface Pause {
 
 interface AutoSyncRecord {
   pause?: Pause;
+  /** The waiting files he was told about: a row he dismissed comes back only for a new one. */
+  held?: string[];
 }
 
 /** What `brain sync --json` prints. */
 export interface AutoSyncOutcome {
   action: string;
   note: string | null;
+  /** The files that wait for a decision; absent when the sync could not tell. */
+  held?: WaitingFile[];
 }
 
 export interface BrainAutoSyncDeps {
@@ -88,6 +96,8 @@ export interface BrainAutoSyncDeps {
   /** Why this project must wait now (an agent works there), or null when it is free. */
   busy?: (projectRoot: string, name: string) => string | null;
   runSync?: (projectRoot: string) => Promise<AutoSyncOutcome>;
+  /** The files that wait for a decision here (null: unknown). */
+  heldFiles?: (projectRoot: string) => WaitingFile[] | null;
   /** Is the lock the sync met held past its limit? */
   lockStuck?: (projectRoot: string) => boolean;
   /** The job is stopping: end after the project in hand. */
@@ -200,8 +210,8 @@ export function parseOutcome(stdout: string): AutoSyncOutcome | null {
   const lines = stdout.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('{'));
   for (let i = lines.length - 1; i >= 0; i--) {
     try {
-      const v = JSON.parse(lines[i]) as { action?: unknown; note?: unknown };
-      if (typeof v.action === 'string') return { action: v.action, note: typeof v.note === 'string' ? v.note : null };
+      const v = JSON.parse(lines[i]) as { action?: unknown; note?: unknown; held?: unknown };
+      if (typeof v.action === 'string') return { action: v.action, note: typeof v.note === 'string' ? v.note : null, ...(Array.isArray(v.held) ? { held: v.held as WaitingFile[] } : {}) };
     } catch { /* not ours */ }
   }
   return null;
@@ -258,9 +268,11 @@ async function checkProject(
   if (!eligible(root)) {
     // Cloud sync turned off, or the mode changed: a stop it told about is no longer his to settle.
     if (readLocalJson<AutoSyncRecord>(root, RECORD, {}, home).pause) endPause(root, home);
+    tellHeld(root, [], home, now());
     return;
   }
   finishCutSync(root);
+  tellHeld(root, (deps.heldFiles ?? waitingFiles)(root), home, now());
   const last = readBrainLocal(root).lastFullSyncAt ?? 0;
   let pause = readLocalJson<AutoSyncRecord>(root, RECORD, {}, home).pause;
   // Any sync that landed since the stop (his /dream-sync, a sleep, the button) ended it.
@@ -279,6 +291,7 @@ async function checkProject(
   }
   if (!deps.runSync) return;
   const out = await deps.runSync(root);
+  tellHeld(root, out.held, home, now());
   let kind = classifyOutcome(out);
   if (kind === 'again') {
     // A sync at work keeps its lock; one stuck there for a day is told, with who holds it.
@@ -315,6 +328,7 @@ export function noteSyncOutcome(projectRoot: string, out: AutoSyncOutcome, o: { 
   try {
     const home = o.home ?? homedir();
     const at = o.now ?? Date.now();
+    tellHeld(projectRoot, out.held, home, at);
     const kind = classifyOutcome(out);
     if (kind === 'synced') { endPause(projectRoot, home); return; }
     if (at - (readBrainLocal(projectRoot).lastFullSyncAt ?? 0) < AUTO_SYNC_AFTER_MS || !(o.waits ?? hasLocalChanges)(projectRoot)) return;
@@ -337,9 +351,9 @@ function raisePause(root: string, kind: PauseReason, out: AutoSyncOutcome, home:
   const stuck = now() - since >= STUCK_AFTER_MS;
   const stuckTold = samePlace && !!pause!.stuck;
   const next: Pause = { reason: kind, action: out.action, note: out.note, at: now(), told: true, since, ...(stuck ? { stuck: true } : {}) };
-  updateLocalJson<AutoSyncRecord>(root, RECORD, {}, () => ({ pause: next }), home);
+  updateLocalJson<AutoSyncRecord>(root, RECORD, {}, (cur) => ({ ...cur, pause: next }), home);
   if (stuck && !stuckTold) {
-    closeInboxRows(root, (r) => r.kind === BRAIN_SYNC_INBOX_KIND, home);
+    closeInboxRows(root, isPauseRow, home);
     raiseInboxRow(root, {
       kind: BRAIN_SYNC_INBOX_KIND,
       ref: kind,
@@ -351,7 +365,7 @@ function raisePause(root: string, kind: PauseReason, out: AutoSyncOutcome, home:
     }, home, new Date(now()));
   } else if (!told) {
     // A new reason replaces the old row; the same reason is never raised twice.
-    closeInboxRows(root, (r) => r.kind === BRAIN_SYNC_INBOX_KIND, home);
+    closeInboxRows(root, isPauseRow, home);
     raiseInboxRow(root, {
       kind: BRAIN_SYNC_INBOX_KIND,
       ref: kind,
@@ -366,7 +380,47 @@ function raisePause(root: string, kind: PauseReason, out: AutoSyncOutcome, home:
 
 function endPause(root: string, home: string): void {
   if (readLocalJson<AutoSyncRecord>(root, RECORD, {}, home).pause) {
-    updateLocalJson<AutoSyncRecord>(root, RECORD, {}, () => null, home);
+    updateLocalJson<AutoSyncRecord>(root, RECORD, {}, ({ pause: _, ...rest }) => (Object.keys(rest).length ? rest : null), home);
   }
-  closeInboxRows(root, (r) => r.kind === BRAIN_SYNC_INBOX_KIND, home);
+  closeInboxRows(root, isPauseRow, home);
+}
+
+const HELD_REF = 'waiting-files';
+/** The row of a stop; the one that names waiting files lives by its own rule. */
+const isPauseRow = (r: InboxRow): boolean => r.kind === BRAIN_SYNC_INBOX_KIND && r.ref !== HELD_REF;
+const isHeldRow = (r: InboxRow): boolean => r.kind === BRAIN_SYNC_INBOX_KIND && r.ref === HELD_REF;
+
+/** What the notice says about the files that wait, in plain words. */
+export function heldTitle(held: readonly WaitingFile[]): string {
+  const secret = held.filter((h) => h.reason === 'kept-out').length;
+  const rest = held.length - secret;
+  const files = (n: number): string => (n === 1 ? '1 file waits' : `${n} files wait`);
+  return [
+    rest ? `${files(rest)} for the next sleep: a teammate changed the same place as you. Both versions are kept and sleep joins them.` : '',
+    secret ? `${files(secret)} for you: your copy holds something that looks like a key or password, so it was not shared. Take it out and sync again.` : '',
+  ].filter(Boolean).join(' ');
+}
+
+/** Name the waiting files in the sync notice, and take it away once none waits. Undefined or null: unknown, it stays. */
+function tellHeld(root: string, held: readonly WaitingFile[] | null | undefined, home: string, at: number): void {
+  if (!held) return;
+  const files = held.map((h) => h.path).sort();
+  const told = readLocalJson<AutoSyncRecord>(root, RECORD, {}, home).held ?? [];
+  const open = listInboxRows(root, home, new Date(at)).some(isHeldRow);
+  if (!files.length && !told.length && !open) return;
+  if (!files.length) closeInboxRows(root, isHeldRow, home);
+  else if (open || files.some((f) => !told.includes(f))) {
+    raiseInboxRow(root, {
+      kind: BRAIN_SYNC_INBOX_KIND,
+      ref: HELD_REF,
+      agent: null,
+      title: heldTitle(held),
+      detail: JSON.stringify({ reason: HELD_REF, files, onOwner: held.some((h) => h.reason === 'kept-out') }),
+      actions: ['dismiss'],
+      dedupeKey: `${BRAIN_SYNC_INBOX_KIND}:${HELD_REF}`,
+    }, home, new Date(at));
+  }
+  if (files.join('\n') !== told.join('\n')) {
+    updateLocalJson<AutoSyncRecord>(root, RECORD, {}, ({ held: _, ...rest }) => (files.length ? { ...rest, held: files } : Object.keys(rest).length ? rest : null), home);
+  }
 }

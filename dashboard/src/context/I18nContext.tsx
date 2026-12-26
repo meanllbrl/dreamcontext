@@ -3404,6 +3404,12 @@ const translations: Record<string, Record<string, string>> = {
     'brain.resolve.copy': 'Copy command',
     'brain.resolve.copied': 'Copied ✓',
     // Item 4 UI — full-repo code conflict.
+    'brain.held.sleep.one': '1 file waits for the next sleep',
+    'brain.held.sleep.many': '{n} files wait for the next sleep',
+    'brain.held.sleep.hint': 'A teammate changed the same place as you. Both versions are kept and sleep joins them.',
+    'brain.held.secret.one': '1 file was not shared',
+    'brain.held.secret.many': '{n} files were not shared',
+    'brain.held.secret.hint': 'It holds something that looks like a key or password. Take it out and sync again.',
     'brain.code.title': 'A teammate changed the same code',
     'brain.code.hint': 'Resolve the conflict markers in your editor, commit the merge, then sync.',
     'brain.code.more': '+{n} more',

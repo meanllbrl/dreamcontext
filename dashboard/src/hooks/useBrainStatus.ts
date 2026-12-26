@@ -31,6 +31,8 @@ export interface BrainStatus {
   codeConflicts: string[];
   pendingAgentMerge: boolean;
   pulledUpdates: number;
+  /** Files that wait for the next sleep, or (`kept-out`) for the owner to take a secret out. Absent on an older server. */
+  heldFiles?: { path: string; reason: string }[];
 }
 
 /** A classified sync failure with a concrete recovery affordance (never a generic "sync failed"). */

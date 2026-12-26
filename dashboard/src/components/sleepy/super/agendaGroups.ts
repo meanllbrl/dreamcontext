@@ -147,6 +147,15 @@ export interface TodayInput {
   teamToday?: readonly TeamTodayRow[];
 }
 
+/** The files a brain sync row names as waiting (brain-auto-sync.ts `tellHeld`); null: a stopped sync's row. */
+export function syncWaits(row: Pick<OwnerInboxRow, 'detail'>): { files: string[]; onOwner: boolean } | null {
+  try {
+    const d = JSON.parse(row.detail ?? '') as { reason?: unknown; files?: unknown; onOwner?: unknown };
+    if (d.reason !== 'waiting-files' || !Array.isArray(d.files)) return null;
+    return { files: d.files.map((f) => String(f).replace(/^_dream_context\//, '')), onOwner: d.onOwner === true };
+  } catch { return null; }
+}
+
 const inboxAt = (r: OwnerInboxRow): number | null => {
   const t = Date.parse(r.createdAt);
   return Number.isFinite(t) ? t : null;
@@ -189,7 +198,11 @@ export function todayGroups(input: TodayInput): Record<AgendaGroup, AgendaEntry[
     out.earlier.push({ key: r.key, kind: 'line', group: 'earlier', at: time(r), row: r, live: true, fromDay: localDay(r.bornAt ?? r.at) });
   }
   for (const a of input.approvals ?? []) out.waiting.push({ key: a.key, kind: 'approval', group: 'waiting', at: null, approval: a, live: false });
-  for (const r of input.syncRows ?? []) out.waiting.push({ key: r.id, kind: 'sync', group: 'waiting', at: inboxAt(r), inbox: r, live: false });
+  // Files the next sleep joins wait on nobody here: told among what is still open, never in Waiting on you.
+  for (const r of input.syncRows ?? []) {
+    const group: AgendaGroup = syncWaits(r)?.onOwner === false ? 'super' : 'waiting';
+    out[group].push({ key: r.id, kind: 'sync', group, at: inboxAt(r), inbox: r, live: false });
+  }
   for (const r of input.taskRows ?? []) out.waiting.push({ key: r.id, kind: 'task', group: 'waiting', at: inboxAt(r), inbox: r, live: false });
   for (const { item, live } of mergeTodayDone(input.pad, input.routeDone, today)) {
     const r = lineRow(item);

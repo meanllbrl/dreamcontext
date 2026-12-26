@@ -639,3 +639,14 @@ describe('Later and the order of Waiting on you (bekleyen-sonra C6, D1, D3, D4, 
     expect(G.laterOptions(mon).find((x) => x.id === 'week')?.until).toBe(new Date(2026, 11, 7, 9, 0).getTime());
   });
 });
+
+describe('files the next sleep joins (brain sync)', () => {
+  const row = (onOwner: boolean) => [{ id: 's1', kind: 'brain-sync-paused', ref: 'waiting-files', agent: null, title: '1 file waits', actions: ['dismiss'], createdAt: new Date(NOW).toISOString(),
+    detail: JSON.stringify({ reason: 'waiting-files', files: ['_dream_context/knowledge/plan.md'], onOwner }) }] as never;
+  it('are told among what is still open, and wait on him only when one holds a secret', () => {
+    expect(keys(G.todayGroups(input({ syncRows: row(false) })).super)).toContain('s1');
+    expect(keys(G.todayGroups(input({ syncRows: row(false) })).waiting)).not.toContain('s1');
+    expect(keys(G.todayGroups(input({ syncRows: row(true) })).waiting)).toContain('s1');
+    expect(G.syncWaits((row(false) as { detail: string }[])[0])).toEqual({ files: ['knowledge/plan.md'], onOwner: false });
+  });
+});

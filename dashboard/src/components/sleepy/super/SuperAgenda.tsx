@@ -12,7 +12,7 @@ import { requestOpenAgents } from '../../../lib/openAgents';
 import { ownerSlotMounted, showOwnerSlot } from './superJobsStore';
 import type { SuperQueueItem } from '../../../lib/superTypes';
 import {
-  TODAY_GROUPS, aboutRowOf, agendaProgress, askTarget, askVerb, askingCovered, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, jobAskRows, laterOptions, localDay, phoneRowMenu, placeBeside, rowActions, shiftDay, smallEntries, todayGroups,
+  TODAY_GROUPS, aboutRowOf, agendaProgress, askTarget, askVerb, askingCovered, bindJobs, claimsJob, dayGroups, filterEntries, holdOrder, jobAskRows, laterOptions, localDay, phoneRowMenu, placeBeside, rowActions, shiftDay, smallEntries, syncWaits, todayGroups,
   type AgendaEntry, type AgendaFilter, type AgendaGroup, type DayGroup, type RowActions,
   leftWords, onIt,
 } from './agendaGroups';
@@ -585,12 +585,13 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
     }
     if (e.kind === 'sync' && e.inbox) {
       const stuck = syncStuck(e.inbox, now);
-      const line = stuck
+      const waits = syncWaits(e.inbox);
+      const line = waits ? e.inbox.title : stuck
         ? tr(t, syncReason(e.inbox) === 'conflict' ? 'super.agenda.sync.stuck-conflict' : 'super.agenda.sync.stuck', e.inbox.title, { days: String(stuck.days) })
         : tr(t, `super.agenda.sync.${syncReason(e.inbox)}`, e.inbox.title);
       return (
         <AgendaRowView
-          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine ?? (stuck?.place || undefined)}
+          key={e.key} menuOpen={laterMenu?.key === e.key} mark={markQ} entry={e} actions={a} size={size} label={line} line={backLine ?? (waits ? waits.files.join(', ') : stuck?.place || undefined)}
           chips={<span className="super-agenda-chip" data-kind="sync">{tr(t, 'super.agenda.chip.sync', 'Brain sync')}</span>}
           time={rowTime(e.at)} onHover={lh} touch={touchOf(e, a)}
         />
@@ -1074,6 +1075,11 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
       );
     };
     const laterRows = groups.later;
+    // The section starts closed: waiting files are named on its line, so he sees them without opening it.
+    const heldCount = upNext.reduce((n, e) => n + ((e.inbox && syncWaits(e.inbox)?.files.length) || 0), 0);
+    const heldNote = heldCount > 0 && (
+      <span className="today-sec-note" data-testid="today-held">{'· '}{tr(t, heldCount === 1 ? 'brain.held.sleep.one' : 'brain.held.sleep.many', '{n} files wait for the next sleep', { n: String(heldCount) })}</span>
+    );
     const laterNote = laterRows.length > 0 && (
       <span className="today-sec-note" data-testid="today-later-next">{'· '}{tr(t, 'super.today.nextBack', 'next back {time}', { time: fmtBack(laterRows[0].laterUntil ?? now) })}</span>
     );
@@ -1108,7 +1114,7 @@ export function SuperAgenda({ state, look, size: sizeProp, variant = 'full', wid
               {shows('waiting') && counts.waiting > 0 && section('waiting', groupName('waiting'), counts.waiting, <>{withDetail(waitingRows)}{workRows(boundAsking)}{terms?.nWaiting ? terms.waiting : null}</>)}
               {shows('waiting') && undoLine}
               {shows('working') && counts.working > 0 && section('working', memberLook ? tr(t, 'super.today.nowHead', 'Now') : tr(t, 'super.today.filter.working', 'Working'), counts.working, <>{workRows(boundWorking)}{working && loose.length > 0 && <TodayJobs jobs={loose} canOpen={working.canOpen} onOpen={working.onOpen} askOf={(j) => jobAsk(j)} touch={touch} />}{terms?.nWorking ? terms.working : null}</>)}
-              {shows('rest') && upNext.length > 0 && section('super', tr(t, 'super.today.upNext', 'Still open'), upNext.length, withDetail(upNext), memberLook && upNext[0]?.row?.text ? <span className="today-sec-note today-sec-first" data-testid="today-upnext-first">{'· '}{upNext[0].row.text}</span> : undefined)}
+              {shows('rest') && upNext.length > 0 && section('super', tr(t, 'super.today.upNext', 'Still open'), upNext.length, withDetail(upNext), memberLook && upNext[0]?.row?.text ? <span className="today-sec-note today-sec-first" data-testid="today-upnext-first">{'· '}{upNext[0].row.text}</span> : heldNote)}
               {afterWork}
               {shows('rest') && laterRows.length > 0 && section('later', groupName('later'), laterRows.length, withDetail(laterRows), laterNote)}
               {shows('rest') && free.mine.length > 0 && section('mine', groupName('mine'), free.mine.length, withDetail(free.mine))}

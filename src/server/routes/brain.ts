@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { parseJsonBody, sendJson, sendError } from '../middleware.js';
 import { isDesktop } from '../desktop.js';
 import { readSetupConfig, updateSetupConfig, readBrainLocal } from '../../lib/setup-config.js';
+import { waitingFiles } from '../../lib/git-sync/sync-health.js';
 import * as git from '../../lib/git-sync/git.js';
 import {
   resolveMode,
@@ -123,6 +124,8 @@ export async function handleBrainStatus(
     mergeKind,
     codeConflicts,
     pendingAgentMerge: !!local.pendingAgentMerge,
+    // Files two people changed at the same place: the sidebar names them until sleep joins them.
+    heldFiles: mode === 'full-repo' ? waitingFiles(projectRoot) ?? [] : [],
     pulledUpdates: local.pulledUpdates ?? 0,
   });
 }

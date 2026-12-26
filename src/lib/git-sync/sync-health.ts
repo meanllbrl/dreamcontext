@@ -14,7 +14,7 @@ import type { SleepState } from '../../cli/commands/sleep.js';
 import { currentSleepScore } from '../auto-sleep.js';
 import { currentAutoSleepFingerprint } from '../memory-v1/auto-sleep.js';
 import { readConflictReport } from './conflict-report.js';
-import { foreignHeldPaths, heldOn, heldPaths, keptRoot, readHeld, type HeldFile } from './held-files.js';
+import { foreignHeldPaths, heldOn, heldPaths, keptRoot, readHeld, type HeldFile, type WaitingFile } from './held-files.js';
 import { describeHolder, judgeLock, processInfo, readSyncLock, runGit, syncDir } from './sync-run.js';
 
 const READ_LIMIT_MS = 5_000;
@@ -87,6 +87,16 @@ function lockOf(contextRoot: string, now: number): SyncHealth['lock'] {
   const since = l.startedAt ?? l.at;
   const over = l.leaseUntil !== undefined ? now > l.leaseUntil + 60_000 : v.do === 'take-after-look' || !!(v.do === 'refuse' && v.oldApp);
   return { pid: l.pid, ageMs: Math.max(0, now - since), stage: l.stage ?? null, stuck: over, oldApp: v.do === 'refuse' && !!v.oldApp, text: describeHolder(l, now) };
+}
+
+/** The files that wait for a decision on this branch, for a notice. Null: the list cannot be read. */
+export function waitingFiles(projectRoot: string): WaitingFile[] | null {
+  try {
+    const all = readHeld(join(projectRoot, '_dream_context'));
+    if (!all.length) return [];
+    const branch = ask(projectRoot, ['symbolic-ref', '-q', '--short', 'HEAD'])?.trim();
+    return branch ? heldOn(all, branch).map(({ path, reason }) => ({ path, reason })) : null;
+  } catch { return null; }
 }
 
 /** Does anything wait for a sync here (D10)? A held file does not. Null: git did not answer. */

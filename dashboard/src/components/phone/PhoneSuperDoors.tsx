@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../context/I18nContext';
 import type { ApiClient } from '../../api/client';
+import { useOwnerInbox } from '../../hooks/useAgents';
 import { agentFileUrl } from '../../api/client';
 import type { PadStatus, SuperDigestWire, SuperId, SuperStateView } from '../../lib/superTypes';
 import { SuperAgenda, type ThreadPress } from '../sleepy/super/SuperAgenda';
@@ -398,6 +399,9 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onT
     canOpen: () => !!onJob,
     onOpen: (sid: string) => { dismiss(); onJob?.(sid); },
   }), [jobs, onJob, dismiss]);
+  // The brain sync's own rows (a file that waits, a sync that stopped), as on the Mac's Today: main's sheet only.
+  const inboxRows = useOwnerInbox().data;
+  const syncRows = useMemo(() => (scorecard === undefined ? [] : (inboxRows ?? []).filter((r) => r.kind === 'brain-sync-paused')), [inboxRows, scorecard]);
   if (!input) return <p className="pg-super-empty" data-testid="phone-agenda-empty">{t('super.phoneAgenda.empty')}</p>;
   return (
     <div className="pg-super-agenda" data-testid="phone-agenda">
@@ -411,6 +415,7 @@ function AgendaTab({ input, jobs, onJob, onPadStatus, onLater, onWriteAbout, onT
         touch
         filter={false}
         working={working}
+        syncRows={syncRows}
         ctl={ctl}
         {...(scorecard !== undefined ? (scoreOpen
           ? { only: <SuperScoreInPlace name={scorecard} phone onBack={() => setScoreOpen(false)} /> }

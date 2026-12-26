@@ -784,7 +784,7 @@ Sync the WHOLE brain (`_dream_context/`) — tasks, knowledge, features, sleep s
 | `brain enable` | Turn cloud sync ON — sync the WHOLE project (code + `.claude/` + `_dream_context/`) to its GitHub `origin` on the current branch (`full-repo`). Needs a GitHub `origin`. |
 | `brain disable` | Turn cloud sync OFF — revert to `in-tree` (the brain is still committed locally, never pushed). |
 | `brain sync` | Fetch → semantic-merge-on-conflict → commit → push (or, in `in-tree` mode, commit-only — never auto-pushes). `--pull-only` (take team content in, never push), `--push-only`, `--strict` (WARN scrub hits block too), `--resume` / `--continue` (only for a merge an older version left open). |
-| `brain held list` | Files two people changed at the same place: held here until the next sleep joins them. |
+| `brain held list` | Files two people changed at the same place: held here until the next sleep joins them. `brain sync --json` names them too (`held`: path and reason), and the app's sync notice shows them. |
 | `brain held show <id>` / `brain held settle <id> (--draft \| --take mine\|team\|team-2) --how "<one line>"` | The sleep agent's: the places in question of one draft, and settling it (refused while a marker, broken JSON or a lost side is in it; `team-2`: that one of several team versions, as the draft numbers them). |
 | `brain scrub` | Dry-run the secrets/absolute-path scrub gate against the current staged tree. |
 | `brain adopt` | Make THIS folder the brain's home for outward syncs, after you moved the project on purpose (a copy never syncs on its own). |

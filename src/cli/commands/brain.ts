@@ -194,7 +194,7 @@ export function registerBrainCommand(program: Command): void {
     .option('--continue', 'Commit an open team merge an older version left and you resolved')
     .option('--resume', 'Take up a team merge an older version backed out')
     .option('--headless', 'Nobody watches (the desktop app\'s background sync). Every sync behaves the same: what two people changed at the same place is held for the next sleep')
-    .option('--json', 'One JSON line instead of text: {"action","note"} (the desktop server\'s background sync reads it)')
+    .option('--json', 'One JSON line instead of text: {"action","note","held"} (the desktop server\'s background sync reads it)')
     .action(async (opts: { pullOnly?: boolean; pushOnly?: boolean; strict?: boolean; continue?: boolean; resume?: boolean; json?: boolean; headless?: boolean }) => {
       if (opts.continue && opts.resume) {
         error('--continue and --resume are mutually exclusive.');
@@ -219,7 +219,7 @@ export function registerBrainCommand(program: Command): void {
           continue: opts.continue,
           resume: opts.resume,
         });
-        if (opts.json) console.log(JSON.stringify({ action: result.action, note: jsonNote(result) }));
+        if (opts.json) console.log(JSON.stringify({ action: result.action, note: jsonNote(result), ...(result.heldFiles ? { held: result.heldFiles } : {}) }));
         else renderBrainSyncResult(result);
         if (result.action === 'invalid-flag' || result.action === 'blocked-scrub' || result.action === 'app-data-held' || result.action === 'session-files-held') process.exitCode = 1;
       } catch (err) {

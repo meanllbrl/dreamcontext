@@ -610,6 +610,18 @@ describe('git-sync/semantic-merge — whiteboard-md', () => {
     expect(back.group).toBeUndefined();
   });
 
+  it('two items added to one board: both are in the file, so nothing is said to be left out; one item changed twice is', () => {
+    const cwd = makeCwd();
+    const at = 'whiteboards/b/b.excalidraw.md';
+    mkdirSync(join(cwd, 'whiteboards', 'b'), { recursive: true });
+    const one = wbEl('a', 1, 'a0');
+    setFixture(at, { base: wbDoc([one]), ours: wbDoc([one, wbEl('mine', 1, 'a1')]), theirs: wbDoc([one, wbEl('team', 1, 'a1')]) });
+    expect(resolveConflicts(cwd, [at]).leftOut).toEqual([]);
+    expect(parseWhiteboard(readFileSync(join(cwd, at), 'utf-8')).elements.map((e) => e.id)).toEqual(['a', 'mine', 'team']);
+    setFixture(at, { base: wbDoc([one]), ours: wbDoc([wbEl('a', 2, 'a0', { x: 5 })]), theirs: wbDoc([wbEl('a', 3, 'a0', { x: 9 })]) });
+    expect(resolveConflicts(cwd, [at]).leftOut.map((l) => l.side)).toEqual(['mine']);
+  });
+
   it('resolveConflicts writes the merged board and marks it resolved; a corrupt one is deferred to the agent', () => {
     const cwd = makeCwd();
     mkdirSync(join(cwd, 'whiteboards', 'b'), { recursive: true });

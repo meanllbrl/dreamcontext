@@ -209,6 +209,9 @@ export function dropHeld(contextRoot: string, rec: HeldFile, now = new Date(), o
 export const textsOf = (h: Pick<HeldFile, 'mineSha' | 'texts'>): string[] => h.texts ?? (h.mineSha === null ? [] : [h.mineSha]);
 
 /** The holds that count on `branch`: on any other branch a held path is an ordinary file. */
+/** A held file as every notice names it. */
+export type WaitingFile = Pick<HeldFile, 'path' | 'reason'>;
+
 export function heldOn(held: readonly HeldFile[], branch: string | null): HeldFile[] {
   return branch === null ? [] : held.filter((h) => h.branch === branch);
 }
