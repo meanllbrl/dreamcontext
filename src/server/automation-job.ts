@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { runAutomation, type RunOptions, type RunOutcome } from '../lib/automations/runner.js';
 import { enqueueFire } from '../lib/automations/queue.js';
@@ -770,12 +770,29 @@ const waitingDir = (contextRoot: string, slug: string): string => dirname(lockPa
 const waitingPath = (contextRoot: string, slug: string, entryId: string): string =>
   join(waitingDir(contextRoot, slug), `.${slug}.reply-${entryId}.run.json`);
 
+/** Written whole under another name, then renamed: a server that dies here leaves no half file. */
 function keepWaiting(contextRoot: string, slug: string, opts: WaitingReply): void {
+  const tmp = join(waitingDir(contextRoot, slug), `.${slug}.reply-${opts.entryId}.${process.pid}.run.json.tmp`);
   try {
     const { runId, text, entryId, board, override, noAnswer } = opts;
     mkdirSync(waitingDir(contextRoot, slug), { recursive: true });
-    writeFileSync(waitingPath(contextRoot, slug, entryId), JSON.stringify({ runId, text, entryId, board, override, noAnswer, by: thisServer() }), { encoding: 'utf-8', mode: 0o600 });
-  } catch { /* the reply still goes; only a restart would lose its place */ }
+    writeFileSync(tmp, JSON.stringify({ runId, text, entryId, board, override, noAnswer, by: thisServer() }), { encoding: 'utf-8', mode: 0o600 });
+    renameSync(tmp, waitingPath(contextRoot, slug, entryId));
+  } catch {
+    // The reply still goes; only a restart would lose its place.
+    try { rmSync(tmp, { force: true }); } catch { /* nothing reads it */ }
+  }
+}
+
+/** The kept reply of this entry, or null when there is none that can be sent (no file, or one that
+ *  cannot be read or is not whole): only a readable one is still on its way. */
+function readWaiting(contextRoot: string, slug: string, entryId: string): (WaitingReply & { by?: WaitingHolder }) | null {
+  try {
+    const path = waitingPath(contextRoot, slug, entryId);
+    if (!lstatSync(path).isFile()) return null;
+    const kept = JSON.parse(readFileSync(path, 'utf-8')) as WaitingReply & { by?: WaitingHolder };
+    return typeof kept.runId === 'string' && typeof kept.text === 'string' && kept.entryId === entryId ? kept : null;
+  } catch { return null; }
 }
 
 function dropWaiting(contextRoot: string, slug: string, entryId: string): boolean {
@@ -795,15 +812,9 @@ export function resumeWaitingReplies(contextRoot: string, opts: { processStarted
       const entryId = name.slice(prefix.length, -'.run.json'.length);
       const at = entryIdMs(entryId);
       if (!Number.isFinite(at) || at >= cutoff || holdsReply(entryId)) continue;
-      let kept: WaitingReply & { by?: WaitingHolder };
-      try {
-        const path = waitingPath(contextRoot, slug, entryId);
-        if (!lstatSync(path).isFile()) continue;
-        kept = JSON.parse(readFileSync(path, 'utf-8')) as WaitingReply & { by?: WaitingHolder };
-      } catch { continue; }
-      if (heldElsewhere(kept.by)) continue;
+      const kept = readWaiting(contextRoot, slug, entryId);
+      if (!kept || heldElsewhere(kept.by)) continue;
       if (!dropWaiting(contextRoot, slug, entryId)) continue;
-      if (typeof kept.runId !== 'string' || typeof kept.text !== 'string' || kept.entryId !== entryId) continue;
       const { by: _by, ...again } = kept;
       startAutomationReplyJob(contextRoot, slug, { ...again, ...(opts.home ? { home: opts.home } : {}), ...(opts.lockPollMs ? { lockPollMs: opts.lockPollMs } : {}) });
       n += 1;
@@ -868,7 +879,7 @@ async function doReconcileReplyThreads(
     const byId = new Set(entries.map((e) => e.id));
     for (const entry of entries) {
       // Still on its way, here or in another server that is open: its own job closes it.
-      if (entry.kind !== 'user' || holdsReply(entry.id) || existsSync(waitingPath(contextRoot, manifest.slug, entry.id))) continue;
+      if (entry.kind !== 'user' || holdsReply(entry.id) || readWaiting(contextRoot, manifest.slug, entry.id)) continue;
       // Only a PREVIOUS process can have orphaned it — see PROCESS_STARTED_AT.
       const at = entryIdMs(entry.id);
       if (!Number.isFinite(at) || at >= cutoff) continue;
@@ -879,6 +890,8 @@ async function doReconcileReplyThreads(
         (e) => e.runId === entry.runId && e.kind !== 'user' && e.id > entry.id,
       );
       if (answered) continue;
+      // A kept reply nobody could read goes with it: closed here, it is never sent later.
+      dropWaiting(contextRoot, manifest.slug, entry.id);
       try {
         appendThreadEntry(contextRoot, manifest.slug, {
           id: `${entry.id}~r`,

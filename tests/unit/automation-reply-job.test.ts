@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { processStart } from '../../src/lib/agents/scorecard.js';
 import { tmpdir } from 'node:os';
@@ -351,6 +351,37 @@ describe('reconciliation closes what a previous process left open', () => {
     expect(readThread(contextRoot, 'digest').filter((e) => e.kind === 'user')).toHaveLength(1);
     for (const s of stop) s();
     for (const j of old) await settled(j.id);
+  });
+
+  it.each([['cut in the middle', '{"runId":"2026-09-22T09:00:00.000Z","te'], ['empty', ''], ['not a reply', '{"entryId":"x"}']])(
+    'a kept reply that cannot be read (%s) is not on its way: the thread gets its closing line', async (_name, content) => {
+      const entryId = oldUserEntry('digest');
+      const file = join(dirname(lockPathFor(contextRoot, 'digest')), `.digest.reply-${entryId}.run.json`);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, content);
+      await reconcileReplyThreads(contextRoot, { processStartedAt: PROCESS_STARTED_AT });
+      expect(readThread(contextRoot, 'digest').filter((e) => e.id === `${entryId}~r`)).toHaveLength(1);
+      expect(resumeWithMessage).not.toHaveBeenCalled();
+      expect(existsSync(file)).toBe(false);
+    });
+
+  it('a reply is kept whole or not at all: it is written beside and renamed', async () => {
+    const entryId = seedUserEntry('digest');
+    const dir = dirname(lockPathFor(contextRoot, 'digest'));
+    const file = join(dir, `.digest.reply-${entryId}.run.json`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, 'the earlier one');
+    const before = statSync(file).ino;
+    let done: (() => void) | undefined;
+    resumeWithMessage.mockImplementation(() => new Promise((r) => { done = () => r({ status: 'ok', error: null, result: 'ok' }); }));
+    const job = startAutomationReplyJob(contextRoot, 'digest', { runId: RUN, text: 'what changed?', entryId, home });
+    // Another file took its name (a rename), never the same one written over; no temp file stays.
+    expect(statSync(file).ino).not.toBe(before);
+    expect(JSON.parse(readFileSync(file, 'utf-8'))).toMatchObject({ entryId, text: 'what changed?' });
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+    await vi.waitFor(() => expect(done).toBeTypeOf('function'));
+    done?.();
+    await settled(job.id);
   });
 
   it('two concurrent calls in one process share one reconcile', async () => {
