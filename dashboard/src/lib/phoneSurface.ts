@@ -423,6 +423,13 @@ export function isMacPhoneSurface(): boolean {
   return surfaceFlag() === 'mac';
 }
 
+/** Did the server itself answer? On the phone the tunnel's edge answers for a Mac it cannot reach
+ *  with one of these and without the Mac's header (the service worker's `swDecide` rule). */
+export function serverAnswered(res: Response): boolean {
+  if (!isMacPhoneSurface() || res.headers.get('X-Dreamcontext-Surface') === 'mac') return true;
+  return ![404, 502, 503, 504, 530].includes(res.status);
+}
+
 /** The phone surface (today: Mac mode's phone listener). */
 export function isPhoneSurface(): boolean {
   return isMacPhoneSurface();

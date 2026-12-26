@@ -97,8 +97,8 @@ describe('roster helpers', () => {
 
 describe('agentPhotoUrl', () => {
   it('reads the AGENTS route, with the vault and the cache buster in the query', () => {
-    expect(agentPhotoUrl('Kitap Ağacı', 'researcher', 3)).toBe('/api/agents/researcher/photo?vault=Kitap+A%C4%9Fac%C4%B1&v=3');
-    expect(agentPhotoUrl(null, 'researcher')).toBe('/api/agents/researcher/photo');
+    expect(agentPhotoUrl('Kitap Ağacı', 'researcher', 3)).toBe('/api/agents/researcher/photo?vault=Kitap+A%C4%9Fac%C4%B1&v=3&thumb=256');
+    expect(agentPhotoUrl(null, 'researcher')).toBe('/api/agents/researcher/photo?thumb=256');
   });
 });
 

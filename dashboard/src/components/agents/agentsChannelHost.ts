@@ -3,6 +3,7 @@ import { useI18n } from '../../context/I18nContext';
 import type { ComposerHost, ComposerHostModel } from '../sleepy/chat/composerHost';
 import type { PeerMention } from '../../lib/agentComposer';
 import { automationPhotoUrl } from '../../api/client';
+import { photoVersionFor } from './photoVersions';
 import { dropScratch } from '../sleepy/chat/composerScratch';
 import { carryPendingVoice } from '../../lib/voice/pendingVoice';
 import { mentionedIn, withoutMention, type ComposerAgent } from '../../lib/agentChannelMention';
@@ -40,7 +41,7 @@ export function agentMention(a: ComposerAgent, vault: string | null): PeerMentio
     // The picker matches the agent's NAME as well as its slug: "@deep" is how a person reaches
     // "Deep researcher", whose slug may be anything.
     aliases: [a.title],
-    ...(a.hasPhoto ? { logoUrl: automationPhotoUrl(vault, a.slug) } : {}),
+    ...(a.hasPhoto ? { logoUrl: automationPhotoUrl(vault, a.slug, photoVersionFor(vault, 'automation', a.slug)) } : {}),
   };
 }
 

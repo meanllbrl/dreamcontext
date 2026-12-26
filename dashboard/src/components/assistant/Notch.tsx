@@ -1808,7 +1808,7 @@ export function Notch() {
           {inbox.running.length > 0 && (
             <span className="dc-notch__agents" aria-hidden="true">
               {inbox.running.slice(0, 3).map((r) => (
-                <AgentAvatar key={`${r.vault}::${r.slug}`} vault={r.vault} slug={r.slug} title={r.title} hasPhoto={r.hasPhoto} size={18} working />
+                <AgentAvatar key={`${r.vault}::${r.slug}`} vault={r.vault} slug={r.slug} title={r.title} hasPhoto={r.hasPhoto} photoVersion={r.photoVersion} size={18} working />
               ))}
             </span>
           )}

@@ -175,7 +175,7 @@ export const NotchPeek = forwardRef<HTMLDivElement, {
       {item.kind === 'post' && (
         <>
           <div className="dc-peek__agent">
-            <AgentAvatar vault={item.post.vault} slug={item.post.slug} title={item.post.title} hasPhoto={item.post.hasPhoto} size={24} />
+            <AgentAvatar vault={item.post.vault} slug={item.post.slug} title={item.post.title} hasPhoto={item.post.hasPhoto} photoVersion={item.post.photoVersion} size={24} />
             <p className="dc-peek__line"><strong>{item.post.title}</strong><span className="dc-peek__brief"> · {item.post.vault}</span></p>
           </div>
           {item.post.text && <p className="dc-peek__text">{item.post.text}</p>}
@@ -188,7 +188,7 @@ export const NotchPeek = forwardRef<HTMLDivElement, {
       )}
       {item.kind === 'started' && (
         <button type="button" className="dc-peek__agent dc-peek__agent--button" onClick={() => { openAutomation(item.run.vault, item.run.slug); onDone(); }}>
-          <AgentAvatar vault={item.run.vault} slug={item.run.slug} title={item.run.title} hasPhoto={item.run.hasPhoto} size={24} working />
+          <AgentAvatar vault={item.run.vault} slug={item.run.slug} title={item.run.title} hasPhoto={item.run.hasPhoto} photoVersion={item.run.photoVersion} size={24} working />
           <span className="dc-peek__line"><strong>{item.run.title}</strong> started<span className="dc-peek__brief"> · {item.run.vault}</span></span>
         </button>
       )}
@@ -199,7 +199,7 @@ export const NotchPeek = forwardRef<HTMLDivElement, {
             <div className="dc-peek__running" aria-label="AI Team, working now">
               {item.running.slice(0, 5).map((r) => (
                 <button key={`${r.vault}::${r.slug}`} type="button" className="dc-peek__run" title={`${r.title} · ${r.vault}`} onClick={() => openAutomation(r.vault, r.slug)}>
-                  <AgentAvatar vault={r.vault} slug={r.slug} title={r.title} hasPhoto={r.hasPhoto} size={22} working />
+                  <AgentAvatar vault={r.vault} slug={r.slug} title={r.title} hasPhoto={r.hasPhoto} photoVersion={r.photoVersion} size={22} working />
                 </button>
               ))}
               <span className="dc-peek__brief">{item.running.length === 1 ? `${item.running[0].title} is working` : `${item.running.length} teammates working`}</span>

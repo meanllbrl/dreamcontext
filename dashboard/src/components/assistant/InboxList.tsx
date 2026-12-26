@@ -1,8 +1,9 @@
+import { AgentAvatar as Face } from '../agents/AgentAvatar';
 import { AppIcon } from './AppIcon';
 import { useEffect, useState } from 'react';
 import { buildAppLink, routeAppLink } from '../../lib/appLink';
 import {
-  accountLine, ago, automationPhotoUrl, openAppWindow,
+  accountLine, ago, openAppWindow,
   type AppNotice, type AutomationPost, type FinishedNotice, type InboxNotice, type OwnerTaskRow, type RunningAutomation,
 } from './notchModel';
 
@@ -48,17 +49,14 @@ export const markPostSeen = (p: Pick<AutomationPost, 'vault' | 'slug' | 'newestI
 export const muteAutomation = (vault: string, slug: string, muted: boolean) =>
   post('/api/assistant/inbox/mute', { vault, slug, muted });
 
-/** An automation's photo, or its initial when it has none (the route 404s). */
-export function AgentAvatar({ vault, slug, title, hasPhoto, size = 28, working = false }: {
-  vault: string; slug: string; title: string; hasPhoto: boolean; size?: number; working?: boolean;
+/** A routine's face on the notch: the app's one face (its photo or its figure), round, with the
+ *  ring that turns while it works. */
+export function AgentAvatar({ size = 28, working = false, photoVersion, ...face }: {
+  vault: string; slug: string; title: string; hasPhoto: boolean; photoVersion?: string; size?: number; working?: boolean;
 }) {
-  const [failed, setFailed] = useState(false);
-  const initial = (title || slug).trim().slice(0, 1).toUpperCase();
   return (
     <span className={`dc-agent-avatar${working ? ' is-working' : ''}`} style={{ width: size, height: size }} aria-hidden>
-      {hasPhoto && !failed
-        ? <img src={automationPhotoUrl(vault, slug)} alt="" onError={() => setFailed(true)} />
-        : <span className="dc-agent-avatar__initial">{initial}</span>}
+      <Face {...face} version={photoVersion} size={size} />
     </span>
   );
 }
@@ -138,7 +136,7 @@ function PostRow({ p, onGone, now }: { p: AutomationPost; onGone: (key: string) 
         onClick={() => { openAutomation(p.vault, p.slug); void markPostSeen(p); onGone(p.key); }}
         title={`Open ${p.title} in ${p.vault}`}
       >
-        <AgentAvatar vault={p.vault} slug={p.slug} title={p.title} hasPhoto={p.hasPhoto} />
+        <AgentAvatar vault={p.vault} slug={p.slug} title={p.title} hasPhoto={p.hasPhoto} photoVersion={p.photoVersion} />
         <span className="dc-inbox__body">
           <span className="dc-inbox__head">
             <strong>{p.title}</strong><span className="dc-inbox__where"> · {p.vault}</span>
@@ -165,7 +163,7 @@ function RunningRow({ r, now }: { r: RunningAutomation; now: number }) {
   return (
     <li className="dc-inbox__row" data-kind="running">
       <button type="button" className="dc-inbox__main" onClick={() => openAutomation(r.vault, r.slug)} title={`Open ${r.title} in ${r.vault}`}>
-        <AgentAvatar vault={r.vault} slug={r.slug} title={r.title} hasPhoto={r.hasPhoto} working />
+        <AgentAvatar vault={r.vault} slug={r.slug} title={r.title} hasPhoto={r.hasPhoto} photoVersion={r.photoVersion} working />
         <span className="dc-inbox__body">
           <span className="dc-inbox__head"><strong>{r.title}</strong><span className="dc-inbox__where"> · {r.vault}</span><span className="dc-inbox__ago">{ago(r.since, now)}</span></span>
           <span className="dc-inbox__sub">working…</span>

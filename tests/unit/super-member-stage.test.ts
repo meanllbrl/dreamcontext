@@ -79,7 +79,7 @@ describe('ensureSuperSession(session, superId)', () => {
     expect(member).not.toMatch(/setPanes/);
   });
   it('a tab holding the Super\'s conversation that is no Super pane (a plain tab a link opened, parked or dormant) goes, and the Super pane opens: never a blank stage (owner 2026-11-16, Ege)', () => {
-    expect(ensure).toMatch(/if \(open\.mode === 'super' && live && live\.kind === 'chat'\) \{\s*if \(superId === MAIN_SUPER\) takeOverHeld\(live as ChatSession\);\s*return live as ChatSession;/);
+    expect(ensure).toMatch(/if \(open\.mode === 'super' && live && live\.kind === 'chat'\) \{\s*takeOverHeld\(live as ChatSession, superId === MAIN_SUPER \? undefined : superId\);\s*return live as ChatSession;/);
     const heal = ensure.slice(ensure.indexOf("if (open.mode === 'super'"), ensure.indexOf('const member = memberOf(superId);'));
     expect(heal).toMatch(/dropStrayTabOfSuper\(open\.id\);/);
     // Falls through to the spawn below: the old "return null" for a non-live tab is gone.

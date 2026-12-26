@@ -87,6 +87,20 @@ export function swCachesAsset(method: string, url: string, origin: string): bool
   return /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2?|svg|png|webp|jpe?g|avif)$/.test(u.pathname);
 }
 
+/** The AI Team's faces the phone has seen (owner 2026-12-26): iOS drops a Home Screen app's HTTP
+ *  cache between launches, so an address the Mac calls immutable is kept here, on this phone only. */
+export const PHOTO_CACHE = 'dc-hf-photos';
+export const PHOTO_CACHE_MAX = 200;
+
+/** Pure: a member photo's versioned address (`v=`), which the SW may serve cache-first. Self-contained:
+ *  embedded verbatim into the SW. */
+export function swCachesPhoto(method: string, url: string, origin: string): boolean {
+  if (method !== 'GET') return false;
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  return u.origin === origin && !!u.searchParams.get('v') && /^\/api\/(?:agents|automations)\/[a-z0-9-]+\/photo$/.test(u.pathname);
+}
+
 /** The kept app shell's cache (telefon-premium-cita W5): the SPA's index.html as the Mac last
  *  served it, plus the last landing (`/?vault=<name>`). Unversioned: each open refreshes it. */
 export const SHELL_CACHE = 'dc-hf-shell';
@@ -188,6 +202,9 @@ const intercepts = (${swIntercepts.toString()});
 const landingUrl = (${swLandingUrl.toString()});
 const noticeIcon = (${swNoticeIcon.toString()});
 const cachesAsset = (${swCachesAsset.toString()});
+const cachesPhoto = (${swCachesPhoto.toString()});
+const PHOTOS = ${JSON.stringify(PHOTO_CACHE)};
+const PHOTO_MAX = ${JSON.stringify(PHOTO_CACHE_MAX)};
 const ASSETS = ${JSON.stringify(ASSET_CACHE)};
 const ASSET_MAX = ${JSON.stringify(ASSET_CACHE_MAX)};
 const shellRoute = (${swShellRoute.toString()});
@@ -435,6 +452,7 @@ async function revalidate(url, clientId) {
   if (res && res.headers.get(SURFACE) === 'mac') {
     // The Mac answered something else (its sign-in page): the kept shell is no longer the app.
     await caches.delete(SHELL);
+    await caches.delete(PHOTOS);
     const w = await windowFor(clientId);
     if (w) { try { await w.navigate(url); } catch {} }
   }
@@ -500,6 +518,22 @@ async function asset(request) {
   return res;
 }
 
+// A member's photo at a versioned address: this phone's copy, else the Mac's, kept only when the Mac
+// itself says the address never changes.
+async function photo(request) {
+  const cache = await caches.open(PHOTOS);
+  const hit = await cache.match(request.url);
+  if (hit) return hit;
+  const res = await fetch(request);
+  if (res && res.status === 200 && res.headers.get(SURFACE) === 'mac' && (res.headers.get('Cache-Control') || '').indexOf('immutable') >= 0) {
+    cache.put(request.url, res.clone()).then(async () => {
+      const keys = await cache.keys();
+      for (let i = 0; i < keys.length - PHOTO_MAX; i++) await cache.delete(keys[i]);
+    }).catch(() => {});
+  }
+  return res;
+}
+
 // The page (a window of this origin only) asks: keep the shell of the open it is on (the first
 // open after sign-in goes to the network, the SW keeps it here), or forget it (its entry failed to
 // load twice: the next navigation goes to the network as on a fresh install).
@@ -548,7 +582,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key !== CACHE && key !== ASSETS && key !== SHELL) await caches.delete(key);
+    for (const key of await caches.keys()) if (key !== CACHE && key !== ASSETS && key !== SHELL && key !== PHOTOS) await caches.delete(key);
     try { if (self.registration && self.registration.navigationPreload) await self.registration.navigationPreload.enable(); } catch {}
     await self.clients.claim();
   })());
@@ -557,6 +591,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const r = event.request;
   if (cachesAsset(r.method || 'GET', r.url, self.location.origin)) { event.respondWith(asset(r)); return; }
+  if (cachesPhoto(r.method || 'GET', r.url, self.location.origin)) { event.respondWith(photo(r)); return; }
   if (!intercepts(r.mode, r.url, self.location.origin)) {
     // A navigation left to the browser: let its preload settle rather than be cancelled.
     if (r.mode === 'navigate' && event.preloadResponse) event.waitUntil(event.preloadResponse.catch(() => {}));

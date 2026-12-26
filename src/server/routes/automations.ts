@@ -4,6 +4,7 @@ import { telegramHub } from '../telegram/hub.js';
 import { deleteRoutine } from '../member-delete.js';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { sendJson, sendError, parseJsonBody } from '../middleware.js';
@@ -82,6 +83,8 @@ import {
 } from '../../lib/automations/notifier.js';
 import { formatSchedule, nextFire } from '../../lib/automations/schedule.js';
 import { sniffImageType, EXT_BY_IMAGE_TYPE } from '../../lib/image-sniff.js';
+import { photoVersion, photoVersionOf } from '../../lib/agents/photo-version.js';
+import { imagePreview, previewSizeFor } from '../image-preview.js';
 import { MAX_PHOTO_BYTES, storeAgentPhoto, type ReceivedPhoto } from '../../lib/agents/photo.js';
 export { storeAgentPhoto };
 export type { ReceivedPhoto };
@@ -215,6 +218,8 @@ interface AutomationSummary {
    *  path is deliberately NOT on the wire: the client fetches the bytes from
    *  `GET /api/automations/:slug/photo` and has no use for a filesystem path. */
   hasPhoto: boolean;
+  /** That photo's version (`photoVersion`), for the address the face asks; null without one. */
+  photoVersion: string | null;
   enabled: boolean;
   schedule: AutomationManifest['schedule'];
   scheduleLabel: string;
@@ -337,6 +342,7 @@ function summarize(projectRoot: string, contextRoot: string, m: AutomationManife
   // As the agents list says it (agents.ts): a waiting change, never a teammate's read-only file.
   const waiting = view.pending !== null || (!approval.approved && approval.reason === 'manifest-changed');
   const readOnly = !approval.approved && approval.reason === 'not_owner';
+  const photo = resolveMemberPhoto(contextRoot, m.agent || m.slug, m.photo);
   const twinsOf = m.slug.startsWith(SCHEDULE_SLUG_PREFIX) ? (twins ?? scheduleTwins(listAutomations(contextRoot))) : null;
   return {
     slug: m.slug,
@@ -354,7 +360,8 @@ function summarize(projectRoot: string, contextRoot: string, m: AutomationManife
     // A fire still owed (its time passed, the run not done) is the next one, not tomorrow's.
     nextFireAt: nextFireIso(m, new Date(), { projectRoot }),
     mode: m.mode,
-    hasPhoto: resolveMemberPhoto(contextRoot, m.agent || m.slug, m.photo) !== null,
+    hasPhoto: photo !== null,
+    photoVersion: photoVersion(photo),
     description: m.prompt.trim().slice(0, DESCRIPTION_MAX_CHARS),
     cadenceLabel: cadenceLabel(m),
     face: faceOf(m.slug, m.path ? parseFace(readManifestFrontmatter(m.path)?.data.face) : null),
@@ -1689,6 +1696,7 @@ export async function handleAutomationsPhotoUpload(
     // `photo` is not approval-hashed, so this write cannot block the agent —
     // which is why it does not re-approve and does not need to.
     const manifest = updateAutomation(contextRoot, slug, { photo: rel });
+    warmPhotoThumb(resolveMemberPhoto(contextRoot, target.agent || slug, rel));
     telegramHub()?.refreshIdentity(target.agent || slug);
     sendJson(res, 200, { automation: summarize(dirname(contextRoot), contextRoot, manifest) });
   } catch (err) {
@@ -1730,7 +1738,7 @@ export async function receivePhoto(req: IncomingMessage, res: ServerResponse): P
  * gate refuses anything not sitting directly inside the photos directory. A
  * 404 here is what the card renders initials for.
  *
- * Revalidated, never stored blind: see `sendPhotoFile`.
+ * How long it may be kept: see `sendPhotoFile`.
  */
 export async function handleAutomationsPhotoGet(
   req: IncomingMessage,
@@ -1740,43 +1748,60 @@ export async function handleAutomationsPhotoGet(
 ): Promise<void> {
   try {
     const manifest = isSafeAutomationSlug(params.slug) ? getAutomation(contextRoot, params.slug) : null;
-    sendPhotoFile(res, manifest ? resolveMemberPhoto(contextRoot, manifest.agent || manifest.slug, manifest.photo) : null, req);
+    await sendPhotoFile(res, manifest ? resolveMemberPhoto(contextRoot, manifest.agent || manifest.slug, manifest.photo) : null, req);
   } catch {
     sendError(res, 404, 'no_photo', 'This agent has no photo.');
   }
 }
 
+/** The short side of the small copy a face asks for (`thumb=`): twice the largest face (96 px). */
+export const FACE_THUMB_PX = 256;
+
+/** Make the small copy now (an upload), so the first face that asks finds it. Best effort. */
+export function warmPhotoThumb(abs: string | null): void {
+  if (!abs) return;
+  try { void imagePreview(abs, statSync(abs), FACE_THUMB_PX).catch(() => { /* made on the first ask */ }); } catch { /* gone */ }
+}
+
 /** Serve a photo already resolved through `resolveAutomationPhoto` (the only
  *  gate that keeps a synced `photo` string from naming an arbitrary file), or 404.
  *
- *  `no-cache` + an ETag of the file's mtime and size, never `no-store`: a photo is replaced in
- *  place at a stable URL, so the browser must ask before reusing it, but an unchanged one answers
- *  304 with no body. `no-store` re-sent the whole file (often 0.5-1 MB) on every mount, so every
- *  page change blanked each face in the side panel until it landed again (owner 2026-11-21). */
-export function sendPhotoFile(res: ServerResponse, abs: string | null, req?: IncomingMessage): void {
-  if (!abs) {
-    sendError(res, 404, 'no_photo', 'This agent has no photo.');
-    return;
-  }
-  const type = PHOTO_CONTENT_TYPE[extname(abs).toLowerCase()];
-  if (!type) {
-    // A file with an extension outside the allow-list can only have arrived
-    // by a hand edit — serve nothing rather than guess a content type.
+ *  An address that names the file's own version (`v`: `photoVersion`, or the phone's stamp, its
+ *  mtime) is kept for good: the lists give a replaced photo a new address, so a face seen once is
+ *  drawn with no request (owner 2026-12-26: faces fell back to their figures on a loaded Mac,
+ *  because each drawing asked again). Any other address, a stale version included, revalidates:
+ *  `no-cache` + an ETag of the file's mtime and size. Always `private`: a photo is never stored by
+ *  a shared cache (the tunnel's edge).
+ *
+ *  `thumb`: a small copy, made once per file version (image-preview.ts); the original when there
+ *  is none to make (already small, animated, no `sips`). */
+export async function sendPhotoFile(res: ServerResponse, abs: string | null, req?: IncomingMessage): Promise<void> {
+  const type = abs ? PHOTO_CONTENT_TYPE[extname(abs).toLowerCase()] : undefined;
+  if (!abs || !type) {
+    // No photo, or a file with an extension outside the allow-list, which can only have arrived
+    // by a hand edit: serve nothing rather than guess a content type.
     sendError(res, 404, 'no_photo', 'This agent has no photo.');
     return;
   }
   const st = statSync(abs);
-  const etag = `"${Math.round(st.mtimeMs).toString(36)}-${st.size.toString(36)}"`;
+  const version = photoVersionOf(st);
+  const q = new URL(req?.url ?? '/', 'http://x').searchParams;
+  const v = q.get('v');
+  const cache = v !== null && (v === version || v === String(Math.round(st.mtimeMs)))
+    ? 'private, max-age=31536000, immutable' : 'private, no-cache';
+  const px = previewSizeFor(q.get('thumb'));
+  const small = px ? await imagePreview(abs, st, px) : null;
+  const etag = `"${version}${small ? `-t${px}` : ''}"`;
   if (req?.headers?.['if-none-match'] === etag) {
-    res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, no-cache' });
+    res.writeHead(304, { ETag: etag, 'Cache-Control': cache });
     res.end();
     return;
   }
-  const bytes = readFileSync(abs);
+  const bytes = await readFile(small?.abs ?? abs);
   res.writeHead(200, {
-    'Content-Type': type,
+    'Content-Type': small?.type ?? type,
     'Content-Length': bytes.length,
-    'Cache-Control': 'private, no-cache',
+    'Cache-Control': cache,
     ETag: etag,
   });
   res.end(bytes);

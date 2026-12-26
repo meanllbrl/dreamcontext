@@ -115,7 +115,6 @@ export function AgentProfilePopover({
           hasPhoto={summary.hasPhoto}
           of={face.of}
           size={44}
-          version={summary.cache?.lastRunAt ?? undefined}
         />
         <div className="agent-pop-id">
           <b>{summary.title}</b>

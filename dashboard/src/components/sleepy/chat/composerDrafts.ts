@@ -205,6 +205,14 @@ export function restoreDraftBody(d: SavedDraft): { text: string; attachments: At
   return { text, attachments };
 }
 
+/** What a kept draft puts into the box: nothing over words already there. Chips or a quote still
+ *  staged (a project closed while a picture was uploading) stay as they are and take only the
+ *  words back, whose tokens are theirs. */
+export function draftForBox(d: SavedDraft, box: { draft: string; staged: boolean }): { text: string; attachments: Attachment[]; quote: string | null } | null {
+  if (box.draft.trim()) return null;
+  return box.staged ? { text: d.text, attachments: [], quote: null } : { ...restoreDraftBody(d), quote: d.quote };
+}
+
 /** A kept voice chip back: its words (and ref) make it whole again; with none it says it could
  *  not be kept, with Remove. */
 function restoredVoice(v: DraftChip['voice']): NonNullable<Attachment['voice']> {

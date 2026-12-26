@@ -332,6 +332,7 @@ export interface AutomationPost {
   slug: string;
   title: string;
   hasPhoto: boolean;
+  photoVersion?: string;
   runId: string;
   at: string;
   status: string;
@@ -346,6 +347,7 @@ export interface RunningAutomation {
   slug: string;
   title: string;
   hasPhoto: boolean;
+  photoVersion?: string;
   since: number;
   runId: string | null;
   /** A job the Super Agent gave it: no "started" peek. */
@@ -417,6 +419,7 @@ export function readInbox(raw: unknown): Inbox {
     if (!p || typeof p.key !== 'string' || typeof p.vault !== 'string' || !SLUG_RE.test(str(p.slug)) || typeof p.newestId !== 'string') continue;
     posts.push({
       key: p.key, vault: p.vault, slug: str(p.slug), title: unwrapUntrusted(p.title) || str(p.slug), hasPhoto: p.hasPhoto === true,
+      ...(typeof p.photoVersion === 'string' ? { photoVersion: p.photoVersion } : {}),
       runId: str(p.runId), at: str(p.at), status: str(p.status), textFrom: str(p.textFrom), text: unwrapUntrusted(p.text),
       needsYou: p.needsYou === true, newestId: p.newestId,
     });
@@ -427,6 +430,7 @@ export function readInbox(raw: unknown): Inbox {
     if (!a || typeof a.vault !== 'string' || !SLUG_RE.test(str(a.slug)) || num(a.since) === null) continue;
     running.push({
       vault: a.vault, slug: str(a.slug), title: unwrapUntrusted(a.title) || str(a.slug), hasPhoto: a.hasPhoto === true,
+      ...(typeof a.photoVersion === 'string' ? { photoVersion: a.photoVersion } : {}),
       since: num(a.since)!, runId: typeof a.runId === 'string' ? a.runId : null,
       ...(a.superJob === true ? { superJob: true as const } : {}),
     });
@@ -582,11 +586,6 @@ export function accountLine(n: AccountNotice): string {
   if (n.toAccount) return `${n.account} hit its ${cap} → switched to ${n.toAccount}${back}`;
   if (n.exhausted) return `Every account is at its limit${back}`;
   return `${n.account} hit its ${cap}${back}`;
-}
-
-/** The photo URL of an automation (the project's own route; a 404 draws the initial). */
-export function automationPhotoUrl(vault: string, slug: string): string {
-  return `/api/automations/${encodeURIComponent(slug)}/photo?vault=${encodeURIComponent(vault)}`;
 }
 
 // ─── What the Assistant is doing (the collapsed pill while it works) ──────────────────
