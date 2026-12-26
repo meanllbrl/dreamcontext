@@ -22,6 +22,8 @@ import { MAC_SURFACE_HEADER } from '../lib/handsfree/mac/contract.js';
  *    /api/* or the WebSocket. The first try is the browser's navigation preload when it has one:
  *    the page's request leaves while the worker is still starting (iOS spent ~200 ms waking it
  *    before the request went out, telefon-premium-cita F1), judged exactly like any other try.
+ *  - A picture, voice note, clip or PDF of his (`swCachesFile`) is downloaded once and kept on this
+ *    phone; each later look asks the Mac only whether it changed (a 304, no body).
  *  - A push is always shown (iOS revokes a subscription whose pushes show nothing); a tap opens
  *    the push's own chat link, same-origin paths only.
  */
@@ -99,6 +101,41 @@ export function swCachesPhoto(method: string, url: string, origin: string): bool
   let u: URL;
   try { u = new URL(url); } catch { return false; }
   return u.origin === origin && !!u.searchParams.get('v') && /^\/api\/(?:agents|automations)\/[a-z0-9-]+\/photo$/.test(u.pathname);
+}
+
+/** His files the phone has downloaded (owner 2026-12-27: every open of a post fetched its pictures
+ *  and voice notes again). Kept on this phone only, and gone when the Mac ends its session. */
+export const FILE_CACHE = 'dc-hf-files';
+export const FILE_CACHE_MAX = 400;
+export const FILE_CACHE_BYTES = 300 * 1024 * 1024;
+/** One file past this is played from the Mac as before. */
+export const FILE_MAX_BYTES = 25 * 1024 * 1024;
+/** What the kept files weigh, oldest first (`[[url, bytes]]`), in their own cache: reading it never
+ *  opens a file. */
+export const FILE_INDEX_KEY = '/__dc-kept-files';
+/** One play makes several range requests: a copy checked this recently is not asked about for the
+ *  next one. A picture is asked about every time. */
+export const FILE_CHECK_MS = 5000;
+
+/** Pure: is this the bytes of one file of his (never a text preview, a size probe or a page)?
+ *  Self-contained: embedded verbatim into the SW. */
+export function swCachesFile(method: string, url: string, origin: string): boolean {
+  if (method !== 'GET') return false;
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  if (u.origin !== origin) return false;
+  if (/^\/api\/agent\/voice\/take\/[A-Za-z0-9_-]+\/audio$/.test(u.pathname)) return true;
+  return u.pathname === '/api/agent/file' && u.searchParams.get('raw') === '1' && !u.searchParams.has('probe') && !u.searchParams.has('page');
+}
+
+/** Pure: the bytes a Range header asks of `size` bytes: null = the whole file (no range, or one this
+ *  does not read), 'none' = outside the file. Self-contained: embedded verbatim into the SW. */
+export function swRange(header: string | null, size: number): { start: number; end: number } | 'none' | null {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header || '');
+  if (!m || (!m[1] && !m[2])) return null;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  return start <= end && start < size ? { start, end } : 'none';
 }
 
 /** The kept app shell's cache (telefon-premium-cita W5): the SPA's index.html as the Mac last
@@ -205,6 +242,14 @@ const cachesAsset = (${swCachesAsset.toString()});
 const cachesPhoto = (${swCachesPhoto.toString()});
 const PHOTOS = ${JSON.stringify(PHOTO_CACHE)};
 const PHOTO_MAX = ${JSON.stringify(PHOTO_CACHE_MAX)};
+const cachesFile = (${swCachesFile.toString()});
+const rangeOf = (${swRange.toString()});
+const FILES = ${JSON.stringify(FILE_CACHE)};
+const FILES_MAX = ${JSON.stringify(FILE_CACHE_MAX)};
+const FILES_BYTES = ${JSON.stringify(FILE_CACHE_BYTES)};
+const FILE_MAX = ${JSON.stringify(FILE_MAX_BYTES)};
+const FILE_INDEX = ${JSON.stringify(FILE_INDEX_KEY)};
+const FILE_CHECK = ${JSON.stringify(FILE_CHECK_MS)};
 const ASSETS = ${JSON.stringify(ASSET_CACHE)};
 const ASSET_MAX = ${JSON.stringify(ASSET_CACHE_MAX)};
 const shellRoute = (${swShellRoute.toString()});
@@ -453,6 +498,7 @@ async function revalidate(url, clientId) {
     // The Mac answered something else (its sign-in page): the kept shell is no longer the app.
     await caches.delete(SHELL);
     await caches.delete(PHOTOS);
+    await caches.delete(FILES);
     const w = await windowFor(clientId);
     if (w) { try { await w.navigate(url); } catch {} }
   }
@@ -534,6 +580,128 @@ async function photo(request) {
   return res;
 }
 
+// ── His files: downloaded once, then only asked about ──────────────────────
+// iOS drops a Home Screen app's HTTP cache between launches and its media player never revalidates,
+// so the copy lives here. It is never older than the Mac's: each look asks with the copy's tag.
+const fileChecked = new Map();
+
+// The whole file in this answer: a 200, or the 206 a player gets when it asks for all of it.
+function wholeSize(res) {
+  if (!res || res.headers.get(SURFACE) !== 'mac' || !res.headers.get('ETag')) return 0;
+  if (res.status === 200) return Number(res.headers.get('Content-Length')) || -1;
+  if (res.status !== 206) return 0;
+  const m = /^bytes 0-(\\d+)\\/(\\d+)$/.exec(res.headers.get('Content-Range') || '');
+  return m && Number(m[1]) + 1 === Number(m[2]) ? Number(m[2]) : 0;
+}
+
+// Answers the page and keeps a copy of what it reads. A clip goes through at the player's own pace
+// (one drawn but never played is not downloaded for the copy's sake); one left halfway is not kept.
+function answerAndKeep(event, url, res) {
+  const size = wholeSize(res);
+  if (!size || size > FILE_MAX) return res;
+  const type = res.headers.get('Content-Type') || '';
+  if (type.indexOf('video/') !== 0 || !res.body) {
+    const copy = res.clone();
+    event.waitUntil(copy.blob().then((b) => keepFile(url, copy.headers, b, size)).catch(() => {}));
+    return res;
+  }
+  const reader = res.body.getReader();
+  const parts = [];
+  let finish;
+  event.waitUntil(new Promise((r) => { finish = r; }).then((whole) => (whole ? keepFile(url, res.headers, new Blob(parts, { type }), size) : undefined)).catch(() => {}));
+  const body = new ReadableStream({
+    async pull(ctl) {
+      try {
+        const got = await reader.read();
+        if (got.done) { ctl.close(); finish(true); return; }
+        parts.push(got.value);
+        ctl.enqueue(got.value);
+      } catch (err) { finish(false); throw err; }
+    },
+    cancel(why) { finish(false); return reader.cancel(why); },
+  }, { highWaterMark: 0 });
+  return new Response(body, { status: res.status, headers: res.headers });
+}
+
+async function keepFile(url, from, blob, size) {
+  // A download that was cut short is not the file.
+  if (!blob.size || blob.size > FILE_MAX || (size > 0 && !from.get('Content-Encoding') && blob.size !== size)) return;
+  const headers = new Headers(from);
+  for (const h of ['Set-Cookie', 'Content-Encoding', 'Transfer-Encoding', 'Content-Range']) headers.delete(h);
+  headers.set('Content-Length', String(blob.size));
+  // One at a time: two keeps that read the index together would lose one of the two.
+  const turn = fileTurn.then(() => storeFile(url, new Response(blob, { status: 200, headers }), blob.size));
+  fileTurn = turn.catch(() => {});
+  await turn;
+}
+
+let fileTurn = Promise.resolve();
+async function storeFile(url, res, bytes) {
+  let list = null;
+  try { list = await (await (await caches.open(FILES)).match(FILE_INDEX)).json(); } catch {}
+  // Files whose sizes are not known are dropped once: they could never be trimmed.
+  if (!Array.isArray(list)) { await caches.delete(FILES); list = []; }
+  const cache = await caches.open(FILES);
+  list = list.filter((e) => e[0] !== url);
+  list.push([url, bytes]);
+  let total = 0;
+  for (const e of list) total += e[1];
+  // Oldest first out, past the count or the room, before the new one comes in.
+  while (list.length > 1 && (list.length > FILES_MAX || total > FILES_BYTES)) {
+    const old = list.shift();
+    total -= old[1];
+    await cache.delete(old[0]);
+  }
+  // The index first: a worker stopped in between leaves a name with no file, never a file with no name.
+  await cache.put(FILE_INDEX, new Response(JSON.stringify(list), { headers: { 'Content-Type': 'application/json' } }));
+  await cache.put(url, res);
+}
+
+async function fromKept(kept, range) {
+  const blob = await kept.blob();
+  const headers = new Headers(kept.headers);
+  const part = rangeOf(range, blob.size);
+  if (part === 'none') return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + blob.size } });
+  if (!part) return new Response(blob, { status: 200, headers });
+  headers.set('Content-Range', 'bytes ' + part.start + '-' + part.end + '/' + blob.size);
+  headers.set('Content-Length', String(part.end - part.start + 1));
+  return new Response(blob.slice(part.start, part.end + 1, headers.get('Content-Type') || ''), { status: 206, headers });
+}
+
+async function file(event) {
+  const request = event.request;
+  const url = request.url;
+  const range = request.headers.get('Range');
+  const cache = await caches.open(FILES);
+  const kept = await cache.match(url);
+  if (kept) {
+    if (range && Date.now() - (fileChecked.get(url) || 0) < FILE_CHECK) return fromKept(kept, range);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), TIMEOUTS[0]);
+    let res = null;
+    try {
+      res = await fetch(url, { headers: { 'If-None-Match': kept.headers.get('ETag') || '' }, credentials: 'same-origin', cache: 'no-store', signal: ctl.signal });
+    } catch {} finally { clearTimeout(timer); }
+    const mac = !!res && res.headers.get(SURFACE) === 'mac';
+    // The same file, or a Mac that cannot be asked right now: this phone's copy.
+    if (!mac || res.status === 304 || res.status >= 500) {
+      if (mac && res.status === 304) {
+        if (fileChecked.size > 1000) fileChecked.clear();
+        fileChecked.set(url, Date.now());
+      }
+      return fromKept(kept, range);
+    }
+    // Changed, gone, or no longer his to see here: the copy goes, the Mac answers. A phone the Mac no
+    // longer knows keeps none of his files.
+    fileChecked.delete(url);
+    if (res.status === 401) await caches.delete(FILES);
+    else await cache.delete(url);
+    if (!range) return answerAndKeep(event, url, res);
+    try { if (res.body) await res.body.cancel(); } catch {}
+  }
+  return answerAndKeep(event, url, await fetch(request));
+}
+
 // The page (a window of this origin only) asks: keep the shell of the open it is on (the first
 // open after sign-in goes to the network, the SW keeps it here), or forget it (its entry failed to
 // load twice: the next navigation goes to the network as on a fresh install).
@@ -582,7 +750,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key !== CACHE && key !== ASSETS && key !== SHELL && key !== PHOTOS) await caches.delete(key);
+    for (const key of await caches.keys()) if (key !== CACHE && key !== ASSETS && key !== SHELL && key !== PHOTOS && key !== FILES) await caches.delete(key);
     try { if (self.registration && self.registration.navigationPreload) await self.registration.navigationPreload.enable(); } catch {}
     await self.clients.claim();
   })());
@@ -592,6 +760,7 @@ self.addEventListener('fetch', (event) => {
   const r = event.request;
   if (cachesAsset(r.method || 'GET', r.url, self.location.origin)) { event.respondWith(asset(r)); return; }
   if (cachesPhoto(r.method || 'GET', r.url, self.location.origin)) { event.respondWith(photo(r)); return; }
+  if (r.mode !== 'navigate' && cachesFile(r.method || 'GET', r.url, self.location.origin)) { event.respondWith(file(event)); return; }
   if (!intercepts(r.mode, r.url, self.location.origin)) {
     // A navigation left to the browser: let its preload settle rather than be cancelled.
     if (r.mode === 'navigate' && event.preloadResponse) event.waitUntil(event.preloadResponse.catch(() => {}));
