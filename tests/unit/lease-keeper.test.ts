@@ -464,6 +464,43 @@ describe('a reaped lease and a give-up (D15)', () => {
     expect(config()).toContain('"*.dreamcontext.app"');
   });
 
+  it('asks the edge whether the lease stands: only its `not_found` or a ban means gone, and nothing is leased or ended', async () => {
+    const k = new LeaseKeeper(deps());
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    calls = [];
+    const ask = sups[0].opts.leaseStands!;
+    expect(await ask()).toBe('stands');
+    expect(calls).toEqual([`put lease00000000001 {"base":false,"apps":["${K1}"]}`]);
+    for (const [code, status, verdict] of [['not_found', 404, 'gone'], ['banned', 403, 'gone'], ['client_too_old', 426, 'unknown'], ['edge_unreachable', 0, 'unknown'], ['rate_limited', 429, 'unknown'], ['edge_full', 409, 'stands']] as const) {
+      putAnswer = () => { throw new EdgeError(code, status); };
+      expect(await ask()).toBe(verdict);
+    }
+    expect(edgeCalls().every((c) => c.startsWith('put '))).toBe(true);
+    expect(k.hosts()).toEqual([host(K1)]);
+    await k.shutdown();
+  });
+
+  it('answers during a start too, while the start itself holds the queue', async () => {
+    let said = '';
+    const base = deps();
+    const k = new LeaseKeeper(deps({
+      makeSupervisor: (opts, events) => {
+        const sup = base.makeSupervisor!(opts, events);
+        return { ...sup, start: async () => { said = await opts.leaseStands!(); return sup.start(); } };
+      },
+    }));
+    await k.setAppListener(listener());
+    await k.setAppHosts([K1]);
+    expect(said).toBe('stands');
+    expect(k.state().phase).toBe('up');
+    // Hands-free joins: the tunnel is started again inside the queue while the lease is already up.
+    said = '';
+    await k.want('handsfree', { phonePort: 41234, probeNonce: 'n' });
+    expect(said).toBe('stands');
+    await k.shutdown();
+  });
+
   it('a give-up with Apps wanted ends the lease, tells `down`, and leases again on the retry', async () => {
     const k = new LeaseKeeper(deps());
     const down = vi.fn();
@@ -541,6 +578,27 @@ describe('boot recovery from keeper.json (C2 crash records)', () => {
     writeLeaseFiles(home, { leaseId: 'legacy0000000001', hostname: BASE, accountTag: 'acct', tunnelId: TUNNEL, tunnelSecret: 's' }, 41234);
     expect(await new LeaseKeeper(deps()).recoverOnBoot()).toEqual({ recovered: true, killedPids: [] });
     expect(edgeCalls()).toEqual(['unlease legacy0000000001']);
+  });
+});
+
+describe('a second server of the same Mac', () => {
+  it('asks the edge for nothing and leaves the running app\'s lease, files and cloudflared alone', async () => {
+    const app = new LeaseKeeper(deps());
+    await app.want('handsfree', { phonePort: 41234 });
+    const before = calls.length;
+    const kill = vi.fn();
+    const second = new LeaseKeeper(deps({ serverPid: 888, mayHold: () => false, kill }));
+    await second.recoverOnBoot();
+    await second.setStandby(true);
+    await second.setAppListener(listener(46000));
+    await second.setAppHosts([K1]);
+    await expect(second.want('handsfree', { phonePort: 45678 })).rejects.toThrow('not_the_app_server');
+    await second.shutdown();
+    expect(calls.slice(before)).toEqual([]);
+    expect(kill).not.toHaveBeenCalled();
+    expect(readLeaseRecord(home)?.leaseId).toBe(app.state().leaseId);
+    expect(readKeeperRecord(home)?.serverPid).toBe(777);
+    expect(app.state().phase).toBe('up');
   });
 });
 

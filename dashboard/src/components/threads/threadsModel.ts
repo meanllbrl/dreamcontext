@@ -1008,6 +1008,15 @@ export function comesBack(v: { target: ThreadsTarget | null; wasFront: boolean }
   return !v.target && !v.wasFront;
 }
 
+/**
+ * Is the channel he comes back to a dead end (pure, owner 26 Dec: Threads opened on an empty channel
+ * while two others held new posts)? Only when it holds no post at all and something elsewhere is
+ * unread; in every other case his last place stands.
+ */
+export function nothingHere(channel: string | null, posts: readonly Pick<FeedPost, 'channel'>[], summary: Pick<UnreadSummary, 'count'>): boolean {
+  return channel !== null && channel !== 'all' && summary.count > 0 && !posts.some((p) => p.channel === channel);
+}
+
 /** The view as last told (pure). A press counts once Threads is in front: on a phone its number rises
  *  a moment before the tab comes, and what it names must still be there to win. */
 export function viewNow(prev: { shown: boolean; nonce: number }, now: { shown: boolean; nonce: number }): { shown: boolean; nonce: number } {

@@ -52,6 +52,8 @@ export interface PhoneFrontDeps {
 export class PhoneFront {
   private readonly beats = new Map<string, number>();
   private readonly awayAt = new Map<string, number>();
+  /** The Threads post each device has open, as its last beat said. */
+  private readonly reading = new Map<string, string>();
   private readonly queues = new Map<string, Waiting[]>();
   /** Event ids start at the boot time (ms), so a restarted server never reuses an id a phone already acked. */
   private seq = Date.now();
@@ -70,8 +72,9 @@ export class PhoneFront {
    * highest event id it has drawn; those leave the queue. Every event still unacked is handed out
    * (the phone drops ids it already showed).
    */
-  beat(device: string, ack: number | null = null): InAppEvent[] {
+  beat(device: string, ack: number | null = null, reading: string | null = null): InAppEvent[] {
     const now = this.now();
+    if (reading) this.reading.set(device, reading); else this.reading.delete(device);
     const away = this.awayAt.get(device);
     if (away === undefined || now - away > AWAY_SETTLE_MS) {
       this.awayAt.delete(device);
@@ -106,6 +109,11 @@ export class PhoneFront {
     if (beatBelieved(at, this.now(), PHONE_FRONT_TTL_MS)) return true;
     this.beats.delete(device);
     return false;
+  }
+
+  /** The device in front that shows this Threads post now, or null. */
+  readerOf(ref: string): string | null {
+    return this.frontDevices().find((d) => this.reading.get(d) === ref) ?? null;
   }
 
   /** The devices in front right now. */

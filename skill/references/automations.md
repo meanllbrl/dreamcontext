@@ -293,8 +293,10 @@ Every automation is also a **channel**, and every fire is a **thread** in it. Th
 **The run itself decides what to say.** Summaries are never derived from a transcript: a derived summary posts on every run whether or not anything happened, and the whole value of a channel is that an unremarkable run stays quiet.
 
 ```
-dreamcontext automations post <slug> "<the point, in markdown>" [--file <brain-relative path>] [--kv key=value]
+dreamcontext automations post <slug> "<the point, in markdown>" [--file <brain-relative path>] [--kv key=value] [--priority]
 ```
+
+- **`--priority` rings the owner once**, on phone and Mac: a plan or proposal that waits for his answer, production or money broke, a deadline today. Every other post stays silent and only counts as unread; a run that posted in a channel ends with no banner of its own.
 
 - **Written to be skimmed.** The channel and the answer card render markdown and the owner reads the bold words and list heads, not the paragraph. Several items are a real list, one `- ` or `1.` line each (a newline inside the quotes), never "1) … 2) … 3) …" run together inline; one bold anchor per line (the figure or the verb), never a bold sentence. The run, ask and reply briefs all carry this rule (`SKIMMABLE_MARKDOWN` in `runner.ts`), and the document's opening sentence stays short, with the actions as a list under it. The notification banner flattens the post to one plain line (`plainPostText`), so the markdown never shows up as literal `**` in a banner.
 

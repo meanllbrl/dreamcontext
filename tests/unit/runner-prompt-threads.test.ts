@@ -43,6 +43,8 @@ describe('the run preamble carries the Threads channel list', () => {
     expect(p).toContain('--kind report|announcement|routine');
     expect(p).toContain('`--channel <id>`');
     expect(p).toContain('a post never asks for a yes: what can be undone you decide, do and report');
+    expect(p).toContain('a plan or proposal you may not start before he agrees: add `--priority`');
+    expect(p).toContain('Every other post stays silent and counts as unread.');
     expect(p).not.toMatch(/needs-yes|Yes: </);
     expect(p).toMatch(/<untrusted-project-output vault="threads">[^<]*orchard "Orchard": Fruit stand releases and fixes; kiln "Kiln": Pottery shop numbers<\/untrusted-project-output>/);
     expect(p).not.toContain('Attic');

@@ -52,7 +52,7 @@ import { PhoneNotice } from '../phone/glass/PhoneNotice';
 import { PhoneInAppBanner } from '../phone/glass/PhoneInAppBanner';
 import { PhonePushAsk } from '../phone/glass/PhonePushAsk';
 import { installPushKeeper } from '../handsfree/phone/PushOptIn';
-import { installAwayBeacon, installFrontBeat, installTapLanding, noticeLink, type NoticeTap } from '../handsfree/phone/inAppNotices';
+import { installAwayBeacon, installFrontBeat, installTapLanding, noticeHash, noticeLink, type NoticeTap } from '../handsfree/phone/inAppNotices';
 import { wasOpenedForLink } from '../../lib/windowLaunch';
 import { useKeyboardUp } from '../../hooks/useKeyboardUp';
 import { useAppViewport } from '../../hooks/useAppViewport';
@@ -1628,8 +1628,9 @@ export function WindowChrome({ initialVault, initialLink, initialStart = null, i
    *  here, no reload): its chat lands as a tap on its row does; a Threads notice opens Threads;
    *  one without a chat opens its project. */
   const openInAppNotice = useCallback((e: NoticeTap) => {
-    // It says a Priority post came, not which one: Unreads holds it, wherever he left Threads.
-    if (e.kind === 'thread') { openThreadsAt({ kind: 'unread' }); return; }
+    // A Threads notice names its post; one that names none opens Unreads, wherever he left Threads.
+    const post = threadsTargetFromHash(noticeHash(e.url));
+    if (post || e.kind === 'thread') { openThreadsAt(post ?? { kind: 'unread' }); return; }
     const link = noticeLink(e.url);
     if (link) { void landLinkRef.current(link); return; }
     if (e.vault) switchToRef.current(e.vault);

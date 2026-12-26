@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PART_SIZE, checkReceipt, cleanNpmEnv, installCut, knownNpms, lockPrefix, npmCandidates, parseArgs, readStamp } from '../../scripts/install-cut.mjs';
+import { PART_SIZE, checkReceipt, cleanNpmEnv, installCut, knownNpms, lockPrefix, npmCandidates, parseArgs, planParts, readStamp } from '../../scripts/install-cut.mjs';
 
 const PIN = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
@@ -151,6 +151,15 @@ describe('installCut', () => {
       expect(base.calls.some((c) => c.args[0] === 'pack')).toBe(!red);
       if (red) expect(out.join('\n')).toMatch(/path guard tests are red/);
     }
+  });
+
+  it('a long end-to-end file is a part of its own, and every file runs once', () => {
+    const unit = Array.from({ length: PART_SIZE + 1 }, (_, i) => `tests/unit/f${i}.test.ts`);
+    const long = ['tests/integration/a.e2e.test.ts', 'tests/integration/b.e2e.test.ts'];
+    const parts = planParts([long[0], ...unit, long[1]]);
+    expect(parts.map((p: string[]) => p.length)).toEqual([PART_SIZE, 1, 1, 1]);
+    expect(parts.slice(2)).toEqual([[long[0]], [long[1]]]);
+    expect(parts.flat().sort()).toEqual([...unit, ...long].sort());
   });
 
   it('a long list runs in parts; out of time is not red; a passed part is not run again', async () => {

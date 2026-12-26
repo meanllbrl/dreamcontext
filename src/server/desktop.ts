@@ -1,4 +1,5 @@
 import type { IncomingMessage } from 'node:http';
+import { isScratchHome } from '../lib/scratch-home.js';
 import { hasValidDeviceSession } from './handsfree-auth.js';
 import { isLoopbackPeer } from './network-auth.js';
 import { isPhoneSocket, isShareSocket } from './phone-origin.js';
@@ -16,6 +17,16 @@ import { isPhoneSocket, isShareSocket } from './phone-origin.js';
  */
 export function isDesktop(): boolean {
   return process.env.DREAMCONTEXT_DESKTOP === '1';
+}
+
+/**
+ * May this server hold the Mac's one phone connection (its address, tunnel, App hosts, widgets)?
+ * Only the server the app itself started. An agent's shell inherits DREAMCONTEXT_DESKTOP=1, so a
+ * `dreamcontext dashboard` it opens looks like the app and used to take the address from it. A
+ * trial home (a temp folder) has its own address, or none, and is free to.
+ */
+export function ownsPhoneConnection(env: NodeJS.ProcessEnv = process.env, ppid: number = process.ppid, home?: string): boolean {
+  return env.DREAMCONTEXT_DESKTOP === '1' && (ppid === Number(env.DREAMCONTEXT_PARENT_PID) || isScratchHome(home));
 }
 
 /** A server that hosts agents: the desktop app. */

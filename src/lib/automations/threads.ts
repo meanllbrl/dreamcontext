@@ -484,6 +484,7 @@ export interface AppendThreadEntryInput {
   /** Threads (C1, C3): `automations post --title --kind --channel` on a run's FIRST agent entry,
    *  which the feed reads as the post. An agent entry only. */
   title?: string;
+  priority?: ThreadPostPriority;
   postKind?: ThreadPostKind;
   /** An ACTIVE channel id, already resolved by the caller (`resolvePostChannel`). */
   channel?: string;
@@ -506,6 +507,7 @@ export function threadEntryContentHash(entry: {
   title?: string;
   postKind?: string;
   channel?: string;
+  priority?: string;
 }): string {
   const canonical = JSON.stringify({
     text: entry.text,
@@ -514,6 +516,7 @@ export function threadEntryContentHash(entry: {
     ...(entry.title !== undefined ? { title: entry.title } : {}),
     ...(entry.postKind !== undefined ? { postKind: entry.postKind } : {}),
     ...(entry.channel !== undefined ? { channel: entry.channel } : {}),
+    ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
   });
   return createHash('sha256').update(canonical).digest('hex');
 }
@@ -716,12 +719,13 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
 /** The run-post fields of an `appendThreadEntry` input, checked: refused loudly, never cut. */
 function checkRunPostFields(input: AppendThreadEntryInput): Partial<ThreadEntry> {
   const out: Partial<ThreadEntry> = {};
-  const wants = input.title !== undefined || input.postKind !== undefined || input.channel !== undefined;
+  const wants = input.title !== undefined || input.postKind !== undefined || input.channel !== undefined || input.priority !== undefined;
   if (!wants) return out;
   if (input.kind !== 'agent') throw new AutomationError('Only an agent entry carries a post title, kind or channel.');
   if (input.title !== undefined) out.title = checkTitle(input.title);
   if (input.postKind !== undefined) out.postKind = checkPostKind(input.postKind);
   if (input.channel !== undefined && input.channel !== '') out.channel = checkToken(input.channel, 'channel');
+  if (input.priority === 'priority') out.priority = input.priority;
   return out;
 }
 
