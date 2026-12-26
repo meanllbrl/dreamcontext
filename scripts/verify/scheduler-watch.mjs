@@ -35,6 +35,13 @@ await Promise.all([{ name: 'phone', viewport: { width: 390, height: 844 }, isMob
   page.on('pageerror', (e) => app.findings.push(`${name} crash: ${String(e.message).slice(0, 200)}`));
   const shot = (n) => page.screenshot({ path: join(OUT, `${name}-${n}.png`) });
   try {
+    // The pill's answer is played: a refresh click here must never reach a real scheduler.
+    let refreshed = false;
+    const good = { supported: true, platform: 'darwin', installed: true, bootstrapped: true, plistPresent: true, plistCurrent: true, wrapperPresent: true, wrapperCurrent: true, mismatch: false, resolvedBin: null, runningBin: null, logPath: '', logSizeBytes: 0, projectRegistered: true };
+    await page.route(/\/api\/automations\/dispatcher/, (route) => {
+      if (route.request().method() !== 'GET') { refreshed = true; return route.fulfill({ json: { installed: true, warnings: [], notifier: { built: true }, dispatcher: { ...good, current: true } } }); }
+      return route.fulfill({ json: { dispatcher: { ...good, current: refreshed } } });
+    });
     await page.goto(`${app.base}/?vault=proj`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2500);
     const close = page.locator('.announcements-modal-close');
@@ -47,6 +54,19 @@ await Promise.all([{ name: 'phone', viewport: { width: 390, height: 844 }, isMob
     check(`${name}: the post names both missed routines`, text.includes('Gece kontrolü'), text.replace(/\s+/g, ' ').slice(0, 300));
     await page.waitForTimeout(600);
     await shot('post');
+    if (name === 'desktop') {
+      await page.locator(T('drawer-team-row')).first().click();
+      await page.locator(T('tw-more')).first().click({ timeout: 20_000 });
+      await page.locator(T('manage-members-org')).first().click();
+      const pill = page.locator('.auto-dispatch-pill:visible').first();
+      await pill.waitFor({ timeout: 20_000 });
+      check('desktop: a broken scheduler shows a warning pill', /needs a refresh/.test(await pill.innerText()), await pill.innerText());
+      await shot('pill-warn');
+      await pill.click();
+      await page.locator('.auto-dispatch-pill:visible').filter({ hasNotText: /refresh|Turning/ }).first().waitFor({ timeout: 20_000 });
+      check('desktop: one click refreshes it', refreshed, await page.locator('.auto-dispatch-pill:visible').first().innerText());
+      await shot('pill-ok');
+    }
   } catch (err) {
     await shot('stuck').catch(() => {});
     check(`${name}: the walk finished`, false, String(err.message).split('\n')[0]);

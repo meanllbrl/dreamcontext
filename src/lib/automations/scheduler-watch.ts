@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { foreignOwner } from '../agents/owner.js';
 import { placement } from '../agents/active.js';
 import {
-  defaultExecRunner, dispatcherPlistPath, dispatcherWrapperPath, heldElsewhere, installDispatcher, isAccountHome, loadPlist, readRegistration,
+  defaultExecRunner, dispatcherPlistPath, dispatcherWrapperPath, heldElsewhere, installDispatcher, isAccountHome, isLabelDisabled, loadPlist, readRegistration,
   type ExecRunner,
 } from './launchd.js';
 import { checkApproval, listDistinctProjects, readDispatcherHeartbeat } from './registry.js';
@@ -22,7 +22,8 @@ import { listAutomations } from './store.js';
  * while none is running. A pass that runs for an hour is healthy; a Mac that slept is not a dead
  * scheduler, so a gap between two checks starts the count again.
  *
- * Only a scheduler the owner turned on is touched: turning it off deletes the plist.
+ * Only a scheduler the owner turned on is touched: turning it off deletes the plist, and one
+ * disabled in macOS stays off. A launchctl that gives no answer proves nothing and counts nothing.
  */
 export const WATCH_EVERY_MS = 60_000;
 const STALE_MS = 5 * 60_000;
@@ -159,9 +160,20 @@ export async function checkScheduler(mem: WatchMemory, deps: WatchDeps): Promise
     } catch (err) { log(`[scheduler-watch] install failed: ${(err as Error).message}`); }
   };
 
+  const reg = await readRegistration(runner, uid);
+  if (reg.unknown) return 'suspect';
+  /** Asked before every repair: a result here ends the look with nothing touched. */
+  const hold = async (): Promise<WatchResult | null> => {
+    const disabled = await isLabelDisabled(runner, uid);
+    if (disabled === null) return 'suspect';
+    if (!disabled) return null;
+    mem.stale = 0; mem.gone = 0;
+    writePending(null, home);
+    return 'off';
+  };
+
   const pending = readPending(home);
   if (pending) {
-    const reg = await readRegistration(runner, uid);
     const taken = heldElsewhere(reg, home);
     if (!taken && Number.isFinite(beat) && beat >= Date.parse(pending.repairedAt)) {
       const to = new Date(beat);
@@ -172,6 +184,8 @@ export async function checkScheduler(mem: WatchMemory, deps: WatchDeps): Promise
       return 'back';
     }
     if (now.getTime() - Date.parse(pending.triedAt) < (pending.tries < 2 ? RETRY_MS : pending.toldFailed ? SLOW_RETRY_MS : RETRY_MS)) return 'waiting';
+    const held = await hold();
+    if (held) return held;
     if (pending.tries >= 2 && !pending.toldFailed) {
       writePending({ ...pending, triedAt: now.toISOString(), toldFailed: true }, home);
       await deps.onStuck(pending.from);
@@ -181,13 +195,14 @@ export async function checkScheduler(mem: WatchMemory, deps: WatchDeps): Promise
     return 'repaired';
   }
 
-  const reg = await readRegistration(runner, uid);
   const from = Number.isFinite(beat) ? new Date(beat).toISOString() : now.toISOString();
   const taken = heldElsewhere(reg, home);
   mem.gone = reg.registered ? 0 : mem.gone + 1;
   const stale = !reg.running && !(Number.isFinite(beat) && now.getTime() - beat <= STALE_MS);
   mem.stale = stale ? mem.stale + 1 : 0;
   if (taken || mem.gone >= GONE_CHECKS || mem.stale >= STALE_CHECKS) {
+    const held = await hold();
+    if (held) return held;
     log(`[scheduler-watch] the scheduler is down (${taken ? `held by ${reg.plist}` : mem.gone ? 'not registered' : 'no pass started'}), last pass ${from}`);
     await repair(from, 1, false);
     return 'repaired';

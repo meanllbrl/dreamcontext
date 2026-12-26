@@ -2076,8 +2076,9 @@ export function startDashboardServer(options: ServerOptions): Promise<void> {
       if (isDesktop()) void startTelegramHub().catch((err) => console.warn(`[telegram] hub failed to start: ${(err as Error).message}`));
       // Task jobs: settle what died and start what is due, now and every minute (C1-3).
       startTaskJobLoop();
-      // A scheduler that died or was taken over is put back and told, never left silent.
-      if (isDesktop()) startSchedulerWatch();
+      // A scheduler that died or was taken over is put back and told, never left silent. Only by the
+      // server the app started: two watches would repair twice and tell twice.
+      if (ownsPhoneConnection()) startSchedulerWatch();
       // Mac mode lives in the desktop server: the CLI finds it through this hint, and a state
       // left `on` by a crashed server is repaired now (orphan tunnel, sleep, LPM, devices).
       if (ownsPhoneConnection() && process.platform === 'darwin') {

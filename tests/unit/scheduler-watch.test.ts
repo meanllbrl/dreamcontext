@@ -15,6 +15,7 @@ import { outageText } from '../../src/server/scheduler-watch.js';
 
 let dir: string; let home: string; let bin: string; let project: string;
 let held: string | null; let running: boolean; let bootstrapOk: boolean; let calls: string[];
+let answers: boolean; let answersDisabled: boolean; let disabled: boolean;
 let now: Date; let mem: WatchMemory; let back: Outage[]; let stuck: string[];
 
 const runner: ExecRunner = async (file, args) => {
@@ -22,6 +23,9 @@ const runner: ExecRunner = async (file, args) => {
   calls.push(args[0]);
   const no = { ok: false, stdout: '', stderr: 'no', code: 1 };
   const yes = { ok: true, stdout: '', stderr: '', code: 0 };
+  if (args[0].startsWith('print') && !answers) return { ...no, code: null };
+  if (args[0] === 'print-disabled' && !answersDisabled) return { ...no, code: null };
+  if (args[0] === 'print-disabled') return { ...yes, stdout: `\t"com.dreamcontext.automations" => ${disabled ? 'disabled' : 'enabled'}\n` };
   if (args[0] === 'print') return held ? { ...yes, stdout: `x = {\n\tpath = ${held}\n${running ? '\tpid = 42\n' : ''}}` } : no;
   if (args[0] === 'bootout') { const had = held; held = null; return had ? yes : no; }
   if (args[0] === 'bootstrap') { if (!bootstrapOk) return no; held = args[2]; return yes; }
@@ -38,7 +42,7 @@ beforeEach(async () => {
   home = join(dir, 'home'); project = join(dir, 'proj');
   mkdirSync(home); mkdirSync(join(project, '_dream_context'), { recursive: true });
   bin = join(dir, 'dreamcontext'); writeFileSync(bin, '#!/bin/sh\n'); chmodSync(bin, 0o755);
-  held = null; running = false; bootstrapOk = true; calls = []; back = []; stuck = []; mem = newWatchMemory();
+  held = null; running = false; answers = true; answersDisabled = true; disabled = false; bootstrapOk = true; calls = []; back = []; stuck = []; mem = newWatchMemory();
   now = new Date(2026, 11, 24, 22, 15);
   await installDispatcher({ ...base(), force: true, accountHome: home });
   recordTickStarted(now, home);
@@ -72,6 +76,33 @@ describe('the one registration', () => {
 });
 
 describe('the watch', () => {
+  it('a launchctl that does not answer proves nothing: no repair, no trial install, no trial stop', async () => {
+    answers = false; const n = calls.filter((c) => c.startsWith('boot')).length;
+    for (let i = 0; i < 9; i++) { pass(1); expect(await look()).toBe('suspect'); }
+    const trial = join(dir, 'trial'); mkdirSync(trial);
+    await expect(installDispatcher({ ...base(), home: trial, force: true, accountHome: home })).rejects.toThrow(/did not answer/);
+    await uninstallDispatcher({ ...base(), home: trial });
+    expect(calls.filter((c) => c.startsWith('boot'))).toHaveLength(n);
+    expect(back).toHaveLength(0);
+  });
+
+  it('a scheduler switched off in macOS stays off, a repair in progress included', async () => {
+    disabled = true; held = null;
+    pass(1); expect(await look()).toBe('suspect');
+    pass(1); expect(await look()).toBe('off');
+    answersDisabled = false;
+    for (let i = 0; i < 9; i++) { pass(1); expect(await look()).toBe('suspect'); }
+    answersDisabled = true;
+    pass(1); expect(await look()).toBe('off');
+    expect(held).toBeNull();
+    disabled = false;
+    pass(1); await look(); pass(1); expect(await look()).toBe('repaired');
+    disabled = true; held = null; pass(1); await look();
+    pass(6); expect(await look()).toBe('off');
+    expect(existsSync(watchFilePath(home))).toBe(false);
+    expect(stuck).toHaveLength(0);
+  });
+
   it('a takeover is put back at the first look and told once the next pass starts', async () => {
     const root = join(project, '_dream_context');
     const m = createAutomation(root, { slug: 'sabah', title: 'Sabah raporu', days: 'daily', at: '08:30', prompt: 'x' });

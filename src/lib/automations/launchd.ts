@@ -189,16 +189,27 @@ export interface DispatcherRegistration {
   plist: string | null;
   /** A pass is running right now. */
   running: boolean;
+  /** launchctl gave no answer (timed out on a loaded Mac, or did not start): nothing is known. */
+  unknown: boolean;
 }
 
 export async function readRegistration(runner: ExecRunner, uid: number): Promise<DispatcherRegistration> {
   const res = await runner('launchctl', ['print', `gui/${uid}/${DISPATCHER_LABEL}`]);
-  if (!res.ok) return { registered: false, plist: null, running: false };
+  if (!res.ok) return { registered: false, plist: null, running: false, unknown: res.code === null };
   return {
     registered: true,
     plist: /^\s*path = (\/.+?)\s*$/m.exec(res.stdout)?.[1] ?? null,
     running: /^\s*pid = \d+\s*$/m.test(res.stdout),
+    unknown: false,
   };
+}
+
+/** Switched off in macOS itself (`launchctl disable`): the plist stays, and off is off.
+ *  Null: launchctl gave no answer. */
+export async function isLabelDisabled(runner: ExecRunner, uid: number): Promise<boolean | null> {
+  const res = await runner('launchctl', ['print-disabled', `gui/${uid}`]);
+  if (!res.ok && res.code === null) return null;
+  return res.ok && res.stdout.split('\n').some((l) => l.includes(`"${DISPATCHER_LABEL}"`) && /=>\s*(disabled|true)\b/.test(l));
 }
 
 /** Held by another home's plist. An answer that names no path is taken as ours, as before. */
@@ -456,6 +467,7 @@ export async function installDispatcher(
   // A trial (HOME pointed at some other folder) never takes the live scheduler away, --force or not.
   if (!isAccountHome(home, opts.accountHome)) {
     const reg = await readRegistration(runner, uid);
+    if (reg.unknown) throw new AutomationError('launchctl did not answer, so this Mac may have a scheduler already. Nothing was installed from this other home folder; try again.');
     if (heldElsewhere(reg, home) && existsSync(reg.plist!)) {
       throw new AutomationError(
         `This Mac's scheduler belongs to ${dirname(dirname(dirname(reg.plist!)))}. An install from another home folder (${home}) cannot take it over.`,
@@ -548,7 +560,8 @@ export async function uninstallDispatcher(
   const uid = opts.uid ?? process.getuid?.() ?? 501;
 
   // Another home's scheduler is not this one's to stop: only our files go.
-  const bootoutRes = heldElsewhere(await readRegistration(runner, uid), home)
+  const reg = await readRegistration(runner, uid);
+  const bootoutRes = heldElsewhere(reg, home) || (reg.unknown && !isAccountHome(home))
     ? { ok: false }
     : await runner('launchctl', ['bootout', `gui/${uid}/${DISPATCHER_LABEL}`]);
 
