@@ -123,7 +123,7 @@ export function registerThreadsCommand(program: Command, deps: ThreadsDeps = {})
     .description('Post a report or an announcement for the owner, never a question (Super sessions only)')
     .option('--body <text>', 'The post, in skimmable markdown (at most 2000 characters; longer: attach it with --file)')
     .option('--file <path>', 'Brain-relative path to attach (repeatable)', collect, [])
-    .option('--priority', 'Priority: something broke in production or money, a deadline today')
+    .option('--priority', 'Rings once on his phone and Mac: a plan or proposal that waits for his yes, something broken in production or money, a deadline today')
     .option('--kind <kind>', `What it is: ${THREAD_POST_KINDS.join('|')}`)
     .option('--channel <id>', 'The channel it belongs to (see `dreamcontext threads channels`); none fits: leave it out (All)')
     .action(async (title: string, opts: PostOpts) => {

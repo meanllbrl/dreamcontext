@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { appendPostEntry, isContainedBrainRel, OWNER_POST_AUTHOR, prunePosts } from '../automations/threads.js';
+import { appendPostEntry, isContainedBrainRel, OWNER_POST_AUTHOR, prunePosts, readPostRecord } from '../automations/threads.js';
 import { getAutomation } from '../automations/store.js';
 import { pendingQuestionOfRun } from '../automations/hitl.js';
 import { AutomationError, postKindOf, THREAD_POST_KINDS, type ThreadHandoff } from '../automations/types.js';
 import { formatRef, parseRef, resolvePostRef } from './ref.js';
 import { channelById, channelMemberOf, ChannelError, ownChannelOf, resolvePostChannel, writeChannel, type ChannelMember } from './channels.js';
-import { notifyPriorityPost } from './notify.js';
+import { noteOwnerSaid, notifyPriorityPost, notifyThreadAnswer } from './notify.js';
 import { appFaceOf, channelTargetOf, PHONE_HIDDEN_LINE, readThreadDetail, titleOfUntitled, type AppFace, type FeedReply } from './feed.js';
 import { answerThreadJob, enqueueThreadJob, openThreadJob, pumpSuper, superSanitizeOpts } from '../super/inbox.js';
 import { memberOfSuperId, readSuperState, superIdOfMember } from '../super/store.js';
@@ -135,7 +135,6 @@ export async function threadPostVerb(c: ThreadCaller, b: Record<string, unknown>
   const ref = formatRef(c.who.vault, author, entry.runId);
   // A vault with only session posts is pruned here too (90 days, like the run threads).
   try { prunePosts(root, undefined, author); } catch { /* pruning never costs the post */ }
-  // C8: the server's post write is the only caller of the priority push.
   if (priority === 'priority') {
     try { notifyPriorityPost({ vault: c.who.vault, author: authorName(root, author), slug: author, ref }); } catch { /* a banner never costs the post */ }
   }
@@ -162,7 +161,7 @@ export async function threadReplyVerb(c: ThreadCaller, b: Record<string, unknown
   const root = c.who.contextRoot;
   const files = cleanFiles(b.files, root);
   if ('error' in files) return no(400, 'invalid_files', files.error);
-  let entry: { runId: string };
+  let entry: { runId: string; id: string };
   try {
     entry = appendPostEntry(root, author, {
       role: 'agent', text, replyTo: ref,
@@ -172,7 +171,17 @@ export async function threadReplyVerb(c: ThreadCaller, b: Record<string, unknown
   } catch (err) { return storeError(err); }
   // Closes the job and records its ONE `answered` line through the queue's event sink.
   const closed = handoff ? await answerThreadJob(root, c.superId, ref) : null;
+  // Under a post he wrote in, what an agent says is an answer to him: it rings on his phone.
+  if (handoff || ownerWroteUnder(ref)) {
+    notifyThreadAnswer({ vault: parsed.vault, from: c.who.vault, author: authorName(root, author), slug: author, ref, entryId: entry.id });
+  }
   return okOut({ ref: formatRef(c.who.vault, author, entry.runId), ...(closed ? { closed } : {}) });
+}
+
+/** Are the owner's words anywhere in this post's record (his channel message, or a reply)? */
+function ownerWroteUnder(ref: string): boolean {
+  const where = resolvePostRef(ref);
+  try { return !!where && readPostRecord(where.root, where.author, where.postId).some((e) => e.kind === 'user' && e.text.trim() !== ''); } catch { return false; }
 }
 
 /**
@@ -601,6 +610,7 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
     if (!reply) return no(409, 'reply_unavailable', 'this run cannot take a reply here');
     if (!reply.ok) return no(reply.status, reply.code, reply.message);
     writeLedger();
+    noteOwnerSaid(ref, input.via);
     return okOut({ handoffs: [], reply: 'run', intent }, 202);
   }
 
@@ -613,6 +623,7 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
     });
   } catch (err) { return storeError(err); }
   writeLedger();
+  noteOwnerSaid(ref, input.via);
 
   return okOut({ handoffs: await deliverHandoffs(ref, parsed.vault, handoffs, relay, at, deps) }, 202);
 }
@@ -750,6 +761,7 @@ export async function sayToChannel(input: ChannelSayInput, deps: SayDeps = {}): 
     });
   } catch (err) { return storeError(err); }
   const ref = formatRef(vault.name, OWNER_POST_AUTHOR, entry.runId);
+  noteOwnerSaid(ref, input.via);
   try { prunePosts(root, undefined, OWNER_POST_AUTHOR); } catch { /* pruning never costs the message */ }
 
   let projectReal = dirname(root);

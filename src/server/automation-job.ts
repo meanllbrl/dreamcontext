@@ -15,6 +15,9 @@ import type { BoardTurnInput, RunKind, RunStatus, SpawnModelOverride, ThreadEntr
 import type { TaskRef } from '../lib/automations/runner.js';
 import type { AppRunBrief } from '../lib/apps/brief.js';
 import { getAgent } from '../lib/agents/store.js';
+import { vaultAtPath } from '../lib/vaults.js';
+import { formatRef } from '../lib/threads/ref.js';
+import { notifyThreadAnswer, ownerSaidVia } from '../lib/threads/notify.js';
 import { logAssignmentResult } from '../lib/agents/task-assignment.js';
 import { pendingQuestionOfRun } from '../lib/automations/hitl.js';
 import { trackChild } from './lifecycle.js';
@@ -564,6 +567,16 @@ function entryIdMs(id: string): number {
   return Number.parseInt(id.slice(0, 9), 36);
 }
 
+/** He wrote this reply in Threads: what the run answered rings on his phone. */
+function ringThreadsAnswer(contextRoot: string, job: ReplyJobState): void {
+  const vault = vaultAtPath(dirname(contextRoot))?.name;
+  const ref = vault ? formatRef(vault, job.slug, job.runId) : '';
+  if (!vault || !ownerSaidVia(ref)) return;
+  const answer = readThread(contextRoot, job.slug, { runId: job.runId }).filter((e) => e.kind === 'agent' && e.id > job.entryId).pop();
+  const m = getAutomation(contextRoot, job.slug);
+  if (answer) notifyThreadAnswer({ vault, from: vault, author: m?.agentTitle || m?.title || job.slug, slug: m?.agent || job.slug, ref, entryId: answer.id });
+}
+
 /**
  * THE JOB'S OWN COMPLETION — run from `finally`, never from a client callback.
  *
@@ -620,6 +633,7 @@ function settleReplyThread(
     // Nothing else announces a reply-turn post: the run's own completion banner fired
     // long ago.
     if (ok) announceTurn(contextRoot, job.slug, job.entryId, outcome?.result ?? null, home);
+    if (ok) ringThreadsAnswer(contextRoot, job);
   } catch {
     // The job's own status still carries the truth, and the poll still reports it.
   }

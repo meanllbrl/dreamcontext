@@ -1,4 +1,7 @@
 import { isTaskStepRunOf } from '../../lib/agents/task-delivery.js';
+import { callMac, MacCliError } from './handsfree-mac.js';
+import { ringPriorityPost } from '../../lib/threads/notify.js';
+import { formatRef } from '../../lib/threads/ref.js';
 import { inheritedJobTool } from '../../lib/session-id.js';
 import { Command } from 'commander';
 import { dirname, resolve } from 'node:path';
@@ -242,11 +245,12 @@ const THREADS_TITLE_MAX = 140;
  * says so once (C9, Decision 4). None named: the member's own channel (`own`), when it has one.
  */
 export function threadsPostFields(
-  opts: { title?: string; kind?: string; channel?: string },
+  opts: { title?: string; kind?: string; channel?: string; priority?: boolean },
   home?: string,
   own?: { project: string; slug: string } | null,
-): { fields: { title?: string; postKind?: ThreadPostKind; channel?: string }; notice?: string } | { error: string } {
-  const fields: { title?: string; postKind?: ThreadPostKind; channel?: string } = {};
+): { fields: { title?: string; postKind?: ThreadPostKind; channel?: string; priority?: 'priority' }; notice?: string } | { error: string } {
+  const fields: { title?: string; postKind?: ThreadPostKind; channel?: string; priority?: 'priority' } = {};
+  if (opts.priority) fields.priority = 'priority';
   if (opts.title !== undefined) {
     const title = opts.title.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!title) return { error: 'A --title needs some words.' };
@@ -266,6 +270,15 @@ export function threadsPostFields(
     if (channel) fields.channel = channel.id;
   }
   return notice !== undefined ? { fields, notice } : { fields };
+}
+
+/** Ring a run's Priority post. Best-effort: the post is written, whatever happens here. */
+async function ringRunPost(ref: string): Promise<void> {
+  try {
+    await callMac('POST', 'thread-post', { ref });
+  } catch (err) {
+    if (err instanceof MacCliError && err.code === 'no_app') { try { ringPriorityPost(ref); } catch { /* no banner */ } }
+  }
 }
 
 /** Commander's repeatable-option collector for `propose --choice`. */
@@ -2035,7 +2048,8 @@ export function registerAutomationsCommand(program: Command): void {
     .option('--title <text>', `Threads: the post's title, plain text (at most ${THREADS_TITLE_MAX} characters; the run's first post only)`)
     .option('--kind <kind>', `Threads: what it is, ${THREAD_POST_KINDS.join('|')} (the run's first post only)`)
     .option('--channel <id>', 'Threads: the channel it belongs to (`dreamcontext threads channels`); none fits: leave it out (All)')
-    .action(async (slug: string, text: string, opts: { file: string[]; kv: ThreadSummaryRow[]; run?: string; title?: string; kind?: string; channel?: string }) => {
+    .option('--priority', 'Threads: it rings once on his phone and Mac. Only for a plan or proposal that waits for his yes, something broken in production or money, a deadline today')
+    .action(async (slug: string, text: string, opts: { file: string[]; kv: ThreadSummaryRow[]; run?: string; title?: string; kind?: string; channel?: string; priority?: boolean }) => {
       if (refuseOtherAgent(slug, 'post')) return;
       const root = ensureContextRoot();
       try {
@@ -2092,7 +2106,7 @@ export function registerAutomationsCommand(program: Command): void {
         // which is what the feed reads as the post. Refused before anything is written.
         // A follow-up drops these fields anyway, so only the first agent entry can be refused
         // for a bad --title or --kind.
-        const wantsThreadFields = opts.title !== undefined || opts.kind !== undefined
+        const wantsThreadFields = opts.title !== undefined || opts.kind !== undefined || opts.priority === true
           || (opts.channel !== undefined && opts.channel.trim() !== '');
         const firstAgentEntry = !readThread(root, slug, { runId }).some((e) => e.kind === 'agent');
         const project = vaultAtPath(projectRootFor(root))?.name;
@@ -2120,7 +2134,7 @@ export function registerAutomationsCommand(program: Command): void {
         });
         success(`Posted to "${slug}".`);
         if (wantsThreadFields && !firstAgentEntry) {
-          console.log(chalk.dim('  --title, --kind and --channel apply to the run\'s first post only: this one is a follow-up in its thread.'));
+          console.log(chalk.dim('  --title, --kind, --channel and --priority apply to the run\'s first post only: this one is a follow-up in its thread.'));
         } else if (firstAgentEntry && threadFields.notice) {
           console.error(threadFields.notice);
         }
@@ -2129,6 +2143,8 @@ export function registerAutomationsCommand(program: Command): void {
         if (entry.summary?.length) {
           console.log(chalk.dim(`  summary: ${entry.summary.map((r) => `${r.key}=${r.value}`).join(' · ')}`));
         }
+        // The app rings it (his phone is only reachable from there); with the app closed, the Mac does.
+        if (entry.priority === 'priority' && project) await ringRunPost(formatRef(project, slug, runId));
         // Retention is ANNOUNCED, never silent — the same rule the answered-
         // question prune follows. A channel that quietly loses its history is
         // indistinguishable from one that was never written to.

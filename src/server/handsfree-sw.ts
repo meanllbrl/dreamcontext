@@ -178,7 +178,7 @@ export function swLandingUrl(url: unknown, origin: string): string {
   if (typeof url !== 'string' || !url.startsWith('/') || url.startsWith('//')) return '/';
   let u: URL;
   try { u = new URL(url, origin); } catch { return '/'; }
-  return u.origin === origin && !u.pathname.startsWith('//') ? u.pathname + u.search : '/';
+  return u.origin === origin && !u.pathname.startsWith('//') ? u.pathname + u.search + u.hash : '/';
 }
 
 /** Pure: the picture a notification shows. Only the Mac's own two picture routes; anything else,
@@ -610,7 +610,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(title, {
     body: typeof p.body === 'string' ? p.body : '',
     // An agent's notice (dreamcontext notify --owner) never replaces the one before it: each stays.
-    tag: String(p.conversationId || 'dreamcontext') + ':' + String(p.kind || '') + (p.kind === 'notice' ? ':' + Date.now() : ''),
+    // A Threads notice replaces only one about the same post.
+    tag: String(p.conversationId || 'dreamcontext') + ':' + String(p.kind || '') + (p.kind === 'notice' ? ':' + Date.now() : p.kind === 'thread' ? ':' + url : ''),
     // Who it is from. iOS draws the app's own icon whatever is sent (WebKit bug 280162).
     icon: noticeIcon(p.icon),
     badge: '/icons/icon-192.png',

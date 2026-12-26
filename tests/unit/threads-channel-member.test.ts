@@ -25,8 +25,8 @@ import { emptySuperState } from '../../src/lib/super/types.js';
 import { createAgent, createGlobalAgent } from '../../src/lib/agents/store.js';
 import { appendThreadEntry } from '../../src/lib/automations/threads.js';
 import { channelsPath, listChannels, writeChannel } from '../../src/lib/threads/channels.js';
-import { isMembersOwnPost, readThreadDetail, unreadSummary } from '../../src/lib/threads/feed.js';
-import { setThreadPrioritySink } from '../../src/lib/threads/notify.js';
+import { isMemberChannelPost, readThreadDetail, runToldInThreads, unreadSummary } from '../../src/lib/threads/feed.js';
+import { setThreadAnswerSink, setThreadPrioritySink, type ThreadAnswerPush } from '../../src/lib/threads/notify.js';
 import { markPostRead } from '../../src/lib/threads/read.js';
 import {
   _resetHandoffEvents, listThreadTargets, quotePostFor, replyTargetsOf, sayToChannel, sayToThread, setProjectChannel, THREAD_QUOTE_MAX, threadPostVerb, threadReplyVerb,
@@ -229,18 +229,22 @@ describe('the member\'s own posts', () => {
 describe('unread', () => {
   const count = () => { const u = unreadSummary(); return { all: u.count, priority: u.priority, ...Object.fromEntries(u.channels.map((c) => [c.id, c.unread])) }; };
 
-  it('a member\'s post in its own channel counts there and on Threads, goes read, and rings nothing', async () => {
+  it('a member\'s post in any of his channels counts there and on Threads, goes read, and rings nothing', async () => {
     open();
     writeChannel('create', { name: 'News' });
     const rung: unknown[] = [];
     setThreadPrioritySink((p) => { rung.push(p); return 1; });
     try {
       const post = async (id: string, b: Record<string, unknown>) => { await tick(); const o = await threadPostVerb(as(id), b); if (!o.ok) throw new Error(o.error); return String(o.result.ref); };
-      // Elsewhere, or by someone else: as before, nothing.
-      await post(superIdOfMember('scout'), { title: 'In news', channel: 'news' });
-      await post(superIdOfMember('ranger'), { title: 'A guest', channel: 'phone-app' });
+      // In no channel, or by the Super: as before, nothing.
+      await post(superIdOfMember('ranger'), { title: 'In All only' });
       await post('main', { title: 'The Super', channel: 'phone-app' });
       expect(count()).toEqual({ all: 0, priority: false, 'phone-app': 0, news: 0 });
+      // A channel nobody was set as the owner of (26 Dec: his twelve channels were all like this).
+      const news = await post(superIdOfMember('scout'), { title: 'In news', channel: 'news' });
+      expect(count()).toEqual({ all: 1, priority: false, 'phone-app': 0, news: 1 });
+      markPostRead(news, readThreadDetail(news)!.post.lastId);
+      expect(count()).toMatchObject({ all: 0, news: 0 });
 
       const ref = await post(superIdOfMember('scout'), { title: 'Morning' });
       await tick(); // a ref is its millisecond: without the wait the two posts can share one
@@ -257,14 +261,61 @@ describe('unread', () => {
     } finally { setThreadPrioritySink(null); }
   });
 
-  it('a routine that calls the member counts as the member; an archived channel, and one of another project, do not', () => {
-    const own = { member: { project: 'orchard', slug: 'scout' }, archived: false };
-    const run = { kind: 'run' as const, slug: 'scout-evening', agent: 'scout' };
-    expect(isMembersOwnPost(run, 'orchard', own)).toBe(true);
-    expect(isMembersOwnPost(run, 'lantern', own)).toBe(false);
-    expect(isMembersOwnPost({ kind: 'run', slug: 'scout-evening' }, 'orchard', own)).toBe(false);
-    expect(isMembersOwnPost(run, 'orchard', { ...own, archived: true })).toBe(false);
-    expect(isMembersOwnPost(run, 'orchard', { archived: false })).toBe(false);
+  it('a job with no agent behind it, an archived channel and no channel at all do not count', () => {
+    expect(isMemberChannelPost({ kind: 'run' }, { archived: false })).toBe(true);
+    expect(isMemberChannelPost({ kind: 'run', noAgent: true }, { archived: false })).toBe(false);
+    expect(isMemberChannelPost({ kind: 'member' }, { archived: true })).toBe(false);
+    expect(isMemberChannelPost({ kind: 'member' }, undefined)).toBe(false);
+  });
+
+  it('a run that said it in a channel ends in silence; one that posted in All only, or nothing, does not', () => {
+    writeChannel('create', { name: 'News' });
+    const run = (over: Record<string, unknown> | null) => {
+      const runId = new Date(Date.now() - Math.floor(Math.random() * 1e6)).toISOString();
+      return over ? [appendThreadEntry(root, 'scout', { runId, kind: 'agent', text: 'Two things.', via: 'cli', title: 'Today', ...over })] : [];
+    };
+    expect(runToldInThreads(root, 'scout', run({ channel: 'news' }))).toBe(true);
+    expect(runToldInThreads(root, 'scout', run({ priority: 'priority' }))).toBe(true);
+    expect(runToldInThreads(root, 'scout', run({}))).toBe(false);
+    expect(runToldInThreads(root, 'scout', run(null))).toBe(false);
+    // He asked for it himself (AI Team, a board): that run is not in Threads, so its end rings.
+    const askedAt = new Date(Date.now() - 2e6);
+    const runId = askedAt.toISOString();
+    const asked = [
+      appendThreadEntry(root, 'scout', { runId, now: askedAt, kind: 'user', text: 'Make me a plan.' }),
+      appendThreadEntry(root, 'scout', { runId, kind: 'agent', text: 'Here it is.', via: 'cli', title: 'Plan', channel: 'news', priority: 'priority' }),
+    ];
+    expect(runToldInThreads(root, 'scout', asked)).toBe(false);
+    writeChannel('archive', { id: 'news' });
+    expect(runToldInThreads(root, 'scout', run({ channel: 'news' }))).toBe(false);
+  });
+});
+
+describe('an answer to his words rings on his phone', () => {
+  it('once per answer, saying where he wrote; a post of its own accord rings nothing', async () => {
+    const rung: ThreadAnswerPush[] = [];
+    setThreadAnswerSink((p) => { rung.push(p); return 1; });
+    try {
+      open();
+      const ref = refOf(await toChannel('Why is the bar slow?', { via: 'phone', phone: { exposed: ['orchard'] } }));
+      const st = await readSuperState(root, superIdOfMember('scout'));
+      expect(await threadReplyVerb({ ...as(superIdOfMember('scout')), state: st }, { ref, text: 'It redraws.' })).toMatchObject({ ok: true });
+      expect(rung).toEqual([expect.objectContaining({ vault: 'orchard', from: 'orchard', author: 'Scout', slug: 'scout', ref, fromPhone: true })]);
+      expect(JSON.stringify(rung)).not.toContain('redraws');
+
+      await tick();
+      const own = await threadPostVerb(as(superIdOfMember('scout')), { title: 'Morning' });
+      if (!own.ok) throw new Error(own.error);
+      await tick();
+      expect(await threadReplyVerb(as(superIdOfMember('scout')), { ref: own.result.ref, text: 'More on it.' })).toMatchObject({ ok: true });
+      expect(rung).toHaveLength(1);
+      // He wrote under it: what comes back is an answer.
+      await under(String(own.result.ref), 'And the tablet?');
+      await tick();
+      expect(await threadReplyVerb({ ...as(superIdOfMember('scout')), state: await readSuperState(root, superIdOfMember('scout')) }, { ref: own.result.ref, text: 'It too.' })).toMatchObject({ ok: true });
+      expect(rung).toHaveLength(2);
+      expect(rung[1]).toMatchObject({ ref: own.result.ref, fromPhone: false });
+    } finally { setThreadAnswerSink(null); }
   });
 });
 

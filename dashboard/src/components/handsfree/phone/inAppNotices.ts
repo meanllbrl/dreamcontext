@@ -73,7 +73,18 @@ let drawnUpTo: number | null = null;
 export function inAppQuery(now: number = Date.now()): string {
   if (!listeners.size) return '';
   lastBeatAt = now;
-  return drawnUpTo === null ? 'inapp=1' : `inapp=1&ack=${drawnUpTo}`;
+  return `inapp=1${drawnUpTo === null ? '' : `&ack=${drawnUpTo}`}${reading ? `&thread=${encodeURIComponent(reading)}` : ''}`;
+}
+
+/** The Threads post on this phone's screen: each beat names it, so its answers do not ring here. */
+let reading: string | null = null;
+let beatNow: (() => void) | null = null;
+
+/** Threads opened or left a post: the Mac hears it at once, not at the next beat. */
+export function setReadingThread(ref: string | null): void {
+  if (ref === reading) return;
+  reading = ref;
+  beatNow?.();
 }
 
 /** When an ask last carried this page's beat (`inapp=1`), from the change hub or the front beat. */
@@ -125,7 +136,7 @@ let frontInstalled = false;
 export function installFrontBeat(ask: (query: string) => Promise<unknown>): void {
   if (frontInstalled || typeof document === 'undefined' || !isMacPhoneSurface()) return;
   frontInstalled = true;
-  startFrontBeat({
+  const { beat } = startFrontBeat({
     visible: () => document.visibilityState === 'visible',
     now: () => Date.now(),
     ask,
@@ -135,6 +146,7 @@ export function installFrontBeat(ask: (query: string) => Promise<unknown>): void
       window.addEventListener('pageshow', fn);
     },
   });
+  beatNow = () => beat(true);
 }
 
 /** Tests only. */
@@ -142,6 +154,8 @@ export function _resetInAppForTests(): void {
   listeners.clear();
   drawnUpTo = null;
   lastBeatAt = 0;
+  reading = null;
+  beatNow = null;
 }
 
 /** A change answer arrived: hand its NEW in-app notices (if any) to the banner. The server hands
@@ -162,6 +176,11 @@ export function onInApp(l: Listener): () => void {
 /** The `open` app link inside a notice's landing URL (`/?vault=…&open=dreamcontext://…`), or null. */
 export function noticeLink(url: string): string | null {
   try { return new URL(url, 'http://x').searchParams.get('open'); } catch { return null; }
+}
+
+/** The address part a notice lands on (`#threads/post/<ref>`), or ''. */
+export function noticeHash(url: string): string {
+  try { return new URL(url, 'http://x').hash; } catch { return ''; }
 }
 
 /** What a tap lands: a notice's kind, its landing URL and its project. */

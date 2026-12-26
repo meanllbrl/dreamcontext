@@ -24,18 +24,22 @@ import { PhoneThreadsHome } from './PhoneThreadsHome';
 import { PhoneThreadsChat, postText, type RowSubject } from './PhoneThreadsChat';
 import { ThreadFace, type ThreadRowActions } from './ThreadMessage';
 import { writeClipboard } from '../../lib/clipboard';
+import { setReadingThread } from '../handsfree/phone/inAppNotices';
 import { chatHash } from '../../lib/phoneDeepLink';
 import { useThreadPanelEdge } from './useThreadPanelEdge';
 import { quoteIntoThread } from './threadQuote';
 import { unsentClosed, unsentShown, useUnsent, type Unsent } from './threadOutbox';
 import { chatOf, globalSlugs, homeModel, placePosts, type ThreadsAgentRow, type ThreadsPlace } from './phoneThreadsModel';
 import {
-  EMPTY_FILTERS, THREAD_OVERLAY_PX, channelDisplay, channelOwnerFace, comesBack, feedInFront, isNewView, localDay, phoneBack, phoneChannelChips, selectionGone, viewNow,
+  EMPTY_FILTERS, THREAD_OVERLAY_PX, channelDisplay, channelOwnerFace, comesBack, feedInFront, isNewView, nothingHere, localDay, phoneBack, phoneChannelChips, selectionGone, viewNow,
   type ChannelSel, type FeedFilterState, type PhoneStep, type ThreadsTarget,
 } from './threadsModel';
 import '../sleepy/ChatPane.css';
 import '../sleepy/chat/composer.css';
 import './threads.css';
+
+/** How long after opening a fresh answer may still move him off an empty channel. */
+const LANDING_MS = 3000;
 
 type Dialog = null | { kind: 'create' } | { kind: 'details'; edit: null | 'name' | 'purpose' };
 
@@ -187,6 +191,24 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   const effective: FeedFilterState = channel ? { ...EMPTY_FILTERS, unreadOnly: filters.unreadOnly } : filters;
   // The phone tab reads the whole feed (All, no filter): every place is a slice of it.
   const feedQ = useThreadsFeed(home ? 'all' : sel, home ? EMPTY_FILTERS : effective);
+  // Opened on an empty channel with news elsewhere: All, once per opening, and never under his hand.
+  const allQ = useThreadsFeed('all', EMPTY_FILTERS);
+  const landing = useRef<{ epoch: number; until: number | null }>({ epoch: -1, until: null });
+  const settle = () => { landing.current.until = 0; };
+  useLayoutEffect(() => {
+    if (!shown || !resumed) return;
+    if (landing.current.epoch !== viewEpoch) landing.current = { epoch: viewEpoch, until: null };
+    if (!summary || !allQ.data || openRef) return;
+    const { until } = landing.current;
+    if (until !== null && Date.now() > until) return;
+    if (!nothingHere(home ? (place?.kind === 'channel' ? place.id : null) : sel, allQ.data.posts, summary)) {
+      // What is kept from the last visit may be old: the fresh answer gets a moment to come.
+      if (until === null) landing.current.until = Date.now() + LANDING_MS;
+      return;
+    }
+    settle();
+    if (home) setPlace({ kind: 'all' }); else setSel('all');
+  }, [shown, resumed, viewEpoch, summary, allQ.data, sel, place, home, openRef]);
   const retryFeed = useRetryThreadsFeed();
   const posts = useMemo(() => feedQ.data?.posts ?? [], [feedQ.data]);
   const failed = feedQ.data?.failed ?? [];
@@ -264,6 +286,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   };
 
   const select = (next: ChannelSel) => {
+    settle();
     setSel(next);
     setOpenRef(null);
     if (phone) setStep('feed');
@@ -277,6 +300,7 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   // (`flushSync`: the screen is up and the one under it inert before it), or iOS keeps the keyboard down.
   const openToReply = (ref: string) => flushSync(() => { setOpenRef(ref); setFocusBox(true); setStep('thread'); });
   const openPlace = (next: ThreadsPlace) => {
+    settle();
     setPlace(next);
     setStep('feed');
     setOpenRef(null);
@@ -310,6 +334,12 @@ function ThreadsWindow({ shown, nonce, onExit, phone, target, tab = false, onIns
   // (the chat's own gesture, usePhoneEdgeBack), pulls the feed back and the bar returns.
   // A place (a channel, an agent) keeps the bar.
   const inside = tab && phone && step === 'thread';
+  // The Mac is told which thread this phone shows, so its answers do not ring over it.
+  const readingRef = phone && shown && step === 'thread' ? openRef : null;
+  useEffect(() => {
+    setReadingThread(readingRef);
+    return () => setReadingThread(null);
+  }, [readingRef]);
   const homeFront = !at && step === 'feed';
   const insideRef = useRef(onInside);
   insideRef.current = onInside;

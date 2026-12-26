@@ -15,6 +15,7 @@ import { sendJson, sendError } from '../middleware.js';
 import { isMacExposed, isPhoneSocket } from '../phone-origin.js';
 import { serverCounters } from '../live-revs.js';
 import { deviceIdHash, macHandsfreeAuth } from '../handsfree-auth.js';
+import { splitRef } from '../../lib/threads/ref-shape.js';
 import { phoneFront, type InAppEvent } from '../../lib/handsfree/mac/phone-front.js';
 
 /**
@@ -32,7 +33,8 @@ function phoneBeat(req: IncomingMessage, url: URL): InAppEvent[] {
   try {
     const device = deviceIdHash(req);
     if (!device || !macHandsfreeAuth().store.isValidDeviceHash(device)) return [];
-    return phoneFront.beat(device, ack);
+    const reading = url.searchParams.get('thread');
+    return phoneFront.beat(device, ack, reading && splitRef(reading) ? reading : null);
   } catch {
     return [];
   }

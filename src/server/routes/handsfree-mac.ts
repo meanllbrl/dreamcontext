@@ -32,11 +32,11 @@ import { telegramHub } from '../telegram/hub.js';
 import { TURN_ROUTABLE_MS } from '../../lib/telegram/contract.js';
 import { loadOrCreateVapid, sendPush, type VapidKeys } from '../../lib/handsfree/mac/push.js';
 import { PushStore, endpointTag, setVerifyPushOrigin, subscriptionRefusal } from '../../lib/handsfree/mac/push-store.js';
-import { chatIdOf, PushNotifier, phonePushVaults, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
+import { chatIdOf, PushNotifier, phonePushVaults, threadOfSession, type PushNotifierDeps } from '../../lib/handsfree/mac/push-notifier.js';
 import { phoneFront, phoneInFront, setPhoneCarries } from '../../lib/handsfree/mac/phone-front.js';
 import { setPhoneCarriesAgent } from '../../lib/telegram/back-at-mac.js';
 import { setOwnerQuestionSinks } from '../../lib/super/owner-question.js';
-import { setThreadPrioritySink } from '../../lib/threads/notify.js';
+import { ringPriorityPost, setThreadAnswerSink, setThreadPrioritySink } from '../../lib/threads/notify.js';
 import { isMainWork, memberTurnOrigin, superKnownLanguage, superTurnRefs } from '../../lib/super/inbox.js';
 import { finishIsOwnerNews, lookedAtSince, setLastInputProbe } from '../../lib/assistant/notch-inbox.js';
 import { macActivity, pollMacActivity, type MacActivity } from '../../lib/handsfree/mac/at-mac.js';
@@ -455,6 +455,13 @@ export const handsfreeMacRoutes = {
     const pushed = await r.done;
     sendJson(res, 200, { push: r.push, pushed, inApp: r.inApp, inAppCovered: r.inAppCovered, held: r.held, why: r.why });
   }),
+  /** A run's Priority post (`automations post --priority`): the run is another process, and only
+   *  the app reaches his phone. It names the post; what is said is read from the post itself. */
+  threadPost: guarded(async (req, res) => {
+    const b = await parseJsonBody(req);
+    armPushNotifier();
+    sendJson(res, 200, typeof b?.ref === 'string' ? ringPriorityPost(b.ref) : { banner: false, phone: 0 });
+  }),
   fixedSetup: guarded(async (req, res) => {
     const b = await parseJsonBody(req);
     const hostname = typeof b?.hostname === 'string' ? b.hostname.trim().toLowerCase() : '';
@@ -563,7 +570,7 @@ export function armPushNotifier(): PushNotifier {
     inAppVaults: () => macExposedVaults(),
     store: () => macPushStore(),
     deviceValid: (h) => macHandsfreeAuth().store.isValidDeviceHash(h),
-    showingDevice: (sid) => phoneDeviceShowing(sid),
+    showingDevice: (sid) => { const ref = threadOfSession(sid); return ref ? phoneFront.readerOf(ref) : phoneDeviceShowing(sid); },
     superSession: (vault) => {
       const v = listVaults().find((x) => x.name === vault);
       if (!v) return null;
@@ -629,12 +636,22 @@ export function armPushNotifier(): PushNotifier {
     void r.done.catch((err) => { console.warn('[handsfree-push] phone result failed:', (err as Error)?.message ?? err); });
     return r.targeted;
   });
-  // A Threads Priority post (plan threads C8): the server's post write is the one caller.
+  // What rings from Threads (`lib/threads/notify.ts`): a Priority post, and an answer to his words.
+  const threadFace = (slug: string | undefined) => (!slug ? {} : slug === SUPER_POST_AUTHOR ? { who: 'super' as const } : { who: 'member' as const, member: slug });
   setThreadPrioritySink((p) => {
     const { ref, slug } = p;
-    const face = !slug ? {} : slug === SUPER_POST_AUTHOR ? { who: 'super' as const } : { who: 'member' as const, member: slug };
-    const r = n.pushThreadPriority({ vault: p.vault, author: p.author, ...face, ...(ref ? { key: ref, seen: () => postReadMark(ref) !== null } : {}) });
+    const r = n.pushThreadPriority({ vault: p.vault, author: p.author, ...threadFace(slug), ...(ref ? { key: ref, seen: () => postReadMark(ref) !== null } : {}) });
     void r.done.catch((err) => { console.warn('[handsfree-push] thread priority failed:', (err as Error)?.message ?? err); });
+    return r.targeted;
+  });
+  setThreadAnswerSink((p) => {
+    // An answer from a project not on the phone is a bodyless line there: it names no one, so it rings nothing.
+    if (p.from !== p.vault && !macExposedVaults().includes(p.from)) return 0;
+    const r = n.pushThreadAnswer({
+      vault: p.vault, author: p.author, ...(p.from === p.vault ? threadFace(p.slug) : {}), ref: p.ref, entryId: p.entryId,
+      toPhone: p.fromPhone, seen: () => (postReadMark(p.ref) ?? '') >= p.entryId,
+    });
+    void r.done.catch((err) => { console.warn('[handsfree-push] thread answer failed:', (err as Error)?.message ?? err); });
     return r.targeted;
   });
   // A signed-out device loses its subscription with it (logout, revoke, revoke-all, a password).
@@ -825,6 +842,7 @@ export function registerHandsfreeMacRoutes(router: Router): void {
   router.delete('/api/handsfree/mac/address', handsfreeMacRoutes.release);
   router.post('/api/handsfree/mac/prefs', handsfreeMacRoutes.prefs);
   router.post('/api/handsfree/mac/notify', handsfreeMacRoutes.notify);
+  router.post('/api/handsfree/mac/thread-post', handsfreeMacRoutes.threadPost);
   router.post('/api/handsfree/mac/devices/:id/revoke', handsfreeMacRoutes.revokeDevice);
   router.get('/api/handsfree/mac/status', handsfreeMacRoutes.status);
   router.post('/api/handsfree/mac/setup', handsfreeMacRoutes.setup);

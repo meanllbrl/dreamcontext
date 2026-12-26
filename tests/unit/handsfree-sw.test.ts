@@ -456,6 +456,16 @@ describe('push and notificationclick (AC9)', () => {
     expect(win.navigatedTo).toBe(LINK);
   });
 
+  it('a Threads notice opens its post, and two posts are two notices', async () => {
+    const w = loadPushWorker([]);
+    const post = (id: string) => `/?vault=proj#threads/post/${encodeURIComponent(`proj:scout:${id}`)}`;
+    for (const id of ['a', 'b', 'b']) {
+      await fire(w.handlers.push, { data: { json: () => ({ kind: 'thread', vault: 'proj', title: 'Scout', body: 'Needs you in Threads', url: post(id) }) } });
+    }
+    expect(w.shown.map((s) => (s.opts.data as { url: string }).url)).toEqual([post('a'), post('b'), post('b')]);
+    expect(new Set(w.shown.map((s) => s.opts.tag)).size).toBe(2);
+  });
+
   it('a tap only ever lands on this origin', () => {
     const o = 'https://phone.example.com';
     expect(swLandingUrl(LINK, o)).toBe(LINK);
