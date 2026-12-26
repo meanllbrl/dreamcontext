@@ -337,8 +337,8 @@ button.th-head-name:hover { background: color-mix(in srgb, var(--color-text) 5%,
 .th-long-btn { display: none; }
 .threads-window[data-phone] .th-long[data-long]:not([data-open]) .th-long-clip {
   max-height: var(--th-fold); overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent calc(100% - 8px));
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent calc(100% - 8px));
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 44px), transparent calc(100% - 8px));
+  mask-image: linear-gradient(to bottom, black calc(100% - 44px), transparent calc(100% - 8px));
 }
 .threads-window[data-phone] .th-long[data-long] .th-long-btn {
   display: flex; align-items: center; min-height: 44px; margin: -6px 0; padding: 0 var(--space-4) 0 0;

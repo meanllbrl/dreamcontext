@@ -98,7 +98,7 @@ describe('his own channel message', () => {
     register('orchard');
     expect(await sayToChannel({ vault: 'elsewhere', channel: null, text: 'hi', via: 'composer' })).toMatchObject({ ok: false, status: 400, error: 'no_vault' });
     expect(await sayToChannel({ vault: 'orchard', channel: null, text: '   ', via: 'composer' })).toMatchObject({ ok: false, status: 400 });
-    expect(await sayToChannel({ vault: 'orchard', channel: null, text: 'x'.repeat(2001), via: 'composer' })).toMatchObject({ ok: false, status: 400 });
+    expect(await sayToChannel({ vault: 'orchard', channel: null, text: 'x'.repeat(65_537), via: 'composer' })).toMatchObject({ ok: false, status: 400 });
     expect(await sayToChannel({ vault: 'orchard', channel: null, text: 'hi', intent: 'maybe', via: 'composer' })).toMatchObject({ ok: false, status: 400 });
     expect(await sayToChannel({ vault: 'orchard', channel: null, text: 'hi', mentions: 'super:orchard', via: 'composer' })).toMatchObject({ ok: false, status: 400 });
     expect(ownerPosts()).toEqual([]);

@@ -14,29 +14,30 @@ import { stripTokens } from './composerRefs';
  * it; one that could not be written out keeps its recording, with Try again and Remove. Once
  * its words are there it is the real message, drawn by the transcript like any other.
  */
-export function PendingVoiceBubbles({ session, reasonFirst }: { session: object; reasonFirst?: boolean }) {
+export function PendingVoiceBubbles({ session, reasonFirst, unsent }: { session: object; reasonFirst?: boolean; unsent?: string }) {
   const { items, actions } = usePendingVoice(session);
-  return <PendingBubbles items={items} actions={actions} reasonFirst={reasonFirst} />;
+  return <PendingBubbles items={items} actions={actions} reasonFirst={reasonFirst} unsent={unsent} />;
 }
 
 /**
  * The same bubbles over a list the caller holds (a Threads box's messages that did not go).
  * `reasonFirst`: they are drawn in a short space above a box, so one that did not go says why and
  * offers Try again BEFORE its words, and the words fold: whatever their length, they push neither
- * out of sight.
+ * out of sight. `unsent`: why words that are written out did not go, when the caller knows it (a
+ * chat's own reason, not reachable, otherwise).
  */
-export function PendingBubbles({ items, actions, reasonFirst = false }: { items: readonly PendingVoice[]; actions: PendingVoiceActions | null; reasonFirst?: boolean }) {
+export function PendingBubbles({ items, actions, reasonFirst = false, unsent }: { items: readonly PendingVoice[]; actions: PendingVoiceActions | null; reasonFirst?: boolean; unsent?: string }) {
   const { t } = useI18n();
   const glass = usePhoneGlass();
   if (!items.length) return null;
   return (
     <>
       {items.map((p) => {
-        if (p.held) return <HeldBubble key={p.id} p={p} actions={actions} reasonFirst={reasonFirst} />;
+        if (p.held) return <HeldBubble key={p.id} p={p} actions={actions} reasonFirst={reasonFirst} unsent={unsent} />;
         const busy = p.status === 'transcribing';
         const note = busy ? (p.detail || t('voice.note.transcribing'))
           : p.status === 'garbled' ? t('voice.note.garbled')
-            : (p.text ? t('voice.pending.unsent') : t('voice.pending.failed'));
+            : (p.text ? unsent ?? t('voice.pending.unsent') : t('voice.pending.failed'));
         // What whisper made of a take nobody understood: shown dimmed (plain text), never sent.
         const heard = p.status === 'garbled' && p.detail ? p.detail : '';
         const canRetry = !busy && !!actions && (p.retryable || !!p.text);
@@ -120,7 +121,7 @@ function AudioOf({ blob }: { blob: Blob }) {
  * whole once every voice chip has its words; one not understood or not written out keeps
  * everything, with Try again and "send without the voice".
  */
-function HeldBubble({ p, actions, reasonFirst }: { p: PendingVoice; actions: PendingVoiceActions | null; reasonFirst: boolean }) {
+function HeldBubble({ p, actions, reasonFirst, unsent }: { p: PendingVoice; actions: PendingVoiceActions | null; reasonFirst: boolean; unsent?: string }) {
   const { t } = useI18n();
   const held = p.held;
   if (!held) return null;
@@ -129,7 +130,7 @@ function HeldBubble({ p, actions, reasonFirst }: { p: PendingVoice; actions: Pen
   const note = p.note ? p.note
     : busy ? (p.queued || typeof p.text === 'string' ? '' : t('voice.note.transcribing'))
     : p.status === 'garbled' ? t('voice.note.garbled')
-      : p.text ? t('voice.pending.unsent') : t('voice.pending.failed');
+      : p.text ? unsent ?? t('voice.pending.unsent') : t('voice.pending.failed');
   const runs = hasWords ? <RefRuns segments={refMirrorSegments(held.draft.trim(), [], held.chips)} sent /> : null;
   const words = runs ? <p className="chat-held-words" data-testid="held-words">{reasonFirst ? <Folded>{runs}</Folded> : runs}</p> : null;
   return (

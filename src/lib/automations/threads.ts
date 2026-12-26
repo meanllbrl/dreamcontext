@@ -18,6 +18,8 @@ import {
   NOTIFY_BODY_MAX_CHARS,
   THREAD_DAY_MAX_ENTRIES,
   THREAD_ENTRY_MARKER,
+  OWNER_ENTRY_MAX_BYTES,
+  OWNER_TEXT_MAX_CHARS,
   THREAD_ENTRY_MAX_BYTES,
   THREAD_FILES_MAX,
   THREAD_RESULT_MAX_CHARS,
@@ -189,6 +191,10 @@ export function newThreadEntryId(now: number = Date.now()): string {
 }
 
 // ─── Read ────────────────────────────────────────────────────────────────────
+
+/** The caps of one entry: a `user` entry is his own words, whole; anything else is a summary. */
+const textMax = (kind: ThreadEntryKind): number => (kind === 'user' ? OWNER_TEXT_MAX_CHARS : THREAD_TEXT_MAX_CHARS);
+const entryMax = (kind: ThreadEntryKind): number => (kind === 'user' ? OWNER_ENTRY_MAX_BYTES : THREAD_ENTRY_MAX_BYTES);
 
 /** Git's conflict hunk markers. A thread mid-conflict must stay READABLE. */
 const CONFLICT_MARKER = /^(<{7}|={7}|>{7}|\|{7})/;
@@ -667,7 +673,7 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
 
   // NULs stripped and length capped, the same discipline `resumeWithMessage`
   // applies: this text ends up in a synced file and in a rendered surface.
-  const text = input.text.replace(/\0/g, '').slice(0, THREAD_TEXT_MAX_CHARS);
+  const text = input.text.replace(/\0/g, '').slice(0, textMax(input.kind));
 
   const entry: ThreadEntry = {
     id: input.id ?? newThreadEntryId(now.getTime()),
@@ -689,7 +695,7 @@ export function appendThreadEntry(contextRoot: string, slug: string, input: Appe
   }
 
   const block = `${THREAD_ENTRY_MARKER}\n\`\`\`json\n${JSON.stringify(entry)}\n\`\`\`\n\n`;
-  if (Buffer.byteLength(block, 'utf-8') > THREAD_ENTRY_MAX_BYTES) {
+  if (Buffer.byteLength(block, 'utf-8') > entryMax(input.kind)) {
     throw new AutomationError('That entry is too large to append.');
   }
 
@@ -854,7 +860,7 @@ export function isPostRecord(entries: readonly ThreadEntry[]): boolean {
 /**
  * THE posts writer (C1). A new post (no `postId`): an `agent` entry with a title (or a `replyTo`),
  * its id the ISO stamp of now. A later entry (`postId`): the owner's `user` text or a `system`
- * hand-off line appended to that existing record. Refuses loudly: a body over 2000 characters
+ * hand-off line appended to that existing record. Refuses loudly: an agent's body over 2000 characters
  * ("Long report: attach it with --file"), an unsafe author, a file outside the author's root, a
  * missing post. Writes the never-sync ignore entry before the first file.
  */
@@ -864,8 +870,9 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
   const role = input.role ?? 'agent';
   if (role !== 'agent' && role !== 'user' && role !== 'system') throw new AutomationError(`Invalid post entry role "${String(role)}".`);
   const rawText = String(input.text ?? '').replace(/\0/g, '');
-  if (rawText.trim().length > THREAD_POST_BODY_MAX_CHARS) throw new AutomationError(THREAD_POST_LONG_REPORT);
+  if (role !== 'user' && rawText.trim().length > THREAD_POST_BODY_MAX_CHARS) throw new AutomationError(THREAD_POST_LONG_REPORT);
   const text = rawText.trim();
+  if (text.length > textMax(role)) throw new AutomationError(`Keep it under ${textMax(role)} characters.`);
   const files = checkFiles(root, input.files);
   const now = input.now ?? new Date();
 
@@ -944,13 +951,13 @@ export function appendPostEntry(root: string, author: string, input: PostEntryIn
     kind: role,
     ...(role === 'system' ? { event: input.event } : {}),
     at: now.toISOString(),
-    text: text.slice(0, THREAD_TEXT_MAX_CHARS),
+    text: text.slice(0, textMax(role)),
     ...(files.length > 0 ? { files } : {}),
     via: input.via ?? (role === 'agent' ? 'super' : 'dashboard'),
     ...fields,
   };
   const block = `${THREAD_ENTRY_MARKER}\n\`\`\`json\n${JSON.stringify(entry)}\n\`\`\`\n\n`;
-  if (Buffer.byteLength(block, 'utf-8') > THREAD_ENTRY_MAX_BYTES) throw new AutomationError('That entry is too large to append.');
+  if (Buffer.byteLength(block, 'utf-8') > entryMax(role)) throw new AutomationError('That entry is too large to append.');
   if (!safeMemberWrite(root, dayPath, home)) throw new AutomationError(`Refusing to write ${author}'s posts through a symlink.`);
   // Never sync (settled r3-critic-1): the ignore entry lands BEFORE the first post file exists.
   ensurePostsIgnore(root);

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
+import { OWNER_TEXT_MAX_CHARS } from '../automations/types.js';
 import { appendPostEntry, isContainedBrainRel, OWNER_POST_AUTHOR, prunePosts } from '../automations/threads.js';
 import { getAutomation } from '../automations/store.js';
 import { pendingQuestionOfRun } from '../automations/hitl.js';
@@ -39,6 +40,8 @@ import { realPath } from '../real-path.js';
 
 /** The longest body a post, reply or owner text carries (C1). */
 export const THREAD_BODY_MAX = 2000;
+/** His own message over {@link OWNER_TEXT_MAX_CHARS} (about an hour of speech). */
+const LONG_WORDS = `Keep it under ${OWNER_TEXT_MAX_CHARS} characters, or attach it as a file.`;
 export const LONG_REPORT = 'Long report: attach it with --file';
 export const TITLE_MAX = 140;
 export const GLOBAL_HOME_REFUSAL = 'Post from a project: your routines and project chats post here';
@@ -558,7 +561,7 @@ export async function sayToThread(input: SayInput, deps: SayDeps = {}): Promise<
   if (input.phone && !input.phone.exposed.includes(parsed.vault)) return no(403, 'phone_unavailable', 'That project is not on this phone');
   const text = typeof input.text === 'string' ? input.text.replace(/\0/g, '').trim() : '';
   if (!text) return no(400, 'invalid_args', 'write something');
-  if (text.length > THREAD_BODY_MAX) return no(400, 'body_too_long', LONG_REPORT);
+  if (text.length > OWNER_TEXT_MAX_CHARS) return no(400, 'body_too_long', LONG_WORDS);
   const files = cleanFiles(input.files, where.root);
   if ('error' in files) return no(400, 'invalid_files', files.error);
   const intent = cleanIntent(input.intent);
@@ -707,7 +710,7 @@ export async function sayToChannel(input: ChannelSayInput, deps: SayDeps = {}): 
   const home = deps.home;
   const text = typeof input.text === 'string' ? input.text.replace(/\0/g, '').trim() : '';
   if (!text) return no(400, 'invalid_args', 'write something');
-  if (text.length > THREAD_BODY_MAX) return no(400, 'body_too_long', LONG_REPORT);
+  if (text.length > OWNER_TEXT_MAX_CHARS) return no(400, 'body_too_long', LONG_WORDS);
   const intent = cleanIntent(input.intent);
   if (!intent) return no(400, 'invalid_args', 'intent is job or fyi');
   const named = cleanMentions(input.mentions, intent);

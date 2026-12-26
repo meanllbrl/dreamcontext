@@ -95,6 +95,40 @@ async function thread(scheme) {
   await page.context().close();
 }
 
+/** A voice note written out as `n` characters, spoken into a thread's box. */
+async function speaks(n) {
+  const page = await app.page(Q);
+  await page.locator(id('threads-home')).waitFor({ timeout: 60_000 });
+  await page.locator('[data-testid^="threads-dm-member:atlas"]').tap();
+  await page.locator(id('threads-chat')).waitFor();
+  await sleep(600);
+  await page.evaluate((k) => { window.__voiceWords = 'Uzun bir ses kaydının sözleri. '.repeat(Math.ceil(k / 31)).slice(0, k).trim(); }, n);
+  const mic = async (type) => {
+    const at = page.locator(`${id('threads-chat-composer')} .chat-cmp-mic`);
+    const b = await at.boundingBox();
+    await at.dispatchEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2, buttons: type === 'pointerdown' ? 1 : 0 });
+  };
+  await mic('pointerdown');
+  await page.locator(id('pg-rec')).waitFor({ timeout: 8000 });
+  await sleep(900);
+  await mic('pointerup');
+  return page;
+}
+
+async function voice() {
+  const page = await speaks(20_000);
+  await page.waitForFunction(() => (window.__said ?? []).length > 0, null, { timeout: 20_000 }).catch(() => {});
+  const got = await page.evaluate(() => window.__said.at(-1)?.text.length ?? 0);
+  check('a voice note of 20,000 characters goes whole', got > 19_900, got);
+  await page.context().close();
+  const over = await speaks(70_000);
+  const note = over.locator(id('pending-voice-note'));
+  await note.filter({ hasText: /too long/ }).waitFor({ timeout: 20_000 }).catch(() => {});
+  const said = await note.innerText().catch(() => '');
+  check('over an hour of words stays here, playable, and says why', /too long/.test(said) && !/not reachable/.test(said), said);
+  await over.context().close();
+}
+
 async function computer() {
   const mac = await app.page('view=mac&slack=1&live=1', { width: 1440, height: 900, touch: false });
   await mac.locator(id('threads-post')).first().waitFor({ timeout: 60_000 });
@@ -103,7 +137,7 @@ async function computer() {
   await mac.context().close();
 }
 
-for (const r of await Promise.allSettled([channel('dark'), channel('light'), thread('dark'), thread('light'), computer()])) {
+for (const r of await Promise.allSettled([channel('dark'), channel('light'), thread('dark'), thread('light'), voice(), computer()])) {
   if (r.status === 'rejected') check('the walk completed', false, String(r.reason?.stack ?? r.reason).slice(0, 700));
 }
 check('no page error', app.errors.length === 0, app.errors.slice(0, 3).join(' | ').slice(0, 300));

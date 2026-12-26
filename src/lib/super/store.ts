@@ -36,6 +36,7 @@ import { bindingVerdict, currentBinding, noteOwnWrite } from './record-binding.j
 import { archiveDoneLines } from './pad-archive.js';
 import { cleanPadRefs } from './pad.js';
 import { JOB_KEY_RE } from './start-claim.js';
+import { OWNER_TEXT_MAX_CHARS } from '../automations/types.js';
 import { boardCardFields } from '../whiteboards/design-shown.js';
 
 /**
@@ -2136,7 +2137,8 @@ function cleanRelayedOwner(raw: unknown): { owner?: NonNullable<SuperQueueItem['
   const s = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length <= max ? v : null);
   const ref = s(o.ref, 6);
   const turn = s(o.turn, 128);
-  const own = s(o.own, MAX_REQUEST_TEXT);
+  // His whole message (a long voice note too): over a smaller cap the job would arrive without his words.
+  const own = s(o.own, OWNER_TEXT_MAX_CHARS);
   const at = s(o.at, 40);
   const via = o.via === 'composer' || o.via === 'phone' || o.via === 'telegram' || o.via === 'slack' ? o.via : null;
   if (!ref || !/^[0-9a-z]{6}$/.test(ref) || !turn || !own || !at || Number.isNaN(Date.parse(at)) || !via) return {};
