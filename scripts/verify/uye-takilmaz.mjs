@@ -146,6 +146,7 @@ async function run(browser, base, srv, restart) {
 
   const st = stage(page, `m:${SLUG}`);
   const onPam = async () => { if (!(await until(page, async () => (await st.count()) > 0, 8000))) await openMember(page, SLUG); };
+  const opened = async () => (await page.getByTestId('super-held-chat').count()) === 0 && composerUp(page, SLUG);
   // What the open asked and got, for a failure's own report.
   const opens = [];
   page.on('requestfinished', async (r) => { if (r.url().includes('/api/super/member')) opens.push(`${new Date().toISOString().slice(17, 23)} ${r.postData()} -> ${(await r.response())?.status()} ${(await (await r.response())?.text().catch(() => ''))?.slice(0, 160)}`); });
@@ -154,6 +155,34 @@ async function run(browser, base, srv, restart) {
     await page.screenshot({ path: join(OUT, `fail-${name}.png`) });
     return JSON.stringify({ held: await page.getByTestId('super-held-chat').count(), stages: await page.locator('[data-testid="super-surface"]').evaluateAll((l) => l.map((e) => `${e.getAttribute('data-super-id')}:${e.getClientRects().length > 0}`)), composer: await composerUp(page, SLUG), refusal: await page.getByTestId('member-refusal').allInnerTexts(), opens: opens.slice(-6) });
   };
+
+  // (4b) the window has just opened, her chat still connecting, when the server stops; he looks at
+  // a member never opened here and comes back to Pam
+  const neverOpened = async () => {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(6000);
+    if (!(await st.count())) await openMember(page, SLUG);
+    const early = await until(page, opened, 45000);
+    const trail = [];
+    const look = async (what) => trail.push(`${what} ${await why('4t')}`);
+    process.kill(srv.pid, 'SIGSTOP');
+    ok('(4b) before the stop her chat stands', early);
+    try {
+      await openMember(page, 'tutor');
+      await page.waitForTimeout(3000);
+      await look('tutor');
+      await openMember(page, SLUG);
+      await page.waitForTimeout(3800);
+      await look('pam');
+      ok('(4b) her chat shows while the server is stopped', (await said(page)).includes('Three new parents wrote'), trail.join('\n'));
+    } finally { process.kill(srv.pid, 'SIGCONT'); }
+    const live = await until(page, opened, 60000);
+    ok('(4b) the server is back: her chat is live, no click', live, live ? '' : `${trail.join('\n')}\nend ${await why('4d')}`);
+    const n = turns('Still there?');
+    if (live) await sayOnStage(page, `m:${SLUG}`, 'Still there?');
+    ok('(4b) …and answers', await until(page, async () => turns('Still there?') === n + 1, 30000));
+  };
+  if (process.env.DC_ONLY === '4b') { await neverOpened(); return null; }
 
   // (5) a plain reload: the browser's own kept pictures (page.route turns its cache off, so before it)
   asked = [];
@@ -184,7 +213,6 @@ async function run(browser, base, srv, restart) {
   await (await stageComposer(page, `m:${SLUG}`)).pressSequentially('half a li');
   await page.unroute('**/api/super/member', hold);
   for (const r of held) await r.abort().catch(() => { /* its request already ended */ });
-  const opened = async () => (await page.getByTestId('super-held-chat').count()) === 0 && composerUp(page, SLUG);
   ok('(2) her chat opens by itself', await until(page, opened, 45000), (await said(page)).slice(0, 300));
   await page.waitForTimeout(1000);
   await page.keyboard.type('ne');
@@ -244,6 +272,8 @@ async function run(browser, base, srv, restart) {
   ok('(4) the server is back: her chat is live, no click', back4, back4 ? '' : await why('4b'));
   await sayOnStage(page, `m:${SLUG}`, 'Are you back?');
   ok('(4) …and answers', await until(page, async () => turns('Are you back?') === 1, 30000), back4 ? turns('Are you back?') : '');
+
+  await neverOpened();
 
   // (6) a changed photo, then a removed one
   const srcOf = () => page.evaluate(() => [...document.querySelectorAll('.agent-av img[src*="/agents/pam/photo"]')].map((i) => i.getAttribute('src'))[0] ?? null);
@@ -335,7 +365,7 @@ async function main() {
     };
     const pw = await import('playwright');
     const browser = await pw.chromium.launch();
-    try { const b2 = await run(browser, base, srv, restart); await phone(browser, b2, srv, pw.devices); } finally { await browser.close(); }
+    try { const b2 = await run(browser, base, srv, restart); if (b2) await phone(browser, b2, srv, pw.devices); } finally { await browser.close(); }
   } catch (e) {
     ok('ran to the end', false, e?.stack ?? e);
     try { console.log(readFileSync(join(SCRATCH, 'server.log'), 'utf-8').slice(-2000)); } catch { /* none */ }
