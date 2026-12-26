@@ -5,8 +5,9 @@ import { getChat, onChatChange, onRosterChange, persistentBackground, type ChatC
  * to the request whose turn started it, from its start until it ended AND its result was read. A
  * question in between or a restart of the test never moves it. So:
  *   a task keeps the works of its turn;
- *   a task that ends stays, unread, until the turn that reads its result: the one it ended in, or
- *   the next one. That turn is about those works too, so a rerun started in it carries them on.
+ *   ended inside a turn, its result came back there: read, and nothing of it goes on to the next job;
+ *   ended while the member rests, it stays, unread, until the next turn, which reads it.
+ * The turn that reads a result is about those works too, so a rerun started in it carries them on.
  * A work ref is `item:<queue id>` or `msg:<ref of his message>`. In memory: what a restart loses
  * is `UNSEEN`, and the reader's fallback names it.
  */
@@ -29,29 +30,31 @@ const none = (): Works => ({ own: [], more: [], said: [] });
 const join = (...list: readonly Partial<Works>[]): Works => ({
   own: uniq(list.flatMap((w) => w.own ?? [])), more: uniq(list.flatMap((w) => w.more ?? [])), said: uniq(list.flatMap((w) => w.said ?? [])),
 });
-/** The refs that stand for a task: its result is read for these. */
-const pinned = (w: Works): WorkRef[] => (w.own.length ? w.own : w.said.slice(0, 1));
+/** What a task's result is about: its jobs (his words, when it had no other), the rest while open. */
+const resultOf = (w: Works): Works => ({ own: w.own.length ? w.own : w.said.slice(0, 1), more: uniq([...w.more, ...w.said]), said: [] });
 /** What was made for `refs`: every job, and the first ref; a message added later only while open. */
 export const worksFor = (refs: readonly WorkRef[]): Works => ({ own: refs.filter((r, i) => i === 0 || r.startsWith('item:')), more: refs.filter((r, i) => i > 0 && !r.startsWith('item:')), said: [] });
 
 /** The turn a task's end wakes starts within this; after it, a turn opened by something else is
  *  not taken for the one that reads the result (field: 14-21 s, longer on a loaded Mac). */
 const WAKE_WITHIN_MS = 180_000;
-/** A task that ended inside a turn is mostly read there. Only a turn right after it can be its own. */
+/** The CLI may still open a turn of its own for a task that ended inside a turn, or for his words
+ *  written into it: right after that turn. */
 const NEXT_TURN_MS = 60_000;
 
 interface Turn {
   /** Works of the tasks whose results this turn reads. */
-  reads: WorkRef[];
-  /** Of tasks that ended long before it: read here only when nothing else opened the turn. */
-  late: WorkRef[];
+  reads: Works;
+  /** The same when something else opened the turn: only what ended just before it, while the
+   *  member rested. */
+  readsIfOpened: Works;
   /** What opened it, and what joined it. */
   opened: Works;
   /** Of `opened.said`, what he wrote INTO the turn: the CLI may answer that in a turn of its own. */
   joined: WorkRef[];
 }
 interface Task { works: Works; turn: Turn | null }
-interface Ended { refs: WorkRef[]; at: number; midTurn: boolean }
+interface Ended { works: Works; at: number; midTurn: boolean }
 interface Held {
   /** Kept after the turn ends: a task's roster frame can come late. */
   turn: Turn;
@@ -66,16 +69,19 @@ interface Held {
   restAt: number;
 }
 const sessions = new Map<string, Held>();
-const newTurn = (opened: Works = none()): Turn => ({ reads: [], late: [], opened, joined: [] });
+const newTurn = (opened: Works = none()): Turn => ({ reads: none(), readsIfOpened: none(), opened, joined: [] });
 const heldOf = (session: string): Held => {
   let h = sessions.get(session);
   if (!h) { h = { turn: newTurn({ ...none(), own: [UNSEEN] }), before: null, tasks: new Map(), ended: [], read: [], running: false, restAt: 0 }; sessions.set(session, h); }
   return h;
 };
-const worksOf = (t: Turn): Works => join({ own: t.reads }, t.opened);
+const worksOf = (t: Turn): Works => join(t.reads, t.opened);
+/** What a task started in this turn is for. In another job's turn it is that job's: a result read
+ *  there counts only while its own job is open (finished, it is not started again there). */
+const startedIn = (t: Turn): Works => (t.opened.own.length ? join(t.opened, { more: [...t.reads.own, ...t.reads.more] }) : worksOf(t));
 
-/** How long an ended task still waits for the turn that reads it. */
-const unreadUntil = (h: Held, x: Ended): number => (x.midTurn ? h.restAt + NEXT_TURN_MS : x.at + WAKE_WITHIN_MS);
+/** Ended while the member rested, and the turn that reads it is still due. */
+const unread = (x: Ended, now: number): boolean => !x.midTurn && now - x.at <= WAKE_WITHIN_MS;
 
 function onRoster(e: Readonly<ChatEntry>): void {
   if (e.mode !== 'super') return;
@@ -89,19 +95,20 @@ function onRoster(e: Readonly<ChatEntry>): void {
     const b = open.get(id);
     if (b && !b.stopped) continue;
     h.tasks.delete(id);
-    const refs = pinned(task.works);
+    const works = resultOf(task.works);
+    const refs = [...works.own, ...works.more];
     // One the member stopped itself wakes no turn.
-    if (!b) h.ended.push({ refs, at: now, midTurn: running });
+    if (!b) h.ended.push({ works, at: now, midTurn: running });
     else if (!running) h.read = uniq([...h.read, ...refs]);
     if (!running) continue;
     // It ended in this turn, so the turn is about its works too, and so is a rerun started here
-    // before it ended (another job's own test only as long as these works are open).
-    h.turn.reads = uniq([...h.turn.reads, ...refs]);
-    for (const t of h.tasks.values()) if (t.turn === h.turn) t.works = join(t.works, h.turn.opened.own.length ? { more: refs } : { own: refs });
+    // before it ended.
+    h.turn.reads = join(h.turn.reads, works);
+    for (const t of h.tasks.values()) if (t.turn === h.turn) t.works = join(t.works, h.turn.opened.own.length ? { more: refs } : works);
   }
   for (const b of open.values()) {
     if (b.stopped || h.tasks.has(b.id)) continue;
-    const works = worksOf(h.turn);
+    const works = startedIn(h.turn);
     h.tasks.set(b.id, { turn: h.turn, works: works.own.length ? works : join(works, { more: h.read }) });
   }
 }
@@ -110,13 +117,13 @@ function onChange({ entry, from }: ChatChange): void {
   if (entry.mode !== 'super') return;
   const h = heldOf(entry.sessionId);
   const now = Date.now();
-  const rest = (): void => { h.running = false; h.restAt = now; h.read = uniq([...h.read, ...h.turn.reads]); };
+  const rest = (): void => { h.running = false; h.restAt = now; h.read = uniq([...h.read, ...h.turn.reads.own, ...h.turn.reads.more]); };
   if (entry.status === 'idle') { rest(); return; }
   if (entry.status === 'gone') {
     // Its tasks died with it: the turn that comes back goes on with their works.
     // (Not when its replacement already holds this id.)
     if ((getChat(entry.sessionId)?.status ?? 'gone') !== 'gone') return;
-    for (const t of h.tasks.values()) h.ended.push({ refs: pinned(t.works), at: now, midTurn: false });
+    for (const t of h.tasks.values()) h.ended.push({ works: resultOf(t.works), at: now, midTurn: false });
     h.tasks.clear();
     rest();
     return;
@@ -128,15 +135,18 @@ function onChange({ entry, from }: ChatChange): void {
   const last = h.turn;
   const w = worksOf(last);
   if (w.own.length || w.said.length) h.before = last;
-  const near = h.ended.filter((x) => now <= unreadUntil(h, x)).flatMap((x) => x.refs);
   const turn = newTurn();
-  turn.reads = uniq(near);
-  turn.late = uniq(h.ended.filter((x) => !x.midTurn && now > unreadUntil(h, x)).flatMap((x) => x.refs));
-  const said = now - h.restAt <= NEXT_TURN_MS ? last.joined : [];
+  const rested = now - h.restAt <= NEXT_TURN_MS;
+  turn.readsIfOpened = join(...h.ended.filter((x) => unread(x, now)).map((x) => x.works));
+  // Opened by nobody: it is about the results that wait; when none does, about what just ended in the last turn.
+  const waiting = h.ended.filter((x) => !x.midTurn);
+  turn.reads = join(...(waiting.length || !rested ? waiting : h.ended).map((x) => x.works));
+  const said = rested ? last.joined : [];
   const tasks = [...h.tasks.values()].map((t) => t.works);
-  if (near.length || turn.late.length || said.length) turn.opened = { ...none(), own: turn.late, said };
+  if (turn.reads.own.length || said.length) turn.opened = { ...none(), said };
   else if (tasks.length) turn.opened = join(...tasks);
   else if (last.opened.own.includes(UNSEEN)) turn.opened = { ...none(), own: [UNSEEN] };
+  h.read = uniq([...h.read, ...h.ended.flatMap((x) => [...x.works.own, ...x.works.more])]);
   h.ended = [];
   h.turn = turn;
   h.running = true;
@@ -146,9 +156,10 @@ function onChange({ entry, from }: ChatChange): void {
 export function setTurnWork(session: string, opened: Partial<Works>): void {
   const h = heldOf(session);
   const works = join(opened);
+  h.turn.reads = h.turn.readsIfOpened;
   // An event about no work, in a session nothing is known of yet: still not known.
   if (!works.own.length && !works.said.length && h.turn.opened.own.includes(UNSEEN)) return;
-  h.turn.opened = join(works, { more: h.turn.late });
+  h.turn.opened = works;
 }
 
 /** What came into the running turn: an answer on a card (`own`), his words (`said`). */
@@ -199,7 +210,7 @@ export function memberWorkOf(session: string, unknown: () => readonly WorkRef[],
   return {
     turn: known(worksOf(h.turn)),
     tasks: new Map([...h.tasks].map(([id, t]) => [id, known(t.works)])),
-    unread: h.running ? [] : h.ended.filter((x) => now <= unreadUntil(h, x)).map((x) => known({ ...none(), own: x.refs })),
+    unread: h.running ? [] : h.ended.filter((x) => unread(x, now)).map((x) => known(x.works)),
   };
 }
 

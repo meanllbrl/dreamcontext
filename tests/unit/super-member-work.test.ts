@@ -80,9 +80,9 @@ async function askRota(text: string) {
 }
 const arrived = (n: number) => vi.waitFor(() => expect(delivered.length).toBeGreaterThan(n), W).then(() => _superInboxDrained());
 /** His words under a post, handed to the member, and its turn on them. */
-async function post(words: string) {
+async function post(words: string, ref = REF) {
   const n = delivered.length;
-  expect((await enqueueThreadJob(root, 'm:rota', { ref: REF, handoff: `h${n}`, intent: 'job', text: words })).queued).toBe(true);
+  expect((await enqueueThreadJob(root, 'm:rota', { ref, handoff: `h${n}`, intent: 'job', text: words })).queued).toBe(true);
   await arrived(n);
 }
 /** His message in the member's chat, as the bridge records it (agent-chat.ts). */
@@ -197,14 +197,16 @@ describe('a job whose test runs stays on the list, whatever reaches the member n
 
 /**
  * One rule, in every order: a job is on the list from its test's start until that test ended and
- * its result was read. `J` is the job, `Q` / `R` his questions, `P` a second job; `~` = its turn is
+ * its result was read. `J` is the job, `Q` / `R` his questions, `P` / `S` more jobs; `~` = its turn is
  * over and its work still runs or its result still waits. Each order runs twice: the job still
  * open, and the job already handed back, where only the rule keeps it on the list.
  */
 const Q = 'How is it going?';
 const R = 'Is it nearly done?';
 const P = 'Add Show more';
-const NAMES: Record<string, string> = { J: JOB, Q, R, P };
+const S = 'Fix the filter';
+const NAMES: Record<string, string> = { J: JOB, Q, R, P, S };
+const handBack = (words: string) => writeSuper(root, 'm:rota', (s) => { for (const q of s.queue) if ((q.kind === 'request' || q.kind === 'thread-job') && [q.brief, q.owner?.own, q.text].includes(words)) { q.state = 'done'; q.doneAt = Date.now(); } });
 const STEPS: Record<string, () => unknown> = {
   'test starts': () => start('t1'),
   'test ends': () => close('t1'),
@@ -220,6 +222,12 @@ const STEPS: Record<string, () => unknown> = {
   'R answered': () => answers(R),
   'P arrives': () => post(P),
   'P answered': () => answerThreadJob(root, 'm:rota', REF),
+  'S arrives': () => post(S, 'acme:rota:2026-12-26T09:05:00.000Z'),
+  'third test starts': () => start('t3'),
+  'third test ends': () => close('t3'),
+  'J handed back': () => handBack(JOB),
+  'P handed back': () => handBack(P),
+  'S handed back': () => handBack(S),
 };
 /** `ifOpen`: the rows when the job is still open and that differs. */
 type Order = [name: string, steps: Array<[step: keyof typeof STEPS & string, rows: string, ifOpen?: string]>];
@@ -244,7 +252,7 @@ const ORDERS: Order[] = [
     ['test starts', 'J'], ['turn ends', 'J~'], ['test ends', 'J~'], ['wake', 'J'], ['test restarts', 'J'], ['turn ends', 'J~'],
     ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['turn ends', 'J~'], ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
   ['restart, end, question', [
-    ['test starts', 'J'], ['test restarts', 'J'], ['test ends', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
+    ['test starts', 'J'], ['test restarts', 'J'], ['test ends', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['turn ends', 'J~'],
     ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
   ['the member stops the test in the turn of his question and starts it again', [
     ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['member stops the test', 'J Q'], ['test restarts', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'],
@@ -256,10 +264,29 @@ const ORDERS: Order[] = [
     ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['Q answered', 'J~ Q'], ['turn ends', 'J~'], ['he asks R', 'J~ R'], ['test ends', 'J R'],
     ['test restarts', 'J R'], ['R answered', 'J'], ['turn ends', 'J~'], ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
   ['the test ends in the turn of a second job and is started again there', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['P arrives', 'J~ P'], ['test ends', 'J P'], ['test restarts', 'J P'], ['P answered', 'J P'], ['turn ends', 'J~ P~'],
-    ['second test ends', 'J~ P~'], ['wake', 'J P'], ['turn ends', '']]],
+    ['test starts', 'J'], ['turn ends', 'J~'], ['P arrives', 'J~ P'], ['test ends', 'J P'], ['test restarts', 'J P'], ['P answered', 'J P'], ['turn ends', 'P~', 'J~ P~'],
+    ['second test ends', 'P~', 'J~ P~'], ['wake', 'P', 'J P'], ['turn ends', '']]],
   ['the test ends in his turn and nothing is started again: read there', [
-    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['test ends', 'J Q'], ['Q answered', 'J'], ['turn ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+    ['test starts', 'J'], ['turn ends', 'J~'], ['he asks Q', 'J~ Q'], ['test ends', 'J Q'], ['Q answered', 'J'], ['turn ends', ''], ['wake', 'J'], ['turn ends', '']]],
+  ['three jobs end one after the other, each test read in its own turn: the list is empty', [
+    ['test starts', 'J'], ['test ends', 'J'], ['J handed back', 'J'], ['turn ends', ''],
+    ['P arrives', 'P'], ['test restarts', 'P'], ['second test ends', 'P'], ['P handed back', 'P'], ['turn ends', ''],
+    ['S arrives', 'S'], ['third test starts', 'S'], ['third test ends', 'S'], ['S handed back', 'S'], ['turn ends', '']]],
+  ['three jobs end one after the other, each test ends while idle: the list is empty', [
+    ['test starts', 'J'], ['J handed back', 'J'], ['turn ends', 'J~'], ['test ends', 'J~'], ['P arrives', 'J P'], ['test restarts', 'J P'], ['P handed back', 'J P'],
+    ['turn ends', 'P~'], ['second test ends', 'P~'], ['S arrives', 'P S'], ['third test starts', 'P S'], ['S handed back', 'P S'], ['turn ends', 'S~'],
+    ['third test ends', 'S~'], ['wake', 'S'], ['turn ends', '']]],
+  ['one ends, the next one starts its own test: one row', [
+    ['test starts', 'J'], ['test ends', 'J'], ['J handed back', 'J'], ['turn ends', ''], ['P arrives', 'P'], ['test restarts', 'P'], ['turn ends', 'P~'],
+    ['second test ends', 'P~'], ['wake', 'P'], ['P handed back', 'P'], ['turn ends', '']]],
+  ['one ends and he asks something else: only his question', [
+    ['test starts', 'J'], ['test ends', 'J'], ['J handed back', 'J'], ['turn ends', ''], ['he asks Q', 'Q'], ['Q answered', 'Q'], ['turn ends', '']]],
+  ['in one turn one test ends and the other stays open', [
+    ['test starts', 'J'], ['test restarts', 'J'], ['test ends', 'J'], ['J handed back', 'J'], ['turn ends', 'J~'], ['P arrives', 'J~ P'], ['P handed back', 'J~ P'], ['turn ends', 'J~'],
+    ['second test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
+  ['a second job\'s test ends in its turn while the first one\'s stays open', [
+    ['test starts', 'J'], ['J handed back', 'J'], ['turn ends', 'J~'], ['P arrives', 'J~ P'], ['test restarts', 'J~ P'], ['second test ends', 'J~ P'], ['P handed back', 'J~ P'], ['turn ends', 'J~'],
+    ['test ends', 'J~'], ['wake', 'J'], ['turn ends', '']]],
 ];
 
 describe('test ends, a question comes, the test is started again: in every order the job keeps its row', () => {
