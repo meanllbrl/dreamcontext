@@ -4930,6 +4930,7 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       tried.set(slug, { at: now, tries: (prev?.tries ?? 0) + 1 });
       const sid = memberSuperId(slug);
       void openMemberSuper(scopedApi, slug).then((r) => {
+        if (!mountedRef.current) return;
         if (!r.ok) { bumpColdTick(); return; }
         if (r.state) setSuperRecordFor(sid, r.state);
         if (r.born) memberFreshRef.current.add(r.session);
@@ -7055,6 +7056,9 @@ export function AgentSurface({ stageBesideDrawer = false, arrival = null, member
       return;
     }
     const r = await openMemberSuper(scopedApi, slug);
+    // The project was closed meanwhile: a chat started here would have no window, and take the
+    // conversation from the one that has.
+    if (!mountedRef.current) return;
     // The record is the member's whatever the owner does meanwhile; the stage only if still shown.
     if (r.ok && r.state) setSuperRecordFor(sid, r.state);
     if (seq !== openMemberSeq.current || activeSuperIdRef.current !== sid) {
