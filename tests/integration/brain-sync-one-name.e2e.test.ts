@@ -219,6 +219,25 @@ describe('a rule that joins a file and cannot take both', () => {
     expect([on(m, TASK), read(m.b, TASK), heldNames(m.b)]).toEqual([t.replace(...theirs), t.replace(...mine), [TASK]]);
   });
 
+  it.each([['a task', TASK, 'id: t-1\nstatus: todo\nupdated_at: 1'], ['a note', '_dream_context/knowledge/n.md', 'name: n\nupdated: 1']])('%s with one heading twice, each of us in another section: all of it is still there', async (_n, p, head) => {
+    const t = `---\n${head}\n---\n\n## Why\n\nold\n\n## Log\n\nfirst\n\n## Plan\n\nplan\n\n## Log\n\nsecond\n`;
+    const m = await twoMacs({ [p]: t });
+    write(m.a, p, t.replace('old', 'new').replace(/: 1$/m, ': 2')); await sync(m.a);
+    write(m.b, p, t.replace('first', 'first\nMINE').replace(/: 1$/m, ': 3')); await syncs(m);
+    for (const x of ['first', 'MINE', 'plan', 'second']) expect(read(m.b, p)).toContain(x);
+    if (!held(m.b).length) for (const x of ['new', 'first', 'MINE', 'plan', 'second']) expect(on(m, p)).toContain(x);
+    if (p === TASK) expect(held(m.b)).toEqual([]);
+  });
+
+  it('one field both changed: sleep shows both values', async () => {
+    const m = await twoMacs({ [TASK]: task('one', 'name: t\npriority: medium') });
+    write(m.a, TASK, task('one', 'name: t\npriority: low')); await sync(m.a);
+    write(m.b, TASK, task('one', 'name: t\npriority: high')); await syncs(m);
+    const { drafts } = await prepareHeld(ctx(m.b), { now: later });
+    expect(drafts.map((d) => d.path)).toEqual([TASK]);
+    for (const x of ['priority: low', 'priority: high']) expect(readFileSync(drafts[0]!.draft, 'utf-8')).toContain(x);
+  });
+
   it('one task, each of us another section and another field: both are in it, nothing is asked', async () => {
     const t = `---\nid: t-1\nname: t\npriority: medium\nstatus: todo\n---\n\n## Why\n\nold\n\n## Limits\n\nlimit 10\n`;
     const m = await twoMacs({ [TASK]: t });

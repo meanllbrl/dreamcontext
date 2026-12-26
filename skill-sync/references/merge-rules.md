@@ -275,7 +275,7 @@ note is held instead. `DREAMCONTEXT_BRAIN_MERGE_MODEL=off`: the union only.
 **What a rule of §7 cannot take.** A rule never answers with one side's text missing and nothing said. A
 file one side deleted or renamed (boards and agents excepted: the copy that is left stays), broken JSON and a
 task header nobody can read are held and asked about; so is a task where both changed one section or one
-field, each to something else. Where another rule had to choose (both changed one card of a board), the side
+field, each to something else, and a task or note whose joined text lacks a line both still have. Where another rule had to choose (both changed one card of a board), the side
 it did not take is in `state/.brain-merge/kept/`, whole, and the sync's note names the file.
 
 ## 12. Pull-only

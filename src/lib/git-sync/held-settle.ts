@@ -155,8 +155,10 @@ export function draftOf(repoPath: string, sides: { base: string; ours: string; t
     // Every sleep bumps `updated:` on both sides: the frontmatter is joined key by key, as the
     // sync's own merges do it, so only real questions are marked.
     const [o, t, b] = [splitFrontmatter(sides.ours), splitFrontmatter(sides.theirs), splitFrontmatter(sides.base)];
-    if (o.fm !== null && t.fm !== null) {
-      head = `---\n${mergeFrontmatter(b.fm ?? '', o.fm, t.fm)}---\n`;
+    const joined = o.fm === null || t.fm === null ? null : mergeFrontmatter(b.fm ?? '', o.fm, t.fm);
+    // One key both gave another value is a question like any other place; a stamp or a status is not.
+    if (joined !== null && ![o.fm, t.fm].some((fm) => saysMore(fm!.replace(/^(updated\w*|status):.*$/gim, ''), b.fm ?? '', joined))) {
+      head = `---\n${joined}---\n`;
       s = { base: b.body, ours: o.body, theirs: t.body };
     }
   }

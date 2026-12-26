@@ -540,7 +540,6 @@ export function mergeTaskMd(
     { status: oursParsed.data?.status, updated_at: oursParsed.data?.updated_at },
     { status: theirsParsed.data?.status, updated_at: theirsParsed.data?.updated_at },
   );
-  const winnerStatus = pick.status;
 
   const oursEntries = extractChangelogEntries(oursParsed.content);
   const theirsEntries = extractChangelogEntries(theirsParsed.content);
@@ -556,13 +555,13 @@ export function mergeTaskMd(
 
   const [b, o, t] = [baseParsed, oursParsed, theirsParsed].map((p) => p.data) as [Record<string, unknown>, Record<string, unknown>, Record<string, unknown>];
   const mergedData: Record<string, unknown> = {};
-  let clash = bodyMerge.conflictSections.some((name) => name.toLowerCase() !== 'changelog');
+  let clash = bodyMerge.conflictSections.some((name) => name.toLowerCase() !== 'changelog') || drops(baseParsed.content, oursParsed.content, theirsParsed.content, mergedBody);
   for (const key of new Set([...Object.keys(t), ...Object.keys(o)])) {
     const v = sameValue(o[key], b[key]) ? t[key] : o[key];
     if (v !== undefined) mergedData[key] = v;
     if (![t[key], b[key]].some((x) => sameValue(v, x)) && !sameValue(t[key], b[key]) && !/^(status|updated(_at)?)$/.test(key)) clash = true;
   }
-  if (winnerStatus !== undefined) mergedData.status = winnerStatus;
+  if (pick.status !== undefined) mergedData.status = pick.status;
   const merged = matter.stringify(mergedBody, mergedData);
   return { merged, sibling: null, clash };
 }
@@ -749,7 +748,7 @@ export function mergeLabBoard(base: string, ours: string, theirs: string, slug: 
  */
 export function mergeMarkdownDoc(base: string, ours: string, theirs: string): { merged: string | null; needsAgent: boolean } {
   const result = merge3Bodies(base, ours, theirs);
-  if (result.conflictSections.length > 0) return { merged: null, needsAgent: true };
+  if (result.conflictSections.length > 0 || drops(base, ours, theirs, result.merged)) return { merged: null, needsAgent: true };
   return { merged: result.merged, needsAgent: false };
 }
 
@@ -912,17 +911,20 @@ export interface MergeResult {
   leftOut: { path: string; side: 'mine' | 'team'; text: string }[];
 }
 
-/** Did `side` change a line that `merged` does not have so? A line counts with the entry or heading it stands in. */
-export function saysMore(side: string, base: string, merged: string): boolean {
+/** Is a line missing in `merged` that one side wrote, or that both still have? */
+const drops = (base: string, ours: string, theirs: string, merged: string): boolean => saysMore(ours, base, merged, theirs) || saysMore(theirs, base, merged, ours);
+
+/** Did `side` change a line that `merged` does not have so (or keep one `other` has too)? A line counts with the entry or heading it stands in. */
+export function saysMore(side: string, base: string, merged: string, other = ''): boolean {
   const lines = (text: string): string[] => {
     let at = '';
     return text.split('\n').filter((l) => !/^\s*"(version|versionNonce|updated|updated_at|setupVersion)":/.test(l)).map((l) => l.replace(/["']|,\s*$/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean).map((l) => {
-      if (/^(- )?(id:|#)/.test(l)) at = l;
+      if (/^(- )?(id:|#)|: \{$/.test(l)) at = l;
       return `${at}\n${l}`;
     });
   };
-  const known = new Set([...lines(base), ...lines(merged)]);
-  return lines(side).some((l) => !known.has(l));
+  const [before, now, also] = [base, merged, other].map((text) => new Set(lines(text)));
+  return lines(side).some((l) => !now!.has(l) && (!before!.has(l) || also!.has(l)));
 }
 
 export interface ResolveConflictsOptions {

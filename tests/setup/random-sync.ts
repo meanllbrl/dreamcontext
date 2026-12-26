@@ -15,7 +15,7 @@ const comment = (id: string, text: string): object => ({ id: `c00000${id.toLower
 
 /** Each kind of file the sync joins by a rule of its own, and three it has none for. */
 const START: Record<string, string> = {
-  [`${D}/state/fiyat.md`]: `---\nid: t-1\nname: fiyat\ndescription: The price page\nstatus: in_progress\nupdated_at: "2026-12-20"\ntags: [domain]\n---\n\n## Why\n\nCustomers ask for the price first.\n\n## Acceptance Criteria\n\n- [ ] The price is on the page\n- [ ] It is right on a phone\n- [ ] The old page is gone\n- [ ] It has a test\n\n## Technical Details\n\nThe page reads the price from one file.\n\n## Changelog\n\n### 2026-12-20\n- Opened.\n`,
+  [`${D}/state/fiyat.md`]: `---\nid: t-1\nname: fiyat\ndescription: The price page\nstatus: in_progress\nupdated_at: "2026-12-20"\ntags: [domain]\n---\n\n## Why\n\nCustomers ask for the price first.\n\n## Acceptance Criteria\n\n- [ ] The price is on the page\n- [ ] It is right on a phone\n- [ ] The old page is gone\n- [ ] It has a test\n\n## Log\n\nfirst log\n\n## Technical Details\n\nThe page reads the price from one file.\n\n## Log\n\nsecond log\n\n## Changelog\n\n### 2026-12-20\n- Opened.\n`,
   [`${D}/knowledge/sub/n.md`]: `---\nname: n\ndescription: A note\ntags: [domain]\n---\n\n## One\n\n${lines(8, (i) => `- one ${i}`)}\n\n## Two\n\n${lines(8, (i) => `- two ${i}`)}\n`,
   [`${D}/knowledge/features/f.md`]: `---\nname: f\ntype: feature\ndescription: A feature\nstatus: active\ntags: [domain]\n---\n\n## Why\n\n${lines(8, (i) => `- why ${i}`)}\n\n## What\n\n${lines(6, (i) => `- what ${i}`)}\n`,
   [`${D}/whiteboards/plan/plan.comments.json`]: `${JSON.stringify({ comments: [1, 2, 3, 4, 5].map((n) => comment(`${n}`, `comment ${n}`)) }, null, 2)}\n`,
@@ -88,6 +88,8 @@ export async function randomSync(seed: number): Promise<{ bad: string[]; story: 
   const lost = (m: Macs, when: string): void => {
     const at = [m.a, m.b].flatMap((r) => [...files(r).map((p) => text(r, p)), ...keptTexts(r)]).join('\n')
       + git(m.bare, 'ls-tree', '-r', '--name-only', '-z', 'main').split('\0').filter((p) => /^(src|_dream_context)\//.test(p)).map((p) => git(m.bare, 'show', `main:${p}`)).join('\n');
+    // Nobody edits these two lines: they go only with their file.
+    for (const p of [m.a, m.b].flatMap((r) => theirs(r).filter((f) => /state\//.test(f)).map((f) => text(r, f)))) if (p.includes('first log') !== p.includes('second log')) bad.push(`a log is gone (${when})`);
     for (const t of live) if (!at.includes(t)) { bad.push(`${t} is nowhere (${when})`); live.delete(t); }
   };
 

@@ -67,28 +67,25 @@ const norm = (s: string) => s.trim();
  *    as a conflict so the caller can preserve + surface the local copy.
  */
 export function merge3Bodies(base: string, local: string, remote: string): BodyMergeResult {
-  const baseS = splitSections(base);
-  const localS = splitSections(local);
-  const remoteS = splitSections(remote);
-
-  const byName = (blocks: SectionBlock[]) => new Map(blocks.map((b) => [b.name, b.content]));
-  const baseMap = byName(baseS);
-  const localMap = byName(localS);
-  const remoteMap = byName(remoteS);
-
-  // Section order: remote's order first (source of truth), then local-only.
-  const order: string[] = [];
-  for (const b of remoteS) order.push(b.name);
-  for (const b of localS) if (!order.includes(b.name)) order.push(b.name);
+  // A heading may stand there twice: the second of a name is a section of its own.
+  const [baseMap, localMap, remoteMap] = [base, local, remote].map((body) => {
+    const map = new Map<string, string>();
+    for (const b of splitSections(body)) {
+      let key = b.name;
+      while (map.has(key)) key += '\0';
+      map.set(key, b.content);
+    }
+    return map;
+  }) as [Map<string, string>, Map<string, string>, Map<string, string>];
 
   const merged: SectionBlock[] = [];
   const conflictSections: string[] = [];
   let localChangesKept = false;
 
-  for (const name of order) {
-    const b = baseMap.get(name);
-    const l = localMap.get(name);
-    const r = remoteMap.get(name);
+  // Section order: remote's order first (source of truth), then local-only.
+  for (const key of new Set([...remoteMap.keys(), ...localMap.keys()])) {
+    const [b, l, r] = [baseMap, localMap, remoteMap].map((m) => m.get(key));
+    const name = key.replace(/\0+$/, '');
 
     let winner: string | undefined;
     if (l !== undefined && r !== undefined) {
