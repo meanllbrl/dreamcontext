@@ -17,7 +17,8 @@ import type { SuperState } from './types.js';
  *   run      a run of its own, or of a routine it calls (a reply under a run's post, a schedule),
  *            and a background task of its own session that no single open job owns;
  *   message  his message under a post, or the Super Agent's job, in the member's own queue;
- *   turn     his message in the member's chat, not answered yet.
+ *   turn     his message in the member's chat, not answered yet, while the member's session works or
+ *            a task of that message runs: stopped, or answered without its mark, it is no work.
  * Only what is known for certain (owner's agent 2026-12-26): an open job is a row until it is closed
  * or answered; a task hangs under a job only as member-work.ts says. Nothing is read from turns.
  * The last three are a MEMBER's: the main Super's record lists its children only (what it does
@@ -126,11 +127,14 @@ function memberRows(contextRoot: string, s: RunningSource, member: string, now: 
     if (job) { if (job.step !== 'queue') job.step = step; }
     else loose.push({ key: `task:${b.id}`, kind: 'run', title: cutGist(b.description || b.command || 'Background work', RUNNING_TITLE_MAX), startedAt: Date.parse(b.since) || now, step });
   }
+  // His unanswered chat message is work only while the session works or a task runs for it.
+  const busy = e?.status === 'working' || e?.status === 'asking';
+  const live = jobs.filter((j) => j.kind !== 'turn' || j.step || busy);
   // Behind what it waits is known only when one job is open.
-  const behind = jobs.length === 1 ? jobs[0].title : undefined;
+  const behind = live.length === 1 ? live[0].title : undefined;
   const waits = s.queue.filter((q) => isMail(q) && q.state === 'pending')
     .map((q): RunningRow => ({ key: `msg:${q.id}`, kind: 'message', title: words(q), startedAt: q.createdAt, step: 'waits', ...(behind ? { behind } : {}) }));
-  const out = [...jobs.filter((j) => j.kind !== 'turn' || j.step || now - j.startedAt >= TURN_ROW_MS), ...loose, ...waits];
+  const out = [...live.filter((j) => j.kind !== 'turn' || j.step || now - j.startedAt >= TURN_ROW_MS), ...loose, ...waits];
   try { out.push(...(runSource?.(contextRoot, member) ?? [])); } catch { /* a run that cannot be read is no row */ }
   return out;
 }

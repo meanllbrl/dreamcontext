@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { _resetChatRegistry, noteHeavyStep, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
+import { _resetChatRegistry, getChat, noteHeavyStep, registerChat, type ChatHandle } from '../../src/lib/assistant/chat-registry.js';
 import { SUPER_STATE_REL, readSuperState, resetSuperIndex } from '../../src/lib/super/store.js';
 import { emptySuperState, msgRef } from '../../src/lib/super/types.js';
 import { resetMemberWork } from '../../src/lib/super/member-work.js';
@@ -329,5 +329,47 @@ describe('his chat message', () => {
     void he(Q);
     start('t1');
     expect(await rows()).toEqual([[Q, 'background']]);
+  });
+
+  // Only its row goes: the message stays unanswered in the record.
+  const unanswered = async () => (await rota()).owed?.filter((d) => d.kind === 'msg' && !d.closed).length;
+  /** The turn ends, and so does each reminder of the unanswered message the server then writes. */
+  async function comesToRest() {
+    for (let n = -1; n !== delivered.length;) { n = delivered.length; await endTurn(); }
+    expect(delivered.at(-1)).toContain('[super owed');
+    expect(getChat(session)?.status).toBe('idle');
+  }
+
+  it('he stops the turn: the row goes', async () => {
+    await handBack(JOB);
+    await endTurn();
+    await he(Q);
+    expect(await rows()).toEqual([[Q, undefined]]);
+    h.interrupted();
+    await endTurn();
+    expect(await rows()).toEqual([]);
+    expect(await unanswered()).toBe(1);
+  });
+
+  it('the member answers without the mark: the row goes', async () => {
+    await handBack(JOB);
+    await endTurn();
+    await he(Q);
+    await superSaid(session, 'It goes well.');
+    expect(await rows()).toEqual([[Q, undefined]]);
+    await comesToRest();
+    expect(await rows()).toEqual([]);
+    expect(await unanswered()).toBe(1);
+  });
+
+  it('it stays while a test of its own runs, and goes when that ends', async () => {
+    await handBack(JOB);
+    await endTurn();
+    await he(Q);
+    start('t1');
+    await comesToRest();
+    expect(await rows()).toEqual([[Q, 'background']]);
+    close('t1');
+    expect(await rows()).toEqual([]);
   });
 });

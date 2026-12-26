@@ -117,9 +117,11 @@ describe('a member: its messages and its own turn', () => {
     expect(two.map((r) => [r.key, r.behind]).sort()).toEqual([['msg:q0', undefined], ['msg:q1', undefined], ['msg:q2', undefined]]);
   });
 
-  it('his chat message is a row after half a minute, until it is answered; somebody else\'s is none', () => {
+  it('his chat message is a row after half a minute while the member works, until it is answered; somebody else\'s is none', () => {
     const d = { id: 'd1', kind: 'msg', ref: 'abc123', seq: 1, at: NOW, gist: 'Make the list bigger', nudges: 0 };
     const at = (o: object, now: number) => runningWork(root, rec({ children: {}, owed: [{ ...d, ...o }] as never }), now);
+    expect(at({}, NOW + 60_000)).toEqual([]);
+    chat(SUP, 'super').userSent('go');
     expect(at({}, NOW + 5_000)).toEqual([]);
     expect(at({}, NOW + 60_000)).toMatchObject([{ key: 'turn:d1', kind: 'turn', title: 'Make the list bigger' }]);
     expect(at({ closed: { at: NOW, by: 'mark' } }, NOW + 60_000)).toEqual([]);
