@@ -1,6 +1,6 @@
 /**
  * Threads C8: a Priority post rings once on the desktop and once on the phone, naming the author
- * and "Priority" only, and only when the server's post verb writes it. Invented project
+ * only, and only when the server's post verb or a run's own post command says it is written. Invented project
  * ("orchard"), scratch HOME; the real macOS banner is stubbed.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -25,12 +25,14 @@ vi.mock('../../src/lib/automations/notifier.js', async (orig) => {
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { createAgent } from '../../src/lib/agents/store.js';
+import { markPostRead } from '../../src/lib/threads/read.js';
 import { resetSuperIndex, SUPER_STATE_REL } from '../../src/lib/super/store.js';
 import { _resetSuperInbox } from '../../src/lib/super/inbox.js';
 import { emptySuperState } from '../../src/lib/super/types.js';
 import { _resetHandoffEvents, threadPostVerb } from '../../src/lib/threads/handoff.js';
-import { notifyPriorityPost, setThreadPrioritySink, type ThreadPriorityPush } from '../../src/lib/threads/notify.js';
-import { appendPostEntry } from '../../src/lib/automations/threads.js';
+import { notifyPriorityPost, ringPriorityPost, setThreadPrioritySink, type ThreadPriorityPush } from '../../src/lib/threads/notify.js';
+import { appendPostEntry, appendThreadEntry } from '../../src/lib/automations/threads.js';
 
 const HOME = homedir();
 let projects: string;
@@ -61,10 +63,10 @@ afterEach(() => {
 });
 
 describe('Priority push (C8)', () => {
-  it('one banner and one phone push, the author and "Priority" only', () => {
+  it('one banner and one phone push, the author only', () => {
     const out = notifyPriorityPost({ vault: 'orchard', author: 'Super\u0007 Agent' });
     expect(out).toEqual({ banner: true, phone: 1 });
-    expect(banners).toEqual([{ title: 'Super Agent', body: 'Priority' }]);
+    expect(banners).toEqual([{ title: 'Super Agent', body: 'Needs you in Threads' }]);
     expect(pushes).toEqual([{ vault: 'orchard', author: 'Super Agent' }]);
   });
 
@@ -79,6 +81,27 @@ describe('Priority push (C8)', () => {
     const said = JSON.stringify({ banners, pushes });
     expect(said).not.toContain('Raise the trial price');
     expect(said).not.toContain('Secret numbers');
+  });
+
+  it('a run\'s Priority post rings once by its ref; a plain one, a read one and no post ring nothing', () => {
+    const root = orchard();
+    const run = (min: number, over: Record<string, unknown>) => {
+      const runId = new Date(Date.now() - min * 60_000).toISOString();
+      const e = appendThreadEntry(root, 'scout-roadmap', { runId, kind: 'agent', text: 'Secret plan inside', via: 'cli', title: 'My plan', ...over });
+      return { ref: `orchard:scout-roadmap:${runId}`, id: e.id };
+    };
+    mkdirSync(join(root, 'automations'), { recursive: true });
+    createAgent(root, { slug: 'scout-roadmap', title: 'Scout', prompt: 'You are Scout.' }, { approve: { now: new Date() } });
+    const plan = run(5, { priority: 'priority' });
+    expect(ringPriorityPost(plan.ref)).toEqual({ banner: true, phone: 1 });
+    expect(ringPriorityPost(plan.ref)).toEqual({ banner: false, phone: 0 });
+    expect(pushes).toEqual([expect.objectContaining({ vault: 'orchard', author: 'Scout', ref: plan.ref })]);
+    expect(JSON.stringify({ banners, pushes })).not.toMatch(/Secret|My plan/);
+    expect(ringPriorityPost(run(4, {}).ref)).toEqual({ banner: false, phone: 0 });
+    const read = run(3, { priority: 'priority' });
+    markPostRead(read.ref, read.id);
+    expect(ringPriorityPost(read.ref)).toEqual({ banner: false, phone: 0 });
+    expect(ringPriorityPost('orchard:nobody:2026-12-06T10:00:00.000Z')).toEqual({ banner: false, phone: 0 });
   });
 
   it('a normal post, and a Priority post file written any other way, never ring', async () => {

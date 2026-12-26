@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   channelErrorKey, channelNameError, channelPurposeError, columnCounts, detailPath, EMPTY_FILTERS, feedPath,
-  filterOptions, handedLine, isHidden, mentionRows, mentionsIn, openedOn, phoneBack, phoneChannelChips, postChannel,
+  filterOptions, handedLine, isHidden, nothingHere, mentionRows, mentionsIn, openedOn, phoneBack, phoneChannelChips, postChannel,
   replyFoot, rowsAsPeerMentions, sayMentions, streamItems, threadsLines, threadsReplyCount, threadsRowState,
   bindIntent, intentFor, PENDING_INTENT_MS, sayErrorKey, selectionGone, threadsCountLabel, withCreatedChannel,
   type ChannelSummary, type FeedHanded, type FeedPost, type ThreadDetail, type ThreadTarget,
@@ -461,6 +461,15 @@ describe('the thread panel (criteria 7-9 from the UI)', () => {
 });
 
 describe('channels (criterion 3)', () => {
+  it('an empty channel with news elsewhere is a dead end; any other last place stands', () => {
+    const posts = [{ channel: 'phone' }, { channel: null }];
+    expect(nothingHere('insights', posts, { count: 2 })).toBe(true);
+    expect(nothingHere('insights', posts, { count: 0 })).toBe(false);
+    expect(nothingHere('phone', posts, { count: 2 })).toBe(false);
+    expect(nothingHere('all', [], { count: 2 })).toBe(false);
+    expect(nothingHere(null, [], { count: 2 })).toBe(false);
+  });
+
   it('the dialog checks C9 before the server: one line, ≤ 40 / ≤ 120, no control characters', () => {
     expect(channelNameError('')).toBe('threads.dialog.nameEmpty');
     expect(channelNameError('Design')).toBeNull();

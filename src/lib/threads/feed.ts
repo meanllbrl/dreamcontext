@@ -614,14 +614,14 @@ export function postCountsForOwner(first: ThreadEntry, entries: readonly ThreadE
 }
 
 /**
- * A member's post in its OWN channel is his news too (owner 26 Dec: he follows these members only
- * there). Its unread count only: it takes no Priority mark and rings nothing. An archived channel
- * is one he stopped following.
+ * A real member's post in one of his channels is his news too (owner 26 Dec: two members posted
+ * their plans in channels he made for them and no number rose, because the channels were not SET as
+ * theirs). The channel is the sign he follows it, whoever it belongs to. Its unread count only: it
+ * takes no Priority mark and rings nothing. An archived channel is one he stopped following; a post
+ * filed in no channel, and a scheduled job with no agent behind it, stay as before.
  */
-export function isMembersOwnPost(author: Pick<FeedAuthor, 'kind' | 'slug' | 'agent'>, project: string, channel: Pick<Channel, 'member' | 'archived'> | undefined): boolean {
-  const m = channel?.member;
-  if (!m || channel.archived || author.kind === 'owner' || author.kind === 'super' || m.project !== project) return false;
-  return m.slug === (author.kind === 'run' ? author.agent ?? author.slug : author.slug);
+export function isMemberChannelPost(author: Pick<FeedAuthor, 'kind' | 'noAgent'>, channel: Pick<Channel, 'archived'> | undefined): boolean {
+  return !!channel && !channel.archived && !author.noAgent && author.kind !== 'owner' && author.kind !== 'super';
 }
 
 /** A news entry that counts for him: never a hand-off's `answered` line (C9), the answer itself is
@@ -755,7 +755,7 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
     const rawReplies = (repliesTo.get(b.ref) ?? []).sort((x, y) => byIdAsc(x, y));
     const replies: (FeedReply | FeedHidden)[] = rawReplies.map((r): FeedReply | FeedHidden => (visible(r.project) ? r : { hidden: true, line: PHONE_HIDDEN_LINE }));
     const ch = b.first.channel ? channels.get(b.first.channel) : undefined;
-    const his = isMembersOwnPost(b.author, b.project, ch) || postCountsForOwner(b.first, [...b.own, ...rawReplies.flatMap((r) => r.entries)]);
+    const his = isMemberChannelPost(b.author, ch) || postCountsForOwner(b.first, [...b.own, ...rawReplies.flatMap((r) => r.entries)]);
     const counted = his ? [
       ...b.counted.filter((e) => !(e.kind === 'system' && e.handoff && hiddenHandoffs.has(e.handoff))),
       ...rawReplies.filter((r) => visible(r.project)).flatMap((r) => r.entries),
@@ -872,6 +872,24 @@ function assemble(scans: VaultScan[], opts: FeedOptions, home: string, nowMs: nu
 
 /** Each project as last read, per home (one home in the app; the tests make many). */
 const keptVaults = new Map<string, Map<string, KeptVault>>();
+/**
+ * Did this run say what it had to say in Threads: a post that raises the count, or a Priority one,
+ * which rang by itself when it was written? Then the end of the run rings nothing more.
+ */
+export function runToldInThreads(contextRoot: string, slug: string, run: readonly ThreadEntry[], home?: string): boolean {
+  const first = run.find((e) => e.kind === 'agent' && e.via === 'cli');
+  // A run he opened himself (a message to a member, a card) is in no Threads list: its end rings.
+  const opener = [...run].sort(byIdAsc)[0];
+  if (opener && ownerOpened(opener, opener.runId)) return false;
+  // A folder that is no registered project shows nowhere in Threads.
+  if (!first || !listVaults(home).some((v) => join(v.path, '_dream_context') === contextRoot)) return false;
+  if (isPriority(first)) return true;
+  const channel = first.channel ? listChannels(home).find((c) => c.id === first.channel) : undefined;
+  if (!channel) return false;
+  const agent = getAutomation(contextRoot, slug, home)?.agent || slug;
+  return isMemberChannelPost({ kind: 'run', ...(isRealAgent(contextRoot, agent, home) ? {} : { noAgent: true as const }) }, channel);
+}
+
 /** The last assembled list for the Mac and for a phone. The stamp carries the view, so one list is
  *  never answered to another view. */
 const keptLists = new Map<string, { stamp: string; at: number; built: Built[] }>();
