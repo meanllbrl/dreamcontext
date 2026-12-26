@@ -568,7 +568,7 @@ function carries(base: string | null, text: string | null, change: string | null
  * Versions compared by their ids, each read once. `inIt`: is the change from one version to another in
  * `now`? Text as text, anything else (a picture, a link, a side that is not there) only by its id.
  */
-function comparer(top: string): { texts: Map<string, string | null>; inIt: (from: string | null, to: string | null, now: string | null) => boolean } {
+export function comparer(top: string): { texts: Map<string, string | null>; inIt: (from: string | null, to: string | null, now: string | null) => boolean } {
   const texts = new Map<string, string | null>();
   const text = (sha: string | null): string | null => {
     if (sha !== null && !texts.has(sha)) texts.set(sha, plainText(git.readBlob(top, sha)));

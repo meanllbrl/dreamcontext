@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { readBrainLocal, writeBrainLocal } from '../../src/lib/setup-config.js';
@@ -383,6 +383,27 @@ describe('an older version\'s open merge is taken back, and made again', () => {
       if (path === CLEAN) expect([remote(m, CLEAN), read(m.b, CLEAN)]).toEqual([`${T2}// typed\n`, `${T2}// typed\n`]);
       else for (const t of ['10, taken back', '20 (A) and 30 (B)']) expect(readFileSync(drafts.find((d) => d.path === path)!.draft, 'utf-8')).toContain(t);
       expect([existsSync(undo(m)), quiet(m.b)]).toEqual([false, QUIET]);
+    }, 120_000);
+
+    it.each(['the network was away', 'the undo stopped half way'])('%s, I then edit a file the team changed, and the team adds to it: an ordinary merge, their change stays', async (stop) => {
+      const m = await twoMacs({ [CLEAN]: T2, 'src/ro/x.ts': '1\n' });
+      write(m.a, CLEAN, long('20 (A)')); write(m.a, 'src/ro/x.ts', '2\n');
+      await bothChanged(m, [CODE]);
+      openOldMerge(m.b, { hours: 72 });
+      if (stop.startsWith('the undo')) {
+        chmodSync(join(m.b, 'src/ro'), 0o555);
+        try { expect((await sync(m.b)).note).toMatch(/only half way/); } finally { chmodSync(join(m.b, 'src/ro'), 0o755); }
+      } else {
+        renameSync(m.bare, `${m.bare}-away`);
+        try { await sync(m.b).catch(() => null); } finally { renameSync(`${m.bare}-away`, m.bare); }
+        expect(quiet(m.b).mergeHead).toBe(false);
+      }
+      write(m.b, CLEAN, `${read(m.b, CLEAN)}// typed after\n`);
+      write(m.a, CLEAN, long('20 (A)').replace('const x5 = 5;', 'const x5 = 5; // later')); await sync(m.a);
+      expect((await sync(m.b)).action).toBe('pushed');
+      await prepareHeld(ctx(m.b)); await sync(m.b);
+      const want = `${long('20 (A)').replace('const x5 = 5;', 'const x5 = 5; // later')}// typed after\n`;
+      expect([remote(m, CLEAN), read(m.b, CLEAN)]).toEqual([want, want]);
     }, 120_000);
 
     it('nothing typed by me: what the team has now simply comes in', async () => {

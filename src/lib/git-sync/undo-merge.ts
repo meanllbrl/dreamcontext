@@ -12,24 +12,26 @@
  *  4. The files go back, then the index.
  *  5. {@link finishUndo}: what a person wrote goes back over my own version, as an edit like any other.
  *  6. {@link holdTakenBack}: such a text still has the team's change of that merge in it, and no commit here
- *     says whose it is. A file the team changed again since is held, with the team's text of then as the base.
+ *     says whose it is. When the team changed that file again since, it is held, with the team's text of
+ *     then as the base. A text that does not carry that change (written after the undo) is merged as any other.
  *
  * Cut after 3, the next sync does 1, 2, 4 and 5 from the plan; cut before, the merge is open as it was.
  */
 
 import { existsSync, readFileSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
+import { holdsSecret } from '../agents/agent-sync.js';
 import { hasConflictMarkers, keepBothMarkedSides, validMarkdown } from './auto-merge.js';
 import { GitSyncError } from './git-errors.js';
 import * as git from './git.js';
-import { blockerOf, contained, diskEntry, diskShas, entryContent, holdUnproven, indexLines, keepAside, keepBytes, keptFile, onDisk, putFile, sameOnDisk, treeEntries, withTempIndex, writeJsonAtomic } from './held-files.js';
+import { blockerOf, comparer, contained, diskEntry, diskShas, entryContent, holdUnproven, indexLines, keepAside, keepBytes, keptFile, onDisk, putFile, sameOnDisk, treeEntries, withTempIndex, writeJsonAtomic } from './held-files.js';
 import { isDerivedPath } from './semantic-merge.js';
 import { filesIn, isCutOff, list, unmerged } from './side-merge.js';
 import { ensureSyncStateDir, logSync, rethrowBroken, runGit, syncStateDir } from './sync-run.js';
 
 /** One text set aside. `back`: the copy that goes back to `path`; null: it stays in `kept/`, and is named when `told`. */
-interface Aside { path: string; kept: string; back: string | null; told: boolean; link: boolean; mode: string; at: number }
-interface Undo { branch: string; head: string; team: string; items: Aside[]; /** Steps 1 to 5 are over. */ done?: true }
+interface Aside { path: string; kept: string; back: string | null; told: boolean; link: boolean; mode: string; at: number; /** Written while that merge was open. */ old: boolean }
+interface Undo { branch: string; head: string; team: string; items: Aside[]; /** Steps 1 to 5 are over: which of those texts went back, by path. */ done?: Record<string, string> }
 
 const undoPath = (contextRoot: string): string => join(syncStateDir(contextRoot), 'undo.json');
 
@@ -64,7 +66,8 @@ export function undoOldMerge(contextRoot: string, top: string, branch: string): 
   const team = open ?? before?.team;
   if (!head || !team) throw new GitSyncError('git does not name the two sides of the open merge');
   if (before && (before.head !== head || before.team !== team)) throw new GitSyncError(`an earlier one on ${before.branch} is not finished yet`);
-  const items = new Map((open ? [] : before?.items ?? []).map((i) => [i.path, i]));
+  const earlier = open ? [] : before?.items ?? [];
+  const items: Aside[] = [];
 
   // What git makes of the two sides (null: a git too old to say; then every joined text counts as somebody's).
   let made: string | null = null;
@@ -102,6 +105,7 @@ export function undoOldMerge(contextRoot: string, top: string, branch: string): 
     // Cut while git wrote my version there.
     if (!open && e.kind === 'file' && mine.get(p) && isCutOff(top, join(top, p), e.size, mine.get(p)!.sha)) continue;
     const bytes = e.kind === 'link' ? Buffer.from(e.target) : readFileSync(join(top, p));
+    if (earlier.some((i) => i.path === p && readFileSync(keptFile(contextRoot, i.kept)!).equals(bytes))) continue;
     const kept = aside(p, 'undone', bytes);
     const text = bytes.toString('utf-8');
     const gits = joined.get(p)?.sha === sha || [...(stages.get(p)?.values() ?? [])].some((x) => x.sha === sha);
@@ -109,7 +113,7 @@ export function undoOldMerge(contextRoot: string, top: string, branch: string): 
     const typed = marked && unnamed(text) !== unnamed(git.readBlob(top, `${made}:${p}`)?.toString('utf-8') ?? '');
     const both = typed && /\.md$/i.test(p) ? keepBothMarkedSides(text) : '';
     const back = marked ? (both && validMarkdown(both) ? aside(p, 'undone-both', Buffer.from(both)) : null) : gits ? null : kept;
-    items.set(p, { path: p, kept, back, told: typed && !back, link: e.kind === 'link', mode: e.kind === 'link' ? '120000' : e.mode, at: e.mtimeMs });
+    items.push({ path: p, kept, back, told: typed && !back, link: e.kind === 'link', mode: e.kind === 'link' ? '120000' : e.mode, at: e.mtimeMs, old: !!open });
   }
   // Staged by hand, and another text on the disk since: git would forget it.
   for (const [p, e] of staged) {
@@ -125,14 +129,14 @@ export function undoOldMerge(contextRoot: string, top: string, branch: string): 
     const back = (...dry: string[]): string => runGit(top, ['-c', 'submodule.recurse=false', 'read-tree', ...dry, '-m', '-u', now, head], { env });
     back('-n');
     ensureSyncStateDir(contextRoot);
-    writeJsonAtomic(undoPath(contextRoot), { branch, head, team, items: [...items.values()] } satisfies Undo);
+    writeJsonAtomic(undoPath(contextRoot), { branch, head, team, items: [...items, ...earlier] } satisfies Undo);
     rmSync(mergeHead(top), { force: true });
     back();
   });
   // One file under two spellings goes with the one git takes away.
   for (const p of names) if (mine.get(p) && onDisk(top, p).kind === 'none') putFile(top, p, entryContent(top, p, mine.get(p)!));
   runGit(top, ['reset', '-q', '--mixed', head]);
-  logSync(contextRoot, `old merge: undone, ${items.size} text${items.size === 1 ? '' : 's'} set aside`);
+  logSync(contextRoot, `old merge: undone, ${items.length} text${items.length === 1 ? '' : 's'} set aside`);
 }
 
 /**
@@ -146,6 +150,7 @@ export function finishUndo(contextRoot: string, top: string, branch: string, cut
   if (cut && git.revParse(top, 'HEAD') === undo.head) { undoOldMerge(contextRoot, top, branch); undo = readUndo(contextRoot)!; }
   const was = treeEntries(top, undo.head, undo.items.map((i) => i.path));
   const left: string[] = [];
+  const back: Record<string, string> = {};
   for (const i of undo.items) {
     if (!i.back) { if (i.told) left.push(`${i.path} (${i.kept})`); continue; }
     const copy = keptFile(contextRoot, i.back);
@@ -153,15 +158,15 @@ export function finishUndo(contextRoot: string, top: string, branch: string, cut
     const bytes = readFileSync(copy);
     const now = onDisk(top, i.path);
     const same = now.kind === 'link' ? i.link && now.target === bytes.toString() : now.kind === 'file' && !i.link && readFileSync(join(top, i.path)).equals(bytes);
-    if (same) continue;
     // Only where nothing is, or my own version: anything else was written since.
     const free = contained(top, i.path) && (now.kind === 'none' || diskShas(top, [i.path]).get(i.path) === (was.get(i.path)?.sha ?? ''));
-    if (!free) { left.push(`${i.path} (${i.back})`); continue; }
-    putFile(top, i.path, { bytes, link: i.link ? bytes.toString() : null, mode: i.mode });
-    if (!i.link) utimesSync(join(top, i.path), i.at / 1000, i.at / 1000);
+    if (!same && !free) { left.push(`${i.path} (${i.back})`); continue; }
+    if (!same) putFile(top, i.path, { bytes, link: i.link ? bytes.toString() : null, mode: i.mode });
+    if (i.old && !i.link && !holdsSecret(join(top, i.path), i.path)) back[i.path] = runGit(top, ['hash-object', '-w', '--', i.path], { file: i.path }).trim();
+    if (!same && !i.link) utimesSync(join(top, i.path), i.at / 1000, i.at / 1000);
   }
   for (const l of left) logSync(contextRoot, `old merge: kept, not put back: ${l}`);
-  writeJsonAtomic(undoPath(contextRoot), { ...undo, items: [], done: true } satisfies Undo);
+  writeJsonAtomic(undoPath(contextRoot), { ...undo, items: [], done: back } satisfies Undo);
   return left;
 }
 
@@ -173,8 +178,15 @@ export function holdTakenBack(contextRoot: string, top: string, branch: string, 
   const theirs = list(runGit(top, ['diff', '--name-only', '-z', '--no-renames', `${undo.head}...${undo.team}`]));
   const [was, then, now] = [undo.head, undo.team, team].map((rev) => treeEntries(top, rev, theirs)) as [ReturnType<typeof treeEntries>, ReturnType<typeof treeEntries>, ReturnType<typeof treeEntries>];
   const mine = diskShas(top, theirs);
-  const sha = (m: typeof was, p: string): string | null => m.get(p)?.sha ?? null;
-  const news = theirs.filter((p) => { const x = mine.get(p) ?? null; return x !== sha(was, p) && x !== sha(now, p) && sha(now, p) !== sha(then, p) && !isDerivedPath(top, p); });
-  holdUnproven(contextRoot, top, branch, team, news.map((path) => ({ path, reason: 'both-changed', baseSha: sha(then, path) })));
+  const base = git.mergeBase(top, undo.head, undo.team);
+  const from = base ? treeEntries(top, base, theirs) : new Map();
+  const { inIt } = comparer(top);
+  const news = theirs.filter((p) => {
+    const [w, t, n, b] = [was, then, now, from].map((m) => m.get(p)?.sha ?? null) as [string | null, string | null, string | null, string | null];
+    const x = mine.get(p) ?? null;
+    if (x === w || x === n || n === t || isDerivedPath(top, p)) return false;
+    return (undo.done![p] !== undefined && inIt(w, undo.done![p]!, x)) || (w !== t && !inIt(b, t, w) && inIt(b, t, x));
+  });
+  holdUnproven(contextRoot, top, branch, team, news.map((path) => ({ path, reason: 'both-changed', baseSha: then.get(path)?.sha ?? null })));
   return news.length > 0;
 }
