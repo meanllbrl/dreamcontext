@@ -4473,7 +4473,8 @@
       "valueFlags": [
         "--title",
         "--titles",
-        "--layout"
+        "--layout",
+        "--at"
       ]
     },
     {
@@ -5436,7 +5437,7 @@
     },
     {
       "path": "super open",
-      "desc": "Open floating cards: chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | studio | browser | team | agenda. Up to 12 refs of one kind at once.\nref per kind:\n  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board)\n  board       a project .excalidraw.md file OUTSIDE _dream_context/whiteboards/, project-relative; it must exist\n  chat, browser  one of your children's session ids\n  team        an AI Team job id (`super state`)\n  task, knowledge, insight  its slug\n  web         an https URL or a dev server on localhost (opens as a tab of the owner's browser;\n              --card for a separate card), or a project file (a card)\n  image, pdf, video  a project-relative file path\n  studio      a Studio asset slug (`dreamcontext studio list`): its viewer (play, comment at a second,\n              versions) with \"Studio'da aç\" and \"Yan panelde aç\"; the way to show him a video or image he asked for\n  agenda      no ref: brings back the owner's agenda card (Waiting on you, Now, Done, Up next)",
+      "desc": "Open floating cards: chat | insight | task | knowledge | whiteboard | board | web | image | pdf | video | studio | browser | team | agenda. Up to 12 refs of one kind at once.\nref per kind:\n  whiteboard  a slug from `dreamcontext whiteboard list` (a dreamcontext whiteboard: always this kind, never board).\n              A design opens as its screens in Studio's viewer: name the ones you changed, <flow>/<screen>\n              <flow>/<screen>:<variant> …; unnamed, the new and changed ones. A plain board opens on what was\n              written last, or on --at <place>\n  board       a project .excalidraw.md file OUTSIDE _dream_context/whiteboards/, project-relative; it must exist\n  chat, browser  one of your children's session ids\n  team        an AI Team job id (`super state`)\n  task, knowledge, insight  its slug\n  web         an https URL or a dev server on localhost (opens as a tab of the owner's browser;\n              --card for a separate card), or a project file (a card)\n  image, pdf, video  a project-relative file path\n  studio      a design's screens (<flow>/<screen> …, the same card as whiteboard), or a Studio asset slug\n              (`dreamcontext studio list`): its viewer (play, comment at a second,\n              versions) with \"Studio'da aç\" and \"Yan panelde aç\"; the way to show him a video or image he asked for\n  agenda      no ref: brings back the owner's agenda card (Waiting on you, Now, Done, Up next)",
       "args": [
         "<kind>",
         "[refs...]"
@@ -5447,7 +5448,8 @@
         "--size",
         "--title",
         "--titles",
-        "--for"
+        "--for",
+        "--at"
       ]
     },
     {

@@ -2,6 +2,14 @@
 
 All notable changes to dreamcontext will be documented in this file.
 
+## [0.50.32] - 2026-12-26
+
+Local build: a design an agent shows you opens on the screens that changed, not on the whole board.
+
+- **Only what changed.** The design opens in Studio's own viewer with just the new and changed screens.
+- **Before and after.** A changed screen stands beside its earlier version with the changed places outlined. On the phone a Before / After button switches between them.
+- **A plain whiteboard is still a whiteboard.** It opens as before, at the place the agent named.
+
 ## [0.50.31] - 2026-12-26
 
 Local build: the voice message player starts at the first tap, remembers its place and can be dragged, a Threads channel can belong to an AI Team member, and member photos and chats stay when the server restarts.
